@@ -8,7 +8,7 @@
 
 ## 2. Runtime
 
-- [ ] 2.1 Single-instance daemon with clean shutdown; verify an integration test that a second start exits with "already running"
+- [x] 2.1 Single-instance daemon with clean shutdown; verify an integration test that a second start exits with "already running"
 - [ ] 2.2 TOML config with defaults and validation; verify unit tests for missing file, defaults written, invalid spend cap message
 - [ ] 2.3 Unix-socket control interface with peer-credential check; verify same-user client accepted, other uid refused
 - [ ] 2.4 `sahm doctor` with a check registry; verify snapshot tests of passing and failing output

@@ -3,9 +3,16 @@ use std::{env, process::ExitCode};
 fn main() -> ExitCode {
     if env::args_os().skip(1).eq(["--version"]) {
         println!("sahm {}", env!("CARGO_PKG_VERSION"));
-        ExitCode::SUCCESS
-    } else {
-        eprintln!("Usage: sahm --version");
-        ExitCode::from(2)
+        return ExitCode::SUCCESS;
     }
+    #[cfg(target_os = "linux")]
+    if env::args_os().skip(1).eq(["daemon"]) {
+        if let Err(err) = sahm_core::run() {
+            eprintln!("sahm: {err}");
+            return ExitCode::FAILURE;
+        }
+        return ExitCode::SUCCESS;
+    }
+    eprintln!("Usage: sahm --version | daemon");
+    ExitCode::from(2)
 }
