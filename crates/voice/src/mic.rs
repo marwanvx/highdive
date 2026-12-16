@@ -6,7 +6,7 @@ use cpal::{
 use std::sync::mpsc::{SyncSender, sync_channel};
 
 impl English {
-    pub fn listen(&mut self, emit: impl FnMut(Final) + Send) -> Result<()> {
+    pub fn listen(&mut self, emit: impl FnMut(Final) -> Result<()> + Send) -> Result<()> {
         let device = cpal::default_host()
             .default_input_device()
             .ok_or("no default microphone")?;

@@ -1,3 +1,4 @@
+use highdive_core::commands::{Scroll, scroll};
 use highdive_core::timeline::{RequestTimer, Stage, Timeline};
 use highdive_voice::{English, Final, Result, replay_wav};
 use std::{collections::BTreeMap, time::Duration};
@@ -66,11 +67,10 @@ fn request(input: Final, clip: &Clip) -> Trial {
         .text
         .to_lowercase()
         .replace(|c: char| c.is_ascii_punctuation(), "");
-    let scroll = match text.trim() {
-        "scroll down" => Some(3),
-        "scroll up" => Some(-3),
-        _ => None,
-    };
+    let scroll = scroll(&input.text).map(|direction| match direction {
+        Scroll::Down => 3,
+        Scroll::Up => -3,
+    });
     timer.mark(Stage::RouteDecision);
     let mut desktop = FakeDesktop::default();
     if let Some(dy) = scroll {

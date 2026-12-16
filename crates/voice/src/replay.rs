@@ -94,33 +94,13 @@ fn mid_sentence_pause() {
 #[test]
 #[ignore = "requires Moonshine and real-time playback"]
 fn paced_commands() {
-    use std::time::Duration;
     let mut engine = English::load().unwrap();
-    let frame_time = Duration::from_secs_f64(super::FRAME_SIZE as f64 / 16000.);
     for (i, expected) in COMMANDS.iter().enumerate() {
-        let audio = hound::WavReader::open(format!("tests/fixtures/en{i}.wav"))
-            .unwrap()
-            .samples::<i16>()
-            .map(|x| x.unwrap() as f32 / 32768.)
-            .collect::<Vec<_>>();
-        let frames = audio.as_chunks::<{ super::FRAME_SIZE }>().0;
-        // The producer may be many frames past the endpoint when decode returns.
-        let mut gate = super::Gate::default();
-        let end = frames
-            .iter()
-            .position(|f| gate.push(*f) == Some(super::Event::EndOfSpeech))
-            .unwrap();
-        let speech_end = frame_time * (end + 1 - super::PAUSE) as u32;
-        let start = Instant::now();
-        let frames = frames.iter().enumerate().map(|(index, samples)| {
-            let due = frame_time * (index + 1) as u32;
-            std::thread::sleep(due.saturating_sub(start.elapsed()));
-            Ok(*samples)
-        });
+        let file = format!("tests/fixtures/en{i}.wav");
         let mut finals = 0;
         engine
-            .run(frames, super::Mode::Live, |result| {
-                let elapsed = start.elapsed() - speech_end;
+            .replay(Path::new(&file), |result| {
+                let elapsed = result.speech_end.elapsed();
                 finals += 1;
                 eprintln!(
                     "en{i} finish {:.2?}, including pause {:.1} ms {:?}",
@@ -135,6 +115,7 @@ fn paced_commands() {
                         .replace(|c: char| c.is_ascii_punctuation(), ""),
                     *expected
                 );
+                Ok(())
             })
             .unwrap();
         assert_eq!(finals, 1);
@@ -180,4 +161,28 @@ fn live_gate_runs_ahead_of_stalled_decoder() {
     })
     .unwrap_err();
     assert_eq!(err.to_string(), "voice decoder overloaded");
+}
+
+#[test]
+fn paced_endpoint_excludes_silence_even_when_producer_is_late() {
+    use std::time::Duration;
+    let wav = &include_bytes!("../tests/fixtures/en0.wav")[..];
+    let mut gate = super::Gate::default();
+    let end = super::wav_frames(wav)
+        .unwrap()
+        .position(|frame| gate.push(frame.unwrap()) == Some(super::Event::EndOfSpeech))
+        .unwrap();
+    let start = Instant::now() - Duration::from_secs(10);
+    let mut endpoints = Vec::new();
+    super::produce(super::wav_frames(wav).unwrap(), Some(start), |packet| {
+        if packet.quiet == super::PAUSE {
+            endpoints.push(packet.speech_end);
+        }
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(
+        endpoints,
+        [start + Duration::from_millis(16 * (end + 1 - super::PAUSE) as u64)]
+    );
 }
