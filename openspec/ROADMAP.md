@@ -23,6 +23,6 @@ Ship only after the above gates, accessible UI, setup wizard, signed recovery an
 ## Later
 
 - skill-memory: opt-in local reuse of successful tool sequences as a speed-up.
-- agent-loop adds realtime engines including Gemini Live under the same sharing policy.
+- agent-loop adds live mode on OpenAI Realtime and Gemini Live with the user's own key, under the same sharing policy and with separate audio consent.
 - jarvis-ui adds elaborate orb animation and adaptive effects.
 - wlroots support in v1.1 and Windows and macOS in v2. Any future MCP server for external clients must use the same execution policy.
