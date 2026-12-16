@@ -19,6 +19,11 @@ speech processing (`highdive-voice`), and benchmarks (`highdive-bench`).
 | ashpd | 0.14.3 | RemoteDesktop grants, combined ScreenCast and EIS connection | Direct zbus calls |
 | reis | 0.7.1 | Rust EIS sender and device lifecycle | libei via FFI |
 | futures-util | 0.3.34 | Poll the reis event stream | Manual Stream polling |
+| pipewire | 0.10.1 | Read raw ScreenCast buffers and SPA timestamps | GStreamer pipewiresrc |
+| libc | 0.2.191 | Monotonic time, DMA-BUF mapping and CPU synchronization | rustix |
+| PipeWire (Linux) | 1.6.2 locally, ≥0.3.65 | Portal video transport | GStreamer |
+| libclang (build) | 21 locally | Generate SPA and PipeWire bindings | Pre-generated bindings |
+| Xvfb + libX11 (manual test) | 21.1.22 + 1.8.13 | Read a throwaway colour window without a desktop grant | Headless compositor |
 | zbus | 6.6.0 | Check AT-SPI terminal focus without reading text | libatspi |
 | Node.js (manual test only) | 24.21.0 | Read Chrome scroll offsets through DevTools with built-in WebSocket | Playwright |
 | PyGObject + GTK (manual test only) | 3.56.2 + 4.22.4 | Observe Wayland wheel events and actual page movement | Manual browser check |
@@ -167,6 +172,33 @@ desktop. For each clip, it compares the median stage duration across 20 runs
 with the millisecond budgets in `crates/bench/src/budgets.rs`. More than 20%
 over budget fails the check. Separate clip medians keep the five no-action
 clips from masking a regression in the scroll command.
+
+## PipeWire screen frames
+
+Linux builds also need `libpipewire-0.3-dev` and `libclang-dev`. Keep the combined
+portal session open while using `ScreenStream::from_session(&session, index)`.
+The worker retains one raw BGRx frame in memory. Capture requires a monotonic
+producer timestamp less than 100 ms old. A static desktop may produce no new
+frames. Use `capture_matching` to require an expected visual change. A timeout
+supplies no target. These raw frames must be filtered before sharing.
+
+SHM is listed first. Only single-plane linear DMA-BUF is offered for CPU reads.
+Negotiation or import failure retries once with SHM alone. Dropping the stream
+ends the worker. The caller owns portal shutdown.
+
+For the isolated colour test install `xvfb xauth libx11-dev` and run in a
+PipeWire session with a session manager.
+
+```sh
+fixture=$(mktemp -d)
+cc crates/desktop/tests/manual/colour.c -o "$fixture/colour" $(pkg-config --cflags --libs libpipewire-0.3 x11)
+COLOUR_SOURCE="$fixture/colour" taskset -c 0-2,4-6 cargo test -p highdive-desktop --test capture -- --ignored --nocapture
+```
+
+The fixture timestamps each Xvfb window read and publishes it at 30 Hz through
+a local PipeWire node. After warmup, the test measures 20 paint requests until
+the matching centre pixel arrives. This exercises the SHM path independently
+of GNOME portal permissions and GPU import.
 
 ## Focused voice scrolling on Linux
 
