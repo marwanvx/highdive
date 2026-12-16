@@ -12,7 +12,7 @@ Measured 2026-12-16 on the i7-2600 (Google-TTS clips, clean audio, optimistic): 
 ## Decisions
 
 - **Moonshine via its C API** (MIT, streaming, Arabic). Whisper kept as an optional engine only. Alternatives: whisper.cpp (2.7 s, weak Arabic here), cloud STT (cost, privacy).
-- **English model size chosen by benchmark at first run:** medium if residual < 300 ms on the machine, else small/tiny streaming.
+- **Every model works, the user picks:** all Moonshine models (tiny, small, medium; English and Arabic) and Whisper are selectable in settings, no auto-pick. The pipeline adapts to model speed: when decoding falls behind real time it skips partial updates and decodes only what the final needs, so a slower model costs accuracy-for-time trade-offs the user chose, never a growing backlog.
 - **VAD: earshot** (pure Rust); xruns are non-fatal (DeskDive #1).
 - **Speculative final:** request the final transcript during the end-of-speech pause; discard if speech resumes.
 - **Dialect adapter (conditional):** Moonshine ships LoRA/fine-tune tooling; train a small Egyptian adapter only if keyterms leave Arabic WER above 15% on the owner set. Measure before building.
