@@ -58,11 +58,27 @@ async fn handle(mut stream: UnixStream) -> io::Result<()> {
             return Ok(());
         }
         let reply = match serde_json::from_slice::<Request>(&line) {
-            Ok(Request::Status {}) => "{\"status\":\"running\"}\n",
+            Ok(Request::Status {}) => RUNNING,
             Err(_) => "{\"error\":\"invalid request\"}\n",
         };
         writer.write_all(reply.as_bytes()).await?;
     }
+}
+
+const RUNNING: &str = "{\"status\":\"running\"}\n";
+
+pub(crate) async fn probe(path: &Path) -> io::Result<()> {
+    let mut stream = UnixStream::connect(path).await?;
+    check_uid(stream.peer_cred()?.uid())?;
+    stream.write_all(b"{\"command\":\"status\"}\n").await?;
+    let mut reply = Vec::new();
+    BufReader::new(stream.take(4096))
+        .read_until(b'\n', &mut reply)
+        .await?;
+    if reply != RUNNING.as_bytes() {
+        return Err(io::Error::other("unexpected status reply"));
+    }
+    Ok(())
 }
 
 #[cfg(test)]

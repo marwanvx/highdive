@@ -13,6 +13,14 @@ fn main() -> ExitCode {
         }
         return ExitCode::SUCCESS;
     }
-    eprintln!("Usage: sahm --version | daemon");
+    #[cfg(target_os = "linux")]
+    if env::args_os().skip(1).eq(["doctor"]) {
+        return if sahm_core::doctor() {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        };
+    }
+    eprintln!("Usage: sahm --version | daemon | doctor");
     ExitCode::from(2)
 }

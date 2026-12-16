@@ -128,3 +128,60 @@ fn rejects_relative_runtime_and_symlinked_directory() {
     std::os::unix::fs::symlink(home.path(), home.path().join("sahm")).unwrap();
     assert!(!command(&home).output().unwrap().status.success());
 }
+
+fn doctor(home: &TempDir) -> Command {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_sahm"));
+    cmd.arg("doctor")
+        .env("XDG_RUNTIME_DIR", home.path())
+        .env("XDG_CONFIG_HOME", home.path().join("config"));
+    cmd
+}
+
+#[test]
+fn doctor_passes_with_live_daemon() {
+    let home = tempfile::tempdir().unwrap();
+    let _daemon = start(&home);
+    let output = doctor(&home).output().unwrap();
+    assert!(output.status.success());
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "PASS  Config valid\nPASS  Runtime directory writable\nPASS  Daemon running\n"
+    );
+}
+
+#[test]
+fn doctor_reports_all_failures() {
+    let home = tempfile::tempdir().unwrap();
+    let dir = home.path().join("config/sahm");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("config.toml"), "daily_spend_cap_usd = -1").unwrap();
+    let output = doctor(&home)
+        .env_remove("XDG_RUNTIME_DIR")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "FAIL  Config valid: daily_spend_cap_usd must be >= 0 (integer cents)
+      Correct the setting in sahm/config.toml under XDG_CONFIG_HOME (default ~/.config).
+FAIL  Runtime directory writable: XDG_RUNTIME_DIR must be an absolute path
+      Set XDG_RUNTIME_DIR to an absolute, private directory you can write to.
+FAIL  Daemon running: XDG_RUNTIME_DIR must be an absolute path
+      Fix any errors above, then run `sahm daemon`.
+"
+    );
+}
+
+#[test]
+fn doctor_rejects_stale_socket() {
+    let home = tempfile::tempdir().unwrap();
+    std::fs::create_dir(home.path().join("sahm")).unwrap();
+    drop(std::os::unix::net::UnixListener::bind(home.path().join("sahm/control.sock")).unwrap());
+    let output = doctor(&home).output().unwrap();
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8(output.stdout)
+            .unwrap()
+            .contains("FAIL  Daemon running")
+    );
+}

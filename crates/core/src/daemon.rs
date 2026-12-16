@@ -7,10 +7,7 @@ use std::{
 };
 use tokio::signal::unix::{SignalKind, signal};
 
-#[tokio::main(flavor = "current_thread")]
-pub async fn run() -> io::Result<()> {
-    let mut terminate = signal(SignalKind::terminate())?;
-    let mut interrupt = signal(SignalKind::interrupt())?;
+pub(crate) fn runtime_dir() -> io::Result<PathBuf> {
     let runtime = env::var_os("XDG_RUNTIME_DIR")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
@@ -20,6 +17,14 @@ pub async fn run() -> io::Result<()> {
     if !dir.symlink_metadata()?.is_dir() {
         return Err(io::Error::other("expected a runtime directory"));
     }
+    Ok(dir)
+}
+
+#[tokio::main(flavor = "current_thread")]
+pub async fn run() -> io::Result<()> {
+    let mut terminate = signal(SignalKind::terminate())?;
+    let mut interrupt = signal(SignalKind::interrupt())?;
+    let dir = runtime_dir()?;
     // Lock the directory itself so a stale lock file never needs removal.
     let lock = File::open(&dir)?;
     match lock.try_lock() {

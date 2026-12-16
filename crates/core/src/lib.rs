@@ -6,3 +6,7 @@ mod control;
 mod daemon;
 #[cfg(target_os = "linux")]
 pub use daemon::run;
+#[cfg(target_os = "linux")]
+mod doctor;
+#[cfg(target_os = "linux")]
+pub use doctor::doctor;
