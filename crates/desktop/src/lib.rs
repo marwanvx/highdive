@@ -1,5 +1,6 @@
 #![cfg(target_os = "linux")]
 
+pub mod adapters;
 mod terminal;
 
 use ashpd::desktop::{

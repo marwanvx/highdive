@@ -2,7 +2,7 @@
 
 ## 1. Adapter traits
 
-- [ ] 1.1 Define Capture/Input/Tree/Hotkey traits and capability report in `crates/desktop`; verify with a fake backend unit test
+- [x] 1.1 Define Capture/Input/Tree/Hotkey traits and capability report in `crates/desktop`; verify with a fake backend unit test
 
 ## 2. GNOME/KDE portal backend
 
