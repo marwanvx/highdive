@@ -5,7 +5,11 @@ The `highdive-cli` package builds the `highdive` executable. Four library crates
 space for the daemon (`highdive-core`), desktop integration (`highdive-desktop`),
 speech processing (`highdive-voice`), and benchmarks (`highdive-bench`). `highdive-agent` holds
 the fixed tool catalogue (JSON schemas, validated calls), the turn-based engine trait and the
-tools that run through the action-safety executor.
+tools that run through the action-safety executor. Pointer and scroll tools take pixels of the last
+screenshot; the backend maps them with the per-stream transform and refuses a point whose frame is
+stale. Every effect (including `Observe` for screenshots) gets its own executor and, for input, a
+trusted approval callback. Run the real-input check with
+`xvfb-run -a env XDG_SESSION_TYPE=x11 HIGHDIVE_TEST_XVFB=1 cargo test -p highdive-agent --test x11 -- --ignored`.
 
 ## Dependencies
 

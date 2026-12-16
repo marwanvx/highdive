@@ -300,3 +300,23 @@ fn typed_text_needs_focus_scope_and_never_prints() {
     let mut executor = Executor::new(Target::Focused, action.effect.clone());
     preview(&mut executor, &action);
 }
+
+#[test]
+fn observing_is_reversible_but_still_scoped_and_stoppable() {
+    let look = Action {
+        source: Source::Planner,
+        target: Target::Focused,
+        effect: Effect::Observe,
+    };
+    let mut task = Executor::new(Target::Focused, Effect::Observe);
+    assert!(task.execute(look.clone(), |_| ()).is_ok());
+    let mut scroll_task = Executor::new(Target::Focused, Effect::Scroll(Scroll::Down));
+    assert!(matches!(
+        blocked(&mut scroll_task, look.clone()),
+        Blocked::Deny
+    ));
+    let mut other = Executor::new(Target::Pointer, Effect::Observe);
+    assert!(matches!(blocked(&mut other, look.clone()), Blocked::Deny));
+    task.pause();
+    assert!(matches!(blocked(&mut task, look), Blocked::Deny));
+}

@@ -1,0 +1,72 @@
+//! The X11 desktop: root pixels and XTEST input. A single monitor only, because the model image
+//! is the whole root.
+use crate::{desktop::Desktop, image::Image};
+use highdive_core::action::Authorized;
+use highdive_desktop::{
+    adapters::{Capture, Input},
+    coords::ModelPoint,
+    x11::X11,
+};
+use std::io;
+
+pub struct X11Desktop {
+    x11: X11,
+    /// Layout generation of the last frame.
+    shown: Option<u64>,
+}
+
+impl X11Desktop {
+    pub fn new(x11: X11) -> Self {
+        Self { x11, shown: None }
+    }
+}
+
+impl Desktop for X11Desktop {
+    async fn frame(&mut self) -> io::Result<Image> {
+        let layout = self.x11.layout()?;
+        if layout.streams().len() != 1 {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "X11 frames need exactly one monitor",
+            ));
+        }
+        let (generation, buffer) = (layout.generation(), layout.streams()[0].buffer);
+        let frame = self.x11.capture().await?;
+        // The root may have been resized between the layout read and the capture.
+        if self.x11.layout()?.generation() != generation
+            || (u32::from(frame.width), u32::from(frame.height)) != buffer
+        {
+            return Err(io::Error::other(
+                "the screen layout changed while capturing",
+            ));
+        }
+        self.shown = Some(generation);
+        let bgr = frame
+            .bgrx
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .flat_map(|p| [p[0], p[1], p[2]])
+            .collect();
+        Ok(Image {
+            width: frame.width.into(),
+            height: frame.height.into(),
+            bgr,
+        })
+    }
+
+    async fn locate(&mut self, x: f64, y: f64) -> io::Result<(f64, f64)> {
+        let generation = self
+            .shown
+            .ok_or_else(|| io::Error::other("take a screenshot first"))?;
+        self.x11.root_point(&ModelPoint::new(generation, 0, x, y))
+    }
+
+    fn key_code(&mut self, c: char) -> io::Result<u32> {
+        self.x11.key_code(c)
+    }
+
+    async fn dispatch(&mut self, authorized: Authorized) -> io::Result<()> {
+        self.x11.dispatch(authorized).await
+    }
+}

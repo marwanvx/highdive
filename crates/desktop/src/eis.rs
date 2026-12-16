@@ -112,6 +112,28 @@ impl EisInput {
 }
 
 impl EisInput {
+    /// The key that types this character under the compositor's keymap and active group.
+    pub fn key_code(&self, c: char) -> io::Result<u32> {
+        let devices = self.devices.borrow();
+        let d = devices
+            .iter()
+            .find(|d| d.has_capability(Cap::Keyboard))
+            .ok_or_else(disconnected)?;
+        let keymap = Keymap::from_text(&keymap_text(d)?)?;
+        let (group, locked) = *self.modifiers.borrow();
+        let active = Active {
+            group,
+            locked,
+            ime: false,
+            switch_group: false,
+        };
+        let codes = keymap.shortcut(&[], c, active)?;
+        codes
+            .last()
+            .copied()
+            .ok_or(io::ErrorKind::InvalidInput.into())
+    }
+
     /// Used only for non-sensitive text the keymap cannot type. None means such text is refused.
     pub fn set_clipboard(&mut self, clipboard: Box<dyn Clipboard + Send>) {
         self.clipboard = Some(clipboard);
@@ -195,20 +217,34 @@ impl Input for EisInput {
                 .ok_or_else(disconnected)
         };
         let frame = |device: &Device| device.device().frame(self.connection.serial(), timestamp());
+        let absolute = |x: f64, y: f64| {
+            let d = target(devices.iter().filter(|d| {
+                d.has_capability(Cap::PointerAbsolute)
+                    && d.regions().iter().any(|r| {
+                        let (left, top) = (f64::from(r.x), f64::from(r.y));
+                        (left..left + f64::from(r.width)).contains(&x)
+                            && (top..top + f64::from(r.height)).contains(&y)
+                    })
+            }))?;
+            d.interface::<ei::PointerAbsolute>()
+                .ok_or_else(disconnected)?
+                .motion_absolute(x as f32, y as f32);
+            frame(d);
+            io::Result::Ok(())
+        };
         match event {
-            InputEvent::Move { x, y } => {
-                let d = target(devices.iter().filter(|d| {
-                    d.has_capability(Cap::PointerAbsolute)
-                        && d.regions().iter().any(|r| {
-                            let (left, top) = (f64::from(r.x), f64::from(r.y));
-                            (left..left + f64::from(r.width)).contains(&x)
-                                && (top..top + f64::from(r.height)).contains(&y)
-                        })
-                }))?;
-                d.interface::<ei::PointerAbsolute>()
-                    .ok_or_else(disconnected)?
-                    .motion_absolute(x as f32, y as f32);
+            InputEvent::Move { x, y } => absolute(x, y)?,
+            InputEvent::Drag { x, y } => {
+                use ei::button::ButtonState::*;
+                let d = find(Cap::Button)?;
+                let buttons = d.interface::<ei::Button>().ok_or_else(disconnected)?;
+                // Check the destination before pressing so a refused point leaves no button held.
+                buttons.button(0x110, Press);
                 frame(d);
+                let moved = absolute(x, y);
+                buttons.button(0x110, Released);
+                frame(d);
+                moved?;
             }
             InputEvent::Click(button) | InputEvent::DoubleClick(button) => {
                 use ei::button::ButtonState::*;

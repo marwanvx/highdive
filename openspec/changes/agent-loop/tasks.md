@@ -17,7 +17,7 @@
 
 ## 2. Tools
 
-- [ ] 2.1 See, pointer, keyboard and scroll tools on the executor (normalised coordinates, fresh frame, zoom); verify each against the fake desktop and one real click and type through the live path
+- [x] 2.1 See, pointer, keyboard and scroll tools on the executor (normalised coordinates, fresh frame, zoom); verify each against the fake desktop and one real click and type through the live path
 - [ ] 2.2 Open tools: app resolution from desktop entries with website fallback, URL, file and folder; verify a .desktop fixture, "youtube" opening a URL and that no tool accepts free-form shell input
 - [ ] 2.3 Window switch, volume and media (MPRIS/PipeWire), wait for change; verify on the owner's GNOME session (manual, recorded) and with a mocked D-Bus in CI
 - [ ] 2.4 Clipboard read and write with the privacy rules; verify sensitive entries are refused, nothing is persisted and sensitive text never uses the clipboard

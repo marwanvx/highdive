@@ -165,6 +165,13 @@ impl X11 {
         Ok((keymap, active))
     }
 
+    /// The key that types this character under the keymap in effect now.
+    pub fn key_code(&self, c: char) -> io::Result<u32> {
+        let (keymap, active) = self.keyboard()?;
+        let codes = keymap.shortcut(&[], c, active)?;
+        codes.last().copied().ok_or(ErrorKind::InvalidInput.into())
+    }
+
     fn click(&self, button: u8) -> io::Result<()> {
         self.send(BUTTON_PRESS_EVENT, button, 0, 0)?;
         self.send(BUTTON_RELEASE_EVENT, button, 0, 0)
@@ -327,6 +334,15 @@ impl Input for X11 {
                 if matches!(event, InputEvent::DoubleClick(_)) {
                     self.click(button)?;
                 }
+            }
+            InputEvent::Drag { x, y } => {
+                let g = self.geometry()?;
+                let (x, y) = (coordinate(x, g.width)?, coordinate(y, g.height)?);
+                self.send(BUTTON_PRESS_EVENT, 1, 0, 0)?;
+                // shortcut: one jump, not a glide; apps that need intermediate motion get it from a later speed setting.
+                let moved = self.send(MOTION_NOTIFY_EVENT, 0, x, y);
+                // Release even when the move failed, or the button stays held.
+                moved.and(self.send(BUTTON_RELEASE_EVENT, 1, 0, 0))?;
             }
             InputEvent::Scroll { dx, dy } => {
                 if dx.unsigned_abs().max(dy.unsigned_abs()) > 120 {
