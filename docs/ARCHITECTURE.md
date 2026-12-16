@@ -127,6 +127,13 @@ the origin. The table shows medians and nearest-rank p90 over observed
 samples only. Compare like decoder modes. These timings exclude playback
 pacing and do not predict live microphone latency.
 
+Ubuntu CI runs `cargo test --locked -p highdive-bench --lib -- --ignored --nocapture`
+separately after the workspace tests. It always uses recorded finals and the fake
+desktop. For each clip, it compares the median stage duration across 20 runs
+with the millisecond budgets in `crates/bench/src/budgets.rs`. More than 20%
+over budget fails the check. Separate clip medians keep the five no-action
+clips from masking a regression in the scroll command.
+
 ## Focused voice scrolling on Linux
 
 Run `HIGHDIVE_MOONSHINE_EN=tiny highdive debug voice-commands` to listen until

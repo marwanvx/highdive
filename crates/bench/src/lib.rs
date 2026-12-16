@@ -209,6 +209,9 @@ pub fn run() -> Result<()> {
 }
 
 #[cfg(test)]
+mod budgets;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use Stage::*;
@@ -247,5 +250,50 @@ mod tests {
         let mut values = [10, 1, 3, 7, 9, 2, 8, 4, 5, 6].map(Duration::from_millis);
         assert_eq!(percentiles(&mut values), (5.5, 9.));
         assert_eq!(percentiles(&mut values[..1]), (1., 1.));
+    }
+
+    fn check_median(clip: usize, stage: Stage, budget: u64, samples: &mut [Duration]) {
+        let (median, _) = percentiles(samples);
+        let limit = budget as f64 * 1.2;
+        println!(
+            "en{clip} {} median {median:.6} ms (budget {budget} ms)",
+            stage.name()
+        );
+        assert!(
+            median <= limit,
+            "en{clip} {} median {median:.6} ms exceeds {limit:.1} ms (budget {budget} ms + 20%)",
+            stage.name()
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "route_decision median 1.200001 ms exceeds")]
+    fn regression_names_stage_above_inclusive_limit() {
+        let mut samples = [Duration::from_micros(1200); 20];
+        check_median(0, RouteDecision, 1, &mut samples);
+        samples.fill(Duration::from_nanos(1_200_001));
+        check_median(0, RouteDecision, 1, &mut samples);
+    }
+
+    #[test]
+    #[ignore = "run separately from parallel tests to reduce timing noise"]
+    fn replay_latency_budget() {
+        const RUNS: usize = 20;
+        for (i, clip) in ENGLISH.iter().enumerate() {
+            let mut samples = BTreeMap::<Stage, Vec<Duration>>::new();
+            for _ in 0..RUNS {
+                let trials = replay(clip, None).unwrap();
+                assert_eq!(trials.len(), 1, "en{i}");
+                let trial = &trials[0];
+                assert!(trial.actions_ok && trial.transcript_ok, "en{i}");
+                for (stage, delta, _) in trial.timeline.stages() {
+                    samples.entry(stage).or_default().push(delta);
+                }
+            }
+            for (stage, mut values) in samples {
+                assert_eq!(values.len(), RUNS, "en{i} {}", stage.name());
+                check_median(i, stage, budgets::replay_ms(stage), &mut values);
+            }
+        }
     }
 }
