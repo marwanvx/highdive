@@ -17,6 +17,7 @@
 ## 3. Thin end-to-end slice
 
 - [x] 3.1 Portal RemoteDesktop session with persistent token and scroll input. Owner confirmed initial consent and silent restores. Verified three downward wheel events and page movement on GNOME Shell 50.1 Wayland with `python3 crates/desktop/tests/manual/scroll.py` after `cargo build`.
+- [x] 3.1.1 Preserve all three wheel notches on the first scroll in Chrome. Verified 0 → 360 → 0 with `node crates/desktop/tests/manual/chrome.mjs` on native Wayland and XWayland. Checked Electron on both backends, Firefox, GTK4, Qt, VTE and LibreOffice Writer on GNOME 50.1.
 - [x] 3.2 Mic + VAD gate + Moonshine English streaming, final transcript in the pause; verify the 6 English clips transcribe exactly
 - [x] 3.2.1 Move Moonshine to a bounded decoder thread, test stalled decode and overflow, and measure paced English finals against the synchronous baseline
 - [ ] 3.3 Route "scroll down"/"scroll up" to the portal scroll; verify end-to-end on the owner's machine under 400 ms from end of speech (timeline output recorded in the PR)

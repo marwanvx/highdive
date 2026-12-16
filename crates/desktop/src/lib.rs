@@ -2,7 +2,9 @@
 
 use ashpd::desktop::{
     PersistMode, Session,
-    remote_desktop::{Axis, DeviceType, RemoteDesktop, SelectDevicesOptions},
+    remote_desktop::{
+        Axis, DeviceType, NotifyPointerAxisOptions, RemoteDesktop, SelectDevicesOptions,
+    },
 };
 use std::{
     env, fs,
@@ -102,6 +104,19 @@ impl Desktop {
 
     /// Wheel steps, positive to the right and down.
     pub async fn scroll(&self, dx: i32, dy: i32) -> ashpd::Result<()> {
+        if dx == 0 && dy == 0 {
+            return Ok(());
+        }
+        // Fresh XWayland Chrome windows lose the first notch on GNOME 50.1.
+        // Establish the axis baseline without moving the pointer or scrolling.
+        self.portal
+            .notify_pointer_axis(
+                &self.session,
+                0.0,
+                0.0,
+                NotifyPointerAxisOptions::default().set_finish(true),
+            )
+            .await?;
         for (axis, steps) in [(Axis::Horizontal, dx), (Axis::Vertical, dy)] {
             if steps != 0 {
                 self.portal
