@@ -7,6 +7,7 @@ use ashpd::desktop::{
 use std::{
     env, fs,
     io::{self, Write},
+    os::unix::fs::{DirBuilderExt, PermissionsExt},
     path::PathBuf,
 };
 use tempfile::NamedTempFile;
@@ -21,6 +22,19 @@ impl TokenStore {
             .or_else(|| env::home_dir().map(|home| home.join(".local/state")))
             .ok_or_else(|| io::Error::other("cannot locate highdive state directory"))?;
         Ok(Self(state.join("highdive")))
+    }
+
+    fn prepare(&self) -> io::Result<()> {
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&self.0)?;
+        if !self.0.symlink_metadata()?.is_dir() {
+            return Err(io::Error::other(
+                "expected a private highdive state directory",
+            ));
+        }
+        fs::set_permissions(&self.0, fs::Permissions::from_mode(0o700))
     }
 
     fn path(&self) -> PathBuf {
@@ -43,7 +57,6 @@ impl TokenStore {
                 result => result,
             };
         };
-        fs::create_dir_all(&self.0)?;
         let mut file = NamedTempFile::new_in(&self.0)?;
         file.write_all(token.as_bytes())?;
         file.persist(self.path())?;
@@ -56,9 +69,20 @@ pub struct Desktop {
     session: Session<RemoteDesktop>,
 }
 
+fn require_pointer(devices: DeviceType) -> io::Result<()> {
+    if !devices.contains(DeviceType::POINTER) {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "RemoteDesktop did not grant pointer access",
+        ));
+    }
+    Ok(())
+}
+
 impl Desktop {
     pub async fn start() -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
         let store = TokenStore::from_env()?;
+        store.prepare()?;
         let token = store.load()?;
         let portal = RemoteDesktop::new().await?;
         let session = portal.create_session(Default::default()).await?;
@@ -72,6 +96,7 @@ impl Desktop {
             .await?
             .response()?;
         store.replace(grant.restore_token())?;
+        require_pointer(grant.devices())?;
         Ok(Self { portal, session })
     }
 
@@ -95,12 +120,46 @@ impl Desktop {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn keyboard_only_grant_cannot_scroll() {
+        assert_eq!(
+            require_pointer(DeviceType::KEYBOARD).unwrap_err().kind(),
+            io::ErrorKind::PermissionDenied
+        );
+        require_pointer(DeviceType::POINTER).unwrap();
+    }
+
+    #[test]
+    fn does_not_chmod_a_symlink_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = TokenStore(dir.path().join("highdive"));
+        std::os::unix::fs::symlink(dir.path(), &store.0).unwrap();
+        assert!(store.prepare().is_err());
+    }
+
+    #[test]
+    fn creates_and_repairs_private_state_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = TokenStore(dir.path().join("highdive"));
+        store.prepare().unwrap();
+        assert_eq!(
+            store.0.metadata().unwrap().permissions().mode() & 0o7777,
+            0o700
+        );
+        fs::set_permissions(&store.0, fs::Permissions::from_mode(0o775)).unwrap();
+        store.prepare().unwrap();
+        assert_eq!(
+            store.0.metadata().unwrap().permissions().mode() & 0o7777,
+            0o700
+        );
+    }
 
     #[test]
     fn rotates_private_restore_token() {
         let dir = tempfile::tempdir().unwrap();
         let store = TokenStore(dir.path().join("highdive"));
+        store.prepare().unwrap();
         assert_eq!(store.load().unwrap(), None);
         for token in ["long-first-token", "new"] {
             store.replace(Some(token)).unwrap();
