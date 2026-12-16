@@ -2,7 +2,7 @@
 
 ## Why
 
-A named click or a shortcut can send the same message as a planner tool. Authorization must cover all three before command coverage grows.
+A reflex, a click by element id and a keyboard shortcut can send the same message as any other agent tool. One authorization must cover every tool before the toolset grows.
 
 ## What Changes
 

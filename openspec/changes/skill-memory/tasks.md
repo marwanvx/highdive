@@ -1,5 +1,7 @@
 # Tasks
 
+Later, after beta. Not part of v1.
+
 ## 1. Store and match
 
 - [ ] 1.1 Skill format + local store (save, list, rename, delete); verify round-trip tests and inspect disk for leaked labels, arguments and transcripts

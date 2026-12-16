@@ -7,7 +7,7 @@ Installation and first-run problems are the most reported pain across clones (fr
 ## What Changes
 
 - AppImage and tarball for x86-64 (no-AVX2 safe), plus an install script that verifies checksums.
-- Accessible local-only wizard with resumable models and ChatGPT as the recommended optional planner.
+- Accessible wizard with resumable models and an engine choice (the user's Codex by default, or BYOK). Nothing is shared before consent.
 - Signed updates with rollback, key rotation and downgrade protection.
 - Previewable local crash reports, zero automatic telemetry and a published Linux test matrix.
 

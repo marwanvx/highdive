@@ -16,7 +16,7 @@ speech processing (`highdive-voice`), and benchmarks (`highdive-bench`).
 | serde | 1.0.230 | Derive typed config defaults and serialization | Manual table conversion |
 | toml | 1.2.3 | Read and write the settings file | toml_edit |
 | rustix | 1.1.6 | Peer UID checks and monotonic EIS timestamps | nix |
-| x11rb | 0.14.0 | Local X11 MIT-SHM frame capture and XTEST input | libX11 with Xext and Xtst |
+| x11rb | 0.14.0 | Local X11 MIT-SHM frame capture, XTEST input and focus, stacking and shape reads for the frame filter | libX11 with Xext and Xtst |
 | serde_json | 1.0.157 | Decode JSON control requests | json crate |
 | ashpd | 0.14.3 | RemoteDesktop grants, combined ScreenCast and EIS connection | Direct zbus calls |
 | reis | 0.7.1 | Rust EIS sender and device lifecycle | libei via FFI |
@@ -311,8 +311,8 @@ methods are private and dispatch consumes a single-use authorization.
 Only focused page navigation and pointer wheel steps have live adapters.
 
 Future callers submit a normalized action within an existing task. Derive
-scope from trusted user intent only. Never let a screen label, model, alias
-or workflow create scope or approve its own preview. The trusted prompt
+scope from trusted user intent only. Never let a screen label, the model
+or a saved tool sequence create scope or approve its own preview. The trusted prompt
 handler must return the current preview on explicit approval and submit
 a freshly resolved action. Any intervening attempt consumes approval.
 Credential and payment handoff pauses the task. The caller must suspend
@@ -348,6 +348,30 @@ a local PipeWire node. After warmup, the test measures 20 paint requests until
 the matching centre pixel arrives. This exercises the SHM path independently
 of GNOME portal permissions and GPU import.
 
+## Frames for models
+
+`ScreenStream::capture_for_model` is the only path from raw frames to a model. It asks a provider
+for a `Scene` (trusted global logical coordinates) before and after the capture and refuses the
+frame if the scene changed, the stream broke or the frame is stale. `Scene::filter` crops to the
+focused window, then zeroes Highdive's published UI rectangles, notifications, AT-SPI password
+fields and windows stacked above the focus. It returns packed BGR with no coordinates or IDs. Any
+malformed, missing or ambiguous geometry is an error, never a full-screen fallback.
+
+- `Transform::from_portal` maps a stream's logical rectangle and rotation to pixels. Portal
+  metadata describes the monitor, never the focused window.
+- `filter::x11::snapshot` reads focus, stacking and geometry from a native X11 connection and
+  refuses shaped, 32-bit or unmapped focus windows. XWayland cannot see Wayland surfaces.
+- `filter::accessibility::add_masks` asks AT-SPI for password and notification extents and fails
+  on a lost bus, a foreign sender, an unexpected role or a full result page.
+- GNOME Wayland geometry arrives later from the Shell extension. Until then a GNOME provider has
+  no `Scene` and sharing stays blocked.
+
+The X11 fixtures (overlay, notification, password field, unrelated windows) need `xvfb`:
+
+```sh
+taskset -c 0-2,4-6 cargo test -p highdive-desktop --lib filter::x11 -- --ignored
+```
+
 ## Focused voice scrolling on Linux
 
 Run `HIGHDIVE_MOONSHINE_EN=tiny highdive debug voice-commands` to listen until
@@ -377,11 +401,19 @@ On an i7-2600 with Tiny, a GTK4 key controller received en0 at about
 345 ms and synthesized “scroll up” at 347 ms. These estimates align the
 portal timestamp with the monotonic time the test read the CLI output.
 
-## Public beta requirements
+## Agent and tools
 
-The config example describes the current daemon. Its `codex` string grants no planner authorization. The [release plan](../openspec/ROADMAP.md) requires local-only setup and independent Highdive consent for any ChatGPT plan access. See [provider retention](PRIVACY.md).
+Highdive is an AI agent with a safe toolset. The model decides what every request means. Code supplies
+the tools (see the screen, element map, pointer, keyboard, scroll, open app/URL/file/folder, window switch,
+clipboard, volume and media, wait for change, read text, ask the user, done) and runs them quickly and safely. Only stop, cancel,
+pause and a few offline controls are local reflexes. The catalogue is in
+[agent-loop](../openspec/changes/agent-loop/design.md).
 
-All action sources must use one policy before desktop input or direct system calls. Release benchmarks must inject paced audio into that same path and verify effects. Recorded finals and simulated wheel events cover isolated regression checks only.
+The config example describes the current daemon. Its `codex` string grants no authorization to share anything.
+The [release plan](../openspec/ROADMAP.md) requires independent Highdive consent before any request reaches an engine, and the default
+engine is the user's Codex through its app-server with shell, MCP and file-write disabled. See [provider retention](PRIVACY.md).
+
+All tools and reflexes must use one policy before desktop input or direct system calls. Release benchmarks must inject paced audio into that same path and verify effects. Recorded finals and simulated wheel events cover isolated regression checks only.
 
 ## Linux desktop adapters
 

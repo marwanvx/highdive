@@ -7,7 +7,7 @@
 
 ## 2. First run
 
-- [ ] 2.1 Verify account-free local voice and commands after skipping ChatGPT and BYOK. Test push-to-talk, model override, plan consent and retention notices
+- [ ] 2.1 Verify account-free local voice and reflexes after skipping ChatGPT and BYOK. Test push-to-talk, model override, plan consent and retention notices
 - [ ] 2.2 Resumable, verified model downloads with progress; verify an interrupted download resumes (simulated drop)
 
 ## 3. Updates
