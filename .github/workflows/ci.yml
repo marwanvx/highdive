@@ -8,10 +8,17 @@ on:
 permissions:
   contents: read
 
+env:
+  CARGO_INCREMENTAL: 0
+
 jobs:
   ubuntu:
     name: Ubuntu
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    env:
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CXX: ccache g++
+      PACKAGES: libasound2-dev qt6-base-dev qt6-declarative-dev ccache
     outputs:
       docs_only: ${{ steps.paths.outputs.docs_only }}
     steps:
@@ -31,25 +38,49 @@ jobs:
             echo "docs_only=true" >> "$GITHUB_OUTPUT"
           fi
 
+      - &apt-cache
+        name: Cache apt archives
+        if: steps.paths.outputs.docs_only != 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/apt-archives/*.deb
+          key: apt-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('.github/workflows/ci.yml') }}
+
+      - &install
+        name: Install build dependencies
+        if: steps.paths.outputs.docs_only != 'true'
+        run: |
+          mkdir -p ~/apt-archives/partial
+          sudo apt-get update
+          sudo apt-get -o Dir::Cache::archives="$HOME/apt-archives" install -y --no-install-recommends $PACKAGES
+
       - &cargo-cache
-        name: Cache Cargo downloads
+        name: Cache Cargo downloads and build output
         if: steps.paths.outputs.docs_only != 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
-            ~/.cargo/registry
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
             ~/.cargo/git
-          key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock') }}
+            target
+          key: ${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', '**/Cargo.toml', '.github/workflows/ci.yml') }}
 
-      - name: Check workspace
+      - name: Check formatting
         if: steps.paths.outputs.docs_only != 'true'
         run: |
-          sudo apt-get update
-          sudo apt-get install -y pkg-config libasound2-dev qt6-base-dev qt6-declarative-dev
           rustup component add rustfmt clippy
           cargo fmt --check
-          cargo clippy --locked --all-targets -- -D warnings
+
+      - name: Clippy
+        if: steps.paths.outputs.docs_only != 'true'
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      - name: Test workspace
+        if: steps.paths.outputs.docs_only != 'true'
+        run: |
           cargo test --locked
+          ccache --show-stats
 
       - name: Check model-free replay latency
         if: steps.paths.outputs.docs_only != 'true'
@@ -72,14 +103,15 @@ jobs:
     if: needs.ubuntu.outputs.docs_only != 'true'
     # The latest runner’s glibc requires x86-64-v3 before main can run.
     runs-on: ubuntu-24.04
+    env:
+      PACKAGES: libasound2-dev qemu-user
     steps:
       - *checkout
+      - *apt-cache
+      - *install
       - *cargo-cache
       - name: Build release
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y pkg-config libasound2-dev qemu-user
-          cargo build --locked --release -p highdive-cli
+        run: cargo build --locked --release -p highdive-cli
       - name: Start without AVX2
         run: |
           qemu-x86_64 -cpu SandyBridge target/release/highdive --version
