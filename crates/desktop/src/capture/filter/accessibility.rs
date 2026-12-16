@@ -235,6 +235,7 @@ mod fake_bus {
             overlays: vec![],
             notifications: vec![],
             passwords: vec![],
+            marks: vec![],
             occluders: vec![],
         }
     }

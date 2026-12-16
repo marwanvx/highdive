@@ -7,6 +7,42 @@ use highdive_desktop::Desktop;
 use highdive_voice::{Final, Result};
 use std::path::Path;
 
+/// Per-window element counts; with `list` also role, rectangle and name of every element, to stdout only.
+#[tokio::main(flavor = "current_thread")]
+pub async fn elements(list: bool) -> Result<()> {
+    for row in highdive_desktop::elements::survey::survey().await? {
+        let focus = if row.focused { "*" } else { " " };
+        let ms = row.took.as_secs_f64() * 1000.;
+        match row.outcome {
+            Ok((found, complete)) => {
+                let mut roles = std::collections::BTreeMap::new();
+                for e in &found {
+                    *roles.entry(e.role).or_insert(0) += 1;
+                }
+                let roles: Vec<_> = roles.iter().map(|(r, n)| format!("{r}={n}")).collect();
+                let partial = if complete { "" } else { " partial" };
+                println!(
+                    "{focus} {:<20} elements={} {} {ms:.0}ms{partial}",
+                    row.app,
+                    found.len(),
+                    roles.join(" ")
+                );
+                if list {
+                    for e in found {
+                        let r = e.rect;
+                        println!(
+                            "    {} {},{} {}x{} {:?}",
+                            e.role, r.x, r.y, r.width, r.height, e.name
+                        );
+                    }
+                }
+            }
+            Err(why) => println!("{focus} {:<20} none ({why}) {ms:.0}ms", row.app),
+        }
+    }
+    Ok(())
+}
+
 pub fn run(path: Option<&Path>) -> Result<()> {
     let mut engine = super::recognizer()?;
     let runtime = tokio::runtime::Builder::new_current_thread()

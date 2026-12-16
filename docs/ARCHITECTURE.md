@@ -21,13 +21,13 @@ speech processing (`highdive-voice`), and benchmarks (`highdive-bench`).
 | serde_json | 1.0.157 | Decode JSON control requests | json crate |
 | ashpd | 0.14.3 | RemoteDesktop grants, combined ScreenCast and EIS connection | Direct zbus calls |
 | reis | 0.7.1 | Rust EIS sender and device lifecycle | libei via FFI |
-| futures-util | 0.3.34 | Poll the reis event stream | Manual Stream polling |
+| futures-util | 0.3.34 | Poll the reis event stream; run the AT-SPI element queries concurrently under one deadline | Manual Stream polling |
 | pipewire | 0.10.1 | Read raw ScreenCast buffers and SPA timestamps | GStreamer pipewiresrc |
 | libc | 0.2.191 | Monotonic time, DMA-BUF mapping and CPU synchronization | rustix |
 | PipeWire (Linux) | 1.6.2 locally, ≥0.3.65 | Portal video transport | GStreamer |
 | libclang (build) | 21 locally | Generate SPA and PipeWire bindings | Pre-generated bindings |
 | Xvfb + libX11 (manual test) | 21.1.22 + 1.8.13 | Read a throwaway colour window without a desktop grant | Headless compositor |
-| zbus | 6.6.0 | Check AT-SPI terminal focus without reading text | libatspi |
+| zbus | 6.6.0 | Check AT-SPI terminal focus without reading text; walk AT-SPI for the element map (the `atspi` crate pins zbus 5 on async-io, a second D-Bus stack) | atspi 0.30 |
 | Node.js (manual test only) | 24.21.0 | Read Chrome scroll offsets through DevTools with built-in WebSocket | Playwright |
 | PyGObject + GTK (manual test only) | 3.56.2 + 4.22.4 | Observe Wayland wheel events and actual page movement | Manual browser check |
 | cpal | 0.18.2 | Capture default microphone audio | PipeWire directly |
@@ -307,6 +307,46 @@ malformed, missing or ambiguous geometry is an error, never a full-screen fallba
   and the notification banner. It fails on an open overview, a translucent or missing/ambiguous focus,
   or a portal monitor the Shell does not report. Per-pixel alpha is not reported, so a translucent
   terminal can still show what is behind it.
+
+### Element map
+
+`elements::atspi` lists the visible interactive controls (button, link, text box, checkbox, radio,
+combo box, menu item, tab, slider, spin button, list and tree item; never password fields) of one
+window as role, name (control characters removed, 100 characters, untrusted) and a rectangle in global
+logical pixels, at most 150, inside an 80 ms time box that returns what arrived and reports
+`partial`. Where a toolkit has `Collection` (Chrome, Electron, ATK) one `GetMatches` returns the
+showing candidates; elsewhere (GTK4, Qt) a breadth-first walk prunes hidden subtrees. Chrome scans its
+whole tree when fewer objects match than the count, about 100 ms on a 5000-control page, so the count
+is 60 and a big page gives its first 60 visible controls in 40 ms.
+
+Positions are always asked in AT-SPI window coordinates (GTK4 reports 0,0 for screen coordinates and
+Wayland clients cannot know theirs). The window-system origin is added once: the client rect from
+`Shell::toplevels` (GNOME extension) or `filter::x11::toplevels` (X11, `_NET_WM_PID` for the process).
+The accessible window is the one of the same process whose size equals the client or frame size within
+3 px; several candidates are told apart by the toolkit's screen origin, then by the active state of
+the focused window, and a tie or a size mismatch yields no map (vision fallback) rather than a guess.
+
+`highdive debug elements [--list]` walks every open window and prints per-window counts by role, time
+and `partial`; `--list` also prints role, rectangle and name to stdout. Nothing is written to disk.
+`tests/manual/elements.mjs` is the verification: on a private Xvfb, AT-SPI bus and Chrome profile
+(`--force-renderer-accessibility`, a `data:` page) plus a GTK4 window moved to a known position it
+checks button, link and input are within 3 px of DevTools and the known layout, and that a password field is absent:
+
+```sh
+cargo build -p highdive-cli && dbus-run-session -- node crates/desktop/tests/manual/elements.mjs
+```
+
+### Element ids and marks
+
+`elements::Elements` is what the agent's tools sit on. `list()` is the `elements` tool (id, role, name,
+rect; ids are 1..n); `click(id)` and `type_text(id, text)` return the `InputEvent`s (move to the centre,
+click, text) for the executor, which still authorizes each one; password fields are never in the map.
+Ids belong to one version of the map. `replace()` starts a new version only when the elements differ
+(rotation, hotplug, a moved or scrolled window, a new page), and every id is then refused as `Stale`
+until the model is shown the new version by `list()` or by a frame with its marks. `marks()` fills
+`Scene::marks`; `Scene::filter` draws red boxes with numbers on the model's cropped copy, before the
+privacy masks (a mark never survives over a masked area) and never on the raw frame. The tool registry
+itself arrives with agent-loop; this is the part it calls.
 
 ### GNOME Shell extension
 
