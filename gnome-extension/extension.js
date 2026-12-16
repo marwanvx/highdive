@@ -6,7 +6,7 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
-import {IFACE, PATH, TRUSTED_NAME, XML, isTrusted, snapshot} from './windows.js';
+import {IFACE, PATH, TRUSTED_NAME, XML, find, isTrusted, listing, snapshot} from './windows.js';
 
 const DEBOUNCE_MS = 30;
 
@@ -103,7 +103,34 @@ export default class HighdiveWindows extends Extension {
         }).catch(e => invocation.return_dbus_error('org.freedesktop.DBus.Error.Failed', String(e)));
     }
 
+    WindowsAsync(_params, invocation) {
+        this._trusted(invocation, () => invocation.return_value(new GLib.Variant('(a(tss))', [listing(global.display)])));
+    }
+
+    ActivateAsync([id], invocation) {
+        this._trusted(invocation, () => {
+            const w = find(global.display, id);
+            if (!w) {
+                invocation.return_dbus_error('org.freedesktop.DBus.Error.Failed', 'no such window');
+                return;
+            }
+            Main.activateWindow(w);
+            invocation.return_value(null);
+        });
+    }
+
+    _trusted(invocation, run) {
+        const sender = invocation.get_sender();
+        this._owner().then(owner => {
+            if (!isTrusted(sender, owner)) {
+                invocation.return_dbus_error('org.freedesktop.DBus.Error.AccessDenied', `only the owner of ${TRUSTED_NAME} may call`);
+                return;
+            }
+            run();
+        }).catch(e => invocation.return_dbus_error('org.freedesktop.DBus.Error.Failed', String(e)));
+    }
+
     get Version() {
-        return 1;
+        return 2;
     }
 }

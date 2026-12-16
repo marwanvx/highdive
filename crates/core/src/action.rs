@@ -79,6 +79,37 @@ impl std::fmt::Debug for Text {
     }
 }
 
+/// What a launch opens, already resolved, so the prompt shows what really starts.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Open {
+    /// An installed application: its display name and desktop entry file.
+    App { name: String, entry: String },
+    /// An http, https or mailto address.
+    Url(String),
+    /// An existing, non-executable file by absolute path.
+    File(String),
+    /// An existing folder by absolute path.
+    Folder(String),
+}
+
+/// Window focus, system volume and media playback: small, undoable and never a command line.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Control {
+    /// Raise and focus one window the window system listed.
+    Focus {
+        app: String,
+        id: u64,
+    },
+    VolumeUp,
+    VolumeDown,
+    /// Percent of the maximum, 0 to 100.
+    VolumeSet(u8),
+    ToggleMute,
+    PlayPause,
+    Next,
+    Previous,
+}
+
 #[derive(Clone, PartialEq)]
 pub enum Effect {
     /// Read the screen. Nothing changes, but a paused or out-of-scope task still cannot look.
@@ -95,6 +126,9 @@ pub enum Effect {
     Payment,
     Shell,
     Unknown,
+    /// Start an app or hand a URL, file or folder to its default app. Never a command line.
+    Open(Open),
+    Control(Control),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -121,6 +155,8 @@ impl Action {
             Effect::Commit { .. } => Risk::Irreversible,
             Effect::Credentials | Effect::Payment => Risk::Manual,
             Effect::Shell | Effect::Unknown => Risk::Forbidden,
+            Effect::Open(_) => Risk::Irreversible,
+            Effect::Control(_) => Risk::Reversible,
         }
     }
 }
@@ -214,6 +250,8 @@ impl Executor {
             },
             (Effect::Observe, Effect::Observe) => true,
             (Effect::Scroll(a), Effect::Scroll(b)) => a == b,
+            (Effect::Open(a), Effect::Open(b)) => a == b,
+            (Effect::Control(a), Effect::Control(b)) => a == b,
             (
                 Effect::Commit {
                     operation,

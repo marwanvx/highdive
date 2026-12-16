@@ -2,7 +2,7 @@
 //! GNOME refuses `org.gnome.Shell.Introspect.GetWindows` to normal clients, so the
 //! extension answers only the process that owns [`BUS_NAME`]; [`Shell::connect`] takes it.
 use super::{Rect, Scene, Transform, uncertain};
-use crate::elements::Toplevel;
+use crate::{elements::Toplevel, windows};
 use std::io;
 use zbus::Connection;
 
@@ -49,6 +49,37 @@ impl Shell {
     /// `transform` comes from the portal stream; `overlays` are Highdive's own rectangles.
     pub async fn snapshot(&self, transform: Transform, overlays: Vec<Rect>) -> io::Result<Scene> {
         scene(self.reply().await?, transform, overlays)
+    }
+
+    /// Every window of every workspace, most recently used first, for switching.
+    pub async fn windows(&self) -> io::Result<Vec<windows::Window>> {
+        let rows: Vec<(u64, String, String)> = self
+            .0
+            .call_method(Some("org.gnome.Shell"), PATH, Some(IFACE), "Windows", &())
+            .await
+            .map_err(io::Error::other)?
+            .body()
+            .deserialize()
+            .map_err(io::Error::other)?;
+        Ok(rows
+            .into_iter()
+            .map(|(id, app, title)| windows::Window { id, app, title })
+            .collect())
+    }
+
+    /// Raise and focus a window the extension listed; the Shell does the workspace switch.
+    pub async fn activate(&self, id: u64) -> io::Result<()> {
+        self.0
+            .call_method(
+                Some("org.gnome.Shell"),
+                PATH,
+                Some(IFACE),
+                "Activate",
+                &(id,),
+            )
+            .await
+            .map(drop)
+            .map_err(io::Error::other)
     }
 
     /// Every visible window, bottom to top, for the element map.
@@ -120,6 +151,18 @@ mod tests {
     impl Fake {
         fn snapshot(&self) -> Reply {
             self.0.clone()
+        }
+
+        fn windows(&self) -> Vec<(u64, String, String)> {
+            vec![(5, "firefox".into(), "Inbox".into())]
+        }
+
+        fn activate(&self, id: u64) -> zbus::fdo::Result<()> {
+            if id == 5 {
+                Ok(())
+            } else {
+                Err(zbus::fdo::Error::Failed("no such window".into()))
+            }
         }
     }
 
@@ -220,6 +263,22 @@ mod tests {
                 .await
                 .is_err()
         );
+    }
+
+    #[tokio::test]
+    async fn windows_are_listed_and_only_a_listed_one_activates() {
+        let shell = client(reply()).await;
+        let listed = shell.windows().await.unwrap();
+        assert_eq!(
+            listed,
+            [windows::Window {
+                id: 5,
+                app: "firefox".into(),
+                title: "Inbox".into()
+            }]
+        );
+        shell.activate(5).await.unwrap();
+        assert!(shell.activate(6).await.is_err());
     }
 
     /// Needs the nested Shell with the extension; see docs/ARCHITECTURE.md. Never run in the live session.

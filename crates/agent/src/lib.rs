@@ -1,12 +1,20 @@
 //! The agent: fixed tools for a model to call, and the engines that call them.
+// The runtime needs a desktop backend, which only exists on Linux.
+#[cfg(target_os = "linux")]
+pub mod control;
+#[cfg(target_os = "linux")]
 pub mod desktop;
 pub mod engine;
 #[cfg(all(test, target_os = "linux"))]
 mod fake;
 pub mod image;
 #[cfg(target_os = "linux")]
+pub mod open;
+#[cfg(target_os = "linux")]
 pub mod portal;
+#[cfg(target_os = "linux")]
 pub mod run;
+#[cfg(target_os = "linux")]
 pub mod stream;
 pub mod tools;
 #[cfg(target_os = "linux")]

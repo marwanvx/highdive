@@ -33,6 +33,77 @@ fn preview(executor: &mut Executor, action: &Action) -> Preview {
 }
 
 #[test]
+fn opening_needs_the_exact_target_and_one_confirmation() {
+    let open = |url: &str| Effect::Open(Open::Url(url.into()));
+    let action = |effect| Action {
+        source: Source::Planner,
+        target: Target::Focused,
+        effect,
+    };
+    let mut executor = Executor::new(Target::Focused, open("https://youtube.com"));
+    let ask = preview(&mut executor, &action(open("https://youtube.com")));
+    executor.approve(ask);
+    assert!(
+        executor
+            .execute(action(open("https://youtube.com")), |_| ())
+            .is_ok()
+    );
+    // Another address, or any other effect, is outside the scope the user's request set.
+    let mut executor = Executor::new(Target::Focused, open("https://youtube.com"));
+    assert!(matches!(
+        blocked(&mut executor, action(open("https://evil.example"))),
+        Blocked::Deny
+    ));
+    assert!(matches!(
+        blocked(&mut executor, action(Effect::Scroll(Scroll::Down))),
+        Blocked::Deny
+    ));
+}
+
+#[test]
+fn controls_run_without_a_prompt_but_only_the_scoped_one() {
+    let action = |c: Control| Action {
+        source: Source::Planner,
+        target: Target::Focused,
+        effect: Effect::Control(c),
+    };
+    let mut executor = Executor::new(Target::Focused, Effect::Control(Control::VolumeDown));
+    assert!(
+        executor
+            .execute(action(Control::VolumeDown), |_| ())
+            .is_ok()
+    );
+    for other in [
+        Control::VolumeUp,
+        Control::VolumeSet(100),
+        Control::ToggleMute,
+        Control::Next,
+    ] {
+        assert!(matches!(
+            blocked(&mut executor, action(other)),
+            Blocked::Deny
+        ));
+    }
+    let mut executor = Executor::new(
+        Target::Focused,
+        Effect::Control(Control::Focus {
+            app: "a".into(),
+            id: 1,
+        }),
+    );
+    assert!(matches!(
+        blocked(
+            &mut executor,
+            action(Control::Focus {
+                app: "a".into(),
+                id: 2
+            })
+        ),
+        Blocked::Deny
+    ));
+}
+
+#[test]
 fn same_policy_for_every_source() {
     for source in SOURCES {
         let action = Action {

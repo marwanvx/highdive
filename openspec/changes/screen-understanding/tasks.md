@@ -8,7 +8,7 @@
 
 ## 2. Using the map
 
-- [x] 2.1 Set-of-marks rendering on model frames and the element-id tools (list, click, type, read text); verify a test where "click #7" hits element 7's centre. `Elements::{list, click, type_text, marks}` and `Scene::marks`; tests: click #7 is the centre of element 7, ids go stale after a map change until shown again, marks only on the model copy and under the masks. The tool registry (agent-loop) and `read_text` (agent-loop 2.5) are not wired yet
+- [x] 2.1 Set-of-marks rendering on model frames and the element-id tools (list, click, type, read text); verify a test where "click #7" hits element 7's centre. `Elements::{list, click, type_text, marks}` and `Scene::marks`; tests: click #7 is the centre of element 7, ids go stale after a map change until shown again, marks only on the model copy and under the masks. The agent registry wires them: `elements`, and `click`, `move`, `scroll` and `type_text` by element number (the map is re-read on every use, so a changed window rejects the id), numbers drawn on Portal frames (X11 frames stay unnumbered); `read_text` (agent-loop 2.5) is not wired yet
 - [ ] 2.2 Test bilingual ambiguity prompts, unique Send confirmation, hostile labels, masked fields and stale marks after hotplug across all targeting modes
 - [ ] 2.3 Vision fallback with timeline mode tag; verify a window with no elements records "vision"
 
