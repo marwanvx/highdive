@@ -95,7 +95,17 @@ Run `cargo test -p highdive-voice --release bilingual_commands -- --nocapture`
 with both models installed. Google TTS smoke clips on the i7-2600 scored
 6/6 English Medium and 4/6 Arabic Tiny before keyterms. Exact comparisons
 ignore case, ASCII punctuation and Arabic vowel marks including shadda.
-The Egyptian scroll and tab commands are ar0 and ar2.
+The Egyptian scroll and tab commands are ar0 and ar2. With keyterms,
+manual and auto scored 6/6 in each language. The separate `paced_egyptian_commands`
+test (run with `--ignored --nocapture`) also matched both clips.
+
+Moonshine receives built-in action phrases plus up to 256 distinct app names
+from visible XDG application entries. Arabic Tiny has no byte fallback, so
+only Arabic-script names are used there. The 200 ms internal Arabic VAD
+window keeps the tab phrase together. Arabic boost 6 and English boost 2
+were tuned on these synthetic clips. Strong bias may introduce words on
+other speech. These smoke scores do not estimate speaker-independent
+accuracy. The hints are in memory only and grant no routing privileges.
 
 
 Linux builds need pkg-config and libasound2-dev. Run in the desktop session
@@ -179,6 +189,10 @@ en0 or ar1 runs per model gave the following wall times. Whisper Base
 | AR Tiny | 880–1052 ms | 0.10–0.12 ms |
 | EN Medium | 2.53–2.60 s | 0.10–1.05 ms |
 | Whisper Base EN | 118–132 s | <0.1 ms |
+
+With keyterms enabled, two more stressed runs per installed Moonshine
+model showed at most 1.99 ms excess (Arabic Tiny). The three Moonshine
+models ran the same en0 or ar1 fixture as above.
 
 ## Request timing
 

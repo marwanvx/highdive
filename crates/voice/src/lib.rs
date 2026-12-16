@@ -1,3 +1,4 @@
+mod keyterms;
 mod mic;
 mod moonshine;
 mod whisper;

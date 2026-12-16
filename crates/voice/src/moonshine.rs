@@ -144,9 +144,14 @@ impl Moonshine {
             // The default half-second VAD and update windows outlast our pause.
             // Keep streaming the encoder but decode text only for completed lines.
             let rate = if arabic { c"13.0" } else { c"6.5" };
+            let terms = crate::keyterms::collect(arabic)?;
+            let boost = if arabic { c"6.0" } else { c"2.0" };
+            let window = if arabic { c"0.20" } else { c"0.10" };
             let opts = [
+                [c"keyterms".as_ptr(), terms.as_ptr()],
+                [c"keyterm_boost".as_ptr(), boost.as_ptr()],
                 [c"max_tokens_per_second".as_ptr(), rate.as_ptr()],
-                [c"vad_window_duration".as_ptr(), c"0.10".as_ptr()],
+                [c"vad_window_duration".as_ptr(), window.as_ptr()],
                 [c"transcription_interval".as_ptr(), c"0.12".as_ptr()],
                 [c"decode_incomplete_lines".as_ptr(), c"false".as_ptr()],
             ];

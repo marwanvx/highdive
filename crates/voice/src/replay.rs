@@ -201,15 +201,17 @@ const ARABIC: [&str; 6] = [
 
 #[test]
 fn bilingual_commands() {
-    for lang in ["en", "ar"] {
-        if !Recognizer::installed(lang).unwrap() {
-            eprintln!("missing {lang}");
-            return;
-        }
+    if !Recognizer::installed("ar").unwrap() {
+        eprintln!("missing Arabic model or library");
+        return;
     }
     for language in ["ar", "auto"] {
+        if language == "auto" && !Recognizer::installed("en").unwrap() {
+            eprintln!("missing English model");
+            continue;
+        }
         let mut engine = Recognizer::load(language).unwrap();
-        for (prefix, expected, min) in [("ar", ARABIC, 4), ("en", COMMANDS, 6)] {
+        for (prefix, expected) in [("ar", ARABIC), ("en", COMMANDS)] {
             if language == "ar" && prefix == "en" {
                 continue;
             }
@@ -224,7 +226,7 @@ fn bilingual_commands() {
                 score += usize::from(got == *want);
             }
             eprintln!("{language}/{prefix} {score}/6");
-            assert!(score >= min);
+            assert_eq!(score, 6);
         }
     }
 }
@@ -306,6 +308,24 @@ fn loaded_finals() {
         }
     });
     test.join().unwrap();
+}
+
+#[test]
+#[ignore = "requires Arabic Tiny and real-time playback"]
+fn paced_egyptian_commands() {
+    let mut engine = Recognizer::load("ar").unwrap();
+    for i in [0, 2] {
+        let path = format!("tests/fixtures/ar{i}.wav");
+        let mut finals = Vec::new();
+        engine
+            .replay(Path::new(&path), |r| {
+                eprintln!("ar{i} {:?} {:.2?}", r.text, r.speech_end.elapsed());
+                finals.push(super::normalize(&r.text));
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(finals, [ARABIC[i]]);
+    }
 }
 
 #[test]
