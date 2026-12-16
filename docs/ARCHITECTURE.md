@@ -16,6 +16,7 @@ speech processing (`highdive-voice`), and benchmarks (`highdive-bench`).
 | rustix | 1.1.6 | Read the effective UID for peer checks | nix |
 | serde_json | 1.0.157 | Decode JSON control requests | json crate |
 | ashpd | 0.14.3 | Request persistent RemoteDesktop access and send discrete wheel events | Direct zbus calls |
+| PyGObject + GTK (manual test only) | 3.56.2 + 4.22.4 | Observe Wayland wheel events and actual page movement | Manual browser check |
 | cpal | 0.18.2 | Capture default microphone audio | PipeWire directly |
 | earshot | 2.0.0 | Detect speech boundaries on 16 kHz frames | WebRTC VAD |
 | hound | 3.5.1 | Read PCM WAV fixtures | wav_io |
