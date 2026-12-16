@@ -99,13 +99,16 @@ pub(crate) fn paths(arabic: bool, name: &str) -> Result<(PathBuf, PathBuf, u32)>
         .unwrap_or_else(|| {
             home.join(".local/share/highdive/moonshine/moonshine_voice/libmoonshine.so")
         });
+    let models = crate::models::root()?;
     if arabic {
-        return Ok((lib, home.join(".cache/moonshine_voice/download.moonshine.ai/model/tiny-streaming-ar/quantized_26_08_24"), TINY_STREAMING));
+        return Ok((
+            lib,
+            models.join("tiny-streaming-ar/quantized_26_08_24"),
+            TINY_STREAMING,
+        ));
     }
     let arch = english_model(name)?;
-    let model = home.join(format!(
-        ".cache/moonshine_voice/download.moonshine.ai/model/{name}-streaming-en/quantized_26_11_02"
-    ));
+    let model = models.join(format!("{name}-streaming-en/quantized_26_11_02"));
     Ok((lib, model, arch))
 }
 

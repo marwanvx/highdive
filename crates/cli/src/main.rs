@@ -77,6 +77,12 @@ fn main() -> ExitCode {
     let result: highdive_voice::Result<()> = match args.as_slice() {
         [cmd] if cmd == "bench" => highdive_bench::run(),
         [cmd, mode] if cmd == "bench" && mode == "replay" => highdive_bench::run(),
+        [cmd, mode] if cmd == "setup" && mode == "voice" => highdive_bench::recommend::run(),
+        [cmd, mode, action, model] if cmd == "setup" && mode == "voice" && action == "download" => {
+            let name = model.to_str().unwrap_or_default();
+            highdive_voice::models::download(name, |file| eprintln!("downloading {file}"))
+                .map(|n| println!("{n} file(s) downloaded and checked against their SHA-256"))
+        }
         #[cfg(target_os = "linux")]
         [cmd, mode] if cmd == "setup" && mode == "screen" => setup_screen(),
         #[cfg(target_os = "linux")]
@@ -115,7 +121,7 @@ fn main() -> ExitCode {
                 ""
             };
             eprintln!(
-                "Usage: highdive --version | bench [replay] | {linux}debug transcribe <wav> | debug listen"
+                "Usage: highdive --version | bench [replay] | setup voice [download tiny|medium|ar] | {linux}debug transcribe <wav> | debug listen"
             );
             return ExitCode::from(2);
         }

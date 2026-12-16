@@ -9,3 +9,10 @@ cpal = "0.18.2"
 earshot = "2.0.0"
 hound = "3.5.1"
 libloading = "0.9.1"
+sha2 = "0.11.3"
+# ring, not the default aws-lc-rs: no C++/cmake build and cheaper to compile.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+ureq = { version = "3.6.0", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
+
+[dev-dependencies]
+tempfile = "3.27.0"

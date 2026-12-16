@@ -189,6 +189,17 @@ mod tests {
     }
 
     #[test]
+    fn explicit_model_choice_is_never_replaced_by_a_recommendation() {
+        let home = tempfile::tempdir().unwrap();
+        fs::create_dir(home.path().join("highdive")).unwrap();
+        let file = home.path().join("highdive/config.toml");
+        for model in ["tiny", "small", "medium", "whisper"] {
+            fs::write(&file, format!("voice_model = '{model}'")).unwrap();
+            assert_eq!(load_from(home.path()).unwrap().voice_model, model);
+        }
+    }
+
+    #[test]
     fn negative_cap_names_field_and_range() {
         let err = Config::parse("daily_spend_cap_usd = -1")
             .unwrap_err()

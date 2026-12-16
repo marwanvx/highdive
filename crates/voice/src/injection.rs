@@ -314,3 +314,18 @@ fn a_minute_of_silence_makes_no_request() {
         }
     }
 }
+
+#[test]
+fn paced_tail_includes_the_silence_gate() {
+    // The reference gate is 21 quiet frames of 16 ms; a final cannot land sooner.
+    let (mut engine, _) = fake();
+    let mut tails = Vec::new();
+    engine
+        .replay_from(SPEECH, |result| {
+            tails.push(result.speech_end.elapsed());
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(tails.len(), 1);
+    assert!(tails[0] >= Duration::from_millis(336), "{:?}", tails[0]);
+}

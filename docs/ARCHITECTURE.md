@@ -32,6 +32,9 @@ speech processing (`highdive-voice`), and benchmarks (`highdive-bench`).
 | cpal | 0.18.2 | Capture default microphone audio | PipeWire directly |
 | earshot | 2.0.0 | Detect speech boundaries on 16 kHz frames | WebRTC VAD |
 | hound | 3.5.1 | Read PCM WAV fixtures | wav_io |
+| ureq | 3.6.0 | Blocking HTTPS download of model files with Range resume (no gzip, so offsets stay byte-exact) | reqwest, curl subprocess |
+| rustls | 0.23.49 | TLS for ureq with the ring provider, avoiding aws-lc-rs and its C++ build | native-tls, aws-lc-rs |
+| sha2 | 0.11.3 | Check each downloaded model file against its pinned SHA-256 | Hand-written hash |
 | libloading | 0.9.1 | Resolve the local Moonshine C ABI on demand | Link at build time |
 | Moonshine Voice | 0.1.6 (ABI 30000) | Local streaming English and Arabic transcription | whisper.cpp |
 | whisper.cpp (optional) | 1.8.2 | Local whisper-cli using libwhisper, in-memory WAV pipe | Moonshine streaming |
@@ -134,8 +137,29 @@ override takes precedence over the configured Moonshine size. All three
 settings use Tiny for Arabic. The models use the eight files from the corresponding Moonshine model directory
 (adapter, cross_kv, decoder_kv, encoder, frontend.model and frontend.weights
 in ORT format, streaming_config.json and tokenizer.bin).
-No model downloads happen at runtime. The English replay test skips if
-the library or model is absent.
+The daemon and the recognizer never download anything. `highdive setup voice download
+tiny|medium|ar` fetches the eight files of one model into that cache from
+`https://download.moonshine.ai/model/<dir>/<quantization>/<file>`. Each file goes to
+`<file>.part`, resumes with an HTTP `Range` request after any dropped connection (a
+server that ignores Range restarts the file, never appends at a wrong offset), is
+read at most to its pinned size, and is renamed into place only if its SHA-256
+matches `crates/voice/src/models.sha256`. A mismatch deletes the partial file. Three
+attempts without progress stop the download. The pins were hashed from the copies
+installed on the reference machine; no download was run against the real server, so
+its URL layout (the same as the cache layout) is unverified. Small has no pins and
+cannot be downloaded. The resume tests use a local server that cuts the connection
+mid-file. A stalled read times out after 30 s. The English replay test skips if the
+library or model is absent.
+
+`highdive setup voice` is the first-run benchmark. It replays the six English clips
+at microphone speed through every installed English model (one unmeasured warm-up
+clip first), then recommends the most accurate model whose p90 from speech end to
+final text, including the 336 ms gate, stays within `MODEL_TAIL_P90_MS` (1000 ms,
+`crates/bench/src/budgets.rs`); ties go to the larger model, and if none fits the
+fastest wins. It only advises: `voice_model` in the config is never written, and
+tiny, small, medium or whisper stay selectable. Run it on an idle machine. On the
+i7-2600 with another build running (load average 5) tiny scored 6/6 at p90 about
+500 ms and medium 6/6 at about 1400 ms, so tiny was recommended.
 
 `highdive debug listen` prints each final utterance. `highdive debug transcribe <wav>`
 replays mono 16 kHz PCM16 through the same gate. Final decode timing starts

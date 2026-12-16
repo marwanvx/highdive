@@ -1,5 +1,6 @@
 mod keyterms;
 mod mic;
+pub mod models;
 mod moonshine;
 mod whisper;
 use earshot::{Detector, FRAME_SIZE};
@@ -331,7 +332,9 @@ impl Recognizer {
         Self::with_model(language, if model == "whisper" { "whisper" } else { name })
     }
 
-    fn with_model(language: &str, name: &str) -> Result<Self> {
+    /// Load exactly `name` ("tiny", "small", "medium" or "whisper"), ignoring the
+    /// `HIGHDIVE_MOONSHINE_EN` override. Benchmarks must not measure a different model.
+    pub fn with_model(language: &str, name: &str) -> Result<Self> {
         if !matches!(language, "ar" | "en" | "auto") {
             return Err("language must be en, ar or auto".into());
         }
@@ -511,7 +514,16 @@ impl Recognizer {
         path: &Path,
         emit: impl FnMut(Final) -> Result<()> + Send,
     ) -> Result<()> {
-        let frames = wav_frames(std::io::BufReader::new(std::fs::File::open(path)?))?;
+        self.replay_from(std::io::BufReader::new(std::fs::File::open(path)?), emit)
+    }
+
+    /// `replay` for WAV bytes that are already in memory.
+    pub fn replay_from(
+        &mut self,
+        wav: impl std::io::Read,
+        emit: impl FnMut(Final) -> Result<()> + Send,
+    ) -> Result<()> {
+        let frames = wav_frames(wav)?;
         self.run(
             frames.chain((0..PAUSE).map(|_| Ok(Input::Frame([0.; FRAME_SIZE])))),
             Mode::Paced(Instant::now()),
@@ -523,6 +535,11 @@ impl Recognizer {
     pub fn installed(language: &str) -> Result<bool> {
         let name = std::env::var("HIGHDIVE_MOONSHINE_EN").unwrap_or_else(|_| "medium".into());
         Self::available(language == "ar", &name)
+    }
+
+    /// Whether the library and files of English model `name` (or Arabic) are installed.
+    pub fn has_model(arabic: bool, name: &str) -> Result<bool> {
+        Self::available(arabic, name)
     }
 
     fn available(arabic: bool, name: &str) -> Result<bool> {
