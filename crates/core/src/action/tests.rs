@@ -35,29 +35,61 @@ fn preview(executor: &mut Executor, action: &Action) -> Preview {
 #[test]
 fn opening_needs_the_exact_target_and_one_confirmation() {
     let open = |url: &str| Effect::Open(Open::Url(url.into()));
+    let (yt, evil) = ("steam://run/440", "steam://run/999");
     let action = |effect| Action {
         source: Source::Planner,
         target: Target::Focused,
         effect,
     };
-    let mut executor = Executor::new(Target::Focused, open("https://youtube.com"));
-    let ask = preview(&mut executor, &action(open("https://youtube.com")));
+    let mut executor = Executor::new(Target::Focused, open(yt));
+    let ask = preview(&mut executor, &action(open(yt)));
     executor.approve(ask);
-    assert!(
-        executor
-            .execute(action(open("https://youtube.com")), |_| ())
-            .is_ok()
-    );
+    assert!(executor.execute(action(open(yt)), |_| ()).is_ok());
     // Another address, or any other effect, is outside the scope the user's request set.
-    let mut executor = Executor::new(Target::Focused, open("https://youtube.com"));
+    let mut executor = Executor::new(Target::Focused, open(yt));
     assert!(matches!(
-        blocked(&mut executor, action(open("https://evil.example"))),
+        blocked(&mut executor, action(open(evil))),
         Blocked::Deny
     ));
     assert!(matches!(
         blocked(&mut executor, action(Effect::Scroll(Scroll::Down))),
         Blocked::Deny
     ));
+}
+
+#[test]
+fn opening_asks_only_for_handlers_and_programs() {
+    let risk = |open| {
+        Action {
+            source: Source::Planner,
+            target: Target::Focused,
+            effect: Effect::Open(open),
+        }
+        .risk()
+    };
+    let s = |t: &str| t.to_string();
+    for reversible in [
+        Open::App {
+            name: s("Calculator"),
+            entry: s("/a/calc.desktop"),
+        },
+        Open::Url(s("https://youtube.com")),
+        Open::Url(s("HTTP://example.com/a")),
+        Open::Url(s("mailto:a@example.com")),
+        Open::Folder(s("/home/a")),
+        Open::File(s("/home/a/notes.txt")),
+    ] {
+        assert_eq!(risk(reversible.clone()), Risk::Reversible, "{reversible:?}");
+    }
+    for asked in [
+        Open::Url(s("steam://run/440")),
+        Open::Url(s("apt:vim")),
+        Open::Url(s("file:///home/a/x.sh")),
+        Open::Url(s("myapp:open?x=1")),
+        Open::Program(s("/home/a/run.sh")),
+    ] {
+        assert_eq!(risk(asked.clone()), Risk::Irreversible, "{asked:?}");
+    }
 }
 
 #[test]

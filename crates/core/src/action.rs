@@ -84,12 +84,30 @@ impl std::fmt::Debug for Text {
 pub enum Open {
     /// An installed application: its display name and desktop entry file.
     App { name: String, entry: String },
-    /// An http, https or mailto address.
+    /// Any address with a scheme; http, https and mailto are the web and mail, the rest start a handler.
     Url(String),
-    /// An existing, non-executable file by absolute path.
+    /// An existing file that cannot run code, by absolute path.
     File(String),
+    /// An existing file that can run code (executable, script, desktop entry, AppImage, installer).
+    Program(String),
     /// An existing folder by absolute path.
     Folder(String),
+}
+
+impl Open {
+    /// Only the web, mail, apps, folders and plain files are undoable inside a task the user asked for.
+    fn asks(&self) -> bool {
+        match self {
+            Open::Program(_) => true,
+            Open::Url(u) => {
+                let u = u.to_lowercase();
+                !["http://", "https://", "mailto:"]
+                    .iter()
+                    .any(|s| u.starts_with(s))
+            }
+            _ => false,
+        }
+    }
 }
 
 /// Window focus, system volume and media playback: small, undoable and never a command line.
@@ -155,7 +173,8 @@ impl Action {
             Effect::Commit { .. } => Risk::Irreversible,
             Effect::Credentials | Effect::Payment => Risk::Manual,
             Effect::Shell | Effect::Unknown => Risk::Forbidden,
-            Effect::Open(_) => Risk::Irreversible,
+            Effect::Open(open) if open.asks() => Risk::Irreversible,
+            Effect::Open(_) => Risk::Reversible,
             Effect::Control(_) => Risk::Reversible,
         }
     }

@@ -3,7 +3,8 @@
 //! resolved target as its single argument, and a target never starts with `-`.
 use highdive_core::action::{Authorized, Effect, Open};
 use std::{
-    env, fs, io,
+    env, fs,
+    io::{self, Read},
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     process::Stdio,
@@ -203,23 +204,36 @@ pub fn app(name: &str, entries: &[Entry]) -> Result<Open, String> {
 
 const MAX_URL: usize = 2048;
 
-/// Only addresses a browser or mail client handles: no `file:`, `javascript:`, options or paths.
+/// A `scheme:rest` address without spaces. Other schemes than http, https and mailto start a
+/// handler, so the executor asks first; this only keeps options and paths out.
 pub fn url(url: &str) -> Result<Open, String> {
     let url = url.trim();
     let lower = url.to_lowercase();
-    let rest = ["https://", "http://", "mailto:"]
-        .iter()
-        .find_map(|s| lower.strip_prefix(s));
-    match rest {
-        Some(r)
-            if !r.is_empty()
-                && !r.starts_with('/')
-                && url.len() <= MAX_URL
-                && !url.chars().any(|c| c.is_whitespace() || c.is_control()) =>
-        {
-            Ok(Open::Url(url.to_owned()))
-        }
-        _ => Err("only http, https and mailto addresses without spaces can be opened".into()),
+    let bad = || "give an address like https://example.com, without spaces".to_string();
+    let (scheme, rest) = lower.split_once(':').ok_or_else(bad)?;
+    let web = scheme == "http" || scheme == "https";
+    // These run code or carry a whole document in the address; no confirmation makes them safe.
+    if matches!(
+        scheme,
+        "javascript" | "data" | "vbscript" | "blob" | "about"
+    ) {
+        return Err(format!("{scheme}: addresses are not opened"));
+    }
+    let ok = scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+        && scheme
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c))
+        && !rest.is_empty()
+        && (!web
+            || rest
+                .strip_prefix("//")
+                .is_some_and(|h| !h.is_empty() && !h.starts_with('/')))
+        && url.len() <= MAX_URL
+        && !url.chars().any(|c| c.is_whitespace() || c.is_control());
+    if ok {
+        Ok(Open::Url(url.to_owned()))
+    } else {
+        Err(bad())
     }
 }
 
@@ -238,16 +252,56 @@ fn existing(path: &str) -> Result<(PathBuf, fs::Metadata), String> {
     Ok((real, meta))
 }
 
-/// A regular file its default app can show; programs and desktop entries are not opened.
+const CODE_EXTENSIONS: &[&str] = &[
+    "sh",
+    "bash",
+    "zsh",
+    "fish",
+    "py",
+    "pl",
+    "rb",
+    "js",
+    "php",
+    "run",
+    "bin",
+    "appimage",
+    "desktop",
+    "jar",
+    "deb",
+    "rpm",
+    "flatpakref",
+    "snap",
+    "bat",
+    "exe",
+    "msi",
+];
+
+/// A file that can run code when its default app or the system opens it: executable bit,
+/// script or installer extension, desktop entry, or a `#!` first line.
+fn runs_code(real: &Path, meta: &fs::Metadata) -> bool {
+    let mut head = [0u8; 2];
+    meta.permissions().mode() & 0o111 != 0
+        || real
+            .extension()
+            .is_some_and(|e| CODE_EXTENSIONS.contains(&e.to_string_lossy().to_lowercase().as_str()))
+        || fs::File::open(real)
+            .and_then(|mut f| f.read_exact(&mut head))
+            .is_ok_and(|()| &head == b"#!")
+}
+
+/// A regular file for its default app. One that can run code is Open::Program, which the
+/// executor confirms; any other is a plain file.
 pub fn file(path: &str) -> Result<Open, String> {
     let (real, meta) = existing(path)?;
     if !meta.is_file() {
         return Err("not a file".into());
     }
-    if meta.permissions().mode() & 0o111 != 0 || real.extension().is_some_and(|e| e == "desktop") {
-        return Err("programs and desktop entries are not opened".into());
-    }
-    Ok(Open::File(real.to_string_lossy().into_owned()))
+    let real_s = real.to_string_lossy().into_owned();
+    Ok(if runs_code(&real, &meta) {
+        Open::Program(real_s)
+    } else {
+        Open::File(real_s)
+    })
 }
 
 pub fn folder(path: &str) -> Result<Open, String> {
@@ -266,7 +320,7 @@ pub async fn launch(authorized: Authorized) -> io::Result<()> {
             command = Command::new("gio");
             command.args(["launch", entry]);
         }
-        Effect::Open(Open::Url(t) | Open::File(t) | Open::Folder(t)) => {
+        Effect::Open(Open::Url(t) | Open::File(t) | Open::Program(t) | Open::Folder(t)) => {
             command = Command::new("xdg-open");
             command.arg(t);
         }

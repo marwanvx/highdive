@@ -1,5 +1,5 @@
 use super::*;
-use highdive_core::action::{Action, Blocked, Executor, Source, Target};
+use highdive_core::action::{Action, Executor, Source, Target};
 
 fn dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/applications")
@@ -105,22 +105,33 @@ fn a_site_name_with_no_app_opens_as_a_website() {
 }
 
 #[test]
-fn only_browser_addresses_open() {
+fn addresses_need_a_scheme_and_no_spaces_or_options() {
     assert_eq!(
         url("https://example.com/a?b=c").unwrap(),
         Open::Url("https://example.com/a?b=c".into())
     );
-    assert!(url("mailto:a@example.com").is_ok());
+    for ok in [
+        "mailto:a@example.com",
+        "steam://run/440",
+        "apt:vim",
+        "file:///etc/hosts",
+    ] {
+        assert!(url(ok).is_ok(), "{ok}");
+    }
     for bad in [
-        "file:///etc/passwd",
-        "javascript:alert(1)",
         "--help",
         "-o /tmp/x https://a.b",
         "https://",
         "https:///etc",
         "https://a.b c",
         "https://a.b\nx",
-        "ftp://a.b",
+        "1x://a.b",
+        "x y:z",
+        "apt:",
+        "javascript:alert(1)",
+        "JavaScript:alert(1)",
+        "data:text/html,<script>x</script>",
+        "vbscript:x",
         "/etc/passwd",
         "",
     ] {
@@ -130,7 +141,7 @@ fn only_browser_addresses_open() {
 }
 
 #[test]
-fn files_and_folders_must_exist_be_absolute_and_not_programs() {
+fn files_and_folders_must_exist_and_be_absolute() {
     let sample = dir().join("../sample.txt");
     let Ok(Open::File(real)) = file(sample.to_str().unwrap()) else {
         panic!("a plain file opens")
@@ -150,8 +161,6 @@ fn files_and_folders_must_exist_be_absolute_and_not_programs() {
     );
     assert!(file("sample.txt").is_err(), "relative");
     assert!(file("/no/such/file").is_err());
-    assert!(file("/bin/sh").is_err(), "programs are not opened");
-    assert!(file(dir().join("firefox.desktop").to_str().unwrap()).is_err());
 }
 
 #[tokio::test]
@@ -169,12 +178,47 @@ async fn the_authorized_entry_really_starts_through_gio() {
         effect: effect.clone(),
     };
     let mut executor = Executor::new(Target::Focused, effect);
-    let Err(Blocked::Confirm(ask)) = executor.execute(action.clone(), |a| a) else {
-        panic!("a launch is confirmed first")
-    };
-    executor.approve(ask);
     let Ok(authorized) = executor.execute(action, |a| a) else {
-        panic!("approved")
+        panic!("starting an app inside the task needs no prompt")
     };
     launch(authorized).await.unwrap();
+}
+
+#[test]
+fn files_that_can_run_code_are_programs() {
+    let tmp = std::env::temp_dir().join(format!("highdive-open-{}", std::process::id()));
+    fs::create_dir_all(&tmp).unwrap();
+    let make = |name: &str, body: &str, mode: u32| {
+        let p = tmp.join(name);
+        fs::write(&p, body).unwrap();
+        fs::set_permissions(&p, fs::Permissions::from_mode(mode)).unwrap();
+        p.to_str().unwrap().to_owned()
+    };
+    for (name, body, mode) in [
+        ("notes.txt", "hello", 0o644),
+        ("photo.png", "x", 0o644),
+        ("report.pdf", "x", 0o600),
+    ] {
+        assert!(
+            matches!(file(&make(name, body, mode)), Ok(Open::File(_))),
+            "{name}"
+        );
+    }
+    for (name, body, mode) in [
+        ("tool", "x", 0o755),
+        ("archive.tar.gz", "x", 0o755),
+        ("setup.sh", "echo", 0o644),
+        ("run.PY", "x", 0o644),
+        ("app.desktop", "[Desktop Entry]", 0o644),
+        ("App.AppImage", "x", 0o644),
+        ("pkg.deb", "x", 0o644),
+        ("noext", "#!/bin/sh\necho", 0o644),
+    ] {
+        assert!(
+            matches!(file(&make(name, body, mode)), Ok(Open::Program(_))),
+            "{name}"
+        );
+    }
+    assert!(matches!(file("/bin/sh"), Ok(Open::Program(_))));
+    fs::remove_dir_all(&tmp).unwrap();
 }
