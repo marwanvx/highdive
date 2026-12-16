@@ -1,6 +1,6 @@
 use std::{collections::HashMap, time::Duration};
 use tokio::{task::JoinSet, time::timeout};
-use zbus::{Connection, OwnedObjectPath, connection::Builder};
+use zbus::{Connection, OwnedObjectPath};
 
 const ACCESSIBLE: &str = "org.a11y.atspi.Accessible";
 const ROOT: &str = "/org/a11y/atspi/accessible/root";
@@ -22,19 +22,7 @@ async fn children(bus: &Connection, name: &str) -> zbus::Result<Objects> {
 }
 
 async fn query() -> zbus::Result<bool> {
-    let address: String = Connection::session()
-        .await?
-        .call_method(
-            Some("org.a11y.Bus"),
-            "/org/a11y/bus",
-            Some("org.a11y.Bus"),
-            "GetAddress",
-            &(),
-        )
-        .await?
-        .body()
-        .deserialize()?;
-    let bus = Builder::address(address.as_str()).build().await?;
+    let bus = crate::elements::atspi::connect().await?;
     let mut apps = JoinSet::new();
     for (name, _) in children(&bus, "org.a11y.atspi.Registry").await? {
         let bus = bus.clone();

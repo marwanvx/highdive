@@ -2,6 +2,7 @@
 //! GNOME refuses `org.gnome.Shell.Introspect.GetWindows` to normal clients, so the
 //! extension answers only the process that owns [`BUS_NAME`]; [`Shell::connect`] takes it.
 use super::{Rect, Scene, Transform, uncertain};
+use crate::elements::Toplevel;
 use std::io;
 use zbus::Connection;
 
@@ -35,17 +36,35 @@ impl Shell {
         Ok(Self(bus))
     }
 
-    /// `transform` comes from the portal stream; `overlays` are Highdive's own rectangles.
-    pub async fn snapshot(&self, transform: Transform, overlays: Vec<Rect>) -> io::Result<Scene> {
-        let reply = self
-            .0
+    async fn reply(&self) -> io::Result<Reply> {
+        self.0
             .call_method(Some("org.gnome.Shell"), PATH, Some(IFACE), "Snapshot", &())
             .await
             .map_err(|_| uncertain())?
             .body()
             .deserialize()
-            .map_err(|_| uncertain())?;
-        scene(reply, transform, overlays)
+            .map_err(|_| uncertain())
+    }
+
+    /// `transform` comes from the portal stream; `overlays` are Highdive's own rectangles.
+    pub async fn snapshot(&self, transform: Transform, overlays: Vec<Rect>) -> io::Result<Scene> {
+        scene(self.reply().await?, transform, overlays)
+    }
+
+    /// Every visible window, bottom to top, for the element map.
+    pub async fn toplevels(&self) -> io::Result<Vec<Toplevel>> {
+        Ok(self
+            .reply()
+            .await?
+            .4
+            .iter()
+            .map(|w| Toplevel {
+                pid: Some(w.1),
+                frame: rect(w.2),
+                client: rect(w.3),
+                focused: w.6,
+            })
+            .collect())
     }
 }
 
@@ -154,6 +173,15 @@ mod tests {
         assert_eq!(scene.occluders, [rect((490, 290, 120, 120))]);
         assert_eq!(scene.notifications, [rect((900, 20, 300, 80))]);
         assert_eq!(scene.overlays, [overlay]);
+    }
+
+    #[tokio::test]
+    async fn toplevels_carry_pid_client_rect_and_focus() {
+        let tops = client(reply()).await.toplevels().await.unwrap();
+        assert_eq!(tops.len(), 3);
+        assert_eq!(tops[1].client, rect((440, 266, 400, 300)));
+        assert_eq!(tops[1].pid, Some(1));
+        assert_eq!(tops.iter().filter(|t| t.focused).count(), 1);
     }
 
     #[tokio::test]

@@ -1,11 +1,12 @@
 //! Native X11 root captures only. XWayland cannot enumerate Wayland surfaces.
 use super::{Rect, Rotation, Scene, Transform, uncertain};
+use crate::elements::Toplevel;
 use std::io;
 use x11rb::{
     connection::Connection,
     protocol::{
         shape::ConnectionExt as _,
-        xproto::{ConnectionExt as _, MapState, WindowClass},
+        xproto::{AtomEnum, ConnectionExt as _, MapState, WindowClass},
     },
 };
 
@@ -120,6 +121,102 @@ pub fn snapshot(conn: &impl Connection, generation: u64, overlays: Vec<Rect>) ->
         node = tree.parent;
     }
     Err(uncertain())
+}
+
+/// Mapped top-level windows, bottom to top, for the element map. A reparenting window manager
+/// puts the client (the one with `_NET_WM_PID`) one level below the frame it manages.
+pub fn toplevels(conn: &impl Connection, root: u32) -> io::Result<Vec<Toplevel>> {
+    let focus = conn
+        .get_input_focus()
+        .map_err(io::Error::other)?
+        .reply()
+        .map_err(io::Error::other)?
+        .focus;
+    let mut up = focus;
+    while focus > 1 && up != root {
+        let parent = conn
+            .query_tree(up)
+            .map_err(io::Error::other)?
+            .reply()
+            .map_err(io::Error::other)?
+            .parent;
+        if parent == root || parent == 0 {
+            break;
+        }
+        up = parent;
+    }
+    let pid_atom = conn
+        .intern_atom(false, b"_NET_WM_PID")
+        .map_err(io::Error::other)?
+        .reply()
+        .map_err(io::Error::other)?
+        .atom;
+    let rect_of = |id: u32| -> io::Result<Rect> {
+        let geo = conn
+            .get_geometry(id)
+            .map_err(io::Error::other)?
+            .reply()
+            .map_err(io::Error::other)?;
+        let pos = conn
+            .translate_coordinates(id, root, 0, 0)
+            .map_err(io::Error::other)?
+            .reply()
+            .map_err(io::Error::other)?;
+        Ok(Rect {
+            x: pos.dst_x.into(),
+            y: pos.dst_y.into(),
+            width: geo.width.into(),
+            height: geo.height.into(),
+        })
+    };
+    let pid_of = |id: u32| -> Option<u32> {
+        conn.get_property(false, id, pid_atom, AtomEnum::CARDINAL, 0, 1)
+            .ok()?
+            .reply()
+            .ok()?
+            .value32()?
+            .next()
+    };
+    let mut found = Vec::new();
+    for id in conn
+        .query_tree(root)
+        .map_err(io::Error::other)?
+        .reply()
+        .map_err(io::Error::other)?
+        .children
+    {
+        let attrs = conn
+            .get_window_attributes(id)
+            .map_err(io::Error::other)?
+            .reply()
+            .map_err(io::Error::other)?;
+        if attrs.map_state != MapState::VIEWABLE || attrs.class != WindowClass::INPUT_OUTPUT {
+            continue;
+        }
+        let frame = rect_of(id)?;
+        let mut client = (pid_of(id), frame);
+        if client.0.is_none() {
+            for child in conn
+                .query_tree(id)
+                .map_err(io::Error::other)?
+                .reply()
+                .map_err(io::Error::other)?
+                .children
+            {
+                if let Some(pid) = pid_of(child) {
+                    client = (Some(pid), rect_of(child)?);
+                    break;
+                }
+            }
+        }
+        found.push(Toplevel {
+            pid: client.0,
+            frame,
+            client: client.1,
+            focused: id == up,
+        });
+    }
+    Ok(found)
 }
 
 fn intersect(a: Rect, b: Rect) -> Rect {
@@ -348,6 +445,31 @@ mod tests {
             };
             assert_eq!(*p, expected, "pixel {x},{y}");
         }
+    }
+
+    #[test]
+    #[ignore = "requires Xvfb on PATH"]
+    fn toplevels_report_geometry_and_focus() {
+        let desktop = Desktop::start();
+        let first = desktop.window(rect(10, 20, 100, 80), RED, false);
+        let second = desktop.window(rect(200, 100, 150, 90), BLUE, false);
+        desktop
+            .conn
+            .set_input_focus(xproto::InputFocus::PARENT, second, 0u32)
+            .unwrap();
+        desktop.conn.sync().unwrap();
+        let tops = toplevels(&desktop.conn, desktop.root).unwrap();
+        let rects: Vec<_> = tops.iter().map(|t| (t.client, t.focused)).collect();
+        assert_eq!(
+            rects,
+            [
+                (rect(10, 20, 100, 80), false),
+                (rect(200, 100, 150, 90), true)
+            ]
+        );
+        desktop.conn.unmap_window(first).unwrap();
+        desktop.conn.sync().unwrap();
+        assert_eq!(toplevels(&desktop.conn, desktop.root).unwrap().len(), 1);
     }
 
     #[test]
