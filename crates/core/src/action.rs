@@ -50,6 +50,11 @@ pub enum InputEvent {
     },
     /// Physical evdev key codes, pressed in order and released in reverse.
     Chord(Vec<u32>),
+    /// Hold the left button at the pointer, move to the global logical point and release.
+    Drag {
+        x: f64,
+        y: f64,
+    },
     /// Unicode text for the focused field, resolved against the active layout at dispatch.
     Text(Text),
 }
@@ -75,6 +80,8 @@ impl std::fmt::Debug for Text {
 
 #[derive(Clone, PartialEq)]
 pub enum Effect {
+    /// Read the screen. Nothing changes, but a paused or out-of-scope task still cannot look.
+    Observe,
     Input(InputEvent),
     Scroll(Scroll),
     Commit {
@@ -108,7 +115,7 @@ impl Action {
     /// Risk follows the normalized effect. Callers cannot downgrade it.
     pub fn risk(&self) -> Risk {
         match self.effect {
-            Effect::Scroll(_) => Risk::Reversible,
+            Effect::Observe | Effect::Scroll(_) => Risk::Reversible,
             Effect::Input(_) | Effect::Commit { .. } => Risk::Irreversible,
             Effect::Credentials | Effect::Payment => Risk::Manual,
             Effect::Shell | Effect::Unknown => Risk::Forbidden,
@@ -185,6 +192,7 @@ impl Executor {
                 InputEvent::Chord(_) | InputEvent::Text(_) => self.target == Target::Focused,
                 _ => self.target == Target::Pointer,
             },
+            (Effect::Observe, Effect::Observe) => true,
             (Effect::Scroll(a), Effect::Scroll(b)) => a == b,
             (
                 Effect::Commit {

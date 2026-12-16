@@ -1,0 +1,17 @@
+//! What the tools need from a desktop. Coordinates and frames are the backend's job, so the model
+//! only ever sees points of the last image it was given.
+use crate::image::Image;
+use highdive_core::action::Authorized;
+use std::io;
+
+pub trait Desktop: Send {
+    /// A fresh, filtered image of the focused window. Later points refer to this image.
+    fn frame(&mut self) -> impl Future<Output = io::Result<Image>> + Send;
+    /// Global logical position of a point of the last frame. Fails when the layout, focus or
+    /// window moved since that frame, or when the point is outside it.
+    fn locate(&mut self, x: f64, y: f64) -> impl Future<Output = io::Result<(f64, f64)>> + Send;
+    /// The evdev key that types this character under the keymap in effect now.
+    fn key_code(&mut self, c: char) -> io::Result<u32>;
+    /// Only the executor can mint the authorization.
+    fn dispatch(&mut self, authorized: Authorized) -> impl Future<Output = io::Result<()>> + Send;
+}

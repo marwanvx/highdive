@@ -1,0 +1,469 @@
+//! The tool catalogue: the only calls a model can make. Names and schemas are fixed; there is no
+//! shell, MCP, file-write or free-form command tool, and unknown tools or fields are rejected.
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::{fmt, sync::LazyLock};
+
+#[derive(Debug)]
+pub struct ToolSpec {
+    pub name: &'static str,
+    pub description: &'static str,
+    /// JSON Schema of the arguments object, always closed (additionalProperties: false).
+    pub schema: Value,
+}
+
+/// A point in the last frame the model saw (1280x720 baseline), before the coords transform.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Point {
+    pub x: f64,
+    pub y: f64,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Region {
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ClickKind {
+    #[default]
+    Left,
+    Right,
+    Double,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Direction {
+    Up,
+    Down,
+    Left,
+    Right,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum VolumeAction {
+    Up,
+    Down,
+    Mute,
+    Set,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum MediaAction {
+    PlayPause,
+    Next,
+    Previous,
+}
+
+/// A validated call. Pointer tools take a point or an element id from the current map, never both.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(
+    tag = "name",
+    content = "args",
+    rename_all = "snake_case",
+    deny_unknown_fields
+)]
+pub enum Call {
+    Screenshot {},
+    Zoom {
+        region: Region,
+    },
+    Elements {},
+    Move {
+        at: Option<Point>,
+        element: Option<String>,
+    },
+    Click {
+        at: Option<Point>,
+        element: Option<String>,
+        button: Option<ClickKind>,
+    },
+    Drag {
+        from: Point,
+        to: Point,
+    },
+    TypeText {
+        text: String,
+        sensitive: Option<bool>,
+    },
+    PressKeys {
+        keys: Vec<String>,
+    },
+    Scroll {
+        direction: Direction,
+        amount: Option<u32>,
+        at: Option<Point>,
+        element: Option<String>,
+    },
+    OpenApp {
+        name: String,
+    },
+    OpenUrl {
+        url: String,
+    },
+    OpenFile {
+        path: String,
+    },
+    OpenFolder {
+        path: String,
+    },
+    SwitchWindow {
+        app: Option<String>,
+        title: Option<String>,
+    },
+    ClipboardRead {},
+    ClipboardWrite {
+        text: String,
+    },
+    Volume {
+        action: VolumeAction,
+        level: Option<u8>,
+    },
+    Media {
+        action: MediaAction,
+    },
+    WaitForChange {
+        region: Option<Region>,
+        timeout_ms: Option<u32>,
+    },
+    ReadText {
+        element: Option<String>,
+        region: Option<Region>,
+    },
+    AskUser {
+        question: String,
+    },
+    Done {
+        summary: String,
+        success: bool,
+    },
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Reject {
+    /// Not in the catalogue: shell, MCP, file-write, web and anything invented.
+    UnknownTool(String),
+    /// Wrong, missing or extra arguments, including any attempt to pass a command line.
+    BadArguments { tool: String, why: String },
+}
+
+impl fmt::Display for Reject {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::UnknownTool(name) => write!(f, "unknown tool {name:?}"),
+            Self::BadArguments { tool, why } => write!(f, "bad arguments for {tool}: {why}"),
+        }
+    }
+}
+
+impl std::error::Error for Reject {}
+
+pub const MAX_TEXT: usize = 4096;
+pub const MAX_SCROLL: u32 = 20;
+pub const MAX_KEYS: usize = 8;
+
+fn object(properties: Value, required: &[&str]) -> Value {
+    json!({
+        "type": "object",
+        "properties": properties,
+        "required": required,
+        "additionalProperties": false,
+    })
+}
+
+fn point() -> Value {
+    object(
+        json!({"x": {"type": "number", "minimum": 0}, "y": {"type": "number", "minimum": 0}}),
+        &["x", "y"],
+    )
+}
+
+fn region() -> Value {
+    let n = json!({"type": "number", "minimum": 0});
+    object(
+        json!({"x": n, "y": n, "w": n, "h": n}),
+        &["x", "y", "w", "h"],
+    )
+}
+
+fn string() -> Value {
+    json!({"type": "string", "minLength": 1, "maxLength": MAX_TEXT})
+}
+
+fn element() -> Value {
+    json!({"type": "string", "description": "Element id from the latest elements result"})
+}
+
+fn spec(name: &'static str, description: &'static str, schema: Value) -> ToolSpec {
+    ToolSpec {
+        name,
+        description,
+        schema,
+    }
+}
+
+static CATALOGUE: LazyLock<Vec<ToolSpec>> = LazyLock::new(|| {
+    let none = || object(json!({}), &[]);
+    let aim = |extra: Value| {
+        let mut props = json!({"at": point(), "element": element()});
+        props
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        props
+    };
+    vec![
+        spec("screenshot", "Fresh image of the focused window.", none()),
+        spec(
+            "zoom",
+            "Enlarged crop of a region of the last screenshot.",
+            object(json!({"region": region()}), &["region"]),
+        ),
+        spec(
+            "elements",
+            "Named elements of the focused window with role and position.",
+            none(),
+        ),
+        spec(
+            "move",
+            "Move the pointer to an element or a point.",
+            object(aim(json!({})), &[]),
+        ),
+        spec(
+            "click",
+            "Click an element (preferred) or a point.",
+            object(
+                aim(json!({"button": {"enum": ["left", "right", "double"]}})),
+                &[],
+            ),
+        ),
+        spec(
+            "drag",
+            "Press at one point, move to another and release.",
+            object(json!({"from": point(), "to": point()}), &["from", "to"]),
+        ),
+        spec(
+            "type_text",
+            "Type text into the focused field. Set sensitive for passwords and secrets.",
+            object(
+                json!({"text": string(), "sensitive": {"type": "boolean"}}),
+                &["text"],
+            ),
+        ),
+        spec(
+            "press_keys",
+            "Press a key chord such as [\"ctrl\", \"l\"], in order, released in reverse.",
+            object(
+                json!({"keys": {"type": "array", "items": string(), "minItems": 1, "maxItems": MAX_KEYS}}),
+                &["keys"],
+            ),
+        ),
+        spec(
+            "scroll",
+            "Scroll the focused window, or the one under an element or point.",
+            object(
+                aim(json!({
+                    "direction": {"enum": ["up", "down", "left", "right"]},
+                    "amount": {"type": "integer", "minimum": 1, "maximum": MAX_SCROLL},
+                })),
+                &["direction"],
+            ),
+        ),
+        spec(
+            "open_app",
+            "Open an installed app by name; a site name opens as a website.",
+            object(json!({"name": string()}), &["name"]),
+        ),
+        spec(
+            "open_url",
+            "Open a URL in the default browser.",
+            object(json!({"url": string()}), &["url"]),
+        ),
+        spec(
+            "open_file",
+            "Open a file with its default app.",
+            object(json!({"path": string()}), &["path"]),
+        ),
+        spec(
+            "open_folder",
+            "Open a folder in the file manager.",
+            object(json!({"path": string()}), &["path"]),
+        ),
+        spec(
+            "switch_window",
+            "Focus a window by app or title.",
+            object(json!({"app": string(), "title": string()}), &[]),
+        ),
+        spec(
+            "clipboard_read",
+            "Read the clipboard text. Needs the user's request or confirmation.",
+            none(),
+        ),
+        spec(
+            "clipboard_write",
+            "Replace the clipboard with text.",
+            object(json!({"text": string()}), &["text"]),
+        ),
+        spec(
+            "volume",
+            "Change the system volume; level 0-100 with set.",
+            object(
+                json!({"action": {"enum": ["up", "down", "mute", "set"]}, "level": {"type": "integer", "minimum": 0, "maximum": 100}}),
+                &["action"],
+            ),
+        ),
+        spec(
+            "media",
+            "Control media playback.",
+            object(
+                json!({"action": {"enum": ["play_pause", "next", "previous"]}}),
+                &["action"],
+            ),
+        ),
+        spec(
+            "wait_for_change",
+            "Wait until the region (default: the window) changes, or time out.",
+            object(
+                json!({"region": region(), "timeout_ms": {"type": "integer", "minimum": 1, "maximum": 30000}}),
+                &[],
+            ),
+        ),
+        spec(
+            "read_text",
+            "Read the text of an element or region.",
+            object(json!({"element": element(), "region": region()}), &[]),
+        ),
+        spec(
+            "ask_user",
+            "Ask the user to clarify or confirm.",
+            object(json!({"question": string()}), &["question"]),
+        ),
+        spec(
+            "done",
+            "Finish the request with a short result.",
+            object(
+                json!({"summary": string(), "success": {"type": "boolean"}}),
+                &["summary", "success"],
+            ),
+        ),
+    ]
+});
+
+/// The tools offered to every engine: nothing else is registered.
+pub fn catalogue() -> &'static [ToolSpec] {
+    &CATALOGUE
+}
+
+fn bad(tool: &str, why: impl Into<String>) -> Reject {
+    Reject::BadArguments {
+        tool: tool.into(),
+        why: why.into(),
+    }
+}
+
+/// Exactly one way to aim, and finite non-negative numbers (JSON has no NaN, but huge values can overflow).
+fn check_aim(tool: &str, at: Option<Point>, element: &Option<String>) -> Result<(), Reject> {
+    match (at, element) {
+        (Some(_), Some(_)) | (None, None) => Err(bad(tool, "give either at or element")),
+        (Some(p), None) if !(p.x >= 0. && p.y >= 0. && p.x.is_finite() && p.y.is_finite()) => {
+            Err(bad(tool, "point out of range"))
+        }
+        _ => Ok(()),
+    }
+}
+
+fn check_region(tool: &str, r: &Region) -> Result<(), Reject> {
+    let v = [r.x, r.y, r.w, r.h];
+    if v.iter().all(|n| n.is_finite() && *n >= 0.) && r.w > 0. && r.h > 0. {
+        Ok(())
+    } else {
+        Err(bad(tool, "region must be non-empty and non-negative"))
+    }
+}
+
+fn check(call: &Call, tool: &str) -> Result<(), Reject> {
+    match call {
+        Call::Move { at, element } | Call::Click { at, element, .. } => {
+            check_aim(tool, *at, element)
+        }
+        Call::Scroll {
+            at,
+            element,
+            amount,
+            ..
+        } => {
+            if at.is_some() || element.is_some() {
+                check_aim(tool, *at, element)?;
+            }
+            match amount {
+                Some(0) => Err(bad(tool, "amount must be at least 1")),
+                Some(n) if *n > MAX_SCROLL => Err(bad(tool, "amount too large")),
+                _ => Ok(()),
+            }
+        }
+        Call::Drag { from, to } => {
+            check_aim(tool, Some(*from), &None).and(check_aim(tool, Some(*to), &None))
+        }
+        Call::Zoom { region } => check_region(tool, region),
+        Call::WaitForChange { region, timeout_ms } => {
+            region.as_ref().map_or(Ok(()), |r| check_region(tool, r))?;
+            match timeout_ms {
+                Some(0) => Err(bad(tool, "timeout 1-30000 ms")),
+                Some(t) if *t > 30_000 => Err(bad(tool, "timeout 1-30000 ms")),
+                _ => Ok(()),
+            }
+        }
+        Call::ReadText { region, element } => match (region, element) {
+            (Some(r), None) => check_region(tool, r),
+            (None, Some(_)) => Ok(()),
+            _ => Err(bad(tool, "give either region or element")),
+        },
+        Call::TypeText { text, .. } | Call::ClipboardWrite { text }
+            if text.is_empty() || text.len() > MAX_TEXT =>
+        {
+            Err(bad(tool, "text empty or too long"))
+        }
+        Call::PressKeys { keys }
+            if keys.is_empty()
+                || keys.len() > MAX_KEYS
+                || keys.iter().any(|k| k.is_empty() || k.len() > 32) =>
+        {
+            Err(bad(tool, "1 to 8 key names"))
+        }
+        Call::Volume { action, level }
+            if (*action == VolumeAction::Set) != level.is_some()
+                || level.is_some_and(|l| l > 100) =>
+        {
+            Err(bad(tool, "level 0-100 goes with set only"))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Turn one model tool call into a validated [`Call`]. This is the only way to get one.
+pub fn parse(name: &str, args: &str) -> Result<Call, Reject> {
+    if !catalogue().iter().any(|t| t.name == name) {
+        return Err(Reject::UnknownTool(name.into()));
+    }
+    let args: Value = if args.trim().is_empty() {
+        json!({})
+    } else {
+        serde_json::from_str(args).map_err(|e| bad(name, e.to_string()))?
+    };
+    let call: Call = serde_json::from_value(json!({"name": name, "args": args}))
+        .map_err(|e| bad(name, e.to_string()))?;
+    check(&call, name)?;
+    Ok(call)
+}
+
+#[cfg(test)]
+mod tests;

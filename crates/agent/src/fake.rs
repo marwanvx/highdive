@@ -1,0 +1,83 @@
+//! A scripted desktop shared by the tool and stream tests.
+use crate::{desktop::Desktop, image::Image, run::Tools};
+use highdive_core::action::{Authorized, Effect, InputEvent};
+use highdive_desktop::coords::{Layout, ModelPoint, Rect, Stream};
+use std::{
+    io,
+    sync::{Arc, Mutex},
+};
+
+/// A 640x360 logical window at (100, 50) shown to the model as 1280x720.
+pub(crate) fn window(x: f64) -> Stream {
+    Stream::new(Rect::new(x, 50., 640., 360.), (1280, 720)).unwrap()
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct Shared {
+    pub layout: Arc<Mutex<Layout>>,
+    pub events: Arc<Mutex<Vec<InputEvent>>>,
+    pub approvals: Arc<Mutex<u32>>,
+    /// Woken after every dispatch, so a test can hold the engine until an action has started.
+    pub dispatched: Arc<tokio::sync::Notify>,
+}
+
+pub(crate) struct Fake {
+    shared: Shared,
+    shown: Option<u64>,
+}
+
+impl Desktop for Fake {
+    async fn frame(&mut self) -> io::Result<Image> {
+        let mut layout = self.shared.layout.lock().unwrap();
+        layout.replace(vec![window(100.)]);
+        self.shown = Some(layout.generation());
+        let bgr = (0..720u32)
+            .flat_map(|y| (0..1280u32).flat_map(move |x| [x as u8, y as u8, 7]))
+            .collect();
+        Ok(Image {
+            width: 1280,
+            height: 720,
+            bgr,
+        })
+    }
+
+    async fn locate(&mut self, x: f64, y: f64) -> io::Result<(f64, f64)> {
+        let shown = self
+            .shown
+            .ok_or_else(|| io::Error::other("take a screenshot first"))?;
+        let layout = self.shared.layout.lock().unwrap();
+        Ok(layout.to_logical(&ModelPoint::new(shown, 0, x, y))?)
+    }
+
+    fn key_code(&mut self, c: char) -> io::Result<u32> {
+        // evdev: l is 38, a is 30.
+        match c {
+            'l' => Ok(38),
+            'a' => Ok(30),
+            _ => Err(io::ErrorKind::Unsupported.into()),
+        }
+    }
+
+    async fn dispatch(&mut self, authorized: Authorized) -> io::Result<()> {
+        let Effect::Input(event) = authorized.into_action().effect else {
+            return Err(io::ErrorKind::InvalidInput.into());
+        };
+        self.shared.events.lock().unwrap().push(event);
+        self.shared.dispatched.notify_one();
+        Ok(())
+    }
+}
+
+pub(crate) fn tools(approve: bool) -> (Tools<Fake>, Shared) {
+    let shared = Shared::default();
+    let counted = shared.approvals.clone();
+    let desktop = Fake {
+        shared: shared.clone(),
+        shown: None,
+    };
+    let tools = Tools::new(desktop, move |_| {
+        *counted.lock().unwrap() += 1;
+        approve
+    });
+    (tools, shared)
+}

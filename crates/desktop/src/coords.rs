@@ -182,6 +182,18 @@ pub struct ModelPoint {
     pub y: f64,
 }
 
+impl ModelPoint {
+    /// A point the model gave for the image taken under this layout generation.
+    pub fn new(generation: u64, stream: usize, x: f64, y: f64) -> Self {
+        Self {
+            generation,
+            stream,
+            x,
+            y,
+        }
+    }
+}
+
 /// All streams plus a version that changes whenever any of them does.
 #[derive(Clone, Debug, Default)]
 pub struct Layout {
@@ -195,6 +207,10 @@ impl Layout {
             generation: 0,
             streams,
         }
+    }
+
+    pub fn streams(&self) -> &[Stream] {
+        &self.streams
     }
 
     pub fn generation(&self) -> u64 {
