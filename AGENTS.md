@@ -26,6 +26,11 @@ Plan and requirements: `openspec/` (`openspec list`, `openspec show <change>`, o
 - Comments only for the why the code cannot show. Conventional Commits, one task per commit, no AI attribution.
 - Run builds and tests on 3 of 4 cores on the owner's machine: `taskset -c 0-2,4-6 cargo …`.
 
+## Skills (read before writing code)
+- Rust: `.agents/skills/rust-best-practices/SKILL.md`; async/tokio code also `rust-async-patterns`; tests `rust-testing`.
+- QML/Qt UI: `qt-qml` before writing, `qt-qml-review` before opening the PR.
+- Specs and tasks: the `openspec-*` skills.
+
 ## Rules learned (one line each; rewrite, don't append history)
 - GNOME refuses `org.gnome.Shell.Introspect.GetWindows` to normal clients; window geometry comes from our Shell extension.
 - On GNOME Wayland probe AT-SPI extents. Apply the client origin once for window-relative positions and use the per-stream transform.

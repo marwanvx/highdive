@@ -1,0 +1,26 @@
+{
+  "skills": {
+    "qt-qml": {
+      "commit": "6b14b705c2cda548cf7d40d0473320ffea5bb642",
+      "computedHash": "784148bfd5e8d913fddc4e145d9e1fcfbf1073ce4f006b77b7b87128060642ea",
+      "skillPath": "skills/qt-qml/SKILL.md",
+      "source": "TheQtCompanyRnD/agent-skills",
+      "sourceType": "github"
+    },
+    "qt-qml-review": {
+      "commit": "6b14b705c2cda548cf7d40d0473320ffea5bb642",
+      "computedHash": "e82bb295cd26ea46edc9870ab91da9d8a08022565ffe841db21b4ba5676125ea",
+      "skillPath": "skills/qt-qml-review/SKILL.md",
+      "source": "TheQtCompanyRnD/agent-skills",
+      "sourceType": "github"
+    },
+    "rust-async-patterns": {
+      "commit": "ec7a90c03fcb6a453bf79e14de611b23d04c1c53",
+      "computedHash": "286b73077a434af5844dd480e5b98026bea5b31fcfafce3c04405a7392331601",
+      "skillPath": "plugins/systems-programming/skills/rust-async-patterns/SKILL.md",
+      "source": "wshobson/agents",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}
