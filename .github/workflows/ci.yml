@@ -18,7 +18,7 @@ jobs:
     env:
       # Match build dependency and test debug settings so Cargo can reuse the Qt bridge.
       CARGO_PROFILE_DEV_DEBUG: 0
-      PACKAGES: libasound2-dev qt6-base-dev qt6-declarative-dev
+      PACKAGES: libasound2-dev libpipewire-0.3-dev libclang-dev qt6-base-dev qt6-declarative-dev
     outputs:
       docs_only: ${{ steps.paths.outputs.docs_only }}
     steps:
@@ -102,7 +102,7 @@ jobs:
     # The latest runner’s glibc requires x86-64-v3 before main can run.
     runs-on: ubuntu-24.04
     env:
-      PACKAGES: libasound2-dev qemu-user
+      PACKAGES: libasound2-dev libpipewire-0.3-dev libclang-dev qemu-user
     steps:
       - *checkout
       - *apt-cache
