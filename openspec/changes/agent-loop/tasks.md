@@ -3,8 +3,8 @@
 ## 1. Engines
 
 - [ ] 1.1 Define turn-based engines and fixed tools. Reject inherited shell, MCP and unknown calls in fake-engine tests
-- [ ] 1.2 owner: request client ID for Highdive’s Sign in with ChatGPT integration
-- [ ] 1.2a Implement Responses plan access. Test per-host identity, denied consent, revocation, isolated credentials and a consented live smoke with no Codex login
+- [ ] 1.2 Implement the Codex app-server route (consent, warm thread, shell/MCP/file-write/web disabled, only desktop tools); verify a test that a thread cannot run a shell command and a consented live smoke on the owner's Codex
+- [ ] 1.2a Later, owner step: request a client ID for Sign in with ChatGPT; then implement Responses plan access for users without Codex (per-host identity, denied consent, revocation, isolated credentials)
 - [ ] 1.3 Implement key-based engines (OpenAI API, Claude, Gemini, OpenAI-compatible); verify recorded-response tests for each
 
 ## 1b. Sharing and engine choice

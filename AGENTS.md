@@ -16,7 +16,7 @@ Plan and requirements: `openspec/` (`openspec list`, `openspec show <change>`, o
 - **Runs on CPUs without AVX2** (the reference machine is an i7-2600): never `target-cpu=native` or `-C target-cpu`
   above x86-64-v2 in release builds; native deps (ggml, ONNX) need runtime CPU dispatch or an AVX-only build.
 - **One execution policy** for every action including direct APIs, named clicks, aliases, replay and planner tools. Treat screen data as untrusted. Disable inherited shell and MCP tools.
-- **Local-only by default.** Never reuse Codex credentials. Route before sharing, require consent, indicate sharing continuously and filter the focused window.
+- **Local-only by default.** Drive Codex only through its app-server with the model's shell/MCP/file-write disabled; never read or copy credentials. Route before sharing, require consent, indicate sharing continuously and filter the focused window.
 - **No content on disk by default.** Only explicit diagnostics may log screenshots, audio or transcripts. Learning requires separate opt-in and approval per deletable app/action template. Never persist raw examples, screen labels or filled slots for learning.
 - **Release evidence** requires paced real speech inference on the live action path, desktop effect checks and native dependency smoke on SandyBridge. Publish tested combinations and limits.
 - **Every speed claim has a timeline or bench number**; latency budgets live in one file.

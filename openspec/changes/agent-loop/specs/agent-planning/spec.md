@@ -7,7 +7,7 @@ Carries out requests that need to look at the screen by asking a model for actio
 ## ADDED Requirements
 
 ### Requirement: Optional plan access
-The assistant SHALL default to local-only and offer Sign in with ChatGPT using Highdive’s client ID, stable per-host `ext_agent_host_id`, explicit plan consent and Responses. It SHALL never reuse Codex CLI credentials or inherit shell or MCP capabilities.
+The assistant SHALL default to local-only and, with the user's consent, SHALL use the user's installed and signed-in Codex through its app-server, or Sign in with ChatGPT where available. It SHALL never read or copy credentials and SHALL never give the model shell, MCP or file-write capabilities.
 
 #### Scenario: Existing CLI login
 - **WHEN** a signed-in Codex user skips planner setup

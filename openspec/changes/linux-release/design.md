@@ -23,6 +23,6 @@ Owner's internet is slow and drops downloads (observed: pip 6.6/20 MB failure, E
 
 ## Beta gates
 
-- Wizard defaults to local-only, push-to-talk and learning off. Offer the measured speech model with override. Recommend optional Sign in with ChatGPT through Highdive or BYOK with provider retention and separate sharing consent. Skipping works without an account.
+- Wizard defaults to local-only, push-to-talk and learning off. Offer the measured speech model with override. Recommend the user's installed Codex (ChatGPT plan) when found, else Sign in with ChatGPT or BYOK with provider retention and separate sharing consent. Skipping works without an account.
 - Run clean installs on Ubuntu GNOME, Fedora, Debian stable, Arch and Kubuntu. Include GNOME and KDE Wayland and real X11. Cross-check capture and UI independently on Intel, NVIDIA proprietary, AMD, hybrid and software rendering. Publish actual distro, desktop, portal, driver, scale and app backend combinations, failures and gaps.
 - Generate crash summaries locally on request from allowlisted error codes and versions. Strip paths, identifiers, credentials and content. Preview before optional local export. Never send telemetry.
