@@ -243,3 +243,35 @@ fn forbidden_effects_cannot_be_granted_even_by_matching_scope() {
         assert!(matches!(blocked(&mut executor, action), Blocked::Deny));
     }
 }
+
+#[test]
+fn physical_input_requires_exact_scope_and_one_confirmation() {
+    let action = Action {
+        source: Source::DirectApi,
+        target: Target::Focused,
+        effect: Effect::Input(InputEvent::Chord(vec![66])),
+    };
+    let mut executor = Executor::new(Target::Focused, action.effect.clone());
+    let prompt = preview(&mut executor, &action);
+    executor.approve(prompt);
+    let changed = Action {
+        effect: Effect::Input(InputEvent::Chord(vec![28])),
+        ..action.clone()
+    };
+    assert!(matches!(blocked(&mut executor, changed), Blocked::Deny));
+    let prompt = preview(&mut executor, &action);
+    executor.approve(prompt);
+    assert!(executor.execute(action.clone(), |_| ()).is_ok());
+    preview(&mut executor, &action);
+    let mut pointer = Executor::new(Target::Pointer, action.effect.clone());
+    assert!(matches!(
+        blocked(
+            &mut pointer,
+            Action {
+                target: Target::Pointer,
+                ..action
+            }
+        ),
+        Blocked::Deny
+    ));
+}

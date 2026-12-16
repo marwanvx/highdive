@@ -33,33 +33,13 @@ pub trait Hotkey: Adapter {
     fn wait(&mut self) -> impl Future<Output = io::Result<()>> + Send;
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Button {
-    Left,
-    Right,
-    Middle,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum InputEvent<'a> {
-    /// Global logical coordinates.
-    Move {
-        x: f64,
-        y: f64,
-    },
-    Click(Button),
-    DoubleClick(Button),
-    /// Wheel notches, positive right and down.
-    Scroll {
-        dx: i32,
-        dy: i32,
-    },
-    /// Physical evdev key codes, pressed in order and released in reverse.
-    Chord(&'a [u32]),
-}
+pub use highdive_core::action::{Button, InputEvent};
 
 pub trait Input: Adapter {
-    fn dispatch(&mut self, event: InputEvent<'_>) -> impl Future<Output = io::Result<()>> + Send;
+    fn dispatch(
+        &mut self,
+        authorized: highdive_core::action::Authorized,
+    ) -> impl Future<Output = io::Result<()>> + Send;
 }
 
 #[cfg(test)]

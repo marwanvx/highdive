@@ -335,6 +335,9 @@ mod tests {
     #[test]
     #[ignore = "requires a remembered desktop grant"]
     fn restore_combined_live() -> io::Result<()> {
+        if !crate::live_portal_enabled() {
+            return Ok(());
+        }
         run(async {
             let session = PortalSession::open(Authorization::Restore).await?;
             println!("{} monitor streams and EIS", session.streams.len());
@@ -347,6 +350,9 @@ mod tests {
     #[test]
     #[ignore = "requires a remembered input grant"]
     fn restore_input_live() -> io::Result<()> {
+        if !crate::live_portal_enabled() {
+            return Ok(());
+        }
         run(async {
             let desktop = crate::Desktop::start().await.map_err(io::Error::other)?;
             let fd = desktop

@@ -218,6 +218,11 @@ impl Desktop {
 }
 
 #[cfg(test)]
+fn live_portal_enabled() -> bool {
+    env::var("HIGHDIVE_LIVE_PORTAL").as_deref() == Ok("1")
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
