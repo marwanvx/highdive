@@ -137,3 +137,10 @@ fn authorize(event: InputEvent) -> highdive_core::action::Authorized {
         .execute(action, |a| a)
         .unwrap_or_else(|_| panic!("blocked test input"))
 }
+
+#[test]
+#[ignore = "requires XDG_SESSION_TYPE=x11 inside xvfb-run"]
+fn doctor_recognizes_x11() {
+    assert_eq!(std::env::var("XDG_SESSION_TYPE").as_deref(), Ok("x11"));
+    assert!(highdive_desktop::doctor::check());
+}

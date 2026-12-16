@@ -135,4 +135,4 @@ jobs:
       - *apt-cache
       - *install
       - *cargo-cache
-      - run: xvfb-run -a env HIGHDIVE_TEST_XVFB=1 cargo test --locked -p highdive-desktop --test x11 -- --ignored
+      - run: xvfb-run -a env XDG_SESSION_TYPE=x11 HIGHDIVE_TEST_XVFB=1 cargo test --locked -p highdive-desktop --test x11 -- --ignored
