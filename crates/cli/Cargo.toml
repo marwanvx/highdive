@@ -10,6 +10,7 @@ path = "src/main.rs"
 
 [dependencies]
 sahm-core = { version = "0.1.0", path = "../core" }
+sahm-voice = { version = "0.1.0", path = "../voice" }
 
 [dev-dependencies]
 tempfile = "3.27.0"

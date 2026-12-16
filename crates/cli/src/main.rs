@@ -30,8 +30,31 @@ fn main() -> ExitCode {
             return ExitCode::SUCCESS;
         }
     }
-    eprintln!("Usage: sahm --version | daemon | doctor | debug scroll down|up");
-    ExitCode::from(2)
+    let args: Vec<_> = env::args_os().skip(1).collect();
+    let result = match args.as_slice() {
+        [debug, cmd] if debug == "debug" && cmd == "listen" => sahm_voice::English::load()
+            .and_then(|mut engine| engine.listen(|r| println!("{}", r.text))),
+        [debug, cmd, path] if debug == "debug" && cmd == "transcribe" => {
+            sahm_voice::English::load().and_then(|mut engine| {
+                for result in engine.transcribe(path.as_ref())? {
+                    println!("{}", result.text);
+                    eprintln!("final decode {:.2?}", result.latency);
+                }
+                Ok(())
+            })
+        }
+        _ => {
+            eprintln!(
+                "Usage: sahm --version | daemon | doctor | debug scroll down|up | debug transcribe <wav> | debug listen"
+            );
+            return ExitCode::from(2);
+        }
+    };
+    if let Err(err) = result {
+        eprintln!("sahm: {err}");
+        return ExitCode::FAILURE;
+    }
+    ExitCode::SUCCESS
 }
 
 #[cfg(target_os = "linux")]

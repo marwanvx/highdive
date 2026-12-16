@@ -1,0 +1,201 @@
+use crate::Result;
+use libloading::Library;
+use std::{
+    env,
+    ffi::{CStr, CString, c_char, c_void},
+    path::PathBuf,
+    ptr,
+};
+
+const VERSION: i32 = 30000;
+const MEDIUM_STREAMING: u32 = 5;
+const FORCE_UPDATE: u32 = 1;
+
+// core/moonshine-c-api.h v30000. The complete stride matters for multi-line results.
+#[repr(C)]
+struct Line {
+    text: *const c_char,
+    audio: *const f32,
+    samples: usize,
+    start: f32,
+    duration: f32,
+    id: u64,
+    flags: [i8; 5],
+    speakers: *const c_void,
+    speaker_count: u64,
+    latency: u32,
+    words: *const c_void,
+    word_count: u64,
+}
+#[repr(C)]
+struct Transcript {
+    lines: *const Line,
+    count: u64,
+}
+
+type StreamOp = unsafe extern "C" fn(i32, i32) -> i32;
+
+struct Api {
+    create: unsafe extern "C" fn(i32, u32) -> i32,
+    start: StreamOp,
+    stop: StreamOp,
+    free: StreamOp,
+    add: unsafe extern "C" fn(i32, i32, *const f32, u64, i32, u32) -> i32,
+    update: unsafe extern "C" fn(i32, i32, u32, *mut *mut Transcript) -> i32,
+    release: unsafe extern "C" fn(i32),
+    error: unsafe extern "C" fn(i32) -> *const c_char,
+    _lib: Library,
+}
+
+impl Api {
+    fn check(&self, status: i32) -> Result<i32> {
+        if status >= 0 {
+            return Ok(status);
+        }
+        // Moonshine owns the static error message.
+        let msg = unsafe { CStr::from_ptr((self.error)(status)) };
+        Err(format!("Moonshine: {}", msg.to_string_lossy()).into())
+    }
+}
+
+pub struct English {
+    api: Api,
+    handle: i32,
+}
+
+pub(crate) struct Stream<'a> {
+    engine: &'a English,
+    id: i32,
+}
+
+pub(crate) fn paths() -> Result<(PathBuf, PathBuf)> {
+    let home = PathBuf::from(env::var_os("HOME").ok_or("missing HOME")?);
+    let lib = env::var_os("SAHM_MOONSHINE_LIB")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            home.join(".local/share/sahm/moonshine/moonshine_voice/libmoonshine.so")
+        });
+    let model = home.join(
+        ".cache/moonshine_voice/download.moonshine.ai/model/medium-streaming-en/quantized_26_11_02",
+    );
+    Ok((lib, model))
+}
+
+impl English {
+    pub fn load() -> Result<Self> {
+        let (lib, model) = paths()?;
+        if !model.is_dir() {
+            return Err(format!("missing model {}", model.display()).into());
+        }
+        let path = CString::new(model.to_str().ok_or("invalid model path")?)?;
+        // Resolve all symbols before allocating handles. Api owns the library
+        // until after the last stream and transcriber have been released.
+        unsafe {
+            let lib = Library::new(lib)?;
+            let version = lib.get::<unsafe extern "C" fn() -> i32>(b"moonshine_get_version")?;
+            if version() != VERSION {
+                return Err("unsupported Moonshine ABI (expected 30000)".into());
+            }
+            let load = *lib.get::<unsafe extern "C" fn(
+                *const c_char,
+                u32,
+                *const c_void,
+                u64,
+                i32,
+            ) -> i32>(b"moonshine_load_transcriber_from_files")?;
+            let api = Api {
+                create: *lib.get(b"moonshine_create_stream")?,
+                start: *lib.get(b"moonshine_start_stream")?,
+                stop: *lib.get(b"moonshine_stop_stream")?,
+                free: *lib.get(b"moonshine_free_stream")?,
+                add: *lib.get(b"moonshine_transcribe_add_audio_to_stream")?,
+                update: *lib.get(b"moonshine_transcribe_stream")?,
+                release: *lib.get(b"moonshine_free_transcriber")?,
+                error: *lib.get(b"moonshine_error_to_string")?,
+                _lib: lib,
+            };
+            let handle = api.check(load(
+                path.as_ptr(),
+                MEDIUM_STREAMING,
+                ptr::null(),
+                0,
+                VERSION,
+            ))?;
+            Ok(Self { api, handle })
+        }
+    }
+
+    pub(crate) fn start(&mut self) -> Result<Stream<'_>> {
+        let id = self
+            .api
+            .check(unsafe { (self.api.create)(self.handle, 0) })?;
+        let stream = Stream { engine: self, id };
+        self.api
+            .check(unsafe { (self.api.start)(self.handle, id) })?;
+        Ok(stream)
+    }
+}
+
+impl Stream<'_> {
+    pub fn feed(&mut self, audio: &[f32]) -> Result<()> {
+        let English { api, handle } = self.engine;
+        api.check(unsafe {
+            (api.add)(
+                *handle,
+                self.id,
+                audio.as_ptr(),
+                audio.len() as u64,
+                16000,
+                0,
+            )
+        })?;
+        Ok(())
+    }
+
+    pub fn update(&mut self) -> Result<()> {
+        self.decode(0)?;
+        Ok(())
+    }
+
+    fn decode(&mut self, flags: u32) -> Result<*mut Transcript> {
+        let English { api, handle } = self.engine;
+        let mut out = ptr::null_mut();
+        api.check(unsafe { (api.update)(*handle, self.id, flags, &mut out) })?;
+        Ok(out)
+    }
+
+    pub fn finish(mut self) -> Result<String> {
+        let English { api, handle } = self.engine;
+        api.check(unsafe { (api.stop)(*handle, self.id) })?;
+        // Copy borrowed strings before freeing or mutating the stream.
+        unsafe {
+            let result = self
+                .decode(FORCE_UPDATE)?
+                .as_ref()
+                .ok_or("missing transcript")?;
+            let mut text = Vec::new();
+            for i in 0..result.count {
+                let p = (*result.lines.add(i as usize)).text;
+                if !p.is_null() {
+                    text.push(CStr::from_ptr(p).to_str()?.trim())
+                }
+            }
+            Ok(text.join(" "))
+        }
+    }
+}
+
+impl Drop for Stream<'_> {
+    fn drop(&mut self) {
+        unsafe {
+            (self.engine.api.free)(self.engine.handle, self.id);
+        }
+    }
+}
+impl Drop for English {
+    fn drop(&mut self) {
+        unsafe {
+            (self.api.release)(self.handle);
+        }
+    }
+}

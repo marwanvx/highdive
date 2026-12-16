@@ -16,6 +16,11 @@ speech processing (`sahm-voice`), and benchmarks (`sahm-bench`).
 | rustix | 1.1.6 | Read the effective UID for peer checks | nix |
 | serde_json | 1.0.157 | Decode JSON control requests | json crate |
 | ashpd | 0.14.3 | Request persistent RemoteDesktop access and send discrete wheel events | Direct zbus calls |
+| cpal | 0.18.2 | Capture default microphone audio | PipeWire directly |
+| earshot | 2.0.0 | Detect speech boundaries on 16 kHz frames | WebRTC VAD |
+| hound | 3.5.1 | Read PCM WAV fixtures | wav_io |
+| libloading | 0.9.1 | Resolve the local Moonshine C ABI on demand | Link at build time |
+| Moonshine Voice | 0.1.6 (ABI 30000) | Local streaming English transcription | whisper.cpp |
 
 ## Daemon settings
 
@@ -37,3 +42,21 @@ inside it. Tokio reads Linux SO_PEERCRED before dispatch. Only peers with the
 daemon's effective UID may send requests. Send `{"command":"status"}` followed
 by a newline to receive `{"status":"running"}` followed by a newline.
 Each line must arrive within 30 seconds and fit in 4096 bytes including the newline.
+
+## English voice debugging
+
+Linux builds need pkg-config and libasound2-dev. Run in the desktop session
+with its XDG_RUNTIME_DIR for PipeWire. The official moonshine-voice 0.1.6
+manylinux x86_64 wheel includes the C library and ONNX Runtime. Extract
+`moonshine_voice/libmoonshine.so` and `moonshine_voice.libs/*` together under
+`~/.local/share/sahm/moonshine/`, or set `SAHM_MOONSHINE_LIB` to the trusted
+library's absolute path inside an extracted wheel. The model directory is
+`~/.cache/moonshine_voice/download.moonshine.ai/model/medium-streaming-en/quantized_26_11_02`.
+No model downloads happen at runtime. The English replay test skips if
+the library or model is absent.
+
+`sahm debug listen` prints each final utterance. `sahm debug transcribe <wav>`
+replays mono 16 kHz PCM16 through the same gate. Final decode timing starts
+after feeding the last gated frame (13 quiet frames, or EOF) and includes
+stream stop, forced transcription and copying the text. It excludes waiting
+for silence and earlier streaming work.
