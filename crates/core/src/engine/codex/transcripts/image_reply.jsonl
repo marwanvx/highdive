@@ -1,0 +1,5 @@
+{"in":{"id":5,"method":"turn/start","params":{"threadId":"th1","input":[{"type":"image","url":"data:image/png;base64,cG5n"},{"type":"text","text":"scroll down"}]}}}
+{"out":{"id":5,"result":{"turn":{"id":"t1","items":[],"status":"inProgress"}}}}
+{"out":{"method":"item/started","params":{"threadId":"th1","turnId":"t1","item":{"type":"agentMessage","id":"m","text":""}}}}
+{"out":{"method":"item/completed","params":{"threadId":"th1","turnId":"t1","item":{"type":"agentMessage","id":"m","text":"Scrolled."}}}}
+{"out":{"method":"turn/completed","params":{"threadId":"th1","turn":{"id":"t1","items":[],"status":"completed"}}}}

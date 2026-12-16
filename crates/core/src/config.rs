@@ -12,6 +12,7 @@ pub(crate) struct Config {
     language: String,
     voice_model: String,
     engine: String,
+    codex_consent: bool,
     stop_hotkey: String,
     diagnostics: bool,
     daily_spend_cap_usd: i64,
@@ -45,6 +46,7 @@ impl Default for Config {
             language: "auto".into(),
             voice_model: "medium".into(),
             engine: "codex".into(),
+            codex_consent: false,
             stop_hotkey: "Ctrl+Alt+Esc".into(),
             diagnostics: false,
             daily_spend_cap_usd: 0,
@@ -83,6 +85,13 @@ impl Config {
         }
         Ok(config)
     }
+}
+
+/// Some only after the user set `codex_consent = true`; nothing is sent to Codex before that.
+pub fn codex_consent() -> io::Result<Option<crate::engine::codex::Consent>> {
+    Ok(load()?
+        .codex_consent
+        .then(crate::engine::codex::Consent::granted))
 }
 
 pub fn voice_settings() -> io::Result<(String, String)> {
@@ -142,7 +151,7 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         assert_eq!(load_from(home.path()).unwrap(), Config::default());
         let text = fs::read_to_string(home.path().join("highdive/config.toml")).unwrap();
-        assert_eq!(text.parse::<toml::Table>().unwrap().len(), 6);
+        assert_eq!(text.parse::<toml::Table>().unwrap().len(), 7);
         assert_eq!(load_from(home.path()).unwrap(), Config::default());
     }
 
@@ -165,6 +174,13 @@ mod tests {
     }
 
     #[test]
+    fn codex_stays_off_until_the_user_consents() {
+        let home = tempfile::tempdir().unwrap();
+        assert!(!load_from(home.path()).unwrap().codex_consent);
+        assert!(Config::parse("codex_consent = true").unwrap().codex_consent);
+    }
+
+    #[test]
     fn negative_cap_names_field_and_range() {
         let err = Config::parse("daily_spend_cap_usd = -1")
             .unwrap_err()
@@ -180,6 +196,7 @@ mod tests {
             "engine=' '",
             "stop_hotkey=''",
             "diagnostics=1",
+            "codex_consent='yes'",
             "daily_spend_cap_usd=1.5",
             "typo=true",
         ] {
