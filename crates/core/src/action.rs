@@ -27,8 +27,34 @@ pub enum Operation {
     Publish,
 }
 
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Button {
+    Left,
+    Right,
+    Middle,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum InputEvent {
+    /// Global logical coordinates.
+    Move {
+        x: f64,
+        y: f64,
+    },
+    Click(Button),
+    DoubleClick(Button),
+    /// Wheel notches, positive right and down.
+    Scroll {
+        dx: i32,
+        dy: i32,
+    },
+    /// Physical evdev key codes, pressed in order and released in reverse.
+    Chord(Vec<u32>),
+}
+
+#[derive(Clone, PartialEq)]
 pub enum Effect {
+    Input(InputEvent),
     Scroll(Scroll),
     Commit {
         operation: Operation,
@@ -50,7 +76,7 @@ pub enum Risk {
     Forbidden,
 }
 
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq)]
 pub struct Action {
     pub source: Source,
     pub target: Target,
@@ -62,7 +88,7 @@ impl Action {
     pub fn risk(&self) -> Risk {
         match self.effect {
             Effect::Scroll(_) => Risk::Reversible,
-            Effect::Commit { .. } => Risk::Irreversible,
+            Effect::Input(_) | Effect::Commit { .. } => Risk::Irreversible,
             Effect::Credentials | Effect::Payment => Risk::Manual,
             Effect::Shell | Effect::Unknown => Risk::Forbidden,
         }
@@ -134,6 +160,10 @@ impl Executor {
             return false;
         }
         match (&self.intent, &action.effect) {
+            (Effect::Input(a), Effect::Input(b)) if a == b => match a {
+                InputEvent::Chord(_) => self.target == Target::Focused,
+                _ => self.target == Target::Pointer,
+            },
             (Effect::Scroll(a), Effect::Scroll(b)) => a == b,
             (
                 Effect::Commit {

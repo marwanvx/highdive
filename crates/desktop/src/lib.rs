@@ -1,12 +1,13 @@
 #![cfg(target_os = "linux")]
 
+pub mod adapters;
+pub mod eis;
+pub mod portal;
 mod terminal;
 
 use ashpd::desktop::{
-    PersistMode, Session,
-    remote_desktop::{
-        Axis, DeviceType, KeyState, NotifyPointerAxisOptions, RemoteDesktop, SelectDevicesOptions,
-    },
+    Session,
+    remote_desktop::{Axis, KeyState, NotifyPointerAxisOptions, RemoteDesktop},
 };
 use highdive_core::{
     action::{Authorized, Effect, Target},
@@ -73,19 +74,8 @@ impl TokenStore {
 }
 
 pub struct Desktop {
-    devices: DeviceType,
     portal: RemoteDesktop,
     session: Session<RemoteDesktop>,
-}
-
-fn require_pointer(devices: DeviceType) -> io::Result<()> {
-    if !devices.contains(DeviceType::POINTER) {
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            "RemoteDesktop did not grant pointer access",
-        ));
-    }
-    Ok(())
 }
 
 // Linux evdev KEY_PAGEUP and KEY_PAGEDOWN.
@@ -112,39 +102,9 @@ fn navigation(authorized: Authorized) -> io::Result<Navigation> {
     }
 }
 
-fn require_keyboard(devices: DeviceType) -> io::Result<()> {
-    if !devices.contains(DeviceType::KEYBOARD) {
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            "RemoteDesktop did not grant keyboard access",
-        ));
-    }
-    Ok(())
-}
-
 impl Desktop {
     pub async fn start() -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
-        let store = TokenStore::from_env()?;
-        store.prepare()?;
-        let token = store.load()?;
-        let portal = RemoteDesktop::new().await?;
-        let session = portal.create_session(Default::default()).await?;
-        let options = SelectDevicesOptions::default()
-            .set_devices(DeviceType::POINTER | DeviceType::KEYBOARD)
-            .set_persist_mode(PersistMode::ExplicitlyRevoked)
-            .set_restore_token(token.as_deref());
-        portal.select_devices(&session, options).await?.response()?;
-        let grant = portal
-            .start(&session, None, Default::default())
-            .await?
-            .response()?;
-        store.replace(grant.restore_token())?;
-        require_pointer(grant.devices())?;
-        Ok(Self {
-            devices: grant.devices(),
-            portal,
-            session,
-        })
+        Ok(portal::restore_desktop().await?)
     }
 
     pub async fn dispatch(
@@ -184,7 +144,6 @@ impl Desktop {
     }
 
     async fn page(&self, direction: Page) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-        require_keyboard(self.devices)?;
         const LEFT_SHIFT: i32 = 42;
         let shift = terminal::focused().await;
         if shift {
@@ -215,6 +174,11 @@ impl Desktop {
 }
 
 #[cfg(test)]
+fn live_portal_enabled() -> bool {
+    env::var("HIGHDIVE_LIVE_PORTAL").as_deref() == Ok("1")
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -240,20 +204,6 @@ mod tests {
             instant_scroll(window, Scroll::Down, navigation),
             Ok(Err(_))
         ));
-    }
-
-    #[test]
-    fn pointer_only_grant_cannot_page() {
-        assert!(require_keyboard(DeviceType::POINTER).is_err());
-    }
-
-    #[test]
-    fn keyboard_only_grant_cannot_scroll() {
-        assert_eq!(
-            require_pointer(DeviceType::KEYBOARD).unwrap_err().kind(),
-            io::ErrorKind::PermissionDenied
-        );
-        require_pointer(DeviceType::POINTER).unwrap();
     }
 
     #[test]

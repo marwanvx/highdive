@@ -7,6 +7,9 @@ license.workspace = true
 [target.'cfg(target_os = "linux")'.dependencies]
 highdive-core = { version = "0.1.0", path = "../core" }
 ashpd = { version = "0.14.3", features = ["remote_desktop", "screencast"] }
+reis = { version = "0.7.1", features = ["tokio"] }
+rustix = { version = "1.1.6", features = ["time"] }
+futures-util = "0.3.34"
 tempfile = "3.27.0"
-tokio = { version = "1.54.2", features = ["rt", "time"] }
+tokio = { version = "1.54.2", features = ["rt", "time", "net", "sync", "macros"] }
 zbus = { version = "6.6.0", default-features = false, features = ["tokio"] }

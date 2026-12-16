@@ -1,0 +1,332 @@
+use crate::adapters::{Adapter, Button, Capabilities, Input, InputEvent};
+use futures_util::StreamExt;
+use reis::{
+    ei,
+    event::{Connection, Device, DeviceCapability as Cap, EiEvent},
+};
+use std::{
+    io,
+    os::{fd::OwnedFd, unix::net::UnixStream},
+    time::Duration,
+};
+use tokio::sync::watch;
+
+pub struct EisInput {
+    devices: watch::Receiver<Vec<Device>>,
+    connection: Connection,
+}
+
+fn disconnected() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::NotConnected,
+        "EIS disconnected or device unavailable",
+    )
+}
+
+async fn drive(
+    fd: OwnedFd,
+    send: watch::Sender<Vec<Device>>,
+    ready: tokio::sync::oneshot::Sender<Connection>,
+) -> io::Result<()> {
+    let context = ei::Context::new(UnixStream::from(fd))?;
+    let (conn, mut events) = tokio::time::timeout(
+        Duration::from_secs(3),
+        context.handshake_tokio("highdive", ei::handshake::ContextType::Sender),
+    )
+    .await?
+    .map_err(io::Error::other)?;
+    ready.send(conn.clone()).map_err(|_| disconnected())?;
+    let mut sequence = 0u32;
+    loop {
+        let event = tokio::select! {
+            _ = send.closed() => return Ok(()),
+            event = events.next() => event.ok_or_else(disconnected)?.map_err(io::Error::other)?,
+        };
+        match event {
+            EiEvent::SeatAdded(e) => e.seat.bind_capabilities(
+                Cap::PointerAbsolute | Cap::Pointer | Cap::Button | Cap::Scroll | Cap::Keyboard,
+            ),
+            EiEvent::DeviceResumed(e) => {
+                sequence = sequence.wrapping_add(1);
+                e.device.device().start_emulating(conn.serial(), sequence);
+                send.send_modify(|list| list.push(e.device));
+            }
+            EiEvent::DevicePaused(e) => send.send_modify(|list| list.retain(|d| *d != e.device)),
+            EiEvent::DeviceRemoved(e) => send.send_modify(|list| list.retain(|d| *d != e.device)),
+            EiEvent::Disconnected(_) => return Err(disconnected()),
+            _ => {}
+        }
+        conn.flush()?;
+    }
+}
+
+impl EisInput {
+    pub async fn connect(fd: OwnedFd) -> io::Result<Self> {
+        let (send, mut devices) = watch::channel(Vec::new());
+        let (ready, rx) = tokio::sync::oneshot::channel();
+        // reis's event converter is !Send. Keep it on one thread and publish only resumed devices.
+        std::thread::Builder::new()
+            .name("highdive-eis".into())
+            .spawn(move || {
+                let runtime = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()?;
+                runtime.block_on(drive(fd, send, ready))
+            })?;
+        tokio::time::timeout(Duration::from_secs(3), async {
+            let connection = rx.await.map_err(|_| disconnected())?;
+            devices
+                .wait_for(|list| {
+                    list.iter().any(|d| d.has_capability(Cap::Keyboard))
+                        && list.iter().any(|d| d.has_capability(Cap::Button))
+                        && list.iter().any(|d| d.has_capability(Cap::PointerAbsolute))
+                        && list.iter().any(|d| d.has_capability(Cap::Scroll))
+                })
+                .await
+                .map_err(|_| disconnected())?;
+            Ok(Self {
+                devices,
+                connection,
+            })
+        })
+        .await?
+    }
+}
+
+impl Adapter for EisInput {
+    fn capabilities(&self) -> Capabilities {
+        if self.devices.has_changed().is_err() {
+            return Capabilities::default();
+        }
+        let list = self.devices.borrow();
+        let has = |cap| list.iter().any(|d| d.has_capability(cap));
+        Capabilities {
+            pointer: has(Cap::PointerAbsolute),
+            buttons: has(Cap::Button),
+            scroll: has(Cap::Scroll),
+            keyboard: has(Cap::Keyboard),
+            ..Default::default()
+        }
+    }
+}
+
+fn timestamp() -> u64 {
+    let now = rustix::time::clock_gettime(rustix::time::ClockId::Monotonic);
+    now.tv_sec as u64 * 1_000_000 + now.tv_nsec as u64 / 1000
+}
+
+fn validate_chord(keys: &[u32]) -> io::Result<()> {
+    if keys.is_empty()
+        || keys.len() > 16
+        || keys
+            .iter()
+            .enumerate()
+            .any(|(i, k)| !(1..=0x2ff).contains(k) || keys[..i].contains(k))
+    {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    Ok(())
+}
+
+fn wheel(steps: i32) -> io::Result<i32> {
+    steps
+        .checked_mul(120)
+        .ok_or(io::ErrorKind::InvalidInput.into())
+}
+
+fn target<'a, T: 'a>(mut matches: impl Iterator<Item = &'a T>) -> io::Result<&'a T> {
+    let first = matches.next().ok_or_else(disconnected)?;
+    if matches.next().is_some() {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    Ok(first)
+}
+
+impl Input for EisInput {
+    async fn dispatch(&mut self, authorized: highdive_core::action::Authorized) -> io::Result<()> {
+        let highdive_core::action::Effect::Input(event) = authorized.into_action().effect else {
+            return Err(io::Error::other("unsupported EIS action"));
+        };
+        self.devices.has_changed().map_err(|_| disconnected())?;
+        let devices = self.devices.borrow();
+        let find = |cap| {
+            devices
+                .iter()
+                .find(|d| d.has_capability(cap))
+                .ok_or_else(disconnected)
+        };
+        let frame = |device: &Device| device.device().frame(self.connection.serial(), timestamp());
+        match event {
+            InputEvent::Move { x, y } => {
+                let d = target(devices.iter().filter(|d| {
+                    d.has_capability(Cap::PointerAbsolute)
+                        && d.regions().iter().any(|r| {
+                            let (left, top) = (f64::from(r.x), f64::from(r.y));
+                            (left..left + f64::from(r.width)).contains(&x)
+                                && (top..top + f64::from(r.height)).contains(&y)
+                        })
+                }))?;
+                d.interface::<ei::PointerAbsolute>()
+                    .ok_or_else(disconnected)?
+                    .motion_absolute(x as f32, y as f32);
+                frame(d);
+            }
+            InputEvent::Click(button) | InputEvent::DoubleClick(button) => {
+                use ei::button::ButtonState::*;
+                let d = find(Cap::Button)?;
+                let buttons = d.interface::<ei::Button>().ok_or_else(disconnected)?;
+                let code = match button {
+                    Button::Left => 0x110,
+                    Button::Right => 0x111,
+                    Button::Middle => 0x112,
+                };
+                let count = if matches!(event, InputEvent::DoubleClick(_)) {
+                    2
+                } else {
+                    1
+                };
+                for _ in 0..count {
+                    for state in [Press, Released] {
+                        buttons.button(code, state);
+                        frame(d);
+                    }
+                }
+            }
+            InputEvent::Scroll { dx, dy } => {
+                let d = find(Cap::Scroll)?;
+                let (x, y) = (wheel(dx)?, wheel(dy)?);
+                if (x, y) == (0, 0) {
+                    return Ok(());
+                }
+                let axis = d.interface::<ei::Scroll>().ok_or_else(disconnected)?;
+                axis.scroll_discrete(x, y);
+                frame(d);
+            }
+            InputEvent::Chord(keys) => {
+                use ei::keyboard::KeyState::*;
+                validate_chord(&keys)?;
+                let d = find(Cap::Keyboard)?;
+                let keyboard = d.interface::<ei::Keyboard>().ok_or_else(disconnected)?;
+                for &k in &keys {
+                    keyboard.key(k, Press);
+                    frame(d);
+                }
+                for &k in keys.iter().rev() {
+                    keyboard.key(k, Released);
+                    frame(d);
+                }
+            }
+        }
+        self.connection.flush()?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn refuses_missing_or_ambiguous_pointer_targets() {
+        assert!(target([0u8; 0].iter()).is_err());
+        assert!(target([1, 2].iter()).is_err());
+        assert_eq!(target([1].iter()).unwrap(), &1);
+    }
+
+    #[tokio::test]
+    async fn closed_eis_socket_cannot_enable_input() {
+        let (socket, peer) = UnixStream::pair().unwrap();
+        drop(peer);
+        assert!(EisInput::connect(socket.into()).await.is_err());
+    }
+
+    #[test]
+    fn wheel_units_do_not_wrap() {
+        assert_eq!(wheel(-3).unwrap(), -360);
+        assert!(wheel(i32::MAX).is_err());
+    }
+
+    #[test]
+    fn refuses_invalid_chords_before_pressing_any_key() {
+        for keys in [&[][..], &[42, 42], &[0], &[42, 0x300], &[1; 17]] {
+            assert!(validate_chord(keys).is_err());
+        }
+        validate_chord(&[42, 30]).unwrap();
+    }
+    #[tokio::test]
+    #[ignore = "requires an isolated GNOME Wayland desktop with a remembered input grant"]
+    async fn gtk_delivery() -> io::Result<()> {
+        use std::{
+            io::{BufRead, BufReader},
+            process::{Command, Stdio},
+        };
+        if !crate::live_portal_enabled() {
+            return Ok(());
+        }
+        fn authorize(event: InputEvent) -> highdive_core::action::Authorized {
+            use highdive_core::action::*;
+            let target = if matches!(event, InputEvent::Chord(_)) {
+                Target::Focused
+            } else {
+                Target::Pointer
+            };
+            let action = Action {
+                source: Source::DirectApi,
+                target,
+                effect: Effect::Input(event),
+            };
+            let mut executor = Executor::new(action.target.clone(), action.effect.clone());
+            let Err(Blocked::Confirm(prompt)) = executor.execute(action.clone(), |a| a) else {
+                panic!("expected preview")
+            };
+            executor.approve(prompt);
+            executor
+                .execute(action, |a| a)
+                .unwrap_or_else(|_| panic!("blocked test input"))
+        }
+        let desktop = crate::Desktop::start().await.map_err(io::Error::other)?;
+        let fd = desktop
+            .portal
+            .connect_to_eis(&desktop.session, Default::default())
+            .await
+            .map_err(io::Error::other)?;
+        let mut input = EisInput::connect(fd).await?;
+        let mut child = Command::new("python3")
+            .arg("tests/manual/eis.py")
+            .stdout(Stdio::piped())
+            .spawn()?;
+        let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+        let mut observed = |stage: usize| -> io::Result<()> {
+            let line = lines
+                .next()
+                .ok_or_else(|| io::Error::other(format!("GTK timeout at stage {stage}")))??;
+            assert_eq!(line, stage.to_string());
+            println!("GTK observed stage {stage}");
+            Ok(())
+        };
+        let result = async {
+            observed(1)?;
+            input
+                .dispatch(authorize(InputEvent::Move { x: 350., y: 250. }))
+                .await?;
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            for (i, event) in [
+                InputEvent::Move { x: 307., y: 223. },
+                InputEvent::Click(Button::Left),
+                InputEvent::Scroll { dx: 0, dy: 3 },
+                InputEvent::Chord(vec![66]),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                input.dispatch(authorize(event)).await?;
+                observed(i + 2)?;
+            }
+            Ok(())
+        }
+        .await;
+        let _ = child.kill();
+        child.wait()?;
+        desktop.close().await.map_err(io::Error::other)?;
+        result
+    }
+}

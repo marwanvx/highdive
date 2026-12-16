@@ -7,6 +7,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
+if (process.env.HIGHDIVE_LIVE_PORTAL !== "1") process.exit(0);
+
 async function connect(profile) {
   for (let attempt = 0; attempt < 100; attempt++) {
     await sleep(100);
