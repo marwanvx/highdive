@@ -16,6 +16,8 @@ Local execution is the fastest path (Opensky 266 ms, Freefall 876 ms vs 3,057 ms
 - **Same tools, same policy.** A reflex invokes the agent-loop tool (scroll, volume, media) through the one action-safety executor.
 - **Offline.** No network, engine or account needed; no model call is made for a reflex.
 
+- **Stop without speech.** The stop button, a double Escape (default 600 ms apart, configurable) and the start shortcut pressed while the agent acts all call the supervisor. Double Escape is detected from the observed physical key stream used for takeover, never grabbed, so apps still get Escape. The start shortcut only stops while the agent is acting; while idle it starts listening.
+
 ## Risks / Trade-offs
 
 - A spoken "stop" inside a longer sentence reaches the agent, not the reflex. The stop hotkey remains the independent path.

@@ -17,19 +17,27 @@ The assistant SHALL pause on physical typing or deliberate pointer takeover and 
 - **WHEN** the assistant sends an authorized Enter on a proven backend
 - **THEN** it does not pause
 
+#### Scenario: User input wins
+- **WHEN** the user moves the mouse or presses a key while the assistant is mid-action
+- **THEN** the assistant yields at once, the pending action is dropped and the user's input is not overridden
+
 #### Scenario: User types
 - **WHEN** the user types a letter while the assistant works
 - **THEN** the assistant pauses within 100 ms and shows "You took control"
 
 ### Requirement: Instant stop
-A global stop hotkey SHALL end the current task and release screen access within 200 ms, from any application.
+A global stop hotkey, the stop button, Escape pressed twice and the start shortcut pressed again while the assistant acts SHALL each end the current task and release screen access within 200 ms, from any application.
 
 #### Scenario: Stop
-- **WHEN** the user presses the stop hotkey during a task
+- **WHEN** the user presses the stop hotkey, the stop button or Escape twice during a task
 - **THEN** no further action runs and screen sharing ends
 
 ### Requirement: Confirm irreversible actions
 Before sending, deleting, publishing or any other irreversible effect the executor SHALL require fresh explicit approval bound to the exact recipient or destination, content and effect in a trusted persistent prompt.
+
+#### Scenario: Delete
+- **WHEN** the next action would delete a file or message
+- **THEN** the task pauses on a review prompt showing what will be deleted and resumes only on approval
 
 #### Scenario: Send email
 - **WHEN** the next action would click Send in an email

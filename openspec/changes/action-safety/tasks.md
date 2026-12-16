@@ -11,3 +11,4 @@
 
 - [ ] 2.1 Verify physical takeover within 100 ms against concurrent synthetic events per desktop. Refuse unattended work on missing or inconclusive evidence
 - [ ] 2.2 Measure stop within 200 ms with a hung agent. Test unavailable shortcut, UI death, held keys, delayed tool replies and explicit resume
+- [ ] 2.3 Verify each stop control (button, hotkey, double Escape, start shortcut) ends a task within 200 ms with a hung agent, and a delete shows its review pause before any effect

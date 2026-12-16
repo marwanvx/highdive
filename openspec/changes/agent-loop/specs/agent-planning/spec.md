@@ -18,7 +18,7 @@ Every final request that is not a reflex SHALL go to the agent, with no local ph
 - **THEN** nothing is sent anywhere and the assistant explains how to enable an engine
 
 ### Requirement: Tool catalogue
-The agent SHALL be given exactly these tool groups with fixed schemas: see (screenshot, zoom, elements), pointer (move, click, double, right, drag), keyboard (type text, key chords), scroll, open (app, URL, file, folder), window switch, clipboard read and write, volume and media, wait for change, read text, ask the user and done. No tool SHALL accept free-form shell input.
+The agent SHALL be given exactly these tool groups with fixed schemas: see (screenshot, zoom, elements), pointer (move, click, double, right, drag), keyboard (type text, key chords), scroll, open (app, URL, file, folder), window switch, clipboard read and write, volume and media, wait for change, read text, display (annotate, set subtitle style), ask the user and done. No tool SHALL accept free-form shell input.
 
 #### Scenario: Unknown or shell call
 - **WHEN** the engine calls a tool outside the catalogue or passes a command line
@@ -61,14 +61,14 @@ The assistant SHALL, with the user's consent, use the user's installed and signe
 - **THEN** only Highdive credentials and catalogue tools are used
 
 ### Requirement: Pluggable engines
-The user SHALL be able to switch to another engine (OpenAI API, Claude, Gemini including Gemini Live after beta, or any OpenAI-compatible endpoint) by supplying its key.
+The user SHALL be able to switch to another engine (OpenAI API, Claude, Gemini, or any OpenAI-compatible endpoint) by supplying its key. Live mode (see below) adds OpenAI Realtime and Gemini Live.
 
 #### Scenario: Switch engine
 - **WHEN** the user selects Claude and enters a key
 - **THEN** the next request uses Claude without restarting
 
 ### Requirement: Share only after routing
-The assistant SHALL send context only after a final request is routed to an enabled engine and the user consents. It SHALL show provider retention before consent and a persistent sharing indicator throughout transmission and remote work, and SHALL filter everything to the focused window.
+In turn-based mode the assistant SHALL send context only after a final request is routed to an enabled engine and the user consents. It SHALL show provider retention before consent and a persistent sharing indicator throughout transmission and remote work, and SHALL filter everything to the focused window.
 
 #### Scenario: Reflex final
 - **WHEN** a long partial resolves to a reflex
@@ -112,3 +112,84 @@ The assistant SHALL show usage cost for the current day and SHALL stop making pa
 #### Scenario: Cap reached
 - **WHEN** the day's estimated spend reaches the cap
 - **THEN** new model requests are refused with a message and reflexes still work
+
+### Requirement: Annotate tool
+The `annotate` tool SHALL draw on the overlay without any pointer or keyboard input: a circle, arrow or highlight on an element id or a region, or a short on-screen text. It SHALL go through the executor as a non-input, reversible effect, SHALL clear when the task ends, is stopped or the user takes over, and SHALL be excluded from every frame sent to a model.
+
+#### Scenario: Point at a button
+- **WHEN** the agent calls `annotate` with an arrow on the Save button and the text "Click here"
+- **THEN** the arrow and text appear over the button, no click or key is sent and the next model frame does not contain the drawing
+
+#### Scenario: Stale target
+- **WHEN** the element id is no longer in the current element map
+- **THEN** the call is rejected and nothing is drawn
+
+### Requirement: Teach-me mode
+In teach-me mode the agent SHALL show the user where to click and what to type with `annotate` and SHALL NOT act. The executor SHALL refuse every pointer, keyboard, scroll, open, window switch and clipboard write call while the mode is on.
+
+#### Scenario: Teach a setting
+- **WHEN** the user says "teach me how to turn on dark mode" in teach-me mode
+- **THEN** the agent circles the next control to use, waits for the screen to change and moves to the next step
+
+#### Scenario: Click in teach-me mode
+- **WHEN** the engine calls `click` while teach-me mode is on
+- **THEN** the call is rejected and no input is sent
+
+### Requirement: Subtitle style by request
+A `set_subtitle_style` tool SHALL change the colour, background and size of on-screen text replies within fixed bounds, so the user can ask for "bigger yellow text on black".
+
+#### Scenario: Larger text
+- **WHEN** the user asks for bigger subtitles
+- **THEN** the agent calls `set_subtitle_style` and the next reply is shown larger
+
+#### Scenario: Unreadable style
+- **WHEN** the requested colour and background have too little contrast or the size is out of range
+- **THEN** the call is rejected with the allowed bounds
+
+### Requirement: Time-aware turn-based loop
+The default turn-based engines (the user's ChatGPT plan through the Codex app-server, and key-based engines) SHALL send a fresh frame only when the focused window changed since the last frame the model saw, SHALL stamp every frame and tool result with elapsed time since the task started and since the previous frame, and SHALL give the agent `wait_for_change` instead of fixed sleeps.
+
+#### Scenario: Unchanged screen
+- **WHEN** the agent asks for a screenshot and the window has not changed since its last frame
+- **THEN** the result says the screen is unchanged for the elapsed seconds and carries no new image
+
+#### Scenario: Loading page
+- **WHEN** the agent calls `wait_for_change` with a 5 s timeout and the page changes after 2 s
+- **THEN** the call returns at about 2 s with a fresh frame stamped with that elapsed time
+
+### Requirement: Live mode
+The user SHALL be able to choose live mode with their own key on OpenAI Realtime (audio and images) or Gemini Live (audio and video frames). In live mode the agent SHALL start working while the user is still speaking. Audio streaming SHALL require separate consent, SHALL show the provider and sharing indicator from the first transmitted frame and SHALL end on stop, focus loss or consent withdrawal. Frames SHALL be filtered to the focused window and every tool call SHALL pass the same executor.
+
+#### Scenario: Start while speaking
+- **WHEN** the user says "open the settings and turn on dark mode" in live mode and the model already knows what to do before the sentence ends
+- **THEN** the first tool call is executed before the user stops speaking
+
+#### Scenario: No consent
+- **WHEN** live mode is selected but audio streaming consent was not given
+- **THEN** no audio or frame is transmitted and the assistant asks for consent
+
+#### Scenario: Reconnect
+- **WHEN** the realtime session drops and reconnects
+- **THEN** scope and consent are checked again before any frame or audio is sent
+
+### Requirement: Pointer speed
+A setting SHALL let the user choose how fast the pointer moves, from slow enough to watch to instant. Every pointer tool SHALL honour it, and verification and safety checks SHALL not depend on it.
+
+#### Scenario: Slow
+- **WHEN** pointer speed is set to slow and the agent clicks a button
+- **THEN** the pointer glides visibly to the target before the click
+
+#### Scenario: Instant
+- **WHEN** pointer speed is set to instant
+- **THEN** the pointer jumps to the target and clicks without an animation delay
+
+### Requirement: Speed tier
+Each engine SHALL have a speed tier setting, faster or smarter, that selects a lighter or a stronger model (and reasoning effort where the engine has one). The default is smarter, set from the task-suite results.
+
+#### Scenario: Faster
+- **WHEN** the user switches the Codex engine to faster
+- **THEN** the next request uses the lighter model and the setting is shown in the bar
+
+#### Scenario: Engine without tiers
+- **WHEN** an OpenAI-compatible endpoint has one model configured
+- **THEN** the tier setting is unavailable for it and the configured model is used

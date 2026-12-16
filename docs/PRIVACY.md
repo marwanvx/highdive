@@ -1,6 +1,6 @@
 # Engine data and retention
 
-Speech-to-text and reflexes run on the device. Nothing else is shared until the user picks an engine and consents. A remote task can disclose the final request, filtered focused-window images, element metadata, text read from the screen, clipboard text the user allowed and tool results. The wizard must show the selected service, account tier, destination and current terms before consent. Audio requires separate opt-in for post-beta realtime use.
+Speech-to-text and reflexes run on the device. Nothing else is shared until the user picks an engine and consents. A remote task can disclose the final request, filtered focused-window images, element metadata, text read from the screen, clipboard text the user allowed and tool results. The wizard must show the selected service, account tier, destination and current terms before consent. Audio leaves the device only in live mode (OpenAI Realtime or Gemini Live with the user's own key), which needs separate opt-in, shows the provider while streaming and counts toward spend.
 
 | Service | What to disclose |
 |---|---|

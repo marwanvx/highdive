@@ -44,3 +44,22 @@ Every reflex SHALL pass the shared action-safety executor and SHALL NOT run shel
 #### Scenario: Policy denial
 - **WHEN** policy denies a reflex action in the current context
 - **THEN** nothing is sent to the desktop
+
+### Requirement: Stop controls
+The user SHALL be able to stop the assistant by the visible stop button, by pressing Escape twice quickly, by pressing the same shortcut that starts the assistant while it is acting, by the stop hotkey, or by saying a stop reflex. Each SHALL go to the independent supervisor, work offline and not wait for a model. The Escape presses SHALL still reach the focused app.
+
+#### Scenario: Escape twice
+- **WHEN** the user presses Escape twice within the configured interval while the agent is acting
+- **THEN** the task ends within 200 ms and the app also received both Escape presses
+
+#### Scenario: Single Escape
+- **WHEN** the user presses Escape once, for example to close a menu
+- **THEN** the task continues
+
+#### Scenario: Start shortcut again
+- **WHEN** the agent is acting and the user presses the shortcut that starts listening
+- **THEN** the task stops and no new listening starts
+
+#### Scenario: Escape not observable
+- **WHEN** the backend cannot observe physical key events
+- **THEN** the double Escape stop is reported unavailable and the stop button and hotkey remain

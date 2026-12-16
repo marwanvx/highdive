@@ -9,6 +9,7 @@
 
 ## 1b. Sharing and engine choice
 
+- [ ] 1.3a Add the speed tier (faster or smarter) per engine; verify the Codex and a key-based fake engine select different models and a single-model endpoint hides the setting
 - [ ] 1.4 Inspect outbound payloads for all adapters. Test zero upload during speech and for reflexes, redaction after consent, indicator lifetime and provider-specific retention disclosures
 - [ ] 1.5 Build the 30-task suite (EN + AR) with scripted success checks in `highdive bench --tasks`; verify it runs against the fake engine
 - [ ] 1.6 Run the suite against the ChatGPT models (and key-based engines when keys exist) on the owner's machine; verify results are recorded and the default ChatGPT model is set from them
@@ -20,11 +21,15 @@
 - [ ] 2.3 Window switch, volume and media (MPRIS/PipeWire), wait for change; verify on the owner's GNOME session (manual, recorded) and with a mocked D-Bus in CI
 - [ ] 2.4 Clipboard read and write with the privacy rules; verify sensitive entries are refused, nothing is persisted and sensitive text never uses the clipboard
 - [ ] 2.5 `read_text` with accessibility value and cropped-region OCR fallback; verify both paths on a test field
+- [ ] 2.6 Add `annotate` and `set_subtitle_style` on the executor as non-input, reversible effects; verify no input event is sent, a stale id is rejected, out-of-bounds or low-contrast styles are rejected and the drawing is absent from the next model frame
+- [ ] 2.7 Add teach-me mode; verify a test where `click`, `type_text` and `open_url` are refused while it is on
+- [ ] 2.8 Add the pointer speed setting; verify slow glides for the configured time and instant does not, with identical verification results
 
 ## 3. Loop
 
 - [ ] 3.1 Implement streamed tool-call parsing and policy dispatch; verify the fake engine test shows action 1 starting before action 3 arrives
 - [ ] 3.2 Implement batches ≤8 ending with a fresh frame, `ask_user`, `done` and the round limit (default 40); verify tests for batch cut and "Paused after 40 steps"
+- [ ] 3.2a Add change-gated frames, elapsed-time stamps and `wait_for_change` timing to the turn-based loop; verify an unchanged window returns no image, a changing one returns a stamped frame and a 5 s wait returns early on change
 - [ ] 3.3 Implement post-action verification and typing read-back; verify a test where dropped characters are detected and never reported as success
 
 ## 4. Policy integration
@@ -37,4 +42,4 @@
 
 ## 6. After beta
 
-- [ ] 6.1 Add realtime engines including Gemini Live. Test reconnect, audio consent and zero pre-route frame transmission
+- [ ] 6.1 Add live mode on OpenAI Realtime (audio and images) and Gemini Live (audio and video frames) with the user's own key. Verify with recorded sessions: first tool call before end of speech, reconnect rechecks scope and consent, zero audio or frames before consent, stop ends the stream within 200 ms, spend counts audio
