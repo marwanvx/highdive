@@ -1,0 +1,9 @@
+{"in":{"id":1,"method":"initialize","params":{"clientInfo":{"name":"highdive"},"capabilities":{"experimentalApi":true}}}}
+{"out":{"id":1,"result":{"userAgent":"codex"}}}
+{"in":{"method":"initialized"}}
+{"in":{"id":2,"method":"account/read"}}
+{"out":{"id":2,"result":{"account":{"type":"chatgpt","email":null,"planType":"plus"},"requiresOpenaiAuth":true}}}
+{"in":{"id":3,"method":"model/list"}}
+{"out":{"id":3,"result":{"data":[{"id":"text-only","isDefault":true,"hidden":false,"inputModalities":["text"]},{"id":"gpt-vision","isDefault":false,"hidden":false,"inputModalities":["text","image"]}]}}}
+{"in":{"id":4,"method":"thread/start","params":{"model":"gpt-vision","modelProvider":"openai","ephemeral":true,"sandbox":"read-only","approvalPolicy":"never","environments":[],"config":{"web_search":"disabled"},"dynamicTools":[{"type":"function","name":"scroll","description":"Scroll the focused window."}]}}}
+{"out":{"id":4,"result":{"thread":{"id":"th1"}}}}

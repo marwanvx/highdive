@@ -11,7 +11,7 @@ speech processing (`highdive-voice`), and benchmarks (`highdive-bench`).
 |---|---|---|---|
 | highdive-core (workspace) | 0.1.0 | Require a single-use authorization at the desktop boundary | Separate safety crate |
 | Rust standard library | 1.100.1 | CLI arguments, scoped decoder thread and bounded audio queue | clap if the CLI grows |
-| tokio | 1.54.2 | Linux daemon loop, signals and bounded focus queries | async-std |
+| tokio | 1.54.2 | Linux daemon loop, signals, bounded focus queries and the `codex app-server` child process | async-std |
 | tempfile | 3.27.0 | Atomically replace private portal tokens and isolate config and runtime paths with automatic cleanup | std::env::temp_dir with manual cleanup |
 | serde | 1.0.230 | Derive typed config defaults and serialization | Manual table conversion |
 | toml | 1.2.3 | Read and write the settings file | toml_edit |
@@ -51,6 +51,8 @@ speech processing (`highdive-voice`), and benchmarks (`highdive-bench`).
 language = "auto" # en, ar or auto
 voice_model = "medium" # tiny, small, medium or whisper
 engine = "codex" # non-empty
+codex_consent = false # true lets highdive drive your signed-in Codex; nothing goes to it before
+codex_path = "" # empty: PATH, ~/.local/bin, ~/.nvm/versions/node/*/bin, /usr/local/bin
 stop_hotkey = "Ctrl+Alt+Esc" # non-empty
 diagnostics = false
 daily_spend_cap_usd = 0 # integer US cents, minimum 0
@@ -382,6 +384,18 @@ the tools (see the screen, element map, pointer, keyboard, scroll, open app/URL/
 clipboard, volume and media, wait for change, read text, ask the user, done) and runs them quickly and safely. Only stop, cancel,
 pause and a few offline controls are local reflexes. The catalogue is in
 [agent-loop](../openspec/changes/agent-loop/design.md).
+
+### Codex engine
+
+`engine::codex` starts `codex app-server --stdio` (JSON-RPC lines) only after `codex_consent = true`. It finds `codex` from `codex_path` or the usual install folders (a GNOME launcher has no shell PATH) and puts that folder first on the child PATH so the npm shim finds node. MCP servers from the user's config cannot be disabled by a thread, so the app-server is started with `--disable` for the risky features (plugins and apps remove the bundled servers) and `-c mcp_servers.NAME.enabled=false` for each server `codex --disable plugins --disable apps mcp list --json` reports as enabled; a name that is not a plain TOML key stops the launch. Verified on the installed CLI (0.178.0): without the overrides `thread/start` starts all of them (`mcpServer/startupStatus/updated`), with them none. A blanket `-c mcp_servers={}` does nothing. It never opens Codex's
+credential files; the CLI uses its own ChatGPT login, and `OPENAI_API_KEY` is removed from the child so no API billing
+happens by accident. One ephemeral thread per session (`thread/start`: read-only sandbox, approval `never`, no environments,
+web search off, Codex's shell, MCP, apps, plugins, hooks and multi-agent features disabled (see above), only the catalogue as dynamic tools),
+one `turn/start` per request with the focused-window frame as image input. `item/tool/call` for a name outside the catalogue is
+rejected; every known call goes to `ToolHost::call`, which must pass the action-safety executor. Any approval request or thread item
+other than a message or catalogue call (command, file change, MCP, web search) is refused and the turn is interrupted.
+Tests replay JSON-RPC transcripts from `crates/core/src/engine/codex/transcripts/`. The live smoke needs the owner's Codex:
+`HIGHDIVE_LIVE_CODEX=1 cargo test -p highdive-core live_model_list -- --ignored`.
 
 The config example describes the current daemon. Its `codex` string grants no authorization to share anything.
 The [release plan](../openspec/ROADMAP.md) requires independent Highdive consent before any request reaches an engine, and the default
