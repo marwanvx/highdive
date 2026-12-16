@@ -28,6 +28,7 @@ pub async fn run() -> io::Result<()> {
         Err(TryLockError::Error(err)) => return Err(err),
     }
     lock.set_permissions(Permissions::from_mode(0o700))?;
+    let _config = crate::config::load()?;
     eprintln!("sahm ready");
     tokio::select! {
         _ = terminate.recv() => (),

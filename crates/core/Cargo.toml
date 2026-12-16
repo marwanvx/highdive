@@ -6,3 +6,10 @@ license.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 tokio = { version = "1.54.2", features = ["rt", "macros", "signal"] }
+
+[dependencies]
+serde = { version = "1.0.230", features = ["derive"] }
+toml = "1.2.3"
+
+[dev-dependencies]
+tempfile = "3.27.0"
