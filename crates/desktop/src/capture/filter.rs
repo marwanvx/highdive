@@ -4,6 +4,7 @@ use ashpd::desktop::screencast::Stream;
 use std::io;
 
 pub mod accessibility;
+pub mod gnome;
 pub mod x11;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

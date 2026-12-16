@@ -1,0 +1,9 @@
+{
+  "uuid": "highdive@marwanvx.github.io",
+  "name": "Highdive window geometry",
+  "description": "Serves window rectangles, focus and stacking to the Highdive daemon over D-Bus. Nobody else may call it.",
+  "shell-version": [
+    "50"
+  ],
+  "url": "https://github.com/marwanvx/highdive"
+}

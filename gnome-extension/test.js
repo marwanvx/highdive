@@ -1,0 +1,42 @@
+// Run: gjs -m gnome-extension/test.js
+import {isTrusted, snapshot} from './windows.js';
+
+const eq = (a, b, what) => {
+    if (JSON.stringify(a) !== JSON.stringify(b))
+        throw new Error(`${what}: ${JSON.stringify(a)} != ${JSON.stringify(b)}`);
+};
+const r = (x, y, width, height) => ({x, y, width, height});
+const win = (id, frame, extra = {}) => ({
+    get_id: () => id, get_pid: () => 100 + id, get_monitor: () => 0, get_window_type: () => 0,
+    get_frame_rect: () => frame, get_client_content_rect: () => r(frame.x + 1, frame.y + 30, frame.width - 2, frame.height - 31),
+    get_buffer_rect: () => r(frame.x - 20, frame.y - 20, frame.width + 40, frame.height + 40), ...extra,
+});
+const actor = (meta_window, visible = true) => ({meta_window, visible, opacity: 255});
+
+const [a, b, c, hidden] = [win(1, r(10, 20, 300, 200)), win(2, r(50, 60, 100, 100)), win(3, r(-5, 0, 40, 40)), win(4, r(0, 0, 9, 9))];
+const display = {
+    get_focus_window: () => b,
+    // Stacking differs from actor order on purpose.
+    sort_windows_by_stacking: ws => [...ws].sort((x, y) => [c, a, b].indexOf(x) - [c, a, b].indexOf(y)),
+    get_n_monitors: () => 2,
+    get_monitor_geometry: i => (i ? r(1920, 0, 1280, 800) : r(0, 0, 1920, 1080)),
+    get_monitor_scale: i => (i ? 2 : 1),
+};
+const [gen, overview, notifications, monitors, windows] = snapshot({
+    display, actors: [actor(a), actor(b), actor(c), actor(hidden, false)], overview: false, banner: r(1, 2, 3, 4), generation: 9,
+});
+eq(gen, 9, 'generation');
+eq(overview, false, 'overview');
+eq(notifications, [[1, 2, 3, 4]], 'banner');
+eq(monitors, [[0, 0, 1920, 1080, 1], [1920, 0, 1280, 800, 2]], 'monitors');
+eq(windows.map(w => w[0]), [3, 1, 2], 'bottom to top, hidden window dropped');
+eq(windows.map(w => w[6]), [false, false, true], 'focus');
+eq(windows[1], [1, 101, [10, 20, 300, 200], [11, 50, 298, 169], [-10, 0, 340, 240], 0, false, 255, 0], 'rects');
+
+// Failure proof: only the current owner of the Highdive name is trusted.
+eq(isTrusted(':1.5', ':1.5'), true, 'owner');
+eq(isTrusted(':1.6', ':1.5'), false, 'other peer');
+eq(isTrusted(':1.5', null), false, 'nobody owns the name');
+eq(isTrusted(null, null), false, 'no sender');
+eq(isTrusted('', ''), false, 'empty sender');
+print('ok');

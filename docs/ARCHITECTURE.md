@@ -300,8 +300,45 @@ malformed, missing or ambiguous geometry is an error, never a full-screen fallba
   refuses shaped, 32-bit or unmapped focus windows. XWayland cannot see Wayland surfaces.
 - `filter::accessibility::add_masks` asks AT-SPI for password and notification extents and fails
   on a lost bus, a foreign sender, an unexpected role or a full result page.
-- GNOME Wayland geometry arrives later from the Shell extension. Until then a GNOME provider has
-  no `Scene` and sharing stays blocked.
+- `filter::gnome::Shell::snapshot` builds the GNOME Wayland `Scene` from our Shell extension
+  (`gnome-extension/`): the focused window's frame rect, the buffer rects of windows stacked above it
+  and the notification banner. It fails on an open overview, a translucent or missing/ambiguous focus,
+  or a portal monitor the Shell does not report. Per-pixel alpha is not reported, so a translucent
+  terminal can still show what is behind it.
+
+### GNOME Shell extension
+
+`gnome-extension/` (GJS, GNOME 50) serves `io.github.marwanvx.Highdive.Windows1` at
+`/io/github/marwanvx/Highdive/Windows` on `org.gnome.Shell`. `Snapshot()` returns the generation, overview
+state, notification banners, monitors (rect and scale) and visible windows bottom to top, each with id,
+pid, frame rect, client content rect, buffer rect, monitor, focus, opacity and window type. Rects are
+global logical pixels. `Changed(generation)` fires after layout, focus, stacking or monitor changes.
+Titles and app names are never sent.
+
+Trust model: the extension answers only the sender that owns `io.github.marwanvx.Highdive` at call
+time (`Shell::connect` takes that name without queueing or replacement); everyone else gets
+`AccessDenied`. `Changed` is sent to that owner only, never broadcast. A process of the same user
+that claims the name before the daemon starts would receive geometry (no titles or pixels).
+
+Install and enable (once, owner's session; GNOME on Wayland finds new extensions only after re-login):
+
+```sh
+ln -sfn ~/highdive/gnome-extension ~/.local/share/gnome-shell/extensions/highdive@marwanvx.github.io
+# log out and in, then:
+gnome-extensions enable highdive@marwanvx.github.io
+```
+
+Tests: `gjs -m gnome-extension/test.js` (logic and trust check). The nested check runs a headless Shell
+on a private D-Bus session with its own `XDG_DATA_HOME`, `XDG_CONFIG_HOME`, `XDG_RUNTIME_DIR` and
+`GSETTINGS_BACKEND=keyfile`, so nothing touches the live session or its dconf:
+
+```sh
+dbus-run-session -- env GSETTINGS_BACKEND=keyfile XDG_DATA_HOME=$T/data XDG_CONFIG_HOME=$T/config \
+  XDG_RUNTIME_DIR=$T/run gnome-shell --headless --wayland --virtual-monitor 1280x800 --wayland-display=hd-nest
+# $T/data/gnome-shell/extensions/<uuid> links to gnome-extension/, keyfile enables it, then run a
+# 400x300 GTK4 window on WAYLAND_DISPLAY=hd-nest and:
+cargo test -p highdive-desktop --lib filter::gnome::tests::nested -- --ignored
+```
 
 The X11 fixtures (overlay, notification, password field, unrelated windows) need `xvfb`:
 
