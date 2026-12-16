@@ -9,6 +9,7 @@ speech processing (`highdive-voice`), and benchmarks (`highdive-bench`).
 
 | Dependency | Version | Why | Alternative |
 |---|---|---|---|
+| highdive-core (workspace) | 0.1.0 | Require a single-use authorization at the desktop boundary | Separate safety crate |
 | Rust standard library | 1.100.1 | CLI arguments, scoped decoder thread and bounded audio queue | clap if the CLI grows |
 | tokio | 1.54.2 | Linux daemon loop, signals and bounded focus queries | async-std |
 | tempfile | 3.27.0 | Atomically replace private portal tokens and isolate config and runtime paths with automatic cleanup | std::env::temp_dir with manual cleanup |
@@ -199,6 +200,24 @@ The fixture timestamps each Xvfb window read and publishes it at 30 Hz through
 a local PipeWire node. After warmup, the test measures 20 paint requests until
 the matching centre pixel arrives. This exercises the SHM path independently
 of GNOME portal permissions and GPU import.
+
+## Action authorization
+
+Core owns one executor per trusted task. The voice router, debug wheel command
+and replay benchmark use the same attended scroll entry point. Desktop input
+methods are private and dispatch consumes a single-use authorization.
+Only focused page navigation and pointer wheel steps have live adapters.
+
+Future callers submit a normalized action within an existing task. Derive
+scope from trusted user intent only. Never let a screen label, model, alias
+or workflow create scope or approve its own preview. The trusted prompt
+handler must return the current preview on explicit approval and submit
+a freshly resolved action. Any intervening attempt consumes approval.
+Credential and payment handoff pauses the task. The caller must suspend
+sharing on handoff. No capture or trusted prompt UI is wired here yet.
+
+Run the shared fixtures in `crates/core/src/action/tests.rs` for each new
+source and exercise its translation through the same checks as it lands.
 
 ## Focused voice scrolling on Linux
 
