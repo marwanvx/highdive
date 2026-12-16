@@ -1,0 +1,197 @@
+//! The model boundary. Raw frames and desktop metadata stay local.
+use super::{Frame, ScreenStream, fresh, pixels};
+use ashpd::desktop::screencast::Stream;
+use std::io;
+
+pub mod accessibility;
+pub mod x11;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Rect {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Rotation {
+    Upright,
+    Clockwise,
+    Half,
+    CounterClockwise,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Transform {
+    pub logical: Rect,
+    pub rotation: Rotation,
+}
+
+/// Trusted, global logical coordinates for one stream. Advance generation on
+/// focus, layout, visibility or stream changes, including changes back.
+#[derive(PartialEq, Eq)]
+pub struct Scene {
+    pub generation: u64,
+    pub transform: Transform,
+    pub focused: Rect,
+    pub overlays: Vec<Rect>,
+    pub notifications: Vec<Rect>,
+    pub passwords: Vec<Rect>,
+    pub occluders: Vec<Rect>,
+}
+
+/// Packed BGR, without source padding, desktop coordinates, labels or IDs.
+pub struct ModelFrame {
+    pub width: u32,
+    pub height: u32,
+    pub bgr: Vec<u8>,
+}
+
+fn uncertain() -> io::Error {
+    io::Error::other("cannot isolate focused window")
+}
+
+impl ScreenStream {
+    /// The provider must report a complete scene for this stream, or fail
+    /// (e.g. missing UI publication, ambiguous focus or non-opaque window).
+    pub async fn capture_for_model(
+        &mut self,
+        mut snapshot: impl AsyncFnMut() -> io::Result<Scene>,
+    ) -> io::Result<ModelFrame> {
+        let before = snapshot().await?;
+        let start = pixels::now()?;
+        let frame = self.capture_matching(|f| f.timestamp >= start).await?;
+        let output = before.filter(&frame)?;
+        if snapshot().await? != before
+            || self.frames.has_changed().is_err()
+            || !fresh(frame.timestamp, pixels::now()?)
+        {
+            return Err(uncertain());
+        }
+        Ok(output)
+    }
+}
+
+struct Bounds {
+    left: usize,
+    top: usize,
+    right: usize,
+    bottom: usize,
+}
+
+impl Transform {
+    /// Monitor metadata describes the stream, never the focused window.
+    pub fn from_portal(stream: &Stream, rotation: Rotation) -> io::Result<Self> {
+        let (x, y) = stream.position().ok_or_else(uncertain)?;
+        let (width, height) = stream.size().ok_or_else(uncertain)?;
+        if width <= 0 || height <= 0 {
+            return Err(uncertain());
+        }
+        Ok(Self {
+            logical: Rect {
+                x,
+                y,
+                width,
+                height,
+            },
+            rotation,
+        })
+    }
+
+    fn project(self, rect: Rect, frame: &Frame, outward: bool) -> io::Result<Bounds> {
+        let s = self.logical;
+        if [rect.width, rect.height, s.width, s.height]
+            .into_iter()
+            .any(|v| v <= 0)
+        {
+            return Err(uncertain());
+        }
+        let axis = |pos: i32, origin: i32, length: i32, size: i32, flip: bool, pixels: u32| {
+            let size = i64::from(size);
+            let start = i64::from(pos) - i64::from(origin);
+            let end = start + i64::from(length);
+            let (lo, hi) = if flip {
+                (size - end, size - start)
+            } else {
+                (start, end)
+            };
+            let scale = |v: i64, up: bool| {
+                let n = v.clamp(0, size) as u64 * u64::from(pixels);
+                (if up {
+                    n.div_ceil(size as u64)
+                } else {
+                    n / size as u64
+                }) as usize
+            };
+            (scale(lo, !outward), scale(hi, outward))
+        };
+        let x = |flip, n| axis(rect.x, s.x, rect.width, s.width, flip, n);
+        let y = |flip, n| axis(rect.y, s.y, rect.height, s.height, flip, n);
+        let (w, h) = (frame.width, frame.height);
+        let ((left, right), (top, bottom)) = match self.rotation {
+            Rotation::Upright => (x(false, w), y(false, h)),
+            Rotation::Clockwise => (y(true, w), x(false, h)),
+            Rotation::Half => (x(true, w), y(true, h)),
+            Rotation::CounterClockwise => (y(false, w), x(true, h)),
+        };
+        Ok(Bounds {
+            left,
+            right,
+            top,
+            bottom,
+        })
+    }
+}
+
+impl Scene {
+    fn filter(&self, frame: &Frame) -> io::Result<ModelFrame> {
+        let stride = frame.width as usize;
+        if stride
+            .checked_mul(frame.height as usize)
+            .and_then(|n| n.checked_mul(4))
+            != Some(frame.pixels.len())
+        {
+            return Err(uncertain());
+        }
+        let crop = self.transform.project(self.focused, frame, false)?;
+        if crop.left >= crop.right || crop.top >= crop.bottom {
+            return Err(uncertain());
+        }
+        let width = crop.right - crop.left;
+        let height = crop.bottom - crop.top;
+        let mut bgr = Vec::with_capacity(width * height * 3);
+        for row in crop.top..crop.bottom {
+            let offset = (row * stride + crop.left) * 4;
+            for pixel in frame.pixels[offset..offset + width * 4].as_chunks::<4>().0 {
+                bgr.extend_from_slice(&pixel[..3]);
+            }
+        }
+        for rect in self
+            .overlays
+            .iter()
+            .chain(&self.notifications)
+            .chain(&self.passwords)
+            .chain(&self.occluders)
+        {
+            let mask = self.transform.project(*rect, frame, true)?;
+            let left = crop.left.max(mask.left);
+            let right = crop.right.min(mask.right);
+            if left >= right {
+                continue;
+            }
+            for row in crop.top.max(mask.top)..crop.bottom.min(mask.bottom) {
+                let start = (row - crop.top) * width + (left - crop.left);
+                bgr[start * 3..(start + right - left) * 3].fill(0);
+            }
+        }
+        Ok(ModelFrame {
+            width: width as u32,
+            height: height as u32,
+            bgr,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests;
