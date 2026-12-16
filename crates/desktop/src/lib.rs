@@ -1,6 +1,7 @@
 #![cfg(target_os = "linux")]
 
 pub mod adapters;
+pub mod eis;
 pub mod portal;
 mod terminal;
 
