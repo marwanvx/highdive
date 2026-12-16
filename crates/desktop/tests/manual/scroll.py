@@ -1,4 +1,9 @@
 """Run from the repo root after cargo build in a GTK 4 Wayland session."""
+import os
+
+if os.environ.get("HIGHDIVE_LIVE_PORTAL") != "1":
+    raise SystemExit(0)
+
 import subprocess
 
 import gi

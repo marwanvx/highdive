@@ -3,7 +3,7 @@ use super::TokenStore;
 use ashpd::desktop::{
     PersistMode, Session,
     remote_desktop::{DeviceType, RemoteDesktop, SelectDevicesOptions},
-    screencast::{Screencast, SelectSourcesOptions, SourceType, Stream},
+    screencast::{CursorMode, Screencast, SelectSourcesOptions, SourceType, Stream},
 };
 use std::{io, os::fd::OwnedFd};
 
@@ -32,11 +32,18 @@ struct Grant {
     monitors: usize,
 }
 
+struct Request<'a> {
+    devices: DeviceType,
+    sources: SourceType,
+    cursor: CursorMode,
+    persistence: PersistMode,
+    token: Option<&'a str>,
+}
+
 trait Portal {
     fn version(&self) -> u32;
     async fn devices(&self) -> io::Result<DeviceType>;
-    async fn start(&mut self, token: Option<&str>) -> io::Result<Grant>;
-    async fn connect(&self) -> io::Result<OwnedFd>;
+    async fn start(&mut self, request: Request<'_>) -> io::Result<Grant>;
 }
 
 fn required() -> DeviceType {
@@ -46,7 +53,7 @@ fn required() -> DeviceType {
 fn denied() -> io::Error {
     io::Error::new(
         io::ErrorKind::PermissionDenied,
-        "Re-authorize screen and input access in the desktop portal",
+        "Screen and input access required. Run highdive setup screen",
     )
 }
 
@@ -54,7 +61,7 @@ async fn negotiate(
     portal: &mut impl Portal,
     store: &TokenStore,
     mode: Authorization,
-) -> io::Result<OwnedFd> {
+) -> io::Result<usize> {
     if portal.version() < 2 || !portal.devices().await?.contains(required()) {
         return Err(io::Error::new(
             io::ErrorKind::Unsupported,
@@ -65,16 +72,34 @@ async fn negotiate(
         Authorization::Restore => Some(store.load()?.filter(|s| !s.is_empty()).ok_or_else(denied)?),
         Authorization::Reauthorize => None,
     };
-    let grant = portal.start(token.as_deref()).await?;
+    let grant = portal
+        .start(Request {
+            devices: required(),
+            sources: SourceType::MONITOR,
+            cursor: CursorMode::EMBEDDED,
+            persistence: PersistMode::ExplicitlyRevoked,
+            token: token.as_deref(),
+        })
+        .await?;
     let replacement = grant.token.as_deref().filter(|s| !s.is_empty());
-    store.replace(replacement)?;
-    if !grant.devices.contains(required())
-        || grant.monitors == 0
-        || (replacement.is_none() && mode == Authorization::Restore)
-    {
-        return Err(denied());
+    let complete = grant.devices.contains(required()) && grant.monitors > 0;
+    // Start consumes a restore token. Fresh setup leaves the old grant untouched on failure.
+    if mode == Authorization::Restore || (complete && replacement.is_some()) {
+        store.replace(replacement)?;
     }
-    portal.connect().await
+    if !complete || replacement.is_none() {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!(
+                "Granted pointer={}, keyboard={}, monitor streams={}, persistent token={}. Run highdive setup screen and allow all three with persistence",
+                grant.devices.contains(DeviceType::POINTER),
+                grant.devices.contains(DeviceType::KEYBOARD),
+                grant.monitors,
+                replacement.is_some()
+            ),
+        ));
+    }
+    Ok(grant.monitors)
 }
 
 impl Portal for Backend {
@@ -99,11 +124,11 @@ impl Portal for Backend {
             .await
             .map_err(io::Error::other)
     }
-    async fn start(&mut self, token: Option<&str>) -> io::Result<Grant> {
+    async fn start(&mut self, request: Request<'_>) -> io::Result<Grant> {
         let options = SelectDevicesOptions::default()
-            .set_devices(required())
-            .set_persist_mode(PersistMode::ExplicitlyRevoked)
-            .set_restore_token(token);
+            .set_devices(request.devices)
+            .set_persist_mode(request.persistence)
+            .set_restore_token(request.token);
         self.remote
             .select_devices(&self.session, options)
             .await
@@ -111,7 +136,8 @@ impl Portal for Backend {
             .response()
             .map_err(|_| denied())?;
         let sources = SelectSourcesOptions::default()
-            .set_sources(SourceType::MONITOR)
+            .set_sources(request.sources)
+            .set_cursor_mode(request.cursor)
             .set_multiple(true);
         self.cast
             .select_sources(&self.session, sources)
@@ -142,16 +168,10 @@ impl Portal for Backend {
             monitors,
         })
     }
-    async fn connect(&self) -> io::Result<OwnedFd> {
-        self.remote
-            .connect_to_eis(&self.session, Default::default())
-            .await
-            .map_err(io::Error::other)
-    }
 }
 
-impl PortalSession {
-    pub async fn open(mode: Authorization) -> io::Result<Self> {
+impl Backend {
+    async fn open(mode: Authorization) -> io::Result<Self> {
         let store = TokenStore::from_env()?;
         store.prepare()?;
         let remote = RemoteDesktop::new().await.map_err(io::Error::other)?;
@@ -166,15 +186,45 @@ impl PortalSession {
             session,
             streams: vec![],
         };
-        match negotiate(&mut backend, &store, mode).await {
-            Ok(eis) => Ok(Self {
+        if let Err(e) = negotiate(&mut backend, &store, mode).await {
+            let _ = backend.session.close().await;
+            return Err(e);
+        }
+        Ok(backend)
+    }
+}
+
+pub async fn setup_screen() -> io::Result<usize> {
+    let backend = Backend::open(Authorization::Reauthorize).await?;
+    let monitors = backend.streams.len();
+    backend.session.close().await.map_err(io::Error::other)?;
+    Ok(monitors)
+}
+
+pub(super) async fn restore_desktop() -> io::Result<super::Desktop> {
+    let backend = Backend::open(Authorization::Restore).await?;
+    Ok(super::Desktop {
+        portal: backend.remote,
+        session: backend.session,
+    })
+}
+
+impl PortalSession {
+    pub async fn open(mode: Authorization) -> io::Result<Self> {
+        let mut backend = Backend::open(mode).await?;
+        match backend
+            .remote
+            .connect_to_eis(&backend.session, Default::default())
+            .await
+        {
+            Ok(fd) => Ok(Self {
                 streams: std::mem::take(&mut backend.streams),
                 backend,
-                eis: Some(eis),
+                eis: Some(fd),
             }),
             Err(e) => {
                 let _ = backend.session.close().await;
-                Err(e)
+                Err(io::Error::other(e))
             }
         }
     }
@@ -232,13 +282,61 @@ mod tests {
         async fn devices(&self) -> io::Result<DeviceType> {
             Ok(self.available)
         }
-        async fn start(&mut self, token: Option<&str>) -> io::Result<Grant> {
-            self.attempts.push(token.map(str::to_owned));
+        async fn start(&mut self, request: Request<'_>) -> io::Result<Grant> {
+            assert_eq!(request.devices, DeviceType::POINTER | DeviceType::KEYBOARD);
+            assert_eq!(request.sources, SourceType::MONITOR);
+            assert_eq!(request.cursor, CursorMode::EMBEDDED);
+            assert_eq!(request.persistence, PersistMode::ExplicitlyRevoked);
+            self.attempts.push(request.token.map(str::to_owned));
             self.grant.take().ok_or_else(denied)
         }
-        async fn connect(&self) -> io::Result<OwnedFd> {
-            Ok(std::os::unix::net::UnixStream::pair()?.0.into())
-        }
+    }
+    #[test]
+    fn setup_replaces_input_only_grant_and_start_restores_same_request() -> io::Result<()> {
+        run(async {
+            let dir = tempfile::tempdir()?;
+            let store = TokenStore(dir.path().into());
+            store.replace(Some("input-only"))?;
+            let mut portal = Fake::new();
+            let count = negotiate(&mut portal, &store, Authorization::Reauthorize).await?;
+            assert_eq!(count, 1);
+            assert_eq!(store.load()?.as_deref(), Some("next"));
+            portal.grant = Fake::new().grant;
+            negotiate(&mut portal, &store, Authorization::Restore).await?;
+            assert_eq!(portal.attempts, [None, Some("next".into())]);
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn setup_refuses_partial_or_temporary_grants_without_retry() -> io::Result<()> {
+        run(async {
+            let dir = tempfile::tempdir()?;
+            let store = TokenStore(dir.path().into());
+            for (devices, monitors, token) in [
+                (required(), 0, Some("partial")),
+                (DeviceType::KEYBOARD, 1, Some("partial")),
+                (required(), 1, None),
+                (required(), 1, Some("")),
+            ] {
+                store.replace(Some("old"))?;
+                let mut portal = Fake {
+                    grant: Some(Grant {
+                        devices,
+                        monitors,
+                        token: token.map(str::to_owned),
+                    }),
+                    ..Fake::new()
+                };
+                let error = negotiate(&mut portal, &store, Authorization::Reauthorize)
+                    .await
+                    .unwrap_err();
+                assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+                assert_eq!(portal.attempts, [None]);
+                assert_eq!(store.load()?.as_deref(), Some("old"));
+            }
+            Ok(())
+        })
     }
     #[test]
     fn restore_rotates_and_reauthorization_omits_revoked_token() -> io::Result<()> {

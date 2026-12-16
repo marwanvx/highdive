@@ -229,16 +229,23 @@ Injection alone leaves `physical_input` false. EIS chords take Linux evdev
 codes and release them in reverse order. A successful dispatch means the
 connection flushed. Verify the effect in the target application separately.
 
-`PortalSession::open(Authorization::Restore)` requests monitor streams and
-keyboard and pointer devices on one RemoteDesktop v2 session. A stored grant
-can restore input alone. If the combined request lacks monitors, pause and
-offer `Authorization::Reauthorize` through a trusted user action. This omits
-the old token and allows a one-session grant. Keep the session open while
-using its PipeWire remote and the descriptor passed from `take_eis()` to
-`EisInput::connect`. Close it explicitly when done.
+Run `highdive setup screen` once to replace an input-only or revoked grant.
+Allow pointer, keyboard and monitor access and remember the selection.
+Setup omits the old token, requests persistence until revoked, reports the
+monitor count and closes the session without connecting to EIS. It leaves
+the previous token in place if the fresh grant is incomplete or temporary.
 
-On GNOME 50.1 Wayland with a remembered input grant, run
-`cargo test -p highdive-desktop gtk_delivery -- --ignored --nocapture`
+`Desktop::start` and `PortalSession::open(Authorization::Restore)` restore
+the same combined RemoteDesktop v2 and ScreenCast session with an embedded
+cursor. They rotate the token under `$XDG_STATE_HOME/highdive/` (default
+`~/.local/state/highdive/`). Missing or partial access stops the request
+without a second attempt. Only the EIS adapter needs the descriptor from
+`take_eis()`. Keep the session open during use and close it explicitly.
+EIS dispatch requires a single-use executor authorization for the exact
+physical event and target. Raw clicks and chords require confirmation.
+
+On GNOME 50.1 Wayland with a remembered combined grant, run
+`HIGHDIVE_LIVE_PORTAL=1 cargo test -p highdive-desktop gtk_delivery -- --ignored --nocapture`
 in an isolated session. The fullscreen GTK4 window checks a move and click
 at (307, 223), downward wheel input and F8, in order. The separate
 `restore_combined_live` check requires a grant that includes a monitor.

@@ -43,6 +43,8 @@ fn main() -> ExitCode {
         [cmd] if cmd == "bench" => highdive_bench::run(),
         [cmd, mode] if cmd == "bench" && mode == "replay" => highdive_bench::run(),
         #[cfg(target_os = "linux")]
+        [cmd, mode] if cmd == "setup" && mode == "screen" => setup_screen(),
+        #[cfg(target_os = "linux")]
         [cmd] if cmd == "timing" => highdive_core::timing().map_err(Into::into),
         #[cfg(target_os = "linux")]
         [debug, cmd, rest @ ..]
@@ -68,7 +70,7 @@ fn main() -> ExitCode {
         }
         _ => {
             let linux = if cfg!(target_os = "linux") {
-                "daemon | timing | doctor | debug scroll down|up | debug voice-commands [wav] | "
+                "daemon | timing | doctor | setup screen | debug scroll down|up | debug voice-commands [wav] | "
             } else {
                 ""
             };
@@ -98,5 +100,15 @@ async fn debug_scroll(direction: Scroll) -> Result<(), Box<dyn std::error::Error
     let closed = desktop.close().await;
     result?;
     closed?;
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::main(flavor = "current_thread")]
+async fn setup_screen() -> highdive_voice::Result<()> {
+    let monitors = highdive_desktop::portal::setup_screen().await?;
+    println!(
+        "Granted pointer and keyboard access and {monitors} monitor stream(s) with embedded cursor. Restore token saved."
+    );
     Ok(())
 }
