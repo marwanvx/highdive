@@ -95,3 +95,13 @@ Both worker configurations matched all six normalized commands. Medium
 still queued inference past the gate and regressed on five clips in these
 runs. Tiny took 336–377 ms across the 18 samples. These runs include a
 change in update cadence and do not isolate the cost of threading.
+
+## Request timing
+
+On Linux, `highdive timing` queries the daemon with `{"command":"timing"}`.
+It prints elapsed milliseconds since speech ended and the increment since
+the preceding recorded stage. Unused stages are omitted. Control requests
+do not count as voice requests. Same-user producers can send
+`{"command":"record","timeline":[["end_of_speech",0],["transcript_final",2500000]]}`.
+The daemon accepts ordered stage names and monotonic nanosecond offsets only,
+retains the latest 100 in memory and returns `{"timeline":null}` before the first.

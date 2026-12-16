@@ -187,3 +187,34 @@ fn doctor_rejects_stale_socket() {
             .contains("FAIL  Daemon running")
     );
 }
+
+#[test]
+fn timing_reads_last_valid_request_without_recording_queries() {
+    use std::{io::Write, os::unix::net::UnixStream};
+    let home = tempfile::tempdir().unwrap();
+    let _daemon = start(&home);
+    let timing = || {
+        let out = Command::new(env!("CARGO_BIN_EXE_highdive"))
+            .arg("timing")
+            .env("XDG_RUNTIME_DIR", home.path())
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        String::from_utf8(out.stdout).unwrap()
+    };
+    assert_eq!(timing(), "No requests recorded\n");
+    let mut client = UnixStream::connect(home.path().join("highdive/control.sock")).unwrap();
+    let mut reader = BufReader::new(client.try_clone().unwrap());
+    for (ns, valid) in [(0, true), (2500000, true), (5000000, false)] {
+        writeln!(client, r#"{{"command":"record","timeline":[["end_of_speech",0],["transcript_final",{ns}],["route_decision",3000000]]}}"#).unwrap();
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        assert_eq!(line.contains("recorded"), valid);
+    }
+    for _ in 0..2 {
+        let report = timing();
+        assert!(report.contains("transcript_final 2.500000 ms"));
+        assert!(report.contains("route_decision 3.000000 ms (+0.500000 ms)"));
+        assert!(!report.contains("capture"));
+    }
+}
