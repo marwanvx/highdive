@@ -43,6 +43,21 @@ Before sending, deleting, publishing or any other irreversible effect the execut
 - **WHEN** the next action would click Send in an email
 - **THEN** the assistant shows what will be sent to whom and waits for confirmation
 
+### Requirement: Input risk follows what it lands on
+Within an attended task the user requested, pointer, keyboard and scroll input on the focused window SHALL be reversible. An input SHALL need confirmation only when it commits: a target whose name or role says send, post, publish, submit, delete, buy, pay or confirm order (English and Arabic), Enter or Ctrl+Enter in a message field, Delete or Shift+Delete on files in a file manager, or closing a dialog that asks to discard. A commit-like key on a target about which nothing is known SHALL need confirmation. Credential and payment fields SHALL be handed back to the user.
+
+#### Scenario: Ordinary typing and clicking
+- **WHEN** the agent clicks Next or types into a search field
+- **THEN** the input runs without a prompt
+
+#### Scenario: Send
+- **WHEN** the agent clicks "إرسال" or presses Enter in a chat field
+- **THEN** the task waits for approval bound to that target
+
+#### Scenario: Password field
+- **WHEN** the next input lands on a password or card number field
+- **THEN** automation pauses and the user does it
+
 ### Requirement: Stale target check tolerant of animation
 Before clicking, the executor SHALL re-check authority and target identity. It SHALL tolerate cosmetic changes alone and cancel the click if the target disappears or another window intervenes.
 

@@ -4,6 +4,7 @@
 
 - [x] 1.1 Define the shared policy in OpenSpec and assign its integration gates across the roadmap
 - [x] 1.2 Route the voice slice and all future callers through one executor. Run identical allow/deny fixtures for reflexes and every agent tool as each lands
+- [x] 1.2a Classify input risk by what it lands on: reversible while attended, confirm only commits (EN + AR), hand back credential and payment fields, fail safe for commit keys on unknown targets; fixtures for each class and failure proofs
 - [ ] 1.3 Test hostile page text, accessibility labels, redirects and terminal shortcuts. Assert no unintended input, disclosure or destination change
 - [ ] 1.4 Test stale dialogs and hover, swapped recipients, changed attachments, repeated approval and manual credential/payment handoff
 

@@ -7,7 +7,8 @@ use crate::{
     tools::{Call, ClickKind, Direction, Point},
 };
 use highdive_core::action::{
-    Action, Authorized, Blocked, Button, Effect, Executor, InputEvent, Source, Target, Text,
+    Action, Authorized, Blocked, Button, Context, Effect, Executor, InputEvent, Preview, Source,
+    Target, Text,
 };
 
 /// Wheel notches when the model gives no amount.
@@ -52,12 +53,12 @@ fn is_modifier(code: u32) -> bool {
 pub struct Tools<D> {
     desktop: D,
     /// The trusted prompt. Told what is about to happen, answers whether the user agrees.
-    approve: Box<dyn FnMut(&Action) -> bool + Send>,
+    approve: Box<dyn FnMut(&Preview) -> bool + Send>,
     last: Option<Image>,
 }
 
 impl<D: Desktop> Tools<D> {
-    pub fn new(desktop: D, approve: impl FnMut(&Action) -> bool + Send + 'static) -> Self {
+    pub fn new(desktop: D, approve: impl FnMut(&Preview) -> bool + Send + 'static) -> Self {
         Self {
             desktop,
             approve: Box::new(approve),
@@ -79,22 +80,27 @@ impl<D: Desktop> Tools<D> {
     }
 
     /// One fresh executor per effect: scope is that exact effect, approval cannot be reused.
-    fn gate(&mut self, target: Target, effect: Effect) -> Result<Authorized, String> {
+    fn gate(
+        &mut self,
+        target: Target,
+        effect: Effect,
+        context: Context,
+    ) -> Result<Authorized, String> {
         let action = Action {
             source: Source::Planner,
             target: target.clone(),
             effect: effect.clone(),
         };
         let mut executor = Executor::new(target, effect);
-        match executor.execute(action.clone(), |a| a) {
+        match executor.execute_in(action.clone(), context.clone(), |a| a) {
             Ok(a) => Ok(a),
             Err(Blocked::Confirm(preview)) => {
-                if !(self.approve)(preview.action()) {
+                if !(self.approve)(&preview) {
                     return Err("the user did not approve this action".into());
                 }
                 executor.approve(preview);
                 executor
-                    .execute(action, |a| a)
+                    .execute_in(action, context, |a| a)
                     .map_err(|_| "blocked after approval".to_string())
             }
             Err(Blocked::HandBack) => {
@@ -104,8 +110,15 @@ impl<D: Desktop> Tools<D> {
         }
     }
 
-    async fn input(&mut self, target: Target, event: InputEvent) -> Result<(), String> {
-        let authorized = self.gate(target, Effect::Input(event))?;
+    /// `at` is the global point the input lands on; None for the focused element.
+    async fn input(
+        &mut self,
+        target: Target,
+        event: InputEvent,
+        at: Option<(f64, f64)>,
+    ) -> Result<(), String> {
+        let context = self.desktop.context(at).await;
+        let authorized = self.gate(target, Effect::Input(event), context)?;
         self.desktop
             .dispatch(authorized)
             .await
@@ -113,7 +126,7 @@ impl<D: Desktop> Tools<D> {
     }
 
     async fn look(&mut self) -> Result<&Image, String> {
-        self.gate(Target::Focused, Effect::Observe)?;
+        self.gate(Target::Focused, Effect::Observe, Context::default())?;
         let image = self.desktop.frame().await.map_err(|e| e.to_string())?;
         Ok(self.last.insert(image))
     }
@@ -125,13 +138,16 @@ impl<D: Desktop> Tools<D> {
         at.ok_or_else(|| "no point given".into())
     }
 
-    async fn move_to(&mut self, p: Point) -> Result<(), String> {
+    /// Moves the pointer and returns where it went, in global logical points.
+    async fn move_to(&mut self, p: Point) -> Result<(f64, f64), String> {
         let (x, y) = self
             .desktop
             .locate(p.x, p.y)
             .await
             .map_err(|e| e.to_string())?;
-        self.input(Target::Pointer, InputEvent::Move { x, y }).await
+        self.input(Target::Pointer, InputEvent::Move { x, y }, Some((x, y)))
+            .await?;
+        Ok((x, y))
     }
 
     fn chord(&mut self, keys: &[String]) -> Result<Vec<u32>, String> {
@@ -170,7 +186,7 @@ impl<D: Desktop> Tools<D> {
                 Ok((text, Some(image)))
             }
             Call::Zoom { region } => {
-                self.gate(Target::Focused, Effect::Observe)?;
+                self.gate(Target::Focused, Effect::Observe, Context::default())?;
                 let last = self.last.as_ref().ok_or("take a screenshot first")?;
                 let crop = last
                     .crop(&region)
@@ -190,7 +206,7 @@ impl<D: Desktop> Tools<D> {
                 element,
                 button,
             } => {
-                self.move_to(Self::point(at, element)?).await?;
+                let spot = self.move_to(Self::point(at, element)?).await?;
                 let kind = button.unwrap_or_default();
                 let b = if kind == ClickKind::Right {
                     Button::Right
@@ -202,7 +218,7 @@ impl<D: Desktop> Tools<D> {
                 } else {
                     InputEvent::Click(b)
                 };
-                self.input(Target::Pointer, event).await?;
+                self.input(Target::Pointer, event, Some(spot)).await?;
                 said("clicked")
             }
             Call::Drag { from, to } => {
@@ -212,7 +228,7 @@ impl<D: Desktop> Tools<D> {
                     .locate(to.x, to.y)
                     .await
                     .map_err(|e| e.to_string())?;
-                self.input(Target::Pointer, InputEvent::Drag { x, y })
+                self.input(Target::Pointer, InputEvent::Drag { x, y }, None)
                     .await?;
                 said("dragged")
             }
@@ -221,12 +237,13 @@ impl<D: Desktop> Tools<D> {
                     text,
                     sensitive: sensitive.unwrap_or(false),
                 };
-                self.input(Target::Focused, InputEvent::Text(text)).await?;
+                self.input(Target::Focused, InputEvent::Text(text), None)
+                    .await?;
                 said("typed")
             }
             Call::PressKeys { keys } => {
                 let codes = self.chord(&keys)?;
-                self.input(Target::Focused, InputEvent::Chord(codes))
+                self.input(Target::Focused, InputEvent::Chord(codes), None)
                     .await?;
                 said("pressed")
             }
@@ -258,7 +275,7 @@ impl<D: Desktop> Tools<D> {
                     Direction::Left => (-n, 0),
                     Direction::Right => (n, 0),
                 };
-                self.input(Target::Pointer, InputEvent::Scroll { dx, dy })
+                self.input(Target::Pointer, InputEvent::Scroll { dx, dy }, None)
                     .await?;
                 said("scrolled")
             }

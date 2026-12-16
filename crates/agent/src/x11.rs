@@ -1,7 +1,7 @@
 //! The X11 desktop: root pixels and XTEST input. A single monitor only, because the model image
 //! is the whole root.
 use crate::{desktop::Desktop, image::Image};
-use highdive_core::action::Authorized;
+use highdive_core::action::{Authorized, Context};
 use highdive_desktop::{
     adapters::{Capture, Input},
     coords::ModelPoint,
@@ -60,6 +60,11 @@ impl Desktop for X11Desktop {
             .shown
             .ok_or_else(|| io::Error::other("take a screenshot first"))?;
         self.x11.root_point(&ModelPoint::new(generation, 0, x, y))
+    }
+
+    // shortcut: no accessibility source on bare X11 yet, so every target is unknown.
+    async fn context(&mut self, _at: Option<(f64, f64)>) -> Context {
+        Context::default()
     }
 
     fn key_code(&mut self, c: char) -> io::Result<u32> {
