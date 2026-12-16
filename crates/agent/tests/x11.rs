@@ -94,6 +94,8 @@ async fn real_click_type_drag_and_scroll_through_the_executor() {
         r#"{"direction":"down","amount":2,"at":{"x":100,"y":60}}"#,
     )
     .await;
+    // Enter with an unknown target asks the trusted prompt (which approves here).
+    run("press_keys", r#"{"keys":["enter"]}"#).await;
     drop(run);
 
     c.get_input_focus().unwrap().reply().unwrap();
@@ -125,12 +127,10 @@ async fn real_click_type_drag_and_scroll_through_the_executor() {
     );
     let keymap = Keymap::from_names("evdev", "pc105", "us", "", "").unwrap();
     assert_eq!(keymap.decode(&keys[..2]), "hi");
+    assert_eq!(keys[4].0, 28, "Enter was sent after approval");
     assert_eq!(keys[2].0, 29, "Control goes down first");
     assert_eq!(keys[3].0, 30);
     assert_ne!(keys[3].1 & 4, 0, "Control is held for a");
-    // Move + click, type (one approval), chord, move + drag, move + scroll.
-    assert_eq!(
-        approvals.load(std::sync::atomic::Ordering::SeqCst),
-        2 + 1 + 1 + 2 + 2
-    );
+    // Pointer, text, shortcut and scroll input is reversible; only the Enter asked.
+    assert_eq!(approvals.load(std::sync::atomic::Ordering::SeqCst), 1);
 }

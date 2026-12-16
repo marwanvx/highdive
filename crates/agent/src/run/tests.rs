@@ -90,28 +90,61 @@ fn pointer_tools_map_model_pixels_to_logical_points() {
     );
 }
 
+fn context(role: &str, name: &str) -> highdive_core::action::Context {
+    highdive_core::action::Context {
+        element: Some(highdive_core::action::Element {
+            role: role.into(),
+            name: name.into(),
+        }),
+        window: None,
+    }
+}
+
 #[test]
-fn every_effect_goes_through_the_executor_and_a_refusal_stops_it() {
+fn ordinary_input_needs_no_approval_but_commits_do_and_a_refusal_stops_them() {
     let (mut t, s) = tools(false);
     run(&mut t, "screenshot", "{}");
+    for (name, args) in [
+        ("click", r#"{"at":{"x":1,"y":1}}"#),
+        ("type_text", r#"{"text":"hi"}"#),
+        ("press_keys", r#"{"keys":["ctrl","l"]}"#),
+        ("scroll", r#"{"direction":"down"}"#),
+    ] {
+        assert!(run(&mut t, name, args).ok, "{name}");
+    }
+    assert_eq!(events(&s).len(), 2 + 1 + 1 + 2);
+    assert_eq!(*s.approvals.lock().unwrap(), 0);
+
+    // Clicking Send is put to the trusted prompt; refused, it never reaches the desktop.
+    *s.context.lock().unwrap() = context("push button", "Send");
     let r = run(&mut t, "click", r#"{"at":{"x":1,"y":1}}"#);
     assert!(!r.ok && r.text.contains("did not approve"), "{}", r.text);
-    assert!(!run(&mut t, "type_text", r#"{"text":"hi"}"#).ok);
-    assert!(!run(&mut t, "press_keys", r#"{"keys":["enter"]}"#).ok);
-    assert!(!run(&mut t, "scroll", r#"{"direction":"down"}"#).ok);
-    assert!(
-        events(&s).is_empty(),
-        "nothing reaches the desktop unapproved"
+    assert_eq!(
+        events(&s),
+        [InputEvent::Move { x: 100.5, y: 50.5 }],
+        "only the move ran"
     );
-    // The first effect of each call was put to the trusted prompt.
-    assert_eq!(*s.approvals.lock().unwrap(), 4);
+    // So is Enter when nothing is known about the target.
+    *s.context.lock().unwrap() = Default::default();
+    assert!(!run(&mut t, "press_keys", r#"{"keys":["enter"]}"#).ok);
+    assert!(events(&s).is_empty());
+    assert_eq!(*s.approvals.lock().unwrap(), 2);
+    // A password field is handed back to the user, never asked about.
+    *s.context.lock().unwrap() = context("password text", "كلمة المرور");
+    let r = run(&mut t, "type_text", r#"{"text":"secret"}"#);
+    assert!(!r.ok && r.text.contains("for the user"), "{}", r.text);
+    assert!(events(&s).is_empty());
+    assert_eq!(*s.approvals.lock().unwrap(), 2);
+
+    // Approved, the same click goes through.
     let (mut t, s) = tools(true);
     run(&mut t, "screenshot", "{}");
-    run(&mut t, "click", r#"{"at":{"x":1,"y":1}}"#);
+    *s.context.lock().unwrap() = context("push button", "إرسال");
+    assert!(run(&mut t, "click", r#"{"at":{"x":1,"y":1}}"#).ok);
     assert_eq!(
         *s.approvals.lock().unwrap(),
-        2,
-        "move and click are separate effects"
+        1,
+        "the move needed none, the click one"
     );
 }
 

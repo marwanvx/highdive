@@ -1,6 +1,7 @@
 //! Task-scoped authorization. Only trusted user intent establishes scope.
 //! Screen observations and planner output may propose actions but never approve them.
-use crate::commands::Scroll;
+pub use crate::risk::{Context, Element, Window};
+use crate::{commands::Scroll, risk};
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -96,7 +97,7 @@ pub enum Effect {
     Unknown,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Risk {
     Reversible,
     Irreversible,
@@ -112,15 +113,30 @@ pub struct Action {
 }
 
 impl Action {
-    /// Risk follows the normalized effect. Callers cannot downgrade it.
-    pub fn risk(&self) -> Risk {
-        match self.effect {
+    /// Risk follows the normalized effect and what it lands on. Callers cannot downgrade it.
+    pub fn risk_in(&self, context: &Context) -> Risk {
+        match &self.effect {
             Effect::Observe | Effect::Scroll(_) => Risk::Reversible,
-            Effect::Input(_) | Effect::Commit { .. } => Risk::Irreversible,
+            Effect::Input(event) => risk::input_risk(event, context),
+            Effect::Commit { .. } => Risk::Irreversible,
             Effect::Credentials | Effect::Payment => Risk::Manual,
             Effect::Shell | Effect::Unknown => Risk::Forbidden,
         }
     }
+}
+
+impl Action {
+    /// With nothing known about the target.
+    pub fn risk(&self) -> Risk {
+        self.risk_in(&Context::default())
+    }
+}
+
+/// An action and what it lands on: an approval covers both, so a changed target needs a new one.
+#[derive(PartialEq)]
+struct Request {
+    action: Action,
+    context: Context,
 }
 
 /// Only the executor can mint this single-use input to a desktop adapter.
@@ -132,11 +148,15 @@ impl Authorized {
     }
 }
 
-pub struct Preview(Arc<Action>);
+pub struct Preview(Arc<Request>);
 
 impl Preview {
     pub fn action(&self) -> &Action {
-        &self.0
+        &self.0.action
+    }
+
+    pub fn context(&self) -> &Context {
+        &self.0.context
     }
 }
 
@@ -148,8 +168,8 @@ pub enum Blocked {
 
 enum State {
     Ready,
-    Pending(Arc<Action>),
-    Approved(Arc<Action>),
+    Pending(Arc<Request>),
+    Approved(Arc<Request>),
     Paused,
 }
 
@@ -215,9 +235,20 @@ impl Executor {
         }
     }
 
+    /// For an action whose target is unknown.
     pub fn execute<T>(
         &mut self,
         action: Action,
+        dispatch: impl FnOnce(Authorized) -> T,
+    ) -> Result<T, Blocked> {
+        self.execute_in(action, Context::default(), dispatch)
+    }
+
+    /// `context` is what the input lands on, from the accessibility tree or window manager.
+    pub fn execute_in<T>(
+        &mut self,
+        action: Action,
+        context: Context,
         dispatch: impl FnOnce(Authorized) -> T,
     ) -> Result<T, Blocked> {
         if matches!(self.state, State::Paused) {
@@ -225,16 +256,16 @@ impl Executor {
         }
         // Every attempt consumes any previous approval, even on dispatch failure.
         let prior = std::mem::replace(&mut self.state, State::Ready);
-        match action.risk() {
+        match action.risk_in(&context) {
             Risk::Manual => {
                 self.pause();
                 return Err(Blocked::HandBack);
             }
             Risk::Forbidden => return Err(Blocked::Deny),
             _ if !self.in_scope(&action) => return Err(Blocked::Deny),
-            Risk::Irreversible if !matches!(prior, State::Approved(ref approved) if **approved == action) =>
+            Risk::Irreversible if !matches!(&prior, State::Approved(a) if a.action == action && a.context == context) =>
             {
-                let preview = Arc::new(action);
+                let preview = Arc::new(Request { action, context });
                 self.state = State::Pending(preview.clone());
                 return Err(Blocked::Confirm(Preview(preview)));
             }

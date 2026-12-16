@@ -362,13 +362,16 @@ fn authorize(event: InputEvent) -> highdive_core::action::Authorized {
         effect: Effect::Input(event),
     };
     let mut executor = Executor::new(action.target.clone(), action.effect.clone());
-    let Err(Blocked::Confirm(prompt)) = executor.execute(action.clone(), |a| a) else {
-        panic!("expected preview")
-    };
-    executor.approve(prompt);
-    executor
-        .execute(action, |a| a)
-        .unwrap_or_else(|_| panic!("blocked test input"))
+    match executor.execute(action.clone(), |a| a) {
+        Ok(authorized) => authorized,
+        Err(Blocked::Confirm(prompt)) => {
+            executor.approve(prompt);
+            executor
+                .execute(action, |a| a)
+                .unwrap_or_else(|_| panic!("blocked test input"))
+        }
+        Err(_) => panic!("blocked test input"),
+    }
 }
 
 #[test]

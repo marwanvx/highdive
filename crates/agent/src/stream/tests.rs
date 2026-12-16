@@ -202,10 +202,17 @@ fn a_failed_call_cancels_the_rest_of_the_turn() {
     );
 
     let (mut tools, shared) = self::tools(false);
+    *shared.context.lock().unwrap() = highdive_core::action::Context {
+        element: Some(highdive_core::action::Element {
+            role: "push button".into(),
+            name: "Send".into(),
+        }),
+        window: None,
+    };
     let mut engine = Scripted::new(vec![
-        start(0, "move"),
+        start(0, "click"),
         args(0, MOVE),
-        start(1, "move"),
+        start(1, "click"),
         args(1, MOVE),
     ]);
     let results = drive(&mut engine, &mut tools).unwrap();
@@ -213,9 +220,10 @@ fn a_failed_call_cancels_the_rest_of_the_turn() {
         results.iter().map(|r| r.ok).collect::<Vec<_>>(),
         [false, false]
     );
-    assert!(
-        events(&shared).is_empty(),
-        "an unapproved action stops the batch"
+    assert_eq!(
+        events(&shared).len(),
+        1,
+        "only the move ran: the unapproved click stops the batch"
     );
 }
 

@@ -249,13 +249,13 @@ fn physical_input_requires_exact_scope_and_one_confirmation() {
     let action = Action {
         source: Source::DirectApi,
         target: Target::Focused,
-        effect: Effect::Input(InputEvent::Chord(vec![66])),
+        effect: Effect::Input(InputEvent::Chord(vec![28])),
     };
     let mut executor = Executor::new(Target::Focused, action.effect.clone());
     let prompt = preview(&mut executor, &action);
     executor.approve(prompt);
     let changed = Action {
-        effect: Effect::Input(InputEvent::Chord(vec![28])),
+        effect: Effect::Input(InputEvent::Chord(vec![111])),
         ..action.clone()
     };
     assert!(matches!(blocked(&mut executor, changed), Blocked::Deny));
@@ -297,8 +297,91 @@ fn typed_text_needs_focus_scope_and_never_prints() {
         target: Target::Focused,
         effect: Effect::Input(text()),
     };
+    // Typing is reversible where it lands on an ordinary field, and handed back on a password field.
     let mut executor = Executor::new(Target::Focused, action.effect.clone());
-    preview(&mut executor, &action);
+    assert!(executor.execute(action.clone(), |_| ()).is_ok());
+    let password = Context {
+        element: Some(Element {
+            role: "password text".into(),
+            name: "Password".into(),
+        }),
+        window: None,
+    };
+    assert!(matches!(
+        executor.execute_in(action.clone(), password, |_| panic!("typed a password")),
+        Err(Blocked::HandBack)
+    ));
+    assert!(
+        matches!(blocked(&mut executor, action), Blocked::Deny),
+        "handing back pauses the task"
+    );
+}
+
+fn button(name: &str) -> Context {
+    Context {
+        element: Some(Element {
+            role: "push button".into(),
+            name: name.into(),
+        }),
+        window: None,
+    }
+}
+
+#[test]
+fn clicks_confirm_only_when_they_commit_and_the_approval_is_bound_to_the_target() {
+    let click = Action {
+        source: Source::Planner,
+        target: Target::Pointer,
+        effect: Effect::Input(InputEvent::Click(Button::Left)),
+    };
+    let mut task = Executor::new(Target::Pointer, click.effect.clone());
+    for name in ["Next", "التالي"] {
+        assert!(
+            task.execute_in(click.clone(), button(name), |_| ()).is_ok(),
+            "{name}"
+        );
+    }
+    for name in ["Send", "إرسال"] {
+        let Err(Blocked::Confirm(prompt)) =
+            task.execute_in(click.clone(), button(name), |_| panic!("sent unconfirmed"))
+        else {
+            panic!("{name} must be confirmed")
+        };
+        assert_eq!(prompt.context(), &button(name));
+        // Approving the Send click does not approve the same click on another button.
+        task.approve(prompt);
+        let other = if name == "Send" { "Delete" } else { "حذف" };
+        assert!(matches!(
+            task.execute_in(click.clone(), button(other), |_| panic!(
+                "approval followed the target"
+            )),
+            Err(Blocked::Confirm(_))
+        ));
+        let Err(Blocked::Confirm(prompt)) = task.execute_in(click.clone(), button(name), |_| ())
+        else {
+            panic!("a failed attempt consumes the approval")
+        };
+        task.approve(prompt);
+        assert!(task.execute_in(click.clone(), button(name), |_| ()).is_ok());
+    }
+}
+
+#[test]
+fn the_caller_cannot_hide_a_commit_by_leaving_the_target_unknown() {
+    let enter = Action {
+        source: Source::Planner,
+        target: Target::Focused,
+        effect: Effect::Input(InputEvent::Chord(vec![28])),
+    };
+    let mut task = Executor::new(Target::Focused, enter.effect.clone());
+    assert!(matches!(
+        task.execute(enter.clone(), |_| panic!("sent")),
+        Err(Blocked::Confirm(_))
+    ));
+    assert!(matches!(
+        task.execute_in(enter.clone(), Context::default(), |_| panic!("sent")),
+        Err(Blocked::Confirm(_))
+    ));
 }
 
 #[test]
