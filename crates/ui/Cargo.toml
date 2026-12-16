@@ -1,0 +1,14 @@
+[package]
+name = "highdive-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+highdive-core = { path = "../core" }
+cxx = "1.0.206"
+cxx-qt = "0.10.0"
+cxx-qt-lib = { version = "0.10.0", features = ["qt_gui", "qt_qml"] }
+
+[target.'cfg(target_os = "linux")'.build-dependencies]
+cxx-qt-build = "0.10.0"

@@ -1,5 +1,6 @@
 # Architecture
 
+On Linux, `highdive-ui` runs the Qt Quick status bar in its own process.
 The `highdive-cli` package builds the `highdive` executable. Four library crates reserve
 space for the daemon (`highdive-core`), desktop integration (`highdive-desktop`),
 speech processing (`highdive-voice`), and benchmarks (`highdive-bench`).
@@ -24,6 +25,11 @@ speech processing (`highdive-voice`), and benchmarks (`highdive-bench`).
 | hound | 3.5.1 | Read PCM WAV fixtures | wav_io |
 | libloading | 0.9.1 | Resolve the local Moonshine C ABI on demand | Link at build time |
 | Moonshine Voice | 0.1.6 (ABI 30000) | Local streaming English transcription | whisper.cpp |
+| Qt Quick / QML | 6.10.2 locally | Render the Linux bar and shape multilingual text | Slint |
+| cxx-qt | 0.10.0 | Expose Rust signals and queue updates on the GUI thread | Handwritten QObject |
+| cxx-qt-build | 0.10.0 | Compile the bridge and embed the QML module | CMake |
+| cxx-qt-lib | 0.10.0 | Start the GUI application and QML engine | Custom C++ entry point |
+| cxx | 1.0.206 | Rust/C++ types used by the generated bridge | Manual C ABI |
 
 ## Daemon settings
 
@@ -45,6 +51,32 @@ inside it. Tokio reads Linux SO_PEERCRED before dispatch. Only peers with the
 daemon's effective UID may send requests. Send `{"command":"status"}` followed
 by a newline to receive `{"status":"running"}` followed by a newline.
 Each line must arrive within 30 seconds and fit in 4096 bytes including the newline.
+
+## Linux voice status bar
+
+![Done and the heard text Scroll down during en0 replay](status-bar.png)
+
+Build with `qt6-base-dev qt6-declarative-dev`. For the desktop install
+`qt6-qpa-plugins qml6-module-qtquick qml6-module-qtquick-window qml6-module-qtqml-workerscript`
+and XWayland. Windows builds a stub and requires no Qt installation.
+
+After `cargo build`, start `target/debug/highdive daemon`, then
+`target/debug/highdive-ui` in the same session. Run
+`HIGHDIVE_MOONSHINE_EN=tiny target/debug/highdive debug voice-commands crates/voice/tests/fixtures/en1.wav`
+for a replay with no scroll. The bar uses Qt's xcb backend with an override-redirect,
+input-transparent window. GNOME controls fullscreen and system layers. The Shell
+extension in jarvis-ui will handle native placement.
+
+The UI sends `{"command":"subscribe"}` and gets the running reply followed by
+live events. A voice producer opens `{"command":"listen"}` on a separate socket,
+then sends one line like `{"event":"heard","text":"Scroll down.","done":true}`
+after routing each final. Success requires portal acknowledgement. The daemon
+forwards results to current subscribers only, sends `{"event":"listening"}`
+while a session is active (including to new subscribers), and emits
+`{"event":"idle"}` on the last producer disconnect. Streams can wait indefinitely
+between frames. The bar holds the last result for three seconds, then returns
+to listening or hides. Daemon shutdown ends the UI. Voice commands work without
+either process.
 
 ## English voice debugging
 

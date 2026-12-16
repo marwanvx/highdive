@@ -14,6 +14,7 @@ pub fn run(path: Option<&Path>) -> Result<()> {
     let desktop = runtime
         .block_on(Desktop::start())
         .map_err(|e| e.to_string())?;
+    let mut session = highdive_core::VoiceSession::start().ok();
     let emit = |result: Final| -> Result<()> {
         let mut timer = RequestTimer::new(result.speech_end);
         timer.mark(Stage::TranscriptFinal);
@@ -30,6 +31,11 @@ pub fn run(path: Option<&Path>) -> Result<()> {
             timer.mark(Stage::FirstAction);
         }
         let timeline = timer.finish();
+        if let Some(stream) = &mut session
+            && stream.heard(result.text, direction.is_some()).is_err()
+        {
+            session = None;
+        }
         for (stage, _, elapsed) in timeline.stages() {
             eprint!("{}={:.1}ms ", stage.name(), elapsed.as_secs_f64() * 1000.);
         }
