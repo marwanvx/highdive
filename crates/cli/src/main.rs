@@ -1,3 +1,5 @@
+#[cfg(target_os = "linux")]
+mod commands;
 use std::{env, process::ExitCode};
 
 fn main() -> ExitCode {
@@ -37,8 +39,19 @@ fn main() -> ExitCode {
         [cmd, mode] if cmd == "bench" && mode == "replay" => highdive_bench::run(),
         #[cfg(target_os = "linux")]
         [cmd] if cmd == "timing" => highdive_core::timing().map_err(Into::into),
+        #[cfg(target_os = "linux")]
+        [debug, cmd, rest @ ..]
+            if debug == "debug" && cmd == "voice-commands" && rest.len() <= 1 =>
+        {
+            commands::run(rest.first().map(std::path::Path::new))
+        }
         [debug, cmd] if debug == "debug" && cmd == "listen" => highdive_voice::English::load()
-            .and_then(|mut engine| engine.listen(|r| println!("{}", r.text))),
+            .and_then(|mut engine| {
+                engine.listen(|r| {
+                    println!("{}", r.text);
+                    Ok(())
+                })
+            }),
         [debug, cmd, path] if debug == "debug" && cmd == "transcribe" => {
             highdive_voice::English::load().and_then(|mut engine| {
                 for result in engine.transcribe(path.as_ref())? {
@@ -50,7 +63,7 @@ fn main() -> ExitCode {
         }
         _ => {
             let linux = if cfg!(target_os = "linux") {
-                "daemon | timing | doctor | debug scroll down|up | "
+                "daemon | timing | doctor | debug scroll down|up | debug voice-commands [wav] | "
             } else {
                 ""
             };

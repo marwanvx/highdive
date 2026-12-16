@@ -9,13 +9,14 @@ speech processing (`highdive-voice`), and benchmarks (`highdive-bench`).
 | Dependency | Version | Why | Alternative |
 |---|---|---|---|
 | Rust standard library | 1.100.1 | CLI arguments, scoped decoder thread and bounded audio queue | clap if the CLI grows |
-| tokio | 1.54.2 | Linux daemon event loop and signal handling | async-std |
+| tokio | 1.54.2 | Linux daemon loop, signals and bounded focus queries | async-std |
 | tempfile | 3.27.0 | Atomically replace private portal tokens and isolate config and runtime paths with automatic cleanup | std::env::temp_dir with manual cleanup |
 | serde | 1.0.230 | Derive typed config defaults and serialization | Manual table conversion |
 | toml | 1.2.3 | Read and write the settings file | toml_edit |
 | rustix | 1.1.6 | Read the effective UID for peer checks | nix |
 | serde_json | 1.0.157 | Decode JSON control requests | json crate |
-| ashpd | 0.14.3 | Request persistent RemoteDesktop access and finish pending axis input and send discrete wheel events | Direct zbus calls |
+| ashpd | 0.14.3 | Persistent RemoteDesktop keyboard and discrete wheel input | Direct zbus calls |
+| zbus | 6.6.0 | Check AT-SPI terminal focus without reading text | libatspi |
 | Node.js (manual test only) | 24.21.0 | Read Chrome scroll offsets through DevTools with built-in WebSocket | Playwright |
 | PyGObject + GTK (manual test only) | 3.56.2 + 4.22.4 | Observe Wayland wheel events and actual page movement | Manual browser check |
 | cpal | 0.18.2 | Capture default microphone audio | PipeWire directly |
@@ -125,3 +126,32 @@ Stage durations measure time since the preceding stamp, elapsed times since
 the origin. The table shows medians and nearest-rank p90 over observed
 samples only. Compare like decoder modes. These timings exclude playback
 pacing and do not predict live microphone latency.
+
+## Focused voice scrolling on Linux
+
+Run `HIGHDIVE_MOONSHINE_EN=tiny highdive debug voice-commands` to listen until
+Ctrl+C. Append a mono 16 kHz PCM16 WAV path to replay at microphone speed.
+Both modes send real input. Focus the target before speaking or starting
+replay. Listening stays opt-in until the daemon has a visible listening state.
+
+The shared router accepts whole commands only. “Scroll”, “scroll down” and
+“go down” send Page Down. “Scroll up” and “go up” send Page Up. GNOME
+delivers keys to the focused control even when the pointer is elsewhere.
+In a two-window GTK4 test on GNOME 50.1, three wheel steps moved the
+background window by 316 px. Page Down moved the focused view by 291 px.
+The existing `debug scroll` command still targets the pointer.
+
+Plain Page Up left VTE at row 482. Shift+Page Up reached 463. Before
+sending a key we check the active window for a focused AT-SPI terminal.
+If the accessibility bus or Collection interface is unavailable, or the
+lookup exceeds 35 ms, we send the plain key. Applications define page
+behavior. A terminal without accessible focus may pass the key through
+to its program. Editors may move the caret before moving the viewport.
+
+The CLI reports cumulative times and publishes them to a running daemon.
+Paced replay uses the scheduled end of the last voiced frame and pads EOF
+with silence. Live input uses the gate producer clock. `first_action` ends
+when the portal acknowledges key release. It does not measure paint time.
+On an i7-2600 with Tiny, a GTK4 key controller received en0 at about
+345 ms and synthesized “scroll up” at 347 ms. These estimates align the
+portal timestamp with the monotonic time the test read the CLI output.

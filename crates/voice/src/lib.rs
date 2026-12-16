@@ -59,6 +59,7 @@ pub struct Final {
 enum Mode {
     Live,
     Offline,
+    Paced(Instant),
 }
 
 struct Packet {
@@ -69,6 +70,7 @@ struct Packet {
 
 fn produce(
     frames: impl Iterator<Item = Result<Frame>>,
+    mut due: Option<Instant>,
     mut send: impl FnMut(Packet) -> Result<()>,
 ) -> Result<()> {
     let mut gate = Gate::default();
@@ -76,10 +78,14 @@ fn produce(
     let mut speech_end = Instant::now();
     for frame in frames {
         let frame = frame?;
+        if let Some(time) = &mut due {
+            *time += Duration::from_secs_f64(FRAME_SIZE as f64 / 16000.);
+            thread::sleep(time.saturating_duration_since(Instant::now()));
+        }
         let active = gate.remaining > 0;
         let event = gate.push(frame);
         if gate.remaining == PAUSE {
-            speech_end = Instant::now();
+            speech_end = due.unwrap_or_else(Instant::now);
         }
         if active {
             send(Packet {
@@ -118,7 +124,7 @@ fn pipeline(
         let worker = scope.spawn(move || decode(rx).map_err(|e| e.to_string()));
         let send = |item| -> Result<()> {
             match mode {
-                Mode::Live => tx.try_send(item).map_err(|err| match err {
+                Mode::Live | Mode::Paced(_) => tx.try_send(item).map_err(|err| match err {
                     TrySendError::Full(_) => "voice decoder overloaded",
                     TrySendError::Disconnected(_) => "voice decoder stopped",
                 })?,
@@ -127,7 +133,11 @@ fn pipeline(
             Ok(())
         };
         let frames = frames.take_while(|_| !worker.is_finished());
-        let input = produce(frames, |packet| send(Some(packet))).and_then(|_| send(None));
+        let due = match mode {
+            Mode::Paced(start) => Some(start),
+            _ => None,
+        };
+        let input = produce(frames, due, |packet| send(Some(packet))).and_then(|_| send(None));
         drop(tx);
         worker.join().map_err(|_| "voice decoder panicked")??;
         input
@@ -139,7 +149,7 @@ impl English {
         &mut self,
         frames: impl Iterator<Item = Result<Frame>>,
         mode: Mode,
-        emit: impl FnMut(Final) + Send,
+        emit: impl FnMut(Final) -> Result<()> + Send,
     ) -> Result<()> {
         pipeline(frames, mode, |rx| self.decode(rx, emit))
     }
@@ -147,7 +157,7 @@ impl English {
     fn decode(
         &mut self,
         rx: mpsc::Receiver<Option<Packet>>,
-        mut emit: impl FnMut(Final),
+        mut emit: impl FnMut(Final) -> Result<()>,
     ) -> Result<()> {
         let mut packets = rx.into_iter();
         while let Some(Some(first)) = packets.next() {
@@ -186,7 +196,7 @@ impl English {
                     speech_end,
                     text,
                     latency: start.elapsed(),
-                });
+                })?;
             }
         }
         Ok(())
@@ -198,9 +208,27 @@ impl English {
         self.run(
             wav_frames(std::io::BufReader::new(std::fs::File::open(path)?))?,
             Mode::Offline,
-            |result| results.push(result),
+            |result| {
+                results.push(result);
+                Ok(())
+            },
         )?;
         Ok(results)
+    }
+
+    /// Pace WAV input on the microphone clock. Trailing silence keeps EOF
+    /// from bypassing the gate on tightly trimmed clips.
+    pub fn replay(
+        &mut self,
+        path: &Path,
+        emit: impl FnMut(Final) -> Result<()> + Send,
+    ) -> Result<()> {
+        let frames = wav_frames(std::io::BufReader::new(std::fs::File::open(path)?))?;
+        self.run(
+            frames.chain((0..PAUSE).map(|_| Ok([0.; FRAME_SIZE]))),
+            Mode::Paced(Instant::now()),
+            emit,
+        )
     }
 
     pub fn installed() -> Result<bool> {
@@ -237,7 +265,10 @@ pub fn replay_wav(
 ) -> Result<()> {
     let frames = wav_frames(wav)?;
     if let Some(engine) = engine {
-        return engine.run(frames, Mode::Offline, emit);
+        return engine.run(frames, Mode::Offline, |result| {
+            emit(result);
+            Ok(())
+        });
     }
     let mut pending = None;
     let mut finish = |speech_end| {
@@ -247,7 +278,7 @@ pub fn replay_wav(
             latency: Duration::ZERO,
         })
     };
-    produce(frames, |packet| {
+    produce(frames, None, |packet| {
         pending = Some(packet.speech_end);
         if packet.quiet == PAUSE {
             finish(packet.speech_end);

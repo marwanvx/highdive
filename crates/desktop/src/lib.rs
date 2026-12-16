@@ -1,9 +1,11 @@
 #![cfg(target_os = "linux")]
 
+mod terminal;
+
 use ashpd::desktop::{
     PersistMode, Session,
     remote_desktop::{
-        Axis, DeviceType, NotifyPointerAxisOptions, RemoteDesktop, SelectDevicesOptions,
+        Axis, DeviceType, KeyState, NotifyPointerAxisOptions, RemoteDesktop, SelectDevicesOptions,
     },
 };
 use std::{
@@ -67,6 +69,7 @@ impl TokenStore {
 }
 
 pub struct Desktop {
+    devices: DeviceType,
     portal: RemoteDesktop,
     session: Session<RemoteDesktop>,
 }
@@ -76,6 +79,23 @@ fn require_pointer(devices: DeviceType) -> io::Result<()> {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
             "RemoteDesktop did not grant pointer access",
+        ));
+    }
+    Ok(())
+}
+
+// Linux evdev KEY_PAGEUP and KEY_PAGEDOWN.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Page {
+    Up = 104,
+    Down = 109,
+}
+
+fn require_keyboard(devices: DeviceType) -> io::Result<()> {
+    if !devices.contains(DeviceType::KEYBOARD) {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "RemoteDesktop did not grant keyboard access",
         ));
     }
     Ok(())
@@ -99,7 +119,11 @@ impl Desktop {
             .response()?;
         store.replace(grant.restore_token())?;
         require_pointer(grant.devices())?;
-        Ok(Self { portal, session })
+        Ok(Self {
+            devices: grant.devices(),
+            portal,
+            session,
+        })
     }
 
     /// Wheel steps, positive to the right and down.
@@ -127,6 +151,35 @@ impl Desktop {
         Ok(())
     }
 
+    pub async fn page(
+        &self,
+        direction: Page,
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        require_keyboard(self.devices)?;
+        const LEFT_SHIFT: i32 = 42;
+        let shift = terminal::focused().await;
+        if shift {
+            self.key(LEFT_SHIFT, KeyState::Pressed).await?;
+        }
+        let result = self.tap(direction as i32).await;
+        if shift {
+            self.key(LEFT_SHIFT, KeyState::Released).await?;
+        }
+        result?;
+        Ok(())
+    }
+
+    async fn tap(&self, code: i32) -> ashpd::Result<()> {
+        self.key(code, KeyState::Pressed).await?;
+        self.key(code, KeyState::Released).await
+    }
+
+    async fn key(&self, code: i32, state: KeyState) -> ashpd::Result<()> {
+        self.portal
+            .notify_keyboard_keycode(&self.session, code, state, Default::default())
+            .await
+    }
+
     pub async fn close(self) -> ashpd::Result<()> {
         self.session.close().await
     }
@@ -135,6 +188,11 @@ impl Desktop {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pointer_only_grant_cannot_page() {
+        assert!(require_keyboard(DeviceType::POINTER).is_err());
+    }
 
     #[test]
     fn keyboard_only_grant_cannot_scroll() {
