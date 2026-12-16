@@ -17,6 +17,8 @@ pub(crate) struct Shared {
     pub layout: Arc<Mutex<Layout>>,
     pub events: Arc<Mutex<Vec<InputEvent>>>,
     pub approvals: Arc<Mutex<u32>>,
+    /// What every input lands on; unknown by default.
+    pub context: Arc<Mutex<highdive_core::action::Context>>,
     /// Woken after every dispatch, so a test can hold the engine until an action has started.
     pub dispatched: Arc<tokio::sync::Notify>,
 }
@@ -47,6 +49,10 @@ impl Desktop for Fake {
             .ok_or_else(|| io::Error::other("take a screenshot first"))?;
         let layout = self.shared.layout.lock().unwrap();
         Ok(layout.to_logical(&ModelPoint::new(shown, 0, x, y))?)
+    }
+
+    async fn context(&mut self, _: Option<(f64, f64)>) -> highdive_core::action::Context {
+        self.shared.context.lock().unwrap().clone()
     }
 
     fn key_code(&mut self, c: char) -> io::Result<u32> {

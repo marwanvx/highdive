@@ -7,8 +7,12 @@ speech processing (`highdive-voice`), and benchmarks (`highdive-bench`). `highdi
 the fixed tool catalogue (JSON schemas, validated calls), the turn-based engine trait and the
 tools that run through the action-safety executor. Pointer and scroll tools take pixels of the last
 screenshot; the backend maps them with the per-stream transform and refuses a point whose frame is
-stale. Every effect (including `Observe` for screenshots) gets its own executor and, for input, a
-trusted approval callback. `stream::run_turn` runs each call as soon as its argument object closes
+stale. Every effect (including `Observe` for screenshots) gets its own executor, and the desktop
+supplies what each input lands on (`Context`: element role and name, window, dialog text). Input is
+reversible unless `core/src/risk.rs` finds it commits (commit-named button, Enter or Ctrl+Enter in a
+message field, Delete in a file manager, a click in a discard dialog, any commit key on an unknown
+target), which asks the trusted approval callback with that context bound into the approval; password
+and card fields are handed back. `stream::run_turn` runs each call as soon as its argument object closes
 (or the model starts the next call), in the order written, while the engine is still sending; one
 failed or refused call skips the rest of the turn, and a dropped connection never runs a half-written
 call. Run the real-input check with

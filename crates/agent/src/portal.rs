@@ -1,7 +1,7 @@
 //! The Wayland desktop: PipeWire frames cropped to the focused window, and EIS input. Needs the
 //! one granted portal session; nothing here opens a session of its own.
 use crate::{desktop::Desktop, image::Image};
-use highdive_core::action::Authorized;
+use highdive_core::action::{Authorized, Context};
 use highdive_desktop::{
     adapters::Input,
     capture::{
@@ -101,6 +101,11 @@ impl<S: SceneSource> Desktop for PortalDesktop<S> {
         Ok(self
             .layout
             .to_logical(&ModelPoint::new(generation, 0, x, y))?)
+    }
+
+    // shortcut: the AT-SPI element lookup arrives with screen-understanding, so every target is unknown.
+    async fn context(&mut self, _at: Option<(f64, f64)>) -> Context {
+        Context::default()
     }
 
     fn key_code(&mut self, c: char) -> io::Result<u32> {
