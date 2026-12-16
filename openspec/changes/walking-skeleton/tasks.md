@@ -18,6 +18,7 @@
 
 - [x] 3.1 Portal RemoteDesktop session (persist token) with scroll input only; verification pending (first request timed out after 90 s) on the owner's GNOME: first run asks once, later runs don't, page scrolls
 - [x] 3.2 Mic + VAD gate + Moonshine English streaming, final transcript in the pause; verify the 6 English clips transcribe exactly
+- [x] 3.2.1 Move Moonshine to a bounded decoder thread, test stalled decode and overflow, and measure paced English finals against the synchronous baseline
 - [ ] 3.3 Route "scroll down"/"scroll up" to the portal scroll; verify end-to-end on the owner's machine under 400 ms from end of speech (timeline output recorded in the PR)
 - [ ] 3.4 Minimal status bar showing listening / heard text / done; verify it appears and updates during the slice
 

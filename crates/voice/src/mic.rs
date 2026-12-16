@@ -6,7 +6,7 @@ use cpal::{
 use std::sync::mpsc::{SyncSender, sync_channel};
 
 impl English {
-    pub fn listen(&mut self, emit: impl FnMut(Final)) -> Result<()> {
+    pub fn listen(&mut self, emit: impl FnMut(Final) + Send) -> Result<()> {
         let device = cpal::default_host()
             .default_input_device()
             .ok_or("no default microphone")?;
@@ -20,7 +20,11 @@ impl English {
             format => return Err(format!("unsupported microphone format {format}").into()),
         }?;
         stream.play()?;
-        self.run(rx.into_iter().map(|item| item.map_err(Into::into)), emit)
+        self.run(
+            rx.into_iter().map(|item| item.map_err(Into::into)),
+            super::Mode::Live,
+            emit,
+        )
     }
 }
 

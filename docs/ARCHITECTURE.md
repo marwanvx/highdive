@@ -8,7 +8,7 @@ speech processing (`highdive-voice`), and benchmarks (`highdive-bench`).
 
 | Dependency | Version | Why | Alternative |
 |---|---|---|---|
-| Rust standard library | 1.100.1 | Read command-line arguments and print the version | clap if the CLI grows |
+| Rust standard library | 1.100.1 | CLI arguments, scoped decoder thread and bounded audio queue | clap if the CLI grows |
 | tokio | 1.54.2 | Linux daemon event loop and signal handling | async-std |
 | tempfile | 3.27.0 | Atomically replace private portal tokens and isolate config and runtime paths with automatic cleanup | std::env::temp_dir with manual cleanup |
 | serde | 1.0.230 | Derive typed config defaults and serialization | Manual table conversion |
@@ -52,6 +52,11 @@ manylinux x86_64 wheel includes the C library and ONNX Runtime. Extract
 `~/.local/share/highdive/moonshine/`, or set `HIGHDIVE_MOONSHINE_LIB` to the trusted
 library's absolute path inside an extracted wheel. The model directory is
 `~/.cache/moonshine_voice/download.moonshine.ai/model/medium-streaming-en/quantized_26_11_02`.
+Set `HIGHDIVE_MOONSHINE_EN=tiny` to use the smaller English model in
+`~/.cache/moonshine_voice/download.moonshine.ai/model/tiny-streaming-en/quantized_26_11_02`.
+Both use the eight files from the corresponding Moonshine model directory
+(adapter, cross_kv, decoder_kv, encoder, frontend.model and frontend.weights
+in ORT format, streaming_config.json and tokenizer.bin).
 No model downloads happen at runtime. The English replay test skips if
 the library or model is absent.
 
@@ -61,10 +66,30 @@ after feeding the last gated frame (21 quiet frames of 16 ms each, or EOF) and i
 stream stop, forced transcription and copying the text. It excludes waiting
 for silence and earlier streaming work.
 
-For a paced replay, run
+Earshot forwards gated frames and up to 16 frames of onset history to a
+scoped decoder thread. Live input uses nonblocking sends to a 128-frame queue
+(2.048 s). Overflow stops listening with an error and drops the unfinished
+utterance. Offline WAV replay can wait for capacity. Only a clean EOF or a
+complete pause commits a final. Moonshine updates at 4, 12 and 20 quiet
+frames allow work to continue across a hesitation. A 320 ms gate split the
+300 ms mid-sentence fixture into two utterances, so the gate stays at 336 ms.
+
+For paced replay, run
 `taskset -c 0-2,4-6 cargo test -p highdive-voice --release paced_commands -- --ignored --nocapture`.
-It schedules frames at capture time and includes any backlog from synchronous
-updates. On the i7-2600, one release replay of en0–en5 measured 0.63–1.07 ms
-in finish and 625–877 ms including backlog and the 336 ms pause. The pause
-is measured from the last Earshot voice frame. A 300 ms gap between trimmed
-en0 and en1 produced 20 consecutive quiet frames, so 21 keeps them together.
+The clock starts at the scheduled end of the last Earshot voice frame,
+computed in a separate pass, and stops when the decoder delivers text.
+This includes the pause, queued work and final decode.
+
+Median milliseconds over three paced release runs on the i7-2600 with
+varying desktop and build load, rounded to the nearest millisecond.
+
+| Decoder | en0 | en1 | en2 | en3 | en4 | en5 |
+|---|---:|---:|---:|---:|---:|---:|
+| Synchronous Medium (9ea13c3) | 477 | 574 | 732 | 556 | 745 | 644 |
+| Worker Medium | 779 | 607 | 537 | 608 | 1446 | 1253 |
+| Worker Tiny | 337 | 337 | 336 | 336 | 336 | 337 |
+
+Both worker configurations matched all six normalized commands. Medium
+still queued inference past the gate and regressed on five clips in these
+runs. Tiny took 336–377 ms across the 18 samples. These runs include a
+change in update cadence and do not isolate the cost of threading.
