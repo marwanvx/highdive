@@ -114,11 +114,18 @@ impl English {
                 error: *lib.get(b"moonshine_error_to_string")?,
                 _lib: lib,
             };
+            // The default half-second VAD and update windows outlast our pause.
+            // Keep streaming the encoder but decode text only for completed lines.
+            let opts = [
+                [c"vad_window_duration".as_ptr(), c"0.10".as_ptr()],
+                [c"transcription_interval".as_ptr(), c"0.12".as_ptr()],
+                [c"decode_incomplete_lines".as_ptr(), c"false".as_ptr()],
+            ];
             let handle = api.check(load(
                 path.as_ptr(),
                 MEDIUM_STREAMING,
-                ptr::null(),
-                0,
+                opts.as_ptr().cast(),
+                opts.len() as u64,
                 VERSION,
             ))?;
             Ok(Self { api, handle })

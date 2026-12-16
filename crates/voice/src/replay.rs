@@ -64,3 +64,70 @@ fn english_commands() {
     }
     assert!(errors.is_empty(), "{errors:?}");
 }
+
+#[test]
+fn mid_sentence_pause() {
+    let read = |file| {
+        hound::WavReader::open(file)
+            .unwrap()
+            .samples::<i16>()
+            .map(|x| x.unwrap())
+            .collect::<Vec<_>>()
+    };
+    let mut audio = read("tests/fixtures/en0.wav");
+    let second = read("tests/fixtures/en1.wav");
+    // Trim fixture padding before inserting 300 ms of silence at 16 kHz.
+    let loud = |x: &i16| x.unsigned_abs() > 500;
+    audio.truncate(audio.iter().rposition(loud).unwrap() + 1);
+    audio.extend([0; 4800]);
+    audio.extend_from_slice(&second[second.iter().position(loud).unwrap()..]);
+    let mut gate = super::Gate::default();
+    let mut events = vec![];
+    for samples in audio.as_chunks::<{ super::FRAME_SIZE }>().0 {
+        let frame = std::array::from_fn(|j| samples[j] as f32 / 32768.);
+        if let Some(event) = gate.push(frame) {
+            events.push(event);
+        }
+    }
+    assert_eq!(events, [super::Event::Onset, super::Event::EndOfSpeech]);
+}
+
+#[test]
+#[ignore = "requires Moonshine and real-time playback"]
+fn paced_commands() {
+    use std::{cell::Cell, time::Duration};
+    let mut engine = English::load().unwrap();
+    let frame_time = Duration::from_secs_f64(super::FRAME_SIZE as f64 / 16000.);
+    for i in 0..6 {
+        let audio = hound::WavReader::open(format!("tests/fixtures/en{i}.wav"))
+            .unwrap()
+            .samples::<i16>()
+            .map(|x| x.unwrap() as f32 / 32768.)
+            .collect::<Vec<_>>();
+        let start = Instant::now();
+        let due = Cell::new(Duration::ZERO);
+        let frames = audio
+            .as_chunks::<{ super::FRAME_SIZE }>()
+            .0
+            .iter()
+            .map(|samples| {
+                due.set(due.get() + frame_time);
+                std::thread::sleep(due.get().saturating_sub(start.elapsed()));
+                Ok(*samples)
+            });
+        let mut finals = 0;
+        engine
+            .run(frames, |result| {
+                finals += 1;
+                let lag = start.elapsed().saturating_sub(due.get());
+                eprintln!(
+                    "en{i} finish {:.2?}, after scheduled end {:.2?}, including pause {:.2?}",
+                    result.latency,
+                    lag,
+                    lag + frame_time * super::PAUSE as u32
+                );
+            })
+            .unwrap();
+        assert_eq!(finals, 1);
+    }
+}

@@ -12,7 +12,7 @@ use std::{
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 type Frame = [f32; FRAME_SIZE];
-const PAUSE: usize = 13;
+const PAUSE: usize = 21;
 
 #[derive(Debug, PartialEq)]
 pub enum Event {
@@ -84,7 +84,9 @@ impl English {
                     break;
                 }
                 count += 1;
-                if count.is_multiple_of(31) {
+                // Allow Moonshine to close its line before Earshot ends the utterance.
+                let quiet = PAUSE - gate.remaining;
+                if (quiet == 0 && count.is_multiple_of(64)) || matches!(quiet, 9 | 17) {
                     stream.update()?;
                 }
             }

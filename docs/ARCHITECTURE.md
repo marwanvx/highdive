@@ -57,6 +57,14 @@ the library or model is absent.
 
 `sahm debug listen` prints each final utterance. `sahm debug transcribe <wav>`
 replays mono 16 kHz PCM16 through the same gate. Final decode timing starts
-after feeding the last gated frame (13 quiet frames, or EOF) and includes
+after feeding the last gated frame (21 quiet frames of 16 ms each, or EOF) and includes
 stream stop, forced transcription and copying the text. It excludes waiting
 for silence and earlier streaming work.
+
+For a paced replay, run
+`taskset -c 0-2,4-6 cargo test -p sahm-voice --release paced_commands -- --ignored --nocapture`.
+It schedules frames at capture time and includes any backlog from synchronous
+updates. On the i7-2600, one release replay of en0–en5 measured 0.63–1.07 ms
+in finish and 625–877 ms including backlog and the 336 ms pause. The pause
+is measured from the last Earshot voice frame. A 300 ms gap between trimmed
+en0 and en1 produced 20 consecutive quiet frames, so 21 keeps them together.
