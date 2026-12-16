@@ -69,7 +69,13 @@ async fn real_click_type_drag_and_scroll_through_the_executor() {
     });
     let mut run = async |name: &str, args: &str| {
         let r = tools.run("1", parse(name, args).unwrap()).await;
-        assert!(r.ok, "{name}: {}", r.text);
+        // The window never repaints, so verification reports the true outcome for actions that
+        // should change it; the input was still delivered, which the event log below proves.
+        assert!(
+            r.ok || r.text.contains("no visible change"),
+            "{name}: {}",
+            r.text
+        );
         r
     };
     let shot = run("screenshot", "{}").await.image.unwrap();

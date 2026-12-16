@@ -11,10 +11,13 @@ Window {
     height: 52
     x: (Screen.width - width) / 2
     y: Screen.height - height - 90
-    visible: activeSession || hold.running
+    visible: activeSession || hold.running || statusState !== ""
     property bool activeSession: false
     property string transcript
     property bool completed
+    // What the agent is doing: working, done, failed or question. Empty when it is quiet.
+    property string statusState
+    property string statusText
 
     Status {
         Component.onCompleted: subscribe()
@@ -23,11 +26,23 @@ Window {
             bar.activeSession = active
             if (active) hold.stop()
         }
+        onStatus: function(text, state) {
+            bar.statusText = text
+            bar.statusState = state
+            if (state === "working") settle.stop()
+            else settle.restart()
+        }
         onHeard: function(text, done) {
             bar.transcript = text
             bar.completed = done
             hold.restart()
         }
+    }
+
+    Timer {
+        id: settle
+        interval: 8000
+        onTriggered: bar.statusState = ""
     }
 
     Timer {
@@ -47,7 +62,11 @@ Window {
             width: 10
             height: 10
             radius: 5
-            color: !hold.running ? "#7ebfff" : bar.completed ? "#63e6be" : "#ffd485"
+            color: bar.statusState === "working" ? "#ffd485"
+                 : bar.statusState === "done" ? "#63e6be"
+                 : bar.statusState === "failed" ? "#ff8a8a"
+                 : bar.statusState === "question" ? "#c9a7ff"
+                 : !hold.running ? "#7ebfff" : bar.completed ? "#63e6be" : "#ffd485"
         }
         Text {
             id: label
@@ -62,7 +81,8 @@ Window {
             color: "#f5f8ff"
             textFormat: Text.PlainText
             elide: Text.ElideRight
-            text: !hold.running ? "Listening…" :
+            text: bar.statusState !== "" ? bar.statusText :
+                  !hold.running ? "Listening…" :
                   (bar.completed ? "Done ✓" : "Didn't catch that") + "   " + bar.transcript
         }
     }

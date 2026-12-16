@@ -39,7 +39,7 @@ The agent is the brain; Highdive is its hands and eyes. Quality comes from the t
 - **Speed tier.** Per engine, `faster` or `smarter` maps to a model and reasoning effort in the engine config (Codex model list, BYOK model names). Default `smarter`, set from the task suite.
 - **Task suite (30 tasks, EN + AR):** web (search, forms, mail draft), files, settings, media, messaging drafts; each with a scripted success check. Runs against every engine via `highdive bench --tasks`; results rank engines. This replaces trusting vendor OSWorld numbers.
 - **Streamed execution:** parse tool-call arguments incrementally; submit each complete call to action-safety; end each batch with a fresh frame.
-- **Verification:** per-action expected-change check (frame diff in the target region + settle wait ≤100 ms); typing read-back through `read_text`.
+- **Verification:** per-action expected-change check (frame diff in the target region + settle wait ≤800 ms); typing read-back through `read_text`.
 - **Authorization.** Check each step independently. Drop remaining calls on pause, target change or verification failure.
 - **Spend:** per-provider price table, token/minute accounting, daily cap in config.
 - **Later, opt-in:** reuse of successful tool sequences as a speed-up (see skill-memory).

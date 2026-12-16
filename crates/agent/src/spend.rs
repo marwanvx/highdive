@@ -1,0 +1,286 @@
+//! Price table, usage accounting and the daily cap.
+//!
+//! Money is counted in nano-USD (10^-9 USD) per token, which is the table's USD per million
+//! tokens times 1000, so every price below is a whole number and cost is integer arithmetic.
+//! The cap is the config's `daily_spend_cap_usd`, in cents. The day is a UTC day.
+//! shortcut: the day rolls over at UTC midnight, not local midnight; a timezone database is
+//! not worth a dependency until someone asks.
+use serde::{Deserialize, Serialize};
+use std::{
+    fmt, fs,
+    io::{self, Write},
+    path::PathBuf,
+    sync::{Arc, Mutex},
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+/// Nano-USD per token, by token kind. See [`PRICES`] for where each number comes from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ModelPrice {
+    pub provider: &'static str,
+    pub model: &'static str,
+    pub input: u64,
+    pub cached_input: u64,
+    pub output: u64,
+}
+
+const fn p(provider: &'static str, model: &'static str, i: u64, c: u64, o: u64) -> ModelPrice {
+    ModelPrice {
+        provider,
+        model,
+        input: i,
+        cached_input: c,
+        output: o,
+    }
+}
+
+/// Standard (not batch, not priority) rates, text and image input, read on 2026-12-16.
+/// Where a model has a long-prompt or dated tier, the dearer one is used so the meter never
+/// under-counts; thinking tokens are billed as output.
+///
+/// - OpenAI: <https://developers.openai.com/api/docs/pricing> (short context is up to 272K tokens)
+/// - Anthropic: <https://platform.claude.com/docs/en/about-claude/pricing>
+/// - Google: <https://ai.google.dev/gemini-api/docs/pricing> (now <https://aistudio.google.com/docs/pricing>)
+///
+/// A model that is not listed has no price, and a priced request to it is refused: the cap cannot
+/// be enforced on a cost nobody knows. An OpenAI-compatible endpoint is therefore refused until
+/// it has a row here.
+pub const PRICES: &[ModelPrice] = &[
+    // $8 in, $0.40 cached, $40 out per million tokens.
+    p("openai", "gpt-6.3-astra", 8_000, 400, 40_000),
+    // $2, $0.10, $10.
+    p("openai", "gpt-6.2-sol", 2_000, 100, 10_000),
+    // $1, $0.05, $5.
+    p("openai", "gpt-6.1-terra", 1_000, 50, 5_000),
+    // $0.10, $0.01, $0.50.
+    p("openai", "gpt-6-luna", 100, 10, 500),
+    // The Claude ids follow the pattern of the Sonnet 5.5 id (claude-sonnet-5-5); the page lists names only.
+    // $2, $0.10, $10.
+    p("anthropic", "claude-sonnet-5-5", 2_000, 100, 10_000),
+    // $4, $0.20, $20.
+    p("anthropic", "claude-opus-5-5", 4_000, 200, 20_000),
+    // Prompts over 100K tokens: $0.50, $0.05, $2.50 (up to 100K it is $0.10, $0.01, $0.50).
+    p("anthropic", "claude-haiku-5-5", 500, 50, 2_500),
+    // From 2027-01-01: $1.50, $0.15, $7.50 (until 2026-12-31 it is $0.75, $0.075, $3.75).
+    p("google", "gemini-3.8-flash", 1_500, 150, 7_500),
+    // $0.30, $0.03, $2.50.
+    p("google", "gemini-3.5-flash-lite", 300, 30, 2_500),
+];
+
+pub fn price(provider: &str, model: &str) -> Option<&'static ModelPrice> {
+    PRICES
+        .iter()
+        .find(|p| p.provider == provider && p.model == model)
+}
+
+/// Billed tokens of one request. `input` excludes `cached_input`: adapters for providers that
+/// report both together subtract before they get here.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Tokens {
+    pub input: u64,
+    pub cached_input: u64,
+    pub output: u64,
+}
+
+/// How an engine's requests are paid for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Billing {
+    /// The user's ChatGPT plan through Codex: no money moves, so requests are counted, never priced.
+    Plan,
+    Paid {
+        provider: String,
+        model: String,
+    },
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Refusal {
+    CapReached { spent: u64, cap_cents: u64 },
+    NoPrice { provider: String, model: String },
+}
+
+fn usd(nano: u64) -> String {
+    let cents = nano / NANO_PER_CENT;
+    format!("${}.{:02}", cents / 100, cents % 100)
+}
+
+impl fmt::Display for Refusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::CapReached { spent, cap_cents } => write!(
+                f,
+                "Daily spend cap reached ({} of {}). Nothing was sent. Raise daily_spend_cap_usd in the config, or wait for tomorrow (UTC); stop, pause and the other reflexes still work.",
+                usd(*spent),
+                usd(cap_cents * NANO_PER_CENT)
+            ),
+            Self::NoPrice { provider, model } => write!(
+                f,
+                "No price is known for {provider}/{model}, so the daily cap cannot be enforced. Nothing was sent."
+            ),
+        }
+    }
+}
+
+impl std::error::Error for Refusal {}
+
+const NANO_PER_CENT: u64 = 10_000_000;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Day {
+    /// Days since 1970-01-01 UTC.
+    pub day: u32,
+    pub nano_usd: u64,
+    pub paid_requests: u64,
+    /// Turns sent through the ChatGPT plan: counted, never priced.
+    pub plan_turns: u64,
+}
+
+pub struct Meter {
+    cap_cents: u64,
+    today: Day,
+    store: Option<PathBuf>,
+}
+
+impl Meter {
+    /// Loads today's totals from `store` if it holds any. A damaged file is an error, never a reset
+    /// to zero, because that would quietly lift the cap.
+    pub fn open(store: Option<PathBuf>, cap_cents: u64, day: u32) -> io::Result<Self> {
+        let saved = match store.as_ref().map(fs::read) {
+            Some(Ok(bytes)) => serde_json::from_slice::<Day>(&bytes).map_err(io::Error::other)?,
+            Some(Err(e)) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+            _ => Day::default(),
+        };
+        let today = if saved.day == day {
+            saved
+        } else {
+            Day {
+                day,
+                ..Day::default()
+            }
+        };
+        Ok(Self {
+            cap_cents,
+            today,
+            store,
+        })
+    }
+
+    pub fn today(&self) -> &Day {
+        &self.today
+    }
+
+    fn roll(&mut self, day: u32) {
+        if self.today.day != day {
+            self.today = Day {
+                day,
+                ..Day::default()
+            };
+        }
+    }
+
+    /// Whether a request may go out. A plan turn costs no money and is always allowed; a paid
+    /// one needs a price and room under the cap (a cap of 0 allows none).
+    pub fn admit(&mut self, billing: &Billing, day: u32) -> Result<(), Refusal> {
+        self.roll(day);
+        let Billing::Paid { provider, model } = billing else {
+            return Ok(());
+        };
+        if price(provider, model).is_none() {
+            return Err(Refusal::NoPrice {
+                provider: provider.clone(),
+                model: model.clone(),
+            });
+        }
+        if self.today.nano_usd >= self.cap_cents.saturating_mul(NANO_PER_CENT) {
+            return Err(Refusal::CapReached {
+                spent: self.today.nano_usd,
+                cap_cents: self.cap_cents,
+            });
+        }
+        Ok(())
+    }
+
+    /// Counts a finished request. The last request may overshoot the cap; the next is refused.
+    pub fn record(&mut self, billing: &Billing, used: Tokens, day: u32) -> io::Result<()> {
+        self.roll(day);
+        match billing {
+            Billing::Plan => self.today.plan_turns += 1,
+            Billing::Paid { provider, model } => {
+                let price = price(provider, model)
+                    .ok_or_else(|| io::Error::other("usage for a model without a price"))?;
+                let cost = used.input.saturating_mul(price.input)
+                    + used.cached_input.saturating_mul(price.cached_input)
+                    + used.output.saturating_mul(price.output);
+                self.today.nano_usd = self.today.nano_usd.saturating_add(cost);
+                self.today.paid_requests += 1;
+            }
+        }
+        self.save()
+    }
+
+    fn save(&self) -> io::Result<()> {
+        let Some(path) = &self.store else {
+            return Ok(());
+        };
+        let dir = path
+            .parent()
+            .ok_or_else(|| io::Error::other("spend file has no folder"))?;
+        let mut folder = fs::DirBuilder::new();
+        folder.recursive(true);
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut folder, 0o700);
+        folder.create(dir)?;
+        // Replace atomically: a crash must leave the old totals, not half a file.
+        let mut file = tempfile::NamedTempFile::new_in(dir)?;
+        file.write_all(&serde_json::to_vec(&self.today)?)?;
+        file.persist(path).map_err(|e| e.error)?;
+        Ok(())
+    }
+}
+
+fn utc_day() -> u32 {
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    (secs / 86_400) as u32
+}
+
+/// The meter shared by the agent and whatever shows usage.
+#[derive(Clone)]
+pub struct Spend(Arc<Mutex<Meter>>);
+
+impl Spend {
+    pub fn new(meter: Meter) -> Self {
+        Self(Arc::new(Mutex::new(meter)))
+    }
+
+    #[cfg(target_os = "linux")]
+    /// The configured cap and `$XDG_STATE_HOME/highdive/spend.json`.
+    pub fn from_config() -> io::Result<Self> {
+        let state = std::env::var_os("XDG_STATE_HOME")
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .or_else(|| std::env::home_dir().map(|home| home.join(".local/state")))
+            .ok_or_else(|| io::Error::other("cannot locate highdive state directory"))?;
+        let cap = highdive_core::daily_spend_cap_cents()?;
+        let path = state.join("highdive/spend.json");
+        Ok(Self::new(Meter::open(Some(path), cap, utc_day())?))
+    }
+
+    pub fn admit(&self, billing: &Billing) -> Result<(), Refusal> {
+        self.0.lock().unwrap().admit(billing, utc_day())
+    }
+
+    pub fn record(&self, billing: &Billing, used: Tokens) -> io::Result<()> {
+        self.0.lock().unwrap().record(billing, used, utc_day())
+    }
+
+    /// For the bar and the settings: what today has cost so far.
+    pub fn today(&self) -> Day {
+        self.0.lock().unwrap().today.clone()
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -230,10 +230,111 @@ fn stale_and_outside_points_are_refused() {
 }
 
 #[test]
+fn read_text_returns_the_value_under_the_region_centre_and_says_when_there_is_none() {
+    let (mut t, s) = tools(true);
+    let region = r#"{"region":{"x":90,"y":50,"w":20,"h":20}}"#;
+    assert!(
+        !run(&mut t, "read_text", region).ok,
+        "needs a screenshot first"
+    );
+    run(&mut t, "screenshot", "{}");
+    let r = run(&mut t, "read_text", region);
+    assert!(r.ok && r.text.contains("no text"), "{}", r.text);
+    *s.under.lock().unwrap() = Some("Total: 42".into());
+    let r = run(&mut t, "read_text", region);
+    assert!(r.ok && r.text.contains("Total: 42"), "{}", r.text);
+    // The centre (100, 60) of the model image is logical (150, 80).
+    assert_eq!(*s.asked.lock().unwrap(), Some((150., 80.)));
+    assert!(
+        !run(&mut t, "read_text", r#"{"element":"3"}"#).ok,
+        "no element map offered"
+    );
+    // An element id reads at the element's centre.
+    offer(&s, vec![named("label", "Total", 100)]);
+    run(&mut t, "elements", "");
+    let r = run(&mut t, "read_text", r#"{"element":"1"}"#);
+    assert!(r.ok && r.text.contains("Total: 42"), "{}", r.text);
+    assert_eq!(*s.asked.lock().unwrap(), Some((120., 70.)));
+    assert!(events(&s).is_empty(), "reading sends no input");
+}
+
+#[test]
 fn tools_outside_this_slice_say_so() {
     let (mut t, s) = tools(true);
     assert!(!run(&mut t, "clipboard_read", "{}").ok);
     assert!(events(&s).is_empty());
+}
+
+#[test]
+fn an_action_that_changes_nothing_is_reported_never_success() {
+    let (mut t, s) = tools(true);
+    run(&mut t, "screenshot", "{}");
+    *s.inert.lock().unwrap() = true;
+    for (name, args) in [
+        ("click", r#"{"at":{"x":100,"y":60}}"#),
+        ("scroll", r#"{"direction":"down"}"#),
+        (
+            "drag",
+            r#"{"from":{"x":100,"y":60},"to":{"x":300,"y":200}}"#,
+        ),
+    ] {
+        let r = run(&mut t, name, args);
+        assert!(
+            !r.ok && r.text.contains("no visible change"),
+            "{name}: {}",
+            r.text
+        );
+    }
+    // Moving, and a shortcut that shows nothing, are not failures.
+    assert!(run(&mut t, "move", r#"{"at":{"x":100,"y":60}}"#).ok);
+    let keys = run(&mut t, "press_keys", r#"{"keys":["ctrl","l"]}"#);
+    assert!(keys.ok && keys.text.contains("no visible change"));
+    *s.inert.lock().unwrap() = false;
+    let r = run(&mut t, "click", r#"{"at":{"x":100,"y":60}}"#);
+    assert!(r.ok && r.text == "clicked", "{}", r.text);
+}
+
+#[test]
+fn typing_is_read_back_and_dropped_characters_are_never_success() {
+    let (mut t, s) = tools(true);
+    *s.field.lock().unwrap() = Some(String::new());
+    *s.lose.lock().unwrap() = vec![1, 3];
+    let r = run(&mut t, "type_text", r#"{"text":"hello world"}"#);
+    assert!(!r.ok, "{}", r.text);
+    assert!(
+        r.text.contains("did not arrive intact") && r.text.contains("hlo world"),
+        "{}",
+        r.text
+    );
+    assert!(r.text.contains("11 characters"), "{}", r.text);
+    // The same text arriving whole is success, and an unchanged field counts as lost text.
+    *s.lose.lock().unwrap() = vec![];
+    *s.field.lock().unwrap() = Some("a".into());
+    let r = run(&mut t, "type_text", r#"{"text":"hello world"}"#);
+    assert!(r.ok && r.text.contains("holds the text"), "{}", r.text);
+    *s.lose.lock().unwrap() = (0..11).collect();
+    assert!(!run(&mut t, "type_text", r#"{"text":"hello world"}"#).ok);
+}
+
+#[test]
+fn secrets_and_unreadable_fields_are_not_read_back() {
+    let (mut t, s) = tools(true);
+    *s.field.lock().unwrap() = Some(String::new());
+    *s.lose.lock().unwrap() = vec![0];
+    let r = run(
+        &mut t,
+        "type_text",
+        r#"{"text":"hunter2","sensitive":true}"#,
+    );
+    assert!(r.ok && r.text.contains("not readable"), "{}", r.text);
+    let r = run(&mut t, "type_text", r#"{"text":"a\nb"}"#);
+    assert!(r.ok && r.text.contains("not readable"), "{}", r.text);
+    // No accessible value: the frame is the only evidence.
+    *s.field.lock().unwrap() = None;
+    assert!(run(&mut t, "type_text", r#"{"text":"hi"}"#).ok);
+    *s.inert.lock().unwrap() = true;
+    let r = run(&mut t, "type_text", r#"{"text":"hi"}"#);
+    assert!(!r.ok && r.text.contains("no visible change"), "{}", r.text);
 }
 
 fn button(name: &str, x: i32) -> Element {
@@ -437,12 +538,16 @@ fn typing_into_a_password_or_card_field_is_handed_back() {
             "{name}: nothing was typed"
         );
     }
-    // An ordinary field takes text without a prompt.
+    // An ordinary field takes text without a prompt, and the text is read back from the field.
     let (mut t, s) = tools(false);
     offer(&s, vec![named("textbox", "Search", 100)]);
+    *s.field.lock().unwrap() = Some(String::new());
     run(&mut t, "elements", "");
-    assert!(run(&mut t, "type_text", r#"{"element":"1","text":"cats"}"#).ok);
+    let r = run(&mut t, "type_text", r#"{"element":"1","text":"cats"}"#);
+    assert!(r.ok && r.text.contains("holds the text"), "{}", r.text);
     assert_eq!(*s.approvals.lock().unwrap(), 0);
+    *s.lose.lock().unwrap() = vec![0];
+    assert!(!run(&mut t, "type_text", r#"{"element":"1","text":"dogs"}"#).ok);
 }
 
 fn opened(s: &Shared) -> Vec<Open> {

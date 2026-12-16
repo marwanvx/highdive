@@ -25,12 +25,13 @@ call. `elements` lists the focused window's controls by number; `click`, `move`,
 | highdive-core (workspace) | 0.1.0 | Require a single-use authorization at the desktop boundary | Separate safety crate |
 | Rust standard library | 1.100.1 | CLI arguments, scoped decoder thread and bounded audio queue | clap if the CLI grows |
 | tokio | 1.54.2 | Linux daemon loop, signals, bounded focus queries, the `codex app-server` child process and app/URL launches | async-std |
-| tempfile | 3.27.0 | Atomically replace private portal tokens and isolate config and runtime paths with automatic cleanup | std::env::temp_dir with manual cleanup |
+| tempfile | 3.27.0 | Atomically replace private portal tokens and the daily spend totals, and isolate config and runtime paths with automatic cleanup | std::env::temp_dir with manual cleanup |
 | serde | 1.0.230 | Derive typed config defaults and serialization | Manual table conversion |
 | toml | 1.2.3 | Read and write the settings file | toml_edit |
 | rustix | 1.1.6 | Peer UID checks and monotonic EIS timestamps | nix |
 | x11rb | 0.14.0 | Local X11 MIT-SHM frame capture, XTEST input, RandR monitors, XKB layout group and focus, stacking and shape reads for the frame filter | libX11 with Xext and Xtst |
 | xkbcommon-dl | 0.4.2 | Load libxkbcommon at run time to turn text and shortcut characters into keys, modifiers, layout groups and dead-key sequences for any keymap | xkbcommon (needs dev headers to build) |
+| png | 0.18.1 | Encode model frames as PNG for Codex's image input, fast deflate | image (many codecs we do not need) |
 | serde_json | 1.0.157 | Decode JSON control requests | json crate |
 | ashpd | 0.14.3 | RemoteDesktop grants, combined ScreenCast and EIS connection | Direct zbus calls |
 | reis | 0.7.1 | Rust EIS sender and device lifecycle | libei via FFI |
@@ -79,6 +80,14 @@ daemon's effective UID may send requests. Send `{"command":"status"}` followed
 by a newline to receive `{"status":"running"}` followed by a newline.
 Each line must arrive within 30 seconds and fit in 4096 bytes including the newline.
 
+Starting a task. `{"command":"ask","request":"..."}` hands the request to the agent worker and keeps the
+connection open: the daemon writes `{"event":"call","text":...}` before each tool call,
+`{"event":"result","ok":...,"text":...}` after it, `{"event":"approve","text":...}` when the trusted prompt needs the
+user, and finally `{"event":"end","kind":"done|asked|said|paused|stopped|refused|failed","text":...,"success":...}`. The client
+answers an `approve` line with `{"command":"approve","yes":true}`; no answer for 60 s, or a hang-up, is a no. A hang-up
+also stops the task. Requests queue and run one at a time on the worker's own thread; a daemon without `codex_consent`, with
+another `engine` or without a desktop session answers with an `end` of kind `failed` that says what to change.
+
 ## Linux voice status bar
 
 ![Done and the heard text Scroll down during en0 replay](status-bar.png)
@@ -104,6 +113,24 @@ while a session is active (including to new subscribers), and emits
 between frames. The bar holds the last result for three seconds, then returns
 to listening or hides. Daemon shutdown ends the UI. Voice commands work without
 either process.
+
+## Asking the agent
+
+`highdive daemon` runs the agent worker (`agent::live`): on the first request it spawns the user's Codex (consent required, see
+Codex engine) on the live desktop (the portal session and Shell extension under Wayland, X11 otherwise), then keeps both for later
+requests. `highdive ask <request>` sends one request over the control socket, prints `> tool {args}` and each result as the agent
+works, asks `Allow ...? [y/N]` in the terminal when the policy needs the user, reads the answer to an `ask_user` question from stdin and
+prints the summary; its exit code says whether the task succeeded. The voice commands process sends every final that is not a reflex
+(today only scroll) to the same path; with no terminal a confirmation is answered no and a question stays on the bar. The daemon also
+broadcasts a `{"event":"status","state":"working|done|failed|question","text":...}` line to subscribers, which the bar shows as its status
+line (current action while working, then the summary or question for 8 s).
+
+The portal desktop takes the first monitor only (`PortalDesktop::start`), and was written against the reference code paths but not
+driven live, because a live session needs the owner's one grant. Check the X11 route with
+`cargo test -p highdive-agent --test live --no-run` and then, with the printed test binary,
+`xvfb-run -a dbus-run-session -- env -u WAYLAND_DISPLAY XDG_SESSION_TYPE=x11 HIGHDIVE_TEST_XVFB=1 <binary> --ignored --nocapture`:
+a scripted engine behind a real daemon socket clicks and types into a GTK 3 window (`tests/fixtures/window.py`) and the test checks
+the AT-SPI read-back, `read_text` and the window's own log.
 
 ## Voice debugging
 
@@ -438,6 +465,19 @@ clipboard, volume and media, wait for change, read text, ask the user, done) and
 pause and a few offline controls are local reflexes. The catalogue is in
 [agent-loop](../openspec/changes/agent-loop/design.md).
 
+### Agent loop
+
+`agent::Agent` runs one request: each model round streams calls through `stream::run_turn` (a call runs when its arguments close, at most 8 per round, the rest are cut with a message), `done` and `ask_user` end the task and cancel the rest of the batch, and every round ends with a fresh frame on its last result. After 40 rounds (`DEFAULT_ROUNDS`) it returns `Paused("Paused after 40 steps. Say continue.")` and keeps the unsent round, so `resume()` carries on with a fresh budget. `supervisor::Supervisor` (pause, resume, stop) is read in `Tools::gate` and pauses that effect's executor first, so a pause or stop refuses calls that were already streamed in without asking the user; a credential hand-back also pauses it. A stopped task cannot be resumed.
+
+### Verified actions
+
+Click, double click, drag and scroll compare a frame taken after the pointer arrived (`Desktop::peek`, which never re-aims the model's points) with frames taken for at most 800 ms after the input (`SETTLE`, polled every 20 ms, returning at the first change; a GTK 3 button took 140 to 450 ms to repaint under Xvfb, so 100 ms gave false failures). Fewer than 12 pixels over a noise of 8 per channel, outside a 48 px box at each drag end, is "no visible change" and the call fails, which cancels the rest of the batch; a shortcut with no visible change is only noted. `type_text` reads the focused field's accessibility value (`Desktop::field_text`) before and after: the typed text must be in the value and the value must have changed, otherwise the call fails and says how many characters were typed and what the field ends with. Secrets and text with a newline or tab are never read back. With an element id, `type_text` first moves to and clicks the element, then reads the field and types. Both live backends (X11 and the portal) read the value over AT-SPI (`elements::atspi::Values::focused`: a breadth-first search of the active window for the showing, focused, editable node, then `Text.GetText`; one 250 ms budget, any failure or a password field is "no text"), so typing is checked by value where the toolkit exposes one and by frame diff, saying "not readable", where it does not (xterm, Chrome without accessibility on). Texts over 16384 characters are read around the caret.
+
+`read_text` takes an element id or a region of the last screenshot and returns the accessibility text of the smallest text element under the element's or the region's centre (`Values::at`; screen coordinates on X11, window coordinates on Wayland, where clients cannot know their position). A password field under the point is never read and no element behind it stands in. There is no OCR engine on the reference machine, so text that is not in the accessibility tree comes back as "no text: ... read it from the screenshot" (agent-loop 2.5a).
+### Spend
+
+`spend::PRICES` is the per-provider price table (OpenAI, Anthropic, Google; each source URL and the 2026-12-16 reading date are in the comment above it; where a model has a dated or long-prompt tier the dearer rate is used). Money is integer nano-USD per token. Before each round `Agent` asks `Spend::admit` and afterwards records `Engine::take_usage`; the day's totals (UTC day, `paid_requests`, `plan_turns`, `nano_usd`) persist in `$XDG_STATE_HOME/highdive/spend.json`, and a damaged file is an error rather than a reset to zero. A paid request is refused when the day's spend has reached `daily_spend_cap_usd` (integer cents; 0 allows none), or when the model has no price row, so an OpenAI-compatible endpoint needs a row before it can be used with a cap. The refusal text says nothing was sent. Reflexes never pass through `Agent`, so they run at the cap. The ChatGPT plan through Codex is `Billing::Plan`: each turn is counted, no money is, and `Codex::plan_usage` reads the plan's usage windows (`account/rateLimits/read`: percent used, window length, reset time) where the app-server reports them.
+
 ### Codex engine
 
 `engine::codex` starts `codex app-server --stdio` (JSON-RPC lines) only after `codex_consent = true`. It finds `codex` from `codex_path` or the usual install folders (a GNOME launcher has no shell PATH) and puts that folder first on the child PATH so the npm shim finds node. MCP servers from the user's config cannot be disabled by a thread, so the app-server is started with `--disable` for the risky features (plugins and apps remove the bundled servers) and `-c mcp_servers.NAME.enabled=false` for each server `codex --disable plugins --disable apps mcp list --json` reports as enabled; a name that is not a plain TOML key stops the launch. Verified on the installed CLI (0.178.0): without the overrides `thread/start` starts all of them (`mcpServer/startupStatus/updated`), with them none. A blanket `-c mcp_servers={}` does nothing. It never opens Codex's
@@ -449,6 +489,8 @@ rejected; every known call goes to `ToolHost::call`, which must pass the action-
 other than a message or catalogue call (command, file change, MCP, web search) is refused and the turn is interrupted.
 Tests replay JSON-RPC transcripts from `crates/core/src/engine/codex/transcripts/`. The live smoke needs the owner's Codex:
 `HIGHDIVE_LIVE_CODEX=1 cargo test -p highdive-core live_model_list -- --ignored`.
+
+`agent::codex` connects it to the registry: `tool_specs()` registers the catalogue (and nothing else) as the thread's dynamic tools, `Host` implements `ToolHost` over `Tools` (schema parse, executor, verification, a fresh PNG frame on every result, the 40-step limit, `done` and `ask_user`) and `ask()` sends one request with the first frame, counts the plan turn and returns the same `Outcome` as the key-based loop. Codex makes one call per round trip, so a batch is one call there. The end-to-end test `codex::tests` plays a scripted app-server (handshake, `thread/start`, `turn/start`, tool calls, `turn/completed`) against the fake desktop.
 
 The config example describes the current daemon. Its `codex` string grants no authorization to share anything.
 The [release plan](../openspec/ROADMAP.md) requires independent Highdive consent before any request reaches an engine, and the default

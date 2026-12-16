@@ -38,6 +38,16 @@ pub(crate) struct Shared {
     pub tint: Arc<Mutex<u8>>,
     /// Woken after every dispatch, so a test can hold the engine until an action has started.
     pub dispatched: Arc<tokio::sync::Notify>,
+    /// Shown on screen: input changes it unless `inert`, so verification has something to see.
+    pub screen: Arc<Mutex<u8>>,
+    pub inert: Arc<Mutex<bool>>,
+    /// An editable field that typing appends to; None means the field exposes no text.
+    pub field: Arc<Mutex<Option<String>>>,
+    /// Positions of typed characters the field loses.
+    pub lose: Arc<Mutex<Vec<usize>>>,
+    /// The accessibility text under any point, and the last point asked about.
+    pub under: Arc<Mutex<Option<String>>>,
+    pub asked: Arc<Mutex<Option<(f64, f64)>>>,
 }
 
 pub(crate) struct Fake {
@@ -48,13 +58,23 @@ pub(crate) struct Fake {
 impl Desktop for Fake {
     async fn frame(&mut self, marks: Vec<(u32, Bounds)>) -> io::Result<Image> {
         *self.shared.marks.lock().unwrap() = marks.into_iter().map(|m| m.0).collect();
-        let mut layout = self.shared.layout.lock().unwrap();
-        layout.replace(vec![window(100.)]);
-        self.shown = Some(layout.generation());
-        let tint = *self.shared.tint.lock().unwrap();
+        {
+            let mut layout = self.shared.layout.lock().unwrap();
+            layout.replace(vec![window(100.)]);
+            self.shown = Some(layout.generation());
+        }
+        self.peek().await
+    }
+
+    async fn peek(&mut self) -> io::Result<Image> {
+        // Input shifts the whole screen; the tint only the right part, so a test can change either.
+        let shift = self.shared.screen.lock().unwrap().wrapping_mul(50);
+        let tint = shift.wrapping_add(*self.shared.tint.lock().unwrap());
+        let left = 7u8.wrapping_add(shift);
         let bgr = (0..720u32)
             .flat_map(|y| {
-                (0..1280u32).flat_map(move |x| [x as u8, y as u8, if x >= 600 { tint } else { 7 }])
+                (0..1280u32)
+                    .flat_map(move |x| [x as u8, y as u8, if x >= 600 { tint } else { left }])
             })
             .collect();
         Ok(Image {
@@ -62,6 +82,15 @@ impl Desktop for Fake {
             height: 720,
             bgr,
         })
+    }
+
+    async fn field_text(&mut self) -> io::Result<Option<String>> {
+        Ok(self.shared.field.lock().unwrap().clone())
+    }
+
+    async fn text_at(&mut self, at: (f64, f64)) -> io::Result<Option<String>> {
+        *self.shared.asked.lock().unwrap() = Some(at);
+        Ok(self.shared.under.lock().unwrap().clone())
     }
 
     async fn locate(&mut self, x: f64, y: f64) -> io::Result<(f64, f64)> {
@@ -129,19 +158,39 @@ impl Desktop for Fake {
         let Effect::Input(event) = authorized.into_action().effect else {
             return Err(io::ErrorKind::InvalidInput.into());
         };
+        if let (InputEvent::Text(t), Some(field)) =
+            (&event, &mut *self.shared.field.lock().unwrap())
+        {
+            let lose = self.shared.lose.lock().unwrap();
+            let kept = t
+                .text
+                .chars()
+                .enumerate()
+                .filter(|(i, _)| !lose.contains(i));
+            field.extend(kept.map(|(_, c)| c));
+        }
+        if !*self.shared.inert.lock().unwrap() {
+            let mut screen = self.shared.screen.lock().unwrap();
+            *screen = screen.wrapping_add(1);
+        }
         self.shared.events.lock().unwrap().push(event);
         self.shared.dispatched.notify_one();
         Ok(())
     }
 }
 
-pub(crate) fn tools(approve: bool) -> (Tools<Fake>, Shared) {
+pub(crate) fn desktop() -> (Fake, Shared) {
     let shared = Shared::default();
-    let counted = shared.approvals.clone();
-    let desktop = Fake {
+    let fake = Fake {
         shared: shared.clone(),
         shown: None,
     };
+    (fake, shared)
+}
+
+pub(crate) fn tools(approve: bool) -> (Tools<Fake>, Shared) {
+    let (desktop, shared) = desktop();
+    let counted = shared.approvals.clone();
     let fixtures =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/applications");
     let tools = Tools::new(desktop, move |_| {

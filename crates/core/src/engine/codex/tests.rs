@@ -173,6 +173,33 @@ async fn known_calls_use_the_executor_and_unknown_ones_never_reach_the_host() {
 }
 
 #[tokio::test]
+async fn plan_usage_reports_the_windows_the_app_server_exposes() {
+    let (mut codex, server) = session(include_str!("transcripts/rate_limits.jsonl")).await;
+    let usage = codex.plan_usage().await.unwrap();
+    assert_eq!(usage.plan.as_deref(), Some("plus"));
+    assert_eq!(
+        usage.windows,
+        [
+            UsageWindow {
+                used_percent: 42,
+                minutes: Some(300),
+                resets_at: Some(1_781_000_000)
+            },
+            UsageWindow {
+                used_percent: 7,
+                minutes: Some(10_080),
+                resets_at: None
+            }
+        ]
+    );
+    // A plan that reports nothing is an empty answer, not an error.
+    let none = codex.plan_usage().await.unwrap();
+    assert_eq!((none.plan, none.windows.len()), (None, 0));
+    drop(codex);
+    server.await.unwrap();
+}
+
+#[tokio::test]
 async fn shell_approval_is_refused_and_cancels_the_turn() {
     let (mut codex, server) = session(include_str!("transcripts/approval.jsonl")).await;
     let err = codex

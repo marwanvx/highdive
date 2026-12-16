@@ -43,6 +43,20 @@ pub async fn elements(list: bool) -> Result<()> {
     Ok(())
 }
 
+/// A spoken request to the agent. No terminal is listening, so a confirmation is a no and the
+/// agent's question stays on the bar for the user to answer by speaking again.
+fn ask(request: &str) {
+    match highdive_core::ask(request, |_| {}, |_| false) {
+        Ok(_) => {}
+        Err(e)
+            if matches!(
+                e.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused
+            ) => {}
+        Err(e) => eprintln!("could not ask the agent: {e}"),
+    }
+}
+
 pub fn run(path: Option<&Path>) -> Result<()> {
     let mut engine = super::recognizer()?;
     let runtime = tokio::runtime::Builder::new_current_thread()
@@ -66,6 +80,11 @@ pub fn run(path: Option<&Path>) -> Result<()> {
             timer.mark(Stage::FirstAction);
         }
         let timeline = timer.finish();
+        // Anything that is not a reflex is a request for the agent. The daemon shows it on the bar.
+        if direction.is_none() && !result.text.trim().is_empty() {
+            let request = result.text.clone();
+            std::thread::spawn(move || ask(&request));
+        }
         if let Some(stream) = &mut session
             && stream.heard(result.text, direction.is_some()).is_err()
         {
