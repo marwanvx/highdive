@@ -56,6 +56,23 @@ fn protocol(e: impl Display) -> EngineError {
     EngineError::Protocol(e.to_string())
 }
 
+/// One rate-limit window of the ChatGPT plan, as `account/rateLimits/read` reports it.
+#[derive(Debug, PartialEq, Eq)]
+pub struct UsageWindow {
+    pub used_percent: u8,
+    pub minutes: Option<u64>,
+    /// Unix seconds.
+    pub resets_at: Option<i64>,
+}
+
+/// How much of the plan is used. No money: the plan has no price per request.
+#[derive(Debug, PartialEq, Eq)]
+pub struct PlanUsage {
+    pub plan: Option<String>,
+    /// The short window first (primary), then the long one (secondary), when reported.
+    pub windows: Vec<UsageWindow>,
+}
+
 pub struct Codex<R, W> {
     rx: Lines<BufReader<R>>,
     tx: W,
@@ -73,10 +90,8 @@ impl Codex<ChildStdout, ChildStdin> {
         tools: &[ToolSpec],
         instructions: &str,
     ) -> Result<Self, EngineError> {
-        let mut codex = Self::launch(&consent).await?;
-        let models = codex.handshake().await?;
-        codex.open_thread(&models, tools, instructions).await?;
-        Ok(codex)
+        let codex = Self::launch(&consent).await?;
+        codex.start(tools, instructions).await
     }
 
     async fn launch(consent: &Consent) -> Result<Self, EngineError> {
@@ -92,6 +107,24 @@ impl Codex<ChildStdout, ChildStdin> {
 }
 
 impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Codex<R, W> {
+    /// Talk to an app-server already on the other end of `rx` and `tx`: handshake, require a
+    /// ChatGPT login and open the one warm thread. For tests and embedders; the consent gate
+    /// belongs to whoever starts the process.
+    pub async fn attach(
+        rx: R,
+        tx: W,
+        tools: &[ToolSpec],
+        instructions: &str,
+    ) -> Result<Self, EngineError> {
+        Self::connect(rx, tx, None).start(tools, instructions).await
+    }
+
+    async fn start(mut self, tools: &[ToolSpec], instructions: &str) -> Result<Self, EngineError> {
+        let models = self.handshake().await?;
+        self.open_thread(&models, tools, instructions).await?;
+        Ok(self)
+    }
+
     fn connect(rx: R, tx: W, child: Option<Child>) -> Self {
         Self {
             rx: BufReader::new(rx).lines(),
@@ -164,6 +197,32 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Codex<R, W> {
         }
         let models = self.request("model/list", json!({})).await?;
         Ok(models["data"].as_array().cloned().unwrap_or_default())
+    }
+
+    /// The plan's usage windows, for the status the user sees. Needs no thread and no model request.
+    pub async fn plan_usage(&mut self) -> Result<PlanUsage, EngineError> {
+        let reply = self
+            .request(
+                "account/rateLimits/read",
+                json!({"excludeResetCreditDetails": true}),
+            )
+            .await?;
+        let limits = &reply["rateLimits"];
+        let windows = ["primary", "secondary"]
+            .iter()
+            .filter_map(|k| {
+                let w = &limits[k];
+                Some(UsageWindow {
+                    used_percent: u8::try_from(w["usedPercent"].as_i64()?.clamp(0, 100)).ok()?,
+                    minutes: w["windowDurationMins"].as_u64(),
+                    resets_at: w["resetsAt"].as_i64(),
+                })
+            })
+            .collect();
+        Ok(PlanUsage {
+            plan: limits["planType"].as_str().map(str::to_owned),
+            windows,
+        })
     }
 
     /// One warm thread for the session, with only the catalogue registered.

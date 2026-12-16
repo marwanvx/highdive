@@ -1,4 +1,7 @@
-use crate::timeline::Timeline;
+use crate::{
+    task::{Ended, Job, TaskEvent, clip},
+    timeline::Timeline,
+};
 use rustix::process::geteuid;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -10,7 +13,7 @@ use std::{fs, io, os::unix::fs::FileTypeExt, path::Path, time::Duration};
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     net::{UnixListener, UnixStream},
-    sync::broadcast,
+    sync::{broadcast, mpsc, oneshot},
     time::timeout,
 };
 
@@ -33,7 +36,17 @@ enum Request {
     Listen {},
     Status {},
     Timing {},
-    Record { timeline: Timeline },
+    Record {
+        timeline: Timeline,
+    },
+    /// Run one agent task. The daemon streams `TaskEvent` lines until `end`.
+    Ask {
+        request: String,
+    },
+    /// The client's answer to an `approve` event.
+    Approve {
+        yes: bool,
+    },
 }
 
 pub(crate) fn bind(path: &Path) -> io::Result<UnixListener> {
@@ -55,7 +68,10 @@ fn check_uid(peer: u32) -> io::Result<()> {
     }
 }
 
-pub(crate) async fn serve(listener: UnixListener) -> io::Result<()> {
+pub(crate) async fn serve(
+    listener: UnixListener,
+    jobs: mpsc::UnboundedSender<Job>,
+) -> io::Result<()> {
     let events = Arc::new(VoiceBus {
         tx: broadcast::channel(16).0,
         sessions: Mutex::new(0),
@@ -70,7 +86,12 @@ pub(crate) async fn serve(listener: UnixListener) -> io::Result<()> {
         {
             continue;
         }
-        tokio::spawn(handle(stream, history.clone(), events.clone()));
+        tokio::spawn(handle(
+            stream,
+            history.clone(),
+            events.clone(),
+            jobs.clone(),
+        ));
     }
 }
 
@@ -78,6 +99,7 @@ async fn handle(
     mut stream: UnixStream,
     history: Arc<Mutex<History>>,
     events: Arc<VoiceBus>,
+    jobs: mpsc::UnboundedSender<Job>,
 ) -> io::Result<()> {
     let (reader, mut writer) = stream.split();
     let mut reader = BufReader::new(reader);
@@ -88,6 +110,12 @@ async fn handle(
             Ok(Request::Subscribe {}) => return events.forward(reader, writer).await,
             Ok(Request::Listen {}) => return events.receive(reader).await,
             Ok(Request::Status {}) => RUNNING,
+            Ok(Request::Ask { request }) => {
+                events
+                    .task(&mut reader, &mut writer, request, &jobs)
+                    .await?;
+                continue;
+            }
             Ok(Request::Timing {}) => {
                 let latest = history.lock().unwrap().0.back().cloned();
                 timing = serde_json::to_string(&serde_json::json!({"timeline": latest}))? + "\n";
@@ -140,8 +168,16 @@ pub fn publish(timeline: Timeline) -> io::Result<()> {
 #[serde(tag = "event", rename_all = "lowercase", deny_unknown_fields)]
 pub enum VoiceEvent {
     Listening,
-    Heard { text: String, done: bool },
+    Heard {
+        text: String,
+        done: bool,
+    },
     Idle,
+    /// What the agent is doing, for the bar. `state` is working, done, failed or question.
+    Status {
+        state: String,
+        text: String,
+    },
 }
 
 struct VoiceBus {
@@ -173,6 +209,87 @@ impl VoiceBus {
                 }
             }
         }
+    }
+
+    /// Hand one request to the worker and relay its lines until it ends. A hang-up cancels the task.
+    async fn task(
+        &self,
+        reader: &mut (impl AsyncBufReadExt + Unpin),
+        writer: &mut (impl AsyncWriteExt + Unpin),
+        request: String,
+        jobs: &mpsc::UnboundedSender<Job>,
+    ) -> io::Result<()> {
+        let (events, mut lines) = mpsc::unbounded_channel();
+        let (answer, answers) = std::sync::mpsc::channel();
+        let (cancel, cancelled) = oneshot::channel();
+        let job = Job {
+            request,
+            events,
+            answers,
+            cancel: cancelled,
+        };
+        let failed = |text: &str| {
+            TaskEvent::End(Ended {
+                kind: crate::task::EndKind::Failed,
+                text: text.into(),
+                success: false,
+            })
+        };
+        let mut cancel = Some(cancel);
+        let mut event = match jobs.send(job) {
+            Ok(()) => None,
+            Err(_) => Some(failed("no agent is running in this daemon")),
+        };
+        loop {
+            if let Some(event) = event.take() {
+                let ended = matches!(event, TaskEvent::End(_));
+                self.show(&event);
+                let mut line = serde_json::to_vec(&event)?;
+                line.push(b'\n');
+                timeout(Duration::from_secs(2), writer.write_all(&line)).await??;
+                if ended {
+                    return Ok(());
+                }
+            }
+            tokio::select! {
+                next = lines.recv() => {
+                    // The worker dropped the job without an end: say so rather than hang.
+                    event = Some(next.unwrap_or_else(|| failed("the agent stopped unexpectedly")));
+                }
+                ready = reader.fill_buf() => {
+                    if ready?.is_empty() {
+                        if let Some(cancel) = cancel.take() {
+                            let _ = cancel.send(());
+                        }
+                        return Ok(());
+                    }
+                    let line = timeout(Duration::from_secs(30), read_line(reader)).await??;
+                    if let Ok(Request::Approve { yes }) = serde_json::from_slice(&line) {
+                        let _ = answer.send(yes);
+                    }
+                }
+            }
+        }
+    }
+
+    /// The bar's one-line view of a task event.
+    fn show(&self, event: &TaskEvent) {
+        use crate::task::EndKind::*;
+        let (state, text) = match event {
+            TaskEvent::Call { text } => ("working", text.clone()),
+            TaskEvent::Result { .. } => return,
+            TaskEvent::Approve { text } => ("question", format!("Allow? {text}")),
+            TaskEvent::End(e) => match (e.kind, e.success) {
+                (Asked, _) => ("question", e.text.clone()),
+                (Done, true) => ("done", e.text.clone()),
+                (Said, _) => ("done", e.text.clone()),
+                _ => ("failed", e.text.clone()),
+            },
+        };
+        let _ = self.tx.send(VoiceEvent::Status {
+            state: state.into(),
+            text: clip(&text),
+        });
     }
 
     async fn receive(&self, mut reader: impl AsyncBufReadExt + Unpin) -> io::Result<()> {
@@ -259,6 +376,55 @@ pub async fn subscribe(mut emit: impl FnMut(VoiceEvent) -> bool) -> io::Result<(
         }
     }
     Ok(())
+}
+
+/// Runs one request through the running daemon and returns how it ended. `on_event` sees every
+/// line; `approve` answers the trusted prompt with what the user decided.
+#[tokio::main(flavor = "current_thread")]
+pub async fn ask(
+    request: &str,
+    on_event: impl FnMut(&TaskEvent),
+    approve: impl FnMut(&str) -> bool,
+) -> io::Result<Ended> {
+    let path = crate::daemon::runtime_dir()?.join("control.sock");
+    ask_at(&path, request, on_event, approve).await
+}
+
+pub async fn ask_at(
+    path: &Path,
+    request: &str,
+    mut on_event: impl FnMut(&TaskEvent),
+    mut approve: impl FnMut(&str) -> bool,
+) -> io::Result<Ended> {
+    let mut stream = UnixStream::connect(path).await?;
+    check_uid(stream.peer_cred()?.uid())?;
+    let mut line = serde_json::to_vec(&Request::Ask {
+        request: request.into(),
+    })?;
+    line.push(b'\n');
+    if line.len() > 4096 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "request too long",
+        ));
+    }
+    stream.write_all(&line).await?;
+    let mut reader = BufReader::new(stream);
+    loop {
+        let event: TaskEvent = serde_json::from_slice(&read_line(&mut reader).await?)?;
+        on_event(&event);
+        match event {
+            TaskEvent::End(ended) => return Ok(ended),
+            TaskEvent::Approve { text } => {
+                let mut line = serde_json::to_vec(&Request::Approve {
+                    yes: approve(&text),
+                })?;
+                line.push(b'\n');
+                reader.get_mut().write_all(&line).await?;
+            }
+            _ => {}
+        }
+    }
 }
 
 pub fn timing() -> io::Result<()> {

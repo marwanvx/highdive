@@ -12,6 +12,7 @@ struct Node {
     name: &'static str,
     extents: Extents,
     children: &'static [&'static str],
+    text: Option<&'static str>,
 }
 
 fn node(role: u32, name: &'static str, extents: Extents) -> Node {
@@ -21,6 +22,7 @@ fn node(role: u32, name: &'static str, extents: Extents) -> Node {
         name,
         extents,
         children: &[],
+        text: None,
     }
 }
 
@@ -42,6 +44,26 @@ impl Accessible {
             .children
             .iter()
             .map(|p| (APP.to_owned(), OwnedObjectPath::try_from(*p).unwrap()))
+            .collect()
+    }
+}
+
+struct Text(&'static str);
+#[interface(name = "org.a11y.atspi.Text")]
+impl Text {
+    #[zbus(property)]
+    fn character_count(&self) -> i32 {
+        self.0.chars().count() as i32
+    }
+    #[zbus(property)]
+    fn caret_offset(&self) -> i32 {
+        self.0.chars().count() as i32
+    }
+    fn get_text(&self, start: i32, end: i32) -> String {
+        self.0
+            .chars()
+            .skip(start as usize)
+            .take((end - start) as usize)
             .collect()
     }
 }
@@ -97,6 +119,9 @@ async fn bus(
         server = server
             .serve_at(*path, Accessible(n.clone()))
             .serve_at(*path, Component(n.extents));
+        if let Some(text) = n.text {
+            server = server.serve_at(*path, Text(text));
+        }
     }
     if let Some(found) = collection {
         server = server.serve_at("/win", Collection(found));
@@ -119,6 +144,7 @@ fn window(children: &'static [&'static str]) -> (&'static str, Node) {
             name: "",
             extents: (0, 0, 400, 300),
             children,
+            text: None,
         },
     )
 }
@@ -256,4 +282,80 @@ fn locate_needs_one_unambiguous_window_of_the_right_process() {
     // Frame size matches too, for toolkits that report the decorated window.
     assert_eq!(origin(&t, (420, 320)), Some((90, 40)));
     assert_eq!(origin(&t, (402, 298)), Some((100, 50)));
+}
+
+fn field(text: &'static str, extents: Extents, states: u32) -> Node {
+    Node {
+        role: 79,
+        states: SHOWN | states,
+        text: Some(text),
+        ..node(79, "", extents)
+    }
+}
+
+const FOCUSED_EDITABLE: u32 = value::FOCUSED | value::EDITABLE;
+
+#[tokio::test]
+async fn the_focused_editable_field_is_read_and_a_password_field_never_is() {
+    let nodes = [
+        window(&["/other", "/field"]),
+        (
+            "/other",
+            field("not focused", (0, 0, 50, 20), value::EDITABLE),
+        ),
+        ("/field", field("hello", (0, 30, 50, 20), FOCUSED_EDITABLE)),
+    ];
+    let bus = bus(&nodes, None).await;
+    let read = value::focused_in(&bus, APP, "/win").await.unwrap();
+    assert_eq!(read.as_deref(), Some("hello"));
+
+    let mut secret = field("hunter2", (0, 30, 50, 20), FOCUSED_EDITABLE);
+    secret.role = 40;
+    let bus = self::bus(&[window(&["/pw"]), ("/pw", secret)], None).await;
+    assert_eq!(value::focused_in(&bus, APP, "/win").await.unwrap(), None);
+    let empty = self::bus(&[window(&[])], None).await;
+    assert_eq!(value::focused_in(&empty, APP, "/win").await.unwrap(), None);
+}
+
+#[tokio::test]
+async fn text_at_a_point_is_the_smallest_text_element_there_and_nothing_outside() {
+    let mut panel = field("whole panel", (0, 0, 400, 300), 0);
+    panel.children = &["/label"];
+    let nodes = [
+        window(&["/panel"]),
+        ("/panel", panel),
+        ("/label", field("Total 5", (10, 10, 100, 20), 0)),
+    ];
+    let bus = bus(&nodes, None).await;
+    let at = |x, y| value::text_in(&bus, APP, "/win", value::Coords::Window, (x, y));
+    assert_eq!(at(20, 15).await.unwrap().as_deref(), Some("Total 5"));
+    assert_eq!(at(200, 200).await.unwrap().as_deref(), Some("whole panel"));
+    assert_eq!(at(500, 500).await.unwrap(), None);
+    // A password field under the point is never read, and the element behind it does not stand in.
+    let mut secret = field("hunter2", (10, 10, 100, 20), 0);
+    secret.role = 40;
+    let mut panel = field("whole panel", (0, 0, 400, 300), 0);
+    panel.children = &["/pw"];
+    let bus = self::bus(
+        &[window(&["/panel"]), ("/panel", panel), ("/pw", secret)],
+        None,
+    )
+    .await;
+    let read = value::text_in(&bus, APP, "/win", value::Coords::Window, (20, 15)).await;
+    assert_eq!(read.unwrap(), None);
+}
+
+#[tokio::test]
+async fn a_long_text_is_read_around_the_caret_not_whole() {
+    let long: &'static str = Box::leak(format!("{}END", "a".repeat(40_000)).into_boxed_str());
+    let bus = bus(
+        &[
+            window(&["/doc"]),
+            ("/doc", field(long, (0, 0, 9, 9), FOCUSED_EDITABLE)),
+        ],
+        None,
+    )
+    .await;
+    let read = value::focused_in(&bus, APP, "/win").await.unwrap().unwrap();
+    assert!(read.ends_with("END") && read.len() <= value::WHOLE as usize);
 }

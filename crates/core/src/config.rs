@@ -99,6 +99,16 @@ pub fn codex_consent() -> io::Result<Option<crate::engine::codex::Consent>> {
     }))
 }
 
+/// The daily spend cap in US cents; 0 allows no paid request.
+pub fn daily_spend_cap_cents() -> io::Result<u64> {
+    Ok(u64::try_from(load()?.daily_spend_cap_usd).unwrap_or(0))
+}
+
+/// The configured engine name.
+pub fn engine_name() -> io::Result<String> {
+    Ok(load()?.engine)
+}
+
 pub fn voice_settings() -> io::Result<(String, String)> {
     let c = load()?;
     Ok((c.language, c.voice_model))

@@ -5,7 +5,10 @@ use crate::{
     engine::ToolResult,
     image::Image,
     open,
-    tools::{Call, ClickKind, Direction, MediaAction, Point, Region, VolumeAction},
+    supervisor::{State, Supervisor},
+    tools::{
+        Call, ClickKind, Direction, MAX_TEXT, MediaAction, Point, Region, VolumeAction, describe,
+    },
 };
 use highdive_core::action::{
     Action, Authorized, Blocked, Button, Context, Control, Effect, Element as RiskElement,
@@ -50,6 +53,12 @@ fn differs(a: &Image, b: &Image) -> bool {
 /// Wheel notches when the model gives no amount.
 const DEFAULT_SCROLL: u32 = 3;
 
+/// How long the screen or a field gets to show an action's effect before it counts as missing.
+const SETTLE: Duration = Duration::from_millis(800);
+const CHECK_POLL: Duration = Duration::from_millis(20);
+/// Half the side of the box ignored around a point the pointer moved to (the cursor is in frames).
+const CURSOR: f64 = 24.;
+
 /// Evdev codes of keys that do not depend on the layout.
 fn fixed_key(name: &str) -> Option<u32> {
     if let Some(n) = name.strip_prefix('f').and_then(|n| n.parse::<u32>().ok())
@@ -86,8 +95,19 @@ fn is_modifier(code: u32) -> bool {
     [29, 42, 56, 125].contains(&code)
 }
 
+/// How a task ended by the model's own call.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum End {
+    Done { summary: String, success: bool },
+    Asked(String),
+}
+
+type Observer = Box<dyn FnMut(&str, Option<&ToolResult>) + Send>;
+
 pub struct Tools<D> {
     desktop: D,
+    supervisor: Supervisor,
+    ended: Option<End>,
     /// The trusted prompt. Told what is about to happen, answers whether the user agrees.
     approve: Box<dyn FnMut(&Preview) -> bool + Send>,
     last: Option<Image>,
@@ -97,17 +117,63 @@ pub struct Tools<D> {
     apps: Vec<PathBuf>,
     /// When this task began, for the stamps on waits.
     started: Instant,
+    /// Told of every call before it runs (no result) and after it ended (with the result).
+    observer: Option<Observer>,
 }
 
 impl<D: Desktop> Tools<D> {
     pub fn new(desktop: D, approve: impl FnMut(&Preview) -> bool + Send + 'static) -> Self {
         Self {
             desktop,
+            supervisor: Supervisor::default(),
+            ended: None,
             approve: Box::new(approve),
             last: None,
             elements: Elements::default(),
             apps: open::app_dirs(),
             started: Instant::now(),
+            observer: None,
+        }
+    }
+
+    /// Show what the agent does, for a terminal or the bar.
+    pub fn with_observer(
+        mut self,
+        f: impl FnMut(&str, Option<&ToolResult>) + Send + 'static,
+    ) -> Self {
+        self.observer = Some(Box::new(f));
+        self
+    }
+
+    /// Pause and stop for this task. Clones share one state.
+    pub fn supervisor(&self) -> Supervisor {
+        self.supervisor.clone()
+    }
+
+    /// A fresh frame of the focused window, if looking is allowed right now.
+    pub async fn frame(&mut self) -> Result<Image, String> {
+        self.look().await.cloned()
+    }
+
+    pub fn has_ended(&self) -> bool {
+        self.ended.is_some()
+    }
+
+    /// Set by `done` or `ask_user`; reading it clears it.
+    pub fn take_end(&mut self) -> Option<End> {
+        self.ended.take()
+    }
+
+    /// What the model sees at the end of a batch: a frame, unless the result already carries one.
+    pub async fn show_screen(&mut self, result: &mut ToolResult) {
+        if result.image.is_some() {
+            return;
+        }
+        match self.look().await {
+            Ok(image) => result.image = Some(image.clone()),
+            Err(why) => result
+                .text
+                .push_str(&format!(" (no new screenshot: {why})")),
         }
     }
 
@@ -117,16 +183,24 @@ impl<D: Desktop> Tools<D> {
     }
 
     pub async fn run(&mut self, id: &str, call: Call) -> ToolResult {
+        let seen = self.observer.is_some().then(|| describe(&call));
+        if let (Some(f), Some(seen)) = (&mut self.observer, &seen) {
+            f(seen, None);
+        }
         let (ok, text, image) = match self.call(call).await {
             Ok((text, image)) => (true, text, image),
             Err(why) => (false, why, None),
         };
-        ToolResult {
+        let result = ToolResult {
             id: id.into(),
             ok,
             text,
             image,
+        };
+        if let (Some(f), Some(seen)) = (&mut self.observer, &seen) {
+            f(seen, Some(&result));
         }
+        result
     }
 
     /// One fresh executor per effect: scope is that exact effect, approval cannot be reused.
@@ -142,6 +216,10 @@ impl<D: Desktop> Tools<D> {
             effect: effect.clone(),
         };
         let mut executor = Executor::new(target, effect);
+        let state = self.supervisor.state();
+        if state != State::Running {
+            executor.pause();
+        }
         match executor.execute_in(action.clone(), context.clone(), |a| a) {
             Ok(a) => Ok(a),
             Err(Blocked::Confirm(preview)) => {
@@ -154,9 +232,15 @@ impl<D: Desktop> Tools<D> {
                     .map_err(|_| "blocked after approval".to_string())
             }
             Err(Blocked::HandBack) => {
+                // The executor here lives for one effect, so the pause has to outlive it.
+                self.supervisor.pause();
                 Err("credentials and payments are for the user to do; stop and ask them".into())
             }
-            Err(Blocked::Deny) => Err("refused by the safety policy".into()),
+            Err(Blocked::Deny) => Err(match state {
+                State::Paused => "paused by the user".into(),
+                State::Stopped => "stopped by the user".into(),
+                State::Running => "refused by the safety policy".into(),
+            }),
         }
     }
 
@@ -299,6 +383,60 @@ impl<D: Desktop> Tools<D> {
         };
         let image = self.desktop.frame(marks).await.map_err(|e| e.to_string())?;
         Ok(self.last.insert(image))
+    }
+
+    async fn baseline(&mut self) -> Option<Image> {
+        self.desktop.peek().await.ok()
+    }
+
+    /// Whether the screen changed outside the ignored boxes within [`SETTLE`]; None when it cannot be seen.
+    async fn changed_since(&mut self, before: &Option<Image>, ignore: &[Region]) -> Option<bool> {
+        let before = before.as_ref()?;
+        let end = Instant::now() + SETTLE;
+        loop {
+            let now = self.desktop.peek().await.ok()?;
+            if before.changed(&now, ignore) {
+                return Some(true);
+            }
+            if Instant::now() >= end {
+                return Some(false);
+            }
+            tokio::time::sleep(CHECK_POLL).await;
+        }
+    }
+
+    /// An action that should change the screen did not: report it, never success.
+    async fn expect_change(
+        &mut self,
+        before: &Option<Image>,
+        ignore: &[Region],
+        no_change: &str,
+    ) -> Result<&'static str, String> {
+        match self.changed_since(before, ignore).await {
+            Some(true) => Ok(""),
+            Some(false) => Err(no_change.into()),
+            None => Ok(" (not verified: no frame to compare)"),
+        }
+    }
+
+    /// Reads the field until it holds the typed text. None when it has no readable value.
+    async fn read_back(&mut self, typed: &str, before: &str) -> Option<Result<(), String>> {
+        let end = Instant::now() + SETTLE;
+        loop {
+            let after = self.desktop.field_text().await.ok().flatten()?;
+            if after.contains(typed) && after != before {
+                return Some(Ok(()));
+            }
+            if Instant::now() >= end {
+                let tail: Vec<char> = after.chars().rev().take(80).collect();
+                let shown: String = tail.into_iter().rev().collect();
+                return Some(Err(format!(
+                    "typing did not arrive intact: {} characters were typed, the field ends with {shown:?}. Retry once or ask the user.",
+                    typed.chars().count()
+                )));
+            }
+            tokio::time::sleep(CHECK_POLL).await;
+        }
     }
 
     /// Re-read the map, so an id from before a change is seen as stale.
@@ -446,9 +584,17 @@ impl<D: Desktop> Tools<D> {
                 } else {
                     InputEvent::Click(b)
                 };
+                let before = self.baseline().await;
                 self.input_on(Target::Pointer, event, Some(spot), on)
                     .await?;
-                said("clicked")
+                let note = self
+                    .expect_change(
+                        &before,
+                        &[],
+                        "no visible change after the click: it may have missed, or the control changes nothing on screen. Take a screenshot to check.",
+                    )
+                    .await?;
+                said(&format!("clicked{note}"))
             }
             Call::Drag { from, to } => {
                 self.move_to(Some(from), None).await?;
@@ -457,9 +603,24 @@ impl<D: Desktop> Tools<D> {
                     .locate(to.x, to.y)
                     .await
                     .map_err(|e| e.to_string())?;
+                let before = self.baseline().await;
                 self.input(Target::Pointer, InputEvent::Drag { x, y }, None)
                     .await?;
-                said("dragged")
+                // The cursor itself moved from one end to the other.
+                let near = |p: Point| Region {
+                    x: p.x - CURSOR,
+                    y: p.y - CURSOR,
+                    w: 2. * CURSOR,
+                    h: 2. * CURSOR,
+                };
+                let note = self
+                    .expect_change(
+                        &before,
+                        &[near(from), near(to)],
+                        "no visible change after the drag: it may have missed. Take a screenshot to check.",
+                    )
+                    .await?;
+                said(&format!("dragged{note}"))
             }
             Call::TypeText {
                 text,
@@ -467,33 +628,60 @@ impl<D: Desktop> Tools<D> {
                 element,
             } => {
                 let sensitive = sensitive.unwrap_or(false);
-                let Some(element) = element else {
-                    let text = Text { text, sensitive };
-                    self.input(Target::Focused, InputEvent::Text(text), None)
-                        .await?;
-                    return said("typed");
+                let mut on = None;
+                if let Some(element) = element {
+                    let id = self.element_id(&element).await?;
+                    let lands = self.lands_on(id)?;
+                    // The map's events move to and click the element; its text event is replaced
+                    // below, because it knows nothing about secrets and the read-back.
+                    let mut events = self.elements.type_text(id, &text).map_err(Self::id_error)?;
+                    events.retain(|e| !matches!(e, InputEvent::Text(_)));
+                    for event in events {
+                        let at = match &event {
+                            InputEvent::Move { x, y } => Some((*x, *y)),
+                            _ => None,
+                        };
+                        self.input_on(Target::Pointer, event, at, Some(lands.clone()))
+                            .await?;
+                    }
+                    on = Some(lands);
+                }
+                // Secrets are never read back, and a newline or tab moves focus or submits instead of landing in the value.
+                let readable = !sensitive && !text.contains(['\n', '\r', '\t']);
+                let typed = text.clone();
+                let field = if readable {
+                    self.desktop.field_text().await.ok().flatten()
+                } else {
+                    None
                 };
-                let id = self.element_id(&element).await?;
-                let on = self.lands_on(id)?;
-                // The map's own text event knows nothing about secrets, so the model's flag is applied here.
-                let mut events = self.elements.type_text(id, &text).map_err(Self::id_error)?;
-                if let Some(InputEvent::Text(t)) = events.last_mut() {
-                    t.sensitive = sensitive;
+                let before = self.baseline().await;
+                let text = Text { text, sensitive };
+                self.input_on(Target::Focused, InputEvent::Text(text), None, on)
+                    .await?;
+                if let Some(field) = field
+                    && let Some(read) = self.read_back(&typed, &field).await
+                {
+                    read?;
+                    return said("typed, and the field holds the text");
                 }
-                for event in events {
-                    let (target, at) = match &event {
-                        InputEvent::Text(_) => (Target::Focused, None),
-                        InputEvent::Move { x, y } => (Target::Pointer, Some((*x, *y))),
-                        _ => (Target::Pointer, None),
-                    };
-                    self.input_on(target, event, at, Some(on.clone())).await?;
-                }
-                said("typed")
+                let note = self
+                    .expect_change(
+                        &before,
+                        &[],
+                        "no visible change after typing: the field may not have focus. Take a screenshot to check.",
+                    )
+                    .await?;
+                said(&format!("typed{note} (the field's text is not readable)"))
             }
             Call::PressKeys { keys } => {
                 let codes = self.chord(&keys)?;
+                let before = self.baseline().await;
                 self.input(Target::Focused, InputEvent::Chord(codes), None)
                     .await?;
+                // Shortcuts often change nothing visible, so a missing change is a note, not a failure.
+                if self.changed_since(&before, &[]).await == Some(false) {
+                    return said("pressed (no visible change)");
+                }
                 said("pressed")
             }
             Call::Scroll {
@@ -525,9 +713,17 @@ impl<D: Desktop> Tools<D> {
                     Direction::Left => (-n, 0),
                     Direction::Right => (n, 0),
                 };
+                let before = self.baseline().await;
                 self.input(Target::Pointer, InputEvent::Scroll { dx, dy }, None)
                     .await?;
-                said("scrolled")
+                let note = self
+                    .expect_change(
+                        &before,
+                        &[],
+                        "no visible change after scrolling: the page may already be at its end.",
+                    )
+                    .await?;
+                said(&format!("scrolled{note}"))
             }
             Call::Elements {} => {
                 self.observe()?;
@@ -543,6 +739,38 @@ impl<D: Desktop> Tools<D> {
                     text.push_str(&format!("{} {} {name:?}\n", e.id, e.role));
                 }
                 Ok((text, None))
+            }
+            Call::ReadText { element, region } => {
+                let (x, y) = match (element, region) {
+                    (Some(element), None) => {
+                        let id = self.element_id(&element).await?;
+                        let InputEvent::Move { x, y } =
+                            self.elements.click(id).map_err(Self::id_error)?[0]
+                        else {
+                            return Err("no position for that element".into());
+                        };
+                        (x, y)
+                    }
+                    (None, Some(r)) => {
+                        self.observe()?;
+                        self.desktop
+                            .locate(r.x + r.w / 2., r.y + r.h / 2.)
+                            .await
+                            .map_err(|e| e.to_string())?
+                    }
+                    _ => return Err("give either element or region".into()),
+                };
+                // shortcut: no OCR engine is installed, so text that is not in the accessibility tree is not read; add a cropped-region OCR here (agent-loop 2.5a).
+                let text = self
+                    .desktop
+                    .text_at((x, y))
+                    .await
+                    .map_err(|e| e.to_string())?;
+                let Some(text) = text else {
+                    return said("no text: the element exposes none, read it from the screenshot");
+                };
+                let shown: String = text.chars().take(MAX_TEXT).collect();
+                said(&format!("text: {shown:?}"))
             }
             Call::OpenApp { name } => {
                 let target = open::app(&name, &open::scan(&self.apps));
@@ -578,6 +806,14 @@ impl<D: Desktop> Tools<D> {
                     MediaAction::Previous => Control::Previous,
                 })
                 .await
+            }
+            Call::Done { summary, success } => {
+                self.ended = Some(End::Done { summary, success });
+                said("done")
+            }
+            Call::AskUser { question } => {
+                self.ended = Some(End::Asked(question));
+                said("waiting for the user's answer")
             }
             Call::WaitForChange { region, timeout_ms } => {
                 let limit = timeout_ms.map_or(DEFAULT_WAIT, |ms| Duration::from_millis(ms.into()));

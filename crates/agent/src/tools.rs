@@ -1,6 +1,6 @@
 //! The tool catalogue: the only calls a model can make. Names and schemas are fixed; there is no
 //! shell, MCP, file-write or free-form command tool, and unknown tools or fields are rejected.
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{fmt, sync::LazyLock};
 
@@ -13,14 +13,14 @@ pub struct ToolSpec {
 }
 
 /// A point in the last frame the model saw (1280x720 baseline), before the coords transform.
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Point {
     pub x: f64,
     pub y: f64,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Region {
     pub x: f64,
@@ -29,7 +29,7 @@ pub struct Region {
     pub h: f64,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Default)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum ClickKind {
     #[default]
@@ -38,7 +38,7 @@ pub enum ClickKind {
     Double,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Direction {
     Up,
@@ -47,7 +47,7 @@ pub enum Direction {
     Right,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum VolumeAction {
     Up,
@@ -56,7 +56,7 @@ pub enum VolumeAction {
     Set,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum MediaAction {
     PlayPause,
@@ -65,7 +65,7 @@ pub enum MediaAction {
 }
 
 /// A validated call. Pointer tools take a point or an element id from the current map, never both.
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(
     tag = "name",
     content = "args",
@@ -469,6 +469,29 @@ pub fn parse(name: &str, args: &str) -> Result<Call, Reject> {
         .map_err(|e| bad(name, e.to_string()))?;
     check(&call, name)?;
     Ok(call)
+}
+
+/// One line for people: the tool and its arguments, without empty options. Typed secrets are hidden.
+pub fn describe(call: &Call) -> String {
+    let mut call = call.clone();
+    if let Call::TypeText {
+        text,
+        sensitive: Some(true),
+        ..
+    } = &mut call
+    {
+        *text = "***".into();
+    }
+    let value = serde_json::to_value(&call).unwrap_or_default();
+    let name = value["name"].as_str().unwrap_or("?");
+    let mut args = value["args"].clone();
+    if let Some(map) = args.as_object_mut() {
+        map.retain(|_, v| !v.is_null());
+    }
+    match args.as_object() {
+        Some(map) if !map.is_empty() => format!("{name} {args}"),
+        _ => name.into(),
+    }
 }
 
 #[cfg(test)]

@@ -44,7 +44,7 @@ Before sending, deleting, publishing or any other irreversible effect the execut
 - **THEN** the assistant shows what will be sent to whom and waits for confirmation
 
 ### Requirement: Input risk follows what it lands on
-Within an attended task the user requested, pointer, keyboard and scroll input on the focused window SHALL be reversible. An input SHALL need confirmation only when it commits: a target whose name or role says send, post, publish, submit, delete, buy, pay or confirm order (English and Arabic), Enter or Ctrl+Enter in a message field, Delete or Shift+Delete on files in a file manager, or closing a dialog that asks to discard. A commit-like key on a target about which nothing is known SHALL need confirmation. Credential and payment fields SHALL be handed back to the user.
+Within an attended task the user requested, pointer, keyboard and scroll input on the focused window SHALL be reversible and need confirmation only when it commits. A commit-like key on a target about which nothing is known SHALL need confirmation. Credential and payment fields SHALL be handed back to the user.
 
 #### Scenario: Ordinary typing and clicking
 - **WHEN** the agent clicks Next or types into a search field
@@ -53,6 +53,10 @@ Within an attended task the user requested, pointer, keyboard and scroll input o
 #### Scenario: Send
 - **WHEN** the agent clicks "إرسال" or presses Enter in a chat field
 - **THEN** the task waits for approval bound to that target
+
+#### Scenario: Commits
+- **WHEN** the input lands on a target whose name or role says send, post, publish, submit, delete, buy, pay or confirm order (English and Arabic), is Enter or Ctrl+Enter in a message field, is Delete or Shift+Delete on files in a file manager, or closes a dialog that asks to discard
+- **THEN** the task waits for approval
 
 #### Scenario: Password field
 - **WHEN** the next input lands on a password or card number field
