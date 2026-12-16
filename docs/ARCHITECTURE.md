@@ -10,11 +10,12 @@ speech processing (`sahm-voice`), and benchmarks (`sahm-bench`).
 |---|---|---|---|
 | Rust standard library | 1.100.1 | Read command-line arguments and print the version | clap if the CLI grows |
 | tokio | 1.54.2 | Linux daemon event loop and signal handling | async-std |
-| tempfile (tests) | 3.27.0 | Isolate config and runtime paths with automatic cleanup | std::env::temp_dir with manual cleanup |
+| tempfile | 3.27.0 | Atomically replace private portal tokens and isolate config and runtime paths with automatic cleanup | std::env::temp_dir with manual cleanup |
 | serde | 1.0.230 | Derive typed config defaults and serialization | Manual table conversion |
 | toml | 1.2.3 | Read and write the settings file | toml_edit |
 | rustix | 1.1.6 | Read the effective UID for peer checks | nix |
 | serde_json | 1.0.157 | Decode JSON control requests | json crate |
+| ashpd | 0.14.3 | Request persistent RemoteDesktop access and send discrete wheel events | Direct zbus calls |
 
 ## Daemon settings
 
