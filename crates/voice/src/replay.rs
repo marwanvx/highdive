@@ -1,4 +1,4 @@
-use super::{English, moonshine::paths};
+use super::Recognizer;
 use std::path::Path;
 use std::time::Instant;
 
@@ -13,12 +13,11 @@ const COMMANDS: [&str; 6] = [
 
 #[test]
 fn english_commands() {
-    let (library, model, _) = paths().unwrap();
-    if !model.exists() || !library.exists() {
+    if !Recognizer::installed("en").unwrap() {
         eprintln!("skipping English replay: missing Moonshine library or model");
         return;
     }
-    let mut engine = English::load().unwrap();
+    let mut engine = Recognizer::load("en").unwrap();
     let mut errors = vec![];
     for (i, expected) in COMMANDS.iter().enumerate() {
         let file = format!("tests/fixtures/en{i}.wav");
@@ -33,7 +32,7 @@ fn english_commands() {
             .samples::<i16>()
             .map(|x| x.unwrap() as f32 / 32768.)
             .collect::<Vec<_>>();
-        let mut stream = engine.start().unwrap();
+        let mut stream = engine.primary.begin().unwrap();
         let mut chunks = audio.chunks(1600).peekable();
         let mut count = 0;
         while let Some(chunk) = chunks.next() {
@@ -94,7 +93,7 @@ fn mid_sentence_pause() {
 #[test]
 #[ignore = "requires Moonshine and real-time playback"]
 fn paced_commands() {
-    let mut engine = English::load().unwrap();
+    let mut engine = Recognizer::load("en").unwrap();
     for (i, expected) in COMMANDS.iter().enumerate() {
         let file = format!("tests/fixtures/en{i}.wav");
         let mut finals = 0;
@@ -189,4 +188,190 @@ fn paced_endpoint_excludes_silence_even_when_producer_is_late() {
         endpoints,
         [start + Duration::from_millis(16 * (end + 1 - super::PAUSE) as u64)]
     );
+}
+
+const ARABIC: [&str; 6] = [
+    "انزل لتحت",
+    "افتح يوتيوب",
+    "اقفل التاب ده",
+    "علي الصوت",
+    "ابحث عن حالة الطقس في القاهرة",
+    "اضغط على زر الإرسال",
+];
+
+#[test]
+fn bilingual_commands() {
+    if !Recognizer::installed("ar").unwrap() {
+        eprintln!("missing Arabic model or library");
+        return;
+    }
+    for language in ["ar", "auto"] {
+        if language == "auto" && !Recognizer::installed("en").unwrap() {
+            eprintln!("missing English model");
+            continue;
+        }
+        let mut engine = Recognizer::load(language).unwrap();
+        for (prefix, expected) in [("ar", ARABIC), ("en", COMMANDS)] {
+            if language == "ar" && prefix == "en" {
+                continue;
+            }
+            let mut score = 0;
+            for (i, want) in expected.iter().enumerate() {
+                let results = engine
+                    .transcribe(Path::new(&format!("tests/fixtures/{prefix}{i}.wav")))
+                    .unwrap();
+                assert_eq!(results.len(), 1, "{prefix}{i}");
+                eprintln!("{language}/{prefix}{i} {}", results[0].text);
+                let got = super::normalize(&results[0].text);
+                score += usize::from(got == *want);
+            }
+            eprintln!("{language}/{prefix} {score}/6");
+            assert_eq!(score, 6);
+        }
+    }
+}
+
+#[test]
+fn automatic_language_switches_only_on_clear_evidence() {
+    assert!(super::select_arabic("noise", "افتح يوتيوب", false));
+    assert!(!super::select_arabic("Scroll down", "شيء", true));
+    assert!(super::select_arabic("noise", "شيء", true));
+    assert!(Recognizer::load("fr").is_err());
+}
+
+#[test]
+fn skips_late_or_expensive_partials_and_recovers() {
+    use super::{FRAME_TIME as frame, update_due};
+    const ZERO: std::time::Duration = std::time::Duration::ZERO;
+    for (count, quiet) in [(64, 0), (65, 4), (73, 12), (81, 20)] {
+        assert!(!update_due(count, quiet, frame, ZERO));
+        assert!(!update_due(count, quiet, ZERO, frame * 21));
+        assert!(update_due(count, quiet, ZERO, ZERO));
+    }
+    assert!(!update_due(81, 20, ZERO, frame));
+    assert!(!update_due(10, 0, ZERO, ZERO));
+}
+
+#[test]
+#[ignore = "paced local inference with CPU contention"]
+fn loaded_finals() {
+    use super::{FRAME_TIME, PAUSE};
+    let test = std::thread::spawn(|| {
+        let mut failures = vec![];
+        let mut tested = 0;
+        for (lang, model, clip) in [
+            ("en", "tiny", 0),
+            ("ar", "tiny", 1),
+            ("en", "small", 0),
+            ("en", "medium", 0),
+            ("en", "whisper", 0),
+        ] {
+            if model == "whisper" && std::env::var_os("HIGHDIVE_WHISPER_CLI").is_none()
+                || model != "whisper" && !Recognizer::available(lang == "ar", model).unwrap()
+            {
+                eprintln!("missing {lang}/{model}");
+                continue;
+            }
+            let mut engine = Recognizer::with_model(lang, model).unwrap();
+            tested += 1;
+            for _ in 0..2 {
+                let mut count = 0;
+                let path = format!("tests/fixtures/{lang}{clip}.wav");
+                engine.replay(Path::new(&path), |r| {
+                    let elapsed = r.speech_end.elapsed();
+                    let excess = elapsed.saturating_sub(FRAME_TIME * PAUSE as u32 + r.latency);
+                    eprintln!(
+                        "{lang}/{model} total {elapsed:.2?} finish {:.2?} extra {excess:.2?} {}",
+                        r.latency, r.text
+                    );
+                    // Keep scheduler jitter separate from whole frames of backlog.
+                    if excess >= FRAME_TIME {
+                        failures.push(model);
+                    }
+                    count += 1;
+                    Ok(())
+                })
+                .unwrap();
+                assert_eq!(count, 1);
+            }
+        }
+        assert!(tested > 0);
+        assert!(failures.is_empty(), "{failures:?}");
+    });
+    std::thread::scope(|scope| {
+        for _ in 0..2 {
+            scope.spawn(|| {
+                while !test.is_finished() {
+                    std::hint::spin_loop()
+                }
+            });
+        }
+    });
+    test.join().unwrap();
+}
+
+#[test]
+#[ignore = "requires Arabic Tiny and real-time playback"]
+fn paced_egyptian_commands() {
+    let mut engine = Recognizer::load("ar").unwrap();
+    for i in [0, 2] {
+        let path = format!("tests/fixtures/ar{i}.wav");
+        let mut finals = Vec::new();
+        engine
+            .replay(Path::new(&path), |r| {
+                eprintln!("ar{i} {:?} {:.2?}", r.text, r.speech_end.elapsed());
+                finals.push(super::normalize(&r.text));
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(finals, [ARABIC[i]]);
+    }
+}
+
+#[test]
+fn overdue_audio_reaches_one_final_without_partial_work() {
+    struct Mock(usize);
+    impl super::Engine for Mock {
+        fn begin(&mut self) -> super::Result<Box<dyn super::Utterance + '_>> {
+            Ok(Box::new(Mock(0)))
+        }
+    }
+    impl super::Utterance for Mock {
+        fn feed(&mut self, audio: &[f32]) -> super::Result<()> {
+            assert_eq!(audio[0], self.0 as f32);
+            self.0 += 1;
+            Ok(())
+        }
+        fn update(&mut self) -> super::Result<()> {
+            panic!("updated a stale frame")
+        }
+        fn finish(self: Box<Self>) -> super::Result<String> {
+            Ok(self.0.to_string())
+        }
+    }
+    let mut engine = Recognizer {
+        primary: Box::new(Mock(0)),
+        alternate: None,
+        prefer_arabic: false,
+        decode_cost: Some(std::time::Duration::ZERO),
+    };
+    let (tx, rx) = std::sync::mpsc::channel();
+    let end = Instant::now() - std::time::Duration::from_secs(2);
+    for n in 0..64 + super::PAUSE {
+        tx.send(Some(super::Packet {
+            speech_end: end,
+            frame: [n as f32; super::FRAME_SIZE],
+            quiet: n.saturating_sub(63),
+        }))
+        .unwrap();
+    }
+    tx.send(None).unwrap();
+    let mut finals = Vec::new();
+    engine
+        .decode(rx, true, |r| {
+            finals.push(r.text);
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(finals, [(64 + super::PAUSE).to_string()]);
 }

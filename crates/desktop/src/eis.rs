@@ -143,7 +143,10 @@ fn target<'a, T: 'a>(mut matches: impl Iterator<Item = &'a T>) -> io::Result<&'a
 }
 
 impl Input for EisInput {
-    async fn dispatch(&mut self, event: InputEvent<'_>) -> io::Result<()> {
+    async fn dispatch(&mut self, authorized: highdive_core::action::Authorized) -> io::Result<()> {
+        let highdive_core::action::Effect::Input(event) = authorized.into_action().effect else {
+            return Err(io::Error::other("unsupported EIS action"));
+        };
         self.devices.has_changed().map_err(|_| disconnected())?;
         let devices = self.devices.borrow();
         let find = |cap| {
@@ -201,10 +204,10 @@ impl Input for EisInput {
             }
             InputEvent::Chord(keys) => {
                 use ei::keyboard::KeyState::*;
-                validate_chord(keys)?;
+                validate_chord(&keys)?;
                 let d = find(Cap::Keyboard)?;
                 let keyboard = d.interface::<ei::Keyboard>().ok_or_else(disconnected)?;
-                for &k in keys {
+                for &k in &keys {
                     keyboard.key(k, Press);
                     frame(d);
                 }
@@ -256,6 +259,30 @@ mod tests {
             io::{BufRead, BufReader},
             process::{Command, Stdio},
         };
+        if !crate::live_portal_enabled() {
+            return Ok(());
+        }
+        fn authorize(event: InputEvent) -> highdive_core::action::Authorized {
+            use highdive_core::action::*;
+            let target = if matches!(event, InputEvent::Chord(_)) {
+                Target::Focused
+            } else {
+                Target::Pointer
+            };
+            let action = Action {
+                source: Source::DirectApi,
+                target,
+                effect: Effect::Input(event),
+            };
+            let mut executor = Executor::new(action.target.clone(), action.effect.clone());
+            let Err(Blocked::Confirm(prompt)) = executor.execute(action.clone(), |a| a) else {
+                panic!("expected preview")
+            };
+            executor.approve(prompt);
+            executor
+                .execute(action, |a| a)
+                .unwrap_or_else(|_| panic!("blocked test input"))
+        }
         let desktop = crate::Desktop::start().await.map_err(io::Error::other)?;
         let fd = desktop
             .portal
@@ -279,19 +306,19 @@ mod tests {
         let result = async {
             observed(1)?;
             input
-                .dispatch(InputEvent::Move { x: 350., y: 250. })
+                .dispatch(authorize(InputEvent::Move { x: 350., y: 250. }))
                 .await?;
             tokio::time::sleep(Duration::from_millis(50)).await;
             for (i, event) in [
                 InputEvent::Move { x: 307., y: 223. },
                 InputEvent::Click(Button::Left),
                 InputEvent::Scroll { dx: 0, dy: 3 },
-                InputEvent::Chord(&[66]),
+                InputEvent::Chord(vec![66]),
             ]
             .into_iter()
             .enumerate()
             {
-                input.dispatch(event).await?;
+                input.dispatch(authorize(event)).await?;
                 observed(i + 2)?;
             }
             Ok(())

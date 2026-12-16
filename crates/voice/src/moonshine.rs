@@ -9,6 +9,7 @@ use std::{
 
 const VERSION: i32 = 30000;
 const TINY_STREAMING: u32 = 3;
+const SMALL_STREAMING: u32 = 4;
 const MEDIUM_STREAMING: u32 = 5;
 const FORCE_UPDATE: u32 = 1;
 
@@ -59,13 +60,13 @@ impl Api {
     }
 }
 
-pub struct English {
+pub struct Moonshine {
     api: Api,
     handle: i32,
 }
 
 pub(crate) struct Stream<'a> {
-    engine: &'a English,
+    engine: &'a Moonshine,
     id: i32,
 }
 
@@ -73,8 +74,16 @@ fn english_model(name: &str) -> Result<u32> {
     match name {
         "medium" => Ok(MEDIUM_STREAMING),
         "tiny" => Ok(TINY_STREAMING),
-        _ => Err("HIGHDIVE_MOONSHINE_EN must be medium or tiny".into()),
+        "small" => Ok(SMALL_STREAMING),
+        _ => Err("English model must be tiny, small or medium".into()),
     }
+}
+
+#[test]
+fn selects_streaming_architecture() {
+    assert_eq!(english_model("tiny").unwrap(), 3);
+    assert_eq!(english_model("small").unwrap(), 4);
+    assert_eq!(english_model("medium").unwrap(), 5);
 }
 
 #[test]
@@ -82,15 +91,16 @@ fn rejects_unknown_model() {
     assert!(english_model("other").is_err());
 }
 
-pub(crate) fn paths() -> Result<(PathBuf, PathBuf, u32)> {
+pub(crate) fn paths(arabic: bool, name: &str) -> Result<(PathBuf, PathBuf, u32)> {
     let home = PathBuf::from(env::var_os("HOME").ok_or("missing HOME")?);
     let lib = env::var_os("HIGHDIVE_MOONSHINE_LIB")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
             home.join(".local/share/highdive/moonshine/moonshine_voice/libmoonshine.so")
         });
-    let name = env::var_os("HIGHDIVE_MOONSHINE_EN").unwrap_or_else(|| "medium".into());
-    let name = name.to_str().ok_or("invalid English model name")?;
+    if arabic {
+        return Ok((lib, home.join(".cache/moonshine_voice/download.moonshine.ai/model/tiny-streaming-ar/quantized_26_08_24"), TINY_STREAMING));
+    }
     let arch = english_model(name)?;
     let model = home.join(format!(
         ".cache/moonshine_voice/download.moonshine.ai/model/{name}-streaming-en/quantized_26_11_02"
@@ -98,9 +108,9 @@ pub(crate) fn paths() -> Result<(PathBuf, PathBuf, u32)> {
     Ok((lib, model, arch))
 }
 
-impl English {
-    pub fn load() -> Result<Self> {
-        let (lib, model, arch) = paths()?;
+impl Moonshine {
+    pub fn load(arabic: bool, name: &str) -> Result<Self> {
+        let (lib, model, arch) = paths(arabic, name)?;
         if !model.is_dir() {
             return Err(format!("missing model {}", model.display()).into());
         }
@@ -133,8 +143,15 @@ impl English {
             };
             // The default half-second VAD and update windows outlast our pause.
             // Keep streaming the encoder but decode text only for completed lines.
+            let rate = if arabic { c"13.0" } else { c"6.5" };
+            let terms = crate::keyterms::collect(arabic)?;
+            let boost = if arabic { c"6.0" } else { c"2.0" };
+            let window = if arabic { c"0.20" } else { c"0.10" };
             let opts = [
-                [c"vad_window_duration".as_ptr(), c"0.10".as_ptr()],
+                [c"keyterms".as_ptr(), terms.as_ptr()],
+                [c"keyterm_boost".as_ptr(), boost.as_ptr()],
+                [c"max_tokens_per_second".as_ptr(), rate.as_ptr()],
+                [c"vad_window_duration".as_ptr(), window.as_ptr()],
                 [c"transcription_interval".as_ptr(), c"0.12".as_ptr()],
                 [c"decode_incomplete_lines".as_ptr(), c"false".as_ptr()],
             ];
@@ -160,9 +177,15 @@ impl English {
     }
 }
 
-impl Stream<'_> {
-    pub fn feed(&mut self, audio: &[f32]) -> Result<()> {
-        let English { api, handle } = self.engine;
+impl crate::Engine for Moonshine {
+    fn begin(&mut self) -> Result<Box<dyn crate::Utterance + '_>> {
+        Ok(Box::new(self.start()?))
+    }
+}
+
+impl crate::Utterance for Stream<'_> {
+    fn feed(&mut self, audio: &[f32]) -> Result<()> {
+        let Moonshine { api, handle } = self.engine;
         api.check(unsafe {
             (api.add)(
                 *handle,
@@ -176,20 +199,26 @@ impl Stream<'_> {
         Ok(())
     }
 
-    pub fn update(&mut self) -> Result<()> {
+    fn update(&mut self) -> Result<()> {
         self.decode(0)?;
         Ok(())
     }
 
+    fn finish(mut self: Box<Self>) -> Result<String> {
+        self.final_text()
+    }
+}
+
+impl Stream<'_> {
     fn decode(&mut self, flags: u32) -> Result<*mut Transcript> {
-        let English { api, handle } = self.engine;
+        let Moonshine { api, handle } = self.engine;
         let mut out = ptr::null_mut();
         api.check(unsafe { (api.update)(*handle, self.id, flags, &mut out) })?;
         Ok(out)
     }
 
-    pub fn finish(mut self) -> Result<String> {
-        let English { api, handle } = self.engine;
+    fn final_text(&mut self) -> Result<String> {
+        let Moonshine { api, handle } = self.engine;
         api.check(unsafe { (api.stop)(*handle, self.id) })?;
         // Copy borrowed strings before freeing or mutating the stream.
         unsafe {
@@ -216,7 +245,7 @@ impl Drop for Stream<'_> {
         }
     }
 }
-impl Drop for English {
+impl Drop for Moonshine {
     fn drop(&mut self) {
         unsafe {
             (self.api.release)(self.handle);

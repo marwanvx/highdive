@@ -7,6 +7,14 @@ use highdive_core::{
 };
 use std::{env, process::ExitCode};
 
+fn recognizer() -> highdive_voice::Result<highdive_voice::Recognizer> {
+    #[cfg(target_os = "linux")]
+    let (language, model) = highdive_core::voice_settings()?;
+    #[cfg(not(target_os = "linux"))]
+    let (language, model) = (String::from("en"), String::from("medium"));
+    highdive_voice::Recognizer::configured(&language, &model)
+}
+
 fn main() -> ExitCode {
     if env::args_os().skip(1).eq(["--version"]) {
         println!("highdive {}", env!("CARGO_PKG_VERSION"));
@@ -43,6 +51,8 @@ fn main() -> ExitCode {
         [cmd] if cmd == "bench" => highdive_bench::run(),
         [cmd, mode] if cmd == "bench" && mode == "replay" => highdive_bench::run(),
         #[cfg(target_os = "linux")]
+        [cmd, mode] if cmd == "setup" && mode == "screen" => setup_screen(),
+        #[cfg(target_os = "linux")]
         [cmd] if cmd == "timing" => highdive_core::timing().map_err(Into::into),
         #[cfg(target_os = "linux")]
         [debug, cmd, rest @ ..]
@@ -50,15 +60,16 @@ fn main() -> ExitCode {
         {
             commands::run(rest.first().map(std::path::Path::new))
         }
-        [debug, cmd] if debug == "debug" && cmd == "listen" => highdive_voice::English::load()
-            .and_then(|mut engine| {
+        [debug, cmd] if debug == "debug" && cmd == "listen" => {
+            recognizer().and_then(|mut engine| {
                 engine.listen(|r| {
                     println!("{}", r.text);
                     Ok(())
                 })
-            }),
+            })
+        }
         [debug, cmd, path] if debug == "debug" && cmd == "transcribe" => {
-            highdive_voice::English::load().and_then(|mut engine| {
+            recognizer().and_then(|mut engine| {
                 for result in engine.transcribe(path.as_ref())? {
                     println!("{}", result.text);
                     eprintln!("final decode {:.2?}", result.latency);
@@ -68,7 +79,7 @@ fn main() -> ExitCode {
         }
         _ => {
             let linux = if cfg!(target_os = "linux") {
-                "daemon | timing | doctor | debug scroll down|up | debug voice-commands [wav] | "
+                "daemon | timing | doctor | setup screen | debug scroll down|up | debug voice-commands [wav] | "
             } else {
                 ""
             };
@@ -98,5 +109,15 @@ async fn debug_scroll(direction: Scroll) -> Result<(), Box<dyn std::error::Error
     let closed = desktop.close().await;
     result?;
     closed?;
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::main(flavor = "current_thread")]
+async fn setup_screen() -> highdive_voice::Result<()> {
+    let monitors = highdive_desktop::portal::setup_screen().await?;
+    println!(
+        "Granted pointer and keyboard access and {monitors} monitor stream(s) with embedded cursor. Restore token saved."
+    );
     Ok(())
 }
