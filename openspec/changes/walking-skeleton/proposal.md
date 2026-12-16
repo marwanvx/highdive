@@ -7,7 +7,7 @@ Building layer by layer (runtime, then capture, then voice, then UI) hides integ
 ## What Changes
 
 - Rust workspace with a single-instance daemon, validated config, local control socket and `doctor` covering mic, portal, accessibility, models, GPU and engine.
-- Thin slice: microphone → voice gate → Moonshine English → one instant command ("scroll down") → GNOME portal scroll, plus a minimal status bar.
+- Thin slice: microphone → voice gate → Moonshine English → the first reflex ("scroll down") → GNOME portal scroll, plus a minimal status bar.
 - Per-request timeline (every stage timed) and `highdive bench` that replays recorded audio and screens through the real pipeline and reports latency and accuracy.
 - Ubuntu CI budgets plus release tests with real models, paced voice, desktop effects and native inference on SandyBridge. Windows build only.
 

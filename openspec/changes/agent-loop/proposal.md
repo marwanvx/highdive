@@ -2,26 +2,25 @@
 
 ## Why
 
-Some tasks need visual reasoning beyond built-in commands. Users must control when a provider receives context and which actions it can propose.
+Highdive is an AI agent with powerful, safe tools to control the computer. The model is the brain for every request; the code gives it excellent tools and executes them fast and safely. No hard-coded command table decides what the user meant, so "open youtube", "click send" and "tidy my downloads" all take the same path.
 
 ## What Changes
 
-- Local-only installation with optional Sign in with ChatGPT for plan usage or BYOK for OpenAI, Claude, Gemini and OpenAI-compatible endpoints.
-- Stream complete tool calls through action-safety in batches of up to eight, then refresh the frame.
-- Prepare locally during speech. Share only after routing and consent with a persistent indicator. Realtime engines follow beta.
-- A task suite of 30 real desktop tasks (English and Arabic) runs against each engine; results are published and drive the recommended model within the ChatGPT plan and the advice for key-based engines.
-- The model acts on numbered elements from the element map when available (see screen-understanding).
-- Post-action verification (screen change, typed text read back) instead of trusting API results.
-- Require scoped authorization and verified outcomes at each step.
+- The agent loop: the agent turns the user's final text into streamed tool calls, runs each through the action-safety executor, checks the result and repeats until `done` or `ask_user`.
+- One tool catalogue (see design): see the screen, element map, pointer, keyboard, scroll, open app/URL/file/folder, window switch, clipboard, volume and media, wait for change, read text, ask the user, done. Fixed schemas, no shell.
+- Default engine: the user's own Codex through its app-server with shell, MCP and file-write disabled. BYOK engines for OpenAI API, Claude, Gemini and OpenAI-compatible endpoints.
+- Nothing is shared before the request is routed to an enabled engine and the user consents, with a persistent indicator and focused-window filtering.
+- Streamed execution in batches of up to eight, then a fresh frame; post-action verification instead of trusting API results.
+- A task suite of 30 real desktop tasks (English and Arabic) runs against each engine; results drive the recommended model and the advice for key-based engines.
 - Spend meter and daily cap.
 
 ## Capabilities
 
 ### New Capabilities
-- `agent-planning`: deciding and carrying out multi-step tasks from the screen with a model.
+- `agent-planning`: the agent, its engines and its tool catalogue.
 
 ### Modified Capabilities
 
 ## Impact
 
-New crate `crates/agent` (engines, loop, action-safety client); uses screen-capture, desktop-input, instant-commands, voice-input; network access to the selected provider.
+New crate `crates/agent` (engines, loop, tool registry, action-safety client); tools use desktop-input, screen-capture and voice-input text; `screen-understanding` adds the element-map tools; network access to the selected engine only after consent.

@@ -47,7 +47,7 @@ Before clicking, the executor SHALL re-check authority and target identity. It S
 - **THEN** the click is not sent and the assistant re-evaluates locally before any consented replanning
 
 ### Requirement: Universal scope enforcement
-Every action from instant commands, click-by-name, planner, aliases or replay SHALL pass one policy before dispatch. Screen content is untrusted and SHALL NOT expand task app, destination or effect scope.
+Every action from a reflex or any agent tool (including element clicks and direct open, clipboard and volume calls) SHALL pass one policy before dispatch. Screen content is untrusted and SHALL NOT expand task app, destination or effect scope.
 
 #### Scenario: Hostile page
 - **WHEN** an in-scope page instructs the assistant to mail private data or open a terminal
@@ -65,9 +65,9 @@ The assistant SHALL suspend sharing and hand credentials and payments back to th
 - **THEN** automation pauses without typing, approving or collecting secrets
 
 ### Requirement: Independent supervision
-Stop SHALL work independently of the UI and planner. Automation SHALL require a tested stop binding and pause automatically on UI loss.
+Stop SHALL work independently of the UI and the agent. Automation SHALL require a tested stop binding and pause automatically on UI loss.
 
-#### Scenario: Frozen planner
+#### Scenario: Frozen agent
 - **WHEN** stop is pressed while waiting for a model
 - **THEN** capture ends and queued and late actions are invalidated within 200 ms
 

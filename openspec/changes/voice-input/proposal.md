@@ -8,7 +8,7 @@ Speech must work across speakers and recording conditions. Missing even one word
 
 - Push-to-talk by default, optional hands-free and repeat on incomplete audio.
 - Local EN/AR streaming with a first-run recommendation, free model choice and speaker-independent paced benchmarks.
-- Command keyterms (app names, built-in phrases) to cut dialect and name errors.
+- Command keyterms (app names, reflex phrases) to cut dialect and name errors.
 - Optional spoken replies in English and Arabic, off by default.
 
 ## Capabilities

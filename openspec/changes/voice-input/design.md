@@ -15,7 +15,7 @@ Measured 2026-12-16 on the i7-2600 (Google-TTS clips, clean audio, optimistic): 
 - **Model choice.** Benchmark available models at microphone pace on first run. Recommend using measured accuracy and tail latency. Let users choose any supported model including Whisper. Skip partial updates under load, never audio.
 - **Capture.** Push-to-talk is the default. Optional hands-free requires a trusted activation and rejects playback or uncertain background speech. Earshot uses 21 quiet frames of 16 ms. Count the 336 ms gate, queue and final decode from the scheduled last voiced frame. Mark any gap, overflow, xrun or device switch mid-command incomplete, discard partials and ask for repetition.
 - **Speculative final:** request the final transcript during the end-of-speech pause; discard if speech resumes.
-- **Keyterms:** feed Moonshine keyterms from installed app names and the instant-command phrase list (EN + Egyptian/MSA Arabic).
+- **Keyterms:** feed Moonshine keyterms from installed app names and the reflex phrase list (EN + Egyptian/MSA Arabic).
 - **Language auto mode:** run the language picked last; switch when the other model's partial is clearly better (measure; may stay manual in v1).
 - **TTS: Moonshine TTS** (EN/AR) behind a trait; cloud voice only after beta with separate consent.
 

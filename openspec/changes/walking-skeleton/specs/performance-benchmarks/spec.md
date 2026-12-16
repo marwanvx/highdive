@@ -21,7 +21,7 @@ A bench command SHALL replay a versioned set of recorded audio clips and screen 
 - **THEN** it prints per-stage latency and accuracy for English and Arabic sets with the machine description
 
 ### Requirement: Latency budget guard
-Continuous integration SHALL fail a change that makes the instant-command path more than 20% slower than its budget on the replay set.
+Continuous integration SHALL fail a change that makes the reflex path more than 20% slower than its budget on the replay set.
 
 #### Scenario: Regression
 - **WHEN** a change raises the replayed "scroll down" path to 140% of its configured budget

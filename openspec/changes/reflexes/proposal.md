@@ -1,0 +1,23 @@
+# Proposal
+
+## Why
+
+The agent is the brain for every request, but a few controls must work instantly, offline and even when the agent is busy or unreachable: stopping above all. Opensky's local scroll took 266 ms versus 1.2-3.5 s through a model.
+
+## What Changes
+
+- A tiny deterministic set of whole-utterance reflexes in English and Arabic (MSA + Egyptian): stop, cancel and pause; optionally scroll up/down, volume up/down/mute and play/pause.
+- Reflexes call the same tools as the agent through the same action-safety executor.
+- Everything else, including "open youtube" and "click send", goes to the agent. There is no local meaning matcher, paraphrase set or learned phrase.
+- The walking-skeleton "scroll down" path is the first reflex.
+
+## Capabilities
+
+### New Capabilities
+- `reflexes`: instant, offline execution of a few fixed controls.
+
+### Modified Capabilities
+
+## Impact
+
+New crate `crates/commands` (reflex grammar only); uses the agent-loop tools and `desktop-input`.

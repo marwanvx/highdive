@@ -7,8 +7,8 @@ Named controls allow precise targeting when accessibility data and window geomet
 ## What Changes
 
 - An element map per screen: named controls (role, name, exact screen rectangle) from accessibility plus window geometry from the GNOME extension (or X11/KDE directly).
-- Numbered marks drawn on the frame the model sees, so the model picks "#7" instead of guessing coordinates; pixels only as fallback.
-- Resolve unique names locally. Submit all named, numbered and visual targets to action-safety.
+- Agent tools on top of the map: `elements` (named elements with role and position), click and type by element id, `read_text` for an element. Numbered marks on the frame the model sees let it pick "#7" instead of guessing coordinates; pixels only as fallback.
+- Submit all element, numbered and visual targets to action-safety.
 - Doctor and wizard turn on desktop accessibility (and Chrome/Electron accessibility) with user consent.
 
 ## Capabilities
@@ -20,4 +20,4 @@ Named controls allow precise targeting when accessibility data and window geomet
 
 ## Impact
 
-`crates/desktop` Tree adapter (AT-SPI), GNOME extension D-Bus API for window geometry, `agent-planning` tools, `instant-commands` click-by-name.
+`crates/desktop` Tree adapter (AT-SPI), GNOME extension D-Bus API for window geometry, `agent-planning` tools (element map, click and type by element id, read text).

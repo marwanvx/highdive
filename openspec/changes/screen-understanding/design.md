@@ -6,7 +6,7 @@ Chrome on GNOME Wayland can expose window-relative positions even for AT-SPI scr
 
 ## Goals / Non-Goals
 
-**Goals:** element map (AT-SPI + window geometry), set-of-marks frames, click-by-name, consent-based enablement.
+**Goals:** element map (AT-SPI + window geometry), set-of-marks frames, element-id tools for the agent, consent-based enablement.
 **Non-Goals:** OCR-based element detection (later if vision fallback proves weak); a browser extension (only if accessibility proves insufficient on real sites — measure first).
 
 ## Decisions
