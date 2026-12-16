@@ -13,8 +13,26 @@ A request that matches a built-in command SHALL execute without a model call and
 - **WHEN** the final transcript is "scroll down"
 - **THEN** the focused window scrolls down and no model request is made
 
+### Requirement: Any phrasing
+Requests SHALL be understood by meaning, not exact wording: a request that means a built-in action SHALL run it locally when the matcher is confident, and SHALL go to the AI planner otherwise, so no phrasing is ever rejected for using different words.
+
+#### Scenario: Unusual phrasing
+- **WHEN** the user says "move the page a bit lower"
+- **THEN** the focused window scrolls down without a model request
+
+#### Scenario: Not sure
+- **WHEN** a request's meaning is not clearly one built-in action
+- **THEN** it goes to the AI planner, which can still use the built-in action as a tool
+
+### Requirement: Learns the user's words
+When the planner resolves a request to exactly one built-in action, the assistant SHALL remember that phrasing locally so the same request runs instantly next time.
+
+#### Scenario: Second time
+- **WHEN** the user repeats a phrasing that previously went to the planner and became "volume up"
+- **THEN** it runs locally without a model request
+
 ### Requirement: Bilingual phrases
-Every built-in command SHALL have English and Arabic phrasings, including common Egyptian variants.
+Every built-in command SHALL understand English and Arabic, including common Egyptian variants.
 
 #### Scenario: Arabic volume
 - **WHEN** the final transcript is "علي الصوت"
