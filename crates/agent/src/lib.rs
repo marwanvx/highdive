@@ -9,8 +9,12 @@ pub mod engine;
 mod fake;
 pub mod image;
 #[cfg(target_os = "linux")]
+pub mod live;
+#[cfg(target_os = "linux")]
 pub mod portal;
 pub mod run;
+#[cfg(target_os = "linux")]
+pub mod serve;
 pub mod spend;
 pub mod stream;
 pub mod tools;

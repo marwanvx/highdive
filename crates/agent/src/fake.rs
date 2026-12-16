@@ -28,6 +28,9 @@ pub(crate) struct Shared {
     pub field: Arc<Mutex<Option<String>>>,
     /// Positions of typed characters the field loses.
     pub lose: Arc<Mutex<Vec<usize>>>,
+    /// The accessibility text under any point, and the last point asked about.
+    pub under: Arc<Mutex<Option<String>>>,
+    pub asked: Arc<Mutex<Option<(f64, f64)>>>,
 }
 
 pub(crate) struct Fake {
@@ -59,6 +62,11 @@ impl Desktop for Fake {
 
     async fn field_text(&mut self) -> io::Result<Option<String>> {
         Ok(self.shared.field.lock().unwrap().clone())
+    }
+
+    async fn text_at(&mut self, at: (f64, f64)) -> io::Result<Option<String>> {
+        *self.shared.asked.lock().unwrap() = Some(at);
+        Ok(self.shared.under.lock().unwrap().clone())
     }
 
     async fn locate(&mut self, x: f64, y: f64) -> io::Result<(f64, f64)> {
@@ -107,13 +115,18 @@ impl Desktop for Fake {
     }
 }
 
-pub(crate) fn tools(approve: bool) -> (Tools<Fake>, Shared) {
+pub(crate) fn desktop() -> (Fake, Shared) {
     let shared = Shared::default();
-    let counted = shared.approvals.clone();
-    let desktop = Fake {
+    let fake = Fake {
         shared: shared.clone(),
         shown: None,
     };
+    (fake, shared)
+}
+
+pub(crate) fn tools(approve: bool) -> (Tools<Fake>, Shared) {
+    let (desktop, shared) = desktop();
+    let counted = shared.approvals.clone();
     let tools = Tools::new(desktop, move |_| {
         *counted.lock().unwrap() += 1;
         approve

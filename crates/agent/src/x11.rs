@@ -5,6 +5,7 @@ use highdive_core::action::{Authorized, Context};
 use highdive_desktop::{
     adapters::{Capture, Input},
     coords::ModelPoint,
+    elements::atspi::{Coords, Values},
     x11::X11,
 };
 use std::io;
@@ -13,11 +14,16 @@ pub struct X11Desktop {
     x11: X11,
     /// Layout generation of the last frame.
     shown: Option<u64>,
+    values: Values,
 }
 
 impl X11Desktop {
     pub fn new(x11: X11) -> Self {
-        Self { x11, shown: None }
+        Self {
+            x11,
+            shown: None,
+            values: Values::default(),
+        }
     }
 }
 
@@ -65,6 +71,15 @@ impl Desktop for X11Desktop {
 
     async fn peek(&mut self) -> io::Result<Image> {
         Ok(self.grab().await?.1)
+    }
+
+    async fn field_text(&mut self) -> io::Result<Option<String>> {
+        self.values.focused().await
+    }
+
+    async fn text_at(&mut self, (x, y): (f64, f64)) -> io::Result<Option<String>> {
+        // The root is the screen: global logical points are AT-SPI screen coordinates.
+        self.values.at(Coords::Screen, x as i32, y as i32).await
     }
 
     async fn locate(&mut self, x: f64, y: f64) -> io::Result<(f64, f64)> {

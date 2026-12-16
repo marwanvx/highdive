@@ -1,0 +1,73 @@
+//! One agent task over the control socket. This crate cannot name the agent, so the daemon hands each
+//! request to a worker the embedder starts and relays what the worker reports. The same lines drive
+//! the terminal, the voice client and the bar.
+use serde::{Deserialize, Serialize};
+use std::sync::mpsc;
+use tokio::sync::{mpsc::UnboundedReceiver, mpsc::UnboundedSender, oneshot};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum EndKind {
+    Done,
+    /// The agent needs the user: answer with the next request.
+    Asked,
+    /// The model stopped talking without finishing the task.
+    Said,
+    Paused,
+    Stopped,
+    /// The daily cap is reached.
+    Refused,
+    Failed,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Ended {
+    pub kind: EndKind,
+    pub text: String,
+    pub success: bool,
+}
+
+/// One line of a running task.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "event", rename_all = "lowercase")]
+pub enum TaskEvent {
+    /// A tool call is starting.
+    Call {
+        text: String,
+    },
+    Result {
+        ok: bool,
+        text: String,
+    },
+    /// The trusted prompt: the client answers with `approve`, and silence is a no.
+    Approve {
+        text: String,
+    },
+    End(Ended),
+}
+
+/// Longest text of a line, so a frame always fits the 4096-byte limit.
+pub const MAX_LINE_TEXT: usize = 1000;
+
+pub fn clip(text: &str) -> String {
+    text.chars().take(MAX_LINE_TEXT).collect()
+}
+
+/// One request for the worker. Dropping `events` without an `End` fails the task.
+pub struct Job {
+    pub request: String,
+    pub events: UnboundedSender<TaskEvent>,
+    /// The client's answers to `Approve` events. Closed when the client is gone.
+    pub answers: mpsc::Receiver<bool>,
+    /// Fires when the client hangs up: stop the task.
+    pub cancel: oneshot::Receiver<()>,
+}
+
+/// Requests in arrival order; the worker runs them one at a time.
+pub struct Jobs(pub(crate) UnboundedReceiver<Job>);
+
+impl Jobs {
+    pub async fn next(&mut self) -> Option<Job> {
+        self.0.recv().await
+    }
+}

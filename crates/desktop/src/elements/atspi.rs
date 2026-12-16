@@ -66,6 +66,9 @@ macro_rules! call {
     };
 }
 
+mod value;
+pub use value::{Coords, Values};
+
 pub async fn connect() -> zbus::Result<Connection> {
     let address: String = Connection::session()
         .await?

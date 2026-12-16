@@ -5,18 +5,20 @@ mod control;
 #[cfg(target_os = "linux")]
 mod daemon;
 #[cfg(target_os = "linux")]
-pub use daemon::run;
+pub use daemon::{run, run_in};
 #[cfg(target_os = "linux")]
 mod doctor;
 #[cfg(target_os = "linux")]
-pub use config::{Diagnostics, codex_consent, daily_spend_cap_cents, voice_settings};
+pub use config::{Diagnostics, codex_consent, daily_spend_cap_cents, engine_name, voice_settings};
 #[cfg(target_os = "linux")]
 pub use doctor::doctor;
 #[cfg(target_os = "linux")]
 pub mod engine;
 pub mod timeline;
 #[cfg(target_os = "linux")]
-pub use control::{VoiceEvent, VoiceSession, publish, subscribe, timing};
+pub use control::{VoiceEvent, VoiceSession, ask, ask_at, publish, subscribe, timing};
 pub mod action;
 pub mod commands;
 pub mod risk;
+#[cfg(target_os = "linux")]
+pub mod task;

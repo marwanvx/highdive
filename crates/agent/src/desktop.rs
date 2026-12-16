@@ -15,6 +15,14 @@ pub trait Desktop: Send {
     fn field_text(&mut self) -> impl Future<Output = io::Result<Option<String>>> + Send {
         async { Ok(None) }
     }
+    /// The accessibility text of the smallest text element at this global logical point. None when
+    /// the element exposes no text or is a password field.
+    fn text_at(
+        &mut self,
+        _at: (f64, f64),
+    ) -> impl Future<Output = io::Result<Option<String>>> + Send {
+        async { Ok(None) }
+    }
     /// Global logical position of a point of the last frame. Fails when the layout, focus or
     /// window moved since that frame, or when the point is outside it.
     fn locate(&mut self, x: f64, y: f64) -> impl Future<Output = io::Result<(f64, f64)>> + Send;
