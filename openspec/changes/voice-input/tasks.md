@@ -12,7 +12,7 @@
 - [ ] 2.3 Add keyterms from app names + command phrases; verify the two Egyptian misses ("انزل لتحت", "اقفل التاب ده") now transcribe correctly
 - [ ] 2.4 Add model download with resume + checksum and first-run model-size benchmark; verify an interrupted download resumes
 - [ ] 2.5 Add low-confidence "heard: …" path; verify a test where a garbled clip produces no action
-- [ ] 2.6 Record the 40-phrase owner test set (EN + Egyptian Arabic) into the bench; verify `sahm bench` prints WER and latency per language
+- [ ] 2.6 Record the 40-phrase owner test set (EN + Egyptian Arabic) into the bench; verify `highdive bench` prints WER and latency per language
 - [ ] 2.7 Train an Egyptian-Arabic LoRA adapter on owner recordings with Moonshine's LoRA tooling only if Arabic WER on the owner set stays above 15% after keyterms; verify WER before/after on a held-out half
 
 ## 3. Spoken replies

@@ -1,6 +1,6 @@
-# sahm: guide for contributors and coding agents
+# highdive: guide for contributors and coding agents
 
-sahm is a voice-and-screen desktop assistant: say what you want in English or Arabic and it operates your computer
+highdive is a voice-and-screen desktop assistant: say what you want in English or Arabic and it operates your computer
 (apps, browser, settings) with the real mouse and keyboard. Rust core, Qt Quick UI, Linux first.
 
 Plan and requirements: `openspec/` (`openspec list`, `openspec show <change>`, order in `openspec/ROADMAP.md`).

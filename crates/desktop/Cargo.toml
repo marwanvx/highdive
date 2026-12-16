@@ -1,5 +1,5 @@
 [package]
-name = "sahm-desktop"
+name = "highdive-desktop"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

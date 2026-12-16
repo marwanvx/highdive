@@ -19,8 +19,8 @@ impl TokenStore {
             .map(PathBuf::from)
             .filter(|p| p.is_absolute())
             .or_else(|| env::home_dir().map(|home| home.join(".local/state")))
-            .ok_or_else(|| io::Error::other("cannot locate sahm state directory"))?;
-        Ok(Self(state.join("sahm")))
+            .ok_or_else(|| io::Error::other("cannot locate highdive state directory"))?;
+        Ok(Self(state.join("highdive")))
     }
 
     fn path(&self) -> PathBuf {
@@ -100,7 +100,7 @@ mod tests {
     #[test]
     fn rotates_private_restore_token() {
         let dir = tempfile::tempdir().unwrap();
-        let store = TokenStore(dir.path().join("sahm"));
+        let store = TokenStore(dir.path().join("highdive"));
         assert_eq!(store.load().unwrap(), None);
         for token in ["long-first-token", "new"] {
             store.replace(Some(token)).unwrap();

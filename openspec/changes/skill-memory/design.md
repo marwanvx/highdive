@@ -14,7 +14,7 @@ Depends on element maps (names, roles) and per-step verification. Prior art: wor
 - **Steps reference elements by (window app id, role, name, ordinal)** plus the pre-step check (element present) and post-step check (expected change). Pixel coordinates only when the original step was vision-mode, and then replay always asks the model.
 - **Matching:** normalised request text + slots from the instant-command grammar; exact or slot match only (no fuzzy guessing in v1).
 - **Irreversible steps** inside a skill still require confirmation at replay time.
-- **Storage:** one JSON file per skill in `$XDG_DATA_HOME/sahm/skills/`, no screen content.
+- **Storage:** one JSON file per skill in `$XDG_DATA_HOME/highdive/skills/`, no screen content.
 
 ## Risks / Trade-offs
 

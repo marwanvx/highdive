@@ -70,10 +70,10 @@ pub(crate) struct Stream<'a> {
 
 pub(crate) fn paths() -> Result<(PathBuf, PathBuf)> {
     let home = PathBuf::from(env::var_os("HOME").ok_or("missing HOME")?);
-    let lib = env::var_os("SAHM_MOONSHINE_LIB")
+    let lib = env::var_os("HIGHDIVE_MOONSHINE_LIB")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
-            home.join(".local/share/sahm/moonshine/moonshine_voice/libmoonshine.so")
+            home.join(".local/share/highdive/moonshine/moonshine_voice/libmoonshine.so")
         });
     let model = home.join(
         ".cache/moonshine_voice/download.moonshine.ai/model/medium-streaming-en/quantized_26_11_02",

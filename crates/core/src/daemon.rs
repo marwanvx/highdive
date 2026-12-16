@@ -12,7 +12,7 @@ pub(crate) fn runtime_dir() -> io::Result<PathBuf> {
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
         .ok_or_else(|| io::Error::other("XDG_RUNTIME_DIR must be an absolute path"))?;
-    let dir = runtime.join("sahm");
+    let dir = runtime.join("highdive");
     DirBuilder::new().recursive(true).mode(0o700).create(&dir)?;
     if !dir.symlink_metadata()?.is_dir() {
         return Err(io::Error::other("expected a runtime directory"));
@@ -36,7 +36,7 @@ pub async fn run() -> io::Result<()> {
     let _config = crate::config::load()?;
     let path = dir.join("control.sock");
     let listener = crate::control::bind(&path)?;
-    eprintln!("sahm ready");
+    eprintln!("highdive ready");
     let result = tokio::select! {
         _ = terminate.recv() => Ok(()),
         _ = interrupt.recv() => Ok(()),

@@ -2,20 +2,20 @@ use std::{env, process::ExitCode};
 
 fn main() -> ExitCode {
     if env::args_os().skip(1).eq(["--version"]) {
-        println!("sahm {}", env!("CARGO_PKG_VERSION"));
+        println!("highdive {}", env!("CARGO_PKG_VERSION"));
         return ExitCode::SUCCESS;
     }
     #[cfg(target_os = "linux")]
     if env::args_os().skip(1).eq(["daemon"]) {
-        if let Err(err) = sahm_core::run() {
-            eprintln!("sahm: {err}");
+        if let Err(err) = highdive_core::run() {
+            eprintln!("highdive: {err}");
             return ExitCode::FAILURE;
         }
         return ExitCode::SUCCESS;
     }
     #[cfg(target_os = "linux")]
     if env::args_os().skip(1).eq(["doctor"]) {
-        return if sahm_core::doctor() {
+        return if highdive_core::doctor() {
             ExitCode::SUCCESS
         } else {
             ExitCode::FAILURE
@@ -24,7 +24,7 @@ fn main() -> ExitCode {
     for (direction, dy) in [("down", 3), ("up", -3)] {
         if env::args_os().skip(1).eq(["debug", "scroll", direction]) {
             if let Err(err) = debug_scroll(dy) {
-                eprintln!("sahm: scroll: {err}");
+                eprintln!("highdive: scroll: {err}");
                 return ExitCode::FAILURE;
             }
             return ExitCode::SUCCESS;
@@ -32,10 +32,10 @@ fn main() -> ExitCode {
     }
     let args: Vec<_> = env::args_os().skip(1).collect();
     let result = match args.as_slice() {
-        [debug, cmd] if debug == "debug" && cmd == "listen" => sahm_voice::English::load()
+        [debug, cmd] if debug == "debug" && cmd == "listen" => highdive_voice::English::load()
             .and_then(|mut engine| engine.listen(|r| println!("{}", r.text))),
         [debug, cmd, path] if debug == "debug" && cmd == "transcribe" => {
-            sahm_voice::English::load().and_then(|mut engine| {
+            highdive_voice::English::load().and_then(|mut engine| {
                 for result in engine.transcribe(path.as_ref())? {
                     println!("{}", result.text);
                     eprintln!("final decode {:.2?}", result.latency);
@@ -45,13 +45,13 @@ fn main() -> ExitCode {
         }
         _ => {
             eprintln!(
-                "Usage: sahm --version | daemon | doctor | debug scroll down|up | debug transcribe <wav> | debug listen"
+                "Usage: highdive --version | daemon | doctor | debug scroll down|up | debug transcribe <wav> | debug listen"
             );
             return ExitCode::from(2);
         }
     };
     if let Err(err) = result {
-        eprintln!("sahm: {err}");
+        eprintln!("highdive: {err}");
         return ExitCode::FAILURE;
     }
     ExitCode::SUCCESS
@@ -60,7 +60,7 @@ fn main() -> ExitCode {
 #[cfg(target_os = "linux")]
 #[tokio::main(flavor = "current_thread")]
 async fn debug_scroll(dy: i32) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let desktop = sahm_desktop::Desktop::start().await?;
+    let desktop = highdive_desktop::Desktop::start().await?;
     let result = desktop.scroll(0, dy).await;
     let closed = desktop.close().await;
     result?;

@@ -1,20 +1,20 @@
 [package]
-name = "sahm-cli"
+name = "highdive-cli"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [[bin]]
-name = "sahm"
+name = "highdive"
 path = "src/main.rs"
 
 [dependencies]
-sahm-core = { version = "0.1.0", path = "../core" }
-sahm-voice = { version = "0.1.0", path = "../voice" }
+highdive-core = { version = "0.1.0", path = "../core" }
+highdive-voice = { version = "0.1.0", path = "../voice" }
 
 [dev-dependencies]
 tempfile = "3.27.0"
 
 [target.'cfg(target_os = "linux")'.dependencies]
-sahm-desktop = { version = "0.1.0", path = "../desktop" }
+highdive-desktop = { version = "0.1.0", path = "../desktop" }
 tokio = { version = "1.54.2", features = ["rt", "macros", "net", "time"] }

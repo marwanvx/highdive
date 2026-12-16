@@ -16,7 +16,7 @@ impl Drop for Daemon {
 }
 
 fn command(home: &TempDir) -> Command {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_sahm"));
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_highdive"));
     cmd.arg("daemon")
         .env("XDG_RUNTIME_DIR", home.path())
         .env("XDG_CONFIG_HOME", home.path().join("config"));
@@ -29,7 +29,7 @@ fn start(home: &TempDir) -> Daemon {
     BufReader::new(daemon.0.stderr.take().unwrap())
         .read_line(&mut line)
         .unwrap();
-    assert_eq!(line.trim(), "sahm ready");
+    assert_eq!(line.trim(), "highdive ready");
     daemon
 }
 
@@ -50,7 +50,7 @@ fn rejects_second_start_and_releases_lock_on_shutdown() {
                 .success()
         );
         assert!(daemon.0.wait().unwrap().success());
-        assert!(!home.path().join("sahm/control.sock").exists());
+        assert!(!home.path().join("highdive/control.sock").exists());
     }
 }
 
@@ -66,7 +66,7 @@ fn same_user_can_query_status_after_stale_socket() {
         time::Duration,
     };
     let home = tempfile::tempdir().unwrap();
-    let dir = home.path().join("sahm");
+    let dir = home.path().join("highdive");
     fs::create_dir(&dir).unwrap();
     fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
     let path = dir.join("control.sock");
@@ -91,8 +91,8 @@ fn same_user_can_query_status_after_stale_socket() {
 #[test]
 fn preserves_non_socket_at_control_path() {
     let home = tempfile::tempdir().unwrap();
-    std::fs::create_dir(home.path().join("sahm")).unwrap();
-    let path = home.path().join("sahm/control.sock");
+    std::fs::create_dir(home.path().join("highdive")).unwrap();
+    let path = home.path().join("highdive/control.sock");
     std::fs::write(&path, "keep").unwrap();
     assert!(!command(&home).output().unwrap().status.success());
     assert_eq!(std::fs::read_to_string(path).unwrap(), "keep");
@@ -107,7 +107,7 @@ fn rejects_oversized_frame_without_dispatch() {
     };
     let home = tempfile::tempdir().unwrap();
     let _daemon = start(&home);
-    let mut client = UnixStream::connect(home.path().join("sahm/control.sock")).unwrap();
+    let mut client = UnixStream::connect(home.path().join("highdive/control.sock")).unwrap();
     client
         .set_read_timeout(Some(Duration::from_secs(3)))
         .unwrap();
@@ -125,12 +125,12 @@ fn rejects_relative_runtime_and_symlinked_directory() {
         .unwrap();
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("XDG_RUNTIME_DIR"));
-    std::os::unix::fs::symlink(home.path(), home.path().join("sahm")).unwrap();
+    std::os::unix::fs::symlink(home.path(), home.path().join("highdive")).unwrap();
     assert!(!command(&home).output().unwrap().status.success());
 }
 
 fn doctor(home: &TempDir) -> Command {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_sahm"));
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_highdive"));
     cmd.arg("doctor")
         .env("XDG_RUNTIME_DIR", home.path())
         .env("XDG_CONFIG_HOME", home.path().join("config"));
@@ -152,7 +152,7 @@ fn doctor_passes_with_live_daemon() {
 #[test]
 fn doctor_reports_all_failures() {
     let home = tempfile::tempdir().unwrap();
-    let dir = home.path().join("config/sahm");
+    let dir = home.path().join("config/highdive");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("config.toml"), "daily_spend_cap_usd = -1").unwrap();
     let output = doctor(&home)
@@ -163,11 +163,11 @@ fn doctor_reports_all_failures() {
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
         "FAIL  Config valid: daily_spend_cap_usd must be >= 0 (integer cents)
-      Correct the setting in sahm/config.toml under XDG_CONFIG_HOME (default ~/.config).
+      Correct the setting in highdive/config.toml under XDG_CONFIG_HOME (default ~/.config).
 FAIL  Runtime directory writable: XDG_RUNTIME_DIR must be an absolute path
       Set XDG_RUNTIME_DIR to an absolute, private directory you can write to.
 FAIL  Daemon running: XDG_RUNTIME_DIR must be an absolute path
-      Fix any errors above, then run `sahm daemon`.
+      Fix any errors above, then run `highdive daemon`.
 "
     );
 }
@@ -175,8 +175,10 @@ FAIL  Daemon running: XDG_RUNTIME_DIR must be an absolute path
 #[test]
 fn doctor_rejects_stale_socket() {
     let home = tempfile::tempdir().unwrap();
-    std::fs::create_dir(home.path().join("sahm")).unwrap();
-    drop(std::os::unix::net::UnixListener::bind(home.path().join("sahm/control.sock")).unwrap());
+    std::fs::create_dir(home.path().join("highdive")).unwrap();
+    drop(
+        std::os::unix::net::UnixListener::bind(home.path().join("highdive/control.sock")).unwrap(),
+    );
     let output = doctor(&home).output().unwrap();
     assert!(!output.status.success());
     assert!(

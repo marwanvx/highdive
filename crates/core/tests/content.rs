@@ -1,6 +1,6 @@
 #![cfg(target_os = "linux")]
 
-use sahm_core::Diagnostics;
+use highdive_core::Diagnostics;
 use std::{
     env, fs,
     path::{Path, PathBuf},
@@ -35,7 +35,7 @@ fn collect_files(dir: &Path, files: &mut Vec<PathBuf>) {
 #[test]
 fn request_content_requires_explicit_opt_in() {
     // Isolate process-wide environment changes from parallel tests.
-    if env::var_os("SAHM_TEST_REQUEST_CHILD").is_some() {
+    if env::var_os("HIGHDIVE_TEST_REQUEST_CHILD").is_some() {
         return fake_request();
     }
     let home = tempfile::tempdir().unwrap();
@@ -44,7 +44,7 @@ fn request_content_requires_explicit_opt_in() {
     child
         .args(["--exact", "request_content_requires_explicit_opt_in"])
         .env_clear()
-        .env("SAHM_TEST_REQUEST_CHILD", "1")
+        .env("HIGHDIVE_TEST_REQUEST_CHILD", "1")
         .env("HOME", root)
         .current_dir(root);
     for key in [
@@ -59,7 +59,7 @@ fn request_content_requires_explicit_opt_in() {
         fs::create_dir(&path).unwrap();
         child.env(key, path);
     }
-    let config = root.join("XDG_CONFIG_HOME/sahm/config.toml");
+    let config = root.join("XDG_CONFIG_HOME/highdive/config.toml");
     assert!(child.status().unwrap().success());
     let mut files = Vec::new();
     collect_files(root, &mut files);

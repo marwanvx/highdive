@@ -90,7 +90,7 @@ pub(crate) fn load() -> io::Result<Config> {
 }
 
 fn load_from(home: &Path) -> io::Result<Config> {
-    let dir = home.join("sahm");
+    let dir = home.join("highdive");
     let file = dir.join("config.toml");
     match fs::read_to_string(&file) {
         Ok(text) => Config::parse(&text),
@@ -126,7 +126,7 @@ mod tests {
     fn missing_file_writes_all_defaults() {
         let home = tempfile::tempdir().unwrap();
         assert_eq!(load_from(home.path()).unwrap(), Config::default());
-        let text = fs::read_to_string(home.path().join("sahm/config.toml")).unwrap();
+        let text = fs::read_to_string(home.path().join("highdive/config.toml")).unwrap();
         assert_eq!(text.parse::<toml::Table>().unwrap().len(), 5);
         assert_eq!(load_from(home.path()).unwrap(), Config::default());
     }
@@ -134,8 +134,8 @@ mod tests {
     #[test]
     fn partial_file_preserves_overrides() {
         let home = tempfile::tempdir().unwrap();
-        fs::create_dir(home.path().join("sahm")).unwrap();
-        let file = home.path().join("sahm/config.toml");
+        fs::create_dir(home.path().join("highdive")).unwrap();
+        let file = home.path().join("highdive/config.toml");
         let text = "language = 'ar'\ndaily_spend_cap_usd = 25";
         fs::write(&file, text).unwrap();
         assert_eq!(

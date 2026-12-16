@@ -10,7 +10,7 @@
 ## 1b. Speculative start and engine choice
 
 - [ ] 1.4 Warm the Codex thread and pre-encode the frame at voice onset; verify the timeline shows the engine ready before end of speech on a 4 s clip
-- [ ] 1.5 Build the 30-task suite (EN + AR) with scripted success checks in `sahm bench --tasks`; verify it runs against the fake engine
+- [ ] 1.5 Build the 30-task suite (EN + AR) with scripted success checks in `highdive bench --tasks`; verify it runs against the fake engine
 - [ ] 1.6 Run the suite against the ChatGPT models (and key-based engines when keys exist) on the owner's machine; verify results are recorded and the default ChatGPT model is set from them
 
 ## 2. Loop

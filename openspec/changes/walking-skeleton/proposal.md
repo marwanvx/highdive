@@ -8,7 +8,7 @@ Building layer by layer (runtime, then capture, then voice, then UI) hides integ
 
 - Rust workspace with a single-instance daemon, validated config, local control socket and `doctor`.
 - Thin slice: microphone → voice gate → Moonshine English → one instant command ("scroll down") → GNOME portal scroll, plus a minimal status bar.
-- Per-request timeline (every stage timed) and `sahm bench` that replays recorded audio and screens through the real pipeline and reports latency and accuracy.
+- Per-request timeline (every stage timed) and `highdive bench` that replays recorded audio and screens through the real pipeline and reports latency and accuracy.
 - CI on Ubuntu with latency-budget regression checks and a no-AVX2 CPU smoke test; Windows build only.
 
 ## Capabilities

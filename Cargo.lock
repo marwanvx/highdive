@@ -259,6 +259,51 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
 
 [[package]]
+name = "highdive-bench"
+version = "0.1.0"
+
+[[package]]
+name = "highdive-cli"
+version = "0.1.0"
+dependencies = [
+ "highdive-core",
+ "highdive-desktop",
+ "highdive-voice",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
+name = "highdive-core"
+version = "0.1.0"
+dependencies = [
+ "rustix",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "toml",
+]
+
+[[package]]
+name = "highdive-desktop"
+version = "0.1.0"
+dependencies = [
+ "ashpd",
+ "tempfile",
+]
+
+[[package]]
+name = "highdive-voice"
+version = "0.1.0"
+dependencies = [
+ "cpal",
+ "earshot",
+ "hound",
+ "libloading",
+]
+
+[[package]]
 name = "hound"
 version = "3.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -658,51 +703,6 @@ name = "rustversion"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
-
-[[package]]
-name = "sahm-bench"
-version = "0.1.0"
-
-[[package]]
-name = "sahm-cli"
-version = "0.1.0"
-dependencies = [
- "sahm-core",
- "sahm-desktop",
- "sahm-voice",
- "tempfile",
- "tokio",
-]
-
-[[package]]
-name = "sahm-core"
-version = "0.1.0"
-dependencies = [
- "rustix",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
- "toml",
-]
-
-[[package]]
-name = "sahm-desktop"
-version = "0.1.0"
-dependencies = [
- "ashpd",
- "tempfile",
-]
-
-[[package]]
-name = "sahm-voice"
-version = "0.1.0"
-dependencies = [
- "cpal",
- "earshot",
- "hound",
- "libloading",
-]
 
 [[package]]
 name = "same-file"

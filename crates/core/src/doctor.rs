@@ -25,7 +25,7 @@ pub async fn doctor() -> bool {
         Check {
             name: "Config valid",
             result: config::load().map(drop),
-            fix: "Correct the setting in sahm/config.toml under XDG_CONFIG_HOME (default ~/.config).",
+            fix: "Correct the setting in highdive/config.toml under XDG_CONFIG_HOME (default ~/.config).",
         },
         Check {
             name: "Runtime directory writable",
@@ -35,7 +35,7 @@ pub async fn doctor() -> bool {
         Check {
             name: "Daemon running",
             result: running().await,
-            fix: "Fix any errors above, then run `sahm daemon`.",
+            fix: "Fix any errors above, then run `highdive daemon`.",
         },
     ];
     let mut healthy = true;
