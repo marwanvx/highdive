@@ -336,6 +336,18 @@ checks button, link and input are within 3 px of DevTools and the known layout, 
 cargo build -p highdive-cli && dbus-run-session -- node crates/desktop/tests/manual/elements.mjs
 ```
 
+### Element ids and marks
+
+`elements::Elements` is what the agent's tools sit on. `list()` is the `elements` tool (id, role, name,
+rect; ids are 1..n); `click(id)` and `type_text(id, text)` return the `InputEvent`s (move to the centre,
+click, text) for the executor, which still authorizes each one; password fields are never in the map.
+Ids belong to one version of the map. `replace()` starts a new version only when the elements differ
+(rotation, hotplug, a moved or scrolled window, a new page), and every id is then refused as `Stale`
+until the model is shown the new version by `list()` or by a frame with its marks. `marks()` fills
+`Scene::marks`; `Scene::filter` draws red boxes with numbers on the model's cropped copy, before the
+privacy masks (a mark never survives over a masked area) and never on the raw frame. The tool registry
+itself arrives with agent-loop; this is the part it calls.
+
 ### GNOME Shell extension
 
 `gnome-extension/` (GJS, GNOME 50) serves `io.github.marwanvx.Highdive.Windows1` at

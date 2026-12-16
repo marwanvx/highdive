@@ -55,6 +55,7 @@ pub fn snapshot(conn: &impl Connection, generation: u64, overlays: Vec<Rect>) ->
                 occluders,
                 notifications: vec![],
                 passwords: vec![],
+                marks: vec![],
             });
         }
         let siblings = conn

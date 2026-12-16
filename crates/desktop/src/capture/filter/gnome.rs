@@ -97,6 +97,7 @@ fn scene(reply: Reply, transform: Transform, overlays: Vec<Rect>) -> io::Result<
         overlays,
         notifications: banners.into_iter().map(rect).collect(),
         passwords: vec![],
+        marks: vec![],
         occluders: windows[top + 1..]
             .iter()
             .map(|w| rect(w.4))
