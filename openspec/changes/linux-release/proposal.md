@@ -7,8 +7,9 @@ Installation and first-run problems are the most reported pain across clones (fr
 ## What Changes
 
 - AppImage and tarball for x86-64 (no-AVX2 safe), plus an install script that verifies checksums.
-- First-run wizard: microphone, screen access, engine and key, language, model download with resume.
-- In-app updates from signed release manifests.
+- Accessible local-only wizard with resumable models and ChatGPT as the recommended optional planner.
+- Signed updates with rollback, key rotation and downgrade protection.
+- Previewable local crash reports, zero automatic telemetry and a published Linux test matrix.
 
 ## Capabilities
 

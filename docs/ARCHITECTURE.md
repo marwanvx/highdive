@@ -162,3 +162,9 @@ when the portal acknowledges key release. It does not measure paint time.
 On an i7-2600 with Tiny, a GTK4 key controller received en0 at about
 345 ms and synthesized “scroll up” at 347 ms. These estimates align the
 portal timestamp with the monotonic time the test read the CLI output.
+
+## Public beta requirements
+
+The config example describes the current daemon. Its `codex` string grants no planner authorization. The [release plan](../openspec/ROADMAP.md) requires local-only setup and independent Highdive consent for any ChatGPT plan access. See [provider retention](PRIVACY.md).
+
+All action sources must use one policy before desktop input or direct system calls. Release benchmarks must inject paced audio into that same path and verify effects. Recorded finals and simulated wheel events cover isolated regression checks only.

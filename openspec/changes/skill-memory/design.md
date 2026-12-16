@@ -6,17 +6,15 @@ Depends on element maps (names, roles) and per-step verification. Prior art: wor
 
 ## Goals / Non-Goals
 
-**Goals:** save verified tasks, deterministic replay by element name, model fallback, local management.
+**Goals:** save verified tasks, deterministic replay by stable control ID, model fallback, local management.
 **Non-Goals:** sharing skills between users; parameterised skills beyond simple slots (later); learning from failed tasks.
 
 ## Decisions
 
-- **Steps reference elements by (window app id, role, name, ordinal)** plus the pre-step check (element present) and post-step check (expected change). Pixel coordinates only when the original step was vision-mode, and then replay always asks the model.
-- **Matching:** normalised request text + slots from the instant-command grammar; exact or slot match only (no fuzzy guessing in v1).
-- **Irreversible steps** inside a skill still require confirmation at replay time.
-- **Storage:** one JSON file per skill in `$XDG_DATA_HOME/highdive/skills/`, no screen content.
+- **Store only approved templates.** Learning starts off. Preview each fully verified workflow with app IDs, action types, stable non-content control IDs, roles, empty slots and expected effects. Require explicit approval for each save or replacement. Keep one private local JSON file per skill. Delete it and any index entries together.
+- **Match** an authored alias in the approved app and action scope. Resolve live names in memory only. Never persist transcripts, element names, pixels, recipients, filled arguments or approvals. Refuse to save if a stable selector is unavailable.
+- **Replay** through action-safety step by step. Reconfirm irreversible effects and hand credentials and payments back. Stop on mismatch. Offer clarification or route again with consent and fresh context.
 
 ## Risks / Trade-offs
 
-- [Replay clicks the wrong thing after a UI change] → every step re-resolves by name and checks before acting; mismatch → model.
-- [Too many near-duplicate skills] → same request pattern overwrites the previous skill.
+Duplicate templates can resolve ambiguously. Ask which one to use and never silently overwrite.

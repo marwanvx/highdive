@@ -24,5 +24,16 @@ A bench command SHALL replay a versioned set of recorded audio clips and screen 
 Continuous integration SHALL fail a change that makes the instant-command path more than 20% slower than its budget on the replay set.
 
 #### Scenario: Regression
-- **WHEN** a change raises the replayed "scroll down" path from 300 ms to 420 ms
+- **WHEN** a change raises the replayed "scroll down" path to 140% of its configured budget
 - **THEN** the CI check fails and names the slower stage
+
+### Requirement: Product release tests
+Release CI SHALL run paced real models through the same action path as live voice, verify actual desktop effects under a headless compositor where supported and exercise native inference on SandyBridge.
+
+#### Scenario: Missing model
+- **WHEN** release replay can only use recorded finals
+- **THEN** the job fails
+
+#### Scenario: Wrong target
+- **WHEN** a portal acknowledges input but only the background window scrolls
+- **THEN** the job fails despite successful injection

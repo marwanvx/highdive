@@ -12,15 +12,13 @@ Measured 2026-12-16 on the i7-2600 (Google-TTS clips, clean audio, optimistic): 
 ## Decisions
 
 - **Moonshine via its C API** (MIT, streaming, Arabic). Whisper kept as an optional engine only. Alternatives: whisper.cpp (2.7 s, weak Arabic here), cloud STT (cost, privacy).
-- **Every model works, the user picks:** all Moonshine models (tiny, small, medium; English and Arabic) and Whisper are selectable in settings, no auto-pick. The pipeline adapts to model speed: when decoding falls behind real time it skips partial updates and decodes only what the final needs, so a slower model costs accuracy-for-time trade-offs the user chose, never a growing backlog.
-- **VAD: earshot** (pure Rust); xruns are non-fatal (DeskDive #1).
+- **Model choice.** Benchmark available models at microphone pace on first run. Recommend using measured accuracy and tail latency. Let users choose any supported model including Whisper. Skip partial updates under load, never audio.
+- **Capture.** Push-to-talk is the default. Optional hands-free requires a trusted activation and rejects playback or uncertain background speech. Earshot uses 21 quiet frames of 16 ms. Count the 336 ms gate, queue and final decode from the scheduled last voiced frame. Mark any gap, overflow, xrun or device switch mid-command incomplete, discard partials and ask for repetition.
 - **Speculative final:** request the final transcript during the end-of-speech pause; discard if speech resumes.
-- **Dialect adapter (conditional):** Moonshine ships LoRA/fine-tune tooling; train a small Egyptian adapter only if keyterms leave Arabic WER above 15% on the owner set. Measure before building.
 - **Keyterms:** feed Moonshine keyterms from installed app names and the instant-command phrase list (EN + Egyptian/MSA Arabic).
 - **Language auto mode:** run the language picked last; switch when the other model's partial is clearly better (measure; may stay manual in v1).
-- **TTS: Moonshine TTS** (EN/AR) behind a trait; cloud voice when Gemini Live is the engine.
+- **TTS: Moonshine TTS** (EN/AR) behind a trait; cloud voice only after beta with separate consent.
 
 ## Risks / Trade-offs
 
-- [Real microphone audio worse than test clips] → build a 40-phrase recorded test set (owner's voice, EN + Egyptian Arabic) and track WER in CI-free local bench.
-- [Arabic dialect errors] → keyterms first; fine-tune later if WER stays high.
+- Synthetic clips are smoke fixtures. Use consented, speaker-disjoint recordings across English accents, Egyptian, Levantine, Gulf and MSA Arabic, code-switching, speech impairments, cheap and Bluetooth microphones, quiet and noisy rooms. Publish WER, command accuracy, paced p50/p95 by hardware, model and language, and coverage limits. Keep training outside v1.

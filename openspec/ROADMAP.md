@@ -1,17 +1,25 @@
-# Roadmap (v1, Linux)
+# Linux roadmap
 
-Order matters: each milestone widens a path that already works end to end.
+Each change extends the same voice-to-action path. The table orders integration.
+Build the accessible controls in jarvis-ui and the setup and recovery pieces of linux-release alongside their consumers. Both are required for beta.
 
-| # | Change | Outcome |
+| # | Change | Acceptance focus |
 |---|---|---|
-| 1 | walking-skeleton | Say "scroll down" → page scrolls on GNOME Wayland in <400 ms; timeline, bench, CI budgets |
-| 2 | linux-desktop-io | Full capture + input on GNOME/KDE (portal) and X11; overlay masked; own input never mistaken for the user |
-| 3 | voice-input | English + Arabic local speech, speculative final, keyterms, optional spoken replies |
-| 4 | instant-commands | ~80 EN/AR commands with no model; safe system actions; "open X" with web fallback |
-| 5 | screen-understanding | Named elements with exact screen positions (accessibility + extension geometry); click by name; numbered marks for the model |
-| 6 | agent-loop | ChatGPT subscription via Codex by default (no API key); other engines optional; 30-task suite picks the model; warm start, streamed actions, verification, real-takeover safety, spend cap |
-| 7 | skill-memory | Verified tasks replay locally next time; model only when the screen differs |
-| 8 | jarvis-ui | Qt orb bar, subtitles, target preview, Arabic RTL settings, GNOME extension |
-| 9 | linux-release | Signed AppImage/tarball, wizard, resumable downloads, safe updates |
+| 1 | walking-skeleton | Focused GNOME scroll, paced release CI, timeline and native inference on SandyBridge |
+| 2 | linux-desktop-io | Probe GNOME/KDE Wayland and X11 capabilities, verify capture and input across displays and apps |
+| 3 | action-safety | Gate every effect, test hostile screens, stop independently and fail closed on lost supervision |
+| 4 | voice-input | Local English and Arabic, push-to-talk, model recommendation and diverse speaker tests |
+| 5 | instant-commands | Hybrid routing for ~80 built-ins, measured abstention and approved aliases |
+| 6 | screen-understanding | Accessible names, numbered targets and scoped visual fallback |
+| 7 | agent-loop | Optional ChatGPT plan or BYOK, verified streamed actions, 30-task comparison and spend cap |
 
-Later: wlroots backend (v1.1), Windows and macOS (v2), MCP server for other agents.
+## Public beta cut line
+
+Ship only after the above gates, accessible UI, local-only wizard, signed recovery and published Linux matrix pass. Voice and built-ins require no account. Publish measured coverage and unsupported combinations.
+
+## After beta
+
+- skill-memory adds opt-in local workflow replay.
+- agent-loop adds realtime engines including Gemini Live under the same sharing policy.
+- jarvis-ui adds elaborate orb animation and adaptive effects.
+- Follow with wlroots support in v1.1 and Windows and macOS in v2. Any future MCP server for external clients must use the same execution policy.

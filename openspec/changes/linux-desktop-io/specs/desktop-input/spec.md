@@ -18,11 +18,11 @@ The assistant SHALL move the pointer to a screen position, click (left, right, d
 - **THEN** the field contains exactly that sentence
 
 ### Requirement: Works in every application
-Every action SHALL work the same in native Wayland and XWayland applications built with any toolkit (Chromium/Electron, Firefox, GTK, Qt, terminals, office suites), and SHALL be verified against that matrix automatically.
+Navigation SHALL be verified by observable movement in the intended view across native Wayland and XWayland Chromium/Electron, Firefox, GTK, Qt, terminals and office suites.
 
 #### Scenario: Chrome
 - **WHEN** the agent scrolls down over a page in Google Chrome
-- **THEN** the page scrolls by the same amount as in Firefox and GTK apps
+- **THEN** the intended scrollable region advances and unrelated views stay put
 
 ### Requirement: Correct position under scaling
 Actions SHALL land on the intended position on displays with fractional scaling and on multi-monitor layouts including negative coordinates.
@@ -32,8 +32,26 @@ Actions SHALL land on the intended position on displays with fractional scaling 
 - **THEN** the click lands within 3 logical pixels of the centre
 
 ### Requirement: Own input is distinguishable
-The assistant SHALL distinguish its own synthetic input from input made by the user.
+The backend SHALL report whether it can reliably distinguish physical and synthetic input.
 
 #### Scenario: Assistant presses Enter
-- **WHEN** the assistant itself presses Enter
+- **WHEN** the assistant itself presses Enter on a proven backend
 - **THEN** takeover detection does not treat it as the user taking control
+
+### Requirement: Consistent coordinates
+Input and capture SHALL share invertible per-stream transforms for mixed scales, signed origins, rotation, cropping, XWayland and multiple monitors. Geometry changes SHALL invalidate targets.
+
+#### Scenario: Monitor unplugged
+- **WHEN** hotplug changes the layout between marking and clicking
+- **THEN** the old click is refused and positions are rebuilt
+
+### Requirement: Layout-aware input
+Shortcuts and text SHALL be tested separately on AZERTY, QWERTZ, Arabic, dead keys and IME. Sensitive text SHALL never use clipboard fallback.
+
+#### Scenario: Layout changes
+- **WHEN** sensitive characters cannot be entered under the new layout
+- **THEN** input pauses without touching the clipboard
+
+#### Scenario: Concurrent copy
+- **WHEN** a user copies during ordinary paste fallback
+- **THEN** the new clipboard value survives

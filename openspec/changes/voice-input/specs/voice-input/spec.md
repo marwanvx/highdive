@@ -7,7 +7,7 @@ Turns what the user says in English or Arabic into text requests on the user's o
 ## ADDED Requirements
 
 ### Requirement: Local transcription
-Speech SHALL be transcribed on the user's computer; audio SHALL NOT leave the computer unless the user selects a cloud voice engine.
+Speech SHALL be transcribed on the user's computer; audio SHALL NOT leave the computer unless the user explicitly consents to post-beta cloud audio after routing.
 
 #### Scenario: Default engine
 - **WHEN** the user speaks a request with default settings
@@ -20,13 +20,6 @@ The assistant SHALL recognise requests in English and in Arabic, including Egypt
 - **WHEN** the user says "افتح يوتيوب"
 - **THEN** the request text is "افتح يوتيوب"
 
-### Requirement: Fast end of request
-For a spoken command up to 4 seconds long, the final text SHALL be ready within 300 ms after the user stops speaking on an Intel i7-2600.
-
-#### Scenario: Short command on old CPU
-- **WHEN** the user says "scroll down" on the reference i7-2600 machine
-- **THEN** the final transcript is available within 300 ms after the end of speech
-
 ### Requirement: Silence is not sent
 The assistant SHALL NOT start a model request or send anything while only silence or background noise is detected.
 
@@ -35,8 +28,29 @@ The assistant SHALL NOT start a model request or send anything while only silenc
 - **THEN** no request is made and no paid usage is consumed
 
 ### Requirement: Mishearing is recoverable
-When a transcript matches no built-in command and confidence is low, the assistant SHALL show what it heard and SHALL NOT act until the user confirms or repeats.
+When transcript confidence is low, the assistant SHALL show what it heard and SHALL NOT act until the user confirms or repeats.
 
 #### Scenario: Low confidence
 - **WHEN** the transcript confidence is below the threshold
 - **THEN** the bar shows the heard text with a retry hint and no action runs
+
+### Requirement: Complete intentional speech
+Push-to-talk SHALL be the default with optional hands-free. Playback and background voices SHALL NOT authorize actions. Any dropped frames SHALL invalidate the utterance.
+
+#### Scenario: Lost negation
+- **WHEN** a microphone frame drops during “do not send”
+- **THEN** no partial or final request is dispatched and the assistant asks for repetition
+
+### Requirement: Measured model recommendation
+First run SHALL recommend a model from paced measurements while allowing any supported model. Benchmarks SHALL include the full silence gate, backlog and final decode.
+
+#### Scenario: Reference gate
+- **WHEN** the decoder finishes during 21 quiet frames of 16 ms
+- **THEN** reported speech-end latency includes at least 336 ms
+
+### Requirement: Speaker diversity
+Release evaluation SHALL use held-out speakers across English accents, Egyptian, Levantine, Gulf and MSA Arabic and code-switching.
+
+#### Scenario: Noisy microphone
+- **WHEN** the set is run with noise, inexpensive and Bluetooth mics
+- **THEN** published results include recognition accuracy and paced p50/p95 by model, language and hardware

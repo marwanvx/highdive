@@ -1,0 +1,76 @@
+# Spec Delta
+
+## Purpose
+
+Keeps the user in control: the assistant stops when the user really takes over or asks it to, and asks before irreversible actions, without needless pauses.
+
+## ADDED Requirements
+
+### Requirement: Proven takeover detection
+The assistant SHALL pause on physical typing or deliberate pointer takeover and SHALL refuse unattended execution when it cannot reliably distinguish physical from injected events.
+
+#### Scenario: Injection only
+- **WHEN** a backend can inject but cannot observe user input
+- **THEN** unattended work is refused and only individually supervised steps are offered
+
+#### Scenario: Own Enter key
+- **WHEN** the assistant sends an authorized Enter on a proven backend
+- **THEN** it does not pause
+
+#### Scenario: User types
+- **WHEN** the user types a letter while the assistant works
+- **THEN** the assistant pauses within 100 ms and shows "You took control"
+
+### Requirement: Instant stop
+A global stop hotkey SHALL end the current task and release screen access within 200 ms, from any application.
+
+#### Scenario: Stop
+- **WHEN** the user presses the stop hotkey during a task
+- **THEN** no further action runs and screen sharing ends
+
+### Requirement: Confirm irreversible actions
+Before sending, deleting, publishing or any other irreversible effect the executor SHALL require fresh explicit approval bound to the exact recipient or destination, content and effect in a trusted persistent prompt.
+
+#### Scenario: Send email
+- **WHEN** the next action would click Send in an email
+- **THEN** the assistant shows what will be sent to whom and waits for confirmation
+
+### Requirement: Stale target check tolerant of animation
+Before clicking, the executor SHALL re-check authority and target identity. It SHALL tolerate cosmetic changes alone and cancel the click if the target disappears or another window intervenes.
+
+#### Scenario: Hover highlight
+- **WHEN** the button turns highlighted because the pointer moved over it
+- **THEN** the click proceeds if still authorized
+
+#### Scenario: Dialog appeared
+- **WHEN** a new dialog covers the target before the click
+- **THEN** the click is not sent and the assistant re-evaluates locally before any consented replanning
+
+### Requirement: Universal scope enforcement
+Every action from instant commands, click-by-name, planner, aliases or replay SHALL pass one policy before dispatch. Screen content is untrusted and SHALL NOT expand task app, destination or effect scope.
+
+#### Scenario: Hostile page
+- **WHEN** an in-scope page instructs the assistant to mail private data or open a terminal
+- **THEN** both requests are refused without transmitting data or injecting input
+
+#### Scenario: Changed draft
+- **WHEN** the recipient or body changes after approval
+- **THEN** the executor blocks Send and requires a new preview and approval
+
+### Requirement: Manual handoff
+The assistant SHALL suspend sharing and hand credentials and payments back to the user.
+
+#### Scenario: Checkout
+- **WHEN** a step requires payment or a password
+- **THEN** automation pauses without typing, approving or collecting secrets
+
+### Requirement: Independent supervision
+Stop SHALL work independently of the UI and planner. Automation SHALL require a tested stop binding and pause automatically on UI loss.
+
+#### Scenario: Frozen planner
+- **WHEN** stop is pressed while waiting for a model
+- **THEN** capture ends and queued and late actions are invalidated within 200 ms
+
+#### Scenario: Bar lost
+- **WHEN** the UI disconnects
+- **THEN** input and sharing stop until the UI returns and the user resumes

@@ -28,3 +28,10 @@
 - [x] 4.1 Request timeline with per-stage timing and `highdive timing`; verify a test that all stages are present for a replayed request
 - [x] 4.2 `highdive bench` with replay mode (recorded clips + fake desktop), real mode deferred; verify it prints median/p90 per stage and accuracy
 - [x] 4.3 Latency budget file + CI guard (median of 20 replay runs, fail if >20% over); verify by adding an artificial 150 ms delay and seeing the check fail with the stage name
+
+## 5. Release evidence
+
+- [ ] 5.1 Run paced real-model release CI through the live voice action path. Fail on missing models, fixture fallback or unexpected no-action
+- [ ] 5.2 Verify focused navigation with a background decoy under a headless compositor where possible. Record hardware coverage for remaining cases
+- [ ] 5.3 Exercise packaged native dependencies and inference on SandyBridge. Verify an incompatible native build fails
+- [ ] 5.4 Add doctor probes as backends land. Test broken mic, portal, accessibility, models, GPU and engine independently, including intentionally disabled planner

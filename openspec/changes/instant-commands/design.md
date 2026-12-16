@@ -11,13 +11,13 @@ Research ranked local commands as the top latency technique (Opensky 266 ms, Fre
 
 ## Decisions
 
-- **Route by meaning, three tiers.** (1) Local meaning matcher: multilingual static sentence embeddings (Model2Vec-style, pure Rust, no AVX2 needed, ~1 ms per request) compare the request to example phrasings of each built-in action; slots (numbers, app/site names) extracted after the match. (2) Confidence threshold + margin over the second-best action; below it, (3) the AI planner gets the request with the same actions as tools, so any phrasing works either way. Fixed phrase lists alone were rejected: users don't speak in fixed commands.
-- **Learning:** a planner result that is exactly one built-in action adds the request text as a local example for that action (user-removable). The matcher gets faster to "instant" for each user's own words.
-- **Thresholds set from data:** a paraphrase set (≥300 EN + ≥300 AR incl. Egyptian, plus negative requests that must go to the planner) measures matcher precision; precision ≥99% at the chosen threshold, since a wrong instant action is worse than a 1-2 s planner call.
+- **Grammar first.** Handle stop, cancel, numbers and explicit commands deterministically with whole-utterance checks. Reject negated, quoted or background commands. Extract and validate arguments separately. Repeat and adjust must recheck scope and policy.
+- **Compare before choosing.** Use identical recordings, transcripts, permitted context and scripted effect checks for static multilingual embeddings, Moonshine intent and a planner-only baseline. Use consented fixtures. Split by speaker before tuning thresholds and margins. Freeze thresholds on development data and evaluate once on unseen speakers. Use the winning eligible matcher only for reversible paraphrases with validated slots and sufficient confidence and margin. Keep grammar and optional planner fallback if neither matcher meets predeclared risk limits. Run the planner baseline in the evaluation harness before enabling semantic routing.
+- **Score per language and risk class.** Report sample sizes, false executions per 1,000 inputs (wrong action, argument or unauthorized effect), coverage of valid commands, exact argument accuracy among attempted commands, abstention rate over all inputs, latency and cost. Bootstrap 95% confidence intervals by speaker. Flag sparse strata.
+- **Aliases.** Off by default. Allow an authored phrase template with empty slots, approved for one app ID and action. Never copy a planner result, transcript or screen label. List and delete locally. Recheck arguments and policy on every use.
 - **Direct actions via desktop APIs:** `.desktop` entries (XDG) for apps, `xdg-open` for URLs/files, PipeWire/wpctl or MPRIS D-Bus for volume/media, portal or keyboard for windows.
 - **Same functions exposed as planner tools,** so the model can call "open_url" instead of clicking the address bar.
 
 ## Risks / Trade-offs
 
-- [False matches act wrongly] → high-precision threshold measured on the paraphrase set, negatives included; ambiguous → planner.
-- [Arabic dialect coverage] → phrase list grown from the owner's 40-phrase test set and issue reports.
+- Ambiguous requests need clarification. Route complex tasks only to an enabled planner with consent. Never treat refusal as permission to try a different path.
