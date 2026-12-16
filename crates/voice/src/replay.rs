@@ -132,11 +132,14 @@ fn live_gate_runs_ahead_of_stalled_decoder() {
         .collect::<Vec<_>>();
     let frames = audio.as_chunks::<{ super::FRAME_SIZE }>().0;
     let (done, wait) = mpsc::channel();
-    let input = frames.iter().map(|f| Ok(*f)).chain(std::iter::from_fn(|| {
-        done.send(()).unwrap();
-        None
-    }));
-    super::pipeline(input, super::Mode::Live, move |rx| {
+    let input = frames
+        .iter()
+        .map(|f| Ok(super::Input::Frame(*f)))
+        .chain(std::iter::from_fn(|| {
+            done.send(()).unwrap();
+            None
+        }));
+    super::pipeline(input, super::Mode::Live, false, move |rx| {
         wait.recv_timeout(Duration::from_secs(3))?;
         // Returning at the first pause can disconnect the producer before it sends EOF.
         let mut saw_pause = false;
@@ -147,23 +150,6 @@ fn live_gate_runs_ahead_of_stalled_decoder() {
         Ok(())
     })
     .unwrap();
-
-    let (guard, dropped) = mpsc::channel::<()>();
-    let input = frames.iter().cycle().take(frames.len() * 3).map(move |f| {
-        let _keep_alive = &guard;
-        Ok(*f)
-    });
-    let err = super::pipeline(input, super::Mode::Live, move |rx| {
-        // The iterator must drop on overflow even if the decoder never reads.
-        assert_eq!(
-            dropped.recv_timeout(Duration::from_secs(3)),
-            Err(mpsc::RecvTimeoutError::Disconnected)
-        );
-        assert!(rx.into_iter().all(|packet| packet.is_some()));
-        Ok(())
-    })
-    .unwrap_err();
-    assert_eq!(err.to_string(), "voice decoder overloaded");
 }
 
 #[test]
@@ -173,16 +159,23 @@ fn paced_endpoint_excludes_silence_even_when_producer_is_late() {
     let mut gate = super::Gate::default();
     let end = super::wav_frames(wav)
         .unwrap()
-        .position(|frame| gate.push(frame.unwrap()) == Some(super::Event::EndOfSpeech))
+        .position(|input| {
+            matches!(input.unwrap(), super::Input::Frame(f) if gate.push(f) == Some(super::Event::EndOfSpeech))
+        })
         .unwrap();
     let start = Instant::now() - Duration::from_secs(10);
     let mut endpoints = Vec::new();
-    super::produce(super::wav_frames(wav).unwrap(), Some(start), |packet| {
-        if packet.quiet == super::PAUSE {
-            endpoints.push(packet.speech_end);
-        }
-        Ok(())
-    })
+    super::produce(
+        super::wav_frames(wav).unwrap(),
+        Some(start),
+        false,
+        |packet| {
+            if packet.quiet == super::PAUSE {
+                endpoints.push(packet.speech_end);
+            }
+            Ok(())
+        },
+    )
     .unwrap();
     assert_eq!(
         endpoints,
@@ -362,6 +355,7 @@ fn overdue_audio_reaches_one_final_without_partial_work() {
             speech_end: end,
             frame: [n as f32; super::FRAME_SIZE],
             quiet: n.saturating_sub(63),
+            gap: false,
         }))
         .unwrap();
     }

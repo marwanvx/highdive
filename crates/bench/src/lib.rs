@@ -244,6 +244,7 @@ mod tests {
             Final {
                 text: "Scroll up.".into(),
                 speech_end: std::time::Instant::now(),
+                incomplete: false,
                 latency: Duration::ZERO,
             },
             &ENGLISH[0],

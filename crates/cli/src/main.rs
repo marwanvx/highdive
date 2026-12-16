@@ -7,12 +7,39 @@ use highdive_core::{
 };
 use std::{env, process::ExitCode};
 
-fn recognizer() -> highdive_voice::Result<highdive_voice::Recognizer> {
+/// The engine and the push-to-talk shortcut from the config (`None`: hands-free).
+fn recognizer() -> highdive_voice::Result<(highdive_voice::Recognizer, Option<String>)> {
     #[cfg(target_os = "linux")]
-    let (language, model) = highdive_core::voice_settings()?;
+    let settings = highdive_core::voice_settings()?;
+    #[cfg(target_os = "linux")]
+    let (language, model, hotkey) = (settings.language, settings.model, settings.talk_hotkey);
     #[cfg(not(target_os = "linux"))]
-    let (language, model) = (String::from("en"), String::from("medium"));
-    highdive_voice::Recognizer::configured(&language, &model)
+    let (language, model, hotkey) = (String::from("en"), String::from("medium"), None);
+    Ok((
+        highdive_voice::Recognizer::configured(&language, &model)?,
+        hotkey,
+    ))
+}
+
+/// Bind the push-to-talk key. The desktop may refuse it, so fail before listening.
+fn talk_keys(
+    hotkey: Option<String>,
+) -> highdive_voice::Result<Option<std::sync::mpsc::Receiver<bool>>> {
+    #[cfg(target_os = "linux")]
+    if let Some(shortcut) = hotkey {
+        return highdive_desktop::hotkey::push_to_talk(
+            highdive_desktop::hotkey::PortalHotkey::new(),
+            shortcut,
+        )
+        .map(Some)
+        .map_err(|err| {
+            format!("push-to-talk key unavailable ({err}); set voice_activation = \"hands-free\"")
+                .into()
+        });
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = hotkey;
+    Ok(None)
 }
 
 fn main() -> ExitCode {
@@ -61,15 +88,19 @@ fn main() -> ExitCode {
             commands::run(rest.first().map(std::path::Path::new))
         }
         [debug, cmd] if debug == "debug" && cmd == "listen" => {
-            recognizer().and_then(|mut engine| {
-                engine.listen(|r| {
-                    println!("{}", r.text);
+            recognizer().and_then(|(mut engine, hotkey)| {
+                engine.listen(talk_keys(hotkey)?, |r| {
+                    if r.incomplete {
+                        println!("(audio lost, please repeat)");
+                    } else {
+                        println!("{}", r.text);
+                    }
                     Ok(())
                 })
             })
         }
         [debug, cmd, path] if debug == "debug" && cmd == "transcribe" => {
-            recognizer().and_then(|mut engine| {
+            recognizer().and_then(|(mut engine, _)| {
                 for result in engine.transcribe(path.as_ref())? {
                     println!("{}", result.text);
                     eprintln!("final decode {:.2?}", result.latency);

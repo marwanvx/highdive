@@ -1,0 +1,241 @@
+//! Fault injection through the production gate and queue with a fake decoder.
+use super::*;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, AtomicUsize, Ordering},
+};
+
+const SPEECH: &[u8] = include_bytes!("../tests/fixtures/en0.wav");
+
+struct Fake(Arc<AtomicUsize>);
+struct FakeStream(Arc<AtomicUsize>);
+
+impl Engine for Fake {
+    fn begin(&mut self) -> Result<Box<dyn Utterance + '_>> {
+        Ok(Box::new(FakeStream(self.0.clone())))
+    }
+}
+
+impl Utterance for FakeStream {
+    fn feed(&mut self, _: &[f32]) -> Result<()> {
+        Ok(())
+    }
+    fn update(&mut self) -> Result<()> {
+        Ok(())
+    }
+    fn finish(self: Box<Self>) -> Result<String> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        Ok("scroll down".into())
+    }
+}
+
+fn fake() -> (Recognizer, Arc<AtomicUsize>) {
+    let finished = Arc::new(AtomicUsize::new(0));
+    let engine = Recognizer {
+        primary: Box::new(Fake(finished.clone())),
+        alternate: None,
+        prefer_arabic: false,
+        decode_cost: None,
+    };
+    (engine, finished)
+}
+
+fn speech() -> Vec<Input> {
+    wav_frames(SPEECH).unwrap().map(Result::unwrap).collect()
+}
+
+fn quiet(frames: usize) -> Vec<Input> {
+    (0..frames)
+        .map(|_| Input::Frame([0.; FRAME_SIZE]))
+        .collect()
+}
+
+/// Index of the frame where the gate declares speech.
+fn onset(inputs: &[Input]) -> usize {
+    let mut gate = Gate::default();
+    inputs
+        .iter()
+        .position(|input| match input {
+            Input::Frame(frame) => gate.push(*frame) == Some(Event::Onset),
+            _ => false,
+        })
+        .expect("fixture has speech")
+}
+
+/// One utterance, optionally losing audio eight frames after speech starts.
+fn utterance(push_to_talk: bool, gap: bool) -> Vec<Input> {
+    let mut audio = speech();
+    if gap {
+        audio.insert(onset(&audio) + 8, Input::Gap);
+    }
+    if push_to_talk {
+        [vec![Input::Key(true)], audio, vec![Input::Key(false)]].concat()
+    } else {
+        [audio, quiet(PAUSE + 2)].concat()
+    }
+}
+
+fn finals(engine: &mut Recognizer, inputs: Vec<Input>, push_to_talk: bool) -> Vec<Final> {
+    let mut out = Vec::new();
+    engine
+        .run(
+            inputs.into_iter().map(Ok),
+            Mode::Offline,
+            push_to_talk,
+            |f| {
+                out.push(f);
+                Ok(())
+            },
+        )
+        .unwrap();
+    out
+}
+
+#[test]
+fn clean_utterance_is_one_final_in_both_modes() {
+    for push_to_talk in [false, true] {
+        let (mut engine, finished) = fake();
+        let out = finals(&mut engine, utterance(push_to_talk, false), push_to_talk);
+        assert_eq!(out.len(), 1, "push_to_talk={push_to_talk}");
+        assert!(!out[0].incomplete && out[0].text == "scroll down");
+        assert_eq!(finished.load(Ordering::SeqCst), 1);
+    }
+}
+
+#[test]
+fn lost_audio_mid_command_is_incomplete_then_recovers() {
+    for push_to_talk in [false, true] {
+        let (mut engine, finished) = fake();
+        let inputs = [
+            utterance(push_to_talk, true),
+            quiet(5),
+            utterance(push_to_talk, false),
+        ]
+        .concat();
+        let out = finals(&mut engine, inputs, push_to_talk);
+        assert_eq!(out.len(), 2, "push_to_talk={push_to_talk}");
+        // Zero actions: the damaged one carries no text and was never decoded.
+        assert!(out[0].incomplete && out[0].text.is_empty());
+        assert!(!out[1].incomplete && out[1].text == "scroll down");
+        assert_eq!(finished.load(Ordering::SeqCst), 1);
+    }
+}
+
+#[test]
+fn gap_between_utterances_costs_nothing() {
+    let (mut engine, _) = fake();
+    let inputs = [
+        quiet(4),
+        vec![Input::Gap],
+        quiet(4),
+        utterance(false, false),
+    ]
+    .concat();
+    let out = finals(&mut engine, inputs, false);
+    assert!(out.len() == 1 && !out[0].incomplete);
+}
+
+#[test]
+fn speech_without_the_talk_key_is_ignored() {
+    // Playback and background voices never open a push-to-talk utterance.
+    let (mut engine, finished) = fake();
+    let out = finals(&mut engine, [speech(), quiet(PAUSE + 2)].concat(), true);
+    assert!(out.is_empty());
+    let late = [speech(), vec![Input::Key(true), Input::Key(false)]].concat();
+    assert!(finals(&mut engine, late, true).is_empty());
+    assert_eq!(finished.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn held_key_ignores_a_pause_inside_the_command() {
+    let (mut engine, _) = fake();
+    let mut audio = speech();
+    let at = onset(&audio) + 20;
+    audio.splice(at..at, quiet(PAUSE * 3));
+    let out = finals(
+        &mut engine,
+        [vec![Input::Key(true)], audio, vec![Input::Key(false)]].concat(),
+        true,
+    );
+    assert_eq!(out.len(), 1, "one hold is one utterance");
+}
+
+/// One unbroken utterance of `frames` voiced frames, longer than the decoder queue.
+fn long_utterance(frames: usize) -> Vec<Input> {
+    let audio = speech();
+    let start = onset(&audio);
+    let mut gate = Gate::default();
+    let end = audio
+        .iter()
+        .position(
+            |input| matches!(input, Input::Frame(f) if gate.push(*f) == Some(Event::EndOfSpeech)),
+        )
+        .unwrap()
+        - PAUSE;
+    audio[start..=end]
+        .iter()
+        .cycle()
+        .take(frames)
+        .cloned()
+        .collect()
+}
+
+/// Withhold the decoder until the producer has filled the queue, then keep producing.
+fn stalled(
+    first: Vec<Input>,
+    rest: Vec<Input>,
+    produced: &AtomicBool,
+) -> impl Iterator<Item = Result<Input>> {
+    first.into_iter().map(Ok).chain(
+        std::iter::once_with(|| {
+            produced.store(true, Ordering::SeqCst);
+            thread::sleep(Duration::from_millis(200));
+        })
+        .flat_map(move |_| rest.clone().into_iter().map(Ok)),
+    )
+}
+
+fn wait_for(produced: &AtomicBool) {
+    while !produced.load(Ordering::SeqCst) {
+        thread::sleep(Duration::from_millis(1));
+    }
+}
+
+#[test]
+fn queue_overflow_tells_the_decoder_frames_were_lost() {
+    let produced = AtomicBool::new(false);
+    let inputs = stalled(long_utterance(400), quiet(PAUSE + 2), &produced);
+    let mut gaps = Vec::new();
+    pipeline(inputs, Mode::Live, false, |rx| {
+        wait_for(&produced);
+        gaps.extend(rx.into_iter().flatten().map(|p| p.gap));
+        Ok(())
+    })
+    .unwrap();
+    assert!(
+        gaps.contains(&true),
+        "decoder must learn that frames were lost"
+    );
+}
+
+#[test]
+fn overflow_spoils_one_command_and_listening_goes_on() {
+    // A slow decoder used to end the session; now only the overrun command is lost.
+    let produced = AtomicBool::new(false);
+    let rest = [quiet(PAUSE + 2), utterance(false, false)].concat();
+    let inputs = stalled(long_utterance(400), rest, &produced);
+    let (mut engine, finished) = fake();
+    let mut out = Vec::new();
+    pipeline(inputs, Mode::Live, false, |rx| {
+        wait_for(&produced);
+        engine.decode(rx, false, |f| {
+            out.push(f);
+            Ok(())
+        })
+    })
+    .unwrap();
+    assert_eq!(out.len(), 2);
+    assert!(out[0].incomplete && out[0].text.is_empty());
+    assert!(!out[1].incomplete && out[1].text == "scroll down");
+    assert_eq!(finished.load(Ordering::SeqCst), 1);
+}

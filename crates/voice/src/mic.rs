@@ -1,41 +1,90 @@
-use super::{FRAME_SIZE, Final, Frame, Recognizer, Result};
+use super::{FRAME_SIZE, Final, Frame, Input, Mode, Recognizer, Result};
 use cpal::{
     ErrorKind, SampleFormat,
     traits::{DeviceTrait, HostTrait, StreamTrait},
 };
-use std::sync::mpsc::{SyncSender, sync_channel};
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc::{Receiver, SyncSender, sync_channel},
+    },
+    thread,
+};
+
+type Item = std::result::Result<Input, cpal::Error>;
 
 impl Recognizer {
-    pub fn listen(&mut self, emit: impl FnMut(Final) -> Result<()> + Send) -> Result<()> {
+    /// Push-to-talk when `keys` is given (true = key down), hands-free otherwise.
+    pub fn listen(
+        &mut self,
+        keys: Option<Receiver<bool>>,
+        emit: impl FnMut(Final) -> Result<()> + Send,
+    ) -> Result<()> {
         let device = cpal::default_host()
             .default_input_device()
             .ok_or("no default microphone")?;
         let config = device.default_input_config()?;
         let (tx, rx) = sync_channel(64);
+        let push_to_talk = keys.is_some();
+        if let Some(keys) = keys {
+            let tx = tx.clone();
+            thread::spawn(move || {
+                for down in keys {
+                    if tx.send(Ok(Input::Key(down))).is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+        let hiccup = Arc::new(AtomicBool::new(false));
         let stream = match config.sample_format() {
-            SampleFormat::F32 => capture::<f32>(&device, config, tx),
-            SampleFormat::I16 => capture::<i16>(&device, config, tx),
-            SampleFormat::I32 => capture::<i32>(&device, config, tx),
-            SampleFormat::U16 => capture::<u16>(&device, config, tx),
+            SampleFormat::F32 => capture::<f32>(&device, config, tx, hiccup),
+            SampleFormat::I16 => capture::<i16>(&device, config, tx, hiccup),
+            SampleFormat::I32 => capture::<i32>(&device, config, tx, hiccup),
+            SampleFormat::U16 => capture::<u16>(&device, config, tx, hiccup),
             format => return Err(format!("unsupported microphone format {format}").into()),
         }?;
         stream.play()?;
         self.run(
             rx.into_iter().map(|item| item.map_err(Into::into)),
-            super::Mode::Live,
+            Mode::Live,
+            push_to_talk,
             emit,
         )
     }
 }
 
+/// Errors the stream survives.
 fn recoverable(kind: ErrorKind) -> bool {
-    matches!(kind, ErrorKind::Xrun | ErrorKind::RealtimeDenied)
+    matches!(
+        kind,
+        ErrorKind::Xrun | ErrorKind::RealtimeDenied | ErrorKind::DeviceChanged
+    )
+}
+
+/// Errors after which samples are missing: the utterance in flight is spoiled.
+fn loses_audio(kind: ErrorKind) -> bool {
+    matches!(kind, ErrorKind::Xrun | ErrorKind::DeviceChanged)
+}
+
+/// Queue a frame behind a Gap marker when an earlier one was lost, so the
+/// marker sits exactly where the audio is missing. Never blocks the audio thread.
+fn deliver(tx: &SyncSender<Item>, lost: &mut bool, frame: Frame) {
+    if *lost {
+        if tx.try_send(Ok(Input::Gap)).is_err() {
+            return;
+        }
+        *lost = false;
+    }
+    *lost = tx.try_send(Ok(Input::Frame(frame))).is_err();
 }
 
 fn capture<T: cpal::SizedSample>(
     device: &cpal::Device,
     config: cpal::SupportedStreamConfig,
-    tx: SyncSender<std::result::Result<Frame, cpal::Error>>,
+    tx: SyncSender<Item>,
+    hiccup: Arc<AtomicBool>,
 ) -> Result<cpal::Stream>
 where
     f32: cpal::FromSample<T>,
@@ -46,14 +95,17 @@ where
         return Err("microphone needs at least 16 kHz".into());
     }
     let errors = tx.clone();
+    let signal = hiccup.clone();
     let mut frame = [0.; FRAME_SIZE];
     let mut index = 0;
     let mut phase = 0;
     let mut sum = 0.;
     let mut count = 0;
+    let mut lost = false;
     Ok(device.build_input_stream(
         config.into(),
         move |data: &[T], _| {
+            lost |= hiccup.swap(false, Ordering::Relaxed);
             // Average interleaved channels and samples over each 16 kHz interval.
             // Keep fractional phase across callbacks for rates such as 44.1 kHz.
             for samples in data.chunks_exact(channels) {
@@ -69,14 +121,16 @@ where
                     count = 0;
                     index += 1;
                     if index == FRAME_SIZE {
-                        // Drop on overload instead of blocking the audio thread on inference.
-                        let _ = tx.try_send(Ok(frame));
+                        deliver(&tx, &mut lost, frame);
                         index = 0;
                     }
                 }
             }
         },
         move |err| {
+            if loses_audio(err.kind()) {
+                signal.store(true, Ordering::Relaxed);
+            }
             if !recoverable(err.kind()) {
                 let _ = errors.send(Err(err));
             }
@@ -86,7 +140,33 @@ where
 }
 
 #[test]
-fn xrun_is_nonfatal() {
-    assert!(recoverable(ErrorKind::Xrun));
+fn xrun_and_route_change_are_nonfatal_but_spoil_the_utterance() {
+    for kind in [ErrorKind::Xrun, ErrorKind::DeviceChanged] {
+        assert!(recoverable(kind) && loses_audio(kind));
+    }
+    assert!(recoverable(ErrorKind::RealtimeDenied) && !loses_audio(ErrorKind::RealtimeDenied));
     assert!(!recoverable(ErrorKind::DeviceNotAvailable));
+}
+
+#[test]
+fn dropped_frame_leaves_a_marker_where_audio_is_missing() {
+    let (tx, rx) = sync_channel(2);
+    let mut lost = false;
+    for n in 1..=3 {
+        deliver(&tx, &mut lost, [n as f32; FRAME_SIZE]);
+    }
+    assert!(lost);
+    let mut seen = Vec::new();
+    seen.extend(rx.try_iter());
+    deliver(&tx, &mut lost, [4.; FRAME_SIZE]);
+    seen.extend(rx.try_iter());
+    let shape: Vec<_> = seen
+        .iter()
+        .map(|i| match i {
+            Ok(Input::Frame(f)) => f[0] as i32,
+            Ok(Input::Gap) => 0,
+            _ => -1,
+        })
+        .collect();
+    assert_eq!(shape, [1, 2, 0, 4]);
 }

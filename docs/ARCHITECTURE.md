@@ -49,6 +49,8 @@ speech processing (`highdive-voice`), and benchmarks (`highdive-bench`).
 ```toml
 language = "auto" # en, ar or auto
 voice_model = "medium" # tiny, small, medium or whisper
+voice_activation = "push-to-talk" # or hands-free
+talk_hotkey = "Ctrl+Alt+Space" # non-empty, push-to-talk only
 engine = "codex" # non-empty
 stop_hotkey = "Ctrl+Alt+Esc" # non-empty
 diagnostics = false
@@ -81,7 +83,9 @@ extension in jarvis-ui will handle native placement.
 The UI sends `{"command":"subscribe"}` and gets the running reply followed by
 live events. A voice producer opens `{"command":"listen"}` on a separate socket,
 then sends one line like `{"event":"heard","text":"Scroll down.","done":true}`
-after routing each final. Success requires portal acknowledgement. The daemon
+after routing each final. When nothing may act, it sends `{"event":"retry","text":""}`
+instead (empty text: audio was lost mid-command; otherwise the text that was heard)
+and the bar asks the user to say it again. Success requires portal acknowledgement. The daemon
 forwards results to current subscribers only, sends `{"event":"listening"}`
 while a session is active (including to new subscribers), and emits
 `{"event":"idle"}` on the last producer disconnect. Streams can wait indefinitely
@@ -148,9 +152,29 @@ still overflow the live queue if another command follows immediately.
 
 Earshot forwards gated frames and up to 16 frames of onset history to a
 scoped decoder thread. Live input uses nonblocking sends to a 128-frame queue
-(2.048 s). Overflow stops listening with an error and drops the unfinished
-utterance. Offline WAV replay can wait for capacity. Only a clean EOF or a
-complete pause commits a final. Moonshine can update every 64 voiced
+(2.048 s). Offline WAV replay can wait for capacity. Only a clean EOF, a
+complete pause or a key release commits a final.
+
+Push-to-talk is the default (`voice_activation`). The microphone is read all the
+time but frames outside a key hold are discarded before the gate, so playback and
+background speech never open an utterance. One hold is one utterance: a pause
+inside it does not split the command, and release finalizes at once. The key comes
+from the XDG GlobalShortcuts portal (`crates/desktop/src/hotkey.rs`, GNOME 48+
+and KDE), behind the `Hotkey` adapter trait, which reports press and release.
+GNOME 50.1 serves the portal (version 1). A live bind asks the owner for a new
+permission, so tests drive the same code with a fake adapter and nothing binds a
+shortcut automatically. If the desktop refuses the shortcut, `debug listen` fails
+with a hint to set `voice_activation = "hands-free"`. Hands-free listens
+continuously through the gate. It is opt-in by config. It does not reject
+playback or background voices, so use it with headphones.
+
+Lost audio spoils the utterance in flight: a frame dropped on a full microphone
+queue, an xrun, a default-device switch (cpal `DeviceChanged`) or a decoder queue
+overflow places a gap marker in the stream. The decoder then discards all partials,
+never decodes the utterance and emits a final with `incomplete = true` and no text.
+The CLI routes it to `retry` and nothing acts. Listening continues. A gap between
+utterances costs only the onset history. A lost device (`DeviceNotAvailable`)
+still stops listening with an error. Moonshine can update every 64 voiced
 frames and at 4, 12 and 20 quiet frames. Paced and live recognition measure
 the first final before attempting speculative updates. Skip a partial when
 a frame is late by 16 ms or twice the estimated decode time would exceed

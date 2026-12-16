@@ -68,6 +68,7 @@ pub struct Moonshine {
 pub(crate) struct Stream<'a> {
     engine: &'a Moonshine,
     id: i32,
+    stopped: bool,
 }
 
 fn english_model(name: &str) -> Result<u32> {
@@ -170,7 +171,11 @@ impl Moonshine {
         let id = self
             .api
             .check(unsafe { (self.api.create)(self.handle, 0) })?;
-        let stream = Stream { engine: self, id };
+        let stream = Stream {
+            engine: self,
+            id,
+            stopped: false,
+        };
         self.api
             .check(unsafe { (self.api.start)(self.handle, id) })?;
         Ok(stream)
@@ -220,6 +225,7 @@ impl Stream<'_> {
     fn final_text(&mut self) -> Result<String> {
         let Moonshine { api, handle } = self.engine;
         api.check(unsafe { (api.stop)(*handle, self.id) })?;
+        self.stopped = true;
         // Copy borrowed strings before freeing or mutating the stream.
         unsafe {
             let result = self
@@ -241,6 +247,10 @@ impl Stream<'_> {
 impl Drop for Stream<'_> {
     fn drop(&mut self) {
         unsafe {
+            // A discarded utterance never reached final_text.
+            if !self.stopped {
+                (self.engine.api.stop)(self.engine.handle, self.id);
+            }
             (self.engine.api.free)(self.engine.handle, self.id);
         }
     }

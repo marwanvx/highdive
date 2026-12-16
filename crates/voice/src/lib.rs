@@ -5,6 +5,8 @@ mod whisper;
 use earshot::{Detector, FRAME_SIZE};
 use moonshine::Moonshine;
 #[cfg(test)]
+mod injection;
+#[cfg(test)]
 mod replay;
 use std::{
     collections::VecDeque,
@@ -53,7 +55,11 @@ impl Gate {
 pub struct Final {
     /// Producer clock at the last voiced frame, before the pause and decoder backlog.
     pub speech_end: Instant,
+    /// Empty when `incomplete`: partials are discarded, never shown or routed.
     pub text: String,
+    /// A dropped frame, xrun, queue overflow or microphone switch hit this
+    /// utterance. It may have lost a negation, so the caller asks for a repeat.
+    pub incomplete: bool,
     /// Wall time from the last frame delivered to the recognizer through final decode.
     pub latency: Duration,
 }
@@ -68,23 +74,86 @@ struct Packet {
     speech_end: Instant,
     frame: Frame,
     quiet: usize,
+    /// Audio before this packet was lost.
+    gap: bool,
+}
+
+/// What the microphone, the talk key or a fixture delivers, in order.
+#[derive(Clone)]
+// Frames dominate the stream; boxing them would allocate on the audio thread.
+#[allow(clippy::large_enum_variant)]
+pub(crate) enum Input {
+    Frame(Frame),
+    /// Audio was lost right here.
+    Gap,
+    /// Talk key down (true) or up. Hands-free ignores it.
+    Key(bool),
 }
 
 fn produce(
-    frames: impl Iterator<Item = Result<Frame>>,
+    inputs: impl Iterator<Item = Result<Input>>,
     mut due: Option<Instant>,
+    push_to_talk: bool,
     mut send: impl FnMut(Packet) -> Result<()>,
 ) -> Result<()> {
     let mut gate = Gate::default();
     let mut history = VecDeque::new();
     let mut speech_end = Instant::now();
-    for frame in frames {
-        let frame = frame?;
+    // Hands-free always listens. Push-to-talk hears only while the key is down,
+    // so playback and background speech outside it never start anything.
+    let mut held = !push_to_talk;
+    let mut talking = false;
+    let mut gap = false;
+    for input in inputs {
+        let frame = match input? {
+            Input::Frame(frame) => frame,
+            Input::Gap => {
+                let active = if push_to_talk {
+                    talking
+                } else {
+                    gate.remaining > 0
+                };
+                // Idle gaps only cost onset history; a spoiled utterance is marked.
+                if active {
+                    gap = true;
+                } else {
+                    history.clear();
+                }
+                continue;
+            }
+            Input::Key(down) => {
+                if push_to_talk && down != held {
+                    held = down;
+                    if down {
+                        gate = Gate::default();
+                        history.clear();
+                        gap = false;
+                    } else if talking {
+                        talking = false;
+                        // Release ends the utterance now instead of after the pause.
+                        send(Packet {
+                            speech_end: due.unwrap_or_else(Instant::now),
+                            frame: [0.; FRAME_SIZE],
+                            quiet: PAUSE,
+                            gap: std::mem::take(&mut gap),
+                        })?;
+                    }
+                }
+                continue;
+            }
+        };
         if let Some(time) = &mut due {
             *time += Duration::from_secs_f64(FRAME_SIZE as f64 / 16000.);
             thread::sleep(time.saturating_duration_since(Instant::now()));
         }
-        let active = gate.remaining > 0;
+        if !held {
+            continue;
+        }
+        let active = if push_to_talk {
+            talking
+        } else {
+            gate.remaining > 0
+        };
         let event = gate.push(frame);
         if gate.remaining == PAUSE {
             speech_end = due.unwrap_or_else(Instant::now);
@@ -93,7 +162,12 @@ fn produce(
             send(Packet {
                 speech_end,
                 frame,
-                quiet: PAUSE - gate.remaining,
+                quiet: if push_to_talk {
+                    0
+                } else {
+                    PAUSE - gate.remaining
+                },
+                gap: std::mem::take(&mut gap),
             })?;
         } else {
             // Retain the consonants preceding a confident onset.
@@ -102,11 +176,13 @@ fn produce(
                 history.pop_front();
             }
             if event == Some(Event::Onset) {
+                talking = true;
                 for frame in history.drain(..) {
                     send(Packet {
                         speech_end,
                         frame,
                         quiet: 0,
+                        gap: false,
                     })?;
                 }
             }
@@ -116,30 +192,40 @@ fn produce(
 }
 
 fn pipeline(
-    frames: impl Iterator<Item = Result<Frame>>,
+    inputs: impl Iterator<Item = Result<Input>>,
     mode: Mode,
+    push_to_talk: bool,
     decode: impl FnOnce(mpsc::Receiver<Option<Packet>>) -> Result<()> + Send,
 ) -> Result<()> {
     // None flushes EOF. Disconnect alone must never publish a truncated command.
     let (tx, rx) = mpsc::sync_channel(128);
     thread::scope(|scope| {
         let worker = scope.spawn(move || decode(rx).map_err(|e| e.to_string()));
-        let send = |item| -> Result<()> {
+        // A full queue loses audio. Never block the microphone: tell the decoder instead.
+        let overflowed = std::cell::Cell::new(false);
+        let send = |mut item: Option<Packet>| -> Result<()> {
+            if let Some(packet) = &mut item {
+                packet.gap |= overflowed.replace(false);
+            }
             match mode {
-                Mode::Live | Mode::Paced(_) => tx.try_send(item).map_err(|err| match err {
-                    TrySendError::Full(_) => "voice decoder overloaded",
-                    TrySendError::Disconnected(_) => "voice decoder stopped",
-                })?,
+                Mode::Live | Mode::Paced(_) => match tx.try_send(item) {
+                    Ok(()) => {}
+                    Err(TrySendError::Full(_)) => overflowed.set(true),
+                    Err(TrySendError::Disconnected(_)) => {
+                        return Err("voice decoder stopped".into());
+                    }
+                },
                 Mode::Offline => tx.send(item).map_err(|_| "voice decoder stopped")?,
             }
             Ok(())
         };
-        let frames = frames.take_while(|_| !worker.is_finished());
+        let inputs = inputs.take_while(|_| !worker.is_finished());
         let due = match mode {
             Mode::Paced(start) => Some(start),
             _ => None,
         };
-        let input = produce(frames, due, |packet| send(Some(packet))).and_then(|_| send(None));
+        let input = produce(inputs, due, push_to_talk, |packet| send(Some(packet)))
+            .and_then(|_| send(None));
         drop(tx);
         worker.join().map_err(|_| "voice decoder panicked")??;
         input
@@ -267,12 +353,15 @@ impl Recognizer {
 
     fn run(
         &mut self,
-        frames: impl Iterator<Item = Result<Frame>>,
+        inputs: impl Iterator<Item = Result<Input>>,
         mode: Mode,
+        push_to_talk: bool,
         emit: impl FnMut(Final) -> Result<()> + Send,
     ) -> Result<()> {
         let paced = !matches!(mode, Mode::Offline);
-        pipeline(frames, mode, |rx| self.decode(rx, paced, emit))
+        pipeline(inputs, mode, push_to_talk, |rx| {
+            self.decode(rx, paced, emit)
+        })
     }
 
     fn decode(
@@ -292,6 +381,7 @@ impl Recognizer {
             };
             let mut peak = Duration::ZERO;
             let mut speech_end = first.speech_end;
+            let mut incomplete = first.gap;
             let mut stream = self.primary.begin()?;
             let mut other = self.alternate.as_mut().map(Engine::begin).transpose()?;
             if let Some(s) = &mut other {
@@ -307,14 +397,25 @@ impl Recognizer {
                         frame,
                         quiet,
                         speech_end: end,
+                        gap,
                     })) => {
                         speech_end = end;
+                        incomplete |= gap;
+                        if quiet == PAUSE {
+                            if !incomplete {
+                                stream.feed(&frame)?;
+                                if let Some(s) = &mut other {
+                                    s.feed(&frame)?;
+                                }
+                            }
+                            break;
+                        }
+                        if incomplete {
+                            continue;
+                        }
                         stream.feed(&frame)?;
                         if let Some(s) = &mut other {
                             s.feed(&frame)?;
-                        }
-                        if quiet == PAUSE {
-                            break;
                         }
                         count += 1;
                         // Compare against this frame's deadline, not the last voiced frame.
@@ -337,6 +438,18 @@ impl Recognizer {
                     }
                 }
             }
+            if incomplete {
+                // Nothing transcribed from a damaged utterance may leave this thread.
+                drop(other);
+                drop(stream);
+                emit(Final {
+                    speech_end,
+                    text: String::new(),
+                    incomplete: true,
+                    latency: Duration::ZERO,
+                })?;
+                continue;
+            }
             let start = Instant::now();
             let mut text = stream.finish()?;
             if let Some(s) = other {
@@ -353,6 +466,7 @@ impl Recognizer {
                 emit(Final {
                     speech_end,
                     text,
+                    incomplete: false,
                     latency: start.elapsed(),
                 })?;
             }
@@ -366,6 +480,7 @@ impl Recognizer {
         self.run(
             wav_frames(std::io::BufReader::new(std::fs::File::open(path)?))?,
             Mode::Offline,
+            false,
             |result| {
                 results.push(result);
                 Ok(())
@@ -383,8 +498,9 @@ impl Recognizer {
     ) -> Result<()> {
         let frames = wav_frames(std::io::BufReader::new(std::fs::File::open(path)?))?;
         self.run(
-            frames.chain((0..PAUSE).map(|_| Ok([0.; FRAME_SIZE]))),
+            frames.chain((0..PAUSE).map(|_| Ok(Input::Frame([0.; FRAME_SIZE])))),
             Mode::Paced(Instant::now()),
+            false,
             emit,
         )
     }
@@ -400,7 +516,7 @@ impl Recognizer {
     }
 }
 
-fn wav_frames(reader: impl std::io::Read) -> Result<impl Iterator<Item = Result<Frame>>> {
+fn wav_frames(reader: impl std::io::Read) -> Result<impl Iterator<Item = Result<Input>>> {
     let wav = hound::WavReader::new(reader)?;
     validate_format(wav.spec())?;
     let mut samples = wav.into_samples::<i16>();
@@ -414,7 +530,7 @@ fn wav_frames(reader: impl std::io::Read) -> Result<impl Iterator<Item = Result<
                 None => break,
             }
         }
-        Some(Ok(frame))
+        Some(Ok(Input::Frame(frame)))
     }))
 }
 
@@ -428,7 +544,7 @@ pub fn replay_wav(
 ) -> Result<()> {
     let frames = wav_frames(wav)?;
     if let Some(engine) = engine {
-        return engine.run(frames, Mode::Offline, |result| {
+        return engine.run(frames, Mode::Offline, false, |result| {
             emit(result);
             Ok(())
         });
@@ -438,10 +554,11 @@ pub fn replay_wav(
         emit(Final {
             speech_end,
             text: recorded.into(),
+            incomplete: false,
             latency: Duration::ZERO,
         })
     };
-    produce(frames, None, |packet| {
+    produce(frames, None, false, |packet| {
         pending = Some(packet.speech_end);
         if packet.quiet == PAUSE {
             finish(packet.speech_end);

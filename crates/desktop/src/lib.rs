@@ -4,6 +4,7 @@ pub mod adapters;
 pub mod capture;
 pub mod doctor;
 pub mod eis;
+pub mod hotkey;
 pub mod portal;
 mod terminal;
 pub mod x11;
