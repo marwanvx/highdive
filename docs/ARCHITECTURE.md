@@ -3,7 +3,9 @@
 On Linux, `highdive-ui` runs the Qt Quick status bar in its own process.
 The `highdive-cli` package builds the `highdive` executable. Four library crates reserve
 space for the daemon (`highdive-core`), desktop integration (`highdive-desktop`),
-speech processing (`highdive-voice`), and benchmarks (`highdive-bench`).
+speech processing (`highdive-voice`), and benchmarks (`highdive-bench`). `highdive-agent` holds
+the fixed tool catalogue (JSON schemas, validated calls), the turn-based engine trait and the
+tools that run through the action-safety executor.
 
 ## Dependencies
 

@@ -1,0 +1,93 @@
+use super::*;
+
+const SAMPLES: [(&str, &str); 22] = [
+    ("screenshot", "{}"),
+    ("zoom", r#"{"region":{"x":0,"y":0,"w":100,"h":50}}"#),
+    ("elements", ""),
+    ("move", r#"{"at":{"x":5,"y":6}}"#),
+    ("click", r#"{"element":"e3","button":"right"}"#),
+    ("drag", r#"{"from":{"x":1,"y":2},"to":{"x":30,"y":40}}"#),
+    ("type_text", r#"{"text":"hello","sensitive":false}"#),
+    ("press_keys", r#"{"keys":["ctrl","l"]}"#),
+    ("scroll", r#"{"direction":"down","amount":3}"#),
+    ("open_app", r#"{"name":"firefox"}"#),
+    ("open_url", r#"{"url":"https://example.com"}"#),
+    ("open_file", r#"{"path":"/tmp/a.txt"}"#),
+    ("open_folder", r#"{"path":"/tmp"}"#),
+    ("switch_window", r#"{"app":"firefox"}"#),
+    ("clipboard_read", "{}"),
+    ("clipboard_write", r#"{"text":"x"}"#),
+    ("volume", r#"{"action":"set","level":30}"#),
+    ("media", r#"{"action":"play_pause"}"#),
+    ("wait_for_change", r#"{"timeout_ms":500}"#),
+    ("read_text", r#"{"element":"e1"}"#),
+    ("ask_user", r#"{"question":"Which one?"}"#),
+    ("done", r#"{"summary":"opened","success":true}"#),
+];
+
+#[test]
+fn every_catalogue_tool_has_a_closed_schema_and_a_valid_call() {
+    let names: Vec<_> = catalogue().iter().map(|t| t.name).collect();
+    assert_eq!(names, SAMPLES.map(|(n, _)| n));
+    for t in catalogue() {
+        assert_eq!(t.schema["type"], "object", "{}", t.name);
+        assert_eq!(t.schema["additionalProperties"], false, "{}", t.name);
+    }
+    for (name, args) in SAMPLES {
+        let call = parse(name, args).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let json = serde_json::to_value(format!("{call:?}")).unwrap();
+        let debug = json.as_str().unwrap().to_lowercase().replace('_', "");
+        assert!(
+            debug.starts_with(&name.replace('_', "")),
+            "{name} parsed as {debug}"
+        );
+    }
+}
+
+#[test]
+fn no_tool_takes_a_command_line() {
+    for t in catalogue() {
+        let props = t.schema["properties"].as_object().unwrap();
+        for banned in ["command", "cmd", "shell", "script", "argv", "exec"] {
+            assert!(!props.contains_key(banned), "{} has {banned}", t.name);
+        }
+    }
+}
+
+#[test]
+fn malformed_arguments_are_rejected() {
+    for (name, args) in [
+        ("click", "{}"),
+        ("click", r#"{"at":{"x":1,"y":1},"element":"e1"}"#),
+        ("click", r#"{"at":{"x":-1,"y":1}}"#),
+        ("click", r#"{"at":{"x":1,"y":1},"button":"middle"}"#),
+        ("move", r#"{"at":{"x":1}}"#),
+        ("scroll", r#"{"direction":"down","amount":0}"#),
+        ("scroll", r#"{"direction":"down","amount":21}"#),
+        ("scroll", r#"{"direction":"sideways"}"#),
+        ("type_text", r#"{"text":""}"#),
+        ("press_keys", r#"{"keys":[]}"#),
+        ("volume", r#"{"action":"set"}"#),
+        ("volume", r#"{"action":"up","level":5}"#),
+        ("volume", r#"{"action":"set","level":101}"#),
+        ("zoom", r#"{"region":{"x":0,"y":0,"w":0,"h":10}}"#),
+        ("read_text", "{}"),
+        (
+            "read_text",
+            r#"{"element":"e1","region":{"x":0,"y":0,"w":1,"h":1}}"#,
+        ),
+        ("wait_for_change", r#"{"timeout_ms":0}"#),
+        (
+            "wait_for_change",
+            r#"{"region":{"x":0,"y":0,"w":0,"h":1},"timeout_ms":5}"#,
+        ),
+        ("done", r#"{"summary":"x"}"#),
+        ("screenshot", r#"{"full":true}"#),
+        ("open_url", "not json"),
+    ] {
+        assert!(
+            matches!(parse(name, args), Err(Reject::BadArguments { .. })),
+            "{name} {args}"
+        );
+    }
+}
