@@ -643,6 +643,7 @@ dependencies = [
  "highdive-desktop",
  "serde",
  "serde_json",
+ "tempfile",
  "tokio",
  "x11rb",
 ]

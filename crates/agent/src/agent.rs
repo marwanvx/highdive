@@ -5,6 +5,7 @@ use crate::{
     desktop::Desktop,
     engine::{Engine, Input},
     run::{End, Tools},
+    spend::Spend,
     stream::run_turn,
 };
 use std::io;
@@ -26,12 +27,15 @@ pub enum Outcome {
     /// The round limit or the user's pause; context is kept and [`Agent::resume`] carries on.
     Paused(String),
     Stopped,
+    /// The daily cap is reached or the model has no price: nothing was sent, and the round is kept.
+    Refused(String),
 }
 
 pub struct Agent<E, D> {
     pub engine: E,
     pub tools: Tools<D>,
     rounds: usize,
+    spend: Option<Spend>,
     /// The round that was about to be sent when the task paused.
     pending: Option<Input>,
 }
@@ -42,12 +46,19 @@ impl<E: Engine, D: Desktop> Agent<E, D> {
             engine,
             tools,
             rounds: DEFAULT_ROUNDS,
+            spend: None,
             pending: None,
         }
     }
 
     pub fn rounds(mut self, rounds: usize) -> Self {
         self.rounds = rounds;
+        self
+    }
+
+    /// Count every round and refuse paid ones at the daily cap. Reflexes never pass through here.
+    pub fn with_spend(mut self, spend: Spend) -> Self {
+        self.spend = Some(spend);
         self
     }
 
@@ -78,7 +89,16 @@ impl<E: Engine, D: Desktop> Agent<E, D> {
                 }
                 State::Running => {}
             }
+            if let Some(spend) = &self.spend
+                && let Err(refusal) = spend.admit(&self.engine.billing())
+            {
+                self.pending = Some(input);
+                return Ok(Outcome::Refused(refusal.to_string()));
+            }
             let mut results = run_turn(&mut self.engine, &mut self.tools, input).await?;
+            if let Some(spend) = &self.spend {
+                spend.record(&self.engine.billing(), self.engine.take_usage())?;
+            }
             match self.tools.take_end() {
                 Some(End::Done { summary, success }) => {
                     return Ok(Outcome::Done { summary, success });

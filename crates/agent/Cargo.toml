@@ -8,6 +8,7 @@ license.workspace = true
 highdive-core = { version = "0.1.0", path = "../core" }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
+tempfile = "3.27.0"
 tokio = { version = "1.54.2", features = ["sync", "macros", "time"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]

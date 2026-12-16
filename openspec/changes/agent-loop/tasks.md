@@ -39,7 +39,7 @@
 
 ## 5. Spend
 
-- [ ] 5.1 Implement price table, usage accounting and daily cap; verify tests that requests stop at the cap and reflexes still run
+- [x] 5.1 Implement price table, usage accounting and daily cap; verify tests that requests stop at the cap and reflexes still run
 
 ## 6. After beta
 

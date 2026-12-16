@@ -1,10 +1,12 @@
 use super::*;
+use crate::spend::{Billing, Meter, Spend, Tokens};
 use crate::{
     engine::{Input, RawCall},
     fake::*,
     tools::{ToolSpec, parse},
 };
-use highdive_core::action::InputEvent;
+use highdive_core::action::{InputEvent, Target, instant_scroll};
+use highdive_core::commands::Scroll;
 use std::{
     collections::VecDeque,
     sync::{Arc, Mutex},
@@ -33,6 +35,7 @@ struct Rounds {
     /// Played when the script runs out.
     endless: Option<Vec<RawCall>>,
     seen: Arc<Mutex<Vec<String>>>,
+    paid: Option<(Billing, Tokens)>,
     /// Runs at the start of every round, like a user pressing pause while the model writes.
     hook: Option<Box<dyn FnMut(usize) + Send>>,
 }
@@ -43,12 +46,21 @@ impl Rounds {
             script: script.into(),
             endless: None,
             seen: Arc::default(),
+            paid: None,
             hook: None,
         }
     }
 }
 
 impl Engine for Rounds {
+    fn billing(&self) -> Billing {
+        self.paid.clone().map_or(Billing::Plan, |(b, _)| b)
+    }
+
+    fn take_usage(&mut self) -> Tokens {
+        self.paid.as_ref().map_or_else(Tokens::default, |(_, t)| *t)
+    }
+
     async fn turn(&mut self, _: &'static [ToolSpec], input: Input) -> io::Result<Vec<RawCall>> {
         let mut seen = self.seen.lock().unwrap();
         seen.push(match input {
@@ -196,4 +208,86 @@ async fn stop_ends_the_task_and_no_call_after_it_runs() {
         agent.resume().await.is_err(),
         "a stopped task cannot be continued"
     );
+}
+
+fn luna() -> Option<(Billing, Tokens)> {
+    let billing = Billing::Paid {
+        provider: "openai".into(),
+        model: "gpt-6-luna".into(),
+    };
+    // 10 cents a round.
+    let tokens = Tokens {
+        input: 1_000_000,
+        ..Tokens::default()
+    };
+    Some((billing, tokens))
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn paid_requests_stop_at_the_cap_and_reflexes_still_run() {
+    let mut engine = Rounds::new(vec![]);
+    engine.endless = Some(moves(1));
+    engine.paid = luna();
+    let seen = engine.seen.clone();
+    let (tools, shared) = setup().await;
+    // 25 cents: rounds one to three cost 30, the fourth is refused before anything is sent.
+    let spend = Spend::new(Meter::open(None, 25, 0).unwrap());
+    let mut agent = Agent::new(engine, tools).with_spend(spend.clone());
+    let Outcome::Refused(why) = agent.run("go").await.unwrap() else {
+        panic!("the cap must refuse")
+    };
+    assert!(
+        why.contains("Daily spend cap reached") && why.contains("Nothing was sent"),
+        "{why}"
+    );
+    assert_eq!(seen.lock().unwrap().len(), 3, "no fourth request was made");
+    assert_eq!(events(&shared).len(), 3);
+    assert_eq!(spend.today().paid_requests, 3);
+    // The reflex path (an instant scroll through the executor) has no dependency on the meter.
+    assert!(instant_scroll(Target::Focused, Scroll::Down, |a| a).is_ok());
+    // Raising the cap lets the saved round go out as the 4th request.
+    agent.engine.script.push_back(done());
+    let spend = Spend::new(Meter::open(None, 10_000, 0).unwrap());
+    let mut agent = Agent {
+        spend: Some(spend),
+        ..agent
+    };
+    assert!(matches!(
+        agent.resume().await.unwrap(),
+        Outcome::Done { .. }
+    ));
+    assert_eq!(seen.lock().unwrap()[3], "results 1 ok 1 image true");
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn plan_turns_are_counted_never_priced_and_unpriced_models_are_refused() {
+    let engine = Rounds::new(vec![moves(1), done()]);
+    let (tools, _) = setup().await;
+    let spend = Spend::new(Meter::open(None, 0, 0).unwrap());
+    let mut agent = Agent::new(engine, tools).with_spend(spend.clone());
+    assert!(matches!(
+        agent.run("go").await.unwrap(),
+        Outcome::Done { .. }
+    ));
+    let day = spend.today();
+    assert_eq!((day.plan_turns, day.nano_usd, day.paid_requests), (2, 0, 0));
+
+    let mut engine = Rounds::new(vec![done()]);
+    engine.paid = Some((
+        Billing::Paid {
+            provider: "openai".into(),
+            model: "some-compatible-model".into(),
+        },
+        Tokens::default(),
+    ));
+    let seen = engine.seen.clone();
+    let (tools, _) = setup().await;
+    let spend = Spend::new(Meter::open(None, 10_000, 0).unwrap());
+    let outcome = Agent::new(engine, tools)
+        .with_spend(spend)
+        .run("go")
+        .await
+        .unwrap();
+    assert!(matches!(outcome, Outcome::Refused(m) if m.contains("No price")));
+    assert!(seen.lock().unwrap().is_empty());
 }

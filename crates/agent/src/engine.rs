@@ -1,6 +1,7 @@
 //! Turn-based engines. An engine sees only the catalogue; whatever it returns is parsed by the
 //! registry, so tools it brings along itself (shell, MCP, file-write) never reach execution.
 use crate::image::Image;
+use crate::spend::{Billing, Tokens};
 use crate::tools::{Call, Reject, ToolSpec, catalogue, parse};
 use std::io;
 use tokio::sync::mpsc::Sender;
@@ -62,6 +63,17 @@ pub enum Chunk {
 }
 
 pub trait Engine: Send {
+    /// How this engine's requests are paid for. A key-based engine must name its model, or its
+    /// requests are refused for lack of a price.
+    fn billing(&self) -> Billing {
+        Billing::Plan
+    }
+
+    /// Billed tokens of the rounds since the last call.
+    fn take_usage(&mut self) -> Tokens {
+        Tokens::default()
+    }
+
     /// One model round trip.
     fn turn(
         &mut self,

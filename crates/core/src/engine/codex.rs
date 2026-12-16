@@ -56,6 +56,23 @@ fn protocol(e: impl Display) -> EngineError {
     EngineError::Protocol(e.to_string())
 }
 
+/// One rate-limit window of the ChatGPT plan, as `account/rateLimits/read` reports it.
+#[derive(Debug, PartialEq, Eq)]
+pub struct UsageWindow {
+    pub used_percent: u8,
+    pub minutes: Option<u64>,
+    /// Unix seconds.
+    pub resets_at: Option<i64>,
+}
+
+/// How much of the plan is used. No money: the plan has no price per request.
+#[derive(Debug, PartialEq, Eq)]
+pub struct PlanUsage {
+    pub plan: Option<String>,
+    /// The short window first (primary), then the long one (secondary), when reported.
+    pub windows: Vec<UsageWindow>,
+}
+
 pub struct Codex<R, W> {
     rx: Lines<BufReader<R>>,
     tx: W,
@@ -164,6 +181,32 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Codex<R, W> {
         }
         let models = self.request("model/list", json!({})).await?;
         Ok(models["data"].as_array().cloned().unwrap_or_default())
+    }
+
+    /// The plan's usage windows, for the status the user sees. Needs no thread and no model request.
+    pub async fn plan_usage(&mut self) -> Result<PlanUsage, EngineError> {
+        let reply = self
+            .request(
+                "account/rateLimits/read",
+                json!({"excludeResetCreditDetails": true}),
+            )
+            .await?;
+        let limits = &reply["rateLimits"];
+        let windows = ["primary", "secondary"]
+            .iter()
+            .filter_map(|k| {
+                let w = &limits[k];
+                Some(UsageWindow {
+                    used_percent: u8::try_from(w["usedPercent"].as_i64()?.clamp(0, 100)).ok()?,
+                    minutes: w["windowDurationMins"].as_u64(),
+                    resets_at: w["resetsAt"].as_i64(),
+                })
+            })
+            .collect();
+        Ok(PlanUsage {
+            plan: limits["planType"].as_str().map(str::to_owned),
+            windows,
+        })
     }
 
     /// One warm thread for the session, with only the catalogue registered.

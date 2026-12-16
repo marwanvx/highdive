@@ -21,7 +21,7 @@ call. Run the real-input check with
 | highdive-core (workspace) | 0.1.0 | Require a single-use authorization at the desktop boundary | Separate safety crate |
 | Rust standard library | 1.100.1 | CLI arguments, scoped decoder thread and bounded audio queue | clap if the CLI grows |
 | tokio | 1.54.2 | Linux daemon loop, signals, bounded focus queries and the `codex app-server` child process | async-std |
-| tempfile | 3.27.0 | Atomically replace private portal tokens and isolate config and runtime paths with automatic cleanup | std::env::temp_dir with manual cleanup |
+| tempfile | 3.27.0 | Atomically replace private portal tokens and the daily spend totals, and isolate config and runtime paths with automatic cleanup | std::env::temp_dir with manual cleanup |
 | serde | 1.0.230 | Derive typed config defaults and serialization | Manual table conversion |
 | toml | 1.2.3 | Read and write the settings file | toml_edit |
 | rustix | 1.1.6 | Peer UID checks and monotonic EIS timestamps | nix |
@@ -441,6 +441,10 @@ pause and a few offline controls are local reflexes. The catalogue is in
 ### Verified actions
 
 Click, double click, drag and scroll compare a frame taken after the pointer arrived (`Desktop::peek`, which never re-aims the model's points) with frames taken for at most 100 ms after the input (`SETTLE`, polled every 20 ms, returning at the first change). Fewer than 12 pixels over a noise of 8 per channel, outside a 48 px box at each drag end, is "no visible change" and the call fails, which cancels the rest of the batch; a shortcut with no visible change is only noted. `type_text` reads the focused field's accessibility value (`Desktop::field_text`) before and after: the typed text must be in the value and the value must have changed, otherwise the call fails and says how many characters were typed and what the field ends with. Secrets and text with a newline or tab are never read back. Both real backends return no field text yet (the AT-SPI value reader and the OCR fallback belong to `read_text`, task 2.5), so there typing is checked by frame diff only and says "not readable".
+
+### Spend
+
+`spend::PRICES` is the per-provider price table (OpenAI, Anthropic, Google; each source URL and the 2026-12-16 reading date are in the comment above it; where a model has a dated or long-prompt tier the dearer rate is used). Money is integer nano-USD per token. Before each round `Agent` asks `Spend::admit` and afterwards records `Engine::take_usage`; the day's totals (UTC day, `paid_requests`, `plan_turns`, `nano_usd`) persist in `$XDG_STATE_HOME/highdive/spend.json`, and a damaged file is an error rather than a reset to zero. A paid request is refused when the day's spend has reached `daily_spend_cap_usd` (integer cents; 0 allows none), or when the model has no price row, so an OpenAI-compatible endpoint needs a row before it can be used with a cap. The refusal text says nothing was sent. Reflexes never pass through `Agent`, so they run at the cap. The ChatGPT plan through Codex is `Billing::Plan`: each turn is counted, no money is, and `Codex::plan_usage` reads the plan's usage windows (`account/rateLimits/read`: percent used, window length, reset time) where the app-server reports them.
 
 ### Codex engine
 

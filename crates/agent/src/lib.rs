@@ -9,6 +9,7 @@ pub mod image;
 #[cfg(target_os = "linux")]
 pub mod portal;
 pub mod run;
+pub mod spend;
 pub mod stream;
 pub mod tools;
 #[cfg(target_os = "linux")]
