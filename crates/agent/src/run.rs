@@ -89,6 +89,11 @@ impl<D: Desktop> Tools<D> {
         self.supervisor.clone()
     }
 
+    /// A fresh frame of the focused window, if looking is allowed right now.
+    pub async fn frame(&mut self) -> Result<Image, String> {
+        self.look().await.cloned()
+    }
+
     pub fn has_ended(&self) -> bool {
         self.ended.is_some()
     }

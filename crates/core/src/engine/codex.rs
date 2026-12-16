@@ -90,10 +90,8 @@ impl Codex<ChildStdout, ChildStdin> {
         tools: &[ToolSpec],
         instructions: &str,
     ) -> Result<Self, EngineError> {
-        let mut codex = Self::launch(&consent).await?;
-        let models = codex.handshake().await?;
-        codex.open_thread(&models, tools, instructions).await?;
-        Ok(codex)
+        let codex = Self::launch(&consent).await?;
+        codex.start(tools, instructions).await
     }
 
     async fn launch(consent: &Consent) -> Result<Self, EngineError> {
@@ -109,6 +107,24 @@ impl Codex<ChildStdout, ChildStdin> {
 }
 
 impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Codex<R, W> {
+    /// Talk to an app-server already on the other end of `rx` and `tx`: handshake, require a
+    /// ChatGPT login and open the one warm thread. For tests and embedders; the consent gate
+    /// belongs to whoever starts the process.
+    pub async fn attach(
+        rx: R,
+        tx: W,
+        tools: &[ToolSpec],
+        instructions: &str,
+    ) -> Result<Self, EngineError> {
+        Self::connect(rx, tx, None).start(tools, instructions).await
+    }
+
+    async fn start(mut self, tools: &[ToolSpec], instructions: &str) -> Result<Self, EngineError> {
+        let models = self.handshake().await?;
+        self.open_thread(&models, tools, instructions).await?;
+        Ok(self)
+    }
+
     fn connect(rx: R, tx: W, child: Option<Child>) -> Self {
         Self {
             rx: BufReader::new(rx).lines(),

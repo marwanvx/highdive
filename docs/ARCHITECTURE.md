@@ -27,6 +27,7 @@ call. Run the real-input check with
 | rustix | 1.1.6 | Peer UID checks and monotonic EIS timestamps | nix |
 | x11rb | 0.14.0 | Local X11 MIT-SHM frame capture, XTEST input, RandR monitors, XKB layout group and focus, stacking and shape reads for the frame filter | libX11 with Xext and Xtst |
 | xkbcommon-dl | 0.4.2 | Load libxkbcommon at run time to turn text and shortcut characters into keys, modifiers, layout groups and dead-key sequences for any keymap | xkbcommon (needs dev headers to build) |
+| png | 0.18.1 | Encode model frames as PNG for Codex's image input, fast deflate | image (many codecs we do not need) |
 | serde_json | 1.0.157 | Decode JSON control requests | json crate |
 | ashpd | 0.14.3 | RemoteDesktop grants, combined ScreenCast and EIS connection | Direct zbus calls |
 | reis | 0.7.1 | Rust EIS sender and device lifecycle | libei via FFI |
@@ -457,6 +458,8 @@ rejected; every known call goes to `ToolHost::call`, which must pass the action-
 other than a message or catalogue call (command, file change, MCP, web search) is refused and the turn is interrupted.
 Tests replay JSON-RPC transcripts from `crates/core/src/engine/codex/transcripts/`. The live smoke needs the owner's Codex:
 `HIGHDIVE_LIVE_CODEX=1 cargo test -p highdive-core live_model_list -- --ignored`.
+
+`agent::codex` connects it to the registry: `tool_specs()` registers the catalogue (and nothing else) as the thread's dynamic tools, `Host` implements `ToolHost` over `Tools` (schema parse, executor, verification, a fresh PNG frame on every result, the 40-step limit, `done` and `ask_user`) and `ask()` sends one request with the first frame, counts the plan turn and returns the same `Outcome` as the key-based loop. Codex makes one call per round trip, so a batch is one call there. The end-to-end test `codex::tests` plays a scripted app-server (handshake, `thread/start`, `turn/start`, tool calls, `turn/completed`) against the fake desktop.
 
 The config example describes the current daemon. Its `codex` string grants no authorization to share anything.
 The [release plan](../openspec/ROADMAP.md) requires independent Highdive consent before any request reaches an engine, and the default

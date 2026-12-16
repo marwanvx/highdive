@@ -14,6 +14,29 @@ const NOISE: u8 = 8;
 const MIN_PIXELS: usize = 12;
 
 impl Image {
+    /// The frame as a PNG, which is what the model's image input takes. Fast deflate: a frame is
+    /// encoded in every round, and the smallest file is not worth the wait.
+    pub fn to_png(&self) -> std::io::Result<Vec<u8>> {
+        let rgb: Vec<u8> = self
+            .bgr
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .flat_map(|p| [p[2], p[1], p[0]])
+            .collect();
+        let mut bytes = Vec::new();
+        let mut encoder = png::Encoder::new(&mut bytes, self.width, self.height);
+        encoder.set_color(png::ColorType::Rgb);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder.set_compression(png::Compression::Fast);
+        let mut writer = encoder.write_header().map_err(std::io::Error::other)?;
+        writer
+            .write_image_data(&rgb)
+            .map_err(std::io::Error::other)?;
+        writer.finish().map_err(std::io::Error::other)?;
+        Ok(bytes)
+    }
+
     /// Whether the frames differ visibly outside the ignored boxes. A different size always counts.
     pub fn changed(&self, other: &Image, ignore: &[Region]) -> bool {
         if (self.width, self.height) != (other.width, other.height) {
@@ -90,6 +113,21 @@ mod tests {
             let at = ((y * image.width + x + i) * 3) as usize;
             image.bgr[at..at + 3].fill(value);
         }
+    }
+
+    #[test]
+    fn png_round_trips_the_pixels_with_red_and_blue_in_place() {
+        let mut image = grey(3, 2);
+        image.bgr[..3].copy_from_slice(&[10, 20, 30]); // b, g, r of the first pixel
+        let bytes = image.to_png().unwrap();
+        let mut reader = png::Decoder::new(std::io::Cursor::new(bytes))
+            .read_info()
+            .unwrap();
+        let mut rgb = vec![0; reader.output_buffer_size().unwrap()];
+        let info = reader.next_frame(&mut rgb).unwrap();
+        assert_eq!((info.width, info.height), (3, 2));
+        assert_eq!(rgb[..3], [30, 20, 10]);
+        assert_eq!(rgb[3..6], [100, 100, 100]);
     }
 
     #[test]
