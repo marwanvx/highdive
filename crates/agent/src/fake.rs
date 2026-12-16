@@ -1,7 +1,11 @@
 //! A scripted desktop shared by the tool and stream tests.
 use crate::{desktop::Desktop, image::Image, run::Tools};
 use highdive_core::action::{Authorized, Effect, InputEvent};
-use highdive_desktop::coords::{Layout, ModelPoint, Rect, Stream};
+use highdive_desktop::{
+    capture::filter::Rect as Bounds,
+    coords::{Layout, ModelPoint, Rect, Stream},
+    elements::Element,
+};
 use std::{
     io,
     sync::{Arc, Mutex},
@@ -19,6 +23,10 @@ pub(crate) struct Shared {
     pub approvals: Arc<Mutex<u32>>,
     /// What every input lands on; unknown by default.
     pub context: Arc<Mutex<highdive_core::action::Context>>,
+    /// What the window currently offers as controls; `None` means the map is unavailable.
+    pub elements: Arc<Mutex<Option<Vec<Element>>>>,
+    /// The numbers the last frame was asked to draw.
+    pub marks: Arc<Mutex<Vec<u32>>>,
     /// Woken after every dispatch, so a test can hold the engine until an action has started.
     pub dispatched: Arc<tokio::sync::Notify>,
 }
@@ -29,7 +37,8 @@ pub(crate) struct Fake {
 }
 
 impl Desktop for Fake {
-    async fn frame(&mut self) -> io::Result<Image> {
+    async fn frame(&mut self, marks: Vec<(u32, Bounds)>) -> io::Result<Image> {
+        *self.shared.marks.lock().unwrap() = marks.into_iter().map(|m| m.0).collect();
         let mut layout = self.shared.layout.lock().unwrap();
         layout.replace(vec![window(100.)]);
         self.shown = Some(layout.generation());
@@ -62,6 +71,11 @@ impl Desktop for Fake {
             'a' => Ok(30),
             _ => Err(io::ErrorKind::Unsupported.into()),
         }
+    }
+
+    async fn elements(&mut self) -> io::Result<Vec<Element>> {
+        (self.shared.elements.lock().unwrap().clone())
+            .ok_or_else(|| io::Error::other("no accessibility bus"))
     }
 
     async fn dispatch(&mut self, authorized: Authorized) -> io::Result<()> {

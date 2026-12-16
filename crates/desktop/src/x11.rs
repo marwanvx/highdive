@@ -115,6 +115,11 @@ impl X11 {
         Ok(&self.layout)
     }
 
+    /// Mapped windows, bottom to top, for the element map.
+    pub fn toplevels(&self) -> io::Result<Vec<crate::elements::Toplevel>> {
+        crate::capture::filter::x11::toplevels(&self.conn, self.root)
+    }
+
     /// Root pixels for a model click, refused when the layout changed since the click was made.
     pub fn root_point(&mut self, point: &ModelPoint) -> io::Result<(f64, f64)> {
         Ok(self.layout()?.to_root(point)?)

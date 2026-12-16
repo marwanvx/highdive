@@ -2,11 +2,16 @@
 //! only ever sees points of the last image it was given.
 use crate::image::Image;
 use highdive_core::action::{Authorized, Context};
+use highdive_desktop::{
+    capture::filter::Rect,
+    elements::{Element, Toplevel, map_window},
+};
 use std::io;
 
 pub trait Desktop: Send {
-    /// A fresh, filtered image of the focused window. Later points refer to this image.
-    fn frame(&mut self) -> impl Future<Output = io::Result<Image>> + Send;
+    /// A fresh, filtered image of the focused window. Later points refer to this image. `marks`
+    /// are element numbers to draw on the model's copy.
+    fn frame(&mut self, marks: Vec<(u32, Rect)>) -> impl Future<Output = io::Result<Image>> + Send;
     /// Global logical position of a point of the last frame. Fails when the layout, focus or
     /// window moved since that frame, or when the point is outside it.
     fn locate(&mut self, x: f64, y: f64) -> impl Future<Output = io::Result<(f64, f64)>> + Send;
@@ -16,6 +21,18 @@ pub trait Desktop: Send {
     fn context(&mut self, at: Option<(f64, f64)>) -> impl Future<Output = Context> + Send;
     /// The evdev key that types this character under the keymap in effect now.
     fn key_code(&mut self, c: char) -> io::Result<u32>;
+    /// Controls of the focused window in global logical coordinates, for element ids.
+    fn elements(&mut self) -> impl Future<Output = io::Result<Vec<Element>>> + Send;
     /// Only the executor can mint the authorization.
     fn dispatch(&mut self, authorized: Authorized) -> impl Future<Output = io::Result<()>> + Send;
+}
+
+/// The element map of the focused one of the windows the window system reports.
+pub async fn focused_elements(tops: Vec<Toplevel>) -> io::Result<Vec<Element>> {
+    let top = tops
+        .iter()
+        .rev()
+        .find(|t| t.focused)
+        .ok_or_else(|| io::Error::other("no focused window"))?;
+    Ok(map_window(top).await?.0)
 }

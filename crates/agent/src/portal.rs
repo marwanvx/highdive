@@ -1,15 +1,19 @@
 //! The Wayland desktop: PipeWire frames cropped to the focused window, and EIS input. Needs the
 //! one granted portal session; nothing here opens a session of its own.
-use crate::{desktop::Desktop, image::Image};
+use crate::{
+    desktop::{Desktop, focused_elements},
+    image::Image,
+};
 use highdive_core::action::{Authorized, Context};
 use highdive_desktop::{
     adapters::Input,
     capture::{
         ScreenStream,
-        filter::{Rotation, Scene},
+        filter::{Rect as Bounds, Rotation, Scene},
     },
     coords::{Layout, ModelPoint, Rect, Stream},
     eis::EisInput,
+    elements::{Element, Toplevel},
 };
 use std::{
     io,
@@ -19,6 +23,8 @@ use std::{
 /// Where the focused window is right now, from the Shell extension, KWin or AT-SPI.
 pub trait SceneSource: Send + Sync + 'static {
     fn scene(&self) -> impl Future<Output = io::Result<Scene>> + Send;
+    /// Every visible window, for the element map.
+    fn toplevels(&self) -> impl Future<Output = io::Result<Vec<Toplevel>>> + Send;
 }
 
 pub struct PortalDesktop<S> {
@@ -62,16 +68,17 @@ fn window(scene: &Scene, size: (u32, u32)) -> io::Result<Stream> {
 }
 
 impl<S: SceneSource> Desktop for PortalDesktop<S> {
-    async fn frame(&mut self) -> io::Result<Image> {
+    async fn frame(&mut self, marks: Vec<(u32, Bounds)>) -> io::Result<Image> {
         // Owned handles only: a closure borrowing self would not satisfy the Send future of the trait.
         let seen = Arc::new(Mutex::new(None));
         let (scenes, record) = (self.scenes.clone(), seen.clone());
         let model = self
             .screen
             .capture_for_model(move || {
-                let (scenes, record) = (scenes.clone(), record.clone());
+                let (scenes, record, marks) = (scenes.clone(), record.clone(), marks.clone());
                 async move {
-                    let scene = scenes.scene().await?;
+                    let mut scene = scenes.scene().await?;
+                    scene.marks = marks;
                     *record.lock().unwrap() = Some(window(&scene, (1, 1))?.logical);
                     Ok(scene)
                 }
@@ -110,6 +117,10 @@ impl<S: SceneSource> Desktop for PortalDesktop<S> {
 
     fn key_code(&mut self, c: char) -> io::Result<u32> {
         self.input.key_code(c)
+    }
+
+    async fn elements(&mut self) -> io::Result<Vec<Element>> {
+        focused_elements(self.scenes.toplevels().await?).await
     }
 
     async fn dispatch(&mut self, authorized: Authorized) -> io::Result<()> {

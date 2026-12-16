@@ -94,6 +94,8 @@ pub enum Call {
     TypeText {
         text: String,
         sensitive: Option<bool>,
+        /// Click this element first, so the text goes into it.
+        element: Option<String>,
     },
     PressKeys {
         keys: Vec<String>,
@@ -200,7 +202,7 @@ fn string() -> Value {
 }
 
 fn element() -> Value {
-    json!({"type": "string", "description": "Element id from the latest elements result"})
+    json!({"type": "string", "description": "Element number from the latest elements result or the numbers drawn on the screenshot"})
 }
 
 fn spec(name: &'static str, description: &'static str, schema: Value) -> ToolSpec {
@@ -253,9 +255,9 @@ static CATALOGUE: LazyLock<Vec<ToolSpec>> = LazyLock::new(|| {
         ),
         spec(
             "type_text",
-            "Type text into the focused field. Set sensitive for passwords and secrets.",
+            "Type text into the focused field, or into an element (it is clicked first). Set sensitive for passwords and secrets.",
             object(
-                json!({"text": string(), "sensitive": {"type": "boolean"}}),
+                json!({"text": string(), "sensitive": {"type": "boolean"}, "element": element()}),
                 &["text"],
             ),
         ),

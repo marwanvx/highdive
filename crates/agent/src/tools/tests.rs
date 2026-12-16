@@ -5,7 +5,7 @@ const SAMPLES: [(&str, &str); 22] = [
     ("zoom", r#"{"region":{"x":0,"y":0,"w":100,"h":50}}"#),
     ("elements", ""),
     ("move", r#"{"at":{"x":5,"y":6}}"#),
-    ("click", r#"{"element":"e3","button":"right"}"#),
+    ("click", r#"{"element":"3","button":"right"}"#),
     ("drag", r#"{"from":{"x":1,"y":2},"to":{"x":30,"y":40}}"#),
     ("type_text", r#"{"text":"hello","sensitive":false}"#),
     ("press_keys", r#"{"keys":["ctrl","l"]}"#),
@@ -20,7 +20,7 @@ const SAMPLES: [(&str, &str); 22] = [
     ("volume", r#"{"action":"set","level":30}"#),
     ("media", r#"{"action":"play_pause"}"#),
     ("wait_for_change", r#"{"timeout_ms":500}"#),
-    ("read_text", r#"{"element":"e1"}"#),
+    ("read_text", r#"{"element":"1"}"#),
     ("ask_user", r#"{"question":"Which one?"}"#),
     ("done", r#"{"summary":"opened","success":true}"#),
 ];

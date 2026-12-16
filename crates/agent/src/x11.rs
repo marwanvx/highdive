@@ -1,10 +1,15 @@
 //! The X11 desktop: root pixels and XTEST input. A single monitor only, because the model image
 //! is the whole root.
-use crate::{desktop::Desktop, image::Image};
+use crate::{
+    desktop::{Desktop, focused_elements},
+    image::Image,
+};
 use highdive_core::action::{Authorized, Context};
 use highdive_desktop::{
     adapters::{Capture, Input},
+    capture::filter::Rect,
     coords::ModelPoint,
+    elements::Element,
     x11::X11,
 };
 use std::io;
@@ -22,7 +27,8 @@ impl X11Desktop {
 }
 
 impl Desktop for X11Desktop {
-    async fn frame(&mut self) -> io::Result<Image> {
+    // shortcut: no numbers on X11 frames (the whole root is sent unfiltered), upgrade with the X11 scene filter.
+    async fn frame(&mut self, _marks: Vec<(u32, Rect)>) -> io::Result<Image> {
         let layout = self.x11.layout()?;
         if layout.streams().len() != 1 {
             return Err(io::Error::new(
@@ -69,6 +75,10 @@ impl Desktop for X11Desktop {
 
     fn key_code(&mut self, c: char) -> io::Result<u32> {
         self.x11.key_code(c)
+    }
+
+    async fn elements(&mut self) -> io::Result<Vec<Element>> {
+        focused_elements(self.x11.toplevels()?).await
     }
 
     async fn dispatch(&mut self, authorized: Authorized) -> io::Result<()> {
