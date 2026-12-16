@@ -8,7 +8,10 @@ the fixed tool catalogue (JSON schemas, validated calls), the turn-based engine 
 tools that run through the action-safety executor. Pointer and scroll tools take pixels of the last
 screenshot; the backend maps them with the per-stream transform and refuses a point whose frame is
 stale. Every effect (including `Observe` for screenshots) gets its own executor and, for input, a
-trusted approval callback. Run the real-input check with
+trusted approval callback. `stream::run_turn` runs each call as soon as its argument object closes
+(or the model starts the next call), in the order written, while the engine is still sending; one
+failed or refused call skips the rest of the turn, and a dropped connection never runs a half-written
+call. Run the real-input check with
 `xvfb-run -a env XDG_SESSION_TYPE=x11 HIGHDIVE_TEST_XVFB=1 cargo test -p highdive-agent --test x11 -- --ignored`.
 
 ## Dependencies

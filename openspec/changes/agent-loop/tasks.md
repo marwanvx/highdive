@@ -28,7 +28,7 @@
 
 ## 3. Loop
 
-- [ ] 3.1 Implement streamed tool-call parsing and policy dispatch; verify the fake engine test shows action 1 starting before action 3 arrives
+- [x] 3.1 Implement streamed tool-call parsing and policy dispatch; verify the fake engine test shows action 1 starting before action 3 arrives
 - [ ] 3.2 Implement batches ≤8 ending with a fresh frame, `ask_user`, `done` and the round limit (default 40); verify tests for batch cut and "Paused after 40 steps"
 - [ ] 3.2a Add change-gated frames, elapsed-time stamps and `wait_for_change` timing to the turn-based loop; verify an unchanged window returns no image, a changing one returns a stamped frame and a 5 s wait returns early on change
 - [ ] 3.3 Implement post-action verification and typing read-back; verify a test where dropped characters are detected and never reported as success

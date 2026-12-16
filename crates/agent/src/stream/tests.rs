@@ -1,0 +1,275 @@
+use super::*;
+use crate::{engine::RawCall, fake::*, tools::ToolSpec};
+use highdive_core::action::InputEvent;
+use std::{
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+use tokio::sync::mpsc::Sender;
+
+fn start(index: usize, name: &str) -> Chunk {
+    Chunk::Start {
+        index,
+        id: format!("c{index}"),
+        name: name.into(),
+    }
+}
+
+fn args(index: usize, fragment: &str) -> Chunk {
+    Chunk::Args {
+        index,
+        fragment: fragment.into(),
+    }
+}
+
+const MOVE: &str = r#"{"at":{"x":100,"y":60}}"#;
+
+/// Sends a script. Steps before the marker, then waits for the desktop to act, then the rest.
+struct Scripted {
+    script: Vec<Chunk>,
+    /// Wait for the first dispatch before sending the chunk at this position.
+    hold_until_dispatched: Option<(usize, Arc<tokio::sync::Notify>)>,
+    log: Arc<Mutex<Vec<String>>>,
+    fail_after: Option<usize>,
+}
+
+impl Scripted {
+    fn new(script: Vec<Chunk>) -> Self {
+        Self {
+            script,
+            hold_until_dispatched: None,
+            log: Arc::default(),
+            fail_after: None,
+        }
+    }
+}
+
+impl Engine for Scripted {
+    async fn turn(&mut self, _: &'static [ToolSpec], _: Input) -> io::Result<Vec<RawCall>> {
+        unreachable!("streamed")
+    }
+
+    async fn stream(
+        &mut self,
+        _: &'static [ToolSpec],
+        _: Input,
+        out: Sender<Chunk>,
+    ) -> io::Result<()> {
+        for (n, chunk) in std::mem::take(&mut self.script).into_iter().enumerate() {
+            if self.fail_after == Some(n) {
+                return Err(io::Error::other("connection lost"));
+            }
+            if let Some((at, dispatched)) = &self.hold_until_dispatched
+                && *at == n
+            {
+                tokio::time::timeout(Duration::from_secs(2), dispatched.notified())
+                    .await
+                    .map_err(|_| {
+                        io::Error::other("no action started while the model was still writing")
+                    })?;
+            }
+            if let Chunk::Start { index, .. } = &chunk {
+                self.log
+                    .lock()
+                    .unwrap()
+                    .push(format!("engine sends call {index}"));
+            }
+            out.send(chunk).await.unwrap();
+        }
+        Ok(())
+    }
+}
+
+async fn shot(tools: &mut Tools<Fake>) {
+    assert!(
+        tools
+            .run("s", crate::tools::parse("screenshot", "{}").unwrap())
+            .await
+            .ok
+    );
+}
+
+fn drive(engine: &mut Scripted, tools: &mut Tools<Fake>) -> io::Result<Vec<ToolResult>> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap()
+        .block_on(async {
+            shot(tools).await;
+            run_turn(engine, tools, Input::Request("go".into())).await
+        })
+}
+
+fn events(s: &Shared) -> Vec<InputEvent> {
+    std::mem::take(&mut *s.events.lock().unwrap())
+}
+
+#[test]
+fn scanner_finds_the_end_of_an_object_split_anywhere() {
+    let text = r#"{"text":"a } \" { b","n":{"k":[1,2]}}"#;
+    for step in 1..=text.len() {
+        let mut scan = Scanner::default();
+        let pieces: Vec<_> = text
+            .as_bytes()
+            .chunks(step)
+            .map(|c| std::str::from_utf8(c).unwrap())
+            .collect();
+        let closed: Vec<_> = pieces.iter().map(|p| scan.push(p)).collect();
+        assert!(
+            closed[..closed.len() - 1].iter().all(|c| !c),
+            "step {step} closed early"
+        );
+        assert!(closed[closed.len() - 1], "step {step}");
+    }
+    let mut scan = Scanner::default();
+    assert!(scan.push("  {} \n"));
+    assert_eq!(scan.depth, 0);
+    assert!(scan.push("x"), "closed stays closed");
+}
+
+#[test]
+fn action_one_starts_before_action_three_arrives() {
+    let (mut tools, shared) = tools(true);
+    let (a, b) = MOVE.split_at(9);
+    let mut engine = Scripted::new(vec![
+        start(0, "move"),
+        args(0, a),
+        args(0, b),
+        start(1, "move"),
+        // Position 5 is call 2: it must not be sent until call 0 has reached the desktop.
+        args(1, MOVE),
+        start(2, "move"),
+        args(2, MOVE),
+    ]);
+    engine.hold_until_dispatched = Some((5, shared.dispatched.clone()));
+    let log = engine.log.clone();
+    let results = drive(&mut engine, &mut tools).unwrap();
+    assert_eq!(results.len(), 3);
+    assert!(results.iter().all(|r| r.ok), "{results:?}");
+    assert_eq!(events(&shared).len(), 3);
+    assert_eq!(
+        *log.lock().unwrap(),
+        [
+            "engine sends call 0",
+            "engine sends call 1",
+            "engine sends call 2"
+        ]
+    );
+}
+
+#[test]
+fn a_call_without_arguments_runs_when_the_next_one_starts_or_the_turn_ends() {
+    let (mut tools, shared) = tools(true);
+    let mut engine = Scripted::new(vec![
+        start(0, "screenshot"),
+        start(1, "move"),
+        args(1, MOVE),
+        start(2, "screenshot"),
+    ]);
+    let results = drive(&mut engine, &mut tools).unwrap();
+    assert_eq!(
+        results
+            .iter()
+            .map(|r| (r.id.as_str(), r.ok))
+            .collect::<Vec<_>>(),
+        [("c0", true), ("c1", true), ("c2", true)]
+    );
+    assert_eq!(events(&shared).len(), 1);
+}
+
+#[test]
+fn a_failed_call_cancels_the_rest_of_the_turn() {
+    let (mut tools, shared) = tools(true);
+    let mut engine = Scripted::new(vec![
+        start(0, "move"),
+        args(0, MOVE),
+        start(1, "bash"),
+        args(1, r#"{"command":"rm -rf ~"}"#),
+        start(2, "move"),
+        args(2, MOVE),
+    ]);
+    let results = drive(&mut engine, &mut tools).unwrap();
+    assert_eq!(
+        results.iter().map(|r| r.ok).collect::<Vec<_>>(),
+        [true, false, false]
+    );
+    assert!(results[1].text.contains("unknown tool"));
+    assert!(results[2].text.contains("skipped"));
+    assert_eq!(
+        events(&shared).len(),
+        1,
+        "the call after the rejected one never ran"
+    );
+
+    let (mut tools, shared) = self::tools(false);
+    let mut engine = Scripted::new(vec![
+        start(0, "move"),
+        args(0, MOVE),
+        start(1, "move"),
+        args(1, MOVE),
+    ]);
+    let results = drive(&mut engine, &mut tools).unwrap();
+    assert_eq!(
+        results.iter().map(|r| r.ok).collect::<Vec<_>>(),
+        [false, false]
+    );
+    assert!(
+        events(&shared).is_empty(),
+        "an unapproved action stops the batch"
+    );
+}
+
+#[test]
+fn a_dropped_connection_never_runs_a_half_written_call() {
+    let (mut tools, shared) = tools(true);
+    let (a, _) = MOVE.split_at(12);
+    let mut engine = Scripted::new(vec![
+        start(0, "move"),
+        args(0, MOVE),
+        start(1, "move"),
+        args(1, a),
+        args(1, MOVE),
+    ]);
+    engine.fail_after = Some(4);
+    assert!(drive(&mut engine, &mut tools).is_err());
+    assert_eq!(events(&shared).len(), 1, "only the complete call ran");
+}
+
+#[test]
+fn text_after_the_closing_brace_changes_nothing() {
+    let (mut tools, shared) = tools(true);
+    let mut engine = Scripted::new(vec![
+        start(0, "move"),
+        args(0, MOVE),
+        args(0, " and also rm -rf"),
+    ]);
+    let results = drive(&mut engine, &mut tools).unwrap();
+    // The object closed first, so it ran; the tail cannot alter or repeat it.
+    assert_eq!(events(&shared).len(), 1);
+    assert_eq!(results.len(), 1);
+}
+
+#[test]
+fn engines_that_cannot_stream_still_work() {
+    struct Whole;
+    impl Engine for Whole {
+        async fn turn(&mut self, _: &'static [ToolSpec], _: Input) -> io::Result<Vec<RawCall>> {
+            let call = |id: &str, name: &str, args: &str| RawCall {
+                id: id.into(),
+                name: name.into(),
+                args: args.into(),
+            };
+            Ok(vec![call("a", "move", MOVE), call("b", "screenshot", "")])
+        }
+    }
+    let (mut tools, shared) = tools(true);
+    let results = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap()
+        .block_on(async {
+            shot(&mut tools).await;
+            run_turn(&mut Whole, &mut tools, Input::Request("go".into())).await
+        });
+    assert!(results.unwrap().iter().all(|r| r.ok));
+    assert_eq!(events(&shared).len(), 1);
+}
