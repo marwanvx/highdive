@@ -4,6 +4,7 @@ use crate::capture::filter::Rect;
 use std::io;
 
 pub mod atspi;
+pub mod survey;
 
 /// A top-level window as the window system reports it: the GNOME extension or X11.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

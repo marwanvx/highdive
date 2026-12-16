@@ -60,6 +60,12 @@ fn main() -> ExitCode {
         {
             commands::run(rest.first().map(std::path::Path::new))
         }
+        #[cfg(target_os = "linux")]
+        [debug, cmd, rest @ ..]
+            if debug == "debug" && cmd == "elements" && rest.iter().all(|a| a == "--list") =>
+        {
+            commands::elements(!rest.is_empty())
+        }
         [debug, cmd] if debug == "debug" && cmd == "listen" => {
             recognizer().and_then(|mut engine| {
                 engine.listen(|r| {
@@ -79,7 +85,7 @@ fn main() -> ExitCode {
         }
         _ => {
             let linux = if cfg!(target_os = "linux") {
-                "daemon | timing | doctor | setup screen | debug scroll down|up | debug voice-commands [wav] | "
+                "daemon | timing | doctor | setup screen | debug scroll down|up | debug voice-commands [wav] | debug elements [--list] | "
             } else {
                 ""
             };

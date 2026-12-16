@@ -326,6 +326,16 @@ The accessible window is the one of the same process whose size equals the clien
 3 px; several candidates are told apart by the toolkit's screen origin, then by the active state of
 the focused window, and a tie or a size mismatch yields no map (vision fallback) rather than a guess.
 
+`highdive debug elements [--list]` walks every open window and prints per-window counts by role, time
+and `partial`; `--list` also prints role, rectangle and name to stdout. Nothing is written to disk.
+`tests/manual/elements.mjs` is the verification: on a private Xvfb, AT-SPI bus and Chrome profile
+(`--force-renderer-accessibility`, a `data:` page) plus a GTK4 window moved to a known position it
+checks button, link and input are within 3 px of DevTools and the known layout, and that a password field is absent:
+
+```sh
+cargo build -p highdive-cli && dbus-run-session -- node crates/desktop/tests/manual/elements.mjs
+```
+
 ### GNOME Shell extension
 
 `gnome-extension/` (GJS, GNOME 50) serves `io.github.marwanvx.Highdive.Windows1` at
