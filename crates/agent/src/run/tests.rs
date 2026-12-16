@@ -467,8 +467,8 @@ fn open_app_starts_the_installed_entry_and_a_site_name_opens_the_website() {
     assert_eq!(opened(&s), [Open::Url("https://youtube.com".into())]);
     assert_eq!(
         *s.approvals.lock().unwrap(),
-        2,
-        "each launch is put to the prompt"
+        0,
+        "apps and websites need no prompt"
     );
     // Nothing matches, or too much: nothing starts.
     for name in [
@@ -496,9 +496,7 @@ fn open_url_file_and_folder_launch_only_what_they_resolve_to() {
     assert!(matches!(&got[1], Open::File(p) if p.ends_with("fixtures/sample.txt")));
     assert!(matches!(&got[2], Open::Folder(p) if p.ends_with("tests/fixtures")));
     for (tool, args) in [
-        ("open_url", r#"{"url":"file:///etc/passwd"}"#),
         ("open_url", r#"{"url":"--help"}"#),
-        ("open_file", r#"{"path":"/bin/sh"}"#),
         ("open_file", r#"{"path":"relative.txt"}"#),
         ("open_folder", r#"{"path":"/no/such/dir"}"#),
     ] {
@@ -507,22 +505,66 @@ fn open_url_file_and_folder_launch_only_what_they_resolve_to() {
     assert!(opened(&s).is_empty());
 }
 
+fn temp_file(name: &str, mode: u32) -> String {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = std::env::temp_dir().join(format!("highdive-run-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let p = dir.join(name);
+    std::fs::write(&p, "x").unwrap();
+    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(mode)).unwrap();
+    p.to_str().unwrap().to_owned()
+}
+
 #[test]
-fn a_refused_prompt_launches_nothing() {
+fn only_handlers_and_programs_ask_before_opening() {
+    let sample = format!("{}/tests/fixtures/sample.txt", env!("CARGO_MANIFEST_DIR"));
+    let folder = format!("{}/tests/fixtures", env!("CARGO_MANIFEST_DIR"));
+    let plain = [
+        ("open_app", r#"{"name":"calculator"}"#.to_string()),
+        ("open_app", r#"{"name":"youtube"}"#.to_string()),
+        ("open_url", r#"{"url":"https://example.com"}"#.to_string()),
+        ("open_url", r#"{"url":"http://example.com"}"#.to_string()),
+        ("open_url", r#"{"url":"mailto:a@example.com"}"#.to_string()),
+        ("open_folder", format!(r#"{{"path":{folder:?}}}"#)),
+        ("open_file", format!(r#"{{"path":{sample:?}}}"#)),
+    ];
+    let script = temp_file("setup.sh", 0o644);
+    let program = temp_file("tool", 0o755);
+    let desktop = temp_file("x.desktop", 0o644);
+    let appimage = temp_file("X.AppImage", 0o644);
+    let asked = [
+        ("open_url", r#"{"url":"steam://run/440"}"#.to_string()),
+        ("open_url", r#"{"url":"apt:vim"}"#.to_string()),
+        ("open_url", r#"{"url":"file:///etc/hosts"}"#.to_string()),
+        ("open_file", format!(r#"{{"path":{script:?}}}"#)),
+        ("open_file", format!(r#"{{"path":{program:?}}}"#)),
+        ("open_file", format!(r#"{{"path":{desktop:?}}}"#)),
+        ("open_file", format!(r#"{{"path":{appimage:?}}}"#)),
+    ];
+    // Refusing every prompt: the plain ones still go through, the asked ones start nothing.
     let (mut t, s) = tools(false);
-    for (tool, args) in [
-        ("open_app", r#"{"name":"calculator"}"#),
-        ("open_app", r#"{"name":"youtube"}"#),
-        ("open_url", r#"{"url":"https://example.com"}"#),
-    ] {
+    for (tool, args) in &plain {
+        assert!(run(&mut t, tool, args).ok, "{tool} {args}");
+    }
+    assert_eq!(opened(&s).len(), plain.len());
+    assert_eq!(*s.approvals.lock().unwrap(), 0);
+    for (tool, args) in &asked {
         let r = run(&mut t, tool, args);
         assert!(
             !r.ok && r.text.contains("did not approve"),
-            "{tool}: {}",
+            "{tool} {args}: {}",
             r.text
         );
     }
     assert!(opened(&s).is_empty());
+    assert_eq!(*s.approvals.lock().unwrap(), asked.len() as u32);
+    // Approved, each asked launch runs once.
+    let (mut t, s) = tools(true);
+    for (tool, args) in &asked {
+        assert!(run(&mut t, tool, args).ok, "{tool} {args}");
+    }
+    assert_eq!(opened(&s).len(), asked.len());
+    std::fs::remove_dir_all(std::path::Path::new(&script).parent().unwrap()).unwrap();
 }
 
 fn win(id: u64, app: &str, title: &str) -> Window {

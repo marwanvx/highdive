@@ -280,7 +280,9 @@ impl<D: Desktop> Tools<D> {
         let target = target?;
         let said = match &target {
             Open::App { name, .. } => format!("opened {name}"),
-            Open::Url(t) | Open::File(t) | Open::Folder(t) => format!("opened {t}"),
+            Open::Url(t) | Open::File(t) | Open::Program(t) | Open::Folder(t) => {
+                format!("opened {t}")
+            }
         };
         let authorized = self.gate(Target::Focused, Effect::Open(target), Context::default())?;
         self.desktop
