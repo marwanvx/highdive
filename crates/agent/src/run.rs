@@ -5,7 +5,7 @@ use crate::{
     desktop::Desktop,
     engine::ToolResult,
     image::Image,
-    tools::{Call, ClickKind, Direction, Point, Region},
+    tools::{Call, ClickKind, Direction, MAX_TEXT, Point, Region, describe},
 };
 use highdive_core::action::{
     Action, Authorized, Blocked, Button, Context, Effect, Executor, InputEvent, Preview, Source,
@@ -65,6 +65,8 @@ pub enum End {
     Asked(String),
 }
 
+type Observer = Box<dyn FnMut(&str, Option<&ToolResult>) + Send>;
+
 pub struct Tools<D> {
     desktop: D,
     supervisor: Supervisor,
@@ -72,6 +74,8 @@ pub struct Tools<D> {
     /// The trusted prompt. Told what is about to happen, answers whether the user agrees.
     approve: Box<dyn FnMut(&Preview) -> bool + Send>,
     last: Option<Image>,
+    /// Told of every call before it runs (no result) and after it ended (with the result).
+    observe: Option<Observer>,
 }
 
 impl<D: Desktop> Tools<D> {
@@ -82,7 +86,14 @@ impl<D: Desktop> Tools<D> {
             ended: None,
             approve: Box::new(approve),
             last: None,
+            observe: None,
         }
+    }
+
+    /// Show what the agent does, for a terminal or the bar.
+    pub fn observe(mut self, f: impl FnMut(&str, Option<&ToolResult>) + Send + 'static) -> Self {
+        self.observe = Some(Box::new(f));
+        self
     }
 
     /// Pause and stop for this task. Clones share one state.
@@ -118,16 +129,24 @@ impl<D: Desktop> Tools<D> {
     }
 
     pub async fn run(&mut self, id: &str, call: Call) -> ToolResult {
+        let seen = self.observe.is_some().then(|| describe(&call));
+        if let (Some(f), Some(seen)) = (&mut self.observe, &seen) {
+            f(seen, None);
+        }
         let (ok, text, image) = match self.call(call).await {
             Ok((text, image)) => (true, text, image),
             Err(why) => (false, why, None),
         };
-        ToolResult {
+        let result = ToolResult {
             id: id.into(),
             ok,
             text,
             image,
+        };
+        if let (Some(f), Some(seen)) = (&mut self.observe, &seen) {
+            f(seen, Some(&result));
         }
+        result
     }
 
     /// One fresh executor per effect: scope is that exact effect, approval cannot be reused.
@@ -451,6 +470,29 @@ impl<D: Desktop> Tools<D> {
                 said(&format!("scrolled{note}"))
             }
             Call::Elements {} => Err("no element map yet: use the screenshot".into()),
+            Call::ReadText { element, region } => {
+                if element.is_some() {
+                    return Err("no element map yet: give a region of the screenshot".into());
+                }
+                let region = region.ok_or("give a region")?;
+                self.gate(Target::Focused, Effect::Observe, Context::default())?;
+                let (x, y) = self
+                    .desktop
+                    .locate(region.x + region.w / 2., region.y + region.h / 2.)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                // shortcut: no OCR engine is installed, so text that is not in the accessibility tree is not read; add a cropped-region OCR here (agent-loop 2.5a).
+                let text = self
+                    .desktop
+                    .text_at((x, y))
+                    .await
+                    .map_err(|e| e.to_string())?;
+                let Some(text) = text else {
+                    return said("no text: the element exposes none, read it from the screenshot");
+                };
+                let shown: String = text.chars().take(MAX_TEXT).collect();
+                said(&format!("text: {shown:?}"))
+            }
             Call::Done { summary, success } => {
                 self.ended = Some(End::Done { summary, success });
                 said("done")

@@ -233,6 +233,29 @@ fn stale_outside_and_element_targets_are_refused() {
 }
 
 #[test]
+fn read_text_returns_the_value_under_the_region_centre_and_says_when_there_is_none() {
+    let (mut t, s) = tools(true);
+    let region = r#"{"region":{"x":90,"y":50,"w":20,"h":20}}"#;
+    assert!(
+        !run(&mut t, "read_text", region).ok,
+        "needs a screenshot first"
+    );
+    run(&mut t, "screenshot", "{}");
+    let r = run(&mut t, "read_text", region);
+    assert!(r.ok && r.text.contains("no text"), "{}", r.text);
+    *s.under.lock().unwrap() = Some("Total: 42".into());
+    let r = run(&mut t, "read_text", region);
+    assert!(r.ok && r.text.contains("Total: 42"), "{}", r.text);
+    // The centre (100, 60) of the model image is logical (150, 80).
+    assert_eq!(*s.asked.lock().unwrap(), Some((150., 80.)));
+    assert!(
+        !run(&mut t, "read_text", r#"{"element":"3"}"#).ok,
+        "no element map yet"
+    );
+    assert!(events(&s).is_empty(), "reading sends no input");
+}
+
+#[test]
 fn tools_outside_this_slice_say_so() {
     let (mut t, s) = tools(true);
     assert!(!run(&mut t, "open_url", r#"{"url":"https://example.com"}"#).ok);

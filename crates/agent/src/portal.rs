@@ -6,10 +6,12 @@ use highdive_desktop::{
     adapters::Input,
     capture::{
         ScreenStream,
-        filter::{Rotation, Scene},
+        filter::{Rotation, Scene, Transform, gnome::Shell},
     },
     coords::{Layout, ModelPoint, Rect, Stream},
     eis::EisInput,
+    elements::atspi::{Coords, Values},
+    portal::{Authorization, PortalSession},
 };
 use std::{
     io,
@@ -28,6 +30,9 @@ pub struct PortalDesktop<S> {
     layout: Layout,
     /// Layout generation and image size of the last frame.
     shown: Option<(u64, (u32, u32))>,
+    values: Values,
+    /// The granted session must outlive the streams and the input device.
+    _session: Option<PortalSession>,
 }
 
 impl<S: SceneSource> PortalDesktop<S> {
@@ -38,7 +43,43 @@ impl<S: SceneSource> PortalDesktop<S> {
             input,
             layout: Layout::default(),
             shown: None,
+            values: Values::default(),
+            _session: None,
         }
+    }
+}
+
+/// GNOME: windows from the Shell extension over the one monitor stream.
+pub struct Gnome {
+    shell: Shell,
+    transform: Transform,
+}
+
+impl SceneSource for Gnome {
+    async fn scene(&self) -> io::Result<Scene> {
+        self.shell.snapshot(self.transform, vec![]).await
+    }
+}
+
+impl PortalDesktop<Gnome> {
+    /// Restores the one granted session from the saved token; it never asks again.
+    // shortcut: the first monitor only, a window on another monitor cannot be captured; upgrade with the multi-monitor layout.
+    pub async fn start() -> io::Result<Self> {
+        let mut session = PortalSession::open(Authorization::Restore).await?;
+        let stream = session
+            .streams
+            .first()
+            .ok_or_else(|| io::Error::other("the grant has no monitor"))?;
+        let transform = Transform::from_portal(stream, Rotation::Upright)?;
+        let screen = ScreenStream::from_session(&session, 0).await?;
+        let eis = session
+            .take_eis()
+            .ok_or_else(|| io::Error::other("the grant has no input device"))?;
+        let input = EisInput::connect(eis).await?;
+        let shell = Shell::connect().await?;
+        let mut desktop = Self::new(screen, Gnome { shell, transform }, input);
+        desktop._session = Some(session);
+        Ok(desktop)
     }
 }
 
@@ -104,6 +145,17 @@ impl<S: SceneSource> Desktop for PortalDesktop<S> {
 
     async fn peek(&mut self) -> io::Result<Image> {
         Ok(self.grab().await?.0)
+    }
+
+    async fn field_text(&mut self) -> io::Result<Option<String>> {
+        self.values.focused().await
+    }
+
+    async fn text_at(&mut self, (x, y): (f64, f64)) -> io::Result<Option<String>> {
+        // Wayland clients cannot know where they are on screen, so ask in window coordinates.
+        let focused = self.scenes.scene().await?.focused;
+        let (dx, dy) = (x - f64::from(focused.x), y - f64::from(focused.y));
+        self.values.at(Coords::Window, dx as i32, dy as i32).await
     }
 
     async fn locate(&mut self, x: f64, y: f64) -> io::Result<(f64, f64)> {
