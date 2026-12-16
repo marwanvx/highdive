@@ -25,7 +25,7 @@ speech processing (`highdive-voice`), and benchmarks (`highdive-bench`).
 | earshot | 2.0.0 | Detect speech boundaries on 16 kHz frames | WebRTC VAD |
 | hound | 3.5.1 | Read PCM WAV fixtures | wav_io |
 | libloading | 0.9.1 | Resolve the local Moonshine C ABI on demand | Link at build time |
-| Moonshine Voice | 0.1.6 (ABI 30000) | Local streaming English transcription | whisper.cpp |
+| Moonshine Voice | 0.1.6 (ABI 30000) | Local streaming English and Arabic transcription | whisper.cpp |
 | Qt Quick / QML | 6.10.2 locally | Render the Linux bar and shape multilingual text | Slint |
 | cxx-qt | 0.10.0 | Expose Rust signals and queue updates on the GUI thread | Handwritten QObject |
 | cxx-qt-build | 0.10.0 | Compile the bridge and embed the QML module | CMake |
@@ -79,7 +79,22 @@ between frames. The bar holds the last result for three seconds, then returns
 to listening or hides. Daemon shutdown ends the UI. Voice commands work without
 either process.
 
-## English voice debugging
+## Voice debugging
+
+Linux listen, transcribe and voice-commands read `language` from the daemon config.
+English (`en`) uses the selected English model. Arabic (`ar`) uses
+`~/.cache/moonshine_voice/download.moonshine.ai/model/tiny-streaming-ar/quantized_26_08_24`.
+With both installed, `auto` feeds both models and chooses at finalization.
+A recognized command verb in one language wins. Ambiguous results keep
+the session's last language (initially English). This heuristic can miss
+unfamiliar verbs and free-form speech. With one installed it uses that model.
+
+Run `cargo test -p highdive-voice --release bilingual_commands -- --nocapture`
+with both models installed. Google TTS smoke clips on the i7-2600 scored
+6/6 English Medium and 4/6 Arabic Tiny before keyterms. Exact comparisons
+ignore case, ASCII punctuation and Arabic vowel marks including shadda.
+The Egyptian scroll and tab commands are ar0 and ar2.
+
 
 Linux builds need pkg-config and libasound2-dev. Run in the desktop session
 with its XDG_RUNTIME_DIR for PipeWire. The official moonshine-voice 0.1.6

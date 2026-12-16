@@ -1,11 +1,11 @@
-use super::{English, FRAME_SIZE, Final, Frame, Result};
+use super::{FRAME_SIZE, Final, Frame, Recognizer, Result};
 use cpal::{
     ErrorKind, SampleFormat,
     traits::{DeviceTrait, HostTrait, StreamTrait},
 };
 use std::sync::mpsc::{SyncSender, sync_channel};
 
-impl English {
+impl Recognizer {
     pub fn listen(&mut self, emit: impl FnMut(Final) -> Result<()> + Send) -> Result<()> {
         let device = cpal::default_host()
             .default_input_device()

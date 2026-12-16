@@ -75,6 +75,10 @@ impl Config {
     }
 }
 
+pub fn voice_language() -> io::Result<String> {
+    Ok(load()?.language)
+}
+
 pub(crate) fn load() -> io::Result<Config> {
     let home = env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)

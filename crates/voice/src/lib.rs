@@ -1,7 +1,7 @@
 mod mic;
 mod moonshine;
 use earshot::{Detector, FRAME_SIZE};
-pub use moonshine::English;
+use moonshine::Moonshine;
 #[cfg(test)]
 mod replay;
 use std::{
@@ -144,7 +144,86 @@ fn pipeline(
     })
 }
 
-impl English {
+pub struct Recognizer {
+    primary: Moonshine,
+    alternate: Option<Moonshine>,
+    prefer_arabic: bool,
+}
+
+fn normalize(text: &str) -> String {
+    text.to_lowercase().replace(
+        |c: char| c.is_ascii_punctuation() || ('\u{64b}'..='\u{652}').contains(&c),
+        "",
+    )
+}
+
+fn select_arabic(en: &str, ar: &str, previous: bool) -> bool {
+    let first = |text: &str| {
+        normalize(text)
+            .split_whitespace()
+            .next()
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let english = matches!(
+        first(en).as_str(),
+        "open"
+            | "close"
+            | "scroll"
+            | "go"
+            | "click"
+            | "search"
+            | "turn"
+            | "stop"
+            | "send"
+            | "type"
+            | "show"
+            | "play"
+            | "switch"
+    );
+    let arabic = matches!(
+        first(ar).as_str(),
+        "افتح"
+            | "اقفل"
+            | "أغلق"
+            | "انزل"
+            | "اطلع"
+            | "اضغط"
+            | "ابحث"
+            | "علي"
+            | "ارفع"
+            | "اكتب"
+            | "شغل"
+            | "أرسل"
+            | "مرر"
+    );
+    if en.is_empty() || ar.is_empty() {
+        return en.is_empty();
+    }
+    if arabic == english { previous } else { arabic }
+}
+
+impl Recognizer {
+    pub fn load(language: &str) -> Result<Self> {
+        let arabic = match language {
+            "en" => false,
+            "ar" => true,
+            "auto" => !Self::installed("en")?,
+            _ => return Err("language must be en, ar or auto".into()),
+        };
+        let primary = Moonshine::load(arabic)?;
+        let alternate = if language == "auto" && !arabic && Self::installed("ar")? {
+            Some(Moonshine::load(true)?)
+        } else {
+            None
+        };
+        Ok(Self {
+            primary,
+            alternate,
+            prefer_arabic: arabic,
+        })
+    }
+
     fn run(
         &mut self,
         frames: impl Iterator<Item = Result<Frame>>,
@@ -162,7 +241,11 @@ impl English {
         let mut packets = rx.into_iter();
         while let Some(Some(first)) = packets.next() {
             let mut speech_end = first.speech_end;
-            let mut stream = self.start()?;
+            let mut stream = self.primary.start()?;
+            let mut other = self.alternate.as_mut().map(Moonshine::start).transpose()?;
+            if let Some(s) = &mut other {
+                s.feed(&first.frame)?;
+            }
             stream.feed(&first.frame)?;
             let mut count = 1usize;
             loop {
@@ -176,6 +259,9 @@ impl English {
                     })) => {
                         speech_end = end;
                         stream.feed(&frame)?;
+                        if let Some(s) = &mut other {
+                            s.feed(&frame)?;
+                        }
                         if quiet == PAUSE {
                             break;
                         }
@@ -185,12 +271,22 @@ impl English {
                         if (quiet == 0 && count.is_multiple_of(64)) || matches!(quiet, 4 | 12 | 20)
                         {
                             stream.update()?;
+                            if let Some(s) = &mut other {
+                                s.update()?;
+                            }
                         }
                     }
                 }
             }
             let start = Instant::now();
-            let text = stream.finish()?;
+            let mut text = stream.finish()?;
+            if let Some(s) = other {
+                let ar = s.finish()?;
+                self.prefer_arabic = select_arabic(&text, &ar, self.prefer_arabic);
+                if self.prefer_arabic {
+                    text = ar;
+                }
+            }
             if !text.is_empty() {
                 emit(Final {
                     speech_end,
@@ -231,8 +327,8 @@ impl English {
         )
     }
 
-    pub fn installed() -> Result<bool> {
-        let (library, model, _) = moonshine::paths()?;
+    pub fn installed(language: &str) -> Result<bool> {
+        let (library, model, _) = moonshine::paths(language == "ar")?;
         Ok(library.try_exists()? && model.try_exists()?)
     }
 }
@@ -259,7 +355,7 @@ fn wav_frames(reader: impl std::io::Read) -> Result<impl Iterator<Item = Result<
 /// deliver the recorded final only when the gate actually emits an utterance.
 pub fn replay_wav(
     wav: &[u8],
-    engine: Option<&mut English>,
+    engine: Option<&mut Recognizer>,
     recorded: &str,
     mut emit: impl FnMut(Final) + Send,
 ) -> Result<()> {

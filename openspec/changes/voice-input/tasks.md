@@ -7,7 +7,7 @@
 
 ## 2. Speech-to-text
 
-- [ ] 2.1 Extend the walking-skeleton Moonshine wrapper to Arabic and language selection; verify the 12-clip benchmark reproduces 6/6 EN and ≥4/6 AR on the i7-2600
+- [x] 2.1 Extend the walking-skeleton Moonshine wrapper to Arabic and language selection; verify the 12-clip benchmark reproduces 6/6 EN and ≥4/6 AR on the i7-2600
 - [ ] 2.2 Model setting (tiny/small/medium EN, tiny AR, Whisper) + backlog-adaptive decoding (skip partial updates when behind); verify under a CPU-load test that no model builds a backlog and finals stay ≤ pause + one decode of the tail
 - [ ] 2.3 Add keyterms from app names + command phrases; verify the two Egyptian misses ("انزل لتحت", "اقفل التاب ده") now transcribe correctly
 - [ ] 2.4 Add model download with resume + checksum and first-run paced benchmark. Verify resume, recommendation and manual override

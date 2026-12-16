@@ -4,11 +4,11 @@ use highdive_core::{
     timeline::{RequestTimer, Stage},
 };
 use highdive_desktop::Desktop;
-use highdive_voice::{English, Final, Result};
+use highdive_voice::{Final, Result};
 use std::path::Path;
 
 pub fn run(path: Option<&Path>) -> Result<()> {
-    let mut engine = English::load()?;
+    let mut engine = super::recognizer()?;
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;

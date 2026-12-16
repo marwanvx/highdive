@@ -9,7 +9,7 @@ pub use daemon::run;
 #[cfg(target_os = "linux")]
 mod doctor;
 #[cfg(target_os = "linux")]
-pub use config::Diagnostics;
+pub use config::{Diagnostics, voice_language};
 #[cfg(target_os = "linux")]
 pub use doctor::doctor;
 pub mod timeline;

@@ -1,4 +1,4 @@
-use super::{English, moonshine::paths};
+use super::{Recognizer, moonshine::paths};
 use std::path::Path;
 use std::time::Instant;
 
@@ -13,12 +13,12 @@ const COMMANDS: [&str; 6] = [
 
 #[test]
 fn english_commands() {
-    let (library, model, _) = paths().unwrap();
+    let (library, model, _) = paths(false).unwrap();
     if !model.exists() || !library.exists() {
         eprintln!("skipping English replay: missing Moonshine library or model");
         return;
     }
-    let mut engine = English::load().unwrap();
+    let mut engine = Recognizer::load("en").unwrap();
     let mut errors = vec![];
     for (i, expected) in COMMANDS.iter().enumerate() {
         let file = format!("tests/fixtures/en{i}.wav");
@@ -33,7 +33,7 @@ fn english_commands() {
             .samples::<i16>()
             .map(|x| x.unwrap() as f32 / 32768.)
             .collect::<Vec<_>>();
-        let mut stream = engine.start().unwrap();
+        let mut stream = engine.primary.start().unwrap();
         let mut chunks = audio.chunks(1600).peekable();
         let mut count = 0;
         while let Some(chunk) = chunks.next() {
@@ -94,7 +94,7 @@ fn mid_sentence_pause() {
 #[test]
 #[ignore = "requires Moonshine and real-time playback"]
 fn paced_commands() {
-    let mut engine = English::load().unwrap();
+    let mut engine = Recognizer::load("en").unwrap();
     for (i, expected) in COMMANDS.iter().enumerate() {
         let file = format!("tests/fixtures/en{i}.wav");
         let mut finals = 0;
@@ -189,4 +189,51 @@ fn paced_endpoint_excludes_silence_even_when_producer_is_late() {
         endpoints,
         [start + Duration::from_millis(16 * (end + 1 - super::PAUSE) as u64)]
     );
+}
+
+const ARABIC: [&str; 6] = [
+    "انزل لتحت",
+    "افتح يوتيوب",
+    "اقفل التاب ده",
+    "علي الصوت",
+    "ابحث عن حالة الطقس في القاهرة",
+    "اضغط على زر الإرسال",
+];
+
+#[test]
+fn bilingual_commands() {
+    for lang in ["en", "ar"] {
+        if !Recognizer::installed(lang).unwrap() {
+            eprintln!("missing {lang}");
+            return;
+        }
+    }
+    for language in ["ar", "auto"] {
+        let mut engine = Recognizer::load(language).unwrap();
+        for (prefix, expected, min) in [("ar", ARABIC, 4), ("en", COMMANDS, 6)] {
+            if language == "ar" && prefix == "en" {
+                continue;
+            }
+            let mut score = 0;
+            for (i, want) in expected.iter().enumerate() {
+                let results = engine
+                    .transcribe(Path::new(&format!("tests/fixtures/{prefix}{i}.wav")))
+                    .unwrap();
+                assert_eq!(results.len(), 1, "{prefix}{i}");
+                eprintln!("{language}/{prefix}{i} {}", results[0].text);
+                let got = super::normalize(&results[0].text);
+                score += usize::from(got == *want);
+            }
+            eprintln!("{language}/{prefix} {score}/6");
+            assert!(score >= min);
+        }
+    }
+}
+
+#[test]
+fn automatic_language_switches_only_on_clear_evidence() {
+    assert!(super::select_arabic("noise", "افتح يوتيوب", false));
+    assert!(!super::select_arabic("Scroll down", "شيء", true));
+    assert!(super::select_arabic("noise", "شيء", true));
+    assert!(Recognizer::load("fr").is_err());
 }
