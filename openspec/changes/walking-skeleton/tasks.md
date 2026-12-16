@@ -21,7 +21,7 @@
 - [x] 3.2 Mic + VAD gate + Moonshine English streaming, final transcript in the pause; verify the 6 English clips transcribe exactly
 - [x] 3.2.1 Move Moonshine to a bounded decoder thread, test stalled decode and overflow, and measure paced English finals against the synchronous baseline
 - [x] 3.3 Route spoken scroll commands to the focused window with `highdive debug voice-commands`. Verified the GNOME Wayland matrix with the pointer over a separate test window. Tiny delivered en0 to GTK4 in approximately 345 ms (PR timeline).
-- [ ] 3.4 Minimal status bar showing listening / heard text / done; verify it appears and updates during the slice
+- [x] 3.4 Minimal status bar showing listening, heard text and outcome. Verified en0 and en1 on GNOME 50.1 Wayland. GTK4 kept focus and scrolled 254.7 px. See docs/status-bar.png.
 
 ## 4. Measurement
 

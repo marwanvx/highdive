@@ -14,5 +14,5 @@ pub use config::Diagnostics;
 pub use doctor::doctor;
 pub mod timeline;
 #[cfg(target_os = "linux")]
-pub use control::{publish, timing};
+pub use control::{VoiceEvent, VoiceSession, publish, subscribe, timing};
 pub mod commands;

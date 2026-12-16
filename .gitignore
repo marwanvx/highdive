@@ -1,3 +1,4 @@
 /target/
 *.log
 .env*
+/crates/ui/.qmlls.ini

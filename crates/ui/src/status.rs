@@ -1,0 +1,52 @@
+use cxx_qt::Threading;
+use highdive_core::VoiceEvent;
+
+#[cxx_qt::bridge]
+mod ffi {
+    unsafe extern "C++" {
+        include!("cxx-qt-lib/qstring.h");
+        type QString = cxx_qt_lib::QString;
+    }
+
+    extern "RustQt" {
+        #[qobject]
+        #[qml_element]
+        type Status = super::StatusRust;
+
+        #[qinvokable]
+        fn subscribe(self: Pin<&mut Status>);
+
+        #[qsignal]
+        fn listening(self: Pin<&mut Status>, active: bool);
+
+        #[qsignal]
+        fn heard(self: Pin<&mut Status>, text: QString, done: bool);
+
+        #[qsignal]
+        fn disconnected(self: Pin<&mut Status>);
+    }
+
+    impl cxx_qt::Threading for Status {}
+}
+
+#[derive(Default)]
+pub struct StatusRust;
+
+impl ffi::Status {
+    fn subscribe(self: std::pin::Pin<&mut Self>) {
+        let gui = self.qt_thread();
+        std::thread::spawn(move || {
+            if let Err(err) = highdive_core::subscribe(|event| {
+                gui.queue(move |status| match event {
+                    VoiceEvent::Listening => status.listening(true),
+                    VoiceEvent::Idle => status.listening(false),
+                    VoiceEvent::Heard { text, done } => status.heard(text.as_str().into(), done),
+                })
+                .is_ok()
+            }) {
+                eprintln!("status stream: {err}");
+            }
+            let _ = gui.queue(|status| status.disconnected());
+        });
+    }
+}

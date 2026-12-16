@@ -259,3 +259,45 @@ fn headless_replay_publishes_last_request() {
     }
     assert!(!timing.contains("first_action"));
 }
+
+#[test]
+fn voice_stream_forwards_results_and_ends_on_disconnect_or_bad_frame() {
+    use std::{io::Write, os::unix::net::UnixStream, time::Duration};
+    let home = tempfile::tempdir().unwrap();
+    let _daemon = start(&home);
+    let path = home.path().join("highdive/control.sock");
+    let mut ui = UnixStream::connect(&path).unwrap();
+    ui.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+    writeln!(ui, r#"{{"command":"subscribe"}}"#).unwrap();
+    let mut lines = BufReader::new(ui).lines();
+    let mut next = || lines.next().unwrap().unwrap();
+    assert_eq!(next(), r#"{"status":"running"}"#);
+    for invalid in [
+        None,
+        Some(r#"{"event":"listening"}"#),
+        Some(r#"{"event":"heard","done":true}"#),
+    ] {
+        let mut voice = UnixStream::connect(&path).unwrap();
+        writeln!(voice, r#"{{"command":"listen"}}"#).unwrap();
+        assert_eq!(next(), r#"{"event":"listening"}"#);
+        for done in [true, false] {
+            let frame = format!(r#"{{"event":"heard","text":"<b>مرحبًا</b>\n","done":{done}}}"#);
+            writeln!(voice, "{frame}").unwrap();
+            assert_eq!(next(), frame);
+        }
+        // A late subscriber learns the current state without any transcript history.
+        let mut late = UnixStream::connect(&path).unwrap();
+        late.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        writeln!(late, r#"{{"command":"subscribe"}}"#).unwrap();
+        let mut late = BufReader::new(late).lines();
+        assert_eq!(late.next().unwrap().unwrap(), r#"{"status":"running"}"#);
+        assert_eq!(late.next().unwrap().unwrap(), r#"{"event":"listening"}"#);
+        if let Some(frame) = invalid {
+            writeln!(voice, "{frame}").unwrap();
+        } else {
+            drop(voice);
+        }
+        assert_eq!(next(), r#"{"event":"idle"}"#);
+        assert_eq!(late.next().unwrap().unwrap(), r#"{"event":"idle"}"#);
+    }
+}
