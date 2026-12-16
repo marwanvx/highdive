@@ -23,6 +23,9 @@ mod ffi {
         fn heard(self: Pin<&mut Status>, text: QString, done: bool);
 
         #[qsignal]
+        fn status(self: Pin<&mut Status>, text: QString, state: QString);
+
+        #[qsignal]
         fn disconnected(self: Pin<&mut Status>);
     }
 
@@ -41,6 +44,9 @@ impl ffi::Status {
                     VoiceEvent::Listening => status.listening(true),
                     VoiceEvent::Idle => status.listening(false),
                     VoiceEvent::Heard { text, done } => status.heard(text.as_str().into(), done),
+                    VoiceEvent::Status { state, text } => {
+                        status.status(text.as_str().into(), state.as_str().into())
+                    }
                 })
                 .is_ok()
             }) {
