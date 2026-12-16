@@ -50,6 +50,27 @@ pub enum InputEvent {
     },
     /// Physical evdev key codes, pressed in order and released in reverse.
     Chord(Vec<u32>),
+    /// Unicode text for the focused field, resolved against the active layout at dispatch.
+    Text(Text),
+}
+
+#[derive(Clone, PartialEq)]
+pub struct Text {
+    pub text: String,
+    /// Passwords and other secrets: never goes through the clipboard.
+    pub sensitive: bool,
+}
+
+// Typed content must not reach logs, so Debug shows only the shape.
+impl std::fmt::Debug for Text {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "Text({} chars, sensitive: {})",
+            self.text.chars().count(),
+            self.sensitive
+        )
+    }
 }
 
 #[derive(Clone, PartialEq)]
@@ -161,7 +182,7 @@ impl Executor {
         }
         match (&self.intent, &action.effect) {
             (Effect::Input(a), Effect::Input(b)) if a == b => match a {
-                InputEvent::Chord(_) => self.target == Target::Focused,
+                InputEvent::Chord(_) | InputEvent::Text(_) => self.target == Target::Focused,
                 _ => self.target == Target::Pointer,
             },
             (Effect::Scroll(a), Effect::Scroll(b)) => a == b,
