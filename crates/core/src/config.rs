@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     env, fs,
     io::{self, Write},
+    os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
 };
 
@@ -13,6 +14,28 @@ pub(crate) struct Config {
     stop_hotkey: String,
     diagnostics: bool,
     daily_spend_cap_usd: i64,
+}
+
+/// The only disk writer for screenshots, audio and transcripts.
+pub struct Diagnostics(bool);
+
+impl Diagnostics {
+    pub fn load() -> io::Result<Self> {
+        Ok(Self(load()?.diagnostics))
+    }
+
+    /// The caller supplies a fresh path in an existing private directory.
+    pub fn write_content(&self, path: &Path, content: &[u8]) -> io::Result<()> {
+        if !self.0 {
+            return Ok(());
+        }
+        fs::File::options()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(path)?
+            .write_all(content)
+    }
 }
 
 impl Default for Config {
@@ -85,6 +108,20 @@ fn load_from(home: &Path) -> io::Result<Config> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn diagnostic_files_are_private_and_never_overwritten() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = tempfile::tempdir().unwrap();
+        let file = home.path().join("transcript.txt");
+        let diagnostics = Diagnostics(true);
+        diagnostics.write_content(&file, b"first").unwrap();
+        assert_eq!(file.metadata().unwrap().permissions().mode() & 0o077, 0);
+        let err = diagnostics.write_content(&file, b"second").unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read(file).unwrap(), b"first");
+    }
+
     #[test]
     fn missing_file_writes_all_defaults() {
         let home = tempfile::tempdir().unwrap();

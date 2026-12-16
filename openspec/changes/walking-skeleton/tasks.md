@@ -12,7 +12,7 @@
 - [x] 2.2 TOML config with defaults and validation; verify unit tests for missing file, defaults written, invalid spend cap message
 - [x] 2.3 Unix-socket control interface with peer-credential check; verify same-user client accepted, other uid refused
 - [x] 2.4 `sahm doctor` with a check registry; verify snapshot tests of passing and failing output
-- [ ] 2.5 No content on disk unless diagnostics are on; verify a test asserting no image/audio/transcript files after a request
+- [x] 2.5 No content on disk unless diagnostics are on; verify a test asserting no image/audio/transcript files after a request
 
 ## 3. Thin end-to-end slice
 

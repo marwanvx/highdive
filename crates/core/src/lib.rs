@@ -9,4 +9,6 @@ pub use daemon::run;
 #[cfg(target_os = "linux")]
 mod doctor;
 #[cfg(target_os = "linux")]
+pub use config::Diagnostics;
+#[cfg(target_os = "linux")]
 pub use doctor::doctor;
