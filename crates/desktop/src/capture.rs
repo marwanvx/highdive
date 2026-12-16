@@ -1,4 +1,5 @@
 //! Raw, local observations. These frames still require isolation and masking before sharing.
+pub mod filter;
 mod params;
 mod pixels;
 
