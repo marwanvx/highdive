@@ -9,7 +9,6 @@ use serde::{Deserialize, Serialize};
 use std::{
     fmt, fs,
     io::{self, Write},
-    os::unix::fs::DirBuilderExt,
     path::PathBuf,
     sync::{Arc, Mutex},
     time::{SystemTime, UNIX_EPOCH},
@@ -227,10 +226,11 @@ impl Meter {
         let dir = path
             .parent()
             .ok_or_else(|| io::Error::other("spend file has no folder"))?;
-        fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(dir)?;
+        let mut folder = fs::DirBuilder::new();
+        folder.recursive(true);
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut folder, 0o700);
+        folder.create(dir)?;
         // Replace atomically: a crash must leave the old totals, not half a file.
         let mut file = tempfile::NamedTempFile::new_in(dir)?;
         file.write_all(&serde_json::to_vec(&self.today)?)?;
