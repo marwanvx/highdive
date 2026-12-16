@@ -212,6 +212,13 @@ pub fn url(url: &str) -> Result<Open, String> {
     let bad = || "give an address like https://example.com, without spaces".to_string();
     let (scheme, rest) = lower.split_once(':').ok_or_else(bad)?;
     let web = scheme == "http" || scheme == "https";
+    // These run code or carry a whole document in the address; no confirmation makes them safe.
+    if matches!(
+        scheme,
+        "javascript" | "data" | "vbscript" | "blob" | "about"
+    ) {
+        return Err(format!("{scheme}: addresses are not opened"));
+    }
     let ok = scheme.starts_with(|c: char| c.is_ascii_alphabetic())
         && scheme
             .chars()

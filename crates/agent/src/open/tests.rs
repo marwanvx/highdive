@@ -128,6 +128,10 @@ fn addresses_need_a_scheme_and_no_spaces_or_options() {
         "1x://a.b",
         "x y:z",
         "apt:",
+        "javascript:alert(1)",
+        "JavaScript:alert(1)",
+        "data:text/html,<script>x</script>",
+        "vbscript:x",
         "/etc/passwd",
         "",
     ] {
