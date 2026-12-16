@@ -7,6 +7,8 @@ mod replay;
 use std::{
     collections::VecDeque,
     path::Path,
+    sync::mpsc::{self, TrySendError},
+    thread,
     time::{Duration, Instant},
 };
 
@@ -52,42 +54,111 @@ pub struct Final {
     pub latency: Duration,
 }
 
-impl English {
-    fn run(
-        &mut self,
-        frames: impl Iterator<Item = Result<Frame>>,
-        mut emit: impl FnMut(Final),
-    ) -> Result<()> {
-        let mut frames = frames;
-        let mut gate = Gate::default();
-        let mut history = VecDeque::new();
-        while let Some(frame) = frames.next() {
-            let frame = frame?;
+enum Mode {
+    Live,
+    Offline,
+}
+
+struct Packet {
+    frame: Frame,
+    quiet: usize,
+}
+
+fn produce(
+    frames: impl Iterator<Item = Result<Frame>>,
+    mut send: impl FnMut(Packet) -> Result<()>,
+) -> Result<()> {
+    let mut gate = Gate::default();
+    let mut history = VecDeque::new();
+    for frame in frames {
+        let frame = frame?;
+        let active = gate.remaining > 0;
+        let event = gate.push(frame);
+        if active {
+            send(Packet {
+                frame,
+                quiet: PAUSE - gate.remaining,
+            })?;
+        } else {
             // Retain the consonants preceding a confident onset.
             history.push_back(frame);
             if history.len() > 16 {
                 history.pop_front();
             }
-            if gate.push(frame) != Some(Event::Onset) {
-                continue;
-            }
-            let mut stream = self.start()?;
-            let mut count = history.len();
-            for frame in history.drain(..) {
-                stream.feed(&frame)?;
-            }
-            for frame in frames.by_ref() {
-                let frame = frame?;
-                let end = gate.push(frame) == Some(Event::EndOfSpeech);
-                stream.feed(&frame)?;
-                if end {
-                    break;
+            if event == Some(Event::Onset) {
+                for frame in history.drain(..) {
+                    send(Packet { frame, quiet: 0 })?;
                 }
-                count += 1;
-                // Allow Moonshine to close its line before Earshot ends the utterance.
-                let quiet = PAUSE - gate.remaining;
-                if (quiet == 0 && count.is_multiple_of(64)) || matches!(quiet, 9 | 17) {
-                    stream.update()?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn pipeline(
+    frames: impl Iterator<Item = Result<Frame>>,
+    mode: Mode,
+    decode: impl FnOnce(mpsc::Receiver<Option<Packet>>) -> Result<()> + Send,
+) -> Result<()> {
+    // None flushes EOF. Disconnect alone must never publish a truncated command.
+    let (tx, rx) = mpsc::sync_channel(128);
+    thread::scope(|scope| {
+        let worker = scope.spawn(move || decode(rx).map_err(|e| e.to_string()));
+        let send = |item| -> Result<()> {
+            match mode {
+                Mode::Live => tx.try_send(item).map_err(|err| match err {
+                    TrySendError::Full(_) => "voice decoder overloaded",
+                    TrySendError::Disconnected(_) => "voice decoder stopped",
+                })?,
+                Mode::Offline => tx.send(item).map_err(|_| "voice decoder stopped")?,
+            }
+            Ok(())
+        };
+        let frames = frames.take_while(|_| !worker.is_finished());
+        let input = produce(frames, |packet| send(Some(packet))).and_then(|_| send(None));
+        drop(tx);
+        worker.join().map_err(|_| "voice decoder panicked")??;
+        input
+    })
+}
+
+impl English {
+    fn run(
+        &mut self,
+        frames: impl Iterator<Item = Result<Frame>>,
+        mode: Mode,
+        emit: impl FnMut(Final) + Send,
+    ) -> Result<()> {
+        pipeline(frames, mode, |rx| self.decode(rx, emit))
+    }
+
+    fn decode(
+        &mut self,
+        rx: mpsc::Receiver<Option<Packet>>,
+        mut emit: impl FnMut(Final),
+    ) -> Result<()> {
+        let mut packets = rx.into_iter();
+        while let Some(Some(first)) = packets.next() {
+            let mut stream = self.start()?;
+            stream.feed(&first.frame)?;
+            let mut count = 1usize;
+            loop {
+                match packets.next() {
+                    None => return Ok(()),
+                    Some(None) => break,
+                    Some(Some(Packet { frame, quiet })) => {
+                        stream.feed(&frame)?;
+                        if quiet == PAUSE {
+                            break;
+                        }
+                        count += 1;
+                        // Start decoding after 64 ms of quiet, then retry at the
+                        // model's 120 ms interval without committing a final.
+                        if (quiet == 0 && count.is_multiple_of(64)) || matches!(quiet, 4 | 12 | 20)
+                        {
+                            stream.update()?;
+                        }
+                    }
                 }
             }
             let start = Instant::now();
@@ -118,6 +189,7 @@ impl English {
                 }
                 Ok(frame)
             }),
+            Mode::Offline,
             |result| results.push(result),
         )?;
         Ok(results)

@@ -8,6 +8,7 @@ use std::{
 };
 
 const VERSION: i32 = 30000;
+const TINY_STREAMING: u32 = 3;
 const MEDIUM_STREAMING: u32 = 5;
 const FORCE_UPDATE: u32 = 1;
 
@@ -68,22 +69,38 @@ pub(crate) struct Stream<'a> {
     id: i32,
 }
 
-pub(crate) fn paths() -> Result<(PathBuf, PathBuf)> {
+fn english_model(name: &str) -> Result<u32> {
+    match name {
+        "medium" => Ok(MEDIUM_STREAMING),
+        "tiny" => Ok(TINY_STREAMING),
+        _ => Err("HIGHDIVE_MOONSHINE_EN must be medium or tiny".into()),
+    }
+}
+
+#[test]
+fn rejects_unknown_model() {
+    assert!(english_model("other").is_err());
+}
+
+pub(crate) fn paths() -> Result<(PathBuf, PathBuf, u32)> {
     let home = PathBuf::from(env::var_os("HOME").ok_or("missing HOME")?);
     let lib = env::var_os("HIGHDIVE_MOONSHINE_LIB")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
             home.join(".local/share/highdive/moonshine/moonshine_voice/libmoonshine.so")
         });
-    let model = home.join(
-        ".cache/moonshine_voice/download.moonshine.ai/model/medium-streaming-en/quantized_26_11_02",
-    );
-    Ok((lib, model))
+    let name = env::var_os("HIGHDIVE_MOONSHINE_EN").unwrap_or_else(|| "medium".into());
+    let name = name.to_str().ok_or("invalid English model name")?;
+    let arch = english_model(name)?;
+    let model = home.join(format!(
+        ".cache/moonshine_voice/download.moonshine.ai/model/{name}-streaming-en/quantized_26_11_02"
+    ));
+    Ok((lib, model, arch))
 }
 
 impl English {
     pub fn load() -> Result<Self> {
-        let (lib, model) = paths()?;
+        let (lib, model, arch) = paths()?;
         if !model.is_dir() {
             return Err(format!("missing model {}", model.display()).into());
         }
@@ -123,7 +140,7 @@ impl English {
             ];
             let handle = api.check(load(
                 path.as_ptr(),
-                MEDIUM_STREAMING,
+                arch,
                 opts.as_ptr().cast(),
                 opts.len() as u64,
                 VERSION,
