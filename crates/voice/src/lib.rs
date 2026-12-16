@@ -1,5 +1,6 @@
 mod mic;
 mod moonshine;
+mod whisper;
 use earshot::{Detector, FRAME_SIZE};
 use moonshine::Moonshine;
 #[cfg(test)]
@@ -144,10 +145,28 @@ fn pipeline(
     })
 }
 
+trait Engine: Send {
+    fn begin(&mut self) -> Result<Box<dyn Utterance + '_>>;
+}
+
+trait Utterance {
+    fn feed(&mut self, audio: &[f32]) -> Result<()>;
+    fn update(&mut self) -> Result<()>;
+    fn finish(self: Box<Self>) -> Result<String>;
+}
+
+const FRAME_TIME: Duration = Duration::from_millis(16);
+
+fn update_due(count: usize, quiet: usize, lag: Duration, cost: Duration) -> bool {
+    let candidate = (quiet == 0 && count.is_multiple_of(64)) || matches!(quiet, 4 | 12 | 20);
+    candidate && lag < FRAME_TIME && cost * 2 + lag < FRAME_TIME * (PAUSE - quiet) as u32
+}
+
 pub struct Recognizer {
-    primary: Moonshine,
+    primary: Box<dyn Engine>,
     alternate: Option<Moonshine>,
     prefer_arabic: bool,
+    decode_cost: Option<Duration>,
 }
 
 fn normalize(text: &str) -> String {
@@ -205,15 +224,35 @@ fn select_arabic(en: &str, ar: &str, previous: bool) -> bool {
 
 impl Recognizer {
     pub fn load(language: &str) -> Result<Self> {
-        let arabic = match language {
-            "en" => false,
-            "ar" => true,
-            "auto" => !Self::installed("en")?,
-            _ => return Err("language must be en, ar or auto".into()),
-        };
-        let primary = Moonshine::load(arabic)?;
-        let alternate = if language == "auto" && !arabic && Self::installed("ar")? {
-            Some(Moonshine::load(true)?)
+        Self::configured(language, "medium")
+    }
+
+    pub fn configured(language: &str, model: &str) -> Result<Self> {
+        let name = std::env::var_os("HIGHDIVE_MOONSHINE_EN");
+        let name = name
+            .as_deref()
+            .map(|n| n.to_str().ok_or("invalid English model name"))
+            .transpose()?
+            .unwrap_or(model);
+        Self::with_model(language, if model == "whisper" { "whisper" } else { name })
+    }
+
+    fn with_model(language: &str, name: &str) -> Result<Self> {
+        if !matches!(language, "ar" | "en" | "auto") {
+            return Err("language must be en, ar or auto".into());
+        }
+        if name == "whisper" {
+            return Ok(Self {
+                primary: Box::new(whisper::Whisper::load(language)?),
+                alternate: None,
+                prefer_arabic: false,
+                decode_cost: None,
+            });
+        }
+        let arabic = language == "ar" || (language == "auto" && !Self::available(false, name)?);
+        let primary = Box::new(Moonshine::load(arabic, name)?);
+        let alternate = if language == "auto" && !arabic && Self::available(true, name)? {
+            Some(Moonshine::load(true, name)?)
         } else {
             None
         };
@@ -221,6 +260,7 @@ impl Recognizer {
             primary,
             alternate,
             prefer_arabic: arabic,
+            decode_cost: None,
         })
     }
 
@@ -230,19 +270,29 @@ impl Recognizer {
         mode: Mode,
         emit: impl FnMut(Final) -> Result<()> + Send,
     ) -> Result<()> {
-        pipeline(frames, mode, |rx| self.decode(rx, emit))
+        let paced = !matches!(mode, Mode::Offline);
+        pipeline(frames, mode, |rx| self.decode(rx, paced, emit))
     }
 
     fn decode(
         &mut self,
         rx: mpsc::Receiver<Option<Packet>>,
+        paced: bool,
         mut emit: impl FnMut(Final) -> Result<()>,
     ) -> Result<()> {
         let mut packets = rx.into_iter();
+
         while let Some(Some(first)) = packets.next() {
+            // A cold model has no safe estimate for a non-interruptible partial.
+            let mut cost = if paced {
+                self.decode_cost.unwrap_or(FRAME_TIME * PAUSE as u32)
+            } else {
+                Duration::ZERO
+            };
+            let mut peak = Duration::ZERO;
             let mut speech_end = first.speech_end;
-            let mut stream = self.primary.start()?;
-            let mut other = self.alternate.as_mut().map(Moonshine::start).transpose()?;
+            let mut stream = self.primary.begin()?;
+            let mut other = self.alternate.as_mut().map(Engine::begin).transpose()?;
             if let Some(s) = &mut other {
                 s.feed(&first.frame)?;
             }
@@ -266,13 +316,21 @@ impl Recognizer {
                             break;
                         }
                         count += 1;
-                        // Start decoding after 64 ms of quiet, then retry at the
-                        // model's 120 ms interval without committing a final.
-                        if (quiet == 0 && count.is_multiple_of(64)) || matches!(quiet, 4 | 12 | 20)
-                        {
+                        // Compare against this frame's deadline, not the last voiced frame.
+                        let lag = if paced {
+                            (end + FRAME_TIME * quiet as u32).elapsed()
+                        } else {
+                            Duration::ZERO
+                        };
+                        if update_due(count, quiet, lag, cost) {
+                            let started = Instant::now();
                             stream.update()?;
                             if let Some(s) = &mut other {
                                 s.update()?;
+                            }
+                            if paced {
+                                peak = peak.max(started.elapsed());
+                                cost = cost.max(peak);
                             }
                         }
                     }
@@ -286,6 +344,9 @@ impl Recognizer {
                 if self.prefer_arabic {
                     text = ar;
                 }
+            }
+            if paced {
+                self.decode_cost = Some(peak.max(start.elapsed()));
             }
             if !text.is_empty() {
                 emit(Final {
@@ -328,7 +389,12 @@ impl Recognizer {
     }
 
     pub fn installed(language: &str) -> Result<bool> {
-        let (library, model, _) = moonshine::paths(language == "ar")?;
+        let name = std::env::var("HIGHDIVE_MOONSHINE_EN").unwrap_or_else(|_| "medium".into());
+        Self::available(language == "ar", &name)
+    }
+
+    fn available(arabic: bool, name: &str) -> Result<bool> {
+        let (library, model, _) = moonshine::paths(arabic, name)?;
         Ok(library.try_exists()? && model.try_exists()?)
     }
 }

@@ -1,0 +1,97 @@
+use crate::{Engine, Result, Utterance};
+use std::{
+    env,
+    io::{Cursor, Write},
+    path::PathBuf,
+    process::{Command, Stdio},
+};
+
+pub(super) struct Whisper {
+    cli: PathBuf,
+    model: PathBuf,
+    language: String,
+}
+
+impl Whisper {
+    pub fn load(language: &str) -> Result<Self> {
+        let path = |key: &str| -> Result<PathBuf> {
+            env::var_os(key)
+                .map(PathBuf::from)
+                .filter(|p| p.is_absolute() && p.is_file())
+                .ok_or_else(|| format!("set {key} to an absolute file path").into())
+        };
+        Ok(Self {
+            cli: path("HIGHDIVE_WHISPER_CLI")?,
+            model: path("HIGHDIVE_WHISPER_MODEL")?,
+            language: language.into(),
+        })
+    }
+}
+
+struct Recording<'a> {
+    engine: &'a Whisper,
+    samples: Vec<i16>,
+}
+
+impl Engine for Whisper {
+    fn begin(&mut self) -> Result<Box<dyn Utterance + '_>> {
+        Ok(Box::new(Recording {
+            engine: self,
+            samples: Vec::new(),
+        }))
+    }
+}
+
+impl Utterance for Recording<'_> {
+    fn feed(&mut self, audio: &[f32]) -> Result<()> {
+        if self.samples.len() + audio.len() > 16000 * 60 {
+            return Err("Whisper command exceeds one minute".into());
+        }
+        self.samples
+            .extend(audio.iter().map(|x| (x * 32768.) as i16));
+        Ok(())
+    }
+    fn update(&mut self) -> Result<()> {
+        Ok(())
+    }
+    fn finish(self: Box<Self>) -> Result<String> {
+        let mut wav = Cursor::new(Vec::new());
+        let mut writer = hound::WavWriter::new(
+            &mut wav,
+            hound::WavSpec {
+                channels: 1,
+                sample_rate: 16000,
+                bits_per_sample: 16,
+                sample_format: hound::SampleFormat::Int,
+            },
+        )?;
+        for x in self.samples {
+            writer.write_sample(x)?;
+        }
+        writer.finalize()?;
+        // whisper.cpp reads WAV from stdin and writes plain text to stdout.
+        let mut child = Command::new(&self.engine.cli)
+            .arg("-m")
+            .arg(&self.engine.model)
+            .arg("-l")
+            .arg(&self.engine.language)
+            .args([
+                "-t", "1", "-bs", "1", "-bo", "1", "-np", "-nt", "-otxt", "-of", "-", "-f", "-",
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()?;
+        let sent = child
+            .stdin
+            .take()
+            .ok_or("missing Whisper stdin")?
+            .write_all(wav.get_ref());
+        let result = child.wait_with_output()?;
+        sent?;
+        if !result.status.success() {
+            return Err(format!("whisper-cli failed: {}", result.status).into());
+        }
+        Ok(String::from_utf8(result.stdout)?.trim().to_owned())
+    }
+}

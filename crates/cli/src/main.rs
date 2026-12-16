@@ -9,10 +9,10 @@ use std::{env, process::ExitCode};
 
 fn recognizer() -> highdive_voice::Result<highdive_voice::Recognizer> {
     #[cfg(target_os = "linux")]
-    let language = highdive_core::voice_language()?;
+    let (language, model) = highdive_core::voice_settings()?;
     #[cfg(not(target_os = "linux"))]
-    let language = String::from("en");
-    highdive_voice::Recognizer::load(&language)
+    let (language, model) = (String::from("en"), String::from("medium"));
+    highdive_voice::Recognizer::configured(&language, &model)
 }
 
 fn main() -> ExitCode {
