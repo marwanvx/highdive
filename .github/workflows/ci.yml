@@ -65,7 +65,8 @@ jobs:
     name: Sandy Bridge
     needs: ubuntu
     if: needs.ubuntu.outputs.docs_only != 'true'
-    runs-on: ubuntu-latest
+    # The latest runner’s glibc requires x86-64-v3 before main can run.
+    runs-on: ubuntu-24.04
     steps:
       - *checkout
       - *cargo-cache
