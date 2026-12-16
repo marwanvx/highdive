@@ -19,6 +19,7 @@ Plan and requirements: `openspec/` (`openspec list`, `openspec show <change>`, o
 - **No content on disk by default**: no screenshots, audio or transcripts unless diagnostic logging is on.
 - **Every speed claim has a timeline or bench number**; latency budgets live in one file.
 - Every guard gets a failure proof: a test that shows it failing on bad input.
+- **Input and capture work in every app, not one.** Any change to scrolling, clicking, typing or capture is verified by the agent itself (never by asking the owner) on the app matrix: Chrome and an Electron app (native Wayland and XWayland), Firefox, a GTK4 app, a Qt app, a terminal, LibreOffice. Use throwaway profiles/windows and read the result back (DevTools scrollY, event-logging test window, screenshot); never touch the owner's open apps.
 - Dependencies: latest stable, each with a row in docs/ARCHITECTURE.md (version, why, alternative).
 - Comments only for the why the code cannot show. Conventional Commits, one task per commit, no AI attribution.
 - Run builds and tests on 3 of 4 cores on the owner's machine: `taskset -c 0-2,4-6 cargo …`.

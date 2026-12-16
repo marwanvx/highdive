@@ -17,6 +17,13 @@ The assistant SHALL move the pointer to a screen position, click (left, right, d
 - **WHEN** the agent types an Arabic sentence into a text field
 - **THEN** the field contains exactly that sentence
 
+### Requirement: Works in every application
+Every action SHALL work the same in native Wayland and XWayland applications built with any toolkit (Chromium/Electron, Firefox, GTK, Qt, terminals, office suites), and SHALL be verified against that matrix automatically.
+
+#### Scenario: Chrome
+- **WHEN** the agent scrolls down over a page in Google Chrome
+- **THEN** the page scrolls by the same amount as in Firefox and GTK apps
+
 ### Requirement: Correct position under scaling
 Actions SHALL land on the intended position on displays with fractional scaling and on multi-monitor layouts including negative coordinates.
 
