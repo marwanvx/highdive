@@ -7,6 +7,7 @@ The agent is the brain for every request, but a few controls must work instantly
 ## What Changes
 
 - A tiny deterministic set of whole-utterance reflexes in English and Arabic (MSA + Egyptian): stop, cancel and pause; optionally scroll up/down, volume up/down/mute and play/pause.
+- Stop is also a button, Escape pressed twice and the start shortcut pressed again, all through the independent supervisor.
 - Reflexes call the same tools as the agent through the same action-safety executor.
 - Everything else, including "open youtube" and "click send", goes to the agent. There is no local meaning matcher, paraphrase set or learned phrase.
 - The walking-skeleton "scroll down" path is the first reflex.
