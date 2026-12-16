@@ -25,6 +25,7 @@ speech processing (`highdive-voice`), and benchmarks (`highdive-bench`).
 | PipeWire (Linux) | 1.6.2 locally, ≥0.3.65 | Portal video transport | GStreamer |
 | libclang (build) | 21 locally | Generate SPA and PipeWire bindings | Pre-generated bindings |
 | Xvfb + libX11 (manual test) | 21.1.22 + 1.8.13 | Read a throwaway colour window without a desktop grant | Headless compositor |
+| x11rb | 0.14.0 | Read native X11 focus, stacking, geometry and shape without libxcb | xcb |
 | zbus | 6.6.0 | Check AT-SPI terminal focus without reading text | libatspi |
 | Node.js (manual test only) | 24.21.0 | Read Chrome scroll offsets through DevTools with built-in WebSocket | Playwright |
 | PyGObject + GTK (manual test only) | 3.56.2 + 4.22.4 | Observe Wayland wheel events and actual page movement | Manual browser check |
@@ -282,6 +283,30 @@ The fixture timestamps each Xvfb window read and publishes it at 30 Hz through
 a local PipeWire node. After warmup, the test measures 20 paint requests until
 the matching centre pixel arrives. This exercises the SHM path independently
 of GNOME portal permissions and GPU import.
+
+## Frames for models
+
+`ScreenStream::capture_for_model` is the only path from raw frames to a model. It asks a provider
+for a `Scene` (trusted global logical coordinates) before and after the capture and refuses the
+frame if the scene changed, the stream broke or the frame is stale. `Scene::filter` crops to the
+focused window, then zeroes Highdive's published UI rectangles, notifications, AT-SPI password
+fields and windows stacked above the focus. It returns packed BGR with no coordinates or IDs. Any
+malformed, missing or ambiguous geometry is an error, never a full-screen fallback.
+
+- `Transform::from_portal` maps a stream's logical rectangle and rotation to pixels. Portal
+  metadata describes the monitor, never the focused window.
+- `filter::x11::snapshot` reads focus, stacking and geometry from a native X11 connection and
+  refuses shaped, 32-bit or unmapped focus windows. XWayland cannot see Wayland surfaces.
+- `filter::accessibility::add_masks` asks AT-SPI for password and notification extents and fails
+  on a lost bus, a foreign sender, an unexpected role or a full result page.
+- GNOME Wayland geometry arrives later from the Shell extension. Until then a GNOME provider has
+  no `Scene` and sharing stays blocked.
+
+The X11 fixtures (overlay, notification, password field, unrelated windows) need `xvfb`:
+
+```sh
+taskset -c 0-2,4-6 cargo test -p highdive-desktop --lib filter::x11 -- --ignored
+```
 
 ## Focused voice scrolling on Linux
 
