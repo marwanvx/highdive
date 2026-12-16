@@ -1,0 +1,28 @@
+# Tasks
+
+## 1. Workspace and CI
+
+- [ ] 1.1 Create the Rust workspace (core, cli, bench, desktop, voice), license, README stub; verify `cargo build` succeeds
+- [ ] 1.2 CI: Ubuntu fmt + clippy -D warnings + tests (required), Windows build; actions pinned by SHA; verify both checks run on a PR
+- [ ] 1.3 CI smoke job running the release binary under `qemu-x86_64 -cpu SandyBridge`; verify it passes, and fails for a `target-cpu=native` build
+
+## 2. Runtime
+
+- [ ] 2.1 Single-instance daemon with clean shutdown; verify an integration test that a second start exits with "already running"
+- [ ] 2.2 TOML config with defaults and validation; verify unit tests for missing file, defaults written, invalid spend cap message
+- [ ] 2.3 Unix-socket control interface with peer-credential check; verify same-user client accepted, other uid refused
+- [ ] 2.4 `sahm doctor` with a check registry; verify snapshot tests of passing and failing output
+- [ ] 2.5 No content on disk unless diagnostics are on; verify a test asserting no image/audio/transcript files after a request
+
+## 3. Thin end-to-end slice
+
+- [ ] 3.1 Portal RemoteDesktop session (persist token) with scroll input only; verify on the owner's GNOME: first run asks once, later runs don't, page scrolls
+- [ ] 3.2 Mic + VAD gate + Moonshine English streaming, final transcript in the pause; verify the 6 English clips transcribe exactly
+- [ ] 3.3 Route "scroll down"/"scroll up" to the portal scroll; verify end-to-end on the owner's machine under 400 ms from end of speech (timeline output recorded in the PR)
+- [ ] 3.4 Minimal status bar showing listening / heard text / done; verify it appears and updates during the slice
+
+## 4. Measurement
+
+- [ ] 4.1 Request timeline with per-stage timing and `sahm timing`; verify a test that all stages are present for a replayed request
+- [ ] 4.2 `sahm bench` with replay mode (recorded clips + fake desktop) and real mode; verify it prints median/p90 per stage and accuracy
+- [ ] 4.3 Latency budget file + CI guard (median of 20 replay runs, fail if >20% over); verify by adding an artificial 150 ms delay and seeing the check fail with the stage name
