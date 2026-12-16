@@ -9,7 +9,7 @@ Plan and requirements: `openspec/` (`openspec list`, `openspec show <change>`, o
 | What | Command |
 |---|---|
 | Build | `cargo build` |
-| Everything CI checks | `cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test` |
+| Everything CI checks | `cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test && cargo test --locked -p highdive-bench --lib -- --ignored --nocapture` |
 | OpenSpec | `npx -y @fission-ai/openspec@latest validate --all` |
 
 ## Rules
