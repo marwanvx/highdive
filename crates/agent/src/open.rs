@@ -1,0 +1,295 @@
+//! Opening things: installed apps by name, URLs, files and folders. Resolving only reads; starting
+//! needs the executor's [`Authorized`]. There is no shell: each launch is a fixed program with the
+//! resolved target as its single argument, and a target never starts with `-`.
+use highdive_core::action::{Authorized, Effect, Open};
+use std::{
+    env, fs, io,
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
+    process::Stdio,
+    time::Duration,
+};
+use tokio::{process::Command, time::timeout};
+
+/// One installed application, from its desktop entry.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Entry {
+    /// File name without `.desktop`, e.g. `org.gnome.Calculator`.
+    pub id: String,
+    pub path: PathBuf,
+    pub name: String,
+    /// The name in every language, lower case.
+    names: Vec<String>,
+    /// Generic name and keywords, lower case: weaker than a name.
+    keywords: Vec<String>,
+}
+
+/// Where desktop entries live, most specific first (the XDG order).
+pub fn app_dirs() -> Vec<PathBuf> {
+    let home = env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| env::home_dir().map(|h| h.join(".local/share")));
+    let system = env::var("XDG_DATA_DIRS")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "/usr/local/share:/usr/share".into());
+    home.into_iter()
+        .chain(env::split_paths(&system))
+        .map(|d| d.join("applications"))
+        .collect()
+}
+
+fn parse(id: &str, path: &Path, text: &str) -> Option<Entry> {
+    let (mut name, mut names, mut keywords) = (None, vec![], vec![]);
+    let (mut is_app, mut has_exec, mut shown) = (false, false, true);
+    let mut in_entry = false;
+    for line in text.lines().map(str::trim) {
+        if line.starts_with('[') {
+            in_entry = line == "[Desktop Entry]";
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=').filter(|_| in_entry) else {
+            continue;
+        };
+        match key.trim() {
+            "Type" => is_app = value == "Application",
+            "Exec" => has_exec = !value.trim().is_empty(),
+            "NoDisplay" | "Hidden" if value == "true" => shown = false,
+            "Name" => {
+                name = Some(value.trim().to_owned());
+                names.push(value.trim().to_lowercase());
+            }
+            "GenericName" => keywords.push(value.trim().to_lowercase()),
+            k if k.starts_with("Name[") => names.push(value.trim().to_lowercase()),
+            "Keywords" => keywords.extend(
+                value
+                    .split(';')
+                    .map(|k| k.trim().to_lowercase())
+                    .filter(|k| !k.is_empty()),
+            ),
+            _ => {}
+        }
+    }
+    (is_app && has_exec && shown).then_some(Entry {
+        id: id.to_owned(),
+        path: path.to_owned(),
+        name: name?,
+        names,
+        keywords,
+    })
+}
+
+/// Entries of every directory. The first directory to define an id wins, as in the XDG spec.
+/// shortcut: nested directories are not scanned, upgrade when an app that needs them shows up.
+pub fn scan(dirs: &[PathBuf]) -> Vec<Entry> {
+    let mut found: Vec<Entry> = vec![];
+    for dir in dirs {
+        let Ok(files) = fs::read_dir(dir) else {
+            continue;
+        };
+        let mut files: Vec<_> = files.filter_map(Result::ok).map(|f| f.path()).collect();
+        files.sort();
+        for path in files {
+            let Some(id) = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .and_then(|n| n.strip_suffix(".desktop"))
+            else {
+                continue;
+            };
+            let Ok(text) = fs::read_to_string(&path) else {
+                continue;
+            };
+            if let Some(entry) = parse(id, &path, &text)
+                && !found.iter().any(|e| e.id == entry.id)
+            {
+                found.push(entry);
+            }
+        }
+    }
+    found
+}
+
+/// How well an entry answers the words the user said, 0 for not at all.
+fn score(e: &Entry, q: &str) -> u8 {
+    let last = e.id.rsplit('.').next().unwrap_or(&e.id).to_lowercase();
+    let words = |s: &String| s.split_whitespace().any(|w| w.starts_with(q));
+    if e.names.iter().any(|n| n == q) || last == q || e.id.to_lowercase() == q {
+        4
+    } else if e.names.iter().any(|n| n.starts_with(q)) {
+        3
+    } else if e.names.iter().any(words) {
+        2
+    } else if e.keywords.iter().any(|k| k == q) {
+        1
+    } else {
+        0
+    }
+}
+
+/// The one installed app that answers `name`, or why there is none.
+pub fn find<'a>(entries: &'a [Entry], name: &str) -> Result<&'a Entry, String> {
+    let q = name
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase();
+    let scored: Vec<_> = entries
+        .iter()
+        .map(|e| (score(e, &q), e))
+        .filter(|(s, _)| *s > 0 && !q.is_empty())
+        .collect();
+    let best = scored
+        .iter()
+        .map(|(s, _)| *s)
+        .max()
+        .ok_or("no installed app matches")?;
+    // The same app installed twice (deb and flatpak) is not an ambiguity.
+    let mut top: Vec<&Entry> = vec![];
+    for (_, e) in scored.iter().filter(|(s, _)| *s == best) {
+        if !top.iter().any(|t| t.name.eq_ignore_ascii_case(&e.name)) {
+            top.push(e);
+        }
+    }
+    match top.as_slice() {
+        [one] => Ok(one),
+        // The same exact name or id twice (deb and snap): the earlier directory wins.
+        [first, ..] if best == 4 => Ok(first),
+        many => Err(format!(
+            "several apps match: {}",
+            many.iter()
+                .take(5)
+                .map(|e| e.name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        )),
+    }
+}
+
+/// A site for a name no app answers: "youtube" is https://youtube.com, "news.ycombinator.com" itself.
+pub fn website(name: &str) -> Option<String> {
+    let host = name.trim().to_lowercase();
+    let label = |l: &str| {
+        !l.is_empty()
+            && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+            && !l.starts_with('-')
+            && !l.ends_with('-')
+    };
+    let parts: Vec<&str> = host.split('.').collect();
+    if !parts.iter().all(|l| label(l)) {
+        return None;
+    }
+    match parts.as_slice() {
+        [_] => Some(format!("https://{host}.com")),
+        [.., tld] if tld.len() >= 2 && tld.chars().all(|c| c.is_ascii_alphabetic()) => {
+            Some(format!("https://{host}"))
+        }
+        _ => None,
+    }
+}
+
+/// An installed app by name, else a website.
+pub fn app(name: &str, entries: &[Entry]) -> Result<Open, String> {
+    match find(entries, name) {
+        Ok(e) => Ok(Open::App {
+            name: e.name.clone(),
+            entry: e.path.to_string_lossy().into_owned(),
+        }),
+        Err(why) if why.starts_with("several") => Err(why),
+        Err(why) => website(name).map(Open::Url).ok_or(why),
+    }
+}
+
+const MAX_URL: usize = 2048;
+
+/// Only addresses a browser or mail client handles: no `file:`, `javascript:`, options or paths.
+pub fn url(url: &str) -> Result<Open, String> {
+    let url = url.trim();
+    let lower = url.to_lowercase();
+    let rest = ["https://", "http://", "mailto:"]
+        .iter()
+        .find_map(|s| lower.strip_prefix(s));
+    match rest {
+        Some(r)
+            if !r.is_empty()
+                && !r.starts_with('/')
+                && url.len() <= MAX_URL
+                && !url.chars().any(|c| c.is_whitespace() || c.is_control()) =>
+        {
+            Ok(Open::Url(url.to_owned()))
+        }
+        _ => Err("only http, https and mailto addresses without spaces can be opened".into()),
+    }
+}
+
+fn existing(path: &str) -> Result<(PathBuf, fs::Metadata), String> {
+    let expanded = match path.strip_prefix("~/") {
+        Some(rest) => env::home_dir().ok_or("no home folder")?.join(rest),
+        None => PathBuf::from(path),
+    };
+    if !expanded.is_absolute() {
+        return Err("give an absolute path".into());
+    }
+    let real = expanded
+        .canonicalize()
+        .map_err(|e| format!("{path}: {e}"))?;
+    let meta = real.metadata().map_err(|e| format!("{path}: {e}"))?;
+    Ok((real, meta))
+}
+
+/// A regular file its default app can show; programs and desktop entries are not opened.
+pub fn file(path: &str) -> Result<Open, String> {
+    let (real, meta) = existing(path)?;
+    if !meta.is_file() {
+        return Err("not a file".into());
+    }
+    if meta.permissions().mode() & 0o111 != 0 || real.extension().is_some_and(|e| e == "desktop") {
+        return Err("programs and desktop entries are not opened".into());
+    }
+    Ok(Open::File(real.to_string_lossy().into_owned()))
+}
+
+pub fn folder(path: &str) -> Result<Open, String> {
+    let (real, meta) = existing(path)?;
+    if !meta.is_dir() {
+        return Err("not a folder".into());
+    }
+    Ok(Open::Folder(real.to_string_lossy().into_owned()))
+}
+
+/// Start what the executor authorized. Hands off and returns; a start that fails at once is an error.
+pub async fn launch(authorized: Authorized) -> io::Result<()> {
+    let mut command;
+    match &authorized.into_action().effect {
+        Effect::Open(Open::App { entry, .. }) => {
+            command = Command::new("gio");
+            command.args(["launch", entry]);
+        }
+        Effect::Open(Open::Url(t) | Open::File(t) | Open::Folder(t)) => {
+            command = Command::new("xdg-open");
+            command.arg(t);
+        }
+        _ => return Err(io::ErrorKind::InvalidInput.into()),
+    }
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .process_group(0)
+        .spawn()?;
+    // A browser started by xdg-open keeps the command alive, so a quiet two seconds counts as started.
+    match timeout(Duration::from_secs(2), child.wait()).await {
+        Ok(status) => match status? {
+            s if s.success() => Ok(()),
+            s => Err(io::Error::other(format!("the launcher failed: {s}"))),
+        },
+        Err(_) => {
+            tokio::spawn(async move { child.wait().await });
+            Ok(())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

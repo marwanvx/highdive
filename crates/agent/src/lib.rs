@@ -7,6 +7,8 @@ pub mod engine;
 mod fake;
 pub mod image;
 #[cfg(target_os = "linux")]
+pub mod open;
+#[cfg(target_os = "linux")]
 pub mod portal;
 #[cfg(target_os = "linux")]
 pub mod run;

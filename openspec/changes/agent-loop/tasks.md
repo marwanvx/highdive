@@ -18,7 +18,7 @@
 ## 2. Tools
 
 - [x] 2.1 See, pointer, keyboard and scroll tools on the executor (normalised coordinates, fresh frame, zoom); verify each against the fake desktop and one real click and type through the live path
-- [ ] 2.2 Open tools: app resolution from desktop entries with website fallback, URL, file and folder; verify a .desktop fixture, "youtube" opening a URL and that no tool accepts free-form shell input
+- [x] 2.2 Open tools: app resolution from desktop entries with website fallback, URL, file and folder; verify a .desktop fixture, "youtube" opening a URL and that no tool accepts free-form shell input. `open_app` matches name, id, other-language names and keywords over the XDG data dirs (59 entries in 5 ms here); `open_url` takes only http, https and mailto; `open_file` refuses programs and desktop entries; each launch is an `Effect::Open` of the resolved target (Irreversible, so the prompt shows the real URL or entry). Started with `gio launch` or `xdg-open`, one fixed argument, no shell; a test starts a no-op entry through gio. Not run against the owner's browser
 - [ ] 2.3 Window switch, volume and media (MPRIS/PipeWire), wait for change; verify on the owner's GNOME session (manual, recorded) and with a mocked D-Bus in CI
 - [ ] 2.4 Clipboard read and write with the privacy rules; verify sensitive entries are refused, nothing is persisted and sensitive text never uses the clipboard
 - [ ] 2.5 `read_text` with accessibility value and cropped-region OCR fallback; verify both paths on a test field

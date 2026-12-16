@@ -4,13 +4,15 @@ use crate::{
     desktop::Desktop,
     engine::ToolResult,
     image::Image,
+    open,
     tools::{Call, ClickKind, Direction, Point},
 };
 use highdive_core::action::{
     Action, Authorized, Blocked, Button, Context, Effect, Element as RiskElement, Executor,
-    InputEvent, Preview, Source, Target, Text,
+    InputEvent, Open, Preview, Source, Target, Text,
 };
 use highdive_desktop::elements::{Elements, IdError};
+use std::path::PathBuf;
 
 /// Longest element name shown to the model.
 const MAX_NAME: usize = 80;
@@ -60,6 +62,8 @@ pub struct Tools<D> {
     last: Option<Image>,
     /// Ids the model may use; a changed map invalidates them until it is shown again.
     elements: Elements,
+    /// Where installed apps are looked up.
+    apps: Vec<PathBuf>,
 }
 
 impl<D: Desktop> Tools<D> {
@@ -69,7 +73,13 @@ impl<D: Desktop> Tools<D> {
             approve: Box::new(approve),
             last: None,
             elements: Elements::default(),
+            apps: open::app_dirs(),
         }
+    }
+
+    pub fn with_app_dirs(mut self, dirs: Vec<PathBuf>) -> Self {
+        self.apps = dirs;
+        self
     }
 
     pub async fn run(&mut self, id: &str, call: Call) -> ToolResult {
@@ -150,6 +160,24 @@ impl<D: Desktop> Tools<D> {
             .dispatch(authorized)
             .await
             .map_err(|e| e.to_string())
+    }
+
+    /// Resolved targets are what the prompt shows and what starts, never the model's own words.
+    async fn open(
+        &mut self,
+        target: Result<Open, String>,
+    ) -> Result<(String, Option<Image>), String> {
+        let target = target?;
+        let said = match &target {
+            Open::App { name, .. } => format!("opened {name}"),
+            Open::Url(t) | Open::File(t) | Open::Folder(t) => format!("opened {t}"),
+        };
+        let authorized = self.gate(Target::Focused, Effect::Open(target), Context::default())?;
+        self.desktop
+            .launch(authorized)
+            .await
+            .map_err(|e| e.to_string())?;
+        Ok((said, None))
     }
 
     async fn look(&mut self) -> Result<&Image, String> {
@@ -406,6 +434,13 @@ impl<D: Desktop> Tools<D> {
                 }
                 Ok((text, None))
             }
+            Call::OpenApp { name } => {
+                let target = open::app(&name, &open::scan(&self.apps));
+                self.open(target).await
+            }
+            Call::OpenUrl { url } => self.open(open::url(&url)).await,
+            Call::OpenFile { path } => self.open(open::file(&path)).await,
+            Call::OpenFolder { path } => self.open(open::folder(&path)).await,
             _ => Err("not available yet".into()),
         }
     }

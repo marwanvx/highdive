@@ -25,6 +25,10 @@ pub trait Desktop: Send {
     fn elements(&mut self) -> impl Future<Output = io::Result<Vec<Element>>> + Send;
     /// Only the executor can mint the authorization.
     fn dispatch(&mut self, authorized: Authorized) -> impl Future<Output = io::Result<()>> + Send;
+    /// Start an authorized app, URL, file or folder. The same on every backend, so it has a default.
+    fn launch(&mut self, authorized: Authorized) -> impl Future<Output = io::Result<()>> + Send {
+        crate::open::launch(authorized)
+    }
 }
 
 /// The element map of the focused one of the windows the window system reports.

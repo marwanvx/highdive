@@ -1,6 +1,6 @@
 use super::*;
 use crate::{fake::*, tools::parse};
-use highdive_core::action::{Button, Text};
+use highdive_core::action::{Button, Open, Text};
 use highdive_desktop::{capture::filter::Rect, elements::Element};
 
 fn run(tools: &mut Tools<Fake>, name: &str, args: &str) -> ToolResult {
@@ -231,7 +231,7 @@ fn stale_and_outside_points_are_refused() {
 #[test]
 fn tools_outside_this_slice_say_so() {
     let (mut t, s) = tools(true);
-    assert!(!run(&mut t, "open_url", r#"{"url":"https://example.com"}"#).ok);
+    assert!(!run(&mut t, "clipboard_read", "{}").ok);
     assert!(events(&s).is_empty());
 }
 
@@ -442,4 +442,84 @@ fn typing_into_a_password_or_card_field_is_handed_back() {
     run(&mut t, "elements", "");
     assert!(run(&mut t, "type_text", r#"{"element":"1","text":"cats"}"#).ok);
     assert_eq!(*s.approvals.lock().unwrap(), 0);
+}
+
+fn opened(s: &Shared) -> Vec<Open> {
+    std::mem::take(&mut *s.opened.lock().unwrap())
+}
+
+#[test]
+fn open_app_starts_the_installed_entry_and_a_site_name_opens_the_website() {
+    let (mut t, s) = tools(true);
+    let r = run(&mut t, "open_app", r#"{"name":"calculator"}"#);
+    assert!(r.ok && r.text == "opened Calculator", "{}", r.text);
+    let [Open::App { name, entry }] = &opened(&s)[..] else {
+        panic!("one app")
+    };
+    assert_eq!(name, "Calculator");
+    assert!(
+        entry.ends_with("applications/org.gnome.Calculator.desktop"),
+        "{entry}"
+    );
+    let r = run(&mut t, "open_app", r#"{"name":"youtube"}"#);
+    assert!(r.ok, "{}", r.text);
+    assert_eq!(opened(&s), [Open::Url("https://youtube.com".into())]);
+    assert_eq!(
+        *s.approvals.lock().unwrap(),
+        2,
+        "each launch is put to the prompt"
+    );
+    // Nothing matches, or too much: nothing starts.
+    for name in [
+        "no such app!",
+        "libreoffice",
+        "firefox; rm -rf ~",
+        "$(reboot)",
+    ] {
+        let r = run(&mut t, "open_app", &format!(r#"{{"name":{name:?}}}"#));
+        assert!(!r.ok, "{name}: {}", r.text);
+    }
+    assert!(opened(&s).is_empty());
+}
+
+#[test]
+fn open_url_file_and_folder_launch_only_what_they_resolve_to() {
+    let (mut t, s) = tools(true);
+    assert!(run(&mut t, "open_url", r#"{"url":"https://example.com/a"}"#).ok);
+    let sample = format!("{}/tests/fixtures/sample.txt", env!("CARGO_MANIFEST_DIR"));
+    let folder = format!("{}/tests/fixtures", env!("CARGO_MANIFEST_DIR"));
+    assert!(run(&mut t, "open_file", &format!(r#"{{"path":{sample:?}}}"#)).ok);
+    assert!(run(&mut t, "open_folder", &format!(r#"{{"path":{folder:?}}}"#)).ok);
+    let got = opened(&s);
+    assert_eq!(got[0], Open::Url("https://example.com/a".into()));
+    assert!(matches!(&got[1], Open::File(p) if p.ends_with("fixtures/sample.txt")));
+    assert!(matches!(&got[2], Open::Folder(p) if p.ends_with("tests/fixtures")));
+    for (tool, args) in [
+        ("open_url", r#"{"url":"file:///etc/passwd"}"#),
+        ("open_url", r#"{"url":"--help"}"#),
+        ("open_file", r#"{"path":"/bin/sh"}"#),
+        ("open_file", r#"{"path":"relative.txt"}"#),
+        ("open_folder", r#"{"path":"/no/such/dir"}"#),
+    ] {
+        assert!(!run(&mut t, tool, args).ok, "{tool} {args}");
+    }
+    assert!(opened(&s).is_empty());
+}
+
+#[test]
+fn a_refused_prompt_launches_nothing() {
+    let (mut t, s) = tools(false);
+    for (tool, args) in [
+        ("open_app", r#"{"name":"calculator"}"#),
+        ("open_app", r#"{"name":"youtube"}"#),
+        ("open_url", r#"{"url":"https://example.com"}"#),
+    ] {
+        let r = run(&mut t, tool, args);
+        assert!(
+            !r.ok && r.text.contains("did not approve"),
+            "{tool}: {}",
+            r.text
+        );
+    }
+    assert!(opened(&s).is_empty());
 }

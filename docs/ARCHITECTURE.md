@@ -15,7 +15,7 @@ target), which asks the trusted approval callback with that context bound into t
 and card fields are handed back. `stream::run_turn` runs each call as soon as its argument object closes
 (or the model starts the next call), in the order written, while the engine is still sending; one
 failed or refused call skips the rest of the turn, and a dropped connection never runs a half-written
-call. `elements` lists the focused window's controls by number; `click`, `move`, `scroll` and `type_text` accept that number instead of a point and re-read the map first, so an id from before a change is refused until the model lists the elements (or takes a numbered screenshot) again. The element's role and name from the accessibility tree go to the executor as the input's `Context`, so a "Send" or "إرسال" button asks for confirmation and a password or card field is handed back. Run the real-input check with
+call. `elements` lists the focused window's controls by number; `click`, `move`, `scroll` and `type_text` accept that number instead of a point and re-read the map first, so an id from before a change is refused until the model lists the elements (or takes a numbered screenshot) again. The element's role and name from the accessibility tree go to the executor as the input's `Context`, so a "Send" or "إرسال" button asks for confirmation and a password or card field is handed back. `open_app`, `open_url`, `open_file` and `open_folder` resolve the model's words first (installed desktop entries by name, id, other-language name or keyword; a lone word with no app becomes `https://word.com`; URLs limited to http, https and mailto; files must exist, be absolute and not be programs), then the executor confirms the resolved `Effect::Open`, and only that authorization starts `gio launch` or `xdg-open` with one argument. Run the real-input check with
 `xvfb-run -a env XDG_SESSION_TYPE=x11 HIGHDIVE_TEST_XVFB=1 cargo test -p highdive-agent --test x11 -- --ignored`.
 
 ## Dependencies
@@ -24,7 +24,7 @@ call. `elements` lists the focused window's controls by number; `click`, `move`,
 |---|---|---|---|
 | highdive-core (workspace) | 0.1.0 | Require a single-use authorization at the desktop boundary | Separate safety crate |
 | Rust standard library | 1.100.1 | CLI arguments, scoped decoder thread and bounded audio queue | clap if the CLI grows |
-| tokio | 1.54.2 | Linux daemon loop, signals, bounded focus queries and the `codex app-server` child process | async-std |
+| tokio | 1.54.2 | Linux daemon loop, signals, bounded focus queries, the `codex app-server` child process and app/URL launches | async-std |
 | tempfile | 3.27.0 | Atomically replace private portal tokens and isolate config and runtime paths with automatic cleanup | std::env::temp_dir with manual cleanup |
 | serde | 1.0.230 | Derive typed config defaults and serialization | Manual table conversion |
 | toml | 1.2.3 | Read and write the settings file | toml_edit |

@@ -33,6 +33,34 @@ fn preview(executor: &mut Executor, action: &Action) -> Preview {
 }
 
 #[test]
+fn opening_needs_the_exact_target_and_one_confirmation() {
+    let open = |url: &str| Effect::Open(Open::Url(url.into()));
+    let action = |effect| Action {
+        source: Source::Planner,
+        target: Target::Focused,
+        effect,
+    };
+    let mut executor = Executor::new(Target::Focused, open("https://youtube.com"));
+    let ask = preview(&mut executor, &action(open("https://youtube.com")));
+    executor.approve(ask);
+    assert!(
+        executor
+            .execute(action(open("https://youtube.com")), |_| ())
+            .is_ok()
+    );
+    // Another address, or any other effect, is outside the scope the user's request set.
+    let mut executor = Executor::new(Target::Focused, open("https://youtube.com"));
+    assert!(matches!(
+        blocked(&mut executor, action(open("https://evil.example"))),
+        Blocked::Deny
+    ));
+    assert!(matches!(
+        blocked(&mut executor, action(Effect::Scroll(Scroll::Down))),
+        Blocked::Deny
+    ));
+}
+
+#[test]
 fn same_policy_for_every_source() {
     for source in SOURCES {
         let action = Action {

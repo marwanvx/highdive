@@ -1,6 +1,6 @@
 //! A scripted desktop shared by the tool and stream tests.
 use crate::{desktop::Desktop, image::Image, run::Tools};
-use highdive_core::action::{Authorized, Effect, InputEvent};
+use highdive_core::action::{Authorized, Effect, InputEvent, Open};
 use highdive_desktop::{
     capture::filter::Rect as Bounds,
     coords::{Layout, ModelPoint, Rect, Stream},
@@ -27,6 +27,8 @@ pub(crate) struct Shared {
     pub elements: Arc<Mutex<Option<Vec<Element>>>>,
     /// The numbers the last frame was asked to draw.
     pub marks: Arc<Mutex<Vec<u32>>>,
+    /// What would have been started; nothing real is launched in tests.
+    pub opened: Arc<Mutex<Vec<Open>>>,
     /// Woken after every dispatch, so a test can hold the engine until an action has started.
     pub dispatched: Arc<tokio::sync::Notify>,
 }
@@ -78,6 +80,14 @@ impl Desktop for Fake {
             .ok_or_else(|| io::Error::other("no accessibility bus"))
     }
 
+    async fn launch(&mut self, authorized: Authorized) -> io::Result<()> {
+        let Effect::Open(open) = authorized.into_action().effect else {
+            return Err(io::ErrorKind::InvalidInput.into());
+        };
+        self.shared.opened.lock().unwrap().push(open);
+        Ok(())
+    }
+
     async fn dispatch(&mut self, authorized: Authorized) -> io::Result<()> {
         let Effect::Input(event) = authorized.into_action().effect else {
             return Err(io::ErrorKind::InvalidInput.into());
@@ -95,9 +105,12 @@ pub(crate) fn tools(approve: bool) -> (Tools<Fake>, Shared) {
         shared: shared.clone(),
         shown: None,
     };
+    let fixtures =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/applications");
     let tools = Tools::new(desktop, move |_| {
         *counted.lock().unwrap() += 1;
         approve
-    });
+    })
+    .with_app_dirs(vec![fixtures]);
     (tools, shared)
 }
