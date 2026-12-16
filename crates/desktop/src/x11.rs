@@ -1,5 +1,8 @@
 //! Local X11 root pixels and Linux evdev keycodes. Dispatch only through the executor.
-use crate::adapters::{Adapter, Button, Capabilities, Capture, Input, InputEvent};
+use crate::{
+    adapters::{Adapter, Button, Capabilities, Capture, Input, InputEvent},
+    coords::{Layout, ModelPoint, Rect, Stream},
+};
 use std::{
     fs::File,
     io::{self, Error, ErrorKind},
@@ -7,13 +10,14 @@ use std::{
 };
 use x11rb::{
     connection::Connection,
-    protocol::{shm, xproto::*, xtest},
+    protocol::{randr, shm, xproto::*, xtest},
     rust_connection::RustConnection,
 };
 
 pub struct X11 {
     conn: RustConnection,
     root: Window,
+    layout: Layout,
 }
 
 pub struct Frame {
@@ -33,6 +37,8 @@ impl X11 {
             .map_err(Error::other)?
             .reply()
             .map_err(Error::other)?;
+        // Without RandR 1.5 the whole root is one monitor.
+        let _ = randr::query_version(&conn, 1, 5).map(|c| c.reply());
         xtest::get_version(&conn, 2, 2)
             .map_err(Error::other)?
             .reply()
@@ -54,7 +60,11 @@ impl X11 {
                 "requires MIT-SHM 1.2 and a 24-bit BGRX root",
             ));
         }
-        Ok(Self { conn, root })
+        Ok(Self {
+            conn,
+            root,
+            layout: Layout::default(),
+        })
     }
 
     fn geometry(&self) -> io::Result<GetGeometryReply> {
@@ -63,6 +73,43 @@ impl X11 {
             .map_err(Error::other)?
             .reply()
             .map_err(Error::other)
+    }
+
+    /// One stream per RandR 1.5 monitor, or the whole root when there are none. X11 logical units
+    /// are root pixels.
+    fn streams(&self) -> io::Result<Vec<Stream>> {
+        let monitors = randr::get_monitors(&self.conn, self.root, true)
+            .ok()
+            .and_then(|cookie| cookie.reply().ok())
+            .map(|r| r.monitors)
+            .unwrap_or_default();
+        let mut rects: Vec<_> = monitors
+            .iter()
+            .map(|m| (m.x, m.y, m.width, m.height))
+            .collect();
+        if rects.is_empty() {
+            let g = self.geometry()?;
+            rects.push((0, 0, g.width, g.height));
+        }
+        rects
+            .into_iter()
+            .map(|(x, y, w, h)| {
+                let logical = Rect::new(f64::from(x), f64::from(y), f64::from(w), f64::from(h));
+                Ok(Stream::new(logical, (w.into(), h.into()))?)
+            })
+            .collect()
+    }
+
+    /// Re-read the monitors. A hotplug bumps the generation and invalidates earlier points.
+    pub fn layout(&mut self) -> io::Result<&Layout> {
+        let streams = self.streams()?;
+        self.layout.replace(streams);
+        Ok(&self.layout)
+    }
+
+    /// Root pixels for a model click, refused when the layout changed since the click was made.
+    pub fn root_point(&mut self, point: &ModelPoint) -> io::Result<(f64, f64)> {
+        Ok(self.layout()?.to_root(point)?)
     }
 
     fn send(&self, kind: u8, detail: u8, x: i16, y: i16) -> io::Result<()> {

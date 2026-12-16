@@ -2,6 +2,7 @@
 
 pub mod adapters;
 pub mod capture;
+pub mod coords;
 pub mod doctor;
 pub mod eis;
 pub mod portal;

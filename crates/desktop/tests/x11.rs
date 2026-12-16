@@ -5,12 +5,16 @@ use highdive_desktop::{
 };
 use x11rb::{
     connection::Connection,
-    protocol::{Event, xproto::*},
+    protocol::{Event, randr, xproto::*},
 };
+
+/// Tests share one X server and its focus, so input tests run one at a time.
+static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 #[tokio::test]
 #[ignore = "injects input, run only inside a dedicated xvfb-run"]
 async fn window_events_and_pixels() {
+    let _serial = SERIAL.lock().await;
     assert_eq!(std::env::var("HIGHDIVE_TEST_XVFB").as_deref(), Ok("1"));
     let (c, screen) = x11rb::connect(None).unwrap();
     let root = &c.setup().roots[screen];
@@ -113,6 +117,77 @@ async fn window_events_and_pixels() {
     );
     let offset = (52 * usize::from(frame.width) + 61) * 4;
     assert_eq!(&frame.bgrx[offset..offset + 3], &[0x56, 0x34, 0x12]);
+}
+
+#[tokio::test]
+#[ignore = "changes the monitor layout, run only inside a dedicated xvfb-run"]
+async fn monitors_and_hotplug() {
+    assert_eq!(std::env::var("HIGHDIVE_TEST_XVFB").as_deref(), Ok("1"));
+    let _serial = SERIAL.lock().await;
+    let (c, screen) = x11rb::connect(None).unwrap();
+    let root = c.setup().roots[screen].root;
+    let mut x = X11::connect().unwrap();
+    let outputs = randr::get_screen_resources(&c, root)
+        .unwrap()
+        .reply()
+        .unwrap()
+        .outputs;
+    let monitor = |name: &str, x, width, outputs: &[u32]| {
+        let name = c
+            .intern_atom(false, name.as_bytes())
+            .unwrap()
+            .reply()
+            .unwrap()
+            .atom;
+        randr::set_monitor(
+            &c,
+            root,
+            randr::MonitorInfo {
+                name,
+                primary: false,
+                automatic: false,
+                x,
+                y: 0,
+                width,
+                height: 600,
+                width_in_millimeters: 0,
+                height_in_millimeters: 0,
+                outputs: outputs.to_vec(),
+            },
+        )
+        .unwrap()
+        .check()
+        .unwrap();
+        name
+    };
+    let left = monitor("left", 0, 640, &outputs);
+    let right = monitor("right", 640, 640, &[]);
+    assert_eq!(x.layout().unwrap().generation(), 1);
+    let click = x.layout().unwrap().to_model(700., 10.).unwrap();
+    assert_eq!((click.x, click.y), (60., 10.));
+    assert_eq!(x.root_point(&click).unwrap(), (700., 10.));
+    // Unplug the right monitor and plug a different one in: the old click must not land.
+    randr::delete_monitor(&c, root, right)
+        .unwrap()
+        .check()
+        .unwrap();
+    monitor("right", 700, 500, &[]);
+    assert!(x.root_point(&click).is_err());
+    let again = x.layout().unwrap().to_model(700., 10.).unwrap();
+    assert_eq!(x.root_point(&again).unwrap(), (700., 10.));
+    for name in ["right", "left"] {
+        let atom = c
+            .intern_atom(true, name.as_bytes())
+            .unwrap()
+            .reply()
+            .unwrap()
+            .atom;
+        randr::delete_monitor(&c, root, atom)
+            .unwrap()
+            .check()
+            .unwrap();
+    }
+    let _ = left;
 }
 
 use highdive_desktop::adapters::InputEvent;
