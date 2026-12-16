@@ -18,10 +18,10 @@
 
 ## 3. X11 backend
 
-- [ ] 3.1 Implement X11 XShm capture + XTest input; verify in an Xvfb CI job with the test window
+- [x] 3.1 Implement X11 XShm capture + XTest input; verify in an Xvfb CI job with the test window
 
 ## 4. Overlay masking and input provenance
 
 - [ ] 4.1 Inspect focused-window frames and metadata with overlay, notification, password field and unrelated window fixtures
 - [ ] 4.2 Probe physical event provenance. Verify indistinguishable sources disable unattended work
-- [ ] 4.3 Add doctor checks for portal access, GNOME version and unsupported compositors; verify doctor output on GNOME and in an Xvfb session
+- [x] 4.3 Add doctor checks for portal access, GNOME version and unsupported compositors; verify doctor output on GNOME and in an Xvfb session

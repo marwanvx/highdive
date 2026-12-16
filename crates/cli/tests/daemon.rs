@@ -132,6 +132,8 @@ fn rejects_relative_runtime_and_symlinked_directory() {
 fn doctor(home: &TempDir) -> Command {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_highdive"));
     cmd.arg("doctor")
+        .env("XDG_SESSION_TYPE", "tty")
+        .env("XDG_STATE_HOME", home.path().join("state"))
         .env("XDG_RUNTIME_DIR", home.path())
         .env("XDG_CONFIG_HOME", home.path().join("config"));
     cmd
@@ -145,7 +147,7 @@ fn doctor_passes_with_live_daemon() {
     assert!(output.status.success());
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
-        "PASS  Config valid\nPASS  Runtime directory writable\nPASS  Daemon running\n"
+        "PASS  Config valid\nPASS  Runtime directory writable\nPASS  Daemon running\nSKIP  No graphical session detected. Run doctor inside the desktop session.\n"
     );
 }
 
@@ -168,6 +170,7 @@ FAIL  Runtime directory writable: XDG_RUNTIME_DIR must be an absolute path
       Set XDG_RUNTIME_DIR to an absolute, private directory you can write to.
 FAIL  Daemon running: XDG_RUNTIME_DIR must be an absolute path
       Fix any errors above, then run `highdive daemon`.
+SKIP  No graphical session detected. Run doctor inside the desktop session.
 "
     );
 }
@@ -300,4 +303,62 @@ fn voice_stream_forwards_results_and_ends_on_disconnect_or_bad_frame() {
         assert_eq!(next(), r#"{"event":"idle"}"#);
         assert_eq!(late.next().unwrap().unwrap(), r#"{"event":"idle"}"#);
     }
+}
+
+#[test]
+fn doctor_explains_planned_compositors_even_with_xwayland() {
+    let home = tempfile::tempdir().unwrap();
+    let _daemon = start(&home);
+    for desktop in ["Sway", "Hyprland"] {
+        let output = doctor(&home)
+            .env("XDG_SESSION_TYPE", "wayland")
+            .env("XDG_CURRENT_DESKTOP", desktop)
+            .env("DISPLAY", ":555")
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        let report = String::from_utf8(output.stdout).unwrap();
+        assert!(report.contains(&format!(
+            "Wayland ({desktop}) capture and input unavailable"
+        )));
+        assert!(report.contains("support is planned"));
+    }
+}
+
+#[test]
+fn doctor_rejects_an_unreachable_x_server() {
+    let home = tempfile::tempdir().unwrap();
+    let output = doctor(&home)
+        .env("XDG_SESSION_TYPE", "x11")
+        .env("DISPLAY", "invalid")
+        .output()
+        .unwrap();
+    assert!(
+        String::from_utf8(output.stdout)
+            .unwrap()
+            .contains("FAIL  X11")
+    );
+}
+
+#[test]
+fn doctor_reports_malformed_token_without_exposing_it() {
+    let home = tempfile::tempdir().unwrap();
+    let state = home.path().join("state/highdive");
+    std::fs::create_dir_all(&state).unwrap();
+    std::fs::write(state.join("remote-desktop.token"), "private-token").unwrap();
+    let output = doctor(&home)
+        .env("XDG_SESSION_TYPE", "wayland")
+        .env("XDG_CURRENT_DESKTOP", "KDE")
+        .env(
+            "DBUS_SESSION_BUS_ADDRESS",
+            "unix:path=/nonexistent/highdive-test",
+        )
+        .env("PATH", "")
+        .output()
+        .unwrap();
+    let report = String::from_utf8(output.stdout).unwrap();
+    assert!(report.contains("Wayland session, KDE Plasma"));
+    assert!(report.contains("FAIL  ScreenCast or RemoteDesktop unavailable"));
+    assert!(report.contains("FAIL  Portal restore token malformed"));
+    assert!(!report.contains("private-token"));
 }

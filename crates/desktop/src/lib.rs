@@ -2,9 +2,11 @@
 
 pub mod adapters;
 pub mod capture;
+pub mod doctor;
 pub mod eis;
 pub mod portal;
 mod terminal;
+pub mod x11;
 
 use ashpd::desktop::{
     Session,

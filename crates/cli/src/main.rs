@@ -30,7 +30,7 @@ fn main() -> ExitCode {
     }
     #[cfg(target_os = "linux")]
     if env::args_os().skip(1).eq(["doctor"]) {
-        return if highdive_core::doctor() {
+        return if highdive_core::doctor() & highdive_desktop::doctor::check() {
             ExitCode::SUCCESS
         } else {
             ExitCode::FAILURE
