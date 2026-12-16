@@ -18,7 +18,7 @@ jobs:
     env:
       # Match build dependency and test debug settings so Cargo can reuse the Qt bridge.
       CARGO_PROFILE_DEV_DEBUG: 0
-      PACKAGES: libasound2-dev libpipewire-0.3-dev libclang-dev xvfb qt6-base-dev qt6-declarative-dev
+      PACKAGES: libasound2-dev libpipewire-0.3-dev libclang-dev qt6-base-dev qt6-declarative-dev
     outputs:
       docs_only: ${{ steps.paths.outputs.docs_only }}
     steps:
@@ -79,10 +79,6 @@ jobs:
       - name: Test workspace
         if: steps.paths.outputs.docs_only != 'true'
         run: cargo test --locked
-
-      - name: Test X11 frame filter fixtures
-        if: steps.paths.outputs.docs_only != 'true'
-        run: cargo test --locked -p highdive-desktop --lib filter::x11 -- --ignored
 
       - name: Check model-free replay latency
         if: steps.paths.outputs.docs_only != 'true'

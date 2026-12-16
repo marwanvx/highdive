@@ -22,6 +22,6 @@
 
 ## 4. Overlay masking and input provenance
 
-- [x] 4.1 Inspect focused-window frames and metadata with overlay, notification, password field and unrelated window fixtures. Xvfb fixtures check every pixel; AT-SPI password and notification extents come from a fake bus. GNOME window geometry waits for the Shell extension
+- [ ] 4.1 Inspect focused-window frames and metadata with overlay, notification, password field and unrelated window fixtures
 - [ ] 4.2 Probe physical event provenance. Verify indistinguishable sources disable unattended work
 - [ ] 4.3 Add doctor checks for portal access, GNOME version and unsupported compositors; verify doctor output on GNOME and in an Xvfb session
