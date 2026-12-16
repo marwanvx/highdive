@@ -682,6 +682,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "x11rb",
+ "zbus",
 ]
 
 [[package]]

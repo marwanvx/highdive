@@ -3,10 +3,10 @@
 //! control socket.
 use crate::{
     agent::{Agent, Outcome},
-    control::Supervisor,
     desktop::Desktop,
     engine::{Engine, ToolResult},
     run::Tools,
+    supervisor::Supervisor,
 };
 use highdive_core::{
     action::{Effect, Preview},
@@ -68,7 +68,7 @@ impl Link {
     /// Tools whose calls are reported and whose confirmations go to the user of the task.
     pub fn tools<D: Desktop>(&self, desktop: D) -> Tools<D> {
         let (approve, observe) = (self.clone(), self.clone());
-        Tools::new(desktop, move |preview| approve.approve(preview)).observe(
+        Tools::new(desktop, move |preview| approve.approve(preview)).with_observer(
             move |call, result: Option<&ToolResult>| {
                 observe.event(match result {
                     None => TaskEvent::Call { text: clip(call) },

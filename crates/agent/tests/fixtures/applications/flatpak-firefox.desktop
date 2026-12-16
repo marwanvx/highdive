@@ -1,0 +1,4 @@
+[Desktop Entry]
+Type=Application
+Name=Firefox Web Browser
+Exec=flatpak run org.mozilla.firefox

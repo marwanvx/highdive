@@ -2,11 +2,11 @@
 use crate::{
     agent::Outcome,
     codex::{Host, INSTRUCTIONS, ask, tool_specs},
-    control::Supervisor,
     desktop::Desktop,
     portal::{Gnome, PortalDesktop},
     serve::{Link, Session, worker},
     spend::Spend,
+    supervisor::Supervisor,
     x11::X11Desktop,
 };
 use highdive_core::engine::{EngineError, codex::Codex};

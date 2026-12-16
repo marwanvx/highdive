@@ -94,6 +94,8 @@ pub enum Call {
     TypeText {
         text: String,
         sensitive: Option<bool>,
+        /// Click this element first, so the text goes into it.
+        element: Option<String>,
     },
     PressKeys {
         keys: Vec<String>,
@@ -200,7 +202,7 @@ fn string() -> Value {
 }
 
 fn element() -> Value {
-    json!({"type": "string", "description": "Element id from the latest elements result"})
+    json!({"type": "string", "description": "Element number from the latest elements result or the numbers drawn on the screenshot"})
 }
 
 fn spec(name: &'static str, description: &'static str, schema: Value) -> ToolSpec {
@@ -253,9 +255,9 @@ static CATALOGUE: LazyLock<Vec<ToolSpec>> = LazyLock::new(|| {
         ),
         spec(
             "type_text",
-            "Type text into the focused field. Set sensitive for passwords and secrets.",
+            "Type text into the focused field, or into an element (it is clicked first). Set sensitive for passwords and secrets.",
             object(
-                json!({"text": string(), "sensitive": {"type": "boolean"}}),
+                json!({"text": string(), "sensitive": {"type": "boolean"}, "element": element()}),
                 &["text"],
             ),
         ),
@@ -315,7 +317,7 @@ static CATALOGUE: LazyLock<Vec<ToolSpec>> = LazyLock::new(|| {
         ),
         spec(
             "volume",
-            "Change the system volume; level 0-100 with set.",
+            "Change the system volume: up and down by 10%, mute toggles, or set a level 0-100.",
             object(
                 json!({"action": {"enum": ["up", "down", "mute", "set"]}, "level": {"type": "integer", "minimum": 0, "maximum": 100}}),
                 &["action"],
@@ -414,6 +416,10 @@ fn check(call: &Call, tool: &str) -> Result<(), Reject> {
             check_aim(tool, Some(*from), &None).and(check_aim(tool, Some(*to), &None))
         }
         Call::Zoom { region } => check_region(tool, region),
+        Call::SwitchWindow {
+            app: None,
+            title: None,
+        } => Err(bad(tool, "give an app or a title")),
         Call::WaitForChange { region, timeout_ms } => {
             region.as_ref().map_or(Ok(()), |r| check_region(tool, r))?;
             match timeout_ms {
@@ -471,6 +477,7 @@ pub fn describe(call: &Call) -> String {
     if let Call::TypeText {
         text,
         sensitive: Some(true),
+        ..
     } = &mut call
     {
         *text = "***".into();

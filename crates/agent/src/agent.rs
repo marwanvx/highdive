@@ -1,12 +1,12 @@
 //! The loop: the model writes a batch of calls, each runs through the executor as it arrives,
 //! and the next round starts from what happened plus a fresh frame.
 use crate::{
-    control::State,
     desktop::Desktop,
     engine::{Engine, Input},
     run::{End, Tools},
     spend::Spend,
     stream::run_turn,
+    supervisor::State,
 };
 use std::io;
 

@@ -3,11 +3,11 @@
 //! the fixed schemas, the executor, verification, the step limit and a fresh frame after each call.
 use crate::{
     agent::{DEFAULT_ROUNDS, Outcome},
-    control::{State, Supervisor},
     desktop::Desktop,
     engine::ToolResult,
     run::{End, Tools},
     spend::{Billing, Spend, Tokens},
+    supervisor::{State, Supervisor},
     tools::{catalogue, parse},
 };
 use highdive_core::engine::{Engine as _, codex::Codex};

@@ -1,17 +1,24 @@
 //! The Wayland desktop: PipeWire frames cropped to the focused window, and EIS input. Needs the
 //! one granted portal session; nothing here opens a session of its own.
-use crate::{desktop::Desktop, image::Image};
+use crate::{
+    desktop::{Desktop, focus_id, focused_elements},
+    image::Image,
+};
 use highdive_core::action::{Authorized, Context};
 use highdive_desktop::{
     adapters::Input,
     capture::{
         ScreenStream,
-        filter::{Rotation, Scene, Transform, gnome::Shell},
+        filter::{Rect as Bounds, Rotation, Scene, Transform, gnome::Shell},
     },
     coords::{Layout, ModelPoint, Rect, Stream},
     eis::EisInput,
-    elements::atspi::{Coords, Values},
+    elements::{
+        Element, Toplevel,
+        atspi::{Coords, Values},
+    },
     portal::{Authorization, PortalSession},
+    windows::Window,
 };
 use std::{
     io,
@@ -21,6 +28,11 @@ use std::{
 /// Where the focused window is right now, from the Shell extension, KWin or AT-SPI.
 pub trait SceneSource: Send + Sync + 'static {
     fn scene(&self) -> impl Future<Output = io::Result<Scene>> + Send;
+    /// Every visible window, for the element map.
+    fn toplevels(&self) -> impl Future<Output = io::Result<Vec<Toplevel>>> + Send;
+    /// Switchable windows, most recently used first.
+    fn windows(&self) -> impl Future<Output = io::Result<Vec<Window>>> + Send;
+    fn activate(&self, id: u64) -> impl Future<Output = io::Result<()>> + Send;
 }
 
 pub struct PortalDesktop<S> {
@@ -58,6 +70,18 @@ pub struct Gnome {
 impl SceneSource for Gnome {
     async fn scene(&self) -> io::Result<Scene> {
         self.shell.snapshot(self.transform, vec![]).await
+    }
+
+    async fn toplevels(&self) -> io::Result<Vec<Toplevel>> {
+        self.shell.toplevels().await
+    }
+
+    async fn windows(&self) -> io::Result<Vec<Window>> {
+        self.shell.windows().await
+    }
+
+    async fn activate(&self, id: u64) -> io::Result<()> {
+        self.shell.activate(id).await
     }
 }
 
@@ -103,17 +127,18 @@ fn window(scene: &Scene, size: (u32, u32)) -> io::Result<Stream> {
 }
 
 impl<S: SceneSource> PortalDesktop<S> {
-    /// A filtered frame of the focused window and where that window is.
-    async fn grab(&mut self) -> io::Result<(Image, Stream)> {
+    /// A filtered frame of the focused window, numbered by `marks`, and where that window is.
+    async fn grab(&mut self, marks: Vec<(u32, Bounds)>) -> io::Result<(Image, Stream)> {
         // Owned handles only: a closure borrowing self would not satisfy the Send future of the trait.
         let seen = Arc::new(Mutex::new(None));
         let (scenes, record) = (self.scenes.clone(), seen.clone());
         let model = self
             .screen
             .capture_for_model(move || {
-                let (scenes, record) = (scenes.clone(), record.clone());
+                let (scenes, record, marks) = (scenes.clone(), record.clone(), marks.clone());
                 async move {
-                    let scene = scenes.scene().await?;
+                    let mut scene = scenes.scene().await?;
+                    scene.marks = marks;
                     *record.lock().unwrap() = Some(window(&scene, (1, 1))?.logical);
                     Ok(scene)
                 }
@@ -135,8 +160,8 @@ impl<S: SceneSource> PortalDesktop<S> {
 }
 
 impl<S: SceneSource> Desktop for PortalDesktop<S> {
-    async fn frame(&mut self) -> io::Result<Image> {
-        let (image, stream) = self.grab().await?;
+    async fn frame(&mut self, marks: Vec<(u32, Bounds)>) -> io::Result<Image> {
+        let (image, stream) = self.grab(marks).await?;
         let size = (image.width, image.height);
         self.layout.replace(vec![stream]);
         self.shown = Some((self.layout.generation(), size));
@@ -144,7 +169,7 @@ impl<S: SceneSource> Desktop for PortalDesktop<S> {
     }
 
     async fn peek(&mut self) -> io::Result<Image> {
-        Ok(self.grab().await?.0)
+        Ok(self.grab(vec![]).await?.0)
     }
 
     async fn field_text(&mut self) -> io::Result<Option<String>> {
@@ -176,6 +201,18 @@ impl<S: SceneSource> Desktop for PortalDesktop<S> {
 
     fn key_code(&mut self, c: char) -> io::Result<u32> {
         self.input.key_code(c)
+    }
+
+    async fn windows(&mut self) -> io::Result<Vec<Window>> {
+        self.scenes.windows().await
+    }
+
+    async fn activate(&mut self, authorized: Authorized) -> io::Result<()> {
+        self.scenes.activate(focus_id(authorized)?).await
+    }
+
+    async fn elements(&mut self) -> io::Result<Vec<Element>> {
+        focused_elements(self.scenes.toplevels().await?).await
     }
 
     async fn dispatch(&mut self, authorized: Authorized) -> io::Result<()> {
