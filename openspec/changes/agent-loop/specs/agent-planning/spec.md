@@ -6,43 +6,47 @@ Carries out requests that need to look at the screen by asking a model for actio
 
 ## ADDED Requirements
 
-### Requirement: ChatGPT subscription by default
-When the user is signed in to ChatGPT through the Codex CLI, the assistant SHALL use that subscription as the default engine without any API key.
+### Requirement: Optional plan access
+The assistant SHALL default to local-only and offer Sign in with ChatGPT using Highdive’s client ID, stable per-host `ext_agent_host_id`, explicit plan consent and Responses. It SHALL never reuse Codex CLI credentials or inherit shell or MCP capabilities.
 
-#### Scenario: Signed in with ChatGPT
-- **WHEN** the Codex CLI is signed in with a ChatGPT plan and no engine is configured
-- **THEN** requests are planned by a ChatGPT vision model through that sign-in and no API key is asked for
+#### Scenario: Existing CLI login
+- **WHEN** a signed-in Codex user skips planner setup
+- **THEN** voice and built-ins work locally and no plan request is made
 
-#### Scenario: Not signed in
-- **WHEN** the Codex CLI is missing or signed out
-- **THEN** the wizard offers to sign in with ChatGPT or to choose another engine, and instant commands keep working
+#### Scenario: Authorized plan
+- **WHEN** the user grants Highdive plan access and requests a scoped model task
+- **THEN** only Highdive credentials and fixed tools are used
 
 ### Requirement: Pluggable engines
-The user SHALL be able to switch to another engine (OpenAI API, Claude, Gemini including Gemini Live, or any OpenAI-compatible endpoint) by supplying its key.
+The user SHALL be able to switch to another engine (OpenAI API, Claude, Gemini including Gemini Live after beta, or any OpenAI-compatible endpoint) by supplying its key.
 
 #### Scenario: Switch engine
 - **WHEN** the user selects Claude and enters a key
-- **THEN** the next request is planned by Claude without restarting
+- **THEN** the next authorized planner request uses Claude without restarting
 
-### Requirement: Start before speech ends
-The assistant SHALL open the engine connection when voice starts and SHALL begin planning on a stable partial transcript, discarding that work if the final transcript differs in meaning.
+### Requirement: Share only after routing
+The assistant SHALL send context only after a final request needs a planner and the user consents. It SHALL show provider retention before consent and a persistent sharing indicator throughout transmission and remote work.
 
-#### Scenario: Long request
-- **WHEN** the user says a 4-second request that needs the model
-- **THEN** the engine connection is ready and the current screen has been sent before the user finishes speaking
+#### Scenario: Local final
+- **WHEN** a long partial resolves to a local command
+- **THEN** no screen, transcript or audio leaves the device
+
+#### Scenario: Sharing interrupted
+- **WHEN** the indicator disappears or permission is withdrawn
+- **THEN** sharing ends immediately and pending uploads are discarded
 
 ### Requirement: Measured model choice
 The default model within the ChatGPT subscription SHALL be the one with the best combined success rate and latency on the project's published task suite, re-measured at least once per release.
 
 #### Scenario: Release
 - **WHEN** a release is prepared
-- **THEN** task-suite results for the ChatGPT models and every key-based engine are published with the release notes and the default ChatGPT model matches the best result
+- **THEN** task-suite results for ChatGPT models and each available key-based engine, with missing credentials flagged as untested, are published with the release notes and the default ChatGPT model matches the best result
 
 ### Requirement: Streamed execution
-Each action SHALL start as soon as the model has finished describing it, before the rest of the response arrives.
+Each complete action SHALL pass action-safety individually before execution, even during streaming.
 
 #### Scenario: Multi-action reply
-- **WHEN** the model replies with three actions
+- **WHEN** the model streams three authorized reversible actions
 - **THEN** the first action starts before the third has been received
 
 ### Requirement: Verified actions

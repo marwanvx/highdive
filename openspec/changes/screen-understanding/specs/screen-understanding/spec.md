@@ -11,31 +11,31 @@ For applications that expose accessibility, the assistant SHALL build a map of v
 
 #### Scenario: Chrome page on GNOME Wayland
 - **WHEN** a web page with a "Save" button is open in Chrome on GNOME Wayland with accessibility enabled
-- **THEN** the element map contains a button named "Save" whose rectangle matches the button on screen within 3 pixels
+- **THEN** the element map contains a button named "Save" whose rectangle matches the button on screen within 3 logical pixels
 
 ### Requirement: Numbered targets for the model
-When an element map exists, frames sent to the model SHALL carry numbered marks for interactive elements and the model SHALL be able to act by number.
+When an element map exists, frames sent to the model SHALL carry numbered marks for permitted interactive elements and the model SHALL be able to act by number.
 
 #### Scenario: Act by number
-- **WHEN** the model returns "click #7"
+- **WHEN** the model returns "click #7" and action-safety authorizes the current target
 - **THEN** the assistant clicks the centre of element 7's rectangle
 
 ### Requirement: Local click by name
-A request "click <name>" (or Arabic equivalent) SHALL be executed without a model when exactly one visible element matches the name.
+A request "click <name>" (or Arabic equivalent) SHALL resolve locally and pass action-safety when exactly one visible element matches the name.
 
 #### Scenario: Unique button
 - **WHEN** the user says "click send" and one visible button is named "Send"
-- **THEN** it is clicked without a model request
+- **THEN** the assistant previews recipient, content and effect locally and waits for explicit confirmation
 
 #### Scenario: Ambiguous name
 - **WHEN** two visible elements are named "Delete"
 - **THEN** both are marked on screen and the assistant asks which one
 
 ### Requirement: Pixel fallback
-When an application exposes no elements, the assistant SHALL fall back to vision and SHALL say in the timeline which mode was used.
+When an application exposes no elements, the assistant SHALL offer policy-gated vision fallback and SHALL say in the timeline which mode was used.
 
 #### Scenario: Game window
-- **WHEN** the focused window exposes no accessibility elements
+- **WHEN** the focused window exposes no accessibility elements and scoped vision is authorized
 - **THEN** the request proceeds with pixel coordinates and the timeline records "vision"
 
 ### Requirement: Accessibility enablement with consent
@@ -44,3 +44,10 @@ The assistant SHALL detect when desktop or browser accessibility is off, explain
 #### Scenario: Chrome without accessibility
 - **WHEN** Chrome exposes no page elements
 - **THEN** doctor and the wizard offer to enable it and name what will change
+
+### Requirement: Fresh scoped marks
+Named, numbered and visual targets SHALL use the current desktop transform and shared policy. Screen labels SHALL NOT grant authority.
+
+#### Scenario: Display rotated
+- **WHEN** the display rotates after numbering
+- **THEN** the assistant rejects the stale number and rebuilds the map

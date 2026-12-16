@@ -2,24 +2,25 @@
 
 ## Context
 
-Measured on the owner's GNOME 51 session (2026-12-16): portal start with dialog 2.8 s, restore 0.02 s, first frame 0.07 s, about 43 fps. AT-SPI on Wayland has no screen coordinates (at-spi2-core #158, Mutter #4919). wlroots portals have no RemoteDesktop (xdpw #2/#323, xdph #252).
+Test each desktop and portal version independently. Window geometry, stream pixels and input can use different units.
 
 ## Goals / Non-Goals
 
-**Goals:** capture + input on GNOME/KDE Wayland and X11; overlay masking; own-input tagging.
+**Goals:** capture + input on GNOME/KDE Wayland and X11; overlay masking; input provenance reporting.
 **Non-Goals:** wlroots backend (v1.1: needs compositor protocols, not portals); Windows/macOS backends (v2, same adapter traits); element map (see screen-understanding).
 
 ## Decisions
 
 - **Four adapter traits: Capture, Input, Tree, Hotkey,** each with a runtime capability report. No Linux desktop offers the same set.
-- **GNOME/KDE: one RemoteDesktop session with ScreenCast source, `persist_mode=2`, save the new restore token after every Start** (tokens are single-use; docs make RemoteDesktop the only persistable combined session). Libraries: `ashpd` + `pipewire` + `reis` (EIS).
+- **GNOME/KDE.** Probe RemoteDesktop v2 and available devices before requesting persistence for combined ScreenCast and EIS. Replace the restore token after successful Start. On unavailable persistence, rejection, revocation or changed sources, pause and offer re-authorization. Never assume a silent restore.
 - **X11: XShm capture, XTest input** via `x11rb`.
 - **Overlay masking:** the UI process publishes its window rectangles to the core; the core paints them out before encoding. KDE can additionally use `excludeFromCapture` when available.
-- **Own-input tagging:** record every synthetic event (time, kind, key/position) in a short ring buffer; takeover detection ignores input matching it within 150 ms. Fixes the false-pause class seen in opensky #79.
-- **Unicode typing:** EIS keysyms for the active layout, clipboard paste fallback (restore clipboard after) for characters the layout lacks.
+- **Coordinates.** Use global logical desktop units with signed monitor origins. Normalize AT-SPI and XWayland extents from their actual coordinate space. Translate client-local rectangles by client origin exactly once. For each stream subtract its logical origin, apply output rotation and scale by negotiated pixel/logical dimensions per axis, subtract crop offset and apply model resize. Split across monitors. Invert for model clicks, convert to stream-local logical input or X11 root pixels and round only at dispatch. Version transforms with layout, focus, stream, crop and window geometry. Invalidate frames, marks and pending clicks on change or hotplug. Refuse ambiguous mappings.
+- **Capture.** Negotiate DMA-BUF formats and modifiers, retry via shared memory (SHM) on import failure. Check timestamps and expected visual changes for black or frozen streams. Retry and refuse suspect frames. Restrict to the focused window by default. Mask detectable secrets and notifications before encoding or deriving marks. Block sharing when isolation fails.
+- **Provenance.** Report physical event visibility separately from injection. Timing correlation cannot establish source.
+- **Typing.** Separate shortcuts from Unicode text. Resolve active layouts and composition state at dispatch. Never paste sensitive text. For ordinary text use clipboard fallback only if restorable and restore only while ownership is unchanged.
 
 ## Risks / Trade-offs
 
-- [GNOME versions before 51 had input-only RemoteDesktop bugs] → doctor checks GNOME version; minimum supported GNOME 50.
-- [Frame-change latency not yet measured, only frame arrival (5 ms median)] → add a change-verified latency test in this change.
-- [Clipboard paste fallback touches user clipboard] → save and restore; skip paste if save fails.
+- A static page can be valid. Verify freshness with a controlled visual change in tests.
+- Browser, editor and terminal navigation differs. Check the intended viewport, caret or scrollback movement and unchanged background windows.

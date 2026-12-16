@@ -6,7 +6,8 @@ The owner wants it to feel like Jarvis, not a browser page. The interface is als
 
 ## What Changes
 
-- A Qt Quick (QML) interface connected to the Rust core: a floating bar with a living voice orb, live subtitles, status and stop button.
+- Accessible Qt Quick controls, subtitles, persistent sharing status and independent stop before visual polish.
+- Add animated voice orb states after beta.
 - An on-screen preview that marks the target before each click.
 - A settings app with engine, keys, language, voice, privacy and spend sections, fully right-to-left in Arabic.
 - A small GNOME Shell extension so the bar and preview float above windows on GNOME.

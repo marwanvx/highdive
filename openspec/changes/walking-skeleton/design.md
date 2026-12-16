@@ -2,7 +2,7 @@
 
 ## Context
 
-Greenfield. Owner machine: i7-2600 (AVX, no AVX2), Ubuntu 26.04 GNOME 51 Wayland, slow internet. Measured 2026-12-16: portal restore 0.02 s, ~43 fps capture; Moonshine EN residual ~10 ms after speech. Research: `~/desktop-agent-notes/` (private).
+Reference CPU is an i7-2600 with AVX and no AVX2. Use measured paced latency from docs/ARCHITECTURE.md.
 
 ## Goals / Non-Goals
 
@@ -16,8 +16,9 @@ Greenfield. Owner machine: i7-2600 (AVX, no AVX2), Ubuntu 26.04 GNOME 51 Wayland
 - **Control interface:** Unix socket in `$XDG_RUNTIME_DIR`, peer-credential check.
 - **Config:** TOML in `$XDG_CONFIG_HOME/highdive/config.toml`, serde defaults, explicit validation.
 - **Timeline:** monotonic timestamps per stage on every request, kept in memory (last 100), no content.
-- **Bench replay:** recorded WAV clips + scripted fake desktop for CI; real desktop mode for the owner's machine. Budgets live in one file in the repo.
-- **No-AVX2:** never `target-cpu=native`; CI runs the release binary under `qemu-x86_64 -cpu SandyBridge`.
+- **Bench replay.** Keep recorded finals and fake input for isolated regression checks. Release CI requires installed, checksum-verified models, paced WAV injection at the mic boundary and the live router, safety checks and focused action dispatch. Observe actual navigation in an isolated headless compositor where possible. Record equivalent desktop evidence on hardware for unsupported cases. Keep budgets in one file.
+- **Doctor.** Register mic, portal, accessibility, model, GPU and engine probes as adapters land. Distinguish intentionally disabled from failed. Report actionable fixes without secrets.
+- **No-AVX2:** never `target-cpu=native`; CI runs the release binary and loads native dependencies under `qemu-x86_64 -cpu SandyBridge`, exercising real inference.
 
 ## Risks / Trade-offs
 

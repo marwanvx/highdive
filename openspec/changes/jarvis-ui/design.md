@@ -12,7 +12,8 @@ Owner decision 2026-12-16: Jarvis-like, not a browser page. Research: Tauri docs
 ## Decisions
 
 - **Qt Quick 6 via CXX-Qt** (KDAB, stable) for all UI; switch to Qt Bridge for Rust when it leaves tech preview. GPU scene graph, ShaderEffect for the orb, mature RTL.
-- **UI is a separate process** talking to the core over the control socket, so a UI crash never stops a task and the core stays small.
+- **Accessibility first.** Build keyboard-only workflows with visible focus, configurable shortcuts, screen reader labels and announcements, scalable text, high contrast, reduced motion and visual equivalents for every cue. Localize errors and isolate mixed-direction names and URLs in Arabic confirmations. Defer elaborate orb animation until after beta.
+- **UI supervision.** The separate UI reports liveness and visible sharing state over the control socket. On loss the core pauses input and sharing, invalidates approvals and requires explicit resume. Keep global cancellation independent.
 - **Overlay placement:** LayerShellQt on KDE/wlroots; override-redirect on X11; on GNOME a GJS Shell extension draws the bar and preview from data the core sends over D-Bus, and also serves window geometry for the element map (one extension, two small jobs).
 - **Publishing UI rectangles** to the core for frame masking (see screen-capture).
 - **Sound cues** short, local, off-able.
@@ -21,4 +22,4 @@ Owner decision 2026-12-16: Jarvis-like, not a browser page. Research: Tauri docs
 
 - [GNOME extension must be reviewed/updated per GNOME release] → keep it tiny (draw only), CI-test on the current GNOME.
 - [Qt adds ~40-60 MB] → accepted; still far below Electron.
-- [Old AMD GPU] → reduced-effects mode and software-rendering fallback.
+- Test rendering separately from capture on Intel, NVIDIA proprietary, AMD, hybrid and software paths. Fall back to reduced effects.

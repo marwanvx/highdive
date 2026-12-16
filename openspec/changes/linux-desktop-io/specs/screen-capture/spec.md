@@ -6,11 +6,11 @@ Gives the assistant fresh, accurate images of the user's screen while keeping it
 
 ## ADDED Requirements
 
-### Requirement: Ask for screen access once
-The assistant SHALL request screen and input access through the desktop's official permission flow at most once, and SHALL reuse the granted permission on later sessions until the user revokes it.
+### Requirement: Capability-based access
+The assistant SHALL probe RemoteDesktop v2 persistence on Wayland and offer re-authorization when restoration fails or sources change.
 
 #### Scenario: Second session
-- **WHEN** the user granted access with "remember" and starts a new session
+- **WHEN** the user starts a new session with a valid remembered grant and successful restore
 - **THEN** capture starts without a permission dialog
 
 #### Scenario: Revoked
@@ -18,7 +18,7 @@ The assistant SHALL request screen and input access through the desktop's offici
 - **THEN** the next request shows the permission dialog again and doctor reports access as missing until granted
 
 ### Requirement: Fresh frame on demand
-The assistant SHALL provide a frame no older than 100 ms when an action or model request asks for one.
+The assistant SHALL provide a frame no older than 100 ms or refuse when an action or model request asks for one.
 
 #### Scenario: Action start
 - **WHEN** the planner requests the screen right before a click
@@ -37,3 +37,17 @@ The assistant SHALL report which capture and input features the current desktop 
 #### Scenario: Unsupported compositor
 - **WHEN** the assistant runs on Sway in v1
 - **THEN** doctor states that Sway support is planned, names what works (nothing is silently disabled) and the assistant does not crash
+
+### Requirement: Scoped capture
+Sharing SHALL default to the focused window and exclude detectable sensitive fields and notifications from images and metadata.
+
+#### Scenario: Notification over password field
+- **WHEN** a filtered frame and element map are prepared
+- **THEN** neither contains either private value
+
+### Requirement: GPU fallback
+Capture SHALL fall back from DMA-BUF to SHM on negotiation or import failure and reject black or frozen captures across Intel, NVIDIA proprietary, AMD, hybrid and software configurations.
+
+#### Scenario: Frozen fallback
+- **WHEN** a controlled change remains invisible after fallback
+- **THEN** capture reports failure and supplies no target

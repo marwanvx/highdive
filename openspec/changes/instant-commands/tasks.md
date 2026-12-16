@@ -2,9 +2,10 @@
 
 ## 1. Grammar
 
-- [ ] 1.1 Build the paraphrase set (≥300 EN, ≥300 AR incl. Egyptian, plus planner-only negatives) from varied real phrasings; verify it is versioned in the bench
-- [ ] 1.1b Implement the local meaning matcher (multilingual static embeddings, Arabic normalisation, slot extraction) with confidence + margin thresholds; verify precision ≥99% and report coverage on the paraphrase set, ≤5 ms per request on the i7-2600, no AVX2
-- [ ] 1.1c Route low-confidence requests to the planner with built-in actions as tools, and learn phrasings the planner maps to one action; verify a test where a phrasing goes to the planner once and runs locally the second time
+- [ ] 1.1 Test deterministic stop, cancel, numbers and explicit commands in both languages
+- [ ] 1.1a Version ≥300 EN and ≥300 AR paraphrases plus negations, quoted speech, background talk and ambiguous cases. Check speaker splits for leakage
+- [ ] 1.1b Compare static embeddings and Moonshine intent against planner-only on the same set. Publish all design metrics and intervals before selecting a matcher
+- [ ] 1.1c Verify opt-in alias approval, wrong-app rejection, deletion, no automatic learning and clarification without a planner
 - [ ] 1.2 Add repeat/adjust state ("again", "more", "a little more"); verify unit tests after scroll, zoom and volume
 
 ## 2. Direct actions
@@ -15,4 +16,4 @@
 
 ## 3. Integration
 
-- [ ] 3.1 Replace the walking-skeleton fixed scroll phrases with the matcher; verify "move the page a bit lower" and "نزل شوية" scroll locally under 50 ms from transcript to input on the i7-2600
+- [ ] 3.1 Verify grammar and selected routes use action-safety and the live voice executor. Measure authorized local scroll within 50 ms of final text on i7-2600

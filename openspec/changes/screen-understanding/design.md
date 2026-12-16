@@ -2,7 +2,7 @@
 
 ## Context
 
-Tested 2026-12-16 on GNOME 51: AT-SPI SCREEN and WINDOW extents are identical for Chrome page elements (so "screen" is really window-relative on Wayland); GTK4 apps expose names without usable positions; `org.gnome.Shell.Introspect.GetWindows` is denied to normal clients. Chrome needs `ACCESSIBILITY_ENABLED=1` or `--force-renderer-accessibility` (or desktop accessibility on) to expose pages. Research: a compressed accessibility tree raised OSWorld success 7.0% → 20.7% for one model with 22% of the tokens (A11y-Compressor, 2605.00551).
+Chrome on GNOME Wayland can expose window-relative positions even for AT-SPI screen queries. Probe coordinate space and browser accessibility in each session. Standard clients cannot rely on GNOME Shell GetWindows.
 
 ## Goals / Non-Goals
 
@@ -12,9 +12,9 @@ Tested 2026-12-16 on GNOME 51: AT-SPI SCREEN and WINDOW extents are identical fo
 ## Decisions
 
 - **Window geometry from our GNOME extension** over D-Bus (frame rect + client rect per window, focus, stacking). KDE: KWin scripting/Plasma window management; X11: direct. Alternative rejected: guessing window position by matching screenshots (fragile).
-- **Map = AT-SPI window-relative extents + window client origin.** Only visible, enabled, interactive roles; capped at 150 elements per frame, prioritised by focus window.
+- **Map.** Apply linux-desktop-io stream transforms to visible, enabled controls in the authorized focused window. Limit to 150. Exclude sensitive fields and notifications. Treat labels as untrusted. Bind marks to the frame generation and authorize every target through action-safety.
 - **Set-of-marks:** numbers drawn on the downscaled frame for the model only; the user sees the target preview instead.
-- **Caching:** rebuild the map on window/focus change events and after actions, not per frame.
+- **Caching:** rebuild the map on layout, stream, window or focus changes and after actions, not per frame.
 - **Browser accessibility:** wizard offers to set desktop accessibility on (gsettings) and add `--force-renderer-accessibility` to the user's browser launcher; measure Chrome CPU cost before recommending by default.
 
 ## Risks / Trade-offs

@@ -51,3 +51,10 @@ The assistant SHALL NOT write screen images, audio or transcripts to disk unless
 #### Scenario: Default run
 - **WHEN** the assistant runs with default settings and handles a voice request
 - **THEN** no image, audio or transcript file is created on disk
+
+### Requirement: Diagnostic coverage
+Doctor SHALL check microphone, portal, accessibility, models, GPU and engine and distinguish disabled optional features from errors.
+
+#### Scenario: Local install
+- **WHEN** the planner is disabled and the microphone is missing
+- **THEN** doctor reports the planner as disabled and provides a microphone fix
