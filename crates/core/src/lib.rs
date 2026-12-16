@@ -12,3 +12,6 @@ mod doctor;
 pub use config::Diagnostics;
 #[cfg(target_os = "linux")]
 pub use doctor::doctor;
+pub mod timeline;
+#[cfg(target_os = "linux")]
+pub use control::{publish, timing};
