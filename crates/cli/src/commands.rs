@@ -1,8 +1,9 @@
 use highdive_core::{
-    commands::{Scroll, scroll},
+    action::{Target, instant_scroll},
+    commands::scroll,
     timeline::{RequestTimer, Stage},
 };
-use highdive_desktop::{Desktop, Page};
+use highdive_desktop::Desktop;
 use highdive_voice::{English, Final, Result};
 use std::path::Path;
 
@@ -21,13 +22,11 @@ pub fn run(path: Option<&Path>) -> Result<()> {
         let direction = scroll(&result.text);
         timer.mark(Stage::RouteDecision);
         if let Some(direction) = direction {
-            let page = match direction {
-                Scroll::Down => Page::Down,
-                Scroll::Up => Page::Up,
-            };
-            runtime
-                .block_on(desktop.page(page))
-                .map_err(|e| e.to_string())?;
+            let dispatch = instant_scroll(Target::Focused, direction, |action| {
+                desktop.dispatch(action)
+            })
+            .map_err(|_| "focused scroll blocked")?;
+            runtime.block_on(dispatch).map_err(|e| e.to_string())?;
             timer.mark(Stage::FirstAction);
         }
         let timeline = timer.finish();
