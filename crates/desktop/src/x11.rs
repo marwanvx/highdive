@@ -2,6 +2,8 @@
 use crate::{
     adapters::{Adapter, Button, Capabilities, Capture, Input, InputEvent},
     coords::{Layout, ModelPoint, Rect, Stream},
+    keymap::{Active, Keymap, Step},
+    text::{Clipboard, type_text},
 };
 use std::{
     fs::File,
@@ -10,7 +12,7 @@ use std::{
 };
 use x11rb::{
     connection::Connection,
-    protocol::{randr, shm, xproto::*, xtest},
+    protocol::{randr, shm, xkb, xproto::*, xtest},
     rust_connection::RustConnection,
 };
 
@@ -18,6 +20,7 @@ pub struct X11 {
     conn: RustConnection,
     root: Window,
     layout: Layout,
+    clipboard: Option<Box<dyn Clipboard + Send>>,
 }
 
 pub struct Frame {
@@ -39,6 +42,10 @@ impl X11 {
             .map_err(Error::other)?;
         // Without RandR 1.5 the whole root is one monitor.
         let _ = randr::query_version(&conn, 1, 5).map(|c| c.reply());
+        xkb::use_extension(&conn, 1, 0)
+            .map_err(Error::other)?
+            .reply()
+            .map_err(Error::other)?;
         xtest::get_version(&conn, 2, 2)
             .map_err(Error::other)?
             .reply()
@@ -64,6 +71,7 @@ impl X11 {
             conn,
             root,
             layout: Layout::default(),
+            clipboard: None,
         })
     }
 
@@ -113,10 +121,48 @@ impl X11 {
     }
 
     fn send(&self, kind: u8, detail: u8, x: i16, y: i16) -> io::Result<()> {
-        xtest::fake_input(&self.conn, kind, detail, 0, self.root, x, y, 0)
+        fake(&self.conn, self.root, kind, detail, x, y)
+    }
+
+    /// Used only for non-sensitive text the keymap cannot type. None means such text is refused.
+    pub fn set_clipboard(&mut self, clipboard: Box<dyn Clipboard + Send>) {
+        self.clipboard = Some(clipboard);
+    }
+
+    /// The server's keymap, re-read on every call so layout switches are seen, and the layout
+    /// group and locked modifiers in effect now.
+    fn keyboard(&self) -> io::Result<(Keymap, Active)> {
+        let atom = self
+            .conn
+            .intern_atom(false, b"_XKB_RULES_NAMES")
             .map_err(Error::other)?
-            .check()
-            .map_err(Error::other)
+            .reply()
+            .map_err(Error::other)?
+            .atom;
+        let names = self
+            .conn
+            .get_property(false, self.root, atom, AtomEnum::STRING, 0, 1024)
+            .map_err(Error::other)?
+            .reply()
+            .map_err(Error::other)?
+            .value;
+        // rules, model, layout, variant, options; a server nobody ran setxkbmap on has none.
+        let mut parts = names
+            .split(|&b| b == 0)
+            .map(|p| std::str::from_utf8(p).unwrap_or(""));
+        let mut next = || parts.next().unwrap_or("");
+        let keymap = Keymap::from_names(next(), next(), next(), next(), next())?;
+        let state = xkb::get_state(&self.conn, xkb::ID::USE_CORE_KBD.into())
+            .map_err(Error::other)?
+            .reply()
+            .map_err(Error::other)?;
+        let active = Active {
+            group: u8::from(state.locked_group).into(),
+            locked: u16::from(state.locked_mods).into(),
+            ime: false,
+            switch_group: true,
+        };
+        Ok((keymap, active))
     }
 
     fn click(&self, button: u8) -> io::Result<()> {
@@ -181,6 +227,73 @@ impl Capture for X11 {
     }
 }
 
+fn fake(
+    conn: &RustConnection,
+    root: Window,
+    kind: u8,
+    detail: u8,
+    x: i16,
+    y: i16,
+) -> io::Result<()> {
+    xtest::fake_input(conn, kind, detail, 0, root, x, y, 0)
+        .map_err(Error::other)?
+        .check()
+        .map_err(Error::other)
+}
+
+fn lock_group(conn: &RustConnection, group: u32) -> io::Result<()> {
+    let group = u8::try_from(group).map_err(|_| ErrorKind::InvalidInput)?;
+    xkb::latch_lock_state(
+        conn,
+        xkb::ID::USE_CORE_KBD.into(),
+        0u8.into(),
+        0u8.into(),
+        true,
+        group.into(),
+        0u8.into(),
+        false,
+        0,
+    )
+    .map_err(Error::other)?
+    .check()
+    .map_err(Error::other)
+}
+
+/// Replay key steps. Whatever happens, release held keys and give the user's layout group back.
+fn inject(conn: &RustConnection, root: Window, steps: &[Step], restore: u32) -> io::Result<()> {
+    let mut held = Vec::new();
+    let mut result = Ok(());
+    for step in steps {
+        result = match *step {
+            Step::Group(g) => lock_group(conn, g),
+            Step::Key { code, down } => {
+                let key = u8::try_from(code + 8).map_err(|_| ErrorKind::InvalidInput.into());
+                key.and_then(|k| {
+                    let kind = if down {
+                        KEY_PRESS_EVENT
+                    } else {
+                        KEY_RELEASE_EVENT
+                    };
+                    fake(conn, root, kind, k, 0, 0)?;
+                    if down {
+                        held.push(k)
+                    } else {
+                        held.retain(|&h| h != k)
+                    }
+                    Ok(())
+                })
+            }
+        };
+        if result.is_err() {
+            break;
+        }
+    }
+    for k in held.into_iter().rev() {
+        let _ = fake(conn, root, KEY_RELEASE_EVENT, k, 0, 0);
+    }
+    result.and(lock_group(conn, restore))
+}
+
 fn coordinate(value: f64, limit: u16) -> io::Result<i16> {
     if value >= 0.0 && value.round() < f64::from(limit) && value.round() <= f64::from(i16::MAX) {
         Ok(value.round() as i16)
@@ -224,6 +337,17 @@ impl Input for X11 {
                         self.click(if delta < 0 { negative } else { positive })?;
                     }
                 }
+            }
+            InputEvent::Text(text) => {
+                let (keymap, active) = self.keyboard()?;
+                let (conn, root) = (&self.conn, self.root);
+                let clipboard = self
+                    .clipboard
+                    .as_deref_mut()
+                    .map(|c| c as &mut dyn Clipboard);
+                type_text(&keymap, active, &text, clipboard, &mut |steps| {
+                    inject(conn, root, steps, active.group)
+                })?;
             }
             InputEvent::Chord(keys) => {
                 let setup = self.conn.setup();

@@ -34,4 +34,5 @@ Plan and requirements: `openspec/` (`openspec list`, `openspec show <change>`, o
 
 ## Rules learned (one line each; rewrite, don't append history)
 - GNOME refuses `org.gnome.Shell.Introspect.GetWindows` to normal clients; window geometry comes from our Shell extension.
+- Type text through `crates/desktop/src/keymap.rs` (each character resolved against the live keymap at dispatch); shortcuts name a character, not a key position; sensitive text never touches the clipboard.
 - On GNOME Wayland probe AT-SPI extents. Apply the client origin once for window-relative positions and use the per-stream transform.

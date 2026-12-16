@@ -16,7 +16,8 @@ speech processing (`highdive-voice`), and benchmarks (`highdive-bench`).
 | serde | 1.0.230 | Derive typed config defaults and serialization | Manual table conversion |
 | toml | 1.2.3 | Read and write the settings file | toml_edit |
 | rustix | 1.1.6 | Peer UID checks and monotonic EIS timestamps | nix |
-| x11rb | 0.14.0 | Local X11 MIT-SHM frame capture, XTEST input, RandR monitors and focus, stacking and shape reads for the frame filter | libX11 with Xext and Xtst |
+| x11rb | 0.14.0 | Local X11 MIT-SHM frame capture, XTEST input, RandR monitors, XKB layout group and focus, stacking and shape reads for the frame filter | libX11 with Xext and Xtst |
+| xkbcommon-dl | 0.4.2 | Load libxkbcommon at run time to turn text and shortcut characters into keys, modifiers, layout groups and dead-key sequences for any keymap | xkbcommon (needs dev headers to build) |
 | serde_json | 1.0.157 | Decode JSON control requests | json crate |
 | ashpd | 0.14.3 | RemoteDesktop grants, combined ScreenCast and EIS connection | Direct zbus calls |
 | reis | 0.7.1 | Rust EIS sender and device lifecycle | libei via FFI |

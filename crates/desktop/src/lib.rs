@@ -5,8 +5,10 @@ pub mod capture;
 pub mod coords;
 pub mod doctor;
 pub mod eis;
+pub mod keymap;
 pub mod portal;
 mod terminal;
+pub mod text;
 pub mod x11;
 
 use ashpd::desktop::{

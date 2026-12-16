@@ -275,3 +275,28 @@ fn physical_input_requires_exact_scope_and_one_confirmation() {
         Blocked::Deny
     ));
 }
+
+#[test]
+fn typed_text_needs_focus_scope_and_never_prints() {
+    let text = || {
+        InputEvent::Text(Text {
+            text: "hunter2".into(),
+            sensitive: true,
+        })
+    };
+    assert!(!format!("{:?}", text()).contains("hunter2"));
+    let action = Action {
+        source: Source::DirectApi,
+        target: Target::Pointer,
+        effect: Effect::Input(text()),
+    };
+    let mut executor = Executor::new(Target::Pointer, action.effect.clone());
+    assert!(matches!(blocked(&mut executor, action), Blocked::Deny));
+    let action = Action {
+        source: Source::DirectApi,
+        target: Target::Focused,
+        effect: Effect::Input(text()),
+    };
+    let mut executor = Executor::new(Target::Focused, action.effect.clone());
+    preview(&mut executor, &action);
+}
