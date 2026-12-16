@@ -1,5 +1,5 @@
 // Run: gjs -m gnome-extension/test.js
-import {isTrusted, snapshot} from './windows.js';
+import {find, isTrusted, listing, snapshot} from './windows.js';
 
 const eq = (a, b, what) => {
     if (JSON.stringify(a) !== JSON.stringify(b))
@@ -32,6 +32,14 @@ eq(monitors, [[0, 0, 1920, 1080, 1], [1920, 0, 1280, 800, 2]], 'monitors');
 eq(windows.map(w => w[0]), [3, 1, 2], 'bottom to top, hidden window dropped');
 eq(windows.map(w => w[6]), [false, false, true], 'focus');
 eq(windows[1], [1, 101, [10, 20, 300, 200], [11, 50, 298, 169], [-10, 0, 340, 240], 0, false, 255, 0], 'rects');
+
+// Switching: Alt+Tab order across workspaces, and an id the Shell did not list is not found.
+const named = (id, cls, title) => ({get_id: () => id, get_wm_class: () => cls, get_title: () => title});
+const [n1, n2, n3] = [named(7, 'firefox', 'Inbox'), named(8, null, null), named(9, 'org.gnome.Nautilus', 'Downloads')];
+const tabs = {get_tab_list: (type, workspace) => (type === 0 && workspace === null ? [n2, n1, n3] : [])};
+eq(listing(tabs), [[8, '', ''], [7, 'firefox', 'Inbox'], [9, 'org.gnome.Nautilus', 'Downloads']], 'listing');
+eq(find(tabs, 7), n1, 'listed window');
+eq(find(tabs, 1234), null, 'unlisted window');
 
 // Failure proof: only the current owner of the Highdive name is trusted.
 eq(isTrusted(':1.5', ':1.5'), true, 'owner');

@@ -1,10 +1,11 @@
 //! A scripted desktop shared by the tool and stream tests.
 use crate::{desktop::Desktop, image::Image, run::Tools};
-use highdive_core::action::{Authorized, Effect, InputEvent, Open};
+use highdive_core::action::{Authorized, Control, Effect, InputEvent, Open};
 use highdive_desktop::{
     capture::filter::Rect as Bounds,
     coords::{Layout, ModelPoint, Rect, Stream},
     elements::Element,
+    windows::Window,
 };
 use std::{
     io,
@@ -29,6 +30,12 @@ pub(crate) struct Shared {
     pub marks: Arc<Mutex<Vec<u32>>>,
     /// What would have been started; nothing real is launched in tests.
     pub opened: Arc<Mutex<Vec<Open>>>,
+    /// Windows the fake window system lists, and the controls it was asked for. Real audio and
+    /// players are never touched by tests.
+    pub windows: Arc<Mutex<Vec<Window>>>,
+    pub controls: Arc<Mutex<Vec<Control>>>,
+    /// Blue channel of the right part of every frame: a test changes the "screen" by setting it.
+    pub tint: Arc<Mutex<u8>>,
     /// Woken after every dispatch, so a test can hold the engine until an action has started.
     pub dispatched: Arc<tokio::sync::Notify>,
 }
@@ -44,8 +51,11 @@ impl Desktop for Fake {
         let mut layout = self.shared.layout.lock().unwrap();
         layout.replace(vec![window(100.)]);
         self.shown = Some(layout.generation());
+        let tint = *self.shared.tint.lock().unwrap();
         let bgr = (0..720u32)
-            .flat_map(|y| (0..1280u32).flat_map(move |x| [x as u8, y as u8, 7]))
+            .flat_map(|y| {
+                (0..1280u32).flat_map(move |x| [x as u8, y as u8, if x >= 600 { tint } else { 7 }])
+            })
             .collect();
         Ok(Image {
             width: 1280,
@@ -78,6 +88,33 @@ impl Desktop for Fake {
     async fn elements(&mut self) -> io::Result<Vec<Element>> {
         (self.shared.elements.lock().unwrap().clone())
             .ok_or_else(|| io::Error::other("no accessibility bus"))
+    }
+
+    async fn windows(&mut self) -> io::Result<Vec<Window>> {
+        Ok(self.shared.windows.lock().unwrap().clone())
+    }
+
+    async fn activate(&mut self, authorized: Authorized) -> io::Result<()> {
+        let id = crate::desktop::focus_id(authorized)?;
+        self.shared.controls.lock().unwrap().push(Control::Focus {
+            app: String::new(),
+            id,
+        });
+        Ok(())
+    }
+
+    async fn volume(&mut self, authorized: Authorized) -> io::Result<String> {
+        let Effect::Control(c) = authorized.into_action().effect else {
+            return Err(io::ErrorKind::InvalidInput.into());
+        };
+        self.shared.controls.lock().unwrap().push(c);
+        Ok("volume 30%".into())
+    }
+
+    async fn media(&mut self, authorized: Authorized) -> io::Result<String> {
+        self.volume(authorized)
+            .await
+            .map(|_| "Playing: \"Song\"".into())
     }
 
     async fn launch(&mut self, authorized: Authorized) -> io::Result<()> {

@@ -120,6 +120,99 @@ impl X11 {
         crate::capture::filter::x11::toplevels(&self.conn, self.root)
     }
 
+    fn atom(&self, name: &[u8]) -> io::Result<Atom> {
+        Ok(self
+            .conn
+            .intern_atom(false, name)
+            .map_err(Error::other)?
+            .reply()
+            .map_err(Error::other)?
+            .atom)
+    }
+
+    fn text_property(&self, id: Window, property: Atom, kind: Atom) -> Option<Vec<u8>> {
+        let reply = self
+            .conn
+            .get_property(false, id, property, kind, 0, 1024)
+            .ok()?
+            .reply()
+            .ok()?;
+        Some(reply.value)
+    }
+
+    /// Managed windows, topmost first, for switching. Needs a window manager that sets
+    /// `_NET_CLIENT_LIST_STACKING`; without one the list is empty.
+    pub fn windows(&self) -> io::Result<Vec<crate::windows::Window>> {
+        let list = self
+            .conn
+            .get_property(
+                false,
+                self.root,
+                self.atom(b"_NET_CLIENT_LIST_STACKING")?,
+                AtomEnum::WINDOW,
+                0,
+                4096,
+            )
+            .map_err(Error::other)?
+            .reply()
+            .map_err(Error::other)?;
+        let (name, utf8) = (self.atom(b"_NET_WM_NAME")?, self.atom(b"UTF8_STRING")?);
+        let text = |bytes: Vec<u8>| String::from_utf8_lossy(&bytes).into_owned();
+        Ok(list
+            .value32()
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .map(|id| {
+                let title = self
+                    .text_property(id, name, utf8)
+                    .filter(|t| !t.is_empty())
+                    .or_else(|| {
+                        self.text_property(id, AtomEnum::WM_NAME.into(), AtomEnum::STRING.into())
+                    })
+                    .map(text)
+                    .unwrap_or_default();
+                // WM_CLASS is "instance\0Class\0"; the class is what people call the app.
+                let class = self
+                    .text_property(id, AtomEnum::WM_CLASS.into(), AtomEnum::STRING.into())
+                    .unwrap_or_default();
+                let app = class
+                    .split(|&b| b == 0)
+                    .nth(1)
+                    .map(<[u8]>::to_vec)
+                    .map(text);
+                crate::windows::Window {
+                    id: id.into(),
+                    app: app.unwrap_or_default(),
+                    title,
+                }
+            })
+            .collect())
+    }
+
+    /// Ask the window manager to raise and focus a window, the way a pager does.
+    pub fn activate(&self, id: u64) -> io::Result<()> {
+        let window = u32::try_from(id).map_err(|_| ErrorKind::InvalidInput)?;
+        let event = ClientMessageEvent::new(
+            32,
+            window,
+            self.atom(b"_NET_ACTIVE_WINDOW")?,
+            // Source indication 2 (a pager) is honoured by window managers that refuse applications.
+            [2, 0, 0, 0, 0],
+        );
+        self.conn
+            .send_event(
+                false,
+                self.root,
+                EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY,
+                event,
+            )
+            .map_err(Error::other)?;
+        self.conn.flush().map_err(Error::other)
+    }
+
     /// Root pixels for a model click, refused when the layout changed since the click was made.
     pub fn root_point(&mut self, point: &ModelPoint) -> io::Result<(f64, f64)> {
         Ok(self.layout()?.to_root(point)?)

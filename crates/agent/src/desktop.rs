@@ -1,10 +1,11 @@
 //! What the tools need from a desktop. Coordinates and frames are the backend's job, so the model
 //! only ever sees points of the last image it was given.
 use crate::image::Image;
-use highdive_core::action::{Authorized, Context};
+use highdive_core::action::{Authorized, Context, Control, Effect};
 use highdive_desktop::{
     capture::filter::Rect,
     elements::{Element, Toplevel, map_window},
+    windows::Window,
 };
 use std::io;
 
@@ -25,9 +26,32 @@ pub trait Desktop: Send {
     fn elements(&mut self) -> impl Future<Output = io::Result<Vec<Element>>> + Send;
     /// Only the executor can mint the authorization.
     fn dispatch(&mut self, authorized: Authorized) -> impl Future<Output = io::Result<()>> + Send;
+    /// Switchable windows, most recently used first.
+    fn windows(&mut self) -> impl Future<Output = io::Result<Vec<Window>>> + Send;
+    /// Raise and focus the window an authorized `Control::Focus` names.
+    fn activate(&mut self, authorized: Authorized) -> impl Future<Output = io::Result<()>> + Send;
+    /// Change the system volume as authorized; the answer says the level now. The same on every backend.
+    fn volume(
+        &mut self,
+        authorized: Authorized,
+    ) -> impl Future<Output = io::Result<String>> + Send {
+        crate::control::volume(authorized)
+    }
+    /// Send an authorized media control to the player; the answer says what it does now.
+    fn media(&mut self, authorized: Authorized) -> impl Future<Output = io::Result<String>> + Send {
+        crate::control::media(authorized)
+    }
     /// Start an authorized app, URL, file or folder. The same on every backend, so it has a default.
     fn launch(&mut self, authorized: Authorized) -> impl Future<Output = io::Result<()>> + Send {
         crate::open::launch(authorized)
+    }
+}
+
+/// The window an authorized focus control names.
+pub fn focus_id(authorized: Authorized) -> io::Result<u64> {
+    match authorized.into_action().effect {
+        Effect::Control(Control::Focus { id, .. }) => Ok(id),
+        _ => Err(io::ErrorKind::InvalidInput.into()),
     }
 }
 

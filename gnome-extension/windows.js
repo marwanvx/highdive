@@ -11,12 +11,25 @@ export const XML = `<node><interface name="${IFACE}">
     <arg type="a(iiiid)" direction="out" name="monitors"/>
     <arg type="a(tu(iiii)(iiii)(iiii)ibyu)" direction="out" name="windows"/>
   </method>
+  <method name="Windows">
+    <arg type="a(tss)" direction="out" name="windows"/>
+  </method>
+  <method name="Activate">
+    <arg type="t" direction="in" name="id"/>
+  </method>
   <signal name="Changed"><arg type="t" name="generation"/></signal>
   <property name="Version" type="u" access="read"/>
 </interface></node>`;
 
 /** Only the process that owns TRUSTED_NAME right now may call. */
 export const isTrusted = (sender, owner) => !!sender && sender === owner;
+
+/** Every window of every workspace the user can switch to (Alt+Tab list), most recently used first: id, class, title. */
+export const listing = display => display.get_tab_list(0 /* Meta.TabList.NORMAL */, null)
+    .map(w => [w.get_id(), w.get_wm_class() ?? '', w.get_title() ?? '']);
+
+/** The window with this id among the switchable ones, or null. */
+export const find = (display, id) => display.get_tab_list(0, null).find(w => w.get_id() === id) ?? null;
 
 const rect = r => [r.x, r.y, r.width, r.height];
 

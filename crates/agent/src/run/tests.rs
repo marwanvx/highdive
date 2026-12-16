@@ -1,11 +1,12 @@
 use super::*;
 use crate::{fake::*, tools::parse};
-use highdive_core::action::{Button, Open, Text};
-use highdive_desktop::{capture::filter::Rect, elements::Element};
+use highdive_core::action::{Button, Control, Open, Text};
+use highdive_desktop::{capture::filter::Rect, elements::Element, windows::Window};
 
 fn run(tools: &mut Tools<Fake>, name: &str, args: &str) -> ToolResult {
     let call = parse(name, args).unwrap();
     tokio::runtime::Builder::new_current_thread()
+        .enable_time()
         .build()
         .unwrap()
         .block_on(tools.run("1", call))
@@ -522,4 +523,153 @@ fn a_refused_prompt_launches_nothing() {
         );
     }
     assert!(opened(&s).is_empty());
+}
+
+fn win(id: u64, app: &str, title: &str) -> Window {
+    Window {
+        id,
+        app: app.into(),
+        title: title.into(),
+    }
+}
+
+fn controls(s: &Shared) -> Vec<Control> {
+    std::mem::take(&mut *s.controls.lock().unwrap())
+}
+
+#[test]
+fn switch_window_focuses_the_match_and_forgets_the_old_screenshot() {
+    let (mut t, s) = tools(true);
+    *s.windows.lock().unwrap() = vec![
+        win(3, "org.gnome.Nautilus", "Downloads"),
+        win(1, "firefox", "YouTube"),
+        win(2, "firefox", "Inbox"),
+    ];
+    run(&mut t, "screenshot", "{}");
+    let r = run(
+        &mut t,
+        "switch_window",
+        r#"{"app":"Firefox","title":"inbox"}"#,
+    );
+    assert!(r.ok && r.text == "focused firefox", "{}", r.text);
+    assert!(matches!(&controls(&s)[..], [Control::Focus { id: 2, .. }]));
+    let r = run(&mut t, "zoom", r#"{"region":{"x":0,"y":0,"w":4,"h":4}}"#);
+    assert!(!r.ok, "the old window's pixels are gone: {}", r.text);
+    let r = run(&mut t, "switch_window", r#"{"app":"terminal"}"#);
+    assert!(!r.ok && r.text.contains("open apps"), "{}", r.text);
+    assert!(!r.text.contains("Inbox"), "titles stay local: {}", r.text);
+    assert!(controls(&s).is_empty());
+    assert!(
+        parse("switch_window", "{}").is_err(),
+        "needs an app or a title"
+    );
+}
+
+#[test]
+fn volume_and_media_reach_the_desktop_only_as_controls() {
+    let (mut t, s) = tools(true);
+    for (args, want) in [
+        (r#"{"action":"up"}"#, Control::VolumeUp),
+        (r#"{"action":"down"}"#, Control::VolumeDown),
+        (r#"{"action":"mute"}"#, Control::ToggleMute),
+        (r#"{"action":"set","level":35}"#, Control::VolumeSet(35)),
+    ] {
+        let r = run(&mut t, "volume", args);
+        assert!(r.ok && r.text == "volume 30%", "{}", r.text);
+        assert_eq!(controls(&s), [want]);
+    }
+    for (args, want) in [
+        (r#"{"action":"play_pause"}"#, Control::PlayPause),
+        (r#"{"action":"next"}"#, Control::Next),
+        (r#"{"action":"previous"}"#, Control::Previous),
+    ] {
+        let r = run(&mut t, "media", args);
+        assert!(r.ok && r.text.starts_with("Playing"), "{}", r.text);
+        assert_eq!(controls(&s), [want]);
+    }
+    assert_eq!(
+        *s.approvals.lock().unwrap(),
+        0,
+        "small undoable controls need no prompt"
+    );
+    assert!(events(&s).is_empty(), "no pointer or key events");
+    assert!(parse("volume", r#"{"action":"set"}"#).is_err());
+    assert!(parse("volume", r#"{"action":"up","level":5}"#).is_err());
+}
+
+#[test]
+fn a_quiet_wait_times_out_without_an_image_and_a_change_returns_a_stamped_frame() {
+    let (mut t, s) = tools(true);
+    run(&mut t, "screenshot", "{}");
+    let r = run(&mut t, "wait_for_change", r#"{"timeout_ms":300}"#);
+    assert!(r.ok && r.image.is_none(), "{}", r.text);
+    assert!(
+        r.text.starts_with("no change after") && r.text.contains("into the task"),
+        "{}",
+        r.text
+    );
+    // The screen changes while the wait is running.
+    let tint = s.tint.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        *tint.lock().unwrap() = 200;
+    });
+    let r = run(&mut t, "wait_for_change", r#"{"timeout_ms":5000}"#);
+    assert!(r.ok && r.image.is_some(), "{}", r.text);
+    assert!(r.text.starts_with("changed after"), "{}", r.text);
+    assert!(!r.text.contains("5."), "returns early: {}", r.text);
+    // The screen stays as it is now: quiet again.
+    let r = run(&mut t, "wait_for_change", r#"{"timeout_ms":200}"#);
+    assert!(r.image.is_none(), "{}", r.text);
+}
+
+#[test]
+fn a_wait_watches_only_its_region() {
+    let (mut t, s) = tools(true);
+    run(&mut t, "screenshot", "{}");
+    *s.tint.lock().unwrap() = 99;
+    // The right part of the window changed; the left region did not.
+    let left = r#"{"region":{"x":0,"y":0,"w":300,"h":300},"timeout_ms":250}"#;
+    assert!(run(&mut t, "wait_for_change", left).image.is_none());
+    let (mut t, s) = tools(true);
+    run(&mut t, "screenshot", "{}");
+    *s.tint.lock().unwrap() = 99;
+    let right = r#"{"region":{"x":700,"y":0,"w":300,"h":300},"timeout_ms":250}"#;
+    assert!(run(&mut t, "wait_for_change", right).image.is_some());
+    let outside = r#"{"region":{"x":5000,"y":0,"w":10,"h":10},"timeout_ms":250}"#;
+    assert!(!run(&mut t, "wait_for_change", outside).ok);
+    assert!(!parse("wait_for_change", r#"{"timeout_ms":0}"#).is_ok());
+}
+
+#[test]
+fn a_tiny_flicker_is_not_a_change() {
+    let (a, mut b) = (
+        Image {
+            width: 100,
+            height: 100,
+            bgr: vec![9; 30_000],
+        },
+        Image {
+            width: 100,
+            height: 100,
+            bgr: vec![9; 30_000],
+        },
+    );
+    assert!(!differs(&a, &b));
+    b.bgr[0] = 255; // one pixel in ten thousand
+    assert!(!differs(&a, &b), "a cursor blink is noise");
+    for i in 0..30 {
+        b.bgr[i * 3] = 255;
+    }
+    assert!(differs(&a, &b), "thirty pixels in ten thousand is a change");
+    b.bgr[..30_000].fill(12);
+    assert!(!differs(&a, &b), "a faint shift of every pixel is not");
+    assert!(differs(
+        &a,
+        &Image {
+            width: 50,
+            height: 100,
+            bgr: vec![9; 15_000]
+        }
+    ));
 }

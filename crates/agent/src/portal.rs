@@ -1,7 +1,7 @@
 //! The Wayland desktop: PipeWire frames cropped to the focused window, and EIS input. Needs the
 //! one granted portal session; nothing here opens a session of its own.
 use crate::{
-    desktop::{Desktop, focused_elements},
+    desktop::{Desktop, focus_id, focused_elements},
     image::Image,
 };
 use highdive_core::action::{Authorized, Context};
@@ -14,6 +14,7 @@ use highdive_desktop::{
     coords::{Layout, ModelPoint, Rect, Stream},
     eis::EisInput,
     elements::{Element, Toplevel},
+    windows::Window,
 };
 use std::{
     io,
@@ -25,6 +26,9 @@ pub trait SceneSource: Send + Sync + 'static {
     fn scene(&self) -> impl Future<Output = io::Result<Scene>> + Send;
     /// Every visible window, for the element map.
     fn toplevels(&self) -> impl Future<Output = io::Result<Vec<Toplevel>>> + Send;
+    /// Switchable windows, most recently used first.
+    fn windows(&self) -> impl Future<Output = io::Result<Vec<Window>>> + Send;
+    fn activate(&self, id: u64) -> impl Future<Output = io::Result<()>> + Send;
 }
 
 pub struct PortalDesktop<S> {
@@ -117,6 +121,14 @@ impl<S: SceneSource> Desktop for PortalDesktop<S> {
 
     fn key_code(&mut self, c: char) -> io::Result<u32> {
         self.input.key_code(c)
+    }
+
+    async fn windows(&mut self) -> io::Result<Vec<Window>> {
+        self.scenes.windows().await
+    }
+
+    async fn activate(&mut self, authorized: Authorized) -> io::Result<()> {
+        self.scenes.activate(focus_id(authorized)?).await
     }
 
     async fn elements(&mut self) -> io::Result<Vec<Element>> {

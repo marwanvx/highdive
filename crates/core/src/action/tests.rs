@@ -61,6 +61,49 @@ fn opening_needs_the_exact_target_and_one_confirmation() {
 }
 
 #[test]
+fn controls_run_without_a_prompt_but_only_the_scoped_one() {
+    let action = |c: Control| Action {
+        source: Source::Planner,
+        target: Target::Focused,
+        effect: Effect::Control(c),
+    };
+    let mut executor = Executor::new(Target::Focused, Effect::Control(Control::VolumeDown));
+    assert!(
+        executor
+            .execute(action(Control::VolumeDown), |_| ())
+            .is_ok()
+    );
+    for other in [
+        Control::VolumeUp,
+        Control::VolumeSet(100),
+        Control::ToggleMute,
+        Control::Next,
+    ] {
+        assert!(matches!(
+            blocked(&mut executor, action(other)),
+            Blocked::Deny
+        ));
+    }
+    let mut executor = Executor::new(
+        Target::Focused,
+        Effect::Control(Control::Focus {
+            app: "a".into(),
+            id: 1,
+        }),
+    );
+    assert!(matches!(
+        blocked(
+            &mut executor,
+            action(Control::Focus {
+                app: "a".into(),
+                id: 2
+            })
+        ),
+        Blocked::Deny
+    ));
+}
+
+#[test]
 fn same_policy_for_every_source() {
     for source in SOURCES {
         let action = Action {

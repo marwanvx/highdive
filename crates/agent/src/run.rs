@@ -5,17 +5,48 @@ use crate::{
     engine::ToolResult,
     image::Image,
     open,
-    tools::{Call, ClickKind, Direction, Point},
+    tools::{Call, ClickKind, Direction, MediaAction, Point, Region, VolumeAction},
 };
 use highdive_core::action::{
-    Action, Authorized, Blocked, Button, Context, Effect, Element as RiskElement, Executor,
-    InputEvent, Open, Preview, Source, Target, Text,
+    Action, Authorized, Blocked, Button, Context, Control, Effect, Element as RiskElement,
+    Executor, InputEvent, Open, Preview, Source, Target, Text,
 };
 use highdive_desktop::elements::{Elements, IdError};
-use std::path::PathBuf;
+use std::{
+    path::PathBuf,
+    time::{Duration, Instant},
+};
 
 /// Longest element name shown to the model.
 const MAX_NAME: usize = 80;
+/// How often a wait looks at the window.
+const POLL: Duration = Duration::from_millis(100);
+/// How long a wait lasts when the model gives no timeout.
+const DEFAULT_WAIT: Duration = Duration::from_secs(5);
+
+/// Whether at least one pixel in a thousand moved by a visible amount; cursor blink and noise
+/// stay below that on a region the size of a field.
+fn differs(a: &Image, b: &Image) -> bool {
+    if (a.width, a.height) != (b.width, b.height) {
+        return true;
+    }
+    let moved = a
+        .bgr
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .zip(b.bgr.as_chunks::<3>().0)
+        .filter(|(p, q)| {
+            p.iter()
+                .zip(*q)
+                .map(|(x, y)| u32::from(x.abs_diff(*y)))
+                .sum::<u32>()
+                > 48
+        })
+        .count();
+    moved > 0 && moved * 1000 >= a.bgr.len() / 3
+}
+
 /// Wheel notches when the model gives no amount.
 const DEFAULT_SCROLL: u32 = 3;
 
@@ -64,6 +95,8 @@ pub struct Tools<D> {
     elements: Elements,
     /// Where installed apps are looked up.
     apps: Vec<PathBuf>,
+    /// When this task began, for the stamps on waits.
+    started: Instant,
 }
 
 impl<D: Desktop> Tools<D> {
@@ -74,6 +107,7 @@ impl<D: Desktop> Tools<D> {
             last: None,
             elements: Elements::default(),
             apps: open::app_dirs(),
+            started: Instant::now(),
         }
     }
 
@@ -160,6 +194,82 @@ impl<D: Desktop> Tools<D> {
             .dispatch(authorized)
             .await
             .map_err(|e| e.to_string())
+    }
+
+    /// A window-focus, volume or media control, through the executor like every effect.
+    async fn control(&mut self, c: Control) -> Result<(String, Option<Image>), String> {
+        let authorized = self.gate(
+            Target::Focused,
+            Effect::Control(c.clone()),
+            Context::default(),
+        )?;
+        let said = match &c {
+            Control::Focus { app, .. } => {
+                self.desktop
+                    .activate(authorized)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                // Whatever the model saw belongs to the window it left.
+                self.last = None;
+                format!("focused {app}")
+            }
+            Control::PlayPause | Control::Next | Control::Previous => self
+                .desktop
+                .media(authorized)
+                .await
+                .map_err(|e| e.to_string())?,
+            _ => self
+                .desktop
+                .volume(authorized)
+                .await
+                .map_err(|e| e.to_string())?,
+        };
+        Ok((said, None))
+    }
+
+    /// One look at the window that changes nothing the model's points refer to.
+    async fn peek(&mut self) -> Result<Image, String> {
+        self.observe()?;
+        self.desktop.frame(vec![]).await.map_err(|e| e.to_string())
+    }
+
+    /// Wait until the region differs from the last screenshot. A frame goes back only when it
+    /// changed, so a quiet screen costs the model no image.
+    async fn wait(
+        &mut self,
+        region: Option<Region>,
+        limit: Duration,
+    ) -> Result<(String, Option<Image>), String> {
+        let start = Instant::now();
+        let before = match self.last.clone() {
+            Some(image) => image,
+            None => self.peek().await?,
+        };
+        let cut = |image: &Image| match region {
+            Some(r) => image.crop(&r).ok_or("the region is outside the screenshot"),
+            None => Ok(image.clone()),
+        };
+        let before = cut(&before)?;
+        loop {
+            tokio::time::sleep(POLL).await;
+            let now = self.peek().await?;
+            let stamp = |s: &Self| {
+                format!(
+                    "after {:.1} s, {:.1} s into the task",
+                    start.elapsed().as_secs_f64(),
+                    s.started.elapsed().as_secs_f64()
+                )
+            };
+            let changed = differs(&before, &cut(&now)?);
+            // Later points refer to the newest frame the desktop took, so that is the one kept.
+            self.last = Some(now.clone());
+            if changed {
+                return Ok((format!("changed {}", stamp(self)), Some(now)));
+            }
+            if start.elapsed() >= limit {
+                return Ok((format!("no change {}; no new image", stamp(self)), None));
+            }
+        }
     }
 
     /// Resolved targets are what the prompt shows and what starts, never the model's own words.
@@ -441,6 +551,38 @@ impl<D: Desktop> Tools<D> {
             Call::OpenUrl { url } => self.open(open::url(&url)).await,
             Call::OpenFile { path } => self.open(open::file(&path)).await,
             Call::OpenFolder { path } => self.open(open::folder(&path)).await,
+            Call::SwitchWindow { app, title } => {
+                self.observe()?;
+                let all = self.desktop.windows().await.map_err(|e| e.to_string())?;
+                let w = highdive_desktop::windows::pick(&all, app.as_deref(), title.as_deref())?;
+                self.control(Control::Focus {
+                    app: w.app.clone(),
+                    id: w.id,
+                })
+                .await
+            }
+            Call::Volume { action, level } => {
+                let c = match (action, level) {
+                    (VolumeAction::Up, _) => Control::VolumeUp,
+                    (VolumeAction::Down, _) => Control::VolumeDown,
+                    (VolumeAction::Mute, _) => Control::ToggleMute,
+                    (VolumeAction::Set, Some(level)) => Control::VolumeSet(level),
+                    (VolumeAction::Set, None) => return Err("set needs a level".into()),
+                };
+                self.control(c).await
+            }
+            Call::Media { action } => {
+                self.control(match action {
+                    MediaAction::PlayPause => Control::PlayPause,
+                    MediaAction::Next => Control::Next,
+                    MediaAction::Previous => Control::Previous,
+                })
+                .await
+            }
+            Call::WaitForChange { region, timeout_ms } => {
+                let limit = timeout_ms.map_or(DEFAULT_WAIT, |ms| Duration::from_millis(ms.into()));
+                self.wait(region, limit).await
+            }
             _ => Err("not available yet".into()),
         }
     }

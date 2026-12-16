@@ -317,7 +317,7 @@ static CATALOGUE: LazyLock<Vec<ToolSpec>> = LazyLock::new(|| {
         ),
         spec(
             "volume",
-            "Change the system volume; level 0-100 with set.",
+            "Change the system volume: up and down by 10%, mute toggles, or set a level 0-100.",
             object(
                 json!({"action": {"enum": ["up", "down", "mute", "set"]}, "level": {"type": "integer", "minimum": 0, "maximum": 100}}),
                 &["action"],
@@ -416,6 +416,10 @@ fn check(call: &Call, tool: &str) -> Result<(), Reject> {
             check_aim(tool, Some(*from), &None).and(check_aim(tool, Some(*to), &None))
         }
         Call::Zoom { region } => check_region(tool, region),
+        Call::SwitchWindow {
+            app: None,
+            title: None,
+        } => Err(bad(tool, "give an app or a title")),
         Call::WaitForChange { region, timeout_ms } => {
             region.as_ref().map_or(Ok(()), |r| check_region(tool, r))?;
             match timeout_ms {

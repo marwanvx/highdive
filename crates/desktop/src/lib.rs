@@ -10,6 +10,7 @@ pub mod keymap;
 pub mod portal;
 mod terminal;
 pub mod text;
+pub mod windows;
 pub mod x11;
 
 use ashpd::desktop::{
