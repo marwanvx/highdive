@@ -2,22 +2,25 @@
 //! (JSON-RPC lines over stdio). Highdive never opens Codex's credential files; the CLI
 //! uses its own login. The thread has Codex's shell, MCP, file-write and web tools off and
 //! only the catalogue registered as dynamic tools, and anything else the model reaches
-//! for is refused and cancels the turn.
+//! for is refused and cancels the turn. MCP servers from the user's config are switched off
+//! on the app-server itself (a thread cannot), and the refusal below is the second layer.
 use super::{Engine, EngineError, Image, ToolHost, ToolSpec};
 use serde_json::{Value, json};
-use std::{collections::VecDeque, fmt::Display, process::Stdio, time::Duration};
+use std::{collections::VecDeque, fmt::Display, path::PathBuf, time::Duration};
 use tokio::{
     io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader, Lines},
-    process::{Child, ChildStdin, ChildStdout, Command},
+    process::{Child, ChildStdin, ChildStdout},
     time::timeout,
 };
 
 /// Proof that the user agreed to route requests through their Codex (`codex_consent` in config).
-pub struct Consent(());
+pub struct Consent {
+    codex_path: Option<PathBuf>,
+}
 
 impl Consent {
-    pub(crate) fn granted() -> Self {
-        Self(())
+    pub(crate) fn granted(codex_path: Option<PathBuf>) -> Self {
+        Self { codex_path }
     }
 }
 
@@ -65,39 +68,26 @@ pub struct Codex<R, W> {
 }
 
 impl Codex<ChildStdout, ChildStdin> {
-    /// shortcut: finds `codex` on PATH only, add the standalone install folders when a launcher without the shell PATH needs it.
     pub async fn spawn(
-        _: Consent,
+        consent: Consent,
         tools: &[ToolSpec],
         instructions: &str,
     ) -> Result<Self, EngineError> {
-        let mut child = Self::command()
-            .spawn()
-            .map_err(|e| EngineError::Launch(e.to_string()))?;
-        let (Some(tx), Some(rx)) = (child.stdin.take(), child.stdout.take()) else {
-            return Err(EngineError::Launch("no stdio".into()));
-        };
-        let mut codex = Self::connect(rx, tx, Some(child));
+        let mut codex = Self::launch(&consent).await?;
         let models = codex.handshake().await?;
         codex.open_thread(&models, tools, instructions).await?;
         Ok(codex)
     }
 
-    fn command() -> Command {
-        let mut cmd = Command::new("codex");
-        cmd.args(["app-server", "--stdio"]);
-        for feature in DISABLED_FEATURES {
-            cmd.args(["--disable", feature]);
-        }
-        // Keep plan access: a stray API key in the environment would bill money instead.
-        cmd.env_remove("OPENAI_API_KEY")
-            .env_remove("CODEX_API_KEY")
-            .current_dir(std::env::temp_dir())
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .kill_on_drop(true);
-        cmd
+    async fn launch(consent: &Consent) -> Result<Self, EngineError> {
+        let mut child = launch::command(consent.codex_path.as_deref())
+            .await?
+            .spawn()
+            .map_err(|e| EngineError::Launch(e.to_string()))?;
+        let (Some(tx), Some(rx)) = (child.stdin.take(), child.stdout.take()) else {
+            return Err(EngineError::Launch("no stdio".into()));
+        };
+        Ok(Self::connect(rx, tx, Some(child)))
     }
 }
 
@@ -345,5 +335,6 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Engine for Codex<R, W> {
     }
 }
 
+mod launch;
 #[cfg(test)]
 mod tests;

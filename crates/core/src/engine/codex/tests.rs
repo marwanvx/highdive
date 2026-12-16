@@ -230,16 +230,21 @@ async fn signed_out_codex_sends_nothing_further() {
     server.await.unwrap();
 }
 
-/// Live smoke on the owner's Codex: one `model/list`, no thread and no turn.
+/// Live smoke on the owner's Codex: `model/list`, then an ephemeral thread (no model request)
+/// that must not start any of the owner's MCP servers.
 #[tokio::test]
 #[ignore = "needs the owner's signed-in Codex"]
 async fn live_model_list() {
     if std::env::var_os("HIGHDIVE_LIVE_CODEX").is_none() {
         return;
     }
-    let mut child = Codex::command().spawn().unwrap();
-    let (tx, rx) = (child.stdin.take().unwrap(), child.stdout.take().unwrap());
-    let mut codex = Codex::connect(rx, tx, Some(child));
+    let mut codex = Codex::launch(&Consent::granted(None)).await.unwrap();
     let models = codex.handshake().await.unwrap();
     assert!(!models.is_empty());
+    codex.open_thread(&models, &tools(), "test").await.unwrap();
+    let quiet = Duration::from_secs(6);
+    while let Ok(msg) = timeout(quiet, codex.read()).await {
+        let msg = msg.unwrap();
+        assert_ne!(msg["method"], "mcpServer/startupStatus/updated", "{msg}");
+    }
 }

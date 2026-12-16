@@ -1,0 +1,263 @@
+//! Finding and starting `codex app-server` with everything that runs code switched off.
+use super::{DISABLED_FEATURES, EngineError};
+use serde_json::Value;
+use std::{
+    env,
+    ffi::{OsStr, OsString},
+    fs,
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
+    process::Stdio,
+    time::Duration,
+};
+use tokio::{process::Command, time::timeout};
+
+fn launch(e: impl std::fmt::Display) -> EngineError {
+    EngineError::Launch(e.to_string())
+}
+
+fn is_executable(path: &Path) -> bool {
+    fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+}
+
+/// The configured `codex_path`, else PATH, `~/.local/bin`, `~/.nvm/versions/node/*/bin` and
+/// `/usr/local/bin`: a GNOME launcher does not carry the shell's PATH.
+/// shortcut: nvm folders are compared as text, so node v9 sorts after v24; pin `codex_path` if that picks the wrong one.
+pub(super) fn find_codex(
+    configured: Option<&Path>,
+    path: Option<&OsStr>,
+    home: Option<&Path>,
+) -> Result<PathBuf, EngineError> {
+    if let Some(file) = configured {
+        return if is_executable(file) {
+            Ok(file.into())
+        } else {
+            Err(launch(format!(
+                "codex_path {} is not an executable file",
+                file.display()
+            )))
+        };
+    }
+    // A relative PATH entry would let the current folder supply the program.
+    let mut dirs: Vec<PathBuf> = path
+        .map(|p| env::split_paths(p).filter(|d| d.is_absolute()).collect())
+        .unwrap_or_default();
+    if let Some(home) = home {
+        dirs.push(home.join(".local/bin"));
+        let mut nvm: Vec<PathBuf> = fs::read_dir(home.join(".nvm/versions/node"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path().join("bin"))
+            .collect();
+        nvm.sort_by(|a, b| b.cmp(a));
+        dirs.extend(nvm);
+    }
+    dirs.push("/usr/local/bin".into());
+    dirs.into_iter()
+        .map(|d| d.join("codex"))
+        .find(|f| is_executable(f))
+        .ok_or_else(|| launch("codex not found; install it or set codex_path in the config"))
+}
+
+/// The npm shim starts with `env node`, so the folder holding codex (node sits beside it under nvm) goes first.
+fn child_path(codex: &Path, inherited: Option<OsString>) -> OsString {
+    let first = codex.parent().map(Path::to_path_buf).into_iter();
+    let rest = inherited.iter().flat_map(env::split_paths);
+    env::join_paths(first.chain(rest)).unwrap_or_default()
+}
+
+fn base(codex: &Path) -> Command {
+    let mut cmd = Command::new(codex);
+    cmd.env("PATH", child_path(codex, env::var_os("PATH")))
+        // Keep plan access: a stray API key in the environment would bill money instead.
+        .env_remove("OPENAI_API_KEY")
+        .env_remove("CODEX_API_KEY")
+        .current_dir(env::temp_dir())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    cmd
+}
+
+/// `-c mcp_servers.NAME.enabled=false` for every MCP server the user's config still enables.
+/// A thread cannot switch them off, but the app-server's own config can; a name we cannot
+/// write as a plain TOML key stops the launch instead of leaving that server on.
+pub(super) fn mcp_off_args(listing: &str) -> Result<Vec<String>, EngineError> {
+    let servers: Vec<Value> = serde_json::from_str(listing).map_err(launch)?;
+    let mut args = Vec::new();
+    for server in servers.iter().filter(|s| s["enabled"] == true) {
+        let name = server["name"].as_str().unwrap_or_default();
+        if name.is_empty()
+            || !name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+        {
+            return Err(launch(format!("cannot disable MCP server {name:?}")));
+        }
+        args.push("-c".into());
+        args.push(format!("mcp_servers.{name}.enabled=false"));
+    }
+    Ok(args)
+}
+
+/// Plugins and apps are switched off first so only servers from the user's own config are listed.
+async fn list_mcp(codex: &Path) -> Result<String, EngineError> {
+    let mut cmd = base(codex);
+    cmd.args([
+        "--disable",
+        "plugins",
+        "--disable",
+        "apps",
+        "mcp",
+        "list",
+        "--json",
+    ])
+    .stdin(Stdio::null());
+    let out = timeout(Duration::from_secs(30), cmd.output())
+        .await
+        .map_err(|_| launch("codex mcp list timed out"))?
+        .map_err(launch)?;
+    if !out.status.success() {
+        return Err(launch("codex mcp list failed"));
+    }
+    String::from_utf8(out.stdout).map_err(launch)
+}
+
+pub(super) fn app_server_args(mcp_off: &[String]) -> Vec<String> {
+    let mut args = vec!["app-server".to_owned(), "--stdio".into()];
+    for feature in DISABLED_FEATURES {
+        args.extend(["--disable".into(), (*feature).into()]);
+    }
+    args.extend(mcp_off.iter().cloned());
+    args
+}
+
+pub(super) async fn command(configured: Option<&Path>) -> Result<Command, EngineError> {
+    let home = env::var_os("HOME").map(PathBuf::from);
+    let codex = find_codex(configured, env::var_os("PATH").as_deref(), home.as_deref())?;
+    let mcp_off = mcp_off_args(&list_mcp(&codex).await?)?;
+    let mut cmd = base(&codex);
+    cmd.args(app_server_args(&mcp_off))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped());
+    Ok(cmd)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn script(dir: &Path, name: &str, body: &str) -> PathBuf {
+        fs::create_dir_all(dir).unwrap();
+        let file = dir.join(name);
+        fs::write(&file, format!("#!/bin/sh\n{body}\n")).unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
+        file
+    }
+
+    #[test]
+    fn finds_codex_without_the_shell_path() {
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path();
+        let none = || find_codex(None, Some(OsStr::new("/nonexistent:relative")), Some(h));
+        assert!(matches!(none(), Err(EngineError::Launch(_))));
+        let old = script(&h.join(".nvm/versions/node/v18.1.0/bin"), "codex", "");
+        assert_eq!(none().unwrap(), old);
+        let new = script(&h.join(".nvm/versions/node/v24.21.0/bin"), "codex", "");
+        assert_eq!(none().unwrap(), new);
+        let local = script(&h.join(".local/bin"), "codex", "");
+        assert_eq!(none().unwrap(), local);
+        let on_path = script(&h.join("bin"), "codex", "");
+        let path = h.join("bin");
+        assert_eq!(
+            find_codex(None, Some(path.as_os_str()), Some(h)).unwrap(),
+            on_path
+        );
+    }
+
+    #[test]
+    fn configured_path_wins_and_must_be_executable() {
+        let dir = tempfile::tempdir().unwrap();
+        let mine = script(dir.path(), "my-codex", "");
+        let found = find_codex(Some(&mine), None, None).unwrap();
+        assert_eq!(found, mine);
+        let plain = dir.path().join("plain");
+        fs::write(&plain, "").unwrap();
+        for bad in [plain, dir.path().join("missing")] {
+            assert!(matches!(
+                find_codex(Some(&bad), None, None),
+                Err(EngineError::Launch(_))
+            ));
+        }
+    }
+
+    #[test]
+    fn relative_path_entries_are_ignored() {
+        if let Ok(found) = find_codex(None, Some(OsStr::new("bin:.")), None) {
+            assert!(found.is_absolute());
+        }
+    }
+
+    #[test]
+    fn child_path_starts_with_the_codex_folder() {
+        let path = child_path(Path::new("/n/bin/codex"), Some("/usr/bin".into()));
+        assert_eq!(path, OsString::from("/n/bin:/usr/bin"));
+    }
+
+    #[test]
+    fn every_enabled_mcp_server_is_switched_off() {
+        let listing = r#"[{"name":"context7","enabled":true},{"name":"mcp-2_x","enabled":true},{"name":"off","enabled":false}]"#;
+        assert_eq!(
+            mcp_off_args(listing).unwrap(),
+            [
+                "-c",
+                "mcp_servers.context7.enabled=false",
+                "-c",
+                "mcp_servers.mcp-2_x.enabled=false"
+            ]
+        );
+        let args = app_server_args(&mcp_off_args(listing).unwrap());
+        assert_eq!(&args[..2], ["app-server", "--stdio"]);
+        for feature in ["shell_tool", "plugins", "apps"] {
+            assert!(
+                args.windows(2).any(|w| w == ["--disable", feature]),
+                "{feature}"
+            );
+        }
+        assert!(args.contains(&"mcp_servers.context7.enabled=false".to_owned()));
+    }
+
+    #[test]
+    fn unwritable_server_names_and_bad_listings_stop_the_launch() {
+        for bad in [
+            r#"[{"name":"a.b","enabled":true}]"#,
+            r#"[{"name":"x\"y","enabled":true}]"#,
+            r#"[{"enabled":true}]"#,
+            "not json",
+        ] {
+            assert!(mcp_off_args(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[tokio::test]
+    async fn launch_lists_servers_with_plugins_off_and_passes_them_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let fake = script(
+            dir.path(),
+            "codex",
+            r#"case "$*" in "--disable plugins --disable apps mcp list --json") echo '[{"name":"context7","enabled":true}]';; *) exit 1;; esac"#,
+        );
+        let cmd = command(Some(&fake)).await.unwrap();
+        let args: Vec<_> = cmd
+            .as_std()
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            &args[args.len() - 2..],
+            ["-c", "mcp_servers.context7.enabled=false"]
+        );
+        let failing = script(dir.path(), "bad", "exit 2");
+        assert!(command(Some(&failing)).await.is_err());
+    }
+}
