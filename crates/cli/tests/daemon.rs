@@ -50,5 +50,81 @@ fn rejects_second_start_and_releases_lock_on_shutdown() {
                 .success()
         );
         assert!(daemon.0.wait().unwrap().success());
+        assert!(!home.path().join("sahm/control.sock").exists());
     }
+}
+
+#[test]
+fn same_user_can_query_status_after_stale_socket() {
+    use std::{
+        fs,
+        io::Write,
+        os::unix::{
+            fs::PermissionsExt,
+            net::{UnixListener, UnixStream},
+        },
+        time::Duration,
+    };
+    let home = tempfile::tempdir().unwrap();
+    let dir = home.path().join("sahm");
+    fs::create_dir(&dir).unwrap();
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+    let path = dir.join("control.sock");
+    drop(UnixListener::bind(&path).unwrap());
+    let _daemon = start(&home);
+    assert_eq!(dir.metadata().unwrap().permissions().mode() & 0o777, 0o700);
+    let mut client = UnixStream::connect(path).unwrap();
+    client
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .unwrap();
+    client
+        .write_all(b"{\"command\":\"stop\"}\n{\"command\":\"status\"}\n")
+        .unwrap();
+    let mut replies = BufReader::new(client).lines();
+    assert_eq!(
+        replies.next().unwrap().unwrap(),
+        r#"{"error":"invalid request"}"#
+    );
+    assert_eq!(replies.next().unwrap().unwrap(), r#"{"status":"running"}"#);
+}
+
+#[test]
+fn preserves_non_socket_at_control_path() {
+    let home = tempfile::tempdir().unwrap();
+    std::fs::create_dir(home.path().join("sahm")).unwrap();
+    let path = home.path().join("sahm/control.sock");
+    std::fs::write(&path, "keep").unwrap();
+    assert!(!command(&home).output().unwrap().status.success());
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "keep");
+}
+
+#[test]
+fn rejects_oversized_frame_without_dispatch() {
+    use std::{
+        io::{Read, Write},
+        os::unix::net::UnixStream,
+        time::Duration,
+    };
+    let home = tempfile::tempdir().unwrap();
+    let _daemon = start(&home);
+    let mut client = UnixStream::connect(home.path().join("sahm/control.sock")).unwrap();
+    client
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .unwrap();
+    client.write_all(&[b' '; 4096]).unwrap();
+    assert_eq!(client.read(&mut [0]).unwrap(), 0);
+}
+
+#[test]
+fn rejects_relative_runtime_and_symlinked_directory() {
+    let home = tempfile::tempdir().unwrap();
+    let output = command(&home)
+        .current_dir(home.path())
+        .env("XDG_RUNTIME_DIR", "relative")
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("XDG_RUNTIME_DIR"));
+    std::os::unix::fs::symlink(home.path(), home.path().join("sahm")).unwrap();
+    assert!(!command(&home).output().unwrap().status.success());
 }

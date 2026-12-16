@@ -29,10 +29,14 @@ pub async fn run() -> io::Result<()> {
     }
     lock.set_permissions(Permissions::from_mode(0o700))?;
     let _config = crate::config::load()?;
+    let path = dir.join("control.sock");
+    let listener = crate::control::bind(&path)?;
     eprintln!("sahm ready");
-    tokio::select! {
-        _ = terminate.recv() => (),
-        _ = interrupt.recv() => (),
-    }
-    Ok(())
+    let result = tokio::select! {
+        _ = terminate.recv() => Ok(()),
+        _ = interrupt.recv() => Ok(()),
+        result = crate::control::serve(listener) => result,
+    };
+    std::fs::remove_file(path)?;
+    result
 }

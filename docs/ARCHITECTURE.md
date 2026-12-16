@@ -13,6 +13,8 @@ speech processing (`sahm-voice`), and benchmarks (`sahm-bench`).
 | tempfile (tests) | 3.27.0 | Isolate config and runtime paths with automatic cleanup | std::env::temp_dir with manual cleanup |
 | serde | 1.0.230 | Derive typed config defaults and serialization | Manual table conversion |
 | toml | 1.2.3 | Read and write the settings file | toml_edit |
+| rustix | 1.1.6 | Read the effective UID for peer checks | nix |
+| serde_json | 1.0.157 | Decode JSON control requests | json crate |
 
 ## Daemon settings
 
@@ -26,3 +28,11 @@ stop_hotkey = "Ctrl+Alt+Esc" # non-empty
 diagnostics = false
 daily_spend_cap_usd = 0 # integer US cents, minimum 0
 ```
+
+## Linux control socket
+
+The daemon locks `$XDG_RUNTIME_DIR/sahm/` (0700) and listens on `control.sock`
+inside it. Tokio reads Linux SO_PEERCRED before dispatch. Only peers with the
+daemon's effective UID may send requests. Send `{"command":"status"}` followed
+by a newline to receive `{"status":"running"}` followed by a newline.
+Each line must arrive within 30 seconds and fit in 4096 bytes including the newline.
