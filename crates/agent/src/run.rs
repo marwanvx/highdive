@@ -5,14 +5,21 @@ use crate::{
     desktop::Desktop,
     engine::ToolResult,
     image::Image,
-    tools::{Call, ClickKind, Direction, Point},
+    tools::{Call, ClickKind, Direction, Point, Region},
 };
 use highdive_core::action::{
     Action, Authorized, Blocked, Button, Effect, Executor, InputEvent, Source, Target, Text,
 };
+use std::time::{Duration, Instant};
 
 /// Wheel notches when the model gives no amount.
 const DEFAULT_SCROLL: u32 = 3;
+
+/// How long the screen or a field gets to show an action's effect before it counts as missing.
+const SETTLE: Duration = Duration::from_millis(100);
+const POLL: Duration = Duration::from_millis(20);
+/// Half the side of the box ignored around a point the pointer moved to (the cursor is in frames).
+const CURSOR: f64 = 24.;
 
 /// Evdev codes of keys that do not depend on the layout.
 fn fixed_key(name: &str) -> Option<u32> {
@@ -167,6 +174,60 @@ impl<D: Desktop> Tools<D> {
         Ok(self.last.insert(image))
     }
 
+    async fn baseline(&mut self) -> Option<Image> {
+        self.desktop.peek().await.ok()
+    }
+
+    /// Whether the screen changed outside the ignored boxes within [`SETTLE`]; None when it cannot be seen.
+    async fn changed_since(&mut self, before: &Option<Image>, ignore: &[Region]) -> Option<bool> {
+        let before = before.as_ref()?;
+        let end = Instant::now() + SETTLE;
+        loop {
+            let now = self.desktop.peek().await.ok()?;
+            if before.changed(&now, ignore) {
+                return Some(true);
+            }
+            if Instant::now() >= end {
+                return Some(false);
+            }
+            tokio::time::sleep(POLL).await;
+        }
+    }
+
+    /// An action that should change the screen did not: report it, never success.
+    async fn expect_change(
+        &mut self,
+        before: &Option<Image>,
+        ignore: &[Region],
+        no_change: &str,
+    ) -> Result<&'static str, String> {
+        match self.changed_since(before, ignore).await {
+            Some(true) => Ok(""),
+            Some(false) => Err(no_change.into()),
+            None => Ok(" (not verified: no frame to compare)"),
+        }
+    }
+
+    /// Reads the field until it holds the typed text. None when it has no readable value.
+    async fn read_back(&mut self, typed: &str, before: &str) -> Option<Result<(), String>> {
+        let end = Instant::now() + SETTLE;
+        loop {
+            let after = self.desktop.field_text().await.ok().flatten()?;
+            if after.contains(typed) && after != before {
+                return Some(Ok(()));
+            }
+            if Instant::now() >= end {
+                let tail: Vec<char> = after.chars().rev().take(80).collect();
+                let shown: String = tail.into_iter().rev().collect();
+                return Some(Err(format!(
+                    "typing did not arrive intact: {} characters were typed, the field ends with {shown:?}. Retry once or ask the user.",
+                    typed.chars().count()
+                )));
+            }
+            tokio::time::sleep(POLL).await;
+        }
+    }
+
     fn point(at: Option<Point>, element: Option<String>) -> Result<Point, String> {
         if element.is_some() {
             return Err("no element map yet: use x and y from the screenshot".into());
@@ -251,8 +312,16 @@ impl<D: Desktop> Tools<D> {
                 } else {
                     InputEvent::Click(b)
                 };
+                let before = self.baseline().await;
                 self.input(Target::Pointer, event).await?;
-                said("clicked")
+                let note = self
+                    .expect_change(
+                        &before,
+                        &[],
+                        "no visible change after the click: it may have missed, or the control changes nothing on screen. Take a screenshot to check.",
+                    )
+                    .await?;
+                said(&format!("clicked{note}"))
             }
             Call::Drag { from, to } => {
                 self.move_to(from).await?;
@@ -261,22 +330,62 @@ impl<D: Desktop> Tools<D> {
                     .locate(to.x, to.y)
                     .await
                     .map_err(|e| e.to_string())?;
+                let before = self.baseline().await;
                 self.input(Target::Pointer, InputEvent::Drag { x, y })
                     .await?;
-                said("dragged")
+                // The cursor itself moved from one end to the other.
+                let near = |p: Point| Region {
+                    x: p.x - CURSOR,
+                    y: p.y - CURSOR,
+                    w: 2. * CURSOR,
+                    h: 2. * CURSOR,
+                };
+                let note = self
+                    .expect_change(
+                        &before,
+                        &[near(from), near(to)],
+                        "no visible change after the drag: it may have missed. Take a screenshot to check.",
+                    )
+                    .await?;
+                said(&format!("dragged{note}"))
             }
             Call::TypeText { text, sensitive } => {
-                let text = Text {
-                    text,
-                    sensitive: sensitive.unwrap_or(false),
+                let sensitive = sensitive.unwrap_or(false);
+                // Secrets are never read back, and a newline or tab moves focus or submits instead of landing in the value.
+                let readable = !sensitive && !text.contains(['\n', '\r', '\t']);
+                let typed = text.clone();
+                let field = if readable {
+                    self.desktop.field_text().await.ok().flatten()
+                } else {
+                    None
                 };
+                let before = self.baseline().await;
+                let text = Text { text, sensitive };
                 self.input(Target::Focused, InputEvent::Text(text)).await?;
-                said("typed")
+                if let Some(field) = field
+                    && let Some(read) = self.read_back(&typed, &field).await
+                {
+                    read?;
+                    return said("typed, and the field holds the text");
+                }
+                let note = self
+                    .expect_change(
+                        &before,
+                        &[],
+                        "no visible change after typing: the field may not have focus. Take a screenshot to check.",
+                    )
+                    .await?;
+                said(&format!("typed{note} (the field's text is not readable)"))
             }
             Call::PressKeys { keys } => {
                 let codes = self.chord(&keys)?;
+                let before = self.baseline().await;
                 self.input(Target::Focused, InputEvent::Chord(codes))
                     .await?;
+                // Shortcuts often change nothing visible, so a missing change is a note, not a failure.
+                if self.changed_since(&before, &[]).await == Some(false) {
+                    return said("pressed (no visible change)");
+                }
                 said("pressed")
             }
             Call::Scroll {
@@ -307,9 +416,17 @@ impl<D: Desktop> Tools<D> {
                     Direction::Left => (-n, 0),
                     Direction::Right => (n, 0),
                 };
+                let before = self.baseline().await;
                 self.input(Target::Pointer, InputEvent::Scroll { dx, dy })
                     .await?;
-                said("scrolled")
+                let note = self
+                    .expect_change(
+                        &before,
+                        &[],
+                        "no visible change after scrolling: the page may already be at its end.",
+                    )
+                    .await?;
+                said(&format!("scrolled{note}"))
             }
             Call::Elements {} => Err("no element map yet: use the screenshot".into()),
             Call::Done { summary, success } => {

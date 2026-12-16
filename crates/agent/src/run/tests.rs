@@ -5,6 +5,7 @@ use highdive_core::action::{Button, Text};
 fn run(tools: &mut Tools<Fake>, name: &str, args: &str) -> ToolResult {
     let call = parse(name, args).unwrap();
     tokio::runtime::Builder::new_current_thread()
+        .enable_time()
         .build()
         .unwrap()
         .block_on(tools.run("1", call))
@@ -203,4 +204,76 @@ fn tools_outside_this_slice_say_so() {
     let (mut t, s) = tools(true);
     assert!(!run(&mut t, "open_url", r#"{"url":"https://example.com"}"#).ok);
     assert!(events(&s).is_empty());
+}
+
+#[test]
+fn an_action_that_changes_nothing_is_reported_never_success() {
+    let (mut t, s) = tools(true);
+    run(&mut t, "screenshot", "{}");
+    *s.inert.lock().unwrap() = true;
+    for (name, args) in [
+        ("click", r#"{"at":{"x":100,"y":60}}"#),
+        ("scroll", r#"{"direction":"down"}"#),
+        (
+            "drag",
+            r#"{"from":{"x":100,"y":60},"to":{"x":300,"y":200}}"#,
+        ),
+    ] {
+        let r = run(&mut t, name, args);
+        assert!(
+            !r.ok && r.text.contains("no visible change"),
+            "{name}: {}",
+            r.text
+        );
+    }
+    // Moving, and a shortcut that shows nothing, are not failures.
+    assert!(run(&mut t, "move", r#"{"at":{"x":100,"y":60}}"#).ok);
+    let keys = run(&mut t, "press_keys", r#"{"keys":["ctrl","l"]}"#);
+    assert!(keys.ok && keys.text.contains("no visible change"));
+    *s.inert.lock().unwrap() = false;
+    let r = run(&mut t, "click", r#"{"at":{"x":100,"y":60}}"#);
+    assert!(r.ok && r.text == "clicked", "{}", r.text);
+}
+
+#[test]
+fn typing_is_read_back_and_dropped_characters_are_never_success() {
+    let (mut t, s) = tools(true);
+    *s.field.lock().unwrap() = Some(String::new());
+    *s.lose.lock().unwrap() = vec![1, 3];
+    let r = run(&mut t, "type_text", r#"{"text":"hello world"}"#);
+    assert!(!r.ok, "{}", r.text);
+    assert!(
+        r.text.contains("did not arrive intact") && r.text.contains("hlo world"),
+        "{}",
+        r.text
+    );
+    assert!(r.text.contains("11 characters"), "{}", r.text);
+    // The same text arriving whole is success, and an unchanged field counts as lost text.
+    *s.lose.lock().unwrap() = vec![];
+    *s.field.lock().unwrap() = Some("a".into());
+    let r = run(&mut t, "type_text", r#"{"text":"hello world"}"#);
+    assert!(r.ok && r.text.contains("holds the text"), "{}", r.text);
+    *s.lose.lock().unwrap() = (0..11).collect();
+    assert!(!run(&mut t, "type_text", r#"{"text":"hello world"}"#).ok);
+}
+
+#[test]
+fn secrets_and_unreadable_fields_are_not_read_back() {
+    let (mut t, s) = tools(true);
+    *s.field.lock().unwrap() = Some(String::new());
+    *s.lose.lock().unwrap() = vec![0];
+    let r = run(
+        &mut t,
+        "type_text",
+        r#"{"text":"hunter2","sensitive":true}"#,
+    );
+    assert!(r.ok && r.text.contains("not readable"), "{}", r.text);
+    let r = run(&mut t, "type_text", r#"{"text":"a\nb"}"#);
+    assert!(r.ok && r.text.contains("not readable"), "{}", r.text);
+    // No accessible value: the frame is the only evidence.
+    *s.field.lock().unwrap() = None;
+    assert!(run(&mut t, "type_text", r#"{"text":"hi"}"#).ok);
+    *s.inert.lock().unwrap() = true;
+    let r = run(&mut t, "type_text", r#"{"text":"hi"}"#);
+    assert!(!r.ok && r.text.contains("no visible change"), "{}", r.text);
 }

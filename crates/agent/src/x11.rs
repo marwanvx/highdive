@@ -21,8 +21,8 @@ impl X11Desktop {
     }
 }
 
-impl Desktop for X11Desktop {
-    async fn frame(&mut self) -> io::Result<Image> {
+impl X11Desktop {
+    async fn grab(&mut self) -> io::Result<(u64, Image)> {
         let layout = self.x11.layout()?;
         if layout.streams().len() != 1 {
             return Err(io::Error::new(
@@ -40,7 +40,6 @@ impl Desktop for X11Desktop {
                 "the screen layout changed while capturing",
             ));
         }
-        self.shown = Some(generation);
         let bgr = frame
             .bgrx
             .as_chunks::<4>()
@@ -48,11 +47,24 @@ impl Desktop for X11Desktop {
             .iter()
             .flat_map(|p| [p[0], p[1], p[2]])
             .collect();
-        Ok(Image {
+        let image = Image {
             width: frame.width.into(),
             height: frame.height.into(),
             bgr,
-        })
+        };
+        Ok((generation, image))
+    }
+}
+
+impl Desktop for X11Desktop {
+    async fn frame(&mut self) -> io::Result<Image> {
+        let (generation, image) = self.grab().await?;
+        self.shown = Some(generation);
+        Ok(image)
+    }
+
+    async fn peek(&mut self) -> io::Result<Image> {
+        Ok(self.grab().await?.1)
     }
 
     async fn locate(&mut self, x: f64, y: f64) -> io::Result<(f64, f64)> {

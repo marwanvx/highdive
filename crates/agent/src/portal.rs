@@ -61,8 +61,9 @@ fn window(scene: &Scene, size: (u32, u32)) -> io::Result<Stream> {
     Ok(Stream::new(logical, size)?)
 }
 
-impl<S: SceneSource> Desktop for PortalDesktop<S> {
-    async fn frame(&mut self) -> io::Result<Image> {
+impl<S: SceneSource> PortalDesktop<S> {
+    /// A filtered frame of the focused window and where that window is.
+    async fn grab(&mut self) -> io::Result<(Image, Stream)> {
         // Owned handles only: a closure borrowing self would not satisfy the Send future of the trait.
         let seen = Arc::new(Mutex::new(None));
         let (scenes, record) = (self.scenes.clone(), seen.clone());
@@ -83,13 +84,26 @@ impl<S: SceneSource> Desktop for PortalDesktop<S> {
             .unwrap()
             .take()
             .ok_or_else(|| io::Error::other("no scene"))?;
-        self.layout.replace(vec![Stream::new(logical, size)?]);
-        self.shown = Some((self.layout.generation(), size));
-        Ok(Image {
+        let image = Image {
             width: size.0,
             height: size.1,
             bgr: model.bgr,
-        })
+        };
+        Ok((image, Stream::new(logical, size)?))
+    }
+}
+
+impl<S: SceneSource> Desktop for PortalDesktop<S> {
+    async fn frame(&mut self) -> io::Result<Image> {
+        let (image, stream) = self.grab().await?;
+        let size = (image.width, image.height);
+        self.layout.replace(vec![stream]);
+        self.shown = Some((self.layout.generation(), size));
+        Ok(image)
+    }
+
+    async fn peek(&mut self) -> io::Result<Image> {
+        Ok(self.grab().await?.0)
     }
 
     async fn locate(&mut self, x: f64, y: f64) -> io::Result<(f64, f64)> {

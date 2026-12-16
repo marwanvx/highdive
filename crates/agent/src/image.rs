@@ -8,7 +8,42 @@ pub struct Image {
     pub bgr: Vec<u8>,
 }
 
+/// Channel differences up to this are compression and cursor-blink noise.
+const NOISE: u8 = 8;
+/// Fewer differing pixels than this is not a change anyone could see.
+const MIN_PIXELS: usize = 12;
+
 impl Image {
+    /// Whether the frames differ visibly outside the ignored boxes. A different size always counts.
+    pub fn changed(&self, other: &Image, ignore: &[Region]) -> bool {
+        if (self.width, self.height) != (other.width, other.height) {
+            return true;
+        }
+        let w = self.width as usize;
+        let mut differing = 0;
+        for (i, (a, b)) in self
+            .bgr
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .zip(other.bgr.as_chunks::<3>().0)
+            .enumerate()
+        {
+            if !a.iter().zip(b).any(|(p, q)| p.abs_diff(*q) > NOISE) {
+                continue;
+            }
+            let (x, y) = ((i % w) as f64, (i / w) as f64);
+            let hidden = |r: &Region| x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
+            if !ignore.iter().any(hidden) {
+                differing += 1;
+                if differing >= MIN_PIXELS {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
     /// The part of the image inside the region, rounded outwards. None when it misses the image.
     pub fn crop(&self, r: &Region) -> Option<Image> {
         let clamp = |v: f64, max: u32| v.clamp(0., f64::from(max)) as u32;
@@ -35,5 +70,49 @@ impl Image {
             height: y1 - y0,
             bgr,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn grey(w: u32, h: u32) -> Image {
+        Image {
+            width: w,
+            height: h,
+            bgr: vec![100; (w * h * 3) as usize],
+        }
+    }
+
+    fn paint(image: &mut Image, x: u32, y: u32, n: u32, value: u8) {
+        for i in 0..n {
+            let at = ((y * image.width + x + i) * 3) as usize;
+            image.bgr[at..at + 3].fill(value);
+        }
+    }
+
+    #[test]
+    fn only_a_visible_difference_outside_the_ignored_boxes_counts() {
+        let base = grey(100, 50);
+        let mut b = grey(100, 50);
+        assert!(!base.changed(&b, &[]));
+        paint(&mut b, 10, 10, 40, 104);
+        assert!(!base.changed(&b, &[]), "within noise");
+        paint(&mut b, 10, 10, 11, 200);
+        assert!(!base.changed(&b, &[]), "fewer pixels than a change needs");
+        paint(&mut b, 10, 10, 12, 200);
+        assert!(base.changed(&b, &[]));
+        let cursor = Region {
+            x: 0.,
+            y: 0.,
+            w: 60.,
+            h: 20.,
+        };
+        assert!(!base.changed(&b, &[cursor]), "the cursor box is ignored");
+        assert!(
+            base.changed(&grey(100, 51), &[cursor]),
+            "a resized window changed"
+        );
     }
 }

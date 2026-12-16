@@ -19,6 +19,13 @@ pub(crate) struct Shared {
     pub approvals: Arc<Mutex<u32>>,
     /// Woken after every dispatch, so a test can hold the engine until an action has started.
     pub dispatched: Arc<tokio::sync::Notify>,
+    /// Shown on screen: input changes it unless `inert`, so verification has something to see.
+    pub screen: Arc<Mutex<u8>>,
+    pub inert: Arc<Mutex<bool>>,
+    /// An editable field that typing appends to; None means the field exposes no text.
+    pub field: Arc<Mutex<Option<String>>>,
+    /// Positions of typed characters the field loses.
+    pub lose: Arc<Mutex<Vec<usize>>>,
 }
 
 pub(crate) struct Fake {
@@ -28,17 +35,28 @@ pub(crate) struct Fake {
 
 impl Desktop for Fake {
     async fn frame(&mut self) -> io::Result<Image> {
-        let mut layout = self.shared.layout.lock().unwrap();
-        layout.replace(vec![window(100.)]);
-        self.shown = Some(layout.generation());
+        {
+            let mut layout = self.shared.layout.lock().unwrap();
+            layout.replace(vec![window(100.)]);
+            self.shown = Some(layout.generation());
+        }
+        self.peek().await
+    }
+
+    async fn peek(&mut self) -> io::Result<Image> {
+        let blue = 7u8.wrapping_add(self.shared.screen.lock().unwrap().wrapping_mul(50));
         let bgr = (0..720u32)
-            .flat_map(|y| (0..1280u32).flat_map(move |x| [x as u8, y as u8, 7]))
+            .flat_map(|y| (0..1280u32).flat_map(move |x| [x as u8, y as u8, blue]))
             .collect();
         Ok(Image {
             width: 1280,
             height: 720,
             bgr,
         })
+    }
+
+    async fn field_text(&mut self) -> io::Result<Option<String>> {
+        Ok(self.shared.field.lock().unwrap().clone())
     }
 
     async fn locate(&mut self, x: f64, y: f64) -> io::Result<(f64, f64)> {
@@ -62,6 +80,21 @@ impl Desktop for Fake {
         let Effect::Input(event) = authorized.into_action().effect else {
             return Err(io::ErrorKind::InvalidInput.into());
         };
+        if let (InputEvent::Text(t), Some(field)) =
+            (&event, &mut *self.shared.field.lock().unwrap())
+        {
+            let lose = self.shared.lose.lock().unwrap();
+            let kept = t
+                .text
+                .chars()
+                .enumerate()
+                .filter(|(i, _)| !lose.contains(i));
+            field.extend(kept.map(|(_, c)| c));
+        }
+        if !*self.shared.inert.lock().unwrap() {
+            let mut screen = self.shared.screen.lock().unwrap();
+            *screen = screen.wrapping_add(1);
+        }
         self.shared.events.lock().unwrap().push(event);
         self.shared.dispatched.notify_one();
         Ok(())
