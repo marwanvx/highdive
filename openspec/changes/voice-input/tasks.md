@@ -3,7 +3,7 @@
 ## 1. Audio and VAD
 
 - [x] 1.1 Test push-to-talk defaults and optional hands-free against playback and background speech. Inject drops, xruns, queue overflow and mic changes during negation. Verify repeat prompt, zero actions and recovery. Verified by fake-decoder injection tests and a fake Hotkey adapter. The live GlobalShortcuts bind was not exercised (it would open a new permission dialog). Hands-free does not reject playback (no echo reference).
-- [ ] 1.2 Expose VAD onset/end events for local decoding; verify unit tests on recorded speech and that 60 s silence produces no request
+- [x] 1.2 Expose VAD onset/end events for local decoding; verify unit tests on recorded speech and that 60 s silence produces no request. Events: `Recognizer::on_vad`. Silence is digital zero or white noise near -48 dBFS; louder broadband noise can open the gate.
 
 ## 2. Speech-to-text
 

@@ -155,6 +155,11 @@ scoped decoder thread. Live input uses nonblocking sends to a 128-frame queue
 (2.048 s). Offline WAV replay can wait for capacity. Only a clean EOF, a
 complete pause or a key release commits a final.
 
+`Recognizer::on_vad` reports each utterance's onset and end (key release in
+push-to-talk) from the decoding thread. Silence, including a minute of it, produces
+no event and no request; the unit tests cover all 12 fixture clips and quiet noise.
+Louder broadband noise can open Earshot's gate.
+
 Push-to-talk is the default (`voice_activation`). The microphone is read all the
 time but frames outside a key hold are discarded before the gate, so playback and
 background speech never open an utterance. One hold is one utterance: a pause

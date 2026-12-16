@@ -251,6 +251,7 @@ fn update_due(count: usize, quiet: usize, lag: Duration, cost: Duration) -> bool
 
 pub struct Recognizer {
     primary: Box<dyn Engine>,
+    vad: Option<Box<dyn FnMut(Event) + Send>>,
     alternate: Option<Moonshine>,
     prefer_arabic: bool,
     decode_cost: Option<Duration>,
@@ -310,6 +311,12 @@ fn select_arabic(en: &str, ar: &str, previous: bool) -> bool {
 }
 
 impl Recognizer {
+    /// Report speech onset and end for every utterance on the decoding thread, in order.
+    /// Push-to-talk ends an utterance at key release. Silence never fires.
+    pub fn on_vad(&mut self, hook: impl FnMut(Event) + Send + 'static) {
+        self.vad = Some(Box::new(hook));
+    }
+
     pub fn load(language: &str) -> Result<Self> {
         Self::configured(language, "medium")
     }
@@ -331,6 +338,7 @@ impl Recognizer {
         if name == "whisper" {
             return Ok(Self {
                 primary: Box::new(whisper::Whisper::load(language)?),
+                vad: None,
                 alternate: None,
                 prefer_arabic: false,
                 decode_cost: None,
@@ -345,6 +353,7 @@ impl Recognizer {
         };
         Ok(Self {
             primary,
+            vad: None,
             alternate,
             prefer_arabic: arabic,
             decode_cost: None,
@@ -380,6 +389,9 @@ impl Recognizer {
                 Duration::ZERO
             };
             let mut peak = Duration::ZERO;
+            if let Some(hook) = &mut self.vad {
+                hook(Event::Onset);
+            }
             let mut speech_end = first.speech_end;
             let mut incomplete = first.gap;
             let mut stream = self.primary.begin()?;
@@ -437,6 +449,9 @@ impl Recognizer {
                         }
                     }
                 }
+            }
+            if let Some(hook) = &mut self.vad {
+                hook(Event::EndOfSpeech);
             }
             if incomplete {
                 // Nothing transcribed from a damaged utterance may leave this thread.

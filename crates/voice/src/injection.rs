@@ -33,6 +33,7 @@ fn fake() -> (Recognizer, Arc<AtomicUsize>) {
     let finished = Arc::new(AtomicUsize::new(0));
     let engine = Recognizer {
         primary: Box::new(Fake(finished.clone())),
+        vad: None,
         alternate: None,
         prefer_arabic: false,
         decode_cost: None,
@@ -238,4 +239,78 @@ fn overflow_spoils_one_command_and_listening_goes_on() {
     assert!(out[0].incomplete && out[0].text.is_empty());
     assert!(!out[1].incomplete && out[1].text == "scroll down");
     assert_eq!(finished.load(Ordering::SeqCst), 1);
+}
+
+const CLIPS: [&[u8]; 12] = [
+    include_bytes!("../tests/fixtures/en0.wav"),
+    include_bytes!("../tests/fixtures/en1.wav"),
+    include_bytes!("../tests/fixtures/en2.wav"),
+    include_bytes!("../tests/fixtures/en3.wav"),
+    include_bytes!("../tests/fixtures/en4.wav"),
+    include_bytes!("../tests/fixtures/en5.wav"),
+    include_bytes!("../tests/fixtures/ar0.wav"),
+    include_bytes!("../tests/fixtures/ar1.wav"),
+    include_bytes!("../tests/fixtures/ar2.wav"),
+    include_bytes!("../tests/fixtures/ar3.wav"),
+    include_bytes!("../tests/fixtures/ar4.wav"),
+    include_bytes!("../tests/fixtures/ar5.wav"),
+];
+
+fn with_vad(engine: &mut Recognizer) -> Arc<std::sync::Mutex<Vec<Event>>> {
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let sink = seen.clone();
+    engine.on_vad(move |event| sink.lock().unwrap().push(event));
+    seen
+}
+
+#[test]
+fn recorded_speech_is_bracketed_by_onset_and_end() {
+    for (i, wav) in CLIPS.iter().enumerate() {
+        for push_to_talk in [false, true] {
+            let (mut engine, _) = fake();
+            let seen = with_vad(&mut engine);
+            let mut inputs: Vec<_> = wav_frames(*wav).unwrap().map(Result::unwrap).collect();
+            if push_to_talk {
+                inputs.insert(0, Input::Key(true));
+                inputs.push(Input::Key(false));
+            } else {
+                inputs.extend(quiet(PAUSE + 2));
+            }
+            let out = finals(&mut engine, inputs, push_to_talk);
+            assert_eq!(out.len(), 1, "clip {i} push_to_talk={push_to_talk}");
+            assert_eq!(
+                *seen.lock().unwrap(),
+                [Event::Onset, Event::EndOfSpeech],
+                "clip {i} push_to_talk={push_to_talk}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_minute_of_silence_makes_no_request() {
+    // 60 s is 3750 frames. A quiet room (white noise near -48 dBFS) must not wake the gate.
+    // Louder broadband noise can: Earshot has no noise guarantee, so that is a stated limit.
+    let mut seed = 12345u32;
+    let mut noise = || {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        ((seed >> 8) as f32 / (1u32 << 24) as f32 - 0.5) * 0.008
+    };
+    for push_to_talk in [false, true] {
+        for loud in [false, true] {
+            let mut inputs: Vec<_> = (0..3750)
+                .map(|_| Input::Frame(std::array::from_fn(|_| if loud { noise() } else { 0. })))
+                .collect();
+            if push_to_talk {
+                inputs.insert(0, Input::Key(true));
+                inputs.push(Input::Key(false));
+            }
+            let (mut engine, finished) = fake();
+            let seen = with_vad(&mut engine);
+            assert!(finals(&mut engine, inputs, push_to_talk).is_empty());
+            // No onset means no packet ever reached the decoder.
+            assert!(seen.lock().unwrap().is_empty());
+            assert_eq!(finished.load(Ordering::SeqCst), 0);
+        }
+    }
 }

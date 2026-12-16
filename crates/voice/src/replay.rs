@@ -344,6 +344,7 @@ fn overdue_audio_reaches_one_final_without_partial_work() {
     }
     let mut engine = Recognizer {
         primary: Box::new(Mock(0)),
+        vad: None,
         alternate: None,
         prefer_arabic: false,
         decode_cost: Some(std::time::Duration::ZERO),
