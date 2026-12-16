@@ -1,3 +1,4 @@
+use highdive_core::action::{Effect, Target, instant_scroll};
 use highdive_core::commands::{Scroll, scroll};
 use highdive_core::timeline::{RequestTimer, Stage, Timeline};
 use highdive_voice::{English, Final, Result, replay_wav};
@@ -7,7 +8,7 @@ struct Clip {
     wav: &'static [u8],
     recorded: &'static str,
     expected: &'static str,
-    actions: &'static [i32],
+    actions: &'static [Scroll],
 }
 
 const ENGLISH: &[Clip] = &[
@@ -15,7 +16,7 @@ const ENGLISH: &[Clip] = &[
         wav: include_bytes!("../../voice/tests/fixtures/en0.wav"),
         recorded: "Scroll down",
         expected: "scroll down",
-        actions: &[3],
+        actions: &[Scroll::Down],
     },
     Clip {
         wav: include_bytes!("../../voice/tests/fixtures/en1.wav"),
@@ -51,7 +52,7 @@ const ENGLISH: &[Clip] = &[
 
 #[derive(Default)]
 struct FakeDesktop {
-    scrolls: Vec<i32>,
+    scrolls: Vec<Scroll>,
 }
 
 struct Trial {
@@ -67,17 +68,20 @@ fn request(input: Final, clip: &Clip) -> Trial {
         .text
         .to_lowercase()
         .replace(|c: char| c.is_ascii_punctuation(), "");
-    let scroll = scroll(&input.text).map(|direction| match direction {
-        Scroll::Down => 3,
-        Scroll::Up => -3,
-    });
+    let direction = scroll(&input.text);
     timer.mark(Stage::RouteDecision);
     let mut desktop = FakeDesktop::default();
-    if let Some(dy) = scroll {
-        desktop.scrolls.push(dy);
-        timer.mark(Stage::FirstAction);
-    }
-    let actions_ok = desktop.scrolls == clip.actions;
+    let dispatched = direction.is_none_or(|direction| {
+        instant_scroll(Target::Focused, direction, |authorized| {
+            let action = authorized.into_action();
+            if let (Target::Focused, Effect::Scroll(scroll)) = (action.target, action.effect) {
+                desktop.scrolls.push(scroll);
+                timer.mark(Stage::FirstAction);
+            }
+        })
+        .is_ok()
+    });
+    let actions_ok = dispatched && desktop.scrolls == clip.actions;
     timer.mark(Stage::Verification);
     Trial {
         timeline: timer.finish(),

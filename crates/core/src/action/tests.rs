@@ -1,0 +1,245 @@
+use super::*;
+
+const SOURCES: [Source; 6] = [
+    Source::Instant,
+    Source::NamedClick,
+    Source::Planner,
+    Source::Alias,
+    Source::Workflow,
+    Source::DirectApi,
+];
+
+fn draft() -> Effect {
+    Effect::Commit {
+        operation: Operation::Send,
+        destination: "alice".into(),
+        content: b"hello".to_vec(),
+        attachments: vec![b"file".to_vec()],
+    }
+}
+
+fn blocked(executor: &mut Executor, action: Action) -> Blocked {
+    executor
+        .execute(action, |_| panic!("unexpected dispatch"))
+        .unwrap_err()
+}
+
+fn preview(executor: &mut Executor, action: &Action) -> Preview {
+    let Blocked::Confirm(preview) = blocked(executor, action.clone()) else {
+        panic!("expected preview")
+    };
+    assert!(preview.action() == action);
+    preview
+}
+
+#[test]
+fn same_policy_for_every_source() {
+    for source in SOURCES {
+        let action = Action {
+            source,
+            target: Target::Focused,
+            effect: Effect::Scroll(Scroll::Down),
+        };
+        let mut executor = Executor::new(Target::Focused, Effect::Scroll(Scroll::Down));
+        let Ok(sent) = executor.execute(action.clone(), Authorized::into_action) else {
+            panic!("{source:?}")
+        };
+        assert!(sent == action);
+        for effect in [
+            Effect::Unknown,
+            Effect::Shell,
+            Effect::Scroll(Scroll::Up),
+            draft(),
+        ] {
+            assert!(matches!(
+                blocked(
+                    &mut executor,
+                    Action {
+                        effect,
+                        ..action.clone()
+                    }
+                ),
+                Blocked::Deny
+            ));
+        }
+        assert!(matches!(
+            blocked(
+                &mut executor,
+                Action {
+                    target: Target::Pointer,
+                    ..action.clone()
+                }
+            ),
+            Blocked::Deny
+        ));
+        for effect in [Effect::Credentials, Effect::Payment] {
+            let mut task = Executor::new(Target::Focused, action.effect.clone());
+            assert!(matches!(
+                blocked(
+                    &mut task,
+                    Action {
+                        effect,
+                        ..action.clone()
+                    }
+                ),
+                Blocked::HandBack
+            ));
+            assert!(matches!(blocked(&mut task, action.clone()), Blocked::Deny));
+        }
+        let target = Target::Window {
+            app: "mail".into(),
+            id: 1,
+        };
+        let mut task = Executor::new(target.clone(), draft());
+        let send = Action {
+            source,
+            target,
+            effect: draft(),
+        };
+        let prompt = preview(&mut task, &send);
+        task.approve(prompt);
+        assert!(task.execute(send.clone(), |_| ()).is_ok());
+        preview(&mut task, &send);
+    }
+}
+
+#[test]
+fn approval_cannot_follow_changes_or_cross_tasks() {
+    let target = Target::Window {
+        app: "mail".into(),
+        id: 1,
+    };
+    let send = Action {
+        source: Source::Planner,
+        target: target.clone(),
+        effect: draft(),
+    };
+    let mut task = Executor::new(target.clone(), draft());
+    let mut other = Executor::new(target, draft());
+    let foreign = preview(&mut other, &send);
+    preview(&mut task, &send);
+    task.approve(foreign);
+    preview(&mut task, &send);
+    let mut body = send.clone();
+    let mut attachment = send.clone();
+    let mut recipient = send.clone();
+    let mut operation = send.clone();
+    if let Effect::Commit { content, .. } = &mut body.effect {
+        content.push(1);
+    }
+    if let Effect::Commit { attachments, .. } = &mut attachment.effect {
+        attachments[0].push(1);
+    }
+    if let Effect::Commit { destination, .. } = &mut recipient.effect {
+        destination.push('x');
+    }
+    if let Effect::Commit { operation, .. } = &mut operation.effect {
+        *operation = Operation::Publish;
+    }
+    let different_source = Action {
+        source: Source::Alias,
+        ..send.clone()
+    };
+    for edited in [body, attachment, different_source] {
+        let prompt = preview(&mut task, &send);
+        task.approve(prompt);
+        preview(&mut task, &edited);
+        preview(&mut task, &send);
+    }
+
+    let dialog = Action {
+        target: Target::Window {
+            app: "mail".into(),
+            id: 2,
+        },
+        ..send.clone()
+    };
+    let browser = Action {
+        target: Target::Window {
+            app: "browser".into(),
+            id: 1,
+        },
+        ..send.clone()
+    };
+    for edited in [recipient, operation, dialog, browser] {
+        let prompt = preview(&mut task, &send);
+        task.approve(prompt);
+        assert!(matches!(blocked(&mut task, edited), Blocked::Deny));
+        preview(&mut task, &send);
+    }
+}
+
+#[test]
+fn ambiguous_commit_scope_never_reaches_a_prompt() {
+    for target in [
+        Target::Focused,
+        Target::Pointer,
+        Target::Window {
+            app: " ".into(),
+            id: 1,
+        },
+    ] {
+        let mut executor = Executor::new(target.clone(), draft());
+        let action = Action {
+            source: Source::NamedClick,
+            target,
+            effect: draft(),
+        };
+        assert!(matches!(blocked(&mut executor, action), Blocked::Deny));
+    }
+    let mut effect = draft();
+    if let Effect::Commit { destination, .. } = &mut effect {
+        destination.clear();
+    }
+    let target = Target::Window {
+        app: "mail".into(),
+        id: 1,
+    };
+    let mut executor = Executor::new(target.clone(), effect.clone());
+    let action = Action {
+        source: Source::Alias,
+        target,
+        effect,
+    };
+    assert!(matches!(blocked(&mut executor, action), Blocked::Deny));
+}
+
+#[test]
+fn stale_prompts_failed_dispatch_and_pause_cannot_authorize_another_attempt() {
+    let target = Target::Window {
+        app: "mail".into(),
+        id: 1,
+    };
+    let mut executor = Executor::new(target.clone(), draft());
+    let action = Action {
+        source: Source::Workflow,
+        target,
+        effect: draft(),
+    };
+    let stale = preview(&mut executor, &action);
+    preview(&mut executor, &action);
+    executor.approve(stale);
+    let current = preview(&mut executor, &action);
+    executor.approve(current);
+    assert!(matches!(
+        executor.execute(action.clone(), |_| Err::<(), _>("offline")),
+        Ok(Err("offline"))
+    ));
+    let current = preview(&mut executor, &action);
+    executor.pause();
+    executor.approve(current);
+    assert!(matches!(blocked(&mut executor, action), Blocked::Deny));
+}
+
+#[test]
+fn forbidden_effects_cannot_be_granted_even_by_matching_scope() {
+    for effect in [Effect::Shell, Effect::Unknown] {
+        let mut executor = Executor::new(Target::Focused, effect.clone());
+        let action = Action {
+            source: Source::Instant,
+            target: Target::Focused,
+            effect,
+        };
+        assert!(matches!(blocked(&mut executor, action), Blocked::Deny));
+    }
+}

@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
+highdive-core = { version = "0.1.0", path = "../core" }
 ashpd = { version = "0.14.3", features = ["remote_desktop", "screencast"] }
 tempfile = "3.27.0"
 tokio = { version = "1.54.2", features = ["rt", "time"] }

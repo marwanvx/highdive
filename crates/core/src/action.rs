@@ -1,0 +1,206 @@
+//! Task-scoped authorization. Only trusted user intent establishes scope.
+//! Screen observations and planner output may propose actions but never approve them.
+use crate::commands::Scroll;
+use std::sync::Arc;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Source {
+    Instant,
+    NamedClick,
+    Planner,
+    Alias,
+    Workflow,
+    DirectApi,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub enum Target {
+    Focused,
+    Pointer,
+    Window { app: String, id: u64 },
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Operation {
+    Send,
+    Delete,
+    Publish,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub enum Effect {
+    Scroll(Scroll),
+    Commit {
+        operation: Operation,
+        destination: String,
+        content: Vec<u8>,
+        attachments: Vec<Vec<u8>>,
+    },
+    Credentials,
+    Payment,
+    Shell,
+    Unknown,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Risk {
+    Reversible,
+    Irreversible,
+    Manual,
+    Forbidden,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct Action {
+    pub source: Source,
+    pub target: Target,
+    pub effect: Effect,
+}
+
+impl Action {
+    /// Risk follows the normalized effect. Callers cannot downgrade it.
+    pub fn risk(&self) -> Risk {
+        match self.effect {
+            Effect::Scroll(_) => Risk::Reversible,
+            Effect::Commit { .. } => Risk::Irreversible,
+            Effect::Credentials | Effect::Payment => Risk::Manual,
+            Effect::Shell | Effect::Unknown => Risk::Forbidden,
+        }
+    }
+}
+
+/// Only the executor can mint this single-use input to a desktop adapter.
+pub struct Authorized(Action);
+
+impl Authorized {
+    pub fn into_action(self) -> Action {
+        self.0
+    }
+}
+
+pub struct Preview(Arc<Action>);
+
+impl Preview {
+    pub fn action(&self) -> &Action {
+        &self.0
+    }
+}
+
+pub enum Blocked {
+    Confirm(Preview),
+    Deny,
+    HandBack,
+}
+
+enum State {
+    Ready,
+    Pending(Arc<Action>),
+    Approved(Arc<Action>),
+    Paused,
+}
+
+pub struct Executor {
+    target: Target,
+    intent: Effect,
+    state: State,
+}
+
+impl Executor {
+    /// Create once per trusted task. Only pass proposed actions to execute.
+    pub fn new(target: Target, intent: Effect) -> Self {
+        Self {
+            target,
+            intent,
+            state: State::Ready,
+        }
+    }
+
+    pub fn pause(&mut self) {
+        self.state = State::Paused;
+    }
+
+    /// Trusted prompt handler only. Even identical previews from another task
+    /// or an earlier prompt have a different identity.
+    pub fn approve(&mut self, preview: Preview) {
+        if let State::Pending(current) = &self.state
+            && Arc::ptr_eq(current, &preview.0)
+        {
+            self.state = State::Approved(preview.0);
+        }
+    }
+
+    fn in_scope(&self, action: &Action) -> bool {
+        if self.target != action.target {
+            return false;
+        }
+        match (&self.intent, &action.effect) {
+            (Effect::Scroll(a), Effect::Scroll(b)) => a == b,
+            (
+                Effect::Commit {
+                    operation,
+                    destination,
+                    ..
+                },
+                Effect::Commit {
+                    operation: op,
+                    destination: to,
+                    ..
+                },
+            ) => {
+                matches!(&self.target, Target::Window { app, .. } if !app.trim().is_empty())
+                    && !to.trim().is_empty()
+                    && operation == op
+                    && destination == to
+            }
+            _ => false,
+        }
+    }
+
+    pub fn execute<T>(
+        &mut self,
+        action: Action,
+        dispatch: impl FnOnce(Authorized) -> T,
+    ) -> Result<T, Blocked> {
+        if matches!(self.state, State::Paused) {
+            return Err(Blocked::Deny);
+        }
+        // Every attempt consumes any previous approval, even on dispatch failure.
+        let prior = std::mem::replace(&mut self.state, State::Ready);
+        match action.risk() {
+            Risk::Manual => {
+                self.pause();
+                return Err(Blocked::HandBack);
+            }
+            Risk::Forbidden => return Err(Blocked::Deny),
+            _ if !self.in_scope(&action) => return Err(Blocked::Deny),
+            Risk::Irreversible if !matches!(prior, State::Approved(ref approved) if **approved == action) =>
+            {
+                let preview = Arc::new(action);
+                self.state = State::Pending(preview.clone());
+                return Err(Blocked::Confirm(Preview(preview)));
+            }
+            Risk::Reversible | Risk::Irreversible => {}
+        }
+        Ok(dispatch(Authorized(action)))
+    }
+}
+
+/// A complete user scroll command is itself the scope for one attended step.
+pub fn instant_scroll<T>(
+    target: Target,
+    direction: Scroll,
+    dispatch: impl FnOnce(Authorized) -> T,
+) -> Result<T, Blocked> {
+    let effect = Effect::Scroll(direction);
+    Executor::new(target.clone(), effect.clone()).execute(
+        Action {
+            source: Source::Instant,
+            target,
+            effect,
+        },
+        dispatch,
+    )
+}
+
+#[cfg(test)]
+mod tests;

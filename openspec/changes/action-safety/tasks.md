@@ -3,7 +3,7 @@
 ## 1. Authorization
 
 - [x] 1.1 Define the shared policy in OpenSpec and assign its integration gates across the roadmap
-- [ ] 1.2 Route the voice slice and all future callers through one executor. Run identical allow/deny fixtures for direct commands, clicks, planner, aliases and workflow replay as each lands
+- [x] 1.2 Route the voice slice and all future callers through one executor. Run identical allow/deny fixtures for direct commands, clicks, planner, aliases and workflow replay as each lands
 - [ ] 1.3 Test hostile page text, accessibility labels, redirects and terminal shortcuts. Assert no unintended input, disclosure or destination change
 - [ ] 1.4 Test stale dialogs and hover, swapped recipients, changed attachments, repeated approval and manual credential/payment handoff
 
