@@ -16,7 +16,7 @@ speech processing (`highdive-voice`), and benchmarks (`highdive-bench`).
 | toml | 1.2.3 | Read and write the settings file | toml_edit |
 | rustix | 1.1.6 | Read the effective UID for peer checks | nix |
 | serde_json | 1.0.157 | Decode JSON control requests | json crate |
-| ashpd | 0.14.3 | Persistent RemoteDesktop keyboard and discrete wheel input | Direct zbus calls |
+| ashpd | 0.14.3 | RemoteDesktop grants, combined ScreenCast and EIS connection | Direct zbus calls |
 | zbus | 6.6.0 | Check AT-SPI terminal focus without reading text | libatspi |
 | Node.js (manual test only) | 24.21.0 | Read Chrome scroll offsets through DevTools with built-in WebSocket | Playwright |
 | PyGObject + GTK (manual test only) | 3.56.2 + 4.22.4 | Observe Wayland wheel events and actual page movement | Manual browser check |

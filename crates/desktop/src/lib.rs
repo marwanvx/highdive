@@ -1,6 +1,7 @@
 #![cfg(target_os = "linux")]
 
 pub mod adapters;
+pub mod portal;
 mod terminal;
 
 use ashpd::desktop::{
