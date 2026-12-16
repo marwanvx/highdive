@@ -25,7 +25,8 @@ speech processing (`highdive-voice`), and benchmarks (`highdive-bench`).
 | earshot | 2.0.0 | Detect speech boundaries on 16 kHz frames | WebRTC VAD |
 | hound | 3.5.1 | Read PCM WAV fixtures | wav_io |
 | libloading | 0.9.1 | Resolve the local Moonshine C ABI on demand | Link at build time |
-| Moonshine Voice | 0.1.6 (ABI 30000) | Local streaming English transcription | whisper.cpp |
+| Moonshine Voice | 0.1.6 (ABI 30000) | Local streaming English and Arabic transcription | whisper.cpp |
+| whisper.cpp (optional) | 1.8.2 | Local whisper-cli using libwhisper, in-memory WAV pipe | Moonshine streaming |
 | Qt Quick / QML | 6.10.2 locally | Render the Linux bar and shape multilingual text | Slint |
 | cxx-qt | 0.10.0 | Expose Rust signals and queue updates on the GUI thread | Handwritten QObject |
 | cxx-qt-build | 0.10.0 | Compile the bridge and embed the QML module | CMake |
@@ -39,6 +40,7 @@ speech processing (`highdive-voice`), and benchmarks (`highdive-bench`).
 
 ```toml
 language = "auto" # en, ar or auto
+voice_model = "medium" # tiny, small, medium or whisper
 engine = "codex" # non-empty
 stop_hotkey = "Ctrl+Alt+Esc" # non-empty
 diagnostics = false
@@ -79,7 +81,32 @@ between frames. The bar holds the last result for three seconds, then returns
 to listening or hides. Daemon shutdown ends the UI. Voice commands work without
 either process.
 
-## English voice debugging
+## Voice debugging
+
+Linux listen, transcribe and voice-commands read `language` from the daemon config.
+English (`en`) uses the selected English model. Arabic (`ar`) uses
+`~/.cache/moonshine_voice/download.moonshine.ai/model/tiny-streaming-ar/quantized_26_08_24`.
+With both installed, `auto` feeds both models and chooses at finalization.
+A recognized command verb in one language wins. Ambiguous results keep
+the session's last language (initially English). This heuristic can miss
+unfamiliar verbs and free-form speech. With one installed it uses that model.
+
+Run `cargo test -p highdive-voice --release bilingual_commands -- --nocapture`
+with both models installed. Google TTS smoke clips on the i7-2600 scored
+6/6 English Medium and 4/6 Arabic Tiny before keyterms. Exact comparisons
+ignore case, ASCII punctuation and Arabic vowel marks including shadda.
+The Egyptian scroll and tab commands are ar0 and ar2. With keyterms,
+manual and auto scored 6/6 in each language. The separate `paced_egyptian_commands`
+test (run with `--ignored --nocapture`) also matched both clips.
+
+Moonshine receives built-in action phrases plus up to 256 distinct app names
+from visible XDG application entries. Arabic Tiny has no byte fallback, so
+only Arabic-script names are used there. The 200 ms internal Arabic VAD
+window keeps the tab phrase together. Arabic boost 6 and English boost 2
+were tuned on these synthetic clips. Strong bias may introduce words on
+other speech. These smoke scores do not estimate speaker-independent
+accuracy. The hints are in memory only and grant no routing privileges.
+
 
 Linux builds need pkg-config and libasound2-dev. Run in the desktop session
 with its XDG_RUNTIME_DIR for PipeWire. The official moonshine-voice 0.1.6
@@ -90,7 +117,9 @@ library's absolute path inside an extracted wheel. The model directory is
 `~/.cache/moonshine_voice/download.moonshine.ai/model/medium-streaming-en/quantized_26_11_02`.
 Set `HIGHDIVE_MOONSHINE_EN=tiny` to use the smaller English model in
 `~/.cache/moonshine_voice/download.moonshine.ai/model/tiny-streaming-en/quantized_26_11_02`.
-Both use the eight files from the corresponding Moonshine model directory
+Small uses the same layout under `small-streaming-en`. The English environment
+override takes precedence over the configured Moonshine size. All three
+settings use Tiny for Arabic. The models use the eight files from the corresponding Moonshine model directory
 (adapter, cross_kv, decoder_kv, encoder, frontend.model and frontend.weights
 in ORT format, streaming_config.json and tokenizer.bin).
 No model downloads happen at runtime. The English replay test skips if
@@ -102,12 +131,25 @@ after feeding the last gated frame (21 quiet frames of 16 ms each, or EOF) and i
 stream stop, forced transcription and copying the text. It excludes waiting
 for silence and earlier streaming work.
 
+For optional whisper.cpp, set `voice_model = "whisper"` and supply absolute
+paths in `HIGHDIVE_WHISPER_CLI` and `HIGHDIVE_WHISPER_MODEL`. Use a trusted
+local CLI with its libraries on the loader path. Each command (up to 60 s)
+is sent through stdin as PCM WAV for one final decode, including startup.
+Whisper uses its own language detection in auto mode. Long decodes can
+still overflow the live queue if another command follows immediately.
+
 Earshot forwards gated frames and up to 16 frames of onset history to a
 scoped decoder thread. Live input uses nonblocking sends to a 128-frame queue
 (2.048 s). Overflow stops listening with an error and drops the unfinished
 utterance. Offline WAV replay can wait for capacity. Only a clean EOF or a
-complete pause commits a final. Moonshine updates at 4, 12 and 20 quiet
-frames allow work to continue across a hesitation. A 320 ms gate split the
+complete pause commits a final. Moonshine can update every 64 voiced
+frames and at 4, 12 and 20 quiet frames. Paced and live recognition measure
+the first final before attempting speculative updates. Skip a partial when
+a frame is late by 16 ms or twice the estimated decode time would exceed
+the remaining pause. The estimate tracks peak partial and final time for
+the preceding utterance and any slower partial in the current one. All
+audio still reaches the final decoder. A running native call cannot be
+preempted if load spikes. A 320 ms gate split the
 300 ms mid-sentence fixture into two utterances, so the gate stays at 336 ms.
 
 For paced replay, run
@@ -129,6 +171,28 @@ Both worker configurations matched all six normalized commands. Medium
 still queued inference past the gate and regressed on five clips in these
 runs. Tiny took 336–377 ms across the 18 samples. These runs include a
 change in update cadence and do not isolate the cost of threading.
+
+Run `cargo test -p highdive-voice --release loaded_finals -- --ignored --nocapture`
+for two paced replays per installed model with two CPU stress threads.
+It prints the excess above 336 ms plus the measured final call and fails
+at one full frame (16 ms) of backlog. This allows for scheduler and VAD
+overhead and does not guarantee a strict zero-overhead deadline. English
+Small was unavailable on the reference machine.
+
+On the i7-2600 with concurrent builds, before adding keyterms, the two
+en0 or ar1 runs per model gave the following wall times. Whisper Base
+(single CPU thread) is impractical for live use on this machine.
+
+| Model | Speech end to final | Excess over gate + final call |
+|---|---:|---:|
+| EN Tiny | 837–873 ms | 0.12–0.83 ms |
+| AR Tiny | 880–1052 ms | 0.10–0.12 ms |
+| EN Medium | 2.53–2.60 s | 0.10–1.05 ms |
+| Whisper Base EN | 118–132 s | <0.1 ms |
+
+With keyterms enabled, two more stressed runs per installed Moonshine
+model showed at most 1.99 ms excess (Arabic Tiny). The three Moonshine
+models ran the same en0 or ar1 fixture as above.
 
 ## Request timing
 

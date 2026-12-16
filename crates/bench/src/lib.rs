@@ -1,7 +1,7 @@
 use highdive_core::action::{Effect, Target, instant_scroll};
 use highdive_core::commands::{Scroll, scroll};
 use highdive_core::timeline::{RequestTimer, Stage, Timeline};
-use highdive_voice::{English, Final, Result, replay_wav};
+use highdive_voice::{Final, Recognizer, Result, replay_wav};
 use std::{collections::BTreeMap, time::Duration};
 
 struct Clip {
@@ -90,7 +90,7 @@ fn request(input: Final, clip: &Clip) -> Trial {
     }
 }
 
-fn replay(clip: &Clip, engine: Option<&mut English>) -> Result<Vec<Trial>> {
+fn replay(clip: &Clip, engine: Option<&mut Recognizer>) -> Result<Vec<Trial>> {
     let mut trials = Vec::new();
     replay_wav(clip.wav, engine, clip.recorded, |input| {
         trials.push(request(input, clip))
@@ -148,7 +148,9 @@ fn machine() {
 
 pub fn run() -> Result<()> {
     machine();
-    let mut engine = English::installed()?.then(English::load).transpose()?;
+    let mut engine = Recognizer::installed("en")?
+        .then(|| Recognizer::load("en"))
+        .transpose()?;
     println!(
         "English replay (unpaced WAVs, fake desktop, {})",
         if engine.is_some() {

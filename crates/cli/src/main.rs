@@ -7,6 +7,14 @@ use highdive_core::{
 };
 use std::{env, process::ExitCode};
 
+fn recognizer() -> highdive_voice::Result<highdive_voice::Recognizer> {
+    #[cfg(target_os = "linux")]
+    let (language, model) = highdive_core::voice_settings()?;
+    #[cfg(not(target_os = "linux"))]
+    let (language, model) = (String::from("en"), String::from("medium"));
+    highdive_voice::Recognizer::configured(&language, &model)
+}
+
 fn main() -> ExitCode {
     if env::args_os().skip(1).eq(["--version"]) {
         println!("highdive {}", env!("CARGO_PKG_VERSION"));
@@ -50,15 +58,16 @@ fn main() -> ExitCode {
         {
             commands::run(rest.first().map(std::path::Path::new))
         }
-        [debug, cmd] if debug == "debug" && cmd == "listen" => highdive_voice::English::load()
-            .and_then(|mut engine| {
+        [debug, cmd] if debug == "debug" && cmd == "listen" => {
+            recognizer().and_then(|mut engine| {
                 engine.listen(|r| {
                     println!("{}", r.text);
                     Ok(())
                 })
-            }),
+            })
+        }
         [debug, cmd, path] if debug == "debug" && cmd == "transcribe" => {
-            highdive_voice::English::load().and_then(|mut engine| {
+            recognizer().and_then(|mut engine| {
                 for result in engine.transcribe(path.as_ref())? {
                     println!("{}", result.text);
                     eprintln!("final decode {:.2?}", result.latency);

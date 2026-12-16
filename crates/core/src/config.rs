@@ -10,6 +10,7 @@ use std::{
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct Config {
     language: String,
+    voice_model: String,
     engine: String,
     stop_hotkey: String,
     diagnostics: bool,
@@ -42,6 +43,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             language: "auto".into(),
+            voice_model: "medium".into(),
             engine: "codex".into(),
             stop_hotkey: "Ctrl+Alt+Esc".into(),
             diagnostics: false,
@@ -55,6 +57,14 @@ impl Config {
         let config: Self = toml::from_str(text).map_err(io::Error::other)?;
         if !matches!(config.language.as_str(), "en" | "ar" | "auto") {
             return Err(io::Error::other("language must be en, ar or auto"));
+        }
+        if !matches!(
+            config.voice_model.as_str(),
+            "tiny" | "small" | "medium" | "whisper"
+        ) {
+            return Err(io::Error::other(
+                "voice_model must be tiny, small, medium or whisper",
+            ));
         }
         for (field, value) in [
             ("engine", &config.engine),
@@ -73,6 +83,11 @@ impl Config {
         }
         Ok(config)
     }
+}
+
+pub fn voice_settings() -> io::Result<(String, String)> {
+    let c = load()?;
+    Ok((c.language, c.voice_model))
 }
 
 pub(crate) fn load() -> io::Result<Config> {
@@ -127,7 +142,7 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         assert_eq!(load_from(home.path()).unwrap(), Config::default());
         let text = fs::read_to_string(home.path().join("highdive/config.toml")).unwrap();
-        assert_eq!(text.parse::<toml::Table>().unwrap().len(), 5);
+        assert_eq!(text.parse::<toml::Table>().unwrap().len(), 6);
         assert_eq!(load_from(home.path()).unwrap(), Config::default());
     }
 
@@ -161,6 +176,7 @@ mod tests {
     fn rejects_invalid_settings() {
         for text in [
             "language='fr'",
+            "voice_model='large'",
             "engine=' '",
             "stop_hotkey=''",
             "diagnostics=1",
