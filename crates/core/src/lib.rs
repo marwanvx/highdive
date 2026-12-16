@@ -15,4 +15,5 @@ pub use doctor::doctor;
 pub mod timeline;
 #[cfg(target_os = "linux")]
 pub use control::{VoiceEvent, VoiceSession, publish, subscribe, timing};
+pub mod action;
 pub mod commands;

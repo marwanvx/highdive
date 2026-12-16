@@ -139,8 +139,12 @@ fn live_gate_runs_ahead_of_stalled_decoder() {
     }));
     super::pipeline(input, super::Mode::Live, move |rx| {
         wait.recv_timeout(Duration::from_secs(3))?;
-        let mut packets = rx.into_iter().map_while(|item| item);
-        assert!(packets.any(|p| p.quiet == super::PAUSE));
+        // Returning at the first pause can disconnect the producer before it sends EOF.
+        let mut saw_pause = false;
+        while let Some(packet) = rx.recv()? {
+            saw_pause |= packet.quiet == super::PAUSE;
+        }
+        assert!(saw_pause);
         Ok(())
     })
     .unwrap();

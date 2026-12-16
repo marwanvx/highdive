@@ -11,6 +11,10 @@ use ashpd::desktop::{
         Axis, DeviceType, KeyState, NotifyPointerAxisOptions, RemoteDesktop, SelectDevicesOptions,
     },
 };
+use highdive_core::{
+    action::{Authorized, Effect, Target},
+    commands::Scroll,
+};
 use std::{
     env, fs,
     io::{self, Write},
@@ -89,9 +93,26 @@ fn require_pointer(devices: DeviceType) -> io::Result<()> {
 
 // Linux evdev KEY_PAGEUP and KEY_PAGEDOWN.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Page {
+enum Page {
     Up = 104,
     Down = 109,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Navigation {
+    Page(Page),
+    Wheel(i32),
+}
+
+fn navigation(authorized: Authorized) -> io::Result<Navigation> {
+    let action = authorized.into_action();
+    match (action.target, action.effect) {
+        (Target::Focused, Effect::Scroll(Scroll::Down)) => Ok(Navigation::Page(Page::Down)),
+        (Target::Focused, Effect::Scroll(Scroll::Up)) => Ok(Navigation::Page(Page::Up)),
+        (Target::Pointer, Effect::Scroll(Scroll::Down)) => Ok(Navigation::Wheel(3)),
+        (Target::Pointer, Effect::Scroll(Scroll::Up)) => Ok(Navigation::Wheel(-3)),
+        _ => Err(io::Error::other("unsupported desktop action")),
+    }
 }
 
 fn require_keyboard(devices: DeviceType) -> io::Result<()> {
@@ -129,8 +150,19 @@ impl Desktop {
         })
     }
 
+    pub async fn dispatch(
+        &self,
+        authorized: Authorized,
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        match navigation(authorized)? {
+            Navigation::Page(page) => self.page(page).await?,
+            Navigation::Wheel(dy) => self.scroll(0, dy).await?,
+        }
+        Ok(())
+    }
+
     /// Wheel steps, positive to the right and down.
-    pub async fn scroll(&self, dx: i32, dy: i32) -> ashpd::Result<()> {
+    async fn scroll(&self, dx: i32, dy: i32) -> ashpd::Result<()> {
         if dx == 0 && dy == 0 {
             return Ok(());
         }
@@ -154,10 +186,7 @@ impl Desktop {
         Ok(())
     }
 
-    pub async fn page(
-        &self,
-        direction: Page,
-    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    async fn page(&self, direction: Page) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         require_keyboard(self.devices)?;
         const LEFT_SHIFT: i32 = 42;
         let shift = terminal::focused().await;
@@ -191,6 +220,30 @@ impl Desktop {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_supported_scroll_targets_map_to_input() {
+        use highdive_core::action::instant_scroll;
+
+        for (target, direction, expected) in [
+            (Target::Focused, Scroll::Down, Navigation::Page(Page::Down)),
+            (Target::Focused, Scroll::Up, Navigation::Page(Page::Up)),
+            (Target::Pointer, Scroll::Down, Navigation::Wheel(3)),
+            (Target::Pointer, Scroll::Up, Navigation::Wheel(-3)),
+        ] {
+            assert!(
+                matches!(instant_scroll(target, direction, navigation), Ok(Ok(actual)) if actual == expected)
+            );
+        }
+        let window = Target::Window {
+            app: "editor".into(),
+            id: 1,
+        };
+        assert!(matches!(
+            instant_scroll(window, Scroll::Down, navigation),
+            Ok(Err(_))
+        ));
+    }
 
     #[test]
     fn pointer_only_grant_cannot_page() {

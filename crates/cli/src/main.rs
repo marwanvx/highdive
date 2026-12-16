@@ -1,5 +1,10 @@
 #[cfg(target_os = "linux")]
 mod commands;
+#[cfg(target_os = "linux")]
+use highdive_core::{
+    action::{Target, instant_scroll},
+    commands::Scroll,
+};
 use std::{env, process::ExitCode};
 
 fn main() -> ExitCode {
@@ -24,9 +29,9 @@ fn main() -> ExitCode {
         };
     }
     #[cfg(target_os = "linux")]
-    for (direction, dy) in [("down", 3), ("up", -3)] {
+    for (direction, scroll) in [("down", Scroll::Down), ("up", Scroll::Up)] {
         if env::args_os().skip(1).eq(["debug", "scroll", direction]) {
-            if let Err(err) = debug_scroll(dy) {
+            if let Err(err) = debug_scroll(scroll) {
                 eprintln!("highdive: scroll: {err}");
                 return ExitCode::FAILURE;
             }
@@ -82,9 +87,14 @@ fn main() -> ExitCode {
 
 #[cfg(target_os = "linux")]
 #[tokio::main(flavor = "current_thread")]
-async fn debug_scroll(dy: i32) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+async fn debug_scroll(direction: Scroll) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let desktop = highdive_desktop::Desktop::start().await?;
-    let result = desktop.scroll(0, dy).await;
+    let result = match instant_scroll(Target::Pointer, direction, |action| {
+        desktop.dispatch(action)
+    }) {
+        Ok(dispatch) => dispatch.await,
+        Err(_) => Err("pointer scroll blocked".into()),
+    };
     let closed = desktop.close().await;
     result?;
     closed?;
