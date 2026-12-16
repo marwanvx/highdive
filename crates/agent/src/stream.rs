@@ -9,6 +9,9 @@ use crate::{
 use std::{collections::BTreeMap, io};
 use tokio::sync::mpsc;
 
+/// Calls run per model round trip; the rest are cut so the model sees the screen again first.
+pub const MAX_BATCH: usize = 8;
+
 /// Finds the end of one JSON object in text that arrives in arbitrary pieces.
 #[derive(Default)]
 struct Scanner {
@@ -93,12 +96,18 @@ impl Turn {
     async fn run_ready<D: Desktop>(&mut self, tools: &mut Tools<D>, out: &mut Vec<ToolResult>) {
         while let Some(p) = self.calls.get(&self.next).filter(|p| p.complete) {
             let result = match parse(&p.name, &p.args) {
+                _ if self.next >= MAX_BATCH => ToolResult::failed(
+                    &p.id,
+                    format!(
+                        "skipped: at most {MAX_BATCH} calls per batch; look at the new screenshot, then send the rest"
+                    ),
+                ),
                 // After one failure the rest of the turn is stale: the screen may not be what the model assumed.
                 _ if self.failed => ToolResult::skipped(&p.id),
                 Ok(call) => tools.run(&p.id, call).await,
                 Err(reject) => ToolResult::failed(&p.id, reject.to_string()),
             };
-            self.failed |= !result.ok;
+            self.failed |= !result.ok || tools.has_ended();
             out.push(result);
             self.next += 1;
         }

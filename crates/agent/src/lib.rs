@@ -1,4 +1,6 @@
 //! The agent: fixed tools for a model to call, and the engines that call them.
+pub mod agent;
+pub mod control;
 pub mod desktop;
 pub mod engine;
 #[cfg(all(test, target_os = "linux"))]

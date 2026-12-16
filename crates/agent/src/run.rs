@@ -1,6 +1,7 @@
 //! Runs validated calls on a desktop. Every effect passes the action-safety executor first; a
 //! call it blocks never reaches the desktop and the model is told why.
 use crate::{
+    control::{State, Supervisor},
     desktop::Desktop,
     engine::ToolResult,
     image::Image,
@@ -49,8 +50,17 @@ fn is_modifier(code: u32) -> bool {
     [29, 42, 56, 125].contains(&code)
 }
 
+/// How a task ended by the model's own call.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum End {
+    Done { summary: String, success: bool },
+    Asked(String),
+}
+
 pub struct Tools<D> {
     desktop: D,
+    supervisor: Supervisor,
+    ended: Option<End>,
     /// The trusted prompt. Told what is about to happen, answers whether the user agrees.
     approve: Box<dyn FnMut(&Action) -> bool + Send>,
     last: Option<Image>,
@@ -60,8 +70,37 @@ impl<D: Desktop> Tools<D> {
     pub fn new(desktop: D, approve: impl FnMut(&Action) -> bool + Send + 'static) -> Self {
         Self {
             desktop,
+            supervisor: Supervisor::default(),
+            ended: None,
             approve: Box::new(approve),
             last: None,
+        }
+    }
+
+    /// Pause and stop for this task. Clones share one state.
+    pub fn supervisor(&self) -> Supervisor {
+        self.supervisor.clone()
+    }
+
+    pub fn has_ended(&self) -> bool {
+        self.ended.is_some()
+    }
+
+    /// Set by `done` or `ask_user`; reading it clears it.
+    pub fn take_end(&mut self) -> Option<End> {
+        self.ended.take()
+    }
+
+    /// What the model sees at the end of a batch: a frame, unless the result already carries one.
+    pub async fn show_screen(&mut self, result: &mut ToolResult) {
+        if result.image.is_some() {
+            return;
+        }
+        match self.look().await {
+            Ok(image) => result.image = Some(image.clone()),
+            Err(why) => result
+                .text
+                .push_str(&format!(" (no new screenshot: {why})")),
         }
     }
 
@@ -86,6 +125,10 @@ impl<D: Desktop> Tools<D> {
             effect: effect.clone(),
         };
         let mut executor = Executor::new(target, effect);
+        let state = self.supervisor.state();
+        if state != State::Running {
+            executor.pause();
+        }
         match executor.execute(action.clone(), |a| a) {
             Ok(a) => Ok(a),
             Err(Blocked::Confirm(preview)) => {
@@ -98,9 +141,15 @@ impl<D: Desktop> Tools<D> {
                     .map_err(|_| "blocked after approval".to_string())
             }
             Err(Blocked::HandBack) => {
+                // The executor here lives for one effect, so the pause has to outlive it.
+                self.supervisor.pause();
                 Err("credentials and payments are for the user to do; stop and ask them".into())
             }
-            Err(Blocked::Deny) => Err("refused by the safety policy".into()),
+            Err(Blocked::Deny) => Err(match state {
+                State::Paused => "paused by the user".into(),
+                State::Stopped => "stopped by the user".into(),
+                State::Running => "refused by the safety policy".into(),
+            }),
         }
     }
 
@@ -263,6 +312,14 @@ impl<D: Desktop> Tools<D> {
                 said("scrolled")
             }
             Call::Elements {} => Err("no element map yet: use the screenshot".into()),
+            Call::Done { summary, success } => {
+                self.ended = Some(End::Done { summary, success });
+                said("done")
+            }
+            Call::AskUser { question } => {
+                self.ended = Some(End::Asked(question));
+                said("waiting for the user's answer")
+            }
             _ => Err("not available yet".into()),
         }
     }

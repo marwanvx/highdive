@@ -1,0 +1,199 @@
+use super::*;
+use crate::{
+    engine::{Input, RawCall},
+    fake::*,
+    tools::{ToolSpec, parse},
+};
+use highdive_core::action::InputEvent;
+use std::{
+    collections::VecDeque,
+    sync::{Arc, Mutex},
+};
+
+fn call(id: usize, name: &str, args: &str) -> RawCall {
+    RawCall {
+        id: format!("c{id}"),
+        name: name.into(),
+        args: args.into(),
+    }
+}
+
+const AT: &str = r#"{"at":{"x":100,"y":60}}"#;
+
+fn moves(n: usize) -> Vec<RawCall> {
+    (0..n).map(|i| call(i, "move", AT)).collect()
+}
+
+fn done() -> Vec<RawCall> {
+    vec![call(0, "done", r#"{"summary":"all set","success":true}"#)]
+}
+
+struct Rounds {
+    script: VecDeque<Vec<RawCall>>,
+    /// Played when the script runs out.
+    endless: Option<Vec<RawCall>>,
+    seen: Arc<Mutex<Vec<String>>>,
+    /// Runs at the start of every round, like a user pressing pause while the model writes.
+    hook: Option<Box<dyn FnMut(usize) + Send>>,
+}
+
+impl Rounds {
+    fn new(script: Vec<Vec<RawCall>>) -> Self {
+        Self {
+            script: script.into(),
+            endless: None,
+            seen: Arc::default(),
+            hook: None,
+        }
+    }
+}
+
+impl Engine for Rounds {
+    async fn turn(&mut self, _: &'static [ToolSpec], input: Input) -> io::Result<Vec<RawCall>> {
+        let mut seen = self.seen.lock().unwrap();
+        seen.push(match input {
+            Input::Request(r) => format!("request {r}"),
+            Input::Results(v) => format!(
+                "results {} ok {} image {}",
+                v.len(),
+                v.iter().filter(|r| r.ok).count(),
+                v.last().is_some_and(|r| r.image.is_some())
+            ),
+        });
+        let round = seen.len();
+        drop(seen);
+        if let Some(hook) = &mut self.hook {
+            hook(round);
+        }
+        Ok(self
+            .script
+            .pop_front()
+            .or_else(|| self.endless.clone())
+            .unwrap_or_default())
+    }
+}
+
+async fn setup() -> (Tools<Fake>, Shared) {
+    let (mut tools, shared) = tools(true);
+    assert!(tools.run("s", parse("screenshot", "{}").unwrap()).await.ok);
+    (tools, shared)
+}
+
+fn events(s: &Shared) -> Vec<InputEvent> {
+    std::mem::take(&mut *s.events.lock().unwrap())
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_batch_is_cut_at_eight_and_ends_with_a_fresh_frame() {
+    let engine = Rounds::new(vec![moves(10), done()]);
+    let seen = engine.seen.clone();
+    let (tools, shared) = setup().await;
+    let outcome = Agent::new(engine, tools).run("go").await.unwrap();
+    assert_eq!(
+        outcome,
+        Outcome::Done {
+            summary: "all set".into(),
+            success: true
+        }
+    );
+    assert_eq!(events(&shared).len(), 8, "calls 9 and 10 never ran");
+    // 10 results came back, 8 ok, and the last carries the frame the next round starts from.
+    assert_eq!(
+        *seen.lock().unwrap(),
+        ["request go", "results 10 ok 8 image true"]
+    );
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn done_and_ask_user_end_the_task_and_cancel_the_rest_of_the_batch() {
+    let ask = vec![
+        call(0, "move", AT),
+        call(1, "ask_user", r#"{"question":"which one?"}"#),
+        call(2, "move", AT),
+    ];
+    let (tools, shared) = setup().await;
+    let mut agent = Agent::new(Rounds::new(vec![ask]), tools);
+    assert_eq!(
+        agent.run("go").await.unwrap(),
+        Outcome::Asked("which one?".into())
+    );
+    assert_eq!(events(&shared).len(), 1, "nothing runs after the question");
+    // The model may also stop talking without calling done: that is not a success.
+    let (tools, _) = setup().await;
+    let mut agent = Agent::new(Rounds::new(vec![vec![]]), tools);
+    assert_eq!(agent.run("go").await.unwrap(), Outcome::Said(String::new()));
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn forty_rounds_pause_with_context_and_continue_resumes_it() {
+    let mut engine = Rounds::new(vec![]);
+    engine.endless = Some(moves(1));
+    let seen = engine.seen.clone();
+    let (tools, _) = setup().await;
+    let mut agent = Agent::new(engine, tools);
+    assert_eq!(
+        agent.run("go").await.unwrap(),
+        Outcome::Paused("Paused after 40 steps. Say continue.".into())
+    );
+    assert_eq!(seen.lock().unwrap().len(), 40);
+    // Say continue: the 41st round receives the results of the 40th, not a new request.
+    agent.engine.endless = None;
+    agent.engine.script.push_back(done());
+    assert!(matches!(
+        agent.resume().await.unwrap(),
+        Outcome::Done { .. }
+    ));
+    {
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 41);
+        assert_eq!(seen[40], "results 1 ok 1 image true");
+    }
+    assert!(agent.resume().await.is_err(), "nothing left to continue");
+}
+
+/// The user acts while the model is still writing round 1.
+fn during_round_one(engine: &mut Rounds, act: impl Fn() + Send + 'static) {
+    engine.hook = Some(Box::new(move |round| {
+        if round == 1 {
+            act();
+        }
+    }));
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn pause_reaches_streamed_calls_through_the_executor() {
+    let mut engine = Rounds::new(vec![moves(3), done()]);
+    let (tools, shared) = setup().await;
+    let sup = tools.supervisor();
+    during_round_one(&mut engine, move || sup.pause());
+    let mut agent = Agent::new(engine, tools);
+    assert_eq!(
+        agent.run("go").await.unwrap(),
+        Outcome::Paused("Paused. Say continue.".into())
+    );
+    assert!(events(&shared).is_empty(), "paused before the first call");
+    assert_eq!(
+        *shared.approvals.lock().unwrap(),
+        0,
+        "a paused task does not even ask the user"
+    );
+    assert!(matches!(
+        agent.resume().await.unwrap(),
+        Outcome::Done { .. }
+    ));
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn stop_ends_the_task_and_no_call_after_it_runs() {
+    let mut engine = Rounds::new(vec![moves(3), done()]);
+    let (tools, shared) = setup().await;
+    let sup = tools.supervisor();
+    during_round_one(&mut engine, move || sup.stop());
+    let mut agent = Agent::new(engine, tools);
+    assert_eq!(agent.run("go").await.unwrap(), Outcome::Stopped);
+    assert!(events(&shared).is_empty());
+    assert!(
+        agent.resume().await.is_err(),
+        "a stopped task cannot be continued"
+    );
+}

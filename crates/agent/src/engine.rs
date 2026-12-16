@@ -33,7 +33,10 @@ impl ToolResult {
     }
 
     pub fn skipped(id: &str) -> Self {
-        Self::failed(id, "skipped: an earlier call in this turn failed".into())
+        Self::failed(
+            id,
+            "skipped: an earlier call in this turn failed or ended the task".into(),
+        )
     }
 }
 
