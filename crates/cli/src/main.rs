@@ -21,6 +21,7 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         };
     }
+    #[cfg(target_os = "linux")]
     for (direction, dy) in [("down", 3), ("up", -3)] {
         if env::args_os().skip(1).eq(["debug", "scroll", direction]) {
             if let Err(err) = debug_scroll(dy) {
@@ -44,9 +45,12 @@ fn main() -> ExitCode {
             })
         }
         _ => {
-            eprintln!(
-                "Usage: highdive --version | daemon | doctor | debug scroll down|up | debug transcribe <wav> | debug listen"
-            );
+            let linux = if cfg!(target_os = "linux") {
+                "daemon | doctor | debug scroll down|up | "
+            } else {
+                ""
+            };
+            eprintln!("Usage: highdive --version | {linux}debug transcribe <wav> | debug listen");
             return ExitCode::from(2);
         }
     };
