@@ -2,7 +2,7 @@
 
 ## 1. Workspace and CI
 
-- [ ] 1.1 Create the Rust workspace (core, cli, bench, desktop, voice), license, README stub; verify `cargo build` succeeds
+- [x] 1.1 Create the Rust workspace (core, cli, bench, desktop, voice), license, README stub; verify `cargo build` succeeds
 - [ ] 1.2 CI: Ubuntu fmt + clippy -D warnings + tests (required), Windows build; actions pinned by SHA; verify both checks run on a PR
 - [ ] 1.3 CI smoke job running the release binary under `qemu-x86_64 -cpu SandyBridge`; verify it passes, and fails for a `target-cpu=native` build
 
