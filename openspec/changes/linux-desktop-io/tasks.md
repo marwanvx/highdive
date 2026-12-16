@@ -18,7 +18,7 @@
 
 ## 3. X11 backend
 
-- [ ] 3.1 Implement X11 XShm capture + XTest input; verify in an Xvfb CI job with the test window
+- [x] 3.1 Implement X11 XShm capture + XTest input; verify in an Xvfb CI job with the test window
 
 ## 4. Overlay masking and input provenance
 
