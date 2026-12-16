@@ -7,7 +7,7 @@ Reference CPU is an i7-2600 with AVX and no AVX2. Use measured paced latency fro
 ## Goals / Non-Goals
 
 **Goals:** daemon, config, doctor, thin voice→command→scroll slice on GNOME, timeline + bench, CI with budgets.
-**Non-Goals:** model planning, full command set, final UI (later changes widen the slice).
+**Non-Goals:** the agent and its tools, final UI (later changes widen the slice).
 
 ## Decisions
 

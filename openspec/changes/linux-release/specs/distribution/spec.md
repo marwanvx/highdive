@@ -14,11 +14,11 @@ Every release artifact SHALL be published with checksums and a signature, and th
 - **THEN** the install script stops and installs nothing
 
 ### Requirement: First-run setup
-On first start the assistant SHALL guide the user through microphone, screen access, language, local model recommendation with override and optional planner choice (ChatGPT recommended or BYOK) with local-only selected by default, and SHALL be usable for instant commands before any engine is set up.
+On first start the assistant SHALL guide the user through microphone, screen access, language, local model recommendation with override and engine choice (the user's Codex recommended, or BYOK) with nothing shared by default, and SHALL run reflexes before any engine is set up.
 
 #### Scenario: No key yet
-- **WHEN** the user skips planner setup without an account
-- **THEN** voice and instant commands work and model requests explain how to enable an optional planner
+- **WHEN** the user skips engine setup without an account
+- **THEN** voice and reflexes work and any other request explains how to enable an engine
 
 ### Requirement: Resumable model downloads
 Model downloads SHALL resume after interruption and SHALL be verified before use.

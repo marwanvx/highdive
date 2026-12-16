@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Gives the assistant a precise list of named, clickable elements on screen so it acts on exact targets instead of guessing from pixels.
+Gives the agent a precise list of named, clickable elements on screen so it acts on exact targets instead of guessing from pixels.
 
 ## ADDED Requirements
 
@@ -20,16 +20,16 @@ When an element map exists, frames sent to the model SHALL carry numbered marks 
 - **WHEN** the model returns "click #7" and action-safety authorizes the current target
 - **THEN** the assistant clicks the centre of element 7's rectangle
 
-### Requirement: Local click by name
-A request "click <name>" (or Arabic equivalent) SHALL resolve locally and pass action-safety when exactly one visible element matches the name.
+### Requirement: Element tools for the agent
+The agent SHALL be able to list named elements and click, type into or read an element by its id from the current map. Every such call SHALL pass action-safety, and a name that matches several elements SHALL return the candidates instead of acting.
 
 #### Scenario: Unique button
-- **WHEN** the user says "click send" and one visible button is named "Send"
-- **THEN** the assistant previews recipient, content and effect locally and waits for explicit confirmation
+- **WHEN** the agent clicks the one visible button named "Send" for the request "click send"
+- **THEN** the assistant previews recipient, content and effect and waits for explicit confirmation
 
 #### Scenario: Ambiguous name
 - **WHEN** two visible elements are named "Delete"
-- **THEN** both are marked on screen and the assistant asks which one
+- **THEN** both are marked on screen, no click happens and the agent asks the user which one
 
 ### Requirement: Pixel fallback
 When an application exposes no elements, the assistant SHALL offer policy-gated vision fallback and SHALL say in the timeline which mode was used.

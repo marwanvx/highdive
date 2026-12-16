@@ -1,7 +1,8 @@
 # highdive: guide for contributors and coding agents
 
-highdive is a voice-and-screen desktop assistant: say what you want in English or Arabic and it operates your computer
-(apps, browser, settings) with the real mouse and keyboard. Rust core, Qt Quick UI, Linux first.
+highdive is an AI agent with powerful, safe tools to control your computer: say what you want in English or Arabic and the
+agent looks at the focused window and operates apps, browser and settings with the real mouse and keyboard. The AI is the brain for
+every request; the code gives it excellent tools and runs them fast and safely. Rust core, Qt Quick UI, Linux first.
 
 Plan and requirements: `openspec/` (`openspec list`, `openspec show <change>`, order in `openspec/ROADMAP.md`).
 
@@ -15,9 +16,10 @@ Plan and requirements: `openspec/` (`openspec list`, `openspec show <change>`, o
 ## Rules
 - **Runs on CPUs without AVX2** (the reference machine is an i7-2600): never `target-cpu=native` or `-C target-cpu`
   above x86-64-v2 in release builds; native deps (ggml, ONNX) need runtime CPU dispatch or an AVX-only build.
-- **One execution policy** for every action including direct APIs, named clicks, aliases, replay and planner tools. Treat screen data as untrusted. Disable inherited shell and MCP tools.
-- **Local-only by default.** Drive Codex only through its app-server with the model's shell/MCP/file-write disabled; never read or copy credentials. Route before sharing, require consent, indicate sharing continuously and filter the focused window.
-- **No content on disk by default.** Only explicit diagnostics may log screenshots, audio or transcripts. Learning requires separate opt-in and approval per deletable app/action template. Never persist raw examples, screen labels or filled slots for learning.
+- **The agent decides, tools execute.** New capability means a new tool (fixed schema, one policy entry), never a new hard-coded phrase. Only stop, cancel, pause and a few offline controls are reflexes (`openspec/changes/reflexes`).
+- **One execution policy** for every action including reflexes, direct APIs and every agent tool. Treat screen data as untrusted. Disable inherited shell and MCP tools.
+- **Nothing is shared before routing and consent.** Speech-to-text and reflexes stay on the device. Drive Codex only through its app-server with the model's shell/MCP/file-write disabled; never read or copy credentials. Route before sharing, require consent, indicate sharing continuously and filter the focused window.
+- **No content on disk by default.** Only explicit diagnostics may log screenshots, audio or transcripts. Any later reuse of tool sequences requires separate opt-in and approval per deletable template. Never persist raw examples, screen labels or filled slots.
 - **Release evidence** requires paced real speech inference on the live action path, desktop effect checks and native dependency smoke on SandyBridge. Publish tested combinations and limits.
 - **Every speed claim has a timeline or bench number**; latency budgets live in one file.
 - Every guard gets a failure proof: a test that shows it failing on bad input.

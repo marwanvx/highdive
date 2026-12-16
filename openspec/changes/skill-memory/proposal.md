@@ -2,21 +2,21 @@
 
 ## Why
 
-Users can choose to repeat verified workflows locally after beta without maintaining a transcript or screen history.
+Later (not in v1): once the agent works, users can opt in to reuse a successful tool sequence locally as a speed-up, with no transcript or screen history kept.
 
 ## What Changes
 
-- With learning enabled, preview and approve each sanitized app/action template before saving.
-- A matching new request replays the skill locally, verifying each step; mismatches pause for clarification or consented replanning.
-- Users can list, rename and delete skills; skills are stored locally only.
+- With learning enabled, preview and approve each sanitized app/tool-sequence template before saving.
+- A matching new request may replay the sequence locally, verifying each step; mismatches pause and hand control back to the agent with fresh context and consent.
+- Users can list, rename and delete saved sequences; they are stored locally only.
 
 ## Capabilities
 
 ### New Capabilities
-- `skill-memory`: learning completed tasks and replaying them locally.
+- `skill-memory`: saving verified tool sequences and replaying them locally.
 
 ### Modified Capabilities
 
 ## Impact
 
-`crates/agent` (skill store, matcher, replayer); depends on screen-understanding stable control IDs and agent-planning verification.
+`crates/agent` (store, matcher, replayer); depends on screen-understanding stable control IDs and agent-planning verification.

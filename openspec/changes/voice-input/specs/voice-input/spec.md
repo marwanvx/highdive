@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Turns what the user says in English or Arabic into text requests on the user's own computer, quickly enough that simple commands feel instant.
+Turns what the user says in English or Arabic into text requests for the agent on the user's own computer, quickly enough that reflexes feel instant.
 
 ## ADDED Requirements
 
@@ -14,7 +14,7 @@ Speech SHALL be transcribed on the user's computer; audio SHALL NOT leave the co
 - **THEN** no audio is sent over the network
 
 ### Requirement: English and Arabic
-The assistant SHALL recognise requests in English and in Arabic, including Egyptian dialect command phrases from the built-in phrase list, and SHALL let the user choose English, Arabic or automatic.
+The assistant SHALL recognise requests in English and in Arabic, including Egyptian dialect phrases from the reflex list, and SHALL let the user choose English, Arabic or automatic.
 
 #### Scenario: Arabic command
 - **WHEN** the user says "افتح يوتيوب"

@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Users can save approved workflows and repeat them locally with fresh checks at each step.
+Users can opt in to save approved tool sequences and repeat them locally with fresh checks at each step. Later, not in v1.
 
 ## ADDED Requirements
 
@@ -21,7 +21,7 @@ A request matching a saved skill SHALL be replayed without a model call only whi
 - **THEN** the steps replay without a model request and verify each effect
 
 ### Requirement: Fallback on mismatch
-When a replayed step's target is missing or its check fails, the assistant SHALL pause and require fresh routing and consent before model continuation.
+When a replayed step's target is missing or its check fails, the assistant SHALL pause and require fresh routing and consent before the agent continues.
 
 #### Scenario: Page changed
 - **WHEN** the saved control cannot be resolved

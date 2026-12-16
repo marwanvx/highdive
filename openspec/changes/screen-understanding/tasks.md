@@ -8,7 +8,7 @@
 
 ## 2. Using the map
 
-- [ ] 2.1 Set-of-marks rendering on model frames and act-by-number tool; verify a test where "click #7" hits element 7's centre
+- [ ] 2.1 Set-of-marks rendering on model frames and the element-id tools (list, click, type, read text); verify a test where "click #7" hits element 7's centre
 - [ ] 2.2 Test bilingual ambiguity prompts, unique Send confirmation, hostile labels, masked fields and stale marks after hotplug across all targeting modes
 - [ ] 2.3 Vision fallback with timeline mode tag; verify a window with no elements records "vision"
 

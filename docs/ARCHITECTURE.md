@@ -247,8 +247,8 @@ methods are private and dispatch consumes a single-use authorization.
 Only focused page navigation and pointer wheel steps have live adapters.
 
 Future callers submit a normalized action within an existing task. Derive
-scope from trusted user intent only. Never let a screen label, model, alias
-or workflow create scope or approve its own preview. The trusted prompt
+scope from trusted user intent only. Never let a screen label, the model
+or a saved tool sequence create scope or approve its own preview. The trusted prompt
 handler must return the current preview on explicit approval and submit
 a freshly resolved action. Any intervening attempt consumes approval.
 Credential and payment handoff pauses the task. The caller must suspend
@@ -337,11 +337,19 @@ On an i7-2600 with Tiny, a GTK4 key controller received en0 at about
 345 ms and synthesized “scroll up” at 347 ms. These estimates align the
 portal timestamp with the monotonic time the test read the CLI output.
 
-## Public beta requirements
+## Agent and tools
 
-The config example describes the current daemon. Its `codex` string grants no planner authorization. The [release plan](../openspec/ROADMAP.md) requires local-only setup and independent Highdive consent for any ChatGPT plan access. See [provider retention](PRIVACY.md).
+Highdive is an AI agent with a safe toolset. The model decides what every request means. Code supplies
+the tools (see the screen, element map, pointer, keyboard, scroll, open app/URL/file/folder, window switch,
+clipboard, volume and media, wait for change, read text, ask the user, done) and runs them quickly and safely. Only stop, cancel,
+pause and a few offline controls are local reflexes. The catalogue is in
+[agent-loop](../openspec/changes/agent-loop/design.md).
 
-All action sources must use one policy before desktop input or direct system calls. Release benchmarks must inject paced audio into that same path and verify effects. Recorded finals and simulated wheel events cover isolated regression checks only.
+The config example describes the current daemon. Its `codex` string grants no authorization to share anything.
+The [release plan](../openspec/ROADMAP.md) requires independent Highdive consent before any request reaches an engine, and the default
+engine is the user's Codex through its app-server with shell, MCP and file-write disabled. See [provider retention](PRIVACY.md).
+
+All tools and reflexes must use one policy before desktop input or direct system calls. Release benchmarks must inject paced audio into that same path and verify effects. Recorded finals and simulated wheel events cover isolated regression checks only.
 
 ## Linux desktop adapters
 

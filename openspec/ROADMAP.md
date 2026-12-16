@@ -1,25 +1,28 @@
 # Linux roadmap
 
-Each change extends the same voice-to-action path. The table orders integration.
-Build the accessible controls in jarvis-ui and the setup and recovery pieces of linux-release alongside their consumers. Both are required for beta.
+Highdive is an AI agent with a safe toolset. The model is the brain for every request; the code gives it excellent tools and runs them fast and safely through one action-safety executor. Each change extends the same text-to-action path.
 
 | # | Change | Acceptance focus |
 |---|---|---|
-| 1 | walking-skeleton | Focused GNOME scroll, paced release CI, timeline and native inference on SandyBridge |
+| 1 | walking-skeleton | Focused GNOME scroll as the first reflex, paced release CI, timeline and native inference on SandyBridge |
 | 2 | linux-desktop-io | Probe GNOME/KDE Wayland and X11 capabilities, verify capture and input across displays and apps |
 | 3 | action-safety | Gate every effect, test hostile screens, stop independently and fail closed on lost supervision |
-| 4 | voice-input | Local English and Arabic, push-to-talk, model recommendation and diverse speaker tests |
-| 5 | instant-commands | Hybrid routing for ~80 built-ins, measured abstention and approved aliases |
-| 6 | screen-understanding | Accessible names, numbered targets and scoped visual fallback |
-| 7 | agent-loop | Optional ChatGPT plan or BYOK, verified streamed actions, 30-task comparison and spend cap |
+| 4 | agent-loop | The agent and its tool catalogue: engines, streamed verified actions, 30-task comparison and spend cap |
+| 5 | screen-understanding | Accessible names, element ids, read text and scoped visual fallback as agent tools |
+| 6 | jarvis-ui | Accessible bar, target preview, consent and stop controls, settings |
+| 7 | linux-release | Install, wizard, signed updates and published Linux matrix |
+
+Parallel tracks, built alongside the rows above:
+- voice-input: push-to-talk and local English and Arabic speech-to-text. It feeds final text to the agent.
+- reflexes: the tiny offline set (stop, cancel, pause, and optionally scroll, volume and play/pause). Everything else goes to the agent.
 
 ## Public beta cut line
 
-Ship only after the above gates, accessible UI, local-only wizard, signed recovery and published Linux matrix pass. Voice and built-ins require no account. Publish measured coverage and unsupported combinations.
+Ship only after the above gates, accessible UI, setup wizard, signed recovery and published Linux matrix pass. Reflexes and speech-to-text need no account or network. Every other request needs an enabled engine (the user's Codex by default, or BYOK) and consent before anything is shared. Publish the 30-task results and unsupported combinations.
 
-## After beta
+## Later
 
-- skill-memory adds opt-in local workflow replay.
+- skill-memory: opt-in local reuse of successful tool sequences as a speed-up.
 - agent-loop adds realtime engines including Gemini Live under the same sharing policy.
 - jarvis-ui adds elaborate orb animation and adaptive effects.
-- Follow with wlroots support in v1.1 and Windows and macOS in v2. Any future MCP server for external clients must use the same execution policy.
+- wlroots support in v1.1 and Windows and macOS in v2. Any future MCP server for external clients must use the same execution policy.

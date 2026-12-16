@@ -56,5 +56,5 @@ The assistant SHALL NOT write screen images, audio or transcripts to disk unless
 Doctor SHALL check microphone, portal, accessibility, models, GPU and engine and distinguish disabled optional features from errors.
 
 #### Scenario: Local install
-- **WHEN** the planner is disabled and the microphone is missing
-- **THEN** doctor reports the planner as disabled and provides a microphone fix
+- **WHEN** no engine is enabled and the microphone is missing
+- **THEN** doctor reports the engine as disabled and provides a microphone fix

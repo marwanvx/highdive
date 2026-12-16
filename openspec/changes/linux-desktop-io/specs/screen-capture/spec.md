@@ -21,7 +21,7 @@ The assistant SHALL probe RemoteDesktop v2 persistence on Wayland and offer re-a
 The assistant SHALL provide a frame no older than 100 ms or refuse when an action or model request asks for one.
 
 #### Scenario: Action start
-- **WHEN** the planner requests the screen right before a click
+- **WHEN** the agent requests the screen right before a click
 - **THEN** the frame returned was captured within the last 100 ms
 
 ### Requirement: Own overlay excluded
