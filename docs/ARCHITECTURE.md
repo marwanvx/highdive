@@ -105,3 +105,23 @@ do not count as voice requests. Same-user producers can send
 `{"command":"record","timeline":[["end_of_speech",0],["transcript_final",2500000]]}`.
 The daemon accepts ordered stage names and monotonic nanosecond offsets only,
 retains the latest 100 in memory and returns `{"timeline":null}` before the first.
+
+## Replay benchmark
+
+Run `highdive bench` or `highdive bench replay` from any directory. The binary
+embeds the six English WAVs. It needs no microphone, desktop session, daemon
+or network. If the daemon is running, replay publishes each completed timeline
+after measuring it. Use `highdive timing` to inspect the last one.
+
+With the local English Moonshine library and model, replay scores normalized
+transcripts. Without them, the speech gate still processes each WAV and
+replays a recorded Moonshine final per detected utterance. This mode reports
+transcription accuracy as unavailable. Both modes score one final per clip
+and the exact fake desktop action sequence. Only scroll commands have a
+route in this harness, so five clips should produce no action.
+
+Replay runs unpaced. The origin is the producer's last voiced frame.
+Stage durations measure time since the preceding stamp, elapsed times since
+the origin. The table shows medians and nearest-rank p90 over observed
+samples only. Compare like decoder modes. These timings exclude playback
+pacing and do not predict live microphone latency.

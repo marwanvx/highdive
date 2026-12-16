@@ -33,6 +33,8 @@ fn main() -> ExitCode {
     }
     let args: Vec<_> = env::args_os().skip(1).collect();
     let result: highdive_voice::Result<()> = match args.as_slice() {
+        [cmd] if cmd == "bench" => highdive_bench::run(),
+        [cmd, mode] if cmd == "bench" && mode == "replay" => highdive_bench::run(),
         #[cfg(target_os = "linux")]
         [cmd] if cmd == "timing" => highdive_core::timing().map_err(Into::into),
         [debug, cmd] if debug == "debug" && cmd == "listen" => highdive_voice::English::load()
@@ -52,7 +54,9 @@ fn main() -> ExitCode {
             } else {
                 ""
             };
-            eprintln!("Usage: highdive --version | {linux}debug transcribe <wav> | debug listen");
+            eprintln!(
+                "Usage: highdive --version | bench [replay] | {linux}debug transcribe <wav> | debug listen"
+            );
             return ExitCode::from(2);
         }
     };

@@ -218,3 +218,44 @@ fn timing_reads_last_valid_request_without_recording_queries() {
         assert!(!report.contains("capture"));
     }
 }
+
+#[test]
+fn headless_replay_publishes_last_request() {
+    let home = tempfile::tempdir().unwrap();
+    let _daemon = start(&home);
+    let run = |cmd| {
+        let output = Command::new(env!("CARGO_BIN_EXE_highdive"))
+            .arg(cmd)
+            .env_clear()
+            .env("HOME", home.path())
+            .env("XDG_RUNTIME_DIR", home.path())
+            .current_dir(home.path())
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{:?}", output.stderr);
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let report = run("bench");
+    for label in [
+        "CPU:",
+        "cores:",
+        "AVX2:",
+        "median ms",
+        "p90 ms",
+        "recorded transcripts",
+        "gate + action accuracy: 6/6",
+        "first_action",
+    ] {
+        assert!(report.contains(label), "{report}");
+    }
+    let timing = run("timing");
+    for stage in [
+        "end_of_speech",
+        "transcript_final",
+        "route_decision",
+        "verification",
+    ] {
+        assert!(timing.contains(stage), "{timing}");
+    }
+    assert!(!timing.contains("first_action"));
+}

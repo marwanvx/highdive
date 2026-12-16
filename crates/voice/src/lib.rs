@@ -49,6 +49,8 @@ impl Gate {
 }
 
 pub struct Final {
+    /// Producer clock at the last voiced frame, before the pause and decoder backlog.
+    pub speech_end: Instant,
     pub text: String,
     /// Wall time from the last frame delivered to the recognizer through final decode.
     pub latency: Duration,
@@ -60,6 +62,7 @@ enum Mode {
 }
 
 struct Packet {
+    speech_end: Instant,
     frame: Frame,
     quiet: usize,
 }
@@ -70,12 +73,17 @@ fn produce(
 ) -> Result<()> {
     let mut gate = Gate::default();
     let mut history = VecDeque::new();
+    let mut speech_end = Instant::now();
     for frame in frames {
         let frame = frame?;
         let active = gate.remaining > 0;
         let event = gate.push(frame);
+        if gate.remaining == PAUSE {
+            speech_end = Instant::now();
+        }
         if active {
             send(Packet {
+                speech_end,
                 frame,
                 quiet: PAUSE - gate.remaining,
             })?;
@@ -87,7 +95,11 @@ fn produce(
             }
             if event == Some(Event::Onset) {
                 for frame in history.drain(..) {
-                    send(Packet { frame, quiet: 0 })?;
+                    send(Packet {
+                        speech_end,
+                        frame,
+                        quiet: 0,
+                    })?;
                 }
             }
         }
@@ -139,6 +151,7 @@ impl English {
     ) -> Result<()> {
         let mut packets = rx.into_iter();
         while let Some(Some(first)) = packets.next() {
+            let mut speech_end = first.speech_end;
             let mut stream = self.start()?;
             stream.feed(&first.frame)?;
             let mut count = 1usize;
@@ -146,7 +159,12 @@ impl English {
                 match packets.next() {
                     None => return Ok(()),
                     Some(None) => break,
-                    Some(Some(Packet { frame, quiet })) => {
+                    Some(Some(Packet {
+                        frame,
+                        quiet,
+                        speech_end: end,
+                    })) => {
+                        speech_end = end;
                         stream.feed(&frame)?;
                         if quiet == PAUSE {
                             break;
@@ -165,6 +183,7 @@ impl English {
             let text = stream.finish()?;
             if !text.is_empty() {
                 emit(Final {
+                    speech_end,
                     text,
                     latency: start.elapsed(),
                 });
@@ -175,25 +194,71 @@ impl English {
 
     /// Replay mono 16 kHz PCM16 through the live gate, flushing at EOF.
     pub fn transcribe(&mut self, path: &Path) -> Result<Vec<Final>> {
-        let mut wav = hound::WavReader::open(path)?;
-        validate_format(wav.spec())?;
-        let audio = wav
-            .samples::<i16>()
-            .collect::<std::result::Result<Vec<_>, _>>()?;
         let mut results = Vec::new();
         self.run(
-            audio.chunks(FRAME_SIZE).map(|samples| {
-                let mut frame = [0.; FRAME_SIZE];
-                for (dst, src) in frame.iter_mut().zip(samples) {
-                    *dst = *src as f32 / 32768.;
-                }
-                Ok(frame)
-            }),
+            wav_frames(std::io::BufReader::new(std::fs::File::open(path)?))?,
             Mode::Offline,
             |result| results.push(result),
         )?;
         Ok(results)
     }
+
+    pub fn installed() -> Result<bool> {
+        let (library, model, _) = moonshine::paths()?;
+        Ok(library.try_exists()? && model.try_exists()?)
+    }
+}
+
+fn wav_frames(reader: impl std::io::Read) -> Result<impl Iterator<Item = Result<Frame>>> {
+    let wav = hound::WavReader::new(reader)?;
+    validate_format(wav.spec())?;
+    let mut samples = wav.into_samples::<i16>();
+    Ok(std::iter::from_fn(move || {
+        let mut frame = [0.; FRAME_SIZE];
+        for (index, dst) in frame.iter_mut().enumerate() {
+            match samples.next() {
+                Some(Ok(sample)) => *dst = sample as f32 / 32768.,
+                Some(Err(err)) => return Some(Err(err.into())),
+                None if index == 0 => return None,
+                None => break,
+            }
+        }
+        Some(Ok(frame))
+    }))
+}
+
+/// Run embedded fixtures through the production gate. Without a local decoder,
+/// deliver the recorded final only when the gate actually emits an utterance.
+pub fn replay_wav(
+    wav: &[u8],
+    engine: Option<&mut English>,
+    recorded: &str,
+    mut emit: impl FnMut(Final) + Send,
+) -> Result<()> {
+    let frames = wav_frames(wav)?;
+    if let Some(engine) = engine {
+        return engine.run(frames, Mode::Offline, emit);
+    }
+    let mut pending = None;
+    let mut finish = |speech_end| {
+        emit(Final {
+            speech_end,
+            text: recorded.into(),
+            latency: Duration::ZERO,
+        })
+    };
+    produce(frames, |packet| {
+        pending = Some(packet.speech_end);
+        if packet.quiet == PAUSE {
+            finish(packet.speech_end);
+            pending = None;
+        }
+        Ok(())
+    })?;
+    if let Some(end) = pending {
+        finish(end);
+    }
+    Ok(())
 }
 
 fn validate_format(spec: hound::WavSpec) -> Result<()> {

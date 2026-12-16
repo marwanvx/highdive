@@ -9,6 +9,7 @@ name = "highdive"
 path = "src/main.rs"
 
 [dependencies]
+highdive-bench = { version = "0.1.0", path = "../bench" }
 highdive-core = { version = "0.1.0", path = "../core" }
 highdive-voice = { version = "0.1.0", path = "../voice" }
 
