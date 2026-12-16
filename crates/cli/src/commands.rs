@@ -12,13 +12,17 @@ use std::path::Path;
 enum Route {
     Scroll(highdive_core::commands::Scroll),
     Ignore,
-    /// Nothing runs; the bar asks the user to repeat. Empty text: audio was lost.
+    /// Nothing runs; the bar shows what was heard and asks the user to repeat.
+    /// Empty text: audio was lost.
     Retry(String),
 }
 
 fn route(result: &Final) -> Route {
     if result.incomplete {
         return Route::Retry(String::new());
+    }
+    if !result.confident {
+        return Route::Retry(result.text.clone());
     }
     scroll(&result.text).map_or(Route::Ignore, Route::Scroll)
 }
@@ -95,6 +99,7 @@ pub fn run(path: Option<&Path>) -> Result<()> {
 mod tests {
     use super::*;
     use highdive_core::commands::Scroll;
+    use highdive_voice::Recognizer;
     use std::time::{Duration, Instant};
 
     fn heard(text: &str, incomplete: bool) -> Final {
@@ -102,6 +107,7 @@ mod tests {
             speech_end: Instant::now(),
             text: text.into(),
             incomplete,
+            confident: true,
             latency: Duration::ZERO,
         }
     }
@@ -116,10 +122,69 @@ mod tests {
     }
 
     #[test]
+    fn doubtful_text_is_shown_not_run_even_if_it_is_a_command() {
+        let mut result = heard("scroll down", false);
+        result.confident = false;
+        assert_eq!(route(&result), Route::Retry("scroll down".into()));
+    }
+
+    #[test]
     fn lost_audio_never_acts_even_if_the_text_looks_like_a_command() {
         assert_eq!(
             route(&heard("scroll down", true)),
             Route::Retry(String::new())
         );
+    }
+
+    /// `scroll down` played backwards over noise: whatever the model makes of it, no action.
+    fn garbled(wav: &[u8]) -> Vec<u8> {
+        let mut samples: Vec<i16> = hound::WavReader::new(wav)
+            .unwrap()
+            .into_samples::<i16>()
+            .map(|s| s.unwrap())
+            .collect();
+        samples.reverse();
+        let mut seed = 7u32;
+        for s in &mut samples {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            *s = s.saturating_add(((seed >> 16) as i16) / 6);
+        }
+        let mut out = std::io::Cursor::new(Vec::new());
+        let spec = hound::WavSpec {
+            channels: 1,
+            sample_rate: 16000,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        };
+        let mut writer = hound::WavWriter::new(&mut out, spec).unwrap();
+        for s in samples {
+            writer.write_sample(s).unwrap();
+        }
+        writer.finalize().unwrap();
+        out.into_inner()
+    }
+
+    #[test]
+    fn garbled_clip_through_the_real_model_runs_nothing() {
+        if !Recognizer::has_model(false, "tiny").unwrap() {
+            eprintln!("skipping garbled clip: Moonshine tiny is not installed");
+            return;
+        }
+        let wav = garbled(include_bytes!("../../voice/tests/fixtures/en0.wav"));
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("garbled.wav");
+        std::fs::write(&path, wav).unwrap();
+        let mut engine = Recognizer::with_model("en", "tiny").unwrap();
+        for result in engine.transcribe(&path).unwrap() {
+            eprintln!(
+                "garbled clip heard {:?} confident={}",
+                result.text, result.confident
+            );
+            assert!(
+                !matches!(route(&result), Route::Scroll(_)),
+                "{:?}",
+                result.text
+            );
+        }
     }
 }

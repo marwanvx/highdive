@@ -329,3 +329,15 @@ fn paced_tail_includes_the_silence_gate() {
     assert_eq!(tails.len(), 1);
     assert!(tails[0] >= Duration::from_millis(336), "{:?}", tails[0]);
 }
+
+#[test]
+fn text_too_slow_for_its_audio_is_not_confident_but_is_kept_for_display() {
+    let (mut engine, _) = fake();
+    let slow = [long_utterance(400), quiet(PAUSE + 2)].concat();
+    let out = finals(&mut engine, slow, false);
+    // "scroll down" over six seconds of speech: shown as heard, never acted on.
+    assert!(out.len() == 1 && !out[0].confident && out[0].text == "scroll down");
+    let (mut engine, _) = fake();
+    let out = finals(&mut engine, utterance(false, false), false);
+    assert!(out[0].confident, "a normal command must pass");
+}

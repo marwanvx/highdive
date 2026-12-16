@@ -1,3 +1,4 @@
+mod confidence;
 mod keyterms;
 mod mic;
 pub mod models;
@@ -61,6 +62,9 @@ pub struct Final {
     /// A dropped frame, xrun, queue overflow or microphone switch hit this
     /// utterance. It may have lost a negation, so the caller asks for a repeat.
     pub incomplete: bool,
+    /// False when the transcript cannot be trusted to act on (see `confidence`).
+    /// The caller shows what was heard and waits for the user to repeat it.
+    pub confident: bool,
     /// Wall time from the last frame delivered to the recognizer through final decode.
     pub latency: Duration,
 }
@@ -77,6 +81,8 @@ struct Packet {
     quiet: usize,
     /// Audio before this packet was lost.
     gap: bool,
+    /// The gate heard speech in this frame.
+    voiced: bool,
 }
 
 /// What the microphone, the talk key or a fixture delivers, in order.
@@ -137,6 +143,7 @@ fn produce(
                             frame: [0.; FRAME_SIZE],
                             quiet: PAUSE,
                             gap: std::mem::take(&mut gap),
+                            voiced: false,
                         })?;
                     }
                 }
@@ -156,7 +163,8 @@ fn produce(
             gate.remaining > 0
         };
         let event = gate.push(frame);
-        if gate.remaining == PAUSE {
+        let voiced = gate.remaining == PAUSE;
+        if voiced {
             speech_end = due.unwrap_or_else(Instant::now);
         }
         if active {
@@ -169,6 +177,7 @@ fn produce(
                     PAUSE - gate.remaining
                 },
                 gap: std::mem::take(&mut gap),
+                voiced,
             })?;
         } else {
             // Retain the consonants preceding a confident onset.
@@ -178,12 +187,14 @@ fn produce(
             }
             if event == Some(Event::Onset) {
                 talking = true;
-                for frame in history.drain(..) {
+                let onset = history.len() - 1;
+                for (index, frame) in history.drain(..).enumerate() {
                     send(Packet {
                         speech_end,
                         frame,
                         quiet: 0,
                         gap: false,
+                        voiced: index == onset,
                     })?;
                 }
             }
@@ -397,6 +408,7 @@ impl Recognizer {
             }
             let mut speech_end = first.speech_end;
             let mut incomplete = first.gap;
+            let mut voiced = FRAME_TIME * u32::from(first.voiced);
             let mut stream = self.primary.begin()?;
             let mut other = self.alternate.as_mut().map(Engine::begin).transpose()?;
             if let Some(s) = &mut other {
@@ -413,8 +425,10 @@ impl Recognizer {
                         quiet,
                         speech_end: end,
                         gap,
+                        voiced: heard,
                     })) => {
                         speech_end = end;
+                        voiced += FRAME_TIME * u32::from(heard);
                         incomplete |= gap;
                         if quiet == PAUSE {
                             if !incomplete {
@@ -464,6 +478,7 @@ impl Recognizer {
                     speech_end,
                     text: String::new(),
                     incomplete: true,
+                    confident: false,
                     latency: Duration::ZERO,
                 })?;
                 continue;
@@ -483,6 +498,7 @@ impl Recognizer {
             if !text.is_empty() {
                 emit(Final {
                     speech_end,
+                    confident: confidence::plausible(&text, voiced),
                     text,
                     incomplete: false,
                     latency: start.elapsed(),
@@ -587,6 +603,7 @@ pub fn replay_wav(
             speech_end,
             text: recorded.into(),
             incomplete: false,
+            confident: true,
             latency: Duration::ZERO,
         })
     };

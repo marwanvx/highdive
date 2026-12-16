@@ -151,6 +151,17 @@ cannot be downloaded. The resume tests use a local server that cuts the connecti
 mid-file. A stalled read times out after 30 s. The English replay test skips if the
 library or model is absent.
 
+Low confidence: Moonshine's C API returns no token probabilities, so `Final.confident`
+is a plausibility check on the transcript (`crates/voice/src/confidence.rs`): at least
+250 ms of gated speech, 2 to 40 letters per second of speech, no word making up more
+than half of four or more, and under one character in five outside letters, digits
+and basic punctuation. A final that fails it is sent as `retry` with the heard text
+("Heard: … say it again") and nothing acts, even if the text is an exact command.
+The check does not catch a fluent hallucination. Reversed "scroll down" over noise
+decoded as "I'm gonna go." with the tiny model and passed. Only an exact command
+match stopped it, so a future planner path needs a real confidence signal before it
+may act on free text.
+
 `highdive setup voice` is the first-run benchmark. It replays the six English clips
 at microphone speed through every installed English model (one unmeasured warm-up
 clip first), then recommends the most accurate model whose p90 from speech end to

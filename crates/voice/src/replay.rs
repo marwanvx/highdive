@@ -25,6 +25,8 @@ fn english_commands() {
         let results = engine.transcribe(path).unwrap();
         assert_eq!(results.len(), 1, "en{i}");
         let gated = &results[0];
+        // Clean speech must never be mistaken for a garble.
+        assert!(gated.confident && !gated.incomplete, "en{i}");
 
         // Measure the full WAV separately because the gate can close before EOF.
         let audio = hound::WavReader::open(path)
@@ -215,6 +217,7 @@ fn bilingual_commands() {
                     .unwrap();
                 assert_eq!(results.len(), 1, "{prefix}{i}");
                 eprintln!("{language}/{prefix}{i} {}", results[0].text);
+                assert!(results[0].confident, "{language}/{prefix}{i}");
                 let got = super::normalize(&results[0].text);
                 score += usize::from(got == *want);
             }
@@ -357,6 +360,7 @@ fn overdue_audio_reaches_one_final_without_partial_work() {
             frame: [n as f32; super::FRAME_SIZE],
             quiet: n.saturating_sub(63),
             gap: false,
+            voiced: false,
         }))
         .unwrap();
     }

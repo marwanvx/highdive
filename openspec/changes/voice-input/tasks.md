@@ -11,7 +11,7 @@
 - [x] 2.2 Model setting (tiny/small/medium EN, tiny AR, Whisper) + backlog-adaptive decoding (skip partial updates when behind); verify under a CPU-load test that no model builds a backlog and finals stay ≤ pause + one decode of the tail. Tested installed models only. Small absent, measured scheduling and gate overhead up to 1.99 ms with keyterms beyond the literal bound (see docs/ARCHITECTURE.md).
 - [x] 2.3 Add keyterms from app names + command phrases; verify the two Egyptian misses ("انزل لتحت", "اقفل التاب ده") now transcribe correctly
 - [x] 2.4 Add model download with resume + checksum and first-run paced benchmark. Verify resume, recommendation and manual override. Resume tested against a local server that drops the connection; no real model was downloaded and the server URL layout is unverified. Only tiny, medium and Arabic have pinned checksums. First run is the explicit `highdive setup voice` command; the daemon does not start it.
-- [ ] 2.5 Add low-confidence "heard: …" path; verify a test where a garbled clip produces no action
+- [x] 2.5 Add low-confidence "heard: …" path; verify a test where a garbled clip produces no action. Moonshine exposes no probabilities, so confidence is a plausibility proxy (speech length, letters per second, loops, symbols). It does not catch a fluent hallucination: reversed `scroll down` decoded as "I'm gonna go." and was stopped only because it is not an exact command.
 - [ ] 2.6 Build the diverse speaker and microphone matrix in the design. Publish WER, command accuracy, supported limits and paced p50/p95 including the full gate
 
 ## 3. Spoken replies

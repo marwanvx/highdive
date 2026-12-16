@@ -14,6 +14,7 @@ highdive-core = { version = "0.1.0", path = "../core" }
 highdive-voice = { version = "0.1.0", path = "../voice" }
 
 [dev-dependencies]
+hound = "3.5.1"
 tempfile = "3.27.0"
 
 [target.'cfg(target_os = "linux")'.dependencies]

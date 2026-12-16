@@ -703,6 +703,7 @@ dependencies = [
  "highdive-core",
  "highdive-desktop",
  "highdive-voice",
+ "hound",
  "tempfile",
  "tokio",
 ]
