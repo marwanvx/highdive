@@ -41,6 +41,11 @@ pub trait Session {
     fn ask(&mut self, request: &str) -> impl Future<Output = io::Result<Outcome>>;
     /// Stop reaches a task that is running.
     fn supervisor(&self) -> Supervisor;
+    /// Whether the session still matches the config (engine, consent, key): one that does not is
+    /// dropped before the next request, which then starts a new one or says why it cannot.
+    fn current(&self) -> bool {
+        true
+    }
     /// The task was stopped, paused or failed: take down what it left on screen.
     fn interrupted(&mut self) -> impl Future<Output = ()> {
         async {}
@@ -58,13 +63,13 @@ impl<E: Engine, D: Desktop> Session for Agent<E, D> {
 
     async fn interrupted(&mut self) {
         self.tools.clear_overlay().await;
+        // A round dropped mid-flight was still sent: count what it used before the session goes.
+        let _ = self.bill(true);
     }
 }
 
 struct Active {
     events: tokio::sync::mpsc::UnboundedSender<TaskEvent>,
-        // A round dropped mid-flight was still sent: count what it used before the session goes.
-        let _ = self.bill(true);
     answers: Arc<AsyncMutex<UnboundedReceiver<Answer>>>,
 }
 
@@ -181,11 +186,6 @@ impl Link {
     }
 }
 
-/// What is about to happen and what it lands on, in words; typed text is never shown.
-fn prompt(preview: &Preview) -> String {
-    let what = match &preview.action().effect {
-        Effect::Input(event) => format!("{event:?}"),
-        Effect::Open(Open::App { name, .. }) => format!("open the app {name}"),
 /// Ready once the task is stopped or paused; neither state is a yes.
 async fn interrupted(supervisor: &Supervisor) {
     while supervisor.state() == State::Running {
@@ -193,17 +193,22 @@ async fn interrupted(supervisor: &Supervisor) {
     }
 }
 
+/// What is about to happen and what it lands on, in words; typed text is never shown.
+fn prompt(preview: &Preview) -> String {
+    let what = match &preview.action().effect {
+        Effect::Input(event) => format!("{event:?}"),
+        Effect::Open(Open::App { name, .. }) => format!("open the app {name}"),
         Effect::Open(Open::Url(url)) => format!("open {url}"),
         Effect::Open(Open::Program(path)) => format!("open the program {path}"),
         Effect::Open(Open::File(path)) => format!("open the file {path}"),
         Effect::Open(Open::Folder(path)) => format!("open the folder {path}"),
         Effect::Control(control) => format!("{control:?}"),
+        Effect::ClipboardRead => "read the clipboard".into(),
         Effect::Commit {
             operation,
             destination,
             ..
         } => format!("{operation:?} to {destination}"),
-        Effect::ClipboardRead => "read the clipboard".into(),
         _ => "an action".into(),
     };
     let context = preview.context();
@@ -292,6 +297,10 @@ where
             events: events.clone(),
             answers: Arc::new(AsyncMutex::new(answers)),
         });
+        // Config read per request: a session whose engine or consent changed is dropped unused.
+        if session.as_ref().is_some_and(|s| !s.current()) {
+            session = None;
+        }
         if session.is_none() {
             let made = tokio::select! {
                 made = make(link.clone()) => made,

@@ -523,6 +523,78 @@ async fn a_stop_from_a_task_on_the_same_runtime_ends_a_pending_approval() {
     within_budget(started.elapsed());
 }
 
+/// A session whose config can be switched off, like `codex_consent` in config.toml.
+struct Switched {
+    allowed: Arc<std::sync::atomic::AtomicBool>,
+    asked: Arc<AtomicUsize>,
+    supervisor: Supervisor,
+}
+
+impl Session for Switched {
+    async fn ask(&mut self, _: &str) -> io::Result<Outcome> {
+        self.asked.fetch_add(1, Ordering::SeqCst);
+        Ok(Outcome::Said("hello".into()))
+    }
+
+    fn supervisor(&self) -> Supervisor {
+        self.supervisor.clone()
+    }
+
+    fn current(&self) -> bool {
+        self.allowed.load(Ordering::SeqCst)
+    }
+}
+
+#[tokio::test]
+async fn consent_withdrawn_after_the_first_task_sends_nothing_for_the_second() {
+    use std::sync::atomic::AtomicBool;
+    let dir = tempfile::tempdir().unwrap();
+    let (path, root) = (dir.path().join("control.sock"), dir.path().to_owned());
+    let (allowed, asked) = (
+        Arc::new(AtomicBool::new(true)),
+        Arc::new(AtomicUsize::new(0)),
+    );
+    let (flag, count) = (allowed.clone(), asked.clone());
+    let worker = worker(move |link: Link| {
+        let (flag, count, supervisor) = (flag.clone(), count.clone(), link.supervisor.clone());
+        async move {
+            if !flag.load(Ordering::SeqCst) {
+                return Err("set codex_consent = true to let highdive use your Codex".to_string());
+            }
+            Ok(Switched {
+                allowed: flag,
+                asked: count,
+                supervisor,
+            })
+        }
+    });
+    std::thread::spawn(move || run_in(&root, worker).unwrap());
+    for _ in 0..200 {
+        if path.exists() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    let (_, end, _) = ask(&path, "hi", true).await;
+    assert_eq!(end.kind, EndKind::Said);
+    allowed.store(false, Ordering::SeqCst);
+    let (_, end, _) = ask(&path, "hi again", true).await;
+    assert_eq!(end.kind, EndKind::Failed);
+    assert!(end.text.contains("codex_consent"), "{}", end.text);
+    assert_eq!(
+        asked.load(Ordering::SeqCst),
+        1,
+        "the second task sent nothing"
+    );
+    allowed.store(true, Ordering::SeqCst);
+    let (_, end, _) = ask(&path, "back", true).await;
+    assert_eq!(
+        end.kind,
+        EndKind::Said,
+        "consent back, a new session starts"
+    );
+}
+
 #[tokio::test]
 async fn a_daemon_that_cannot_start_the_engine_says_why_instead_of_hanging() {
     let (_dir, path, _) = daemon(vec![], true);
