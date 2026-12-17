@@ -4,7 +4,7 @@
 
 - [x] 1.1 Define turn-based engines and the tool registry with fixed schemas. Reject inherited shell, MCP, free-form command and unknown calls in fake-engine tests
 - [x] 1.2 Implement the Codex app-server route (consent, warm thread, shell/MCP/file-write/web disabled, only catalogue tools); verify a test that a thread cannot run a shell command
-- [ ] 1.2b Consented live smoke on the owner's Codex: one image turn with a catalogue tool call (`model/list` handshake verified; the turn waits for Codex credits)
+- [x] 1.2b Consented live smoke on the owner's Codex: one image turn with a catalogue tool call (`live_codex_denies_send`, fake desktop, Send denied, turn ends with `done`)
 - [ ] 1.2a Later, owner step: request a client ID for Sign in with ChatGPT; then implement Responses plan access for users without Codex (per-host identity, denied consent, revocation, isolated credentials)
 - [ ] 1.3 Implement key-based engines (OpenAI API, Claude, Gemini, OpenAI-compatible); verify recorded-response tests for each
 

@@ -43,6 +43,8 @@ pub struct Host<D> {
     rounds: usize,
     used: usize,
     limited: bool,
+    #[cfg(test)]
+    first_call: Option<std::time::Instant>,
 }
 
 impl<D: Desktop> Host<D> {
@@ -52,6 +54,8 @@ impl<D: Desktop> Host<D> {
             rounds: DEFAULT_ROUNDS,
             used: 0,
             limited: false,
+            #[cfg(test)]
+            first_call: None,
         }
     }
 
@@ -101,6 +105,8 @@ impl<D: Desktop> ToolHost for Host<D> {
     }
 
     async fn call(&mut self, name: &str, args: Value) -> ToolOutput {
+        #[cfg(test)]
+        self.first_call.get_or_insert_with(std::time::Instant::now);
         let refuse = |why: &str| encode(ToolResult::failed("", why.into()));
         if self.tools.has_ended() {
             return refuse("the task already ended; stop calling tools");

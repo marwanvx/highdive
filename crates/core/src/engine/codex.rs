@@ -98,6 +98,41 @@ impl Codex<ChildStdout, ChildStdin> {
         codex.start(tools, instructions).await
     }
 
+    /// Only the agent's opt-in fixture test may use environment consent.
+    #[cfg(feature = "live-codex-test")]
+    pub async fn live_smoke(
+        tools: &[ToolSpec],
+        instructions: &str,
+    ) -> Result<(Self, String), EngineError> {
+        if std::env::var("HIGHDIVE_LIVE_CODEX").as_deref() != Ok("1") {
+            return Err(EngineError::NoConsent);
+        }
+        let mut codex = Self::launch(&Consent::granted(None)).await?;
+        let models = codex.handshake().await?;
+        let model = "gpt-6-luna";
+        if !models.iter().any(|m| {
+            m["id"] == model
+                && m["hidden"] != true
+                && m["inputModalities"]
+                    .as_array()
+                    .is_some_and(|a| a.iter().any(|i| i == "image"))
+        }) {
+            return Err(protocol("gpt-6-luna with image input unavailable"));
+        }
+        let started = codex
+            .start_thread(
+                model,
+                tools,
+                instructions,
+                json!({"model_reasoning_effort":"low"}),
+            )
+            .await?;
+        if started["model"] != model {
+            return Err(protocol("unexpected smoke model"));
+        }
+        Ok((codex, model.into()))
+    }
+
     async fn launch(consent: &Consent) -> Result<Self, EngineError> {
         let mut child = launch::command(consent.codex_path.as_deref())
             .await?
@@ -155,7 +190,12 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Codex<R, W> {
             .await
             .map_err(protocol)?
             .ok_or_else(|| protocol("connection closed"))?;
-        serde_json::from_str(&line).map_err(protocol)
+        let msg: Value = serde_json::from_str(&line).map_err(protocol)?;
+        // Startup can arrive during the handshake, before there is a turn to cancel.
+        if msg["method"] == "mcpServer/startupStatus/updated" {
+            return Err(EngineError::Forbidden("MCP server startup".into()));
+        }
+        Ok(msg)
     }
 
     async fn request(&mut self, method: &str, params: Value) -> Result<Value, EngineError> {
@@ -249,6 +289,19 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Codex<R, W> {
             .or_else(|| models.iter().find(sees))
             .and_then(|m| m["id"].as_str())
             .ok_or_else(|| protocol("no model with image input"))?;
+        self.start_thread(model, tools, instructions, json!({}))
+            .await?;
+        Ok(())
+    }
+
+    async fn start_thread(
+        &mut self,
+        model: &str,
+        tools: &[ToolSpec],
+        instructions: &str,
+        mut config: Value,
+    ) -> Result<Value, EngineError> {
+        config["web_search"] = json!("disabled");
         let dynamic: Vec<Value> = tools
             .iter()
             .map(|t| json!({"type": "function", "name": t.name, "description": t.description, "inputSchema": t.input_schema}))
@@ -264,7 +317,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Codex<R, W> {
                     "sandbox": "read-only",
                     "approvalPolicy": "never",
                     "environments": [],
-                    "config": {"web_search": "disabled"},
+                    "config": config,
                     "baseInstructions": instructions,
                     "dynamicTools": dynamic,
                 }),
@@ -275,7 +328,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Codex<R, W> {
             .ok_or_else(|| protocol("thread/start returned no thread"))?
             .to_owned();
         self.tools = tools.iter().map(|t| t.name.clone()).collect();
-        Ok(())
+        Ok(started)
     }
 
     async fn cancel(&mut self, turn: &str) {
@@ -336,15 +389,15 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Codex<R, W> {
                     return Err(EngineError::Forbidden(method.into()));
                 }
             }
-            ("item/started", None) if ours => {
+            ("item/started" | "item/completed", None) if ours => {
                 let kind = p["item"]["type"].as_str().unwrap_or_default();
                 if !HARMLESS_ITEMS.contains(&kind) {
                     self.cancel(turn).await;
                     return Err(EngineError::Forbidden(kind.into()));
                 }
-            }
-            ("item/completed", None) if ours && p["item"]["type"] == "agentMessage" => {
-                *reply = p["item"]["text"].as_str().unwrap_or_default().to_owned();
+                if method == "item/completed" && kind == "agentMessage" {
+                    *reply = p["item"]["text"].as_str().unwrap_or_default().to_owned();
+                }
             }
             ("turn/completed", None) if ours => {
                 return match p["turn"]["status"].as_str() {
