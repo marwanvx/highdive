@@ -8,20 +8,21 @@ the fixed tool catalogue (JSON schemas, validated calls), the turn-based engine 
 tools that run through the action-safety executor. Pointer and scroll tools take pixels of the last
 screenshot; the backend maps them with the per-stream transform and refuses a point whose frame is
 stale. Every effect (including `Observe` for screenshots) gets its own executor, and the desktop
-supplies what each input lands on (`Context`: element role and name, window, dialog text). Input is
-reversible unless `core/src/risk.rs` finds it commits (commit-named button, Enter or Ctrl+Enter in a
-message field, Delete in a file manager, a click in a discard dialog, any commit key on an unknown
-target), which asks the trusted approval callback with that context bound into the approval; password
-and card fields are handed back. `stream::run_turn` runs each call as soon as its argument object closes
+supplies what each input lands on (`Context`: element role and name, window, dialog text). See [Action approvals](SAFETY.md) for the full policy.
+The daemon loads `approvals` for each task. A risky effect uses the same bound preview in both
+modes. Full access emits a `risky` task event and allows time for Stop before rechecking focus.
+Password and card fields are handed back. `stream::run_turn` runs each call as soon as its argument object closes
 (or the model starts the next call), in the order written, while the engine is still sending; one
 failed or refused call skips the rest of the turn, and a dropped connection never runs a half-written
-call. `elements` lists the focused window's controls by number; `click`, `move`, `scroll` and `type_text` accept that number instead of a point and re-read the map first, so an id from before a change is refused until the model lists the elements (or takes a numbered screenshot) again. The element's role and name from the accessibility tree go to the executor as the input's `Context`, so a "Send" or "إرسال" button asks for confirmation and a password or card field is handed back. `open_app`, `open_url`, `open_file` and `open_folder` resolve the model's words first (installed desktop entries by name, id, other-language name or keyword; a lone word with no app becomes `https://word.com`; URLs need a scheme and no spaces; files must exist and be absolute), then the executor classifies the resolved `Effect::Open`: apps, folders, plain files and http, https and mailto addresses are reversible inside the task and start with no prompt, while any other URL scheme (`steam:`, `apt:`, `file:`, custom handlers) and any file that can run code (executable bit, script or installer extension, `.desktop`, AppImage, `#!` first line; `Open::Program`) ask first. Only that authorization starts `gio launch` or `xdg-open` with one argument. `switch_window` takes an app or title, picks the most recently used match among the windows the Shell extension (or X11 window manager) lists, and returns app names only when nothing matches. `volume` and `media` resolve to `Effect::Control` and run `wpctl` or an MPRIS call with fixed arguments; the answer is read back (level, mute, play state). `wait_for_change` polls the window every 100 ms, compares the region (at least one pixel in a thousand moved) and sends a frame only when it changed, stamped with seconds waited and seconds into the task. Run the real-input check with
+call. `elements` lists the focused window's controls by number; `click`, `move`, `scroll` and `type_text` accept that number instead of a point and re-read the map first, so an id from before a change is refused until the model lists the elements (or takes a numbered screenshot) again. The element's role and name from the accessibility tree go to the executor as the input's `Context`, so a "Send" or "إرسال" button asks for confirmation and a password or card field is handed back. `open_app`, `open_url`, `open_file` and `open_folder` resolve the model's words first (installed desktop entries by name, id, other-language name or keyword; a lone word with no app becomes `https://word.com`; URLs need a scheme and no spaces; files must exist and be absolute), then the executor classifies the resolved `Effect::Open`: ordinary handlers run directly, local file URLs use file classification, and code or installer targets require approval by default. Only that authorization starts `gio launch` or `xdg-open` with one argument. `switch_window` takes an app or title, picks the most recently used match among the windows the Shell extension (or X11 window manager) lists, and returns app names only when nothing matches. `volume` and `media` resolve to `Effect::Control` and run `wpctl` or an MPRIS call with fixed arguments; the answer is read back (level, mute, play state). `wait_for_change` polls the window every 100 ms, compares the region (at least one pixel in a thousand moved) and sends a frame only when it changed, stamped with seconds waited and seconds into the task. Run the real-input check with
 `xvfb-run -a env XDG_SESSION_TYPE=x11 HIGHDIVE_TEST_XVFB=1 cargo test -p highdive-agent --test x11 -- --ignored` (the tests take turns on the one pointer).
 
 ## Dependencies
 
 | Dependency | Version | Why | Alternative |
 |---|---|---|---|
+| xclip | 0.13 | X11 clipboard text and target formats | native X11 selection owner |
+| wl-clipboard | 2.2.1 | Wayland clipboard text and MIME types | native Wayland data device |
 | highdive-core (workspace) | 0.1.0 | Require a single-use authorization at the desktop boundary | Separate safety crate |
 | Rust standard library | 1.100.1 | CLI arguments, scoped decoder thread and bounded audio queue | clap if the CLI grows |
 | tokio | 1.54.2 | Linux daemon loop, signals, bounded focus queries, the `codex app-server` child process and app/URL launches | async-std |
@@ -81,6 +82,7 @@ codex_path = "" # empty: PATH, ~/.local/bin, ~/.nvm/versions/node/*/bin, /usr/lo
 stop_hotkey = "Ctrl+Alt+Esc" # non-empty
 diagnostics = false
 speed = "faster" # faster or smarter: Codex reasoning effort low or high per turn
+approvals = "dangerous" # never skips the confirmation with a stoppable announcement
 pointer_speed = "instant" # instant, fast (200 ms), normal (600 ms) or slow (1.5 s): how the pointer travels to a target
 daily_spend_cap_usd = 0 # integer US cents, minimum 0
 double_escape_ms = 600 # two Escape presses this close stop the agent; 0 turns it off
@@ -190,7 +192,7 @@ words, because a boost cannot be shown safe without speaker data (agent not hear
 
 ## Confirmation on the bar
 
-When the executor needs the user (a commit-like input, an open, a control) the worker numbers the prompt (`Link`, ids start at 1 and
+When the executor needs the user (a commit-like input or code launch) the worker numbers the prompt (`Link`, ids start at 1 and
 never repeat in a daemon) and sends `{"event":"approve","text":...,"id":N}` to the asking client; `text` is the action and what it lands
 on in words (`prompt()`: the key chord or click, the element's role and name, the window's app and title; for an open, the resolved app,
 URL, file or folder; typed text is never shown). The daemon registers that one open prompt and broadcasts
@@ -646,8 +648,8 @@ The agent side: the `annotate` tool (`shape` circle, arrow, highlight or text; a
 `seconds` 1 to 60, default 8) becomes `Effect::Display(Display::Annotate)`, reversible and not an input: it passes the executor like every effect (a stopped or paused task is refused, a stale id is
 refused like for a click), then `Desktop::annotate` takes the `Authorized` token. Any later call that acts (pointer, keys, scroll, open, switch, clipboard write, volume, media) takes the drawing down first, looking does not,
 and a stopped, paused or failed task clears it (`Session::interrupted`); a finished task leaves it until its lifetime ends, so a teaching arrow stays readable. **Teach-me mode** (`teach_me = true` in
-config.toml, read before every request, unreadable means on) is enforced by `Executor::teach_me`: only `Observe` and `Display` effects run, every input, scroll, open, control and commit is denied whatever asked for it, and the tool result tells the model to show instead.
-The catalogue still lists every tool in teach-me mode (the model learns from the refusal). `clipboard_write` is not implemented yet, so there is nothing to refuse.
+config.toml, read before every request, unreadable means on) is enforced by `Executor::teach_me`: only `Observe`, `ClipboardRead` and `Display` effects run, every input, scroll, open, control and commit is denied whatever asked for it, and the tool result tells the model to show instead.
+The catalogue still lists every tool in teach-me mode (the model learns from the refusal). `clipboard_write` is refused even with full access.
 
 **Subtitles.** The bar shows the agent's replies (status lines: the call, the question, the `done` summary) in the style kept in config.toml: `subtitle_color` and `subtitle_background`
 (`#rrggbb`, default `#f5f8ff` on `#161c26`) and `subtitle_size` (14 to 48 px, default 17); `config` refuses a file whose pair has a WCAG contrast under 4.5. The `set_subtitle_style` tool

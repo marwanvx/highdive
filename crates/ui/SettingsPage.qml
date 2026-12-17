@@ -16,7 +16,7 @@ Window {
     // Placeholders until the first read, which is the config.toml defaults.
     property var config: ({
         engine: "codex", speed: "faster", codex_consent: false, pointer_speed: "instant",
-        voice_activation: "push-to-talk", language: "auto", voice_model: "medium", teach_me: false, spoken_replies: true,
+        voice_activation: "push-to-talk", language: "auto", voice_model: "medium", teach_me: false, approvals: "dangerous", spoken_replies: true,
         daily_spend_cap_usd: 0, subtitle_color: "#f5f8ff", subtitle_background: "#161c26", subtitle_size: 17
     })
     property var tiers: []
@@ -253,6 +253,20 @@ Window {
                     value: String(page.config.teach_me)
                     options: page.labelled([["false", qsTr("Off")], ["true", qsTr("On")]])
                     onPicked: function(id) { page.apply({ teach_me: id }) }
+                }
+            }
+
+            SettingRow {
+                width: body.width
+                title: qsTr("Approvals")
+                hint: qsTr("Full access lets the agent send messages, delete files and pay without asking.")
+                Choice {
+                    value: page.config.approvals
+                    options: page.labelled([
+                        ["dangerous", qsTr("Ask before risky actions")],
+                        ["never", qsTr("Full access: never ask")]
+                    ])
+                    onPicked: function(id) { page.apply({ approvals: id }) }
                 }
             }
 

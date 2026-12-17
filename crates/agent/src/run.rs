@@ -163,6 +163,8 @@ pub struct Tools<D> {
     style: StyleStore,
     /// Teach-me mode: the executor refuses every effect except looking and drawing.
     teach_me: bool,
+    approvals: highdive_core::Approvals,
+    announce: Box<dyn FnMut(&Preview) + Send>,
     /// Something of ours is on the overlay, to take down at the next action.
     drawn: bool,
     /// How long a pointer move takes to travel (config `pointer_speed`); zero jumps.
@@ -185,6 +187,8 @@ impl<D: Desktop> Tools<D> {
             observer: None,
             style: Box::new(highdive_core::change_subtitle_style),
             teach_me: false,
+            approvals: highdive_core::Approvals::default(),
+            announce: Box::new(|_| {}),
             drawn: false,
             glide: Duration::ZERO,
             pointer: None,
@@ -197,6 +201,18 @@ impl<D: Desktop> Tools<D> {
         store: impl FnMut(&StylePatch) -> io::Result<SubtitleStyle> + Send + 'static,
     ) -> Self {
         self.style = Box::new(store);
+        self
+    }
+
+    pub fn set_approvals(&mut self, mode: highdive_core::Approvals) {
+        self.approvals = mode;
+    }
+
+    pub(crate) fn with_announcement(
+        mut self,
+        announce: impl FnMut(&Preview) + Send + 'static,
+    ) -> Self {
+        self.announce = Box::new(announce);
         self
     }
 
@@ -302,8 +318,11 @@ impl<D: Desktop> Tools<D> {
             target: target.clone(),
             effect: effect.clone(),
         };
-        let teach_refusal =
-            self.teach_me && !matches!(effect, Effect::Observe | Effect::Display(_));
+        let teach_refusal = self.teach_me
+            && !matches!(
+                effect,
+                Effect::Observe | Effect::ClipboardRead | Effect::Display(_)
+            );
         let mut executor = Executor::new(target, effect).teach_me(self.teach_me);
         let state = self.supervisor.state();
         if state != State::Running {
@@ -312,13 +331,47 @@ impl<D: Desktop> Tools<D> {
         match executor.execute_in(action.clone(), context.clone(), |a| a) {
             Ok(a) => Ok(a),
             Err(Blocked::Confirm(preview)) => {
-                if !(self.approve)(&preview) {
+                if self.approvals == highdive_core::Approvals::Never {
+                    (self.announce)(&preview);
+                    tokio::select! {
+                        _ = self.supervisor.stopped() => return Err("stopped by the user".into()),
+                        _ = tokio::time::sleep(Duration::from_secs(1)) => {}
+                    }
+                } else if !(self.approve)(&preview) {
                     return Err("the user did not approve this action".into());
                 }
                 // The approval dialog may itself have taken focus.
                 let mut current = context;
                 if matches!(action.effect, Effect::Input(_)) {
-                    current.window = self.desktop.context(None).await.window;
+                    let at = (action.target == Target::Pointer)
+                        .then_some(self.pointer)
+                        .flatten();
+                    let fresh = self.desktop.input_context(at).await;
+                    current = fresh;
+                    // A named control may only be available in the element map. Recheck
+                    // its identity at the pointer instead of reusing a vanished label.
+                    if current.element.is_none()
+                        && let Some((x, y)) = at
+                    {
+                        let items = self.desktop.elements().await.unwrap_or_default();
+                        current.element = items
+                            .into_iter()
+                            .filter(|e| {
+                                let r = e.rect;
+                                x >= f64::from(r.x)
+                                    && y >= f64::from(r.y)
+                                    && x < f64::from(r.x) + f64::from(r.width)
+                                    && y < f64::from(r.y) + f64::from(r.height)
+                            })
+                            .min_by_key(|e| i64::from(e.rect.width) * i64::from(e.rect.height))
+                            .map(|e| RiskElement {
+                                role: e.role.into(),
+                                name: e.name,
+                            });
+                    }
+                }
+                if self.supervisor.state() != State::Running {
+                    executor.pause();
                 }
                 executor.approve(preview);
                 executor
@@ -362,8 +415,7 @@ impl<D: Desktop> Tools<D> {
         self.input_on(target, event, at, None).await
     }
 
-    /// Like `input` when the model named an element: its role and name replace what the desktop
-    /// could tell about the target, because the accessibility tree is what the policy trusts.
+    /// The refreshed element map supplies a fallback when a direct AT-SPI lookup misses.
     async fn input_on(
         &mut self,
         target: Target,
@@ -371,8 +423,18 @@ impl<D: Desktop> Tools<D> {
         at: Option<(f64, f64)>,
         on: Option<RiskElement>,
     ) -> Result<(), String> {
-        let mut context = self.desktop.context(at).await;
-        if on.is_some() {
+        let mut context = if matches!(
+            event,
+            InputEvent::Click(_)
+                | InputEvent::DoubleClick(_)
+                | InputEvent::Chord(_)
+                | InputEvent::Text(_)
+        ) {
+            self.desktop.input_context(at).await
+        } else {
+            self.desktop.context(at).await
+        };
+        if context.element.is_none() {
             context.element = on;
         }
         let authorized = self.gate(target, Effect::Input(event), context).await?;
@@ -1207,7 +1269,25 @@ impl<D: Desktop> Tools<D> {
                 let limit = timeout_ms.map_or(DEFAULT_WAIT, |ms| Duration::from_millis(ms.into()));
                 self.wait(region, limit).await
             }
-            _ => Err("not available yet".into()),
+            Call::ClipboardRead {} | Call::ClipboardWrite { .. } => {
+                let effect = if let Call::ClipboardWrite { text, sensitive } = call {
+                    Effect::ClipboardWrite(Text {
+                        text,
+                        sensitive: sensitive.unwrap_or(false),
+                    })
+                } else {
+                    Effect::ClipboardRead
+                };
+                let auth = self
+                    .gate(Target::Focused, effect, Context::default())
+                    .await?;
+                let answer = self
+                    .desktop
+                    .clipboard(auth)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                said(&answer)
+            }
         }
     }
 }

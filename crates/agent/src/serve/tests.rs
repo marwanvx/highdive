@@ -41,8 +41,26 @@ fn done() -> RawCall {
 
 /// A daemon in a private directory whose worker runs the script. The thread ends with the process.
 fn daemon(rounds: Vec<Vec<RawCall>>, broken: bool) -> (tempfile::TempDir, PathBuf, Shared) {
+    daemon_mode(rounds, broken, highdive_core::Approvals::Dangerous)
+}
+
+fn daemon_mode(
+    rounds: Vec<Vec<RawCall>>,
+    broken: bool,
+    mode: highdive_core::Approvals,
+) -> (tempfile::TempDir, PathBuf, Shared) {
     let dir = tempfile::tempdir().unwrap();
     let (fake, shared) = desktop();
+    if rounds
+        .iter()
+        .flatten()
+        .any(|call| call.name == "press_keys")
+    {
+        shared.context.lock().unwrap().element = Some(highdive_core::action::Element {
+            role: "button".into(),
+            name: "Submit".into(),
+        });
+    }
     let (path, root) = (dir.path().join("control.sock"), dir.path().to_owned());
     let mut fake = Some(fake);
     let worker = worker(move |link: Link| {
@@ -52,7 +70,9 @@ fn daemon(rounds: Vec<Vec<RawCall>>, broken: bool) -> (tempfile::TempDir, PathBu
             if broken {
                 return Err("set codex_consent = true to let highdive use your Codex".to_string());
             }
-            Ok(Agent::new(Script(rounds.into()), link.tools(fake)))
+            let mut tools = link.tools(fake);
+            tools.set_approvals(mode);
+            Ok(Agent::new(Script(rounds.into()), tools))
         }
     });
     std::thread::spawn(move || run_in(&root, worker).unwrap());
@@ -85,6 +105,7 @@ fn texts(events: &[TaskEvent]) -> Vec<String> {
     events
         .iter()
         .map(|e| match e {
+            TaskEvent::Risky { text } => format!("risk {text}"),
             TaskEvent::Call { text } => format!("call {text}"),
             TaskEvent::Result { ok, .. } => format!("result {ok}"),
             TaskEvent::Approve { .. } => "approve".into(),
@@ -438,9 +459,17 @@ async fn a_prompt_that_nobody_answers_is_a_no_after_its_wait() {
         effect: Effect::Input(InputEvent::Chord(vec![28])),
     };
     let mut executor = Executor::new(action.target.clone(), action.effect.clone());
-    let Err(Blocked::Confirm(preview)) =
-        executor.execute_in(action, highdive_core::action::Context::focused(1), |a| a)
-    else {
+    let Err(Blocked::Confirm(preview)) = executor.execute_in(
+        action,
+        highdive_core::action::Context {
+            element: Some(highdive_core::action::Element {
+                role: "button".into(),
+                name: "Submit".into(),
+            }),
+            ..highdive_core::action::Context::focused(1)
+        },
+        |a| a,
+    ) else {
         panic!("a chord asks first")
     };
     let started = Instant::now();
@@ -535,4 +564,67 @@ async fn greeting_replies_without_desktop_effects() {
     assert_eq!(end.text, "أيوه، سامعك.");
     assert!(end.success && prompts.is_empty());
     assert!(shared.events.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn full_access_announces_send_records_the_attempt_and_obeys_stop() {
+    for stop in [false, true] {
+        let rounds = vec![
+            vec![
+                call("screenshot", "{}"),
+                call("click", r#"{"at":{"x":100,"y":60}}"#),
+            ],
+            vec![done()],
+        ];
+        let (_dir, path, shared) = daemon_mode(rounds, false, highdive_core::Approvals::Never);
+        shared.context.lock().unwrap().element = Some(highdive_core::action::Element {
+            role: "button".into(),
+            name: "Send".into(),
+        });
+        let mut bar = subscribe(&path).await;
+        let client = tokio::spawn({
+            let path = path.clone();
+            async move { ask(&path, "send it", false).await }
+        });
+        loop {
+            let mut line = String::new();
+            tokio::time::timeout(Duration::from_secs(8), bar.read_line(&mut line))
+                .await
+                .unwrap()
+                .unwrap();
+            match serde_json::from_str::<VoiceEvent>(&line).unwrap() {
+                VoiceEvent::Approval { .. } => panic!("unexpected prompt"),
+                VoiceEvent::Status { text, .. } if text.contains("Sending message") => break,
+                _ => {}
+            }
+        }
+        let clicked = || {
+            shared
+                .events
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|e| matches!(e, InputEvent::Click(_)))
+        };
+        assert!(!clicked());
+        if stop {
+            assert!(halt_at(&path, false).await.unwrap());
+        }
+        let (events, _, prompts) = client.await.unwrap();
+        assert!(prompts.is_empty());
+        assert!(events.iter().any(|e| matches!(e, TaskEvent::Risky { .. })));
+        assert_eq!(clicked(), !stop);
+        let mut socket = BufReader::new(tokio::net::UnixStream::connect(&path).await.unwrap());
+        socket
+            .get_mut()
+            .write_all(b"{\"command\":\"timing\"}\n")
+            .await
+            .unwrap();
+        let mut line = String::new();
+        socket.read_line(&mut line).await.unwrap();
+        assert!(
+            line.contains("risky_action") && !line.contains("Send"),
+            "{line}"
+        );
+    }
 }

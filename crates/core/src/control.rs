@@ -160,14 +160,16 @@ async fn handle(
             Ok(Request::Pause {}) => events.halt(true),
             Ok(Request::Ask { request }) => {
                 events
-                    .task(&mut reader, &mut writer, request, &jobs)
+                    .task(&mut reader, &mut writer, request, &jobs, &history)
                     .await?;
                 continue;
             }
             Ok(Request::Say { text }) => match events.route(&text) {
                 Routed::Reply(reply) => reply,
                 Routed::Request => {
-                    events.task(&mut reader, &mut writer, text, &jobs).await?;
+                    events
+                        .task(&mut reader, &mut writer, text, &jobs, &history)
+                        .await?;
                     continue;
                 }
             },
@@ -449,7 +451,9 @@ impl VoiceBus {
         writer: &mut (impl AsyncWriteExt + Unpin),
         request: String,
         jobs: &mpsc::UnboundedSender<Job>,
+        history: &Mutex<History>,
     ) -> io::Result<()> {
+        let started = std::time::Instant::now();
         let speech = self.speech.as_ref().map(|s| {
             s.interrupt();
             (
@@ -505,6 +509,12 @@ impl VoiceBus {
                         open.take();
                     }
                 }
+                if matches!(event, TaskEvent::Risky { .. }) {
+                    // History carries timing only. Labels stay on the transient task stream.
+                    let mut timer = crate::timeline::RequestTimer::new(started);
+                    timer.mark(crate::timeline::Stage::RiskyAction);
+                    history.lock().unwrap().record(timer.finish());
+                }
                 self.show(&event);
                 use crate::task::EndKind::{Asked, Done, Said};
                 if let TaskEvent::End(e) = &event
@@ -559,7 +569,7 @@ impl VoiceBus {
             {
                 return;
             }
-            TaskEvent::Call { text } => ("working", text.clone()),
+            TaskEvent::Call { text } | TaskEvent::Risky { text } => ("working", text.clone()),
             TaskEvent::Result { .. } => return,
             TaskEvent::Approve { text, .. } => ("question", format!("Allow? {text}")),
             TaskEvent::End(e) => match (e.kind, e.success) {

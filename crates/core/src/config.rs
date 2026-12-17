@@ -33,6 +33,7 @@ pub(crate) struct Config {
     pointer_speed: String,
     /// The agent shows with annotations and never acts: the executor refuses every input, open and control.
     teach_me: bool,
+    approvals: Approvals,
     /// `#rrggbb` text and background of the bar's subtitles, and the text size in pixels.
     subtitle_color: String,
     subtitle_background: String,
@@ -69,6 +70,18 @@ impl Diagnostics {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Approvals {
+    #[default]
+    Dangerous,
+    Never,
+}
+
+pub fn approvals() -> io::Result<Approvals> {
+    Ok(load()?.approvals)
+}
+
 impl Default for Config {
     fn default() -> Self {
         Self {
@@ -88,6 +101,7 @@ impl Default for Config {
             speed: "faster".into(),
             pointer_speed: "instant".into(),
             teach_me: false,
+            approvals: Approvals::default(),
             subtitle_color: SubtitleStyle::default().color,
             subtitle_background: SubtitleStyle::default().background,
             subtitle_size: SubtitleStyle::default().size,
@@ -404,11 +418,27 @@ mod tests {
     }
 
     #[test]
+    fn approvals_are_opt_in_and_invalid_changes_are_atomic() {
+        let home = tempfile::tempdir().unwrap();
+        let read = || load_from(home.path()).unwrap().approvals;
+        assert_eq!(read(), Approvals::Dangerous);
+        let save =
+            |value: &str| change_settings_in(home.path(), &[("approvals".into(), value.into())]);
+        save("never").unwrap();
+        assert!(save("always").is_err());
+        assert_eq!(read(), Approvals::Never);
+        save("dangerous").unwrap();
+        assert_eq!(read(), Approvals::Dangerous);
+    }
+
+    #[test]
     fn missing_file_writes_all_defaults() {
         let home = tempfile::tempdir().unwrap();
         assert_eq!(load_from(home.path()).unwrap(), Config::default());
         let text = fs::read_to_string(home.path().join("highdive/config.toml")).unwrap();
-        assert_eq!(text.parse::<toml::Table>().unwrap().len(), 19);
+        let saved = text.parse::<toml::Table>().unwrap();
+        assert_eq!(saved["approvals"].as_str(), Some("dangerous"));
+        assert_eq!(saved, toml::Table::try_from(Config::default()).unwrap());
         assert!(Config::default().spoken_replies);
         change_settings_in(home.path(), &[("spoken_replies".into(), "false".into())]).unwrap();
         assert!(!load_from(home.path()).unwrap().spoken_replies);
