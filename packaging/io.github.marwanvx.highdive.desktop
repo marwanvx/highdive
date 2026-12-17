@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Highdive
+GenericName=Computer agent
+Comment=Control the computer with speech or text
+Exec=highdive
+Terminal=false
+Categories=Utility;Accessibility;
