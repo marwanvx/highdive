@@ -1,5 +1,10 @@
 //! Local X11 root pixels and Linux evdev keycodes. Dispatch only through the executor.
-use crate::adapters::{Adapter, Button, Capabilities, Capture, Input, InputEvent};
+use crate::{
+    adapters::{Adapter, Button, Capabilities, Capture, Input, InputEvent},
+    coords::{Layout, ModelPoint, Rect, Stream},
+    keymap::{Active, Keymap, Step},
+    text::{Clipboard, type_text},
+};
 use std::{
     fs::File,
     io::{self, Error, ErrorKind},
@@ -7,13 +12,15 @@ use std::{
 };
 use x11rb::{
     connection::Connection,
-    protocol::{shm, xproto::*, xtest},
+    protocol::{randr, shm, xkb, xproto::*, xtest},
     rust_connection::RustConnection,
 };
 
 pub struct X11 {
     conn: RustConnection,
     root: Window,
+    layout: Layout,
+    clipboard: Option<Box<dyn Clipboard + Send>>,
 }
 
 pub struct Frame {
@@ -30,6 +37,12 @@ impl X11 {
         let s = &setup.roots[screen];
         let root = s.root;
         let version = shm::query_version(&conn)
+            .map_err(Error::other)?
+            .reply()
+            .map_err(Error::other)?;
+        // Without RandR 1.5 the whole root is one monitor.
+        let _ = randr::query_version(&conn, 1, 5).map(|c| c.reply());
+        xkb::use_extension(&conn, 1, 0)
             .map_err(Error::other)?
             .reply()
             .map_err(Error::other)?;
@@ -54,7 +67,12 @@ impl X11 {
                 "requires MIT-SHM 1.2 and a 24-bit BGRX root",
             ));
         }
-        Ok(Self { conn, root })
+        Ok(Self {
+            conn,
+            root,
+            layout: Layout::default(),
+            clipboard: None,
+        })
     }
 
     fn geometry(&self) -> io::Result<GetGeometryReply> {
@@ -65,11 +83,191 @@ impl X11 {
             .map_err(Error::other)
     }
 
-    fn send(&self, kind: u8, detail: u8, x: i16, y: i16) -> io::Result<()> {
-        xtest::fake_input(&self.conn, kind, detail, 0, self.root, x, y, 0)
+    /// One stream per RandR 1.5 monitor, or the whole root when there are none. X11 logical units
+    /// are root pixels.
+    fn streams(&self) -> io::Result<Vec<Stream>> {
+        let monitors = randr::get_monitors(&self.conn, self.root, true)
+            .ok()
+            .and_then(|cookie| cookie.reply().ok())
+            .map(|r| r.monitors)
+            .unwrap_or_default();
+        let mut rects: Vec<_> = monitors
+            .iter()
+            .map(|m| (m.x, m.y, m.width, m.height))
+            .collect();
+        if rects.is_empty() {
+            let g = self.geometry()?;
+            rects.push((0, 0, g.width, g.height));
+        }
+        rects
+            .into_iter()
+            .map(|(x, y, w, h)| {
+                let logical = Rect::new(f64::from(x), f64::from(y), f64::from(w), f64::from(h));
+                Ok(Stream::new(logical, (w.into(), h.into()))?)
+            })
+            .collect()
+    }
+
+    /// Re-read the monitors. A hotplug bumps the generation and invalidates earlier points.
+    pub fn layout(&mut self) -> io::Result<&Layout> {
+        let streams = self.streams()?;
+        self.layout.replace(streams);
+        Ok(&self.layout)
+    }
+
+    /// Mapped windows, bottom to top, for the element map.
+    pub fn toplevels(&self) -> io::Result<Vec<crate::elements::Toplevel>> {
+        crate::capture::filter::x11::toplevels(&self.conn, self.root)
+    }
+
+    fn atom(&self, name: &[u8]) -> io::Result<Atom> {
+        Ok(self
+            .conn
+            .intern_atom(false, name)
             .map_err(Error::other)?
-            .check()
-            .map_err(Error::other)
+            .reply()
+            .map_err(Error::other)?
+            .atom)
+    }
+
+    fn text_property(&self, id: Window, property: Atom, kind: Atom) -> Option<Vec<u8>> {
+        let reply = self
+            .conn
+            .get_property(false, id, property, kind, 0, 1024)
+            .ok()?
+            .reply()
+            .ok()?;
+        Some(reply.value)
+    }
+
+    /// Managed windows, topmost first, for switching. Needs a window manager that sets
+    /// `_NET_CLIENT_LIST_STACKING`; without one the list is empty.
+    pub fn windows(&self) -> io::Result<Vec<crate::windows::Window>> {
+        let list = self
+            .conn
+            .get_property(
+                false,
+                self.root,
+                self.atom(b"_NET_CLIENT_LIST_STACKING")?,
+                AtomEnum::WINDOW,
+                0,
+                4096,
+            )
+            .map_err(Error::other)?
+            .reply()
+            .map_err(Error::other)?;
+        let (name, utf8) = (self.atom(b"_NET_WM_NAME")?, self.atom(b"UTF8_STRING")?);
+        let text = |bytes: Vec<u8>| String::from_utf8_lossy(&bytes).into_owned();
+        Ok(list
+            .value32()
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .map(|id| {
+                let title = self
+                    .text_property(id, name, utf8)
+                    .filter(|t| !t.is_empty())
+                    .or_else(|| {
+                        self.text_property(id, AtomEnum::WM_NAME.into(), AtomEnum::STRING.into())
+                    })
+                    .map(text)
+                    .unwrap_or_default();
+                // WM_CLASS is "instance\0Class\0"; the class is what people call the app.
+                let class = self
+                    .text_property(id, AtomEnum::WM_CLASS.into(), AtomEnum::STRING.into())
+                    .unwrap_or_default();
+                let app = class
+                    .split(|&b| b == 0)
+                    .nth(1)
+                    .map(<[u8]>::to_vec)
+                    .map(text);
+                crate::windows::Window {
+                    id: id.into(),
+                    app: app.unwrap_or_default(),
+                    title,
+                }
+            })
+            .collect())
+    }
+
+    /// Ask the window manager to raise and focus a window, the way a pager does.
+    pub fn activate(&self, id: u64) -> io::Result<()> {
+        let window = u32::try_from(id).map_err(|_| ErrorKind::InvalidInput)?;
+        let event = ClientMessageEvent::new(
+            32,
+            window,
+            self.atom(b"_NET_ACTIVE_WINDOW")?,
+            // Source indication 2 (a pager) is honoured by window managers that refuse applications.
+            [2, 0, 0, 0, 0],
+        );
+        self.conn
+            .send_event(
+                false,
+                self.root,
+                EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY,
+                event,
+            )
+            .map_err(Error::other)?;
+        self.conn.flush().map_err(Error::other)
+    }
+
+    /// Root pixels for a model click, refused when the layout changed since the click was made.
+    pub fn root_point(&mut self, point: &ModelPoint) -> io::Result<(f64, f64)> {
+        Ok(self.layout()?.to_root(point)?)
+    }
+
+    fn send(&self, kind: u8, detail: u8, x: i16, y: i16) -> io::Result<()> {
+        fake(&self.conn, self.root, kind, detail, x, y)
+    }
+
+    /// Used only for non-sensitive text the keymap cannot type. None means such text is refused.
+    pub fn set_clipboard(&mut self, clipboard: Box<dyn Clipboard + Send>) {
+        self.clipboard = Some(clipboard);
+    }
+
+    /// The server's keymap, re-read on every call so layout switches are seen, and the layout
+    /// group and locked modifiers in effect now.
+    fn keyboard(&self) -> io::Result<(Keymap, Active)> {
+        let atom = self
+            .conn
+            .intern_atom(false, b"_XKB_RULES_NAMES")
+            .map_err(Error::other)?
+            .reply()
+            .map_err(Error::other)?
+            .atom;
+        let names = self
+            .conn
+            .get_property(false, self.root, atom, AtomEnum::STRING, 0, 1024)
+            .map_err(Error::other)?
+            .reply()
+            .map_err(Error::other)?
+            .value;
+        // rules, model, layout, variant, options; a server nobody ran setxkbmap on has none.
+        let mut parts = names
+            .split(|&b| b == 0)
+            .map(|p| std::str::from_utf8(p).unwrap_or(""));
+        let mut next = || parts.next().unwrap_or("");
+        let keymap = Keymap::from_names(next(), next(), next(), next(), next())?;
+        let state = xkb::get_state(&self.conn, xkb::ID::USE_CORE_KBD.into())
+            .map_err(Error::other)?
+            .reply()
+            .map_err(Error::other)?;
+        let active = Active {
+            group: u8::from(state.locked_group).into(),
+            locked: u16::from(state.locked_mods).into(),
+            ime: false,
+            switch_group: true,
+        };
+        Ok((keymap, active))
+    }
+
+    /// The key that types this character under the keymap in effect now.
+    pub fn key_code(&self, c: char) -> io::Result<u32> {
+        let (keymap, active) = self.keyboard()?;
+        let codes = keymap.shortcut(&[], c, active)?;
+        codes.last().copied().ok_or(ErrorKind::InvalidInput.into())
     }
 
     fn click(&self, button: u8) -> io::Result<()> {
@@ -134,6 +332,73 @@ impl Capture for X11 {
     }
 }
 
+fn fake(
+    conn: &RustConnection,
+    root: Window,
+    kind: u8,
+    detail: u8,
+    x: i16,
+    y: i16,
+) -> io::Result<()> {
+    xtest::fake_input(conn, kind, detail, 0, root, x, y, 0)
+        .map_err(Error::other)?
+        .check()
+        .map_err(Error::other)
+}
+
+fn lock_group(conn: &RustConnection, group: u32) -> io::Result<()> {
+    let group = u8::try_from(group).map_err(|_| ErrorKind::InvalidInput)?;
+    xkb::latch_lock_state(
+        conn,
+        xkb::ID::USE_CORE_KBD.into(),
+        0u8.into(),
+        0u8.into(),
+        true,
+        group.into(),
+        0u8.into(),
+        false,
+        0,
+    )
+    .map_err(Error::other)?
+    .check()
+    .map_err(Error::other)
+}
+
+/// Replay key steps. Whatever happens, release held keys and give the user's layout group back.
+fn inject(conn: &RustConnection, root: Window, steps: &[Step], restore: u32) -> io::Result<()> {
+    let mut held = Vec::new();
+    let mut result = Ok(());
+    for step in steps {
+        result = match *step {
+            Step::Group(g) => lock_group(conn, g),
+            Step::Key { code, down } => {
+                let key = u8::try_from(code + 8).map_err(|_| ErrorKind::InvalidInput.into());
+                key.and_then(|k| {
+                    let kind = if down {
+                        KEY_PRESS_EVENT
+                    } else {
+                        KEY_RELEASE_EVENT
+                    };
+                    fake(conn, root, kind, k, 0, 0)?;
+                    if down {
+                        held.push(k)
+                    } else {
+                        held.retain(|&h| h != k)
+                    }
+                    Ok(())
+                })
+            }
+        };
+        if result.is_err() {
+            break;
+        }
+    }
+    for k in held.into_iter().rev() {
+        let _ = fake(conn, root, KEY_RELEASE_EVENT, k, 0, 0);
+    }
+    result.and(lock_group(conn, restore))
+}
+
 fn coordinate(value: f64, limit: u16) -> io::Result<i16> {
     if value >= 0.0 && value.round() < f64::from(limit) && value.round() <= f64::from(i16::MAX) {
         Ok(value.round() as i16)
@@ -168,6 +433,15 @@ impl Input for X11 {
                     self.click(button)?;
                 }
             }
+            InputEvent::Drag { x, y } => {
+                let g = self.geometry()?;
+                let (x, y) = (coordinate(x, g.width)?, coordinate(y, g.height)?);
+                self.send(BUTTON_PRESS_EVENT, 1, 0, 0)?;
+                // shortcut: one jump, not a glide; apps that need intermediate motion get it from a later speed setting.
+                let moved = self.send(MOTION_NOTIFY_EVENT, 0, x, y);
+                // Release even when the move failed, or the button stays held.
+                moved.and(self.send(BUTTON_RELEASE_EVENT, 1, 0, 0))?;
+            }
             InputEvent::Scroll { dx, dy } => {
                 if dx.unsigned_abs().max(dy.unsigned_abs()) > 120 {
                     return Err(ErrorKind::InvalidInput.into());
@@ -177,6 +451,17 @@ impl Input for X11 {
                         self.click(if delta < 0 { negative } else { positive })?;
                     }
                 }
+            }
+            InputEvent::Text(text) => {
+                let (keymap, active) = self.keyboard()?;
+                let (conn, root) = (&self.conn, self.root);
+                let clipboard = self
+                    .clipboard
+                    .as_deref_mut()
+                    .map(|c| c as &mut dyn Clipboard);
+                type_text(&keymap, active, &text, clipboard, &mut |steps| {
+                    inject(conn, root, steps, active.group)
+                })?;
             }
             InputEvent::Chord(keys) => {
                 let setup = self.conn.setup();

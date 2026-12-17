@@ -18,7 +18,7 @@ jobs:
     env:
       # Match build dependency and test debug settings so Cargo can reuse the Qt bridge.
       CARGO_PROFILE_DEV_DEBUG: 0
-      PACKAGES: libasound2-dev libpipewire-0.3-dev libclang-dev qt6-base-dev qt6-declarative-dev
+      PACKAGES: libasound2-dev libpipewire-0.3-dev libclang-dev qt6-base-dev qt6-declarative-dev libxkbcommon0 xkb-data gjs
     outputs:
       docs_only: ${{ steps.paths.outputs.docs_only }}
     steps:
@@ -65,6 +65,10 @@ jobs:
             ~/.cargo/git
             target
           key: ${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', '**/Cargo.toml', '.github/workflows/ci.yml') }}
+
+      - name: Test GNOME extension logic
+        if: steps.paths.outputs.docs_only != 'true'
+        run: gjs -m gnome-extension/test.js
 
       - name: Check formatting
         if: steps.paths.outputs.docs_only != 'true'
@@ -129,7 +133,7 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       CARGO_PROFILE_DEV_DEBUG: 0
-      PACKAGES: libpipewire-0.3-dev libclang-dev xvfb xauth
+      PACKAGES: libasound2-dev libpipewire-0.3-dev libclang-dev xvfb xauth x11-xkb-utils libxkbcommon0 xkb-data
     steps:
       - *checkout
       - *apt-cache
@@ -137,3 +141,4 @@ jobs:
       - *cargo-cache
       - run: xvfb-run -a env XDG_SESSION_TYPE=x11 HIGHDIVE_TEST_XVFB=1 cargo test --locked -p highdive-desktop --test x11 -- --ignored
       - run: cargo test --locked -p highdive-desktop --lib filter::x11 -- --ignored
+      - run: xvfb-run -a env XDG_SESSION_TYPE=x11 HIGHDIVE_TEST_XVFB=1 cargo test --locked -p highdive-agent --test x11 -- --ignored

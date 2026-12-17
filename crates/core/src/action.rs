@@ -1,6 +1,7 @@
 //! Task-scoped authorization. Only trusted user intent establishes scope.
 //! Screen observations and planner output may propose actions but never approve them.
-use crate::commands::Scroll;
+pub use crate::risk::{Context, Element, Window};
+use crate::{commands::Scroll, risk};
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -20,7 +21,7 @@ pub enum Target {
     Window { app: String, id: u64 },
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Operation {
     Send,
     Delete,
@@ -50,10 +51,87 @@ pub enum InputEvent {
     },
     /// Physical evdev key codes, pressed in order and released in reverse.
     Chord(Vec<u32>),
+    /// Hold the left button at the pointer, move to the global logical point and release.
+    Drag {
+        x: f64,
+        y: f64,
+    },
+    /// Unicode text for the focused field, resolved against the active layout at dispatch.
+    Text(Text),
+}
+
+#[derive(Clone, PartialEq)]
+pub struct Text {
+    pub text: String,
+    /// Passwords and other secrets: never goes through the clipboard.
+    pub sensitive: bool,
+}
+
+// Typed content must not reach logs, so Debug shows only the shape.
+impl std::fmt::Debug for Text {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "Text({} chars, sensitive: {})",
+            self.text.chars().count(),
+            self.sensitive
+        )
+    }
+}
+
+/// What a launch opens, already resolved, so the prompt shows what really starts.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Open {
+    /// An installed application: its display name and desktop entry file.
+    App { name: String, entry: String },
+    /// Any address with a scheme; http, https and mailto are the web and mail, the rest start a handler.
+    Url(String),
+    /// An existing file that cannot run code, by absolute path.
+    File(String),
+    /// An existing file that can run code (executable, script, desktop entry, AppImage, installer).
+    Program(String),
+    /// An existing folder by absolute path.
+    Folder(String),
+}
+
+impl Open {
+    /// Only the web, mail, apps, folders and plain files are undoable inside a task the user asked for.
+    fn asks(&self) -> bool {
+        match self {
+            Open::Program(_) => true,
+            Open::Url(u) => {
+                let u = u.to_lowercase();
+                !["http://", "https://", "mailto:"]
+                    .iter()
+                    .any(|s| u.starts_with(s))
+            }
+            _ => false,
+        }
+    }
+}
+
+/// Window focus, system volume and media playback: small, undoable and never a command line.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Control {
+    /// Raise and focus one window the window system listed.
+    Focus {
+        app: String,
+        id: u64,
+    },
+    VolumeUp,
+    VolumeDown,
+    /// Percent of the maximum, 0 to 100.
+    VolumeSet(u8),
+    ToggleMute,
+    PlayPause,
+    Next,
+    Previous,
 }
 
 #[derive(Clone, PartialEq)]
 pub enum Effect {
+    /// Read the screen. Nothing changes, but a paused or out-of-scope task still cannot look.
+    Observe,
     Input(InputEvent),
     Scroll(Scroll),
     Commit {
@@ -66,9 +144,12 @@ pub enum Effect {
     Payment,
     Shell,
     Unknown,
+    /// Start an app or hand a URL, file or folder to its default app. Never a command line.
+    Open(Open),
+    Control(Control),
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Risk {
     Reversible,
     Irreversible,
@@ -84,15 +165,33 @@ pub struct Action {
 }
 
 impl Action {
-    /// Risk follows the normalized effect. Callers cannot downgrade it.
-    pub fn risk(&self) -> Risk {
-        match self.effect {
-            Effect::Scroll(_) => Risk::Reversible,
-            Effect::Input(_) | Effect::Commit { .. } => Risk::Irreversible,
+    /// Risk follows the normalized effect and what it lands on. Callers cannot downgrade it.
+    pub fn risk_in(&self, context: &Context) -> Risk {
+        match &self.effect {
+            Effect::Observe | Effect::Scroll(_) => Risk::Reversible,
+            Effect::Input(event) => risk::input_risk(event, context),
+            Effect::Commit { .. } => Risk::Irreversible,
             Effect::Credentials | Effect::Payment => Risk::Manual,
             Effect::Shell | Effect::Unknown => Risk::Forbidden,
+            Effect::Open(open) if open.asks() => Risk::Irreversible,
+            Effect::Open(_) => Risk::Reversible,
+            Effect::Control(_) => Risk::Reversible,
         }
     }
+}
+
+impl Action {
+    /// With nothing known about the target.
+    pub fn risk(&self) -> Risk {
+        self.risk_in(&Context::default())
+    }
+}
+
+/// An action and what it lands on: an approval covers both, so a changed target needs a new one.
+#[derive(PartialEq)]
+struct Request {
+    action: Action,
+    context: Context,
 }
 
 /// Only the executor can mint this single-use input to a desktop adapter.
@@ -104,11 +203,15 @@ impl Authorized {
     }
 }
 
-pub struct Preview(Arc<Action>);
+pub struct Preview(Arc<Request>);
 
 impl Preview {
     pub fn action(&self) -> &Action {
-        &self.0
+        &self.0.action
+    }
+
+    pub fn context(&self) -> &Context {
+        &self.0.context
     }
 }
 
@@ -120,8 +223,8 @@ pub enum Blocked {
 
 enum State {
     Ready,
-    Pending(Arc<Action>),
-    Approved(Arc<Action>),
+    Pending(Arc<Request>),
+    Approved(Arc<Request>),
     Paused,
 }
 
@@ -161,10 +264,13 @@ impl Executor {
         }
         match (&self.intent, &action.effect) {
             (Effect::Input(a), Effect::Input(b)) if a == b => match a {
-                InputEvent::Chord(_) => self.target == Target::Focused,
+                InputEvent::Chord(_) | InputEvent::Text(_) => self.target == Target::Focused,
                 _ => self.target == Target::Pointer,
             },
+            (Effect::Observe, Effect::Observe) => true,
             (Effect::Scroll(a), Effect::Scroll(b)) => a == b,
+            (Effect::Open(a), Effect::Open(b)) => a == b,
+            (Effect::Control(a), Effect::Control(b)) => a == b,
             (
                 Effect::Commit {
                     operation,
@@ -186,9 +292,20 @@ impl Executor {
         }
     }
 
+    /// For an action whose target is unknown.
     pub fn execute<T>(
         &mut self,
         action: Action,
+        dispatch: impl FnOnce(Authorized) -> T,
+    ) -> Result<T, Blocked> {
+        self.execute_in(action, Context::default(), dispatch)
+    }
+
+    /// `context` is what the input lands on, from the accessibility tree or window manager.
+    pub fn execute_in<T>(
+        &mut self,
+        action: Action,
+        context: Context,
         dispatch: impl FnOnce(Authorized) -> T,
     ) -> Result<T, Blocked> {
         if matches!(self.state, State::Paused) {
@@ -196,16 +313,16 @@ impl Executor {
         }
         // Every attempt consumes any previous approval, even on dispatch failure.
         let prior = std::mem::replace(&mut self.state, State::Ready);
-        match action.risk() {
+        match action.risk_in(&context) {
             Risk::Manual => {
                 self.pause();
                 return Err(Blocked::HandBack);
             }
             Risk::Forbidden => return Err(Blocked::Deny),
             _ if !self.in_scope(&action) => return Err(Blocked::Deny),
-            Risk::Irreversible if !matches!(prior, State::Approved(ref approved) if **approved == action) =>
+            Risk::Irreversible if !matches!(&prior, State::Approved(a) if a.action == action && a.context == context) =>
             {
-                let preview = Arc::new(action);
+                let preview = Arc::new(Request { action, context });
                 self.state = State::Pending(preview.clone());
                 return Err(Blocked::Confirm(Preview(preview)));
             }
@@ -226,6 +343,23 @@ pub fn instant_scroll<T>(
         Action {
             source: Source::Instant,
             target,
+            effect,
+        },
+        dispatch,
+    )
+}
+
+/// A complete volume or media command is its own scope, like a scroll: reversible, one step, the same
+/// executor and policy as the agent's `volume` and `media` tools.
+pub fn instant_control<T>(
+    control: Control,
+    dispatch: impl FnOnce(Authorized) -> T,
+) -> Result<T, Blocked> {
+    let effect = Effect::Control(control);
+    Executor::new(Target::Focused, effect.clone()).execute(
+        Action {
+            source: Source::Instant,
+            target: Target::Focused,
             effect,
         },
         dispatch,

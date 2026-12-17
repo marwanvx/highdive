@@ -1,0 +1,4 @@
+[Desktop Entry]
+Type=Application
+Name=Firefox
+Exec=snap run firefox

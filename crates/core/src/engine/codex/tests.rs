@@ -1,0 +1,319 @@
+use super::*;
+use crate::{
+    action::{Action, Effect, Executor, Source, Target},
+    commands::Scroll,
+};
+use tokio::{
+    io::{DuplexStream, duplex},
+    task::JoinHandle,
+};
+
+const HANDSHAKE: &str = include_str!("transcripts/handshake.jsonl");
+
+type Fake = Codex<DuplexStream, DuplexStream>;
+
+fn subset(want: &Value, got: &Value) -> bool {
+    match (want, got) {
+        (Value::Object(w), Value::Object(g)) => w
+            .iter()
+            .all(|(k, v)| g.get(k).is_some_and(|x| subset(v, x))),
+        (Value::Array(w), Value::Array(g)) => {
+            w.len() == g.len() && w.iter().zip(g).all(|(a, b)| subset(a, b))
+        }
+        _ => want == got,
+    }
+}
+
+/// Replays a recorded transcript: `in` lines must match what the client sends, in order,
+/// `out` lines are what app-server sends. The client sending anything else fails the test.
+fn fake_server(transcript: String) -> (Fake, JoinHandle<()>) {
+    let (client_tx, server_rx) = duplex(1 << 20);
+    let (server_tx, client_rx) = duplex(1 << 20);
+    let server = tokio::spawn(async move {
+        let mut lines = BufReader::new(server_rx).lines();
+        let mut tx = server_tx;
+        for (n, step) in transcript.lines().filter(|l| !l.is_empty()).enumerate() {
+            let step: Value = serde_json::from_str(step).unwrap();
+            if let Some(want) = step.get("in") {
+                let got = lines
+                    .next_line()
+                    .await
+                    .unwrap()
+                    .unwrap_or_else(|| panic!("step {n}: client closed, wanted {want}"));
+                let got: Value = serde_json::from_str(&got).unwrap();
+                assert!(
+                    subset(want, &got),
+                    "step {n}: wanted {want}, client sent {got}"
+                );
+            } else {
+                tx.write_all(format!("{}\n", step["out"]).as_bytes())
+                    .await
+                    .unwrap();
+            }
+        }
+        assert_eq!(
+            lines.next_line().await.unwrap(),
+            None,
+            "client sent a line after the transcript"
+        );
+    });
+    (Codex::connect(client_rx, client_tx, None), server)
+}
+
+fn tools() -> Vec<ToolSpec> {
+    vec![ToolSpec {
+        name: "scroll".into(),
+        description: "Scroll the focused window.".into(),
+        input_schema: json!({"type": "object"}),
+    }]
+}
+
+async fn session(transcript: &str) -> (Fake, JoinHandle<()>) {
+    let (mut codex, server) = fake_server(format!("{HANDSHAKE}{transcript}"));
+    let models = codex.handshake().await.unwrap();
+    codex
+        .open_thread(&models, &tools(), "You operate a computer.")
+        .await
+        .unwrap();
+    (codex, server)
+}
+
+/// Stands in for the registry: the one scroll the task allows passes, anything else is denied.
+struct Host {
+    executor: Executor,
+    calls: Vec<String>,
+}
+
+impl Host {
+    fn new() -> Self {
+        Self {
+            executor: Executor::new(Target::Focused, Effect::Scroll(Scroll::Down)),
+            calls: Vec::new(),
+        }
+    }
+}
+
+impl ToolHost for Host {
+    async fn call(&mut self, name: &str, args: Value) -> super::super::ToolOutput {
+        self.calls.push(name.into());
+        let scroll = if args["direction"] == "down" {
+            Scroll::Down
+        } else {
+            Scroll::Up
+        };
+        let action = Action {
+            source: Source::Planner,
+            target: Target::Focused,
+            effect: Effect::Scroll(scroll),
+        };
+        match self.executor.execute(action, |_| ()) {
+            Ok(()) => super::super::ToolOutput {
+                ok: true,
+                text: "scrolled".into(),
+                image: Some(Image {
+                    mime: "image/png",
+                    bytes: b"png".to_vec(),
+                }),
+            },
+            Err(_) => super::super::ToolOutput {
+                ok: false,
+                text: "blocked by action safety".into(),
+                image: None,
+            },
+        }
+    }
+}
+
+fn frame() -> Image {
+    Image {
+        mime: "image/png",
+        bytes: b"png".to_vec(),
+    }
+}
+
+#[tokio::test]
+async fn frame_is_attached_as_image_input() {
+    let (mut codex, server) = session(include_str!("transcripts/image_reply.jsonl")).await;
+    let reply = codex
+        .run("scroll down", Some(&frame()), &mut Host::new())
+        .await
+        .unwrap();
+    assert_eq!(reply, "Scrolled.");
+    drop(codex);
+    server.await.unwrap();
+}
+
+#[tokio::test]
+async fn thread_registers_only_the_catalogue_and_is_reused() {
+    let (mut codex, server) = session(include_str!("transcripts/two_turns.jsonl")).await;
+    let mut host = Host::new();
+    assert_eq!(
+        codex
+            .run("scroll down", Some(&frame()), &mut host)
+            .await
+            .unwrap(),
+        "one"
+    );
+    assert_eq!(codex.run("again", None, &mut host).await.unwrap(), "two");
+    drop(codex);
+    server.await.unwrap();
+}
+
+#[tokio::test]
+async fn known_calls_use_the_executor_and_unknown_ones_never_reach_the_host() {
+    let (mut codex, server) = session(include_str!("transcripts/tools.jsonl")).await;
+    let mut host = Host::new();
+    codex
+        .run("scroll down", Some(&frame()), &mut host)
+        .await
+        .unwrap();
+    assert_eq!(host.calls, ["scroll", "scroll"]);
+    drop(codex);
+    server.await.unwrap();
+}
+
+#[tokio::test]
+async fn plan_usage_reports_the_windows_the_app_server_exposes() {
+    let (mut codex, server) = session(include_str!("transcripts/rate_limits.jsonl")).await;
+    let usage = codex.plan_usage().await.unwrap();
+    assert_eq!(usage.plan.as_deref(), Some("plus"));
+    assert_eq!(
+        usage.windows,
+        [
+            UsageWindow {
+                used_percent: 42,
+                minutes: Some(300),
+                resets_at: Some(1_781_000_000)
+            },
+            UsageWindow {
+                used_percent: 7,
+                minutes: Some(10_080),
+                resets_at: None
+            }
+        ]
+    );
+    // A plan that reports nothing is an empty answer, not an error.
+    let none = codex.plan_usage().await.unwrap();
+    assert_eq!((none.plan, none.windows.len()), (None, 0));
+    drop(codex);
+    server.await.unwrap();
+}
+
+#[tokio::test]
+async fn shell_approval_is_refused_and_cancels_the_turn() {
+    let (mut codex, server) = session(include_str!("transcripts/approval.jsonl")).await;
+    let err = codex
+        .run("scroll down", Some(&frame()), &mut Host::new())
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, EngineError::Forbidden(m) if m == "item/commandExecution/requestApproval")
+    );
+    drop(codex);
+    server.await.unwrap();
+}
+
+#[tokio::test]
+async fn items_that_run_commands_edit_files_or_browse_cancel_the_turn() {
+    for item in [
+        "commandExecution",
+        "fileChange",
+        "mcpToolCall",
+        "webSearch",
+        "collabAgentToolCall",
+    ] {
+        let transcript = include_str!("transcripts/forbidden_item.jsonl").replace("__ITEM__", item);
+        let (mut codex, server) = session(&transcript).await;
+        let err = codex
+            .run("scroll down", Some(&frame()), &mut Host::new())
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, EngineError::Forbidden(m) if m == item),
+            "{item}"
+        );
+        drop(codex);
+        server.await.unwrap();
+    }
+}
+
+/// A host that is never asked for a tool and stops when its supervisor does.
+struct Waiting(crate::supervisor::Supervisor);
+
+impl ToolHost for Waiting {
+    async fn call(&mut self, _: &str, _: Value) -> super::super::ToolOutput {
+        unreachable!("the model never answers")
+    }
+
+    async fn stopped(&self) {
+        self.0.stopped().await
+    }
+}
+
+#[tokio::test]
+async fn stop_ends_a_turn_the_model_never_answers_and_the_thread_stays_usable() {
+    let (mut codex, server) = session(include_str!("transcripts/hung_turn.jsonl")).await;
+    let supervisor = crate::supervisor::Supervisor::default();
+    let mut host = Waiting(supervisor.clone());
+    let stop = supervisor.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        stop.stop();
+    });
+    let started = std::time::Instant::now();
+    assert_eq!(codex.run("scroll down", None, &mut host).await.unwrap(), "");
+    assert!(
+        started.elapsed() < Duration::from_millis(200),
+        "{:?}",
+        started.elapsed()
+    );
+    // The interrupted turn's late "completed" is not the next turn's.
+    struct Plain;
+    impl ToolHost for Plain {
+        async fn call(&mut self, _: &str, _: Value) -> super::super::ToolOutput {
+            unreachable!()
+        }
+    }
+    assert_eq!(codex.run("again", None, &mut Plain).await.unwrap(), "two");
+    drop(codex);
+    server.await.unwrap();
+}
+
+#[tokio::test]
+async fn signed_out_codex_sends_nothing_further() {
+    let signed_out = HANDSHAKE
+        .lines()
+        .take(5)
+        .collect::<Vec<_>>()
+        .join("\n")
+        .replace(
+            r#"{"type":"chatgpt","email":null,"planType":"plus"}"#,
+            "null",
+        );
+    let (mut codex, server) = fake_server(signed_out);
+    assert!(matches!(
+        codex.handshake().await,
+        Err(EngineError::NotSignedIn)
+    ));
+    drop(codex);
+    server.await.unwrap();
+}
+
+/// Live smoke on the owner's Codex: `model/list`, then an ephemeral thread (no model request)
+/// that must not start any of the owner's MCP servers.
+#[tokio::test]
+#[ignore = "needs the owner's signed-in Codex"]
+async fn live_model_list() {
+    if std::env::var_os("HIGHDIVE_LIVE_CODEX").is_none() {
+        return;
+    }
+    let mut codex = Codex::launch(&Consent::granted(None)).await.unwrap();
+    let models = codex.handshake().await.unwrap();
+    assert!(!models.is_empty());
+    codex.open_thread(&models, &tools(), "test").await.unwrap();
+    let quiet = Duration::from_secs(6);
+    while let Ok(msg) = timeout(quiet, codex.read()).await {
+        let msg = msg.unwrap();
+        assert_ne!(msg["method"], "mcpServer/startupStatus/updated", "{msg}");
+    }
+}

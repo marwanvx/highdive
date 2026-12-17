@@ -1,0 +1,280 @@
+//! The worker behind the daemon: it owns the desktop and the engine and runs each request the daemon
+//! hands over as one task, reporting every tool call and asking the user for approvals through the
+//! control socket.
+use crate::{
+    agent::{Agent, Outcome},
+    desktop::Desktop,
+    engine::{Engine, ToolResult},
+    run::Tools,
+    supervisor::{State, Supervisor},
+};
+use highdive_core::{
+    action::{Effect, Open, Preview},
+    task::{Answer, EndKind, Ended, Job, Jobs, TaskEvent, clip},
+};
+use std::{
+    io,
+    pin::Pin,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+        mpsc,
+    },
+    time::{Duration, Instant},
+};
+use tokio::time::timeout;
+
+/// How long an approval prompt waits for the user before it counts as a no.
+pub const APPROVAL_WAIT: Duration = Duration::from_secs(60);
+
+/// How often a waiting prompt looks at the supervisor, so a stop does not wait for an answer.
+const POLL: Duration = Duration::from_millis(20);
+
+/// What a stopped task gets to finish by itself (an effect already on its way) before it is
+/// dropped and the stop is reported. An engine that waits for a model never finishes in time.
+const WIND_DOWN: Duration = Duration::from_millis(50);
+
+/// Something that runs one request after another and keeps its conversation between them.
+pub trait Session {
+    fn ask(&mut self, request: &str) -> impl Future<Output = io::Result<Outcome>>;
+    /// Stop reaches a task that is running.
+    fn supervisor(&self) -> Supervisor;
+}
+
+impl<E: Engine, D: Desktop> Session for Agent<E, D> {
+    fn ask(&mut self, request: &str) -> impl Future<Output = io::Result<Outcome>> {
+        self.run(request)
+    }
+
+    fn supervisor(&self) -> Supervisor {
+        self.tools.supervisor()
+    }
+}
+
+struct Active {
+    events: tokio::sync::mpsc::UnboundedSender<TaskEvent>,
+    answers: mpsc::Receiver<Answer>,
+}
+
+/// Where the running task reports to. Tools made by [`Link::tools`] show their calls and ask the
+/// user's approval through whichever task is current.
+#[derive(Clone)]
+pub struct Link {
+    active: Arc<Mutex<Option<Active>>>,
+    /// The daemon's own, so a stop from the socket reaches the tools without this thread.
+    pub(crate) supervisor: Supervisor,
+    wait: Duration,
+    /// Numbers the prompts, so an answer belongs to one action and a late one allows nothing.
+    prompts: Arc<AtomicU64>,
+}
+
+impl Link {
+    pub fn new(supervisor: Supervisor) -> Self {
+        Self {
+            active: Arc::default(),
+            supervisor,
+            wait: APPROVAL_WAIT,
+            prompts: Arc::default(),
+        }
+    }
+
+    pub fn with_approval_wait(mut self, wait: Duration) -> Self {
+        self.wait = wait;
+        self
+    }
+
+    fn event(&self, event: TaskEvent) {
+        if let Some(active) = &*self.active.lock().unwrap() {
+            let _ = active.events.send(event);
+        }
+    }
+
+    /// Blocks the worker until the client answers; no client, no answer, no time, a stop or a pause
+    /// is a no.
+    fn approve(&self, preview: &Preview) -> bool {
+        let guard = self.active.lock().unwrap();
+        let Some(active) = &*guard else { return false };
+        let id = self.prompts.fetch_add(1, Ordering::SeqCst) + 1;
+        let _ = active.events.send(TaskEvent::Approve {
+            text: clip(&prompt(preview)),
+            id,
+        });
+        let deadline = Instant::now() + self.wait;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() || self.supervisor.state() != State::Running {
+                return false;
+            }
+            match active.answers.recv_timeout(left.min(POLL)) {
+                Ok(Answer { id: answered, yes }) if answered == id => return yes,
+                Ok(_) => {}
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => return false,
+            }
+        }
+    }
+
+    /// Tools whose calls are reported and whose confirmations go to the user of the task.
+    pub fn tools<D: Desktop>(&self, desktop: D) -> Tools<D> {
+        let (approve, observe) = (self.clone(), self.clone());
+        Tools::new(desktop, move |preview| approve.approve(preview))
+            .with_supervisor(self.supervisor.clone())
+            .with_observer(move |call, result: Option<&ToolResult>| {
+                observe.event(match result {
+                    None => TaskEvent::Call { text: clip(call) },
+                    Some(r) => TaskEvent::Result {
+                        ok: r.ok,
+                        text: clip(&r.text),
+                    },
+                });
+            })
+    }
+}
+
+/// What is about to happen and what it lands on, in words; typed text is never shown.
+fn prompt(preview: &Preview) -> String {
+    let what = match &preview.action().effect {
+        Effect::Input(event) => format!("{event:?}"),
+        Effect::Open(Open::App { name, .. }) => format!("open the app {name}"),
+        Effect::Open(Open::Url(url)) => format!("open {url}"),
+        Effect::Open(Open::File(path)) => format!("open the file {path}"),
+        Effect::Open(Open::Folder(path)) => format!("open the folder {path}"),
+        Effect::Control(control) => format!("{control:?}"),
+        Effect::Commit {
+            operation,
+            destination,
+            ..
+        } => format!("{operation:?} to {destination}"),
+        _ => "an action".into(),
+    };
+    let context = preview.context();
+    let on = context
+        .element
+        .as_ref()
+        .map(|e| format!(" on {} {:?}", e.role, e.name))
+        .unwrap_or_default();
+    let window = context
+        .window
+        .as_ref()
+        .map(|w| format!(" in {} {:?}", w.app, w.title))
+        .unwrap_or_default();
+    format!("{what}{on}{window}")
+}
+
+fn ended(kind: EndKind, text: impl Into<String>, success: bool) -> Ended {
+    Ended {
+        kind,
+        text: text.into(),
+        success,
+    }
+}
+
+fn describe(outcome: io::Result<Outcome>) -> Ended {
+    match outcome {
+        Ok(Outcome::Done { summary, success }) => ended(EndKind::Done, summary, success),
+        Ok(Outcome::Asked(question)) => ended(EndKind::Asked, question, false),
+        Ok(Outcome::Said(text)) => ended(EndKind::Said, text, false),
+        Ok(Outcome::Paused(text)) => ended(EndKind::Paused, text, false),
+        Ok(Outcome::Stopped) => ended(EndKind::Stopped, "Stopped", false),
+        Ok(Outcome::Refused(why)) => ended(EndKind::Refused, why, false),
+        Err(e) => ended(EndKind::Failed, e.to_string(), false),
+    }
+}
+
+/// A stopped task gets a moment to end by itself, then is dropped: the stop is reported either way.
+async fn wind_down(
+    task: Pin<&mut impl Future<Output = io::Result<Outcome>>>,
+) -> (io::Result<Outcome>, bool) {
+    match timeout(WIND_DOWN, task).await {
+        Ok(outcome) => (outcome, false),
+        Err(_) => (Ok(Outcome::Stopped), true),
+    }
+}
+
+/// Runs the tasks of `jobs` on a runtime of its own until the daemon goes away. `make` builds the
+/// session on the first request (and again after a failure), so a daemon starts without a desktop.
+pub fn worker<S, F>(make: impl FnMut(Link) -> F + Send + 'static) -> impl FnOnce(Jobs) + Send
+where
+    S: Session,
+    F: Future<Output = Result<S, String>>,
+{
+    move |jobs| {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("a runtime for the agent");
+        runtime.block_on(serve(jobs, make));
+    }
+}
+
+pub async fn serve<S, F>(mut jobs: Jobs, mut make: impl FnMut(Link) -> F)
+where
+    S: Session,
+    F: Future<Output = Result<S, String>>,
+{
+    let supervisor = jobs.supervisor();
+    let (link, mut session): (Link, Option<S>) = (Link::new(supervisor.clone()), None);
+    while let Some(Job {
+        request,
+        events,
+        answers,
+        mut cancel,
+        stops,
+    }) = jobs.next().await
+    {
+        // A stop belongs to the task it stopped; the count is read after the reset so that a stop
+        // racing the reset is either seen here or leaves the state stopped for the task.
+        supervisor.reset();
+        if supervisor.stops() != stops {
+            let _ = events.send(TaskEvent::End(ended(EndKind::Stopped, "Stopped", false)));
+            continue;
+        }
+        *link.active.lock().unwrap() = Some(Active {
+            events: events.clone(),
+            answers,
+        });
+        if session.is_none() {
+            let made = tokio::select! {
+                made = make(link.clone()) => made,
+                () = supervisor.stopped() => Err(String::new()),
+            };
+            match made {
+                Ok(made) => session = Some(made),
+                Err(why) => {
+                    let end = match why.is_empty() {
+                        true => ended(EndKind::Stopped, "Stopped", false),
+                        false => ended(EndKind::Failed, clip(&why), false),
+                    };
+                    let _ = events.send(TaskEvent::End(end));
+                    *link.active.lock().unwrap() = None;
+                    continue;
+                }
+            }
+        }
+        let (outcome, hung) = {
+            let live = session.as_mut().expect("just made");
+            let task = live.ask(&request);
+            tokio::pin!(task);
+            tokio::select! {
+                outcome = &mut task => (outcome, false),
+                () = supervisor.stopped() => wind_down(task.as_mut()).await,
+                Ok(()) = &mut cancel => {
+                    supervisor.stop_current();
+                    wind_down(task.as_mut()).await
+                }
+            }
+        };
+        // A broken session (a dead engine process) or one that did not answer a stop is rebuilt
+        // for the next request.
+        if outcome.is_err() || hung {
+            session = None;
+        }
+        *link.active.lock().unwrap() = None;
+        let mut end = describe(outcome);
+        end.text = clip(&end.text);
+        let _ = events.send(TaskEvent::End(end));
+    }
+}
+
+#[cfg(test)]
+mod tests;

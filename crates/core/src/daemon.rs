@@ -1,9 +1,10 @@
+use crate::{supervisor::Supervisor, task::Jobs};
 use std::{
     env,
     fs::{DirBuilder, File, Permissions, TryLockError},
     io,
     os::unix::fs::{DirBuilderExt, PermissionsExt},
-    path::PathBuf,
+    path::{Path, PathBuf},
 };
 use tokio::signal::unix::{SignalKind, signal};
 
@@ -20,13 +21,18 @@ pub(crate) fn runtime_dir() -> io::Result<PathBuf> {
     Ok(dir)
 }
 
+/// Runs the daemon in `$XDG_RUNTIME_DIR/highdive`. `worker` runs on its own thread and takes the
+/// agent tasks that arrive on the control socket.
+pub fn run(worker: impl FnOnce(Jobs) + Send + 'static) -> io::Result<()> {
+    run_in(&runtime_dir()?, worker)
+}
+
 #[tokio::main(flavor = "current_thread")]
-pub async fn run() -> io::Result<()> {
+pub async fn run_in(dir: &Path, worker: impl FnOnce(Jobs) + Send + 'static) -> io::Result<()> {
     let mut terminate = signal(SignalKind::terminate())?;
     let mut interrupt = signal(SignalKind::interrupt())?;
-    let dir = runtime_dir()?;
     // Lock the directory itself so a stale lock file never needs removal.
-    let lock = File::open(&dir)?;
+    let lock = File::open(dir)?;
     match lock.try_lock() {
         Ok(()) => (),
         Err(TryLockError::WouldBlock) => return Err(io::Error::other("already running")),
@@ -36,11 +42,20 @@ pub async fn run() -> io::Result<()> {
     let _config = crate::config::load()?;
     let path = dir.join("control.sock");
     let listener = crate::control::bind(&path)?;
+    let (jobs, queue) = tokio::sync::mpsc::unbounded_channel();
+    let supervisor = Supervisor::default();
+    let jobs_for_worker = Jobs {
+        queue,
+        supervisor: supervisor.clone(),
+    };
+    std::thread::Builder::new()
+        .name("highdive-agent".into())
+        .spawn(move || worker(jobs_for_worker))?;
     eprintln!("highdive ready");
     let result = tokio::select! {
         _ = terminate.recv() => Ok(()),
         _ = interrupt.recv() => Ok(()),
-        result = crate::control::serve(listener) => result,
+        result = crate::control::serve(listener, jobs, supervisor) => result,
     };
     std::fs::remove_file(path)?;
     result

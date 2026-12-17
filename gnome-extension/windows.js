@@ -1,0 +1,74 @@
+// Pure logic, no Shell imports, so `gjs -m gnome-extension/test.js` can run it.
+export const TRUSTED_NAME = 'io.github.marwanvx.Highdive';
+export const PATH = '/io/github/marwanvx/Highdive/Windows';
+export const IFACE = 'io.github.marwanvx.Highdive.Windows1';
+
+export const XML = `<node><interface name="${IFACE}">
+  <method name="Snapshot">
+    <arg type="t" direction="out" name="generation"/>
+    <arg type="b" direction="out" name="overview"/>
+    <arg type="a(iiii)" direction="out" name="notifications"/>
+    <arg type="a(iiiid)" direction="out" name="monitors"/>
+    <arg type="a(tu(iiii)(iiii)(iiii)ibyu)" direction="out" name="windows"/>
+  </method>
+  <method name="Windows">
+    <arg type="a(tss)" direction="out" name="windows"/>
+  </method>
+  <method name="Activate">
+    <arg type="t" direction="in" name="id"/>
+  </method>
+  <signal name="Changed"><arg type="t" name="generation"/></signal>
+  <signal name="EscapePressed"/>
+  <property name="Version" type="u" access="read"/>
+</interface></node>`;
+
+/**
+ * The stage's captured-event handler. It looks at the event type, then at the key, and reports only
+ * a fresh press of Escape (no key repeat, nothing the Shell synthesized): no other key, text or
+ * timing ever leaves it. It never consumes an event, so the focused app still gets every key.
+ * `C` holds the Clutter constants, so the logic runs without the Shell.
+ */
+export function captured(event, C, report) {
+    if (event.type() === C.EventType.KEY_PRESS && event.get_key_symbol() === C.KEY_Escape &&
+        !(event.get_flags() & (C.EventFlags.FLAG_REPEATED | C.EventFlags.FLAG_SYNTHETIC)))
+        report();
+    return C.EVENT_PROPAGATE;
+}
+
+/** Only the process that owns TRUSTED_NAME right now may call. */
+export const isTrusted = (sender, owner) => !!sender && sender === owner;
+
+/** Every window of every workspace the user can switch to (Alt+Tab list), most recently used first: id, class, title. */
+export const listing = display => display.get_tab_list(0 /* Meta.TabList.NORMAL */, null)
+    .map(w => [w.get_id(), w.get_wm_class() ?? '', w.get_title() ?? '']);
+
+/** The window with this id among the switchable ones, or null. */
+export const find = (display, id) => display.get_tab_list(0, null).find(w => w.get_id() === id) ?? null;
+
+const rect = r => [r.x, r.y, r.width, r.height];
+
+/**
+ * Windows are bottom to top, visible ones only (other workspaces and minimized
+ * windows are hidden actors). Rectangles are global logical pixels. `client`
+ * is the content inside decorations, `buffer` the surface including shadows.
+ */
+export function snapshot({display, actors, overview, banner, generation}) {
+    const focus = display.get_focus_window();
+    const metas = actors.filter(a => a.visible && a.meta_window).map(a => a.meta_window);
+    const opacity = new Map(actors.map(a => [a.meta_window, a.opacity]));
+    const windows = display.sort_windows_by_stacking(metas).map(w => [
+        w.get_id(),
+        w.get_pid(),
+        rect(w.get_frame_rect()),
+        rect(w.get_client_content_rect()),
+        rect(w.get_buffer_rect()),
+        w.get_monitor(),
+        w === focus,
+        opacity.get(w),
+        w.get_window_type(),
+    ]);
+    const monitors = [];
+    for (let i = 0; i < display.get_n_monitors(); i++)
+        monitors.push([...rect(display.get_monitor_geometry(i)), display.get_monitor_scale(i)]);
+    return [generation, !!overview, banner ? [rect(banner)] : [], monitors, windows];
+}

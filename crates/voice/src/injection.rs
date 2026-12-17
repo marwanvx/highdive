@@ -20,8 +20,8 @@ impl Utterance for FakeStream {
     fn feed(&mut self, _: &[f32]) -> Result<()> {
         Ok(())
     }
-    fn update(&mut self) -> Result<()> {
-        Ok(())
+    fn update(&mut self) -> Result<String> {
+        Ok(String::new())
     }
     fn finish(self: Box<Self>) -> Result<String> {
         self.0.fetch_add(1, Ordering::SeqCst);
@@ -37,6 +37,7 @@ fn fake() -> (Recognizer, Arc<AtomicUsize>) {
         alternate: None,
         prefer_arabic: false,
         decode_cost: None,
+        partial: None,
     };
     (engine, finished)
 }

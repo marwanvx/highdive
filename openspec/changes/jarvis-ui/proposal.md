@@ -8,8 +8,9 @@ The owner wants it to feel like Jarvis, not a browser page. The interface is als
 
 - Accessible Qt Quick controls, subtitles, persistent sharing status and independent stop before visual polish.
 - Add animated voice orb states after beta.
-- An on-screen preview that marks the target before each click.
-- A settings app with engine, keys, language, voice, privacy and spend sections, fully right-to-left in Arabic.
+- An on-screen preview that marks the target before each click, and an annotation overlay the agent draws on (circles, arrows, highlights, short text) without clicking.
+- Subtitles whose colour, background and size the user changes by asking, a text box to type or talk in one session and a visible stop button.
+- A settings app with engine (with speed tier and live mode), keys, language, voice, pointer speed, privacy and spend sections, fully right-to-left in Arabic.
 - A small GNOME Shell extension so the bar and preview float above windows on GNOME.
 - Sound cues for "heard you" and "done".
 

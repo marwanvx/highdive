@@ -2,11 +2,17 @@
 
 pub mod adapters;
 pub mod capture;
+pub mod coords;
 pub mod doctor;
 pub mod eis;
+pub mod elements;
 pub mod hotkey;
+pub mod keymap;
+pub mod keys;
 pub mod portal;
 mod terminal;
+pub mod text;
+pub mod windows;
 pub mod x11;
 
 use ashpd::desktop::{

@@ -20,6 +20,7 @@ fn scene() -> Scene {
         overlays: vec![rect(-6, 11, 2, 1)],
         notifications: vec![rect(-4, 11, 1, 1)],
         passwords: vec![rect(-4, 11, 2, 2)],
+        marks: vec![],
         occluders: vec![rect(-2, 12, 2, 1)],
     }
 }
@@ -30,6 +31,63 @@ fn frame() -> Frame {
         pixels: (1..=24).flat_map(|i| [i, i, i, 255]).collect(),
         timestamp: Duration::ZERO,
     }
+}
+
+#[test]
+fn marks_are_drawn_on_the_model_copy_only_and_masks_still_win() {
+    let big = |ts| Frame {
+        width: 200,
+        height: 100,
+        pixels: [10, 20, 30, 255].repeat(200 * 100).into(),
+        timestamp: ts,
+    };
+    let raw = big(Duration::ZERO);
+    let mut s = Scene {
+        generation: 1,
+        transform: Transform {
+            logical: rect(0, 0, 200, 100),
+            rotation: Rotation::Upright,
+        },
+        focused: rect(0, 0, 200, 100),
+        overlays: vec![],
+        notifications: vec![],
+        passwords: vec![],
+        occluders: vec![],
+        marks: vec![(7, rect(50, 30, 60, 40)), (12, rect(120, 60, 60, 30))],
+    };
+    let at = |m: &ModelFrame, x: usize, y: usize| m.bgr[(y * 200 + x) * 3..][..3].to_vec();
+    let marked = s.filter(&raw).unwrap();
+    assert_eq!(at(&marked, 50, 30), [0, 0, 255], "box corner");
+    assert_eq!(at(&marked, 109, 69), [0, 0, 255], "opposite corner");
+    assert!(
+        (50..70).any(|x| (30..45).any(|y| at(&marked, x, y) == [255, 255, 255])),
+        "digit pixels"
+    );
+    assert_eq!(at(&marked, 0, 0), [10, 20, 30], "elsewhere untouched");
+    assert_eq!(at(&marked, 80, 50), [10, 20, 30], "box interior untouched");
+    assert!(
+        raw.pixels.chunks(4).all(|p| p == [10, 20, 30, 255]),
+        "raw frame is never drawn on"
+    );
+    // The same frame without marks has no red at all: the numbers come only from the map.
+    s.marks.clear();
+    assert!(
+        !s.filter(&raw)
+            .unwrap()
+            .bgr
+            .chunks(3)
+            .any(|p| p == [0, 0, 255])
+    );
+    // A notification over an element hides its mark with the rest of the pixels.
+    s.marks = vec![(7, rect(50, 30, 60, 40))];
+    s.notifications = vec![rect(40, 20, 90, 60)];
+    assert!(
+        s.filter(&raw)
+            .unwrap()
+            .bgr
+            .chunks(3)
+            .all(|p| p == [0, 0, 0] || p == [10, 20, 30])
+    );
 }
 
 #[test]

@@ -1,0 +1,146 @@
+// Trust model: the Shell hands window geometry to exactly one peer, the process
+// that currently owns io.github.marwanvx.Highdive on the session bus (the Highdive daemon).
+// Anyone else gets AccessDenied, and Changed is sent only to that owner, never broadcast.
+// Residual risk: another process of the same user that claims the name first.
+// EscapePressed is the one thing seen of the keyboard: a fresh Escape press, observed on the stage
+// without consuming it and sent to that same owner only. No other key is read or reported.
+import Clutter from 'gi://Clutter';
+import Gio from 'gi://Gio';
+import GLib from 'gi://GLib';
+import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import {IFACE, PATH, TRUSTED_NAME, XML, captured, find, isTrusted, listing, snapshot} from './windows.js';
+
+const DEBOUNCE_MS = 30;
+
+export default class HighdiveWindows extends Extension {
+    enable() {
+        this._generation = 1;
+        this._ids = [];
+        this._windows = new Map();
+        this._timer = 0;
+        this._dbus = Gio.DBusExportedObject.wrapJSObject(XML, this);
+        this._dbus.export(Gio.DBus.session, PATH);
+
+        const connect = (obj, signal) => this._ids.push([obj, obj.connect(signal, () => this._changed())]);
+        const display = global.display;
+        for (const s of ['restacked', 'notify::focus-window', 'workareas-changed', 'in-fullscreen-changed'])
+            connect(display, s);
+        connect(global.backend.get_monitor_manager(), 'monitors-changed');
+        connect(global.workspace_manager, 'active-workspace-changed');
+        for (const s of ['showing', 'hiding', 'hidden'])
+            connect(Main.overview, s);
+        this._ids.push([display, display.connect('window-created', (_d, w) => {
+            this._watch(w);
+            this._changed();
+        })]);
+        for (const a of global.get_window_actors())
+            this._watch(a.meta_window);
+        this._escape = global.stage.connect('captured-event', (_stage, event) =>
+            captured(event, Clutter, () => this._emit('EscapePressed', null)));
+    }
+
+    disable() {
+        global.stage.disconnect(this._escape);
+        for (const [obj, id] of this._ids)
+            obj.disconnect(id);
+        for (const [w, ids] of this._windows)
+            ids.forEach(id => w.disconnect(id));
+        if (this._timer)
+            GLib.source_remove(this._timer);
+        this._dbus.unexport();
+        this._ids = this._windows = this._dbus = null;
+        this._timer = 0;
+    }
+
+    _watch(w) {
+        if (!w || this._windows.has(w))
+            return;
+        const ids = ['position-changed', 'size-changed', 'notify::minimized', 'workspace-changed'].map(s => w.connect(s, () => this._changed()));
+        ids.push(w.connect('unmanaged', () => {
+            this._windows.delete(w);
+            this._changed();
+        }));
+        this._windows.set(w, ids);
+    }
+
+    _changed() {
+        this._generation++;
+        if (this._timer)
+            return;
+        this._timer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, DEBOUNCE_MS, () => {
+            this._timer = 0;
+            this._emit('Changed', GLib.Variant.new_tuple([GLib.Variant.new_uint64(this._generation)]));
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    // To the owner of the Highdive name only, never broadcast.
+    _emit(signal, parameters) {
+        this._owner().then(owner => owner && Gio.DBus.session.emit_signal(owner, PATH, IFACE, signal, parameters)).catch(() => {});
+    }
+
+    _owner() {
+        return new Promise(resolve => Gio.DBus.session.call(
+            'org.freedesktop.DBus', '/org/freedesktop/DBus', 'org.freedesktop.DBus', 'GetNameOwner',
+            GLib.Variant.new_tuple([GLib.Variant.new_string(TRUSTED_NAME)]), null, Gio.DBusCallFlags.NONE, 1000, null,
+            (c, res) => {
+                try {
+                    resolve(c.call_finish(res).deepUnpack()[0]);
+                } catch {
+                    resolve(null);
+                }
+            }));
+    }
+
+    SnapshotAsync(_params, invocation) {
+        const sender = invocation.get_sender();
+        this._owner().then(owner => {
+            if (!isTrusted(sender, owner)) {
+                invocation.return_dbus_error('org.freedesktop.DBus.Error.AccessDenied', `only the owner of ${TRUSTED_NAME} may call`);
+                return;
+            }
+            const banner = Main.messageTray._banner && Main.messageTray._bannerBin;
+            const [x, y, width, height] = banner?.visible ? (e => [e.get_x(), e.get_y(), e.get_width(), e.get_height()])(banner.get_transformed_extents()) : [0, 0, 0, 0];
+            const result = snapshot({
+                display: global.display,
+                actors: global.get_window_actors(),
+                overview: Main.overview.visible,
+                banner: width > 0 ? {x: Math.floor(x), y: Math.floor(y), width: Math.ceil(width), height: Math.ceil(height)} : null,
+                generation: this._generation,
+            });
+            invocation.return_value(new GLib.Variant('(tba(iiii)a(iiiid)a(tu(iiii)(iiii)(iiii)ibyu))', result));
+        }).catch(e => invocation.return_dbus_error('org.freedesktop.DBus.Error.Failed', String(e)));
+    }
+
+    WindowsAsync(_params, invocation) {
+        this._trusted(invocation, () => invocation.return_value(new GLib.Variant('(a(tss))', [listing(global.display)])));
+    }
+
+    ActivateAsync([id], invocation) {
+        this._trusted(invocation, () => {
+            const w = find(global.display, id);
+            if (!w) {
+                invocation.return_dbus_error('org.freedesktop.DBus.Error.Failed', 'no such window');
+                return;
+            }
+            Main.activateWindow(w);
+            invocation.return_value(null);
+        });
+    }
+
+    _trusted(invocation, run) {
+        const sender = invocation.get_sender();
+        this._owner().then(owner => {
+            if (!isTrusted(sender, owner)) {
+                invocation.return_dbus_error('org.freedesktop.DBus.Error.AccessDenied', `only the owner of ${TRUSTED_NAME} may call`);
+                return;
+            }
+            run();
+        }).catch(e => invocation.return_dbus_error('org.freedesktop.DBus.Error.Failed', String(e)));
+    }
+
+    get Version() {
+        return 3;
+    }
+}

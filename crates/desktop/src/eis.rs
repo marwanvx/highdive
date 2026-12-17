@@ -1,19 +1,30 @@
-use crate::adapters::{Adapter, Button, Capabilities, Input, InputEvent};
+use crate::{
+    adapters::{Adapter, Button, Capabilities, Input, InputEvent},
+    keymap::{Active, Keymap, Step},
+    text::{Clipboard, type_text},
+};
 use futures_util::StreamExt;
 use reis::{
     ei,
     event::{Connection, Device, DeviceCapability as Cap, EiEvent},
 };
 use std::{
+    fs::File,
     io,
-    os::{fd::OwnedFd, unix::net::UnixStream},
+    os::{
+        fd::OwnedFd,
+        unix::{fs::FileExt, net::UnixStream},
+    },
     time::Duration,
 };
 use tokio::sync::watch;
 
 pub struct EisInput {
     devices: watch::Receiver<Vec<Device>>,
+    /// Latest (layout group, locked modifiers) the compositor reported for the keyboard.
+    modifiers: watch::Receiver<(u32, u32)>,
     connection: Connection,
+    clipboard: Option<Box<dyn Clipboard + Send>>,
 }
 
 fn disconnected() -> io::Error {
@@ -26,6 +37,7 @@ fn disconnected() -> io::Error {
 async fn drive(
     fd: OwnedFd,
     send: watch::Sender<Vec<Device>>,
+    modifiers: watch::Sender<(u32, u32)>,
     ready: tokio::sync::oneshot::Sender<Connection>,
 ) -> io::Result<()> {
     let context = ei::Context::new(UnixStream::from(fd))?;
@@ -51,6 +63,9 @@ async fn drive(
                 e.device.device().start_emulating(conn.serial(), sequence);
                 send.send_modify(|list| list.push(e.device));
             }
+            EiEvent::KeyboardModifiers(e) => {
+                modifiers.send_replace((e.group, e.locked));
+            }
             EiEvent::DevicePaused(e) => send.send_modify(|list| list.retain(|d| *d != e.device)),
             EiEvent::DeviceRemoved(e) => send.send_modify(|list| list.retain(|d| *d != e.device)),
             EiEvent::Disconnected(_) => return Err(disconnected()),
@@ -63,6 +78,7 @@ async fn drive(
 impl EisInput {
     pub async fn connect(fd: OwnedFd) -> io::Result<Self> {
         let (send, mut devices) = watch::channel(Vec::new());
+        let (mods_tx, modifiers) = watch::channel((0, 0));
         let (ready, rx) = tokio::sync::oneshot::channel();
         // reis's event converter is !Send. Keep it on one thread and publish only resumed devices.
         std::thread::Builder::new()
@@ -71,7 +87,7 @@ impl EisInput {
                 let runtime = tokio::runtime::Builder::new_current_thread()
                     .enable_all()
                     .build()?;
-                runtime.block_on(drive(fd, send, ready))
+                runtime.block_on(drive(fd, send, mods_tx, ready))
             })?;
         tokio::time::timeout(Duration::from_secs(3), async {
             let connection = rx.await.map_err(|_| disconnected())?;
@@ -86,11 +102,56 @@ impl EisInput {
                 .map_err(|_| disconnected())?;
             Ok(Self {
                 devices,
+                modifiers,
                 connection,
+                clipboard: None,
             })
         })
         .await?
     }
+}
+
+impl EisInput {
+    /// The key that types this character under the compositor's keymap and active group.
+    pub fn key_code(&self, c: char) -> io::Result<u32> {
+        let devices = self.devices.borrow();
+        let d = devices
+            .iter()
+            .find(|d| d.has_capability(Cap::Keyboard))
+            .ok_or_else(disconnected)?;
+        let keymap = Keymap::from_text(&keymap_text(d)?)?;
+        let (group, locked) = *self.modifiers.borrow();
+        let active = Active {
+            group,
+            locked,
+            ime: false,
+            switch_group: false,
+        };
+        let codes = keymap.shortcut(&[], c, active)?;
+        codes
+            .last()
+            .copied()
+            .ok_or(io::ErrorKind::InvalidInput.into())
+    }
+
+    /// Used only for non-sensitive text the keymap cannot type. None means such text is refused.
+    pub fn set_clipboard(&mut self, clipboard: Box<dyn Clipboard + Send>) {
+        self.clipboard = Some(clipboard);
+    }
+}
+
+/// The compositor's keymap text for this keyboard.
+fn keymap_text(device: &Device) -> io::Result<Vec<u8>> {
+    let map = device.keymap().ok_or_else(disconnected)?;
+    if map.type_ != ei::keyboard::KeymapType::Xkb {
+        return Err(io::ErrorKind::Unsupported.into());
+    }
+    let mut text = vec![0; map.size as usize];
+    File::from(map.fd.try_clone()?).read_exact_at(&mut text, 0)?;
+    while text.last() == Some(&0) {
+        text.pop();
+    }
+    Ok(text)
 }
 
 impl Adapter for EisInput {
@@ -156,20 +217,34 @@ impl Input for EisInput {
                 .ok_or_else(disconnected)
         };
         let frame = |device: &Device| device.device().frame(self.connection.serial(), timestamp());
+        let absolute = |x: f64, y: f64| {
+            let d = target(devices.iter().filter(|d| {
+                d.has_capability(Cap::PointerAbsolute)
+                    && d.regions().iter().any(|r| {
+                        let (left, top) = (f64::from(r.x), f64::from(r.y));
+                        (left..left + f64::from(r.width)).contains(&x)
+                            && (top..top + f64::from(r.height)).contains(&y)
+                    })
+            }))?;
+            d.interface::<ei::PointerAbsolute>()
+                .ok_or_else(disconnected)?
+                .motion_absolute(x as f32, y as f32);
+            frame(d);
+            io::Result::Ok(())
+        };
         match event {
-            InputEvent::Move { x, y } => {
-                let d = target(devices.iter().filter(|d| {
-                    d.has_capability(Cap::PointerAbsolute)
-                        && d.regions().iter().any(|r| {
-                            let (left, top) = (f64::from(r.x), f64::from(r.y));
-                            (left..left + f64::from(r.width)).contains(&x)
-                                && (top..top + f64::from(r.height)).contains(&y)
-                        })
-                }))?;
-                d.interface::<ei::PointerAbsolute>()
-                    .ok_or_else(disconnected)?
-                    .motion_absolute(x as f32, y as f32);
+            InputEvent::Move { x, y } => absolute(x, y)?,
+            InputEvent::Drag { x, y } => {
+                use ei::button::ButtonState::*;
+                let d = find(Cap::Button)?;
+                let buttons = d.interface::<ei::Button>().ok_or_else(disconnected)?;
+                // Check the destination before pressing so a refused point leaves no button held.
+                buttons.button(0x110, Press);
                 frame(d);
+                let moved = absolute(x, y);
+                buttons.button(0x110, Released);
+                frame(d);
+                moved?;
             }
             InputEvent::Click(button) | InputEvent::DoubleClick(button) => {
                 use ei::button::ButtonState::*;
@@ -201,6 +276,34 @@ impl Input for EisInput {
                 let axis = d.interface::<ei::Scroll>().ok_or_else(disconnected)?;
                 axis.scroll_discrete(x, y);
                 frame(d);
+            }
+            InputEvent::Text(text) => {
+                use ei::keyboard::KeyState::*;
+                let d = find(Cap::Keyboard)?;
+                let keyboard = d.interface::<ei::Keyboard>().ok_or_else(disconnected)?;
+                let keymap = Keymap::from_text(&keymap_text(d)?)?;
+                let (group, locked) = *self.modifiers.borrow();
+                // EIS has no way to change the user's layout, so other groups are refused.
+                let active = Active {
+                    group,
+                    locked,
+                    ime: false,
+                    switch_group: false,
+                };
+                let clipboard = self
+                    .clipboard
+                    .as_deref_mut()
+                    .map(|c| c as &mut dyn Clipboard);
+                type_text(&keymap, active, &text, clipboard, &mut |steps| {
+                    for step in steps {
+                        let Step::Key { code, down } = *step else {
+                            return Err(io::ErrorKind::Unsupported.into());
+                        };
+                        keyboard.key(code, if down { Press } else { Released });
+                        frame(d);
+                    }
+                    Ok(())
+                })?;
             }
             InputEvent::Chord(keys) => {
                 use ei::keyboard::KeyState::*;
@@ -275,13 +378,16 @@ mod tests {
                 effect: Effect::Input(event),
             };
             let mut executor = Executor::new(action.target.clone(), action.effect.clone());
-            let Err(Blocked::Confirm(prompt)) = executor.execute(action.clone(), |a| a) else {
-                panic!("expected preview")
-            };
-            executor.approve(prompt);
-            executor
-                .execute(action, |a| a)
-                .unwrap_or_else(|_| panic!("blocked test input"))
+            match executor.execute(action.clone(), |a| a) {
+                Ok(authorized) => authorized,
+                Err(Blocked::Confirm(prompt)) => {
+                    executor.approve(prompt);
+                    executor
+                        .execute(action, |a| a)
+                        .unwrap_or_else(|_| panic!("blocked test input"))
+                }
+                Err(_) => panic!("blocked test input"),
+            }
         }
         let desktop = crate::Desktop::start().await.map_err(io::Error::other)?;
         let fd = desktop

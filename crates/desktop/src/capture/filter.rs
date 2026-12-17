@@ -4,6 +4,8 @@ use ashpd::desktop::screencast::Stream;
 use std::io;
 
 pub mod accessibility;
+pub mod gnome;
+mod marks;
 pub mod x11;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,6 +41,8 @@ pub struct Scene {
     pub notifications: Vec<Rect>,
     pub passwords: Vec<Rect>,
     pub occluders: Vec<Rect>,
+    /// Element ids and rectangles to number on the model's copy of the frame.
+    pub marks: Vec<(u32, Rect)>,
 }
 
 /// Packed BGR, without source padding, desktop coordinates, labels or IDs.
@@ -167,6 +171,24 @@ impl Scene {
                 bgr.extend_from_slice(&pixel[..3]);
             }
         }
+        // Before the masks, so a mark never survives over a masked area.
+        let marks: Vec<marks::Mark> = self
+            .marks
+            .iter()
+            .filter_map(|(id, rect)| {
+                let b = self.transform.project(*rect, frame, true).ok()?;
+                let (left, top) = (b.left.max(crop.left), b.top.max(crop.top));
+                let (right, bottom) = (b.right.min(crop.right), b.bottom.min(crop.bottom));
+                (left < right && top < bottom).then_some(marks::Mark {
+                    id: *id,
+                    left: left - crop.left,
+                    top: top - crop.top,
+                    right: right - crop.left,
+                    bottom: bottom - crop.top,
+                })
+            })
+            .collect();
+        marks::draw(&mut bgr, width, &marks);
         for rect in self
             .overlays
             .iter()

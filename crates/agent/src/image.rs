@@ -1,0 +1,156 @@
+use crate::tools::Region;
+
+/// What the model sees: packed BGR rows, no padding, nothing but the focused window.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Image {
+    pub width: u32,
+    pub height: u32,
+    pub bgr: Vec<u8>,
+}
+
+/// Channel differences up to this are compression and cursor-blink noise.
+const NOISE: u8 = 8;
+/// Fewer differing pixels than this is not a change anyone could see.
+const MIN_PIXELS: usize = 12;
+
+impl Image {
+    /// The frame as a PNG, which is what the model's image input takes. Fast deflate: a frame is
+    /// encoded in every round, and the smallest file is not worth the wait.
+    pub fn to_png(&self) -> std::io::Result<Vec<u8>> {
+        let rgb: Vec<u8> = self
+            .bgr
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .flat_map(|p| [p[2], p[1], p[0]])
+            .collect();
+        let mut bytes = Vec::new();
+        let mut encoder = png::Encoder::new(&mut bytes, self.width, self.height);
+        encoder.set_color(png::ColorType::Rgb);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder.set_compression(png::Compression::Fast);
+        let mut writer = encoder.write_header().map_err(std::io::Error::other)?;
+        writer
+            .write_image_data(&rgb)
+            .map_err(std::io::Error::other)?;
+        writer.finish().map_err(std::io::Error::other)?;
+        Ok(bytes)
+    }
+
+    /// Whether the frames differ visibly outside the ignored boxes. A different size always counts.
+    pub fn changed(&self, other: &Image, ignore: &[Region]) -> bool {
+        if (self.width, self.height) != (other.width, other.height) {
+            return true;
+        }
+        let w = self.width as usize;
+        let mut differing = 0;
+        for (i, (a, b)) in self
+            .bgr
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .zip(other.bgr.as_chunks::<3>().0)
+            .enumerate()
+        {
+            if !a.iter().zip(b).any(|(p, q)| p.abs_diff(*q) > NOISE) {
+                continue;
+            }
+            let (x, y) = ((i % w) as f64, (i / w) as f64);
+            let hidden = |r: &Region| x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
+            if !ignore.iter().any(hidden) {
+                differing += 1;
+                if differing >= MIN_PIXELS {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    /// The part of the image inside the region, rounded outwards. None when it misses the image.
+    pub fn crop(&self, r: &Region) -> Option<Image> {
+        let clamp = |v: f64, max: u32| v.clamp(0., f64::from(max)) as u32;
+        let (x0, y0) = (
+            clamp(r.x.floor(), self.width),
+            clamp(r.y.floor(), self.height),
+        );
+        let (x1, y1) = (
+            clamp((r.x + r.w).ceil(), self.width),
+            clamp((r.y + r.h).ceil(), self.height),
+        );
+        if x0 >= x1 || y0 >= y1 {
+            return None;
+        }
+        let (stride, w) = (self.width as usize * 3, (x1 - x0) as usize);
+        let bgr = (y0..y1)
+            .flat_map(|row| {
+                let start = row as usize * stride + x0 as usize * 3;
+                self.bgr[start..start + w * 3].iter().copied()
+            })
+            .collect();
+        Some(Image {
+            width: x1 - x0,
+            height: y1 - y0,
+            bgr,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn grey(w: u32, h: u32) -> Image {
+        Image {
+            width: w,
+            height: h,
+            bgr: vec![100; (w * h * 3) as usize],
+        }
+    }
+
+    fn paint(image: &mut Image, x: u32, y: u32, n: u32, value: u8) {
+        for i in 0..n {
+            let at = ((y * image.width + x + i) * 3) as usize;
+            image.bgr[at..at + 3].fill(value);
+        }
+    }
+
+    #[test]
+    fn png_round_trips_the_pixels_with_red_and_blue_in_place() {
+        let mut image = grey(3, 2);
+        image.bgr[..3].copy_from_slice(&[10, 20, 30]); // b, g, r of the first pixel
+        let bytes = image.to_png().unwrap();
+        let mut reader = png::Decoder::new(std::io::Cursor::new(bytes))
+            .read_info()
+            .unwrap();
+        let mut rgb = vec![0; reader.output_buffer_size().unwrap()];
+        let info = reader.next_frame(&mut rgb).unwrap();
+        assert_eq!((info.width, info.height), (3, 2));
+        assert_eq!(rgb[..3], [30, 20, 10]);
+        assert_eq!(rgb[3..6], [100, 100, 100]);
+    }
+
+    #[test]
+    fn only_a_visible_difference_outside_the_ignored_boxes_counts() {
+        let base = grey(100, 50);
+        let mut b = grey(100, 50);
+        assert!(!base.changed(&b, &[]));
+        paint(&mut b, 10, 10, 40, 104);
+        assert!(!base.changed(&b, &[]), "within noise");
+        paint(&mut b, 10, 10, 11, 200);
+        assert!(!base.changed(&b, &[]), "fewer pixels than a change needs");
+        paint(&mut b, 10, 10, 12, 200);
+        assert!(base.changed(&b, &[]));
+        let cursor = Region {
+            x: 0.,
+            y: 0.,
+            w: 60.,
+            h: 20.,
+        };
+        assert!(!base.changed(&b, &[cursor]), "the cursor box is ignored");
+        assert!(
+            base.changed(&grey(100, 51), &[cursor]),
+            "a resized window changed"
+        );
+    }
+}

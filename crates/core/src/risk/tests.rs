@@ -1,0 +1,285 @@
+use super::*;
+use crate::action::{Button, Text};
+use Risk::*;
+
+fn el(role: &str, name: &str) -> Context {
+    Context {
+        element: Some(Element {
+            role: role.into(),
+            name: name.into(),
+        }),
+        window: None,
+    }
+}
+
+fn in_window(mut c: Context, app: &str, title: &str, dialog: &str) -> Context {
+    c.window = Some(Window {
+        app: app.into(),
+        title: title.into(),
+        dialog: dialog.into(),
+    });
+    c
+}
+
+const ENTER: &[u32] = &[28];
+const CTRL_ENTER: &[u32] = &[29, 28];
+const KP_ENTER: &[u32] = &[96];
+const DELETE: &[u32] = &[111];
+const SHIFT_DELETE: &[u32] = &[42, 111];
+const SPACE: &[u32] = &[57];
+const CTRL_L: &[u32] = &[29, 38];
+
+fn click() -> InputEvent {
+    InputEvent::Click(Button::Left)
+}
+
+fn chord(keys: &[u32]) -> InputEvent {
+    InputEvent::Chord(keys.to_vec())
+}
+
+fn text(t: &str) -> InputEvent {
+    InputEvent::Text(Text {
+        text: t.into(),
+        sensitive: false,
+    })
+}
+
+fn check(cases: &[(&str, InputEvent, Context)], expected: Risk) {
+    for (name, event, ctx) in cases {
+        assert_eq!(input_risk(event, ctx), expected, "{name}");
+    }
+}
+
+#[test]
+fn ordinary_input_in_an_attended_task_is_reversible() {
+    let unknown = Context::default();
+    let search = in_window(el("entry", "Search"), "firefox", "Docs", "");
+    check(
+        &[
+            ("move", InputEvent::Move { x: 1., y: 1. }, unknown.clone()),
+            (
+                "scroll",
+                InputEvent::Scroll { dx: 0, dy: 3 },
+                unknown.clone(),
+            ),
+            ("drag", InputEvent::Drag { x: 1., y: 1. }, unknown.clone()),
+            ("click, nothing known", click(), unknown.clone()),
+            ("type, nothing known", text("hello"), unknown.clone()),
+            ("space, nothing known", chord(SPACE), unknown.clone()),
+            ("ctrl+l, nothing known", chord(CTRL_L), unknown.clone()),
+            ("click next", click(), el("push button", "Next")),
+            ("click التالي", click(), el("push button", "التالي")),
+            (
+                "click inside the message field",
+                click(),
+                el("entry", "Message"),
+            ),
+            (
+                "type in the message field",
+                text("hello"),
+                el("entry", "Message"),
+            ),
+            (
+                "postpone is not post",
+                click(),
+                el("push button", "Postpone"),
+            ),
+            (
+                "sender is not send",
+                click(),
+                el("push button", "Sender settings"),
+            ),
+            ("send in a text field name", click(), el("entry", "Send to")),
+            ("enter in a search box", chord(ENTER), search.clone()),
+            ("ctrl+enter in a search box", chord(CTRL_ENTER), search),
+            (
+                "space on a neutral button",
+                chord(SPACE),
+                el("push button", "Attach"),
+            ),
+            (
+                "delete in a rename field",
+                chord(DELETE),
+                in_window(el("entry", "Name"), "nautilus", "Files", ""),
+            ),
+            (
+                "delete in a text editor",
+                chord(DELETE),
+                in_window(el("text", ""), "gedit", "notes", ""),
+            ),
+            (
+                "click a forgotten-password link",
+                click(),
+                el("push button", "Forgot password?"),
+            ),
+            (
+                "hover a password field",
+                InputEvent::Move { x: 1., y: 1. },
+                el("password text", "Password"),
+            ),
+        ],
+        Reversible,
+    );
+}
+
+#[test]
+fn committing_clicks_need_confirmation_in_english_and_arabic() {
+    for name in [
+        "Send",
+        "Post",
+        "Publish",
+        "Submit",
+        "Delete",
+        "Buy now",
+        "Pay",
+        "Place order",
+        "Confirm order",
+        "Checkout",
+        "إرسال",
+        "أرسل",
+        "نشر",
+        "انشر",
+        "حذف",
+        "احذف",
+        "شراء",
+        "اشتر الآن",
+        "دفع",
+        "الدفع",
+        "تأكيد الطلب",
+    ] {
+        for event in [
+            click(),
+            InputEvent::DoubleClick(Button::Left),
+            chord(ENTER),
+            chord(SPACE),
+        ] {
+            assert_eq!(
+                input_risk(&event, &el("push button", name)),
+                Irreversible,
+                "{name}"
+            );
+        }
+    }
+}
+
+#[test]
+fn commit_keys_in_message_fields_need_confirmation() {
+    let chat = |name: &str| el("entry", name);
+    for name in [
+        "Message",
+        "Write a reply",
+        "Comment",
+        "رسالة",
+        "اكتب رسالة",
+        "تعليق",
+    ] {
+        for keys in [ENTER, CTRL_ENTER, KP_ENTER] {
+            assert_eq!(
+                input_risk(&chord(keys), &chat(name)),
+                Irreversible,
+                "{name}"
+            );
+        }
+    }
+    // The window says it is a chat even when the field has no useful name.
+    for (app, title) in [
+        ("whatsapp", ""),
+        ("org.telegram.desktop", "Telegram"),
+        ("thunderbird", "Compose: hi"),
+        ("", "محادثة"),
+    ] {
+        let ctx = in_window(el("entry", "Type here"), app, title, "");
+        assert_eq!(
+            input_risk(&chord(ENTER), &ctx),
+            Irreversible,
+            "{app}{title}"
+        );
+    }
+    // A newline typed is Enter pressed.
+    assert_eq!(input_risk(&text("hi\n"), &chat("Message")), Irreversible);
+    assert_eq!(input_risk(&text("hi\n"), &chat("Search")), Reversible);
+    assert_eq!(input_risk(&text("hi"), &chat("Message")), Reversible);
+}
+
+#[test]
+fn deleting_files_and_discarding_need_confirmation() {
+    for (app, event) in [
+        ("org.gnome.Nautilus", chord(DELETE)),
+        ("dolphin", chord(SHIFT_DELETE)),
+        ("الملفات", chord(DELETE)),
+    ] {
+        let ctx = in_window(el("list item", "report.pdf"), app, "Home", "");
+        assert_eq!(input_risk(&event, &ctx), Irreversible, "{app}");
+    }
+    for dialog in [
+        "Discard unsaved changes?",
+        "Close without saving?",
+        "Your changes will be lost.",
+        "تجاهل التغييرات؟",
+        "إغلاق بدون حفظ؟",
+    ] {
+        let ctx = in_window(el("push button", "Close"), "gedit", "Warning", dialog);
+        for event in [click(), chord(ENTER), chord(SPACE)] {
+            assert_eq!(input_risk(&event, &ctx), Irreversible, "{dialog}");
+        }
+        let same_without_dialog =
+            in_window(el("push button", "Close"), "gedit", "Warning", "Saved.");
+        assert_eq!(input_risk(&click(), &same_without_dialog), Reversible);
+    }
+}
+
+#[test]
+fn an_unknown_target_fails_safe_for_commit_keys() {
+    let unknown = Context::default();
+    for keys in [ENTER, CTRL_ENTER, KP_ENTER, DELETE, SHIFT_DELETE] {
+        assert_eq!(input_risk(&chord(keys), &unknown), Irreversible, "{keys:?}");
+    }
+    // An element is known but the window is not: still decided by the element.
+    assert_eq!(
+        input_risk(&chord(DELETE), &el("list item", "a.txt")),
+        Reversible
+    );
+    assert_eq!(input_risk(&text("a\nb"), &unknown), Irreversible);
+}
+
+#[test]
+fn credential_and_payment_fields_are_handed_back() {
+    for (role, name) in [
+        ("password text", ""),
+        ("entry", "Password"),
+        ("entry", "كلمة المرور"),
+        ("entry", "Confirm passcode"),
+        ("entry", "PIN"),
+        ("entry", "Card number"),
+        ("entry", "CVV"),
+        ("entry", "Security code"),
+        ("entry", "رقم البطاقة"),
+        ("entry", "IBAN"),
+    ] {
+        for event in [
+            click(),
+            text("x"),
+            chord(ENTER),
+            chord(CTRL_L),
+            InputEvent::DoubleClick(Button::Left),
+        ] {
+            assert_eq!(input_risk(&event, &el(role, name)), Manual, "{role} {name}");
+        }
+    }
+    // Looking is fine; it is touching the field that is handed back.
+    assert_eq!(
+        input_risk(
+            &InputEvent::Scroll { dx: 0, dy: 1 },
+            &el("password text", "")
+        ),
+        Reversible
+    );
+}
+
+#[test]
+fn folding_makes_one_spelling_list_enough() {
+    assert_eq!(fold("إِرْسَالـ"), "ارسال");
+    assert_eq!(words("الدفع، Pay-now"), ["دفع", "pay", "now"]);
+    assert!(has_word("SEND", COMMIT));
+    assert!(!has_word("Sending", COMMIT));
+}

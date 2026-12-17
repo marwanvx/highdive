@@ -14,6 +14,8 @@
 - [x] 2.5 Add low-confidence "heard: …" path; verify a test where a garbled clip produces no action. Moonshine exposes no probabilities, so confidence is a plausibility proxy (speech length, letters per second, loops, symbols). It does not catch a fluent hallucination: reversed `scroll down` decoded as "I'm gonna go." and was stopped only because it is not an exact command.
 - [ ] 2.6 Build the diverse speaker and microphone matrix in the design. Publish WER, command accuracy, supported limits and paced p50/p95 including the full gate
 
+- [ ] 2.7 Verify turn-based listening makes no network call and adds no usage for an hour of open microphone with silence and short requests, and that only live mode counts audio
+
 ## 3. Spoken replies
 
 - [ ] 3.1 Implement TTS trait with Moonshine TTS (EN/AR), off by default; verify an Arabic reply is produced as audio

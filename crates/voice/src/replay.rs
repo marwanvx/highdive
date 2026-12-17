@@ -338,7 +338,7 @@ fn overdue_audio_reaches_one_final_without_partial_work() {
             self.0 += 1;
             Ok(())
         }
-        fn update(&mut self) -> super::Result<()> {
+        fn update(&mut self) -> super::Result<String> {
             panic!("updated a stale frame")
         }
         fn finish(self: Box<Self>) -> super::Result<String> {
@@ -351,6 +351,7 @@ fn overdue_audio_reaches_one_final_without_partial_work() {
         alternate: None,
         prefer_arabic: false,
         decode_cost: Some(std::time::Duration::ZERO),
+        partial: None,
     };
     let (tx, rx) = std::sync::mpsc::channel();
     let end = Instant::now() - std::time::Duration::from_secs(2);
@@ -373,4 +374,95 @@ fn overdue_audio_reaches_one_final_without_partial_work() {
         })
         .unwrap();
     assert_eq!(finals, [(64 + super::PAUSE).to_string()]);
+}
+
+#[test]
+fn partial_text_reaches_the_listener_before_the_final() {
+    struct Mock;
+    impl super::Engine for Mock {
+        fn begin(&mut self) -> super::Result<Box<dyn super::Utterance + '_>> {
+            Ok(Box::new(Mock))
+        }
+    }
+    impl super::Utterance for Mock {
+        fn feed(&mut self, _: &[f32]) -> super::Result<()> {
+            Ok(())
+        }
+        fn update(&mut self) -> super::Result<String> {
+            Ok("stop".into())
+        }
+        fn finish(self: Box<Self>) -> super::Result<String> {
+            Ok("stop".into())
+        }
+    }
+    let log = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let mut engine = Recognizer {
+        primary: Box::new(Mock),
+        vad: None,
+        alternate: None,
+        prefer_arabic: false,
+        decode_cost: None,
+        partial: None,
+    };
+    let seen = log.clone();
+    engine.on_partial(move |text, _| seen.lock().unwrap().push(format!("partial {text}")));
+    let (tx, rx) = std::sync::mpsc::channel();
+    let end = Instant::now();
+    for quiet in 0..=super::PAUSE {
+        let frame = [0.; super::FRAME_SIZE];
+        tx.send(Some(super::Packet {
+            speech_end: end,
+            frame,
+            quiet,
+            gap: false,
+            voiced: false,
+        }))
+        .unwrap();
+    }
+    tx.send(None).unwrap();
+    let seen = log.clone();
+    engine
+        .decode(rx, false, |r| {
+            seen.lock().unwrap().push(format!("final {}", r.text));
+            Ok(())
+        })
+        .unwrap();
+    // The decoder is asked at 4, 12 and 20 quiet frames; the final comes last.
+    assert_eq!(
+        *log.lock().unwrap(),
+        ["partial stop", "partial stop", "partial stop", "final stop"]
+    );
+}
+
+/// End of speech to the first partial and to the final, for a stop reflex to count on. Run with
+/// `HIGHDIVE_MOONSHINE_EN=tiny cargo test -p highdive-voice partials_vs_final -- --ignored --nocapture`.
+#[test]
+#[ignore = "needs the Moonshine library and models; paced, so it takes a few seconds"]
+fn partials_vs_final() {
+    if !Recognizer::installed("en").unwrap() {
+        return;
+    }
+    let mut engine = Recognizer::load("en").unwrap();
+    let log = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = log.clone();
+    engine.on_partial(move |text, end| {
+        seen.lock()
+            .unwrap()
+            .push(format!("partial {text:?} {:.0?}", end.elapsed()))
+    });
+    for i in [0, 1, 0, 1, 0] {
+        let seen = log.clone();
+        seen.lock().unwrap().push(format!("--- en{i}"));
+        engine
+            .replay(Path::new(&format!("tests/fixtures/en{i}.wav")), move |r| {
+                seen.lock().unwrap().push(format!(
+                    "final {:?} {:.0?}",
+                    r.text,
+                    r.speech_end.elapsed()
+                ));
+                Ok(())
+            })
+            .unwrap();
+    }
+    eprintln!("{}", log.lock().unwrap().join("\n"));
 }

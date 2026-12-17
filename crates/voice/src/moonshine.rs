@@ -207,9 +207,10 @@ impl crate::Utterance for Stream<'_> {
         Ok(())
     }
 
-    fn update(&mut self) -> Result<()> {
-        self.decode(0)?;
-        Ok(())
+    fn update(&mut self) -> Result<String> {
+        let out = self.decode(0)?;
+        // Borrowed from the stream until the next call: copied before anything else runs.
+        unsafe { text_of(out.as_ref()) }
     }
 
     fn finish(mut self: Box<Self>) -> Result<String> {
@@ -230,21 +231,21 @@ impl Stream<'_> {
         api.check(unsafe { (api.stop)(*handle, self.id) })?;
         self.stopped = true;
         // Copy borrowed strings before freeing or mutating the stream.
-        unsafe {
-            let result = self
-                .decode(FORCE_UPDATE)?
-                .as_ref()
-                .ok_or("missing transcript")?;
-            let mut text = Vec::new();
-            for i in 0..result.count {
-                let p = (*result.lines.add(i as usize)).text;
-                if !p.is_null() {
-                    text.push(CStr::from_ptr(p).to_str()?.trim())
-                }
-            }
-            Ok(text.join(" "))
+        unsafe { text_of(self.decode(FORCE_UPDATE)?.as_ref()) }
+    }
+}
+
+/// The text of every line of a transcript Moonshine returned.
+unsafe fn text_of(result: Option<&Transcript>) -> Result<String> {
+    let result = result.ok_or("missing transcript")?;
+    let mut text = Vec::new();
+    for i in 0..result.count {
+        let p = unsafe { (*result.lines.add(i as usize)).text };
+        if !p.is_null() {
+            text.push(unsafe { CStr::from_ptr(p) }.to_str()?.trim())
         }
     }
+    Ok(text.join(" "))
 }
 
 impl Drop for Stream<'_> {

@@ -3,7 +3,20 @@
 On Linux, `highdive-ui` runs the Qt Quick status bar in its own process.
 The `highdive-cli` package builds the `highdive` executable. Four library crates reserve
 space for the daemon (`highdive-core`), desktop integration (`highdive-desktop`),
-speech processing (`highdive-voice`), and benchmarks (`highdive-bench`).
+speech processing (`highdive-voice`), and benchmarks (`highdive-bench`). `highdive-agent` holds
+the fixed tool catalogue (JSON schemas, validated calls), the turn-based engine trait and the
+tools that run through the action-safety executor. Pointer and scroll tools take pixels of the last
+screenshot; the backend maps them with the per-stream transform and refuses a point whose frame is
+stale. Every effect (including `Observe` for screenshots) gets its own executor, and the desktop
+supplies what each input lands on (`Context`: element role and name, window, dialog text). Input is
+reversible unless `core/src/risk.rs` finds it commits (commit-named button, Enter or Ctrl+Enter in a
+message field, Delete in a file manager, a click in a discard dialog, any commit key on an unknown
+target), which asks the trusted approval callback with that context bound into the approval; password
+and card fields are handed back. `stream::run_turn` runs each call as soon as its argument object closes
+(or the model starts the next call), in the order written, while the engine is still sending; one
+failed or refused call skips the rest of the turn, and a dropped connection never runs a half-written
+call. `elements` lists the focused window's controls by number; `click`, `move`, `scroll` and `type_text` accept that number instead of a point and re-read the map first, so an id from before a change is refused until the model lists the elements (or takes a numbered screenshot) again. The element's role and name from the accessibility tree go to the executor as the input's `Context`, so a "Send" or "إرسال" button asks for confirmation and a password or card field is handed back. `open_app`, `open_url`, `open_file` and `open_folder` resolve the model's words first (installed desktop entries by name, id, other-language name or keyword; a lone word with no app becomes `https://word.com`; URLs need a scheme and no spaces; files must exist and be absolute), then the executor classifies the resolved `Effect::Open`: apps, folders, plain files and http, https and mailto addresses are reversible inside the task and start with no prompt, while any other URL scheme (`steam:`, `apt:`, `file:`, custom handlers) and any file that can run code (executable bit, script or installer extension, `.desktop`, AppImage, `#!` first line; `Open::Program`) ask first. Only that authorization starts `gio launch` or `xdg-open` with one argument. `switch_window` takes an app or title, picks the most recently used match among the windows the Shell extension (or X11 window manager) lists, and returns app names only when nothing matches. `volume` and `media` resolve to `Effect::Control` and run `wpctl` or an MPRIS call with fixed arguments; the answer is read back (level, mute, play state). `wait_for_change` polls the window every 100 ms, compares the region (at least one pixel in a thousand moved) and sends a frame only when it changed, stamped with seconds waited and seconds into the task. Run the real-input check with
+`xvfb-run -a env XDG_SESSION_TYPE=x11 HIGHDIVE_TEST_XVFB=1 cargo test -p highdive-agent --test x11 -- --ignored`.
 
 ## Dependencies
 
@@ -11,22 +24,24 @@ speech processing (`highdive-voice`), and benchmarks (`highdive-bench`).
 |---|---|---|---|
 | highdive-core (workspace) | 0.1.0 | Require a single-use authorization at the desktop boundary | Separate safety crate |
 | Rust standard library | 1.100.1 | CLI arguments, scoped decoder thread and bounded audio queue | clap if the CLI grows |
-| tokio | 1.54.2 | Linux daemon loop, signals and bounded focus queries | async-std |
-| tempfile | 3.27.0 | Atomically replace private portal tokens and isolate config and runtime paths with automatic cleanup | std::env::temp_dir with manual cleanup |
+| tokio | 1.54.2 | Linux daemon loop, signals, bounded focus queries, the `codex app-server` child process and app/URL launches | async-std |
+| tempfile | 3.27.0 | Atomically replace private portal tokens and the daily spend totals, and isolate config and runtime paths with automatic cleanup | std::env::temp_dir with manual cleanup |
 | serde | 1.0.230 | Derive typed config defaults and serialization | Manual table conversion |
 | toml | 1.2.3 | Read and write the settings file | toml_edit |
 | rustix | 1.1.6 | Peer UID checks and monotonic EIS timestamps | nix |
-| x11rb | 0.14.0 | Local X11 MIT-SHM frame capture, XTEST input and focus, stacking and shape reads for the frame filter | libX11 with Xext and Xtst |
+| x11rb | 0.14.0 | Local X11 MIT-SHM frame capture, XTEST input, RandR monitors, XKB layout group and focus, stacking and shape reads for the frame filter, XInput2 raw key events for the double Escape stop | libX11 with Xext and Xtst |
+| xkbcommon-dl | 0.4.2 | Load libxkbcommon at run time to turn text and shortcut characters into keys, modifiers, layout groups and dead-key sequences for any keymap | xkbcommon (needs dev headers to build) |
+| png | 0.18.1 | Encode model frames as PNG for Codex's image input, fast deflate | image (many codecs we do not need) |
 | serde_json | 1.0.157 | Decode JSON control requests | json crate |
 | ashpd | 0.14.3 | RemoteDesktop grants, combined ScreenCast and EIS connection | Direct zbus calls |
 | reis | 0.7.1 | Rust EIS sender and device lifecycle | libei via FFI |
-| futures-util | 0.3.34 | Poll the reis event stream | Manual Stream polling |
+| futures-util | 0.3.34 | Poll the reis event stream; run the AT-SPI element queries concurrently under one deadline | Manual Stream polling |
 | pipewire | 0.10.1 | Read raw ScreenCast buffers and SPA timestamps | GStreamer pipewiresrc |
 | libc | 0.2.191 | Monotonic time, DMA-BUF mapping and CPU synchronization | rustix |
 | PipeWire (Linux) | 1.6.2 locally, ≥0.3.65 | Portal video transport | GStreamer |
 | libclang (build) | 21 locally | Generate SPA and PipeWire bindings | Pre-generated bindings |
 | Xvfb + libX11 (manual test) | 21.1.22 + 1.8.13 | Read a throwaway colour window without a desktop grant | Headless compositor |
-| zbus | 6.6.0 | Check AT-SPI terminal focus without reading text | libatspi |
+| zbus | 6.6.0 | Check AT-SPI terminal focus without reading text; walk AT-SPI for the element map; call the Shell extension and MPRIS players (the `atspi` crate pins zbus 5 on async-io, a second D-Bus stack) | atspi 0.30 |
 | Node.js (manual test only) | 24.21.0 | Read Chrome scroll offsets through DevTools with built-in WebSocket | Playwright |
 | PyGObject + GTK (manual test only) | 3.56.2 + 4.22.4 | Observe Wayland wheel events and actual page movement | Manual browser check |
 | cpal | 0.18.2 | Capture default microphone audio | PipeWire directly |
@@ -55,9 +70,12 @@ voice_model = "medium" # tiny, small, medium or whisper
 voice_activation = "push-to-talk" # or hands-free
 talk_hotkey = "Ctrl+Alt+Space" # non-empty, push-to-talk only
 engine = "codex" # non-empty
+codex_consent = false # true lets highdive drive your signed-in Codex; nothing goes to it before
+codex_path = "" # empty: PATH, ~/.local/bin, ~/.nvm/versions/node/*/bin, /usr/local/bin
 stop_hotkey = "Ctrl+Alt+Esc" # non-empty
 diagnostics = false
 daily_spend_cap_usd = 0 # integer US cents, minimum 0
+double_escape_ms = 600 # two Escape presses this close stop the agent; 0 turns it off
 ```
 
 ## Linux control socket
@@ -67,6 +85,14 @@ inside it. Tokio reads Linux SO_PEERCRED before dispatch. Only peers with the
 daemon's effective UID may send requests. Send `{"command":"status"}` followed
 by a newline to receive `{"status":"running"}` followed by a newline.
 Each line must arrive within 30 seconds and fit in 4096 bytes including the newline.
+
+Starting a task. `{"command":"ask","request":"..."}` hands the request to the agent worker and keeps the
+connection open: the daemon writes `{"event":"call","text":...}` before each tool call,
+`{"event":"result","ok":...,"text":...}` after it, `{"event":"approve","text":...,"id":N}` when the trusted prompt needs the
+user, and finally `{"event":"end","kind":"done|asked|said|paused|stopped|refused|failed","text":...,"success":...}`. The client
+answers an `approve` line with `{"command":"approve","id":N,"yes":true}` (see Confirmation on the bar); no answer for 60 s, or a hang-up, is a no. A hang-up
+also stops the task. Requests queue and run one at a time on the worker's own thread; a daemon without `codex_consent`, with
+another `engine` or without a desktop session answers with an `end` of kind `failed` that says what to change.
 
 ## Linux voice status bar
 
@@ -83,6 +109,12 @@ for a replay with no scroll. The bar uses Qt's xcb backend with an override-redi
 input-transparent window. GNOME controls fullscreen and system layers. The Shell
 extension in jarvis-ui will handle native placement.
 
+Stopping. `{"command":"stop"}` and `{"command":"pause"}` reach the daemon's `Supervisor` (core, one handle shared with the agent's tools) and
+nothing else, so they never wait for the worker, the engine or the bar; the reply is `{"acting":true}` when a task was running and
+`{"acting":false}` when there was nothing to stop (nothing is changed then). `highdive stop` sends the first one and exits 0 when it
+stopped a task and 1 when none was running, which is how a desktop shortcut can be both the stop hotkey and the start shortcut pressed again
+(`highdive stop || <start listening>`).
+
 The UI sends `{"command":"subscribe"}` and gets the running reply followed by
 live events. A voice producer opens `{"command":"listen"}` on a separate socket,
 then sends one line like `{"event":"heard","text":"Scroll down.","done":true}`
@@ -95,6 +127,89 @@ while a session is active (including to new subscribers), and emits
 between frames. The bar holds the last result for three seconds, then returns
 to listening or hides. Daemon shutdown ends the UI. Voice commands work without
 either process.
+
+## Asking the agent
+
+`highdive daemon` runs the agent worker (`agent::live`): on the first request it spawns the user's Codex (consent required, see
+Codex engine) on the live desktop (the portal session and Shell extension under Wayland, X11 otherwise), then keeps both for later
+requests. `highdive ask <request>` sends one request over the control socket, prints `> tool {args}` and each result as the agent
+works, asks `Allow ...? [y/N]` in the terminal when the policy needs the user, reads the answer to an `ask_user` question from stdin and
+prints the summary; its exit code says whether the task succeeded. The voice commands process sends every final that is not a reflex
+(stop, cancel and pause go to the supervisor instead, see Stop controls; scroll is the one local control left) to the same path; with no terminal it leaves a confirmation to the bar and to the user's voice (see Confirmation on the bar), and a question stays on the bar. The daemon also
+broadcasts a `{"event":"status","state":"working|done|failed|question","text":...}` line to subscribers, which the bar shows as its status
+line (current action while working, then the summary or question for 8 s).
+
+The portal desktop takes the first monitor only (`PortalDesktop::start`), and was written against the reference code paths but not
+driven live, because a live session needs the owner's one grant. Check the X11 route with
+`cargo test -p highdive-agent --test live --no-run` and then, with the printed test binary,
+`xvfb-run -a dbus-run-session -- env -u WAYLAND_DISPLAY XDG_SESSION_TYPE=x11 HIGHDIVE_TEST_XVFB=1 <binary> --ignored --nocapture`:
+a scripted engine behind a real daemon socket clicks and types into a GTK 3 window (`tests/fixtures/window.py`) and the test checks
+the AT-SPI read-back, `read_text` and the window's own log.
+
+## Reflexes
+
+`core/src/commands.rs` is the whole list (`reflex()`: lower case, no punctuation, no Arabic vowel marks or tatweel, one alef and one ya, then the full
+transcript must equal a listed phrase): stop, cancel, pause (always; they go to the supervisor, see Stop controls), and scroll up and down, volume up
+and down, mute (one toggle, like the agent's `volume` tool) and play/pause in English, MSA and Egyptian ("انزل لتحت", "علي الصوت", "وطي الصوت", "اكتم
+الصوت", "شغل الموسيقى"). A bare "pause" is always the agent's pause; only a phrase that names the media ("pause the music") is the player's. Scroll, volume and media
+run in the voice process through `instant_scroll` and `instant_control` (one executor, `Source::Instant`, scope of that one command),
+and volume and media call `agent::control::volume` and `media`, the functions behind the agent's own tools, so a denial sends nothing and
+no model or network is involved. Quoted, negated or longer sentences ("she said stop", "stop the music", "turn the volume up to fifty") are not
+reflexes and go to the agent. There is no on/off setting yet: all of them are reversible. Moonshine's keyterms were not extended with the stop
+words, because a boost cannot be shown safe without speaker data (agent not hearing "stop" is covered by the button, Escape and `highdive stop`).
+
+## Confirmation on the bar
+
+When the executor needs the user (a commit-like input, an open, a control) the worker numbers the prompt (`Link`, ids start at 1 and
+never repeat in a daemon) and sends `{"event":"approve","text":...,"id":N}` to the asking client; `text` is the action and what it lands
+on in words (`prompt()`: the key chord or click, the element's role and name, the window's app and title; for an open, the resolved app,
+URL, file or folder; typed text is never shown). The daemon registers that one open prompt and broadcasts
+`{"event":"approval","id":N,"text":...}` to the bar, which shows the text with Allow and Deny (`BarControls.qml`; the bar's own window stays
+click-through, the buttons are a small window beside it) and sends `{"command":"approve","id":N,"yes":true|false}` on a connection of its own.
+The voice client sees the same `approve` line, and while a prompt is open a whole-utterance "yes", "yeah", "allow", "go ahead",
+"confirm", "أيوه", "ايوة", "نعم", "موافق" or "no", "nope", "deny", "لا", "لاء", "ارفض" (`commands::answer`; "ok" and "تمام" are not
+answers) is that answer; with no open prompt the same words are an ordinary request, and stop, cancel and pause always stop first.
+
+An answer allows one action once: the daemon takes the prompt out of its registry when it is answered, so a second click, a repeated
+"yes" or an answer carrying an earlier id returns `{"answered":false}` and changes nothing, and the worker ignores any answer whose id is
+not the one it is waiting on. The prompt closes (`{"event":"approval","id":0}`, buttons gone) when anything else follows it: the answer,
+60 s of silence (a no), a stop or pause, or the end of the task. The executor still checks its own approval (`Executor::approve`, bound to
+the exact action and context), so the bar can only say yes to what was previewed.
+
+## Stop controls
+
+Stop works while the agent is planning, waiting for a model or acting, and never waits for a model reply. Five routes end in the same
+`Supervisor` (`highdive_core::supervisor`; `stop` is final for the task, `pause` keeps it for "continue"):
+
+| Route | Path | Where |
+|---|---|---|
+| Spoken stop, cancel, pause | `commands::reflex` matches the whole normalised utterance (English, MSA and Egyptian; the fixed lists are in `core/src/commands.rs`) on the final and on every partial the recognizer shows, then `{"command":"stop"}`; the text never goes to an engine | `cli/src/router.rs`, `Recognizer::on_partial` |
+| Stop button | The bar's `BarControls` window (the bar itself lets clicks through, so the button is its own small window beside it, shown while the agent works) calls `highdive_core::stop()` on a thread of its own | `crates/ui` |
+| Escape twice | `double_escape_ms` (600, 0 = off): XInput2 raw key press events on the root window, so nothing is grabbed and the app still gets both; a press from the XTEST device (our own injection) is ignored, so the agent pressing Escape twice cannot stop itself. On X11 only; GNOME Wayland shows a client no physical key events, so the Shell extension reports each fresh Escape press (below) and the same rule runs on it. Another Wayland desktop, or an extension older than version 3, gets a printed notice and keeps the button, the spoken stop and `highdive stop` | `desktop/src/keys.rs`, `agent/src/live.rs`, `agent/src/portal.rs` |
+| Start shortcut again | The push-to-talk key's edges go through `highdive_core::start_key::start_key` before the recognizer: a press while a task runs is `stop` and is swallowed with its release, otherwise it starts listening as before (no daemon counts as idle). The push-to-talk code is PR 24 (`desktop::hotkey::push_to_talk`); wrapping its receiver is its one-line hook. Until then `highdive stop`, bound by the desktop to the start shortcut, does the same: exit 0 when a task was stopped, 1 when idle | `core/src/start_key.rs`, `cli/src/main.rs` |
+| Stop hotkey | The same `highdive stop` bound to the `stop_hotkey` key; the daemon does not register global shortcuts itself yet (no portal/Shell hotkey code exists) | |
+
+A stop belongs to every request queued when it arrives, not only the running one: each request takes `Supervisor::stops()` when the daemon queues it, and
+the worker ends it as stopped without starting it if the count moved (`Supervisor::stop` moves it; a client hanging up uses `stop_current` and moves nothing). The
+worker resets the state first and compares after, so a stop between queueing and the reset is never lost; a stop with nothing queued or running (the Escape watcher) still does not leak into the next request.
+
+What a stop does inside the worker (`agent/src/serve.rs`): the approval wait looks at the supervisor every 20 ms and answers no; the Codex
+turn (`engine::codex`, `ToolHost::stopped`) sends `turn/interrupt` and returns instead of waiting for the model; every tool call reads the
+supervisor before its executor (so streamed and late calls are refused); and if the task has not ended 50 ms after the stop it is dropped
+and its session rebuilt, so an engine that ignores the interrupt cannot keep the task alive. A task begins with a reset, so a stop belongs to
+the task it stopped.
+
+Measured on this machine (debug build, other agents compiling, so an upper bound): socket `stop` to the end of a task whose agent never
+answers 56 ms (the 50 ms wind-down, then the end); stop with an approval prompt open 20 ms; second Escape (real XInput2 events on Xvfb) to the
+supervisor stopped 1.1 ms, and to the end of a hung task 52 ms. The budget is `bench::budgets::STOP_MS` = 200. For a spoken stop add the
+recognizer: end of speech to the text, Moonshine tiny, paced replay of the "Open YouTube" fixture, debug build: partial 153 ms, final 343 ms
+(and 430 and 402 ms for the other fixtures, which had no partial: the existing backlog rule skips a partial when the decoder could not
+finish it before the next frame, always on a cold model). So end of word to input halted is about partial or final plus under 60 ms, i.e.
+about 210 ms at best and 400-540 ms on a final; a Medium model decodes too slowly to offer partials, so use the button, Escape or
+`highdive stop` when that matters. Reproduce with
+`xvfb-run -a env -u WAYLAND_DISPLAY XDG_SESSION_TYPE=x11 HIGHDIVE_TEST_XVFB=1 cargo test -p highdive-desktop --test keys -- --ignored --nocapture`,
+`... cargo test -p highdive-agent --lib double_escape -- --ignored --nocapture`, `cargo test -p highdive-agent --lib serve -- --nocapture` and
+`HIGHDIVE_MOONSHINE_EN=tiny cargo test -p highdive-voice partials_vs_final -- --ignored --nocapture`.
 
 ## Voice debugging
 
@@ -363,8 +478,94 @@ malformed, missing or ambiguous geometry is an error, never a full-screen fallba
   refuses shaped, 32-bit or unmapped focus windows. XWayland cannot see Wayland surfaces.
 - `filter::accessibility::add_masks` asks AT-SPI for password and notification extents and fails
   on a lost bus, a foreign sender, an unexpected role or a full result page.
-- GNOME Wayland geometry arrives later from the Shell extension. Until then a GNOME provider has
-  no `Scene` and sharing stays blocked.
+- `filter::gnome::Shell::snapshot` builds the GNOME Wayland `Scene` from our Shell extension
+  (`gnome-extension/`): the focused window's frame rect, the buffer rects of windows stacked above it
+  and the notification banner. It fails on an open overview, a translucent or missing/ambiguous focus,
+  or a portal monitor the Shell does not report. Per-pixel alpha is not reported, so a translucent
+  terminal can still show what is behind it.
+
+### Element map
+
+`elements::atspi` lists the visible interactive controls (button, link, text box, checkbox, radio,
+combo box, menu item, tab, slider, spin button, list and tree item; never password fields) of one
+window as role, name (control characters removed, 100 characters, untrusted) and a rectangle in global
+logical pixels, at most 150, inside an 80 ms time box that returns what arrived and reports
+`partial`. Where a toolkit has `Collection` (Chrome, Electron, ATK) one `GetMatches` returns the
+showing candidates; elsewhere (GTK4, Qt) a breadth-first walk prunes hidden subtrees. Chrome scans its
+whole tree when fewer objects match than the count, about 100 ms on a 5000-control page, so the count
+is 60 and a big page gives its first 60 visible controls in 40 ms.
+
+Positions are always asked in AT-SPI window coordinates (GTK4 reports 0,0 for screen coordinates and
+Wayland clients cannot know theirs). The window-system origin is added once: the client rect from
+`Shell::toplevels` (GNOME extension) or `filter::x11::toplevels` (X11, `_NET_WM_PID` for the process).
+The accessible window is the one of the same process whose size equals the client or frame size within
+3 px; several candidates are told apart by the toolkit's screen origin, then by the active state of
+the focused window, and a tie or a size mismatch yields no map (vision fallback) rather than a guess.
+
+`highdive debug elements [--list]` walks every open window and prints per-window counts by role, time
+and `partial`; `--list` also prints role, rectangle and name to stdout. Nothing is written to disk.
+`tests/manual/elements.mjs` is the verification: on a private Xvfb, AT-SPI bus and Chrome profile
+(`--force-renderer-accessibility`, a `data:` page) plus a GTK4 window moved to a known position it
+checks button, link and input are within 3 px of DevTools and the known layout, and that a password field is absent:
+
+```sh
+cargo build -p highdive-cli && dbus-run-session -- node crates/desktop/tests/manual/elements.mjs
+```
+
+### Element ids and marks
+
+`elements::Elements` is what the agent's tools sit on. `list()` is the `elements` tool (id, role, name,
+rect; ids are 1..n); `click(id)` and `type_text(id, text)` return the `InputEvent`s (move to the centre,
+click, text) for the executor, which still authorizes each one; password fields are never in the map.
+Ids belong to one version of the map. `replace()` starts a new version only when the elements differ
+(rotation, hotplug, a moved or scrolled window, a new page), and every id is then refused as `Stale`
+until the model is shown the new version by `list()` or by a frame with its marks. `marks()` fills
+`Scene::marks`; `Scene::filter` draws red boxes with numbers on the model's cropped copy, before the
+privacy masks (a mark never survives over a masked area) and never on the raw frame. The tool registry
+itself arrives with agent-loop; this is the part it calls.
+
+### GNOME Shell extension
+
+`gnome-extension/` (GJS, GNOME 50) serves `io.github.marwanvx.Highdive.Windows1` at
+`/io/github/marwanvx/Highdive/Windows` on `org.gnome.Shell`. `Snapshot()` returns the generation, overview
+state, notification banners, monitors (rect and scale) and visible windows bottom to top, each with id,
+pid, frame rect, client content rect, buffer rect, monitor, focus, opacity and window type. Rects are
+global logical pixels. `Changed(generation)` fires after layout, focus, stacking or monitor changes.
+Titles and app names are never sent.
+
+Trust model: the extension answers only the sender that owns `io.github.marwanvx.Highdive` at call
+time (`Shell::connect` takes that name without queueing or replacement); everyone else gets
+`AccessDenied`. `Changed` is sent to that owner only, never broadcast. A process of the same user
+that claims the name before the daemon starts would receive geometry (no titles or pixels).
+
+`EscapePressed()` (extension version 3, the `Version` property) fires when a fresh Escape key press crosses the stage. The handler
+(`captured` in `windows.js`) connects to `global.stage` `captured-event`, reads the event type and then the key, reports only a press of Escape
+(not a held key's repeats, not an event the Shell synthesized) and always returns `Clutter.EVENT_PROPAGATE`, so the focused app still gets every key
+and no other key, text or timing leaves the Shell. The signal has no arguments and goes to the owner of the Highdive name only, like `Changed`.
+The daemon (`Shell::escapes`) checks `Version` first, receives it from `org.gnome.Shell` only (a signal from another peer is not matched) and runs
+`keys::watch_presses` (the same two-in-`double_escape_ms` rule as X11); the watcher lives and dies with the portal desktop. A new extension version
+loads only after a re-login. An Escape injected through the Shell's remote-desktop virtual devices is not marked synthetic as far as we know, so the agent
+pressing Escape twice quickly can stop itself here (the X11 path excludes it); a stop is the safe side, and it is untested on a live Shell.
+
+Install and enable (once, owner's session; GNOME on Wayland finds new extensions only after re-login):
+
+```sh
+ln -sfn ~/highdive/gnome-extension ~/.local/share/gnome-shell/extensions/highdive@marwanvx.github.io
+# log out and in, then:
+gnome-extensions enable highdive@marwanvx.github.io
+```
+
+Tests: `gjs -m gnome-extension/test.js` (logic, trust check and the Escape handler with fake events) and `cargo test -p highdive-desktop --lib filter::gnome` (the daemon side against a fake extension on a private peer-to-peer D-Bus connection). The nested check runs a headless Shell
+on a private D-Bus session with its own `XDG_DATA_HOME`, `XDG_CONFIG_HOME`, `XDG_RUNTIME_DIR` and
+`GSETTINGS_BACKEND=keyfile`, so nothing touches the live session or its dconf:
+
+```sh
+dbus-run-session -- env GSETTINGS_BACKEND=keyfile XDG_DATA_HOME=$T/data XDG_CONFIG_HOME=$T/config \
+  XDG_RUNTIME_DIR=$T/run gnome-shell --headless --wayland --virtual-monitor 1280x800 --wayland-display=hd-nest
+# $T/data/gnome-shell/extensions/<uuid> links to gnome-extension/, keyfile enables it, then run a
+# 400x300 GTK4 window on WAYLAND_DISPLAY=hd-nest and:
+cargo test -p highdive-desktop --lib filter::gnome::tests::nested -- --ignored
+```
 
 The X11 fixtures (overlay, notification, password field, unrelated windows) need `xvfb`:
 
@@ -408,6 +609,33 @@ the tools (see the screen, element map, pointer, keyboard, scroll, open app/URL/
 clipboard, volume and media, wait for change, read text, ask the user, done) and runs them quickly and safely. Only stop, cancel,
 pause and a few offline controls are local reflexes. The catalogue is in
 [agent-loop](../openspec/changes/agent-loop/design.md).
+
+### Agent loop
+
+`agent::Agent` runs one request: each model round streams calls through `stream::run_turn` (a call runs when its arguments close, at most 8 per round, the rest are cut with a message), `done` and `ask_user` end the task and cancel the rest of the batch, and every round ends with a fresh frame on its last result. After 40 rounds (`DEFAULT_ROUNDS`) it returns `Paused("Paused after 40 steps. Say continue.")` and keeps the unsent round, so `resume()` carries on with a fresh budget. `supervisor::Supervisor` (pause, resume, stop; defined in core and shared with the daemon's control socket by `Link::tools`) is read in `Tools::gate` and pauses that effect's executor first, so a pause or stop refuses calls that were already streamed in without asking the user; a credential hand-back also pauses it. A stopped task cannot be resumed.
+
+### Verified actions
+
+Click, double click, drag and scroll compare a frame taken after the pointer arrived (`Desktop::peek`, which never re-aims the model's points) with frames taken for at most 800 ms after the input (`SETTLE`, polled every 20 ms, returning at the first change; a GTK 3 button took 140 to 450 ms to repaint under Xvfb, so 100 ms gave false failures). Fewer than 12 pixels over a noise of 8 per channel, outside a 48 px box at each drag end, is "no visible change" and the call fails, which cancels the rest of the batch; a shortcut with no visible change is only noted. `type_text` reads the focused field's accessibility value (`Desktop::field_text`) before and after: the typed text must be in the value and the value must have changed, otherwise the call fails and says how many characters were typed and what the field ends with. Secrets and text with a newline or tab are never read back. With an element id, `type_text` first moves to and clicks the element, then reads the field and types. Both live backends (X11 and the portal) read the value over AT-SPI (`elements::atspi::Values::focused`: a breadth-first search of the active window for the showing, focused, editable node, then `Text.GetText`; one 250 ms budget, any failure or a password field is "no text"), so typing is checked by value where the toolkit exposes one and by frame diff, saying "not readable", where it does not (xterm, Chrome without accessibility on). Texts over 16384 characters are read around the caret.
+
+`read_text` takes an element id or a region of the last screenshot and returns the accessibility text of the smallest text element under the element's or the region's centre (`Values::at`; screen coordinates on X11, window coordinates on Wayland, where clients cannot know their position). A password field under the point is never read and no element behind it stands in. There is no OCR engine on the reference machine, so text that is not in the accessibility tree comes back as "no text: ... read it from the screenshot" (agent-loop 2.5a).
+### Spend
+
+`spend::PRICES` is the per-provider price table (OpenAI, Anthropic, Google; each source URL and the 2026-12-16 reading date are in the comment above it; where a model has a dated or long-prompt tier the dearer rate is used). Money is integer nano-USD per token. Before each round `Agent` asks `Spend::admit` and afterwards records `Engine::take_usage`; the day's totals (UTC day, `paid_requests`, `plan_turns`, `nano_usd`) persist in `$XDG_STATE_HOME/highdive/spend.json`, and a damaged file is an error rather than a reset to zero. A paid request is refused when the day's spend has reached `daily_spend_cap_usd` (integer cents; 0 allows none), or when the model has no price row, so an OpenAI-compatible endpoint needs a row before it can be used with a cap. The refusal text says nothing was sent. Reflexes never pass through `Agent`, so they run at the cap. The ChatGPT plan through Codex is `Billing::Plan`: each turn is counted, no money is, and `Codex::plan_usage` reads the plan's usage windows (`account/rateLimits/read`: percent used, window length, reset time) where the app-server reports them.
+
+### Codex engine
+
+`engine::codex` starts `codex app-server --stdio` (JSON-RPC lines) only after `codex_consent = true`. It finds `codex` from `codex_path` or the usual install folders (a GNOME launcher has no shell PATH) and puts that folder first on the child PATH so the npm shim finds node. MCP servers from the user's config cannot be disabled by a thread, so the app-server is started with `--disable` for the risky features (plugins and apps remove the bundled servers) and `-c mcp_servers.NAME.enabled=false` for each server `codex --disable plugins --disable apps mcp list --json` reports as enabled; a name that is not a plain TOML key stops the launch. Verified on the installed CLI (0.178.0): without the overrides `thread/start` starts all of them (`mcpServer/startupStatus/updated`), with them none. A blanket `-c mcp_servers={}` does nothing. It never opens Codex's
+credential files; the CLI uses its own ChatGPT login, and `OPENAI_API_KEY` is removed from the child so no API billing
+happens by accident. One ephemeral thread per session (`thread/start`: read-only sandbox, approval `never`, no environments,
+web search off, Codex's shell, MCP, apps, plugins, hooks and multi-agent features disabled (see above), only the catalogue as dynamic tools),
+one `turn/start` per request with the focused-window frame as image input. `item/tool/call` for a name outside the catalogue is
+rejected; every known call goes to `ToolHost::call`, which must pass the action-safety executor. Any approval request or thread item
+other than a message or catalogue call (command, file change, MCP, web search) is refused and the turn is interrupted.
+Tests replay JSON-RPC transcripts from `crates/core/src/engine/codex/transcripts/`. The live smoke needs the owner's Codex:
+`HIGHDIVE_LIVE_CODEX=1 cargo test -p highdive-core live_model_list -- --ignored`.
+
+`agent::codex` connects it to the registry: `tool_specs()` registers the catalogue (and nothing else) as the thread's dynamic tools, `Host` implements `ToolHost` over `Tools` (schema parse, executor, verification, a fresh PNG frame on every result, the 40-step limit, `done` and `ask_user`) and `ask()` sends one request with the first frame, counts the plan turn and returns the same `Outcome` as the key-based loop. Codex makes one call per round trip, so a batch is one call there. The end-to-end test `codex::tests` plays a scripted app-server (handshake, `thread/start`, `turn/start`, tool calls, `turn/completed`) against the fake desktop.
 
 The config example describes the current daemon. Its `codex` string grants no authorization to share anything.
 The [release plan](../openspec/ROADMAP.md) requires independent Highdive consent before any request reaches an engine, and the default

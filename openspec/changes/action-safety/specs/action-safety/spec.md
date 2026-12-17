@@ -17,23 +17,50 @@ The assistant SHALL pause on physical typing or deliberate pointer takeover and 
 - **WHEN** the assistant sends an authorized Enter on a proven backend
 - **THEN** it does not pause
 
+#### Scenario: User input wins
+- **WHEN** the user moves the mouse or presses a key while the assistant is mid-action
+- **THEN** the assistant yields at once, the pending action is dropped and the user's input is not overridden
+
 #### Scenario: User types
 - **WHEN** the user types a letter while the assistant works
 - **THEN** the assistant pauses within 100 ms and shows "You took control"
 
 ### Requirement: Instant stop
-A global stop hotkey SHALL end the current task and release screen access within 200 ms, from any application.
+A global stop hotkey, the stop button, Escape pressed twice and the start shortcut pressed again while the assistant acts SHALL each end the current task and release screen access within 200 ms, from any application.
 
 #### Scenario: Stop
-- **WHEN** the user presses the stop hotkey during a task
+- **WHEN** the user presses the stop hotkey, the stop button or Escape twice during a task
 - **THEN** no further action runs and screen sharing ends
 
 ### Requirement: Confirm irreversible actions
 Before sending, deleting, publishing or any other irreversible effect the executor SHALL require fresh explicit approval bound to the exact recipient or destination, content and effect in a trusted persistent prompt.
 
+#### Scenario: Delete
+- **WHEN** the next action would delete a file or message
+- **THEN** the task pauses on a review prompt showing what will be deleted and resumes only on approval
+
 #### Scenario: Send email
 - **WHEN** the next action would click Send in an email
 - **THEN** the assistant shows what will be sent to whom and waits for confirmation
+
+### Requirement: Input risk follows what it lands on
+Within an attended task the user requested, pointer, keyboard and scroll input on the focused window SHALL be reversible and need confirmation only when it commits. A commit-like key on a target about which nothing is known SHALL need confirmation. Credential and payment fields SHALL be handed back to the user.
+
+#### Scenario: Ordinary typing and clicking
+- **WHEN** the agent clicks Next or types into a search field
+- **THEN** the input runs without a prompt
+
+#### Scenario: Send
+- **WHEN** the agent clicks "إرسال" or presses Enter in a chat field
+- **THEN** the task waits for approval bound to that target
+
+#### Scenario: Commits
+- **WHEN** the input lands on a target whose name or role says send, post, publish, submit, delete, buy, pay or confirm order (English and Arabic), is Enter or Ctrl+Enter in a message field, is Delete or Shift+Delete on files in a file manager, or closes a dialog that asks to discard
+- **THEN** the task waits for approval
+
+#### Scenario: Password field
+- **WHEN** the next input lands on a password or card number field
+- **THEN** automation pauses and the user does it
 
 ### Requirement: Stale target check tolerant of animation
 Before clicking, the executor SHALL re-check authority and target identity. It SHALL tolerate cosmetic changes alone and cancel the click if the target disappears or another window intervenes.

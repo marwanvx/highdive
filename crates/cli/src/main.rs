@@ -1,5 +1,9 @@
 #[cfg(target_os = "linux")]
+mod ask;
+#[cfg(target_os = "linux")]
 mod commands;
+#[cfg(target_os = "linux")]
+mod router;
 #[cfg(target_os = "linux")]
 use highdive_core::{
     action::{Target, instant_scroll},
@@ -49,11 +53,30 @@ fn main() -> ExitCode {
     }
     #[cfg(target_os = "linux")]
     if env::args_os().skip(1).eq(["daemon"]) {
-        if let Err(err) = highdive_core::run() {
+        if let Err(err) = highdive_core::run(highdive_agent::live::live()) {
             eprintln!("highdive: {err}");
             return ExitCode::FAILURE;
         }
         return ExitCode::SUCCESS;
+    }
+    // For a desktop shortcut: the stop hotkey, or the start shortcut pressed again while the agent
+    // acts (`highdive stop || <start listening>`). Exit 0: a task was stopped; 1: none was running.
+    #[cfg(target_os = "linux")]
+    if env::args_os().skip(1).eq(["stop"]) {
+        return match highdive_core::stop() {
+            Ok(true) => {
+                println!("stopped");
+                ExitCode::SUCCESS
+            }
+            Ok(false) => {
+                println!("idle");
+                ExitCode::FAILURE
+            }
+            Err(err) => {
+                eprintln!("highdive: stop: {err}");
+                ExitCode::from(2)
+            }
+        };
     }
     #[cfg(target_os = "linux")]
     if env::args_os().skip(1).eq(["doctor"]) {
@@ -74,6 +97,21 @@ fn main() -> ExitCode {
         }
     }
     let args: Vec<_> = env::args_os().skip(1).collect();
+    #[cfg(target_os = "linux")]
+    if let [cmd, words @ ..] = args.as_slice()
+        && cmd == "ask"
+        && !words.is_empty()
+    {
+        let request: Vec<_> = words.iter().map(|w| w.to_string_lossy()).collect();
+        return match ask::run(&request.join(" ")) {
+            Ok(true) => ExitCode::SUCCESS,
+            Ok(false) => ExitCode::FAILURE,
+            Err(err) => {
+                eprintln!("highdive: ask: {err}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     let result: highdive_voice::Result<()> = match args.as_slice() {
         [cmd] if cmd == "bench" => highdive_bench::run(),
         [cmd, mode] if cmd == "bench" && mode == "replay" => highdive_bench::run(),
@@ -92,6 +130,12 @@ fn main() -> ExitCode {
             if debug == "debug" && cmd == "voice-commands" && rest.len() <= 1 =>
         {
             commands::run(rest.first().map(std::path::Path::new))
+        }
+        #[cfg(target_os = "linux")]
+        [debug, cmd, rest @ ..]
+            if debug == "debug" && cmd == "elements" && rest.iter().all(|a| a == "--list") =>
+        {
+            commands::elements(!rest.is_empty())
         }
         [debug, cmd] if debug == "debug" && cmd == "listen" => {
             recognizer().and_then(|(mut engine, hotkey)| {
@@ -116,7 +160,7 @@ fn main() -> ExitCode {
         }
         _ => {
             let linux = if cfg!(target_os = "linux") {
-                "daemon | timing | doctor | setup screen | debug scroll down|up | debug voice-commands [wav] | "
+                "daemon | ask <request> | stop | timing | doctor | setup screen | debug scroll down|up | debug voice-commands [wav] | debug elements [--list] | "
             } else {
                 ""
             };

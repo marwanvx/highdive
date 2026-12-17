@@ -2,30 +2,37 @@
 
 ## 1. Engines
 
-- [ ] 1.1 Define turn-based engines and the tool registry with fixed schemas. Reject inherited shell, MCP, free-form command and unknown calls in fake-engine tests
-- [ ] 1.2 Implement the Codex app-server route (consent, warm thread, shell/MCP/file-write/web disabled, only catalogue tools); verify a test that a thread cannot run a shell command and a consented live smoke on the owner's Codex
+- [x] 1.1 Define turn-based engines and the tool registry with fixed schemas. Reject inherited shell, MCP, free-form command and unknown calls in fake-engine tests
+- [x] 1.2 Implement the Codex app-server route (consent, warm thread, shell/MCP/file-write/web disabled, only catalogue tools); verify a test that a thread cannot run a shell command
+- [ ] 1.2b Consented live smoke on the owner's Codex: one image turn with a catalogue tool call (`model/list` handshake verified; the turn waits for Codex credits)
 - [ ] 1.2a Later, owner step: request a client ID for Sign in with ChatGPT; then implement Responses plan access for users without Codex (per-host identity, denied consent, revocation, isolated credentials)
 - [ ] 1.3 Implement key-based engines (OpenAI API, Claude, Gemini, OpenAI-compatible); verify recorded-response tests for each
 
 ## 1b. Sharing and engine choice
 
+- [ ] 1.3a Add the speed tier (faster or smarter) per engine; verify the Codex and a key-based fake engine select different models and a single-model endpoint hides the setting
 - [ ] 1.4 Inspect outbound payloads for all adapters. Test zero upload during speech and for reflexes, redaction after consent, indicator lifetime and provider-specific retention disclosures
 - [ ] 1.5 Build the 30-task suite (EN + AR) with scripted success checks in `highdive bench --tasks`; verify it runs against the fake engine
 - [ ] 1.6 Run the suite against the ChatGPT models (and key-based engines when keys exist) on the owner's machine; verify results are recorded and the default ChatGPT model is set from them
 
 ## 2. Tools
 
-- [ ] 2.1 See, pointer, keyboard and scroll tools on the executor (normalised coordinates, fresh frame, zoom); verify each against the fake desktop and one real click and type through the live path
-- [ ] 2.2 Open tools: app resolution from desktop entries with website fallback, URL, file and folder; verify a .desktop fixture, "youtube" opening a URL and that no tool accepts free-form shell input
-- [ ] 2.3 Window switch, volume and media (MPRIS/PipeWire), wait for change; verify on the owner's GNOME session (manual, recorded) and with a mocked D-Bus in CI
+- [x] 2.1 See, pointer, keyboard and scroll tools on the executor (normalised coordinates, fresh frame, zoom); verify each against the fake desktop and one real click and type through the live path
+- [x] 2.2 Open tools: app resolution from desktop entries with website fallback, URL, file and folder; verify a .desktop fixture, "youtube" opening a URL and that no tool accepts free-form shell input. `open_app` matches name, id, other-language names and keywords over the XDG data dirs (59 entries in 5 ms here); `open_url` takes any `scheme:` address without spaces; each launch is an `Effect::Open` of the resolved target, Reversible for apps, folders, plain files and http, https and mailto (no prompt), Irreversible (the prompt shows the real target) for other URL schemes and for files that can run code (`Open::Program`: executable bit, script or installer extension, `.desktop`, AppImage, `#!` line). Started with `gio launch` or `xdg-open`, one fixed argument, no shell; a test starts a no-op entry through gio. Not run against the owner's browser
+- [x] 2.3 Window switch, volume and media (MPRIS/PipeWire), wait for change; verify on the owner's GNOME session (manual, recorded) and with a mocked D-Bus in CI. `switch_window` picks by app or title among windows (GNOME extension `Windows`/`Activate`, X11 `_NET_CLIENT_LIST_STACKING` and `_NET_ACTIVE_WINDOW`) and tells the model app names only; `volume` and `media` are `Effect::Control` (reversible, no prompt) run through `wpctl` and MPRIS; `wait_for_change` returns a stamped frame only when the region moved. CI: mocked MPRIS player and mocked Shell extension on p2p D-Bus, `gjs` test of the extension logic, fake desktop. Live on this GNOME session, read-only (`live_state_is_readable`): wpctl reported `volume 79%`, no MPRIS player running; nothing was changed. Not run live: the Shell `Activate`, X11 activation under a window manager and a real media command, because they change what the owner sees or hears
 - [ ] 2.4 Clipboard read and write with the privacy rules; verify sensitive entries are refused, nothing is persisted and sensitive text never uses the clipboard
-- [ ] 2.5 `read_text` with accessibility value and cropped-region OCR fallback; verify both paths on a test field
+- [x] 2.5 `read_text` with the accessibility value, also used for typing read-back on the live X11 and portal desktops; verify on a test field (mock AT-SPI bus, and a live GTK entry under Xvfb)
+- [ ] 2.5a `read_text` cropped-region OCR fallback once an OCR engine is on the machine (none is today); verify on an image-only text field
+- [ ] 2.6 Add `annotate` and `set_subtitle_style` on the executor as non-input, reversible effects; verify no input event is sent, a stale id is rejected, out-of-bounds or low-contrast styles are rejected and the drawing is absent from the next model frame
+- [ ] 2.7 Add teach-me mode; verify a test where `click`, `type_text` and `open_url` are refused while it is on
+- [ ] 2.8 Add the pointer speed setting; verify slow glides for the configured time and instant does not, with identical verification results
 
 ## 3. Loop
 
-- [ ] 3.1 Implement streamed tool-call parsing and policy dispatch; verify the fake engine test shows action 1 starting before action 3 arrives
-- [ ] 3.2 Implement batches ≤8 ending with a fresh frame, `ask_user`, `done` and the round limit (default 40); verify tests for batch cut and "Paused after 40 steps"
-- [ ] 3.3 Implement post-action verification and typing read-back; verify a test where dropped characters are detected and never reported as success
+- [x] 3.1 Implement streamed tool-call parsing and policy dispatch; verify the fake engine test shows action 1 starting before action 3 arrives
+- [x] 3.2 Implement batches ≤8 ending with a fresh frame, `ask_user`, `done` and the round limit (default 40); verify tests for batch cut and "Paused after 40 steps"
+- [ ] 3.2a Add change-gated frames, elapsed-time stamps and `wait_for_change` timing to the turn-based loop; verify an unchanged window returns no image, a changing one returns a stamped frame and a 5 s wait returns early on change
+- [x] 3.3 Implement post-action verification and typing read-back; verify a test where dropped characters are detected and never reported as success
 
 ## 4. Policy integration
 
@@ -33,8 +40,14 @@
 
 ## 5. Spend
 
-- [ ] 5.1 Implement price table, usage accounting and daily cap; verify tests that requests stop at the cap and reflexes still run
+- [x] 5.1 Implement price table, usage accounting and daily cap; verify tests that requests stop at the cap and reflexes still run
+
+## 5b. Ask end to end
+
+- [x] 5b.1 `highdive ask` and a daemon task protocol: tool calls, terminal approvals, `ask_user` answers and the result, on the configured engine (Codex, consent required); verify a fake engine through the daemon socket (calls, approval yes and no, failed start)
+- [x] 5b.2 Voice finals that are not reflexes go to the same path, and the bar shows the status line (action, done, question)
+- [x] 5b.3 Live run under Xvfb: a scripted engine clicks and types into a GTK window through the daemon, with AT-SPI read-back
 
 ## 6. After beta
 
-- [ ] 6.1 Add realtime engines including Gemini Live. Test reconnect, audio consent and zero pre-route frame transmission
+- [ ] 6.1 Add live mode on OpenAI Realtime (audio and images) and Gemini Live (audio and video frames) with the user's own key. Verify with recorded sessions: first tool call before end of speech, reconnect rechecks scope and consent, zero audio or frames before consent, stop ends the stream within 200 ms, spend counts audio

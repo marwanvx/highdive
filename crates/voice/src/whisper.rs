@@ -51,8 +51,8 @@ impl Utterance for Recording<'_> {
             .extend(audio.iter().map(|x| (x * 32768.) as i16));
         Ok(())
     }
-    fn update(&mut self) -> Result<()> {
-        Ok(())
+    fn update(&mut self) -> Result<String> {
+        Ok(String::new())
     }
     fn finish(self: Box<Self>) -> Result<String> {
         let mut wav = Cursor::new(Vec::new());

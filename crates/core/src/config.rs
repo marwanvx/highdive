@@ -14,9 +14,14 @@ pub(crate) struct Config {
     voice_activation: String,
     talk_hotkey: String,
     engine: String,
+    codex_consent: bool,
+    /// Empty means look for codex on PATH and the usual install folders.
+    codex_path: String,
     stop_hotkey: String,
     diagnostics: bool,
     daily_spend_cap_usd: i64,
+    /// Two Escape presses this close together stop the agent; 0 turns the shortcut off.
+    double_escape_ms: u64,
 }
 
 /// The only disk writer for screenshots, audio and transcripts.
@@ -49,9 +54,12 @@ impl Default for Config {
             voice_activation: "push-to-talk".into(),
             talk_hotkey: "Ctrl+Alt+Space".into(),
             engine: "codex".into(),
+            codex_consent: false,
+            codex_path: String::new(),
             stop_hotkey: "Ctrl+Alt+Esc".into(),
             diagnostics: false,
             daily_spend_cap_usd: 0,
+            double_escape_ms: 600,
         }
     }
 }
@@ -94,8 +102,36 @@ impl Config {
                 "daily_spend_cap_usd must be >= 0 (integer cents)",
             ));
         }
+        if config.double_escape_ms > 5000 {
+            return Err(io::Error::other("double_escape_ms must be 0 to 5000"));
+        }
         Ok(config)
     }
+}
+
+/// Some only after the user set `codex_consent = true`; nothing is sent to Codex before that.
+pub fn codex_consent() -> io::Result<Option<crate::engine::codex::Consent>> {
+    let c = load()?;
+    Ok(c.codex_consent.then(|| {
+        let path = Some(PathBuf::from(c.codex_path)).filter(|p| !p.as_os_str().is_empty());
+        crate::engine::codex::Consent::granted(path)
+    }))
+}
+
+/// The daily spend cap in US cents; 0 allows no paid request.
+pub fn daily_spend_cap_cents() -> io::Result<u64> {
+    Ok(u64::try_from(load()?.daily_spend_cap_usd).unwrap_or(0))
+}
+
+/// How close two Escape presses must be to stop the agent; None when the shortcut is off.
+pub fn double_escape() -> io::Result<Option<std::time::Duration>> {
+    let ms = load()?.double_escape_ms;
+    Ok((ms > 0).then(|| std::time::Duration::from_millis(ms)))
+}
+
+/// The configured engine name.
+pub fn engine_name() -> io::Result<String> {
+    Ok(load()?.engine)
 }
 
 pub struct VoiceSettings {
@@ -166,7 +202,7 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         assert_eq!(load_from(home.path()).unwrap(), Config::default());
         let text = fs::read_to_string(home.path().join("highdive/config.toml")).unwrap();
-        assert_eq!(text.parse::<toml::Table>().unwrap().len(), 8);
+        assert_eq!(text.parse::<toml::Table>().unwrap().len(), 11);
         assert_eq!(load_from(home.path()).unwrap(), Config::default());
     }
 
@@ -200,6 +236,13 @@ mod tests {
     }
 
     #[test]
+    fn codex_stays_off_until_the_user_consents() {
+        let home = tempfile::tempdir().unwrap();
+        assert!(!load_from(home.path()).unwrap().codex_consent);
+        assert!(Config::parse("codex_consent = true").unwrap().codex_consent);
+    }
+
+    #[test]
     fn negative_cap_names_field_and_range() {
         let err = Config::parse("daily_spend_cap_usd = -1")
             .unwrap_err()
@@ -217,8 +260,12 @@ mod tests {
             "engine=' '",
             "stop_hotkey=''",
             "diagnostics=1",
+            "codex_consent='yes'",
+            "codex_path=1",
             "daily_spend_cap_usd=1.5",
             "typo=true",
+            "double_escape_ms=-1",
+            "double_escape_ms=9000",
         ] {
             assert!(Config::parse(text).is_err(), "{text}");
         }

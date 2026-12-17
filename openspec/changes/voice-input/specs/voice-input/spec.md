@@ -7,7 +7,7 @@ Turns what the user says in English or Arabic into text requests for the agent o
 ## ADDED Requirements
 
 ### Requirement: Local transcription
-Speech SHALL be transcribed on the user's computer; audio SHALL NOT leave the computer unless the user explicitly consents to post-beta cloud audio after routing.
+Speech SHALL be transcribed on the user's computer; audio SHALL NOT leave the computer unless the user turns on live mode (see agent-planning) and gives separate audio consent.
 
 #### Scenario: Default engine
 - **WHEN** the user speaks a request with default settings
@@ -54,3 +54,14 @@ Release evaluation SHALL use held-out speakers across English accents, Egyptian,
 #### Scenario: Noisy microphone
 - **WHEN** the set is run with noise, inexpensive and Bluetooth mics
 - **THEN** published results include recognition accuracy and paced p50/p95 by model, language and hardware
+
+### Requirement: Listening uses no AI usage
+In turn-based mode, listening, voice activity detection and transcription SHALL run locally and SHALL NOT consume any plan, API or spend-cap usage. Only the final text request that reaches an engine does.
+
+#### Scenario: Long conversation of silence and speech
+- **WHEN** the microphone is open for an hour with a few short requests
+- **THEN** usage is counted only for the requests that reached an engine, not for the listening time
+
+#### Scenario: Live mode
+- **WHEN** the user turns on live mode with their own key
+- **THEN** the streamed audio is counted as usage on that key and in the spend meter, and the bar says so

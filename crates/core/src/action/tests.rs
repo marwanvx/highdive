@@ -33,6 +33,109 @@ fn preview(executor: &mut Executor, action: &Action) -> Preview {
 }
 
 #[test]
+fn opening_needs_the_exact_target_and_one_confirmation() {
+    let open = |url: &str| Effect::Open(Open::Url(url.into()));
+    let (yt, evil) = ("steam://run/440", "steam://run/999");
+    let action = |effect| Action {
+        source: Source::Planner,
+        target: Target::Focused,
+        effect,
+    };
+    let mut executor = Executor::new(Target::Focused, open(yt));
+    let ask = preview(&mut executor, &action(open(yt)));
+    executor.approve(ask);
+    assert!(executor.execute(action(open(yt)), |_| ()).is_ok());
+    // Another address, or any other effect, is outside the scope the user's request set.
+    let mut executor = Executor::new(Target::Focused, open(yt));
+    assert!(matches!(
+        blocked(&mut executor, action(open(evil))),
+        Blocked::Deny
+    ));
+    assert!(matches!(
+        blocked(&mut executor, action(Effect::Scroll(Scroll::Down))),
+        Blocked::Deny
+    ));
+}
+
+#[test]
+fn opening_asks_only_for_handlers_and_programs() {
+    let risk = |open| {
+        Action {
+            source: Source::Planner,
+            target: Target::Focused,
+            effect: Effect::Open(open),
+        }
+        .risk()
+    };
+    let s = |t: &str| t.to_string();
+    for reversible in [
+        Open::App {
+            name: s("Calculator"),
+            entry: s("/a/calc.desktop"),
+        },
+        Open::Url(s("https://youtube.com")),
+        Open::Url(s("HTTP://example.com/a")),
+        Open::Url(s("mailto:a@example.com")),
+        Open::Folder(s("/home/a")),
+        Open::File(s("/home/a/notes.txt")),
+    ] {
+        assert_eq!(risk(reversible.clone()), Risk::Reversible, "{reversible:?}");
+    }
+    for asked in [
+        Open::Url(s("steam://run/440")),
+        Open::Url(s("apt:vim")),
+        Open::Url(s("file:///home/a/x.sh")),
+        Open::Url(s("myapp:open?x=1")),
+        Open::Program(s("/home/a/run.sh")),
+    ] {
+        assert_eq!(risk(asked.clone()), Risk::Irreversible, "{asked:?}");
+    }
+}
+
+#[test]
+fn controls_run_without_a_prompt_but_only_the_scoped_one() {
+    let action = |c: Control| Action {
+        source: Source::Planner,
+        target: Target::Focused,
+        effect: Effect::Control(c),
+    };
+    let mut executor = Executor::new(Target::Focused, Effect::Control(Control::VolumeDown));
+    assert!(
+        executor
+            .execute(action(Control::VolumeDown), |_| ())
+            .is_ok()
+    );
+    for other in [
+        Control::VolumeUp,
+        Control::VolumeSet(100),
+        Control::ToggleMute,
+        Control::Next,
+    ] {
+        assert!(matches!(
+            blocked(&mut executor, action(other)),
+            Blocked::Deny
+        ));
+    }
+    let mut executor = Executor::new(
+        Target::Focused,
+        Effect::Control(Control::Focus {
+            app: "a".into(),
+            id: 1,
+        }),
+    );
+    assert!(matches!(
+        blocked(
+            &mut executor,
+            action(Control::Focus {
+                app: "a".into(),
+                id: 2
+            })
+        ),
+        Blocked::Deny
+    ));
+}
+
+#[test]
 fn same_policy_for_every_source() {
     for source in SOURCES {
         let action = Action {
@@ -249,13 +352,13 @@ fn physical_input_requires_exact_scope_and_one_confirmation() {
     let action = Action {
         source: Source::DirectApi,
         target: Target::Focused,
-        effect: Effect::Input(InputEvent::Chord(vec![66])),
+        effect: Effect::Input(InputEvent::Chord(vec![28])),
     };
     let mut executor = Executor::new(Target::Focused, action.effect.clone());
     let prompt = preview(&mut executor, &action);
     executor.approve(prompt);
     let changed = Action {
-        effect: Effect::Input(InputEvent::Chord(vec![28])),
+        effect: Effect::Input(InputEvent::Chord(vec![111])),
         ..action.clone()
     };
     assert!(matches!(blocked(&mut executor, changed), Blocked::Deny));
@@ -274,4 +377,162 @@ fn physical_input_requires_exact_scope_and_one_confirmation() {
         ),
         Blocked::Deny
     ));
+}
+
+#[test]
+fn typed_text_needs_focus_scope_and_never_prints() {
+    let text = || {
+        InputEvent::Text(Text {
+            text: "hunter2".into(),
+            sensitive: true,
+        })
+    };
+    assert!(!format!("{:?}", text()).contains("hunter2"));
+    let action = Action {
+        source: Source::DirectApi,
+        target: Target::Pointer,
+        effect: Effect::Input(text()),
+    };
+    let mut executor = Executor::new(Target::Pointer, action.effect.clone());
+    assert!(matches!(blocked(&mut executor, action), Blocked::Deny));
+    let action = Action {
+        source: Source::DirectApi,
+        target: Target::Focused,
+        effect: Effect::Input(text()),
+    };
+    // Typing is reversible where it lands on an ordinary field, and handed back on a password field.
+    let mut executor = Executor::new(Target::Focused, action.effect.clone());
+    assert!(executor.execute(action.clone(), |_| ()).is_ok());
+    let password = Context {
+        element: Some(Element {
+            role: "password text".into(),
+            name: "Password".into(),
+        }),
+        window: None,
+    };
+    assert!(matches!(
+        executor.execute_in(action.clone(), password, |_| panic!("typed a password")),
+        Err(Blocked::HandBack)
+    ));
+    assert!(
+        matches!(blocked(&mut executor, action), Blocked::Deny),
+        "handing back pauses the task"
+    );
+}
+
+fn button(name: &str) -> Context {
+    Context {
+        element: Some(Element {
+            role: "push button".into(),
+            name: name.into(),
+        }),
+        window: None,
+    }
+}
+
+#[test]
+fn clicks_confirm_only_when_they_commit_and_the_approval_is_bound_to_the_target() {
+    let click = Action {
+        source: Source::Planner,
+        target: Target::Pointer,
+        effect: Effect::Input(InputEvent::Click(Button::Left)),
+    };
+    let mut task = Executor::new(Target::Pointer, click.effect.clone());
+    for name in ["Next", "التالي"] {
+        assert!(
+            task.execute_in(click.clone(), button(name), |_| ()).is_ok(),
+            "{name}"
+        );
+    }
+    for name in ["Send", "إرسال"] {
+        let Err(Blocked::Confirm(prompt)) =
+            task.execute_in(click.clone(), button(name), |_| panic!("sent unconfirmed"))
+        else {
+            panic!("{name} must be confirmed")
+        };
+        assert_eq!(prompt.context(), &button(name));
+        // Approving the Send click does not approve the same click on another button.
+        task.approve(prompt);
+        let other = if name == "Send" { "Delete" } else { "حذف" };
+        assert!(matches!(
+            task.execute_in(click.clone(), button(other), |_| panic!(
+                "approval followed the target"
+            )),
+            Err(Blocked::Confirm(_))
+        ));
+        let Err(Blocked::Confirm(prompt)) = task.execute_in(click.clone(), button(name), |_| ())
+        else {
+            panic!("a failed attempt consumes the approval")
+        };
+        task.approve(prompt);
+        assert!(task.execute_in(click.clone(), button(name), |_| ()).is_ok());
+    }
+}
+
+#[test]
+fn the_caller_cannot_hide_a_commit_by_leaving_the_target_unknown() {
+    let enter = Action {
+        source: Source::Planner,
+        target: Target::Focused,
+        effect: Effect::Input(InputEvent::Chord(vec![28])),
+    };
+    let mut task = Executor::new(Target::Focused, enter.effect.clone());
+    assert!(matches!(
+        task.execute(enter.clone(), |_| panic!("sent")),
+        Err(Blocked::Confirm(_))
+    ));
+    assert!(matches!(
+        task.execute_in(enter.clone(), Context::default(), |_| panic!("sent")),
+        Err(Blocked::Confirm(_))
+    ));
+}
+
+#[test]
+fn observing_is_reversible_but_still_scoped_and_stoppable() {
+    let look = Action {
+        source: Source::Planner,
+        target: Target::Focused,
+        effect: Effect::Observe,
+    };
+    let mut task = Executor::new(Target::Focused, Effect::Observe);
+    assert!(task.execute(look.clone(), |_| ()).is_ok());
+    let mut scroll_task = Executor::new(Target::Focused, Effect::Scroll(Scroll::Down));
+    assert!(matches!(
+        blocked(&mut scroll_task, look.clone()),
+        Blocked::Deny
+    ));
+    let mut other = Executor::new(Target::Pointer, Effect::Observe);
+    assert!(matches!(blocked(&mut other, look.clone()), Blocked::Deny));
+    task.pause();
+    assert!(matches!(blocked(&mut task, look), Blocked::Deny));
+}
+
+#[test]
+fn volume_and_media_reflexes_pass_the_executor_and_only_for_their_own_control() {
+    for control in [
+        Control::VolumeUp,
+        Control::VolumeDown,
+        Control::ToggleMute,
+        Control::PlayPause,
+    ] {
+        let got = instant_control(control.clone(), |a| a.into_action().effect);
+        assert!(matches!(got, Ok(Effect::Control(c)) if c == control));
+    }
+    // Failure proof: the scope is the one command. Another control, or the same command aimed at a
+    // pointer target, is denied and nothing is dispatched.
+    let mut executor = Executor::new(Target::Focused, Effect::Control(Control::VolumeUp));
+    for (target, control) in [
+        (Target::Focused, Control::VolumeDown),
+        (Target::Pointer, Control::VolumeUp),
+    ] {
+        let action = Action {
+            source: Source::Instant,
+            target,
+            effect: Effect::Control(control),
+        };
+        assert!(matches!(
+            executor.execute(action, |_| panic!("dispatched")),
+            Err(Blocked::Deny)
+        ));
+    }
 }

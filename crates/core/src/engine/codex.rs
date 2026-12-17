@@ -1,0 +1,409 @@
+//! The default engine: the user's own signed-in Codex, driven through `codex app-server`
+//! (JSON-RPC lines over stdio). Highdive never opens Codex's credential files; the CLI
+//! uses its own login. The thread has Codex's shell, MCP, file-write and web tools off and
+//! only the catalogue registered as dynamic tools, and anything else the model reaches
+//! for is refused and cancels the turn. MCP servers from the user's config are switched off
+//! on the app-server itself (a thread cannot), and the refusal below is the second layer.
+use super::{Engine, EngineError, Image, ToolHost, ToolSpec};
+use serde_json::{Value, json};
+use std::{collections::VecDeque, fmt::Display, path::PathBuf, time::Duration};
+use tokio::{
+    io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader, Lines},
+    process::{Child, ChildStdin, ChildStdout},
+    time::timeout,
+};
+
+/// Proof that the user agreed to route requests through their Codex (`codex_consent` in config).
+pub struct Consent {
+    codex_path: Option<PathBuf>,
+}
+
+impl Consent {
+    pub(crate) fn granted(codex_path: Option<PathBuf>) -> Self {
+        Self { codex_path }
+    }
+}
+
+/// Codex features that run commands, edit files, reach MCP servers or browse.
+const DISABLED_FEATURES: &[&str] = &[
+    "shell_tool",
+    "unified_exec",
+    "apps",
+    "plugins",
+    "hooks",
+    "image_generation",
+    "computer_use",
+    "browser_use",
+    "in_app_browser",
+    "multi_agent",
+    "memories",
+];
+
+/// Thread items that cannot change the computer. Everything else cancels the turn.
+const HARMLESS_ITEMS: &[&str] = &[
+    "userMessage",
+    "hookPrompt",
+    "agentMessage",
+    "plan",
+    "reasoning",
+    "dynamicToolCall",
+    "contextCompaction",
+];
+
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// How long a stopped turn gets to acknowledge its interrupt before it is left behind. Whatever
+/// the turn still sends is ignored: it is no longer the current turn.
+const INTERRUPT_WAIT: Duration = Duration::from_millis(100);
+
+fn protocol(e: impl Display) -> EngineError {
+    EngineError::Protocol(e.to_string())
+}
+
+/// One rate-limit window of the ChatGPT plan, as `account/rateLimits/read` reports it.
+#[derive(Debug, PartialEq, Eq)]
+pub struct UsageWindow {
+    pub used_percent: u8,
+    pub minutes: Option<u64>,
+    /// Unix seconds.
+    pub resets_at: Option<i64>,
+}
+
+/// How much of the plan is used. No money: the plan has no price per request.
+#[derive(Debug, PartialEq, Eq)]
+pub struct PlanUsage {
+    pub plan: Option<String>,
+    /// The short window first (primary), then the long one (secondary), when reported.
+    pub windows: Vec<UsageWindow>,
+}
+
+pub struct Codex<R, W> {
+    rx: Lines<BufReader<R>>,
+    tx: W,
+    next_id: u64,
+    /// Server messages that arrived while waiting for a response.
+    queue: VecDeque<Value>,
+    thread: String,
+    tools: Vec<String>,
+    _child: Option<Child>,
+}
+
+impl Codex<ChildStdout, ChildStdin> {
+    pub async fn spawn(
+        consent: Consent,
+        tools: &[ToolSpec],
+        instructions: &str,
+    ) -> Result<Self, EngineError> {
+        let codex = Self::launch(&consent).await?;
+        codex.start(tools, instructions).await
+    }
+
+    async fn launch(consent: &Consent) -> Result<Self, EngineError> {
+        let mut child = launch::command(consent.codex_path.as_deref())
+            .await?
+            .spawn()
+            .map_err(|e| EngineError::Launch(e.to_string()))?;
+        let (Some(tx), Some(rx)) = (child.stdin.take(), child.stdout.take()) else {
+            return Err(EngineError::Launch("no stdio".into()));
+        };
+        Ok(Self::connect(rx, tx, Some(child)))
+    }
+}
+
+impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Codex<R, W> {
+    /// Talk to an app-server already on the other end of `rx` and `tx`: handshake, require a
+    /// ChatGPT login and open the one warm thread. For tests and embedders; the consent gate
+    /// belongs to whoever starts the process.
+    pub async fn attach(
+        rx: R,
+        tx: W,
+        tools: &[ToolSpec],
+        instructions: &str,
+    ) -> Result<Self, EngineError> {
+        Self::connect(rx, tx, None).start(tools, instructions).await
+    }
+
+    async fn start(mut self, tools: &[ToolSpec], instructions: &str) -> Result<Self, EngineError> {
+        let models = self.handshake().await?;
+        self.open_thread(&models, tools, instructions).await?;
+        Ok(self)
+    }
+
+    fn connect(rx: R, tx: W, child: Option<Child>) -> Self {
+        Self {
+            rx: BufReader::new(rx).lines(),
+            tx,
+            next_id: 0,
+            queue: VecDeque::new(),
+            thread: String::new(),
+            tools: Vec::new(),
+            _child: child,
+        }
+    }
+
+    async fn send(&mut self, msg: Value) -> Result<(), EngineError> {
+        let mut line = msg.to_string();
+        line.push('\n');
+        self.tx.write_all(line.as_bytes()).await.map_err(protocol)?;
+        self.tx.flush().await.map_err(protocol)
+    }
+
+    async fn read(&mut self) -> Result<Value, EngineError> {
+        let line = self
+            .rx
+            .next_line()
+            .await
+            .map_err(protocol)?
+            .ok_or_else(|| protocol("connection closed"))?;
+        serde_json::from_str(&line).map_err(protocol)
+    }
+
+    async fn request(&mut self, method: &str, params: Value) -> Result<Value, EngineError> {
+        self.next_id += 1;
+        let id = self.next_id;
+        self.send(json!({"id": id, "method": method, "params": params}))
+            .await?;
+        let answer = async {
+            loop {
+                let msg = self.read().await?;
+                if msg.get("method").is_some() {
+                    self.queue.push_back(msg);
+                } else if msg["id"] == id {
+                    return match msg.get("error") {
+                        Some(e) => Err(protocol(format!("{method}: {}", e["message"]))),
+                        None => Ok(msg["result"].clone()),
+                    };
+                }
+            }
+        };
+        timeout(REQUEST_TIMEOUT, answer)
+            .await
+            .map_err(|_| protocol(format!("timed out during {method}")))?
+    }
+
+    /// Initialize, require a ChatGPT login and list the models.
+    async fn handshake(&mut self) -> Result<Vec<Value>, EngineError> {
+        self.request(
+            "initialize",
+            json!({
+                "clientInfo": {"name": "highdive", "title": "Highdive", "version": env!("CARGO_PKG_VERSION")},
+                "capabilities": {"experimentalApi": true},
+            }),
+        )
+        .await?;
+        self.send(json!({"method": "initialized", "params": {}}))
+            .await?;
+        let account = self
+            .request("account/read", json!({"refreshToken": false}))
+            .await?;
+        if account["account"]["type"] != "chatgpt" {
+            return Err(EngineError::NotSignedIn);
+        }
+        let models = self.request("model/list", json!({})).await?;
+        Ok(models["data"].as_array().cloned().unwrap_or_default())
+    }
+
+    /// The plan's usage windows, for the status the user sees. Needs no thread and no model request.
+    pub async fn plan_usage(&mut self) -> Result<PlanUsage, EngineError> {
+        let reply = self
+            .request(
+                "account/rateLimits/read",
+                json!({"excludeResetCreditDetails": true}),
+            )
+            .await?;
+        let limits = &reply["rateLimits"];
+        let windows = ["primary", "secondary"]
+            .iter()
+            .filter_map(|k| {
+                let w = &limits[k];
+                Some(UsageWindow {
+                    used_percent: u8::try_from(w["usedPercent"].as_i64()?.clamp(0, 100)).ok()?,
+                    minutes: w["windowDurationMins"].as_u64(),
+                    resets_at: w["resetsAt"].as_i64(),
+                })
+            })
+            .collect();
+        Ok(PlanUsage {
+            plan: limits["planType"].as_str().map(str::to_owned),
+            windows,
+        })
+    }
+
+    /// One warm thread for the session, with only the catalogue registered.
+    async fn open_thread(
+        &mut self,
+        models: &[Value],
+        tools: &[ToolSpec],
+        instructions: &str,
+    ) -> Result<(), EngineError> {
+        let sees = |m: &&Value| {
+            m["hidden"] != true
+                && m["inputModalities"]
+                    .as_array()
+                    .is_none_or(|a| a.iter().any(|i| i == "image"))
+        };
+        let model = models
+            .iter()
+            .filter(sees)
+            .find(|m| m["isDefault"] == true)
+            .or_else(|| models.iter().find(sees))
+            .and_then(|m| m["id"].as_str())
+            .ok_or_else(|| protocol("no model with image input"))?;
+        let dynamic: Vec<Value> = tools
+            .iter()
+            .map(|t| json!({"type": "function", "name": t.name, "description": t.description, "inputSchema": t.input_schema}))
+            .collect();
+        let started = self
+            .request(
+                "thread/start",
+                json!({
+                    "model": model,
+                    "modelProvider": "openai",
+                    "ephemeral": true,
+                    "cwd": std::env::temp_dir(),
+                    "sandbox": "read-only",
+                    "approvalPolicy": "never",
+                    "environments": [],
+                    "config": {"web_search": "disabled"},
+                    "baseInstructions": instructions,
+                    "dynamicTools": dynamic,
+                }),
+            )
+            .await?;
+        self.thread = started["thread"]["id"]
+            .as_str()
+            .ok_or_else(|| protocol("thread/start returned no thread"))?
+            .to_owned();
+        self.tools = tools.iter().map(|t| t.name.clone()).collect();
+        Ok(())
+    }
+
+    async fn cancel(&mut self, turn: &str) {
+        let params = json!({"threadId": self.thread, "turnId": turn});
+        let _ = self.request("turn/interrupt", params).await;
+    }
+
+    async fn call_tool(&self, p: &Value, host: &mut impl ToolHost) -> Value {
+        let name = p["tool"].as_str().unwrap_or_default();
+        let reject = |why: String| json!({"success": false, "contentItems": [{"type": "inputText", "text": why}]});
+        if p["namespace"].is_string() || !self.tools.iter().any(|t| t == name) {
+            return reject(format!(
+                "Unknown tool {name:?}. Use only the provided tools."
+            ));
+        }
+        if !p["arguments"].is_object() {
+            return reject("Tool arguments must be a JSON object.".into());
+        }
+        let out = host.call(name, p["arguments"].clone()).await;
+        let mut items = vec![json!({"type": "inputText", "text": out.text})];
+        if let Some(image) = &out.image {
+            items.push(json!({"type": "inputImage", "imageUrl": image.data_url()}));
+        }
+        json!({"success": out.ok, "contentItems": items})
+    }
+
+    /// Some(reply) when the turn is over.
+    async fn handle(
+        &mut self,
+        msg: Value,
+        turn: &str,
+        reply: &mut String,
+        host: &mut impl ToolHost,
+    ) -> Result<Option<String>, EngineError> {
+        let Some(method) = msg["method"].as_str() else {
+            return Ok(None);
+        };
+        let p = &msg["params"];
+        let ours = p["threadId"] == self.thread && (p["turnId"] == turn || p["turn"]["id"] == turn);
+        match (method, msg.get("id")) {
+            ("item/tool/call", Some(id)) => {
+                let result = if ours {
+                    self.call_tool(p, host).await
+                } else {
+                    json!({"success": false, "contentItems": []})
+                };
+                self.send(json!({"id": id, "result": result})).await?;
+            }
+            // Approvals, elicitations and questions are how shell, patch and MCP calls ask to run.
+            (_, Some(id)) => {
+                let error = json!({"code": -32601, "message": "Unsupported request"});
+                self.send(json!({"id": id, "error": error})).await?;
+                if method.contains("pproval")
+                    || method.starts_with("mcpServer/")
+                    || method == "item/tool/requestUserInput"
+                {
+                    self.cancel(turn).await;
+                    return Err(EngineError::Forbidden(method.into()));
+                }
+            }
+            ("item/started", None) if ours => {
+                let kind = p["item"]["type"].as_str().unwrap_or_default();
+                if !HARMLESS_ITEMS.contains(&kind) {
+                    self.cancel(turn).await;
+                    return Err(EngineError::Forbidden(kind.into()));
+                }
+            }
+            ("item/completed", None) if ours && p["item"]["type"] == "agentMessage" => {
+                *reply = p["item"]["text"].as_str().unwrap_or_default().to_owned();
+            }
+            ("turn/completed", None) if ours => {
+                return match p["turn"]["status"].as_str() {
+                    Some("completed") => Ok(Some(std::mem::take(reply))),
+                    _ => Err(EngineError::Failed(
+                        p["turn"]["error"]["message"]
+                            .as_str()
+                            .unwrap_or("interrupted")
+                            .into(),
+                    )),
+                };
+            }
+            _ => {}
+        }
+        Ok(None)
+    }
+}
+
+impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Engine for Codex<R, W> {
+    async fn run(
+        &mut self,
+        request: &str,
+        frame: Option<&Image>,
+        host: &mut impl ToolHost,
+    ) -> Result<String, EngineError> {
+        let mut input = Vec::new();
+        if let Some(frame) = frame {
+            input.push(json!({"type": "image", "url": frame.data_url()}));
+        }
+        input.push(json!({"type": "text", "text": request, "text_elements": []}));
+        let started = self
+            .request(
+                "turn/start",
+                json!({"threadId": self.thread, "input": input}),
+            )
+            .await?;
+        let turn = started["turn"]["id"]
+            .as_str()
+            .ok_or_else(|| protocol("turn/start returned no turn"))?
+            .to_owned();
+        let mut reply = String::new();
+        loop {
+            let msg = match self.queue.pop_front() {
+                Some(msg) => msg,
+                None => tokio::select! {
+                    msg = self.read() => msg?,
+                    () = host.stopped() => {
+                        let _ = timeout(INTERRUPT_WAIT, self.cancel(&turn)).await;
+                        return Ok(String::new());
+                    }
+                },
+            };
+            if let Some(done) = self.handle(msg, &turn, &mut reply, host).await? {
+                return Ok(done);
+            }
+        }
+    }
+}
+
+mod launch;
+#[cfg(test)]
+mod tests;
