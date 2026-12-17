@@ -89,6 +89,17 @@ impl Daemon for Socket {
     }
 }
 
+/// Run `open` on each press of the type shortcut (the release edge does nothing), on a thread of its own.
+pub fn open_text_on_press(keys: std::sync::mpsc::Receiver<bool>, open: impl Fn() + Send + 'static) {
+    std::thread::spawn(move || {
+        for down in keys {
+            if down {
+                open();
+            }
+        }
+    });
+}
+
 /// Lost or doubtful audio never acts: the bar shows what was heard and asks to repeat.
 /// Some(empty text) means the audio was lost.
 fn retry(result: &Final) -> Option<String> {
@@ -189,7 +200,10 @@ pub fn run(path: Option<&Path>) -> Result<()> {
     let result = match path {
         Some(path) => engine.replay(path, emit),
         // Registered only for a live session: replay needs no permission.
-        None => engine.listen(super::talk_keys(hotkey)?, emit),
+        None => {
+            super::type_key(highdive_core::voice_settings()?.type_hotkey);
+            engine.listen(super::talk_keys(hotkey)?, emit)
+        }
     };
     let closed = runtime.block_on(desktop.close());
     result?;
@@ -211,6 +225,33 @@ mod tests {
             confident: true,
             latency: Duration::ZERO,
         }
+    }
+
+    #[test]
+    fn only_a_press_of_the_type_shortcut_opens_the_text_box() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+            mpsc,
+        };
+        let (edges, keys) = mpsc::channel();
+        let opened = Arc::new(AtomicUsize::new(0));
+        let count = opened.clone();
+        let (done, finished) = mpsc::channel();
+        open_text_on_press(keys, move || {
+            count.fetch_add(1, Ordering::SeqCst);
+            let _ = done.send(());
+        });
+        for edge in [true, false, true, false] {
+            edges.send(edge).unwrap();
+        }
+        // Two presses, two opens; the two releases opened nothing.
+        for _ in 0..2 {
+            finished.recv_timeout(Duration::from_secs(3)).unwrap();
+        }
+        drop(edges);
+        assert!(finished.recv_timeout(Duration::from_millis(200)).is_err());
+        assert_eq!(opened.load(Ordering::SeqCst), 2);
     }
 
     #[test]

@@ -119,6 +119,11 @@ fn the_cli_opens_the_bars_windows_and_says_when_no_bar_runs() {
     line.clear();
     heard.read_line(&mut line).unwrap();
     assert_eq!(line.trim(), r#"{"event":"open","page":"settings"}"#);
+    // `highdive type` is the fallback for the shortcut: the same request, the text box.
+    assert!(open_window(&home, "type").status.success());
+    line.clear();
+    heard.read_line(&mut line).unwrap();
+    assert_eq!(line.trim(), r#"{"event":"open","page":"text"}"#);
 }
 
 #[test]

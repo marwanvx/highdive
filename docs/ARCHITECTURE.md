@@ -16,7 +16,7 @@ and card fields are handed back. `stream::run_turn` runs each call as soon as it
 (or the model starts the next call), in the order written, while the engine is still sending; one
 failed or refused call skips the rest of the turn, and a dropped connection never runs a half-written
 call. `elements` lists the focused window's controls by number; `click`, `move`, `scroll` and `type_text` accept that number instead of a point and re-read the map first, so an id from before a change is refused until the model lists the elements (or takes a numbered screenshot) again. The element's role and name from the accessibility tree go to the executor as the input's `Context`, so a "Send" or "إرسال" button asks for confirmation and a password or card field is handed back. `open_app`, `open_url`, `open_file` and `open_folder` resolve the model's words first (installed desktop entries by name, id, other-language name or keyword; a lone word with no app becomes `https://word.com`; URLs need a scheme and no spaces; files must exist and be absolute), then the executor classifies the resolved `Effect::Open`: apps, folders, plain files and http, https and mailto addresses are reversible inside the task and start with no prompt, while any other URL scheme (`steam:`, `apt:`, `file:`, custom handlers) and any file that can run code (executable bit, script or installer extension, `.desktop`, AppImage, `#!` first line; `Open::Program`) ask first. Only that authorization starts `gio launch` or `xdg-open` with one argument. `switch_window` takes an app or title, picks the most recently used match among the windows the Shell extension (or X11 window manager) lists, and returns app names only when nothing matches. `volume` and `media` resolve to `Effect::Control` and run `wpctl` or an MPRIS call with fixed arguments; the answer is read back (level, mute, play state). `wait_for_change` polls the window every 100 ms, compares the region (at least one pixel in a thousand moved) and sends a frame only when it changed, stamped with seconds waited and seconds into the task. Run the real-input check with
-`xvfb-run -a env XDG_SESSION_TYPE=x11 HIGHDIVE_TEST_XVFB=1 cargo test -p highdive-agent --test x11 -- --ignored`.
+`xvfb-run -a env XDG_SESSION_TYPE=x11 HIGHDIVE_TEST_XVFB=1 cargo test -p highdive-agent --test x11 -- --ignored --test-threads=1` (the tests share one screen and one pointer).
 
 ## Dependencies
 
@@ -71,6 +71,7 @@ language = "auto" # en, ar or auto
 voice_model = "medium" # tiny, small, medium or whisper
 voice_activation = "push-to-talk" # or hands-free
 talk_hotkey = "Ctrl+Alt+Space" # non-empty, push-to-talk only
+type_hotkey = "Ctrl+Alt+Return" # non-empty: opens the text box from idle; also `highdive type`
 engine = "codex" # non-empty
 codex_consent = false # true lets highdive drive your signed-in Codex; nothing goes to it before
 codex_path = "" # empty: PATH, ~/.local/bin, ~/.nvm/versions/node/*/bin, /usr/local/bin
@@ -180,7 +181,9 @@ which sends `{"command":"say","text":"..."}` on a connection of its own, on a th
 spoken utterance (`VoiceBus::route`): stop, cancel and pause halt (reply `{"acting":bool}`), a whole-text yes or no answers the prompt that is open (`{"answered":bool}`), blank text is
 refused, anything else is a request like `ask` (same worker, same engine session, so a typed request continues the spoken conversation) whose `TaskEvent` lines end with `end`.
 The bar sees the task on its subscription, so the `say` client (`highdive_core::say`) ignores them. The scroll, volume and media reflexes run in the voice process on a
-transcript, so typed they go to the agent, which has the same tools. From idle the box opens by `{"command":"open","page":"text"}`: the bar comes up with it.
+transcript, so typed they go to the agent, which has the same tools. From idle the box opens by `{"command":"open","page":"text"}`, sent by the type shortcut and by `highdive type`: the bar comes up with it. The shortcut is `type_hotkey` (default Ctrl+Alt+Return), bound
+by the voice process (`debug voice-commands`, whether push to talk or hands-free) through the same GlobalShortcuts path as push to talk (`PortalHotkey::type_box`, its own portal id and session); a desktop that refuses it prints a notice and listening goes on,
+and `highdive type` (exit 0 opened, 1 no bar, 2 no daemon) does the same from any shortcut the desktop lets the user bind. A live bind asks the owner for permission, so no test binds it: the fake adapter tests the edges, an Xvfb test opens the box from idle and sends what is typed, and the CLI test sends the request to a daemon.
 
 An answer allows one action once: the daemon takes the prompt out of its registry when it is answered, so a second click, a repeated
 "yes" or an answer carrying an earlier id returns `{"answered":false}` and changes nothing, and the worker ignores any answer whose id is
@@ -209,7 +212,7 @@ Nothing measured whether the tiers differ in latency or accuracy: the bench (age
 
 **Pointer speed.** `pointer_speed` is how long `move`, `click` and `drag` (its start) take to travel: `Tools::glide_to` sends an eased line of moves every 16 ms, each through the executor like any input, so a stop ends it at the next step and teach-me
 refuses it; the move onto the target follows with its full context and the verification (cursor and window change) runs after, so the result is the same as an instant move. The first move of a daemon, and a move from an unknown spot, jump (nothing reads the cursor).
-A drag still jumps to its end. Measured on Xvfb (`cargo test -p highdive-agent --test x11 -- --ignored pointer_glides`, three runs): a 600 ms glide passed through at least 12 distinct points in a steady line, finished in 0.55 to 1.5 s, and the instant move took one jump in under 150 ms.
+A drag still jumps to its end. Measured on Xvfb (`... --test x11 -- --ignored pointer_glides`, three runs): a 600 ms glide passed through at least 12 distinct points in a steady line, finished in 0.55 to 1.5 s, and the instant move took one jump in under 150 ms.
 Xvfb UI tests (`crates/agent/tests/ui.rs`): the page by keyboard saves a choice and keeps the comments in the file, refuses a white-on-white subtitle pair with nothing written, saves Bigger, closes on Escape; a missing keyring is shown and the key is nowhere in config.toml.
 
 ## Stop controls

@@ -47,6 +47,27 @@ fn talk_keys(
     Ok(None)
 }
 
+/// Bind the key that opens the text box from idle. Failure is a notice, not an error: listening still
+/// works and `highdive type` does the same thing from any shortcut the desktop offers.
+#[cfg(target_os = "linux")]
+fn type_key(shortcut: String) {
+    match highdive_desktop::hotkey::push_to_talk(
+        highdive_desktop::hotkey::PortalHotkey::type_box(),
+        shortcut,
+    ) {
+        Ok(keys) => commands::open_text_on_press(keys, || {
+            match highdive_core::open(highdive_core::Page::Text) {
+                Ok(true) => {}
+                Ok(false) => eprintln!("highdive: the bar is not running (start highdive-ui)"),
+                Err(err) => eprintln!("highdive: could not open the text box: {err}"),
+            }
+        }),
+        Err(err) => eprintln!(
+            "highdive: type shortcut unavailable ({err}); `highdive type` still opens the text box"
+        ),
+    }
+}
+
 fn main() -> ExitCode {
     if env::args_os().skip(1).eq(["--version"]) {
         println!("highdive {}", env!("CARGO_PKG_VERSION"));
@@ -83,6 +104,10 @@ fn main() -> ExitCode {
     #[cfg(target_os = "linux")]
     if env::args_os().skip(1).eq(["settings"]) {
         return open(highdive_core::Page::Settings);
+    }
+    #[cfg(target_os = "linux")]
+    if env::args_os().skip(1).eq(["type"]) {
+        return open(highdive_core::Page::Text);
     }
     #[cfg(target_os = "linux")]
     if env::args_os().skip(1).eq(["doctor"]) {
@@ -169,7 +194,7 @@ fn main() -> ExitCode {
         }
         _ => {
             let linux = if cfg!(target_os = "linux") {
-                "daemon | ask <request> | stop | settings | timing | doctor | setup screen | debug scroll down|up | debug voice-commands [wav] | debug elements [--list] | "
+                "daemon | ask <request> | stop | settings | type | timing | doctor | setup screen | debug scroll down|up | debug voice-commands [wav] | debug elements [--list] | "
             } else {
                 ""
             };
@@ -186,7 +211,7 @@ fn main() -> ExitCode {
     ExitCode::SUCCESS
 }
 
-/// Ask the bar to open one of its windows. Exit 0: opened; 1: the bar is not running; 2: no daemon.
+/// Ask the bar to open one of its windows (`highdive settings`, `highdive type`). Exit 0: opened; 1: the bar is not running; 2: no daemon.
 #[cfg(target_os = "linux")]
 fn open(page: highdive_core::Page) -> ExitCode {
     match highdive_core::open(page) {

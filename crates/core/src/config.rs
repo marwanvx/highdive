@@ -15,6 +15,8 @@ pub(crate) struct Config {
     voice_model: String,
     voice_activation: String,
     talk_hotkey: String,
+    /// Opens the text box from idle (also `highdive type`).
+    type_hotkey: String,
     engine: String,
     codex_consent: bool,
     /// Empty means look for codex on PATH and the usual install folders.
@@ -73,6 +75,7 @@ impl Default for Config {
             voice_model: "medium".into(),
             voice_activation: "push-to-talk".into(),
             talk_hotkey: "Ctrl+Alt+Space".into(),
+            type_hotkey: "Ctrl+Alt+Return".into(),
             engine: "codex".into(),
             codex_consent: false,
             codex_path: String::new(),
@@ -123,6 +126,7 @@ impl Config {
         for (field, value) in [
             ("engine", &config.engine),
             ("talk_hotkey", &config.talk_hotkey),
+            ("type_hotkey", &config.type_hotkey),
             ("stop_hotkey", &config.stop_hotkey),
         ] {
             if value.trim().is_empty() {
@@ -331,6 +335,8 @@ pub struct VoiceSettings {
     pub model: String,
     /// The push-to-talk shortcut; `None` means hands-free.
     pub talk_hotkey: Option<String>,
+    /// The shortcut that opens the text box from idle.
+    pub type_hotkey: String,
 }
 
 pub fn voice_settings() -> io::Result<VoiceSettings> {
@@ -339,6 +345,7 @@ pub fn voice_settings() -> io::Result<VoiceSettings> {
         language: c.language,
         model: c.voice_model,
         talk_hotkey: (c.voice_activation == "push-to-talk").then_some(c.talk_hotkey),
+        type_hotkey: c.type_hotkey,
     })
 }
 
@@ -397,7 +404,7 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         assert_eq!(load_from(home.path()).unwrap(), Config::default());
         let text = fs::read_to_string(home.path().join("highdive/config.toml")).unwrap();
-        assert_eq!(text.parse::<toml::Table>().unwrap().len(), 17);
+        assert_eq!(text.parse::<toml::Table>().unwrap().len(), 18);
         assert_eq!(load_from(home.path()).unwrap(), Config::default());
     }
 
@@ -634,6 +641,7 @@ mod tests {
             "voice_model='large'",
             "voice_activation='always'",
             "talk_hotkey=' '",
+            "type_hotkey=''",
             "engine=' '",
             "stop_hotkey=''",
             "diagnostics=1",
