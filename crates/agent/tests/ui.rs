@@ -340,24 +340,18 @@ fn subtitles_use_the_configured_style_and_a_change_shows_on_the_next_reply() {
         state: "done".into(),
         text: "Dark mode is on".into(),
     });
-    let bar = until("the bar", || window(&c, root, "Highdive"));
-    let area = geometry(&c, bar);
-    // A 30 px line makes the bar taller than the 52 px default.
-    assert!(area.3 > 52, "bar height {}", area.3);
-    let shot = screen(&c, root, w, h);
-    assert!(
-        count(&shot, w, area, [0xff, 0xe1, 0x4d]) > 60,
-        "yellow text"
-    );
-    assert!(
-        count(&shot, w, area, [0x0b, 0x1f, 0x4d]) > 1000,
-        "navy background"
-    );
-    assert_eq!(
-        count(&shot, w, area, [0xf5, 0xf8, 0xff]),
-        0,
-        "none of the default text colour"
-    );
+    // X11 can map or resize the window before Qt paints the corresponding frame.
+    let height = until("yellow text on navy in a bar taller than 52 px", || {
+        let area = geometry(&c, window(&c, root, "Highdive")?);
+        if area.3 <= 52 {
+            return None;
+        }
+        let shot = screen(&c, root, w, h);
+        (count(&shot, w, area, [0xff, 0xe1, 0x4d]) > 60
+            && count(&shot, w, area, [0x0b, 0x1f, 0x4d]) > 1000
+            && count(&shot, w, area, [0xf5, 0xf8, 0xff]) == 0)
+            .then_some(area.3)
+    });
 
     // The agent changes the style: the next status line brings the new look, no restart.
     ui.set_config(
@@ -367,20 +361,15 @@ fn subtitles_use_the_configured_style_and_a_change_shows_on_the_next_reply() {
         state: "done".into(),
         text: "Bigger now".into(),
     });
-    let bigger = until("a taller bar", || {
-        let g = geometry(&c, window(&c, root, "Highdive")?);
-        (g.3 > area.3).then_some(g)
+    until("white text with no yellow left in a taller bar", || {
+        let area = geometry(&c, window(&c, root, "Highdive")?);
+        if area.3 <= height {
+            return None;
+        }
+        let shot = screen(&c, root, w, h);
+        (count(&shot, w, area, [0xff; 3]) > 100 && count(&shot, w, area, [0xff, 0xe1, 0x4d]) == 0)
+            .then_some(())
     });
-    let shot = screen(&c, root, w, h);
-    assert!(
-        count(&shot, w, bigger, [0xff, 0xff, 0xff]) > 100,
-        "white text"
-    );
-    assert_eq!(
-        count(&shot, w, bigger, [0xff, 0xe1, 0x4d]),
-        0,
-        "no yellow left"
-    );
 }
 
 fn click(c: &RustConnection, root: Window, x: i16, y: i16) {
