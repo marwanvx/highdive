@@ -32,6 +32,7 @@ use std::{
 /// Where the focused window is right now, from the Shell extension, KWin or AT-SPI.
 pub trait SceneSource: Send + Sync + 'static {
     fn scene(&self) -> impl Future<Output = io::Result<Scene>> + Send;
+    fn focused_id(&self) -> impl Future<Output = io::Result<u64>> + Send;
     /// Every visible window, for the element map.
     fn toplevels(&self) -> impl Future<Output = io::Result<Vec<Toplevel>>> + Send;
     /// Switchable windows, most recently used first.
@@ -115,6 +116,10 @@ impl SceneSource for Gnome {
 
     async fn toplevels(&self) -> io::Result<Vec<Toplevel>> {
         self.shell.toplevels().await
+    }
+
+    async fn focused_id(&self) -> io::Result<u64> {
+        self.shell.focused_id(self.transform).await
     }
 
     async fn windows(&self) -> io::Result<Vec<Window>> {
@@ -289,9 +294,12 @@ impl<S: SceneSource> Desktop for PortalDesktop<S> {
             .to_logical(&ModelPoint::new(generation, 0, x, y))?)
     }
 
-    // shortcut: the AT-SPI element lookup arrives with screen-understanding, so every target is unknown.
     async fn context(&mut self, _at: Option<(f64, f64)>) -> Context {
-        Context::default()
+        self.scenes
+            .focused_id()
+            .await
+            .map(Context::focused)
+            .unwrap_or_default()
     }
 
     fn key_code(&mut self, c: char) -> io::Result<u32> {

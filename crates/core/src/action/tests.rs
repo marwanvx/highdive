@@ -19,8 +19,13 @@ fn draft() -> Effect {
 }
 
 fn blocked(executor: &mut Executor, action: Action) -> Blocked {
+    let context = if matches!(action.effect, Effect::Input(_)) {
+        Context::focused(1)
+    } else {
+        Context::default()
+    };
     executor
-        .execute(action, |_| panic!("unexpected dispatch"))
+        .execute_in(action, context, |_| panic!("unexpected dispatch"))
         .unwrap_err()
 }
 
@@ -364,7 +369,11 @@ fn physical_input_requires_exact_scope_and_one_confirmation() {
     assert!(matches!(blocked(&mut executor, changed), Blocked::Deny));
     let prompt = preview(&mut executor, &action);
     executor.approve(prompt);
-    assert!(executor.execute(action.clone(), |_| ()).is_ok());
+    assert!(
+        executor
+            .execute_in(action.clone(), Context::focused(1), |_| ())
+            .is_ok()
+    );
     preview(&mut executor, &action);
     let mut pointer = Executor::new(Target::Pointer, action.effect.clone());
     assert!(matches!(
@@ -402,13 +411,17 @@ fn typed_text_needs_focus_scope_and_never_prints() {
     };
     // Typing is reversible where it lands on an ordinary field, and handed back on a password field.
     let mut executor = Executor::new(Target::Focused, action.effect.clone());
-    assert!(executor.execute(action.clone(), |_| ()).is_ok());
+    assert!(
+        executor
+            .execute_in(action.clone(), Context::focused(1), |_| ())
+            .is_ok()
+    );
     let password = Context {
         element: Some(Element {
             role: "password text".into(),
             name: "Password".into(),
         }),
-        window: None,
+        ..Context::focused(1)
     };
     assert!(matches!(
         executor.execute_in(action.clone(), password, |_| panic!("typed a password")),
@@ -426,7 +439,7 @@ fn button(name: &str) -> Context {
             role: "push button".into(),
             name: name.into(),
         }),
-        window: None,
+        ..Context::focused(1)
     }
 }
 
@@ -479,11 +492,11 @@ fn the_caller_cannot_hide_a_commit_by_leaving_the_target_unknown() {
     let mut task = Executor::new(Target::Focused, enter.effect.clone());
     assert!(matches!(
         task.execute(enter.clone(), |_| panic!("sent")),
-        Err(Blocked::Confirm(_))
+        Err(Blocked::UnknownFocus)
     ));
     assert!(matches!(
         task.execute_in(enter.clone(), Context::default(), |_| panic!("sent")),
-        Err(Blocked::Confirm(_))
+        Err(Blocked::UnknownFocus)
     ));
 }
 
@@ -619,12 +632,13 @@ fn drawing_is_a_reversible_non_input_effect_and_teach_me_refuses_every_act() {
     let click = Effect::Input(InputEvent::Click(Button::Left));
     assert!(
         Executor::new(Target::Pointer, click.clone())
-            .execute(
+            .execute_in(
                 Action {
                     source: Source::Planner,
                     target: Target::Pointer,
                     effect: click
                 },
+                Context::focused(1),
                 |_| ()
             )
             .is_ok()

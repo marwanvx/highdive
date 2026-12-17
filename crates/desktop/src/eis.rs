@@ -392,12 +392,13 @@ mod tests {
                 effect: Effect::Input(event),
             };
             let mut executor = Executor::new(action.target.clone(), action.effect.clone());
-            match executor.execute(action.clone(), |a| a) {
+            let context = highdive_core::action::Context::focused(1);
+            match executor.execute_in(action.clone(), context.clone(), |a| a) {
                 Ok(authorized) => authorized,
                 Err(Blocked::Confirm(prompt)) => {
                     executor.approve(prompt);
                     executor
-                        .execute(action, |a| a)
+                        .execute_in(action, context, |a| a)
                         .unwrap_or_else(|_| panic!("blocked test input"))
                 }
                 Err(_) => panic!("blocked test input"),

@@ -65,6 +65,18 @@ async fn real_click_type_drag_and_scroll_through_the_executor() {
         .check()
         .unwrap();
 
+    let probe = retry(X11::connect);
+    assert_eq!(probe.focused_id().unwrap(), u64::from(win));
+    c.set_input_focus(InputFocus::NONE, 0u32, 0u32)
+        .unwrap()
+        .check()
+        .unwrap();
+    assert!(probe.focused_id().is_err());
+    c.set_input_focus(InputFocus::PARENT, win, 0u32)
+        .unwrap()
+        .check()
+        .unwrap();
+
     let approvals = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
     let counted = approvals.clone();
     let mut tools = Tools::new(X11Desktop::new(retry(X11::connect)), move |_| {

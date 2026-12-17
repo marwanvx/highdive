@@ -97,7 +97,7 @@ fn context(role: &str, name: &str) -> highdive_core::action::Context {
             role: role.into(),
             name: name.into(),
         }),
-        window: None,
+        ..highdive_core::action::Context::focused(1)
     }
 }
 
@@ -126,7 +126,7 @@ fn ordinary_input_needs_no_approval_but_commits_do_and_a_refusal_stops_them() {
         "only the move ran"
     );
     // So is Enter when nothing is known about the target.
-    *s.context.lock().unwrap() = Default::default();
+    s.context.lock().unwrap().element = None;
     assert!(!run(&mut t, "press_keys", r#"{"keys":["enter"]}"#).ok);
     assert!(events(&s).is_empty());
     assert_eq!(*s.approvals.lock().unwrap(), 2);
@@ -558,7 +558,11 @@ fn opened(s: &Shared) -> Vec<Open> {
 fn open_app_starts_the_installed_entry_and_a_site_name_opens_the_website() {
     let (mut t, s) = tools(true);
     let r = run(&mut t, "open_app", r#"{"name":"calculator"}"#);
-    assert!(r.ok && r.text == "opened Calculator", "{}", r.text);
+    assert!(
+        r.ok && r.text.starts_with("opened Calculator."),
+        "{}",
+        r.text
+    );
     let [Open::App { name, entry }] = &opened(&s)[..] else {
         panic!("one app")
     };
@@ -1149,5 +1153,101 @@ fn a_glide_obeys_the_executor_like_any_other_move() {
     t.set_teach_me(false);
     t.supervisor().stop();
     assert!(!run(&mut t, "move", r#"{"at":{"x":400,"y":200}}"#).ok);
+    assert!(events(&s).is_empty());
+}
+
+#[test]
+fn unknown_focus_blocks_all_input_even_after_a_good_frame() {
+    let (mut t, s) = tools(true);
+    assert!(run(&mut t, "screenshot", "{}").ok);
+    s.context.lock().unwrap().window = None;
+    for (name, args) in [
+        ("click", r#"{"at":{"x":1,"y":1}}"#),
+        ("type_text", r#"{"text":"hi"}"#),
+        ("press_keys", r#"{"keys":["ctrl","l"]}"#),
+        ("scroll", r#"{"direction":"down"}"#),
+    ] {
+        let r = run(&mut t, name, args);
+        assert!(
+            !r.ok && r.text.contains("focused window unknown"),
+            "{name}: {}",
+            r.text
+        );
+    }
+    assert!(events(&s).is_empty());
+    assert_eq!(*s.approvals.lock().unwrap(), 0);
+}
+
+#[test]
+fn opening_a_url_focuses_the_existing_browser() {
+    let (mut t, s) = tools(true);
+    *s.windows.lock().unwrap() = vec![win(1, "Terminal", "Firefox"), win(2, "Firefox", "Inbox")];
+    let r = run(
+        &mut t,
+        "open_url",
+        r#"{"url":"https://studio.youtube.com"}"#,
+    );
+    assert!(r.ok && r.text.contains("focused Firefox"), "{}", r.text);
+    assert!(matches!(
+        &s.controls.lock().unwrap()[..],
+        [Control::Focus { id: 2, .. }]
+    ));
+}
+
+#[test]
+fn app_and_file_launch_prefer_a_new_matching_window() {
+    let path = format!("{}/tests/fixtures/sample.txt", env!("CARGO_MANIFEST_DIR"));
+    for (tool, args, app) in [
+        (
+            "open_app",
+            r#"{"name":"calculator"}"#.to_owned(),
+            "org.gnome.Calculator",
+        ),
+        ("open_file", format!(r#"{{"path":{path:?}}}"#), "TextEditor"),
+    ] {
+        let (mut t, s) = tools(true);
+        *s.windows.lock().unwrap() = vec![win(1, "Terminal", ""), win(2, app, "Old")];
+        *s.appears.lock().unwrap() = Some(win(3, app, "New"));
+        let r = run(&mut t, tool, &args);
+        assert!(
+            r.ok && r.text.contains(&format!("focused {app} (window 3)")),
+            "{}",
+            r.text
+        );
+        assert!(matches!(
+            &s.controls.lock().unwrap()[..],
+            [Control::Focus { id: 3, .. }]
+        ));
+    }
+}
+
+#[test]
+fn launch_does_not_claim_focus_when_it_cannot_be_verified() {
+    let (mut t, s) = tools(true);
+    s.context.lock().unwrap().window = None;
+    *s.appears.lock().unwrap() = Some(win(2, "Firefox", ""));
+    let r = run(&mut t, "open_url", r#"{"url":"https://example.com"}"#);
+    assert!(
+        r.ok && r.text.contains("focused window unknown"),
+        "{}",
+        r.text
+    );
+    assert_eq!(opened(&s).len(), 1);
+}
+
+#[test]
+fn approval_cannot_follow_focus_to_another_window() {
+    let (desktop, s) = desktop();
+    let context = s.context.clone();
+    let mut t = Tools::new(desktop, move |_| {
+        *context.lock().unwrap() = Context::focused(2);
+        true
+    });
+    let r = run(&mut t, "press_keys", r#"{"keys":["enter"]}"#);
+    assert!(
+        !r.ok && r.text.contains("blocked after approval"),
+        "{}",
+        r.text
+    );
     assert!(events(&s).is_empty());
 }

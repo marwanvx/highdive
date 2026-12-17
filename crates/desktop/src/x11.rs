@@ -182,6 +182,48 @@ impl X11 {
         Some(reply.value)
     }
 
+    /// Input focus can be a child of the managed client, or an unmanaged Xvfb window.
+    pub fn focused_id(&self) -> io::Result<u64> {
+        let focus = self
+            .conn
+            .get_input_focus()
+            .map_err(Error::other)?
+            .reply()
+            .map_err(Error::other)?
+            .focus;
+        if focus <= 1 || focus == self.root {
+            return Err(Error::other("no focused window"));
+        }
+        let mut id = focus;
+        for _ in 0..64 {
+            let attrs = self
+                .conn
+                .get_window_attributes(id)
+                .map_err(Error::other)?
+                .reply()
+                .map_err(Error::other)?;
+            if attrs.map_state != MapState::VIEWABLE {
+                return Err(Error::other("focused window is hidden"));
+            }
+            let parent = self
+                .conn
+                .query_tree(id)
+                .map_err(Error::other)?
+                .reply()
+                .map_err(Error::other)?
+                .parent;
+            if parent == self.root
+                || self
+                    .text_property(id, AtomEnum::WM_CLASS.into(), AtomEnum::STRING.into())
+                    .is_some_and(|v| !v.is_empty())
+            {
+                return Ok(id.into());
+            }
+            id = parent;
+        }
+        Err(Error::other("cannot resolve focused window"))
+    }
+
     /// Managed windows, topmost first, for switching. Needs a window manager that sets
     /// `_NET_CLIENT_LIST_STACKING`; without one the list is empty.
     pub fn windows(&self) -> io::Result<Vec<crate::windows::Window>> {

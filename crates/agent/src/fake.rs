@@ -27,12 +27,13 @@ pub(crate) struct Shared {
     pub layout: Arc<Mutex<Layout>>,
     pub events: Arc<Mutex<Vec<InputEvent>>>,
     pub approvals: Arc<Mutex<u32>>,
-    /// What every input lands on; unknown by default.
+    /// What every input lands on.
     pub context: Arc<Mutex<highdive_core::action::Context>>,
     /// What the window currently offers as controls; `None` means the map is unavailable.
     pub elements: Arc<Mutex<Option<Vec<Element>>>>,
     /// The numbers the last frame was asked to draw.
     pub marks: Arc<Mutex<Vec<u32>>>,
+    pub appears: Arc<Mutex<Option<Window>>>,
     /// What would have been started; nothing real is launched in tests.
     pub opened: Arc<Mutex<Vec<Open>>>,
     /// Windows the fake window system lists, and the controls it was asked for. Real audio and
@@ -142,6 +143,9 @@ impl Desktop for Fake {
 
     async fn activate(&mut self, authorized: Authorized) -> io::Result<()> {
         let id = crate::desktop::focus_id(authorized)?;
+        if let Some(window) = self.shared.context.lock().unwrap().window.as_mut() {
+            window.id = id;
+        }
         self.shared.controls.lock().unwrap().push(Control::Focus {
             app: String::new(),
             id,
@@ -173,10 +177,21 @@ impl Desktop for Fake {
         Ok(())
     }
 
+    async fn handler(&mut self, target: &Open) -> Option<String> {
+        match target {
+            Open::Url(_) => Some("org.mozilla.firefox.desktop".into()),
+            Open::File(_) => Some("org.gnome.TextEditor.desktop".into()),
+            _ => None,
+        }
+    }
+
     async fn launch(&mut self, authorized: Authorized) -> io::Result<()> {
         let Effect::Open(open) = authorized.into_action().effect else {
             return Err(io::ErrorKind::InvalidInput.into());
         };
+        if let Some(w) = self.shared.appears.lock().unwrap().take() {
+            self.shared.windows.lock().unwrap().push(w);
+        }
         self.shared.opened.lock().unwrap().push(open);
         Ok(())
     }
@@ -208,6 +223,7 @@ impl Desktop for Fake {
 
 pub(crate) fn desktop() -> (Fake, Shared) {
     let shared = Shared::default();
+    *shared.context.lock().unwrap() = highdive_core::action::Context::focused(1);
     let fake = Fake {
         shared: shared.clone(),
         shown: None,
