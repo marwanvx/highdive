@@ -125,8 +125,8 @@ fn ordinary_input_needs_no_approval_but_commits_do_and_a_refusal_stops_them() {
         [InputEvent::Move { x: 100.5, y: 50.5 }],
         "only the move ran"
     );
-    // So is Enter when nothing is known about the target.
-    s.context.lock().unwrap().element = None;
+    // Enter in compose also needs approval.
+    *s.context.lock().unwrap() = context("entry", "Message");
     assert!(!run(&mut t, "press_keys", r#"{"keys":["enter"]}"#).ok);
     assert!(events(&s).is_empty());
     assert_eq!(*s.approvals.lock().unwrap(), 2);
@@ -259,9 +259,23 @@ fn read_text_returns_the_value_under_the_region_centre_and_says_when_there_is_no
 }
 
 #[test]
-fn tools_outside_this_slice_say_so() {
-    let (mut t, s) = tools(true);
-    assert!(!run(&mut t, "clipboard_read", "{}").ok);
+fn ordinary_clipboard_text_needs_no_prompt_and_secrets_never_reach_it() {
+    let (mut t, s) = tools(false);
+    assert!(run(&mut t, "clipboard_write", r#"{"text":"hello"}"#).ok);
+    assert_eq!(run(&mut t, "clipboard_read", "{}").text, "hello");
+    t.set_approvals(highdive_core::Approvals::Never);
+    assert!(
+        !run(
+            &mut t,
+            "clipboard_write",
+            r#"{"text":"secret","sensitive":true}"#
+        )
+        .ok
+    );
+    t.set_teach_me(true);
+    assert!(!run(&mut t, "clipboard_write", r#"{"text":"no"}"#).ok);
+    assert_eq!(*s.clipboard.lock().unwrap(), "hello");
+    assert_eq!(*s.approvals.lock().unwrap(), 0);
     assert!(events(&s).is_empty());
 }
 
@@ -625,7 +639,7 @@ fn temp_file(name: &str, mode: u32) -> String {
 }
 
 #[test]
-fn only_handlers_and_programs_ask_before_opening() {
+fn only_code_and_installers_ask_before_opening() {
     let sample = format!("{}/tests/fixtures/sample.txt", env!("CARGO_MANIFEST_DIR"));
     let folder = format!("{}/tests/fixtures", env!("CARGO_MANIFEST_DIR"));
     let plain = [
@@ -634,6 +648,7 @@ fn only_handlers_and_programs_ask_before_opening() {
         ("open_url", r#"{"url":"https://example.com"}"#.to_string()),
         ("open_url", r#"{"url":"http://example.com"}"#.to_string()),
         ("open_url", r#"{"url":"mailto:a@example.com"}"#.to_string()),
+        ("open_url", r#"{"url":"file:///etc/hosts"}"#.to_string()),
         ("open_folder", format!(r#"{{"path":{folder:?}}}"#)),
         ("open_file", format!(r#"{{"path":{sample:?}}}"#)),
     ];
@@ -644,7 +659,7 @@ fn only_handlers_and_programs_ask_before_opening() {
     let asked = [
         ("open_url", r#"{"url":"steam://run/440"}"#.to_string()),
         ("open_url", r#"{"url":"apt:vim"}"#.to_string()),
-        ("open_url", r#"{"url":"file:///etc/hosts"}"#.to_string()),
+        ("open_url", format!(r#"{{"url":"file://{script}"}}"#)),
         ("open_file", format!(r#"{{"path":{script:?}}}"#)),
         ("open_file", format!(r#"{{"path":{program:?}}}"#)),
         ("open_file", format!(r#"{{"path":{desktop:?}}}"#)),
@@ -652,6 +667,11 @@ fn only_handlers_and_programs_ask_before_opening() {
     ];
     // Refusing every prompt: the plain ones still go through, the asked ones start nothing.
     let (mut t, s) = tools(false);
+    *s.windows.lock().unwrap() = vec![
+        win(1, "Calculator", ""),
+        win(2, "firefox", ""),
+        win(3, "TextEditor", ""),
+    ];
     for (tool, args) in &plain {
         assert!(run(&mut t, tool, args).ok, "{tool} {args}");
     }
@@ -669,6 +689,7 @@ fn only_handlers_and_programs_ask_before_opening() {
     assert_eq!(*s.approvals.lock().unwrap(), asked.len() as u32);
     // Approved, each asked launch runs once.
     let (mut t, s) = tools(true);
+    *s.windows.lock().unwrap() = vec![win(2, "firefox", "")];
     for (tool, args) in &asked {
         assert!(run(&mut t, tool, args).ok, "{tool} {args}");
     }
@@ -1238,6 +1259,7 @@ fn launch_does_not_claim_focus_when_it_cannot_be_verified() {
 #[test]
 fn approval_cannot_follow_focus_to_another_window() {
     let (desktop, s) = desktop();
+    *s.context.lock().unwrap() = context("entry", "Message");
     let context = s.context.clone();
     let mut t = Tools::new(desktop, move |_| {
         *context.lock().unwrap() = Context::focused(2);
@@ -1250,4 +1272,33 @@ fn approval_cannot_follow_focus_to_another_window() {
         r.text
     );
     assert!(events(&s).is_empty());
+}
+
+#[tokio::test]
+async fn full_access_never_overrides_hard_limits() {
+    for (role, name) in [("password text", "Password"), ("entry", "Card number")] {
+        let (mut t, s) = tools(false);
+        t.set_approvals(highdive_core::Approvals::Never);
+        assert!(
+            t.gate(Target::Focused, Effect::Shell, Context::default())
+                .await
+                .is_err()
+        );
+        t.set_teach_me(true);
+        assert!(
+            t.input(Target::Pointer, InputEvent::Click(Button::Left), None)
+                .await
+                .is_err()
+        );
+        t.set_teach_me(false);
+        *s.context.lock().unwrap() = context(role, name);
+        assert!(
+            t.input(Target::Focused, InputEvent::Chord(vec![28]), None)
+                .await
+                .is_err()
+        );
+        assert_eq!(t.supervisor().state(), State::Paused);
+        assert!(events(&s).is_empty());
+        assert_eq!(*s.approvals.lock().unwrap(), 0);
+    }
 }

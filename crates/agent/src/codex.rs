@@ -72,6 +72,10 @@ impl<D: Desktop> Host<D> {
         self.tools.supervisor()
     }
 
+    pub fn set_approvals(&mut self, mode: highdive_core::Approvals) {
+        self.tools.set_approvals(mode);
+    }
+
     /// Teach-me mode for the tasks that follow.
     pub fn set_teach_me(&mut self, on: bool) {
         self.tools.set_teach_me(on);

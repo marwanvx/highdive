@@ -125,14 +125,42 @@ impl Link {
     /// Tools whose calls are reported and whose confirmations go to the user of the task.
     pub fn tools<D: Desktop>(&self, desktop: D) -> Tools<D> {
         let (approve, observe) = (self.clone(), self.clone());
+        let announce = self.clone();
         Tools::new(desktop, move |preview| approve.approve(preview))
             .with_supervisor(self.supervisor.clone())
+            .with_announcement(move |preview| {
+                let text = match &preview.action().effect {
+                    Effect::Input(_) => {
+                        let ctx = preview.context();
+                        let name = ctx.element.as_ref().map(|e| e.name.as_str()).unwrap_or("");
+                        let window = ctx.window.as_ref().map(|w| w.title.as_str()).unwrap_or("");
+                        let action = if highdive_core::risk::sending(ctx) {
+                            "Sending message".to_string()
+                        } else if name.is_empty() {
+                            prompt(preview)
+                        } else {
+                            format!("Activating {name:?}")
+                        };
+                        if window.is_empty() {
+                            action
+                        } else {
+                            format!("{action} in {window:?}")
+                        }
+                    }
+                    _ => format!("Starting {}", prompt(preview)),
+                };
+                announce.event(TaskEvent::Risky { text: clip(&text) });
+            })
             .with_observer(move |call, result: Option<&ToolResult>| {
                 observe.event(match result {
                     None => TaskEvent::Call { text: clip(call) },
                     Some(r) => TaskEvent::Result {
                         ok: r.ok,
-                        text: clip(&r.text),
+                        text: if call == "clipboard_read" && r.ok {
+                            "read clipboard text".into()
+                        } else {
+                            clip(&r.text)
+                        },
                     },
                 });
             })
@@ -145,6 +173,7 @@ fn prompt(preview: &Preview) -> String {
         Effect::Input(event) => format!("{event:?}"),
         Effect::Open(Open::App { name, .. }) => format!("open the app {name}"),
         Effect::Open(Open::Url(url)) => format!("open {url}"),
+        Effect::Open(Open::Program(path)) => format!("open the program {path}"),
         Effect::Open(Open::File(path)) => format!("open the file {path}"),
         Effect::Open(Open::Folder(path)) => format!("open the folder {path}"),
         Effect::Control(control) => format!("{control:?}"),

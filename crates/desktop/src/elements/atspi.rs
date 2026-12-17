@@ -374,6 +374,21 @@ async fn breadth_first(
     found
 }
 
+async fn accessible_name(bus: &Connection, app: &str, path: &str) -> zbus::Result<String> {
+    let name: OwnedVariant = bus
+        .call_method(
+            Some(app),
+            path,
+            Some("org.freedesktop.DBus.Properties"),
+            "Get",
+            &("org.a11y.atspi.Accessible", "Name"),
+        )
+        .await?
+        .body()
+        .deserialize()?;
+    zbus::Result::Ok(String::try_from(name).unwrap_or_default())
+}
+
 async fn describe(
     bus: &Connection,
     app: &str,
@@ -382,20 +397,7 @@ async fn describe(
 ) -> zbus::Result<Option<Element>> {
     let (role, name, extents, states) = tokio::join!(
         async { zbus::Result::Ok(call!(bus, app, path, "Accessible", "GetRole", &())) },
-        async {
-            let name: OwnedVariant = bus
-                .call_method(
-                    Some(app),
-                    path,
-                    Some("org.freedesktop.DBus.Properties"),
-                    "Get",
-                    &("org.a11y.atspi.Accessible", "Name"),
-                )
-                .await?
-                .body()
-                .deserialize()?;
-            zbus::Result::Ok(String::try_from(name).unwrap_or_default())
-        },
+        accessible_name(bus, app, path),
         async {
             zbus::Result::Ok(call!(
                 bus,

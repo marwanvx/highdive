@@ -33,7 +33,7 @@ A global stop hotkey, the stop button, Escape pressed twice and the start shortc
 - **THEN** no further action runs and screen sharing ends
 
 ### Requirement: Confirm irreversible actions
-Before sending, deleting, publishing or any other irreversible effect the executor SHALL require fresh explicit approval bound to the exact recipient or destination, content and effect in a trusted persistent prompt.
+With `approvals = "dangerous"` (default), only before sending, posting, submitting, publishing, deleting or overwriting data, buying, paying or transferring money, changing passwords, account or security settings, running program or script files or installing software, the executor SHALL require fresh explicit approval bound to the exact recipient or destination, content and effect in a trusted persistent prompt.
 
 #### Scenario: Delete
 - **WHEN** the next action would delete a file or message
@@ -43,8 +43,23 @@ Before sending, deleting, publishing or any other irreversible effect the execut
 - **WHEN** the next action would click Send in an email
 - **THEN** the assistant shows what will be sent to whom and waits for confirmation
 
+### Requirement: Approval preference
+Settings SHALL offer “Ask before risky actions” and “Full access: never ask” with a warning. A validated, atomic config save SHALL apply to the next task. Full access SHALL bypass only the approval question.
+
+#### Scenario: Ordinary work in either mode
+- **WHEN** an attended task navigates, opens ordinary apps, sites, files or folders, reads text, uses non-sensitive clipboard text, types, clicks, scrolls, uses ordinary shortcuts, switches windows or controls volume or media
+- **THEN** it runs without approval
+
+#### Scenario: Full access Send
+- **WHEN** `approvals = "never"` and the target is Send or إرسال
+- **THEN** the bar announces the action, the timeline records an attempt without content, and it runs without a prompt only if the task remains active and the target still matches
+
+#### Scenario: Hard limits
+- **WHEN** full access is on
+- **THEN** Stop still cancels work, shell is forbidden, credentials and payment-card entry are handed back and teach-me refuses all input
+
 ### Requirement: Input risk follows what it lands on
-Within an attended task the user requested, pointer, keyboard and scroll input on the focused window SHALL be reversible and need confirmation only when it commits. A commit-like key on a target about which nothing is known SHALL need confirmation. Credential and payment fields SHALL be handed back to the user.
+In the default mode within an attended task the user requested, pointer, keyboard and scroll input on the focused window SHALL be reversible and need confirmation only when it commits. Missing element metadata alone SHALL NOT require approval. Missing window identity SHALL block input. Credential and payment fields SHALL be handed back to the user.
 
 #### Scenario: Ordinary typing and clicking
 - **WHEN** the agent clicks Next or types into a search field
