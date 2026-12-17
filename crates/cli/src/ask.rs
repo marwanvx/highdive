@@ -1,5 +1,5 @@
 //! `highdive ask "<request>"`: one task through the running daemon, shown in the terminal.
-use highdive_core::task::{EndKind, TaskEvent};
+use highdive_core::task::{EndKind, Ended, TaskEvent};
 use std::io::{self, BufRead, Write};
 
 fn line() -> Option<String> {
@@ -24,7 +24,17 @@ fn approve(what: &str) -> Option<bool> {
     Some(matches!(line().as_deref(), Some("y" | "Y" | "yes")))
 }
 
-/// True when the task finished and succeeded. The agent's questions are answered on stdin.
+/// Whether the request got what it asked for: a task that finished well, or a reply to a question
+/// (the model answered in words and had nothing to do).
+fn succeeded(end: &Ended) -> bool {
+    match end.kind {
+        EndKind::Done => end.success,
+        EndKind::Said => !end.text.is_empty(),
+        _ => false,
+    }
+}
+
+/// True when the request was met (see `succeeded`). The agent's questions are answered on stdin.
 pub fn run(request: &str) -> io::Result<bool> {
     let mut request = request.to_owned();
     loop {
@@ -44,14 +54,36 @@ pub fn run(request: &str) -> io::Result<bool> {
                     None => return Ok(false),
                 }
             }
-            EndKind::Done => {
+            EndKind::Done | EndKind::Said => {
                 println!("{}", end.text);
-                return Ok(end.success);
+                return Ok(succeeded(&end));
             }
             kind => {
                 eprintln!("{kind:?}: {}", end.text);
                 return Ok(false);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn end(kind: EndKind, text: &str, success: bool) -> Ended {
+        Ended {
+            kind,
+            text: text.into(),
+            success,
+        }
+    }
+
+    #[test]
+    fn a_spoken_reply_is_a_success_and_silence_or_a_failure_is_not() {
+        assert!(succeeded(&end(EndKind::Done, "Opened.", true)));
+        assert!(succeeded(&end(EndKind::Said, "It is sunny.", false)));
+        assert!(!succeeded(&end(EndKind::Done, "Could not.", false)));
+        assert!(!succeeded(&end(EndKind::Said, "", false)));
+        assert!(!succeeded(&end(EndKind::Failed, "no", false)));
     }
 }
