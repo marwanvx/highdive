@@ -55,8 +55,8 @@ pub struct ModelFrame {
 }
 
 mod diagnostics;
-pub use diagnostics::reason;
-use diagnostics::{denied, timed};
+use diagnostics::timed;
+pub use diagnostics::{denied, reason};
 use highdive_core::capture_stats::record;
 use tokio::time::Instant;
 

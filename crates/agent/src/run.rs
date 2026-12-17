@@ -504,15 +504,25 @@ impl<D: Desktop> Tools<D> {
             None => Ok(image.clone()),
         };
         let before = cut(&before)?;
+        let stamp = |s: &Self| {
+            format!(
+                "after {:.1} s, {:.1} s into the task",
+                start.elapsed().as_secs_f64(),
+                s.started.elapsed().as_secs_f64()
+            )
+        };
         loop {
             tokio::time::sleep(POLL).await;
-            let now = self.peek().await?;
-            let stamp = |s: &Self| {
-                format!(
-                    "after {:.1} s, {:.1} s into the task",
-                    start.elapsed().as_secs_f64(),
-                    s.started.elapsed().as_secs_f64()
-                )
+            let now = match self.peek().await {
+                Ok(now) => now,
+                // A static screen sends no new frame, which is the answer: nothing changed.
+                Err(e) if e == "acquisition_timeout" => {
+                    if start.elapsed() >= limit {
+                        return Ok((format!("no change {}; no new image", stamp(self)), None));
+                    }
+                    continue;
+                }
+                Err(e) => return Err(e),
             };
             let changed = differs(&before, &cut(&now)?);
             // Later points refer to the newest frame the desktop took, so that is the one kept.

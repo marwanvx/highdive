@@ -796,6 +796,16 @@ fn a_quiet_wait_times_out_without_an_image_and_a_change_returns_a_stamped_frame(
 }
 
 #[test]
+fn a_static_screen_that_sends_no_frame_is_no_change_not_an_error() {
+    let (mut t, s) = tools(true);
+    run(&mut t, "screenshot", "{}");
+    *s.quiet.lock().unwrap() = true;
+    let r = run(&mut t, "wait_for_change", r#"{"timeout_ms":300}"#);
+    assert!(r.ok && r.image.is_none(), "{}", r.text);
+    assert!(r.text.starts_with("no change after"), "{}", r.text);
+}
+
+#[test]
 fn a_wait_watches_only_its_region() {
     let (mut t, s) = tools(true);
     run(&mut t, "screenshot", "{}");
