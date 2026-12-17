@@ -12,6 +12,8 @@ pub struct ToolSpec {
     pub schema: Value,
 }
 
+const WINDOW_HANDLE_LEN: usize = 19;
+
 /// A point in the last frame the model saw (1280x720 baseline), before the coords transform.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -126,6 +128,10 @@ pub enum Call {
     },
     OpenFolder {
         path: String,
+    },
+    ListWindows {},
+    FocusWindow {
+        handle: String,
     },
     SwitchWindow {
         app: Option<String>,
@@ -328,6 +334,19 @@ static CATALOGUE: LazyLock<Vec<ToolSpec>> = LazyLock::new(|| {
             object(json!({"path": string()}), &["path"]),
         ),
         spec(
+            "list_windows",
+            "List switchable windows with request-local opaque handles. App IDs are bounded; window titles and system IDs are never returned.",
+            none(),
+        ),
+        spec(
+            "focus_window",
+            "Focus one exact window from the current request's latest list_windows result. Handles expire when the request ends or windows are listed again.",
+            object(
+                json!({"handle": {"type": "string", "minLength": WINDOW_HANDLE_LEN, "maxLength": WINDOW_HANDLE_LEN}}),
+                &["handle"],
+            ),
+        ),
+        spec(
             "switch_window",
             "Focus a window by app or title.",
             object(json!({"app": string(), "title": string()}), &[]),
@@ -519,6 +538,13 @@ fn check(call: &Call, tool: &str) -> Result<(), Reject> {
             app: None,
             title: None,
         } => Err(bad(tool, "give an app or a title")),
+        Call::FocusWindow { handle }
+            if handle.len() != WINDOW_HANDLE_LEN
+                || !handle.starts_with("wh-")
+                || !handle[3..].bytes().all(|byte| byte.is_ascii_hexdigit()) =>
+        {
+            Err(bad(tool, "give a valid window handle from list_windows"))
+        }
         Call::WaitForChange { region, timeout_ms } => {
             region.as_ref().map_or(Ok(()), |r| check_region(tool, r))?;
             match timeout_ms {

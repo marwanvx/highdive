@@ -715,6 +715,42 @@ fn controls(s: &Shared) -> Vec<Control> {
 }
 
 #[test]
+fn app_ids_are_bounded_and_inert_before_they_reach_the_model() {
+    let input = format!("org.example.\"App\"\n{}", "x".repeat(200));
+    let safe = safe_app_id(&input);
+    assert_eq!(safe.len(), MAX_APP_ID);
+    assert!(!safe.contains('\n'));
+    assert!(!safe.contains('\"'));
+    assert!(
+        safe.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+    );
+}
+
+fn listed_handle(result: &ToolResult, app: &str) -> String {
+    result
+        .text
+        .lines()
+        .find(|line| line.contains(&format!("app={app:?}")))
+        .and_then(|line| line.split_once(':'))
+        .map(|(handle, _)| handle.to_owned())
+        .expect("listed app has an opaque handle")
+}
+
+fn listed_handles(result: &ToolResult, app: &str) -> Vec<String> {
+    result
+        .text
+        .lines()
+        .filter(|line| line.contains(&format!("app={app:?}")))
+        .filter_map(|line| line.split_once(':').map(|(handle, _)| handle.to_owned()))
+        .collect()
+}
+
+fn focus_args(handle: &str) -> String {
+    serde_json::json!({"handle": handle}).to_string()
+}
+
+#[test]
 fn switch_window_focuses_the_match_and_forgets_the_old_screenshot() {
     let (mut t, s) = tools(true);
     *s.windows.lock().unwrap() = vec![
@@ -740,6 +776,150 @@ fn switch_window_focuses_the_match_and_forgets_the_old_screenshot() {
         parse("switch_window", "{}").is_err(),
         "needs an app or a title"
     );
+}
+
+#[test]
+fn list_windows_returns_bounded_app_labels_and_focuses_by_opaque_handle() {
+    let (mut t, s) = tools(true);
+    let active = win(271_828, "org.example.Terminal", "other-title-sentinel");
+    let target = win(314_159, "org.example.Editor", "private-title-sentinel");
+    *s.windows.lock().unwrap() = vec![active.clone(), target];
+    *s.context.lock().unwrap() = highdive_core::action::Context::focused(active.id);
+
+    let listing = run(&mut t, "list_windows", "{}");
+    assert!(listing.ok, "{}", listing.text);
+    assert!(listing.text.contains("app=\"org.example.Editor\""));
+    assert!(listing.text.contains("focused=yes"));
+    assert!(!listing.text.contains("private-title-sentinel"));
+    assert!(!listing.text.contains("other-title-sentinel"));
+    assert!(!listing.text.contains("314159"));
+    assert!(!listing.text.contains("271828"));
+
+    let handle = listed_handle(&listing, "org.example.Editor");
+    assert!(handle.starts_with("wh-"));
+    assert_ne!(handle, "314159");
+    let focused = run(&mut t, "focus_window", &focus_args(&handle));
+    assert!(
+        focused.ok && focused.text == "focus confirmed",
+        "{}",
+        focused.text
+    );
+    assert!(!focused.text.contains("private-title-sentinel"));
+    assert!(!focused.text.contains("314159"));
+    assert!(matches!(
+        &controls(&s)[..],
+        [Control::Focus { id: 314_159, .. }]
+    ));
+}
+
+#[test]
+fn focus_window_refuses_a_stale_exact_candidate_without_disclosing_it() {
+    let (mut t, s) = tools(true);
+    *s.windows.lock().unwrap() = vec![win(314_159, "org.example.Editor", "before-title")];
+    let listing = run(&mut t, "list_windows", "{}");
+    let handle = listed_handle(&listing, "org.example.Editor");
+    s.windows.lock().unwrap()[0].title = "after-title".into();
+
+    let result = run(&mut t, "focus_window", &focus_args(&handle));
+    assert!(
+        !result.ok && result.text.contains("window changed"),
+        "{}",
+        result.text
+    );
+    assert!(!result.text.contains("before-title"));
+    assert!(!result.text.contains("after-title"));
+    assert!(!result.text.contains("314159"));
+    assert!(controls(&s).is_empty(), "a stale candidate never activates");
+}
+
+#[test]
+fn focus_window_keeps_the_selected_second_same_app_window_when_order_changes() {
+    let (mut t, s) = tools(true);
+    let first = win(11, "firefox", "first-private-title");
+    let second = win(22, "firefox", "second-private-title");
+    *s.windows.lock().unwrap() = vec![first, second.clone()];
+    let listing = run(&mut t, "list_windows", "{}");
+    let handles = listed_handles(&listing, "firefox");
+    assert_eq!(handles.len(), 2);
+    let selected = &handles[1];
+
+    s.windows.lock().unwrap().reverse();
+    let result = run(&mut t, "focus_window", &focus_args(selected));
+    assert!(
+        result.ok && result.text == "focus confirmed",
+        "{}",
+        result.text
+    );
+    assert!(!result.text.contains("first-private-title"));
+    assert!(!result.text.contains("second-private-title"));
+    assert!(!result.text.contains("22"));
+    assert!(matches!(&controls(&s)[..], [Control::Focus { id: 22, .. }]));
+}
+
+#[test]
+fn focus_window_refuses_old_request_handles_and_duplicate_native_ids() {
+    let (mut t, s) = tools(true);
+    *s.windows.lock().unwrap() = vec![win(314_159, "org.example.Editor", "private-title")];
+    let listing = run(&mut t, "list_windows", "{}");
+    let handle = listed_handle(&listing, "org.example.Editor");
+    t.begin_request();
+    let result = run(&mut t, "focus_window", &focus_args(&handle));
+    assert!(
+        !result.ok && result.text.contains("stale window handle"),
+        "{}",
+        result.text
+    );
+    assert!(controls(&s).is_empty());
+
+    *s.windows.lock().unwrap() = vec![
+        win(42, "org.example.Editor", "first-title"),
+        win(42, "org.example.Browser", "second-title"),
+    ];
+    let result = run(&mut t, "list_windows", "{}");
+    assert!(
+        !result.ok && result.text.contains("duplicate native identities"),
+        "{}",
+        result.text
+    );
+    assert!(!result.text.contains("first-title"));
+    assert!(!result.text.contains("second-title"));
+    assert!(!result.text.contains("42"));
+    assert!(!result.text.contains("wh-"));
+}
+
+#[test]
+fn focus_window_does_not_claim_success_when_the_window_manager_refuses_focus() {
+    let (mut t, s) = tools(true);
+    *s.windows.lock().unwrap() = vec![win(314_159, "org.example.Editor", "private-title")];
+    let listing = run(&mut t, "list_windows", "{}");
+    let handle = listed_handle(&listing, "org.example.Editor");
+    *s.activation_does_not_focus.lock().unwrap() = true;
+
+    let result = run(&mut t, "focus_window", &focus_args(&handle));
+    assert!(
+        !result.ok && result.text.contains("focus could not be verified"),
+        "{}",
+        result.text
+    );
+    assert!(!result.text.contains("private-title"));
+    assert!(!result.text.contains("314159"));
+    assert!(matches!(
+        &controls(&s)[..],
+        [Control::Focus { id: 314_159, .. }]
+    ));
+}
+
+#[test]
+fn list_windows_times_out_on_a_hung_window_api() {
+    let (mut t, s) = tools(true);
+    *s.windows_hang.lock().unwrap() = true;
+    let result = run(&mut t, "list_windows", "{}");
+    assert!(
+        !result.ok && result.text.contains("timed out"),
+        "{}",
+        result.text
+    );
+    assert!(!result.text.contains("wh-"));
 }
 
 #[test]
