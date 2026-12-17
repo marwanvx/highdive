@@ -63,6 +63,8 @@ struct Active {
     events: tokio::sync::mpsc::UnboundedSender<TaskEvent>,
     answers: mpsc::Receiver<Answer>,
 }
+        // A round dropped mid-flight was still sent: count what it used before the session goes.
+        let _ = self.bill(true);
 
 /// Where the running task reports to. Tools made by [`Link::tools`] show their calls and ask the
 /// user's approval through whichever task is current.

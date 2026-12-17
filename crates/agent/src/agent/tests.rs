@@ -137,7 +137,7 @@ async fn done_and_ask_user_end_the_task_and_cancel_the_rest_of_the_batch() {
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn forty_rounds_pause_with_context_and_continue_resumes_it() {
+async fn forty_rounds_pause_and_a_new_request_carries_on() {
     let mut engine = Rounds::new(vec![]);
     engine.endless = Some(moves(1));
     let seen = engine.seen.clone();
@@ -148,19 +148,14 @@ async fn forty_rounds_pause_with_context_and_continue_resumes_it() {
         Outcome::Paused("Paused after 40 steps. Say continue.".into())
     );
     assert_eq!(seen.lock().unwrap().len(), 40);
-    // Say continue: the 41st round receives the results of the 40th, not a new request.
+    // Say continue: a request with a fresh round budget; the engine keeps the conversation.
     agent.engine.endless = None;
     agent.engine.script.push_back(done());
     assert!(matches!(
-        agent.resume().await.unwrap(),
+        agent.run("continue").await.unwrap(),
         Outcome::Done { .. }
     ));
-    {
-        let seen = seen.lock().unwrap();
-        assert_eq!(seen.len(), 41);
-        assert_eq!(seen[40], "results 1 ok 1 image true");
-    }
-    assert!(agent.resume().await.is_err(), "nothing left to continue");
+    assert_eq!(seen.lock().unwrap()[40], "request continue");
 }
 
 /// The user acts while the model is still writing round 1.
@@ -189,10 +184,6 @@ async fn pause_reaches_streamed_calls_through_the_executor() {
         0,
         "a paused task does not even ask the user"
     );
-    assert!(matches!(
-        agent.resume().await.unwrap(),
-        Outcome::Done { .. }
-    ));
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -204,10 +195,6 @@ async fn stop_ends_the_task_and_no_call_after_it_runs() {
     let mut agent = Agent::new(engine, tools);
     assert_eq!(agent.run("go").await.unwrap(), Outcome::Stopped);
     assert!(events(&shared).is_empty());
-    assert!(
-        agent.resume().await.is_err(),
-        "a stopped task cannot be continued"
-    );
 }
 
 fn luna() -> Option<(Billing, Tokens)> {
@@ -245,18 +232,48 @@ async fn paid_requests_stop_at_the_cap_and_reflexes_still_run() {
     assert_eq!(spend.today().paid_requests, 3);
     // The reflex path (an instant scroll through the executor) has no dependency on the meter.
     assert!(instant_scroll(Target::Focused, Scroll::Down, |a| a).is_ok());
-    // Raising the cap lets the saved round go out as the 4th request.
-    agent.engine.script.push_back(done());
+}
+
+/// An engine whose round is sent, billed and then fails.
+struct Broken(Rounds);
+
+impl Engine for Broken {
+    fn billing(&self) -> Billing {
+        self.0.billing()
+    }
+
+    fn take_usage(&mut self) -> Tokens {
+        self.0.take_usage()
+    }
+
+    async fn turn(&mut self, _: &'static [ToolSpec], _: Input) -> io::Result<Vec<RawCall>> {
+        Err(io::Error::other("connection lost"))
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_round_that_fails_is_still_billed_and_one_that_never_finished_is_billed_once() {
+    let mut rounds = Rounds::new(vec![]);
+    rounds.paid = luna();
+    let (tools, _) = setup().await;
     let spend = Spend::new(Meter::open(None, 10_000, 0).unwrap());
-    let mut agent = Agent {
-        spend: Some(spend),
-        ..agent
-    };
-    assert!(matches!(
-        agent.resume().await.unwrap(),
-        Outcome::Done { .. }
-    ));
-    assert_eq!(seen.lock().unwrap()[3], "results 1 ok 1 image true");
+    let mut agent = Agent::new(Broken(rounds), tools).with_spend(spend.clone());
+    assert!(agent.run("go").await.is_err());
+    assert_eq!(spend.today().paid_requests, 1);
+    assert!(spend.today().nano_usd > 0);
+    // A round dropped by a stop is billed when the session is interrupted, and only if it used tokens.
+    agent.bill(true).unwrap();
+    assert_eq!(spend.today().paid_requests, 2);
+    let mut idle = Rounds::new(vec![]);
+    idle.paid = Some((luna().unwrap().0, Tokens::default()));
+    let (tools, _) = setup().await;
+    let mut agent = Agent::new(idle, tools).with_spend(spend.clone());
+    agent.bill(true).unwrap();
+    assert_eq!(
+        spend.today().paid_requests,
+        2,
+        "nothing was used, nothing counted"
+    );
 }
 
 #[tokio::test(flavor = "current_thread")]
