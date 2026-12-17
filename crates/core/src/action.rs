@@ -95,18 +95,17 @@ pub enum Open {
 }
 
 impl Open {
-    /// Local file URLs have already been resolved to a file, program or folder.
+    /// Local file URLs have already been resolved to a file, program or folder. Every scheme but
+    /// the web and mail starts some other handler, and the list of those never ends.
     fn asks(&self) -> bool {
         match self {
             Open::Program(_) => true,
-            Open::Url(u) => {
-                let u = u.to_lowercase();
-                matches!(
-                    u.split_once(':').map(|(scheme, _)| scheme),
-                    Some("apt" | "apt+http" | "snap" | "appstream" | "market" | "file")
-                ) || u.starts_with("steam://run/")
-                    || u.starts_with("steam://install/")
-            }
+            Open::Url(u) => !matches!(
+                u.split_once(':')
+                    .map(|(scheme, _)| scheme.to_ascii_lowercase())
+                    .as_deref(),
+                Some("http" | "https" | "mailto")
+            ),
             _ => false,
         }
     }
@@ -186,10 +185,8 @@ impl Action {
     pub fn risk_in(&self, context: &Context) -> Risk {
         match &self.effect {
             Effect::ClipboardWrite(text) if text.sensitive => Risk::Forbidden,
-            Effect::ClipboardRead
-            | Effect::ClipboardWrite(_)
-            | Effect::Observe
-            | Effect::Scroll(_) => Risk::Reversible,
+            Effect::ClipboardRead => Risk::Irreversible,
+            Effect::ClipboardWrite(_) | Effect::Observe | Effect::Scroll(_) => Risk::Reversible,
             Effect::Input(event) => risk::input_risk(event, context),
             Effect::Commit { .. } => Risk::Irreversible,
             Effect::Credentials | Effect::Payment => Risk::Manual,

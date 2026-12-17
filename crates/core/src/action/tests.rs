@@ -63,7 +63,7 @@ fn opening_needs_the_exact_target_and_one_confirmation() {
 }
 
 #[test]
-fn opening_asks_only_for_code_and_installers() {
+fn opening_asks_for_code_installers_and_every_scheme_but_web_and_mail() {
     let risk = |open| {
         Action {
             source: Source::Planner,
@@ -81,7 +81,6 @@ fn opening_asks_only_for_code_and_installers() {
         Open::Url(s("https://youtube.com")),
         Open::Url(s("HTTP://example.com/a")),
         Open::Url(s("mailto:a@example.com")),
-        Open::Url(s("myapp:open?x=1")),
         Open::Folder(s("/home/a")),
         Open::File(s("/home/a/notes.txt")),
     ] {
@@ -90,6 +89,10 @@ fn opening_asks_only_for_code_and_installers() {
     for asked in [
         Open::Url(s("steam://run/440")),
         Open::Url(s("apt:vim")),
+        Open::Url(s("myapp:open?x=1")),
+        Open::Url(s("tel:+1234")),
+        Open::Url(s("ssh://host")),
+        Open::Url(s("JavaScript:alert(1)")),
         Open::Url(s("file:///home/a/x.sh")),
         Open::Program(s("/home/a/run.sh")),
     ] {

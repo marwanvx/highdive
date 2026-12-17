@@ -203,6 +203,7 @@ fn ended(kind: EndKind, text: impl Into<String>, success: bool) -> Ended {
     Ended {
         kind,
         text: text.into(),
+        Effect::ClipboardRead => "read the clipboard".into(),
         success,
     }
 }
