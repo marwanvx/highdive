@@ -46,7 +46,7 @@ Window {
         modelField.text = config.model
         baseField.text = config.base_url
         if (usesKey) prefs.checkKey(config.engine)
-        listModels()
+        if (visible) listModels()
     }
 
     // Asked again only when the answer can differ: another engine, endpoint or key.
@@ -71,6 +71,7 @@ Window {
     function show() {
         reload()
         visible = true
+        listModels()
         raise()
         requestActivate()
     }
