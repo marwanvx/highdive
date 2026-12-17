@@ -84,8 +84,10 @@ impl Drop for AbortOnDrop {
 }
 
 impl<S: SceneSource> PortalDesktop<S> {
-    /// Typing in our own text box moves focus there; the window the last screenshot showed gets
-    /// it back before any input, or every input would be refused as aimed at another window.
+    /// Typing to us in the text box moves focus there; the window the last screenshot showed gets
+    /// it back before any input, or every input would be refused as aimed at another window. Only
+    /// focus held by one of our own clients (by process, `is_client`) is taken back: a window the
+    /// user or the agent switched to stays.
     async fn refocus(&mut self) {
         let Some(shown) = self.shown else { return };
         let Ok(id) = self.scenes.focused_id().await else {
@@ -94,7 +96,10 @@ impl<S: SceneSource> PortalDesktop<S> {
         if id == shown.window {
             return;
         }
-        let ours = self.scenes.windows().await.is_ok_and(|all| ours(id, &all));
+        let ours = self.scenes.toplevels().await.is_ok_and(|all| {
+            all.iter()
+                .any(|t| t.focused && t.pid.is_some_and(highdive_core::is_client))
+        });
         if !ours || self.scenes.activate(shown.window).await.is_err() {
             return;
         }
@@ -252,14 +257,6 @@ impl PortalDesktop<Gnome> {
         ))));
         Ok(())
     }
-}
-
-/// Our bar and text box, or a window the switcher does not list (also ours: they skip it).
-fn ours(focused: u64, windows: &[Window]) -> bool {
-    windows
-        .iter()
-        .find(|w| w.id == focused)
-        .is_none_or(|w| w.app.to_ascii_lowercase().contains("highdive"))
 }
 
 /// What a frame showed: the layout generation, the image size and which window, of what size.
@@ -578,20 +575,6 @@ mod tests {
             .get(async || Err::<u32, _>(io::Error::other("no bus")))
             .await;
         assert_eq!(refused, None);
-    }
-
-    #[test]
-    fn focus_is_taken_back_only_from_our_own_windows() {
-        let w = |id, app: &str| Window {
-            id,
-            app: app.into(),
-            title: String::new(),
-        };
-        let all = [w(1, "discord"), w(2, "highdive-ui"), w(3, "google-chrome")];
-        assert!(ours(2, &all), "our text box");
-        assert!(ours(9, &all), "an unlisted window");
-        assert!(!ours(3, &all), "the user switched to Chrome");
-        assert!(!ours(1, &all));
     }
 
     #[test]

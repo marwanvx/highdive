@@ -118,19 +118,47 @@ pub(crate) async fn serve(
     let history = Arc::new(Mutex::new(History::default()));
     loop {
         let (stream, _) = listener.accept().await?;
-        if stream
-            .peer_cred()
-            .and_then(|cred| check_uid(cred.uid()))
-            .is_err()
-        {
+        let Ok(cred) = stream.peer_cred() else {
+            continue;
+        };
+        if check_uid(cred.uid()).is_err() {
             continue;
         }
-        tokio::spawn(handle(
-            stream,
-            history.clone(),
-            events.clone(),
-            jobs.clone(),
-        ));
+        let client = cred.pid().map(Client::new);
+        let (history, events, jobs) = (history.clone(), events.clone(), jobs.clone());
+        tokio::spawn(async move {
+            let _client = client;
+            handle(stream, history, events, jobs).await
+        });
+    }
+}
+
+/// Processes connected to the control socket right now: the bar with its text box, the CLI.
+static CLIENTS: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
+
+/// Whether a process is one of our clients. Focus it holds (the user typing to us in the text
+/// box) is not the user switching apps, so the agent may take it back for the window it works in.
+pub fn is_client(pid: u32) -> bool {
+    CLIENTS.lock().unwrap().contains(&pid)
+}
+
+/// Registered while its connection lasts.
+struct Client(u32);
+
+impl Client {
+    fn new(pid: i32) -> Self {
+        let pid = pid.unsigned_abs();
+        CLIENTS.lock().unwrap().push(pid);
+        Self(pid)
+    }
+}
+
+impl Drop for Client {
+    fn drop(&mut self) {
+        let mut all = CLIENTS.lock().unwrap();
+        if let Some(i) = all.iter().position(|p| *p == self.0) {
+            all.swap_remove(i);
+        }
     }
 }
 
@@ -918,6 +946,16 @@ pub fn timing() -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_client_counts_as_ours_only_while_connected() {
+        let pid: i32 = 4_000_001;
+        assert!(!is_client(pid.unsigned_abs()));
+        let client = Client::new(pid);
+        assert!(is_client(pid.unsigned_abs()));
+        drop(client);
+        assert!(!is_client(pid.unsigned_abs()), "gone with its connection");
+    }
 
     #[test]
     fn feedback_finds_a_daemon_that_starts_late_or_restarts_but_knocks_once_a_second() {
