@@ -3,7 +3,7 @@ use crate::{
     adapters::{Adapter, Button, Capabilities, Capture, Input, InputEvent},
     coords::{Layout, ModelPoint, Rect, Stream},
     keymap::{Active, Keymap, Step},
-    text::{Clipboard, type_text},
+    text::type_text,
 };
 use std::{
     fs::File,
@@ -20,7 +20,6 @@ pub struct X11 {
     conn: RustConnection,
     root: Window,
     layout: Layout,
-    clipboard: Option<Box<dyn Clipboard + Send>>,
 }
 
 pub struct Frame {
@@ -71,7 +70,6 @@ impl X11 {
             conn,
             root,
             layout: Layout::default(),
-            clipboard: None,
         })
     }
 
@@ -117,7 +115,8 @@ impl X11 {
 
     /// Highdive's own windows (bar, buttons, text box, overlay), which are all titled "Highdive ...",
     /// as root pixels: they never belong in a model frame. Another app's window with that title is
-    /// masked too, which only hides more.
+    /// masked too, which only hides more. A reparenting window manager wraps each managed window in
+    /// a frame under the root: the title is the client's (`_NET_CLIENT_LIST`), the pixels the frame's.
     pub fn own_windows(&self) -> io::Result<Vec<crate::capture::filter::Rect>> {
         let (name, utf8) = (self.atom(b"_NET_WM_NAME")?, self.atom(b"UTF8_STRING")?);
         let children = self
@@ -127,14 +126,33 @@ impl X11 {
             .reply()
             .map_err(Error::other)?
             .children;
+        let listed = self
+            .conn
+            .get_property(
+                false,
+                self.root,
+                self.atom(b"_NET_CLIENT_LIST")?,
+                AtomEnum::WINDOW,
+                0,
+                4096,
+            )
+            .map_err(Error::other)?
+            .reply()
+            .map_err(Error::other)?;
+        let mut windows: Vec<_> = children.iter().map(|&w| (w, w)).collect();
+        for client in listed.value32().into_iter().flatten() {
+            if !children.contains(&client) {
+                windows.push((client, self.frame(client)?));
+            }
+        }
         // All requests go out before the first reply is read: one round trip for the whole list.
-        let asked: Vec<_> = children
+        let asked: Vec<_> = windows
             .iter()
-            .filter_map(|&w| {
+            .filter_map(|&(w, frame)| {
                 Some((
                     self.conn.get_window_attributes(w).ok()?,
                     self.conn.get_property(false, w, name, utf8, 0, 16).ok()?,
-                    self.conn.get_geometry(w).ok()?,
+                    self.conn.get_geometry(frame).ok()?,
                 ))
             })
             .collect();
@@ -155,6 +173,24 @@ impl X11 {
                     })
             })
             .collect())
+    }
+
+    /// The child of the root that holds `window`: itself when nothing wraps it.
+    fn frame(&self, mut window: Window) -> io::Result<Window> {
+        for _ in 0..16 {
+            let parent = self
+                .conn
+                .query_tree(window)
+                .map_err(Error::other)?
+                .reply()
+                .map_err(Error::other)?
+                .parent;
+            if parent == self.root || parent == 0 {
+                return Ok(window);
+            }
+            window = parent;
+        }
+        Err(Error::other("window nested too deep"))
     }
 
     /// Mapped windows, bottom to top, for the element map.
@@ -304,11 +340,6 @@ impl X11 {
 
     fn send(&self, kind: u8, detail: u8, x: i16, y: i16) -> io::Result<()> {
         fake(&self.conn, self.root, kind, detail, x, y)
-    }
-
-    /// Used only for non-sensitive text the keymap cannot type. None means such text is refused.
-    pub fn set_clipboard(&mut self, clipboard: Box<dyn Clipboard + Send>) {
-        self.clipboard = Some(clipboard);
     }
 
     /// The server's keymap, re-read on every call so layout switches are seen, and the layout
@@ -539,11 +570,7 @@ impl Input for X11 {
             InputEvent::Text(text) => {
                 let (keymap, active) = self.keyboard()?;
                 let (conn, root) = (&self.conn, self.root);
-                let clipboard = self
-                    .clipboard
-                    .as_deref_mut()
-                    .map(|c| c as &mut dyn Clipboard);
-                type_text(&keymap, active, &text, clipboard, &mut |steps| {
+                type_text(&keymap, active, &text.text, &mut |steps| {
                     inject(conn, root, steps, active.group)
                 })?;
             }

@@ -3,29 +3,23 @@
 //! final, because a partial that already reads "stop" is a few hundred milliseconds earlier.
 use highdive_core::{
     commands::{Reflex, answer, reflex},
-    task::TaskEvent,
+    task::Ended,
 };
-use std::{
-    sync::{Arc, Mutex},
-    time::Instant,
-};
+use std::{sync::Arc, time::Instant};
 
 /// The daemon as the voice client sees it.
 pub trait Daemon: Send + Sync + 'static {
     /// Stop (or pause) the task that is running. The daemon ignores it when nothing is.
     fn halt(&self, pause: bool);
-    /// A request for the agent; `seen` gets every line of the task, which returns when it ends.
-    fn ask(&self, request: &str, seen: &mut dyn FnMut(&TaskEvent));
-    /// The user's answer to the prompt with this id.
-    fn answer(&self, id: u64, yes: bool);
+    /// What was said, routed by the daemon as it routes typed text: a yes or no answers the open
+    /// prompt, anything else is a request for the agent. Returns when the task ends.
+    fn say(&self, text: &str) -> Option<Ended>;
 }
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Routed {
     /// A stop reflex went to the supervisor.
     Halted,
-    /// A spoken yes or no went to the prompt that was open.
-    Answered(bool),
     /// A local control for the caller to run (scroll).
     Reflex(Reflex),
     /// Everything else goes to the agent.
@@ -35,24 +29,25 @@ pub enum Routed {
 
 pub struct Router<D> {
     daemon: Arc<D>,
-    /// The prompt waiting for the user, while there is one. Only then is "yes" or "no" an answer.
-    prompt: Arc<Mutex<Option<u64>>>,
+    /// Whether a key is held while the user talks. Hands-free hears whatever the microphone catches,
+    /// so there a spoken yes never allows anything: the Allow button or the talk key does.
+    push_to_talk: bool,
 }
 
 impl<D> Clone for Router<D> {
     fn clone(&self) -> Self {
         Self {
             daemon: self.daemon.clone(),
-            prompt: self.prompt.clone(),
+            push_to_talk: self.push_to_talk,
         }
     }
 }
 
 impl<D: Daemon> Router<D> {
-    pub fn new(daemon: D) -> Self {
+    pub fn new(daemon: D, push_to_talk: bool) -> Self {
         Self {
             daemon: Arc::new(daemon),
-            prompt: Arc::default(),
+            push_to_talk,
         }
     }
 
@@ -73,37 +68,20 @@ impl<D: Daemon> Router<D> {
         self.route(text, |_| {})
     }
 
-    pub fn route(&self, text: &str, finished: impl FnOnce(&TaskEvent) + Send + 'static) -> Routed {
+    pub fn route(&self, text: &str, finished: impl FnOnce(&Ended) + Send + 'static) -> Routed {
         match reflex(text) {
             Some(r) if r.is_halt() => {
                 self.daemon.halt(r == Reflex::Pause);
                 Routed::Halted
             }
-            None if let Some(yes) = answer(text)
-                && let Some(id) = self.prompt.lock().unwrap().take() =>
-            {
-                self.daemon.answer(id, yes);
-                Routed::Answered(yes)
-            }
+            None if !self.push_to_talk && answer(text) == Some(true) => Routed::Nothing,
             Some(r) => Routed::Reflex(r),
             None if text.trim().is_empty() => Routed::Nothing,
             None => {
                 let (daemon, request) = (self.daemon.clone(), text.to_owned());
-                let prompt = self.prompt.clone();
                 std::thread::spawn(move || {
-                    let mut reply = None;
-                    daemon.ask(&request, &mut |event| {
-                        if matches!(event, TaskEvent::End(_)) {
-                            reply = Some(event.clone());
-                        }
-                        // A prompt stays open until the task says anything else.
-                        *prompt.lock().unwrap() = match event {
-                            TaskEvent::Approve { id, .. } => Some(*id),
-                            _ => None,
-                        };
-                    });
-                    if let Some(event) = reply {
-                        finished(&event);
+                    if let Some(end) = daemon.say(&request) {
+                        finished(&end);
                     }
                 });
                 Routed::Agent

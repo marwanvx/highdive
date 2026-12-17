@@ -11,7 +11,7 @@ import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import Cairo from 'gi://cairo';
 import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
-import {bounds, lifetime, paint, parse} from './overlay.js';
+import {bounds, clip, lifetime, paint, parse, place} from './overlay.js';
 import {IFACE, PATH, TRUSTED_NAME, XML, captured, find, isTrusted, listing, snapshot} from './windows.js';
 
 const DEBOUNCE_MS = 30;
@@ -153,17 +153,22 @@ export default class HighdiveWindows extends Extension {
             const probe = new Cairo.Context(new Cairo.ImageSurface(Cairo.Format.A8, 1, 1));
             probe.selectFontFace('Sans', 0, 1);
             probe.setFontSize(22);
-            const rect = bounds(shapes, text => probe.textExtents(text).width).map(Math.floor);
+            const whole = bounds(shapes, text => probe.textExtents(text).width).map(Math.floor);
             probe.$dispose();
+            const rect = clip(whole, [global.stage.width, global.stage.height]);
+            if (!rect) {
+                invocation.return_dbus_error('org.freedesktop.DBus.Error.InvalidArgs', 'outside the screen');
+                return;
+            }
             const [x, y, width, height] = rect;
-            // Not reactive and outside the input region, so every click goes through to the window below.
+            // Not reactive, so every click goes through to the window below.
             const actor = new St.DrawingArea({reactive: false, x, y, width, height});
             actor.connect('repaint', () => {
                 const cr = actor.get_context();
                 paint(cr, shapes, [x, y]);
                 cr.$dispose();
             });
-            Main.layoutManager.addChrome(actor, {affectsInputRegion: false, affectsStruts: false, trackFullscreen: false});
+            place(Main.layoutManager, actor);
             this._drawing = {actor, rect, timer: GLib.timeout_add(GLib.PRIORITY_DEFAULT, lifetime(milliseconds), () => {
                 this._drawing.timer = 0;
                 this._clear();

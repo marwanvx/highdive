@@ -1,9 +1,9 @@
 use crate::router::{Daemon, Routed, Router};
 use highdive_core::{
-    VoiceEvent,
+    Said, VoiceEvent,
     action::{Control, Target, instant_control, instant_scroll},
     commands::Reflex,
-    task::TaskEvent,
+    task::Ended,
     timeline::{RequestTimer, Stage},
 };
 use highdive_desktop::Desktop;
@@ -71,21 +71,16 @@ impl Daemon for Socket {
         }
     }
 
-    fn ask(&self, request: &str, seen: &mut dyn FnMut(&TaskEvent)) {
+    fn say(&self, text: &str) -> Option<Ended> {
         // Nobody answers a prompt from here: the bar's buttons or the user's voice do, and silence is a no.
-        match highdive_core::ask(request, seen, |_| None) {
-            Ok(_) => {}
-            Err(e) if gone(&e) => {}
-            Err(e) => eprintln!("could not ask the agent: {e}"),
-        }
-    }
-
-    fn answer(&self, id: u64, yes: bool) {
-        match highdive_core::answer(id, yes) {
-            Ok(true) => {}
-            Ok(false) => eprintln!("that prompt is already over"),
-            Err(e) if gone(&e) => {}
-            Err(e) => eprintln!("could not answer the prompt: {e}"),
+        match highdive_core::say(text) {
+            Ok(Said::Ended(end)) => Some(end),
+            Ok(Said::Halted(_) | Said::Answered(_)) => None,
+            Err(e) if gone(&e) => None,
+            Err(e) => {
+                eprintln!("could not reach the agent: {e}");
+                None
+            }
         }
     }
 }
@@ -118,14 +113,8 @@ pub fn run(path: Option<&Path>) -> Result<()> {
     let desktop = runtime
         .block_on(Desktop::start())
         .map_err(|e| e.to_string())?;
-    let session = std::sync::Arc::new(std::sync::Mutex::new(
-        highdive_core::VoiceSession::start().ok(),
-    ));
-    let feedback = move |event| {
-        if let Some(stream) = session.lock().unwrap().as_mut() {
-            let _ = stream.feedback(event);
-        }
-    };
+    let session = std::sync::Arc::new(std::sync::Mutex::new(highdive_core::Feedback::new()));
+    let feedback = move |event| session.lock().unwrap().send(event);
     let partial = feedback.clone();
     if hotkey.is_none() {
         let vad = feedback.clone();
@@ -135,7 +124,7 @@ pub fn run(path: Option<&Path>) -> Result<()> {
             })
         });
     }
-    let router = Router::new(Socket);
+    let router = Router::new(Socket, hotkey.is_some());
     let early = router.clone();
     engine.on_partial(move |text, end| {
         early.partial(text, end);
@@ -153,10 +142,8 @@ pub fn run(path: Option<&Path>) -> Result<()> {
             Routed::Nothing
         } else {
             reply_timer.mark(Stage::RouteDecision);
-            router.route(&result.text, move |event| {
-                if let TaskEvent::End(end) = event
-                    && !end.text.is_empty()
-                {
+            router.route(&result.text, move |end| {
+                if !end.text.is_empty() {
                     reply_timer.mark(Stage::FirstReplyText);
                     let _ = highdive_core::publish(reply_timer.finish());
                 }
@@ -165,39 +152,43 @@ pub fn run(path: Option<&Path>) -> Result<()> {
         timer.mark(Stage::RouteDecision);
         match routed {
             Routed::Reflex(Reflex::Scroll(direction)) => {
-                let dispatch = instant_scroll(Target::Focused, direction, |action| {
+                // A reflex that fails is said and forgotten: an error out of here would end listening.
+                match instant_scroll(Target::Focused, direction, |action| {
                     desktop.dispatch(action)
-                })
-                .map_err(|_| "focused scroll blocked")?;
-                runtime.block_on(dispatch).map_err(|e| e.to_string())?;
-                timer.mark(Stage::FirstAction);
+                }) {
+                    Ok(dispatch) => match runtime.block_on(dispatch) {
+                        Ok(_) => timer.mark(Stage::FirstAction),
+                        Err(e) => eprintln!("scroll failed: {e}"),
+                    },
+                    Err(_) => eprintln!("focused scroll blocked"),
+                }
             }
             Routed::Reflex(reflex) => {
                 if let Some(control) = reflex.control() {
                     // The same executor and the same functions as the agent's volume and media tools.
                     let media = control == Control::PlayPause;
-                    let run = instant_control(control, |authorized| async move {
+                    match instant_control(control, |authorized| async move {
                         if media {
                             highdive_agent::control::media(authorized).await
                         } else {
                             highdive_agent::control::volume(authorized).await
                         }
-                    })
-                    .map_err(|_| "volume and media control blocked")?;
-                    match runtime.block_on(run) {
-                        Ok(state) => eprintln!("{reflex:?}: {state}"),
-                        Err(e) => eprintln!("{reflex:?} failed: {e}"),
+                    }) {
+                        Ok(run) => {
+                            match runtime.block_on(run) {
+                                Ok(state) => eprintln!("{reflex:?}: {state}"),
+                                Err(e) => eprintln!("{reflex:?} failed: {e}"),
+                            }
+                            timer.mark(Stage::FirstAction);
+                        }
+                        Err(_) => eprintln!("volume and media control blocked"),
                     }
-                    timer.mark(Stage::FirstAction);
                 }
             }
             _ => {}
         }
         let timeline = timer.finish();
-        let done = matches!(
-            routed,
-            Routed::Halted | Routed::Answered(_) | Routed::Reflex(_)
-        );
+        let done = matches!(routed, Routed::Halted | Routed::Reflex(_));
         if let Some(text) = &retry {
             feedback(VoiceEvent::Retry { text: text.clone() });
         } else if routed != Routed::Agent {
@@ -214,7 +205,6 @@ pub fn run(path: Option<&Path>) -> Result<()> {
             match routed {
                 _ if retry.is_some() => "retry",
                 Routed::Halted => "halted",
-                Routed::Answered(_) => "answered",
                 Routed::Reflex(Reflex::Scroll(_)) => "portal",
                 Routed::Reflex(_) => "control",
                 _ => "ignored",
@@ -232,8 +222,15 @@ pub fn run(path: Option<&Path>) -> Result<()> {
         Some(path) => engine.replay(path, emit),
         // Registered only for a live session: replay needs no permission.
         None => {
-            super::type_key(highdive_core::voice_settings()?.type_hotkey);
-            engine.listen_with_feedback(super::talk_keys(hotkey)?, emit, |down, level| {
+            let failed = |text| {
+                feedback(VoiceEvent::Status {
+                    state: "failed".into(),
+                    text,
+                })
+            };
+            super::type_key(highdive_core::voice_settings()?.type_hotkey, failed);
+            let keys = super::talk_keys(hotkey).inspect_err(|err| failed(err.to_string()))?;
+            engine.listen_with_feedback(keys, emit, |down, level| {
                 feedback(match level {
                     Some(percent) => VoiceEvent::Level { percent },
                     None => VoiceEvent::Push { down },

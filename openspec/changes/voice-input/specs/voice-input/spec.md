@@ -35,7 +35,7 @@ When transcript confidence is low, the assistant SHALL show what it heard and SH
 - **THEN** the bar shows the heard text with a retry hint and no action runs
 
 ### Requirement: Complete intentional speech
-Push-to-talk SHALL be the default with optional hands-free. Playback and background voices SHALL NOT authorize actions. Any dropped frames SHALL invalidate the utterance.
+Hands-free SHALL be the default with optional push-to-talk. Playback and background voices SHALL NOT authorize actions, so a spoken yes SHALL NOT allow an action in hands-free: only the Allow button or push-to-talk does. Any dropped frames SHALL invalidate the utterance.
 
 #### Scenario: Lost negation
 - **WHEN** a microphone frame drops during “do not send”

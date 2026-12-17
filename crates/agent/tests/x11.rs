@@ -2,6 +2,7 @@
 //! the X11 backend. No portal is involved. Run only inside a dedicated xvfb-run.
 #![cfg(target_os = "linux")]
 use highdive_agent::{run::Tools, tools::parse, x11::X11Desktop};
+use highdive_core::action::{Action, Effect, Risk, Target};
 use highdive_desktop::{keymap::Keymap, x11::X11};
 use x11rb::{
     connection::Connection,
@@ -79,7 +80,20 @@ async fn real_click_type_drag_and_scroll_through_the_executor() {
 
     let approvals = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
     let counted = approvals.clone();
-    let mut tools = Tools::new(X11Desktop::new(retry(X11::connect)), move |_| {
+    let mut tools = Tools::new(X11Desktop::new(retry(X11::connect)), move |preview| {
+        let expected = Action {
+            target: Target::Focused,
+            effect: Effect::ClipboardRead,
+        };
+        assert!(
+            preview.action() == &expected,
+            "the only confirmation should cover reading the clipboard"
+        );
+        assert_eq!(
+            preview.action().risk_in(preview.context()),
+            Risk::Irreversible,
+            "the action policy classifies ClipboardRead as irreversible"
+        );
         counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         std::future::ready(true)
     });
@@ -149,8 +163,12 @@ async fn real_click_type_drag_and_scroll_through_the_executor() {
     assert_eq!(keys[2].0, 29, "Control goes down first");
     assert_eq!(keys[3].0, 30);
     assert_ne!(keys[3].1 & 4, 0, "Control is held for a");
-    // All these actions are ordinary.
-    assert_eq!(approvals.load(std::sync::atomic::Ordering::SeqCst), 0);
+    // The clipboard read is irreversible; every pointer and keyboard action is ordinary.
+    assert_eq!(
+        approvals.load(std::sync::atomic::Ordering::SeqCst),
+        1,
+        "clipboard_read alone asks for confirmation"
+    );
 }
 
 /// Pointer positions the server reports while `go` runs, each distinct one once, with when it first showed.

@@ -25,6 +25,10 @@ pub(crate) struct Shared {
     pub ocr_calls: Arc<Mutex<Vec<crate::ocr::Area>>>,
     pub readings: Arc<Mutex<std::collections::VecDeque<String>>>,
     pub capture_error: Arc<Mutex<bool>>,
+    /// A static screen: no new frame arrives, so a fresh look times out.
+    pub quiet: Arc<Mutex<bool>>,
+    /// The overlay draws, then answers with an error (a call that timed out after it took effect).
+    pub draw_fails: Arc<Mutex<bool>>,
     pub fixture: Arc<Mutex<Option<Image>>>,
     pub layout: Arc<Mutex<Layout>>,
     pub events: Arc<Mutex<Vec<InputEvent>>>,
@@ -98,6 +102,11 @@ impl Desktop for Fake {
     }
 
     async fn peek(&mut self) -> io::Result<Image> {
+        if *self.shared.quiet.lock().unwrap() {
+            return Err(highdive_desktop::capture::filter::denied(
+                "acquisition_timeout",
+            ));
+        }
         if let Some(image) = self.shared.fixture.lock().unwrap().as_ref() {
             return Ok(image.clone());
         }
@@ -185,6 +194,9 @@ impl Desktop for Fake {
 
     async fn annotate(&mut self, authorized: Authorized) -> io::Result<()> {
         *self.shared.drawn.lock().unwrap() = Some(crate::desktop::drawing(authorized)?);
+        if *self.shared.draw_fails.lock().unwrap() {
+            return Err(io::Error::other("timed out"));
+        }
         Ok(())
     }
 

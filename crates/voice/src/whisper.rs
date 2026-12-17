@@ -92,6 +92,6 @@ impl Utterance for Recording<'_> {
         if !result.status.success() {
             return Err(format!("whisper-cli failed: {}", result.status).into());
         }
-        Ok(String::from_utf8(result.stdout)?.trim().to_owned())
+        Ok(String::from_utf8_lossy(&result.stdout).trim().to_owned())
     }
 }

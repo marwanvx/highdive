@@ -801,6 +801,16 @@ fn a_quiet_wait_times_out_without_an_image_and_a_change_returns_a_stamped_frame(
 }
 
 #[test]
+fn a_static_screen_that_sends_no_frame_is_no_change_not_an_error() {
+    let (mut t, s) = tools(true);
+    run(&mut t, "screenshot", "{}");
+    *s.quiet.lock().unwrap() = true;
+    let r = run(&mut t, "wait_for_change", r#"{"timeout_ms":300}"#);
+    assert!(r.ok && r.image.is_none(), "{}", r.text);
+    assert!(r.text.starts_with("no change after"), "{}", r.text);
+}
+
+#[test]
 fn a_wait_watches_only_its_region() {
     let (mut t, s) = tools(true);
     run(&mut t, "screenshot", "{}");
@@ -948,6 +958,47 @@ fn annotate_draws_on_an_element_or_a_point_sends_no_input_and_goes_with_the_next
 }
 
 #[test]
+fn a_drawing_whose_call_failed_is_still_taken_down_by_the_next_action() {
+    let (mut t, s) = tools(true);
+    offer(&s, vec![button("Save", 100)]);
+    run(&mut t, "elements", "");
+    *s.draw_fails.lock().unwrap() = true;
+    let r = run(&mut t, "annotate", r#"{"shape":"circle","element":"1"}"#);
+    assert!(!r.ok && drawn(&s).is_some(), "{}", r.text);
+    *s.draw_fails.lock().unwrap() = false;
+    assert!(run(&mut t, "click", r#"{"element":"1"}"#).ok);
+    assert_eq!(drawn(&s), None, "the orphan would stay on screen");
+}
+
+#[test]
+fn a_failed_pointer_marker_is_cleared_on_the_next_action() {
+    let (t, s) = tools(true);
+    let mut t = t.with_marker();
+    offer(&s, vec![button("Save", 100)]);
+    run(&mut t, "elements", "");
+    *s.draw_fails.lock().unwrap() = true;
+    assert!(run(&mut t, "click", r#"{"element":"1"}"#).ok);
+    assert!(drawn(&s).is_some());
+    assert!(run(&mut t, "press_keys", r#"{"keys":["ctrl","l"]}"#).ok);
+    assert_eq!(drawn(&s), None);
+}
+
+#[test]
+fn pointer_marker_shows_only_the_ring_without_a_target_name() {
+    use highdive_core::overlay::Shape;
+    let (t, s) = tools(true);
+    let mut t = t.with_marker();
+    offer(&s, vec![button("   ", 100)]);
+    run(&mut t, "screenshot", "{}");
+    run(&mut t, "elements", "");
+    for args in [r#"{"element":"1"}"#, r#"{"at":{"x":100,"y":60}}"#] {
+        assert!(run(&mut t, "click", args).ok);
+        let (shapes, _) = drawn(&s).expect("a marker");
+        assert!(matches!(shapes.as_slice(), [Shape::Circle { .. }]));
+    }
+}
+
+#[test]
 fn the_pointer_marker_names_the_step_and_only_the_daemons_tools_draw_it() {
     use highdive_core::overlay::Shape;
     let (mut bare, s) = tools(true);
@@ -964,9 +1015,7 @@ fn the_pointer_marker_names_the_step_and_only_the_daemons_tools_draw_it() {
     let (shapes, seconds) = drawn(&s).expect("a marker");
     assert_eq!(seconds, 1);
     assert!(matches!(shapes[0], Shape::Circle { w: 28, h: 28, .. }));
-    assert!(
-        matches!(&shapes[1], Shape::Text { text, .. } if text.starts_with("Click") && text.contains("Save"))
-    );
+    assert!(matches!(&shapes[1], Shape::Text { text, .. } if text == "Click Save"));
     // The next action takes the old marker down before it draws its own.
     assert!(run(&mut t, "click", r#"{"element":"1"}"#).ok);
     assert!(drawn(&s).is_some());

@@ -169,9 +169,21 @@ impl Ui {
 /// Height of the desktop panel the tests pretend to have: the bar must sit below it.
 const PANEL: u32 = 32;
 
+/// A connection to the X server. Xvfb now and then resets one that arrives while it is busy with a
+/// bar that was just killed (seen on CI and here), so a reset is tried again.
+fn x_connect() -> (RustConnection, usize) {
+    for _ in 0..9 {
+        if let Ok(connected) = x11rb::connect(None) {
+            return connected;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    x11rb::connect(None).unwrap()
+}
+
 /// What a desktop's panel does: say where windows may go (_NET_WORKAREA), as Qt reads it for the bar.
 fn set_work_area(top: u32) {
-    let (c, screen) = x11rb::connect(None).unwrap();
+    let (c, screen) = x_connect();
     let s = &c.setup().roots[screen];
     let (root, w, h) = (
         s.root,
@@ -201,7 +213,7 @@ fn set_work_area(top: u32) {
 }
 
 fn connect() -> (RustConnection, Window, u16, u16) {
-    let (c, screen) = x11rb::connect(None).unwrap();
+    let (c, screen) = x_connect();
     let s = &c.setup().roots[screen];
     let (root, w, h) = (s.root, s.width_in_pixels, s.height_in_pixels);
     (c, root, w, h)
@@ -681,6 +693,37 @@ fn the_type_shortcut_opens_the_text_box_from_idle() {
     until("the box to close", || {
         window(&c, root, "Highdive input").is_none().then_some(())
     });
+}
+
+/// The overlay and the settings page share the daemon's stream with the bar but not its three `gsettings` reads.
+#[test]
+#[ignore = "opens windows, run only inside a dedicated xvfb-run"]
+fn only_the_bar_reads_the_desktops_look() {
+    use std::os::unix::fs::PermissionsExt;
+    let tools = tempfile::tempdir().unwrap();
+    let log = tools.path().join("reads");
+    let script = tools.path().join("gsettings");
+    std::fs::write(
+        &script,
+        format!("#!/bin/sh\necho \"$*\" >> {}\necho 1.0\n", log.display()),
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!(
+        "{}:{}",
+        tools.path().display(),
+        std::env::var("PATH").unwrap()
+    );
+    let _ui = Ui::start_with("", &[("PATH", &path)]);
+    let reads = || {
+        std::fs::read_to_string(&log)
+            .unwrap_or_default()
+            .lines()
+            .count()
+    };
+    until("the bar's three reads", || (reads() >= 3).then_some(()));
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(reads(), 3, "the overlay or the settings page read it too");
 }
 
 /// The next request to the daemon socket and its answer line.

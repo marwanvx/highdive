@@ -46,12 +46,8 @@ Input and capture SHALL share invertible per-stream transforms for mixed scales,
 - **THEN** the old click is refused and positions are rebuilt
 
 ### Requirement: Layout-aware input
-Shortcuts and text SHALL be tested separately on AZERTY, QWERTZ, Arabic, dead keys and IME. Sensitive text SHALL never use clipboard fallback.
+Shortcuts and text SHALL be tested separately on AZERTY, QWERTZ, Arabic, dead keys and IME. Typing SHALL never use the clipboard.
 
 #### Scenario: Layout changes
-- **WHEN** sensitive characters cannot be entered under the new layout
-- **THEN** input pauses without touching the clipboard
-
-#### Scenario: Concurrent copy
-- **WHEN** a user copies during ordinary paste fallback
-- **THEN** the new clipboard value survives
+- **WHEN** characters cannot be entered under the new layout
+- **THEN** the text is refused without touching the clipboard
