@@ -1,6 +1,26 @@
 use super::*;
 use std::collections::HashSet;
 
+fn disposable_child() -> std::process::Child {
+    let mut command = Command::new("sleep");
+    command.arg("60");
+    spawn(command).expect("spawn disposable child")
+}
+
+struct ReapOnDrop<'a>(&'a mut std::process::Child);
+
+impl Drop for ReapOnDrop<'_> {
+    fn drop(&mut self) {
+        if matches!(self.0.try_wait(), Ok(None)) {
+            if self.0.kill().is_ok() {
+                let _ = self.0.wait();
+            } else {
+                let _ = self.0.try_wait();
+            }
+        }
+    }
+}
+
 fn has_arabic(s: &str) -> bool {
     s.chars().any(|c| ('\u{0600}'..='\u{06FF}').contains(&c))
 }
@@ -192,5 +212,70 @@ fn the_fixture_is_described_to_both_apps_with_places_on_the_screen() {
                 task.id
             );
         }
+    }
+}
+
+#[test]
+fn fixture_cleanup_kills_its_group_and_reaps_the_child() {
+    let mut child = disposable_child();
+    let reap = ReapOnDrop(&mut child);
+    let child = &mut *reap.0;
+
+    terminate_child(
+        child,
+        |pid| {
+            assert!(
+                kill_process_group(pid),
+                "procps kill should accept the process group"
+            );
+            true
+        },
+        std::process::Child::kill,
+    );
+    assert!(
+        child.try_wait().unwrap().is_some(),
+        "the killed child was reaped"
+    );
+}
+
+#[test]
+fn fixture_cleanup_falls_back_to_killing_and_reaping_the_child() {
+    let mut child = disposable_child();
+    let reap = ReapOnDrop(&mut child);
+    let child = &mut *reap.0;
+
+    terminate_child(child, |_| false, std::process::Child::kill);
+    assert!(
+        child.try_wait().unwrap().is_some(),
+        "the fallback child was reaped"
+    );
+}
+
+#[test]
+fn fixture_cleanup_does_not_wait_after_both_kill_attempts_fail() {
+    let mut child = disposable_child();
+    let reap = ReapOnDrop(&mut child);
+    let child = &mut *reap.0;
+
+    terminate_child(
+        child,
+        |_| false,
+        |_| Err(std::io::Error::other("forced failure")),
+    );
+    assert!(
+        child.try_wait().unwrap().is_none(),
+        "the live child was not waited on"
+    );
+
+    let group_killed = kill_process_group(child.id());
+    let direct_killed = !group_killed && child.kill().is_ok();
+    if group_killed || direct_killed {
+        assert!(
+            !child.wait().unwrap().success(),
+            "the disposable child should exit after being killed"
+        );
+    } else {
+        let _ = child.try_wait();
+        panic!("could not kill the disposable child after the no-wait assertion");
     }
 }

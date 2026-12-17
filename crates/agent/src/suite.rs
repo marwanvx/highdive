@@ -263,12 +263,27 @@ struct Running {
 impl Drop for Running {
     fn drop(&mut self) {
         for child in &mut self.children {
-            // Each runs as its own process group, so a browser's helpers go with it.
-            let _ = Command::new("kill")
-                .args(["-KILL", &format!("-{}", child.id())])
-                .status();
-            let _ = child.wait();
+            terminate_child(child, kill_process_group, Child::kill);
         }
+    }
+}
+
+fn kill_process_group(pid: u32) -> bool {
+    Command::new("kill")
+        .args(["-KILL", "--", &format!("-{pid}")])
+        .status()
+        .is_ok_and(|status| status.success())
+}
+
+fn terminate_child(
+    child: &mut Child,
+    kill_group: impl FnOnce(u32) -> bool,
+    kill_direct_child: impl FnOnce(&mut Child) -> io::Result<()>,
+) {
+    if kill_group(child.id()) || kill_direct_child(child).is_ok() {
+        let _ = child.wait();
+    } else {
+        let _ = child.try_wait();
     }
 }
 

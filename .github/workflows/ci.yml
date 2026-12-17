@@ -166,6 +166,8 @@ jobs:
       - run: xvfb-run -a env XDG_SESSION_TYPE=x11 HIGHDIVE_TEST_XVFB=1 cargo test --locked -p highdive-desktop --test x11 -- --ignored
       - run: cargo test --locked -p highdive-desktop --lib filter::x11 -- --ignored
       - run: xvfb-run -a env XDG_SESSION_TYPE=x11 HIGHDIVE_TEST_XVFB=1 cargo test --locked -p highdive-agent --test x11 -- --ignored
-      - run: cargo run --locked -p highdive-cli -- bench --tasks --engine fake --strict
+      - name: Run task benchmark
+        timeout-minutes: 15
+        run: cargo run --locked -p highdive-cli -- bench --tasks --engine fake --strict
       - run: cargo build --locked -p highdive-ui
       - run: xvfb-run -a env XDG_SESSION_TYPE=x11 HIGHDIVE_TEST_XVFB=1 cargo test --locked -p highdive-agent --test ui -- --ignored
