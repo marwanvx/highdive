@@ -28,7 +28,8 @@ Item {
         height: 24
         scale: glyph.size / 24
         transformOrigin: Item.TopLeft
-        preferredRendererType: Shape.CurveRenderer
+        // CurveRenderer needs Qt 6.6; Ubuntu 24.04 ships 6.4, where the property does not exist.
+        Component.onCompleted: if (Shape.CurveRenderer !== undefined) preferredRendererType = Shape.CurveRenderer
 
         ShapePath {
             strokeColor: glyph.color

@@ -78,7 +78,8 @@ Item {
         width: orb.width + 8 * orb.unit
         height: width
         visible: orb.phase === "Acting"
-        preferredRendererType: Shape.CurveRenderer
+        // CurveRenderer needs Qt 6.6; Ubuntu 24.04 ships 6.4, where the property does not exist.
+        Component.onCompleted: if (Shape.CurveRenderer !== undefined) preferredRendererType = Shape.CurveRenderer
         ShapePath {
             strokeColor: orb.tone
             strokeWidth: 2 * orb.unit

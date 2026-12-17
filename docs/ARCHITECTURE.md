@@ -109,7 +109,7 @@ another `engine` or without a desktop session answers with an `end` of kind `fai
 ![Done and the heard text Scroll down during en0 replay](status-bar.png)
 
 Build with `qt6-base-dev qt6-declarative-dev`. For the desktop install
-`qt6-qpa-plugins qml6-module-qtquick qml6-module-qtquick-window qml6-module-qtqml-workerscript`
+`qt6-qpa-plugins qml6-module-qtquick qml6-module-qtquick-window qml6-module-qtquick-shapes qml6-module-qtqml-workerscript`
 and XWayland. Windows builds a stub and requires no Qt installation.
 
 After `cargo build`, start `target/debug/highdive daemon`, then
