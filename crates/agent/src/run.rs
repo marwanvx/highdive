@@ -34,8 +34,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const UNKNOWN_FOCUS: &str =
-    "focused window unknown. On GNOME, install or enable the Highdive extension";
+const UNKNOWN_FOCUS: &str = "focused window unknown or changed since the last screenshot: take a new screenshot before acting again (on GNOME, focus comes from the Highdive extension)";
 
 /// Longest element name shown to the model.
 const MAX_NAME: usize = 80;

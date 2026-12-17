@@ -574,7 +574,7 @@ focused window, then zeroes Highdive's published UI rectangles, notifications, A
 fields and windows stacked above the focus. It returns packed BGR with no coordinates or IDs. Any
 malformed, missing or ambiguous geometry is an error, never a full-screen fallback.
 
-A point (or element centre) under a window above the focus, a notification or one of our drawings (`Scene::covers`) is refused for pointer input on the portal desktop: such pixels are masked, so the model never saw what it would click.
+A point (or element centre) under a window above the focus, a notification, or one of our drawings that was already up when the last frame was taken is refused for pointer input on the portal desktop: such pixels are masked in that frame, so the model never saw what it would click. A drawing made after the frame is not a refusal: the pointer marker is drawn exactly on its target, and a click goes through it (the actor is not reactive) to the pixels the model did see.
 
 Each attempt requires a presentation after the first snapshot. Filtering and the second
 snapshot count toward one 4.1 s deadline. A transient snapshot failure, ambiguous focus or a

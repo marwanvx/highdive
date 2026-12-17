@@ -1577,3 +1577,235 @@ async fn full_access_never_overrides_hard_limits() {
         assert_eq!(*s.approvals.lock().unwrap(), 0);
     }
 }
+
+/// A desktop with the portal's overlay contract: a point under a drawing that is up now gets no
+/// window identity, so the executor blocks every input aimed there (see `PortalDesktop`).
+#[cfg(test)]
+mod covered {
+    use super::*;
+    use crate::image::Image;
+    use highdive_core::action::{Authorized, Context};
+    use highdive_core::overlay::Shape;
+    use highdive_desktop::coords::{Layout, ModelPoint};
+    use std::sync::{Arc, Mutex};
+
+    struct Covered {
+        layout: Layout,
+        shown: Option<u64>,
+        /// What the Shell extension reports as drawn right now (`Overlays`).
+        up: Option<Vec<Shape>>,
+        /// What was drawn when the last frame was taken: masked in it, so the model never saw
+        /// the pixels under it. A drawing made afterwards (the marker) is not here.
+        at_frame: Option<Vec<Shape>>,
+        /// The Shell refuses to take drawings down (a clear that timed out after taking effect).
+        stubborn: bool,
+        events: Arc<Mutex<Vec<InputEvent>>>,
+        screen: Arc<Mutex<u8>>,
+    }
+
+    fn picture(tint: u8) -> Image {
+        Image {
+            width: 1280,
+            height: 720,
+            bgr: (0..1280u32 * 720)
+                .flat_map(|i| [i as u8, (i >> 3) as u8, tint])
+                .collect(),
+        }
+    }
+
+    /// The union of the shapes' boxes, as the extension clips its drawing to it.
+    fn bbox(shapes: &[Shape]) -> Option<(f64, f64, f64, f64)> {
+        let mut all: Option<(f64, f64, f64, f64)> = None;
+        for shape in shapes {
+            let r = match *shape {
+                Shape::Circle { x, y, w, h } | Shape::Highlight { x, y, w, h } => {
+                    (x as f64, y as f64, (x + w) as f64, (y + h) as f64)
+                }
+                Shape::Arrow { x, y, tx, ty } => (
+                    x.min(tx) as f64,
+                    y.min(ty) as f64,
+                    x.max(tx) as f64 + 1.,
+                    y.max(ty) as f64 + 1.,
+                ),
+                Shape::Text { x, y, ref text } => (
+                    x as f64,
+                    y as f64,
+                    (x + text.chars().count() as i32 * 13) as f64,
+                    (y + 26) as f64,
+                ),
+            };
+            all = Some(match all {
+                None => r,
+                Some((l, t, rr, b)) => (l.min(r.0), t.min(r.1), rr.max(r.2), b.max(r.3)),
+            });
+        }
+        all
+    }
+
+    impl Covered {
+        fn new() -> (Self, Arc<Mutex<Vec<InputEvent>>>) {
+            let events = Arc::new(Mutex::new(Vec::new()));
+            (
+                Self {
+                    layout: Layout::default(),
+                    shown: None,
+                    up: None,
+                    at_frame: None,
+                    stubborn: false,
+                    events: events.clone(),
+                    screen: Arc::new(Mutex::new(0)),
+                },
+                events,
+            )
+        }
+
+        /// A point hides from the model only under a drawing that was already up when the last
+        /// frame was taken (it is masked in that frame), whatever is drawn now.
+        fn covers(&self, x: f64, y: f64) -> bool {
+            let Some(up) = &self.up else {
+                return false;
+            };
+            if self.at_frame.as_ref() != Some(up) {
+                return false;
+            }
+            bbox(up).is_some_and(|(l, t, r, b)| x >= l && x < r && y >= t && y < b)
+        }
+
+        /// A tint far above the change noise floor, so one dispatch reads as a changed screen.
+        fn screen(&self) -> u8 {
+            self.screen.lock().unwrap().wrapping_mul(50)
+        }
+    }
+
+    impl crate::desktop::Desktop for Covered {
+        async fn frame(
+            &mut self,
+            _: Vec<(u32, highdive_desktop::capture::filter::Rect)>,
+        ) -> io::Result<Image> {
+            self.layout.replace(vec![window(100.)]);
+            self.shown = Some(self.layout.generation());
+            self.at_frame = self.up.clone();
+            Ok(picture(self.screen()))
+        }
+        async fn peek(&mut self) -> io::Result<Image> {
+            Ok(picture(self.screen()))
+        }
+        async fn locate(&mut self, x: f64, y: f64) -> io::Result<(f64, f64)> {
+            let generation = self
+                .shown
+                .ok_or_else(|| io::Error::other("take a screenshot first"))?;
+            let spot = self
+                .layout
+                .to_logical(&ModelPoint::new(generation, 0, x, y))?;
+            if self.covers(spot.0, spot.1) {
+                return Err(io::Error::other(
+                    "another window or a notification is over that point: take a new screenshot",
+                ));
+            }
+            Ok(spot)
+        }
+        async fn context(&mut self, at: Option<(f64, f64)>) -> Context {
+            if at.is_some_and(|(x, y)| self.covers(x, y)) {
+                return Context::default();
+            }
+            Context::focused(1)
+        }
+        fn key_code(&mut self, c: char) -> io::Result<u32> {
+            match c {
+                'l' => Ok(38),
+                'a' => Ok(30),
+                _ => Err(io::ErrorKind::Unsupported.into()),
+            }
+        }
+        async fn elements(&mut self) -> io::Result<Vec<highdive_desktop::elements::Element>> {
+            Err(io::Error::other("no accessibility bus"))
+        }
+        async fn dispatch(&mut self, authorized: Authorized) -> io::Result<()> {
+            let highdive_core::action::Effect::Input(event) = authorized.into_action().effect
+            else {
+                return Err(io::Error::other("unsupported"));
+            };
+            self.events.lock().unwrap().push(event);
+            let mut screen = self.screen.lock().unwrap();
+            *screen = screen.wrapping_add(1);
+            Ok(())
+        }
+        async fn windows(&mut self) -> io::Result<Vec<Window>> {
+            Ok(vec![])
+        }
+        async fn activate(&mut self, _: Authorized) -> io::Result<()> {
+            Ok(())
+        }
+        async fn annotate(&mut self, authorized: Authorized) -> io::Result<()> {
+            self.up = Some(crate::desktop::drawing(authorized)?.0);
+            Ok(())
+        }
+        async fn clear_annotations(&mut self) -> io::Result<()> {
+            if !self.stubborn {
+                self.up = None;
+            }
+            Ok(())
+        }
+    }
+
+    fn run_on<D: crate::desktop::Desktop>(
+        tools: &mut Tools<D>,
+        name: &str,
+        args: &str,
+    ) -> ToolResult {
+        let call = parse(name, args).unwrap();
+        tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap()
+            .block_on(tools.run("1", call))
+    }
+
+    #[test]
+    fn the_pointer_marker_does_not_block_the_click_it_points_at() {
+        // The daemon's tools draw a marker ring exactly on every pointer target (`Link::tools`
+        // uses `with_marker`), and the Shell extension reports it as an overlay. The click aims
+        // at the ring's own centre, so it must not be refused for being under it.
+        let (desktop, events) = Covered::new();
+        let mut t = Tools::new(desktop, |_| std::future::ready(true))
+            .with_marker()
+            .with_style_store(|_| Ok(highdive_core::subtitle::SubtitleStyle::default()));
+        assert!(run_on(&mut t, "screenshot", "{}").ok);
+        let r = run_on(&mut t, "click", r#"{"at":{"x":100,"y":60}}"#);
+        assert!(r.ok, "{}", r.text);
+        assert_eq!(
+            *events.lock().unwrap(),
+            [
+                InputEvent::Move { x: 150., y: 80. },
+                InputEvent::Click(Button::Left)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_drawing_from_the_last_frame_still_blocks_a_point_under_it() {
+        // Failure proof for the guard the marker fix keeps: a drawing that was up when the last
+        // screenshot was taken is masked in it, so the model never saw those pixels. A clear the
+        // Shell refuses leaves it up, and a click aimed there is blind and must not be sent.
+        let (mut desktop, events) = Covered::new();
+        desktop.stubborn = true;
+        let mut t = Tools::new(desktop, |_| std::future::ready(true))
+            .with_style_store(|_| Ok(highdive_core::subtitle::SubtitleStyle::default()));
+        assert!(run_on(&mut t, "screenshot", "{}").ok);
+        assert!(
+            run_on(
+                &mut t,
+                "annotate",
+                r#"{"shape":"highlight","at":{"x":100,"y":60}}"#
+            )
+            .ok
+        );
+        // The screenshot masks the drawing: from now on the frame the model acts on never showed
+        // the pixels under it.
+        assert!(run_on(&mut t, "screenshot", "{}").ok);
+        let r = run_on(&mut t, "click", r#"{"at":{"x":100,"y":60}}"#);
+        assert!(!r.ok, "a blind click was sent: {}", r.text);
+        assert!(r.text.contains("take a new screenshot"), "{}", r.text);
+        assert!(events.lock().unwrap().is_empty());
+    }
+}
