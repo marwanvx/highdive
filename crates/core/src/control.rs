@@ -275,7 +275,7 @@ pub enum VoiceEvent {
         id: u64,
         text: String,
     },
-    /// What the agent is doing, for the bar. `state` is working, done, failed or question.
+    /// What the agent is doing, for the bar. `state` is working, done, paused, stopped, failed or question.
     Status {
         state: String,
         text: String,
@@ -576,6 +576,8 @@ impl VoiceBus {
                 (Asked, _) => ("question", e.text.clone()),
                 (Done, true) => ("done", e.text.clone()),
                 (Said, _) => ("done", e.text.clone()),
+                (Paused, _) => ("paused", e.text.clone()),
+                (Stopped, _) => ("stopped", e.text.clone()),
                 _ => ("failed", e.text.clone()),
             },
         };

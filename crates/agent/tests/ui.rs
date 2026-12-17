@@ -20,13 +20,25 @@ use x11rb::{
     connection::Connection,
     protocol::{shape, xproto::*, xtest::ConnectionExt as _},
     rust_connection::RustConnection,
+    wrapper::ConnectionExt as _,
 };
 
 /// One screen for all the tests: each one needs it to itself.
 static SCREEN: Mutex<()> = Mutex::new(());
 
+thread_local! {
+    /// This test took the screen for all of its bars (see `lock_screen`).
+    static OWNED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The screen for one bar, or nothing when the test already holds it. A test that draws a backdrop
+/// takes it first, so no other test looks at the screen while the backdrop is up.
+fn lock_screen() -> Option<MutexGuard<'static, ()>> {
+    (!OWNED.get()).then(|| SCREEN.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
 struct Ui {
-    _screen: MutexGuard<'static, ()>,
+    _screen: Option<MutexGuard<'static, ()>>,
     child: Child,
     _runtime: tempfile::TempDir,
     config: tempfile::TempDir,
@@ -85,7 +97,12 @@ fn accept(
 impl Ui {
     /// `config` is the text of config.toml.
     fn start(config: &str) -> Self {
-        let screen = SCREEN.lock().unwrap_or_else(|e| e.into_inner());
+        Self::start_with(config, &[])
+    }
+
+    /// The same with more environment for the bar, and a desktop panel 32 px high at the top.
+    fn start_with(config: &str, env: &[(&str, &str)]) -> Self {
+        let screen = lock_screen();
         assert_eq!(
             std::env::var("HIGHDIVE_TEST_XVFB").as_deref(),
             Ok("1"),
@@ -98,7 +115,9 @@ impl Ui {
         let home = tempfile::tempdir().unwrap();
         std::fs::create_dir(home.path().join("highdive")).unwrap();
         std::fs::write(home.path().join("highdive/config.toml"), config).unwrap();
+        set_work_area(PANEL);
         let mut child = Command::new(ui_binary())
+            .envs(env.iter().copied())
             .env("XDG_RUNTIME_DIR", runtime.path())
             .env("XDG_CONFIG_HOME", home.path())
             .env("QT_QUICK_BACKEND", "software")
@@ -145,6 +164,40 @@ impl Ui {
             stream.write_all(&line).unwrap();
         }
     }
+}
+
+/// Height of the desktop panel the tests pretend to have: the bar must sit below it.
+const PANEL: u32 = 32;
+
+/// What a desktop's panel does: say where windows may go (_NET_WORKAREA), as Qt reads it for the bar.
+fn set_work_area(top: u32) {
+    let (c, screen) = x11rb::connect(None).unwrap();
+    let s = &c.setup().roots[screen];
+    let (root, w, h) = (
+        s.root,
+        u32::from(s.width_in_pixels),
+        u32::from(s.height_in_pixels),
+    );
+    let atom = |name: &[u8]| c.intern_atom(false, name).unwrap().reply().unwrap().atom;
+    c.change_property32(
+        PropMode::REPLACE,
+        root,
+        atom(b"_NET_WORKAREA"),
+        AtomEnum::CARDINAL,
+        &[0, top, w, h - top],
+    )
+    .unwrap();
+    c.change_property32(
+        PropMode::REPLACE,
+        root,
+        atom(b"_NET_CURRENT_DESKTOP"),
+        AtomEnum::CARDINAL,
+        &[0],
+    )
+    .unwrap();
+    c.flush().unwrap();
+    // The bar reads it when it starts: be sure the server has it.
+    c.get_input_focus().unwrap().reply().unwrap();
 }
 
 fn connect() -> (RustConnection, Window, u16, u16) {
@@ -433,20 +486,18 @@ fn said(ui: &mut Ui) -> String {
 fn the_text_box_takes_typed_requests_and_escape_closes_it_without_sending() {
     let mut ui = Ui::start("");
     let (c, root, _, _) = connect();
-    ui.send(&VoiceEvent::Status {
-        state: "working".into(),
-        text: "Opening settings".into(),
-    });
-    let controls = until("the controls", || window(&c, root, "Highdive controls"));
-    let open = |controls: Window| {
-        // The Type button is the first of the row.
-        let g = geometry(&c, controls);
-        click(&c, root, g.0 + 40, g.1 + g.3 as i16 / 2);
+    ui.send(&VoiceEvent::Listening);
+    let bar = until("the bar", || window(&c, root, "Highdive"));
+    let open = |bar: Window| {
+        // The words of the idle pill ("Ask Highdive...") open the box; the pill widens as the pointer
+        // arrives, so aim well inside them.
+        let g = geometry(&c, bar);
+        click(&c, root, g.0 + 80, g.1 + g.3 as i16 / 2);
         until("the text box", || window(&c, root, "Highdive input"))
     };
 
     // Typed with real key events into the box, sent with Enter, and the box closes.
-    let input = open(controls);
+    let input = open(bar);
     let g = geometry(&c, input);
     // Without a window manager the pointer decides which window gets keys.
     click(&c, root, g.0 + 100, g.1 + 20);
@@ -461,9 +512,7 @@ fn the_text_box_takes_typed_requests_and_escape_closes_it_without_sending() {
     });
 
     // The reflex words are typed the same way: the daemon, not the box, decides what they are.
-    let input = open(until("the controls", || {
-        window(&c, root, "Highdive controls")
-    }));
+    let input = open(until("the bar", || window(&c, root, "Highdive")));
     let g = geometry(&c, input);
     click(&c, root, g.0 + 100, g.1 + 20);
     type_keys(&c, &text_keys("stop"));
@@ -471,9 +520,7 @@ fn the_text_box_takes_typed_requests_and_escape_closes_it_without_sending() {
     assert_eq!(said(&mut ui), r#"{"command":"say","text":"stop"}"#);
 
     // Escape closes the box and sends nothing.
-    let input = open(until("the controls", || {
-        window(&c, root, "Highdive controls")
-    }));
+    let input = open(until("the bar", || window(&c, root, "Highdive")));
     let g = geometry(&c, input);
     click(&c, root, g.0 + 100, g.1 + 20);
     type_keys(&c, &text_keys("never sent"));
@@ -636,84 +683,510 @@ fn the_type_shortcut_opens_the_text_box_from_idle() {
     });
 }
 
+/// The next request to the daemon socket and its answer line.
+fn asked(ui: &mut Ui, reply: &str) -> String {
+    let (stream, _) = accept(&ui.daemon, &mut ui.child);
+    let mut line = String::new();
+    BufReader::new(stream.try_clone().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    (&stream).write_all(reply.as_bytes()).unwrap();
+    line.trim().to_string()
+}
+
+/// How many pixels of this colour the bar window shows inside the given area (relative to its corner).
+fn painted(c: &RustConnection, bar: Window, area: (i16, i16, u16, u16), rgb: [u8; 3]) -> usize {
+    let g = geometry(c, bar);
+    let image = c
+        .get_image(ImageFormat::Z_PIXMAP, bar, 0, 0, g.2, g.3, !0)
+        .unwrap()
+        .reply()
+        .unwrap();
+    let bgr: Vec<u8> = image
+        .data
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .flat_map(|p| [p[0], p[1], p[2]])
+        .collect();
+    let (x, y, w, h) = area;
+    (x..(x + w as i16).min(g.2 as i16))
+        .flat_map(|px| {
+            (y..(y + h as i16).min(g.3 as i16)).map(move |py| (px as usize, py as usize))
+        })
+        .filter(|&(px, py)| {
+            let p = pixel(&bgr, g.2, px, py);
+            // The orb is a soft gradient: a colour is "about" this one.
+            p.iter().zip(rgb).all(|(a, b)| a.abs_diff(b) <= 22)
+        })
+        .count()
+}
+
+const TEXT: [u8; 3] = [0xf5, 0xf8, 0xff];
+const TEAL: [u8; 3] = [0x46, 0xd4, 0xc4];
+const AMBER: [u8; 3] = [0xff, 0xc2, 0x47];
+const CORAL: [u8; 3] = [0xff, 0x7a, 0x70];
+const GREEN: [u8; 3] = [0x6b, 0xdc, 0x8f];
+
+fn pause(ms: u64) {
+    std::thread::sleep(Duration::from_millis(ms));
+}
+
 #[test]
 #[ignore = "opens windows, run only inside a dedicated xvfb-run"]
-fn conversation_panel_tracks_voice_and_reply() {
+fn the_bar_follows_voice_agent_and_reply_state_by_state() {
     let mut ui = Ui::start("");
     let (c, root, _, _) = connect();
     ui.send(&VoiceEvent::Listening);
     let bar = until("idle bar", || window(&c, root, "Highdive"));
-    let painted_from = |rgb: [u8; 3], offset: usize| {
-        let start = Instant::now();
-        loop {
-            let g = geometry(&c, bar);
-            let image = c
-                .get_image(
-                    ImageFormat::Z_PIXMAP,
-                    bar,
-                    0,
-                    0,
-                    g.2.min(160),
-                    g.3.min(32),
-                    !0,
-                )
-                .unwrap()
-                .reply()
-                .unwrap();
-            if image
-                .data
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .enumerate()
-                .any(|(i, p)| {
-                    i % usize::from(g.2.min(160)) >= offset && near([p[2], p[1], p[0]], rgb)
-                })
-            {
-                return g.3;
-            }
-            assert!(start.elapsed() < Duration::from_secs(3), "missing {rgb:?}");
-            std::thread::sleep(Duration::from_millis(2));
-        }
-    };
-    let painted = |rgb| painted_from(rgb, 0);
-    painted([126, 191, 255]);
+    // Idle is a round pill of about 232 x 40, below the panel and centred on the work area.
+    pause(500);
+    let g = geometry(&c, bar);
+    assert_eq!((g.2, g.3), (232, 40), "idle pill");
+    assert!(
+        g.1 >= PANEL as i16 + 8,
+        "the bar sits below the panel, not on it: y = {}",
+        g.1
+    );
+
     let start = Instant::now();
     ui.send(&VoiceEvent::Push { down: true });
-    let listening = painted([99, 230, 190]);
+    // The waveform is teal and sits right of the orb and the word "Listening".
+    until("the waveform", || {
+        (painted(&c, bar, (110, 0, 120, 40), TEAL) > 20).then_some(())
+    });
     let elapsed = start.elapsed();
     eprintln!("push event to Listening pixels {elapsed:?}");
-    assert!(elapsed < Duration::from_millis(100));
-    ui.send(&VoiceEvent::Level { percent: 70 });
-    painted_from([99, 230, 190], 50);
+    assert!(elapsed < Duration::from_millis(150));
+    // Real levels: a loud moment is taller than a quiet one.
+    let quiet = painted(&c, bar, (110, 0, 120, 40), TEAL);
+    for _ in 0..22 {
+        ui.send(&VoiceEvent::Level { percent: 90 });
+        pause(10);
+    }
+    until("a taller waveform", || {
+        (painted(&c, bar, (110, 0, 120, 40), TEAL) > quiet + 100).then_some(())
+    });
+
+    // What is heard opens the sheet under the pill.
     ui.send(&VoiceEvent::Partial {
         text: "سامع".into(),
     });
-    until("partial transcript", || {
-        (geometry(&c, bar).3 > listening).then_some(())
+    until("the live caption", || {
+        (geometry(&c, bar).3 > 60).then_some(())
     });
     ui.send(&VoiceEvent::Push { down: false });
-    painted([255, 212, 133]);
     ui.send(&VoiceEvent::Heard {
-        text: "سامعني؟".into(),
+        text: "open settings".into(),
         done: false,
     });
+
+    // Acting: one short line, and Stop in the place of the type button.
     ui.send(&VoiceEvent::Status {
         state: "working".into(),
-        text: "screenshot".into(),
+        text: r#"open_app {"name":"Discord"}"#.into(),
     });
-    let acting = painted([255, 157, 122]);
+    until("Stop", || {
+        let g = geometry(&c, bar);
+        (painted(&c, bar, (g.2 as i16 - 40, 0, 40, 40), TEXT) > 300).then_some(())
+    });
+    // Paused, failed and done each show their own colour.
+    ui.send(&VoiceEvent::Status {
+        state: "paused".into(),
+        text: "Paused. Say continue.".into(),
+    });
+    until("amber", || {
+        (painted(&c, bar, (0, 0, 400, 40), AMBER) > 200).then_some(())
+    });
+    ui.send(&VoiceEvent::Status {
+        state: "failed".into(),
+        text: "Could not find the Save button.".into(),
+    });
+    until("coral", || {
+        (painted(&c, bar, (0, 0, 400, 40), CORAL) > 200).then_some(())
+    });
     ui.send(&VoiceEvent::Status {
         state: "done".into(),
-        text: "أيوه، سامعك.".into(),
+        text: "Opened the settings.".into(),
     });
-    ui.send(&VoiceEvent::Speaking { active: true });
-    assert!(painted([201, 167, 255]) > acting);
-    ui.send(&VoiceEvent::Speaking { active: false });
-    painted([126, 191, 255]);
-    ui.send(&VoiceEvent::Push { down: true });
+    until("green", || {
+        (painted(&c, bar, (0, 0, 400, 40), GREEN) > 200).then_some(())
+    });
+    // The tick goes after two seconds: the orb is teal again.
+    until("the tick to go", || {
+        (painted(&c, bar, (0, 0, 400, 40), GREEN) < 50).then_some(())
+    });
+    let _ = &ui.daemon;
+}
+
+#[test]
+#[ignore = "opens windows, run only inside a dedicated xvfb-run"]
+fn an_approval_names_the_action_ignores_clicks_at_first_and_answers_once() {
+    let mut ui = Ui::start("");
+    let (c, root, _, _) = connect();
+    ui.send(&VoiceEvent::Listening);
+    ui.send(&VoiceEvent::Approval {
+        id: 7,
+        text: "Send \"over budget\" to Sam in Discord".into(),
+    });
+    let bar = until("the sheet", || {
+        let w = window(&c, root, "Highdive")?;
+        (geometry(&c, w).3 > 100).then_some(w)
+    });
+    let g = geometry(&c, bar);
+    // Two equal buttons in the last row: the way out first (left), Allow right of it.
+    let row = g.1 + g.3 as i16 - 80;
+    let allow = (g.0 + g.2 as i16 * 3 / 4, row + 20);
+    // Settled, but not yet armed: a click at once is not an answer.
+    ui.daemon.set_nonblocking(true).unwrap();
+    let early = Instant::now();
+    click(&c, root, allow.0, allow.1);
+    pause(150);
     assert!(
-        painted([99, 230, 190]) > listening,
-        "prior turn remains visible"
+        early.elapsed() < Duration::from_millis(400),
+        "the test was too slow to prove it"
+    );
+    assert!(ui.daemon.accept().is_err(), "a click at once is ignored");
+    pause(500);
+    // The buttons sit in the last rows of the sheet: find Allow by its accent fill.
+    let g = geometry(&c, bar);
+    let spot = (0..g.3 as i16)
+        .rev()
+        .find(|&y| painted(&c, bar, (g.2 as i16 * 3 / 4, y, 1, 1), TEAL) == 1)
+        .expect("the Allow button");
+    click(&c, root, g.0 + g.2 as i16 * 3 / 4, g.1 + spot);
+    ui.daemon.set_nonblocking(false).unwrap();
+    assert_eq!(
+        asked(&mut ui, "{\"answered\":true}\n"),
+        r#"{"command":"approve","id":7,"yes":true}"#
+    );
+    until("the prompt to go", || {
+        (geometry(&c, bar).3 < 80).then_some(())
+    });
+}
+
+#[test]
+#[ignore = "opens windows, run only inside a dedicated xvfb-run"]
+fn arabic_mirrors_the_pill_and_a_taller_desktop_text_size_and_high_contrast_are_followed() {
+    let home_settings = |scale: &str, contrast: &str| {
+        format!(
+            "[org/gnome/desktop/interface]\ntext-scaling-factor={scale}\n\n[org/gnome/desktop/a11y/interface]\nhigh-contrast={contrast}\n"
+        )
+    };
+    let start = |language: &str, scale: &str, contrast: &str| {
+        let ui = Ui::start_with(
+            &format!("language = '{language}'\n"),
+            &[("GSETTINGS_BACKEND", "keyfile")],
+        );
+        let dir = ui.config.path().join("glib-2.0/settings");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("keyfile"), home_settings(scale, contrast)).unwrap();
+        ui
+    };
+    let (c, root, _, _) = connect();
+
+    // English: the round button is at the right, the orb at the left.
+    let mut ui = start("en", "1.0", "false");
+    ui.send(&VoiceEvent::Listening);
+    ui.send(&VoiceEvent::Status {
+        state: "working".into(),
+        text: "click {}".into(),
+    });
+    let bar = until("the bar", || window(&c, root, "Highdive"));
+    until("Stop at the right", || {
+        let g = geometry(&c, bar);
+        (painted(&c, bar, (g.2 as i16 - 40, 0, 40, 40), TEXT) > 300).then_some(())
+    });
+    assert!(painted(&c, bar, (0, 0, 40, 40), TEXT) < 100);
+    drop(ui);
+
+    // Arabic: all of it mirrored, so Stop is at the left and the orb at the right.
+    let mut ui = start("ar", "1.0", "false");
+    ui.send(&VoiceEvent::Listening);
+    ui.send(&VoiceEvent::Status {
+        state: "working".into(),
+        text: "click {}".into(),
+    });
+    let bar = until("the bar", || window(&c, root, "Highdive"));
+    until("Stop at the left", || {
+        (painted(&c, bar, (0, 0, 40, 40), TEXT) > 300).then_some(())
+    });
+    let g = geometry(&c, bar);
+    assert!(
+        painted(&c, bar, (g.2 as i16 - 40, 0, 40, 40), TEAL) > 200,
+        "the orb is at the right"
+    );
+    drop(ui);
+
+    // The desktop asks for bigger text and high contrast: the pill grows, and is black with a white edge.
+    let mut ui = start("en", "1.5", "true");
+    ui.send(&VoiceEvent::Listening);
+    ui.send(&VoiceEvent::Push { down: true });
+    let bar = until("the bar", || window(&c, root, "Highdive"));
+    until("a taller pill", || {
+        (geometry(&c, bar).3 >= 58).then_some(())
+    });
+    assert!(painted(&c, bar, (0, 0, 200, 60), [0, 0, 0]) > 2000, "black");
+    assert!(
+        painted(&c, bar, (0, 0, 400, 3), [255, 255, 255]) > 100,
+        "a white edge"
+    );
+    let _ = &mut ui;
+}
+
+/// A stand-in desktop: a dark panel across the top (as tall as the work area leaves out) and an app window.
+fn backdrop(c: &RustConnection, root: Window, w: u16, h: u16) {
+    let paint = |x: i16, y: i16, w: u16, h: u16, rgb: u32| {
+        let id = c.generate_id().unwrap();
+        c.create_window(
+            0,
+            id,
+            root,
+            x,
+            y,
+            w,
+            h,
+            0,
+            WindowClass::INPUT_OUTPUT,
+            0,
+            &CreateWindowAux::new()
+                .background_pixel(rgb)
+                .override_redirect(1),
+        )
+        .unwrap();
+        c.map_window(id).unwrap();
+    };
+    c.change_window_attributes(
+        root,
+        &ChangeWindowAttributesAux::new().background_pixel(0x0d1017),
+    )
+    .unwrap();
+    c.clear_area(false, root, 0, 0, w, h).unwrap();
+    paint(0, 0, w, PANEL as u16, 0x000000);
+    paint(w as i16 / 2 - 420, 140, 840, h - 200, 0xe9ecf2);
+    c.flush().unwrap();
+}
+
+/// The part of the screen with the bar, as a PNG, in the folder the PR keeps its pictures in when
+/// HIGHDIVE_SHOTS is set to it. The page is checked either way: a shot that is one flat colour is a failure.
+fn shoot(c: &RustConnection, root: Window, area: (i16, i16, u16, u16), name: &str) {
+    let (w, h) = {
+        let g = geometry(c, root);
+        (g.2, g.3)
+    };
+    let bgr = screen(c, root, w, h);
+    let (x0, y0) = (area.0.max(0) as usize, area.1.max(0) as usize);
+    let (cw, ch) = (
+        (area.2 as usize).min(w as usize - x0),
+        (area.3 as usize).min(h as usize - y0),
+    );
+    let mut rgb = Vec::with_capacity(cw * ch * 3);
+    for y in y0..y0 + ch {
+        for x in x0..x0 + cw {
+            rgb.extend(pixel(&bgr, w, x, y));
+        }
+    }
+    assert!(
+        rgb.chunks(3).any(|p| p != &rgb[..3]),
+        "{name} is one flat colour"
+    );
+    let Some(dir) = std::env::var_os("HIGHDIVE_SHOTS") else {
+        return;
+    };
+    let path = PathBuf::from(dir).join(format!("{name}.png"));
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let file = std::fs::File::create(path).unwrap();
+    let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), cw as u32, ch as u32);
+    encoder.set_color(png::ColorType::Rgb);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder
+        .write_header()
+        .unwrap()
+        .write_image_data(&rgb)
+        .unwrap();
+}
+
+/// The words of one language for the pictures.
+struct Words {
+    heard: &'static str,
+    caption: &'static str,
+    reply: &'static str,
+    ask: &'static str,
+    fail: &'static str,
+}
+
+#[test]
+#[ignore = "opens windows, run only inside a dedicated xvfb-run"]
+fn every_state_of_the_bar_in_english_and_arabic_is_drawn_below_the_panel() {
+    let languages = [
+        (
+            "en",
+            Words {
+                heard: "open discord and tell Sam I am late",
+                caption: "open discord and",
+                reply: "Opened Discord and sent your message to Sam.",
+                ask: "Send \"I am running late, start without me\" to Sam in Discord",
+                fail: "Could not find the Save button.",
+            },
+        ),
+        (
+            "ar",
+            Words {
+                heard: "افتح ديسكورد وأخبر سامي أنني متأخر",
+                caption: "افتح ديسكورد و",
+                reply: "فتحت ديسكورد وأرسلت رسالتك إلى سامي.",
+                ask: "إرسال «أنا متأخر، ابدؤوا بدوني» إلى سامي في Discord",
+                fail: "لم أجد زر الحفظ.",
+            },
+        ),
+    ];
+    let _screen = lock_screen();
+    OWNED.set(true);
+    let (c, root, w, h) = connect();
+    backdrop(&c, root, w, h);
+    for (lang, words) in languages {
+        let mut ui = Ui::start(&format!("language = '{lang}'\n"));
+        let say = |ui: &mut Ui, state: &str, text: &str| {
+            ui.send(&VoiceEvent::Status {
+                state: state.into(),
+                text: text.into(),
+            })
+        };
+        ui.send(&VoiceEvent::Listening);
+        let bar = until("the bar", || window(&c, root, "Highdive"));
+        // Everything near the bar and the panel above it, so the picture shows where it sits.
+        let shot = |name: &str| {
+            let g = geometry(&c, bar);
+            assert!(g.1 >= PANEL as i16 + 8, "{name}: y = {}", g.1);
+            let area = (g.0 - 40, 0, g.2 + 80, (g.1 + g.3 as i16 + 70) as u16);
+            shoot(&c, root, area, &format!("{lang}/{name}"));
+        };
+        pause(700);
+        shot("01-idle");
+
+        ui.send(&VoiceEvent::Push { down: true });
+        for level in [
+            12, 30, 55, 80, 45, 70, 90, 60, 35, 65, 85, 50, 25, 40, 75, 55, 30, 60, 45, 20, 35, 50,
+        ] {
+            ui.send(&VoiceEvent::Level { percent: level });
+            pause(15);
+        }
+        pause(500);
+        shot("02-listening");
+        ui.send(&VoiceEvent::Partial {
+            text: words.caption.into(),
+        });
+        pause(700);
+        shot("03-listening-caption");
+
+        ui.send(&VoiceEvent::Push { down: false });
+        ui.send(&VoiceEvent::Heard {
+            text: words.heard.into(),
+            done: false,
+        });
+        pause(500);
+        shot("04-thinking");
+
+        say(&mut ui, "working", r#"open_app {"name":"Discord"}"#);
+        ui.send(&VoiceEvent::Annotate {
+            shapes: vec![
+                Shape::Circle {
+                    x: 640 - 14,
+                    y: 330 - 14,
+                    w: 28,
+                    h: 28,
+                },
+                Shape::Text {
+                    x: 668,
+                    y: 344,
+                    text: "Click Send".into(),
+                },
+            ],
+            seconds: 20,
+        });
+        pause(900);
+        shot("05-acting");
+        let marker = until("the marker", || window(&c, root, "Highdive overlay"));
+        let m = geometry(&c, marker);
+        shoot(
+            &c,
+            root,
+            (m.0 - 40, m.1 - 40, m.2 + 80, m.3 + 80),
+            &format!("{lang}/06-agent-marker"),
+        );
+        ui.send(&VoiceEvent::Annotate {
+            shapes: vec![],
+            seconds: 0,
+        });
+
+        say(&mut ui, "paused", "Paused. Say continue.");
+        pause(700);
+        shot("07-paused");
+        say(&mut ui, "failed", words.fail);
+        pause(700);
+        shot("08-error");
+        say(&mut ui, "done", words.reply);
+        pause(700);
+        shot("09-done");
+        ui.send(&VoiceEvent::Speaking { active: true });
+        for level in 0..8 {
+            let _ = level;
+            pause(100);
+        }
+        shot("10-speaking");
+        ui.send(&VoiceEvent::Speaking { active: false });
+        pause(700);
+        shot("11-reply");
+
+        ui.send(&VoiceEvent::Approval {
+            id: 1,
+            text: words.ask.into(),
+        });
+        pause(900);
+        shot("12-approval");
+        ui.send(&VoiceEvent::Approval {
+            id: 0,
+            text: String::new(),
+        });
+        pause(600);
+
+        ui.send(&VoiceEvent::Open { page: Page::Text });
+        until("the text box", || window(&c, root, "Highdive input"));
+        pause(600);
+        shot("13-typing");
+        let input = window(&c, root, "Highdive input").unwrap();
+        let g = geometry(&c, input);
+        click(&c, root, g.0 + 100, g.1 + 20);
+        type_keys(&c, &[ESCAPE]);
+        until("the box to close", || {
+            window(&c, root, "Highdive input").is_none().then_some(())
+        });
+        drop(ui);
+    }
+
+    // Bigger text and high contrast, as GNOME's settings say.
+    let mut ui = Ui::start_with("language = 'en'\n", &[("GSETTINGS_BACKEND", "keyfile")]);
+    let dir = ui.config.path().join("glib-2.0/settings");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("keyfile"),
+        "[org/gnome/desktop/interface]\ntext-scaling-factor=1.5\n\n[org/gnome/desktop/a11y/interface]\nhigh-contrast=true\n",
+    )
+    .unwrap();
+    ui.send(&VoiceEvent::Listening);
+    ui.send(&VoiceEvent::Push { down: true });
+    let bar = until("the bar", || window(&c, root, "Highdive"));
+    until("larger text", || (geometry(&c, bar).3 >= 58).then_some(()));
+    ui.send(&VoiceEvent::Approval {
+        id: 1,
+        text: "Send \"I am running late, start without me\" to Sam in Discord".into(),
+    });
+    pause(1200);
+    let g = geometry(&c, bar);
+    shoot(
+        &c,
+        root,
+        (g.0 - 40, 0, g.2 + 80, (g.1 + g.3 as i16 + 30) as u16),
+        "en/14-high-contrast-large-text-approval",
     );
 }

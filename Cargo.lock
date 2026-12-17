@@ -813,6 +813,7 @@ dependencies = [
  "cxx-qt-lib",
  "highdive-core",
  "serde_json",
+ "x11rb",
 ]
 
 [[package]]

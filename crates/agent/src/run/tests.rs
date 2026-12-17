@@ -966,6 +966,44 @@ fn a_drawing_whose_call_failed_is_still_taken_down_by_the_next_action() {
 }
 
 #[test]
+fn a_failed_pointer_marker_is_cleared_on_the_next_action() {
+    let (t, s) = tools(true);
+    let mut t = t.with_marker();
+    offer(&s, vec![button("Save", 100)]);
+    run(&mut t, "elements", "");
+    *s.draw_fails.lock().unwrap() = true;
+    assert!(run(&mut t, "click", r#"{"element":"1"}"#).ok);
+    assert!(drawn(&s).is_some());
+    assert!(run(&mut t, "press_keys", r#"{"keys":["ctrl","l"]}"#).ok);
+    assert_eq!(drawn(&s), None);
+}
+
+#[test]
+fn the_pointer_marker_names_the_step_and_only_the_daemons_tools_draw_it() {
+    use highdive_core::overlay::Shape;
+    let (mut bare, s) = tools(true);
+    offer(&s, vec![button("Save", 100)]);
+    run(&mut bare, "elements", "");
+    assert!(run(&mut bare, "click", r#"{"element":"1"}"#).ok);
+    assert_eq!(drawn(&s), None, "bare tools draw nothing by themselves");
+
+    let (t, s) = tools(true);
+    let mut t = t.with_marker();
+    offer(&s, vec![button("Save", 100)]);
+    run(&mut t, "elements", "");
+    assert!(run(&mut t, "click", r#"{"element":"1"}"#).ok);
+    let (shapes, seconds) = drawn(&s).expect("a marker");
+    assert_eq!(seconds, 1);
+    assert!(matches!(shapes[0], Shape::Circle { w: 28, h: 28, .. }));
+    assert!(
+        matches!(&shapes[1], Shape::Text { text, .. } if text.starts_with("Click") && text.contains("Save"))
+    );
+    // The next action takes the old marker down before it draws its own.
+    assert!(run(&mut t, "click", r#"{"element":"1"}"#).ok);
+    assert!(drawn(&s).is_some());
+}
+
+#[test]
 fn annotate_refuses_a_stale_id_an_outside_point_and_a_stopped_task() {
     let (mut t, s) = tools(true);
     offer(&s, vec![button("Save", 100)]);

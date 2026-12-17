@@ -27,6 +27,7 @@ pub use control::{
     publish, say, say_at, stop, subscribe, timing,
 };
 pub mod action;
+pub mod appearance;
 pub mod commands;
 pub mod overlay;
 pub mod risk;
