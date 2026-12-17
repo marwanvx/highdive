@@ -640,7 +640,8 @@ The agent's drawings (circle, arrow, highlight, a label of at most 80 characters
   The bar's own Qt windows are X11 windows above the focus, so the existing occluder rule already masks them.
 - **X11** (and anywhere `highdive-ui` runs): the daemon sends `TaskEvent::Annotate` and the control socket forwards it to subscribers as `VoiceEvent::Annotate` (an empty list clears). `Overlay.qml`
   is a window of its own (its own subscription, since the bar window is hidden when idle): override-redirect, always on top, `WindowTransparentForInput` (an empty XShape input region), as big as
-  the union of the shapes, clearing itself after the lifetime. `X11Desktop` blanks every mapped root window titled "Highdive ..." (bar, buttons, text box, overlay; `X11::own_windows`, `filter::blank`)
+  the union of the shapes, clearing itself after the lifetime. `X11Desktop` blanks every mapped root window titled "Highdive ..." (bar, buttons, text box, overlay; `X11::own_windows`, `filter::blank`;
+  under a reparenting window manager the title is on the client listed in `_NET_CLIENT_LIST` and the frame around it is what is blanked)
   in every frame and fails the frame if it cannot list them. A transparent window needs a compositing manager; without one the box around the drawing shows black.
 - Shortcuts: no LayerShellQt (KDE/wlroots) path yet, the Qt overlay is X11 coordinates at device pixel ratio 1; `highdive-ui` forces xcb, so on Wayland it only draws where the Shell extension does not.
 

@@ -115,7 +115,8 @@ impl X11 {
 
     /// Highdive's own windows (bar, buttons, text box, overlay), which are all titled "Highdive ...",
     /// as root pixels: they never belong in a model frame. Another app's window with that title is
-    /// masked too, which only hides more.
+    /// masked too, which only hides more. A reparenting window manager wraps each managed window in
+    /// a frame under the root: the title is the client's (`_NET_CLIENT_LIST`), the pixels the frame's.
     pub fn own_windows(&self) -> io::Result<Vec<crate::capture::filter::Rect>> {
         let (name, utf8) = (self.atom(b"_NET_WM_NAME")?, self.atom(b"UTF8_STRING")?);
         let children = self
@@ -125,14 +126,33 @@ impl X11 {
             .reply()
             .map_err(Error::other)?
             .children;
+        let listed = self
+            .conn
+            .get_property(
+                false,
+                self.root,
+                self.atom(b"_NET_CLIENT_LIST")?,
+                AtomEnum::WINDOW,
+                0,
+                4096,
+            )
+            .map_err(Error::other)?
+            .reply()
+            .map_err(Error::other)?;
+        let mut windows: Vec<_> = children.iter().map(|&w| (w, w)).collect();
+        for client in listed.value32().into_iter().flatten() {
+            if !children.contains(&client) {
+                windows.push((client, self.frame(client)?));
+            }
+        }
         // All requests go out before the first reply is read: one round trip for the whole list.
-        let asked: Vec<_> = children
+        let asked: Vec<_> = windows
             .iter()
-            .filter_map(|&w| {
+            .filter_map(|&(w, frame)| {
                 Some((
                     self.conn.get_window_attributes(w).ok()?,
                     self.conn.get_property(false, w, name, utf8, 0, 16).ok()?,
-                    self.conn.get_geometry(w).ok()?,
+                    self.conn.get_geometry(frame).ok()?,
                 ))
             })
             .collect();
@@ -153,6 +173,24 @@ impl X11 {
                     })
             })
             .collect())
+    }
+
+    /// The child of the root that holds `window`: itself when nothing wraps it.
+    fn frame(&self, mut window: Window) -> io::Result<Window> {
+        for _ in 0..16 {
+            let parent = self
+                .conn
+                .query_tree(window)
+                .map_err(Error::other)?
+                .reply()
+                .map_err(Error::other)?
+                .parent;
+            if parent == self.root || parent == 0 {
+                return Ok(window);
+            }
+            window = parent;
+        }
+        Err(Error::other("window nested too deep"))
     }
 
     /// Mapped windows, bottom to top, for the element map.
