@@ -18,10 +18,10 @@ fn show(event: &TaskEvent) {
 }
 
 /// The trusted prompt, in the terminal. Anything but y or yes is a no.
-fn approve(what: &str) -> bool {
+fn approve(what: &str) -> Option<bool> {
     print!("Allow {what}? [y/N] ");
     let _ = io::stdout().flush();
-    matches!(line().as_deref(), Some("y" | "Y" | "yes"))
+    Some(matches!(line().as_deref(), Some("y" | "Y" | "yes")))
 }
 
 /// True when the task finished and succeeded. The agent's questions are answered on stdin.

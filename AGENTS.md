@@ -35,6 +35,8 @@ Plan and requirements: `openspec/` (`openspec list`, `openspec show <change>`, o
 - Specs and tasks: the `openspec-*` skills.
 
 ## Rules learned (one line each; rewrite, don't append history)
+- Stop is the daemon's shared `Supervisor` (core): spoken reflex, button, double Escape and `highdive stop` all end there, never through the worker or an engine; anything that can wait for the user or a model must poll it (approval wait) or race `ToolHost::stopped`.
+- After changing a `#[cxx_qt::bridge]` (signals, invokables), run `cargo clean -p highdive-ui` before testing the bar: stale generated QML code segfaults at start.
 - GNOME refuses `org.gnome.Shell.Introspect.GetWindows` to normal clients; window geometry comes from our Shell extension.
 - Type text through `crates/desktop/src/keymap.rs` (each character resolved against the live keymap at dispatch); shortcuts name a character, not a key position; sensitive text never touches the clipboard.
 - A test that starts a GTK or Qt window must force X11 (`GDK_BACKEND=x11`, remove `WAYLAND_DISPLAY`), or the window opens on the owner's desktop.

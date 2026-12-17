@@ -1,6 +1,7 @@
 //! One agent task over the control socket. This crate cannot name the agent, so the daemon hands each
 //! request to a worker the embedder starts and relays what the worker reports. The same lines drive
 //! the terminal, the voice client and the bar.
+use crate::supervisor::Supervisor;
 use serde::{Deserialize, Serialize};
 use std::sync::mpsc;
 use tokio::sync::{mpsc::UnboundedReceiver, mpsc::UnboundedSender, oneshot};
@@ -39,9 +40,10 @@ pub enum TaskEvent {
         ok: bool,
         text: String,
     },
-    /// The trusted prompt: the client answers with `approve`, and silence is a no.
+    /// The trusted prompt: the client answers with `approve` and this `id`, and silence is a no.
     Approve {
         text: String,
+        id: u64,
     },
     End(Ended),
 }
@@ -53,21 +55,41 @@ pub fn clip(text: &str) -> String {
     text.chars().take(MAX_LINE_TEXT).collect()
 }
 
+/// What the user decided about the prompt with this id. An answer for any other id is ignored, so an
+/// approval is bound to the one action it was asked for and an old answer cannot allow a later one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Answer {
+    pub id: u64,
+    pub yes: bool,
+}
+
 /// One request for the worker. Dropping `events` without an `End` fails the task.
 pub struct Job {
     pub request: String,
     pub events: UnboundedSender<TaskEvent>,
-    /// The client's answers to `Approve` events. Closed when the client is gone.
-    pub answers: mpsc::Receiver<bool>,
+    /// The answers to `Approve` events, from the asking client or the bar. Closed when the client is gone.
+    pub answers: mpsc::Receiver<Answer>,
     /// Fires when the client hangs up: stop the task.
     pub cancel: oneshot::Receiver<()>,
+    /// `Supervisor::stops` when the request was queued. A stop since then was meant for this request
+    /// too, whether it was waiting behind a task or only not picked up yet, so it never starts.
+    pub stops: u64,
 }
 
 /// Requests in arrival order; the worker runs them one at a time.
-pub struct Jobs(pub(crate) UnboundedReceiver<Job>);
+pub struct Jobs {
+    pub(crate) queue: UnboundedReceiver<Job>,
+    pub(crate) supervisor: Supervisor,
+}
 
 impl Jobs {
     pub async fn next(&mut self) -> Option<Job> {
-        self.0.recv().await
+        self.queue.recv().await
+    }
+
+    /// The daemon's stop: the worker's tools must read this one, so that a stop from the socket
+    /// reaches them without the worker's help.
+    pub fn supervisor(&self) -> Supervisor {
+        self.supervisor.clone()
     }
 }

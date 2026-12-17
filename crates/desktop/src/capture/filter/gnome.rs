@@ -3,10 +3,14 @@
 //! extension answers only the process that owns [`BUS_NAME`]; [`Shell::connect`] takes it.
 use super::{Rect, Scene, Transform, uncertain};
 use crate::{elements::Toplevel, windows};
+use futures_util::{Stream, StreamExt};
 use std::io;
 use zbus::Connection;
 
 pub const BUS_NAME: &str = "io.github.marwanvx.Highdive";
+const SHELL: &str = "org.gnome.Shell";
+/// The first extension version that reports Escape presses.
+const ESCAPE_VERSION: u32 = 3;
 const PATH: &str = "/io/github/marwanvx/Highdive/Windows";
 const IFACE: &str = "io.github.marwanvx.Highdive.Windows1";
 
@@ -34,6 +38,33 @@ impl Shell {
             .await
             .map_err(io::Error::other)?;
         Ok(Self(bus))
+    }
+
+    /// A fresh Escape press, each time the extension sees one (see `gnome-extension/`): the one
+    /// thing it reports of the keyboard, to us alone. Needs extension version 3; an older one
+    /// answers with how to update it. Signals count only from the Shell itself, so another process
+    /// cannot send us a stop.
+    pub async fn escapes(&self) -> io::Result<impl Stream<Item = ()> + use<>> {
+        let shell = zbus::Proxy::new(&self.0, SHELL, PATH, IFACE)
+            .await
+            .map_err(io::Error::other)?;
+        let version: u32 = shell
+            .get_property("Version")
+            .await
+            .map_err(io::Error::other)?;
+        if version < ESCAPE_VERSION {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                format!(
+                    "the Highdive Shell extension is version {version}, this needs {ESCAPE_VERSION}: log out and in after updating it"
+                ),
+            ));
+        }
+        let signals = shell
+            .receive_signal("EscapePressed")
+            .await
+            .map_err(io::Error::other)?;
+        Ok(signals.map(drop))
     }
 
     async fn reply(&self) -> io::Result<Reply> {
@@ -142,13 +173,21 @@ mod tests {
     use super::*;
     use crate::capture::filter::Rotation;
     use std::os::unix::net::UnixStream;
-    use zbus::{connection::Builder, interface};
+    use zbus::{connection::Builder, interface, object_server::SignalEmitter};
 
     const MONITOR: Box4 = (0, 0, 1280, 800);
 
-    struct Fake(Reply);
+    struct Fake(Reply, u32);
     #[interface(name = "io.github.marwanvx.Highdive.Windows1")]
     impl Fake {
+        #[zbus(property)]
+        fn version(&self) -> u32 {
+            self.1
+        }
+
+        #[zbus(signal)]
+        async fn escape_pressed(emitter: &SignalEmitter<'_>) -> zbus::Result<()>;
+
         fn snapshot(&self) -> Reply {
             self.0.clone()
         }
@@ -193,14 +232,45 @@ mod tests {
     }
 
     async fn client(reply: Reply) -> Shell {
+        let (shell, server) = shell_and_server(reply, 3).await;
+        std::mem::forget(server);
+        shell
+    }
+
+    /// The Shell handle and the fake extension's end of the connection, to emit signals from.
+    async fn shell_and_server(reply: Reply, version: u32) -> (Shell, Connection) {
         let (a, b) = UnixStream::pair().unwrap();
         let server = Builder::unix_stream(a)
             .p2p()
             .server(zbus::Guid::generate())
-            .serve_at(PATH, Fake(reply));
+            .serve_at(PATH, Fake(reply, version));
         let (server, client) = tokio::join!(server.build(), Builder::unix_stream(b).p2p().build());
-        std::mem::forget(server.unwrap());
-        Shell(client.unwrap())
+        (Shell(client.unwrap()), server.unwrap())
+    }
+
+    async fn press(server: &Connection) {
+        let emitter = SignalEmitter::new(server, PATH).unwrap();
+        Fake::escape_pressed(&emitter).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn each_escape_the_extension_reports_arrives_and_an_old_extension_is_refused() {
+        let (shell, server) = shell_and_server(reply(), 3).await;
+        let mut escapes = Box::pin(shell.escapes().await.unwrap());
+        press(&server).await;
+        press(&server).await;
+        for _ in 0..2 {
+            tokio::time::timeout(std::time::Duration::from_secs(2), escapes.next())
+                .await
+                .expect("the press arrives")
+                .expect("the stream is open");
+        }
+        let (old, _server) = shell_and_server(reply(), 2).await;
+        let Err(err) = old.escapes().await else {
+            panic!("version 2 cannot report Escape")
+        };
+        assert_eq!(err.kind(), io::ErrorKind::Unsupported);
+        assert!(err.to_string().contains("log out and in"), "{err}");
     }
 
     #[tokio::test]
@@ -254,7 +324,7 @@ mod tests {
         let server = Builder::unix_stream(a)
             .p2p()
             .server(zbus::Guid::generate())
-            .serve_at("/elsewhere", Fake(reply()));
+            .serve_at("/elsewhere", Fake(reply(), 3));
         let (server, c) = tokio::join!(server.build(), Builder::unix_stream(b).p2p().build());
         std::mem::forget(server.unwrap());
         assert!(

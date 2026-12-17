@@ -25,11 +25,9 @@ fn command(home: &TempDir) -> Command {
 
 fn start(home: &TempDir) -> Daemon {
     let mut daemon = Daemon(command(home).stderr(Stdio::piped()).spawn().unwrap());
-    let mut line = String::new();
-    BufReader::new(daemon.0.stderr.take().unwrap())
-        .read_line(&mut line)
-        .unwrap();
-    assert_eq!(line.trim(), "highdive ready");
+    // The agent worker may say first that a stop shortcut is unavailable in this session.
+    let mut lines = BufReader::new(daemon.0.stderr.take().unwrap()).lines();
+    assert!(lines.any(|line| line.unwrap().trim() == "highdive ready"));
     daemon
 }
 
@@ -78,13 +76,17 @@ fn same_user_can_query_status_after_stale_socket() {
         .set_read_timeout(Some(Duration::from_secs(3)))
         .unwrap();
     client
-        .write_all(b"{\"command\":\"stop\"}\n{\"command\":\"status\"}\n")
+        .write_all(
+            b"{\"command\":\"shutdown\"}\n{\"command\":\"stop\"}\n{\"command\":\"status\"}\n",
+        )
         .unwrap();
     let mut replies = BufReader::new(client).lines();
     assert_eq!(
         replies.next().unwrap().unwrap(),
         r#"{"error":"invalid request"}"#
     );
+    // With no task running there is nothing to stop, and it says so.
+    assert_eq!(replies.next().unwrap().unwrap(), r#"{"acting":false}"#);
     assert_eq!(replies.next().unwrap().unwrap(), r#"{"status":"running"}"#);
 }
 

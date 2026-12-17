@@ -21,7 +21,7 @@ pub enum Target {
     Window { app: String, id: u64 },
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Operation {
     Send,
     Delete,
@@ -343,6 +343,23 @@ pub fn instant_scroll<T>(
         Action {
             source: Source::Instant,
             target,
+            effect,
+        },
+        dispatch,
+    )
+}
+
+/// A complete volume or media command is its own scope, like a scroll: reversible, one step, the same
+/// executor and policy as the agent's `volume` and `media` tools.
+pub fn instant_control<T>(
+    control: Control,
+    dispatch: impl FnOnce(Authorized) -> T,
+) -> Result<T, Blocked> {
+    let effect = Effect::Control(control);
+    Executor::new(Target::Focused, effect.clone()).execute(
+        Action {
+            source: Source::Instant,
+            target: Target::Focused,
             effect,
         },
         dispatch,

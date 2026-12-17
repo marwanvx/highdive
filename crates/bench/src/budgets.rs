@@ -1,5 +1,9 @@
 use highdive_core::timeline::Stage;
 
+/// From a stop reaching the daemon (spoken, button, double Escape or shortcut) to the task's end.
+/// The spoken stop adds the recognizer's time on top (docs/ARCHITECTURE.md, "Stop controls").
+pub const STOP_MS: u64 = 200;
+
 pub fn replay_ms(stage: Stage) -> u64 {
     match stage {
         Stage::EndOfSpeech => 0,

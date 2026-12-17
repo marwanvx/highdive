@@ -7,6 +7,7 @@
 - [x] 1.2a Classify input risk by what it lands on: reversible while attended, confirm only commits (EN + AR), hand back credential and payment fields, fail safe for commit keys on unknown targets; fixtures for each class and failure proofs
 - [ ] 1.3 Test hostile page text, accessibility labels, redirects and terminal shortcuts. Assert no unintended input, disclosure or destination change
 - [ ] 1.4 Test stale dialogs and hover, swapped recipients, changed attachments, repeated approval and manual credential/payment handoff
+- [x] 1.5 Show an approval request on the bar (the action and what it lands on) with Allow and Deny and a spoken yes or no in English and Arabic; bound to that one action by id, a late, repeated or other-id answer allows nothing, and no answer in 60 s is a no. Verified in the daemon socket tests, the voice router tests and a click test of the bar under Xvfb
 
 ## 2. Supervision
 

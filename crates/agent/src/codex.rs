@@ -85,6 +85,11 @@ fn encode(result: ToolResult) -> ToolOutput {
 }
 
 impl<D: Desktop> ToolHost for Host<D> {
+    fn stopped(&self) -> impl Future<Output = ()> {
+        let supervisor = self.tools.supervisor();
+        async move { supervisor.stopped().await }
+    }
+
     async fn call(&mut self, name: &str, args: Value) -> ToolOutput {
         let refuse = |why: &str| encode(ToolResult::failed("", why.into()));
         if self.tools.has_ended() {
