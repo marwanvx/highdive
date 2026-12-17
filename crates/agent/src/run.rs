@@ -513,15 +513,25 @@ impl<D: Desktop> Tools<D> {
             None => Ok(image.clone()),
         };
         let before = cut(&before)?;
+        let stamp = |s: &Self| {
+            format!(
+                "after {:.1} s, {:.1} s into the task",
+                start.elapsed().as_secs_f64(),
+                s.started.elapsed().as_secs_f64()
+            )
+        };
         loop {
             tokio::time::sleep(POLL).await;
-            let now = self.peek().await?;
-            let stamp = |s: &Self| {
-                format!(
-                    "after {:.1} s, {:.1} s into the task",
-                    start.elapsed().as_secs_f64(),
-                    s.started.elapsed().as_secs_f64()
-                )
+            let now = match self.peek().await {
+                Ok(now) => now,
+                // A static screen sends no new frame, which is the answer: nothing changed.
+                Err(e) if e == "acquisition_timeout" => {
+                    if start.elapsed() >= limit {
+                        return Ok((format!("no change {}; no new image", stamp(self)), None));
+                    }
+                    continue;
+                }
+                Err(e) => return Err(e),
             };
             let changed = differs(&before, &cut(&now)?);
             // Later points refer to the newest frame the desktop took, so that is the one kept.
@@ -825,7 +835,7 @@ impl<D: Desktop> Tools<D> {
         Ok((spot, on))
     }
 
-    /// A ring on the target and a short label beside it, on the overlay. Best effort: a desktop with no
+    /// A ring on the target, labelled only when its name is known. Best effort: a desktop with no
     /// overlay, or a drawing the policy refuses, only means no marker.
     async fn mark(&mut self, spot: (f64, f64), verb: &str, on: Option<&RiskElement>) {
         if !self.marker {
@@ -833,24 +843,22 @@ impl<D: Desktop> Tools<D> {
         }
         const RING: i32 = 28;
         let (x, y) = (spot.0 as i32, spot.1 as i32);
-        let mut label = verb.to_string();
+        let mut shapes = vec![Shape::Circle {
+            x: x - RING / 2,
+            y: y - RING / 2,
+            w: RING,
+            h: RING,
+        }];
         if let Some(name) = on.map(|e| e.name.trim()).filter(|n| !n.is_empty()) {
-            label = format!("{verb} {name}");
-        }
-        let label: String = label.chars().take(overlay::MAX_LABEL).collect();
-        let shapes = vec![
-            Shape::Circle {
-                x: x - RING / 2,
-                y: y - RING / 2,
-                w: RING,
-                h: RING,
-            },
-            Shape::Text {
+            shapes.push(Shape::Text {
                 x: x + RING,
                 y: y + RING / 2,
-                text: label,
-            },
-        ];
+                text: format!("{verb} {name}")
+                    .chars()
+                    .take(overlay::MAX_LABEL)
+                    .collect(),
+            });
+        }
         if overlay::check(&shapes).is_err() {
             return;
         }
@@ -858,9 +866,8 @@ impl<D: Desktop> Tools<D> {
         let Ok(authorized) = self.gate(Target::Focused, effect, Context::default()).await else {
             return;
         };
-        if self.desktop.annotate(authorized).await.is_ok() {
-            self.drawn = true;
-        }
+        self.drawn = true;
+        let _ = self.desktop.annotate(authorized).await;
     }
 
     /// The path to a target, as moves the user can watch: an eased line over the configured time,
@@ -984,11 +991,12 @@ impl<D: Desktop> Tools<D> {
         let authorized = self
             .gate(Target::Focused, effect, Context::default())
             .await?;
+        // Even a call that failed or timed out may have left a drawing, so it is taken down later.
+        self.drawn = true;
         self.desktop
             .annotate(authorized)
             .await
             .map_err(|e| e.to_string())?;
-        self.drawn = true;
         Ok((
             format!("drawn for {seconds} s; it is not in screenshots and goes away when you act"),
             None,

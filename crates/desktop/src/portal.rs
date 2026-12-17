@@ -5,7 +5,7 @@ use ashpd::desktop::{
     remote_desktop::{DeviceType, RemoteDesktop, SelectDevicesOptions},
     screencast::{CursorMode, Screencast, SelectSourcesOptions, SourceType, Stream},
 };
-use std::{io, os::fd::OwnedFd};
+use std::{io, ops::Deref, os::fd::OwnedFd};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Authorization {
@@ -23,7 +23,53 @@ struct Backend {
     streams: Vec<Stream>,
     remote: RemoteDesktop,
     cast: Screencast,
-    session: Session<RemoteDesktop>,
+    session: CloseOnDrop<Session<RemoteDesktop>>,
+}
+
+pub(super) trait Closable: Send + 'static {
+    fn close(self) -> impl Future<Output = ashpd::Result<()>> + Send;
+}
+
+impl Closable for Session<RemoteDesktop> {
+    async fn close(self) -> ashpd::Result<()> {
+        Session::close(&self).await
+    }
+}
+
+/// A portal session nobody closed stays granted and keeps the screen-sharing indicator on, so every
+/// owner closes it: with `close`, or when dropped inside a runtime.
+pub(super) struct CloseOnDrop<S: Closable>(Option<S>);
+
+impl<S: Closable> CloseOnDrop<S> {
+    pub(super) fn new(session: S) -> Self {
+        Self(Some(session))
+    }
+
+    pub(super) async fn close(mut self) -> ashpd::Result<()> {
+        match self.0.take() {
+            Some(session) => session.close().await,
+            None => Ok(()),
+        }
+    }
+}
+
+impl<S: Closable> Deref for CloseOnDrop<S> {
+    type Target = S;
+    fn deref(&self) -> &S {
+        self.0.as_ref().expect("closed sessions are consumed")
+    }
+}
+
+impl<S: Closable> Drop for CloseOnDrop<S> {
+    fn drop(&mut self) {
+        // Outside a runtime there is nothing to await it on; the portal ends it with the process.
+        if let (Some(session), Ok(runtime)) = (self.0.take(), tokio::runtime::Handle::try_current())
+        {
+            runtime.spawn(async move {
+                let _ = session.close().await;
+            });
+        }
+    }
 }
 
 struct Grant {
@@ -183,13 +229,10 @@ impl Backend {
         let mut backend = Backend {
             remote,
             cast,
-            session,
+            session: CloseOnDrop::new(session),
             streams: vec![],
         };
-        if let Err(e) = negotiate(&mut backend, &store, mode).await {
-            let _ = backend.session.close().await;
-            return Err(e);
-        }
+        negotiate(&mut backend, &store, mode).await?;
         Ok(backend)
     }
 }
@@ -222,10 +265,7 @@ impl PortalSession {
                 backend,
                 eis: Some(fd),
             }),
-            Err(e) => {
-                let _ = backend.session.close().await;
-                Err(io::Error::other(e))
-            }
+            Err(e) => Err(io::Error::other(e)),
         }
     }
 
@@ -369,6 +409,38 @@ mod tests {
             );
             Ok(())
         })
+    }
+
+    struct Probe(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+    impl Closable for Probe {
+        async fn close(self) -> ashpd::Result<()> {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_dropped_session_is_closed_once_and_an_explicit_close_is_not_repeated() {
+        use std::sync::{Arc, atomic::AtomicUsize, atomic::Ordering::SeqCst};
+        let closes = Arc::new(AtomicUsize::new(0));
+        // Outside a runtime dropping must not panic.
+        drop(CloseOnDrop::new(Probe(closes.clone())));
+        assert_eq!(closes.load(SeqCst), 0);
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                drop(CloseOnDrop::new(Probe(closes.clone())));
+                tokio::task::yield_now().await;
+                assert_eq!(closes.load(SeqCst), 1, "dropped without a close");
+                CloseOnDrop::new(Probe(closes.clone()))
+                    .close()
+                    .await
+                    .unwrap();
+                tokio::task::yield_now().await;
+                assert_eq!(closes.load(SeqCst), 2, "closed twice");
+            });
     }
 
     #[test]

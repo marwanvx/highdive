@@ -6,6 +6,7 @@ use highdive_desktop::{
 use x11rb::{
     connection::Connection,
     protocol::{Event, randr, xproto::*},
+    wrapper::ConnectionExt as _,
 };
 
 /// Xvfb sometimes resets a connection made while another client is going away; retry that.
@@ -261,13 +262,13 @@ async fn exact_text_and_shortcuts_per_layout() {
     x.dispatch(authorize(text("abc ي", false))).await.unwrap();
     assert_eq!(both.decode(&presses(&c)), "abc ي");
     assert_eq!(locked_group(&c), 1);
-    // Sensitive text the keymap cannot type is refused, and nothing reaches the window.
+    // Text the keymap cannot type is refused, sensitive or not, and nothing reaches the window.
     setxkbmap("fr", "");
     let err = x
         .dispatch(authorize(text("пароль", true)))
         .await
         .unwrap_err();
-    assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied);
+    assert_eq!(err.kind(), std::io::ErrorKind::Unsupported);
     let err = x
         .dispatch(authorize(text("日本", false)))
         .await
@@ -275,6 +276,96 @@ async fn exact_text_and_shortcuts_per_layout() {
     assert_eq!(err.kind(), std::io::ErrorKind::Unsupported);
     assert!(presses(&c).is_empty());
     setxkbmap("us", "");
+}
+
+/// A reparenting window manager puts the titled client inside an untitled frame under the root.
+#[tokio::test]
+#[ignore = "run only inside a dedicated xvfb-run"]
+async fn own_windows_found_inside_a_window_manager_frame() {
+    assert_eq!(std::env::var("HIGHDIVE_TEST_XVFB").as_deref(), Ok("1"));
+    let _serial = SERIAL.lock().await;
+    let (c, screen) = retry(|| x11rb::connect(None));
+    let root = c.setup().roots[screen].root;
+    let atom = |name: &str| {
+        c.intern_atom(false, name.as_bytes())
+            .unwrap()
+            .reply()
+            .unwrap()
+            .atom
+    };
+    let window = |parent, (x, y, w, h)| {
+        let id = c.generate_id().unwrap();
+        c.create_window(
+            0,
+            id,
+            parent,
+            x,
+            y,
+            w,
+            h,
+            0,
+            WindowClass::INPUT_OUTPUT,
+            0,
+            &CreateWindowAux::new(),
+        )
+        .unwrap()
+        .check()
+        .unwrap();
+        c.map_window(id).unwrap().check().unwrap();
+        id
+    };
+    let title = |id, text: &str| {
+        c.change_property8(
+            PropMode::REPLACE,
+            id,
+            atom("_NET_WM_NAME"),
+            atom("UTF8_STRING"),
+            text.as_bytes(),
+        )
+        .unwrap()
+        .check()
+        .unwrap();
+    };
+    // The frame is bigger than the client: title bar and border belong to the window as well.
+    let frame = window(root, (100, 50, 220, 160));
+    let ours = window(frame, (4, 24, 212, 132));
+    title(ours, "Highdive bar");
+    let other_frame = window(root, (400, 300, 80, 60));
+    title(window(other_frame, (0, 10, 80, 50)), "Some other app");
+    c.change_property32(
+        PropMode::REPLACE,
+        root,
+        atom("_NET_CLIENT_LIST"),
+        AtomEnum::WINDOW,
+        &[ours],
+    )
+    .unwrap()
+    .check()
+    .unwrap();
+    let found = retry(X11::connect).own_windows().unwrap();
+    let hit = |x, y| {
+        found
+            .iter()
+            .any(|r| (r.x..r.x + r.width).contains(&x) && (r.y..r.y + r.height).contains(&y))
+    };
+    assert!(
+        hit(101, 51) && hit(319, 209),
+        "the whole frame is masked: {found:?}"
+    );
+    assert!(!hit(405, 305), "another app's frame is not: {found:?}");
+    c.change_property32(
+        PropMode::REPLACE,
+        root,
+        atom("_NET_CLIENT_LIST"),
+        AtomEnum::WINDOW,
+        &[],
+    )
+    .unwrap()
+    .check()
+    .unwrap();
+    for id in [frame, other_frame] {
+        c.destroy_window(id).unwrap().check().unwrap();
+    }
 }
 
 #[tokio::test]

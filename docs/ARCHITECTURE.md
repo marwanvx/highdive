@@ -385,7 +385,8 @@ and KDE), behind the `Hotkey` adapter trait, which reports press and release.
 GNOME 50.1 serves the portal (version 1). A live bind asks the owner for a new
 permission, so tests drive the same code with a fake adapter and nothing binds a
 shortcut automatically. If the desktop refuses the shortcut, `debug listen` fails
-with a hint to set `voice_activation = "hands-free"`. Hands-free listens
+with a hint to set `voice_activation = "hands-free"`. A portal that drops the shortcut session
+is registered again after 1 s, doubling to 30 s, with one line on stderr per outage. Hands-free listens
 continuously through the gate. It is opt-in by config. It does not reject
 playback or background voices, so use it with headphones.
 
@@ -512,8 +513,11 @@ frames. Use `capture_matching` to require an expected visual change. A timeout
 supplies no target. These raw frames must be filtered before sharing.
 
 SHM is listed first. Only single-plane linear DMA-BUF is offered for CPU reads.
-Negotiation or import failure retries once with SHM alone. Dropping the stream
-ends the worker. The caller owns portal shutdown.
+Negotiation or import failure retries once with SHM alone. Any failure of both (a bad frame,
+a stream that never started) restarts the stream after 500 ms, until the stream is dropped, which
+ends the worker; an all-black frame counts as a live stream (a locked screen), only silence for 2 s
+is a failed start. A portal session is closed when its owner is dropped inside a runtime
+(`CloseOnDrop`), so a rebuilt desktop or a failed start leaves none open.
 
 For the isolated colour test install `xvfb xauth libx11-dev` and run in a
 PipeWire session with a session manager.
@@ -537,6 +541,8 @@ frame if the scene changed, the stream broke or the frame was stale at acquisiti
 focused window, then zeroes Highdive's published UI rectangles, notifications, AT-SPI password
 fields and windows stacked above the focus. It returns packed BGR with no coordinates or IDs. Any
 malformed, missing or ambiguous geometry is an error, never a full-screen fallback.
+
+A point (or element centre) under a window above the focus, a notification or one of our drawings (`Scene::covers`) is refused for pointer input on the portal desktop: such pixels are masked, so the model never saw what it would click.
 
 Each attempt requires a presentation after the first snapshot. Filtering and the second
 snapshot count toward one 4.1 s deadline. A transient snapshot failure, ambiguous focus or a
@@ -640,7 +646,8 @@ The agent's drawings (circle, arrow, highlight, a label of at most 80 characters
   The bar's own Qt windows are X11 windows above the focus, so the existing occluder rule already masks them.
 - **X11** (and anywhere `highdive-ui` runs): the daemon sends `TaskEvent::Annotate` and the control socket forwards it to subscribers as `VoiceEvent::Annotate` (an empty list clears). `Overlay.qml`
   is a window of its own (its own subscription, since the bar window is hidden when idle): override-redirect, always on top, `WindowTransparentForInput` (an empty XShape input region), as big as
-  the union of the shapes, clearing itself after the lifetime. `X11Desktop` blanks every mapped root window titled "Highdive ..." (bar, buttons, text box, overlay; `X11::own_windows`, `filter::blank`)
+  the union of the shapes, clearing itself after the lifetime. `X11Desktop` blanks every mapped root window titled "Highdive ..." (bar, buttons, text box, overlay; `X11::own_windows`, `filter::blank`;
+  under a reparenting window manager the title is on the client listed in `_NET_CLIENT_LIST` and the frame around it is what is blanked)
   in every frame and fails the frame if it cannot list them. A transparent window needs a compositing manager; without one the box around the drawing shows black.
 - Shortcuts: no LayerShellQt (KDE/wlroots) path yet, the Qt overlay is X11 coordinates at device pixel ratio 1; `highdive-ui` forces xcb, so on Wayland it only draws where the Shell extension does not.
 
@@ -658,7 +665,9 @@ passes the executor (a stopped task is refused, teach-me allows it), `SubtitleSt
 `change_subtitle_style` rewrites config.toml atomically (temp file and rename, same permissions; the other settings, the comments and the layout of the file stay: `toml_edit` changes only the keys written). The bar's `Status` object re-reads the style at
 every status line and on start, so a change shows on the next reply with no restart; the bar grows with the size. No settings page yet (jarvis-ui 3.4).
 
-Tests: `gjs -m gnome-extension/test.js` (validation, bounds, paint calls against a recording cairo), `cargo test -p highdive-desktop --lib filter` (fake extension on a private D-Bus connection, `blank`) and, in an
+A drawing never exceeds the screen: `overlay::fit` cuts it to the monitor (the union on X11) before the desktop sends it, and the extension cuts the actor to the stage again (`clip`). The extension places the actor with `place` and only the chrome options Shell 50 knows: it refuses an unknown one (`affectsInputRegion`) after adding the actor, which left an orphan per drawing that nothing ever removed (stacked "Click" markers that outlived a stop); a refused drawing is destroyed, and the nested test below draws, replaces and clears for real.
+
+Tests: `gjs -m gnome-extension/test.js` (validation, bounds, clip, placement against a Shell that refuses unknown options, paint calls against a recording cairo), `cargo test -p highdive-desktop --lib filter` (fake extension on a private D-Bus connection, `blank`) and, in an
 isolated Xvfb with the `highdive-ui` binary built (`cargo build -p highdive-ui`), `xvfb-run -a env HIGHDIVE_TEST_XVFB=1 cargo test -p highdive-agent --test ui -- --ignored`: a scripted daemon draws a circle and a label, the test reads the
 screen pixels, checks the window is override-redirect with an empty input region, blanks `own_windows` and finds nothing of the drawing left, then clears it.
 
