@@ -13,7 +13,7 @@ fn show(event: &TaskEvent) {
         TaskEvent::Call { text } => println!("> {text}"),
         TaskEvent::Result { ok: true, text } => println!("  {text}"),
         TaskEvent::Result { ok: false, text } => println!("  failed: {text}"),
-        TaskEvent::Approve { .. } | TaskEvent::End(_) => {}
+        TaskEvent::Approve { .. } | TaskEvent::Annotate { .. } | TaskEvent::End(_) => {}
     }
 }
 

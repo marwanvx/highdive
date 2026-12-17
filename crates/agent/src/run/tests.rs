@@ -820,3 +820,211 @@ fn a_tiny_flicker_is_not_a_change() {
         }
     ));
 }
+
+fn drawn(s: &Shared) -> Option<(Vec<highdive_core::overlay::Shape>, u32)> {
+    s.drawn.lock().unwrap().clone()
+}
+
+#[test]
+fn annotate_draws_on_an_element_or_a_point_sends_no_input_and_goes_with_the_next_action() {
+    use highdive_core::overlay::Shape;
+    let (mut t, s) = tools(true);
+    offer(&s, vec![button("Save", 100), button("Name", 200)]);
+    let before = run(&mut t, "screenshot", "{}").image.unwrap().bgr;
+    run(&mut t, "elements", "");
+
+    let r = run(&mut t, "annotate", r#"{"shape":"circle","element":"1"}"#);
+    assert!(r.ok, "{}", r.text);
+    assert_eq!(
+        drawn(&s),
+        Some((
+            vec![Shape::Circle {
+                x: 100,
+                y: 60,
+                w: 40,
+                h: 20
+            }],
+            8
+        ))
+    );
+    let r = run(
+        &mut t,
+        "annotate",
+        r#"{"shape":"arrow","element":"1","text":"Click here","seconds":5}"#,
+    );
+    assert!(r.ok, "{}", r.text);
+    assert_eq!(
+        drawn(&s),
+        Some((
+            vec![
+                Shape::Arrow {
+                    x: 6,
+                    y: 0,
+                    tx: 96,
+                    ty: 70
+                },
+                Shape::Text {
+                    x: 100,
+                    y: 88,
+                    text: "Click here".into()
+                },
+            ],
+            5
+        ))
+    );
+    // A point of the last screenshot: model (100, 60) is logical (150, 80).
+    let r = run(
+        &mut t,
+        "annotate",
+        r#"{"shape":"highlight","at":{"x":100,"y":60}}"#,
+    );
+    assert!(r.ok, "{}", r.text);
+    assert_eq!(
+        drawn(&s).unwrap().0,
+        [Shape::Highlight {
+            x: 90,
+            y: 56,
+            w: 120,
+            h: 48
+        }]
+    );
+    let r = run(
+        &mut t,
+        "annotate",
+        r#"{"shape":"text","at":{"x":100,"y":60},"text":"Type your name"}"#,
+    );
+    assert!(r.ok, "{}", r.text);
+    assert_eq!(
+        drawn(&s).unwrap().0,
+        [Shape::Text {
+            x: 118,
+            y: 120,
+            text: "Type your name".into()
+        }]
+    );
+
+    // No input, no approval, and the frame the model gets next is the same one: the fake desktop
+    // never draws, the real ones blank the overlay (see the capture filter and the Xvfb test).
+    assert!(events(&s).is_empty());
+    assert_eq!(*s.approvals.lock().unwrap(), 0);
+    assert_eq!(run(&mut t, "screenshot", "{}").image.unwrap().bgr, before);
+    assert!(drawn(&s).is_some(), "looking does not clear the drawing");
+
+    // The next action takes it down, before it runs.
+    assert!(run(&mut t, "click", r#"{"element":"2"}"#).ok);
+    assert_eq!(drawn(&s), None);
+    // Nothing of ours is up now, so an action has nothing to clear.
+    assert!(run(&mut t, "scroll", r#"{"direction":"down","element":"2"}"#).ok);
+}
+
+#[test]
+fn annotate_refuses_a_stale_id_an_outside_point_and_a_stopped_task() {
+    let (mut t, s) = tools(true);
+    offer(&s, vec![button("Save", 100)]);
+    let r = run(&mut t, "annotate", r#"{"shape":"circle","element":"1"}"#);
+    assert!(
+        !r.ok && r.text.contains("call elements"),
+        "never shown: {}",
+        r.text
+    );
+    run(&mut t, "elements", "");
+    offer(&s, vec![button("Save", 300)]);
+    let r = run(&mut t, "annotate", r#"{"shape":"circle","element":"1"}"#);
+    assert!(!r.ok && r.text.contains("changed"), "stale: {}", r.text);
+    run(&mut t, "elements", "");
+    let r = run(
+        &mut t,
+        "annotate",
+        r#"{"shape":"circle","at":{"x":9000,"y":60}}"#,
+    );
+    assert!(!r.ok, "{}", r.text);
+    assert_eq!(drawn(&s), None);
+    t.supervisor().stop();
+    let r = run(&mut t, "annotate", r#"{"shape":"circle","element":"1"}"#);
+    assert!(!r.ok && r.text.contains("stopped"), "{}", r.text);
+    assert_eq!(drawn(&s), None);
+}
+
+#[test]
+fn teach_me_refuses_every_act_and_still_shows() {
+    let (mut t, s) = tools(true);
+    offer(&s, vec![button("Save", 100)]);
+    t.set_teach_me(true);
+    run(&mut t, "screenshot", "{}");
+    run(&mut t, "elements", "");
+    for (name, args) in [
+        ("click", r#"{"element":"1"}"#),
+        ("click", r#"{"at":{"x":100,"y":60}}"#),
+        ("move", r#"{"at":{"x":100,"y":60}}"#),
+        ("type_text", r#"{"text":"hello"}"#),
+        ("type_text", r#"{"element":"1","text":"hello"}"#),
+        ("press_keys", r#"{"keys":["ctrl","l"]}"#),
+        ("scroll", r#"{"direction":"down"}"#),
+        ("open_url", r#"{"url":"https://example.com"}"#),
+        ("open_app", r#"{"name":"firefox"}"#),
+        ("volume", r#"{"action":"up"}"#),
+    ] {
+        let r = run(&mut t, name, args);
+        assert!(!r.ok && r.text.contains("teach-me"), "{name}: {}", r.text);
+    }
+    assert!(events(&s).is_empty(), "no input event was sent");
+    assert!(opened(&s).is_empty(), "nothing was opened");
+    assert!(s.controls.lock().unwrap().is_empty());
+    assert_eq!(*s.approvals.lock().unwrap(), 0, "refused, not asked");
+    // Showing and looking go on.
+    assert!(
+        run(
+            &mut t,
+            "annotate",
+            r#"{"shape":"arrow","element":"1","text":"Click Save"}"#
+        )
+        .ok
+    );
+    assert!(drawn(&s).is_some());
+    assert!(run(&mut t, "screenshot", "{}").ok);
+    assert!(run(&mut t, "elements", "").ok);
+    // Off again: the same click runs.
+    t.set_teach_me(false);
+    assert!(run(&mut t, "click", r#"{"element":"1"}"#).ok);
+    assert_eq!(events(&s).len(), 2);
+}
+
+#[test]
+fn subtitle_style_changes_what_it_names_and_unreadable_or_out_of_range_styles_are_refused() {
+    let (mut t, s) = tools(true);
+    let r = run(
+        &mut t,
+        "set_subtitle_style",
+        r#"{"color":"yellow","background":"black","size":32}"#,
+    );
+    assert!(r.ok, "{}", r.text);
+    assert!(r.text.contains("#ffe14d on #000000, 32 px"), "{}", r.text);
+    // Only what is named changes.
+    let r = run(&mut t, "set_subtitle_style", r#"{"size":40}"#);
+    assert!(
+        r.ok && r.text.contains("#ffe14d on #000000, 40 px"),
+        "{}",
+        r.text
+    );
+    assert_eq!(*s.styled.lock().unwrap(), 2);
+    // Yellow on white cannot be read: refused, and the style stays.
+    let r = run(&mut t, "set_subtitle_style", r#"{"background":"white"}"#);
+    assert!(!r.ok && r.text.contains("hard to read"), "{}", r.text);
+    assert_eq!(s.style.lock().unwrap().background, "#000000");
+    assert_eq!(*s.styled.lock().unwrap(), 2, "nothing was written");
+    // No input, no prompt, no drawing; it is an effect of its own and a stopped task is refused.
+    assert!(events(&s).is_empty() && drawn(&s).is_none());
+    assert_eq!(*s.approvals.lock().unwrap(), 0);
+    t.supervisor().stop();
+    let r = run(&mut t, "set_subtitle_style", r#"{"size":20}"#);
+    assert!(!r.ok && r.text.contains("stopped"), "{}", r.text);
+    assert_eq!(s.style.lock().unwrap().size, 40);
+}
+
+#[test]
+fn teach_me_still_allows_the_subtitle_style() {
+    let (mut t, s) = tools(true);
+    t.set_teach_me(true);
+    assert!(run(&mut t, "set_subtitle_style", r#"{"size":30}"#).ok);
+    assert_eq!(s.style.lock().unwrap().size, 30);
+}

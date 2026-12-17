@@ -1,3 +1,4 @@
+use crate::subtitle::{StylePatch, SubtitleStyle};
 use serde::{Deserialize, Serialize};
 use std::{
     env, fs,
@@ -22,6 +23,12 @@ pub(crate) struct Config {
     daily_spend_cap_usd: i64,
     /// Two Escape presses this close together stop the agent; 0 turns the shortcut off.
     double_escape_ms: u64,
+    /// The agent shows with annotations and never acts: the executor refuses every input, open and control.
+    teach_me: bool,
+    /// `#rrggbb` text and background of the bar's subtitles, and the text size in pixels.
+    subtitle_color: String,
+    subtitle_background: String,
+    subtitle_size: u32,
 }
 
 /// The only disk writer for screenshots, audio and transcripts.
@@ -60,11 +67,23 @@ impl Default for Config {
             diagnostics: false,
             daily_spend_cap_usd: 0,
             double_escape_ms: 600,
+            teach_me: false,
+            subtitle_color: SubtitleStyle::default().color,
+            subtitle_background: SubtitleStyle::default().background,
+            subtitle_size: SubtitleStyle::default().size,
         }
     }
 }
 
 impl Config {
+    fn subtitles(&self) -> SubtitleStyle {
+        SubtitleStyle {
+            color: self.subtitle_color.clone(),
+            background: self.subtitle_background.clone(),
+            size: self.subtitle_size,
+        }
+    }
+
     fn parse(text: &str) -> io::Result<Self> {
         let config: Self = toml::from_str(text).map_err(io::Error::other)?;
         if !matches!(config.language.as_str(), "en" | "ar" | "auto") {
@@ -105,6 +124,7 @@ impl Config {
         if config.double_escape_ms > 5000 {
             return Err(io::Error::other("double_escape_ms must be 0 to 5000"));
         }
+        config.subtitles().check().map_err(io::Error::other)?;
         Ok(config)
     }
 }
@@ -129,6 +149,47 @@ pub fn double_escape() -> io::Result<Option<std::time::Duration>> {
     Ok((ms > 0).then(|| std::time::Duration::from_millis(ms)))
 }
 
+/// Whether teach-me mode is on: the agent shows what to do instead of doing it.
+pub fn teach_me() -> io::Result<bool> {
+    Ok(load()?.teach_me)
+}
+
+/// The subtitle style of the bar.
+pub fn subtitle_style() -> io::Result<SubtitleStyle> {
+    Ok(load()?.subtitles())
+}
+
+/// Apply a change to the subtitle style and keep it in config.toml; the style that is now in effect.
+/// A change that would be unreadable or out of bounds is an error and nothing is written. The other
+/// settings stay as they are (comments in the file do not).
+pub fn change_subtitle_style(patch: &StylePatch) -> io::Result<SubtitleStyle> {
+    change_subtitle_style_in(&config_home()?, patch)
+}
+
+fn change_subtitle_style_in(home: &Path, patch: &StylePatch) -> io::Result<SubtitleStyle> {
+    let style = load_from(home)?
+        .subtitles()
+        .patched(patch)
+        .map_err(io::Error::other)?;
+    let file = home.join("highdive/config.toml");
+    let mut table: toml::Table = fs::read_to_string(&file)?
+        .parse()
+        .map_err(io::Error::other)?;
+    table.insert("subtitle_color".into(), style.color.clone().into());
+    table.insert(
+        "subtitle_background".into(),
+        style.background.clone().into(),
+    );
+    table.insert("subtitle_size".into(), i64::from(style.size).into());
+    let text = toml::to_string(&table).map_err(io::Error::other)?;
+    Config::parse(&text)?;
+    let tmp = file.with_extension("toml.tmp");
+    fs::write(&tmp, text)?;
+    fs::set_permissions(&tmp, fs::metadata(&file)?.permissions())?;
+    fs::rename(tmp, file)?;
+    Ok(style)
+}
+
 /// The configured engine name.
 pub fn engine_name() -> io::Result<String> {
     Ok(load()?.engine)
@@ -150,8 +211,8 @@ pub fn voice_settings() -> io::Result<VoiceSettings> {
     })
 }
 
-pub(crate) fn load() -> io::Result<Config> {
-    let home = env::var_os("XDG_CONFIG_HOME")
+fn config_home() -> io::Result<PathBuf> {
+    env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
         .or_else(|| {
@@ -160,8 +221,11 @@ pub(crate) fn load() -> io::Result<Config> {
                 .filter(|p| p.is_absolute())
                 .map(|p| p.join(".config"))
         })
-        .ok_or_else(|| io::Error::other("set XDG_CONFIG_HOME or HOME to an absolute path"))?;
-    load_from(&home)
+        .ok_or_else(|| io::Error::other("set XDG_CONFIG_HOME or HOME to an absolute path"))
+}
+
+pub(crate) fn load() -> io::Result<Config> {
+    load_from(&config_home()?)
 }
 
 fn load_from(home: &Path) -> io::Result<Config> {
@@ -202,7 +266,7 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         assert_eq!(load_from(home.path()).unwrap(), Config::default());
         let text = fs::read_to_string(home.path().join("highdive/config.toml")).unwrap();
-        assert_eq!(text.parse::<toml::Table>().unwrap().len(), 11);
+        assert_eq!(text.parse::<toml::Table>().unwrap().len(), 15);
         assert_eq!(load_from(home.path()).unwrap(), Config::default());
     }
 
@@ -243,6 +307,60 @@ mod tests {
     }
 
     #[test]
+    fn a_subtitle_change_is_kept_beside_the_other_settings_and_a_bad_one_writes_nothing() {
+        let home = tempfile::tempdir().unwrap();
+        fs::create_dir(home.path().join("highdive")).unwrap();
+        let file = home.path().join("highdive/config.toml");
+        fs::write(&file, "language = 'ar'\ndaily_spend_cap_usd = 25").unwrap();
+        let yellow = StylePatch {
+            color: Some("#ffe14d".into()),
+            background: Some("#000000".into()),
+            size: Some(32),
+        };
+        let style = change_subtitle_style_in(home.path(), &yellow).unwrap();
+        assert_eq!((style.color.as_str(), style.size), ("#ffe14d", 32));
+        let loaded = load_from(home.path()).unwrap();
+        assert_eq!(
+            (
+                loaded.language.as_str(),
+                loaded.daily_spend_cap_usd,
+                loaded.subtitles()
+            ),
+            ("ar", 25, style.clone())
+        );
+        // Unreadable, out of bounds or not a colour: an error, and the file is exactly as it was.
+        let kept = fs::read_to_string(&file).unwrap();
+        for bad in [
+            StylePatch {
+                background: Some("#ffe14d".into()),
+                ..StylePatch::default()
+            },
+            StylePatch {
+                size: Some(99),
+                ..StylePatch::default()
+            },
+            StylePatch {
+                color: Some("yellow".into()),
+                ..StylePatch::default()
+            },
+        ] {
+            assert!(change_subtitle_style_in(home.path(), &bad).is_err());
+            assert_eq!(fs::read_to_string(&file).unwrap(), kept);
+        }
+        assert!(!home.path().join("highdive/config.toml.tmp").exists());
+        // A later partial change keeps the rest of the style.
+        let bigger = StylePatch {
+            size: Some(40),
+            ..StylePatch::default()
+        };
+        let style = change_subtitle_style_in(home.path(), &bigger).unwrap();
+        assert_eq!(
+            (style.color.as_str(), style.background.as_str(), style.size),
+            ("#ffe14d", "#000000", 40)
+        );
+    }
+
+    #[test]
     fn negative_cap_names_field_and_range() {
         let err = Config::parse("daily_spend_cap_usd = -1")
             .unwrap_err()
@@ -266,6 +384,12 @@ mod tests {
             "typo=true",
             "double_escape_ms=-1",
             "double_escape_ms=9000",
+            "teach_me='yes'",
+            "subtitle_size=13",
+            "subtitle_size=49",
+            "subtitle_size=-1",
+            "subtitle_color='yellow'",
+            "subtitle_color='#ffffff'\nsubtitle_background='#ffffff'",
         ] {
             assert!(Config::parse(text).is_err(), "{text}");
         }

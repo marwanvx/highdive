@@ -17,6 +17,8 @@ pub(crate) fn window(x: f64) -> Stream {
     Stream::new(Rect::new(x, 50., 640., 360.), (1280, 720)).unwrap()
 }
 
+pub(crate) type Drawing = (Vec<highdive_core::overlay::Shape>, u32);
+
 #[derive(Clone, Default)]
 pub(crate) struct Shared {
     pub layout: Arc<Mutex<Layout>>,
@@ -48,6 +50,11 @@ pub(crate) struct Shared {
     /// The accessibility text under any point, and the last point asked about.
     pub under: Arc<Mutex<Option<String>>>,
     pub asked: Arc<Mutex<Option<(f64, f64)>>>,
+    /// The drawing on the overlay now, and its lifetime in seconds.
+    pub drawn: Arc<Mutex<Option<Drawing>>>,
+    /// The subtitle style kept in place of the user's config.toml, and how many times it was written.
+    pub style: Arc<Mutex<highdive_core::subtitle::SubtitleStyle>>,
+    pub styled: Arc<Mutex<u32>>,
 }
 
 pub(crate) struct Fake {
@@ -146,6 +153,16 @@ impl Desktop for Fake {
             .map(|_| "Playing: \"Song\"".into())
     }
 
+    async fn annotate(&mut self, authorized: Authorized) -> io::Result<()> {
+        *self.shared.drawn.lock().unwrap() = Some(crate::desktop::drawing(authorized)?);
+        Ok(())
+    }
+
+    async fn clear_annotations(&mut self) -> io::Result<()> {
+        *self.shared.drawn.lock().unwrap() = None;
+        Ok(())
+    }
+
     async fn launch(&mut self, authorized: Authorized) -> io::Result<()> {
         let Effect::Open(open) = authorized.into_action().effect else {
             return Err(io::ErrorKind::InvalidInput.into());
@@ -198,5 +215,12 @@ pub(crate) fn tools(approve: bool) -> (Tools<Fake>, Shared) {
         approve
     })
     .with_app_dirs(vec![fixtures]);
+    let (kept, written) = (shared.style.clone(), shared.styled.clone());
+    let tools = tools.with_style_store(move |patch| {
+        let mut style = kept.lock().unwrap();
+        *style = style.patched(patch).map_err(io::Error::other)?;
+        *written.lock().unwrap() += 1;
+        Ok(style.clone())
+    });
     (tools, shared)
 }

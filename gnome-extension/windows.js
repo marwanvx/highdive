@@ -17,6 +17,14 @@ export const XML = `<node><interface name="${IFACE}">
   <method name="Activate">
     <arg type="t" direction="in" name="id"/>
   </method>
+  <method name="Annotate">
+    <arg type="s" direction="in" name="shapes"/>
+    <arg type="u" direction="in" name="milliseconds"/>
+  </method>
+  <method name="ClearAnnotations"/>
+  <method name="Overlays">
+    <arg type="a(iiii)" direction="out" name="rects"/>
+  </method>
   <signal name="Changed"><arg type="t" name="generation"/></signal>
   <signal name="EscapePressed"/>
   <property name="Version" type="u" access="read"/>

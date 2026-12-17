@@ -39,6 +39,10 @@ pub trait Session {
     fn ask(&mut self, request: &str) -> impl Future<Output = io::Result<Outcome>>;
     /// Stop reaches a task that is running.
     fn supervisor(&self) -> Supervisor;
+    /// The task was stopped, paused or failed: take down what it left on screen.
+    fn interrupted(&mut self) -> impl Future<Output = ()> {
+        async {}
+    }
 }
 
 impl<E: Engine, D: Desktop> Session for Agent<E, D> {
@@ -48,6 +52,10 @@ impl<E: Engine, D: Desktop> Session for Agent<E, D> {
 
     fn supervisor(&self) -> Supervisor {
         self.tools.supervisor()
+    }
+
+    async fn interrupted(&mut self) {
+        self.tools.clear_overlay().await;
     }
 }
 
@@ -83,7 +91,7 @@ impl Link {
         self
     }
 
-    fn event(&self, event: TaskEvent) {
+    pub(crate) fn event(&self, event: TaskEvent) {
         if let Some(active) = &*self.active.lock().unwrap() {
             let _ = active.events.send(event);
         }
@@ -264,6 +272,14 @@ where
                 }
             }
         };
+        // A task that did not end by itself leaves nothing drawn behind.
+        if !matches!(
+            outcome,
+            Ok(Outcome::Done { .. } | Outcome::Asked(_) | Outcome::Said(_))
+        ) && let Some(live) = session.as_mut()
+        {
+            live.interrupted().await;
+        }
         // A broken session (a dead engine process) or one that did not answer a stop is rebuilt
         // for the next request.
         if outcome.is_err() || hung {

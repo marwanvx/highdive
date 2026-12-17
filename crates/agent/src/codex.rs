@@ -63,6 +63,16 @@ impl<D: Desktop> Host<D> {
     pub fn supervisor(&self) -> Supervisor {
         self.tools.supervisor()
     }
+
+    /// Teach-me mode for the tasks that follow.
+    pub fn set_teach_me(&mut self, on: bool) {
+        self.tools.set_teach_me(on);
+    }
+
+    /// Take down what the task drew.
+    pub async fn clear_overlay(&mut self) {
+        self.tools.clear_overlay().await;
+    }
 }
 
 fn encode(result: ToolResult) -> ToolOutput {

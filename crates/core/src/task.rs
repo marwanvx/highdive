@@ -45,6 +45,12 @@ pub enum TaskEvent {
         text: String,
         id: u64,
     },
+    /// The agent's drawing for the overlay, empty shapes to clear it. Only the bar shows it, so it
+    /// never reaches an `ask` client.
+    Annotate {
+        shapes: Vec<crate::overlay::Shape>,
+        seconds: u32,
+    },
     End(Ended),
 }
 

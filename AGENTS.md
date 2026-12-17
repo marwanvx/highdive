@@ -40,4 +40,5 @@ Plan and requirements: `openspec/` (`openspec list`, `openspec show <change>`, o
 - GNOME refuses `org.gnome.Shell.Introspect.GetWindows` to normal clients; window geometry comes from our Shell extension.
 - Type text through `crates/desktop/src/keymap.rs` (each character resolved against the live keymap at dispatch); shortcuts name a character, not a key position; sensitive text never touches the clipboard.
 - A test that starts a GTK or Qt window must force X11 (`GDK_BACKEND=x11`, remove `WAYLAND_DISPLAY`), or the window opens on the owner's desktop.
+- Bar and overlay are separate top-level windows (a `Window` under a hidden window never shows; a transparent one is black without a compositor), and a Qt `Timer` defaults to 1000 ms: set `interval`. Test them under Xvfb in `crates/agent/tests/ui.rs` (the ui crate's own test targets cannot link the Qt bridge); XTEST keys sent with one timestamp arrive reordered, so pause between them.
 - On GNOME Wayland probe AT-SPI extents. Apply the client origin once for window-relative positions and use the per-stream transform.

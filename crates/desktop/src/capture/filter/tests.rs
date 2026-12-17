@@ -191,3 +191,28 @@ async fn stale_or_missing_publication_never_yields_a_model_frame() {
     );
     assert!(result.is_err());
 }
+
+#[test]
+fn blank_clears_only_the_rectangles_inside_the_image() {
+    let mut bgr = vec![9u8; 5 * 3 * 3];
+    // One inside, one hanging off the left and top, one entirely outside, one empty.
+    blank(
+        &mut bgr,
+        5,
+        &[
+            rect(3, 1, 2, 1),
+            rect(-4, -4, 5, 5),
+            rect(9, 9, 2, 2),
+            rect(1, 1, 0, 0),
+        ],
+    );
+    let black: Vec<(usize, usize)> = (0..3)
+        .flat_map(|y| (0..5).map(move |x| (x, y)))
+        .filter(|(x, y)| bgr[(y * 5 + x) * 3..][..3] == [0, 0, 0])
+        .collect();
+    assert_eq!(black, [(0, 0), (3, 1), (4, 1)]);
+    assert!(bgr.iter().filter(|&&b| b == 9).count() == 12 * 3);
+    // Degenerate input is not a panic.
+    blank(&mut [], 0, &[rect(0, 0, 1, 1)]);
+    blank(&mut bgr, 5, &[rect(i32::MAX, i32::MAX, i32::MAX, i32::MAX)]);
+}

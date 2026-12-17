@@ -8,10 +8,12 @@ Window {
          | Qt.WindowStaysOnTopHint | Qt.WindowDoesNotAcceptFocus | Qt.WindowTransparentForInput
     color: "transparent"
     width: Math.min(Screen.width - 32, Math.max(180, Math.ceil(label.implicitWidth) + 70))
-    height: 52
+    height: Math.max(52, Math.ceil(label.implicitHeight) + 24)
     x: (Screen.width - width) / 2
     y: Screen.height - height - 90
-    visible: activeSession || hold.running || statusState !== ""
+    visible: activeSession || hold.running || statusState !== "" || typing
+    // The text box is open: the bar stays up beside it.
+    property bool typing: false
     property bool activeSession: false
     property string transcript
     property bool completed
@@ -21,17 +23,36 @@ Window {
     property string statusText
     // The prompt waiting for the user: Allow and Deny answer this one action, and only while it is open.
     property real approvalId: 0
+    // The subtitle look from config.toml, kept up to date by the daemon's status lines.
+    property color subtitleColor: "#f5f8ff"
+    property color subtitleBackground: "#161c26"
+    property int subtitleSize: 17
 
     BarControls {
         id: controls
-        working: bar.visible && bar.statusState === "working"
-        approvalId: bar.visible ? bar.approvalId : 0
+        shown: bar.visible
+        working: bar.statusState === "working"
+        approvalId: bar.approvalId
         // Beside the bar, never over it: separate windows with no window manager stack in map order.
         x: bar.x + bar.width + 8
         y: bar.y + (bar.height - height) / 2
+        onType: bar.typing = true
         onStop: daemon.stop()
         onAllow: bar.answer(true)
         onDeny: bar.answer(false)
+    }
+
+    BarInput {
+        visible: bar.typing
+        textColor: bar.subtitleColor
+        background: bar.subtitleBackground
+        x: bar.x + (bar.width - width) / 2
+        y: bar.y - height - 12
+        onSubmitted: function(text) {
+            bar.typing = false
+            daemon.submit(text)
+        }
+        onDismissed: bar.typing = false
     }
 
     Status {
@@ -41,6 +62,11 @@ Window {
         onListening: function(active) {
             bar.activeSession = active
             if (active) hold.stop()
+        }
+        onStyle: function(color, background, size) {
+            bar.subtitleColor = color
+            bar.subtitleBackground = background
+            bar.subtitleSize = size
         }
         onApproval: function(id, text) {
             bar.approvalId = id
@@ -85,7 +111,7 @@ Window {
     Rectangle {
         anchors.fill: parent
         radius: height / 2
-        color: "#161c26"
+        color: bar.subtitleBackground
         border.color: "#465263"
         Rectangle {
             x: 20
@@ -108,8 +134,8 @@ Window {
                 rightMargin: 22
                 verticalCenter: parent.verticalCenter
             }
-            font.pixelSize: 17
-            color: "#f5f8ff"
+            font.pixelSize: bar.subtitleSize
+            color: bar.subtitleColor
             textFormat: Text.PlainText
             elide: Text.ElideRight
             text: bar.statusState !== "" ? bar.statusText :

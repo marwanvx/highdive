@@ -20,6 +20,10 @@ mod ffi {
         #[qinvokable]
         fn stop(self: Pin<&mut Status>);
 
+        /// The text box: a typed request goes the way a spoken one does, on a thread of its own.
+        #[qinvokable]
+        fn submit(self: Pin<&mut Status>, text: QString);
+
         #[qsignal]
         fn listening(self: Pin<&mut Status>, active: bool);
 
@@ -31,6 +35,14 @@ mod ffi {
 
         #[qsignal]
         fn status(self: Pin<&mut Status>, text: QString, state: QString);
+
+        /// The subtitle look from config.toml: colour and background as `#rrggbb`, size in pixels.
+        #[qsignal]
+        fn style(self: Pin<&mut Status>, color: QString, background: QString, size: u32);
+
+        /// The agent's drawing as JSON shapes; empty shapes clear it.
+        #[qsignal]
+        fn annotate(self: Pin<&mut Status>, shapes: QString, seconds: u32);
 
         /// A prompt waits for the user; id 0 means there is none now.
         #[qsignal]
@@ -59,6 +71,16 @@ impl ffi::Status {
         });
     }
 
+    fn submit(self: std::pin::Pin<&mut Self>, text: ffi::QString) {
+        let text = text.to_string();
+        std::thread::spawn(move || {
+            // The bar's own subscription shows what the agent does; only a failure is reported here.
+            if let Err(err) = highdive_core::say(&text) {
+                eprintln!("say: {err}");
+            }
+        });
+    }
+
     fn stop(self: std::pin::Pin<&mut Self>) {
         std::thread::spawn(|| {
             if let Err(err) = highdive_core::stop() {
@@ -70,13 +92,33 @@ impl ffi::Status {
     fn subscribe(self: std::pin::Pin<&mut Self>) {
         let gui = self.qt_thread();
         std::thread::spawn(move || {
+            // The style is read again at every status line, so a change by the agent shows on its next reply.
+            let show_style = |gui: &cxx_qt::CxxQtThread<ffi::Status>| {
+                if let Ok(s) = highdive_core::subtitle_style() {
+                    let _ = gui.queue(move |status| {
+                        status.style(
+                            s.color.as_str().into(),
+                            s.background.as_str().into(),
+                            s.size,
+                        )
+                    });
+                }
+            };
+            show_style(&gui);
             if let Err(err) = highdive_core::subscribe(|event| {
+                if matches!(event, VoiceEvent::Status { .. }) {
+                    show_style(&gui);
+                }
                 gui.queue(move |status| match event {
                     VoiceEvent::Listening => status.listening(true),
                     VoiceEvent::Idle => status.listening(false),
                     VoiceEvent::Heard { text, done } => status.heard(text.as_str().into(), done),
                     VoiceEvent::Retry { text } => status.retry(text.as_str().into()),
                     VoiceEvent::Approval { id, text } => status.approval(id, text.as_str().into()),
+                    VoiceEvent::Annotate { shapes, seconds } => {
+                        let json = serde_json::to_string(&shapes).unwrap_or_else(|_| "[]".into());
+                        status.annotate(json.as_str().into(), seconds)
+                    }
                     VoiceEvent::Status { state, text } => {
                         status.status(text.as_str().into(), state.as_str().into())
                     }

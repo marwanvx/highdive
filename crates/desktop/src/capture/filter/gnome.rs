@@ -14,6 +14,31 @@ const ESCAPE_VERSION: u32 = 3;
 const PATH: &str = "/io/github/marwanvx/Highdive/Windows";
 const IFACE: &str = "io.github.marwanvx.Highdive.Windows1";
 
+fn unknown_method(e: &zbus::Error) -> bool {
+    match e {
+        zbus::Error::MethodError(name, ..) => {
+            name.as_str() == "org.freedesktop.DBus.Error.UnknownMethod"
+        }
+        zbus::Error::FDO(fdo) => matches!(**fdo, zbus::fdo::Error::UnknownMethod(_)),
+        _ => false,
+    }
+}
+
+fn overlay_error(e: zbus::Error) -> io::Error {
+    if unknown_method(&e) {
+        return io::Error::new(
+            io::ErrorKind::Unsupported,
+            format!(
+                "the Highdive Shell extension is older than version {OVERLAY_VERSION}: update it, then log out and in"
+            ),
+        );
+    }
+    io::Error::other(e)
+}
+
+/// The first extension version that draws annotations.
+const OVERLAY_VERSION: u32 = 4;
+
 type Box4 = (i32, i32, i32, i32);
 /// id, pid, frame, client content, buffer, monitor, focused, opacity, window type.
 type Window = (u64, u32, Box4, Box4, Box4, i32, bool, u8, u32);
@@ -80,6 +105,47 @@ impl Shell {
     /// `transform` comes from the portal stream; `overlays` are Highdive's own rectangles.
     pub async fn snapshot(&self, transform: Transform, overlays: Vec<Rect>) -> io::Result<Scene> {
         scene(self.reply().await?, transform, overlays)
+    }
+
+    /// Draw the shapes above all windows for `seconds`, replacing an earlier drawing. Needs extension version 4.
+    pub async fn annotate(
+        &self,
+        shapes: &[highdive_core::overlay::Shape],
+        seconds: u32,
+    ) -> io::Result<()> {
+        let json = serde_json::to_string(shapes)?;
+        let body = (json, seconds.saturating_mul(1000));
+        let sent = self
+            .0
+            .call_method(Some(SHELL), PATH, Some(IFACE), "Annotate", &body);
+        sent.await.map(drop).map_err(overlay_error)
+    }
+
+    pub async fn clear_annotations(&self) -> io::Result<()> {
+        let sent = self
+            .0
+            .call_method(Some(SHELL), PATH, Some(IFACE), "ClearAnnotations", &());
+        sent.await.map(drop).map_err(overlay_error)
+    }
+
+    /// Where the extension draws right now, as one rectangle per drawing: masked in every frame. An
+    /// extension older than version 4 draws nothing; any other failure is doubt, which blocks sharing.
+    pub async fn overlays(&self) -> io::Result<Vec<Rect>> {
+        match self
+            .0
+            .call_method(Some(SHELL), PATH, Some(IFACE), "Overlays", &())
+            .await
+        {
+            Ok(reply) => Ok(reply
+                .body()
+                .deserialize::<Vec<Box4>>()
+                .map_err(|_| uncertain())?
+                .into_iter()
+                .map(rect)
+                .collect()),
+            Err(e) if unknown_method(&e) => Ok(vec![]),
+            Err(_) => Err(uncertain()),
+        }
     }
 
     /// Every window of every workspace, most recently used first, for switching.
@@ -349,6 +415,60 @@ mod tests {
         );
         shell.activate(5).await.unwrap();
         assert!(shell.activate(6).await.is_err());
+    }
+
+    struct Drawing(std::sync::Arc<std::sync::Mutex<Vec<String>>>);
+    #[interface(name = "io.github.marwanvx.Highdive.Windows1")]
+    impl Drawing {
+        fn annotate(&self, shapes: String, ms: u32) {
+            self.0.lock().unwrap().push(format!("{ms} {shapes}"));
+        }
+
+        fn clear_annotations(&self) {
+            self.0.lock().unwrap().push("clear".into());
+        }
+
+        fn overlays(&self) -> Vec<Box4> {
+            vec![(5, 6, 7, 8)]
+        }
+    }
+
+    #[tokio::test]
+    async fn drawings_go_to_the_extension_and_its_rectangles_come_back_for_masking() {
+        use highdive_core::overlay::Shape;
+        let calls = std::sync::Arc::new(std::sync::Mutex::new(vec![]));
+        let (a, b) = UnixStream::pair().unwrap();
+        let server = Builder::unix_stream(a)
+            .p2p()
+            .server(zbus::Guid::generate())
+            .serve_at(PATH, Drawing(calls.clone()));
+        let (server, c) = tokio::join!(server.build(), Builder::unix_stream(b).p2p().build());
+        let _server = server.unwrap();
+        let shell = Shell(c.unwrap());
+        let shape = Shape::Text {
+            x: 1,
+            y: 2,
+            text: "Click here".into(),
+        };
+        shell.annotate(&[shape], 8).await.unwrap();
+        shell.clear_annotations().await.unwrap();
+        assert_eq!(
+            *calls.lock().unwrap(),
+            [
+                r#"8000 [{"kind":"text","x":1,"y":2,"text":"Click here"}]"#,
+                "clear"
+            ]
+        );
+        assert_eq!(shell.overlays().await.unwrap(), [rect((5, 6, 7, 8))]);
+    }
+
+    #[tokio::test]
+    async fn an_extension_without_drawing_masks_nothing_and_says_to_update() {
+        let shell = client(reply()).await;
+        assert!(shell.overlays().await.unwrap().is_empty());
+        let err = shell.clear_annotations().await.unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::Unsupported);
+        assert!(err.to_string().contains("log out and in"), "{err}");
     }
 
     /// Needs the nested Shell with the extension; see docs/ARCHITECTURE.md. Never run in the live session.

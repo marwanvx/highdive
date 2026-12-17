@@ -792,6 +792,7 @@ dependencies = [
  "pipewire",
  "reis",
  "rustix",
+ "serde_json",
  "tempfile",
  "tokio",
  "x11rb",
@@ -808,6 +809,7 @@ dependencies = [
  "cxx-qt-build",
  "cxx-qt-lib",
  "highdive-core",
+ "serde_json",
 ]
 
 [[package]]

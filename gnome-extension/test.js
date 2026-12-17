@@ -1,4 +1,5 @@
 // Run: gjs -m gnome-extension/test.js
+import {FILL, MAX_LABEL, MAX_MS, STROKE, bounds, lifetime, paint, parse} from './overlay.js';
 import {XML, captured, find, isTrusted, listing, snapshot} from './windows.js';
 
 const eq = (a, b, what) => {
@@ -77,4 +78,53 @@ eq(touched.length, 8, 'the key of a key press only');
 
 // The interface declares the signal with no arguments, so nothing but "Escape was pressed" travels.
 eq(/<signal name="EscapePressed"\/>/.test(XML), true, 'EscapePressed has no arguments');
+// Annotations: only well-formed drawings pass, and drawing is what the Rust side asked for.
+const shapes = [
+    {kind: 'circle', x: 100, y: 50, w: 80, h: 40},
+    {kind: 'arrow', x: 20, y: 20, tx: 100, ty: 50},
+    {kind: 'highlight', x: 300, y: 300, w: 60, h: 20},
+    {kind: 'text', x: 120, y: 200, text: 'Click here'},
+];
+eq(parse(JSON.stringify(shapes)), shapes, 'a drawing parses');
+const refused = [
+    '[]', '{}', 'null', '[1]', '[{"kind":"line","x":1,"y":2}]',
+    JSON.stringify(Array(5).fill(shapes[0])),
+    JSON.stringify([{...shapes[0], w: 0}]),
+    JSON.stringify([{...shapes[0], x: 1.5}]),
+    JSON.stringify([{...shapes[0], x: 1e9}]),
+    JSON.stringify([{kind: 'text', x: 0, y: 0, text: ''}]),
+    JSON.stringify([{kind: 'text', x: 0, y: 0, text: 'a\nb'}]),
+    JSON.stringify([{kind: 'text', x: 0, y: 0, text: 'x'.repeat(MAX_LABEL + 1)}]),
+];
+for (const bad of refused) {
+    let threw = false;
+    try { parse(bad); } catch { threw = true; }
+    eq(threw, true, `refused ${bad.slice(0, 40)}`);
+}
+eq([lifetime(8000), lifetime(0), lifetime(-5), lifetime(NaN), lifetime(1e9)], [8000, 1, 1, 1, MAX_MS], 'lifetime');
+
+const recorder = () => {
+    const calls = [];
+    const cr = new Proxy({}, {get: (_t, name) => name === 'textExtents' ? t => ({width: t.length * 10}) : (...args) => calls.push([name, ...args])});
+    return {cr, calls};
+};
+eq(bounds([shapes[0]], () => 0), [90, 40, 100, 60], 'a circle grows past its stroke');
+eq(bounds([shapes[2]], () => 0), [300, 300, 60, 20], 'a highlight is its rectangle');
+eq(bounds([shapes[3]], t => t.length * 10), [120, 200, 120, 42], 'a label is as wide as its text');
+const [bx, by, bw, bh] = bounds(shapes, t => t.length * 10);
+eq([bx, by, bx + bw, by + bh], [2, 2, 360, 320], 'the union of all shapes');
+
+const {cr, calls} = recorder();
+paint(cr, shapes, [bx, by]);
+const got = n => calls.filter(c => c[0] === n);
+eq(got('arc').length, 1, 'one ellipse');
+eq(got('translate')[0].slice(1), [138, 68], 'ellipse centre, relative to the drawing origin');
+eq(got('rectangle').map(c => c.slice(1)), [[298, 298, 60, 20], [118, 198, 120, 42]], 'highlight and label box');
+eq(got('showText')[0][1], 'Click here', 'label text');
+eq(got('lineTo').length, 3, 'arrow shaft and two head strokes');
+eq(got('setSourceRGBA').some(c => c.slice(1).join() === [...STROKE, 1].join()), true, 'stroke colour');
+eq(got('setSourceRGBA').some(c => c.slice(1).join() === FILL.join()), true, 'fill colour');
+
+// The drawing never asks for input: the interface has no input or event method, only draw, clear and where.
+eq(/<method name="Annotate">/.test(XML) && /<method name="Overlays">/.test(XML) && /<method name="ClearAnnotations"\/>/.test(XML), true, 'drawing methods');
 print('ok');

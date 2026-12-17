@@ -115,6 +115,48 @@ impl X11 {
         Ok(&self.layout)
     }
 
+    /// Highdive's own windows (bar, buttons, text box, overlay), which are all titled "Highdive ...",
+    /// as root pixels: they never belong in a model frame. Another app's window with that title is
+    /// masked too, which only hides more.
+    pub fn own_windows(&self) -> io::Result<Vec<crate::capture::filter::Rect>> {
+        let (name, utf8) = (self.atom(b"_NET_WM_NAME")?, self.atom(b"UTF8_STRING")?);
+        let children = self
+            .conn
+            .query_tree(self.root)
+            .map_err(Error::other)?
+            .reply()
+            .map_err(Error::other)?
+            .children;
+        // All requests go out before the first reply is read: one round trip for the whole list.
+        let asked: Vec<_> = children
+            .iter()
+            .filter_map(|&w| {
+                Some((
+                    self.conn.get_window_attributes(w).ok()?,
+                    self.conn.get_property(false, w, name, utf8, 0, 16).ok()?,
+                    self.conn.get_geometry(w).ok()?,
+                ))
+            })
+            .collect();
+        Ok(asked
+            .into_iter()
+            .filter_map(|(attrs, title, geometry)| {
+                let (attrs, title, g) = (
+                    attrs.reply().ok()?,
+                    title.reply().ok()?,
+                    geometry.reply().ok()?,
+                );
+                (attrs.map_state == MapState::VIEWABLE && title.value.starts_with(b"Highdive"))
+                    .then(|| crate::capture::filter::Rect {
+                        x: g.x.into(),
+                        y: g.y.into(),
+                        width: g.width.into(),
+                        height: g.height.into(),
+                    })
+            })
+            .collect())
+    }
+
     /// Mapped windows, bottom to top, for the element map.
     pub fn toplevels(&self) -> io::Result<Vec<crate::elements::Toplevel>> {
         crate::capture::filter::x11::toplevels(&self.conn, self.root)

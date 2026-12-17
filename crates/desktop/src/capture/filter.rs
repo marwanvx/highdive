@@ -77,6 +77,28 @@ impl ScreenStream {
     }
 }
 
+/// Blacks out rectangles of a packed BGR image that starts at the desktop origin: for desktops that
+/// send the whole root, where no [`Scene`] crops the frame and masks it.
+pub fn blank(bgr: &mut [u8], width: usize, rects: &[Rect]) {
+    let height = bgr.len().checked_div(width * 3).unwrap_or(0);
+    let span = |from: i32, len: i32, max: usize| {
+        let end = i64::from(from) + i64::from(len);
+        (
+            i64::from(from).clamp(0, max as i64) as usize,
+            end.clamp(0, max as i64) as usize,
+        )
+    };
+    for r in rects {
+        let ((left, right), (top, bottom)) =
+            (span(r.x, r.width, width), span(r.y, r.height, height));
+        if left < right {
+            for row in top..bottom {
+                bgr[(row * width + left) * 3..(row * width + right) * 3].fill(0);
+            }
+        }
+    }
+}
+
 struct Bounds {
     left: usize,
     top: usize,

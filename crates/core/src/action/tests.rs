@@ -536,3 +536,97 @@ fn volume_and_media_reflexes_pass_the_executor_and_only_for_their_own_control() 
         ));
     }
 }
+
+#[test]
+fn drawing_is_a_reversible_non_input_effect_and_teach_me_refuses_every_act() {
+    use crate::overlay::Shape;
+    let draw = Effect::Display(Display::Annotate {
+        shapes: vec![Shape::Circle {
+            x: 1,
+            y: 2,
+            w: 3,
+            h: 4,
+        }],
+        seconds: 8,
+    });
+    let action = |effect: Effect| Action {
+        source: Source::Planner,
+        target: Target::Focused,
+        effect,
+    };
+    assert_eq!(action(draw.clone()).risk(), Risk::Reversible);
+    assert!(
+        Executor::new(Target::Focused, draw.clone())
+            .execute(action(draw.clone()), |_| ())
+            .is_ok()
+    );
+    // Another drawing than the one in scope is outside it.
+    let other = Effect::Display(Display::Annotate {
+        shapes: vec![],
+        seconds: 1,
+    });
+    assert!(matches!(
+        blocked(
+            &mut Executor::new(Target::Focused, draw.clone()),
+            action(other)
+        ),
+        Blocked::Deny
+    ));
+
+    // Teach me: looking and drawing run, everything else is refused even inside its own scope
+    // and even where approval or hand-back would otherwise apply.
+    let acts = [
+        Effect::Input(InputEvent::Click(Button::Left)),
+        Effect::Input(InputEvent::Text(Text {
+            text: "hi".into(),
+            sensitive: false,
+        })),
+        Effect::Scroll(Scroll::Down),
+        Effect::Open(Open::Url("https://example.com".into())),
+        Effect::Open(Open::Url("steam://run/440".into())),
+        Effect::Control(Control::VolumeUp),
+        draft(),
+        Effect::Credentials,
+        Effect::Payment,
+    ];
+    for effect in acts {
+        for source in SOURCES {
+            let target = if matches!(effect, Effect::Input(InputEvent::Click(_))) {
+                Target::Pointer
+            } else {
+                Target::Focused
+            };
+            let mut executor = Executor::new(target.clone(), effect.clone()).teach_me(true);
+            let denied = executor.execute(
+                Action {
+                    source,
+                    target,
+                    effect: effect.clone(),
+                },
+                |_| panic!("dispatched"),
+            );
+            assert!(matches!(denied, Err(Blocked::Deny)));
+        }
+    }
+    let teach = |effect: Effect| {
+        Executor::new(Target::Focused, effect.clone())
+            .teach_me(true)
+            .execute(action(effect), |_| ())
+    };
+    assert!(teach(Effect::Observe).is_ok());
+    assert!(teach(draw).is_ok());
+    // And off, the same click runs.
+    let click = Effect::Input(InputEvent::Click(Button::Left));
+    assert!(
+        Executor::new(Target::Pointer, click.clone())
+            .execute(
+                Action {
+                    source: Source::Planner,
+                    target: Target::Pointer,
+                    effect: click
+                },
+                |_| ()
+            )
+            .is_ok()
+    );
+}

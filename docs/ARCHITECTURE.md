@@ -170,6 +170,14 @@ The voice client sees the same `approve` line, and while a prompt is open a whol
 "confirm", "أيوه", "ايوة", "نعم", "موافق" or "no", "nope", "deny", "لا", "لاء", "ارفض" (`commands::answer`; "ok" and "تمام" are not
 answers) is that answer; with no open prompt the same words are an ordinary request, and stop, cancel and pause always stop first.
 
+**Text box.** The bar's `Type` button (first of the buttons beside the bar, shown whenever the bar is up) opens `BarInput.qml`, the only bar window that takes the keyboard
+(a frameless managed window with a `TextInput`, up to 1000 characters; Enter sends, Escape or losing focus closes it; the bar stays up while it is open) and calls `Status.submit`,
+which sends `{"command":"say","text":"..."}` on a connection of its own, on a thread so a slow daemon cannot freeze the bar. The daemon routes typed text as it routes a
+spoken utterance (`VoiceBus::route`): stop, cancel and pause halt (reply `{"acting":bool}`), a whole-text yes or no answers the prompt that is open (`{"answered":bool}`), blank text is
+refused, anything else is a request like `ask` (same worker, same engine session, so a typed request continues the spoken conversation) whose `TaskEvent` lines end with `end`.
+The bar sees the task on its subscription, so the `say` client (`highdive_core::say`) ignores them. The scroll, volume and media reflexes run in the voice process on a
+transcript, so typed they go to the agent, which has the same tools. There is no shortcut that opens the box from idle: the bar (and so the button) is hidden then.
+
 An answer allows one action once: the daemon takes the prompt out of its registry when it is answered, so a second click, a repeated
 "yes" or an answer carrying an earlier id returns `{"answered":false}` and changes nothing, and the worker ignores any answer whose id is
 not the one it is waiting on. The prompt closes (`{"event":"approval","id":0}`, buttons gone) when anything else follows it: the answer,
@@ -548,6 +556,41 @@ loads only after a re-login. An Escape injected through the Shell's remote-deskt
 the time of every Escape it presses (`keys::Injected`) and the watcher lets each recorded injection explain one report within 300 ms: the agent
 pressing Escape twice cannot stop itself here either. A real Escape inside that window after the agent's own is read as the agent's (the one
 known gap); it is untested on a live Shell.
+
+### Annotation overlay
+
+The agent's drawings (circle, arrow, highlight, a label of at most 80 characters; at most 4 shapes, global logical pixels,
+`highdive_core::overlay::Shape`) are drawn by whoever owns the desktop's top layer, never by the model's capture path:
+
+- **GNOME**: extension version 4. `Annotate(shapes json, ms)`, `ClearAnnotations()` and `Overlays() -> a(iiii)` (same owner-only trust check). `overlay.js` parses
+  and validates the JSON (counts, ranges, label length), computes the drawing's bounding box and paints it with cairo into one `St.DrawingArea` sized to that box and added with
+  `addChrome({affectsInputRegion: false, trackFullscreen: false})`, not reactive, so it sits above all windows and every click goes through. It clears itself after the
+  lifetime (1 ms to 60 s) and whenever a watched window moves, resizes, minimizes, changes workspace or closes. `Gnome::scene` asks `Overlays` before each snapshot and
+  passes the rectangle as `Scene::overlays`, so the capture filter blanks it like the bar; if that call fails for any reason except "unknown method" (an extension older than 4 draws nothing) the frame fails.
+  The bar's own Qt windows are X11 windows above the focus, so the existing occluder rule already masks them.
+- **X11** (and anywhere `highdive-ui` runs): the daemon sends `TaskEvent::Annotate` and the control socket forwards it to subscribers as `VoiceEvent::Annotate` (an empty list clears). `Overlay.qml`
+  is a window of its own (its own subscription, since the bar window is hidden when idle): override-redirect, always on top, `WindowTransparentForInput` (an empty XShape input region), as big as
+  the union of the shapes, clearing itself after the lifetime. `X11Desktop` blanks every mapped root window titled "Highdive ..." (bar, buttons, text box, overlay; `X11::own_windows`, `filter::blank`)
+  in every frame and fails the frame if it cannot list them. A transparent window needs a compositing manager; without one the box around the drawing shows black.
+- Shortcuts: no LayerShellQt (KDE/wlroots) path yet, the Qt overlay is X11 coordinates at device pixel ratio 1; `highdive-ui` forces xcb, so on Wayland it only draws where the Shell extension does not.
+
+The agent side: the `annotate` tool (`shape` circle, arrow, highlight or text; an `element` id from the current map or a point `at` of the last screenshot; optional label up to 80 characters;
+`seconds` 1 to 60, default 8) becomes `Effect::Display(Display::Annotate)`, reversible and not an input: it passes the executor like every effect (a stopped or paused task is refused, a stale id is
+refused like for a click), then `Desktop::annotate` takes the `Authorized` token. Any later call that acts (pointer, keys, scroll, open, switch, clipboard write, volume, media) takes the drawing down first, looking does not,
+and a stopped, paused or failed task clears it (`Session::interrupted`); a finished task leaves it until its lifetime ends, so a teaching arrow stays readable. **Teach-me mode** (`teach_me = true` in
+config.toml, read before every request, unreadable means on) is enforced by `Executor::teach_me`: only `Observe` and `Display` effects run, every input, scroll, open, control and commit is denied whatever asked for it, and the tool result tells the model to show instead.
+The catalogue still lists every tool in teach-me mode (the model learns from the refusal). `clipboard_write` is not implemented yet, so there is nothing to refuse.
+
+**Subtitles.** The bar shows the agent's replies (status lines: the call, the question, the `done` summary) in the style kept in config.toml: `subtitle_color` and `subtitle_background`
+(`#rrggbb`, default `#f5f8ff` on `#161c26`) and `subtitle_size` (14 to 48 px, default 17); `config` refuses a file whose pair has a WCAG contrast under 4.5. The `set_subtitle_style` tool
+(`color` and `background` from the fixed palette white, yellow, cyan, green, orange, red, black, navy, dark, grey; `size` 14 to 48; at least one) is `Effect::Display(Display::Subtitles)`: it
+passes the executor (a stopped task is refused, teach-me allows it), `SubtitleStyle::patched` rejects an unreadable pair or an out-of-range size with the contrast in the message, and
+`change_subtitle_style` rewrites config.toml atomically (temp file and rename, same permissions; the other settings stay, comments in the file do not). The bar's `Status` object re-reads the style at
+every status line and on start, so a change shows on the next reply with no restart; the bar grows with the size. No settings page yet (jarvis-ui 3.4).
+
+Tests: `gjs -m gnome-extension/test.js` (validation, bounds, paint calls against a recording cairo), `cargo test -p highdive-desktop --lib filter` (fake extension on a private D-Bus connection, `blank`) and, in an
+isolated Xvfb with the `highdive-ui` binary built (`cargo build -p highdive-ui`), `xvfb-run -a env HIGHDIVE_TEST_XVFB=1 cargo test -p highdive-agent --test ui -- --ignored`: a scripted daemon draws a circle and a label, the test reads the
+screen pixels, checks the window is override-redirect with an empty input region, blanks `own_windows` and finds nothing of the drawing left, then clears it.
 
 Install and enable (once, owner's session; GNOME on Wayland finds new extensions only after re-login):
 

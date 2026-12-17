@@ -1,0 +1,101 @@
+//! What the agent draws on the overlay: plain data shared by the agent, the daemon and the UI.
+//! Coordinates are global logical pixels, the space of `Scene` and `InputEvent::Move`.
+use serde::{Deserialize, Serialize};
+
+/// A frame to the bar must fit 4096 bytes, so a drawing is small.
+pub const MAX_SHAPES: usize = 4;
+pub const MAX_LABEL: usize = 80;
+pub const DEFAULT_SECONDS: u32 = 8;
+pub const MAX_SECONDS: u32 = 60;
+/// Far outside any screen; keeps the arithmetic of every renderer in range.
+const LIMIT: i32 = 100_000;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Shape {
+    /// An ellipse around the rectangle.
+    Circle { x: i32, y: i32, w: i32, h: i32 },
+    /// A translucent fill over the rectangle.
+    Highlight { x: i32, y: i32, w: i32, h: i32 },
+    /// From the tail (x, y) to the tip (tx, ty).
+    Arrow { x: i32, y: i32, tx: i32, ty: i32 },
+    /// A short label with its top-left corner at (x, y).
+    Text { x: i32, y: i32, text: String },
+}
+
+impl Shape {
+    fn valid(&self) -> bool {
+        let sane = |v: &[i32]| v.iter().all(|n| n.abs() <= LIMIT);
+        match self {
+            Self::Circle { x, y, w, h } | Self::Highlight { x, y, w, h } => {
+                *w > 0 && *h > 0 && sane(&[*x, *y, *w, *h])
+            }
+            Self::Arrow { x, y, tx, ty } => sane(&[*x, *y, *tx, *ty]),
+            Self::Text { x, y, text } => {
+                sane(&[*x, *y])
+                    && !text.trim().is_empty()
+                    && text.chars().count() <= MAX_LABEL
+                    && !text.contains(char::is_control)
+            }
+        }
+    }
+}
+
+/// A drawing a renderer may be given: one to `MAX_SHAPES` sane shapes.
+pub fn check(shapes: &[Shape]) -> Result<(), String> {
+    if shapes.is_empty() || shapes.len() > MAX_SHAPES {
+        return Err(format!("1 to {MAX_SHAPES} shapes"));
+    }
+    if !shapes.iter().all(Shape::valid) {
+        return Err("a shape is empty, out of range or has a label over 80 characters".into());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn circle(w: i32) -> Shape {
+        Shape::Circle {
+            x: 1,
+            y: 2,
+            w,
+            h: 10,
+        }
+    }
+
+    #[test]
+    fn bad_drawings_are_refused() {
+        assert!(check(&[circle(10)]).is_ok());
+        assert!(check(&[]).is_err());
+        assert!(check(&vec![circle(10); MAX_SHAPES + 1]).is_err());
+        assert!(check(&[circle(0)]).is_err());
+        assert!(check(&[circle(LIMIT + 1)]).is_err());
+        let text = |t: &str| Shape::Text {
+            x: 0,
+            y: 0,
+            text: t.into(),
+        };
+        assert!(check(&[text("Click here")]).is_ok());
+        for bad in ["", "  ", "line\nbreak", &"x".repeat(MAX_LABEL + 1)] {
+            assert!(check(&[text(bad)]).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn shape_json_is_what_the_renderers_read() {
+        let json = serde_json::to_string(&Shape::Arrow {
+            x: 1,
+            y: 2,
+            tx: 3,
+            ty: 4,
+        })
+        .unwrap();
+        assert_eq!(json, r#"{"kind":"arrow","x":1,"y":2,"tx":3,"ty":4}"#);
+        assert!(
+            serde_json::from_str::<Shape>(r#"{"kind":"circle","x":1,"y":2,"w":3,"h":4,"z":0}"#)
+                .is_err()
+        );
+    }
+}

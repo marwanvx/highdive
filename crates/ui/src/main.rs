@@ -22,9 +22,11 @@ fn main() -> std::io::Result<()> {
             }
         })
         .release();
-    engine
-        .pin_mut()
-        .load(&QUrl::from("qrc:/qt/qml/Highdive/Bar.qml"));
+    for file in ["Bar", "Overlay"] {
+        engine.pin_mut().load(&QUrl::from(
+            format!("qrc:/qt/qml/Highdive/{file}.qml").as_str(),
+        ));
+    }
     app.pin_mut().exec();
     Ok(())
 }

@@ -23,6 +23,9 @@ pub struct CodexSession<D> {
 
 impl<D: Desktop> Session for CodexSession<D> {
     async fn ask(&mut self, request: &str) -> io::Result<Outcome> {
+        // Read per request, so changing config.toml takes effect on the next one; unreadable means on.
+        self.host
+            .set_teach_me(highdive_core::teach_me().unwrap_or(true));
         ask(&mut self.codex, &mut self.host, request, Some(&self.spend))
             .await
             .map_err(io::Error::other)
@@ -30,6 +33,10 @@ impl<D: Desktop> Session for CodexSession<D> {
 
     fn supervisor(&self) -> Supervisor {
         self.host.supervisor()
+    }
+
+    async fn interrupted(&mut self) {
+        self.host.clear_overlay().await;
     }
 }
 
@@ -50,6 +57,13 @@ impl Session for Live {
         match self {
             Self::X11(s) => s.supervisor(),
             Self::Portal(s) => s.supervisor(),
+        }
+    }
+
+    async fn interrupted(&mut self) {
+        match self {
+            Self::X11(s) => s.interrupted().await,
+            Self::Portal(s) => s.interrupted().await,
         }
     }
 }
@@ -84,7 +98,8 @@ async fn start(link: Link) -> Result<Live, String> {
         let host = Host::new(link.tools(desktop));
         return Ok(Live::Portal(Box::new(CodexSession { codex, host, spend })));
     }
-    let desktop = X11Desktop::new(X11::connect().map_err(|e| e.to_string())?);
+    let desktop =
+        X11Desktop::new(X11::connect().map_err(|e| e.to_string())?).with_overlay(link.clone());
     let host = Host::new(link.tools(desktop));
     Ok(Live::X11(Box::new(CodexSession { codex, host, spend })))
 }
