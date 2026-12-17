@@ -204,6 +204,44 @@ fn wait_for(produced: &AtomicBool) {
 }
 
 #[test]
+fn an_utterance_longer_than_the_cap_is_split_and_listening_goes_on() {
+    // Background noise holds the gate open indefinitely; at the cap the utterance ends, is
+    // decoded, and what follows starts a new one.
+    let (mut engine, finished) = fake();
+    let inputs = [long_utterance(MAX_UTTERANCE_FRAMES + 200), quiet(PAUSE + 2)].concat();
+    let out = finals(&mut engine, inputs, false);
+    assert_eq!(
+        out.len(),
+        2,
+        "the cap must split a never-ending utterance: {}",
+        out.len()
+    );
+    assert!(out.iter().all(|f| !f.incomplete && f.text == "scroll down"));
+    assert_eq!(finished.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn a_held_talk_key_past_the_cap_still_ends_on_release() {
+    // A release edge that never arrives must not cost an unbounded utterance: the cap bounds it,
+    // and the next release still ends what is left.
+    let (mut engine, finished) = fake();
+    let inputs = [
+        vec![Input::Key(true)],
+        long_utterance(MAX_UTTERANCE_FRAMES + 200),
+        vec![Input::Key(false)],
+    ]
+    .concat();
+    let out = finals(&mut engine, inputs, true);
+    assert_eq!(
+        out.len(),
+        2,
+        "the cap split the hold, the release ended the rest"
+    );
+    assert!(out.iter().all(|f| !f.incomplete && f.text == "scroll down"));
+    assert_eq!(finished.load(Ordering::SeqCst), 2);
+}
+
+#[test]
 fn queue_overflow_tells_the_decoder_frames_were_lost() {
     let produced = AtomicBool::new(false);
     let inputs = stalled(long_utterance(400), quiet(PAUSE + 2), &produced);

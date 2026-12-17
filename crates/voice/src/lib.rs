@@ -23,6 +23,22 @@ use std::{
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 type Frame = [f32; FRAME_SIZE];
 const PAUSE: usize = 21;
+/// Weight of the newest frame in the smoothed voice probability.
+const SMOOTHING: f32 = 0.4;
+/// Smoothed probability at which speech starts. Earshot's own segmenter attacks at 0.6, but
+/// real speech under noise sits near 0.5, so the attack threshold is the 0.5 the raw gate
+/// always used, sustained over three frames: a single noisy spike (measured up to 0.95 on
+/// white noise) no longer opens an utterance.
+const ATTACK: f32 = 0.5;
+/// The raw probability that holds an utterance open: exactly the old gate, because the
+/// 336 ms pause is tuned to it and the smoothing lag must not split a mid-sentence pause.
+const HOLD: f32 = 0.5;
+/// Consecutive attack-level frames that confirm an onset.
+const ATTACK_FRAMES: usize = 3;
+/// No utterance runs longer than this: background noise holds the gate open indefinitely, and a
+/// lost push-to-talk release would too. At the cap the utterance ends and is decoded; the
+/// confidence rules decide what happens to it, and listening goes on.
+const MAX_UTTERANCE_FRAMES: usize = 1250; // 20 s of 16 ms frames
 
 #[derive(Debug, PartialEq)]
 pub enum Event {
@@ -34,23 +50,39 @@ pub enum Event {
 pub struct Gate {
     detector: Detector,
     remaining: usize,
+    smooth: f32,
+    attack: usize,
 }
 
 impl Gate {
     pub fn push(&mut self, frame: Frame) -> Option<Event> {
-        let voice = self.detector.predict(frame).is_voice();
-        self.advance(voice)
+        let score = self.detector.predict(frame).as_f32();
+        self.smooth = SMOOTHING * score + (1. - SMOOTHING) * self.smooth;
+        // Opening an utterance needs sustained smoothed confidence, so a burst of noise that
+        // does not sound like speech never starts one. Holding and ending stay on the raw
+        // frame, exactly as before: the 336 ms pause is tuned to it.
+        self.advance(self.smooth >= ATTACK, score >= HOLD)
     }
 
-    fn advance(&mut self, voice: bool) -> Option<Event> {
-        let active = self.remaining > 0;
-        if voice {
-            self.remaining = PAUSE;
-            return (!active).then_some(Event::Onset);
-        }
-        if active {
+    fn advance(&mut self, attack: bool, voice: bool) -> Option<Event> {
+        if self.remaining > 0 {
+            if voice {
+                self.remaining = PAUSE;
+                return None;
+            }
             self.remaining -= 1;
             return (self.remaining == 0).then_some(Event::EndOfSpeech);
+        }
+        // Idle: an onset is confirmed by consecutive attack-level frames.
+        if attack {
+            self.attack += 1;
+            if self.attack >= ATTACK_FRAMES {
+                self.attack = 0;
+                self.remaining = PAUSE;
+                return Some(Event::Onset);
+            }
+        } else {
+            self.attack = 0;
         }
         None
     }
@@ -113,6 +145,7 @@ fn produce(
     let mut held = !push_to_talk;
     let mut talking = false;
     let mut gap = false;
+    let mut spoken = 0usize;
     for input in inputs {
         let frame = match input? {
             Input::Frame(frame) => frame,
@@ -181,6 +214,22 @@ fn produce(
                 gap: std::mem::take(&mut gap),
                 voiced,
             })?;
+            spoken += 1;
+            if spoken >= MAX_UTTERANCE_FRAMES {
+                // The cap, not a pause, ends this utterance: noise or a lost release never ran
+                // this long. Listening goes on; whatever comes next is a new utterance.
+                send(Packet {
+                    speech_end,
+                    frame: [0.; FRAME_SIZE],
+                    quiet: PAUSE,
+                    gap: std::mem::take(&mut gap),
+                    voiced: false,
+                })?;
+                gate = Gate::default();
+                history.clear();
+                spoken = 0;
+                talking = false;
+            }
         } else {
             // Retain the consonants preceding a confident onset.
             history.push_back(frame);
@@ -189,6 +238,7 @@ fn produce(
             }
             if event == Some(Event::Onset) {
                 talking = true;
+                spoken = 0;
                 let onset = history.len() - 1;
                 for (index, frame) in history.drain(..).enumerate() {
                     send(Packet {
@@ -835,15 +885,33 @@ mod tests {
     #[test]
     fn short_pause_does_not_end_speech() {
         let mut gate = Gate::default();
-        assert_eq!(gate.advance(true), Some(Event::Onset));
+        // An onset is confirmed by consecutive attack-level frames, not one.
+        assert_eq!(gate.advance(true, true), None);
+        assert_eq!(gate.advance(true, true), None);
+        assert_eq!(gate.advance(true, true), Some(Event::Onset));
         for _ in 1..PAUSE {
-            assert_eq!(gate.advance(false), None);
+            assert_eq!(gate.advance(false, false), None);
         }
-        assert_eq!(gate.advance(true), None);
+        assert_eq!(gate.advance(false, true), None, "a raw voice frame holds");
         for _ in 1..PAUSE {
-            assert_eq!(gate.advance(false), None);
+            assert_eq!(gate.advance(false, false), None);
         }
-        assert_eq!(gate.advance(false), Some(Event::EndOfSpeech));
-        assert_eq!(gate.advance(false), None);
+        assert_eq!(gate.advance(false, false), Some(Event::EndOfSpeech));
+        assert_eq!(gate.advance(false, false), None);
+    }
+
+    #[test]
+    fn isolated_noise_spikes_never_open_an_utterance() {
+        // One loud frame is a click or a door, not speech: opening needs three consecutive
+        // attack-level frames, and quiet resets the count. A spike alone is not attack-level.
+        let mut gate = Gate::default();
+        for _ in 0..5 {
+            assert_eq!(gate.advance(false, true), None);
+            assert_eq!(gate.advance(false, false), None);
+        }
+        // Sustained attack-level frames are speech and do open one.
+        assert_eq!(gate.advance(true, true), None);
+        assert_eq!(gate.advance(true, true), None);
+        assert_eq!(gate.advance(true, true), Some(Event::Onset));
     }
 }

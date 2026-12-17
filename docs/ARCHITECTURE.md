@@ -375,10 +375,23 @@ scoped decoder thread. Live input uses nonblocking sends to a 128-frame queue
 (2.048 s). Offline WAV replay can wait for capacity. Only a clean EOF, a
 complete pause or a key release commits a final.
 
+The gate does not trust one frame: Earshot's probability is smoothed (weight
+0.4 for the newest frame) and an onset needs three consecutive frames at or
+above the attack threshold (0.5), so a single noisy spike — a click, a door,
+measured up to 0.95 on white noise — never opens an utterance. Holding and
+ending stay on the raw frame threshold (0.5), exactly as before: the 336 ms
+pause is tuned to it, and the smoothing lag must not split a mid-sentence
+pause. No utterance runs longer than 20 s: at the cap it ends and is decoded
+like any other (the confidence rules decide its fate) and listening goes on,
+so background noise that holds the gate open, or a push-to-talk release edge
+that never arrives, costs bounded utterances instead of one endless one.
+
 `Recognizer::on_vad` reports each utterance's onset and end (key release in
 push-to-talk) from the decoding thread. Silence, including a minute of it, produces
 no event and no request; the unit tests cover all 12 fixture clips and quiet noise.
-Louder broadband noise can open Earshot's gate.
+Loud sustained noise can still open the gate — Earshot has no noise guarantee —
+but it is bounded by the cap and filtered by the confidence rules before any
+action.
 
 Hands-free is the default (`voice_activation`); push-to-talk is the choice. The microphone is read all the
 time but frames outside a key hold are discarded before the gate, so playback and
