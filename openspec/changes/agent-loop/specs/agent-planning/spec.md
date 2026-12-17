@@ -36,7 +36,7 @@ Every tool call SHALL pass the action-safety executor before any effect and scre
 - **THEN** no tool call carries it out
 
 ### Requirement: Clipboard privacy
-Clipboard read SHALL require the user's request or confirmation, SHALL refuse content marked sensitive and SHALL NOT persist content. Sensitive text SHALL NOT be written through the clipboard.
+Clipboard read SHALL use the user’s request without a separate confirmation, SHALL refuse content marked sensitive and SHALL NOT persist content. Sensitive text SHALL NOT be written through the clipboard.
 
 #### Scenario: Password manager copy
 - **WHEN** the clipboard holds an entry marked sensitive by a password manager

@@ -320,6 +320,14 @@ async fn the_focused_editable_field_is_read_and_a_password_field_never_is() {
     let mut secret = field("hunter2", (0, 30, 50, 20), FOCUSED_EDITABLE);
     secret.role = 40;
     let bus = self::bus(&[window(&["/pw"]), ("/pw", secret)], None).await;
+    for at in [None, Some((10, 35))] {
+        let target = value::target_in(&bus, APP, "/win", at)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(target.role, "password text");
+        assert!(target.name.is_empty());
+    }
     assert_eq!(value::focused_in(&bus, APP, "/win").await.unwrap(), None);
     assert_eq!(value::public_bounds(&bus, APP, "/pw").await.unwrap(), None);
     let empty = self::bus(&[window(&[])], None).await;

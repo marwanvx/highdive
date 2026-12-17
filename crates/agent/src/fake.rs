@@ -21,6 +21,7 @@ pub(crate) type Drawing = (Vec<highdive_core::overlay::Shape>, u32);
 
 #[derive(Clone, Default)]
 pub(crate) struct Shared {
+    pub clipboard: Arc<Mutex<String>>,
     pub ocr_calls: Arc<Mutex<Vec<crate::ocr::Area>>>,
     pub readings: Arc<Mutex<std::collections::VecDeque<String>>>,
     pub fixture: Arc<Mutex<Option<Image>>>,
@@ -67,6 +68,17 @@ pub(crate) struct Fake {
 }
 
 impl Desktop for Fake {
+    async fn clipboard(&mut self, authorized: Authorized) -> io::Result<String> {
+        let mut clip = self.shared.clipboard.lock().unwrap();
+        match authorized.into_action().effect {
+            Effect::ClipboardRead => Ok(clip.clone()),
+            Effect::ClipboardWrite(t) => {
+                *clip = t.text;
+                Ok("copied".into())
+            }
+            _ => panic!("wrong clipboard authorization"),
+        }
+    }
     async fn ocr(&mut self, area: crate::ocr::Area) -> Option<String> {
         self.shared.ocr_calls.lock().unwrap().push(area);
         self.shared.readings.lock().unwrap().pop_front()

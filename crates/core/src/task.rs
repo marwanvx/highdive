@@ -36,6 +36,10 @@ pub enum TaskEvent {
     Call {
         text: String,
     },
+    /// An irreversible action announced before automatic dispatch.
+    Risky {
+        text: String,
+    },
     Result {
         ok: bool,
         text: String,

@@ -147,6 +147,28 @@ impl Desktop for X11Desktop {
             .unwrap_or_default()
     }
 
+    async fn input_context(&mut self, at: Option<(f64, f64)>) -> Context {
+        let mut ctx = self.context(at).await;
+        let Some(win) = &mut ctx.window else {
+            return ctx;
+        };
+        if let Ok(windows) = self.windows().await
+            && let Some(w) = windows.into_iter().find(|w| w.id == win.id)
+        {
+            win.title = w.title;
+            win.app = w.app;
+        }
+        if let Ok(tops) = self.x11.toplevels()
+            && let Some(top) = tops.iter().rev().find(|t| t.focused)
+        {
+            ctx.element = self.values.target(top, at).await;
+        }
+        if self.context(at).await.window.map(|w| w.id) != Some(win.id) {
+            return Context::default();
+        }
+        ctx
+    }
+
     fn key_code(&mut self, c: char) -> io::Result<u32> {
         self.x11.key_code(c)
     }

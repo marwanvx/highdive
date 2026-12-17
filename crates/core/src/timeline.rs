@@ -12,6 +12,7 @@ pub enum Stage {
     FirstAction,
     Verification,
     FirstReplyText,
+    RiskyAction,
 }
 
 impl Stage {
@@ -24,6 +25,7 @@ impl Stage {
             Self::FirstModelToken => "first_model_token",
             Self::FirstAction => "first_action",
             Self::Verification => "verification",
+            Self::RiskyAction => "risky_action",
             Self::FirstReplyText => "first_reply_text",
         }
     }

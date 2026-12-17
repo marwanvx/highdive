@@ -534,10 +534,22 @@ fn the_settings_page_saves_choices_by_keyboard_keeps_comments_and_refuses_unread
         "chosen pills are drawn selected"
     );
 
+    // Approvals follow Teach me. Pick Full access with the keyboard.
+    for _ in 13..26 {
+        type_keys(&c, &[TAB]);
+    }
+    type_keys(&c, &[RETURN]);
+    until("full access in config.toml", || {
+        ui.config_text()
+            .contains(r#"approvals = "never""#)
+            .then_some(())
+    });
+    let saved = ui.config_text();
+
     // Background white under white text cannot be read: refused, nothing is written, the page says why.
-    // (pointer 13, talking 14-15, language 16-18, model 19-22, teach 23-24, cap 25, text colours 26-35, then
-    // backgrounds from 36: white is the first.)
-    for _ in 0..23 {
+    // (pointer 13, talking 14-15, language 16-18, model 19-22, teach 23-24, approvals 25-26, cap 27, colours 28-37, then
+    // backgrounds from 38: white is the first.)
+    for _ in 26..38 {
         type_keys(&c, &[TAB]);
     }
     type_keys(&c, &text_keys(" "));

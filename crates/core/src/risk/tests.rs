@@ -68,6 +68,18 @@ fn ordinary_input_in_an_attended_task_is_reversible() {
             ("type, nothing known", text("hello"), unknown.clone()),
             ("space, nothing known", chord(SPACE), unknown.clone()),
             ("ctrl+l, nothing known", chord(CTRL_L), unknown.clone()),
+            (
+                "search in chat",
+                chord(ENTER),
+                in_window(el("entry", "Search"), "slack", "", ""),
+            ),
+            (
+                "cancel discard",
+                click(),
+                in_window(el("button", "Cancel"), "editor", "", "Discard changes?"),
+            ),
+            ("ordinary filename", click(), el("list item", "Send.txt")),
+            ("view post", click(), el("button", "View post")),
             ("click next", click(), el("push button", "Next")),
             ("click التالي", click(), el("push button", "التالي")),
             (
@@ -130,6 +142,19 @@ fn committing_clicks_need_confirmation_in_english_and_arabic() {
         "Post",
         "Publish",
         "Submit",
+        "Overwrite",
+        "Replace file",
+        "Transfer money",
+        "Change password",
+        "Update security settings",
+        "Change account settings",
+        "Install",
+        "Run script",
+        "تقديم",
+        "استبدال",
+        "تحويل الأموال",
+        "تغيير كلمة المرور",
+        "تثبيت",
         "Delete",
         "Buy now",
         "Pay",
@@ -230,17 +255,17 @@ fn deleting_files_and_discarding_need_confirmation() {
 }
 
 #[test]
-fn an_unknown_target_fails_safe_for_commit_keys() {
+fn unidentified_elements_alone_do_not_imply_a_commit() {
     let unknown = Context::default();
     for keys in [ENTER, CTRL_ENTER, KP_ENTER, DELETE, SHIFT_DELETE] {
-        assert_eq!(input_risk(&chord(keys), &unknown), Irreversible, "{keys:?}");
+        assert_eq!(input_risk(&chord(keys), &unknown), Reversible, "{keys:?}");
     }
     // An element is known but the window is not: still decided by the element.
     assert_eq!(
         input_risk(&chord(DELETE), &el("list item", "a.txt")),
         Reversible
     );
-    assert_eq!(input_risk(&text("a\nb"), &unknown), Irreversible);
+    assert_eq!(input_risk(&text("a\nb"), &unknown), Reversible);
 }
 
 #[test]
@@ -275,6 +300,17 @@ fn credential_and_payment_fields_are_handed_back() {
         ),
         Reversible
     );
+}
+
+#[test]
+fn terminal_input_cannot_substitute_for_shell_access() {
+    for ctx in [
+        el("terminal", ""),
+        in_window(Context::default(), "gnome-terminal", "", ""),
+    ] {
+        assert_eq!(input_risk(&text("echo hello"), &ctx), Forbidden);
+        assert_eq!(input_risk(&chord(ENTER), &ctx), Forbidden);
+    }
 }
 
 #[test]

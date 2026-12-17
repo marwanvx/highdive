@@ -20,7 +20,7 @@ fn draft() -> Effect {
 
 fn blocked(executor: &mut Executor, action: Action) -> Blocked {
     let context = if matches!(action.effect, Effect::Input(_)) {
-        Context::focused(1)
+        button("Submit")
     } else {
         Context::default()
     };
@@ -63,7 +63,7 @@ fn opening_needs_the_exact_target_and_one_confirmation() {
 }
 
 #[test]
-fn opening_asks_only_for_handlers_and_programs() {
+fn opening_asks_only_for_code_and_installers() {
     let risk = |open| {
         Action {
             source: Source::Planner,
@@ -81,6 +81,7 @@ fn opening_asks_only_for_handlers_and_programs() {
         Open::Url(s("https://youtube.com")),
         Open::Url(s("HTTP://example.com/a")),
         Open::Url(s("mailto:a@example.com")),
+        Open::Url(s("myapp:open?x=1")),
         Open::Folder(s("/home/a")),
         Open::File(s("/home/a/notes.txt")),
     ] {
@@ -90,7 +91,6 @@ fn opening_asks_only_for_handlers_and_programs() {
         Open::Url(s("steam://run/440")),
         Open::Url(s("apt:vim")),
         Open::Url(s("file:///home/a/x.sh")),
-        Open::Url(s("myapp:open?x=1")),
         Open::Program(s("/home/a/run.sh")),
     ] {
         assert_eq!(risk(asked.clone()), Risk::Irreversible, "{asked:?}");
@@ -371,7 +371,7 @@ fn physical_input_requires_exact_scope_and_one_confirmation() {
     executor.approve(prompt);
     assert!(
         executor
-            .execute_in(action.clone(), Context::focused(1), |_| ())
+            .execute_in(action.clone(), button("Submit"), |_| ())
             .is_ok()
     );
     preview(&mut executor, &action);
@@ -464,6 +464,17 @@ fn clicks_confirm_only_when_they_commit_and_the_approval_is_bound_to_the_target(
             panic!("{name} must be confirmed")
         };
         assert_eq!(prompt.context(), &button(name));
+        task.approve(prompt);
+        assert!(matches!(
+            task.execute_in(click.clone(), Context::focused(1), |_| panic!(
+                "lost target"
+            )),
+            Err(Blocked::Deny)
+        ));
+        let Err(Blocked::Confirm(prompt)) = task.execute_in(click.clone(), button(name), |_| ())
+        else {
+            panic!("fresh approval required")
+        };
         // Approving the Send click does not approve the same click on another button.
         task.approve(prompt);
         let other = if name == "Send" { "Delete" } else { "حذف" };

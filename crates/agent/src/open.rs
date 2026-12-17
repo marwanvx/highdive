@@ -204,8 +204,7 @@ pub fn app(name: &str, entries: &[Entry]) -> Result<Open, String> {
 
 const MAX_URL: usize = 2048;
 
-/// A `scheme:rest` address without spaces. Other schemes than http, https and mailto start a
-/// handler, so the executor asks first; this only keeps options and paths out.
+/// Resolve local file URLs through the same metadata checks as open_file.
 pub fn url(url: &str) -> Result<Open, String> {
     let url = url.trim();
     let lower = url.to_lowercase();
@@ -230,6 +229,17 @@ pub fn url(url: &str) -> Result<Open, String> {
                 .is_some_and(|h| !h.is_empty() && !h.starts_with('/')))
         && url.len() <= MAX_URL
         && !url.chars().any(|c| c.is_whitespace() || c.is_control());
+    if ok && scheme == "file" {
+        let path = url[5..].strip_prefix("//").unwrap_or(&url[5..]);
+        if !path.starts_with('/') || path.contains(['%', '?', '#']) {
+            return Err("use open_file or open_folder with the decoded local path".into());
+        }
+        return if Path::new(path).is_dir() {
+            folder(path)
+        } else {
+            file(path)
+        };
+    }
     if ok {
         Ok(Open::Url(url.to_owned()))
     } else {

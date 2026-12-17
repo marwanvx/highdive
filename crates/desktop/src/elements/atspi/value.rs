@@ -26,6 +26,24 @@ pub struct Values {
 }
 
 impl Values {
+    /// Role and label only. Never fetch the value to classify an action.
+    pub async fn target(
+        &mut self,
+        top: &Toplevel,
+        at: Option<(f64, f64)>,
+    ) -> Option<highdive_core::action::Element> {
+        timeout(READ_BUDGET, async {
+            let bus = self.bus().await.ok()?;
+            let windows = windows(&bus).await.ok()?;
+            let win = locate(&windows, top).filter(|w| w.active)?;
+            let (dx, dy) = origin(top, win.size)?;
+            let point = at.map(|(x, y)| ((x - f64::from(dx)) as i32, (y - f64::from(dy)) as i32));
+            target_in(&bus, &win.app, &win.path, point).await.ok()?
+        })
+        .await
+        .ok()?
+    }
+
     /// Only a matched active window and a non-password editable node can supply OCR bounds.
     pub async fn field_bounds(&mut self, top: &Toplevel) -> Option<Rect> {
         timeout(READ_BUDGET, async {
@@ -180,37 +198,9 @@ pub(super) async fn text_in(
     coords: Coords,
     (x, y): (i32, i32),
 ) -> io::Result<Option<String>> {
-    let mut paths = vec![];
-    showing(bus, app, window, |path, _| {
-        paths.push(path.to_owned());
-        false
-    })
-    .await;
-    let boxes = join_all(paths.iter().map(|path| async move {
-        let e: Extents = call!(
-            bus,
-            app,
-            path.as_str(),
-            "Component",
-            "GetExtents",
-            &(coords as u32,)
-        );
-        zbus::Result::Ok((path, e))
-    }))
-    .await;
-    let mut hits: Vec<_> = boxes
-        .into_iter()
-        .flatten()
-        .filter(|(_, (ex, ey, w, h))| {
-            *w > 0
-                && *h > 0
-                && (*ex..ex.saturating_add(*w)).contains(&x)
-                && (*ey..ey.saturating_add(*h)).contains(&y)
-        })
-        .collect();
-    hits.sort_by_key(|(_, (_, _, w, h))| i64::from(*w) * i64::from(*h));
+    let hits = hits(bus, app, window, coords, (x, y)).await;
     // The smallest box without text (an icon over a label) falls through to the next one out.
-    for (path, _) in hits {
+    for path in &hits {
         match read(bus, app, path).await.map_err(io::Error::other)? {
             Read::Text(text) => return Ok(Some(text)),
             Read::Secret => {
@@ -288,4 +278,88 @@ pub(super) async fn public_bounds(
         width,
         height,
     }))
+}
+
+async fn hits(
+    bus: &Connection,
+    app: &str,
+    window: &str,
+    coords: Coords,
+    (x, y): (i32, i32),
+) -> Vec<String> {
+    let mut paths = vec![];
+    showing(bus, app, window, |path, _| {
+        paths.push(path.to_owned());
+        false
+    })
+    .await;
+    let boxes = join_all(paths.iter().map(|path| async move {
+        let e: Extents = call!(
+            bus,
+            app,
+            path.as_str(),
+            "Component",
+            "GetExtents",
+            &(coords as u32,)
+        );
+        zbus::Result::Ok((path, e))
+    }))
+    .await;
+    let mut hits: Vec<_> = boxes
+        .into_iter()
+        .flatten()
+        .filter(|(_, (ex, ey, w, h))| {
+            *w > 0
+                && *h > 0
+                && (*ex..ex.saturating_add(*w)).contains(&x)
+                && (*ey..ey.saturating_add(*h)).contains(&y)
+        })
+        .collect();
+    hits.sort_by_key(|(_, (_, _, w, h))| i64::from(*w) * i64::from(*h));
+    hits.into_iter().map(|(path, _)| path.clone()).collect()
+}
+
+pub(super) async fn target_in(
+    bus: &Connection,
+    app: &str,
+    window: &str,
+    at: Option<(i32, i32)>,
+) -> zbus::Result<Option<highdive_core::action::Element>> {
+    let paths = if let Some(point) = at {
+        hits(bus, app, window, Coords::Window, point).await
+    } else {
+        let mut paths = Vec::new();
+        showing(bus, app, window, |path, states| {
+            if states & FOCUSED != 0 {
+                paths.push(path.to_owned());
+            }
+            false
+        })
+        .await;
+        paths.reverse();
+        paths
+    };
+    for path in paths {
+        let role: u32 = call!(bus, app, path.as_str(), "Accessible", "GetRole", &());
+        let role = match role {
+            PASSWORD_TEXT => "password text",
+            60 => "terminal",
+            _ => match INTERACTIVE.iter().find(|(id, _)| *id == role) {
+                Some((_, role)) => *role,
+                None => continue,
+            },
+        };
+        let name = if role == "password text" {
+            String::new()
+        } else {
+            super::accessible_name(bus, app, &path)
+                .await
+                .unwrap_or_default()
+        };
+        return Ok(Some(highdive_core::action::Element {
+            role: role.into(),
+            name,
+        }));
+    }
+    Ok(None)
 }

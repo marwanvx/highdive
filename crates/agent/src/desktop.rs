@@ -13,6 +13,12 @@ use highdive_desktop::{
 use std::io;
 
 pub trait Desktop: Send {
+    fn clipboard(
+        &mut self,
+        authorized: Authorized,
+    ) -> impl Future<Output = io::Result<String>> + Send {
+        crate::clipboard::access(authorized)
+    }
     /// Recognize only the requested crop, without changing the model’s coordinate reference.
     fn ocr(&mut self, _area: crate::ocr::Area) -> impl Future<Output = Option<String>> + Send {
         async { None }
@@ -43,6 +49,10 @@ pub trait Desktop: Send {
     /// accessibility tree and window manager. Missing window identity blocks all input.
     /// Missing element metadata still allows ordinary keys in an identified window.
     fn context(&mut self, at: Option<(f64, f64)>) -> impl Future<Output = Context> + Send;
+    /// Only clicks and keyboard input need the accessibility lookup, never glide steps.
+    fn input_context(&mut self, at: Option<(f64, f64)>) -> impl Future<Output = Context> + Send {
+        self.context(at)
+    }
     /// The evdev key that types this character under the keymap in effect now.
     fn key_code(&mut self, c: char) -> io::Result<u32>;
     /// Controls of the focused window in global logical coordinates, for element ids.
