@@ -835,7 +835,7 @@ impl<D: Desktop> Tools<D> {
         Ok((spot, on))
     }
 
-    /// A ring on the target and a short label beside it, on the overlay. Best effort: a desktop with no
+    /// A ring on the target, labelled only when its name is known. Best effort: a desktop with no
     /// overlay, or a drawing the policy refuses, only means no marker.
     async fn mark(&mut self, spot: (f64, f64), verb: &str, on: Option<&RiskElement>) {
         if !self.marker {
@@ -843,24 +843,22 @@ impl<D: Desktop> Tools<D> {
         }
         const RING: i32 = 28;
         let (x, y) = (spot.0 as i32, spot.1 as i32);
-        let mut label = verb.to_string();
+        let mut shapes = vec![Shape::Circle {
+            x: x - RING / 2,
+            y: y - RING / 2,
+            w: RING,
+            h: RING,
+        }];
         if let Some(name) = on.map(|e| e.name.trim()).filter(|n| !n.is_empty()) {
-            label = format!("{verb} {name}");
-        }
-        let label: String = label.chars().take(overlay::MAX_LABEL).collect();
-        let shapes = vec![
-            Shape::Circle {
-                x: x - RING / 2,
-                y: y - RING / 2,
-                w: RING,
-                h: RING,
-            },
-            Shape::Text {
+            shapes.push(Shape::Text {
                 x: x + RING,
                 y: y + RING / 2,
-                text: label,
-            },
-        ];
+                text: format!("{verb} {name}")
+                    .chars()
+                    .take(overlay::MAX_LABEL)
+                    .collect(),
+            });
+        }
         if overlay::check(&shapes).is_err() {
             return;
         }
