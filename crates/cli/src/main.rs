@@ -159,6 +159,26 @@ fn main() -> ExitCode {
             }
         };
     }
+    #[cfg(target_os = "linux")]
+    if args.len() == 1 && args[0] == "models" {
+        let listed = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|e| e.to_string())
+            .and_then(|rt| rt.block_on(highdive_agent::live::models()));
+        return match listed {
+            Ok(ids) => {
+                for id in ids {
+                    println!("{id}");
+                }
+                ExitCode::SUCCESS
+            }
+            Err(err) => {
+                eprintln!("highdive: models: {err}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     let result: highdive_voice::Result<()> = match args.as_slice() {
         [cmd, mode, action] if cmd == "setup" && mode == "ocr" && action == "download" => {
             highdive_voice::models::download_ocr()
@@ -210,7 +230,7 @@ fn main() -> ExitCode {
         }
         _ => {
             let linux = if cfg!(target_os = "linux") {
-                "daemon | ask <request> | stop | settings | type | timing | doctor | setup screen | debug scroll down|up | debug voice-commands [wav] | debug elements [--list] | "
+                "daemon | ask <request> | stop | settings | models | type | timing | doctor | setup screen | debug scroll down|up | debug voice-commands [wav] | debug elements [--list] | "
             } else {
                 ""
             };

@@ -24,6 +24,74 @@ mod openai;
 
 pub use http::{Key, Post, Request, Ureq};
 
+/// The models the provider lists for the saved key, for the user to pick from.
+pub fn models(provider: Provider, base_url: &str) -> io::Result<Vec<String>> {
+    let key = Key::read(provider);
+    let secret = || {
+        key.as_ref()
+            .map(|k| k.reveal().to_owned())
+            .ok_or_else(|| io::Error::other("save a key first"))
+    };
+    let bearer = |k: Option<&Key>| {
+        k.map(|k| ("authorization", format!("Bearer {}", k.reveal())))
+            .into_iter()
+            .collect::<Vec<_>>()
+    };
+    let (url, headers) = match provider {
+        Provider::OpenAi => (
+            "https://api.openai.com/v1/models".to_owned(),
+            vec![("authorization", format!("Bearer {}", secret()?))],
+        ),
+        Provider::Compatible => {
+            let chat = compat::endpoint(base_url)?;
+            let base = chat.strip_suffix("/chat/completions").unwrap_or(&chat);
+            (format!("{base}/models"), bearer(key.as_ref()))
+        }
+        Provider::Anthropic => (
+            "https://api.anthropic.com/v1/models?limit=1000".to_owned(),
+            vec![
+                ("x-api-key", secret()?),
+                ("anthropic-version", "2023-06-01".to_owned()),
+            ],
+        ),
+        Provider::Gemini => (
+            "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000".to_owned(),
+            vec![("x-goog-api-key", secret()?)],
+        ),
+    };
+    Ok(model_ids(&Ureq::new().get_json(&url, &headers)?))
+}
+
+/// Ids of a model listing (`data` of OpenAI, Anthropic and compatible endpoints, `models` of
+/// Gemini), without the ones the listing itself says cannot read an image, call tools or chat.
+fn model_ids(listing: &Value) -> Vec<String> {
+    let lists = |field: &Value, want: &str| {
+        field
+            .as_array()
+            .is_none_or(|all| all.iter().any(|v| v == want))
+    };
+    let mut ids: Vec<String> = listing["data"]
+        .as_array()
+        .or(listing["models"].as_array())
+        .into_iter()
+        .flatten()
+        .filter(|m| {
+            lists(&m["architecture"]["input_modalities"], "image")
+                && lists(&m["supported_parameters"], "tools")
+                && lists(&m["supportedGenerationMethods"], "generateContent")
+        })
+        .filter_map(|m| {
+            m["id"]
+                .as_str()
+                .or_else(|| m["name"].as_str()?.strip_prefix("models/"))
+        })
+        .map(str::to_owned)
+        .collect();
+    ids.sort();
+    ids.dedup();
+    ids
+}
+
 /// Older rounds are dropped when a new request would start past this many messages.
 // shortcut: a hard cut, not a summary; a daemon that lives for days would need compaction.
 const MAX_HISTORY: usize = 160;

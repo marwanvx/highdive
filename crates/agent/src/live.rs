@@ -267,6 +267,24 @@ async fn start_keyed(link: Link, name: &str) -> Result<Live, String> {
     Ok(Live::KeyX11(Box::new(KeySession { agent, identity })))
 }
 
+/// The models of the engine in config.toml, for the settings page to offer.
+pub async fn models() -> Result<Vec<String>, String> {
+    let engine = highdive_core::engine_name().map_err(|e| e.to_string())?;
+    if engine == "codex" {
+        let consent = codex_allowed()?;
+        return Codex::models(&consent).await.map_err(|e| e.to_string());
+    }
+    let provider = Provider::parse(&engine).ok_or_else(|| format!("unknown engine {engine:?}"))?;
+    let base = highdive_core::provider_consent()
+        .map_err(|e| e.to_string())?
+        .and_then(|c| c.base_url)
+        .unwrap_or_default();
+    tokio::task::spawn_blocking(move || crate::engine::keyed::models(provider, &base))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
+}
+
 /// The engine and the user's consent as the config says now.
 fn codex_allowed() -> Result<Consent, String> {
     let engine = highdive_core::engine_name().map_err(|e| e.to_string())?;

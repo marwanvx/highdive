@@ -189,7 +189,8 @@ pub fn codex_consent() -> io::Result<Option<crate::engine::codex::Consent>> {
     let c = load()?;
     Ok(c.codex_consent.then(|| {
         let path = Some(PathBuf::from(c.codex_path)).filter(|p| !p.as_os_str().is_empty());
-        crate::engine::codex::Consent::granted(path)
+        let model = Some(c.model).filter(|m| !m.trim().is_empty());
+        crate::engine::codex::Consent::granted(path, model)
     }))
 }
 

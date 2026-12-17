@@ -15,7 +15,7 @@ pub(super) struct Chat {
 }
 
 /// `{base}/chat/completions`. The key travels in a header, so a plain-http address must be this machine.
-fn endpoint(base: &str) -> io::Result<String> {
+pub(super) fn endpoint(base: &str) -> io::Result<String> {
     let base = base.trim().trim_end_matches('/');
     let local = ["http://localhost", "http://127.0.0.1", "http://[::1]"]
         .iter()

@@ -25,6 +25,10 @@ Window {
     property string problem
     // Whether the keyring holds a key for the engine that is chosen.
     property bool keySaved: false
+    // What the chosen engine offers, as it lists them, and what it was asked for.
+    property var models: []
+    property string modelsProblem
+    property string listedFor
 
     readonly property bool usesKey: config.engine !== "codex"
     readonly property var swatches: palette.map(function(p) { return { id: p[1], label: p[0], swatch: p[1] } })
@@ -42,6 +46,17 @@ Window {
         modelField.text = config.model
         baseField.text = config.base_url
         if (usesKey) prefs.checkKey(config.engine)
+        listModels()
+    }
+
+    // Asked again only when the answer can differ: another engine, endpoint or key.
+    function listModels() {
+        const asked = config.engine + " " + config.base_url + " " + keySaved
+        if (asked === listedFor) return
+        listedFor = asked
+        models = []
+        modelsProblem = ""
+        prefs.listModels()
     }
 
     function apply(changes) {
@@ -88,6 +103,11 @@ Window {
             page.keySaved = saved
             keyField.text = ""
             if (why !== "") page.problem = why
+            page.listModels()
+        }
+        onModelsListed: function(ids, why) {
+            page.models = ids.split("\n").filter(function(id) { return id !== "" })
+            page.modelsProblem = why
         }
     }
 
@@ -140,7 +160,8 @@ Window {
                         ["gemini", qsTr("Gemini key")],
                         ["compatible", qsTr("Other (OpenAI-compatible)")]
                     ])
-                    onPicked: function(id) { page.apply({ engine: id }) }
+                    // A model id belongs to one engine.
+                    onPicked: function(id) { page.apply({ engine: id, model: "" }) }
                 }
                 Row {
                     visible: page.usesKey
@@ -175,11 +196,63 @@ Window {
                 }
                 Field {
                     id: modelField
-                    visible: page.usesKey
                     width: 300
-                    label: qsTr("Model id")
-                    placeholder: page.config.engine === "compatible" ? qsTr("Model id, e.g. google/gemini-2.5-flash") : qsTr("Model id (empty: highdive's default)")
+                    label: qsTr("Model")
+                    placeholder: page.models.length > 0 ? qsTr("Type to filter, or pick below (empty: default)") : qsTr("Model id (empty: the default)")
                     onAccepted: if (text !== page.config.model) page.apply({ model: text })
+                }
+                ListView {
+                    id: modelList
+                    // Typing narrows the list; the saved model alone shows everything.
+                    readonly property string filter: modelField.text === page.config.model ? "" : modelField.text.toLowerCase()
+                    width: 300
+                    height: Math.min(contentHeight, 220)
+                    visible: count > 0
+                    clip: true
+                    model: page.models.filter(function(id) { return id.toLowerCase().indexOf(modelList.filter) >= 0 })
+                    delegate: Rectangle {
+                        id: row
+                        required property string modelData
+                        readonly property bool current: modelData === page.config.model
+                        width: ListView.view.width
+                        height: 32
+                        radius: 8
+                        color: current ? "#2d4a6e" : pick.containsMouse ? "#252d3b" : "transparent"
+                        border.color: activeFocus ? "#ffffff" : "transparent"
+                        activeFocusOnTab: true
+                        Accessible.role: Accessible.RadioButton
+                        Accessible.name: modelData
+                        Accessible.checkable: true
+                        Accessible.checked: current
+                        Accessible.onPressAction: page.apply({ model: modelData })
+                        Keys.onReturnPressed: page.apply({ model: modelData })
+                        Keys.onSpacePressed: page.apply({ model: modelData })
+                        Text {
+                            x: 12
+                            width: parent.width - 24
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: row.modelData
+                            color: row.current ? "#ffffff" : "#c5cfdf"
+                            font.pixelSize: 14
+                            elide: Text.ElideRight
+                            textFormat: Text.PlainText
+                        }
+                        MouseArea {
+                            id: pick
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            onClicked: page.apply({ model: row.modelData })
+                        }
+                    }
+                }
+                Text {
+                    visible: page.modelsProblem !== ""
+                    width: body.width
+                    text: qsTr("Could not list the models: ") + page.modelsProblem
+                    color: "#ff8a8a"
+                    font.pixelSize: 13
+                    wrapMode: Text.WordWrap
+                    textFormat: Text.PlainText
                 }
                 Field {
                     id: baseField

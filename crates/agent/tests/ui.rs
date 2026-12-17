@@ -568,9 +568,9 @@ fn the_settings_page_saves_choices_by_keyboard_keeps_comments_and_refuses_unread
     );
     let (c, root, w, h) = connect();
     let page = open_settings(&mut ui, &c, root);
-    // Tab walks the pills in page order (engine 5, speed 2, sharing 2, then pointer speed: instant, fast,
-    // normal, slow); Space picks the one that has the focus.
-    for _ in 0..13 {
+    // Tab walks the page in order (engine 5, the model field, speed 2, sharing 2, then pointer speed:
+    // instant, fast, normal, slow); Space picks the one that has the focus.
+    for _ in 0..14 {
         type_keys(&c, &[TAB]);
     }
     type_keys(&c, &text_keys(" "));
@@ -594,7 +594,7 @@ fn the_settings_page_saves_choices_by_keyboard_keeps_comments_and_refuses_unread
     );
 
     // Approvals follow Teach me. Pick Full access with the keyboard.
-    for _ in 13..26 {
+    for _ in 14..27 {
         type_keys(&c, &[TAB]);
     }
     type_keys(&c, &[RETURN]);
@@ -606,9 +606,9 @@ fn the_settings_page_saves_choices_by_keyboard_keeps_comments_and_refuses_unread
     let saved = ui.config_text();
 
     // Background white under white text cannot be read: refused, nothing is written, the page says why.
-    // (pointer 13, talking 14-15, language 16-18, model 19-22, teach 23-24, approvals 25-26, cap 27, colours 28-37, then
-    // backgrounds from 38: white is the first.)
-    for _ in 26..38 {
+    // (pointer 14, talking 15-16, language 17-19, model 20-23, teach 24-25, approvals 26-27, cap 28, colours 29-38,
+    // then backgrounds from 39: white is the first.)
+    for _ in 27..39 {
         type_keys(&c, &[TAB]);
     }
     type_keys(&c, &text_keys(" "));

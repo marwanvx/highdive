@@ -93,6 +93,26 @@ impl Ureq {
     }
 }
 
+impl Ureq {
+    /// A GET answered with JSON, such as the provider's list of models.
+    pub fn get_json(&self, url: &str, headers: &[(&'static str, String)]) -> io::Result<Value> {
+        let mut builder = self.0.get(url);
+        for (name, value) in headers {
+            builder = builder.header(*name, value.as_str());
+        }
+        let mut response = builder.call().map_err(io::Error::other)?;
+        let status = response.status().as_u16();
+        let body = response
+            .body_mut()
+            .read_to_string()
+            .map_err(io::Error::other)?;
+        if !(200..300).contains(&status) {
+            return Err(answer(status, &body));
+        }
+        serde_json::from_str(&body).map_err(io::Error::other)
+    }
+}
+
 impl Default for Ureq {
     fn default() -> Self {
         Self::new()

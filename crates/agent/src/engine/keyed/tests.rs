@@ -920,3 +920,20 @@ async fn live_keys_call_a_catalogue_tool() {
     }
     assert!(tried > 0, "no key found");
 }
+
+#[test]
+fn model_listings_of_every_provider_become_ids_the_agent_can_use() {
+    let openrouter = serde_json::json!({"data": [
+        {"id": "b/vision", "architecture": {"input_modalities": ["text", "image"]}},
+        {"id": "a/text-only", "architecture": {"input_modalities": ["text"]}},
+        {"id": "c/plain"},
+        {"id": "d/no-tools", "supported_parameters": ["temperature"]},
+    ]});
+    assert_eq!(super::model_ids(&openrouter), ["b/vision", "c/plain"]);
+    let gemini = serde_json::json!({"models": [
+        {"name": "models/gemini-x", "supportedGenerationMethods": ["generateContent"]},
+        {"name": "models/embed", "supportedGenerationMethods": ["embedContent"]},
+    ]});
+    assert_eq!(super::model_ids(&gemini), ["gemini-x"]);
+    assert!(super::model_ids(&serde_json::json!({"error": "x"})).is_empty());
+}
