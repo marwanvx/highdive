@@ -1,0 +1,98 @@
+//! Where a byte can leave the machine. Reflexes, speech-to-text, input and capture must have no way
+//! to reach the network at all, so the places that can are a short list, and each is inspected by
+//! its own tests: model downloads (a GET of public files, nothing of the user's) and the key-based
+//! engines (the payload tests in `crates/agent/src/engine/keyed`). The Codex route is a child process.
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
+
+/// Source that opens an internet connection or names an HTTP client.
+const NETWORK: &[&str] = &[
+    "TcpStream",
+    "TcpListener",
+    "UdpSocket",
+    "std::net",
+    "ureq",
+    "reqwest",
+    "hyper::",
+    "hyper =",
+    "isahc",
+    "attohttpc",
+    "native_tls",
+    "native-tls",
+];
+
+/// Paths (from the workspace root) that may.
+const ALLOWED: &[&str] = &[
+    "crates/voice/src/models.rs",
+    "crates/voice/Cargo.toml",
+    "crates/agent/src/engine/keyed/http.rs",
+    "crates/agent/Cargo.toml",
+];
+
+fn reaches_network(text: &str) -> Vec<&'static str> {
+    NETWORK
+        .iter()
+        .copied()
+        .filter(|n| text.contains(n))
+        .collect()
+}
+
+fn files(dir: &Path, found: &mut Vec<PathBuf>) {
+    if !dir.exists() {
+        return;
+    }
+    for entry in fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            files(&path, found);
+        } else if matches!(
+            path.extension().and_then(|e| e.to_str()),
+            Some("rs" | "toml")
+        ) {
+            found.push(path);
+        }
+    }
+}
+
+#[test]
+fn only_the_model_download_and_the_key_based_engines_can_reach_the_internet() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut found = vec![];
+    for krate in fs::read_dir(root.join("crates")).unwrap() {
+        let krate = krate.unwrap().path();
+        files(&krate.join("src"), &mut found);
+        files(&krate.join("tests"), &mut found);
+        found.push(krate.join("Cargo.toml"));
+    }
+    let mut leaks = vec![];
+    for path in found.iter().filter(|p| p.exists()) {
+        let relative = path
+            .strip_prefix(&root)
+            .unwrap()
+            .to_string_lossy()
+            .replace('\\', "/");
+        // This file lists the names it looks for.
+        if relative == "crates/core/tests/egress.rs" || ALLOWED.contains(&relative.as_str()) {
+            continue;
+        }
+        let hits = reaches_network(&fs::read_to_string(path).unwrap());
+        if !hits.is_empty() {
+            leaks.push(format!("{relative}: {hits:?}"));
+        }
+    }
+    assert!(
+        leaks.is_empty(),
+        "network access outside the inspected files:\n{}",
+        leaks.join("\n")
+    );
+}
+
+#[test]
+fn the_check_flags_a_connection_it_has_not_been_told_about() {
+    assert!(reaches_network("use std::net::TcpStream;").contains(&"TcpStream"));
+    assert!(reaches_network("tokio::net::UnixStream::connect(path)").is_empty());
+    assert!(reaches_network("ureq = \"3\"").contains(&"ureq"));
+    assert!(reaches_network("let c = reqwest::Client::new();").contains(&"reqwest"));
+}

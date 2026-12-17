@@ -6,6 +6,9 @@ use crate::tools::{Call, Reject, ToolSpec, catalogue, parse};
 use std::io;
 use tokio::sync::mpsc::Sender;
 
+#[cfg(target_os = "linux")]
+pub mod keyed;
+
 /// A tool call exactly as the model wrote it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RawCall {
@@ -72,6 +75,11 @@ pub trait Engine: Send {
     /// Billed tokens of the rounds since the last call.
     fn take_usage(&mut self) -> Tokens {
         Tokens::default()
+    }
+
+    /// What the model said in its last round, for a turn that ended on text with no call.
+    fn take_text(&mut self) -> String {
+        String::new()
     }
 
     /// One model round trip.

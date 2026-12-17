@@ -20,6 +20,12 @@ pub(crate) struct Config {
     type_hotkey: String,
     engine: String,
     codex_consent: bool,
+    /// true lets highdive send requests to the key-based engine named in `engine`; nothing goes out before.
+    provider_consent: bool,
+    /// The provider's model id; empty uses highdive's default for the engine.
+    model: String,
+    /// Only for engine "compatible": the endpoint's address, up to but not including /chat/completions.
+    base_url: String,
     /// Empty means look for codex on PATH and the usual install folders.
     codex_path: String,
     stop_hotkey: String,
@@ -93,6 +99,9 @@ impl Default for Config {
             type_hotkey: "Ctrl+Alt+Return".into(),
             engine: "codex".into(),
             codex_consent: false,
+            provider_consent: false,
+            model: String::new(),
+            base_url: String::new(),
             codex_path: String::new(),
             stop_hotkey: "Ctrl+Alt+Esc".into(),
             diagnostics: false,
@@ -341,6 +350,27 @@ fn change_settings_in(home: &Path, changes: &[(String, String)]) -> io::Result<(
     write_values(home, values)
 }
 
+/// What the user agreed to for a key-based engine (`provider_consent = true`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProviderConsent {
+    /// openai, anthropic, gemini or compatible.
+    pub engine: String,
+    pub model: Option<String>,
+    pub base_url: Option<String>,
+}
+
+/// Some only after the user set `provider_consent = true`; no request body leaves for a key-based
+/// engine before that. Says nothing about the engine itself: an unknown name fails where it is built.
+pub fn provider_consent() -> io::Result<Option<ProviderConsent>> {
+    let c = load()?;
+    let some = |s: String| Some(s).filter(|s| !s.trim().is_empty());
+    Ok(c.provider_consent.then(|| ProviderConsent {
+        engine: c.engine,
+        model: some(c.model),
+        base_url: some(c.base_url),
+    }))
+}
+
 /// The configured engine name.
 pub fn engine_name() -> io::Result<String> {
     Ok(load()?.engine)
@@ -492,6 +522,44 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         assert!(!load_from(home.path()).unwrap().codex_consent);
         assert!(Config::parse("codex_consent = true").unwrap().codex_consent);
+    }
+
+    #[test]
+    fn the_settings_page_sets_everything_openrouter_needs_in_one_save() {
+        let home = tempfile::tempdir().unwrap();
+        change_settings_in(
+            home.path(),
+            &[
+                ("engine".into(), "compatible".into()),
+                ("base_url".into(), "https://openrouter.ai/api/v1".into()),
+                ("model".into(), "google/gemini-2.5-flash".into()),
+                ("provider_consent".into(), "true".into()),
+            ],
+        )
+        .unwrap();
+        let c = load_from(home.path()).unwrap();
+        assert_eq!(
+            (c.engine.as_str(), c.base_url.as_str(), c.model.as_str()),
+            (
+                "compatible",
+                "https://openrouter.ai/api/v1",
+                "google/gemini-2.5-flash"
+            )
+        );
+        assert!(c.provider_consent);
+        let page: serde_json::Value = serde_json::to_value(&c).unwrap();
+        assert_eq!(page["base_url"], "https://openrouter.ai/api/v1");
+    }
+
+    #[test]
+    fn a_key_based_engine_stays_off_until_the_user_consents() {
+        let c = Config::parse("engine = 'openai'\nmodel = 'gpt-x'").unwrap();
+        assert!(!c.provider_consent);
+        let c = Config::parse(
+            "provider_consent = true\nengine = 'compatible'\nbase_url = 'https://h/v1'",
+        )
+        .unwrap();
+        assert!(c.provider_consent && c.model.is_empty());
     }
 
     #[test]
@@ -697,6 +765,8 @@ mod tests {
             "diagnostics=1",
             "spoken_replies=1",
             "codex_consent='yes'",
+            "provider_consent='yes'",
+            "model=1",
             "codex_path=1",
             "daily_spend_cap_usd=1.5",
             "typo=true",

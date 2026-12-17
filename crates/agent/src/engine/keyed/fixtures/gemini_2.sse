@@ -1,0 +1,2 @@
+data: {"candidates":[{"content":{"role":"model","parts":[{"functionCall":{"name":"done","args":{"summary":"all set","success":true},"id":"gc3"}}]},"finishReason":"STOP","index":0}],"usageMetadata":{"promptTokenCount":1200,"cachedContentTokenCount":1000,"candidatesTokenCount":70,"thoughtsTokenCount":10,"totalTokenCount":1280}}
+

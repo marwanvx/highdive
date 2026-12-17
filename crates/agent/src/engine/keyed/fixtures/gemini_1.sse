@@ -1,0 +1,4 @@
+data: {"candidates":[{"content":{"role":"model","parts":[{"text":"Moving."},{"functionCall":{"name":"move","args":{"at":{"x":100,"y":60}},"id":"gc1"},"thoughtSignature":"sig-a"}]},"index":0}],"modelVersion":"gemini-3.8-flash"}
+
+data: {"candidates":[{"content":{"role":"model","parts":[{"functionCall":{"name":"screenshot","args":{}}}]},"finishReason":"STOP","index":0}],"usageMetadata":{"promptTokenCount":1200,"cachedContentTokenCount":1000,"candidatesTokenCount":70,"thoughtsTokenCount":10,"totalTokenCount":1280}}
+

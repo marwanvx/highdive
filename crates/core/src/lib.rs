@@ -12,9 +12,10 @@ pub mod capture_stats;
 mod doctor;
 #[cfg(target_os = "linux")]
 pub use config::{
-    Approvals, Diagnostics, POINTER_SPEEDS, Speed, VoiceSettings, approvals, change_settings,
-    change_subtitle_style, codex_consent, daily_spend_cap_cents, double_escape, engine_name,
-    pointer_glide, settings_json, speed, subtitle_style, teach_me, tiers, voice_settings,
+    Approvals, Diagnostics, POINTER_SPEEDS, ProviderConsent, Speed, VoiceSettings, approvals,
+    change_settings, change_subtitle_style, codex_consent, daily_spend_cap_cents, double_escape,
+    engine_name, pointer_glide, provider_consent, settings_json, speed, subtitle_style, teach_me,
+    tiers, voice_settings,
 };
 #[cfg(target_os = "linux")]
 pub use doctor::doctor;

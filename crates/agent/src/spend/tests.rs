@@ -20,6 +20,7 @@ fn cost_is_exact_in_every_token_kind() {
         input: 1_000_000,
         cached_input: 2_000_000,
         output: 1_000_000,
+        ..Tokens::default()
     };
     m.record(&LUNA(), used, 1).unwrap();
     assert_eq!(m.today().nano_usd, 100_000_000 + 20_000_000 + 500_000_000);

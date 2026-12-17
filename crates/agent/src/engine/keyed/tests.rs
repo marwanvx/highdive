@@ -1,0 +1,912 @@
+use super::*;
+use crate::{
+    agent::{Agent, Outcome},
+    engine::{Input, ToolResult},
+    fake,
+    image::Image,
+    spend::{Meter, Spend},
+    tools::{ToolSpec, catalogue, parse},
+};
+use highdive_core::action::InputEvent;
+use std::{
+    collections::VecDeque,
+    time::{Duration, Instant},
+};
+
+const SECRET: &str = "sk-test-key-123";
+
+/// The calls in the first fixture round: a move, then a screenshot.
+const MOVE: &str = r#"{"at":{"x":100,"y":60}}"#;
+
+struct Provider1 {
+    engine: &'static str,
+    rounds: [&'static str; 2],
+    ids: [&'static str; 2],
+    /// A line only the second call's start carries: the replay holds there until the first call ran.
+    second: &'static str,
+    /// The line where the turn completes; cutting the stream before it must be an error.
+    end: &'static str,
+    /// Where the key travels.
+    header: (&'static str, String),
+    url: &'static str,
+}
+
+fn providers() -> Vec<Provider1> {
+    vec![
+        Provider1 {
+            engine: "openai",
+            rounds: [
+                include_str!("fixtures/openai_1.sse"),
+                include_str!("fixtures/openai_2.sse"),
+            ],
+            ids: ["call_1", "call_2"],
+            second: r#""call_id":"call_2""#,
+            end: "response.completed",
+            header: ("authorization", format!("Bearer {SECRET}")),
+            url: "https://api.openai.com/v1/responses",
+        },
+        Provider1 {
+            engine: "anthropic",
+            rounds: [
+                include_str!("fixtures/anthropic_1.sse"),
+                include_str!("fixtures/anthropic_2.sse"),
+            ],
+            ids: ["toolu_1", "toolu_2"],
+            second: "toolu_2",
+            end: r#""message_stop""#,
+            header: ("x-api-key", SECRET.into()),
+            url: "https://api.anthropic.com/v1/messages",
+        },
+        Provider1 {
+            engine: "gemini",
+            rounds: [
+                include_str!("fixtures/gemini_1.sse"),
+                include_str!("fixtures/gemini_2.sse"),
+            ],
+            ids: ["gc1", "gemini-call-1"],
+            second: r#""name":"screenshot""#,
+            end: "finishReason",
+            header: ("x-goog-api-key", SECRET.into()),
+            url: "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:streamGenerateContent?alt=sse",
+        },
+        Provider1 {
+            engine: "compatible",
+            rounds: [
+                include_str!("fixtures/compat_1.sse"),
+                include_str!("fixtures/compat_2.sse"),
+            ],
+            ids: ["call_1", "call_2"],
+            second: r#""id":"call_2""#,
+            end: r#""finish_reason":"tool_calls""#,
+            header: ("authorization", format!("Bearer {SECRET}")),
+            url: "https://llm.example/v1/chat/completions",
+        },
+    ]
+}
+
+struct Hold {
+    marker: &'static str,
+    events: Arc<Mutex<Vec<InputEvent>>>,
+}
+
+/// Address, headers and body of one request.
+type Sent = (String, Vec<(String, String)>, Value);
+
+/// Plays recorded event streams and remembers what was sent.
+#[derive(Default)]
+struct Replay {
+    rounds: Mutex<VecDeque<String>>,
+    sent: Mutex<Vec<Sent>>,
+    hold: Option<Hold>,
+}
+
+impl Replay {
+    fn new(rounds: impl IntoIterator<Item = String>) -> Arc<Self> {
+        Arc::new(Self {
+            rounds: Mutex::new(rounds.into_iter().collect()),
+            ..Self::default()
+        })
+    }
+
+    fn bodies(&self) -> Vec<Value> {
+        self.sent
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|s| s.2.clone())
+            .collect()
+    }
+}
+
+impl Post for Replay {
+    fn post(&self, r: &Request, data: &mut dyn FnMut(&str) -> io::Result<()>) -> io::Result<()> {
+        let headers = r
+            .headers
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.clone()))
+            .collect();
+        self.sent
+            .lock()
+            .unwrap()
+            .push((r.url.clone(), headers, r.body.clone()));
+        let text = self
+            .rounds
+            .lock()
+            .unwrap()
+            .pop_front()
+            .expect("a recorded round");
+        for line in text.lines() {
+            let Some(payload) = line.strip_prefix("data:") else {
+                continue;
+            };
+            if let Some(hold) = self.hold.as_ref().filter(|h| payload.contains(h.marker)) {
+                let until = Instant::now() + Duration::from_secs(2);
+                while hold.events.lock().unwrap().is_empty() {
+                    if Instant::now() > until {
+                        return Err(io::Error::other(
+                            "no action started while the model was still writing",
+                        ));
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }
+            data(payload.trim_start())?;
+        }
+        Ok(())
+    }
+}
+
+fn consent(engine: &str) -> ProviderConsent {
+    ProviderConsent {
+        engine: engine.into(),
+        model: None,
+        base_url: (engine == "compatible").then(|| "https://llm.example/v1".into()),
+    }
+}
+
+fn keyed(p: &Provider1, http: Arc<Replay>) -> Keyed {
+    let model = (p.engine == "compatible").then(|| "local-model".to_owned());
+    let consent = ProviderConsent {
+        model,
+        ..consent(p.engine)
+    };
+    Keyed::with_transport(&consent, Key::new(SECRET), "Use the tools.", http).unwrap()
+}
+
+/// One streamed round, collected.
+async fn stream(engine: &mut Keyed, input: Input) -> io::Result<Vec<Chunk>> {
+    let (tx, mut rx) = mpsc::channel(64);
+    let mut chunks = vec![];
+    let (sent, ()) = tokio::join!(engine.stream(catalogue(), input, tx), async {
+        while let Some(c) = rx.recv().await {
+            chunks.push(c);
+        }
+    });
+    sent.map(|()| chunks)
+}
+
+fn start(index: usize, id: &str, name: &str) -> Chunk {
+    Chunk::Start {
+        index,
+        id: id.into(),
+        name: name.into(),
+    }
+}
+
+/// The text of each call's argument fragments, in call order.
+fn args(chunks: &[Chunk]) -> Vec<String> {
+    let mut all = vec![String::new(); 3];
+    for c in chunks {
+        if let Chunk::Args { index, fragment } = c {
+            all[*index].push_str(fragment);
+        }
+    }
+    all.retain(|a| !a.is_empty());
+    all
+}
+
+fn result(id: &str, image: Option<Image>) -> ToolResult {
+    ToolResult {
+        id: id.into(),
+        ok: true,
+        text: "done it".into(),
+        image,
+    }
+}
+
+fn frame(blue: u8) -> Image {
+    Image {
+        width: 2,
+        height: 2,
+        bgr: [blue, 0, 255].repeat(4),
+    }
+}
+
+fn png_marker() -> &'static str {
+    // Every PNG starts with these bytes, which is this in base64.
+    "iVBORw0KGgo"
+}
+
+#[tokio::test]
+async fn every_provider_streams_its_calls_and_replays_the_conversation() {
+    for p in providers() {
+        let rounds = [p.rounds[0], p.rounds[1], p.rounds[1], p.rounds[1]];
+        let http = Replay::new(rounds.map(String::from));
+        let mut engine = keyed(&p, http.clone());
+        let name = p.engine;
+
+        // Round 1: two calls, the first one's arguments in pieces.
+        let chunks = stream(&mut engine, Input::Request("open youtube".into()))
+            .await
+            .unwrap();
+        assert_eq!(chunks[0], start(0, p.ids[0], "move"), "{name}");
+        assert!(chunks.contains(&start(1, p.ids[1], "screenshot")), "{name}");
+        let pieces = chunks
+            .iter()
+            .filter(|c| matches!(c, Chunk::Args { index: 0, .. }))
+            .count();
+        assert!(pieces >= 1, "{name}");
+        assert_eq!(args(&chunks), [MOVE, "{}"], "{name}");
+        assert_eq!(
+            engine.take_usage(),
+            Tokens {
+                input: 200,
+                cached_input: 1000,
+                output: 80,
+                // OpenRouter's cost in credits (1 credit = 1 USD), as nano-USD.
+                reported_nano_usd: (name == "compatible").then_some(2_100_000),
+            },
+            "{name}"
+        );
+        assert_eq!(
+            engine.take_usage(),
+            Tokens::default(),
+            "{name}: usage is taken once"
+        );
+
+        // What went out: where, with the key in its header only, the whole catalogue, the request.
+        {
+            let sent = http.sent.lock().unwrap();
+            let (url, headers, body) = &sent[0];
+            assert_eq!(url, p.url, "{name}");
+            assert!(
+                headers.contains(&(p.header.0.to_owned(), p.header.1.clone())),
+                "{name}"
+            );
+            assert!(
+                !body.to_string().contains(SECRET),
+                "{name}: the key is never in the body"
+            );
+            assert!(body.to_string().contains("open youtube"), "{name}");
+            let tools = body["tools"].to_string();
+            for t in catalogue() {
+                assert!(
+                    tools.contains(&format!("\"{}\"", t.name)),
+                    "{name} lacks {}",
+                    t.name
+                );
+            }
+        }
+
+        // Round 2: results with the first frame. The request replays the model's own turn.
+        let results = vec![result(p.ids[0], None), result(p.ids[1], Some(frame(10)))];
+        let chunks = stream(&mut engine, Input::Results(results)).await.unwrap();
+        let last = chunks_id(&chunks).to_owned();
+        assert_eq!(chunks[0], start(0, &last, "done"), "{name}");
+        let second = http.bodies()[1].to_string();
+        assert_eq!(second.matches(png_marker()).count(), 1, "{name}");
+        for id in p.ids {
+            assert!(
+                second.contains(id) || p.engine == "gemini",
+                "{name} lost {id}"
+            );
+        }
+        for (engine_name, kept) in [
+            ("openai", "gAAAA-opaque"),
+            ("anthropic", "Moving the pointer."),
+            ("gemini", "sig-a"),
+            ("compatible", "tool_calls"),
+        ] {
+            assert_eq!(
+                second.contains(kept),
+                engine_name == name,
+                "{name} replays {kept}"
+            );
+        }
+
+        // Round 3: only the newest frame is still in the conversation.
+        stream(
+            &mut engine,
+            Input::Results(vec![result(&last, Some(frame(200)))]),
+        )
+        .await
+        .unwrap();
+        let third = http.bodies()[2].to_string();
+        assert_eq!(
+            third.matches(png_marker()).count(),
+            1,
+            "{name}: older frames are dropped"
+        );
+
+        // A new request after a turn that ended on a call (done, ask_user): the call is answered first.
+        stream(&mut engine, Input::Request("again".into()))
+            .await
+            .unwrap();
+        let fourth = http.bodies()[3].to_string();
+        assert!(fourth.contains("again"), "{name}");
+        assert!(
+            fourth.matches(&last).count() >= 2,
+            "{name}: {last} unanswered"
+        );
+    }
+}
+
+fn chunks_id(chunks: &[Chunk]) -> &str {
+    match &chunks[0] {
+        Chunk::Start { id, .. } => id,
+        _ => "",
+    }
+}
+
+#[test]
+fn provider_specific_requests_follow_the_vendor_formats() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let run = |p: &Provider1| {
+        let http = Replay::new([p.rounds[0].into(), p.rounds[1].into()]);
+        let mut engine = keyed(p, http.clone());
+        rt.block_on(async {
+            stream(&mut engine, Input::Request("hi".into()))
+                .await
+                .unwrap();
+            let results = vec![result(p.ids[0], None), result(p.ids[1], Some(frame(1)))];
+            stream(&mut engine, Input::Results(results)).await.unwrap();
+        });
+        http.bodies()
+    };
+    let all = providers();
+
+    // OpenAI: stateless, the frame inside the function output.
+    let b = run(&all[0]);
+    assert_eq!(b[0]["store"], false);
+    assert_eq!(b[0]["stream"], true);
+    assert_eq!(b[0]["model"], "gpt-6.2-sol");
+    let out = b[1]["input"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["call_id"] == "call_2" && i["type"] == "function_call_output")
+        .unwrap();
+    assert_eq!(out["output"][1]["type"], "input_image");
+    assert!(
+        out["output"][1]["image_url"]
+            .as_str()
+            .unwrap()
+            .starts_with("data:image/png;base64,")
+    );
+
+    // Anthropic: tool_use input is the parsed object; the frame is inside the tool_result.
+    let b = run(&all[1]);
+    let msgs = b[1]["messages"].as_array().unwrap();
+    assert_eq!(
+        msgs[1]["content"][1]["input"],
+        serde_json::from_str::<Value>(MOVE).unwrap()
+    );
+    assert_eq!(
+        msgs[2]["content"][1]["content"][1]["source"]["media_type"],
+        "image/png"
+    );
+    assert_eq!(msgs[2]["content"][0]["tool_use_id"], "toolu_1");
+
+    // Gemini: the signed part goes back as it came; a made-up id is not sent; the frame is nested.
+    let b = run(&all[2]);
+    assert_eq!(b[1]["contents"][1]["parts"][1]["thoughtSignature"], "sig-a");
+    let responses = &b[1]["contents"][2]["parts"];
+    assert_eq!(responses[0]["functionResponse"]["id"], "gc1");
+    assert!(responses[1]["functionResponse"].get("id").is_none());
+    assert_eq!(responses[1]["functionResponse"]["name"], "screenshot");
+    assert_eq!(
+        responses[1]["functionResponse"]["parts"][0]["inlineData"]["mimeType"],
+        "image/png"
+    );
+
+    // Compatible: tool messages are text; the frame follows as a user message.
+    let b = run(&all[3]);
+    let msgs = b[1]["messages"].as_array().unwrap();
+    assert_eq!(b[1]["model"], "local-model");
+    assert_eq!(msgs[2]["tool_calls"][0]["function"]["arguments"], MOVE);
+    assert_eq!(msgs[3]["role"], "tool");
+    assert_eq!(msgs[5]["content"][1]["type"], "image_url");
+}
+
+#[tokio::test]
+async fn a_stream_cut_before_the_turn_is_complete_is_an_error_and_never_finishes_a_call() {
+    for p in providers() {
+        let cut: String = p.rounds[0]
+            .lines()
+            .take_while(|l| !l.contains(p.end))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let mut engine = keyed(&p, Replay::new([cut]));
+        let err = stream(&mut engine, Input::Request("go".into()))
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::UnexpectedEof, "{}", p.engine);
+        assert!(!err.to_string().contains(SECRET));
+    }
+}
+
+#[tokio::test]
+async fn through_the_agent_the_first_action_starts_before_the_second_call_arrives() {
+    for p in providers() {
+        let (tools, shared) = fake::tools(true);
+        let http = Arc::new(Replay {
+            rounds: Mutex::new([p.rounds[0], p.rounds[1]].map(String::from).into()),
+            hold: Some(Hold {
+                marker: p.second,
+                events: shared.events.clone(),
+            }),
+            ..Replay::default()
+        });
+        let mut tools = tools;
+        assert!(tools.run("s", parse("screenshot", "{}").unwrap()).await.ok);
+        let mut agent = Agent::new(keyed(&p, http.clone()), tools);
+        let outcome = agent.run("go").await.unwrap();
+        assert_eq!(
+            outcome,
+            Outcome::Done {
+                summary: "all set".into(),
+                success: true
+            },
+            "{}",
+            p.engine
+        );
+        assert_eq!(
+            shared.events.lock().unwrap().len(),
+            1,
+            "{}: the move ran once",
+            p.engine
+        );
+        // The second round carries the fresh frame the loop attached to the last result.
+        assert_eq!(
+            http.bodies()[1].to_string().matches(png_marker()).count(),
+            1,
+            "{}",
+            p.engine
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_priced_model_is_billed_by_table_and_an_endpoint_by_the_cost_it_reports() {
+    let all = providers();
+    let day = 20_000;
+    // gpt-6.2-sol: 200 in, 1000 cached, 80 out at table rates, twice. OpenRouter: 0.0021 + 0.0004 credits.
+    let table = 2 * (200 * 2_000 + 1_000 * 100 + 80 * 10_000);
+    for (p, want) in [(&all[0], table), (&all[3], 2_500_000)] {
+        let (mut tools, _) = fake::tools(true);
+        assert!(tools.run("s", parse("screenshot", "{}").unwrap()).await.ok);
+        let http = Replay::new([p.rounds[0].into(), p.rounds[1].into()]);
+        let spend = Spend::new(Meter::open(None, 100_000, day).unwrap());
+        let mut agent = Agent::new(keyed(p, http.clone()), tools).with_spend(spend.clone());
+        let outcome = agent.run("go").await.unwrap();
+        assert!(matches!(outcome, Outcome::Done { .. }), "{}", p.engine);
+        assert_eq!(spend.today().nano_usd, want, "{}", p.engine);
+    }
+}
+
+#[tokio::test]
+async fn an_endpoint_that_reports_no_cost_stops_the_task_after_one_round() {
+    let p = &providers()[3];
+    let (mut tools, _) = fake::tools(true);
+    assert!(tools.run("s", parse("screenshot", "{}").unwrap()).await.ok);
+    let rounds = p.rounds.map(|r| {
+        r.replace("\"cost\":0.0021,", "")
+            .replace("\"cost\":0.0004,", "")
+    });
+    let http = Replay::new(rounds);
+    let spend = Spend::new(Meter::open(None, 100_000, 20_000).unwrap());
+    let mut agent = Agent::new(keyed(p, http.clone()), tools).with_spend(spend);
+    let err = agent.run("go").await.unwrap_err();
+    assert!(err.to_string().contains("reported no cost"), "{err}");
+    assert_eq!(http.bodies().len(), 1, "no second request without a cost");
+}
+
+#[tokio::test]
+async fn a_cap_of_zero_sends_nothing_to_a_reporting_endpoint() {
+    let p = &providers()[3];
+    let (tools, _) = fake::tools(true);
+    let http = Replay::new([]);
+    let spend = Spend::new(Meter::open(None, 0, 20_000).unwrap());
+    let mut agent = Agent::new(keyed(p, http.clone()), tools).with_spend(spend);
+    assert!(matches!(
+        agent.run("go").await.unwrap(),
+        Outcome::Refused(_)
+    ));
+    assert!(http.bodies().is_empty());
+}
+
+/// What the owner sets for OpenRouter: engine, base_url, a model id and a key.
+#[tokio::test]
+async fn openrouter_gets_the_chat_request_with_the_key_the_model_and_the_frame() {
+    let all = providers();
+    let p = &all[3];
+    let model = "google/gemini-2.5-flash:free";
+    let consent = ProviderConsent {
+        engine: "compatible".into(),
+        model: Some(model.into()),
+        base_url: Some("https://openrouter.ai/api/v1".into()),
+    };
+    let http = Replay::new([p.rounds[0].into(), p.rounds[1].into()]);
+    let mut engine = Keyed::with_transport(
+        &consent,
+        Key::new("sk-or-v1-abc"),
+        "Use the tools.",
+        http.clone(),
+    )
+    .unwrap();
+    stream(&mut engine, Input::Request("open youtube".into()))
+        .await
+        .unwrap();
+    let results = vec![result(p.ids[0], None), result(p.ids[1], Some(frame(1)))];
+    stream(&mut engine, Input::Results(results)).await.unwrap();
+
+    let sent = http.sent.lock().unwrap();
+    let (url, headers, body) = &sent[1];
+    assert_eq!(url, "https://openrouter.ai/api/v1/chat/completions");
+    assert_eq!(
+        headers,
+        &[("authorization".to_owned(), "Bearer sk-or-v1-abc".to_owned())]
+    );
+    assert_eq!(body["model"], model);
+    assert_eq!(body["stream"], true);
+    assert!(body["tools"].as_array().unwrap().len() >= catalogue().len());
+    let frame = body["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find_map(|m| {
+            m["content"]
+                .as_array()?
+                .iter()
+                .find(|c| c["type"] == "image_url")
+        })
+        .expect("the frame is sent as an image");
+    assert!(
+        frame["image_url"]["url"]
+            .as_str()
+            .unwrap()
+            .starts_with("data:image/png;base64,")
+    );
+}
+
+#[tokio::test]
+async fn a_model_that_answers_in_plain_text_gives_the_user_that_reply() {
+    let say = r#"data: {"choices":[{"index":0,"delta":{"role":"assistant","content":"Yes, I "},"finish_reason":null}]}
+
+data: {"choices":[{"index":0,"delta":{"content":"can hear you."},"finish_reason":null}]}
+
+data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}
+
+data: {"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":5,"cost":0.0001}}
+
+data: [DONE]
+"#;
+    let (tools, _) = fake::tools(true);
+    let http = Replay::new([say.to_owned()]);
+    let mut agent = Agent::new(keyed(&providers()[3], http), tools);
+    assert_eq!(
+        agent.run("do you hear me?").await.unwrap(),
+        Outcome::Said("Yes, I can hear you.".into())
+    );
+}
+
+#[test]
+fn a_saved_key_wins_over_the_environment_and_a_missing_one_is_none() {
+    let p = Provider::Compatible;
+    let saved = Key::read_with(p, |name| {
+        assert_eq!(
+            name, "compatible",
+            "the settings page saves under the engine name"
+        );
+        Ok(Some(" sk-or-saved\n".into()))
+    });
+    assert_eq!(saved.unwrap().reveal(), "sk-or-saved");
+    assert!(Key::read_with(p, |_| Ok(None)).is_none() || std::env::var(p.env_key()).is_ok());
+    assert!(
+        Key::read_with(p, |_| Err(io::Error::other("no keyring"))).is_none()
+            || std::env::var(p.env_key()).is_ok()
+    );
+}
+
+#[test]
+fn the_settings_page_offers_exactly_the_engines_that_exist() {
+    let page = include_str!("../../../../ui/SettingsPage.qml");
+    for p in [
+        Provider::OpenAi,
+        Provider::Anthropic,
+        Provider::Gemini,
+        Provider::Compatible,
+    ] {
+        assert!(
+            page.contains(&format!("[\"{}\",", p.engine())),
+            "{}",
+            p.engine()
+        );
+        assert!(Provider::parse(p.engine()).is_some());
+    }
+    assert!(
+        !page.contains("[\"claude\","),
+        "engine is anthropic, not claude"
+    );
+}
+
+#[test]
+fn a_provider_needs_its_key_a_known_engine_and_a_sane_model() {
+    let http: Arc<dyn Post> = Replay::new([]);
+    let build = |c: &ProviderConsent, key| Keyed::with_transport(c, key, "x", http.clone());
+    for engine in ["openai", "anthropic", "gemini"] {
+        let err = build(&consent(engine), None).err().unwrap();
+        assert!(err.to_string().contains("no API key"), "{engine}");
+    }
+    assert!(build(&consent("codex"), Key::new("k")).is_err());
+    let model = |m: &str| ProviderConsent {
+        model: Some(m.into()),
+        ..consent("gemini")
+    };
+    for bad in ["../x", "m?key=1", "a b", ""] {
+        assert!(build(&model(bad), Key::new("k")).is_err(), "{bad:?}");
+    }
+    assert!(build(&model("gemini-3.8-flash"), Key::new("k")).is_ok());
+    assert!(build(&model("gemini/x"), Key::new("k")).is_err());
+    // A compatible endpoint has no default model, needs an address and may go without a key.
+    let compat = |model: Option<&str>, base: Option<&str>| ProviderConsent {
+        engine: "compatible".into(),
+        model: model.map(Into::into),
+        base_url: base.map(Into::into),
+    };
+    assert!(build(&compat(None, Some("https://h/v1")), None).is_err());
+    assert!(build(&compat(Some("m"), None), None).is_err());
+    assert!(build(&compat(Some("m"), Some("http://localhost:11434/v1")), None).is_ok());
+}
+
+#[test]
+fn a_key_never_shows_in_debug_output_or_errors() {
+    let key = Key::new(format!("  {SECRET}\n")).unwrap();
+    assert_eq!(key.reveal(), SECRET);
+    assert!(!format!("{key:?}").contains(SECRET));
+    assert!(Key::new(" \n").is_none());
+    let request = Request {
+        url: "https://x".into(),
+        headers: vec![("authorization", format!("Bearer {SECRET}"))],
+        body: Value::Null,
+    };
+    assert!(!format!("{request:?}").contains(SECRET));
+}
+
+#[test]
+fn the_provider_message_comes_through_and_a_bad_key_is_permission_denied() {
+    let e = http::answer(
+        401,
+        r#"{"error":{"message":"Incorrect API key provided","type":"invalid_request_error"}}"#,
+    );
+    assert_eq!(e.kind(), io::ErrorKind::PermissionDenied);
+    assert!(e.to_string().contains("401") && e.to_string().contains("Incorrect API key"));
+    let e = http::answer(429, "slow down");
+    assert_eq!(e.kind(), io::ErrorKind::Other);
+    assert!(e.to_string().contains("slow down"));
+}
+
+#[test]
+fn only_the_catalogue_is_offered_and_nothing_is_sent_until_a_round_starts() {
+    let http = Replay::new([]);
+    let p = &providers()[0];
+    let _engine = keyed(p, http.clone());
+    assert!(
+        http.sent.lock().unwrap().is_empty(),
+        "building an engine sends nothing"
+    );
+    let names: Vec<&str> = catalogue().iter().map(|t: &ToolSpec| t.name).collect();
+    for banned in ["bash", "shell", "apply_patch", "web_search"] {
+        assert!(!names.contains(&banned));
+    }
+}
+
+/// The top-level fields of each provider's request, and nothing else.
+fn allowed_fields(engine: &str) -> &'static [&'static str] {
+    match engine {
+        "openai" => &["input", "instructions", "model", "store", "stream", "tools"],
+        "anthropic" => &[
+            "max_tokens",
+            "messages",
+            "model",
+            "stream",
+            "system",
+            "tools",
+        ],
+        "gemini" => &["contents", "systemInstruction", "tools"],
+        _ => &["messages", "model", "stream", "stream_options", "tools"],
+    }
+}
+
+/// Every image in a request, as base64.
+fn images(v: &Value, found: &mut Vec<String>) {
+    match v {
+        Value::String(s) if s.starts_with("data:image/") || s.starts_with(png_marker()) => {
+            found.push(base64(s).to_owned());
+        }
+        Value::Array(items) => items.iter().for_each(|i| images(i, found)),
+        Value::Object(map) => map.values().for_each(|i| images(i, found)),
+        _ => {}
+    }
+}
+
+async fn local_tools() -> (crate::run::Tools<fake::Fake>, fake::Shared) {
+    let (mut tools, shared) = fake::tools(true);
+    // Looking at the screen is local: it must not send anything.
+    assert!(tools.run("s", parse("screenshot", "{}").unwrap()).await.ok);
+    (tools, shared)
+}
+
+#[tokio::test]
+async fn nothing_leaves_before_a_request_is_sent_and_then_only_the_allowed_fields() {
+    for p in providers() {
+        let (tools, shared) = local_tools().await;
+        *shared.field.lock().unwrap() = Some("hunter2 private draft".into());
+        *shared.under.lock().unwrap() = Some("text on the screen".into());
+        let http = Replay::new([p.rounds[0].into(), p.rounds[1].into()]);
+        let mut agent = Agent::new(keyed(&p, http.clone()), tools);
+        assert_eq!(
+            http.sent.lock().unwrap().len(),
+            0,
+            "{}: before the request",
+            p.engine
+        );
+        agent.run("go").await.unwrap();
+
+        let first = &http.bodies()[0];
+        let mut fields: Vec<_> = first
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        fields.sort_unstable();
+        assert_eq!(fields, allowed_fields(p.engine), "{}", p.engine);
+        let text = first.to_string();
+        // The model has not asked to see anything yet: no frame, and none of the local state.
+        assert!(!text.contains(png_marker()), "{}", p.engine);
+        for local in ["hunter2", "text on the screen"] {
+            assert!(!text.contains(local), "{} leaked {local}", p.engine);
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_reached_cap_sends_zero_bytes() {
+    let p = &providers()[0];
+    let (tools, _) = local_tools().await;
+    let http = Replay::new([]);
+    // A cap of 0 allows no paid request.
+    let spend = Spend::new(Meter::open(None, 0, 20_000).unwrap());
+    let mut agent = Agent::new(keyed(p, http.clone()), tools).with_spend(spend);
+    assert!(matches!(
+        agent.run("go").await.unwrap(),
+        Outcome::Refused(_)
+    ));
+    assert!(http.sent.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn every_image_sent_is_the_frame_the_desktop_produced() {
+    for p in providers() {
+        let (tools, _) = local_tools().await;
+        let http = Replay::new([p.rounds[0].into(), p.rounds[1].into()]);
+        let mut agent = Agent::new(keyed(&p, http.clone()), tools);
+        agent.run("go").await.unwrap();
+        let frame = agent.tools.frame().await.unwrap();
+        let png = Png {
+            mime: "image/png",
+            bytes: frame.to_png().unwrap(),
+        }
+        .data_url();
+        let mut sent = vec![];
+        http.bodies().iter().for_each(|b| images(b, &mut sent));
+        assert!(!sent.is_empty(), "{}: the loop attaches a frame", p.engine);
+        assert!(
+            sent.iter().all(|s| s == base64(&png)),
+            "{}: not the desktop's frame",
+            p.engine
+        );
+    }
+}
+
+#[test]
+fn every_key_based_provider_has_a_retention_row_and_openai_opts_out_of_storage() {
+    let privacy = include_str!("../../../../../docs/PRIVACY.md");
+    for row in [
+        "| [OpenAI API]",
+        "| [Claude API]",
+        "| [Gemini API]",
+        "| OpenAI-compatible endpoint",
+    ] {
+        assert!(privacy.contains(row), "docs/PRIVACY.md lacks {row}");
+    }
+    assert!(privacy.contains("store=false"));
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let p = &providers()[0];
+    let http = Replay::new([p.rounds[0].into()]);
+    let mut engine = keyed(p, http.clone());
+    rt.block_on(stream(&mut engine, Input::Request("hi".into())))
+        .unwrap();
+    assert_eq!(http.bodies()[0]["store"], false);
+}
+
+#[test]
+fn each_provider_can_check_a_fresh_key_without_sending_or_logging_it() {
+    let unchanged = Key::new(SECRET).unwrap();
+    let replaced = Key::new("sk-new-key").unwrap();
+    for provider in providers() {
+        let engine = keyed(&provider, Replay::new(std::iter::empty()));
+        assert!(engine.matches_key(Some(&unchanged)), "{}", provider.engine);
+        assert!(!engine.matches_key(Some(&replaced)), "{}", provider.engine);
+        assert!(!engine.matches_key(None), "{}", provider.engine);
+    }
+
+    let no_key_consent = ProviderConsent {
+        engine: "compatible".into(),
+        model: Some("local-model".into()),
+        base_url: Some("http://localhost:11434/v1".into()),
+    };
+    let engine = Keyed::with_transport(
+        &no_key_consent,
+        None,
+        "Use the tools.",
+        Replay::new(std::iter::empty()),
+    )
+    .unwrap();
+    assert!(engine.matches_key(None));
+    assert!(!engine.matches_key(Some(&unchanged)));
+}
+
+/// `HIGHDIVE_LIVE_KEYS=1 cargo test -p highdive-agent --lib live_keys -- --ignored`: one tiny real request
+/// for each provider whose key is stored or in the environment (a compatible endpoint also needs
+/// HIGHDIVE_LIVE_BASE_URL and HIGHDIVE_LIVE_MODEL). It costs a few cents and sends no screenshot.
+#[tokio::test]
+#[ignore = "sends a real request with the owner's key"]
+async fn live_keys_call_a_catalogue_tool() {
+    assert!(
+        std::env::var_os("HIGHDIVE_LIVE_KEYS").is_some(),
+        "set HIGHDIVE_LIVE_KEYS=1"
+    );
+    let env = |name| std::env::var(name).ok();
+    let mut tried = 0;
+    for provider in [
+        Provider::OpenAi,
+        Provider::Anthropic,
+        Provider::Gemini,
+        Provider::Compatible,
+    ] {
+        let consent = ProviderConsent {
+            engine: provider.engine().into(),
+            model: env("HIGHDIVE_LIVE_MODEL").filter(|_| provider == Provider::Compatible),
+            base_url: env("HIGHDIVE_LIVE_BASE_URL").filter(|_| provider == Provider::Compatible),
+        };
+        let key = Key::read(provider);
+        if key.is_none() || (provider == Provider::Compatible && consent.base_url.is_none()) {
+            continue;
+        }
+        tried += 1;
+        let mut engine = Keyed::new(&consent, key, "Use the tools.").unwrap();
+        let ask = "Call the done tool with summary ok and success true.";
+        let chunks = stream(&mut engine, Input::Request(ask.into()))
+            .await
+            .unwrap();
+        let named = |c: &Chunk| matches!(c, Chunk::Start { name, .. } if name == "done");
+        assert!(chunks.iter().any(named), "{provider:?} did not call done");
+    }
+    assert!(tried > 0, "no key found");
+}

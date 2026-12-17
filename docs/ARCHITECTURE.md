@@ -49,7 +49,7 @@ call. `elements` lists the focused window's controls by number; `click`, `move`,
 | cpal | 0.18.2 | Capture default microphone audio | PipeWire directly |
 | earshot | 2.0.0 | Detect speech boundaries on 16 kHz frames | WebRTC VAD |
 | hound | 3.5.1 | Read PCM WAV fixtures | wav_io |
-| ureq | 3.6.0 | Blocking HTTPS download of model files with Range resume (no gzip, so offsets stay byte-exact) | reqwest, curl subprocess |
+| ureq | 3.6.0 | Blocking HTTPS download of model files with Range resume (no gzip, so offsets stay byte-exact); the key-based engines' streamed requests (read on a blocking thread, no second HTTP stack) | reqwest, curl subprocess |
 | rustls | 0.23.49 | TLS for ureq with the ring provider, avoiding aws-lc-rs and its C++ build | native-tls, aws-lc-rs |
 | sha2 | 0.11.3 | Check each downloaded model file against its pinned SHA-256 | Hand-written hash |
 | libloading | 0.9.1 | Resolve the local Moonshine C ABI on demand | Link at build time |
@@ -78,6 +78,9 @@ talk_hotkey = "Super+Alt+Space" # non-empty, push-to-talk only
 type_hotkey = "Ctrl+Alt+Return" # non-empty: opens the text box from idle; also `highdive type`
 engine = "codex" # non-empty
 codex_consent = false # true lets highdive drive your signed-in Codex; nothing goes to it before
+provider_consent = false # true lets highdive send requests to the key-based engine in `engine`; nothing goes out before
+model = "" # key-based engines: the provider's model id; empty uses highdive's default
+base_url = "" # engine "compatible" only: https address up to but not including /chat/completions
 codex_path = "" # empty: PATH, ~/.local/bin, ~/.nvm/versions/node/*/bin, /usr/local/bin
 stop_hotkey = "Ctrl+Alt+Esc" # non-empty
 diagnostics = false
@@ -487,6 +490,33 @@ with the millisecond budgets in `crates/bench/src/budgets.rs`. More than 20%
 over budget fails the check. Separate clip medians keep the five no-action
 clips from masking a regression in the scroll command.
 
+## Task suite
+
+`highdive bench --tasks` runs 30 tasks, each in English and Arabic (web 12, files 5, settings 5, media 4,
+messaging 4), through the real tool layer and agent loop against local fixture apps. It re-runs itself under
+`xvfb-run` and `dbus-run-session` with `WAYLAND_DISPLAY` removed (`HIGHDIVE_BENCH_XVFB=1` marks that it did), so it
+never opens a portal session and never touches the user's windows. Flags: `--engine fake|openai|anthropic|gemini|compatible`
+(default `fake`), `--lang en|ar|both`, `--only <id part>`, `--json <file>`, `--list`, `--strict`. The Codex engine is
+not available here (task 1.6).
+
+A task is data in `crates/agent/src/suite/tasks.rs`: the request in both languages, the fixture layout (rows of
+entries, buttons and checkboxes) and what must hold at the end (text typed, boxes set, buttons pressed, buttons
+that must not be). One script, `suite/fixture.py`, draws every layout as a 1280x720 GTK3 window, or as a page in a
+throwaway Chrome (app mode) or Firefox (kiosk) profile when the task is a web one, and writes each event to a state
+file that the check reads. Approvals are all denied, so a Send-like click must not happen. xterm is not installed on
+the dev machine and no terminal fixture exists.
+
+The fake engine plays a plan derived from the same data (click the field, type, press), so it checks the harness, the
+fixtures and the scripted checks, not a model. CI requires every run to pass and rejects any skipped
+task. Exit code is non-zero for a failed task only with the fake engine, because a real model failing a task is a
+result, not a broken build. A task that cannot run (no browser, or the X server did not load the `ara` layout, so
+Arabic letters cannot be typed) is skipped. `--strict` turns a skip into a failure. The private Xvfb uses
+`-noreset` to retain the keymap when the last client disconnects. Real engines need a key (Secret
+Service or the env var) and cost money, so they obey the daily cap.
+
+`HIGHDIVE_BENCH_TRACE=1` prints each call and its answer; set to an existing folder it also saves each screenshot
+there. A fixture window must never be titled "Highdive ...": the X11 frame blanks those as the app's own windows.
+
 ## Action authorization
 
 Core owns one executor per trusted task. The voice router, debug wheel command
@@ -560,8 +590,12 @@ The first Codex turn includes image availability, a fixed reason on failure and 
 
 - `Transform::from_portal` maps a stream's logical rectangle and rotation to pixels. Portal
   metadata describes the monitor, never the focused window.
-- `filter::x11::snapshot` reads focus, stacking and geometry from a native X11 connection and
-  refuses shaped, 32-bit or unmapped focus windows. XWayland cannot see Wayland surfaces.
+- `X11::capture_for_model` checks the scene on both sides of the root read. On a managed desktop
+  `filter::x11::snapshot` checks keyboard focus against `_NET_ACTIVE_WINDOW`, clips frame extents to
+  actual ancestors and masks higher clients in `_NET_CLIENT_LIST_STACKING`. Tree stacking also covers
+  override-redirect windows and bare X servers. Shaped, 32-bit or unmapped focus windows are refused.
+  Managed windows and clients with a PID require a matching AT-SPI window. Bare clients without a PID
+  get geometry masks only. XWayland cannot see Wayland surfaces.
 - `filter::accessibility::add_masks` asks AT-SPI for password and notification extents and fails
   on a lost bus, a foreign sender, an unexpected role or a full result page.
 - `filter::gnome::Shell::snapshot` builds the GNOME Wayland `Scene` from our Shell extension
@@ -754,7 +788,11 @@ On the i7-2600 with Tesseract 5.5.0, five debug runs per fixture matched all thr
 
 ### Spend
 
-`spend::PRICES` is the per-provider price table (OpenAI, Anthropic, Google; each source URL and the 2026-12-16 reading date are in the comment above it; where a model has a dated or long-prompt tier the dearer rate is used). Money is integer nano-USD per token. Before each round `Agent` asks `Spend::admit` and afterwards records `Engine::take_usage`; the day's totals (UTC day, `paid_requests`, `plan_turns`, `nano_usd`) persist in `$XDG_STATE_HOME/highdive/spend.json`, and a damaged file is an error rather than a reset to zero. A paid request is refused when the day's spend has reached `daily_spend_cap_usd` (integer cents; 0 allows none), or when the model has no price row, so an OpenAI-compatible endpoint needs a row before it can be used with a cap. The refusal text says nothing was sent. Reflexes never pass through `Agent`, so they run at the cap. The ChatGPT plan through Codex is `Billing::Plan`: each turn is counted, no money is, and `Codex::plan_usage` reads the plan's usage windows (`account/rateLimits/read`: percent used, window length, reset time) where the app-server reports them.
+`spend::PRICES` is the per-provider price table (OpenAI, Anthropic, Google; each source URL and the 2026-12-16 reading date are in the comment above it; where a model has a dated or long-prompt tier the dearer rate is used). Money is integer nano-USD per token. Before each round `Agent` asks `Spend::admit` and afterwards records `Engine::take_usage`; the day's totals (UTC day, `paid_requests`, `plan_turns`, `nano_usd`) persist in `$XDG_STATE_HOME/highdive/spend.json`, and a damaged file is an error rather than a reset to zero. A paid request is refused when the day's spend has reached `daily_spend_cap_usd` (integer cents; 0 allows none), or when the model has no price row. An OpenAI-compatible endpoint (`engine = "compatible"`, for example OpenRouter) has no rows: it is `Billing::Reported`, billed by the `usage.cost` the endpoint streams for each request (credits = USD), and the task stops after a round whose endpoint reported none, since the cap cannot be enforced; a cap of 0 sends nothing. The refusal text says nothing was sent. Reflexes never pass through `Agent`, so they run at the cap. The ChatGPT plan through Codex is `Billing::Plan`: each turn is counted, no money is, and `Codex::plan_usage` reads the plan's usage windows (`account/rateLimits/read`: percent used, window length, reset time) where the app-server reports them.
+
+### Key-based engines
+
+`engine::keyed::Keyed` is one `Engine` over four providers, chosen by `engine` in config.toml: `openai` (Responses API, `store: false`, function tools, `input_image` inside the function output), `anthropic` (Messages, `tool_use`, images inside `tool_result`), `gemini` (`streamGenerateContent?alt=sse`, `functionDeclarations` as `parametersJsonSchema`, frame nested in `functionResponse`) and `compatible` (chat completions at `base_url`; the frame follows the tool messages as a user message, and plain http is refused except to localhost, because the key travels in a header). Default models are the ids of the price table (`gpt-6.2-sol`, `claude-sonnet-5-5`, `gemini-3.8-flash`); `compatible` has none, so set `model`; it is billed by the cost the endpoint reports (OpenRouter's `usage.cost`), so a cap above 0 is required. A turn the model answers in plain text, with no `done`, ends as `Outcome::Said` with that text (`Engine::take_text`). The conversation is provider-neutral and rendered into each provider's request every round; only the newest screenshot stays in it, a task that ended on `done` or `ask_user` has its open calls answered before the next request, and the provider's own opaque items (OpenAI reasoning items with `encrypted_content`, Gemini signed parts) go back untouched, which stateless mode needs. Each round runs on a blocking thread and sends `Chunk`s as events arrive, so a call runs while the model writes the next (OpenAI and Anthropic stream arguments; Gemini sends a call whole). A stream that ends before its terminal event is an error and never runs a half-written call; a stopped task drops the receiver, which ends the read and the connection. Nothing is sent before a round starts, and `provider_consent = true` is required to build the engine (`highdive_core::provider_consent`). Keys come from the Secret Service entry the settings page saves (`core::secret`: attributes `application highdive` and `provider <engine>`, the engine being `openai`, `anthropic`, `gemini` or `compatible`; read on a thread of its own because it runs its own runtime), then `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY` or `HIGHDIVE_COMPATIBLE_API_KEY`; a key has no Display, a redacted Debug, and sits only in a request header. Anthropic cache writes are counted at the input rate (the price table has no write row). Tests replay recorded event streams (`engine/keyed/fixtures/`, shaped as the vendor docs show them); `HIGHDIVE_LIVE_KEYS=1 cargo test -p highdive-agent --lib live_keys -- --ignored` sends one tiny real request per provider that has a key.
 
 ### Codex engine
 

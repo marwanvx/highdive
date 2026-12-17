@@ -1,20 +1,25 @@
 //! The daemon's real session: the user's Codex on the live desktop (X11, or the portal on Wayland).
 use crate::{
-    agent::Outcome,
+    agent::{Agent, Outcome},
     codex::{Host, INSTRUCTIONS, ask, tool_specs},
     desktop::Desktop,
+    engine::{
+        Engine,
+        keyed::{Key, Keyed, Provider},
+    },
     portal::{Gnome, PortalDesktop},
     serve::{Link, Session, worker},
     spend::Spend,
     supervisor::Supervisor,
     x11::X11Desktop,
 };
+use highdive_core::ProviderConsent;
 use highdive_core::engine::{
     EngineError,
     codex::{Codex, Consent},
 };
 use highdive_desktop::{keys, x11::X11};
-use std::io;
+use std::{io, time::Duration};
 use tokio::process::{ChildStdin, ChildStdout};
 
 /// Codex, the registry and one desktop.
@@ -58,9 +63,99 @@ impl<D: Desktop> Session for CodexSession<D> {
     }
 }
 
+/// A key-based engine (OpenAI, Claude, Gemini, OpenAI-compatible) and one desktop.
+struct KeySession<D> {
+    agent: Agent<Keyed, D>,
+    identity: KeyedIdentity,
+}
+
+impl<D: Desktop> Session for KeySession<D> {
+    async fn ask(&mut self, request: &str) -> io::Result<Outcome> {
+        apply_request_settings(&mut self.agent, RequestSettings::read()?)?;
+        self.agent.run(request).await
+    }
+
+    fn supervisor(&self) -> Supervisor {
+        self.agent.tools.supervisor()
+    }
+
+    fn current(&self) -> bool {
+        keyed_identity_current(&self.identity, &self.agent.engine)
+    }
+
+    async fn interrupted(&mut self) {
+        interrupt_key_agent(&mut self.agent).await;
+    }
+}
+
+#[derive(Clone)]
+struct KeyedIdentity {
+    consent: ProviderConsent,
+}
+
+impl KeyedIdentity {
+    fn matches(&self, engine: &str, consent: Option<&ProviderConsent>) -> bool {
+        engine == self.consent.engine && consent == Some(&self.consent)
+    }
+}
+
+fn keyed_identity_current(identity: &KeyedIdentity, keyed: &Keyed) -> bool {
+    let Ok(engine) = highdive_core::engine_name() else {
+        return false;
+    };
+    let Ok(consent) = highdive_core::provider_consent() else {
+        return false;
+    };
+    if !identity.matches(&engine, consent.as_ref()) {
+        return false;
+    }
+    let Some(provider) = Provider::parse(&identity.consent.engine) else {
+        return false;
+    };
+    let key = Key::read(provider);
+    keyed.matches_key(key.as_ref())
+}
+
+#[derive(Clone, Copy)]
+struct RequestSettings {
+    teach_me: bool,
+    approvals: highdive_core::Approvals,
+    glide: Duration,
+    cap_cents: u64,
+}
+
+impl RequestSettings {
+    fn read() -> io::Result<Self> {
+        Ok(Self {
+            teach_me: highdive_core::teach_me().unwrap_or(true),
+            approvals: highdive_core::approvals().unwrap_or_default(),
+            glide: highdive_core::pointer_glide().unwrap_or_default(),
+            cap_cents: highdive_core::daily_spend_cap_cents()?,
+        })
+    }
+}
+
+fn apply_request_settings<E: Engine, D: Desktop>(
+    agent: &mut Agent<E, D>,
+    settings: RequestSettings,
+) -> io::Result<()> {
+    agent.tools.set_teach_me(settings.teach_me);
+    agent.tools.set_approvals(settings.approvals);
+    agent.tools.set_glide(settings.glide);
+    agent.set_spend_cap_cents(settings.cap_cents)
+}
+
+async fn interrupt_key_agent<E: Engine, D: Desktop>(agent: &mut Agent<E, D>) {
+    agent.tools.clear_overlay().await;
+    // A stopped provider round was still sent; count what it used before the session goes.
+    let _ = agent.bill(true);
+}
+
 enum Live {
     X11(Box<CodexSession<X11Desktop>>),
     Portal(Box<CodexSession<PortalDesktop<Gnome>>>),
+    KeyX11(Box<KeySession<X11Desktop>>),
+    KeyPortal(Box<KeySession<PortalDesktop<Gnome>>>),
 }
 
 impl Session for Live {
@@ -68,6 +163,8 @@ impl Session for Live {
         match self {
             Self::X11(s) => s.ask(request).await,
             Self::Portal(s) => s.ask(request).await,
+            Self::KeyX11(s) => s.ask(request).await,
+            Self::KeyPortal(s) => s.ask(request).await,
         }
     }
 
@@ -75,6 +172,8 @@ impl Session for Live {
         match self {
             Self::X11(s) => s.supervisor(),
             Self::Portal(s) => s.supervisor(),
+            Self::KeyX11(s) => s.supervisor(),
+            Self::KeyPortal(s) => s.supervisor(),
         }
     }
 
@@ -82,6 +181,8 @@ impl Session for Live {
         match self {
             Self::X11(s) => s.current(),
             Self::Portal(s) => s.current(),
+            Self::KeyX11(s) => s.current(),
+            Self::KeyPortal(s) => s.current(),
         }
     }
 
@@ -89,8 +190,81 @@ impl Session for Live {
         match self {
             Self::X11(s) => s.interrupted().await,
             Self::Portal(s) => s.interrupted().await,
+            Self::KeyX11(s) => s.interrupted().await,
+            Self::KeyPortal(s) => s.interrupted().await,
         }
     }
+}
+
+/// The portal desktop with the double Escape stop; GNOME shows a Wayland client no physical keys,
+/// so the Shell extension reports Escape.
+async fn portal(link: &Link) -> Result<PortalDesktop<Gnome>, String> {
+    let mut desktop = PortalDesktop::start().await.map_err(|e| e.to_string())?;
+    if let Ok(Some(window)) = highdive_core::double_escape() {
+        let supervisor = link.supervisor.clone();
+        if let Err(e) = desktop
+            .watch_escape(window, move || supervisor.stop())
+            .await
+        {
+            eprintln!("highdive: double Escape stop is unavailable: {e}");
+        }
+    }
+    Ok(desktop)
+}
+
+fn x11(link: &Link) -> Result<X11Desktop, String> {
+    let x11 = X11::connect().map_err(|e| e.to_string())?;
+    Ok(X11Desktop::new(x11).with_overlay(link.clone()))
+}
+
+/// Wayland sessions also have an XWayland DISPLAY, so ask for Wayland first.
+fn wayland() -> bool {
+    std::env::var_os("WAYLAND_DISPLAY").is_some()
+}
+
+/// The key-based engine of config.toml, once the user agreed to it (`provider_consent`) and a key is stored.
+fn keyed_setup(name: &str) -> Result<(Keyed, KeyedIdentity), String> {
+    let provider = Provider::parse(name).ok_or_else(|| {
+        format!(
+            "engine {name:?} is not available; use codex, openai, anthropic, gemini or compatible in config.toml"
+        )
+    })?;
+    let consent = highdive_core::provider_consent()
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| {
+            format!("set provider_consent = true to let highdive send requests to {name}; nothing is sent before")
+        })?;
+    if consent.engine != name {
+        return Err(format!(
+            "engine changed while starting {name}; try the request again"
+        ));
+    }
+    let key = Key::read(provider);
+    if key.is_none() && provider != Provider::Compatible {
+        return Err(format!(
+            "no API key for {name}: save it in Settings (it goes to your system keyring) or set {}",
+            provider.env_key()
+        ));
+    }
+    let engine = Keyed::new(&consent, key, INSTRUCTIONS).map_err(|e| e.to_string())?;
+    Ok((engine, KeyedIdentity { consent }))
+}
+
+pub fn keyed_engine(name: &str) -> Result<Keyed, String> {
+    keyed_setup(name).map(|(engine, _)| engine)
+}
+
+async fn start_keyed(link: Link, name: &str) -> Result<Live, String> {
+    let (engine, identity) = keyed_setup(name)?;
+    let spend = Spend::from_config().map_err(|e| e.to_string())?;
+    if wayland() {
+        let tools = link.tools(portal(&link).await?);
+        let agent = Agent::new(engine, tools).with_spend(spend);
+        return Ok(Live::KeyPortal(Box::new(KeySession { agent, identity })));
+    }
+    let tools = link.tools(x11(&link)?);
+    let agent = Agent::new(engine, tools).with_spend(spend);
+    Ok(Live::KeyX11(Box::new(KeySession { agent, identity })))
 }
 
 /// The engine and the user's consent as the config says now.
@@ -107,6 +281,10 @@ fn codex_allowed() -> Result<Consent, String> {
 }
 
 async fn start(link: Link) -> Result<Live, String> {
+    let engine = highdive_core::engine_name().map_err(|e| e.to_string())?;
+    if engine != "codex" {
+        return start_keyed(link, &engine).await;
+    }
     let consent = codex_allowed()?;
     // Plan turns are only counted, never refused: a damaged spend file must not keep Codex from starting.
     let spend = Spend::from_config()
@@ -115,24 +293,11 @@ async fn start(link: Link) -> Result<Live, String> {
     let codex = Codex::spawn(consent, &tool_specs(), INSTRUCTIONS)
         .await
         .map_err(|e| e.to_string())?;
-    // Wayland sessions also have an XWayland DISPLAY, so ask for Wayland first.
-    if std::env::var_os("WAYLAND_DISPLAY").is_some() {
-        let mut desktop = PortalDesktop::start().await.map_err(|e| e.to_string())?;
-        // GNOME shows a Wayland client no physical keys: the Shell extension reports Escape.
-        if let Ok(Some(window)) = highdive_core::double_escape() {
-            let supervisor = link.supervisor.clone();
-            if let Err(e) = desktop
-                .watch_escape(window, move || supervisor.stop())
-                .await
-            {
-                eprintln!("highdive: double Escape stop is unavailable: {e}");
-            }
-        }
-        let host = Host::new(link.tools(desktop));
+    if wayland() {
+        let host = Host::new(link.tools(portal(&link).await?));
         return Ok(Live::Portal(Box::new(CodexSession { codex, host, spend })));
     }
-    let desktop =
-        X11Desktop::new(X11::connect().map_err(|e| e.to_string())?).with_overlay(link.clone());
+    let desktop = x11(&link)?;
     let host = Host::new(link.tools(desktop));
     Ok(Live::X11(Box::new(CodexSession { codex, host, spend })))
 }
@@ -159,5 +324,260 @@ pub fn live() -> impl FnOnce(highdive_core::task::Jobs) + Send {
     move |jobs| {
         watch_escape(jobs.supervisor());
         work(jobs)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        engine::{Input, RawCall},
+        fake,
+        spend::{Billing, Meter, Tokens},
+        tools::ToolSpec,
+    };
+    use highdive_core::{Approvals, ProviderConsent, action::InputEvent};
+    use std::{
+        collections::VecDeque,
+        sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        },
+    };
+
+    struct Script {
+        calls: VecDeque<Vec<RawCall>>,
+        requests: Arc<AtomicUsize>,
+        billing: Billing,
+        usage: Tokens,
+        charge: Tokens,
+    }
+
+    impl Script {
+        fn new(
+            calls: Vec<Vec<RawCall>>,
+            billing: Billing,
+            charge: Tokens,
+        ) -> (Self, Arc<AtomicUsize>) {
+            let requests = Arc::new(AtomicUsize::new(0));
+            (
+                Self {
+                    calls: calls.into(),
+                    requests: requests.clone(),
+                    billing,
+                    usage: Tokens::default(),
+                    charge,
+                },
+                requests,
+            )
+        }
+    }
+
+    impl Engine for Script {
+        fn billing(&self) -> Billing {
+            self.billing.clone()
+        }
+
+        fn take_usage(&mut self) -> Tokens {
+            std::mem::take(&mut self.usage)
+        }
+
+        async fn turn(&mut self, _: &'static [ToolSpec], _: Input) -> io::Result<Vec<RawCall>> {
+            self.requests.fetch_add(1, Ordering::SeqCst);
+            self.usage = self.charge;
+            Ok(self.calls.pop_front().unwrap_or_default())
+        }
+    }
+
+    fn call(name: &str, args: &str) -> RawCall {
+        RawCall {
+            id: name.into(),
+            name: name.into(),
+            args: args.into(),
+        }
+    }
+
+    fn settings(approvals: Approvals, glide: Duration, cap_cents: u64) -> RequestSettings {
+        RequestSettings {
+            teach_me: false,
+            approvals,
+            glide,
+            cap_cents,
+        }
+    }
+
+    fn meter(cap_cents: u64) -> Spend {
+        Spend::new(Meter::open(None, cap_cents, 0).unwrap())
+    }
+
+    #[test]
+    fn keyed_identity_rejects_an_engine_or_consent_change_without_reading_a_key() {
+        let expected = ProviderConsent {
+            engine: "openai".into(),
+            model: Some("gpt-6-luna".into()),
+            base_url: None,
+        };
+        let identity = KeyedIdentity {
+            consent: expected.clone(),
+        };
+        assert!(identity.matches("openai", Some(&expected)));
+        assert!(!identity.matches("codex", Some(&expected)));
+        assert!(!identity.matches("openai", None));
+        assert!(!identity.matches(
+            "openai",
+            Some(&ProviderConsent {
+                model: Some("other-model".into()),
+                ..expected
+            })
+        ));
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_lowered_cap_is_applied_before_the_next_provider_request() {
+        let (tools, _) = fake::tools(true);
+        let (engine, requests) = Script::new(
+            vec![vec![], vec![]],
+            Billing::Paid {
+                provider: "openai".into(),
+                model: "gpt-6-luna".into(),
+            },
+            Tokens {
+                input: 1_000_000,
+                ..Tokens::default()
+            },
+        );
+        let spend = meter(100);
+        let mut agent = Agent::new(engine, tools).with_spend(spend.clone());
+
+        apply_request_settings(
+            &mut agent,
+            settings(Approvals::Dangerous, Duration::ZERO, 100),
+        )
+        .unwrap();
+        assert!(matches!(
+            agent.run("first").await.unwrap(),
+            Outcome::Said(_)
+        ));
+        assert_eq!(spend.today().nano_usd, 100_000_000);
+
+        apply_request_settings(
+            &mut agent,
+            settings(Approvals::Dangerous, Duration::ZERO, 5),
+        )
+        .unwrap();
+        assert!(matches!(
+            agent.run("second").await.unwrap(),
+            Outcome::Refused(_)
+        ));
+        assert_eq!(
+            requests.load(Ordering::SeqCst),
+            1,
+            "nothing was sent under the lower cap"
+        );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn approval_mode_is_refreshed_for_each_keyed_request() {
+        let (tools, shared) = fake::tools(true);
+        let (engine, _) = Script::new(
+            vec![
+                vec![call("clipboard_read", "{}")],
+                vec![],
+                vec![call("clipboard_read", "{}")],
+                vec![],
+            ],
+            Billing::Plan,
+            Tokens::default(),
+        );
+        let mut agent = Agent::new(engine, tools).with_spend(meter(100));
+
+        apply_request_settings(
+            &mut agent,
+            settings(Approvals::Dangerous, Duration::ZERO, 100),
+        )
+        .unwrap();
+        agent.run("read clipboard").await.unwrap();
+        assert_eq!(*shared.approvals.lock().unwrap(), 1);
+
+        apply_request_settings(&mut agent, settings(Approvals::Never, Duration::ZERO, 100))
+            .unwrap();
+        agent.run("read clipboard again").await.unwrap();
+        assert_eq!(
+            *shared.approvals.lock().unwrap(),
+            1,
+            "never must skip the prompt"
+        );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn glide_mode_is_refreshed_for_each_keyed_request() {
+        let (tools, shared) = fake::tools(true);
+        let (engine, _) = Script::new(
+            vec![
+                vec![
+                    call("screenshot", "{}"),
+                    call("move", r#"{"at":{"x":0,"y":0}}"#),
+                ],
+                vec![],
+                vec![
+                    call("screenshot", "{}"),
+                    call("move", r#"{"at":{"x":400,"y":200}}"#),
+                ],
+                vec![],
+            ],
+            Billing::Plan,
+            Tokens::default(),
+        );
+        let mut agent = Agent::new(engine, tools).with_spend(meter(100));
+
+        apply_request_settings(
+            &mut agent,
+            settings(Approvals::Dangerous, Duration::ZERO, 100),
+        )
+        .unwrap();
+        agent.run("move here").await.unwrap();
+        let moves = || {
+            shared
+                .events
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|event| matches!(event, InputEvent::Move { .. }))
+                .count()
+        };
+        assert_eq!(moves(), 1, "the first request jumps to its target");
+
+        apply_request_settings(
+            &mut agent,
+            settings(Approvals::Dangerous, Duration::from_millis(320), 100),
+        )
+        .unwrap();
+        agent.run("move slowly").await.unwrap();
+        assert!(
+            moves() > 1,
+            "the updated glide setting emits intermediate steps"
+        );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn stopping_a_keyed_round_bills_usage_once() {
+        let (tools, _) = fake::tools(true);
+        let (mut engine, _) = Script::new(
+            vec![],
+            Billing::Paid {
+                provider: "openai".into(),
+                model: "gpt-6-luna".into(),
+            },
+            Tokens::default(),
+        );
+        engine.usage = Tokens {
+            input: 1_000_000,
+            ..Tokens::default()
+        };
+        let spend = meter(100);
+        let mut agent = Agent::new(engine, tools).with_spend(spend.clone());
+        interrupt_key_agent(&mut agent).await;
+        assert_eq!(spend.today().paid_requests, 1);
+        assert_eq!(spend.today().nano_usd, 100_000_000);
     }
 }

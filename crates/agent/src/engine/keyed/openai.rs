@@ -1,0 +1,150 @@
+//! OpenAI Responses API: function tools, image input, streamed events, stateless (store: false).
+use super::{Key, Msg, Request, Round, Wire, event_json, failure};
+use crate::{engine::Chunk, spend::Tokens, tools::ToolSpec};
+use serde_json::{Value, json};
+use std::{
+    collections::{HashMap, HashSet},
+    io,
+};
+
+const URL: &str = "https://api.openai.com/v1/responses";
+
+pub(super) struct Responses {
+    model: String,
+    key: Key,
+    instructions: String,
+    /// Stream position of an output item -> the call it carries.
+    calls: HashMap<u64, usize>,
+    /// Calls whose arguments arrived as deltas, so the closing item does not repeat them.
+    streamed: HashSet<usize>,
+}
+
+impl Responses {
+    pub fn new(model: &str, key: Key, instructions: &str) -> Self {
+        Self {
+            model: model.into(),
+            key,
+            instructions: instructions.into(),
+            calls: HashMap::new(),
+            streamed: HashSet::new(),
+        }
+    }
+}
+
+impl Wire for Responses {
+    fn matches_key(&self, key: Option<&Key>) -> bool {
+        key.is_some_and(|key| self.key.same_secret(key))
+    }
+
+    fn reset(&mut self) {
+        self.calls.clear();
+        self.streamed.clear();
+    }
+
+    fn request(&self, tools: &[ToolSpec], history: &[Msg]) -> Request {
+        let mut input = vec![];
+        for msg in history {
+            match msg {
+                Msg::User(text) => input.push(json!({
+                    "role": "user",
+                    "content": [{"type": "input_text", "text": text}],
+                })),
+                Msg::Model(m) => input.extend(m.raw.iter().cloned()),
+                Msg::Results(results) => {
+                    for r in results {
+                        let text = if r.ok {
+                            r.text.clone()
+                        } else {
+                            format!("error: {}", r.text)
+                        };
+                        let output = match &r.image {
+                            Some(url) => json!([
+                                {"type": "input_text", "text": text},
+                                {"type": "input_image", "image_url": url, "detail": "auto"},
+                            ]),
+                            None => json!(text),
+                        };
+                        input.push(json!({"type": "function_call_output", "call_id": r.id, "output": output}));
+                    }
+                }
+            }
+        }
+        let tools: Vec<Value> = tools
+            .iter()
+            .map(|t| json!({"type": "function", "name": t.name, "description": t.description, "parameters": t.schema, "strict": false}))
+            .collect();
+        Request {
+            url: URL.into(),
+            headers: vec![("authorization", format!("Bearer {}", self.key.reveal()))],
+            body: json!({
+                "model": self.model,
+                "instructions": self.instructions,
+                "input": input,
+                "tools": tools,
+                "store": false,
+                "stream": true,
+            }),
+        }
+    }
+
+    fn event(
+        &mut self,
+        data: &str,
+        round: &mut Round,
+        usage: &mut Tokens,
+        emit: &mut dyn FnMut(Chunk) -> io::Result<()>,
+    ) -> io::Result<()> {
+        let v = event_json(data)?;
+        let at = v["output_index"].as_u64().unwrap_or_default();
+        let item = &v["item"];
+        match v["type"].as_str().unwrap_or_default() {
+            "response.output_item.added" if item["type"] == "function_call" => {
+                let id = item["call_id"].as_str().unwrap_or_default();
+                let name = item["name"].as_str().unwrap_or_default();
+                let index = round.start(id, name, emit)?;
+                self.calls.insert(at, index);
+            }
+            "response.function_call_arguments.delta" => {
+                if let Some(&index) = self.calls.get(&at) {
+                    self.streamed.insert(index);
+                    round.args(index, v["delta"].as_str().unwrap_or_default(), emit)?;
+                }
+            }
+            "response.output_item.done" => {
+                round.raw.push(item.clone());
+                if let Some(&index) = self
+                    .calls
+                    .get(&at)
+                    .filter(|_| item["type"] == "function_call")
+                    && !self.streamed.contains(&index)
+                {
+                    round.args(index, item["arguments"].as_str().unwrap_or_default(), emit)?;
+                }
+            }
+            "response.output_text.delta" => {
+                round.text.push_str(v["delta"].as_str().unwrap_or_default())
+            }
+            "response.completed" => {
+                let u = &v["response"]["usage"];
+                let get = |x: &Value| x.as_u64().unwrap_or_default();
+                let cached = get(&u["input_tokens_details"]["cached_tokens"]);
+                usage.input += get(&u["input_tokens"]).saturating_sub(cached);
+                usage.cached_input += cached;
+                usage.output += get(&u["output_tokens"]);
+                round.done = true;
+            }
+            "response.incomplete" => {
+                let why = v["response"]["incomplete_details"]["reason"]
+                    .as_str()
+                    .unwrap_or("unknown");
+                return Err(io::Error::other(format!(
+                    "the response was cut off ({why})"
+                )));
+            }
+            "response.failed" => return Err(failure(&v["response"])),
+            "error" => return Err(failure(&v)),
+            _ => {}
+        }
+        Ok(())
+    }
+}

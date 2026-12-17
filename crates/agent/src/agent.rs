@@ -59,6 +59,15 @@ impl<E: Engine, D: Desktop> Agent<E, D> {
         self
     }
 
+    pub(crate) fn set_spend_cap_cents(&self, cap_cents: u64) -> io::Result<()> {
+        let spend = self
+            .spend
+            .as_ref()
+            .ok_or_else(|| io::Error::other("paid engine has no spend meter"))?;
+        spend.set_cap_cents(cap_cents);
+        Ok(())
+    }
+
     /// A new request. The engine keeps its own conversation, so an answer to `ask_user` goes here too.
     pub async fn run(&mut self, request: impl Into<String>) -> io::Result<Outcome> {
         self.tools.supervisor().reset();
@@ -88,7 +97,7 @@ impl<E: Engine, D: Desktop> Agent<E, D> {
                 None => {}
             }
             let Some(last) = results.last_mut() else {
-                return Ok(Outcome::Said(String::new()));
+                return Ok(Outcome::Said(self.engine.take_text()));
             };
             self.tools.show_screen(last).await;
             input = Input::Results(results);

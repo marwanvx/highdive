@@ -92,6 +92,26 @@ fn a_stop_is_heard_in_the_partial_before_the_final() {
 }
 
 #[test]
+fn nothing_is_asked_while_speech_is_still_going_or_for_a_reflex() {
+    // Partials of a request and every local reflex: the agent is never asked, so nothing is uploaded.
+    let (routed, fake) = play(&[
+        Heard::Partial("open"),
+        Heard::Partial("open you"),
+        Heard::Partial("open youtube"),
+        Heard::Final("scroll down"),
+        Heard::Final("turn the volume up"),
+        Heard::Final("mute"),
+        Heard::Final("   "),
+    ]);
+    assert!(fake.asks.lock().unwrap().is_empty());
+    assert_eq!(routed.iter().filter(|r| **r == Routed::Agent).count(), 0);
+    // The same words as a finished request are the one thing that asks.
+    let (routed, fake) = play(&[Heard::Partial("open youtube"), Heard::Final("open youtube")]);
+    assert_eq!(routed, [Routed::Agent]);
+    assert_eq!(*fake.asks.lock().unwrap(), ["open youtube"]);
+}
+
+#[test]
 fn only_a_whole_utterance_stops_and_the_rest_goes_to_the_agent() {
     let (routed, fake) = play(&[
         Heard::Partial("stop the"),

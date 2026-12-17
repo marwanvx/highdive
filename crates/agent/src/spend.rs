@@ -43,8 +43,8 @@ const fn p(provider: &'static str, model: &'static str, i: u64, c: u64, o: u64) 
 /// - Google: <https://ai.google.dev/gemini-api/docs/pricing> (now <https://aistudio.google.com/docs/pricing>)
 ///
 /// A model that is not listed has no price, and a priced request to it is refused: the cap cannot
-/// be enforced on a cost nobody knows. An OpenAI-compatible endpoint is therefore refused until
-/// it has a row here.
+/// be enforced on a cost nobody knows. An OpenAI-compatible endpoint has no rows here: it is billed
+/// by the cost it reports for each request ([`Billing::Reported`]).
 pub const PRICES: &[ModelPrice] = &[
     // $8 in, $0.40 cached, $40 out per million tokens.
     p("openai", "gpt-6.3-astra", 8_000, 400, 40_000),
@@ -80,6 +80,8 @@ pub struct Tokens {
     pub input: u64,
     pub cached_input: u64,
     pub output: u64,
+    /// What the endpoint itself charged, in nano-USD (OpenRouter's `usage.cost`), when it says.
+    pub reported_nano_usd: Option<u64>,
 }
 
 /// How an engine's requests are paid for.
@@ -89,6 +91,11 @@ pub enum Billing {
     Plan,
     Paid {
         provider: String,
+        model: String,
+    },
+    /// An endpoint that prices every model its own way (OpenRouter): no price table row exists, so
+    /// the cost is what the endpoint reports for each request, and one that reports none is refused.
+    Reported {
         model: String,
     },
 }
@@ -190,14 +197,15 @@ impl Meter {
     /// one needs a price and room under the cap (a cap of 0 allows none).
     pub fn admit(&mut self, billing: &Billing, day: u32) -> Result<(), Refusal> {
         self.roll(day);
-        let Billing::Paid { provider, model } = billing else {
-            return Ok(());
-        };
-        if price(provider, model).is_none() {
-            return Err(Refusal::NoPrice {
-                provider: provider.clone(),
-                model: model.clone(),
-            });
+        match billing {
+            Billing::Plan => return Ok(()),
+            Billing::Paid { provider, model } if price(provider, model).is_none() => {
+                return Err(Refusal::NoPrice {
+                    provider: provider.clone(),
+                    model: model.clone(),
+                });
+            }
+            Billing::Paid { .. } | Billing::Reported { .. } => {}
         }
         if self.today.nano_usd >= self.cap_cents.saturating_mul(NANO_PER_CENT) {
             return Err(Refusal::CapReached {
@@ -213,6 +221,15 @@ impl Meter {
         self.roll(day);
         match billing {
             Billing::Plan => self.today.plan_turns += 1,
+            Billing::Reported { model } => {
+                let cost = used.reported_nano_usd.ok_or_else(|| {
+                    io::Error::other(format!(
+                        "{model}: the endpoint reported no cost, so the daily cap cannot be enforced; the task stopped"
+                    ))
+                })?;
+                self.today.nano_usd = self.today.nano_usd.saturating_add(cost);
+                self.today.paid_requests += 1;
+            }
             Billing::Paid { provider, model } => {
                 let price = price(provider, model)
                     .ok_or_else(|| io::Error::other("usage for a model without a price"))?;
@@ -281,6 +298,10 @@ impl Spend {
 
     pub fn record(&self, billing: &Billing, used: Tokens) -> io::Result<()> {
         self.0.lock().unwrap().record(billing, used, utc_day())
+    }
+
+    pub(crate) fn set_cap_cents(&self, cap_cents: u64) {
+        self.0.lock().unwrap().cap_cents = cap_cents;
     }
 
     /// For the bar and the settings: what today has cost so far.
