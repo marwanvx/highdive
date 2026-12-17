@@ -52,6 +52,43 @@ pub fn check(shapes: &[Shape]) -> Result<(), String> {
     Ok(())
 }
 
+/// Pull a drawing into `area` (x, y, width, height), the screen it is for, so no renderer is asked
+/// for a surface bigger than the screen or one past it. A rectangle keeps only its part inside, a
+/// point moves to the nearest edge; refused when a rectangle lies wholly outside.
+pub fn fit(shapes: &mut [Shape], (ax, ay, aw, ah): (i32, i32, i32, i32)) -> Result<(), String> {
+    let (right, bottom) = (ax.saturating_add(aw), ay.saturating_add(ah));
+    let (px, py) = (
+        |v: &mut i32| *v = (*v).clamp(ax, right),
+        |v: &mut i32| *v = (*v).clamp(ay, bottom),
+    );
+    for shape in shapes {
+        match shape {
+            Shape::Circle { x, y, w, h } | Shape::Highlight { x, y, w, h } => {
+                let (left, top) = ((*x).max(ax), (*y).max(ay));
+                let (end_x, end_y) = (
+                    x.saturating_add(*w).min(right),
+                    y.saturating_add(*h).min(bottom),
+                );
+                if end_x <= left || end_y <= top {
+                    return Err("a shape is outside the screen".into());
+                }
+                (*x, *y, *w, *h) = (left, top, end_x - left, end_y - top);
+            }
+            Shape::Arrow { x, y, tx, ty } => {
+                px(x);
+                py(y);
+                px(tx);
+                py(ty);
+            }
+            Shape::Text { x, y, .. } => {
+                px(x);
+                py(y);
+            }
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -81,6 +118,105 @@ mod tests {
         for bad in ["", "  ", "line\nbreak", &"x".repeat(MAX_LABEL + 1)] {
             assert!(check(&[text(bad)]).is_err(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn a_drawing_is_cut_to_the_screen_it_is_for() {
+        let screen = (0, 0, 1920, 1080);
+        // A ring a hundred thousand pixels wide would be a surface no renderer can allocate.
+        let mut huge = [Shape::Circle {
+            x: -500,
+            y: 20,
+            w: LIMIT,
+            h: 40,
+        }];
+        fit(&mut huge, screen).unwrap();
+        assert_eq!(
+            huge,
+            [Shape::Circle {
+                x: 0,
+                y: 20,
+                w: 1920,
+                h: 40
+            }]
+        );
+        let mut loose = [
+            Shape::Arrow {
+                x: -50,
+                y: 10,
+                tx: 5000,
+                ty: 1070,
+            },
+            Shape::Text {
+                x: 99_999,
+                y: -3,
+                text: "Click".into(),
+            },
+        ];
+        fit(&mut loose, screen).unwrap();
+        assert_eq!(
+            loose,
+            [
+                Shape::Arrow {
+                    x: 0,
+                    y: 10,
+                    tx: 1920,
+                    ty: 1070
+                },
+                Shape::Text {
+                    x: 1920,
+                    y: 0,
+                    text: "Click".into()
+                },
+            ]
+        );
+        let mut inside = [Shape::Highlight {
+            x: 10,
+            y: 10,
+            w: 5,
+            h: 5,
+        }];
+        fit(&mut inside, screen).unwrap();
+        assert_eq!(
+            inside,
+            [Shape::Highlight {
+                x: 10,
+                y: 10,
+                w: 5,
+                h: 5
+            }]
+        );
+        // Nothing of it is on this screen.
+        for gone in [
+            Shape::Circle {
+                x: 1920,
+                y: 0,
+                w: 10,
+                h: 10,
+            },
+            Shape::Highlight {
+                x: -20,
+                y: 0,
+                w: 20,
+                h: 10,
+            },
+            Shape::Circle {
+                x: i32::MAX,
+                y: 0,
+                w: i32::MAX,
+                h: 10,
+            },
+        ] {
+            assert!(fit(&mut [gone], screen).is_err());
+        }
+        // A second monitor to the left has negative coordinates.
+        let mut left = [Shape::Highlight {
+            x: -1800,
+            y: 5,
+            w: 100,
+            h: 5,
+        }];
+        fit(&mut left, (-1920, 0, 3840, 1080)).unwrap();
     }
 
     #[test]

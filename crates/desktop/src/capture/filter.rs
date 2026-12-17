@@ -55,8 +55,8 @@ pub struct ModelFrame {
 }
 
 mod diagnostics;
-pub use diagnostics::reason;
-use diagnostics::{denied, timed};
+use diagnostics::timed;
+pub use diagnostics::{denied, reason};
 use highdive_core::capture_stats::record;
 use tokio::time::Instant;
 
@@ -127,6 +127,21 @@ impl ScreenStream {
 }
 
 impl Scene {
+    /// Whether the point lies under a window above the focused one, a notification or one of our
+    /// own drawings: the model never sees those pixels, so no click may land there.
+    pub fn covers(&self, x: f64, y: f64) -> bool {
+        let inside = |r: &Rect| {
+            (f64::from(r.x)..f64::from(r.x) + f64::from(r.width)).contains(&x)
+                && (f64::from(r.y)..f64::from(r.y) + f64::from(r.height)).contains(&y)
+        };
+        let all = self
+            .overlays
+            .iter()
+            .chain(&self.notifications)
+            .chain(&self.occluders);
+        all.into_iter().any(inside)
+    }
+
     fn validate(&self, after: &Self) -> io::Result<()> {
         if self == after {
             return Ok(());

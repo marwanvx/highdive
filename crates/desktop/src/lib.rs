@@ -85,7 +85,7 @@ impl TokenStore {
 
 pub struct Desktop {
     portal: RemoteDesktop,
-    session: Session<RemoteDesktop>,
+    session: portal::CloseOnDrop<Session<RemoteDesktop>>,
 }
 
 // Linux evdev KEY_PAGEUP and KEY_PAGEDOWN.

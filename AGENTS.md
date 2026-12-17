@@ -10,7 +10,9 @@ Plan and requirements: `openspec/` (`openspec list`, `openspec show <change>`, o
 | What | Command |
 |---|---|
 | Build | `cargo build` |
-| Everything CI checks | `cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test && cargo test --locked -p highdive-bench --lib -- --ignored --nocapture` |
+| CI job Ubuntu | `gjs -m gnome-extension/test.js && cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked && cargo test --locked -p highdive-bench --lib -- --ignored --nocapture` |
+| CI job X11 (after `cargo build -p highdive-ui`; each Xvfb test target in `ci.yml`) | `xvfb-run -n 187 env XDG_SESSION_TYPE=x11 HIGHDIVE_TEST_XVFB=1 cargo test --locked -p highdive-agent --test ui -- --ignored` |
+| CI job Sandy Bridge (release build under `qemu-x86_64 -cpu SandyBridge`) | `highdive --version`, `doctor`, Tesseract on both scripts, `debug transcribe` of `crates/voice/tests/fixtures/en0.wav` with the pinned Moonshine wheel and tiny model (steps in `ci.yml`) |
 | Download verified English and Arabic reply voices | `highdive setup voice download tts` |
 | OpenSpec | `npx -y @fission-ai/openspec@latest validate --all --strict` |
 
@@ -36,6 +38,7 @@ Plan and requirements: `openspec/` (`openspec list`, `openspec show <change>`, o
 - Specs and tasks: the `openspec-*` skills.
 
 ## Rules learned (one line each; rewrite, don't append history)
+- `xvfb-run -a` picks the same display when two runs start together (parallel worktrees), and the tests then share one screen: pass a number of your own, `xvfb-run -n 187`.
 - Config is written only through `core/src/config.rs` (`write_values`: `toml_edit`, validated whole, atomic), never by re-serializing the table: the user's comments must survive a save. API keys go to the Secret Service, never to the config file or a log; a test that touches the keyring uses a fake or a private bus (`DBUS_SESSION_BUS_ADDRESS` removed), never the owner's.
 - Stop is the daemon's shared `Supervisor` (core): spoken reflex, button, double Escape and `highdive stop` all end there, never through the worker or an engine; anything that can wait for the user or a model must poll it (approval wait) or race `ToolHost::stopped`.
 - After changing a `#[cxx_qt::bridge]` (signals, invokables), run `cargo clean -p highdive-ui` before testing the bar: stale generated QML code segfaults at start.
@@ -43,4 +46,7 @@ Plan and requirements: `openspec/` (`openspec list`, `openspec show <change>`, o
 - Type text through `crates/desktop/src/keymap.rs` (each character resolved against the live keymap at dispatch); shortcuts name a character, not a key position; sensitive text never touches the clipboard.
 - A test that starts a GTK or Qt window must force X11 (`GDK_BACKEND=x11`, remove `WAYLAND_DISPLAY`), or the window opens on the owner's desktop.
 - Bar and overlay are separate top-level windows (a `Window` under a hidden window never shows; a transparent one is black without a compositor), and a Qt `Timer` defaults to 1000 ms: set `interval`. The settings page is a third top-level window for the same reason, and closing it must hide it (`onClosing`), not end the app. Test them under Xvfb in `crates/agent/tests/ui.rs` (the ui crate's own test targets cannot link the Qt bridge); XTEST keys sent with one timestamp arrive reordered, so pause between them.
+- Shell extension drawing: test it in the nested Shell (docs/ARCHITECTURE.md), because Shell 50 refuses unknown `addChrome` options after adding the actor and a failed draw leaves an actor nothing removes; the gjs test only proves the logic.
+- Run `cargo test` with `XDG_CONFIG_HOME`, `XDG_STATE_HOME` and `XDG_DATA_HOME` pointing at fresh, existing dirs: the serve tests read the real `config.toml` and fail on keys of a newer build.
+- The bar sits in the work area the desktop publishes (`_NET_WORKAREA`, read in `status.rs`: Qt's screen API gives no origin), 9 px under the panel, never over the panel or dock; the text box is a managed window right under it, never over it (separate windows have no stacking order). Redo the pictures in `docs/screenshots/bar/` with `HIGHDIVE_SHOTS=docs/screenshots/bar` and the `every_state_of_the_bar…` test, in a dedicated xvfb-run.
 - On GNOME Wayland probe AT-SPI extents. Apply the client origin once for window-relative positions and use the per-stream transform.

@@ -561,6 +561,54 @@ mod tests {
         assert!(err.to_string().contains("log out and in"), "{err}");
     }
 
+    /// A Shell that refuses the drawing (Shell 50 refused the chrome options we passed) leaves
+    /// actors nothing takes down: three markers in a row must be one, and gone after a second.
+    #[tokio::test]
+    #[ignore = "requires a nested GNOME Shell with the extension"]
+    async fn nested_shell_draws_replaces_and_clears() {
+        use highdive_core::overlay::Shape;
+        let shell = Shell::connect().await.unwrap();
+        let ring = |x| {
+            [
+                Shape::Circle {
+                    x,
+                    y: 200,
+                    w: 28,
+                    h: 28,
+                },
+                Shape::Text {
+                    x: x + 28,
+                    y: 214,
+                    text: "Click Send".into(),
+                },
+            ]
+        };
+        for x in [100, 140, 180] {
+            shell.annotate(&ring(x), 1).await.unwrap();
+        }
+        assert_eq!(shell.overlays().await.unwrap().len(), 1);
+        shell.clear_annotations().await.unwrap();
+        assert!(shell.overlays().await.unwrap().is_empty());
+        // A drawing bigger than the screen is cut to it (the nested Shell has one 1280x800 monitor).
+        let huge = [Shape::Highlight {
+            x: -500,
+            y: -500,
+            w: 100_000,
+            h: 100_000,
+        }];
+        shell.annotate(&huge, 1).await.unwrap();
+        let whole = Rect {
+            x: 0,
+            y: 0,
+            width: 1280,
+            height: 800,
+        };
+        assert_eq!(shell.overlays().await.unwrap(), [whole]);
+        shell.annotate(&ring(100), 1).await.unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(1300)).await;
+        assert!(shell.overlays().await.unwrap().is_empty(), "it expires");
+    }
+
     /// Needs the nested Shell with the extension; see docs/ARCHITECTURE.md. Never run in the live session.
     #[tokio::test]
     #[ignore = "requires a nested GNOME Shell with the extension"]

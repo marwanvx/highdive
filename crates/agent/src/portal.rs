@@ -6,7 +6,7 @@ use crate::{
 };
 use highdive_core::{
     action::{Authorized, Context},
-    overlay::Shape,
+    overlay::{self, Shape},
 };
 use highdive_desktop::{
     adapters::Input,
@@ -102,8 +102,28 @@ impl<S: SceneSource> PortalDesktop<S> {
 pub struct Gnome {
     shell: Shell,
     transform: Transform,
-    /// The accessibility bus, connected once; none when it cannot be reached.
-    bus: tokio::sync::OnceCell<zbus::Connection>,
+    /// The accessibility bus; none when it cannot be reached.
+    bus: Reconnecting<zbus::Connection>,
+}
+
+/// A connection made when first needed and forgotten after a failure, so the next use connects
+/// again: the accessibility bus is restarted with the session's accessibility service.
+struct Reconnecting<T>(Mutex<Option<T>>);
+
+impl<T: Clone> Reconnecting<T> {
+    async fn get<E>(&self, connect: impl AsyncFnOnce() -> Result<T, E>) -> Option<T> {
+        let cached = self.0.lock().unwrap().clone();
+        if cached.is_some() {
+            return cached;
+        }
+        let made = connect().await.ok()?;
+        *self.0.lock().unwrap() = Some(made.clone());
+        Some(made)
+    }
+
+    fn forget(&self) {
+        self.0.lock().unwrap().take();
+    }
 }
 
 impl SceneSource for Gnome {
@@ -116,14 +136,26 @@ impl SceneSource for Gnome {
     async fn protected(&self) -> io::Result<Scene> {
         let overlays = self.shell.overlays().await?;
         let (mut scene, top) = self.shell.focused(self.transform, overlays).await?;
-        match self.bus.get_or_try_init(atspi::connect).await {
-            Ok(bus) => accessibility::protect(&mut scene, bus, &top).await?,
-            Err(_) => highdive_core::capture_stats::record("mask_unknown", Duration::ZERO),
+        match self.bus.get(atspi::connect).await {
+            Some(bus) => {
+                let masked = accessibility::protect(&mut scene, &bus, &top).await;
+                if masked.is_err() {
+                    self.bus.forget();
+                }
+                masked?;
+            }
+            None => highdive_core::capture_stats::record("mask_unknown", Duration::ZERO),
         }
         Ok(scene)
     }
 
-    async fn annotate(&self, shapes: Vec<Shape>, seconds: u32) -> io::Result<()> {
+    async fn annotate(&self, mut shapes: Vec<Shape>, seconds: u32) -> io::Result<()> {
+        let screen = self.transform.logical;
+        overlay::fit(
+            &mut shapes,
+            (screen.x, screen.y, screen.width, screen.height),
+        )
+        .map_err(io::Error::other)?;
         self.shell.annotate(&shapes, seconds).await
     }
 
@@ -169,7 +201,7 @@ impl PortalDesktop<Gnome> {
             Gnome {
                 shell,
                 transform,
-                bus: tokio::sync::OnceCell::new(),
+                bus: Reconnecting(Mutex::new(None)),
             },
             input,
         );
@@ -217,6 +249,21 @@ impl Shown {
             ));
         }
         Ok(())
+    }
+
+    /// The focused window for input at `at`: none when the point lies under a pop-up, a
+    /// notification or one of our own drawings, which the model never saw.
+    fn reachable(
+        focused: io::Result<u64>,
+        scene: io::Result<Scene>,
+        at: Option<(f64, f64)>,
+    ) -> io::Result<u64> {
+        if let Some((x, y)) = at
+            && !scene.is_ok_and(|s| !s.covers(x, y))
+        {
+            return Err(io::Error::other("the point is covered"));
+        }
+        focused
     }
 
     /// Input whose point came from `shown` has no identified window unless that window is still focused.
@@ -355,13 +402,25 @@ impl<S: SceneSource> Desktop for PortalDesktop<S> {
         let scene = self.scenes.scene().await?;
         shown.check(&scene)?;
         self.layout.replace(vec![window(&scene, shown.size)?]);
-        Ok(self
+        let (x, y) = self
             .layout
-            .to_logical(&ModelPoint::new(shown.generation, 0, x, y))?)
+            .to_logical(&ModelPoint::new(shown.generation, 0, x, y))?;
+        if scene.covers(x, y) {
+            return Err(io::Error::other(
+                "another window or a notification is over that point: take a new screenshot",
+            ));
+        }
+        Ok((x, y))
     }
 
     async fn context(&mut self, at: Option<(f64, f64)>) -> Context {
         let focused = self.scenes.focused_id().await;
+        // Also for element ids, which never pass through `locate`.
+        let scene = match at {
+            Some(_) => self.scenes.scene().await,
+            None => Err(io::ErrorKind::NotFound.into()),
+        };
+        let focused = Shown::reachable(focused, scene, at);
         // Input at a point of the screenshot lands only in the window the screenshot showed.
         Shown::context(self.shown.as_ref().filter(|_| at.is_some()), focused)
     }
@@ -461,6 +520,29 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn a_failed_bus_is_connected_again_next_time() {
+        let bus = Reconnecting(Mutex::new(None));
+        let connects = std::cell::Cell::new(0);
+        let connect = async || {
+            connects.set(connects.get() + 1);
+            Ok::<_, io::Error>(connects.get())
+        };
+        assert_eq!(bus.get(&connect).await, Some(1));
+        assert_eq!(bus.get(&connect).await, Some(1), "kept while it works");
+        bus.forget();
+        assert_eq!(
+            bus.get(&connect).await,
+            Some(2),
+            "connected again after a failure"
+        );
+        bus.forget();
+        let refused = bus
+            .get(async || Err::<u32, _>(io::Error::other("no bus")))
+            .await;
+        assert_eq!(refused, None);
+    }
+
     #[test]
     fn a_swapped_or_resized_window_gets_no_points() {
         shown().check(&scene(7, 40)).unwrap();
@@ -471,6 +553,39 @@ mod tests {
         assert!(
             shown().check(&scene(7, 41)).is_err(),
             "same window, resized"
+        );
+    }
+
+    #[test]
+    fn input_under_a_popup_has_no_window_and_a_failed_look_is_doubt() {
+        let mut popup = scene(7, 40);
+        popup.occluders = vec![R {
+            x: 10,
+            y: 10,
+            width: 5,
+            height: 5,
+        }];
+        let ok = || Ok(7);
+        assert_eq!(
+            Shown::reachable(ok(), Ok(popup), Some((12., 12.))).ok(),
+            None
+        );
+        let mut popup = scene(7, 40);
+        popup.notifications = vec![R {
+            x: 0,
+            y: 0,
+            width: 5,
+            height: 5,
+        }];
+        assert_eq!(
+            Shown::reachable(ok(), Ok(popup), Some((20., 20.))).ok(),
+            Some(7)
+        );
+        assert!(Shown::reachable(ok(), Err(io::Error::other("x")), Some((20., 20.))).is_err());
+        assert_eq!(
+            Shown::reachable(ok(), Err(io::Error::other("x")), None).ok(),
+            Some(7),
+            "keys carry no point"
         );
     }
 

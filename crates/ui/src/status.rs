@@ -13,8 +13,10 @@ mod ffi {
         #[qml_element]
         type Status = super::StatusRust;
 
+        /// `bar` is true for the bar alone: only it shows the subtitle style and the desktop's look, so only
+        /// it reads them (the look costs three `gsettings` processes each time).
         #[qinvokable]
-        fn subscribe(self: Pin<&mut Status>);
+        fn subscribe(self: Pin<&mut Status>, bar: bool);
 
         /// The stop button: the daemon's supervisor, on a thread of its own so a slow daemon cannot freeze the bar.
         #[qinvokable]
@@ -48,6 +50,22 @@ mod ffi {
         #[qsignal]
         fn style(self: Pin<&mut Status>, color: QString, background: QString, size: u32);
 
+        /// The interface language (`en`, `ar` or `auto`) and the desktop's text scale, high contrast and animations.
+        #[qsignal]
+        fn appearance(
+            self: Pin<&mut Status>,
+            language: QString,
+            text_scale: f64,
+            high_contrast: bool,
+            animations: bool,
+        );
+
+        /// Where windows may go on the X screen (the desktop's panel and dock excluded), in pixels; all zero
+        /// when the session does not say.
+        #[qsignal]
+        #[cxx_name = "workArea"]
+        fn work_area(self: Pin<&mut Status>, x: i32, y: i32, width: i32, height: i32);
+
         /// The agent's drawing as JSON shapes; empty shapes clear it.
         #[qsignal]
         fn annotate(self: Pin<&mut Status>, shapes: QString, seconds: u32);
@@ -78,6 +96,32 @@ mod ffi {
 
 #[derive(Default)]
 pub struct StatusRust;
+
+/// The work area the desktop publishes on the root window (`_NET_WORKAREA` of the current desktop): the
+/// screen without the panel and the dock. A bar placed inside it never covers either.
+fn work_area() -> Option<(i32, i32, i32, i32)> {
+    use x11rb::{
+        connection::Connection,
+        protocol::xproto::{AtomEnum, ConnectionExt},
+    };
+    let (conn, screen) = x11rb::connect(None).ok()?;
+    let root = conn.setup().roots[screen].root;
+    let atom = |name: &[u8]| Some(conn.intern_atom(false, name).ok()?.reply().ok()?.atom);
+    let cardinals = |name: &[u8], count: u32| {
+        let reply = conn
+            .get_property(false, root, atom(name)?, AtomEnum::CARDINAL, 0, count)
+            .ok()?
+            .reply()
+            .ok()?;
+        Some(reply.value32()?.collect::<Vec<u32>>())
+    };
+    let desktop = cardinals(b"_NET_CURRENT_DESKTOP", 1)
+        .and_then(|d| d.first().copied())
+        .unwrap_or(0) as usize;
+    let areas = cardinals(b"_NET_WORKAREA", 4 * 64)?;
+    let a = areas.get(desktop * 4..desktop * 4 + 4)?;
+    Some((a[0] as i32, a[1] as i32, a[2] as i32, a[3] as i32))
+}
 
 impl ffi::Status {
     fn answer(self: std::pin::Pin<&mut Self>, id: u64, yes: bool) {
@@ -118,7 +162,7 @@ impl ffi::Status {
         });
     }
 
-    fn subscribe(self: std::pin::Pin<&mut Self>) {
+    fn subscribe(self: std::pin::Pin<&mut Self>, bar: bool) {
         let gui = self.qt_thread();
         std::thread::spawn(move || {
             // The style is read again at every status line, so a change by the agent shows on its next reply.
@@ -133,10 +177,40 @@ impl ffi::Status {
                     });
                 }
             };
-            show_style(&gui);
+            // Read again when a reply or a new turn starts, so a changed language or accessibility setting shows
+            // without a restart.
+            // On a thread of its own: gsettings is a process, and the event stream must not wait for it.
+            let show_appearance = |gui: &cxx_qt::CxxQtThread<ffi::Status>| {
+                let gui = gui.clone();
+                std::thread::spawn(move || {
+                    let (x, y, w, h) = work_area().unwrap_or_default();
+                    let _ = gui.queue(move |status| status.work_area(x, y, w, h));
+                    let look = highdive_core::appearance::read();
+                    let language = highdive_core::voice_settings()
+                        .map_or_else(|_| "auto".into(), |v| v.language);
+                    let _ = gui.queue(move |status| {
+                        status.appearance(
+                            language.as_str().into(),
+                            look.text_scale,
+                            look.high_contrast,
+                            look.animations,
+                        )
+                    });
+                });
+            };
+            if bar {
+                show_style(&gui);
+                show_appearance(&gui);
+            }
             if let Err(err) = highdive_core::subscribe(|event| {
-                if matches!(event, VoiceEvent::Status { .. }) {
+                if bar
+                    && matches!(
+                        event,
+                        VoiceEvent::Status { .. } | VoiceEvent::Push { down: true }
+                    )
+                {
                     show_style(&gui);
+                    show_appearance(&gui);
                 }
                 gui.queue(move |status| match event {
                     VoiceEvent::Push { down } => status.push(down),

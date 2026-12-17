@@ -7,6 +7,7 @@ use crate::{
 };
 use highdive_core::{
     action::{Authorized, Context},
+    overlay,
     task::TaskEvent,
 };
 use highdive_desktop::{
@@ -190,7 +191,22 @@ impl Desktop for X11Desktop {
     }
 
     async fn annotate(&mut self, authorized: Authorized) -> io::Result<()> {
-        let (shapes, seconds) = drawing(authorized)?;
+        let (mut shapes, seconds) = drawing(authorized)?;
+        // The union of the monitors is the screen the overlay window may cover.
+        let layout = self.x11.layout()?;
+        let (mut left, mut top, mut right, mut bottom) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+        for s in layout.streams() {
+            let r = s.logical;
+            (left, top) = (left.min(r.x), top.min(r.y));
+            (right, bottom) = (right.max(r.x + r.w), bottom.max(r.y + r.h));
+        }
+        let screen = (
+            left as i32,
+            top as i32,
+            (right - left) as i32,
+            (bottom - top) as i32,
+        );
+        overlay::fit(&mut shapes, screen).map_err(io::Error::other)?;
         let link = (self.overlay.as_ref()).ok_or_else(|| {
             io::Error::new(io::ErrorKind::Unsupported, "no overlay on this desktop")
         })?;

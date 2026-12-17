@@ -31,7 +31,7 @@ call. `elements` lists the focused window's controls by number; `click`, `move`,
 | toml | 1.2.3 | Read the settings file and write its first version | toml_edit |
 | toml_edit | 0.25.21 | Change settings in place: the user's comments, order and spacing in config.toml survive a save (already in the lock through proc-macro-crate) | toml (rewrites the whole file, drops comments) |
 | rustix | 1.1.6 | Peer UID checks and monotonic EIS timestamps | nix |
-| x11rb | 0.14.0 | Local X11 MIT-SHM frame capture, XTEST input, RandR monitors, XKB layout group and focus, stacking and shape reads for the frame filter, XInput2 raw key events for the double Escape stop | libX11 with Xext and Xtst |
+| x11rb | 0.14.0 | Local X11 MIT-SHM frame capture, the work area (panel and dock excluded) for the status bar, XTEST input, RandR monitors, XKB layout group and focus, stacking and shape reads for the frame filter, XInput2 raw key events for the double Escape stop | libX11 with Xext and Xtst |
 | xkbcommon-dl | 0.4.2 | Load libxkbcommon at run time to turn text and shortcut characters into keys, modifiers, layout groups and dead-key sequences for any keymap | xkbcommon (needs dev headers to build) |
 | png | 0.18.1 | Encode model frames as PNG for Codex's image input, fast deflate | image (many codecs we do not need) |
 | serde_json | 1.0.157 | Decode JSON control requests | json crate |
@@ -73,8 +73,8 @@ call. `elements` lists the focused window's controls by number; `click`, `move`,
 language = "auto" # en, ar or auto
 voice_model = "medium" # tiny, small, medium or whisper
 spoken_replies = true # false keeps replies on screen only
-voice_activation = "push-to-talk" # or hands-free
-talk_hotkey = "Ctrl+Alt+Space" # non-empty, push-to-talk only
+voice_activation = "hands-free" # or push-to-talk
+talk_hotkey = "Super+Alt+Space" # non-empty, push-to-talk only
 type_hotkey = "Ctrl+Alt+Return" # non-empty: opens the text box from idle; also `highdive type`
 engine = "codex" # non-empty
 codex_consent = false # true lets highdive drive your signed-in Codex; nothing goes to it before
@@ -112,7 +112,8 @@ another `engine` or without a desktop session answers with an `end` of kind `fai
 ![Done and the heard text Scroll down during en0 replay](status-bar.png)
 
 Build with `qt6-base-dev qt6-declarative-dev`. For the desktop install
-`qt6-qpa-plugins qml6-module-qtquick qml6-module-qtquick-window qml6-module-qtqml-workerscript`
+`qt6-qpa-plugins qml6-module-qtquick qml6-module-qtquick-window qml6-module-qtquick-shapes qml6-module-qtqml-workerscript`
+(the tests also need `libglib2.0-bin gsettings-desktop-schemas`, which the text size and contrast checks read)
 and XWayland. Windows builds a stub and requires no Qt installation.
 
 After `cargo build`, start `target/debug/highdive daemon`, then
@@ -199,11 +200,11 @@ When the executor needs the user (a commit-like input or code launch) the worker
 never repeat in a daemon) and sends `{"event":"approve","text":...,"id":N}` to the asking client; `text` is the action and what it lands
 on in words (`prompt()`: the key chord or click, the element's role and name, the window's app and title; for an open, the resolved app,
 URL, file or folder; typed text is never shown). The daemon registers that one open prompt and broadcasts
-`{"event":"approval","id":N,"text":...}` to the bar, which shows the text with Allow and Deny (`BarControls.qml`; the bar's own window stays
-click-through, the buttons are a small window beside it) and sends `{"command":"approve","id":N,"yes":true|false}` on a connection of its own.
-The voice client sees the same `approve` line, and while a prompt is open a whole-utterance "yes", "yeah", "allow", "go ahead",
+`{"event":"approval","id":N,"text":...}` to the bar, which shows the text on its sheet with "Don't allow" (first) and "Allow" (`Pill.qml`; both ignore clicks for 400 ms after the sheet appears) and sends `{"command":"approve","id":N,"yes":true|false}` on a connection of its own.
+The voice client sends what it hears as `say`, so the daemon (`VoiceBus::route`) alone decides: while a prompt is open a whole-utterance "yes", "yeah", "allow", "go ahead",
 "confirm", "أيوه", "ايوة", "نعم", "موافق" or "no", "nope", "deny", "لا", "لاء", "ارفض" (`commands::answer`; "ok" and "تمام" are not
-answers) is that answer; with no open prompt the same words are an ordinary request, and stop, cancel and pause always stop first.
+answers) is that answer; with no open prompt the same words are an ordinary request, and stop, cancel and pause always stop first. The one exception is in the voice
+client: hands-free (no talk key) drops a spoken yes before it is sent, because any voice the microphone catches would otherwise allow a risky action.
 
 **Text box.** The bar's `Type` button (first of the buttons beside the bar, shown whenever the bar is up) opens `BarInput.qml`, the only bar window that takes the keyboard
 (a frameless managed window with a `TextInput`, up to 1000 characters; Enter sends, Escape or losing focus closes it; the bar stays up while it is open) and calls `Status.submit`,
@@ -253,7 +254,7 @@ Stop works while the agent is planning, waiting for a model or acting, and never
 | Route | Path | Where |
 |---|---|---|
 | Spoken stop, cancel, pause | `commands::reflex` matches the whole normalised utterance (English, MSA and Egyptian; the fixed lists are in `core/src/commands.rs`) on the final and on every partial the recognizer shows, then `{"command":"stop"}`; the text never goes to an engine | `cli/src/router.rs`, `Recognizer::on_partial` |
-| Stop button | The bar's `BarControls` window (the bar itself lets clicks through, so the button is its own small window beside it, shown while the agent works) calls `highdive_core::stop()` on a thread of its own | `crates/ui` |
+| Stop button | The round button of the bar's pill (a keyboard that opens the text box while nothing runs, Stop in the same spot while the agent works) calls `highdive_core::stop()` on a thread of its own | `crates/ui` |
 | Escape twice | `double_escape_ms` (600, 0 = off): XInput2 raw key press events on the root window, so nothing is grabbed and the app still gets both; a press from the XTEST device (our own injection) is ignored, so the agent pressing Escape twice cannot stop itself. On X11 only; GNOME Wayland shows a client no physical key events, so the Shell extension reports each fresh Escape press (below) and the same rule runs on it, minus the agent's own recorded Escapes. Another Wayland desktop, or an extension older than version 3, gets a printed notice and keeps the button, the spoken stop and `highdive stop` | `desktop/src/keys.rs`, `agent/src/live.rs`, `agent/src/portal.rs` |
 | Start shortcut again | The push-to-talk key's edges go through `highdive_core::start_key::start_key` before the recognizer: a press while a task runs is `stop` and is swallowed with its release, otherwise it starts listening as before (no daemon counts as idle). `talk_keys` wraps the receiver of `desktop::hotkey::push_to_talk`. Hands-free has no key; `highdive stop`, bound by the desktop to any shortcut, does the same: exit 0 when a task was stopped, 1 when idle | `core/src/start_key.rs`, `cli/src/main.rs` |
 | Stop hotkey | The same `highdive stop` bound to the `stop_hotkey` key; the daemon does not register global shortcuts itself yet (no portal/Shell hotkey code exists) | |
@@ -379,7 +380,7 @@ push-to-talk) from the decoding thread. Silence, including a minute of it, produ
 no event and no request; the unit tests cover all 12 fixture clips and quiet noise.
 Louder broadband noise can open Earshot's gate.
 
-Push-to-talk is the default (`voice_activation`). The microphone is read all the
+Hands-free is the default (`voice_activation`); push-to-talk is the choice. The microphone is read all the
 time but frames outside a key hold are discarded before the gate, so playback and
 background speech never open an utterance. One hold is one utterance: a pause
 inside it does not split the command, and release finalizes at once. The key comes
@@ -388,9 +389,11 @@ and KDE), behind the `Hotkey` adapter trait, which reports press and release.
 GNOME 50.1 serves the portal (version 1). A live bind asks the owner for a new
 permission, so tests drive the same code with a fake adapter and nothing binds a
 shortcut automatically. If the desktop refuses the shortcut, `debug listen` fails
-with a hint to set `voice_activation = "hands-free"`. Hands-free listens
-continuously through the gate. It is opt-in by config. It does not reject
-playback or background voices, so use it with headphones.
+with a hint to set `voice_activation = "hands-free"`. A portal that drops the shortcut session
+is registered again after 1 s, doubling to 30 s, with one line on stderr per outage. Hands-free listens
+continuously through the gate. It does not reject
+playback or background voices, so use it with headphones, and a spoken "yes" never allows an action there
+(the router drops it; "no" and stop still work): the Allow button or push-to-talk does.
 
 Lost audio spoils the utterance in flight: a frame dropped on a full microphone
 queue, an xrun, a default-device switch (cpal `DeviceChanged`) or a decoder queue
@@ -542,8 +545,11 @@ frames. Use `capture_matching` to require an expected visual change. A timeout
 supplies no target. These raw frames must be filtered before sharing.
 
 SHM is listed first. Only single-plane linear DMA-BUF is offered for CPU reads.
-Negotiation or import failure retries once with SHM alone. Dropping the stream
-ends the worker. The caller owns portal shutdown.
+Negotiation or import failure retries once with SHM alone. Any failure of both (a bad frame,
+a stream that never started) restarts the stream after 500 ms, until the stream is dropped, which
+ends the worker; an all-black frame counts as a live stream (a locked screen), only silence for 2 s
+is a failed start. A portal session is closed when its owner is dropped inside a runtime
+(`CloseOnDrop`), so a rebuilt desktop or a failed start leaves none open.
 
 For the isolated colour test install `xvfb xauth libx11-dev` and run in a
 PipeWire session with a session manager.
@@ -567,6 +573,8 @@ frame if the scene changed, the stream broke or the frame was stale at acquisiti
 focused window, then zeroes Highdive's published UI rectangles, notifications, AT-SPI password
 fields and windows stacked above the focus. It returns packed BGR with no coordinates or IDs. Any
 malformed, missing or ambiguous geometry is an error, never a full-screen fallback.
+
+A point (or element centre) under a window above the focus, a notification or one of our drawings (`Scene::covers`) is refused for pointer input on the portal desktop: such pixels are masked, so the model never saw what it would click.
 
 Each attempt requires a presentation after the first snapshot. Filtering and the second
 snapshot count toward one 4.1 s deadline. A transient snapshot failure, ambiguous focus or a
@@ -674,7 +682,8 @@ The agent's drawings (circle, arrow, highlight, a label of at most 80 characters
   The bar's own Qt windows are X11 windows above the focus, so the existing occluder rule already masks them.
 - **X11** (and anywhere `highdive-ui` runs): the daemon sends `TaskEvent::Annotate` and the control socket forwards it to subscribers as `VoiceEvent::Annotate` (an empty list clears). `Overlay.qml`
   is a window of its own (its own subscription, since the bar window is hidden when idle): override-redirect, always on top, `WindowTransparentForInput` (an empty XShape input region), as big as
-  the union of the shapes, clearing itself after the lifetime. `X11Desktop` blanks every mapped root window titled "Highdive ..." (bar, buttons, text box, overlay; `X11::own_windows`, `Scene::filter`)
+  the union of the shapes, clearing itself after the lifetime. `X11Desktop` blanks every mapped root window titled "Highdive ..." (bar, buttons, text box, overlay; `X11::own_windows`, `filter::blank`;
+  under a reparenting window manager the title is on the client listed in `_NET_CLIENT_LIST` and the frame around it is what is blanked)
   in every frame and fails the frame if it cannot list them. A transparent window needs a compositing manager; without one the box around the drawing shows black.
 - Shortcuts: no LayerShellQt (KDE/wlroots) path yet, the Qt overlay is X11 coordinates at device pixel ratio 1; `highdive-ui` forces xcb, so on Wayland it only draws where the Shell extension does not.
 
@@ -692,7 +701,9 @@ passes the executor (a stopped task is refused, teach-me allows it), `SubtitleSt
 `change_subtitle_style` rewrites config.toml atomically (temp file and rename, same permissions; the other settings, the comments and the layout of the file stay: `toml_edit` changes only the keys written). The bar's `Status` object re-reads the style at
 every status line and on start, so a change shows on the next reply with no restart; the bar grows with the size. No settings page yet (jarvis-ui 3.4).
 
-Tests: `gjs -m gnome-extension/test.js` (validation, bounds, paint calls against a recording cairo), `cargo test -p highdive-desktop --lib filter` (fake extension on a private D-Bus connection, `blank`) and, in an
+A drawing never exceeds the screen: `overlay::fit` cuts it to the monitor (the union on X11) before the desktop sends it, and the extension cuts the actor to the stage again (`clip`). The extension places the actor with `place` and only the chrome options Shell 50 knows: it refuses an unknown one (`affectsInputRegion`) after adding the actor, which left an orphan per drawing that nothing ever removed (stacked "Click" markers that outlived a stop); a refused drawing is destroyed, and the nested test below draws, replaces and clears for real.
+
+Tests: `gjs -m gnome-extension/test.js` (validation, bounds, clip, placement against a Shell that refuses unknown options, paint calls against a recording cairo), `cargo test -p highdive-desktop --lib filter` (fake extension on a private D-Bus connection, `blank`) and, in an
 isolated Xvfb with the `highdive-ui` binary built (`cargo build -p highdive-ui`), `xvfb-run -a env HIGHDIVE_TEST_XVFB=1 cargo test -p highdive-agent --test ui -- --ignored`: a scripted daemon draws a circle and a label, the test reads the
 screen pixels, checks the window is override-redirect with an empty input region, blanks `own_windows` and finds nothing of the drawing left, then clears it.
 

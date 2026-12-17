@@ -7,9 +7,6 @@ use std::{sync::Mutex, time::Duration};
 struct Fake {
     halts: Mutex<Vec<bool>>,
     asks: Mutex<Vec<String>>,
-    answers: Mutex<Vec<(u64, bool)>>,
-    /// What the task says after it was asked, in order: an approval for the action with this id.
-    prompts: Mutex<Vec<u64>>,
 }
 
 impl Daemon for Arc<Fake> {
@@ -17,18 +14,9 @@ impl Daemon for Arc<Fake> {
         self.halts.lock().unwrap().push(pause);
     }
 
-    fn ask(&self, request: &str, seen: &mut dyn FnMut(&TaskEvent)) {
-        self.asks.lock().unwrap().push(request.into());
-        for id in self.prompts.lock().unwrap().drain(..) {
-            seen(&TaskEvent::Approve {
-                text: "Chord([28])".into(),
-                id,
-            });
-        }
-    }
-
-    fn answer(&self, id: u64, yes: bool) {
-        self.answers.lock().unwrap().push((id, yes));
+    fn say(&self, text: &str) -> Option<Ended> {
+        self.asks.lock().unwrap().push(text.into());
+        None
     }
 }
 
@@ -39,8 +27,12 @@ enum Heard {
 }
 
 fn play(script: &[Heard]) -> (Vec<Routed>, Arc<Fake>) {
+    play_as(true, script)
+}
+
+fn play_as(push_to_talk: bool, script: &[Heard]) -> (Vec<Routed>, Arc<Fake>) {
     let fake = Arc::new(Fake::default());
-    let router = Router::new(fake.clone());
+    let router = Router::new(fake.clone(), push_to_talk);
     let routed = script
         .iter()
         .filter_map(|heard| match heard {
@@ -175,45 +167,27 @@ fn scroll_is_left_to_the_caller_and_silence_goes_nowhere() {
     assert!(fake.halts.lock().unwrap().is_empty() && fake.asks.lock().unwrap().is_empty());
 }
 
-/// The agent asks for approval while the user speaks: the router sees the prompt, so a whole-utterance
-/// yes or no answers it, bound to that prompt's id, and the same words with no prompt are a request.
+/// The daemon routes a yes or no (it knows the open prompt), so the router only has to keep a yes out
+/// of hands-free, where any voice the microphone catches would otherwise allow a risky action.
 #[test]
-fn a_spoken_yes_or_no_answers_the_open_prompt_only() {
-    let fake = Arc::new(Fake::default());
-    fake.prompts.lock().unwrap().push(7);
-    let router = Router::new(fake.clone());
-    assert_eq!(
-        router.heard("no"),
-        Routed::Agent,
-        "no prompt yet: a request"
-    );
-    for _ in 0..100 {
-        if router.prompt.lock().unwrap().is_some() {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(5));
+fn a_spoken_yes_goes_to_the_daemon_only_with_the_talk_key() {
+    for yes in ["yes", "Yeah.", "أيوه"] {
+        let (routed, fake) = play_as(true, &[Heard::Final(yes)]);
+        assert_eq!(routed, [Routed::Agent], "{yes} with the key");
+        assert_eq!(*fake.asks.lock().unwrap(), [yes]);
+        let (routed, fake) = play_as(false, &[Heard::Final(yes)]);
+        assert_eq!(routed, [Routed::Nothing], "{yes} hands-free");
+        assert!(
+            fake.asks.lock().unwrap().is_empty(),
+            "{yes} reached the daemon"
+        );
     }
-    assert_eq!(router.heard("yes, and send it to everyone"), Routed::Agent);
-    assert_eq!(router.heard("أيوه"), Routed::Answered(true));
-    assert_eq!(*fake.answers.lock().unwrap(), [(7, true)]);
-    // One prompt, one answer: a second yes is just words for the agent.
-    assert_eq!(router.heard("yes"), Routed::Agent);
-    assert_eq!(fake.answers.lock().unwrap().len(), 1);
 }
 
 #[test]
-fn stop_beats_an_open_prompt_and_is_never_an_answer() {
-    let fake = Arc::new(Fake::default());
-    fake.prompts.lock().unwrap().push(3);
-    let router = Router::new(fake.clone());
-    router.heard("click send");
-    for _ in 0..100 {
-        if router.prompt.lock().unwrap().is_some() {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    assert_eq!(router.heard("cancel"), Routed::Halted);
-    assert!(fake.answers.lock().unwrap().is_empty());
+fn a_spoken_no_and_stop_still_work_hands_free() {
+    let (routed, fake) = play_as(false, &[Heard::Final("no"), Heard::Final("stop")]);
+    assert_eq!(routed, [Routed::Agent, Routed::Halted]);
+    assert_eq!(*fake.asks.lock().unwrap(), ["no"]);
     assert_eq!(*fake.halts.lock().unwrap(), [false]);
 }

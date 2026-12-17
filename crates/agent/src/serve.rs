@@ -127,6 +127,7 @@ impl Link {
         let (approve, observe) = (self.clone(), self.clone());
         let announce = self.clone();
         Tools::new(desktop, move |preview| approve.approve(preview))
+            .with_marker()
             .with_supervisor(self.supervisor.clone())
             .with_announcement(move |preview| {
                 let text = match &preview.action().effect {

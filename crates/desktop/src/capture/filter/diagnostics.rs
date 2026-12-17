@@ -14,7 +14,7 @@ impl fmt::Display for Denial {
 }
 impl std::error::Error for Denial {}
 
-pub(super) fn denied(code: &'static str) -> io::Error {
+pub fn denied(code: &'static str) -> io::Error {
     record(code, Duration::ZERO);
     io::Error::other(Denial(code))
 }

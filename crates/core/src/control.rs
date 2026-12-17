@@ -275,7 +275,7 @@ pub enum VoiceEvent {
         id: u64,
         text: String,
     },
-    /// What the agent is doing, for the bar. `state` is working, done, failed or question.
+    /// What the agent is doing, for the bar. `state` is working, done, paused, stopped, failed or question.
     Status {
         state: String,
         text: String,
@@ -576,6 +576,8 @@ impl VoiceBus {
                 (Asked, _) => ("question", e.text.clone()),
                 (Done, true) => ("done", e.text.clone()),
                 (Said, _) => ("done", e.text.clone()),
+                (Paused, _) => ("paused", e.text.clone()),
+                (Stopped, _) => ("stopped", e.text.clone()),
                 _ => ("failed", e.text.clone()),
             },
         };
@@ -652,27 +654,72 @@ pub struct VoiceSession(std::os::unix::net::UnixStream);
 
 impl VoiceSession {
     #[tokio::main(flavor = "current_thread")]
-    pub async fn start() -> io::Result<Self> {
-        let path = crate::daemon::runtime_dir()?.join("control.sock");
+    async fn start_at(path: &Path) -> io::Result<Self> {
+        Self::connect(path).await
+    }
+
+    async fn connect(path: &Path) -> io::Result<Self> {
         let mut stream = timeout(Duration::from_secs(2), UnixStream::connect(path)).await??;
         check_uid(stream.peer_cred()?.uid())?;
         stream.write_all(b"{\"command\":\"listen\"}\n").await?;
-        Ok(Self(stream.into_std()?))
+        let stream = stream.into_std()?;
+        // A daemon that stops reading must cost one second, not hang the recognizer.
+        stream.set_nonblocking(false)?;
+        stream.set_write_timeout(Some(Duration::from_secs(1)))?;
+        Ok(Self(stream))
     }
 
     pub fn feedback(&mut self, event: VoiceEvent) -> io::Result<()> {
         use std::io::Write;
         self.0.write_all(&event.frame()?)
     }
+}
 
-    pub fn heard(&mut self, text: String, done: bool) -> io::Result<()> {
-        use std::io::Write;
-        self.0.write_all(&VoiceEvent::Heard { text, done }.frame()?)
+/// What the voice client tells the bar. The daemon may start after it or restart under it: a failed
+/// write drops the connection and the next event opens a new one, at most once a second.
+pub struct Feedback {
+    path: Option<std::path::PathBuf>,
+    session: Option<VoiceSession>,
+    tried: Option<std::time::Instant>,
+}
+
+impl Feedback {
+    pub fn new() -> Self {
+        let path = crate::daemon::runtime_dir().ok();
+        Self::at(path.map(|dir| dir.join("control.sock")))
     }
 
-    pub fn retry(&mut self, text: String) -> io::Result<()> {
-        use std::io::Write;
-        self.0.write_all(&VoiceEvent::Retry { text }.frame()?)
+    fn at(path: Option<std::path::PathBuf>) -> Self {
+        Self {
+            path,
+            session: None,
+            tried: None,
+        }
+    }
+
+    pub fn send(&mut self, event: VoiceEvent) {
+        if self.session.is_none()
+            && self
+                .tried
+                .is_none_or(|t| t.elapsed() >= Duration::from_secs(1))
+        {
+            self.tried = Some(std::time::Instant::now());
+            self.session = self
+                .path
+                .as_deref()
+                .and_then(|p| VoiceSession::start_at(p).ok());
+        }
+        if let Some(session) = &mut self.session
+            && session.feedback(event).is_err()
+        {
+            self.session = None;
+        }
+    }
+}
+
+impl Default for Feedback {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -871,6 +918,66 @@ pub fn timing() -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn feedback_finds_a_daemon_that_starts_late_or_restarts_but_knocks_once_a_second() {
+        use std::os::unix::net::UnixListener;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("control.sock");
+        let mut feedback = Feedback::at(Some(path.clone()));
+        feedback.send(VoiceEvent::Idle);
+        assert!(feedback.session.is_none(), "no daemon yet");
+
+        let daemon = UnixListener::bind(&path).unwrap();
+        daemon.set_nonblocking(true).unwrap();
+        feedback.send(VoiceEvent::Idle);
+        assert!(
+            daemon.accept().is_err() && feedback.session.is_none(),
+            "a second try within the second"
+        );
+        std::thread::sleep(Duration::from_millis(1100));
+        feedback.send(VoiceEvent::Idle);
+        assert!(daemon.accept().is_ok() && feedback.session.is_some());
+
+        // The daemon goes away: a failed write drops the connection.
+        drop(daemon);
+        std::fs::remove_file(&path).unwrap();
+        for _ in 0..50 {
+            feedback.send(VoiceEvent::Idle);
+            if feedback.session.is_none() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(feedback.session.is_none(), "the dead connection was kept");
+
+        // A new one at the same place is found again.
+        let daemon = UnixListener::bind(&path).unwrap();
+        std::thread::sleep(Duration::from_millis(1100));
+        feedback.send(VoiceEvent::Idle);
+        assert!(daemon.accept().is_ok() && feedback.session.is_some());
+    }
+
+    #[test]
+    fn feedback_to_a_daemon_that_stopped_reading_fails_instead_of_hanging() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("control.sock");
+        let daemon = std::os::unix::net::UnixListener::bind(&path).unwrap();
+        let mut feedback = Feedback::at(Some(path));
+        let big = || VoiceEvent::Heard {
+            text: "x".repeat(2000),
+            done: false,
+        };
+        feedback.send(big());
+        // The daemon takes the connection and never reads: its buffer fills, then a write times out.
+        let _held = daemon.accept().unwrap();
+        let start = std::time::Instant::now();
+        while feedback.session.is_some() && start.elapsed() < Duration::from_secs(10) {
+            feedback.send(big());
+        }
+        assert!(feedback.session.is_none(), "still writing after 10 s");
+    }
+
     #[test]
     fn retains_only_latest_hundred() {
         let mut history = History::default();
@@ -884,7 +991,10 @@ mod tests {
     fn oversized_transcript_is_never_partially_sent() {
         let (sender, mut reader) = std::os::unix::net::UnixStream::pair().unwrap();
         let err = VoiceSession(sender)
-            .heard("x".repeat(4096), false)
+            .feedback(VoiceEvent::Heard {
+                text: "x".repeat(4096),
+                done: false,
+            })
             .unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
         assert_eq!(std::io::Read::read(&mut reader, &mut [0]).unwrap(), 0);

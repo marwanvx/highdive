@@ -50,9 +50,9 @@ fn talk_keys(
 }
 
 /// Bind the key that opens the text box from idle. Failure is a notice, not an error: listening still
-/// works and `highdive type` does the same thing from any shortcut the desktop offers.
+/// works and `highdive type` does the same thing from any shortcut the desktop offers. `notify` shows it on the bar.
 #[cfg(target_os = "linux")]
-fn type_key(shortcut: String) {
+fn type_key(shortcut: String, notify: impl Fn(String)) {
     match highdive_desktop::hotkey::push_to_talk(
         highdive_desktop::hotkey::PortalHotkey::type_box(),
         shortcut,
@@ -64,9 +64,13 @@ fn type_key(shortcut: String) {
                 Err(err) => eprintln!("highdive: could not open the text box: {err}"),
             }
         }),
-        Err(err) => eprintln!(
-            "highdive: type shortcut unavailable ({err}); `highdive type` still opens the text box"
-        ),
+        Err(err) => {
+            let notice = format!(
+                "type shortcut unavailable ({err}); `highdive type` still opens the text box"
+            );
+            eprintln!("highdive: {notice}");
+            notify(notice);
+        }
     }
 }
 

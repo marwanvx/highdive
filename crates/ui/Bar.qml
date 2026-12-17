@@ -2,26 +2,127 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import Highdive
 
+// The bar: one pill at the top centre of the work area, a little below the desktop's own panel and above
+// every window, that never takes focus. This file owns the state; Pill.qml draws it.
 Window {
     id: bar
     title: "Highdive"
     flags: Qt.FramelessWindowHint | Qt.X11BypassWindowManagerHint
-         | Qt.WindowStaysOnTopHint | Qt.WindowDoesNotAcceptFocus | Qt.WindowTransparentForInput
+         | Qt.WindowStaysOnTopHint | Qt.WindowDoesNotAcceptFocus
     color: "transparent"
-    width: Math.min(Screen.width - controls.width - 32, expanded ? 580 : 205)
-    height: panel.implicitHeight + 20
-    x: Math.round((Screen.width - width - controls.width - 8) / 2)
-    y: Screen.height - height - 12
+
+    // How the desktop wants things drawn, from the daemon's status stream.
+    property string language: "auto"
+    property real textScale: 1
+    property bool highContrast: false
+    property bool animations: true
+    readonly property bool rtl: language === "ar"
+        || (language === "auto" && Qt.locale().textDirection === Qt.RightToLeft)
+
+    // Where: the monitor the agent last acted on (the first one until it acts), below that monitor's panel.
+    property int monitorIndex: 0
+    readonly property var monitors: Qt.application.screens
+    readonly property var monitor: monitors.length > monitorIndex ? monitors[monitorIndex] : null
+    readonly property rect full: monitor ? Qt.rect(monitor.virtualX, monitor.virtualY, monitor.width, monitor.height)
+                                         : Qt.rect(0, 0, Screen.width, Screen.height)
+    // What the desktop published (panel and dock excluded), cut to this monitor.
+    property rect published: Qt.rect(0, 0, 0, 0)
+    readonly property rect work: {
+        if (published.width <= 0) return full
+        const x0 = Math.max(full.x, published.x), y0 = Math.max(full.y, published.y)
+        const x1 = Math.min(full.x + full.width, published.x + published.width)
+        const y1 = Math.min(full.y + full.height, published.y + published.height)
+        return x1 > x0 && y1 > y0 ? Qt.rect(x0, y0, x1 - x0, y1 - y0) : full
+    }
+    // Some sessions report no work area: then assume the usual GNOME panel rather than sit on it.
+    readonly property real panelGuess: Math.round(34 * textScale)
+    readonly property real gap: Math.round(9 * textScale)
+    x: work.x + Math.round((work.width - width) / 2)
+    y: work.y + (work.y > full.y ? 0 : panelGuess) + gap
+    width: pill.width
+    height: pill.height
     visible: activeSession || expanded || typing
+
     property bool typing: false
     property bool activeSession: false
     property string phase: "Idle"
+    property string step
     property int peak: 0
+    property var samples: new Array(22).fill(0)
     property string transcript
     property string reply
-    property string progress
     property list<string> history: []
     readonly property bool expanded: phase !== "Idle" || settle.running || approvalId !== 0
+    // What the pill shows: a prompt waiting for the user outranks what the agent was doing.
+    readonly property string shown: approvalId !== 0 ? "Waiting" : phase
+
+    // The prompt waiting for the user: Allow and Deny answer this one action, and only while it is open.
+    property real approvalId: 0
+    property string approvalText
+    property bool armed: false
+    // The subtitle look from config.toml, kept up to date by the daemon's status lines.
+    property color subtitleColor: "#f5f8ff"
+    property color subtitleBackground: "#161c26"
+    property int subtitleSize: 17
+
+    readonly property var en: ({
+        ask: qsTr("Ask Highdive…"), listening: qsTr("Listening"), thinking: qsTr("Thinking…"),
+        working: qsTr("Working"), speaking: qsTr("Speaking"), paused: qsTr("Paused"),
+        error: qsTr("That did not work"), done: qsTr("Done"), waiting: qsTr("Waiting for you"),
+        allowTitle: qsTr("Allow this?"), allow: qsTr("Allow"), deny: qsTr("Don't allow"),
+        carryOn: qsTr("Carry on"), hint: qsTr("Or say “no”"), stop: qsTr("Stop"),
+        type: qsTr("Type"), settings: qsTr("Settings"), placeholder: qsTr("Type a request…"),
+        retry: qsTr("Please repeat that")
+    })
+    readonly property var ar: ({
+        ask: "اسأل Highdive…", listening: "أستمع", thinking: "أفكّر…",
+        working: "جارٍ العمل", speaking: "أتحدث", paused: "متوقف مؤقتًا",
+        error: "لم ينجح ذلك", done: "تم", waiting: "بانتظارك",
+        allowTitle: "هل تسمح بهذا؟", allow: "السماح", deny: "عدم السماح",
+        carryOn: "تابع", hint: "أو قل «لا»", stop: "إيقاف",
+        type: "كتابة", settings: "الإعدادات", placeholder: "اكتب طلبك…",
+        retry: "أعد ذلك من فضلك"
+    })
+    readonly property var words: rtl ? ar : en
+
+    // One short line for a tool call, never the typed text or an address: "open_app {"name":"Discord"}".
+    readonly property var steps: ({
+        screenshot: [qsTr("Looking at the screen"), "أنظر إلى الشاشة"],
+        zoom: [qsTr("Looking closer"), "أدقّق النظر"],
+        move: [qsTr("Moving the pointer"), "أحرّك المؤشر"],
+        click: [qsTr("Clicking"), "أنقر"],
+        drag: [qsTr("Dragging"), "أسحب"],
+        type_text: [qsTr("Typing"), "أكتب"],
+        press_keys: [qsTr("Pressing keys"), "أضغط المفاتيح"],
+        scroll: [qsTr("Scrolling"), "أمرّر"],
+        open_app: [qsTr("Opening %1"), "جارٍ فتح %1"],
+        open_url: [qsTr("Opening a page"), "جارٍ فتح صفحة"],
+        open_file: [qsTr("Opening a file"), "جارٍ فتح ملف"],
+        open_folder: [qsTr("Opening a folder"), "جارٍ فتح مجلد"],
+        switch_window: [qsTr("Switching windows"), "جارٍ تبديل النوافذ"],
+        volume: [qsTr("Changing the volume"), "جارٍ تغيير الصوت"],
+        media: [qsTr("Controlling the player"), "أتحكم بالمشغّل"],
+        annotate: [qsTr("Showing you"), "أريك"],
+        wait_for_change: [qsTr("Waiting for the screen"), "بانتظار الشاشة"],
+        read_text: [qsTr("Reading"), "أقرأ"],
+        clipboard_read: [qsTr("Reading the clipboard"), "أقرأ الحافظة"],
+        clipboard_write: [qsTr("Using the clipboard"), "أستخدم الحافظة"]
+    })
+
+    function stepLine(call) {
+        const space = call.indexOf(" ")
+        const name = space < 0 ? call : call.slice(0, space)
+        let args = {}
+        try { args = JSON.parse(space < 0 ? "{}" : call.slice(space + 1)) } catch (e) { args = {} }
+        const line = bar.steps[name]
+        if (!line) return bar.words.working
+        const text = line[bar.rtl ? 1 : 0]
+        if (text.indexOf("%1") < 0) return text
+        // The name of an app on screen is untrusted and may be in another script: isolate it.
+        return typeof args.name === "string" && args.name.length > 0
+            ? text.replace("%1", String.fromCharCode(0x2068) + args.name + String.fromCharCode(0x2069))
+            : bar.words.working
+    }
 
     function begin() {
         if (reply && transcript) {
@@ -32,39 +133,89 @@ Window {
             history = history.length ? [history[history.length - 1], turn] : [turn]
         }
         reply = ""
-        progress = ""
+        step = ""
         transcript = ""
         settle.stop()
     }
 
-    // The prompt waiting for the user: Allow and Deny answer this one action, and only while it is open.
-    property real approvalId: 0
-    // The subtitle look from config.toml, kept up to date by the daemon's status lines.
-    property color subtitleColor: "#f5f8ff"
-    property color subtitleBackground: "#161c26"
-    property int subtitleSize: 17
+    function answer(yes) {
+        daemon.answer(approvalId, yes)
+        approvalId = 0
+        approvalText = ""
+    }
 
-    BarControls {
-        id: controls
-        shown: bar.visible
-        working: bar.phase !== "Idle" && bar.phase !== "Listening"
-        approvalId: bar.approvalId
-        // Beside the bar, never over it: separate windows with no window manager stack in map order.
-        x: bar.x + bar.width + 8
-        y: bar.y + (bar.height - height) / 2
-        onType: bar.typing = true
+    function level(percent) {
+        peak = percent
+        push(Math.sqrt(percent / 100))
+    }
+
+    function push(value) {
+        samples = samples.slice(1).concat([value])
+    }
+
+    // The monitor that holds this point, if the agent drew there.
+    function follow(x, y) {
+        for (let i = 0; i < monitors.length; i++) {
+            const m = monitors[i]
+            if (x >= m.virtualX && x < m.virtualX + m.width && y >= m.virtualY && y < m.virtualY + m.height) {
+                monitorIndex = i
+                return
+            }
+        }
+    }
+
+    function reset(next) {
+        silence.stop()
+        doneTimer.stop()
+        errorTimer.stop()
+        pauseTimer.stop()
+        phase = next
+    }
+
+    Pill {
+        id: pill
+        phase: bar.shown
+        rtl: bar.rtl
+        unit: bar.textScale
+        reduced: !bar.animations
+        contrast: bar.highContrast
+        labels: bar.words
+        step: bar.step
+        transcript: bar.transcript
+        reply: bar.reply
+        history: bar.history
+        approval: bar.approvalId !== 0 ? bar.approvalText || bar.words.allowTitle : ""
+        armed: bar.armed
+        typing: bar.typing
+        open: bar.expanded && (bar.approvalId !== 0 || bar.transcript !== "" || bar.reply !== "")
+        samples: bar.samples
+        level: bar.phase === "Listening" ? Math.sqrt(bar.peak / 100) : bar.phase === "Speaking" ? bar.samples[bar.samples.length - 1] : 0
+        maxWidth: bar.work.width - 32
+        textColor: bar.highContrast ? "#ffffff" : bar.subtitleColor
+        surfaceColor: bar.highContrast ? "#000000" : bar.subtitleBackground
+        subtitleSize: bar.subtitleSize
+        onType: bar.typing = !bar.typing
         onSettings: daemon.openPage("settings")
         onStop: daemon.stop()
+        // "Carry on" is the word a spoken one would be: the daemon routes it as any request.
+        onCarryOn: daemon.submit("continue")
         onAllow: bar.answer(true)
         onDeny: bar.answer(false)
     }
 
     BarInput {
         visible: bar.typing
-        textColor: bar.subtitleColor
-        background: bar.subtitleBackground
-        x: bar.x + (bar.width - width) / 2
-        y: bar.y - height - 12
+        textColor: pill.textColor
+        background: pill.surfaceColor
+        accent: pill.accent
+        placeholder: bar.words.placeholder
+        accessibleName: bar.words.placeholder
+        rtl: bar.rtl
+        unit: bar.textScale
+        contrast: bar.highContrast
+        width: pill.width
+        x: bar.x
+        y: bar.y + bar.height + Math.round(8 * bar.textScale)
         onSubmitted: function(text) {
             bar.typing = false
             daemon.submit(text)
@@ -74,7 +225,7 @@ Window {
 
     Status {
         id: daemon
-        Component.onCompleted: subscribe()
+        Component.onCompleted: subscribe(true)
         onDisconnected: Qt.quit()
         // The type shortcut (or `highdive type`) opens the box from idle: the bar comes up with it.
         onOpened: function(page) {
@@ -89,17 +240,40 @@ Window {
             bar.subtitleBackground = background
             bar.subtitleSize = size
         }
+        onWorkArea: function(x, y, width, height) {
+            bar.published = Qt.rect(x, y, width, height)
+        }
+        onAppearance: function(language, scale, contrast, animations) {
+            bar.language = language
+            bar.textScale = scale
+            bar.highContrast = contrast
+            bar.animations = animations
+        }
+        onAnnotate: function(json, seconds) {
+            try {
+                const shapes = JSON.parse(json)
+                if (shapes.length > 0) bar.follow(shapes[0].x, shapes[0].y)
+            } catch (e) {
+                // A drawing the bar cannot read changes nothing here.
+            }
+        }
         onApproval: function(id, text) {
             bar.approvalId = id
+            bar.approvalText = text
+            bar.armed = false
+            if (id !== 0) arm.restart()
+            else arm.stop()
         }
         onPush: function(down) {
-            silence.stop()
-            if (down) bar.begin()
+            bar.reset(down ? "Listening" : "Thinking")
+            if (down) {
+                bar.begin()
+                bar.samples = new Array(22).fill(0)
+            }
             bar.peak = 0
-            bar.phase = down ? "Listening" : "Thinking"
             if (!down) silence.restart()
         }
-        onLevel: function(percent) { bar.peak = percent }
+        onLevel: function(percent) { bar.level(percent) }
         onPartial: function(text) { bar.transcript = text }
         onSpeaking: function(active) {
             if (active && bar.reply) bar.phase = "Speaking"
@@ -111,125 +285,63 @@ Window {
         onStatus: function(text, state) {
             silence.stop()
             if (state === "working") {
-                bar.phase = "Acting"
-                bar.progress = text.split(" ")[0]
-            } else {
-                bar.phase = "Idle"
-                bar.progress = ""
+                bar.reset("Acting")
+                bar.step = bar.stepLine(text)
+            } else if (state === "paused") {
+                bar.reset("Paused")
+                pauseTimer.restart()
+            } else if (state === "stopped") {
+                bar.reset("Idle")
+                bar.step = ""
+            } else if (state === "failed") {
+                bar.reset("Error")
+                bar.step = ""
                 bar.reply = text
+                errorTimer.restart()
+                settle.restart()
+            } else if (state === "question" && text.indexOf("Allow? ") === 0) {
+                // The prompt itself is on the sheet, with its buttons.
+            } else {
+                bar.reset(state === "done" ? "Done" : "Idle")
+                bar.step = ""
+                bar.reply = text
+                if (state === "done") doneTimer.restart()
                 settle.restart()
             }
         }
         onHeard: function(text, done) {
-            silence.stop()
+            bar.reset(done ? "Idle" : "Thinking")
             bar.begin()
             bar.transcript = text
-            bar.phase = done ? "Idle" : "Thinking"
             if (done) settle.restart()
+            else silence.restart()
         }
         onRetry: function(text) {
-            silence.stop()
+            bar.reset("Idle")
             bar.begin()
             bar.transcript = text
-            bar.reply = qsTr("Please repeat that")
-            bar.phase = "Idle"
+            bar.reply = bar.words.retry
             settle.restart()
         }
     }
 
-    function answer(yes) {
-        daemon.answer(approvalId, yes)
-        approvalId = 0
-    }
-
     Timer { id: settle; interval: 8000 }
+    Timer { id: arm; interval: 400; onTriggered: bar.armed = true }
     Timer {
         id: silence
         interval: 5000
         onTriggered: if (bar.phase === "Thinking") bar.phase = "Idle"
     }
-
-    Rectangle {
-        anchors.fill: parent
-        radius: 16
-        color: bar.subtitleBackground
-        border.color: "#465263"
-        Column {
-            id: panel
-            x: 16
-            y: 10
-            width: parent.width - 32
-            spacing: 3
-            Row {
-                spacing: 10
-                Rectangle {
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: 12
-                    height: 12
-                    radius: 6
-                    color: bar.phase === "Listening" ? "#63e6be"
-                         : bar.phase === "Thinking" ? "#ffd485"
-                         : bar.phase === "Acting" ? "#ff9d7a"
-                         : bar.phase === "Speaking" ? "#c9a7ff" : "#7ebfff"
-                }
-                Text {
-                    text: bar.phase + (bar.progress ? "  ·  " + bar.progress : "")
-                    textFormat: Text.PlainText
-                    font.pixelSize: 15
-                    font.bold: true
-                    color: bar.subtitleColor
-                }
-                Rectangle {
-                    visible: bar.phase === "Listening"
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: 90
-                    height: 6
-                    radius: 3
-                    color: "#465263"
-                    Rectangle {
-                        width: parent.width * bar.peak / 100
-                        height: parent.height
-                        radius: 3
-                        color: "#63e6be"
-                    }
-                }
-            }
-            Repeater {
-                model: bar.expanded ? bar.history : []
-                delegate: Text {
-                    required property string modelData
-                    text: modelData
-                    width: panel.width
-                    color: bar.subtitleColor
-                    opacity: 0.72
-                    font.pixelSize: 14
-                    textFormat: Text.PlainText
-                    elide: Text.ElideRight
-                    maximumLineCount: 1
-                }
-            }
-            Text {
-                visible: bar.expanded && text.length > 0
-                width: panel.width
-                text: bar.transcript
-                textFormat: Text.PlainText
-                color: bar.subtitleColor
-                opacity: 0.86
-                font.pixelSize: bar.subtitleSize
-                elide: Text.ElideLeft
-                maximumLineCount: 1
-            }
-            Text {
-                visible: bar.expanded && text.length > 0
-                width: panel.width
-                text: bar.reply
-                textFormat: Text.PlainText
-                color: bar.subtitleColor
-                font.pixelSize: bar.subtitleSize
-                wrapMode: Text.Wrap
-                maximumLineCount: 3
-                elide: Text.ElideRight
-            }
-        }
+    // The tick stays two seconds; a task that was paused or went wrong leaves after a while too.
+    Timer { id: doneTimer; interval: 2000; onTriggered: if (bar.phase === "Done") bar.phase = "Idle" }
+    Timer { id: errorTimer; interval: 5000; onTriggered: if (bar.phase === "Error") bar.phase = "Idle" }
+    Timer { id: pauseTimer; interval: 60000; onTriggered: if (bar.phase === "Paused") bar.phase = "Idle" }
+    // The bar knows no level of the spoken voice, so it moves gently while it speaks.
+    Timer {
+        property int tick
+        interval: 90
+        repeat: true
+        running: bar.phase === "Speaking" && bar.visible
+        onTriggered: bar.push(0.3 + 0.5 * Math.abs(Math.sin(tick++ * 0.9)) * (0.65 + 0.35 * Math.sin(tick * 0.37)))
     }
 }
