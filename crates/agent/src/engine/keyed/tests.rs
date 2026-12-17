@@ -845,6 +845,33 @@ fn every_key_based_provider_has_a_retention_row_and_openai_opts_out_of_storage()
     assert_eq!(http.bodies()[0]["store"], false);
 }
 
+#[test]
+fn each_provider_can_check_a_fresh_key_without_sending_or_logging_it() {
+    let unchanged = Key::new(SECRET).unwrap();
+    let replaced = Key::new("sk-new-key").unwrap();
+    for provider in providers() {
+        let engine = keyed(&provider, Replay::new(std::iter::empty()));
+        assert!(engine.matches_key(Some(&unchanged)), "{}", provider.engine);
+        assert!(!engine.matches_key(Some(&replaced)), "{}", provider.engine);
+        assert!(!engine.matches_key(None), "{}", provider.engine);
+    }
+
+    let no_key_consent = ProviderConsent {
+        engine: "compatible".into(),
+        model: Some("local-model".into()),
+        base_url: Some("http://localhost:11434/v1".into()),
+    };
+    let engine = Keyed::with_transport(
+        &no_key_consent,
+        None,
+        "Use the tools.",
+        Replay::new(std::iter::empty()),
+    )
+    .unwrap();
+    assert!(engine.matches_key(None));
+    assert!(!engine.matches_key(Some(&unchanged)));
+}
+
 /// `HIGHDIVE_LIVE_KEYS=1 cargo test -p highdive-agent --lib live_keys -- --ignored`: one tiny real request
 /// for each provider whose key is stored or in the environment (a compatible endpoint also needs
 /// HIGHDIVE_LIVE_BASE_URL and HIGHDIVE_LIVE_MODEL). It costs a few cents and sends no screenshot.

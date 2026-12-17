@@ -186,6 +186,30 @@ const FILE_MANAGERS: &[&str] = &[
     "pcmanfm",
     "ملفات",
 ];
+/// Window app ids of terminals; typing into one is shell access.
+const TERMINALS: &[&str] = &[
+    "terminal",
+    "konsole",
+    "xterm",
+    "alacritty",
+    "kitty",
+    "wezterm",
+    "ptyxis",
+    "ghostty",
+    "foot",
+    "console",
+    "kgx",
+    "tilix",
+    "terminator",
+    "guake",
+    "yakuake",
+    "lxterminal",
+    "qterminal",
+    "st",
+    "rxvt",
+    "urxvt",
+    "rio",
+];
 const DISCARD: &[&str] = &[
     "discard",
     "unsaved",
@@ -425,6 +449,11 @@ fn key_risk(k: Key, ctx: &Context) -> Risk {
     if hit { Irreversible } else { Reversible }
 }
 
+/// Alt+F2 (run a command) and Alt+Space (window menu, launcher on some desktops), evdev codes.
+fn launcher(codes: &[u32]) -> bool {
+    matches!(codes.split_last(), Some((60 | 57, mods)) if mods.iter().any(|m| matches!(m, 56 | 100)))
+}
+
 pub fn input_risk(event: &InputEvent, ctx: &Context) -> Risk {
     use InputEvent::*;
     if matches!(event, Click(_) | DoubleClick(_) | Text(_) | Chord(_)) && manual_field(ctx) {
@@ -435,21 +464,14 @@ pub fn input_risk(event: &InputEvent, ctx: &Context) -> Risk {
         .as_ref()
         .is_some_and(|e| e.role.eq_ignore_ascii_case("terminal"))
         || (ctx.element.is_none()
-            && ctx.window.as_ref().is_some_and(|w| {
-                has_word(
-                    &w.app,
-                    &[
-                        "terminal",
-                        "konsole",
-                        "xterm",
-                        "alacritty",
-                        "kitty",
-                        "wezterm",
-                        "ptyxis",
-                    ],
-                )
-            }));
+            && ctx
+                .window
+                .as_ref()
+                .is_some_and(|w| has_word(&w.app, TERMINALS)));
     if terminal && matches!(event, Text(_) | Chord(_)) {
+        return Risk::Forbidden;
+    }
+    if matches!(event, Chord(codes) if launcher(codes)) {
         return Risk::Forbidden;
     }
     match event {

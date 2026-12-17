@@ -4,7 +4,7 @@ use crate::{
     desktop::Desktop,
     engine::{Engine, Input},
     run::{End, Tools},
-    spend::Spend,
+    spend::{Spend, Tokens},
     stream::run_turn,
     supervisor::State,
 };
@@ -24,10 +24,10 @@ pub enum Outcome {
     Asked(String),
     /// The model ended its turn with text and no `done`. Nothing says the task succeeded.
     Said(String),
-    /// The round limit or the user's pause; context is kept and [`Agent::resume`] carries on.
+    /// The round limit or the user's pause; the engine keeps its context and a new request carries on.
     Paused(String),
     Stopped,
-    /// The daily cap is reached or the model has no price: nothing was sent, and the round is kept.
+    /// The daily cap is reached or the model has no price: nothing was sent.
     Refused(String),
 }
 
@@ -36,8 +36,6 @@ pub struct Agent<E, D> {
     pub tools: Tools<D>,
     rounds: usize,
     spend: Option<Spend>,
-    /// The round that was about to be sent when the task paused.
-    pending: Option<Input>,
 }
 
 impl<E: Engine, D: Desktop> Agent<E, D> {
@@ -47,7 +45,6 @@ impl<E: Engine, D: Desktop> Agent<E, D> {
             tools,
             rounds: DEFAULT_ROUNDS,
             spend: None,
-            pending: None,
         }
     }
 
@@ -62,43 +59,35 @@ impl<E: Engine, D: Desktop> Agent<E, D> {
         self
     }
 
+    pub(crate) fn set_spend_cap_cents(&self, cap_cents: u64) -> io::Result<()> {
+        let spend = self
+            .spend
+            .as_ref()
+            .ok_or_else(|| io::Error::other("paid engine has no spend meter"))?;
+        spend.set_cap_cents(cap_cents);
+        Ok(())
+    }
+
     /// A new request. The engine keeps its own conversation, so an answer to `ask_user` goes here too.
     pub async fn run(&mut self, request: impl Into<String>) -> io::Result<Outcome> {
         self.tools.supervisor().reset();
-        self.pending = None;
-        self.go(Input::Request(request.into())).await
-    }
-
-    /// "Continue" after a pause: the saved round goes to the engine with a fresh round budget.
-    pub async fn resume(&mut self) -> io::Result<Outcome> {
-        self.tools.supervisor().resume();
-        let input = self
-            .pending
-            .take()
-            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "nothing is paused"))?;
-        self.go(input).await
-    }
-
-    async fn go(&mut self, mut input: Input) -> io::Result<Outcome> {
+        let mut input = Input::Request(request.into());
         for _ in 0..self.rounds {
             match self.tools.supervisor().state() {
                 State::Stopped => return Ok(Outcome::Stopped),
-                State::Paused => {
-                    self.pending = Some(input);
-                    return Ok(Outcome::Paused("Paused. Say continue.".into()));
-                }
+                State::Paused => return Ok(Outcome::Paused("Paused. Say continue.".into())),
                 State::Running => {}
             }
             if let Some(spend) = &self.spend
                 && let Err(refusal) = spend.admit(&self.engine.billing())
             {
-                self.pending = Some(input);
                 return Ok(Outcome::Refused(refusal.to_string()));
             }
-            let mut results = run_turn(&mut self.engine, &mut self.tools, input).await?;
-            if let Some(spend) = &self.spend {
-                spend.record(&self.engine.billing(), self.engine.take_usage())?;
-            }
+            // A failed round was still sent, and the provider billed what it used.
+            let turn = run_turn(&mut self.engine, &mut self.tools, input).await;
+            let billed = self.bill(turn.is_err());
+            let mut results = turn?;
+            billed?;
             match self.tools.take_end() {
                 Some(End::Done { summary, success }) => {
                     return Ok(Outcome::Done { summary, success });
@@ -112,11 +101,22 @@ impl<E: Engine, D: Desktop> Agent<E, D> {
             self.tools.show_screen(last).await;
             input = Input::Results(results);
         }
-        self.pending = Some(input);
         Ok(Outcome::Paused(format!(
             "Paused after {} steps. Say continue.",
             self.rounds
         )))
+    }
+
+    /// Count what the engine used since the last call. `only_used` is for a round that never
+    /// finished (dropped or failed): without tokens there is nothing to count.
+    pub(crate) fn bill(&mut self, only_used: bool) -> io::Result<()> {
+        let used = self.engine.take_usage();
+        match &self.spend {
+            Some(spend) if !only_used || used != Tokens::default() => {
+                spend.record(&self.engine.billing(), used)
+            }
+            _ => Ok(()),
+        }
     }
 }
 

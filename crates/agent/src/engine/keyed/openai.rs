@@ -32,6 +32,10 @@ impl Responses {
 }
 
 impl Wire for Responses {
+    fn matches_key(&self, key: Option<&Key>) -> bool {
+        key.is_some_and(|key| self.key.same_secret(key))
+    }
+
     fn reset(&mut self) {
         self.calls.clear();
         self.streamed.clear();

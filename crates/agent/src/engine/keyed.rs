@@ -155,6 +155,8 @@ impl Round {
 
 /// One provider's request and event formats.
 pub(crate) trait Wire: Send {
+    /// Compare a fresh setting-service lookup without copying the held key into the session.
+    fn matches_key(&self, key: Option<&Key>) -> bool;
     /// Forget what the last round left behind.
     fn reset(&mut self);
     /// The whole conversation as one request.
@@ -386,6 +388,10 @@ impl Keyed {
             })),
             http,
         })
+    }
+
+    pub(crate) fn matches_key(&self, key: Option<&Key>) -> bool {
+        self.state.lock().unwrap().wire.matches_key(key)
     }
 }
 

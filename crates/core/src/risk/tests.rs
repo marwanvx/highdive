@@ -314,6 +314,49 @@ fn terminal_input_cannot_substitute_for_shell_access() {
 }
 
 #[test]
+fn every_common_terminal_is_shell_access() {
+    for app in [
+        "ghostty",
+        "com.mitchellh.ghostty",
+        "foot",
+        "org.gnome.Console",
+        "kgx",
+        "tilix",
+        "terminator",
+        "guake",
+        "yakuake",
+        "lxterminal",
+        "qterminal",
+        "st",
+        "st-256color",
+        "rxvt",
+        "URxvt",
+        "rio",
+    ] {
+        let ctx = in_window(Context::default(), app, "", "");
+        assert_eq!(input_risk(&text("ls"), &ctx), Forbidden, "{app}");
+    }
+    let editor = in_window(Context::default(), "gedit", "", "");
+    assert_eq!(input_risk(&text("ls"), &editor), Reversible);
+}
+
+#[test]
+fn launcher_chords_are_forbidden_in_any_window() {
+    const ALT_F2: &[u32] = &[56, 60];
+    const RIGHT_ALT_SPACE: &[u32] = &[100, 57];
+    let page = in_window(el("entry", "Search"), "firefox", "Docs", "");
+    for ctx in [Context::default(), page] {
+        for keys in [ALT_F2, RIGHT_ALT_SPACE] {
+            assert_eq!(input_risk(&chord(keys), &ctx), Forbidden, "{keys:?}");
+        }
+        // F2 and Space alone, and Alt+Tab, are ordinary keys.
+        for keys in [&[60][..], SPACE, &[56, 15]] {
+            assert_ne!(input_risk(&chord(keys), &ctx), Forbidden, "{keys:?}");
+        }
+    }
+}
+
+#[test]
 fn folding_makes_one_spelling_list_enough() {
     assert_eq!(fold("إِرْسَالـ"), "ارسال");
     assert_eq!(words("الدفع، Pay-now"), ["دفع", "pay", "now"]);

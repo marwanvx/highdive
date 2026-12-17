@@ -25,6 +25,10 @@ impl Generate {
 }
 
 impl Wire for Generate {
+    fn matches_key(&self, key: Option<&Key>) -> bool {
+        key.is_some_and(|key| self.key.same_secret(key))
+    }
+
     fn reset(&mut self) {}
 
     fn request(&self, tools: &[ToolSpec], history: &[Msg]) -> Request {

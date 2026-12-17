@@ -40,6 +40,14 @@ impl Chat {
 }
 
 impl Wire for Chat {
+    fn matches_key(&self, key: Option<&Key>) -> bool {
+        match (self.key.as_ref(), key) {
+            (Some(current), Some(expected)) => current.same_secret(expected),
+            (None, None) => true,
+            _ => false,
+        }
+    }
+
     fn reset(&mut self) {}
 
     fn request(&self, tools: &[ToolSpec], history: &[Msg]) -> Request {

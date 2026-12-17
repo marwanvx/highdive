@@ -1,5 +1,5 @@
 use super::*;
-use highdive_core::action::{Action, Executor, Source, Target};
+use highdive_core::action::{Action, Executor, Target};
 
 fn dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/applications")
@@ -173,7 +173,6 @@ async fn the_authorized_entry_really_starts_through_gio() {
     let open = app("noop", &apps).unwrap();
     let effect = Effect::Open(open);
     let action = Action {
-        source: Source::Planner,
         target: Target::Focused,
         effect: effect.clone(),
     };

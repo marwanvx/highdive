@@ -18,11 +18,13 @@ use std::{
     sync::{
         Arc, Mutex,
         atomic::{AtomicU64, Ordering},
-        mpsc,
     },
-    time::{Duration, Instant},
+    time::Duration,
 };
-use tokio::time::timeout;
+use tokio::{
+    sync::{Mutex as AsyncMutex, mpsc::UnboundedReceiver},
+    time::timeout,
+};
 
 /// How long an approval prompt waits for the user before it counts as a no.
 pub const APPROVAL_WAIT: Duration = Duration::from_secs(60);
@@ -39,6 +41,11 @@ pub trait Session {
     fn ask(&mut self, request: &str) -> impl Future<Output = io::Result<Outcome>>;
     /// Stop reaches a task that is running.
     fn supervisor(&self) -> Supervisor;
+    /// Whether the session still matches the config (engine, consent, key): one that does not is
+    /// dropped before the next request, which then starts a new one or says why it cannot.
+    fn current(&self) -> bool {
+        true
+    }
     /// The task was stopped, paused or failed: take down what it left on screen.
     fn interrupted(&mut self) -> impl Future<Output = ()> {
         async {}
@@ -56,12 +63,14 @@ impl<E: Engine, D: Desktop> Session for Agent<E, D> {
 
     async fn interrupted(&mut self) {
         self.tools.clear_overlay().await;
+        // A round dropped mid-flight was still sent: count what it used before the session goes.
+        let _ = self.bill(true);
     }
 }
 
 struct Active {
     events: tokio::sync::mpsc::UnboundedSender<TaskEvent>,
-    answers: mpsc::Receiver<Answer>,
+    answers: Arc<AsyncMutex<UnboundedReceiver<Answer>>>,
 }
 
 /// Where the running task reports to. Tools made by [`Link::tools`] show their calls and ask the
@@ -97,27 +106,36 @@ impl Link {
         }
     }
 
-    /// Blocks the worker until the client answers; no client, no answer, no time, a stop or a pause
-    /// is a no.
-    fn approve(&self, preview: &Preview) -> bool {
-        let guard = self.active.lock().unwrap();
-        let Some(active) = &*guard else { return false };
+    /// Waits for the client's answer without holding the runtime, so a stop (or the Escape watcher)
+    /// on the same thread still runs; no client, no answer, no time, a stop or a pause is a no.
+    fn approve(&self, preview: &Preview) -> impl Future<Output = bool> + Send + use<> {
+        let text = clip(&prompt(preview));
+        let active = self
+            .active
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|a| (a.events.clone(), a.answers.clone()));
         let id = self.prompts.fetch_add(1, Ordering::SeqCst) + 1;
-        let _ = active.events.send(TaskEvent::Approve {
-            text: clip(&prompt(preview)),
-            id,
-        });
-        let deadline = Instant::now() + self.wait;
-        loop {
-            let left = deadline.saturating_duration_since(Instant::now());
-            if left.is_zero() || self.supervisor.state() != State::Running {
+        let (supervisor, wait) = (self.supervisor.clone(), self.wait);
+        async move {
+            let Some((events, answers)) = active else {
                 return false;
-            }
-            match active.answers.recv_timeout(left.min(POLL)) {
-                Ok(Answer { id: answered, yes }) if answered == id => return yes,
-                Ok(_) => {}
-                Err(mpsc::RecvTimeoutError::Timeout) => {}
-                Err(mpsc::RecvTimeoutError::Disconnected) => return false,
+            };
+            let _ = events.send(TaskEvent::Approve { text, id });
+            let mut answers = answers.lock().await;
+            let deadline = tokio::time::sleep(wait);
+            tokio::pin!(deadline);
+            loop {
+                tokio::select! {
+                    () = &mut deadline => return false,
+                    () = interrupted(&supervisor) => return false,
+                    answer = answers.recv() => match answer {
+                        Some(Answer { id: answered, yes }) if answered == id => return yes,
+                        Some(_) => {}
+                        None => return false,
+                    },
+                }
             }
         }
     }
@@ -168,6 +186,13 @@ impl Link {
     }
 }
 
+/// Ready once the task is stopped or paused; neither state is a yes.
+async fn interrupted(supervisor: &Supervisor) {
+    while supervisor.state() == State::Running {
+        tokio::time::sleep(POLL).await;
+    }
+}
+
 /// What is about to happen and what it lands on, in words; typed text is never shown.
 fn prompt(preview: &Preview) -> String {
     let what = match &preview.action().effect {
@@ -178,11 +203,7 @@ fn prompt(preview: &Preview) -> String {
         Effect::Open(Open::File(path)) => format!("open the file {path}"),
         Effect::Open(Open::Folder(path)) => format!("open the folder {path}"),
         Effect::Control(control) => format!("{control:?}"),
-        Effect::Commit {
-            operation,
-            destination,
-            ..
-        } => format!("{operation:?} to {destination}"),
+        Effect::ClipboardRead => "read the clipboard".into(),
         _ => "an action".into(),
     };
     let context = preview.context();
@@ -269,8 +290,12 @@ where
         }
         *link.active.lock().unwrap() = Some(Active {
             events: events.clone(),
-            answers,
+            answers: Arc::new(AsyncMutex::new(answers)),
         });
+        // Config read per request: a session whose engine or consent changed is dropped unused.
+        if session.as_ref().is_some_and(|s| !s.current()) {
+            session = None;
+        }
         if session.is_none() {
             let made = tokio::select! {
                 made = make(link.clone()) => made,
@@ -296,7 +321,7 @@ where
             tokio::select! {
                 outcome = &mut task => (outcome, false),
                 () = supervisor.stopped() => wind_down(task.as_mut()).await,
-                Ok(()) = &mut cancel => {
+                _ = &mut cancel => {
                     supervisor.stop_current();
                     wind_down(task.as_mut()).await
                 }

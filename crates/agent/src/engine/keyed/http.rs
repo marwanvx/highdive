@@ -29,6 +29,10 @@ impl Key {
         &self.0
     }
 
+    pub(super) fn same_secret(&self, other: &Self) -> bool {
+        self.0 == other.0
+    }
+
     /// The key the settings page saved in the Secret Service (attributes `application highdive`,
     /// `provider <engine>`), then the provider's usual environment variable. None when neither holds one.
     pub fn read(provider: Provider) -> Option<Self> {

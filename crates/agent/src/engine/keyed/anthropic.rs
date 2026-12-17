@@ -31,6 +31,10 @@ impl Messages {
 }
 
 impl Wire for Messages {
+    fn matches_key(&self, key: Option<&Key>) -> bool {
+        key.is_some_and(|key| self.key.same_secret(key))
+    }
+
     fn reset(&mut self) {
         self.calls.clear();
         self.fed.clear();

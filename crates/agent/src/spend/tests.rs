@@ -93,7 +93,10 @@ fn totals_survive_a_restart_and_a_damaged_file_is_an_error() {
         0
     );
     fs::write(&file, "{").unwrap();
-    assert!(Meter::open(Some(file), 100, 3).is_err());
+    let Err(e) = Meter::open(Some(file.clone()), 100, 3) else {
+        panic!("a damaged file is an error")
+    };
+    assert!(e.to_string().contains(file.to_str().unwrap()), "{e}");
 }
 
 #[test]

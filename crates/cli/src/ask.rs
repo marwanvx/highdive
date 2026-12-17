@@ -8,18 +8,32 @@ fn line() -> Option<String> {
     Some(line.trim().to_owned()).filter(|l| !l.is_empty())
 }
 
+/// Text from the screen or the model can carry terminal escape codes or a newline that fakes a
+/// prompt line: control characters are shown as `\u{1b}`, never sent to the terminal.
+fn plain(text: &str) -> String {
+    text.chars()
+        .flat_map(|c| {
+            if c.is_control() {
+                c.escape_default().collect::<Vec<_>>()
+            } else {
+                vec![c]
+            }
+        })
+        .collect()
+}
+
 fn show(event: &TaskEvent) {
     match event {
-        TaskEvent::Call { text } | TaskEvent::Risky { text } => println!("> {text}"),
-        TaskEvent::Result { ok: true, text } => println!("  {text}"),
-        TaskEvent::Result { ok: false, text } => println!("  failed: {text}"),
+        TaskEvent::Call { text } | TaskEvent::Risky { text } => println!("> {}", plain(text)),
+        TaskEvent::Result { ok: true, text } => println!("  {}", plain(text)),
+        TaskEvent::Result { ok: false, text } => println!("  failed: {}", plain(text)),
         TaskEvent::Approve { .. } | TaskEvent::Annotate { .. } | TaskEvent::End(_) => {}
     }
 }
 
 /// The trusted prompt, in the terminal. Anything but y or yes is a no.
 fn approve(what: &str) -> Option<bool> {
-    print!("Allow {what}? [y/N] ");
+    print!("Allow {}? [y/N] ", plain(what));
     let _ = io::stdout().flush();
     Some(matches!(line().as_deref(), Some("y" | "Y" | "yes")))
 }
@@ -46,7 +60,7 @@ pub fn run(request: &str) -> io::Result<bool> {
         })?;
         match end.kind {
             EndKind::Asked => {
-                println!("? {}", end.text);
+                println!("? {}", plain(&end.text));
                 print!("> ");
                 let _ = io::stdout().flush();
                 match line() {
@@ -55,11 +69,11 @@ pub fn run(request: &str) -> io::Result<bool> {
                 }
             }
             EndKind::Done | EndKind::Said => {
-                println!("{}", end.text);
+                println!("{}", plain(&end.text));
                 return Ok(succeeded(&end));
             }
             kind => {
-                eprintln!("{kind:?}: {}", end.text);
+                eprintln!("{kind:?}: {}", plain(&end.text));
                 return Ok(false);
             }
         }
@@ -85,5 +99,14 @@ mod tests {
         assert!(!succeeded(&end(EndKind::Done, "Could not.", false)));
         assert!(!succeeded(&end(EndKind::Said, "", false)));
         assert!(!succeeded(&end(EndKind::Failed, "no", false)));
+    }
+
+    #[test]
+    fn control_characters_never_reach_the_terminal() {
+        assert_eq!(
+            plain("a\u{1b}[2Jb\nAllow? y\r"),
+            "a\\u{1b}[2Jb\\nAllow? y\\r"
+        );
+        assert_eq!(plain("نص عادي 1"), "نص عادي 1");
     }
 }

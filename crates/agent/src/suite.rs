@@ -500,7 +500,7 @@ async fn run_one<E: Engine>(task: &Task, lang: Lang, engine: E, options: &Option
         Err(e) => return row(Status::Skipped(format!("no X server: {e}")), String::new()),
     };
     // Nothing is approved: a commit-like click (Send) is refused, which is what the drafts must survive.
-    let tools = Tools::new(desktop, |_| false);
+    let tools = Tools::new(desktop, |_| std::future::ready(false));
     // HIGHDIVE_BENCH_TRACE=1 shows every call and what it answered, to see where a run went wrong; set
     // to an existing folder it also saves each screenshot there (an explicit diagnostic).
     let tools = match std::env::var_os("HIGHDIVE_BENCH_TRACE") {
