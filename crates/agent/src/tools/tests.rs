@@ -1,6 +1,6 @@
 use super::*;
 
-const SAMPLES: [(&str, &str); 24] = [
+const SAMPLES: [(&str, &str); 26] = [
     ("screenshot", "{}"),
     ("zoom", r#"{"region":{"x":0,"y":0,"w":100,"h":50}}"#),
     ("elements", ""),
@@ -14,6 +14,8 @@ const SAMPLES: [(&str, &str); 24] = [
     ("open_url", r#"{"url":"https://example.com"}"#),
     ("open_file", r#"{"path":"/tmp/a.txt"}"#),
     ("open_folder", r#"{"path":"/tmp"}"#),
+    ("list_windows", "{}"),
+    ("focus_window", r#"{"handle":"wh-0000000000000001"}"#),
     ("switch_window", r#"{"app":"firefox"}"#),
     ("clipboard_read", "{}"),
     ("clipboard_write", r#"{"text":"x"}"#),
@@ -82,6 +84,7 @@ fn malformed_arguments_are_rejected() {
         ("volume", r#"{"action":"set"}"#),
         ("volume", r#"{"action":"up","level":5}"#),
         ("volume", r#"{"action":"set","level":101}"#),
+        ("focus_window", r#"{"handle":"not-a-window-handle"}"#),
         ("zoom", r#"{"region":{"x":0,"y":0,"w":0,"h":10}}"#),
         ("read_text", "{}"),
         (

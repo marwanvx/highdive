@@ -62,6 +62,7 @@ impl<E: Engine, D: Desktop> Agent<E, D> {
     /// A new request. The engine keeps its own conversation, so an answer to `ask_user` goes here too.
     pub async fn run(&mut self, request: impl Into<String>) -> io::Result<Outcome> {
         self.tools.supervisor().reset();
+        self.tools.begin_request();
         let mut input = Input::Request(request.into());
         for _ in 0..self.rounds {
             match self.tools.supervisor().state() {

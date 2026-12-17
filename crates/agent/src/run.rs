@@ -23,11 +23,14 @@ use highdive_core::{
 use highdive_desktop::{
     capture::filter::Rect as Bounds,
     elements::{Elements, IdError},
+    windows::Window,
 };
 use std::{
+    collections::{HashMap, HashSet},
     io,
     path::PathBuf,
     pin::Pin,
+    sync::atomic::{AtomicU64, Ordering},
     time::{Duration, Instant},
 };
 
@@ -70,10 +73,18 @@ const DEFAULT_SCROLL: u32 = 3;
 /// How long the screen or a field gets to show an action's effect before it counts as missing.
 const SETTLE: Duration = Duration::from_millis(800);
 const CHECK_POLL: Duration = Duration::from_millis(20);
+/// How long a window manager gets to acknowledge a focus request.
+const FOCUS_VERIFY: Duration = Duration::from_secs(1);
+const LIST_WINDOWS_DEADLINE: Duration = Duration::from_secs(2);
+const FOCUS_WINDOW_DEADLINE: Duration = Duration::from_secs(3);
+const MAX_WINDOW_INVENTORY: usize = 64;
 /// Half the side of the box ignored around a point the pointer moved to (the cursor is in frames).
 const CURSOR: f64 = 24.;
 /// One step of a pointer glide: about a display frame.
 const GLIDE_STEP_MS: u128 = 16;
+/// A process-wide sequence keeps an old conversation token from aliasing a new request's handle.
+static NEXT_WINDOW_HANDLE: AtomicU64 = AtomicU64::new(1);
+const MAX_APP_ID: usize = 96;
 
 /// How far from its tip an arrow starts.
 const ARROW: i32 = 90;
@@ -92,6 +103,7 @@ fn acts(call: &Call) -> bool {
             | Call::OpenUrl { .. }
             | Call::OpenFile { .. }
             | Call::OpenFolder { .. }
+            | Call::FocusWindow { .. }
             | Call::SwitchWindow { .. }
             | Call::ClipboardWrite { .. }
             | Call::Volume { .. }
@@ -135,6 +147,33 @@ fn is_modifier(code: u32) -> bool {
     [29, 42, 56, 125].contains(&code)
 }
 
+fn fresh_window_handle() -> String {
+    format!(
+        "wh-{:016x}",
+        NEXT_WINDOW_HANDLE.fetch_add(1, Ordering::Relaxed)
+    )
+}
+
+/// App IDs are untrusted metadata. Keep only a short, inert label for the model.
+fn safe_app_id(app: &str) -> String {
+    let safe: String = app
+        .chars()
+        .take(MAX_APP_ID)
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if safe.is_empty() {
+        "unknown".into()
+    } else {
+        safe
+    }
+}
+
 /// How a task ended by the model's own call.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum End {
@@ -156,6 +195,8 @@ pub struct Tools<D> {
     last: Option<Image>,
     /// Ids the model may use; a changed map invalidates them until it is shown again.
     elements: Elements,
+    /// Opaque handles returned by the latest window inventory in this request.
+    window_handles: HashMap<String, Window>,
     /// Where installed apps are looked up.
     apps: Vec<PathBuf>,
     /// When this task began, for the stamps on waits.
@@ -190,6 +231,7 @@ impl<D: Desktop> Tools<D> {
             approve: Box::new(move |preview| Box::pin(approve(preview))),
             last: None,
             elements: Elements::default(),
+            window_handles: HashMap::new(),
             apps: open::app_dirs(),
             started: Instant::now(),
             observer: None,
@@ -275,6 +317,11 @@ impl<D: Desktop> Tools<D> {
 
     pub fn has_ended(&self) -> bool {
         self.ended.is_some()
+    }
+
+    /// Begin a fresh user request. Handles are deliberately not reusable across turns.
+    pub(crate) fn begin_request(&mut self) {
+        self.window_handles.clear();
     }
 
     /// Set by `done` or `ask_user`; reading it clears it.
@@ -489,6 +536,162 @@ impl<D: Desktop> Tools<D> {
                 .map_err(|e| e.to_string())?,
         };
         Ok((said, None))
+    }
+
+    async fn current_windows(&mut self) -> Result<Vec<Window>, String> {
+        let supervisor = self.supervisor.clone();
+        tokio::select! {
+            biased;
+            _ = supervisor.stopped() => Err("stopped by the user".into()),
+            result = self.desktop.windows() => result.map_err(|_| "window inventory is unavailable".into()),
+        }
+    }
+
+    async fn focused_window_id(&mut self) -> Result<Option<u64>, String> {
+        let supervisor = self.supervisor.clone();
+        tokio::select! {
+            biased;
+            _ = supervisor.stopped() => Err("stopped by the user".into()),
+            context = self.desktop.context(None) => Ok(context.window.map(|window| window.id)),
+        }
+    }
+
+    async fn window_is_current(&mut self, expected: &Window) -> Result<bool, String> {
+        let current = self.current_windows().await?;
+        let same_id = current
+            .iter()
+            .filter(|window| window.id == expected.id)
+            .count();
+        Ok(same_id == 1 && current.iter().filter(|window| *window == expected).count() == 1)
+    }
+
+    async fn list_windows(&mut self) -> Result<(String, Option<Image>), String> {
+        self.window_handles.clear();
+        match tokio::time::timeout(LIST_WINDOWS_DEADLINE, self.list_windows_inner()).await {
+            Ok(result) => result,
+            Err(_) => {
+                self.window_handles.clear();
+                Err("window inventory timed out; no handles were issued".into())
+            }
+        }
+    }
+
+    async fn list_windows_inner(&mut self) -> Result<(String, Option<Image>), String> {
+        self.observe().await?;
+        let mut windows = self.current_windows().await?;
+        let mut ids = HashSet::with_capacity(windows.len());
+        if windows.iter().any(|window| !ids.insert(window.id)) {
+            return Err(
+                "window inventory has duplicate native identities; no handles were issued".into(),
+            );
+        }
+        let focused = self.focused_window_id().await?;
+        if windows.is_empty() {
+            return Ok(("no switchable windows found".into(), None));
+        }
+
+        let total = windows.len();
+        windows.truncate(MAX_WINDOW_INVENTORY);
+        let mut lines = Vec::with_capacity(windows.len());
+        for window in windows {
+            let handle = fresh_window_handle();
+            let app = safe_app_id(&window.app);
+            let is_focused = focused == Some(window.id);
+            self.window_handles.insert(handle.clone(), window);
+            lines.push(format!(
+                "{handle}: app={app:?}, focused={}",
+                if is_focused { "yes" } else { "no" }
+            ));
+        }
+        let heading = if total > MAX_WINDOW_INVENTORY {
+            format!("showing {MAX_WINDOW_INVENTORY} of {total} switchable windows:")
+        } else {
+            "switchable windows:".into()
+        };
+        Ok((format!("{heading}\n{}", lines.join("\n")), None))
+    }
+
+    async fn focus_window(
+        &mut self,
+        handle: &str,
+        expected: Window,
+    ) -> Result<(String, Option<Image>), String> {
+        match tokio::time::timeout(
+            FOCUS_WINDOW_DEADLINE,
+            self.focus_window_inner(handle, expected),
+        )
+        .await
+        {
+            Ok(result) => result,
+            Err(_) => {
+                self.window_handles.remove(handle);
+                self.last = None;
+                self.elements.replace(vec![]);
+                Err(
+                    "window focus timed out; refresh the inventory and verify the focused window"
+                        .into(),
+                )
+            }
+        }
+    }
+
+    async fn focus_window_inner(
+        &mut self,
+        handle: &str,
+        expected: Window,
+    ) -> Result<(String, Option<Image>), String> {
+        self.observe().await?;
+        if !self.window_is_current(&expected).await? {
+            self.window_handles.remove(handle);
+            return Err("window changed since list_windows; refresh the inventory".into());
+        }
+
+        let control = Control::Focus {
+            app: expected.app.clone(),
+            id: expected.id,
+        };
+        let authorized = self
+            .gate(
+                Target::Focused,
+                Effect::Control(control),
+                Context::default(),
+            )
+            .await?;
+        self.last = None;
+        self.elements.replace(vec![]);
+        let supervisor = self.supervisor.clone();
+        tokio::select! {
+            biased;
+            _ = supervisor.stopped() => return Err("stopped by the user".into()),
+            result = self.desktop.activate(authorized) => {
+                result.map_err(|_| "window activation failed; focus is unverified".to_string())?;
+            }
+        }
+
+        let deadline = Instant::now() + FOCUS_VERIFY;
+        loop {
+            if !self.window_is_current(&expected).await? {
+                self.window_handles.remove(handle);
+                return Err(
+                    "window changed before focus could be confirmed; refresh the inventory".into(),
+                );
+            }
+            if self.focused_window_id().await? == Some(expected.id) {
+                return if self.supervisor.state() == State::Running {
+                    Ok(("focus confirmed".into(), None))
+                } else {
+                    Err("stopped by the user".into())
+                };
+            }
+            if Instant::now() >= deadline {
+                return Err("focus could not be verified; no further action was taken".into());
+            }
+            tokio::select! {
+                biased;
+                _ = self.supervisor.stopped() => return Err("stopped by the user".into()),
+                _ = tokio::time::sleep(POLL) => {}
+            }
+        }
     }
 
     /// One look at the window that changes nothing the model's points refer to.
@@ -1291,6 +1494,13 @@ impl<D: Desktop> Tools<D> {
             Call::OpenUrl { url } => self.open(open::url(&url)).await,
             Call::OpenFile { path } => self.open(open::file(&path)).await,
             Call::OpenFolder { path } => self.open(open::folder(&path)).await,
+            Call::ListWindows {} => self.list_windows().await,
+            Call::FocusWindow { handle } => {
+                let Some(expected) = self.window_handles.get(&handle).cloned() else {
+                    return Err("unknown or stale window handle; call list_windows again".into());
+                };
+                self.focus_window(&handle, expected).await
+            }
             Call::SwitchWindow { app, title } => {
                 self.observe().await?;
                 let all = self.desktop.windows().await.map_err(|e| e.to_string())?;

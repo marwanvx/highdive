@@ -45,7 +45,11 @@ pub(crate) struct Shared {
     /// Windows the fake window system lists, and the controls it was asked for. Real audio and
     /// players are never touched by tests.
     pub windows: Arc<Mutex<Vec<Window>>>,
+    /// Simulates an unresponsive window-list API; cancellation must still release the caller.
+    pub windows_hang: Arc<Mutex<bool>>,
     pub controls: Arc<Mutex<Vec<Control>>>,
+    /// Simulates a window manager that accepts activation but leaves focus elsewhere.
+    pub activation_does_not_focus: Arc<Mutex<bool>>,
     /// Blue channel of the right part of every frame: a test changes the "screen" by setting it.
     pub tint: Arc<Mutex<u8>>,
     /// Woken after every dispatch, so a test can hold the engine until an action has started.
@@ -163,12 +167,17 @@ impl Desktop for Fake {
     }
 
     async fn windows(&mut self) -> io::Result<Vec<Window>> {
+        if *self.shared.windows_hang.lock().unwrap() {
+            std::future::pending::<()>().await
+        }
         Ok(self.shared.windows.lock().unwrap().clone())
     }
 
     async fn activate(&mut self, authorized: Authorized) -> io::Result<()> {
         let id = crate::desktop::focus_id(authorized)?;
-        if let Some(window) = self.shared.context.lock().unwrap().window.as_mut() {
+        if !*self.shared.activation_does_not_focus.lock().unwrap()
+            && let Some(window) = self.shared.context.lock().unwrap().window.as_mut()
+        {
             window.id = id;
         }
         self.shared.controls.lock().unwrap().push(Control::Focus {
