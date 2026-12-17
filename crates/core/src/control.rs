@@ -316,6 +316,7 @@ impl VoiceBus {
             events,
             answers,
             cancel: cancelled,
+            stops: self.supervisor.stops(),
         };
         let failed = |text: &str| {
             TaskEvent::End(Ended {

@@ -354,6 +354,42 @@ async fn stop_ends_a_task_whose_agent_is_hung_within_the_budget_and_the_next_req
 }
 
 #[tokio::test]
+async fn a_stop_also_cancels_the_request_queued_behind_the_running_one() {
+    let sessions = Arc::new(AtomicUsize::new(0));
+    let (_dir, path, _) = hung_daemon(sessions.clone());
+    let first = {
+        let path = path.clone();
+        tokio::spawn(async move { ask_at(&path, "first", |_| {}, |_| Some(false)).await })
+    };
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    // The second request is queued while the first one hangs; the worker has not picked it up.
+    let second = {
+        let path = path.clone();
+        tokio::spawn(async move { ask_at(&path, "second", |_| {}, |_| Some(false)).await })
+    };
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    assert!(halt_at(&path, false).await.unwrap());
+    for end in [
+        first.await.unwrap().unwrap(),
+        second.await.unwrap().unwrap(),
+    ] {
+        assert_eq!((end.kind, end.success), (EndKind::Stopped, false));
+    }
+    assert_eq!(
+        sessions.load(Ordering::SeqCst),
+        1,
+        "the second request never started"
+    );
+    // The stop does not outlive them: a request made afterwards runs (and hangs here).
+    let third = ask_at(&path, "third", |_| {}, |_| Some(false));
+    tokio::select! {
+        _ = third => panic!("a hung agent cannot finish"),
+        () = tokio::time::sleep(Duration::from_millis(300)) => {}
+    }
+    assert_eq!(sessions.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
 async fn stop_and_pause_end_an_open_prompt_at_once_and_nothing_is_pressed() {
     for pause in [false, true] {
         let enter = || vec![call("press_keys", r#"{"keys":["enter"]}"#)];

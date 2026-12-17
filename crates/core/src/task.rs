@@ -71,6 +71,9 @@ pub struct Job {
     pub answers: mpsc::Receiver<Answer>,
     /// Fires when the client hangs up: stop the task.
     pub cancel: oneshot::Receiver<()>,
+    /// `Supervisor::stops` when the request was queued. A stop since then was meant for this request
+    /// too, whether it was waiting behind a task or only not picked up yet, so it never starts.
+    pub stops: u64,
 }
 
 /// Requests in arrival order; the worker runs them one at a time.

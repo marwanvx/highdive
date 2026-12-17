@@ -62,7 +62,7 @@ struct Active {
 pub struct Link {
     active: Arc<Mutex<Option<Active>>>,
     /// The daemon's own, so a stop from the socket reaches the tools without this thread.
-    supervisor: Supervisor,
+    pub(crate) supervisor: Supervisor,
     wait: Duration,
     /// Numbers the prompts, so an answer belongs to one action and a late one allows nothing.
     prompts: Arc<AtomicU64>,
@@ -219,10 +219,16 @@ where
         events,
         answers,
         mut cancel,
+        stops,
     }) = jobs.next().await
     {
-        // A stop belongs to the task it stopped.
+        // A stop belongs to the task it stopped; the count is read after the reset so that a stop
+        // racing the reset is either seen here or leaves the state stopped for the task.
         supervisor.reset();
+        if supervisor.stops() != stops {
+            let _ = events.send(TaskEvent::End(ended(EndKind::Stopped, "Stopped", false)));
+            continue;
+        }
         *link.active.lock().unwrap() = Some(Active {
             events: events.clone(),
             answers,
@@ -253,7 +259,7 @@ where
                 outcome = &mut task => (outcome, false),
                 () = supervisor.stopped() => wind_down(task.as_mut()).await,
                 Ok(()) = &mut cancel => {
-                    supervisor.stop();
+                    supervisor.stop_current();
                     wind_down(task.as_mut()).await
                 }
             }
