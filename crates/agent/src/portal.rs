@@ -6,7 +6,7 @@ use crate::{
 };
 use highdive_core::{
     action::{Authorized, Context},
-    overlay::Shape,
+    overlay::{self, Shape},
 };
 use highdive_desktop::{
     adapters::Input,

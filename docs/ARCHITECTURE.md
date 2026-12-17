@@ -665,7 +665,9 @@ passes the executor (a stopped task is refused, teach-me allows it), `SubtitleSt
 `change_subtitle_style` rewrites config.toml atomically (temp file and rename, same permissions; the other settings, the comments and the layout of the file stay: `toml_edit` changes only the keys written). The bar's `Status` object re-reads the style at
 every status line and on start, so a change shows on the next reply with no restart; the bar grows with the size. No settings page yet (jarvis-ui 3.4).
 
-Tests: `gjs -m gnome-extension/test.js` (validation, bounds, paint calls against a recording cairo), `cargo test -p highdive-desktop --lib filter` (fake extension on a private D-Bus connection, `blank`) and, in an
+A drawing never exceeds the screen: `overlay::fit` cuts it to the monitor (the union on X11) before the desktop sends it, and the extension cuts the actor to the stage again (`clip`). The extension places the actor with `place` and only the chrome options Shell 50 knows: it refuses an unknown one (`affectsInputRegion`) after adding the actor, which left an orphan per drawing that nothing ever removed (stacked "Click" markers that outlived a stop); a refused drawing is destroyed, and the nested test below draws, replaces and clears for real.
+
+Tests: `gjs -m gnome-extension/test.js` (validation, bounds, clip, placement against a Shell that refuses unknown options, paint calls against a recording cairo), `cargo test -p highdive-desktop --lib filter` (fake extension on a private D-Bus connection, `blank`) and, in an
 isolated Xvfb with the `highdive-ui` binary built (`cargo build -p highdive-ui`), `xvfb-run -a env HIGHDIVE_TEST_XVFB=1 cargo test -p highdive-agent --test ui -- --ignored`: a scripted daemon draws a circle and a label, the test reads the
 screen pixels, checks the window is override-redirect with an empty input region, blanks `own_windows` and finds nothing of the drawing left, then clears it.
 

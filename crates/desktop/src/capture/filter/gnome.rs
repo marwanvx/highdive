@@ -589,6 +589,21 @@ mod tests {
         assert_eq!(shell.overlays().await.unwrap().len(), 1);
         shell.clear_annotations().await.unwrap();
         assert!(shell.overlays().await.unwrap().is_empty());
+        // A drawing bigger than the screen is cut to it (the nested Shell has one 1280x800 monitor).
+        let huge = [Shape::Highlight {
+            x: -500,
+            y: -500,
+            w: 100_000,
+            h: 100_000,
+        }];
+        shell.annotate(&huge, 1).await.unwrap();
+        let whole = Rect {
+            x: 0,
+            y: 0,
+            width: 1280,
+            height: 800,
+        };
+        assert_eq!(shell.overlays().await.unwrap(), [whole]);
         shell.annotate(&ring(100), 1).await.unwrap();
         tokio::time::sleep(std::time::Duration::from_millis(1300)).await;
         assert!(shell.overlays().await.unwrap().is_empty(), "it expires");

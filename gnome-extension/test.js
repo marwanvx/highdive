@@ -1,5 +1,5 @@
 // Run: gjs -m gnome-extension/test.js
-import {FILL, MAX_LABEL, MAX_MS, STROKE, bounds, lifetime, paint, parse, place} from './overlay.js';
+import {FILL, MAX_LABEL, MAX_MS, STROKE, bounds, clip, lifetime, paint, parse, place} from './overlay.js';
 import {XML, captured, find, isTrusted, listing, snapshot} from './windows.js';
 
 const eq = (a, b, what) => {
@@ -102,6 +102,14 @@ for (const bad of refused) {
     eq(threw, true, `refused ${bad.slice(0, 40)}`);
 }
 eq([lifetime(8000), lifetime(0), lifetime(-5), lifetime(NaN), lifetime(1e9)], [8000, 1, 1, 1, MAX_MS], 'lifetime');
+
+// An actor never exceeds the stage: a ring a hundred thousand pixels wide is cut to the screen.
+const stage = [1920, 1080];
+eq(clip([10, 20, 30, 40], stage), [10, 20, 30, 40], 'inside stays');
+eq(clip([-500, 20, 100000, 40], stage), [0, 20, 1920, 40], 'cut to the stage');
+eq(clip([1900, 1000, 500, 500], stage), [1900, 1000, 20, 80], 'cut at the far edge');
+for (const outside of [[1920, 0, 10, 10], [-20, 0, 20, 10], [0, 1080, 5, 5], [5000, 5000, 1, 1]])
+    eq(clip(outside, stage), null, `outside ${outside}`);
 
 // The Shell 50 chrome takes only these options and adds the actor before it checks them.
 const chrome = () => {

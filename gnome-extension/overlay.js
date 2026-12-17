@@ -59,6 +59,12 @@ export function bounds(shapes, measure) {
     return [x0, y0, x1 - x0, y1 - y0];
 }
 
+/** `rect` cut to a stage of [width, height], or null when none of it is on the stage: an actor never exceeds the screen. */
+export function clip([x, y, w, h], [width, height]) {
+    const [x0, y0, x1, y1] = [Math.max(x, 0), Math.max(y, 0), Math.min(x + w, width), Math.min(y + h, height)];
+    return x1 > x0 && y1 > y0 ? [x0, y0, x1 - x0, y1 - y0] : null;
+}
+
 /**
  * Put the drawing on the Shell's chrome. The Shell adds the actor to its stage before it checks the
  * options, so a refusal would leave the actor on screen with nothing to take it down: on failure
