@@ -183,7 +183,6 @@ pub fn run(path: Option<&Path>) -> Result<()> {
                         }
                         Err(_) => eprintln!("volume and media control blocked"),
                     }
-                    timer.mark(Stage::FirstAction);
                 }
             }
             _ => {}
@@ -223,8 +222,15 @@ pub fn run(path: Option<&Path>) -> Result<()> {
         Some(path) => engine.replay(path, emit),
         // Registered only for a live session: replay needs no permission.
         None => {
-            super::type_key(highdive_core::voice_settings()?.type_hotkey);
-            engine.listen_with_feedback(super::talk_keys(hotkey)?, emit, |down, level| {
+            let failed = |text| {
+                feedback(VoiceEvent::Status {
+                    state: "failed".into(),
+                    text,
+                })
+            };
+            super::type_key(highdive_core::voice_settings()?.type_hotkey, failed);
+            let keys = super::talk_keys(hotkey).inspect_err(|err| failed(err.to_string()))?;
+            engine.listen_with_feedback(keys, emit, |down, level| {
                 feedback(match level {
                     Some(percent) => VoiceEvent::Level { percent },
                     None => VoiceEvent::Push { down },
