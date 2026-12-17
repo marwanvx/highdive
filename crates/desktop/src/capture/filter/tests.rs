@@ -93,6 +93,31 @@ fn marks_are_drawn_on_the_model_copy_only_and_masks_still_win() {
 }
 
 #[test]
+fn a_point_under_a_popup_a_notification_or_our_drawing_is_covered() {
+    let s = scene();
+    // overlays (-6,11 2x1), notifications (-4,11 1x1), occluders (-2,12 2x1); the password at (-4,11 2x2) is no cover.
+    for (x, y) in [
+        (-6., 11.),
+        (-5.5, 11.5),
+        (-4., 11.),
+        (-2., 12.),
+        (-1.5, 12.9),
+    ] {
+        assert!(s.covers(x, y), "{x},{y}");
+    }
+    for (x, y) in [
+        (-3., 12.),
+        (-2., 11.),
+        (0., 12.),
+        (-4., 12.),
+        (-7., 11.),
+        (-6., 10.9),
+    ] {
+        assert!(!s.covers(x, y), "{x},{y}");
+    }
+}
+
+#[test]
 fn only_uncovered_focus_pixels_and_dimensions_reach_model() {
     let ModelFrame { width, height, bgr } = scene().filter(&frame()).unwrap();
     assert_eq!((width, height), (4, 2));

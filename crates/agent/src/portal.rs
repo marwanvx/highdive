@@ -219,6 +219,21 @@ impl Shown {
         Ok(())
     }
 
+    /// The focused window for input at `at`: none when the point lies under a pop-up, a
+    /// notification or one of our own drawings, which the model never saw.
+    fn reachable(
+        focused: io::Result<u64>,
+        scene: io::Result<Scene>,
+        at: Option<(f64, f64)>,
+    ) -> io::Result<u64> {
+        if let Some((x, y)) = at
+            && !scene.is_ok_and(|s| !s.covers(x, y))
+        {
+            return Err(io::Error::other("the point is covered"));
+        }
+        focused
+    }
+
     /// Input whose point came from `shown` has no identified window unless that window is still focused.
     fn context(shown: Option<&Self>, focused: io::Result<u64>) -> Context {
         match (focused, shown) {
@@ -355,13 +370,25 @@ impl<S: SceneSource> Desktop for PortalDesktop<S> {
         let scene = self.scenes.scene().await?;
         shown.check(&scene)?;
         self.layout.replace(vec![window(&scene, shown.size)?]);
-        Ok(self
+        let (x, y) = self
             .layout
-            .to_logical(&ModelPoint::new(shown.generation, 0, x, y))?)
+            .to_logical(&ModelPoint::new(shown.generation, 0, x, y))?;
+        if scene.covers(x, y) {
+            return Err(io::Error::other(
+                "another window or a notification is over that point: take a new screenshot",
+            ));
+        }
+        Ok((x, y))
     }
 
     async fn context(&mut self, at: Option<(f64, f64)>) -> Context {
         let focused = self.scenes.focused_id().await;
+        // Also for element ids, which never pass through `locate`.
+        let scene = match at {
+            Some(_) => self.scenes.scene().await,
+            None => Err(io::ErrorKind::NotFound.into()),
+        };
+        let focused = Shown::reachable(focused, scene, at);
         // Input at a point of the screenshot lands only in the window the screenshot showed.
         Shown::context(self.shown.as_ref().filter(|_| at.is_some()), focused)
     }
@@ -471,6 +498,39 @@ mod tests {
         assert!(
             shown().check(&scene(7, 41)).is_err(),
             "same window, resized"
+        );
+    }
+
+    #[test]
+    fn input_under_a_popup_has_no_window_and_a_failed_look_is_doubt() {
+        let mut popup = scene(7, 40);
+        popup.occluders = vec![R {
+            x: 10,
+            y: 10,
+            width: 5,
+            height: 5,
+        }];
+        let ok = || Ok(7);
+        assert_eq!(
+            Shown::reachable(ok(), Ok(popup), Some((12., 12.))).ok(),
+            None
+        );
+        let mut popup = scene(7, 40);
+        popup.notifications = vec![R {
+            x: 0,
+            y: 0,
+            width: 5,
+            height: 5,
+        }];
+        assert_eq!(
+            Shown::reachable(ok(), Ok(popup), Some((20., 20.))).ok(),
+            Some(7)
+        );
+        assert!(Shown::reachable(ok(), Err(io::Error::other("x")), Some((20., 20.))).is_err());
+        assert_eq!(
+            Shown::reachable(ok(), Err(io::Error::other("x")), None).ok(),
+            Some(7),
+            "keys carry no point"
         );
     }
 

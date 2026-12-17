@@ -541,6 +541,8 @@ focused window, then zeroes Highdive's published UI rectangles, notifications, A
 fields and windows stacked above the focus. It returns packed BGR with no coordinates or IDs. Any
 malformed, missing or ambiguous geometry is an error, never a full-screen fallback.
 
+A point (or element centre) under a window above the focus, a notification or one of our drawings (`Scene::covers`) is refused for pointer input on the portal desktop: such pixels are masked, so the model never saw what it would click.
+
 Each attempt requires a presentation after the first snapshot. Filtering and the second
 snapshot count toward one 4.1 s deadline. A transient snapshot failure, ambiguous focus or a
 changed scene allows up to two retries from scratch. Stop cancels the wait and discards any
