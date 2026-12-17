@@ -200,7 +200,8 @@ URL, file or folder; typed text is never shown). The daemon registers that one o
 `{"event":"approval","id":N,"text":...}` to the bar, which shows the text on its sheet with "Don't allow" (first) and "Allow" (`Pill.qml`; both ignore clicks for 400 ms after the sheet appears) and sends `{"command":"approve","id":N,"yes":true|false}` on a connection of its own.
 The voice client sends what it hears as `say`, so the daemon (`VoiceBus::route`) alone decides: while a prompt is open a whole-utterance "yes", "yeah", "allow", "go ahead",
 "confirm", "أيوه", "ايوة", "نعم", "موافق" or "no", "nope", "deny", "لا", "لاء", "ارفض" (`commands::answer`; "ok" and "تمام" are not
-answers) is that answer; with no open prompt the same words are an ordinary request, and stop, cancel and pause always stop first.
+answers) is that answer; with no open prompt the same words are an ordinary request, and stop, cancel and pause always stop first. The one exception is in the voice
+client: hands-free (no talk key) drops a spoken yes before it is sent, because any voice the microphone catches would otherwise allow a risky action.
 
 **Text box.** The bar's `Type` button (first of the buttons beside the bar, shown whenever the bar is up) opens `BarInput.qml`, the only bar window that takes the keyboard
 (a frameless managed window with a `TextInput`, up to 1000 characters; Enter sends, Escape or losing focus closes it; the bar stays up while it is open) and calls `Status.submit`,

@@ -135,6 +135,20 @@ jobs:
             result=$(qemu-x86_64 -cpu SandyBridge /usr/bin/tesseract stdin stdout -l eng+ara --psm 6 < "crates/agent/tests/fixtures/ocr/$lang.pgm")
             test "$result" = "$expected"
           done
+      - name: Transcribe speech without AVX2
+        env:
+          OMP_THREAD_LIMIT: 1
+        run: |
+          # The pinned Moonshine wheel carries the C library and ONNX Runtime; the model is checked against models.sha256.
+          export HOME="$RUNNER_TEMP/voice"
+          mkdir -p "$HOME"
+          echo "moonshine-voice==0.1.6 --hash=sha256:04e438f393af3f963ac7988204f379d04a9c8949801595cab4bd68a7ceedf6c7" > "$HOME/pin.txt"
+          python3 -m pip download --no-deps --require-hashes -r "$HOME/pin.txt" -d "$HOME/wheel"
+          unzip -q "$HOME"/wheel/*.whl -d "$HOME/wheel/files"
+          target/release/highdive setup voice download tiny
+          export HIGHDIVE_MOONSHINE_LIB="$HOME/wheel/files/moonshine_voice/libmoonshine.so" HIGHDIVE_MOONSHINE_EN=tiny
+          qemu-x86_64 -cpu SandyBridge target/release/highdive debug transcribe crates/voice/tests/fixtures/en0.wav | tee transcript.txt
+          grep -qi "scroll down" transcript.txt
 
   xvfb:
     name: X11
