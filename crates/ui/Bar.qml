@@ -41,7 +41,8 @@ Window {
     y: work.y + (work.y > full.y ? 0 : panelGuess) + gap
     width: pill.width
     height: pill.height
-    visible: activeSession || expanded || typing
+    // Always on screen, like the assistant it is: idle it shows it is ready to listen.
+    visible: true
 
     property bool typing: false
     property bool activeSession: false

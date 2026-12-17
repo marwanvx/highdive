@@ -699,10 +699,9 @@ fn the_model_id_of_a_key_engine_is_saved_from_its_field_and_a_key_is_not_written
 fn the_type_shortcut_opens_the_text_box_from_idle() {
     let mut ui = Ui::start("");
     let (c, root, _, _) = connect();
-    assert!(
-        window(&c, root, "Highdive").is_none(),
-        "nothing shows when idle"
-    );
+    until("the bar, on screen while idle", || {
+        window(&c, root, "Highdive")
+    });
     ui.send(&VoiceEvent::Open { page: Page::Text });
     let input = until("the text box", || window(&c, root, "Highdive input"));
     let g = geometry(&c, input);
