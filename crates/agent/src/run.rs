@@ -167,6 +167,8 @@ pub struct Tools<D> {
     announce: Box<dyn FnMut(&Preview) + Send>,
     /// Something of ours is on the overlay, to take down at the next action.
     drawn: bool,
+    /// Mark where the pointer is going on the overlay, so the user sees where the agent acts.
+    marker: bool,
     /// How long a pointer move takes to travel (config `pointer_speed`); zero jumps.
     glide: Duration,
     /// Where the last move left the pointer, the start of the next glide.
@@ -190,6 +192,7 @@ impl<D: Desktop> Tools<D> {
             approvals: highdive_core::Approvals::default(),
             announce: Box::new(|_| {}),
             drawn: false,
+            marker: false,
             glide: Duration::ZERO,
             pointer: None,
         }
@@ -213,6 +216,12 @@ impl<D: Desktop> Tools<D> {
         announce: impl FnMut(&Preview) + Send + 'static,
     ) -> Self {
         self.announce = Box::new(announce);
+        self
+    }
+
+    /// Draw a small labelled marker at every pointer target (the daemon's tools do; tests of the bare tools do not).
+    pub fn with_marker(mut self) -> Self {
+        self.marker = true;
         self
     }
 
@@ -780,6 +789,7 @@ impl<D: Desktop> Tools<D> {
     /// went, in global logical points, and the element when one was named.
     async fn move_to(
         &mut self,
+        verb: &str,
         at: Option<Point>,
         element: Option<String>,
     ) -> Result<((f64, f64), Option<RiskElement>), String> {
@@ -803,6 +813,7 @@ impl<D: Desktop> Tools<D> {
             }
             _ => return Err("give either at or element".into()),
         };
+        self.mark(spot, verb, on.as_ref()).await;
         self.glide_to(spot).await?;
         let event = InputEvent::Move {
             x: spot.0,
@@ -812,6 +823,44 @@ impl<D: Desktop> Tools<D> {
             .await?;
         self.pointer = Some(spot);
         Ok((spot, on))
+    }
+
+    /// A ring on the target and a short label beside it, on the overlay. Best effort: a desktop with no
+    /// overlay, or a drawing the policy refuses, only means no marker.
+    async fn mark(&mut self, spot: (f64, f64), verb: &str, on: Option<&RiskElement>) {
+        if !self.marker {
+            return;
+        }
+        const RING: i32 = 28;
+        let (x, y) = (spot.0 as i32, spot.1 as i32);
+        let mut label = verb.to_string();
+        if let Some(name) = on.map(|e| e.name.trim()).filter(|n| !n.is_empty()) {
+            label = format!("{verb} {name}");
+        }
+        let label: String = label.chars().take(overlay::MAX_LABEL).collect();
+        let shapes = vec![
+            Shape::Circle {
+                x: x - RING / 2,
+                y: y - RING / 2,
+                w: RING,
+                h: RING,
+            },
+            Shape::Text {
+                x: x + RING,
+                y: y + RING / 2,
+                text: label,
+            },
+        ];
+        if overlay::check(&shapes).is_err() {
+            return;
+        }
+        let effect = Effect::Display(Display::Annotate { shapes, seconds: 1 });
+        let Ok(authorized) = self.gate(Target::Focused, effect, Context::default()).await else {
+            return;
+        };
+        if self.desktop.annotate(authorized).await.is_ok() {
+            self.drawn = true;
+        }
     }
 
     /// The path to a target, as moves the user can watch: an eased line over the configured time,
@@ -1001,7 +1050,7 @@ impl<D: Desktop> Tools<D> {
                 Ok((text, Some(crop)))
             }
             Call::Move { at, element } => {
-                self.move_to(at, element).await?;
+                self.move_to("Move to", at, element).await?;
                 said("moved")
             }
             Call::Click {
@@ -1009,7 +1058,7 @@ impl<D: Desktop> Tools<D> {
                 element,
                 button,
             } => {
-                let (spot, on) = self.move_to(at, element).await?;
+                let (spot, on) = self.move_to("Click", at, element).await?;
                 let kind = button.unwrap_or_default();
                 let b = if kind == ClickKind::Right {
                     Button::Right
@@ -1034,7 +1083,7 @@ impl<D: Desktop> Tools<D> {
                 said(&format!("clicked{note}"))
             }
             Call::Drag { from, to } => {
-                self.move_to(Some(from), None).await?;
+                self.move_to("Drag", Some(from), None).await?;
                 let (x, y) = self
                     .desktop
                     .locate(to.x, to.y)
@@ -1144,7 +1193,7 @@ impl<D: Desktop> Tools<D> {
                     };
                     (Some(centre), None)
                 };
-                self.move_to(at, element).await?;
+                self.move_to("Scroll", at, element).await?;
                 let n =
                     i32::try_from(amount.unwrap_or(DEFAULT_SCROLL)).map_err(|e| e.to_string())?;
                 let (dx, dy) = match direction {

@@ -1,37 +1,73 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 
-// A pill on the bar: Qt's own controls would add a style, and the bar must not take focus.
+// A button on the bar, a round icon or a labelled pill: Qt's own controls would add a style, and the bar must
+// not take focus. A pill that is not `ready` ignores clicks (an approval waits a moment after it appears).
 Rectangle {
     id: button
     property string label
-    property color tone: "#ff8a8a"
+    property string glyph
+    property color tone: "#46d4c4"
+    property color textColor: "#f5f8ff"
+    property color ink: "#0b1116"
+    // A filled button: the one the user is most likely to want.
+    property bool strong: false
+    // Drawn with a ring: the way out.
+    property bool ringed: false
+    property bool ready: true
+    property real unit: 1
+    property bool reduced: false
     signal clicked
 
-    implicitWidth: caption.implicitWidth + 32
-    implicitHeight: 40
+    readonly property bool round: glyph !== "" && label === ""
+    implicitWidth: round ? 30 * unit : caption.implicitWidth + 28 * unit
+    implicitHeight: round ? 30 * unit : 34 * unit
     radius: height / 2
-    color: press.pressed ? Qt.darker(tone, 1.6) : "#252d3b"
-    border.color: activeFocus ? "#ffffff" : tone
-    border.width: activeFocus ? 2 : 1
+    color: strong ? (press.pressed ? Qt.darker(tone, 1.25) : tone)
+         : Qt.rgba(textColor.r, textColor.g, textColor.b, press.pressed ? 0.3 : hover.hovered ? 0.2 : 0.1)
+    border.color: ringed ? textColor : "transparent"
+    border.width: ringed ? Math.max(1, Math.round(1.5 * unit)) : 0
+    opacity: ready ? 1 : 0.45
     activeFocusOnTab: true
-    Keys.onReturnPressed: clicked()
-    Keys.onSpacePressed: clicked()
+    Keys.onReturnPressed: if (ready) clicked()
+    Keys.onSpacePressed: if (ready) clicked()
     Accessible.role: Accessible.Button
-    Accessible.name: label
-    Accessible.onPressAction: clicked()
+    Accessible.name: label !== "" ? label : glyph
+    Accessible.onPressAction: if (ready) clicked()
+
+    Behavior on color {
+        enabled: !button.reduced
+        ColorAnimation { duration: 200; easing.type: Easing.OutQuad }
+    }
+    Behavior on opacity {
+        enabled: !button.reduced
+        NumberAnimation { duration: 200 }
+    }
+
+    Glyph {
+        anchors.centerIn: parent
+        visible: button.round
+        kind: button.glyph
+        size: 16 * button.unit
+        color: button.strong ? button.ink : button.textColor
+    }
 
     Text {
         id: caption
         anchors.centerIn: parent
+        visible: !button.round
         text: button.label
-        color: button.tone
-        font.pixelSize: 17
+        color: button.strong ? button.ink : button.textColor
+        font.pixelSize: Math.round(14 * button.unit)
+        font.weight: Font.DemiBold
         textFormat: Text.PlainText
     }
+
+    HoverHandler { id: hover }
 
     MouseArea {
         id: press
         anchors.fill: parent
-        onClicked: button.clicked()
+        onClicked: if (button.ready) button.clicked()
     }
 }
