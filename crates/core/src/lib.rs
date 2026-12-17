@@ -20,8 +20,8 @@ pub mod engine;
 pub mod timeline;
 #[cfg(target_os = "linux")]
 pub use control::{
-    VoiceEvent, VoiceSession, answer, answer_at, ask, ask_at, halt_at, pause, publish, stop,
-    subscribe, timing,
+    Said, VoiceEvent, VoiceSession, answer, answer_at, ask, ask_at, halt_at, pause, publish, say,
+    say_at, stop, subscribe, timing,
 };
 pub mod action;
 pub mod commands;

@@ -18,7 +18,7 @@ use std::{
 };
 use x11rb::{
     connection::Connection,
-    protocol::{shape, xproto::*},
+    protocol::{shape, xproto::*, xtest::ConnectionExt as _},
     rust_connection::RustConnection,
 };
 
@@ -375,4 +375,118 @@ fn subtitles_use_the_configured_style_and_a_change_shows_on_the_next_reply() {
         0,
         "no yellow left"
     );
+}
+
+fn click(c: &RustConnection, root: Window, x: i16, y: i16) {
+    c.xtest_fake_input(MOTION_NOTIFY_EVENT, 0, 0, root, x, y, 0)
+        .unwrap();
+    c.xtest_fake_input(BUTTON_PRESS_EVENT, 1, 0, root, 0, 0, 0)
+        .unwrap();
+    c.xtest_fake_input(BUTTON_RELEASE_EVENT, 1, 0, root, 0, 0, 0)
+        .unwrap();
+    c.flush().unwrap();
+}
+
+/// Type text on the keyboard the X server has, with real key events.
+fn type_keys(c: &RustConnection, keysyms: &[u32]) {
+    let setup = c.setup();
+    let (min, max) = (setup.min_keycode, setup.max_keycode);
+    let map = c
+        .get_keyboard_mapping(min, max - min + 1)
+        .unwrap()
+        .reply()
+        .unwrap();
+    let per = usize::from(map.keysyms_per_keycode);
+    for &sym in keysyms {
+        let index = map
+            .keysyms
+            .chunks(per)
+            .position(|k| k[0] == sym)
+            .expect("a key for it");
+        let code = min + index as u8;
+        c.xtest_fake_input(KEY_PRESS_EVENT, code, 0, 0, 0, 0, 0)
+            .unwrap();
+        c.xtest_fake_input(KEY_RELEASE_EVENT, code, 0, 0, 0, 0, 0)
+            .unwrap();
+        // Events with one timestamp may be reordered by the toolkit, as a person never types.
+        c.flush().unwrap();
+        std::thread::sleep(Duration::from_millis(25));
+    }
+}
+
+fn text_keys(text: &str) -> Vec<u32> {
+    // Latin-1 keysyms are the characters themselves.
+    text.chars().map(u32::from).collect()
+}
+
+const RETURN: u32 = 0xff0d;
+const ESCAPE: u32 = 0xff1b;
+
+/// The line the daemon is sent by the text box, answered as the daemon answers a reflex.
+fn said(ui: &mut Ui) -> String {
+    let (stream, _) = accept(&ui.daemon, &mut ui.child);
+    let mut line = String::new();
+    BufReader::new(stream.try_clone().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    (&stream).write_all(b"{\"acting\":false}\n").unwrap();
+    line.trim().to_string()
+}
+
+#[test]
+#[ignore = "opens windows, run only inside a dedicated xvfb-run"]
+fn the_text_box_takes_typed_requests_and_escape_closes_it_without_sending() {
+    let mut ui = Ui::start("");
+    let (c, root, _, _) = connect();
+    ui.send(&VoiceEvent::Status {
+        state: "working".into(),
+        text: "Opening settings".into(),
+    });
+    let controls = until("the controls", || window(&c, root, "Highdive controls"));
+    let open = |controls: Window| {
+        // The Type button is the first of the row.
+        let g = geometry(&c, controls);
+        click(&c, root, g.0 + 40, g.1 + g.3 as i16 / 2);
+        until("the text box", || window(&c, root, "Highdive input"))
+    };
+
+    // Typed with real key events into the box, sent with Enter, and the box closes.
+    let input = open(controls);
+    let g = geometry(&c, input);
+    // Without a window manager the pointer decides which window gets keys.
+    click(&c, root, g.0 + 100, g.1 + 20);
+    type_keys(&c, &text_keys("open the settings"));
+    type_keys(&c, &[RETURN]);
+    assert_eq!(
+        said(&mut ui),
+        r#"{"command":"say","text":"open the settings"}"#
+    );
+    until("the box to close", || {
+        window(&c, root, "Highdive input").is_none().then_some(())
+    });
+
+    // The reflex words are typed the same way: the daemon, not the box, decides what they are.
+    let input = open(until("the controls", || {
+        window(&c, root, "Highdive controls")
+    }));
+    let g = geometry(&c, input);
+    click(&c, root, g.0 + 100, g.1 + 20);
+    type_keys(&c, &text_keys("stop"));
+    type_keys(&c, &[RETURN]);
+    assert_eq!(said(&mut ui), r#"{"command":"say","text":"stop"}"#);
+
+    // Escape closes the box and sends nothing.
+    let input = open(until("the controls", || {
+        window(&c, root, "Highdive controls")
+    }));
+    let g = geometry(&c, input);
+    click(&c, root, g.0 + 100, g.1 + 20);
+    type_keys(&c, &text_keys("never sent"));
+    type_keys(&c, &[ESCAPE]);
+    until("the box to close", || {
+        window(&c, root, "Highdive input").is_none().then_some(())
+    });
+    std::thread::sleep(Duration::from_millis(300));
+    ui.daemon.set_nonblocking(true).unwrap();
+    assert!(ui.daemon.accept().is_err(), "nothing was sent");
 }

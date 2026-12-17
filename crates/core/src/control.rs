@@ -1,4 +1,5 @@
 use crate::{
+    commands::{self, Reflex, reflex},
     supervisor::Supervisor,
     task::{Answer, Ended, Job, TaskEvent, clip},
     timeline::Timeline,
@@ -57,6 +58,12 @@ enum Request {
     /// again and the stop hotkey all send this. It touches the supervisor and nothing else.
     Stop {},
     Pause {},
+    /// Text the user typed in the bar. It is routed as a spoken utterance is: stop, cancel and pause
+    /// halt, yes and no answer the prompt that is open, anything else is a request for the agent
+    /// (and streams `TaskEvent` lines like `Ask`).
+    Say {
+        text: String,
+    },
 }
 
 pub(crate) fn bind(path: &Path) -> io::Result<UnixListener> {
@@ -139,6 +146,13 @@ async fn handle(
                     .await?;
                 continue;
             }
+            Ok(Request::Say { text }) => match events.route(&text) {
+                Routed::Reply(reply) => reply,
+                Routed::Request => {
+                    events.task(&mut reader, &mut writer, text, &jobs).await?;
+                    continue;
+                }
+            },
             Ok(Request::Timing {}) => {
                 let latest = history.lock().unwrap().0.back().cloned();
                 timing = serde_json::to_string(&serde_json::json!({"timeline": latest}))? + "\n";
@@ -261,7 +275,33 @@ impl Drop for Running<'_> {
     }
 }
 
+/// What typed text turned out to be.
+enum Routed {
+    Reply(&'static str),
+    Request,
+}
+
 impl VoiceBus {
+    /// The same routing the voice client gives an utterance (see `commands`), so typing "stop" is the
+    /// reflex and typing "yes" while a prompt is open is the answer, never a request to the model.
+    fn route(&self, text: &str) -> Routed {
+        if let Some(r) = reflex(text).filter(|r| r.is_halt()) {
+            return Routed::Reply(self.halt(r == Reflex::Pause));
+        }
+        let open = self.prompt.lock().unwrap().as_ref().map(|(id, _)| *id);
+        if let (Some(yes), Some(id)) = (commands::answer(text), open) {
+            return Routed::Reply(if self.answer(id, yes) {
+                ANSWERED
+            } else {
+                STALE
+            });
+        }
+        if text.trim().is_empty() {
+            return Routed::Reply("{\"error\":\"nothing to say\"}\n");
+        }
+        Routed::Request
+    }
+
     /// Deliver the user's answer to the prompt with this id. False for any other id, for a prompt
     /// that was already answered or is over: an answer allows one action, once.
     fn answer(&self, id: u64, yes: bool) -> bool {
@@ -607,6 +647,51 @@ pub async fn ask_at(
     }
 }
 
+/// What the daemon did with typed text.
+#[derive(Debug)]
+pub enum Said {
+    /// A stop, cancel or pause: whether a task was running to halt.
+    Halted(bool),
+    /// A yes or no for the open prompt: whether it was taken.
+    Answered(bool),
+    /// A request for the agent, and how it ended.
+    Ended(Ended),
+}
+
+/// Type a request into the running daemon, as the bar's text box does.
+#[tokio::main(flavor = "current_thread")]
+pub async fn say(text: &str) -> io::Result<Said> {
+    let path = crate::daemon::runtime_dir()?.join("control.sock");
+    say_at(&path, text).await
+}
+
+pub async fn say_at(path: &Path, text: &str) -> io::Result<Said> {
+    let mut stream = UnixStream::connect(path).await?;
+    check_uid(stream.peer_cred()?.uid())?;
+    let mut line = serde_json::to_vec(&Request::Say { text: text.into() })?;
+    line.push(b'\n');
+    if line.len() > 4096 {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "text too long"));
+    }
+    stream.write_all(&line).await?;
+    let mut reader = BufReader::new(stream);
+    loop {
+        let line = read_line(&mut reader).await?;
+        match line.as_slice() {
+            l if l == ACTING.as_bytes() => return Ok(Said::Halted(true)),
+            l if l == IDLE.as_bytes() => return Ok(Said::Halted(false)),
+            l if l == ANSWERED.as_bytes() => return Ok(Said::Answered(true)),
+            l if l == STALE.as_bytes() => return Ok(Said::Answered(false)),
+            l => match serde_json::from_slice(l) {
+                Ok(TaskEvent::End(ended)) => return Ok(Said::Ended(ended)),
+                // The bar answers a prompt with its own buttons, and sees every line on its subscription.
+                Ok(_) => {}
+                Err(_) => return Err(io::Error::other("the daemon refused the text")),
+            },
+        }
+    }
+}
+
 pub fn timing() -> io::Result<()> {
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
@@ -697,6 +782,90 @@ mod tests {
             seconds: 60,
         };
         assert!(full.frame().is_ok());
+    }
+
+    fn bus() -> Arc<VoiceBus> {
+        Arc::new(VoiceBus {
+            tx: broadcast::channel(16).0,
+            sessions: Mutex::new(0),
+            supervisor: Supervisor::default(),
+            running: AtomicUsize::new(0),
+            prompt: Mutex::new(None),
+        })
+    }
+
+    /// Send one typed line through `handle` and read the first line back.
+    async fn typed(
+        events: &Arc<VoiceBus>,
+        jobs: mpsc::UnboundedSender<Job>,
+        text: &str,
+    ) -> (Vec<u8>, tokio::task::JoinHandle<io::Result<()>>) {
+        let (client, server) = UnixStream::pair().unwrap();
+        let task = tokio::spawn(handle(server, Arc::default(), events.clone(), jobs));
+        let (reader, mut writer) = client.into_split();
+        let mut line = serde_json::to_vec(&Request::Say { text: text.into() }).unwrap();
+        line.push(b'\n');
+        writer.write_all(&line).await.unwrap();
+        std::mem::forget(writer);
+        (read_line(&mut BufReader::new(reader)).await.unwrap(), task)
+    }
+
+    #[tokio::test]
+    async fn typed_text_is_routed_like_speech() {
+        let events = bus();
+        let (jobs, mut worker) = mpsc::unbounded_channel();
+
+        // Stop halts the running task and never reaches the agent; with nothing running it is idle.
+        let (reply, _) = typed(&events, jobs.clone(), "Stop").await;
+        assert_eq!(reply, IDLE.as_bytes());
+        events.running.store(1, Ordering::SeqCst);
+        let stops = events.supervisor.stops();
+        let (reply, _) = typed(&events, jobs.clone(), "stop!").await;
+        assert_eq!(reply, ACTING.as_bytes());
+        assert_eq!(events.supervisor.stops(), stops + 1);
+        events.running.store(0, Ordering::SeqCst);
+        assert!(worker.try_recv().is_err(), "a reflex is not a request");
+
+        // Yes answers the prompt that is open, once; with no prompt it is an ordinary request.
+        let (answers, taken) = std::sync::mpsc::channel();
+        *events.prompt.lock().unwrap() = Some((7, answers));
+        let (reply, _) = typed(&events, jobs.clone(), "yes").await;
+        assert_eq!(reply, ANSWERED.as_bytes());
+        let taken = taken.try_recv().unwrap();
+        assert_eq!((taken.id, taken.yes), (7, true));
+        assert!(worker.try_recv().is_err());
+        let (answers, _kept) = std::sync::mpsc::channel();
+        *events.prompt.lock().unwrap() = Some((8, answers));
+        let (reply, _) = typed(&events, jobs.clone(), "no").await;
+        assert_eq!(reply, ANSWERED.as_bytes());
+        assert!(events.prompt.lock().unwrap().is_none());
+
+        // Blank text is refused, longer sentences go to the agent and stream until the task ends.
+        let (reply, _) = typed(&events, jobs.clone(), "   ").await;
+        assert!(String::from_utf8(reply).unwrap().contains("error"));
+        let (client, server) = UnixStream::pair().unwrap();
+        let task = tokio::spawn(handle(server, Arc::default(), events.clone(), jobs));
+        let (reader, mut writer) = client.into_split();
+        writer
+            .write_all(b"{\"command\":\"say\",\"text\":\"yes please open the settings\"}\n")
+            .await
+            .unwrap();
+        let job = worker.recv().await.unwrap();
+        assert_eq!(job.request, "yes please open the settings");
+        job.events
+            .send(TaskEvent::End(Ended {
+                kind: crate::task::EndKind::Done,
+                text: "ok".into(),
+                success: true,
+            }))
+            .unwrap();
+        let line = read_line(&mut BufReader::new(reader)).await.unwrap();
+        assert!(matches!(
+            serde_json::from_slice(&line),
+            Ok(TaskEvent::End(Ended { success: true, .. }))
+        ));
+        drop(writer);
+        task.abort();
     }
 
     #[test]

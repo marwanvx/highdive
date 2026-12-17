@@ -4,6 +4,7 @@ fn main() {
     CxxQtBuilder::new_qml_module(QmlModule::new("Highdive").qml_files([
         "Bar.qml",
         "BarButton.qml",
+        "BarInput.qml",
         "BarControls.qml",
         "Overlay.qml",
     ]))

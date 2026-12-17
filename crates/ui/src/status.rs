@@ -20,6 +20,10 @@ mod ffi {
         #[qinvokable]
         fn stop(self: Pin<&mut Status>);
 
+        /// The text box: a typed request goes the way a spoken one does, on a thread of its own.
+        #[qinvokable]
+        fn submit(self: Pin<&mut Status>, text: QString);
+
         #[qsignal]
         fn listening(self: Pin<&mut Status>, active: bool);
 
@@ -64,6 +68,16 @@ impl ffi::Status {
             Ok(true) => {}
             Ok(false) => eprintln!("that prompt is already over"),
             Err(err) => eprintln!("answer: {err}"),
+        });
+    }
+
+    fn submit(self: std::pin::Pin<&mut Self>, text: ffi::QString) {
+        let text = text.to_string();
+        std::thread::spawn(move || {
+            // The bar's own subscription shows what the agent does; only a failure is reported here.
+            if let Err(err) = highdive_core::say(&text) {
+                eprintln!("say: {err}");
+            }
         });
     }
 

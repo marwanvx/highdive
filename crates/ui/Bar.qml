@@ -11,7 +11,9 @@ Window {
     height: Math.max(52, Math.ceil(label.implicitHeight) + 24)
     x: (Screen.width - width) / 2
     y: Screen.height - height - 90
-    visible: activeSession || hold.running || statusState !== ""
+    visible: activeSession || hold.running || statusState !== "" || typing
+    // The text box is open: the bar stays up beside it.
+    property bool typing: false
     property bool activeSession: false
     property string transcript
     property bool completed
@@ -28,14 +30,29 @@ Window {
 
     BarControls {
         id: controls
-        working: bar.visible && bar.statusState === "working"
-        approvalId: bar.visible ? bar.approvalId : 0
+        shown: bar.visible
+        working: bar.statusState === "working"
+        approvalId: bar.approvalId
         // Beside the bar, never over it: separate windows with no window manager stack in map order.
         x: bar.x + bar.width + 8
         y: bar.y + (bar.height - height) / 2
+        onType: bar.typing = true
         onStop: daemon.stop()
         onAllow: bar.answer(true)
         onDeny: bar.answer(false)
+    }
+
+    BarInput {
+        visible: bar.typing
+        textColor: bar.subtitleColor
+        background: bar.subtitleBackground
+        x: bar.x + (bar.width - width) / 2
+        y: bar.y - height - 12
+        onSubmitted: function(text) {
+            bar.typing = false
+            daemon.submit(text)
+        }
+        onDismissed: bar.typing = false
     }
 
     Status {

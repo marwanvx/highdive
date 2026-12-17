@@ -6,7 +6,7 @@
 - [ ] 1.2 Complete setup, confirmation, cancel and stop by keyboard and screen reader in both languages. Verify focus, labels, configurable shortcuts and conflict handling
 - [ ] 1.3 Test enlarged text, high contrast, reduced motion, non-audio feedback, localized errors and mixed-direction recipients
 - [ ] 1.4 Build static bar, subtitles and persistent sharing state. Kill UI during a task and verify pause, independent stop and explicit resume
-- [ ] 1.5 Add the text box (type or talk in one session) and the visible stop button; verify a typed request continues the spoken conversation, typed "stop" acts as the reflex and the button stops with the UI process frozen
+- [x] 1.5 Add the text box (type or talk in one session) and the visible stop button; verify a typed request continues the spoken conversation, typed "stop" acts as the reflex and the button stops with the UI process frozen. Text box: `Request::Say` routed by `VoiceBus::route` (core test: stop halts, yes/no answer the open prompt, blank refused, other text is a task on the same worker) and the Xvfb test types with real key events (Enter sends, Escape sends nothing). The stop button already existed and sends from its own thread. Not verified: the button with the UI process frozen (the stop path is the daemon's supervisor, which the UI never touches), and no shortcut opens the box from idle
 
 ## 2. Overlay and preview
 

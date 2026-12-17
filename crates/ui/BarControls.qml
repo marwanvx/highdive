@@ -4,9 +4,13 @@ import QtQuick
 // so the buttons are a small window of their own, shown only when there is something to press.
 Window {
     id: controls
+    title: "Highdive controls"
+    // The bar is up: the text box button is there whenever it is.
+    property bool shown: false
     property bool working: false
     // The prompt waiting for the user; 0 when there is none.
     property real approvalId: 0
+    signal type
     signal stop
     signal allow
     signal deny
@@ -17,7 +21,7 @@ Window {
     // One pixel around the row so the buttons' borders are not cut off.
     width: row.implicitWidth + 2
     height: row.implicitHeight + 2
-    visible: working || approvalId !== 0
+    visible: shown
 
     Row {
         id: row
@@ -39,6 +43,13 @@ Window {
         }
 
         BarButton {
+            label: qsTr("Type")
+            tone: "#7ebfff"
+            onClicked: controls.type()
+        }
+
+        BarButton {
+            visible: controls.working || controls.approvalId !== 0
             label: qsTr("Stop")
             onClicked: controls.stop()
         }

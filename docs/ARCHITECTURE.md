@@ -170,6 +170,14 @@ The voice client sees the same `approve` line, and while a prompt is open a whol
 "confirm", "أيوه", "ايوة", "نعم", "موافق" or "no", "nope", "deny", "لا", "لاء", "ارفض" (`commands::answer`; "ok" and "تمام" are not
 answers) is that answer; with no open prompt the same words are an ordinary request, and stop, cancel and pause always stop first.
 
+**Text box.** The bar's `Type` button (first of the buttons beside the bar, shown whenever the bar is up) opens `BarInput.qml`, the only bar window that takes the keyboard
+(a frameless managed window with a `TextInput`, up to 1000 characters; Enter sends, Escape or losing focus closes it; the bar stays up while it is open) and calls `Status.submit`,
+which sends `{"command":"say","text":"..."}` on a connection of its own, on a thread so a slow daemon cannot freeze the bar. The daemon routes typed text as it routes a
+spoken utterance (`VoiceBus::route`): stop, cancel and pause halt (reply `{"acting":bool}`), a whole-text yes or no answers the prompt that is open (`{"answered":bool}`), blank text is
+refused, anything else is a request like `ask` (same worker, same engine session, so a typed request continues the spoken conversation) whose `TaskEvent` lines end with `end`.
+The bar sees the task on its subscription, so the `say` client (`highdive_core::say`) ignores them. The scroll, volume and media reflexes run in the voice process on a
+transcript, so typed they go to the agent, which has the same tools. There is no shortcut that opens the box from idle: the bar (and so the button) is hidden then.
+
 An answer allows one action once: the daemon takes the prompt out of its registry when it is answered, so a second click, a repeated
 "yes" or an answer carrying an earlier id returns `{"answered":false}` and changes nothing, and the worker ignores any answer whose id is
 not the one it is waiting on. The prompt closes (`{"event":"approval","id":0}`, buttons gone) when anything else follows it: the answer,
