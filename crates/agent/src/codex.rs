@@ -75,6 +75,11 @@ impl<D: Desktop> Host<D> {
         self.tools.set_teach_me(on);
     }
 
+    /// How long pointer moves take for the tasks that follow.
+    pub fn set_glide(&mut self, glide: std::time::Duration) {
+        self.tools.set_glide(glide);
+    }
+
     /// Take down what the task drew.
     pub async fn clear_overlay(&mut self) {
         self.tools.clear_overlay().await;

@@ -3,7 +3,7 @@
 //! test targets cannot link its Qt bridge. Run only inside a dedicated xvfb-run, never on a live desktop:
 //! they open windows and click.
 #![cfg(target_os = "linux")]
-use highdive_core::{VoiceEvent, overlay::Shape};
+use highdive_core::{Page, VoiceEvent, overlay::Shape};
 use highdive_desktop::{capture::filter::blank, x11::X11};
 use std::{
     io::{BufRead, BufReader, Write},
@@ -31,7 +31,7 @@ struct Ui {
     _runtime: tempfile::TempDir,
     config: tempfile::TempDir,
     daemon: UnixListener,
-    /// The bar's and the overlay's subscriptions: events written here show on both.
+    /// The subscriptions of the bar, the overlay and the settings page: events written here reach all three.
     subscribers: Vec<UnixStream>,
 }
 
@@ -103,9 +103,11 @@ impl Ui {
             .env("XDG_CONFIG_HOME", home.path())
             .env("QT_QUICK_BACKEND", "software")
             .env_remove("WAYLAND_DISPLAY")
+            // The page talks to the keyring on the session bus: never to the owner's.
+            .env_remove("DBUS_SESSION_BUS_ADDRESS")
             .spawn()
             .unwrap();
-        let subscribers = (0..2)
+        let subscribers = (0..3)
             .map(|_| {
                 let (mut stream, _) = accept(&daemon, &mut child);
                 let mut line = String::new();
@@ -125,6 +127,10 @@ impl Ui {
             daemon,
             subscribers,
         }
+    }
+
+    fn config_text(&self) -> String {
+        std::fs::read_to_string(self.config.path().join("highdive/config.toml")).unwrap()
     }
 
     /// A new config.toml, as the agent's `set_subtitle_style` writes it.
@@ -489,4 +495,142 @@ fn the_text_box_takes_typed_requests_and_escape_closes_it_without_sending() {
     std::thread::sleep(Duration::from_millis(300));
     ui.daemon.set_nonblocking(true).unwrap();
     assert!(ui.daemon.accept().is_err(), "nothing was sent");
+}
+
+const TAB: u32 = 0xff09;
+
+/// Open the settings page the way `highdive settings` does and focus it: with no window manager the
+/// pointer decides who gets keys.
+fn open_settings(ui: &mut Ui, c: &RustConnection, root: Window) -> Window {
+    ui.send(&VoiceEvent::Open {
+        page: Page::Settings,
+    });
+    let page = until("the settings page", || window(c, root, "Highdive settings"));
+    let g = geometry(c, page);
+    // An empty spot of the page: the title row.
+    click(c, root, g.0 + g.2 as i16 - 20, g.1 + 40);
+    page
+}
+
+#[test]
+#[ignore = "opens windows, run only inside a dedicated xvfb-run"]
+fn the_settings_page_saves_choices_by_keyboard_keeps_comments_and_refuses_unreadable_subtitles() {
+    let mut ui = Ui::start(
+        "# my setup\nlanguage = 'ar' # always Arabic\nsubtitle_color = '#ffffff'\nsubtitle_background = '#000000'\n",
+    );
+    let (c, root, w, h) = connect();
+    let page = open_settings(&mut ui, &c, root);
+    // Tab walks the pills in page order (engine 5, speed 2, sharing 2, then pointer speed: instant, fast,
+    // normal, slow); Space picks the one that has the focus.
+    for _ in 0..13 {
+        type_keys(&c, &[TAB]);
+    }
+    type_keys(&c, &text_keys(" "));
+    until("the pointer speed in config.toml", || {
+        ui.config_text()
+            .contains("pointer_speed = \"slow\"")
+            .then_some(())
+    });
+    let saved = ui.config_text();
+    assert!(
+        saved.contains("# my setup\n") && saved.contains("language = 'ar' # always Arabic\n"),
+        "the user's comments and layout stay:\n{saved}"
+    );
+
+    // The page shows what was saved: the chosen pill is the highlighted one.
+    let g = geometry(&c, page);
+    let shot = screen(&c, root, w, h);
+    assert!(
+        count(&shot, w, g, [0x2d, 0x4a, 0x6e]) > 2000,
+        "chosen pills are drawn selected"
+    );
+
+    // Background white under white text cannot be read: refused, nothing is written, the page says why.
+    // (pointer 13, talking 14-15, language 16-18, model 19-22, teach 23-24, cap 25, text colours 26-35, then
+    // backgrounds from 36: white is the first.)
+    for _ in 0..23 {
+        type_keys(&c, &[TAB]);
+    }
+    type_keys(&c, &text_keys(" "));
+    until("the refusal on the page", || {
+        let shot = screen(&c, root, w, h);
+        (count(&shot, w, g, [0xff, 0x8a, 0x8a]) > 30).then_some(())
+    });
+    assert_eq!(ui.config_text(), saved, "an unreadable pair writes nothing");
+
+    // Bigger (after the 20 swatches and Smaller) is a valid change: 17 px becomes 19.
+    for _ in 0..11 {
+        type_keys(&c, &[TAB]);
+    }
+    type_keys(&c, &[RETURN]);
+    until("the new size", || {
+        ui.config_text()
+            .contains("subtitle_size = 19")
+            .then_some(())
+    });
+    assert!(
+        ui.config_text()
+            .contains("language = 'ar' # always Arabic\n")
+    );
+
+    // Escape closes the page without ending the app.
+    type_keys(&c, &[ESCAPE]);
+    until("the page to close", || {
+        window(&c, root, "Highdive settings")
+            .is_none()
+            .then_some(())
+    });
+    assert!(
+        ui.child.try_wait().unwrap().is_none(),
+        "the bar is still running"
+    );
+    ui.send(&VoiceEvent::Open {
+        page: Page::Settings,
+    });
+    until("the page again", || window(&c, root, "Highdive settings"));
+}
+
+#[test]
+#[ignore = "opens windows, run only inside a dedicated xvfb-run"]
+fn an_api_key_never_reaches_config_toml_even_when_the_keyring_is_missing() {
+    let mut ui = Ui::start("engine = 'claude'\n");
+    let (c, root, w, h) = connect();
+    let page = open_settings(&mut ui, &c, root);
+    let before = ui.config_text();
+    // Engine pills 1-5, then the key field (6) and Save (7).
+    for _ in 0..6 {
+        type_keys(&c, &[TAB]);
+    }
+    type_keys(&c, &text_keys("sk-ant-secret-123"));
+    type_keys(&c, &[TAB]);
+    type_keys(&c, &[RETURN]);
+    // No Secret Service is on this bus: the page says so, and the key is nowhere on disk.
+    let g = geometry(&c, page);
+    until("the keyring complaint", || {
+        let shot = screen(&c, root, w, h);
+        (count(&shot, w, g, [0xff, 0x8a, 0x8a]) > 30).then_some(())
+    });
+    assert_eq!(ui.config_text(), before);
+    assert!(!ui.config_text().contains("sk-ant"));
+}
+
+#[test]
+#[ignore = "opens windows, run only inside a dedicated xvfb-run"]
+fn the_type_shortcut_opens_the_text_box_from_idle() {
+    let mut ui = Ui::start("");
+    let (c, root, _, _) = connect();
+    assert!(
+        window(&c, root, "Highdive").is_none(),
+        "nothing shows when idle"
+    );
+    ui.send(&VoiceEvent::Open { page: Page::Text });
+    let input = until("the text box", || window(&c, root, "Highdive input"));
+    let g = geometry(&c, input);
+    click(&c, root, g.0 + 100, g.1 + 20);
+    type_keys(&c, &text_keys("open settings"));
+    type_keys(&c, &[RETURN]);
+    assert_eq!(said(&mut ui), r#"{"command":"say","text":"open settings"}"#);
+    until("the box to close", || {
+        window(&c, root, "Highdive input").is_none().then_some(())
+    });
 }

@@ -6,7 +6,7 @@
 - [ ] 1.2 Complete setup, confirmation, cancel and stop by keyboard and screen reader in both languages. Verify focus, labels, configurable shortcuts and conflict handling
 - [ ] 1.3 Test enlarged text, high contrast, reduced motion, non-audio feedback, localized errors and mixed-direction recipients
 - [ ] 1.4 Build static bar, subtitles and persistent sharing state. Kill UI during a task and verify pause, independent stop and explicit resume
-- [x] 1.5 Add the text box (type or talk in one session) and the visible stop button; verify a typed request continues the spoken conversation, typed "stop" acts as the reflex and the button stops with the UI process frozen. Text box: `Request::Say` routed by `VoiceBus::route` (core test: stop halts, yes/no answer the open prompt, blank refused, other text is a task on the same worker) and the Xvfb test types with real key events (Enter sends, Escape sends nothing). The stop button already existed and sends from its own thread. Not verified: the button with the UI process frozen (the stop path is the daemon's supervisor, which the UI never touches), and no shortcut opens the box from idle
+- [x] 1.5 Add the text box (type or talk in one session) and the visible stop button; verify a typed request continues the spoken conversation, typed "stop" acts as the reflex and the button stops with the UI process frozen. Text box: `Request::Say` routed by `VoiceBus::route` (core test: stop halts, yes/no answer the open prompt, blank refused, other text is a task on the same worker) and the Xvfb test types with real key events (Enter sends, Escape sends nothing). The stop button already existed and sends from its own thread. Not verified: the button with the UI process frozen (the stop path is the daemon's supervisor, which the UI never touches). The type shortcut and `highdive type` open the box from idle (`type_hotkey` through the GlobalShortcuts portal, bound by the voice process, and `{"command":"open","page":"text"}`; an Xvfb test opens the box from idle and types; the live shortcut bind is not verified, it asks the owner for permission)
 
 ## 2. Overlay and preview
 
@@ -17,10 +17,10 @@
 
 ## 3. Settings
 
-- [ ] 3.1 Build settings (engine, keys, language, voice, privacy, spend) storing via the core; verify settings round-trip and keys stay outside config
+- [x] 3.1 Build settings (engine, keys, language, voice, privacy, spend) storing via the core; verify settings round-trip and keys stay outside config. `SettingsPage.qml` through `highdive_core::change_settings` (typed, validated as a whole, saved in place with `toml_edit`); API keys in the Secret Service (`core/src/secret.rs`), never in config.toml. Verified: core round-trip and rollback tests, a fake Secret Service on a private peer-to-peer bus, the real GNOME Keyring on a private session bus (once, by hand), and an Xvfb test that a key typed with no keyring running is nowhere in config.toml. Not done: a tray entry, accessibility with a screen reader (keyboard only was tested), key-based engines to use the stored key (agent-loop 1.3)
 - [ ] 3.2 Add Arabic translation and RTL mirroring; verify screenshots in Arabic and a test that all strings have Arabic entries
 - [ ] 3.3 Add sound cues with an off switch; verify cues play and respect the switch
-- [ ] 3.4 Add subtitle style (colour, background, size) and pointer speed settings (subtitle style by `set_subtitle_style` and config.toml is done, with the contrast and size limits; the settings page and pointer speed are not); verify the style changes by `set_subtitle_style` and in settings, contrast limits reject unreadable pairs and pointer speed persists
+- [x] 3.4 Add subtitle style (colour, background, size) and pointer speed settings; verify the style changes by `set_subtitle_style` and in settings, contrast limits reject unreadable pairs and pointer speed persists. Subtitles by `set_subtitle_style`, config.toml and the settings page (Xvfb test: a white-on-white pair is refused with nothing written, Bigger is saved); pointer speed `instant`, `fast`, `normal`, `slow` in the settings page and config.toml, used by pointer moves as an eased path (agent-loop 2.8)
 
 ## 4. After beta
 

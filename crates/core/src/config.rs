@@ -5,6 +5,7 @@ use std::{
     io::{self, Write},
     os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
+    time::Duration,
 };
 
 #[derive(Debug, PartialEq, Deserialize, Serialize)]
@@ -14,6 +15,8 @@ pub(crate) struct Config {
     voice_model: String,
     voice_activation: String,
     talk_hotkey: String,
+    /// Opens the text box from idle (also `highdive type`).
+    type_hotkey: String,
     engine: String,
     codex_consent: bool,
     /// Empty means look for codex on PATH and the usual install folders.
@@ -23,6 +26,10 @@ pub(crate) struct Config {
     daily_spend_cap_usd: i64,
     /// Two Escape presses this close together stop the agent; 0 turns the shortcut off.
     double_escape_ms: u64,
+    /// Which model tier the engine uses: faster or smarter.
+    speed: String,
+    /// How the pointer travels to a target: instant, fast, normal or slow.
+    pointer_speed: String,
     /// The agent shows with annotations and never acts: the executor refuses every input, open and control.
     teach_me: bool,
     /// `#rrggbb` text and background of the bar's subtitles, and the text size in pixels.
@@ -30,6 +37,14 @@ pub(crate) struct Config {
     subtitle_background: String,
     subtitle_size: u32,
 }
+
+/// How long the pointer takes to travel to a target, by setting. Instant jumps.
+pub const POINTER_SPEEDS: [(&str, Duration); 4] = [
+    ("instant", Duration::ZERO),
+    ("fast", Duration::from_millis(200)),
+    ("normal", Duration::from_millis(600)),
+    ("slow", Duration::from_millis(1500)),
+];
 
 /// The only disk writer for screenshots, audio and transcripts.
 pub struct Diagnostics(bool);
@@ -60,6 +75,7 @@ impl Default for Config {
             voice_model: "medium".into(),
             voice_activation: "push-to-talk".into(),
             talk_hotkey: "Ctrl+Alt+Space".into(),
+            type_hotkey: "Ctrl+Alt+Return".into(),
             engine: "codex".into(),
             codex_consent: false,
             codex_path: String::new(),
@@ -67,6 +83,8 @@ impl Default for Config {
             diagnostics: false,
             daily_spend_cap_usd: 0,
             double_escape_ms: 600,
+            speed: "faster".into(),
+            pointer_speed: "instant".into(),
             teach_me: false,
             subtitle_color: SubtitleStyle::default().color,
             subtitle_background: SubtitleStyle::default().background,
@@ -108,6 +126,7 @@ impl Config {
         for (field, value) in [
             ("engine", &config.engine),
             ("talk_hotkey", &config.talk_hotkey),
+            ("type_hotkey", &config.type_hotkey),
             ("stop_hotkey", &config.stop_hotkey),
         ] {
             if value.trim().is_empty() {
@@ -119,6 +138,17 @@ impl Config {
         if config.daily_spend_cap_usd < 0 {
             return Err(io::Error::other(
                 "daily_spend_cap_usd must be >= 0 (integer cents)",
+            ));
+        }
+        if !matches!(config.speed.as_str(), "faster" | "smarter") {
+            return Err(io::Error::other("speed must be faster or smarter"));
+        }
+        if !POINTER_SPEEDS
+            .iter()
+            .any(|(name, _)| *name == config.pointer_speed)
+        {
+            return Err(io::Error::other(
+                "pointer_speed must be instant, fast, normal or slow",
             ));
         }
         if config.double_escape_ms > 5000 {
@@ -161,7 +191,7 @@ pub fn subtitle_style() -> io::Result<SubtitleStyle> {
 
 /// Apply a change to the subtitle style and keep it in config.toml; the style that is now in effect.
 /// A change that would be unreadable or out of bounds is an error and nothing is written. The other
-/// settings stay as they are (comments in the file do not).
+/// settings, the comments and the layout of the file stay as they are.
 pub fn change_subtitle_style(patch: &StylePatch) -> io::Result<SubtitleStyle> {
     change_subtitle_style_in(&config_home()?, patch)
 }
@@ -171,23 +201,128 @@ fn change_subtitle_style_in(home: &Path, patch: &StylePatch) -> io::Result<Subti
         .subtitles()
         .patched(patch)
         .map_err(io::Error::other)?;
+    write_values(
+        home,
+        [
+            ("subtitle_color", style.color.clone().into()),
+            ("subtitle_background", style.background.clone().into()),
+            ("subtitle_size", i64::from(style.size).into()),
+        ],
+    )?;
+    Ok(style)
+}
+
+/// Set keys in config.toml in place: comments, order and spacing are kept, the result must still be a
+/// valid config (or nothing is written), and the file is replaced whole so a crash never leaves half of it.
+fn write_values<'a>(
+    home: &Path,
+    values: impl IntoIterator<Item = (&'a str, toml_edit::Value)>,
+) -> io::Result<()> {
+    load_from(home)?;
     let file = home.join("highdive/config.toml");
-    let mut table: toml::Table = fs::read_to_string(&file)?
+    let mut doc: toml_edit::DocumentMut = fs::read_to_string(&file)?
         .parse()
         .map_err(io::Error::other)?;
-    table.insert("subtitle_color".into(), style.color.clone().into());
-    table.insert(
-        "subtitle_background".into(),
-        style.background.clone().into(),
-    );
-    table.insert("subtitle_size".into(), i64::from(style.size).into());
-    let text = toml::to_string(&table).map_err(io::Error::other)?;
+    for (key, mut value) in values {
+        // The decor holds the spacing and the comment at the end of the line.
+        if let Some(old) = doc.get(key).and_then(|i| i.as_value()) {
+            *value.decor_mut() = old.decor().clone();
+        }
+        doc[key] = toml_edit::value(value);
+    }
+    let text = doc.to_string();
     Config::parse(&text)?;
     let tmp = file.with_extension("toml.tmp");
     fs::write(&tmp, text)?;
     fs::set_permissions(&tmp, fs::metadata(&file)?.permissions())?;
-    fs::rename(tmp, file)?;
-    Ok(style)
+    fs::rename(tmp, file)
+}
+
+/// How long the pointer takes to reach a target: zero jumps there.
+pub fn pointer_glide() -> io::Result<Duration> {
+    let name = load()?.pointer_speed;
+    Ok(POINTER_SPEEDS
+        .iter()
+        .find(|(n, _)| *n == name)
+        .map_or(Duration::ZERO, |(_, d)| *d))
+}
+
+/// The model tier the user chose for the engine.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Speed {
+    #[default]
+    Faster,
+    Smarter,
+}
+
+impl Speed {
+    /// Codex's reasoning effort for the tier: the same model thinks less, or more, per step.
+    pub fn effort(self) -> &'static str {
+        match self {
+            Self::Faster => "low",
+            Self::Smarter => "high",
+        }
+    }
+}
+
+/// The tier setting; unreadable config means the default.
+pub fn speed() -> io::Result<Speed> {
+    Ok(match load()?.speed.as_str() {
+        "smarter" => Speed::Smarter,
+        _ => Speed::Faster,
+    })
+}
+
+/// The tiers an engine offers; none for an endpoint that serves a single model, where the setting is hidden.
+pub fn tiers(engine: &str) -> &'static [&'static str] {
+    match engine {
+        "compatible" => &[],
+        _ => &["faster", "smarter"],
+    }
+}
+
+/// The settings page's view of config.toml: every key, as JSON.
+pub fn settings_json() -> io::Result<String> {
+    let config = load()?;
+    serde_json::to_string(&serde_json::json!({
+        "config": config,
+        "tiers": tiers(&config.engine),
+        "palette": crate::subtitle::PALETTE,
+    }))
+    .map_err(io::Error::other)
+}
+
+/// Change settings from the page: each value is text and takes the type of the setting it names
+/// (true or false, a whole number, or text). All or nothing: an unknown key, a value of the wrong
+/// type or a result that is not a valid config writes nothing. Comments and layout stay.
+pub fn change_settings(changes: &[(String, String)]) -> io::Result<()> {
+    change_settings_in(&config_home()?, changes)
+}
+
+fn change_settings_in(home: &Path, changes: &[(String, String)]) -> io::Result<()> {
+    let known = toml::Table::try_from(Config::default()).map_err(io::Error::other)?;
+    let mut values = vec![];
+    for (key, raw) in changes {
+        let current = known
+            .get(key)
+            .ok_or_else(|| io::Error::other(format!("no setting named {key}")))?;
+        let bad = |what| io::Error::other(format!("{key} must be {what}"));
+        values.push((
+            key.as_str(),
+            match current {
+                toml::Value::Boolean(_) => raw
+                    .parse::<bool>()
+                    .map_err(|_| bad("true or false"))?
+                    .into(),
+                toml::Value::Integer(_) => raw
+                    .parse::<i64>()
+                    .map_err(|_| bad("a whole number"))?
+                    .into(),
+                _ => raw.as_str().into(),
+            },
+        ));
+    }
+    write_values(home, values)
 }
 
 /// The configured engine name.
@@ -200,6 +335,8 @@ pub struct VoiceSettings {
     pub model: String,
     /// The push-to-talk shortcut; `None` means hands-free.
     pub talk_hotkey: Option<String>,
+    /// The shortcut that opens the text box from idle.
+    pub type_hotkey: String,
 }
 
 pub fn voice_settings() -> io::Result<VoiceSettings> {
@@ -208,6 +345,7 @@ pub fn voice_settings() -> io::Result<VoiceSettings> {
         language: c.language,
         model: c.voice_model,
         talk_hotkey: (c.voice_activation == "push-to-talk").then_some(c.talk_hotkey),
+        type_hotkey: c.type_hotkey,
     })
 }
 
@@ -266,7 +404,7 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         assert_eq!(load_from(home.path()).unwrap(), Config::default());
         let text = fs::read_to_string(home.path().join("highdive/config.toml")).unwrap();
-        assert_eq!(text.parse::<toml::Table>().unwrap().len(), 15);
+        assert_eq!(text.parse::<toml::Table>().unwrap().len(), 18);
         assert_eq!(load_from(home.path()).unwrap(), Config::default());
     }
 
@@ -361,6 +499,134 @@ mod tests {
     }
 
     #[test]
+    fn a_save_keeps_the_users_comments_and_layout() {
+        let home = tempfile::tempdir().unwrap();
+        fs::create_dir(home.path().join("highdive")).unwrap();
+        let file = home.path().join("highdive/config.toml");
+        let before = "# my setup\nlanguage = 'ar'   # Arabic, always\n\n[ignored]\n";
+        // A table is not a setting: the file is invalid, so nothing may be written over it.
+        fs::write(&file, before).unwrap();
+        let blue = StylePatch {
+            background: Some("#0b1f4d".into()),
+            ..StylePatch::default()
+        };
+        assert!(change_subtitle_style_in(home.path(), &blue).is_err());
+        assert_eq!(fs::read_to_string(&file).unwrap(), before);
+
+        let before = "# my setup\nlanguage = 'ar'   # Arabic, always\n\nsubtitle_size = 20 # big eyes\n# end\n";
+        fs::write(&file, before).unwrap();
+        change_subtitle_style_in(
+            home.path(),
+            &StylePatch {
+                size: Some(30),
+                ..blue
+            },
+        )
+        .unwrap();
+        let after = fs::read_to_string(&file).unwrap();
+        for kept in [
+            "# my setup\n",
+            "language = 'ar'   # Arabic, always\n\n",
+            "subtitle_size = 30 # big eyes\n",
+            "# end\n",
+        ] {
+            assert!(after.contains(kept), "{kept:?} missing from\n{after}");
+        }
+        assert!(after.contains("subtitle_background = \"#0b1f4d\""));
+        assert_eq!(load_from(home.path()).unwrap().subtitle_size, 30);
+    }
+
+    #[test]
+    fn the_page_changes_settings_by_name_and_a_bad_change_writes_nothing() {
+        let home = tempfile::tempdir().unwrap();
+        fs::create_dir(home.path().join("highdive")).unwrap();
+        let file = home.path().join("highdive/config.toml");
+        fs::write(&file, "# mine\npointer_speed = 'fast' # watchable\n").unwrap();
+        let set = |pairs: &[(&str, &str)]| {
+            let pairs: Vec<_> = pairs
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect();
+            change_settings_in(home.path(), &pairs)
+        };
+        set(&[
+            ("pointer_speed", "slow"),
+            ("teach_me", "true"),
+            ("daily_spend_cap_usd", "250"),
+            ("speed", "smarter"),
+            ("engine", "claude"),
+        ])
+        .unwrap();
+        let text = fs::read_to_string(&file).unwrap();
+        assert!(
+            text.contains("# mine\n") && text.contains("pointer_speed = \"slow\" # watchable"),
+            "{text}"
+        );
+        let c = load_from(home.path()).unwrap();
+        assert_eq!(
+            (
+                c.pointer_speed.as_str(),
+                c.teach_me,
+                c.daily_spend_cap_usd,
+                c.speed.as_str(),
+                c.engine.as_str()
+            ),
+            ("slow", true, 250, "smarter", "claude")
+        );
+        // Each of these must leave the file exactly as it is, even when other keys in the same call were fine.
+        for bad in [
+            vec![("pointer_speed", "ludicrous")],
+            vec![("teach_me", "maybe")],
+            vec![("daily_spend_cap_usd", "2.5")],
+            vec![("speed", "smarter"), ("nonsense", "1")],
+            vec![("speed", "smarter"), ("voice_model", "huge")],
+            vec![
+                ("subtitle_color", "#ffffff"),
+                ("subtitle_background", "#ffffff"),
+            ],
+        ] {
+            assert!(set(&bad).is_err(), "{bad:?}");
+            assert_eq!(fs::read_to_string(&file).unwrap(), text, "{bad:?}");
+        }
+        assert!(
+            set(&[
+                ("subtitle_color", "#000000"),
+                ("subtitle_background", "#ffffff")
+            ])
+            .is_ok(),
+            "a pair that is readable together may be saved together"
+        );
+        assert_eq!(load_from(home.path()).unwrap().subtitle_color, "#000000");
+    }
+
+    #[test]
+    fn the_page_snapshot_lists_the_settings_the_engine_tiers_and_the_palette() {
+        // XDG_CONFIG_HOME is shared by the process, so this reads the shape of a default config only.
+        let config = serde_json::to_value(Config::default()).unwrap();
+        assert_eq!(config["pointer_speed"], "instant");
+        assert_eq!(config["speed"], "faster");
+        assert_eq!(
+            serde_json::to_value(tiers("codex"))
+                .unwrap()
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+        assert_eq!(
+            serde_json::to_value(crate::subtitle::PALETTE).unwrap()[1][0],
+            "yellow"
+        );
+    }
+
+    #[test]
+    fn engines_with_one_model_have_no_tiers() {
+        assert_eq!(tiers("codex"), ["faster", "smarter"]);
+        assert!(tiers("compatible").is_empty());
+        assert!(Speed::Faster.effort() != Speed::Smarter.effort());
+    }
+
+    #[test]
     fn negative_cap_names_field_and_range() {
         let err = Config::parse("daily_spend_cap_usd = -1")
             .unwrap_err()
@@ -375,6 +641,7 @@ mod tests {
             "voice_model='large'",
             "voice_activation='always'",
             "talk_hotkey=' '",
+            "type_hotkey=''",
             "engine=' '",
             "stop_hotkey=''",
             "diagnostics=1",
@@ -385,6 +652,8 @@ mod tests {
             "double_escape_ms=-1",
             "double_escape_ms=9000",
             "teach_me='yes'",
+            "speed='fastest'",
+            "pointer_speed='warp'",
             "subtitle_size=13",
             "subtitle_size=49",
             "subtitle_size=-1",

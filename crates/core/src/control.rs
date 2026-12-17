@@ -64,6 +64,19 @@ enum Request {
     Say {
         text: String,
     },
+    /// Open a window of the bar: the settings page, or the text box from idle (the type shortcut,
+    /// `highdive type`, `highdive settings`). Nothing happens unless the bar is running.
+    Open {
+        page: Page,
+    },
+}
+
+/// Windows of the bar that can be opened from outside it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Page {
+    Settings,
+    Text,
 }
 
 pub(crate) fn bind(path: &Path) -> io::Result<UnixListener> {
@@ -153,6 +166,7 @@ async fn handle(
                     continue;
                 }
             },
+            Ok(Request::Open { page }) => events.open(page),
             Ok(Request::Timing {}) => {
                 let latest = history.lock().unwrap().0.back().cloned();
                 timing = serde_json::to_string(&serde_json::json!({"timeline": latest}))? + "\n";
@@ -175,6 +189,10 @@ const RECORDED: &str = "{\"recorded\":true}\n";
 const ANSWERED: &str = "{\"answered\":true}\n";
 
 const STALE: &str = "{\"answered\":false}\n";
+
+const OPENED: &str = "{\"opened\":true}\n";
+
+const NOT_OPENED: &str = "{\"opened\":false}\n";
 
 const ACTING: &str = "{\"acting\":true}\n";
 
@@ -237,6 +255,10 @@ pub enum VoiceEvent {
     Annotate {
         shapes: Vec<crate::overlay::Shape>,
         seconds: u32,
+    },
+    /// Show this window of the bar.
+    Open {
+        page: Page,
     },
 }
 
@@ -307,6 +329,15 @@ impl VoiceBus {
     fn answer(&self, id: u64, yes: bool) -> bool {
         let sender = self.prompt.lock().unwrap().take_if(|(open, _)| *open == id);
         sender.is_some_and(|(_, to)| to.send(Answer { id, yes }).is_ok())
+    }
+
+    /// Tell the bar to open a window; the reply says whether a bar was there to hear it.
+    fn open(&self, page: Page) -> &'static str {
+        if self.tx.send(VoiceEvent::Open { page }).is_ok() {
+            OPENED
+        } else {
+            NOT_OPENED
+        }
     }
 
     /// Stop or pause the running task, if there is one; the reply says whether there was.
@@ -574,6 +605,11 @@ pub async fn halt_at(path: &Path, pause: bool) -> io::Result<bool> {
     Ok(reply == ACTING.as_bytes())
 }
 
+/// Ask the bar to open a window; false when no bar is running to open it.
+pub fn open(page: Page) -> io::Result<bool> {
+    Ok(query(Request::Open { page })? == OPENED.as_bytes())
+}
+
 /// Answer the prompt with this id (the bar's Allow and Deny, the user's spoken yes or no). True when
 /// it was the open prompt; a late or repeated answer is refused.
 pub fn answer(id: u64, yes: bool) -> io::Result<bool> {
@@ -808,6 +844,39 @@ mod tests {
         writer.write_all(&line).await.unwrap();
         std::mem::forget(writer);
         (read_line(&mut BufReader::new(reader)).await.unwrap(), task)
+    }
+
+    #[tokio::test]
+    async fn opening_a_window_reaches_every_bar_window_and_says_when_no_bar_runs() {
+        let events = bus();
+        let (jobs, _worker) = mpsc::unbounded_channel();
+        let ask = async |page| {
+            let (client, server) = UnixStream::pair().unwrap();
+            tokio::spawn(handle(server, Arc::default(), events.clone(), jobs.clone()));
+            let (reader, mut writer) = client.into_split();
+            let mut line = serde_json::to_vec(&Request::Open { page }).unwrap();
+            line.push(b'\n');
+            writer.write_all(&line).await.unwrap();
+            std::mem::forget(writer);
+            read_line(&mut BufReader::new(reader)).await.unwrap()
+        };
+        // Nobody subscribed: the bar is not running, and the caller is told so.
+        assert_eq!(ask(Page::Text).await, NOT_OPENED.as_bytes());
+        let (mut bar, mut overlay) = (events.tx.subscribe(), events.tx.subscribe());
+        assert_eq!(ask(Page::Settings).await, OPENED.as_bytes());
+        for window in [&mut bar, &mut overlay] {
+            assert!(matches!(
+                window.recv().await.unwrap(),
+                VoiceEvent::Open {
+                    page: Page::Settings
+                }
+            ));
+        }
+        assert_eq!(
+            serde_json::to_string(&VoiceEvent::Open { page: Page::Text }).unwrap(),
+            r#"{"event":"open","page":"text"}"#
+        );
+        assert!(serde_json::from_str::<Request>(r#"{"command":"open","page":"shell"}"#).is_err());
     }
 
     #[tokio::test]

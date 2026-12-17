@@ -11,6 +11,7 @@ Window {
     // The prompt waiting for the user; 0 when there is none.
     property real approvalId: 0
     signal type
+    signal settings
     signal stop
     signal allow
     signal deny
@@ -46,6 +47,12 @@ Window {
             label: qsTr("Type")
             tone: "#7ebfff"
             onClicked: controls.type()
+        }
+
+        BarButton {
+            label: qsTr("Settings")
+            tone: "#c9a7ff"
+            onClicked: controls.settings()
         }
 
         BarButton {

@@ -11,7 +11,11 @@ Rectangle {
     implicitHeight: 40
     radius: height / 2
     color: press.pressed ? Qt.darker(tone, 1.6) : "#252d3b"
-    border.color: tone
+    border.color: activeFocus ? "#ffffff" : tone
+    border.width: activeFocus ? 2 : 1
+    activeFocusOnTab: true
+    Keys.onReturnPressed: clicked()
+    Keys.onSpacePressed: clicked()
     Accessible.role: Accessible.Button
     Accessible.name: label
     Accessible.onPressAction: clicked()

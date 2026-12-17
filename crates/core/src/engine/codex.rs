@@ -102,6 +102,8 @@ pub struct Codex<R, W> {
     tools: Vec<String>,
     #[cfg(feature = "live-codex-test")]
     trace: Option<std::time::Instant>,
+    /// The model tier of the next turns: Codex's reasoning effort.
+    speed: crate::Speed,
     _child: Option<Child>,
 }
 
@@ -190,8 +192,14 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Codex<R, W> {
             tools: Vec::new(),
             #[cfg(feature = "live-codex-test")]
             trace: None,
+            speed: crate::Speed::default(),
             _child: child,
         }
+    }
+
+    /// The tier for the turns that follow: the same warm thread thinks less or more per step.
+    pub fn set_speed(&mut self, speed: crate::Speed) {
+        self.speed = speed;
     }
 
     async fn send(&mut self, msg: Value) -> Result<(), EngineError> {
@@ -487,7 +495,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Engine for Codex<R, W> {
         let started = self
             .request(
                 "turn/start",
-                json!({"threadId": self.thread, "input": input}),
+                json!({"threadId": self.thread, "input": input, "effort": self.speed.effort()}),
             )
             .await?;
         let turn = started["turn"]["id"]

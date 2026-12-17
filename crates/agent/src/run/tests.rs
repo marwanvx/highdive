@@ -1088,3 +1088,66 @@ fn an_element_missing_text_uses_its_resolved_bounds() {
     assert!(result.ok && result.text.contains("42"));
     assert_eq!(*s.ocr_calls.lock().unwrap(), [Area::Element(bounds)]);
 }
+
+fn moves(s: &Shared) -> Vec<(f64, f64)> {
+    events(s)
+        .into_iter()
+        .map(|e| match e {
+            InputEvent::Move { x, y } => (x, y),
+            other => panic!("only moves expected, got {other:?}"),
+        })
+        .collect()
+}
+
+#[test]
+fn a_slow_pointer_glides_to_the_target_in_the_configured_time_and_instant_jumps() {
+    let (mut t, s) = tools(true);
+    run(&mut t, "screenshot", "{}");
+    // The first move of a session has no known start: it jumps whatever the speed.
+    t.set_glide(Duration::from_millis(320));
+    assert!(run(&mut t, "move", r#"{"at":{"x":0,"y":0}}"#).ok);
+    assert_eq!(moves(&s), [(100., 50.)]);
+
+    let began = Instant::now();
+    assert!(run(&mut t, "move", r#"{"at":{"x":400,"y":200}}"#).ok);
+    let took = began.elapsed();
+    let path = moves(&s);
+    assert!(
+        took >= Duration::from_millis(300) && took < Duration::from_millis(1500),
+        "{took:?}"
+    );
+    assert_eq!(path.last(), Some(&(300., 150.)), "ends on the target");
+    assert!(path.len() >= 10, "{} steps", path.len());
+    // An eased line from where it was: every step is further along, and the pointer stays on the line.
+    assert!(
+        path.windows(2).all(|w| w[1].0 > w[0].0 && w[1].1 > w[0].1),
+        "{path:?}"
+    );
+    assert!(
+        path.iter()
+            .all(|&(x, y)| ((y - 50.) * 200. - (x - 100.) * 100.).abs() < 1e-6)
+    );
+
+    // Instant: the same move is one event and takes no time, and the result is the same.
+    t.set_glide(Duration::ZERO);
+    let began = Instant::now();
+    assert!(run(&mut t, "move", r#"{"at":{"x":0,"y":0}}"#).ok);
+    assert_eq!(moves(&s), [(100., 50.)]);
+    assert!(began.elapsed() < Duration::from_millis(100));
+}
+
+#[test]
+fn a_glide_obeys_the_executor_like_any_other_move() {
+    let (mut t, s) = tools(true);
+    run(&mut t, "screenshot", "{}");
+    t.set_glide(Duration::from_millis(320));
+    assert!(run(&mut t, "move", r#"{"at":{"x":0,"y":0}}"#).ok);
+    events(&s);
+    // Teach-me and a stopped task refuse the first step: the pointer does not travel at all.
+    t.set_teach_me(true);
+    assert!(!run(&mut t, "move", r#"{"at":{"x":400,"y":200}}"#).ok);
+    t.set_teach_me(false);
+    t.supervisor().stop();
+    assert!(!run(&mut t, "move", r#"{"at":{"x":400,"y":200}}"#).ok);
+    assert!(events(&s).is_empty());
+}

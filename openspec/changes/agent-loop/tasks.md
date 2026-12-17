@@ -10,7 +10,7 @@
 
 ## 1b. Sharing and engine choice
 
-- [ ] 1.3a Add the speed tier (faster or smarter) per engine; verify the Codex and a key-based fake engine select different models and a single-model endpoint hides the setting
+- [ ] 1.3a Add the speed tier (faster or smarter) per engine (Codex is done: `speed` sets `turn/start` effort low or high, tested by transcript, and `tiers("compatible")` is empty so the page hides the setting; the key-based engines do not exist yet); verify the Codex and a key-based fake engine select different models and a single-model endpoint hides the setting
 - [ ] 1.4 Inspect outbound payloads for all adapters. Test zero upload during speech and for reflexes, redaction after consent, indicator lifetime and provider-specific retention disclosures
 - [ ] 1.5 Build the 30-task suite (EN + AR) with scripted success checks in `highdive bench --tasks`; verify it runs against the fake engine
 - [ ] 1.6 Run the suite against the ChatGPT models (and key-based engines when keys exist) on the owner's machine; verify results are recorded and the default ChatGPT model is set from them
@@ -25,7 +25,7 @@
 - [x] 2.5a `read_text` cropped-region OCR fallback with optional Tesseract, verified on English and Arabic image-only fields under Xvfb
 - [x] 2.6 Add `annotate` and `set_subtitle_style` on the executor as non-input, reversible effects; verify no input event is sent, a stale id is rejected, out-of-bounds or low-contrast styles are rejected and the drawing is absent from the next model frame. Both are `Effect::Display` (`Display::Annotate`, `Display::Subtitles`), tested on the fake desktop: no input event or approval, stale ids and outside points refused, a stopped task refused, unreadable or out-of-range styles refused with nothing written, a style change kept in config.toml. "Absent from the next frame" is proved where the pixels are: `Gnome::scene` masks the extension's `Overlays` rectangle, `X11Desktop` blanks every "Highdive ..." window, and the Xvfb test reads the screen with the overlay up, blanks it and finds nothing left (the fake desktop never draws, so its screenshot test only shows the frame is unchanged)
 - [x] 2.7 Add teach-me mode; verify a test where `click`, `type_text` and `open_url` are refused while it is on. `Executor::teach_me` denies every effect but `Observe` and `Display` (core test over every source and effect kind, including approval-needing and hand-back ones); `teach_me` in config.toml is read before each request; the `run` test refuses ten tools with no input event, no open and no approval. The catalogue is not narrowed per mode: the executor is the guard
-- [ ] 2.8 Add the pointer speed setting; verify slow glides for the configured time and instant does not, with identical verification results
+- [x] 2.8 Add the pointer speed setting; verify slow glides for the configured time and instant does not, with identical verification results. `pointer_speed` (instant 0, fast 200 ms, normal 600 ms, slow 1.5 s) read before each task; `Tools::glide_to` sends an eased line of executor-gated moves before the move onto the target. Fake-desktop tests (time, steps, stop and teach-me refuse it) and an Xvfb test with the server's own pointer position (600 ms: at least 12 distinct points, 0.55 to 1.5 s; instant: one jump) with the same tool result. Not done: the first move after the daemon starts jumps (no cursor read), a drag still jumps to its end
 
 ## 3. Loop
 

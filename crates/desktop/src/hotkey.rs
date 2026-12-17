@@ -9,11 +9,17 @@ use ashpd::desktop::{
 use futures_util::{Stream, StreamExt};
 use std::{io, pin::Pin, sync::mpsc, thread};
 
-const ID: &str = "push-to-talk";
+/// The portal's shortcut ids and what the desktop's shortcut settings call them.
+const TALK: (&str, &str) = ("push-to-talk", "Highdive push to talk");
+const TYPE: (&str, &str) = ("type-a-request", "Highdive type a request");
 
 type Signals<T> = Pin<Box<dyn Stream<Item = T> + Send>>;
 
-pub struct PortalHotkey(Option<Bound>);
+pub struct PortalHotkey {
+    bound: Option<Bound>,
+    id: &'static str,
+    label: &'static str,
+}
 
 struct Bound {
     _proxy: GlobalShortcuts,
@@ -23,8 +29,22 @@ struct Bound {
 }
 
 impl PortalHotkey {
+    /// The push-to-talk key.
     pub fn new() -> Self {
-        Self(None)
+        Self {
+            bound: None,
+            id: TALK.0,
+            label: TALK.1,
+        }
+    }
+
+    /// The key that opens the text box from idle: a second shortcut through the same portal path.
+    pub fn type_box() -> Self {
+        Self {
+            id: TYPE.0,
+            label: TYPE.1,
+            ..Self::new()
+        }
     }
 }
 
@@ -37,7 +57,7 @@ impl Default for PortalHotkey {
 impl Adapter for PortalHotkey {
     fn capabilities(&self) -> Capabilities {
         Capabilities {
-            hotkey: self.0.is_some(),
+            hotkey: self.bound.is_some(),
             ..Default::default()
         }
     }
@@ -79,10 +99,7 @@ impl Hotkey for PortalHotkey {
         proxy
             .bind_shortcuts(
                 &session,
-                &[
-                    NewShortcut::new(ID, "Highdive push to talk")
-                        .preferred_trigger(wanted.as_str()),
-                ],
+                &[NewShortcut::new(self.id, self.label).preferred_trigger(wanted.as_str())],
                 None,
                 Default::default(),
             )
@@ -90,7 +107,7 @@ impl Hotkey for PortalHotkey {
             .map_err(other)?
             .response()
             .map_err(other)?;
-        self.0 = Some(Bound {
+        self.bound = Some(Bound {
             _proxy: proxy,
             _session: session,
             pressed,
@@ -100,16 +117,17 @@ impl Hotkey for PortalHotkey {
     }
 
     async fn wait(&mut self) -> io::Result<Edge> {
-        let bound = self.0.as_mut().ok_or(io::ErrorKind::NotConnected)?;
+        let id = self.id;
+        let bound = self.bound.as_mut().ok_or(io::ErrorKind::NotConnected)?;
         loop {
             tokio::select! {
                 Some(event) = bound.pressed.next() => {
-                    if event.shortcut_id() == ID {
+                    if event.shortcut_id() == id {
                         return Ok(Edge::Pressed);
                     }
                 }
                 Some(event) = bound.released.next() => {
-                    if event.shortcut_id() == ID {
+                    if event.shortcut_id() == id {
                         return Ok(Edge::Released);
                     }
                 }
@@ -119,7 +137,7 @@ impl Hotkey for PortalHotkey {
     }
 }
 
-/// Register `shortcut` and stream its edges: true while the key goes down, false on release.
+/// Register `shortcut` and stream its edges (any key: push to talk, or the one that opens the text box): true while the key goes down, false on release.
 /// Fails here, not later, when the desktop refuses the shortcut.
 pub fn push_to_talk<H: Hotkey + 'static>(
     mut hotkey: H,
@@ -197,5 +215,6 @@ mod tests {
         assert_eq!(trigger("Super+Esc"), "LOGO+Escape");
         assert_eq!(trigger("Ctrl+Shift+T"), "CTRL+SHIFT+t");
         assert_eq!(trigger("F9"), "F9");
+        assert_eq!(trigger("Ctrl+Alt+Return"), "CTRL+ALT+Return");
     }
 }

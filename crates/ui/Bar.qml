@@ -37,6 +37,7 @@ Window {
         x: bar.x + bar.width + 8
         y: bar.y + (bar.height - height) / 2
         onType: bar.typing = true
+        onSettings: daemon.openPage("settings")
         onStop: daemon.stop()
         onAllow: bar.answer(true)
         onDeny: bar.answer(false)
@@ -59,6 +60,10 @@ Window {
         id: daemon
         Component.onCompleted: subscribe()
         onDisconnected: Qt.quit()
+        // The type shortcut (or `highdive type`) opens the box from idle: the bar comes up with it.
+        onOpened: function(page) {
+            if (page === "text") bar.typing = true
+        }
         onListening: function(active) {
             bar.activeSession = active
             if (active) hold.stop()
@@ -139,6 +144,7 @@ Window {
             textFormat: Text.PlainText
             elide: Text.ElideRight
             text: bar.statusState !== "" ? bar.statusText :
+                  bar.typing && !hold.running && !bar.activeSession ? "Type your request" :
                   !hold.running ? "Listening…" :
                   bar.retry ? (bar.transcript === "" ? "Please repeat that" : "Heard: " + bar.transcript + " — say it again") :
                   (bar.completed ? "Done ✓" : "Didn't catch that") + "   " + bar.transcript

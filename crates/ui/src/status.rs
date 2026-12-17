@@ -52,6 +52,15 @@ mod ffi {
         #[qinvokable]
         fn answer(self: Pin<&mut Status>, id: u64, yes: bool);
 
+        /// Another process asked for a window of the bar: `settings` or `text`.
+        #[qsignal]
+        fn opened(self: Pin<&mut Status>, page: QString);
+
+        /// The bar's Settings button: asks the daemon, which tells every window of the bar (the page is one).
+        #[qinvokable]
+        #[cxx_name = "openPage"]
+        fn open_page(self: Pin<&mut Status>, page: QString);
+
         #[qsignal]
         fn disconnected(self: Pin<&mut Status>);
     }
@@ -78,6 +87,18 @@ impl ffi::Status {
             if let Err(err) = highdive_core::say(&text) {
                 eprintln!("say: {err}");
             }
+        });
+    }
+
+    fn open_page(self: std::pin::Pin<&mut Self>, page: ffi::QString) {
+        let page = match page.to_string().as_str() {
+            "settings" => highdive_core::Page::Settings,
+            _ => highdive_core::Page::Text,
+        };
+        std::thread::spawn(move || match highdive_core::open(page) {
+            Ok(true) => {}
+            Ok(false) => eprintln!("open: no bar is listening"),
+            Err(err) => eprintln!("open: {err}"),
         });
     }
 
@@ -119,6 +140,13 @@ impl ffi::Status {
                         let json = serde_json::to_string(&shapes).unwrap_or_else(|_| "[]".into());
                         status.annotate(json.as_str().into(), seconds)
                     }
+                    VoiceEvent::Open { page } => status.opened(
+                        match page {
+                            highdive_core::Page::Settings => "settings",
+                            highdive_core::Page::Text => "text",
+                        }
+                        .into(),
+                    ),
                     VoiceEvent::Status { state, text } => {
                         status.status(text.as_str().into(), state.as_str().into())
                     }

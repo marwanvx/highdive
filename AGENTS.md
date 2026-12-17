@@ -35,10 +35,11 @@ Plan and requirements: `openspec/` (`openspec list`, `openspec show <change>`, o
 - Specs and tasks: the `openspec-*` skills.
 
 ## Rules learned (one line each; rewrite, don't append history)
+- Config is written only through `core/src/config.rs` (`write_values`: `toml_edit`, validated whole, atomic), never by re-serializing the table: the user's comments must survive a save. API keys go to the Secret Service, never to the config file or a log; a test that touches the keyring uses a fake or a private bus (`DBUS_SESSION_BUS_ADDRESS` removed), never the owner's.
 - Stop is the daemon's shared `Supervisor` (core): spoken reflex, button, double Escape and `highdive stop` all end there, never through the worker or an engine; anything that can wait for the user or a model must poll it (approval wait) or race `ToolHost::stopped`.
 - After changing a `#[cxx_qt::bridge]` (signals, invokables), run `cargo clean -p highdive-ui` before testing the bar: stale generated QML code segfaults at start.
 - GNOME refuses `org.gnome.Shell.Introspect.GetWindows` to normal clients; window geometry comes from our Shell extension.
 - Type text through `crates/desktop/src/keymap.rs` (each character resolved against the live keymap at dispatch); shortcuts name a character, not a key position; sensitive text never touches the clipboard.
 - A test that starts a GTK or Qt window must force X11 (`GDK_BACKEND=x11`, remove `WAYLAND_DISPLAY`), or the window opens on the owner's desktop.
-- Bar and overlay are separate top-level windows (a `Window` under a hidden window never shows; a transparent one is black without a compositor), and a Qt `Timer` defaults to 1000 ms: set `interval`. Test them under Xvfb in `crates/agent/tests/ui.rs` (the ui crate's own test targets cannot link the Qt bridge); XTEST keys sent with one timestamp arrive reordered, so pause between them.
+- Bar and overlay are separate top-level windows (a `Window` under a hidden window never shows; a transparent one is black without a compositor), and a Qt `Timer` defaults to 1000 ms: set `interval`. The settings page is a third top-level window for the same reason, and closing it must hide it (`onClosing`), not end the app. Test them under Xvfb in `crates/agent/tests/ui.rs` (the ui crate's own test targets cannot link the Qt bridge); XTEST keys sent with one timestamp arrive reordered, so pause between them.
 - On GNOME Wayland probe AT-SPI extents. Apply the client origin once for window-relative positions and use the per-stream transform.

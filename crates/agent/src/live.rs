@@ -26,6 +26,10 @@ impl<D: Desktop> Session for CodexSession<D> {
         // Read per request, so changing config.toml takes effect on the next one; unreadable means on.
         self.host
             .set_teach_me(highdive_core::teach_me().unwrap_or(true));
+        self.host
+            .set_glide(highdive_core::pointer_glide().unwrap_or_default());
+        self.codex
+            .set_speed(highdive_core::speed().unwrap_or_default());
         ask(&mut self.codex, &mut self.host, request, Some(&self.spend))
             .await
             .map_err(io::Error::other)
