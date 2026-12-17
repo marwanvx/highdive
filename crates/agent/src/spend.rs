@@ -146,9 +146,16 @@ impl Meter {
     /// Loads today's totals from `store` if it holds any. A damaged file is an error, never a reset
     /// to zero, because that would quietly lift the cap.
     pub fn open(store: Option<PathBuf>, cap_cents: u64, day: u32) -> io::Result<Self> {
-        let saved = match store.as_ref().map(fs::read) {
-            Some(Ok(bytes)) => serde_json::from_slice::<Day>(&bytes).map_err(io::Error::other)?,
-            Some(Err(e)) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+        let named = |path: &PathBuf, e: &dyn fmt::Display| {
+            io::Error::other(format!("{}: {e}", path.display()))
+        };
+        let saved = match store.as_ref().map(|path| (path, fs::read(path))) {
+            Some((path, Ok(bytes))) => {
+                serde_json::from_slice::<Day>(&bytes).map_err(|e| named(path, &e))?
+            }
+            Some((path, Err(e))) if e.kind() != io::ErrorKind::NotFound => {
+                return Err(named(path, &e));
+            }
             _ => Day::default(),
         };
         let today = if saved.day == day {
