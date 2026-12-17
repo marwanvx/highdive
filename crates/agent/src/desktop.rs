@@ -13,6 +13,10 @@ use highdive_desktop::{
 use std::io;
 
 pub trait Desktop: Send {
+    /// Recognize only the requested crop, without changing the model’s coordinate reference.
+    fn ocr(&mut self, _area: crate::ocr::Area) -> impl Future<Output = Option<String>> + Send {
+        async { None }
+    }
     /// A fresh, filtered image of the focused window. Later points refer to this image. `marks`
     /// are element numbers to draw on the model's copy.
     fn frame(&mut self, marks: Vec<(u32, Rect)>) -> impl Future<Output = io::Result<Image>> + Send;
@@ -25,7 +29,7 @@ pub trait Desktop: Send {
         async { Ok(None) }
     }
     /// The accessibility text of the smallest text element at this global logical point. None when
-    /// the element exposes no text or is a password field.
+    /// the element exposes no text. A password field must return PermissionDenied.
     fn text_at(
         &mut self,
         _at: (f64, f64),

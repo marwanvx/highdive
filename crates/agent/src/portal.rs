@@ -218,6 +218,43 @@ impl<S: SceneSource> PortalDesktop<S> {
 }
 
 impl<S: SceneSource> Desktop for PortalDesktop<S> {
+    async fn ocr(&mut self, area: crate::ocr::Area) -> Option<String> {
+        use crate::ocr::{self, Area};
+        if !highdive_voice::models::ocr_available() {
+            return None;
+        }
+        let top = self
+            .scenes
+            .toplevels()
+            .await
+            .ok()?
+            .into_iter()
+            .rev()
+            .find(|t| t.focused)?;
+        let area = match area {
+            Area::Focused => Area::Element(self.values.field_bounds(&top).await?),
+            other => other,
+        };
+        let (image, stream) = self.grab(vec![]).await.ok()?;
+        let logical = stream.logical;
+        if logical
+            != Rect::new(
+                top.frame.x.into(),
+                top.frame.y.into(),
+                top.frame.width.into(),
+                top.frame.height.into(),
+            )
+        {
+            return None;
+        }
+        if !self.scenes.toplevels().await.ok()?.contains(&top) {
+            return None;
+        }
+        let field = ocr::crop(&image, area, logical, top.frame)?;
+        drop(image);
+        ocr::read(field).await
+    }
+
     async fn frame(&mut self, marks: Vec<(u32, Bounds)>) -> io::Result<Image> {
         let (image, stream) = self.grab(marks).await?;
         let size = (image.width, image.height);

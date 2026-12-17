@@ -106,7 +106,7 @@ jobs:
     # The latest runner’s glibc requires x86-64-v3 before main can run.
     runs-on: ubuntu-24.04
     env:
-      PACKAGES: libasound2-dev libpipewire-0.3-dev libclang-dev qemu-user
+      PACKAGES: libasound2-dev libpipewire-0.3-dev libclang-dev qemu-user tesseract-ocr tesseract-ocr-eng tesseract-ocr-ara
     steps:
       - *checkout
       - *apt-cache
@@ -125,6 +125,16 @@ jobs:
             1) grep -q '^FAIL ' doctor.log ;;
             *) exit "$status" ;;
           esac
+      - name: Recognize both scripts without AVX2
+        env:
+          OMP_THREAD_LIMIT: 1
+        run: |
+          for lang in eng ara; do
+            expected="Hello world"
+            if [[ "$lang" == ara ]]; then expected="مرحبا بالعالم"; fi
+            result=$(qemu-x86_64 -cpu SandyBridge /usr/bin/tesseract stdin stdout -l eng+ara --psm 6 < "crates/agent/tests/fixtures/ocr/$lang.pgm")
+            test "$result" = "$expected"
+          done
 
   xvfb:
     name: X11

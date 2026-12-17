@@ -1028,3 +1028,63 @@ fn teach_me_still_allows_the_subtitle_style() {
     assert!(run(&mut t, "set_subtitle_style", r#"{"size":30}"#).ok);
     assert_eq!(s.style.lock().unwrap().size, 30);
 }
+
+#[test]
+fn ocr_reads_only_missing_values_and_checks_typing() {
+    let (mut t, s) = tools(true);
+    let region = r#"{"region":{"x":90,"y":50,"w":20,"h":20}}"#;
+    run(&mut t, "screenshot", "{}");
+    *s.under.lock().unwrap() = Some("visible".into());
+    assert!(run(&mut t, "read_text", region).text.contains("visible"));
+    assert!(s.ocr_calls.lock().unwrap().is_empty());
+    *s.under.lock().unwrap() = Some(String::new());
+    s.readings
+        .lock()
+        .unwrap()
+        .extend(["مرحبا".into(), "before".into(), "hello world".into()]);
+    assert!(run(&mut t, "read_text", region).text.contains("مرحبا"));
+    let typed = run(&mut t, "type_text", r#"{"text":"hello world"}"#);
+    assert!(
+        typed.ok && typed.text.contains("holds the text"),
+        "{}",
+        typed.text
+    );
+    run(&mut t, "type_text", r#"{"text":"hidden","sensitive":true}"#);
+    assert_eq!(
+        *s.ocr_calls.lock().unwrap(),
+        [
+            Area::Pixels(Region {
+                x: 90.,
+                y: 50.,
+                w: 20.,
+                h: 20.
+            }),
+            Area::Focused,
+            Area::Focused
+        ]
+    );
+}
+
+#[test]
+fn an_ocr_mismatch_is_not_erased_by_a_later_unreadable_frame() {
+    let (mut t, s) = tools(true);
+    s.readings
+        .lock()
+        .unwrap()
+        .extend(["before".into(), "hllo".into()]);
+    let typed = run(&mut t, "type_text", r#"{"text":"hello"}"#);
+    assert!(!typed.ok && typed.text.contains("hllo"), "{}", typed.text);
+}
+
+#[test]
+fn an_element_missing_text_uses_its_resolved_bounds() {
+    let (mut t, s) = tools(true);
+    let label = named("label", "Total", 100);
+    let bounds = label.rect;
+    offer(&s, vec![label]);
+    run(&mut t, "elements", "");
+    s.readings.lock().unwrap().push_back("42".into());
+    let result = run(&mut t, "read_text", r#"{"element":"1"}"#);
+    assert!(result.ok && result.text.contains("42"));
+    assert_eq!(*s.ocr_calls.lock().unwrap(), [Area::Element(bounds)]);
+}

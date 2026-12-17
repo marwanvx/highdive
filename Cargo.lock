@@ -738,6 +738,7 @@ dependencies = [
  "highdive-bench",
  "highdive-core",
  "highdive-desktop",
+ "highdive-voice",
  "png",
  "serde",
  "serde_json",

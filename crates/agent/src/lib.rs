@@ -15,6 +15,8 @@ pub mod image;
 #[cfg(target_os = "linux")]
 pub mod live;
 #[cfg(target_os = "linux")]
+pub mod ocr;
+#[cfg(target_os = "linux")]
 pub mod open;
 #[cfg(target_os = "linux")]
 pub mod portal;

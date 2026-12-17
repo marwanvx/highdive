@@ -307,12 +307,21 @@ async fn the_focused_editable_field_is_read_and_a_password_field_never_is() {
     ];
     let bus = bus(&nodes, None).await;
     let read = value::focused_in(&bus, APP, "/win").await.unwrap();
+    assert_eq!(
+        value::public_bounds(&bus, APP, "/field")
+            .await
+            .unwrap()
+            .unwrap()
+            .y,
+        30
+    );
     assert_eq!(read.as_deref(), Some("hello"));
 
     let mut secret = field("hunter2", (0, 30, 50, 20), FOCUSED_EDITABLE);
     secret.role = 40;
     let bus = self::bus(&[window(&["/pw"]), ("/pw", secret)], None).await;
     assert_eq!(value::focused_in(&bus, APP, "/win").await.unwrap(), None);
+    assert_eq!(value::public_bounds(&bus, APP, "/pw").await.unwrap(), None);
     let empty = self::bus(&[window(&[])], None).await;
     assert_eq!(value::focused_in(&empty, APP, "/win").await.unwrap(), None);
 }
@@ -342,7 +351,7 @@ async fn text_at_a_point_is_the_smallest_text_element_there_and_nothing_outside(
     )
     .await;
     let read = value::text_in(&bus, APP, "/win", value::Coords::Window, (20, 15)).await;
-    assert_eq!(read.unwrap(), None);
+    assert_eq!(read.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
 }
 
 #[tokio::test]

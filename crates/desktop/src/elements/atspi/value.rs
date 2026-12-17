@@ -26,6 +26,23 @@ pub struct Values {
 }
 
 impl Values {
+    /// Only a matched active window and a non-password editable node can supply OCR bounds.
+    pub async fn field_bounds(&mut self, top: &Toplevel) -> Option<Rect> {
+        timeout(READ_BUDGET, async {
+            let bus = self.bus().await.ok()?;
+            let windows = windows(&bus).await.ok()?;
+            let win = locate(&windows, top).filter(|w| w.active)?;
+            let (dx, dy) = origin(top, win.size)?;
+            let path = focused_path(&bus, &win.app, &win.path).await?;
+            let mut r = public_bounds(&bus, &win.app, &path).await.ok()??;
+            r.x = r.x.checked_add(dx)?;
+            r.y = r.y.checked_add(dy)?;
+            Some(r)
+        })
+        .await
+        .ok()?
+    }
+
     async fn bus(&mut self) -> io::Result<Connection> {
         if self.bus.is_none() {
             self.bus = Some(connect().await.map_err(io::Error::other)?);
@@ -129,11 +146,7 @@ async fn showing(
     }
 }
 
-pub(super) async fn focused_in(
-    bus: &Connection,
-    app: &str,
-    window: &str,
-) -> io::Result<Option<String>> {
+async fn focused_path(bus: &Connection, app: &str, window: &str) -> Option<String> {
     let mut field = None;
     showing(bus, app, window, |path, states| {
         let hit = states & FOCUSED != 0 && states & EDITABLE != 0;
@@ -143,7 +156,15 @@ pub(super) async fn focused_in(
         hit
     })
     .await;
-    match field {
+    field
+}
+
+pub(super) async fn focused_in(
+    bus: &Connection,
+    app: &str,
+    window: &str,
+) -> io::Result<Option<String>> {
+    match focused_path(bus, app, window).await {
         Some(path) => match read(bus, app, &path).await.map_err(io::Error::other)? {
             Read::Text(text) => Ok(Some(text)),
             Read::Secret | Read::NoText => Ok(None),
@@ -192,7 +213,12 @@ pub(super) async fn text_in(
     for (path, _) in hits {
         match read(bus, app, path).await.map_err(io::Error::other)? {
             Read::Text(text) => return Ok(Some(text)),
-            Read::Secret => return Ok(None),
+            Read::Secret => {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "password field",
+                ));
+            }
             Read::NoText => {}
         }
     }
@@ -243,4 +269,23 @@ async fn read(bus: &Connection, app: &str, path: &str) -> zbus::Result<Read> {
         "GetText",
         &(start, end)
     )))
+}
+
+pub(super) async fn public_bounds(
+    bus: &Connection,
+    app: &str,
+    path: &str,
+) -> zbus::Result<Option<Rect>> {
+    let role: u32 = call!(bus, app, path, "Accessible", "GetRole", &());
+    if role == PASSWORD_TEXT {
+        return Ok(None);
+    }
+    let (x, y, width, height): Extents =
+        call!(bus, app, path, "Component", "GetExtents", &(WINDOW_COORDS,));
+    Ok(Some(Rect {
+        x,
+        y,
+        width,
+        height,
+    }))
 }
