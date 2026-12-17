@@ -219,6 +219,11 @@ pub enum VoiceEvent {
         state: String,
         text: String,
     },
+    /// The agent's drawing for the Qt overlay (a Shell extension draws it itself): empty shapes clear it.
+    Annotate {
+        shapes: Vec<crate::overlay::Shape>,
+        seconds: u32,
+    },
 }
 
 struct VoiceBus {
@@ -354,9 +359,11 @@ impl VoiceBus {
                     }
                 }
                 self.show(&event);
-                let mut line = serde_json::to_vec(&event)?;
-                line.push(b'\n');
-                timeout(Duration::from_secs(2), writer.write_all(&line)).await??;
+                if !matches!(event, TaskEvent::Annotate { .. }) {
+                    let mut line = serde_json::to_vec(&event)?;
+                    line.push(b'\n');
+                    timeout(Duration::from_secs(2), writer.write_all(&line)).await??;
+                }
                 if ended {
                     return Ok(());
                 }
@@ -386,6 +393,13 @@ impl VoiceBus {
     fn show(&self, event: &TaskEvent) {
         use crate::task::EndKind::*;
         let (state, text) = match event {
+            TaskEvent::Annotate { shapes, seconds } => {
+                let _ = self.tx.send(VoiceEvent::Annotate {
+                    shapes: shapes.clone(),
+                    seconds: *seconds,
+                });
+                return;
+            }
             TaskEvent::Call { text } => ("working", text.clone()),
             TaskEvent::Result { .. } => return,
             TaskEvent::Approve { text, .. } => ("question", format!("Allow? {text}")),
@@ -648,6 +662,41 @@ mod tests {
         .frame()
         .unwrap();
         assert_eq!(line, b"{\"event\":\"retry\",\"text\":\"\"}\n");
+    }
+
+    #[tokio::test]
+    async fn drawings_reach_the_bar_and_not_the_asking_client() {
+        let bus = VoiceBus {
+            tx: broadcast::channel(16).0,
+            sessions: Mutex::new(0),
+            supervisor: Supervisor::default(),
+            running: AtomicUsize::new(0),
+            prompt: Mutex::new(None),
+        };
+        let mut bar = bus.tx.subscribe();
+        let shapes = vec![crate::overlay::Shape::Highlight {
+            x: 1,
+            y: 2,
+            w: 3,
+            h: 4,
+        }];
+        bus.show(&TaskEvent::Annotate {
+            shapes: shapes.clone(),
+            seconds: 8,
+        });
+        let sent = bar.recv().await.unwrap();
+        assert!(matches!(&sent, VoiceEvent::Annotate { shapes: s, seconds: 8 } if *s == shapes));
+        // The bar's line is small enough for a frame, with a label of the longest size.
+        let long = crate::overlay::Shape::Text {
+            x: 0,
+            y: 0,
+            text: "é".repeat(crate::overlay::MAX_LABEL),
+        };
+        let full = VoiceEvent::Annotate {
+            shapes: vec![long; crate::overlay::MAX_SHAPES],
+            seconds: 60,
+        };
+        assert!(full.frame().is_ok());
     }
 
     #[test]

@@ -13,7 +13,7 @@
 - [ ] 2.1 Place the bar above windows on KDE/wlroots (LayerShellQt) and X11; verify in Sway and Xvfb CI screenshots
 - [ ] 2.2 Write the GNOME Shell extension (bar + target preview over D-Bus); verify on isolated supported GNOME sessions (manual, recorded)
 - [ ] 2.3 Publish UI rectangles to the core for masking; verify the masked-frame test from screen-capture passes with the real bar
-- [ ] 2.4 Render annotations (circle, arrow, highlight, text) in the GNOME extension and the Qt layer-shell and X11 overlays; verify click-through, a frame test that the drawing is absent from model frames and clearing on window move
+- [x] 2.4 Render annotations (circle, arrow, highlight, text) in the GNOME extension and the Qt layer-shell and X11 overlays; verify click-through, a frame test that the drawing is absent from model frames and clearing on window move. Done: extension v4 (`Annotate`, `ClearAnnotations`, `Overlays`; gjs-tested validation, bounds and paint), the Qt X11 override-redirect overlay (Xvfb pixel test: drawn, empty input region, blanked out of a model frame, cleared) and masks on both desktops. Not done: LayerShellQt (no KDE or wlroots session to verify), a live Shell run (never on the owner's session), and the extension's clear-on-move handlers are untested outside a Shell
 
 ## 3. Settings
 

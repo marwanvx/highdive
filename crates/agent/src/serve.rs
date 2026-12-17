@@ -83,7 +83,7 @@ impl Link {
         self
     }
 
-    fn event(&self, event: TaskEvent) {
+    pub(crate) fn event(&self, event: TaskEvent) {
         if let Some(active) = &*self.active.lock().unwrap() {
             let _ = active.events.send(event);
         }

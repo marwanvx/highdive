@@ -17,6 +17,8 @@ pub(crate) fn window(x: f64) -> Stream {
     Stream::new(Rect::new(x, 50., 640., 360.), (1280, 720)).unwrap()
 }
 
+pub(crate) type Drawing = (Vec<highdive_core::overlay::Shape>, u32);
+
 #[derive(Clone, Default)]
 pub(crate) struct Shared {
     pub layout: Arc<Mutex<Layout>>,
@@ -48,6 +50,8 @@ pub(crate) struct Shared {
     /// The accessibility text under any point, and the last point asked about.
     pub under: Arc<Mutex<Option<String>>>,
     pub asked: Arc<Mutex<Option<(f64, f64)>>>,
+    /// The drawing on the overlay now, and its lifetime in seconds.
+    pub drawn: Arc<Mutex<Option<Drawing>>>,
 }
 
 pub(crate) struct Fake {
@@ -144,6 +148,20 @@ impl Desktop for Fake {
         self.volume(authorized)
             .await
             .map(|_| "Playing: \"Song\"".into())
+    }
+
+    async fn annotate(
+        &mut self,
+        shapes: Vec<highdive_core::overlay::Shape>,
+        seconds: u32,
+    ) -> io::Result<()> {
+        *self.shared.drawn.lock().unwrap() = Some((shapes, seconds));
+        Ok(())
+    }
+
+    async fn clear_annotations(&mut self) -> io::Result<()> {
+        *self.shared.drawn.lock().unwrap() = None;
+        Ok(())
     }
 
     async fn launch(&mut self, authorized: Authorized) -> io::Result<()> {

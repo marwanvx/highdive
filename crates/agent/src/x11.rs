@@ -1,13 +1,18 @@
 //! The X11 desktop: root pixels and XTEST input. A single monitor only, because the model image
 //! is the whole root.
+use crate::serve::Link;
 use crate::{
     desktop::{Desktop, focus_id, focused_elements},
     image::Image,
 };
-use highdive_core::action::{Authorized, Context};
+use highdive_core::{
+    action::{Authorized, Context},
+    overlay::Shape,
+    task::TaskEvent,
+};
 use highdive_desktop::{
     adapters::{Capture, Input},
-    capture::filter::Rect,
+    capture::filter::{Rect, blank},
     coords::ModelPoint,
     elements::{
         Element,
@@ -20,6 +25,8 @@ use std::io;
 
 pub struct X11Desktop {
     x11: X11,
+    /// Where drawings go: the daemon shows them on the bar's Qt overlay.
+    overlay: Option<Link>,
     /// Layout generation of the last frame.
     shown: Option<u64>,
     values: Values,
@@ -29,6 +36,7 @@ impl X11Desktop {
     pub fn new(x11: X11) -> Self {
         Self {
             x11,
+            overlay: None,
             shown: None,
             values: Values::default(),
         }
@@ -36,6 +44,12 @@ impl X11Desktop {
 }
 
 impl X11Desktop {
+    /// Draw annotations on the Qt overlay through this task link.
+    pub fn with_overlay(mut self, link: Link) -> Self {
+        self.overlay = Some(link);
+        self
+    }
+
     // shortcut: no numbers on X11 frames (the whole root is sent unfiltered), upgrade with the X11 scene filter.
     async fn grab(&mut self) -> io::Result<(u64, Image)> {
         let layout = self.x11.layout()?;
@@ -55,13 +69,15 @@ impl X11Desktop {
                 "the screen layout changed while capturing",
             ));
         }
-        let bgr = frame
+        let mut bgr: Vec<u8> = frame
             .bgrx
             .as_chunks::<4>()
             .0
             .iter()
             .flat_map(|p| [p[0], p[1], p[2]])
             .collect();
+        // The bar, its buttons and the overlay never reach a model; failing to list them fails the frame.
+        blank(&mut bgr, frame.width.into(), &self.x11.own_windows()?);
         let image = Image {
             width: frame.width.into(),
             height: frame.height.into(),
@@ -121,5 +137,23 @@ impl Desktop for X11Desktop {
 
     async fn dispatch(&mut self, authorized: Authorized) -> io::Result<()> {
         self.x11.dispatch(authorized).await
+    }
+
+    async fn annotate(&mut self, shapes: Vec<Shape>, seconds: u32) -> io::Result<()> {
+        let link = (self.overlay.as_ref()).ok_or_else(|| {
+            io::Error::new(io::ErrorKind::Unsupported, "no overlay on this desktop")
+        })?;
+        link.event(TaskEvent::Annotate { shapes, seconds });
+        Ok(())
+    }
+
+    async fn clear_annotations(&mut self) -> io::Result<()> {
+        if let Some(link) = &self.overlay {
+            link.event(TaskEvent::Annotate {
+                shapes: vec![],
+                seconds: 0,
+            });
+        }
+        Ok(())
     }
 }

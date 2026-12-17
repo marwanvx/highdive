@@ -84,7 +84,8 @@ async fn start(link: Link) -> Result<Live, String> {
         let host = Host::new(link.tools(desktop));
         return Ok(Live::Portal(Box::new(CodexSession { codex, host, spend })));
     }
-    let desktop = X11Desktop::new(X11::connect().map_err(|e| e.to_string())?);
+    let desktop =
+        X11Desktop::new(X11::connect().map_err(|e| e.to_string())?).with_overlay(link.clone());
     let host = Host::new(link.tools(desktop));
     Ok(Live::X11(Box::new(CodexSession { codex, host, spend })))
 }

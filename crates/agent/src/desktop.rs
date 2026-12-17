@@ -1,7 +1,10 @@
 //! What the tools need from a desktop. Coordinates and frames are the backend's job, so the model
 //! only ever sees points of the last image it was given.
 use crate::image::Image;
-use highdive_core::action::{Authorized, Context, Control, Effect};
+use highdive_core::{
+    action::{Authorized, Context, Control, Effect},
+    overlay::Shape,
+};
 use highdive_desktop::{
     capture::filter::Rect,
     elements::{Element, Toplevel, map_window},
@@ -56,6 +59,24 @@ pub trait Desktop: Send {
     /// Send an authorized media control to the player; the answer says what it does now.
     fn media(&mut self, authorized: Authorized) -> impl Future<Output = io::Result<String>> + Send {
         crate::control::media(authorized)
+    }
+    /// Draw the shapes (global logical pixels) on the overlay for `seconds`, replacing an earlier
+    /// drawing. The overlay is never in a model frame. A desktop with no overlay refuses.
+    fn annotate(
+        &mut self,
+        _shapes: Vec<Shape>,
+        _seconds: u32,
+    ) -> impl Future<Output = io::Result<()>> + Send {
+        async {
+            Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "this desktop has no overlay",
+            ))
+        }
+    }
+    /// Take the drawing down; nothing drawn is fine.
+    fn clear_annotations(&mut self) -> impl Future<Output = io::Result<()>> + Send {
+        async { Ok(()) }
     }
     /// Start an authorized app, URL, file or folder. The same on every backend, so it has a default.
     fn launch(&mut self, authorized: Authorized) -> impl Future<Output = io::Result<()>> + Send {

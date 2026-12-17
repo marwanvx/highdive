@@ -549,6 +549,27 @@ the time of every Escape it presses (`keys::Injected`) and the watcher lets each
 pressing Escape twice cannot stop itself here either. A real Escape inside that window after the agent's own is read as the agent's (the one
 known gap); it is untested on a live Shell.
 
+### Annotation overlay
+
+The agent's drawings (circle, arrow, highlight, a label of at most 80 characters; at most 4 shapes, global logical pixels,
+`highdive_core::overlay::Shape`) are drawn by whoever owns the desktop's top layer, never by the model's capture path:
+
+- **GNOME**: extension version 4. `Annotate(shapes json, ms)`, `ClearAnnotations()` and `Overlays() -> a(iiii)` (same owner-only trust check). `overlay.js` parses
+  and validates the JSON (counts, ranges, label length), computes the drawing's bounding box and paints it with cairo into one `St.DrawingArea` sized to that box and added with
+  `addChrome({affectsInputRegion: false, trackFullscreen: false})`, not reactive, so it sits above all windows and every click goes through. It clears itself after the
+  lifetime (1 ms to 60 s) and whenever a watched window moves, resizes, minimizes, changes workspace or closes. `Gnome::scene` asks `Overlays` before each snapshot and
+  passes the rectangle as `Scene::overlays`, so the capture filter blanks it like the bar; if that call fails for any reason except "unknown method" (an extension older than 4 draws nothing) the frame fails.
+  The bar's own Qt windows are X11 windows above the focus, so the existing occluder rule already masks them.
+- **X11** (and anywhere `highdive-ui` runs): the daemon sends `TaskEvent::Annotate` and the control socket forwards it to subscribers as `VoiceEvent::Annotate` (an empty list clears). `Overlay.qml`
+  is a window of its own (its own subscription, since the bar window is hidden when idle): override-redirect, always on top, `WindowTransparentForInput` (an empty XShape input region), as big as
+  the union of the shapes, clearing itself after the lifetime. `X11Desktop` blanks every mapped root window titled "Highdive ..." (bar, buttons, text box, overlay; `X11::own_windows`, `filter::blank`)
+  in every frame and fails the frame if it cannot list them. A transparent window needs a compositing manager; without one the box around the drawing shows black.
+- Shortcuts: no LayerShellQt (KDE/wlroots) path yet, the Qt overlay is X11 coordinates at device pixel ratio 1; `highdive-ui` forces xcb, so on Wayland it only draws where the Shell extension does not.
+
+Tests: `gjs -m gnome-extension/test.js` (validation, bounds, paint calls against a recording cairo), `cargo test -p highdive-desktop --lib filter` (fake extension on a private D-Bus connection, `blank`) and, in an
+isolated Xvfb with the `highdive-ui` binary built (`cargo build -p highdive-ui`), `xvfb-run -a env HIGHDIVE_TEST_XVFB=1 cargo test -p highdive-agent --test ui -- --ignored`: a scripted daemon draws a circle and a label, the test reads the
+screen pixels, checks the window is override-redirect with an empty input region, blanks `own_windows` and finds nothing of the drawing left, then clears it.
+
 Install and enable (once, owner's session; GNOME on Wayland finds new extensions only after re-login):
 
 ```sh

@@ -32,6 +32,10 @@ mod ffi {
         #[qsignal]
         fn status(self: Pin<&mut Status>, text: QString, state: QString);
 
+        /// The agent's drawing as JSON shapes; empty shapes clear it.
+        #[qsignal]
+        fn annotate(self: Pin<&mut Status>, shapes: QString, seconds: u32);
+
         /// A prompt waits for the user; id 0 means there is none now.
         #[qsignal]
         fn approval(self: Pin<&mut Status>, id: u64, text: QString);
@@ -77,6 +81,10 @@ impl ffi::Status {
                     VoiceEvent::Heard { text, done } => status.heard(text.as_str().into(), done),
                     VoiceEvent::Retry { text } => status.retry(text.as_str().into()),
                     VoiceEvent::Approval { id, text } => status.approval(id, text.as_str().into()),
+                    VoiceEvent::Annotate { shapes, seconds } => {
+                        let json = serde_json::to_string(&shapes).unwrap_or_else(|_| "[]".into());
+                        status.annotate(json.as_str().into(), seconds)
+                    }
                     VoiceEvent::Status { state, text } => {
                         status.status(text.as_str().into(), state.as_str().into())
                     }

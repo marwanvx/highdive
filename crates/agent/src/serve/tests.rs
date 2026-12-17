@@ -88,6 +88,7 @@ fn texts(events: &[TaskEvent]) -> Vec<String> {
             TaskEvent::Call { text } => format!("call {text}"),
             TaskEvent::Result { ok, .. } => format!("result {ok}"),
             TaskEvent::Approve { .. } => "approve".into(),
+            TaskEvent::Annotate { .. } => "annotate".into(),
             TaskEvent::End(e) => format!("end {:?}", e.kind),
         })
         .collect()

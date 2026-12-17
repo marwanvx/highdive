@@ -4,7 +4,10 @@ use crate::{
     desktop::{Desktop, focus_id, focused_elements},
     image::Image,
 };
-use highdive_core::action::{Authorized, Context};
+use highdive_core::{
+    action::{Authorized, Context},
+    overlay::Shape,
+};
 use highdive_desktop::{
     adapters::Input,
     capture::{
@@ -34,6 +37,22 @@ pub trait SceneSource: Send + Sync + 'static {
     /// Switchable windows, most recently used first.
     fn windows(&self) -> impl Future<Output = io::Result<Vec<Window>>> + Send;
     fn activate(&self, id: u64) -> impl Future<Output = io::Result<()>> + Send;
+    /// Draw or take down the agent's annotations; a source with no overlay refuses.
+    fn annotate(
+        &self,
+        _shapes: Vec<Shape>,
+        _seconds: u32,
+    ) -> impl Future<Output = io::Result<()>> + Send {
+        async {
+            Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "this desktop has no overlay",
+            ))
+        }
+    }
+    fn clear_annotations(&self) -> impl Future<Output = io::Result<()>> + Send {
+        async { Ok(()) }
+    }
 }
 
 pub struct PortalDesktop<S> {
@@ -81,7 +100,17 @@ pub struct Gnome {
 
 impl SceneSource for Gnome {
     async fn scene(&self) -> io::Result<Scene> {
-        self.shell.snapshot(self.transform, vec![]).await
+        // What the extension draws is never in a model frame: its rectangles are masked like the bar.
+        let overlays = self.shell.overlays().await?;
+        self.shell.snapshot(self.transform, overlays).await
+    }
+
+    async fn annotate(&self, shapes: Vec<Shape>, seconds: u32) -> io::Result<()> {
+        self.shell.annotate(&shapes, seconds).await
+    }
+
+    async fn clear_annotations(&self) -> io::Result<()> {
+        self.shell.clear_annotations().await
     }
 
     async fn toplevels(&self) -> io::Result<Vec<Toplevel>> {
@@ -246,5 +275,13 @@ impl<S: SceneSource> Desktop for PortalDesktop<S> {
 
     async fn dispatch(&mut self, authorized: Authorized) -> io::Result<()> {
         self.input.dispatch(authorized).await
+    }
+
+    async fn annotate(&mut self, shapes: Vec<Shape>, seconds: u32) -> io::Result<()> {
+        self.scenes.annotate(shapes, seconds).await
+    }
+
+    async fn clear_annotations(&mut self) -> io::Result<()> {
+        self.scenes.clear_annotations().await
     }
 }

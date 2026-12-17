@@ -10,6 +10,7 @@ ashpd = { version = "0.14.3", features = ["remote_desktop", "screencast", "globa
 reis = { version = "0.7.1", features = ["tokio"] }
 rustix = { version = "1.1.6", features = ["time"] }
 futures-util = "0.3.34"
+serde_json = "1.0.157"
 tempfile = "3.27.0"
 tokio = { version = "1.54.2", features = ["rt", "time", "net", "sync", "macros"] }
 zbus = { version = "6.6.0", default-features = false, features = ["tokio"] }

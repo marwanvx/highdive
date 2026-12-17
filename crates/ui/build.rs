@@ -5,6 +5,7 @@ fn main() {
         "Bar.qml",
         "BarButton.qml",
         "BarControls.qml",
+        "Overlay.qml",
     ]))
     .qt_module("Quick")
     .files(["src/status.rs"])

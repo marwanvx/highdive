@@ -8,7 +8,10 @@ import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
+import Cairo from 'gi://cairo';
+import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import {bounds, lifetime, paint, parse} from './overlay.js';
 import {IFACE, PATH, TRUSTED_NAME, XML, captured, find, isTrusted, listing, snapshot} from './windows.js';
 
 const DEBOUNCE_MS = 30;
@@ -36,11 +39,13 @@ export default class HighdiveWindows extends Extension {
         })]);
         for (const a of global.get_window_actors())
             this._watch(a.meta_window);
+        this._drawing = null;
         this._escape = global.stage.connect('captured-event', (_stage, event) =>
             captured(event, Clutter, () => this._emit('EscapePressed', null)));
     }
 
     disable() {
+        this._clear();
         global.stage.disconnect(this._escape);
         for (const [obj, id] of this._ids)
             obj.disconnect(id);
@@ -56,10 +61,15 @@ export default class HighdiveWindows extends Extension {
     _watch(w) {
         if (!w || this._windows.has(w))
             return;
-        const ids = ['position-changed', 'size-changed', 'notify::minimized', 'workspace-changed'].map(s => w.connect(s, () => this._changed()));
+        // A drawing points at pixels of the screen: when a window moves it would point at nothing.
+        const moved = () => {
+            this._clear();
+            this._changed();
+        };
+        const ids = ['position-changed', 'size-changed', 'notify::minimized', 'workspace-changed'].map(s => w.connect(s, moved));
         ids.push(w.connect('unmanaged', () => {
             this._windows.delete(w);
-            this._changed();
+            moved();
         }));
         this._windows.set(w, ids);
     }
@@ -129,6 +139,62 @@ export default class HighdiveWindows extends Extension {
         });
     }
 
+    AnnotateAsync([json, milliseconds], invocation) {
+        this._trusted(invocation, () => {
+            let shapes;
+            try {
+                shapes = parse(json);
+            } catch (e) {
+                invocation.return_dbus_error('org.freedesktop.DBus.Error.InvalidArgs', String(e));
+                return;
+            }
+            this._clear();
+            // Text width needs a font; any cairo context has one.
+            const probe = new Cairo.Context(new Cairo.ImageSurface(Cairo.Format.A8, 1, 1));
+            probe.selectFontFace('Sans', 0, 1);
+            probe.setFontSize(22);
+            const rect = bounds(shapes, text => probe.textExtents(text).width).map(Math.floor);
+            probe.$dispose();
+            const [x, y, width, height] = rect;
+            // Not reactive and outside the input region, so every click goes through to the window below.
+            const actor = new St.DrawingArea({reactive: false, x, y, width, height});
+            actor.connect('repaint', () => {
+                const cr = actor.get_context();
+                paint(cr, shapes, [x, y]);
+                cr.$dispose();
+            });
+            Main.layoutManager.addChrome(actor, {affectsInputRegion: false, affectsStruts: false, trackFullscreen: false});
+            this._drawing = {actor, rect, timer: GLib.timeout_add(GLib.PRIORITY_DEFAULT, lifetime(milliseconds), () => {
+                this._drawing.timer = 0;
+                this._clear();
+                return GLib.SOURCE_REMOVE;
+            })};
+            invocation.return_value(null);
+        });
+    }
+
+    ClearAnnotationsAsync(_params, invocation) {
+        this._trusted(invocation, () => {
+            this._clear();
+            invocation.return_value(null);
+        });
+    }
+
+    OverlaysAsync(_params, invocation) {
+        this._trusted(invocation, () => invocation.return_value(new GLib.Variant('(a(iiii))', [this._drawing ? [this._drawing.rect] : []])));
+    }
+
+    _clear() {
+        const d = this._drawing;
+        if (!d)
+            return;
+        this._drawing = null;
+        if (d.timer)
+            GLib.source_remove(d.timer);
+        Main.layoutManager.removeChrome(d.actor);
+        d.actor.destroy();
+    }
+
     _trusted(invocation, run) {
         const sender = invocation.get_sender();
         this._owner().then(owner => {
@@ -141,6 +207,6 @@ export default class HighdiveWindows extends Extension {
     }
 
     get Version() {
-        return 3;
+        return 4;
     }
 }
