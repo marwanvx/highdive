@@ -32,6 +32,10 @@ mod ffi {
         #[qsignal]
         fn status(self: Pin<&mut Status>, text: QString, state: QString);
 
+        /// The subtitle look from config.toml: colour and background as `#rrggbb`, size in pixels.
+        #[qsignal]
+        fn style(self: Pin<&mut Status>, color: QString, background: QString, size: u32);
+
         /// The agent's drawing as JSON shapes; empty shapes clear it.
         #[qsignal]
         fn annotate(self: Pin<&mut Status>, shapes: QString, seconds: u32);
@@ -74,7 +78,23 @@ impl ffi::Status {
     fn subscribe(self: std::pin::Pin<&mut Self>) {
         let gui = self.qt_thread();
         std::thread::spawn(move || {
+            // The style is read again at every status line, so a change by the agent shows on its next reply.
+            let show_style = |gui: &cxx_qt::CxxQtThread<ffi::Status>| {
+                if let Ok(s) = highdive_core::subtitle_style() {
+                    let _ = gui.queue(move |status| {
+                        status.style(
+                            s.color.as_str().into(),
+                            s.background.as_str().into(),
+                            s.size,
+                        )
+                    });
+                }
+            };
+            show_style(&gui);
             if let Err(err) = highdive_core::subscribe(|event| {
+                if matches!(event, VoiceEvent::Status { .. }) {
+                    show_style(&gui);
+                }
                 gui.queue(move |status| match event {
                     VoiceEvent::Listening => status.listening(true),
                     VoiceEvent::Idle => status.listening(false),

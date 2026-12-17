@@ -988,3 +988,43 @@ fn teach_me_refuses_every_act_and_still_shows() {
     assert!(run(&mut t, "click", r#"{"element":"1"}"#).ok);
     assert_eq!(events(&s).len(), 2);
 }
+
+#[test]
+fn subtitle_style_changes_what_it_names_and_unreadable_or_out_of_range_styles_are_refused() {
+    let (mut t, s) = tools(true);
+    let r = run(
+        &mut t,
+        "set_subtitle_style",
+        r#"{"color":"yellow","background":"black","size":32}"#,
+    );
+    assert!(r.ok, "{}", r.text);
+    assert!(r.text.contains("#ffe14d on #000000, 32 px"), "{}", r.text);
+    // Only what is named changes.
+    let r = run(&mut t, "set_subtitle_style", r#"{"size":40}"#);
+    assert!(
+        r.ok && r.text.contains("#ffe14d on #000000, 40 px"),
+        "{}",
+        r.text
+    );
+    assert_eq!(*s.styled.lock().unwrap(), 2);
+    // Yellow on white cannot be read: refused, and the style stays.
+    let r = run(&mut t, "set_subtitle_style", r#"{"background":"white"}"#);
+    assert!(!r.ok && r.text.contains("hard to read"), "{}", r.text);
+    assert_eq!(s.style.lock().unwrap().background, "#000000");
+    assert_eq!(*s.styled.lock().unwrap(), 2, "nothing was written");
+    // No input, no prompt, no drawing; it is an effect of its own and a stopped task is refused.
+    assert!(events(&s).is_empty() && drawn(&s).is_none());
+    assert_eq!(*s.approvals.lock().unwrap(), 0);
+    t.supervisor().stop();
+    let r = run(&mut t, "set_subtitle_style", r#"{"size":20}"#);
+    assert!(!r.ok && r.text.contains("stopped"), "{}", r.text);
+    assert_eq!(s.style.lock().unwrap().size, 40);
+}
+
+#[test]
+fn teach_me_still_allows_the_subtitle_style() {
+    let (mut t, s) = tools(true);
+    t.set_teach_me(true);
+    assert!(run(&mut t, "set_subtitle_style", r#"{"size":30}"#).ok);
+    assert_eq!(s.style.lock().unwrap().size, 30);
+}

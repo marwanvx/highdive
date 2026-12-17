@@ -8,7 +8,7 @@ Window {
          | Qt.WindowStaysOnTopHint | Qt.WindowDoesNotAcceptFocus | Qt.WindowTransparentForInput
     color: "transparent"
     width: Math.min(Screen.width - 32, Math.max(180, Math.ceil(label.implicitWidth) + 70))
-    height: 52
+    height: Math.max(52, Math.ceil(label.implicitHeight) + 24)
     x: (Screen.width - width) / 2
     y: Screen.height - height - 90
     visible: activeSession || hold.running || statusState !== ""
@@ -21,6 +21,10 @@ Window {
     property string statusText
     // The prompt waiting for the user: Allow and Deny answer this one action, and only while it is open.
     property real approvalId: 0
+    // The subtitle look from config.toml, kept up to date by the daemon's status lines.
+    property color subtitleColor: "#f5f8ff"
+    property color subtitleBackground: "#161c26"
+    property int subtitleSize: 17
 
     BarControls {
         id: controls
@@ -41,6 +45,11 @@ Window {
         onListening: function(active) {
             bar.activeSession = active
             if (active) hold.stop()
+        }
+        onStyle: function(color, background, size) {
+            bar.subtitleColor = color
+            bar.subtitleBackground = background
+            bar.subtitleSize = size
         }
         onApproval: function(id, text) {
             bar.approvalId = id
@@ -85,7 +94,7 @@ Window {
     Rectangle {
         anchors.fill: parent
         radius: height / 2
-        color: "#161c26"
+        color: bar.subtitleBackground
         border.color: "#465263"
         Rectangle {
             x: 20
@@ -108,8 +117,8 @@ Window {
                 rightMargin: 22
                 verticalCenter: parent.verticalCenter
             }
-            font.pixelSize: 17
-            color: "#f5f8ff"
+            font.pixelSize: bar.subtitleSize
+            color: bar.subtitleColor
             textFormat: Text.PlainText
             elide: Text.ElideRight
             text: bar.statusState !== "" ? bar.statusText :

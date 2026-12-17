@@ -1,6 +1,6 @@
 use super::*;
 
-const SAMPLES: [(&str, &str); 23] = [
+const SAMPLES: [(&str, &str); 24] = [
     ("screenshot", "{}"),
     ("zoom", r#"{"region":{"x":0,"y":0,"w":100,"h":50}}"#),
     ("elements", ""),
@@ -24,6 +24,10 @@ const SAMPLES: [(&str, &str); 23] = [
     (
         "annotate",
         r#"{"shape":"arrow","element":"2","text":"Click here","seconds":5}"#,
+    ),
+    (
+        "set_subtitle_style",
+        r#"{"color":"yellow","background":"black","size":32}"#,
     ),
     ("ask_user", r#"{"question":"Which one?"}"#),
     ("done", r#"{"summary":"opened","success":true}"#),
@@ -89,6 +93,13 @@ fn malformed_arguments_are_rejected() {
             "wait_for_change",
             r#"{"region":{"x":0,"y":0,"w":0,"h":1},"timeout_ms":5}"#,
         ),
+        ("set_subtitle_style", "{}"),
+        ("set_subtitle_style", r#"{"color":"magenta"}"#),
+        ("set_subtitle_style", r##"{"color":"#ffff00"}"##),
+        ("set_subtitle_style", r#"{"background":""}"#),
+        ("set_subtitle_style", r#"{"size":13}"#),
+        ("set_subtitle_style", r#"{"size":49}"#),
+        ("set_subtitle_style", r#"{"size":"big"}"#),
         ("annotate", r#"{"shape":"circle"}"#),
         (
             "annotate",

@@ -52,6 +52,9 @@ pub(crate) struct Shared {
     pub asked: Arc<Mutex<Option<(f64, f64)>>>,
     /// The drawing on the overlay now, and its lifetime in seconds.
     pub drawn: Arc<Mutex<Option<Drawing>>>,
+    /// The subtitle style kept in place of the user's config.toml, and how many times it was written.
+    pub style: Arc<Mutex<highdive_core::subtitle::SubtitleStyle>>,
+    pub styled: Arc<Mutex<u32>>,
 }
 
 pub(crate) struct Fake {
@@ -212,5 +215,12 @@ pub(crate) fn tools(approve: bool) -> (Tools<Fake>, Shared) {
         approve
     })
     .with_app_dirs(vec![fixtures]);
+    let (kept, written) = (shared.style.clone(), shared.styled.clone());
+    let tools = tools.with_style_store(move |patch| {
+        let mut style = kept.lock().unwrap();
+        *style = style.patched(patch).map_err(io::Error::other)?;
+        *written.lock().unwrap() += 1;
+        Ok(style.clone())
+    });
     (tools, shared)
 }

@@ -13,6 +13,7 @@ use std::{
     },
     path::PathBuf,
     process::{Child, Command},
+    sync::{Mutex, MutexGuard},
     time::{Duration, Instant},
 };
 use x11rb::{
@@ -21,10 +22,14 @@ use x11rb::{
     rust_connection::RustConnection,
 };
 
+/// One screen for all the tests: each one needs it to itself.
+static SCREEN: Mutex<()> = Mutex::new(());
+
 struct Ui {
+    _screen: MutexGuard<'static, ()>,
     child: Child,
     _runtime: tempfile::TempDir,
-    _config: tempfile::TempDir,
+    config: tempfile::TempDir,
     daemon: UnixListener,
     /// The bar's and the overlay's subscriptions: events written here show on both.
     subscribers: Vec<UnixStream>,
@@ -51,9 +56,36 @@ fn ui_binary() -> PathBuf {
         })
 }
 
+/// The next connection to the daemon socket; a bar that died instead is a failure, not a hang.
+fn accept(
+    daemon: &UnixListener,
+    child: &mut Child,
+) -> (UnixStream, std::os::unix::net::SocketAddr) {
+    daemon.set_nonblocking(true).unwrap();
+    let end = Instant::now() + Duration::from_secs(20);
+    loop {
+        match daemon.accept() {
+            Ok((stream, addr)) => {
+                stream.set_nonblocking(false).unwrap();
+                return (stream, addr);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                assert!(
+                    child.try_wait().unwrap().is_none(),
+                    "the bar exited before it connected"
+                );
+                assert!(Instant::now() < end, "the bar never connected");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            Err(e) => panic!("{e}"),
+        }
+    }
+}
+
 impl Ui {
     /// `config` is the text of config.toml.
     fn start(config: &str) -> Self {
+        let screen = SCREEN.lock().unwrap_or_else(|e| e.into_inner());
         assert_eq!(
             std::env::var("HIGHDIVE_TEST_XVFB").as_deref(),
             Ok("1"),
@@ -66,7 +98,7 @@ impl Ui {
         let home = tempfile::tempdir().unwrap();
         std::fs::create_dir(home.path().join("highdive")).unwrap();
         std::fs::write(home.path().join("highdive/config.toml"), config).unwrap();
-        let child = Command::new(ui_binary())
+        let mut child = Command::new(ui_binary())
             .env("XDG_RUNTIME_DIR", runtime.path())
             .env("XDG_CONFIG_HOME", home.path())
             .env("QT_QUICK_BACKEND", "software")
@@ -75,7 +107,7 @@ impl Ui {
             .unwrap();
         let subscribers = (0..2)
             .map(|_| {
-                let (mut stream, _) = daemon.accept().unwrap();
+                let (mut stream, _) = accept(&daemon, &mut child);
                 let mut line = String::new();
                 BufReader::new(stream.try_clone().unwrap())
                     .read_line(&mut line)
@@ -86,12 +118,18 @@ impl Ui {
             })
             .collect();
         Self {
+            _screen: screen,
             child,
             _runtime: runtime,
-            _config: home,
+            config: home,
             daemon,
             subscribers,
         }
+    }
+
+    /// A new config.toml, as the agent's `set_subtitle_style` writes it.
+    fn set_config(&self, text: &str) {
+        std::fs::write(self.config.path().join("highdive/config.toml"), text).unwrap();
     }
 
     fn send(&mut self, event: &VoiceEvent) {
@@ -269,4 +307,72 @@ fn annotations_are_drawn_click_through_and_masked_out_of_model_frames() {
         window(&c, root, "Highdive overlay").is_none().then_some(())
     });
     let _ = &ui.daemon;
+}
+
+fn geometry(c: &RustConnection, w: Window) -> (i16, i16, u16, u16) {
+    let g = c.get_geometry(w).unwrap().reply().unwrap();
+    (g.x, g.y, g.width, g.height)
+}
+
+fn count(bgr: &[u8], w: u16, area: (i16, i16, u16, u16), color: [u8; 3]) -> usize {
+    let (x, y, aw, ah) = area;
+    (x..x + aw as i16)
+        .flat_map(|px| (y..y + ah as i16).map(move |py| (px as usize, py as usize)))
+        .filter(|&(px, py)| near(pixel(bgr, w, px, py), color))
+        .count()
+}
+
+#[test]
+#[ignore = "opens windows, run only inside a dedicated xvfb-run"]
+fn subtitles_use_the_configured_style_and_a_change_shows_on_the_next_reply() {
+    // Yellow on navy at 30 px, as "bigger yellow text on blue" would leave it.
+    let mut ui = Ui::start(
+        "subtitle_color = '#ffe14d'\nsubtitle_background = '#0b1f4d'\nsubtitle_size = 30\n",
+    );
+    let (c, root, w, h) = connect();
+    ui.send(&VoiceEvent::Status {
+        state: "done".into(),
+        text: "Dark mode is on".into(),
+    });
+    let bar = until("the bar", || window(&c, root, "Highdive"));
+    let area = geometry(&c, bar);
+    // A 30 px line makes the bar taller than the 52 px default.
+    assert!(area.3 > 52, "bar height {}", area.3);
+    let shot = screen(&c, root, w, h);
+    assert!(
+        count(&shot, w, area, [0xff, 0xe1, 0x4d]) > 60,
+        "yellow text"
+    );
+    assert!(
+        count(&shot, w, area, [0x0b, 0x1f, 0x4d]) > 1000,
+        "navy background"
+    );
+    assert_eq!(
+        count(&shot, w, area, [0xf5, 0xf8, 0xff]),
+        0,
+        "none of the default text colour"
+    );
+
+    // The agent changes the style: the next status line brings the new look, no restart.
+    ui.set_config(
+        "subtitle_color = '#ffffff'\nsubtitle_background = '#000000'\nsubtitle_size = 44\n",
+    );
+    ui.send(&VoiceEvent::Status {
+        state: "done".into(),
+        text: "Bigger now".into(),
+    });
+    let bigger = until("a taller bar", || {
+        let g = geometry(&c, window(&c, root, "Highdive")?);
+        (g.3 > area.3).then_some(g)
+    });
+    let shot = screen(&c, root, w, h);
+    assert!(
+        count(&shot, w, bigger, [0xff, 0xff, 0xff]) > 100,
+        "white text"
+    );
+    assert_eq!(
+        count(&shot, w, bigger, [0xff, 0xe1, 0x4d]),
+        0,
+        "no yellow left"
+    );
 }

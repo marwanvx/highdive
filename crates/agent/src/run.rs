@@ -17,12 +17,14 @@ use highdive_core::{
         Element as RiskElement, Executor, InputEvent, Open, Preview, Source, Target, Text,
     },
     overlay::{self, Shape},
+    subtitle::{StylePatch, SubtitleStyle, palette},
 };
 use highdive_desktop::{
     capture::filter::Rect as Bounds,
     elements::{Elements, IdError},
 };
 use std::{
+    io,
     path::PathBuf,
     time::{Duration, Instant},
 };
@@ -134,6 +136,7 @@ pub enum End {
 }
 
 type Observer = Box<dyn FnMut(&str, Option<&ToolResult>) + Send>;
+type StyleStore = Box<dyn FnMut(&StylePatch) -> io::Result<SubtitleStyle> + Send>;
 
 pub struct Tools<D> {
     desktop: D,
@@ -150,6 +153,8 @@ pub struct Tools<D> {
     started: Instant,
     /// Told of every call before it runs (no result) and after it ended (with the result).
     observer: Option<Observer>,
+    /// Keeps a subtitle change in config.toml and answers with the style now in effect.
+    style: StyleStore,
     /// Teach-me mode: the executor refuses every effect except looking and drawing.
     teach_me: bool,
     /// Something of ours is on the overlay, to take down at the next action.
@@ -168,9 +173,19 @@ impl<D: Desktop> Tools<D> {
             apps: open::app_dirs(),
             started: Instant::now(),
             observer: None,
+            style: Box::new(highdive_core::change_subtitle_style),
             teach_me: false,
             drawn: false,
         }
+    }
+
+    /// Where subtitle changes are kept, for tests that must not touch the user's config.
+    pub fn with_style_store(
+        mut self,
+        store: impl FnMut(&StylePatch) -> io::Result<SubtitleStyle> + Send + 'static,
+    ) -> Self {
+        self.style = Box::new(store);
+        self
     }
 
     /// Switch teach-me mode (config `teach_me`), read by the daemon before each task.
@@ -688,6 +703,26 @@ impl<D: Desktop> Tools<D> {
             self.clear_overlay().await;
         }
         match call {
+            Call::SetSubtitleStyle {
+                color,
+                background,
+                size,
+            } => {
+                let hex = |name: Option<String>| name.and_then(|n| palette(&n)).map(String::from);
+                let patch = StylePatch {
+                    color: hex(color),
+                    background: hex(background),
+                    size,
+                };
+                let effect = Effect::Display(Display::Subtitles(patch.clone()));
+                self.gate(Target::Focused, effect, Context::default())
+                    .map(drop)?;
+                let now = (self.style)(&patch).map_err(|e| e.to_string())?;
+                said(&format!(
+                    "subtitles are now {} on {}, {} px, from the next reply",
+                    now.color, now.background, now.size
+                ))
+            }
             Call::Annotate {
                 shape,
                 at,

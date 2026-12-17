@@ -136,6 +136,8 @@ pub enum Display {
         shapes: Vec<crate::overlay::Shape>,
         seconds: u32,
     },
+    /// How the bar's subtitles look, kept in config.toml.
+    Subtitles(crate::subtitle::StylePatch),
 }
 
 #[derive(Clone, PartialEq)]

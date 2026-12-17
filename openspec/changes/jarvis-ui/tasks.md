@@ -20,7 +20,7 @@
 - [ ] 3.1 Build settings (engine, keys, language, voice, privacy, spend) storing via the core; verify settings round-trip and keys stay outside config
 - [ ] 3.2 Add Arabic translation and RTL mirroring; verify screenshots in Arabic and a test that all strings have Arabic entries
 - [ ] 3.3 Add sound cues with an off switch; verify cues play and respect the switch
-- [ ] 3.4 Add subtitle style (colour, background, size) and pointer speed settings; verify the style changes by `set_subtitle_style` and in settings, contrast limits reject unreadable pairs and pointer speed persists
+- [ ] 3.4 Add subtitle style (colour, background, size) and pointer speed settings (subtitle style by `set_subtitle_style` and config.toml is done, with the contrast and size limits; the settings page and pointer speed are not); verify the style changes by `set_subtitle_style` and in settings, contrast limits reject unreadable pairs and pointer speed persists
 
 ## 4. After beta
 

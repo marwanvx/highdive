@@ -159,6 +159,12 @@ pub enum Call {
         text: Option<String>,
         seconds: Option<u32>,
     },
+    /// Change how the bar's subtitles look: palette colour names and a pixel size.
+    SetSubtitleStyle {
+        color: Option<String>,
+        background: Option<String>,
+        size: Option<u32>,
+    },
     AskUser {
         question: String,
     },
@@ -191,6 +197,7 @@ pub const MAX_TEXT: usize = 4096;
 pub const MAX_SCROLL: u32 = 20;
 pub const MAX_KEYS: usize = 8;
 pub use highdive_core::overlay::{MAX_LABEL, MAX_SECONDS};
+use highdive_core::subtitle::{MAX_SIZE, MIN_SIZE, PALETTE, palette};
 
 fn object(properties: Value, required: &[&str]) -> Value {
     json!({
@@ -376,6 +383,18 @@ static CATALOGUE: LazyLock<Vec<ToolSpec>> = LazyLock::new(|| {
             ),
         ),
         spec(
+            "set_subtitle_style",
+            "Change the subtitles the user reads on the bar (their replies): text colour, background and size. Unreadable combinations are refused.",
+            object(
+                json!({
+                    "color": {"enum": PALETTE.map(|(name, _)| name)},
+                    "background": {"enum": PALETTE.map(|(name, _)| name)},
+                    "size": {"type": "integer", "minimum": MIN_SIZE, "maximum": MAX_SIZE},
+                }),
+                &[],
+            ),
+        ),
+        spec(
             "ask_user",
             "Ask the user to clarify or confirm.",
             object(json!({"question": string()}), &["question"]),
@@ -447,6 +466,28 @@ fn check(call: &Call, tool: &str) -> Result<(), Reject> {
             check_aim(tool, Some(*from), &None).and(check_aim(tool, Some(*to), &None))
         }
         Call::Zoom { region } => check_region(tool, region),
+        Call::SetSubtitleStyle {
+            color,
+            background,
+            size,
+        } => {
+            if color.is_none() && background.is_none() && size.is_none() {
+                return Err(bad(tool, "give a color, a background or a size"));
+            }
+            if [color, background]
+                .into_iter()
+                .flatten()
+                .any(|name| palette(name).is_none())
+            {
+                return Err(bad(tool, "colours are palette names"));
+            }
+            match size {
+                Some(s) if !(MIN_SIZE..=MAX_SIZE).contains(s) => {
+                    Err(bad(tool, format!("size {MIN_SIZE}-{MAX_SIZE}")))
+                }
+                _ => Ok(()),
+            }
+        }
         Call::Annotate {
             shape,
             at,
