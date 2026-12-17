@@ -6,6 +6,7 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{self, Read},
     path::{Path, PathBuf},
+    sync::OnceLock,
     time::Duration,
 };
 
@@ -149,17 +150,32 @@ fn piper_dir() -> Result<PathBuf> {
     Ok(ocr_dir()?.with_file_name("piper"))
 }
 
+/// The voice of one language, once its files match their pins. Hashing them takes half a second, so
+/// that happens on the first reply of each language and every later one only compares lengths.
 pub(crate) fn piper_model(arabic: bool) -> Option<PathBuf> {
-    let dir = piper_dir().ok()?;
+    static CHECKED: [OnceLock<()>; 2] = [OnceLock::new(), OnceLock::new()];
+    let checked = &CHECKED[usize::from(arabic)];
     let prefix = if arabic { "ar/" } else { "en/" };
+    let model = installed(
+        &piper_dir().ok()?,
+        entries("tts").ok()?,
+        prefix,
+        checked.get().is_some(),
+    )?;
+    let _ = checked.set(());
+    Some(model)
+}
+
+fn installed(dir: &Path, entries: Vec<Entry>, prefix: &str, trusted: bool) -> Option<PathBuf> {
     let mut model = None;
-    for entry in entries("tts")
-        .ok()?
-        .into_iter()
-        .filter(|e| e.path.starts_with(prefix))
-    {
+    for entry in entries.into_iter().filter(|e| e.path.starts_with(prefix)) {
         let path = dir.join(entry.path);
-        if !verified(&path, entry.sha256, entry.size) {
+        let whole = if trusted {
+            len(&path) == entry.size
+        } else {
+            verified(&path, entry.sha256, entry.size)
+        };
+        if !whole {
             return None;
         }
         if entry.path.ends_with(".onnx") {
@@ -395,6 +411,32 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let err = fetch(&url, &dir.path().join("m"), &sha(b""), 10).unwrap_err();
         assert!(err.to_string().contains("stalled"));
+    }
+
+    #[test]
+    fn a_voice_is_hashed_once_and_then_only_measured() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir(dir.path().join("en")).unwrap();
+        fs::write(dir.path().join("en/v.onnx"), b"voice").unwrap();
+        let hash = sha(b"voice");
+        let entries = || {
+            vec![Entry {
+                sha256: &hash,
+                size: 5,
+                path: "en/v.onnx",
+            }]
+        };
+        let found = installed(dir.path(), entries(), "en/", false);
+        assert_eq!(found, Some(dir.path().join("en/v.onnx")));
+        // Same length, other bytes: only a full check notices.
+        fs::write(dir.path().join("en/v.onnx"), b"VOICE").unwrap();
+        assert!(installed(dir.path(), entries(), "en/", false).is_none());
+        assert!(installed(dir.path(), entries(), "en/", true).is_some());
+        // A truncated or missing file is never trusted.
+        fs::write(dir.path().join("en/v.onnx"), b"voi").unwrap();
+        assert!(installed(dir.path(), entries(), "en/", true).is_none());
+        fs::remove_file(dir.path().join("en/v.onnx")).unwrap();
+        assert!(installed(dir.path(), entries(), "en/", true).is_none());
     }
 
     #[test]
