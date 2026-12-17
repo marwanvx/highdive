@@ -104,7 +104,7 @@ Window {
             page.keySaved = saved
             keyField.text = ""
             if (why !== "") page.problem = why
-            page.listModels()
+            if (page.visible) page.listModels()
         }
         onModelsListed: function(ids, why) {
             page.models = ids.split("\n").filter(function(id) { return id !== "" })
