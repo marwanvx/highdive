@@ -72,7 +72,7 @@ Window {
     }
 
     Status {
-        Component.onCompleted: subscribe()
+        Component.onCompleted: subscribe(false)
         onOpened: function(which) {
             if (which === "settings") page.show()
         }

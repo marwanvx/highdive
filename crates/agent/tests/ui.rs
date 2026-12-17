@@ -683,6 +683,37 @@ fn the_type_shortcut_opens_the_text_box_from_idle() {
     });
 }
 
+/// The overlay and the settings page share the daemon's stream with the bar but not its three `gsettings` reads.
+#[test]
+#[ignore = "opens windows, run only inside a dedicated xvfb-run"]
+fn only_the_bar_reads_the_desktops_look() {
+    use std::os::unix::fs::PermissionsExt;
+    let tools = tempfile::tempdir().unwrap();
+    let log = tools.path().join("reads");
+    let script = tools.path().join("gsettings");
+    std::fs::write(
+        &script,
+        format!("#!/bin/sh\necho \"$*\" >> {}\necho 1.0\n", log.display()),
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!(
+        "{}:{}",
+        tools.path().display(),
+        std::env::var("PATH").unwrap()
+    );
+    let _ui = Ui::start_with("", &[("PATH", &path)]);
+    let reads = || {
+        std::fs::read_to_string(&log)
+            .unwrap_or_default()
+            .lines()
+            .count()
+    };
+    until("the bar's three reads", || (reads() >= 3).then_some(()));
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(reads(), 3, "the overlay or the settings page read it too");
+}
+
 /// The next request to the daemon socket and its answer line.
 fn asked(ui: &mut Ui, reply: &str) -> String {
     let (stream, _) = accept(&ui.daemon, &mut ui.child);

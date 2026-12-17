@@ -225,7 +225,7 @@ Window {
 
     Status {
         id: daemon
-        Component.onCompleted: subscribe()
+        Component.onCompleted: subscribe(true)
         onDisconnected: Qt.quit()
         // The type shortcut (or `highdive type`) opens the box from idle: the bar comes up with it.
         onOpened: function(page) {

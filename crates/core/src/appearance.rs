@@ -1,6 +1,11 @@
 //! The desktop's accessibility settings the bar follows: text size, high contrast, reduced motion.
 //! They are read from GNOME's settings (`gsettings`); anything unreadable means the plain defaults.
-use std::{process::Command, sync::mpsc, thread, time::Duration};
+use std::{
+    io::Read,
+    process::{Command, Stdio},
+    thread,
+    time::{Duration, Instant},
+};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Appearance {
@@ -43,20 +48,41 @@ pub fn parse(scale: &str, contrast: &str, animations: &str) -> Appearance {
     }
 }
 
-fn get(schema: &'static str, key: &'static str) -> String {
-    // A broken dconf must not hold the bar: a second is far more than gsettings ever needs.
-    let (tx, rx) = mpsc::channel();
-    thread::spawn(move || {
-        let out = Command::new("gsettings")
-            .args(["get", schema, key])
-            .output()
-            .ok()
-            .filter(|o| o.status.success())
-            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
-            .unwrap_or_default();
-        let _ = tx.send(out);
+/// What `command` prints, or nothing when it fails or is still running after `limit`: then it is killed
+/// and reaped, so a broken dconf leaves no process behind.
+fn run(mut command: Command, limit: Duration) -> String {
+    let Ok(mut child) = command.stdout(Stdio::piped()).stderr(Stdio::null()).spawn() else {
+        return String::new();
+    };
+    let Some(mut stdout) = child.stdout.take() else {
+        return String::new();
+    };
+    let reader = thread::spawn(move || {
+        let mut text = String::new();
+        let _ = stdout.read_to_string(&mut text);
+        text
     });
-    rx.recv_timeout(Duration::from_secs(1)).unwrap_or_default()
+    let end = Instant::now() + limit;
+    let finished = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status.success(),
+            Ok(None) if Instant::now() < end => thread::sleep(Duration::from_millis(10)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break false;
+            }
+        }
+    };
+    let text = reader.join().unwrap_or_default();
+    if finished { text } else { String::new() }
+}
+
+fn get(schema: &'static str, key: &'static str) -> String {
+    // A second is far more than gsettings ever needs.
+    let mut command = Command::new("gsettings");
+    command.args(["get", schema, key]);
+    run(command, Duration::from_secs(1))
 }
 
 /// The settings now in effect.
@@ -82,6 +108,29 @@ mod tests {
                 animations: false,
             }
         );
+    }
+
+    #[test]
+    fn a_command_that_outlives_its_limit_is_killed_and_says_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let pid = dir.path().join("pid");
+        let mut hung = Command::new("sh");
+        hung.arg("-c").arg(format!(
+            "echo $ > {}; echo partial; exec sleep 30",
+            pid.display()
+        ));
+        let start = Instant::now();
+        assert_eq!(run(hung, Duration::from_millis(500)), "");
+        assert!(start.elapsed() < Duration::from_secs(5));
+        let pid = std::fs::read_to_string(&pid).unwrap();
+        assert!(
+            !std::path::Path::new("/proc").join(pid.trim()).exists(),
+            "the child is still there"
+        );
+        let mut quick = Command::new("echo");
+        quick.arg("1.25");
+        assert_eq!(run(quick, Duration::from_secs(5)), "1.25\n");
+        assert_eq!(run(Command::new("false"), Duration::from_secs(5)), "");
     }
 
     #[test]
