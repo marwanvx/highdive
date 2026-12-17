@@ -22,6 +22,8 @@ pub(crate) struct Config {
     daily_spend_cap_usd: i64,
     /// Two Escape presses this close together stop the agent; 0 turns the shortcut off.
     double_escape_ms: u64,
+    /// The agent shows with annotations and never acts: the executor refuses every input, open and control.
+    teach_me: bool,
 }
 
 /// The only disk writer for screenshots, audio and transcripts.
@@ -60,6 +62,7 @@ impl Default for Config {
             diagnostics: false,
             daily_spend_cap_usd: 0,
             double_escape_ms: 600,
+            teach_me: false,
         }
     }
 }
@@ -127,6 +130,11 @@ pub fn daily_spend_cap_cents() -> io::Result<u64> {
 pub fn double_escape() -> io::Result<Option<std::time::Duration>> {
     let ms = load()?.double_escape_ms;
     Ok((ms > 0).then(|| std::time::Duration::from_millis(ms)))
+}
+
+/// Whether teach-me mode is on: the agent shows what to do instead of doing it.
+pub fn teach_me() -> io::Result<bool> {
+    Ok(load()?.teach_me)
 }
 
 /// The configured engine name.
@@ -202,7 +210,7 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         assert_eq!(load_from(home.path()).unwrap(), Config::default());
         let text = fs::read_to_string(home.path().join("highdive/config.toml")).unwrap();
-        assert_eq!(text.parse::<toml::Table>().unwrap().len(), 11);
+        assert_eq!(text.parse::<toml::Table>().unwrap().len(), 12);
         assert_eq!(load_from(home.path()).unwrap(), Config::default());
     }
 
@@ -266,6 +274,7 @@ mod tests {
             "typo=true",
             "double_escape_ms=-1",
             "double_escape_ms=9000",
+            "teach_me='yes'",
         ] {
             assert!(Config::parse(text).is_err(), "{text}");
         }

@@ -1,7 +1,7 @@
 //! The Wayland desktop: PipeWire frames cropped to the focused window, and EIS input. Needs the
 //! one granted portal session; nothing here opens a session of its own.
 use crate::{
-    desktop::{Desktop, focus_id, focused_elements},
+    desktop::{Desktop, drawing, focus_id, focused_elements},
     image::Image,
 };
 use highdive_core::{
@@ -277,7 +277,8 @@ impl<S: SceneSource> Desktop for PortalDesktop<S> {
         self.input.dispatch(authorized).await
     }
 
-    async fn annotate(&mut self, shapes: Vec<Shape>, seconds: u32) -> io::Result<()> {
+    async fn annotate(&mut self, authorized: Authorized) -> io::Result<()> {
+        let (shapes, seconds) = drawing(authorized)?;
         self.scenes.annotate(shapes, seconds).await
     }
 

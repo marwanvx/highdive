@@ -2,12 +2,11 @@
 //! is the whole root.
 use crate::serve::Link;
 use crate::{
-    desktop::{Desktop, focus_id, focused_elements},
+    desktop::{Desktop, drawing, focus_id, focused_elements},
     image::Image,
 };
 use highdive_core::{
     action::{Authorized, Context},
-    overlay::Shape,
     task::TaskEvent,
 };
 use highdive_desktop::{
@@ -139,7 +138,8 @@ impl Desktop for X11Desktop {
         self.x11.dispatch(authorized).await
     }
 
-    async fn annotate(&mut self, shapes: Vec<Shape>, seconds: u32) -> io::Result<()> {
+    async fn annotate(&mut self, authorized: Authorized) -> io::Result<()> {
+        let (shapes, seconds) = drawing(authorized)?;
         let link = (self.overlay.as_ref()).ok_or_else(|| {
             io::Error::new(io::ErrorKind::Unsupported, "no overlay on this desktop")
         })?;

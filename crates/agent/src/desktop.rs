@@ -2,7 +2,7 @@
 //! only ever sees points of the last image it was given.
 use crate::image::Image;
 use highdive_core::{
-    action::{Authorized, Context, Control, Effect},
+    action::{Authorized, Context, Control, Display, Effect},
     overlay::Shape,
 };
 use highdive_desktop::{
@@ -62,11 +62,7 @@ pub trait Desktop: Send {
     }
     /// Draw the shapes (global logical pixels) on the overlay for `seconds`, replacing an earlier
     /// drawing. The overlay is never in a model frame. A desktop with no overlay refuses.
-    fn annotate(
-        &mut self,
-        _shapes: Vec<Shape>,
-        _seconds: u32,
-    ) -> impl Future<Output = io::Result<()>> + Send {
+    fn annotate(&mut self, _authorized: Authorized) -> impl Future<Output = io::Result<()>> + Send {
         async {
             Err(io::Error::new(
                 io::ErrorKind::Unsupported,
@@ -81,6 +77,14 @@ pub trait Desktop: Send {
     /// Start an authorized app, URL, file or folder. The same on every backend, so it has a default.
     fn launch(&mut self, authorized: Authorized) -> impl Future<Output = io::Result<()>> + Send {
         crate::open::launch(authorized)
+    }
+}
+
+/// The drawing an authorized annotate effect carries.
+pub fn drawing(authorized: Authorized) -> io::Result<(Vec<Shape>, u32)> {
+    match authorized.into_action().effect {
+        Effect::Display(Display::Annotate { shapes, seconds }) => Ok((shapes, seconds)),
+        _ => Err(io::ErrorKind::InvalidInput.into()),
     }
 }
 

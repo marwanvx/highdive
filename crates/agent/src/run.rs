@@ -7,14 +7,21 @@ use crate::{
     open,
     supervisor::{State, Supervisor},
     tools::{
-        Call, ClickKind, Direction, MAX_TEXT, MediaAction, Point, Region, VolumeAction, describe,
+        Call, ClickKind, Direction, MAX_TEXT, MediaAction, Point, Region, ShapeKind, VolumeAction,
+        describe,
     },
 };
-use highdive_core::action::{
-    Action, Authorized, Blocked, Button, Context, Control, Effect, Element as RiskElement,
-    Executor, InputEvent, Open, Preview, Source, Target, Text,
+use highdive_core::{
+    action::{
+        Action, Authorized, Blocked, Button, Context, Control, Display, Effect,
+        Element as RiskElement, Executor, InputEvent, Open, Preview, Source, Target, Text,
+    },
+    overlay::{self, Shape},
 };
-use highdive_desktop::elements::{Elements, IdError};
+use highdive_desktop::{
+    capture::filter::Rect as Bounds,
+    elements::{Elements, IdError},
+};
 use std::{
     path::PathBuf,
     time::{Duration, Instant},
@@ -58,6 +65,30 @@ const SETTLE: Duration = Duration::from_millis(800);
 const CHECK_POLL: Duration = Duration::from_millis(20);
 /// Half the side of the box ignored around a point the pointer moved to (the cursor is in frames).
 const CURSOR: f64 = 24.;
+
+/// How far from its tip an arrow starts.
+const ARROW: i32 = 90;
+
+/// Calls that change the screen, the focus or the system: a drawing no longer points at what it did.
+fn acts(call: &Call) -> bool {
+    matches!(
+        call,
+        Call::Move { .. }
+            | Call::Click { .. }
+            | Call::Drag { .. }
+            | Call::TypeText { .. }
+            | Call::PressKeys { .. }
+            | Call::Scroll { .. }
+            | Call::OpenApp { .. }
+            | Call::OpenUrl { .. }
+            | Call::OpenFile { .. }
+            | Call::OpenFolder { .. }
+            | Call::SwitchWindow { .. }
+            | Call::ClipboardWrite { .. }
+            | Call::Volume { .. }
+            | Call::Media { .. }
+    )
+}
 
 /// Evdev codes of keys that do not depend on the layout.
 fn fixed_key(name: &str) -> Option<u32> {
@@ -119,6 +150,10 @@ pub struct Tools<D> {
     started: Instant,
     /// Told of every call before it runs (no result) and after it ended (with the result).
     observer: Option<Observer>,
+    /// Teach-me mode: the executor refuses every effect except looking and drawing.
+    teach_me: bool,
+    /// Something of ours is on the overlay, to take down at the next action.
+    drawn: bool,
 }
 
 impl<D: Desktop> Tools<D> {
@@ -133,6 +168,20 @@ impl<D: Desktop> Tools<D> {
             apps: open::app_dirs(),
             started: Instant::now(),
             observer: None,
+            teach_me: false,
+            drawn: false,
+        }
+    }
+
+    /// Switch teach-me mode (config `teach_me`), read by the daemon before each task.
+    pub fn set_teach_me(&mut self, on: bool) {
+        self.teach_me = on;
+    }
+
+    /// Take the drawing down: when the agent acts, or the task is stopped or paused. Always allowed.
+    pub async fn clear_overlay(&mut self) {
+        if std::mem::take(&mut self.drawn) {
+            let _ = self.desktop.clear_annotations().await;
         }
     }
 
@@ -221,7 +270,9 @@ impl<D: Desktop> Tools<D> {
             target: target.clone(),
             effect: effect.clone(),
         };
-        let mut executor = Executor::new(target, effect);
+        let teach_refusal =
+            self.teach_me && !matches!(effect, Effect::Observe | Effect::Display(_));
+        let mut executor = Executor::new(target, effect).teach_me(self.teach_me);
         let state = self.supervisor.state();
         if state != State::Running {
             executor.pause();
@@ -245,6 +296,9 @@ impl<D: Desktop> Tools<D> {
             Err(Blocked::Deny) => Err(match state {
                 State::Paused => "paused by the user".into(),
                 State::Stopped => "stopped by the user".into(),
+                State::Running if teach_refusal => {
+                    "teach-me mode: the user does this; show them with annotate instead".into()
+                }
                 State::Running => "refused by the safety policy".into(),
             }),
         }
@@ -548,9 +602,99 @@ impl<D: Desktop> Tools<D> {
         Ok(codes)
     }
 
+    /// Circle, arrow, highlight or label an element or a point on the overlay, as an effect of its own
+    /// that sends no input. The drawing is never in a screenshot.
+    async fn annotate(
+        &mut self,
+        shape: ShapeKind,
+        at: Option<Point>,
+        element: Option<String>,
+        text: Option<String>,
+        seconds: Option<u32>,
+    ) -> Result<(String, Option<Image>), String> {
+        // The box the shape surrounds: the element's rectangle, or a fixed box around a point of the last frame.
+        let target = match (element, at) {
+            (Some(element), None) => {
+                let id = self.element_id(&element).await?;
+                self.elements.resolve(id).map_err(Self::id_error)?.rect
+            }
+            (None, Some(p)) => {
+                self.observe()?;
+                let (x, y) = self
+                    .desktop
+                    .locate(p.x, p.y)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                let (width, height) = if shape == ShapeKind::Highlight {
+                    (120, 48)
+                } else {
+                    (64, 64)
+                };
+                Bounds {
+                    x: x as i32 - width / 2,
+                    y: y as i32 - height / 2,
+                    width,
+                    height,
+                }
+            }
+            _ => return Err("give either at or element".into()),
+        };
+        let Bounds {
+            x,
+            y,
+            width: w,
+            height: h,
+        } = target;
+        let mut shapes = match shape {
+            ShapeKind::Circle => vec![Shape::Circle { x, y, w, h }],
+            ShapeKind::Highlight => vec![Shape::Highlight { x, y, w, h }],
+            ShapeKind::Arrow => {
+                // From up and to the left, pointing at the middle of the left edge.
+                let (tx, ty) = (x - 4, y + h / 2);
+                vec![Shape::Arrow {
+                    x: (tx - ARROW).max(0),
+                    y: (ty - ARROW).max(0),
+                    tx,
+                    ty,
+                }]
+            }
+            ShapeKind::Text => vec![],
+        };
+        if let Some(label) = text {
+            shapes.push(Shape::Text {
+                x,
+                y: y + h + 8,
+                text: label.trim().into(),
+            });
+        }
+        overlay::check(&shapes)?;
+        let seconds = seconds.unwrap_or(overlay::DEFAULT_SECONDS);
+        let effect = Effect::Display(Display::Annotate { shapes, seconds });
+        let authorized = self.gate(Target::Focused, effect, Context::default())?;
+        self.desktop
+            .annotate(authorized)
+            .await
+            .map_err(|e| e.to_string())?;
+        self.drawn = true;
+        Ok((
+            format!("drawn for {seconds} s; it is not in screenshots and goes away when you act"),
+            None,
+        ))
+    }
+
     async fn call(&mut self, call: Call) -> Result<(String, Option<Image>), String> {
         let said = |text: &str| Ok((text.to_string(), None));
+        if acts(&call) {
+            self.clear_overlay().await;
+        }
         match call {
+            Call::Annotate {
+                shape,
+                at,
+                element,
+                text,
+                seconds,
+            } => self.annotate(shape, at, element, text, seconds).await,
             Call::Screenshot {} => {
                 let image = self.look().await?.clone();
                 let text = format!(

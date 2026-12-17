@@ -566,6 +566,13 @@ The agent's drawings (circle, arrow, highlight, a label of at most 80 characters
   in every frame and fails the frame if it cannot list them. A transparent window needs a compositing manager; without one the box around the drawing shows black.
 - Shortcuts: no LayerShellQt (KDE/wlroots) path yet, the Qt overlay is X11 coordinates at device pixel ratio 1; `highdive-ui` forces xcb, so on Wayland it only draws where the Shell extension does not.
 
+The agent side: the `annotate` tool (`shape` circle, arrow, highlight or text; an `element` id from the current map or a point `at` of the last screenshot; optional label up to 80 characters;
+`seconds` 1 to 60, default 8) becomes `Effect::Display(Display::Annotate)`, reversible and not an input: it passes the executor like every effect (a stopped or paused task is refused, a stale id is
+refused like for a click), then `Desktop::annotate` takes the `Authorized` token. Any later call that acts (pointer, keys, scroll, open, switch, clipboard write, volume, media) takes the drawing down first, looking does not,
+and a stopped, paused or failed task clears it (`Session::interrupted`); a finished task leaves it until its lifetime ends, so a teaching arrow stays readable. **Teach-me mode** (`teach_me = true` in
+config.toml, read before every request, unreadable means on) is enforced by `Executor::teach_me`: only `Observe` and `Display` effects run, every input, scroll, open, control and commit is denied whatever asked for it, and the tool result tells the model to show instead.
+The catalogue still lists every tool in teach-me mode (the model learns from the refusal). `clipboard_write` is not implemented yet, so there is nothing to refuse.
+
 Tests: `gjs -m gnome-extension/test.js` (validation, bounds, paint calls against a recording cairo), `cargo test -p highdive-desktop --lib filter` (fake extension on a private D-Bus connection, `blank`) and, in an
 isolated Xvfb with the `highdive-ui` binary built (`cargo build -p highdive-ui`), `xvfb-run -a env HIGHDIVE_TEST_XVFB=1 cargo test -p highdive-agent --test ui -- --ignored`: a scripted daemon draws a circle and a label, the test reads the
 screen pixels, checks the window is override-redirect with an empty input region, blanks `own_windows` and finds nothing of the drawing left, then clears it.

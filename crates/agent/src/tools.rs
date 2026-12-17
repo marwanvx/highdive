@@ -58,6 +58,15 @@ pub enum VolumeAction {
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
+pub enum ShapeKind {
+    Circle,
+    Arrow,
+    Highlight,
+    Text,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
 pub enum MediaAction {
     PlayPause,
     Next,
@@ -141,6 +150,15 @@ pub enum Call {
         element: Option<String>,
         region: Option<Region>,
     },
+    /// Show the user something on the overlay: no input is sent.
+    Annotate {
+        shape: ShapeKind,
+        at: Option<Point>,
+        element: Option<String>,
+        /// A label next to the shape; the whole annotation for `text`.
+        text: Option<String>,
+        seconds: Option<u32>,
+    },
     AskUser {
         question: String,
     },
@@ -172,6 +190,7 @@ impl std::error::Error for Reject {}
 pub const MAX_TEXT: usize = 4096;
 pub const MAX_SCROLL: u32 = 20;
 pub const MAX_KEYS: usize = 8;
+pub use highdive_core::overlay::{MAX_LABEL, MAX_SECONDS};
 
 fn object(properties: Value, required: &[&str]) -> Value {
     json!({
@@ -345,6 +364,18 @@ static CATALOGUE: LazyLock<Vec<ToolSpec>> = LazyLock::new(|| {
             object(json!({"element": element(), "region": region()}), &[]),
         ),
         spec(
+            "annotate",
+            "Show the user where something is, without clicking: circle, arrow or highlight an element or a point, or put a short label there. It disappears after some seconds or on your next action, and is never in your screenshots.",
+            object(
+                aim(json!({
+                    "shape": {"enum": ["circle", "arrow", "highlight", "text"]},
+                    "text": {"type": "string", "minLength": 1, "maxLength": MAX_LABEL},
+                    "seconds": {"type": "integer", "minimum": 1, "maximum": MAX_SECONDS},
+                })),
+                &["shape"],
+            ),
+        ),
+        spec(
             "ask_user",
             "Ask the user to clarify or confirm.",
             object(json!({"question": string()}), &["question"]),
@@ -416,6 +447,29 @@ fn check(call: &Call, tool: &str) -> Result<(), Reject> {
             check_aim(tool, Some(*from), &None).and(check_aim(tool, Some(*to), &None))
         }
         Call::Zoom { region } => check_region(tool, region),
+        Call::Annotate {
+            shape,
+            at,
+            element,
+            text,
+            seconds,
+        } => {
+            check_aim(tool, *at, element)?;
+            let label = text.as_deref().map(str::trim);
+            if label.is_some_and(|t| {
+                t.is_empty() || t.chars().count() > MAX_LABEL || t.contains(char::is_control)
+            }) {
+                return Err(bad(tool, "text must be 1 to 80 characters on one line"));
+            }
+            if *shape == ShapeKind::Text && label.is_none() {
+                return Err(bad(tool, "the text shape needs text"));
+            }
+            match seconds {
+                Some(0) => Err(bad(tool, "seconds 1-60")),
+                Some(s) if *s > MAX_SECONDS => Err(bad(tool, "seconds 1-60")),
+                _ => Ok(()),
+            }
+        }
         Call::SwitchWindow {
             app: None,
             title: None,

@@ -128,6 +128,16 @@ pub enum Control {
     Previous,
 }
 
+/// What the agent shows on the overlay: no input is sent and taking it down undoes it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Display {
+    /// Shapes in global logical pixels for this many seconds; replaces an earlier drawing.
+    Annotate {
+        shapes: Vec<crate::overlay::Shape>,
+        seconds: u32,
+    },
+}
+
 #[derive(Clone, PartialEq)]
 pub enum Effect {
     /// Read the screen. Nothing changes, but a paused or out-of-scope task still cannot look.
@@ -147,6 +157,7 @@ pub enum Effect {
     /// Start an app or hand a URL, file or folder to its default app. Never a command line.
     Open(Open),
     Control(Control),
+    Display(Display),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -175,7 +186,7 @@ impl Action {
             Effect::Shell | Effect::Unknown => Risk::Forbidden,
             Effect::Open(open) if open.asks() => Risk::Irreversible,
             Effect::Open(_) => Risk::Reversible,
-            Effect::Control(_) => Risk::Reversible,
+            Effect::Control(_) | Effect::Display(_) => Risk::Reversible,
         }
     }
 }
@@ -232,6 +243,7 @@ pub struct Executor {
     target: Target,
     intent: Effect,
     state: State,
+    teach_me: bool,
 }
 
 impl Executor {
@@ -241,7 +253,15 @@ impl Executor {
             target,
             intent,
             state: State::Ready,
+            teach_me: false,
         }
+    }
+
+    /// Teach-me mode: the agent shows, the user does. Only looking and drawing on the overlay run;
+    /// every other effect is refused here, whatever tool or model asked for it.
+    pub fn teach_me(mut self, on: bool) -> Self {
+        self.teach_me = on;
+        self
     }
 
     pub fn pause(&mut self) {
@@ -271,6 +291,7 @@ impl Executor {
             (Effect::Scroll(a), Effect::Scroll(b)) => a == b,
             (Effect::Open(a), Effect::Open(b)) => a == b,
             (Effect::Control(a), Effect::Control(b)) => a == b,
+            (Effect::Display(a), Effect::Display(b)) => a == b,
             (
                 Effect::Commit {
                     operation,
@@ -313,6 +334,9 @@ impl Executor {
         }
         // Every attempt consumes any previous approval, even on dispatch failure.
         let prior = std::mem::replace(&mut self.state, State::Ready);
+        if self.teach_me && !matches!(action.effect, Effect::Observe | Effect::Display(_)) {
+            return Err(Blocked::Deny);
+        }
         match action.risk_in(&context) {
             Risk::Manual => {
                 self.pause();

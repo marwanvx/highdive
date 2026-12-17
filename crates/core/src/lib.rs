@@ -11,7 +11,7 @@ mod doctor;
 #[cfg(target_os = "linux")]
 pub use config::{
     Diagnostics, VoiceSettings, codex_consent, daily_spend_cap_cents, double_escape, engine_name,
-    voice_settings,
+    teach_me, voice_settings,
 };
 #[cfg(target_os = "linux")]
 pub use doctor::doctor;

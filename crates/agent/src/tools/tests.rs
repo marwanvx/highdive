@@ -1,6 +1,6 @@
 use super::*;
 
-const SAMPLES: [(&str, &str); 22] = [
+const SAMPLES: [(&str, &str); 23] = [
     ("screenshot", "{}"),
     ("zoom", r#"{"region":{"x":0,"y":0,"w":100,"h":50}}"#),
     ("elements", ""),
@@ -21,6 +21,10 @@ const SAMPLES: [(&str, &str); 22] = [
     ("media", r#"{"action":"play_pause"}"#),
     ("wait_for_change", r#"{"timeout_ms":500}"#),
     ("read_text", r#"{"element":"1"}"#),
+    (
+        "annotate",
+        r#"{"shape":"arrow","element":"2","text":"Click here","seconds":5}"#,
+    ),
     ("ask_user", r#"{"question":"Which one?"}"#),
     ("done", r#"{"summary":"opened","success":true}"#),
 ];
@@ -56,6 +60,10 @@ fn no_tool_takes_a_command_line() {
 
 #[test]
 fn malformed_arguments_are_rejected() {
+    let long = format!(
+        r#"{{"shape":"text","at":{{"x":1,"y":1}},"text":"{}"}}"#,
+        "x".repeat(81)
+    );
     for (name, args) in [
         ("click", "{}"),
         ("click", r#"{"at":{"x":1,"y":1},"element":"e1"}"#),
@@ -80,6 +88,30 @@ fn malformed_arguments_are_rejected() {
         (
             "wait_for_change",
             r#"{"region":{"x":0,"y":0,"w":0,"h":1},"timeout_ms":5}"#,
+        ),
+        ("annotate", r#"{"shape":"circle"}"#),
+        (
+            "annotate",
+            r#"{"shape":"circle","at":{"x":1,"y":1},"element":"1"}"#,
+        ),
+        ("annotate", r#"{"shape":"text","at":{"x":1,"y":1}}"#),
+        (
+            "annotate",
+            r#"{"shape":"text","at":{"x":1,"y":1},"text":"  "}"#,
+        ),
+        (
+            "annotate",
+            r#"{"shape":"text","at":{"x":1,"y":1},"text":"a\nb"}"#,
+        ),
+        ("annotate", long.as_str()),
+        ("annotate", r#"{"shape":"line","at":{"x":1,"y":1}}"#),
+        (
+            "annotate",
+            r#"{"shape":"circle","at":{"x":1,"y":1},"seconds":0}"#,
+        ),
+        (
+            "annotate",
+            r#"{"shape":"circle","at":{"x":1,"y":1},"seconds":61}"#,
         ),
         ("done", r#"{"summary":"x"}"#),
         ("screenshot", r#"{"full":true}"#),

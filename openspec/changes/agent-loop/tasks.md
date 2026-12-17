@@ -24,7 +24,7 @@
 - [x] 2.5 `read_text` with the accessibility value, also used for typing read-back on the live X11 and portal desktops; verify on a test field (mock AT-SPI bus, and a live GTK entry under Xvfb)
 - [ ] 2.5a `read_text` cropped-region OCR fallback once an OCR engine is on the machine (none is today); verify on an image-only text field
 - [ ] 2.6 Add `annotate` and `set_subtitle_style` on the executor as non-input, reversible effects; verify no input event is sent, a stale id is rejected, out-of-bounds or low-contrast styles are rejected and the drawing is absent from the next model frame
-- [ ] 2.7 Add teach-me mode; verify a test where `click`, `type_text` and `open_url` are refused while it is on
+- [x] 2.7 Add teach-me mode; verify a test where `click`, `type_text` and `open_url` are refused while it is on. `Executor::teach_me` denies every effect but `Observe` and `Display` (core test over every source and effect kind, including approval-needing and hand-back ones); `teach_me` in config.toml is read before each request; the `run` test refuses ten tools with no input event, no open and no approval. The catalogue is not narrowed per mode: the executor is the guard
 - [ ] 2.8 Add the pointer speed setting; verify slow glides for the configured time and instant does not, with identical verification results
 
 ## 3. Loop
