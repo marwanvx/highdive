@@ -3,7 +3,7 @@
 ## 1. Reflex grammar
 
 - [x] 1.1 Test exact stop, cancel and pause in both languages, including quotes, negations and longer sentences going to the agent
-- [ ] 1.2 Add the optional scroll, volume, mute and play/pause reflexes on the agent-loop tools; verify unit tests per reflex and that "open youtube" never matches
+- [x] 1.2 Add the optional scroll, volume, mute and play/pause reflexes on the agent-loop tools; verify unit tests per reflex and that "open youtube" never matches
 
 ## 1b. Stop controls
 

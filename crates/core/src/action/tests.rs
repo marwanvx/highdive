@@ -506,3 +506,33 @@ fn observing_is_reversible_but_still_scoped_and_stoppable() {
     task.pause();
     assert!(matches!(blocked(&mut task, look), Blocked::Deny));
 }
+
+#[test]
+fn volume_and_media_reflexes_pass_the_executor_and_only_for_their_own_control() {
+    for control in [
+        Control::VolumeUp,
+        Control::VolumeDown,
+        Control::ToggleMute,
+        Control::PlayPause,
+    ] {
+        let got = instant_control(control.clone(), |a| a.into_action().effect);
+        assert!(matches!(got, Ok(Effect::Control(c)) if c == control));
+    }
+    // Failure proof: the scope is the one command. Another control, or the same command aimed at a
+    // pointer target, is denied and nothing is dispatched.
+    let mut executor = Executor::new(Target::Focused, Effect::Control(Control::VolumeUp));
+    for (target, control) in [
+        (Target::Focused, Control::VolumeDown),
+        (Target::Pointer, Control::VolumeUp),
+    ] {
+        let action = Action {
+            source: Source::Instant,
+            target,
+            effect: Effect::Control(control),
+        };
+        assert!(matches!(
+            executor.execute(action, |_| panic!("dispatched")),
+            Err(Blocked::Deny)
+        ));
+    }
+}

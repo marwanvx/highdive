@@ -349,5 +349,22 @@ pub fn instant_scroll<T>(
     )
 }
 
+/// A complete volume or media command is its own scope, like a scroll: reversible, one step, the same
+/// executor and policy as the agent's `volume` and `media` tools.
+pub fn instant_control<T>(
+    control: Control,
+    dispatch: impl FnOnce(Authorized) -> T,
+) -> Result<T, Blocked> {
+    let effect = Effect::Control(control);
+    Executor::new(Target::Focused, effect.clone()).execute(
+        Action {
+            source: Source::Instant,
+            target: Target::Focused,
+            effect,
+        },
+        dispatch,
+    )
+}
+
 #[cfg(test)]
 mod tests;

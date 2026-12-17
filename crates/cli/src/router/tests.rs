@@ -116,6 +116,33 @@ fn only_a_whole_utterance_stops_and_the_rest_goes_to_the_agent() {
 }
 
 #[test]
+fn volume_and_media_reflexes_are_left_to_the_caller_and_never_asked_of_the_agent() {
+    let (routed, fake) = play(&[
+        Heard::Final("turn the volume up"),
+        Heard::Final("علي الصوت"),
+        Heard::Final("mute"),
+        Heard::Final("pause the music"),
+        Heard::Final("pause"),
+    ]);
+    assert_eq!(
+        routed,
+        [
+            Routed::Reflex(Reflex::VolumeUp),
+            Routed::Reflex(Reflex::VolumeUp),
+            Routed::Reflex(Reflex::ToggleMute),
+            Routed::Reflex(Reflex::PlayPause),
+            Routed::Halted,
+        ]
+    );
+    assert!(fake.asks.lock().unwrap().is_empty());
+    assert_eq!(
+        *fake.halts.lock().unwrap(),
+        [true],
+        "a bare pause is the agent's"
+    );
+}
+
+#[test]
 fn scroll_is_left_to_the_caller_and_silence_goes_nowhere() {
     let (routed, fake) = play(&[Heard::Final("scroll down"), Heard::Final("  ")]);
     assert_eq!(

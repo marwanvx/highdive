@@ -139,6 +139,18 @@ driven live, because a live session needs the owner's one grant. Check the X11 r
 a scripted engine behind a real daemon socket clicks and types into a GTK 3 window (`tests/fixtures/window.py`) and the test checks
 the AT-SPI read-back, `read_text` and the window's own log.
 
+## Reflexes
+
+`core/src/commands.rs` is the whole list (`reflex()`: lower case, no punctuation, no Arabic vowel marks or tatweel, one alef and one ya, then the full
+transcript must equal a listed phrase): stop, cancel, pause (always; they go to the supervisor, see Stop controls), and scroll up and down, volume up
+and down, mute (one toggle, like the agent's `volume` tool) and play/pause in English, MSA and Egyptian ("انزل لتحت", "علي الصوت", "وطي الصوت", "اكتم
+الصوت", "شغل الموسيقى"). A bare "pause" is always the agent's pause; only a phrase that names the media ("pause the music") is the player's. Scroll, volume and media
+run in the voice process through `instant_scroll` and `instant_control` (one executor, `Source::Instant`, scope of that one command),
+and volume and media call `agent::control::volume` and `media`, the functions behind the agent's own tools, so a denial sends nothing and
+no model or network is involved. Quoted, negated or longer sentences ("she said stop", "stop the music", "turn the volume up to fifty") are not
+reflexes and go to the agent. There is no on/off setting yet: all of them are reversible. Moonshine's keyterms were not extended with the stop
+words, because a boost cannot be shown safe without speaker data (agent not hearing "stop" is covered by the button, Escape and `highdive stop`).
+
 ## Confirmation on the bar
 
 When the executor needs the user (a commit-like input, an open, a control) the worker numbers the prompt (`Link`, ids start at 1 and

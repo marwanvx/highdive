@@ -14,12 +14,29 @@ pub enum Reflex {
     Cancel,
     Pause,
     Scroll(Scroll),
+    VolumeUp,
+    VolumeDown,
+    /// Mute and unmute are one toggle, as the agent's `volume` tool has it.
+    ToggleMute,
+    PlayPause,
 }
 
 impl Reflex {
     /// Stop and cancel end the task; pause keeps it for "continue".
     pub fn is_halt(self) -> bool {
         matches!(self, Self::Stop | Self::Cancel | Self::Pause)
+    }
+
+    /// The agent-loop control a volume or media reflex runs, through the same executor as the tool.
+    pub fn control(self) -> Option<crate::action::Control> {
+        use crate::action::Control;
+        Some(match self {
+            Self::VolumeUp => Control::VolumeUp,
+            Self::VolumeDown => Control::VolumeDown,
+            Self::ToggleMute => Control::ToggleMute,
+            Self::PlayPause => Control::PlayPause,
+            _ => return None,
+        })
     }
 }
 
@@ -126,8 +143,62 @@ const NO: &[&str] = &[
     "ارفض",
     "مش موافق",
 ];
-const SCROLL_DOWN: &[&str] = &["scroll", "scroll down", "go down"];
-const SCROLL_UP: &[&str] = &["scroll up", "go up"];
+const SCROLL_DOWN: &[&str] = &[
+    "scroll",
+    "scroll down",
+    "go down",
+    "انزل",
+    "انزل تحت",
+    "انزل لتحت",
+    "نزل",
+    "مرر لاسفل",
+];
+const SCROLL_UP: &[&str] = &[
+    "scroll up",
+    "go up",
+    "اطلع",
+    "اطلع فوق",
+    "اطلع لفوق",
+    "مرر لاعلى",
+];
+const VOLUME_UP: &[&str] = &[
+    "volume up",
+    "turn the volume up",
+    "turn it up",
+    "louder",
+    "raise the volume",
+    "علي الصوت",
+    "ارفع الصوت",
+];
+const VOLUME_DOWN: &[&str] = &[
+    "volume down",
+    "turn the volume down",
+    "turn it down",
+    "quieter",
+    "lower the volume",
+    "وطي الصوت",
+    "اخفض الصوت",
+];
+const MUTE: &[&str] = &[
+    "mute",
+    "unmute",
+    "mute the sound",
+    "اكتم الصوت",
+    "كتم الصوت",
+];
+// A bare "pause" is the agent's pause, always: only a phrase that names the media is a player control.
+const PLAY_PAUSE: &[&str] = &[
+    "play",
+    "play music",
+    "play the music",
+    "pause music",
+    "pause the music",
+    "resume the music",
+    "شغل",
+    "شغل الموسيقى",
+    "وقف الموسيقى",
+    "اوقف الموسيقى",
+];
 
 /// The reflex a complete transcript is, if any. "she said stop" and "don't stop" are not.
 pub fn reflex(text: &str) -> Option<Reflex> {
@@ -139,6 +210,10 @@ pub fn reflex(text: &str) -> Option<Reflex> {
         (PAUSE, Reflex::Pause),
         (SCROLL_DOWN, Reflex::Scroll(Scroll::Down)),
         (SCROLL_UP, Reflex::Scroll(Scroll::Up)),
+        (VOLUME_UP, Reflex::VolumeUp),
+        (VOLUME_DOWN, Reflex::VolumeDown),
+        (MUTE, Reflex::ToggleMute),
+        (PLAY_PAUSE, Reflex::PlayPause),
     ]
     .into_iter()
     .find_map(|(list, reflex)| has(list).then_some(reflex))
@@ -273,8 +348,60 @@ mod tests {
             // A phrase in two lists would make the order of the lists matter.
             assert!(seen.insert(normalize(p)), "{p} is listed twice");
         }
-        for p in SCROLL_DOWN.iter().chain(SCROLL_UP) {
-            assert_eq!(normalize(p), *p);
+        for p in SCROLL_DOWN
+            .iter()
+            .chain(SCROLL_UP)
+            .chain(VOLUME_UP)
+            .chain(VOLUME_DOWN)
+            .chain(MUTE)
+            .chain(PLAY_PAUSE)
+        {
+            assert!(seen.insert(normalize(p)), "{p} is listed twice");
+        }
+    }
+
+    #[test]
+    fn scroll_volume_mute_and_play_pause_in_both_languages() {
+        for (text, want) in [
+            ("Scroll down.", Reflex::Scroll(Scroll::Down)),
+            ("انزل لتحت", Reflex::Scroll(Scroll::Down)),
+            ("اطلع لفوق", Reflex::Scroll(Scroll::Up)),
+            ("مرر لأعلى", Reflex::Scroll(Scroll::Up)),
+            ("Turn the volume up", Reflex::VolumeUp),
+            ("louder!", Reflex::VolumeUp),
+            ("علي الصوت", Reflex::VolumeUp),
+            ("ارفع الصوت", Reflex::VolumeUp),
+            ("turn the volume down.", Reflex::VolumeDown),
+            ("وطي الصوت", Reflex::VolumeDown),
+            ("Mute", Reflex::ToggleMute),
+            ("اكتم الصوت", Reflex::ToggleMute),
+            ("play the music", Reflex::PlayPause),
+            ("Pause the music", Reflex::PlayPause),
+            ("شغل الموسيقى", Reflex::PlayPause),
+        ] {
+            assert_eq!(reflex(text), Some(want), "{text}");
+            assert_eq!(
+                want.control().is_some(),
+                !matches!(want, Reflex::Scroll(_)),
+                "{text}"
+            );
+            assert!(!want.is_halt());
+        }
+        // A bare "pause" stays the agent's.
+        assert_eq!(reflex("pause"), Some(Reflex::Pause));
+        for text in [
+            "open youtube",
+            "click send",
+            "turn the volume up to fifty",
+            "turn up the heat",
+            "mute the microphone",
+            "play the next song",
+            "volume",
+            "انزل لتحت شوية",
+            "علي الصوت قوي",
+            "شغل يوتيوب",
+        ] {
+            assert_eq!(reflex(text), None, "{text}");
         }
     }
 }

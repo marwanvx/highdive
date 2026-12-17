@@ -1,6 +1,6 @@
 use crate::router::{Daemon, Routed, Router};
 use highdive_core::{
-    action::{Target, instant_scroll},
+    action::{Control, Target, instant_control, instant_scroll},
     commands::Reflex,
     task::TaskEvent,
     timeline::{RequestTimer, Stage},
@@ -107,17 +107,35 @@ pub fn run(path: Option<&Path>) -> Result<()> {
         // Anything that is not a reflex is a request for the agent. The daemon shows it on the bar.
         let routed = router.heard(&result.text);
         timer.mark(Stage::RouteDecision);
-        let direction = match routed {
-            Routed::Reflex(Reflex::Scroll(direction)) => Some(direction),
-            _ => None,
-        };
-        if let Some(direction) = direction {
-            let dispatch = instant_scroll(Target::Focused, direction, |action| {
-                desktop.dispatch(action)
-            })
-            .map_err(|_| "focused scroll blocked")?;
-            runtime.block_on(dispatch).map_err(|e| e.to_string())?;
-            timer.mark(Stage::FirstAction);
+        match routed {
+            Routed::Reflex(Reflex::Scroll(direction)) => {
+                let dispatch = instant_scroll(Target::Focused, direction, |action| {
+                    desktop.dispatch(action)
+                })
+                .map_err(|_| "focused scroll blocked")?;
+                runtime.block_on(dispatch).map_err(|e| e.to_string())?;
+                timer.mark(Stage::FirstAction);
+            }
+            Routed::Reflex(reflex) => {
+                if let Some(control) = reflex.control() {
+                    // The same executor and the same functions as the agent's volume and media tools.
+                    let media = control == Control::PlayPause;
+                    let run = instant_control(control, |authorized| async move {
+                        if media {
+                            highdive_agent::control::media(authorized).await
+                        } else {
+                            highdive_agent::control::volume(authorized).await
+                        }
+                    })
+                    .map_err(|_| "volume and media control blocked")?;
+                    match runtime.block_on(run) {
+                        Ok(state) => eprintln!("{reflex:?}: {state}"),
+                        Err(e) => eprintln!("{reflex:?} failed: {e}"),
+                    }
+                    timer.mark(Stage::FirstAction);
+                }
+            }
+            _ => {}
         }
         let timeline = timer.finish();
         let done = matches!(
@@ -137,7 +155,8 @@ pub fn run(path: Option<&Path>) -> Result<()> {
             match routed {
                 Routed::Halted => "halted",
                 Routed::Answered(_) => "answered",
-                Routed::Reflex(_) => "portal",
+                Routed::Reflex(Reflex::Scroll(_)) => "portal",
+                Routed::Reflex(_) => "control",
                 _ => "ignored",
             }
         );
