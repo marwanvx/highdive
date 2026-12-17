@@ -7,7 +7,7 @@ Lets the assistant answer out loud in the user's language, for users who want a 
 ## ADDED Requirements
 
 ### Requirement: Optional spoken replies
-Spoken replies SHALL be off by default and, when on, SHALL be spoken in the language of the user's request.
+Spoken replies SHALL be enabled by default with a text-only setting and, when the local voice is installed and enabled, SHALL be spoken in the language of the user's request.
 
 #### Scenario: Arabic reply
 - **WHEN** spoken replies are on and the user asked in Arabic

@@ -30,6 +30,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+const UNKNOWN_FOCUS: &str =
+    "focused window unknown. On GNOME, install or enable the Highdive extension";
+
 /// Longest element name shown to the model.
 const MAX_NAME: usize = 80;
 /// How often a wait looks at the window.
@@ -68,6 +71,8 @@ const SETTLE: Duration = Duration::from_millis(800);
 const CHECK_POLL: Duration = Duration::from_millis(20);
 /// Half the side of the box ignored around a point the pointer moved to (the cursor is in frames).
 const CURSOR: f64 = 24.;
+/// One step of a pointer glide: about a display frame.
+const GLIDE_STEP_MS: u128 = 16;
 
 /// How far from its tip an arrow starts.
 const ARROW: i32 = 90;
@@ -158,8 +163,14 @@ pub struct Tools<D> {
     style: StyleStore,
     /// Teach-me mode: the executor refuses every effect except looking and drawing.
     teach_me: bool,
+    approvals: highdive_core::Approvals,
+    announce: Box<dyn FnMut(&Preview) + Send>,
     /// Something of ours is on the overlay, to take down at the next action.
     drawn: bool,
+    /// How long a pointer move takes to travel (config `pointer_speed`); zero jumps.
+    glide: Duration,
+    /// Where the last move left the pointer, the start of the next glide.
+    pointer: Option<(f64, f64)>,
 }
 
 impl<D: Desktop> Tools<D> {
@@ -176,7 +187,11 @@ impl<D: Desktop> Tools<D> {
             observer: None,
             style: Box::new(highdive_core::change_subtitle_style),
             teach_me: false,
+            approvals: highdive_core::Approvals::default(),
+            announce: Box::new(|_| {}),
             drawn: false,
+            glide: Duration::ZERO,
+            pointer: None,
         }
     }
 
@@ -189,9 +204,26 @@ impl<D: Desktop> Tools<D> {
         self
     }
 
+    pub fn set_approvals(&mut self, mode: highdive_core::Approvals) {
+        self.approvals = mode;
+    }
+
+    pub(crate) fn with_announcement(
+        mut self,
+        announce: impl FnMut(&Preview) + Send + 'static,
+    ) -> Self {
+        self.announce = Box::new(announce);
+        self
+    }
+
     /// Switch teach-me mode (config `teach_me`), read by the daemon before each task.
     pub fn set_teach_me(&mut self, on: bool) {
         self.teach_me = on;
+    }
+
+    /// How long a pointer move takes (config `pointer_speed`), read by the daemon before each task.
+    pub fn set_glide(&mut self, glide: Duration) {
+        self.glide = glide;
     }
 
     /// Take the drawing down: when the agent acts, or the task is stopped or paused. Always allowed.
@@ -275,7 +307,7 @@ impl<D: Desktop> Tools<D> {
     }
 
     /// One fresh executor per effect: scope is that exact effect, approval cannot be reused.
-    fn gate(
+    async fn gate(
         &mut self,
         target: Target,
         effect: Effect,
@@ -286,8 +318,11 @@ impl<D: Desktop> Tools<D> {
             target: target.clone(),
             effect: effect.clone(),
         };
-        let teach_refusal =
-            self.teach_me && !matches!(effect, Effect::Observe | Effect::Display(_));
+        let teach_refusal = self.teach_me
+            && !matches!(
+                effect,
+                Effect::Observe | Effect::ClipboardRead | Effect::Display(_)
+            );
         let mut executor = Executor::new(target, effect).teach_me(self.teach_me);
         let state = self.supervisor.state();
         if state != State::Running {
@@ -296,14 +331,57 @@ impl<D: Desktop> Tools<D> {
         match executor.execute_in(action.clone(), context.clone(), |a| a) {
             Ok(a) => Ok(a),
             Err(Blocked::Confirm(preview)) => {
-                if !(self.approve)(&preview) {
+                if self.approvals == highdive_core::Approvals::Never {
+                    (self.announce)(&preview);
+                    tokio::select! {
+                        _ = self.supervisor.stopped() => return Err("stopped by the user".into()),
+                        _ = tokio::time::sleep(Duration::from_secs(1)) => {}
+                    }
+                } else if !(self.approve)(&preview) {
                     return Err("the user did not approve this action".into());
+                }
+                // The approval dialog may itself have taken focus.
+                let mut current = context;
+                if matches!(action.effect, Effect::Input(_)) {
+                    let at = (action.target == Target::Pointer)
+                        .then_some(self.pointer)
+                        .flatten();
+                    let fresh = self.desktop.input_context(at).await;
+                    current = fresh;
+                    // A named control may only be available in the element map. Recheck
+                    // its identity at the pointer instead of reusing a vanished label.
+                    if current.element.is_none()
+                        && let Some((x, y)) = at
+                    {
+                        let items = self.desktop.elements().await.unwrap_or_default();
+                        current.element = items
+                            .into_iter()
+                            .filter(|e| {
+                                let r = e.rect;
+                                x >= f64::from(r.x)
+                                    && y >= f64::from(r.y)
+                                    && x < f64::from(r.x) + f64::from(r.width)
+                                    && y < f64::from(r.y) + f64::from(r.height)
+                            })
+                            .min_by_key(|e| i64::from(e.rect.width) * i64::from(e.rect.height))
+                            .map(|e| RiskElement {
+                                role: e.role.into(),
+                                name: e.name,
+                            });
+                    }
+                }
+                if self.supervisor.state() != State::Running {
+                    executor.pause();
                 }
                 executor.approve(preview);
                 executor
-                    .execute_in(action, context, |a| a)
-                    .map_err(|_| "blocked after approval".to_string())
+                    .execute_in(action, current, |a| a)
+                    .map_err(|why| match why {
+                        Blocked::UnknownFocus => UNKNOWN_FOCUS.into(),
+                        _ => "blocked after approval".to_string(),
+                    })
             }
+            Err(Blocked::UnknownFocus) => Err(UNKNOWN_FOCUS.into()),
             Err(Blocked::HandBack) => {
                 // The executor here lives for one effect, so the pause has to outlive it.
                 self.supervisor.pause();
@@ -321,8 +399,9 @@ impl<D: Desktop> Tools<D> {
     }
 
     /// Looking is an effect too: one executor, no prompt.
-    fn observe(&mut self) -> Result<(), String> {
+    async fn observe(&mut self) -> Result<(), String> {
         self.gate(Target::Focused, Effect::Observe, Context::default())
+            .await
             .map(drop)
     }
 
@@ -336,8 +415,7 @@ impl<D: Desktop> Tools<D> {
         self.input_on(target, event, at, None).await
     }
 
-    /// Like `input` when the model named an element: its role and name replace what the desktop
-    /// could tell about the target, because the accessibility tree is what the policy trusts.
+    /// The refreshed element map supplies a fallback when a direct AT-SPI lookup misses.
     async fn input_on(
         &mut self,
         target: Target,
@@ -345,11 +423,21 @@ impl<D: Desktop> Tools<D> {
         at: Option<(f64, f64)>,
         on: Option<RiskElement>,
     ) -> Result<(), String> {
-        let mut context = self.desktop.context(at).await;
-        if on.is_some() {
+        let mut context = if matches!(
+            event,
+            InputEvent::Click(_)
+                | InputEvent::DoubleClick(_)
+                | InputEvent::Chord(_)
+                | InputEvent::Text(_)
+        ) {
+            self.desktop.input_context(at).await
+        } else {
+            self.desktop.context(at).await
+        };
+        if context.element.is_none() {
             context.element = on;
         }
-        let authorized = self.gate(target, Effect::Input(event), context)?;
+        let authorized = self.gate(target, Effect::Input(event), context).await?;
         self.desktop
             .dispatch(authorized)
             .await
@@ -358,11 +446,13 @@ impl<D: Desktop> Tools<D> {
 
     /// A window-focus, volume or media control, through the executor like every effect.
     async fn control(&mut self, c: Control) -> Result<(String, Option<Image>), String> {
-        let authorized = self.gate(
-            Target::Focused,
-            Effect::Control(c.clone()),
-            Context::default(),
-        )?;
+        let authorized = self
+            .gate(
+                Target::Focused,
+                Effect::Control(c.clone()),
+                Context::default(),
+            )
+            .await?;
         let said = match &c {
             Control::Focus { app, .. } => {
                 self.desktop
@@ -389,8 +479,12 @@ impl<D: Desktop> Tools<D> {
 
     /// One look at the window that changes nothing the model's points refer to.
     async fn peek(&mut self) -> Result<Image, String> {
-        self.observe()?;
-        self.desktop.frame(vec![]).await.map_err(|e| e.to_string())
+        self.observe().await?;
+        tokio::select! {
+            biased;
+            _=self.supervisor.stopped()=>Err("stopped".into()),
+            result=self.desktop.frame(vec![])=>result.map_err(|e|highdive_desktop::capture::filter::reason(&e).to_owned()),
+        }
     }
 
     /// Wait until the region differs from the last screenshot. A frame goes back only when it
@@ -444,31 +538,128 @@ impl<D: Desktop> Tools<D> {
                 format!("opened {t}")
             }
         };
-        let authorized = self.gate(Target::Focused, Effect::Open(target), Context::default())?;
+        self.observe().await?;
+        let before = self.desktop.windows().await.ok();
+        let authorized = self
+            .gate(
+                Target::Focused,
+                Effect::Open(target.clone()),
+                Context::default(),
+            )
+            .await?;
         self.desktop
             .launch(authorized)
             .await
             .map_err(|e| e.to_string())?;
-        Ok((said, None))
+        self.last = None;
+        self.elements.replace(vec![]);
+        let status = self.focus_launch(&target, before.as_deref()).await;
+        Ok((format!("{said}. {status}"), None))
+    }
+
+    async fn focus_launch(
+        &mut self,
+        target: &Open,
+        before: Option<&[highdive_desktop::windows::Window]>,
+    ) -> String {
+        let (entry, name) = match target {
+            Open::App { entry, name } => (Some(entry.clone()), name.as_str()),
+            _ => (self.desktop.handler(target).await, ""),
+        };
+        let mut requested = None;
+        let mut actual = None;
+        let mut activation_failed = false;
+        // A cold browser start on the i7-2600 takes seconds to map its first window.
+        for attempt in 0..=100 {
+            if attempt > 0 {
+                tokio::time::sleep(POLL).await;
+            }
+            if self.supervisor.state() != State::Running {
+                return "focus check stopped".into();
+            }
+            let Ok(windows) = self.desktop.windows().await else {
+                return UNKNOWN_FOCUS.into();
+            };
+            if requested.is_none()
+                && let Some(entry) = &entry
+            {
+                let mut candidates = windows
+                    .iter()
+                    .filter(|w| open::matches_app(&w.app, entry, name));
+                let changed = candidates
+                    .clone()
+                    .find(|w| before.is_some_and(|old| !old.contains(w)));
+                // Give a new window or a reused tab time to distinguish itself from older ones.
+                if let Some(w) =
+                    changed.or_else(|| (attempt >= 2).then(|| candidates.next()).flatten())
+                {
+                    let control = Control::Focus {
+                        app: w.app.clone(),
+                        id: w.id,
+                    };
+                    requested = Some(w.id);
+                    activation_failed = self.control(control).await.is_err();
+                }
+            }
+            actual = self
+                .desktop
+                .context(None)
+                .await
+                .window
+                .and_then(|focus| windows.into_iter().find(|w| w.id == focus.id));
+            if let Some(w) = &actual
+                && requested == Some(w.id)
+            {
+                return format!("focused {} (window {})", w.app, w.id);
+            }
+            if entry.is_none() || activation_failed {
+                break;
+            }
+        }
+        match actual {
+            Some(w) => format!(
+                "target focus unconfirmed. Currently focused {} (window {})",
+                w.app, w.id
+            ),
+            None => UNKNOWN_FOCUS.into(),
+        }
     }
 
     async fn look(&mut self) -> Result<&Image, String> {
-        self.observe()?;
+        self.last = None;
+        let supervisor = self.supervisor();
+        tokio::select! {
+            biased;
+            _=supervisor.stopped()=>Err("stopped".into()),
+            result=self.capture()=>result,
+        }
+    }
+
+    async fn capture(&mut self) -> Result<&Image, String> {
+        self.observe().await?;
         // Numbers on the frame count as showing the ids; without an element map the frame is plain.
         let marks = match self.refresh().await {
             Ok(()) => self.elements.marks(),
             Err(_) => vec![],
         };
-        let image = self.desktop.frame(marks).await.map_err(|e| e.to_string())?;
+        let image = self
+            .desktop
+            .frame(marks)
+            .await
+            .map_err(|e| highdive_desktop::capture::filter::reason(&e).to_owned())?;
         Ok(self.last.insert(image))
     }
 
     async fn baseline(&mut self) -> Option<Image> {
-        self.desktop.peek().await.ok()
+        tokio::select! {
+            biased;
+            _=self.supervisor.stopped()=>None,
+            result=self.desktop.peek()=>result.ok(),
+        }
     }
 
     async fn ocr(&mut self, area: Area) -> Option<String> {
-        self.observe().ok()?;
+        self.observe().await.ok()?;
         tokio::select! {
             biased;
             _ = self.supervisor.stopped() => None,
@@ -489,7 +680,7 @@ impl<D: Desktop> Tools<D> {
         let before = before.as_ref()?;
         let end = Instant::now() + SETTLE;
         loop {
-            let now = self.desktop.peek().await.ok()?;
+            let now = self.baseline().await?;
             if before.changed(&now, ignore) {
                 return Some(true);
             }
@@ -543,12 +734,15 @@ impl<D: Desktop> Tools<D> {
 
     /// Re-read the map, so an id from before a change is seen as stale.
     async fn refresh(&mut self) -> Result<(), String> {
+        // Read the window first: a swap in between leaves the items under the older id, never the newer.
+        let window = self.desktop.context(None).await.window.map(|w| w.id);
         let items = self
             .desktop
             .elements()
             .await
             .map_err(|e| format!("no element map: {e}; use x and y from the screenshot"))?;
         self.elements.replace(items);
+        self.elements.bind(window);
         Ok(())
     }
 
@@ -558,7 +752,7 @@ impl<D: Desktop> Tools<D> {
             .trim()
             .parse()
             .map_err(|_| format!("{element:?} is not an element number"))?;
-        self.observe()?;
+        self.observe().await?;
         self.refresh().await?;
         Ok(id)
     }
@@ -609,13 +803,41 @@ impl<D: Desktop> Tools<D> {
             }
             _ => return Err("give either at or element".into()),
         };
+        self.glide_to(spot).await?;
         let event = InputEvent::Move {
             x: spot.0,
             y: spot.1,
         };
         self.input_on(Target::Pointer, event, Some(spot), on.clone())
             .await?;
+        self.pointer = Some(spot);
         Ok((spot, on))
+    }
+
+    /// The path to a target, as moves the user can watch: an eased line over the configured time,
+    /// ending just short of the target (the move onto it follows, with its full context). Each
+    /// step goes through the executor, so a stop ends the glide at the next step.
+    // shortcut: the first move of a daemon has no known start and jumps; a backend that can read the cursor would fix that.
+    async fn glide_to(&mut self, spot: (f64, f64)) -> Result<(), String> {
+        let Some(from) = self.pointer.filter(|_| !self.glide.is_zero()) else {
+            return Ok(());
+        };
+        let distance = (spot.0 - from.0).hypot(spot.1 - from.1);
+        let steps = (self.glide.as_millis() / GLIDE_STEP_MS) as u32;
+        if distance < 8. || steps < 2 {
+            return Ok(());
+        }
+        for i in 1..steps {
+            let t = f64::from(i) / f64::from(steps);
+            let eased = t * t * (3. - 2. * t);
+            let event = InputEvent::Move {
+                x: from.0 + (spot.0 - from.0) * eased,
+                y: from.1 + (spot.1 - from.1) * eased,
+            };
+            self.input(Target::Pointer, event, None).await?;
+            tokio::time::sleep(self.glide / steps).await;
+        }
+        Ok(())
     }
 
     fn chord(&mut self, keys: &[String]) -> Result<Vec<u32>, String> {
@@ -659,7 +881,7 @@ impl<D: Desktop> Tools<D> {
                 self.elements.resolve(id).map_err(Self::id_error)?.rect
             }
             (None, Some(p)) => {
-                self.observe()?;
+                self.observe().await?;
                 let (x, y) = self
                     .desktop
                     .locate(p.x, p.y)
@@ -710,7 +932,9 @@ impl<D: Desktop> Tools<D> {
         overlay::check(&shapes)?;
         let seconds = seconds.unwrap_or(overlay::DEFAULT_SECONDS);
         let effect = Effect::Display(Display::Annotate { shapes, seconds });
-        let authorized = self.gate(Target::Focused, effect, Context::default())?;
+        let authorized = self
+            .gate(Target::Focused, effect, Context::default())
+            .await?;
         self.desktop
             .annotate(authorized)
             .await
@@ -741,6 +965,7 @@ impl<D: Desktop> Tools<D> {
                 };
                 let effect = Effect::Display(Display::Subtitles(patch.clone()));
                 self.gate(Target::Focused, effect, Context::default())
+                    .await
                     .map(drop)?;
                 let now = (self.style)(&patch).map_err(|e| e.to_string())?;
                 said(&format!(
@@ -764,7 +989,7 @@ impl<D: Desktop> Tools<D> {
                 Ok((text, Some(image)))
             }
             Call::Zoom { region } => {
-                self.observe()?;
+                self.observe().await?;
                 let last = self.last.as_ref().ok_or("take a screenshot first")?;
                 let crop = last
                     .crop(&region)
@@ -818,6 +1043,7 @@ impl<D: Desktop> Tools<D> {
                 let before = self.baseline().await;
                 self.input(Target::Pointer, InputEvent::Drag { x, y }, None)
                     .await?;
+                self.pointer = Some((x, y));
                 // The cursor itself moved from one end to the other.
                 let near = |p: Point| Region {
                     x: p.x - CURSOR,
@@ -940,7 +1166,7 @@ impl<D: Desktop> Tools<D> {
                 said(&format!("scrolled{note}"))
             }
             Call::Elements {} => {
-                self.observe()?;
+                self.observe().await?;
                 self.refresh().await?;
                 let rows = self.elements.list();
                 if rows.is_empty() {
@@ -969,7 +1195,7 @@ impl<D: Desktop> Tools<D> {
                         )
                     }
                     (None, Some(r)) => {
-                        self.observe()?;
+                        self.observe().await?;
                         let point = self
                             .desktop
                             .locate(r.x + r.w / 2., r.y + r.h / 2.)
@@ -1004,7 +1230,7 @@ impl<D: Desktop> Tools<D> {
             Call::OpenFile { path } => self.open(open::file(&path)).await,
             Call::OpenFolder { path } => self.open(open::folder(&path)).await,
             Call::SwitchWindow { app, title } => {
-                self.observe()?;
+                self.observe().await?;
                 let all = self.desktop.windows().await.map_err(|e| e.to_string())?;
                 let w = highdive_desktop::windows::pick(&all, app.as_deref(), title.as_deref())?;
                 self.control(Control::Focus {
@@ -1043,7 +1269,25 @@ impl<D: Desktop> Tools<D> {
                 let limit = timeout_ms.map_or(DEFAULT_WAIT, |ms| Duration::from_millis(ms.into()));
                 self.wait(region, limit).await
             }
-            _ => Err("not available yet".into()),
+            Call::ClipboardRead {} | Call::ClipboardWrite { .. } => {
+                let effect = if let Call::ClipboardWrite { text, sensitive } = call {
+                    Effect::ClipboardWrite(Text {
+                        text,
+                        sensitive: sensitive.unwrap_or(false),
+                    })
+                } else {
+                    Effect::ClipboardRead
+                };
+                let auth = self
+                    .gate(Target::Focused, effect, Context::default())
+                    .await?;
+                let answer = self
+                    .desktop
+                    .clipboard(auth)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                said(&answer)
+            }
         }
     }
 }

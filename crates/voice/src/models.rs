@@ -84,38 +84,49 @@ struct Entry<'a> {
 /// pinned checksums yet, so it cannot be downloaded.
 fn entries(model: &str) -> Result<Vec<Entry<'static>>> {
     let dir = match model {
+        "tts" => "",
         "tiny" => "tiny-streaming-en/",
         "medium" => "medium-streaming-en/",
         "ar" => "tiny-streaming-ar/",
         _ => {
             return Err(
-                format!("no pinned checksums for {model}; choose tiny, medium or ar").into(),
+                format!("no pinned checksums for {model}; choose tiny, medium, ar or tts").into(),
             );
         }
     };
-    MANIFEST
-        .lines()
-        .filter(|line| line.split(' ').nth(2).is_some_and(|p| p.starts_with(dir)))
-        .map(|line| {
-            let mut fields = line.split(' ');
-            let (Some(sha256), Some(size), Some(path)) =
-                (fields.next(), fields.next(), fields.next())
-            else {
-                return Err("malformed model manifest".into());
-            };
-            Ok(Entry {
-                sha256,
-                size: size.parse()?,
-                path,
-            })
+    (if model == "tts" {
+        include_str!("piper.sha256")
+    } else {
+        MANIFEST
+    })
+    .lines()
+    .filter(|line| line.split(' ').nth(2).is_some_and(|p| p.starts_with(dir)))
+    .map(|line| {
+        let mut fields = line.split(' ');
+        let (Some(sha256), Some(size), Some(path)) = (fields.next(), fields.next(), fields.next())
+        else {
+            return Err("malformed model manifest".into());
+        };
+        Ok(Entry {
+            sha256,
+            size: size.parse()?,
+            path,
         })
-        .collect()
+    })
+    .collect()
 }
 
 /// Fetch every file of `model` that is missing or fails its checksum, one at a time.
 /// Returns how many were downloaded; `progress` hears each file before it starts.
 pub fn download(model: &str, mut progress: impl FnMut(&str)) -> Result<usize> {
-    let root = root()?;
+    let (root, base) = if model == "tts" {
+        (
+            piper_dir()?,
+            "https://huggingface.co/rhasspy/piper-voices/resolve/main",
+        )
+    } else {
+        (root()?, BASE)
+    };
     let mut fetched = 0;
     for entry in entries(model)? {
         let dest = root.join(entry.path);
@@ -124,7 +135,7 @@ pub fn download(model: &str, mut progress: impl FnMut(&str)) -> Result<usize> {
         }
         progress(entry.path);
         fetch(
-            &format!("{BASE}/{}", entry.path),
+            &format!("{base}/{}", entry.path),
             &dest,
             entry.sha256,
             entry.size,
@@ -132,6 +143,30 @@ pub fn download(model: &str, mut progress: impl FnMut(&str)) -> Result<usize> {
         fetched += 1;
     }
     Ok(fetched)
+}
+
+fn piper_dir() -> Result<PathBuf> {
+    Ok(ocr_dir()?.with_file_name("piper"))
+}
+
+pub(crate) fn piper_model(arabic: bool) -> Option<PathBuf> {
+    let dir = piper_dir().ok()?;
+    let prefix = if arabic { "ar/" } else { "en/" };
+    let mut model = None;
+    for entry in entries("tts")
+        .ok()?
+        .into_iter()
+        .filter(|e| e.path.starts_with(prefix))
+    {
+        let path = dir.join(entry.path);
+        if !verified(&path, entry.sha256, entry.size) {
+            return None;
+        }
+        if entry.path.ends_with(".onnx") {
+            model = Some(path);
+        }
+    }
+    model
 }
 
 fn len(path: &Path) -> u64 {
@@ -364,7 +399,7 @@ mod tests {
 
     #[test]
     fn manifest_lists_whole_models_and_refuses_unpinned_ones() {
-        for (model, files) in [("tiny", 8), ("medium", 8), ("ar", 8)] {
+        for (model, files) in [("tiny", 8), ("medium", 8), ("ar", 8), ("tts", 4)] {
             let entries = entries(model).unwrap();
             assert_eq!(entries.len(), files, "{model}");
             for e in entries {

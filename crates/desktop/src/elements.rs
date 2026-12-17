@@ -56,11 +56,20 @@ pub struct Listed {
 #[derive(Debug, Default)]
 pub struct Elements {
     version: u64,
+    window: Option<u64>,
     shown: Option<u64>,
     items: Vec<Element>,
 }
 
 impl Elements {
+    /// The window the items were read from: ids shown for another window are stale, however alike the two look.
+    pub fn bind(&mut self, window: Option<u64>) {
+        if window != self.window {
+            self.window = window;
+            self.version += 1;
+        }
+    }
+
     /// Call after every rebuild. Identical contents keep the version, so ids survive a refresh.
     pub fn replace(&mut self, items: Vec<Element>) {
         if items != self.items {
@@ -171,6 +180,18 @@ mod tests {
         );
         let typed = m.type_text(7, "hi").unwrap();
         assert!(matches!(&typed[2], InputEvent::Text(t) if t.text == "hi" && !t.sensitive));
+    }
+
+    #[test]
+    fn ids_shown_for_one_window_are_stale_for_an_identical_looking_other() {
+        let mut m = map();
+        m.bind(Some(1));
+        m.list();
+        m.replace(map().items);
+        m.bind(Some(1));
+        assert!(m.click(7).is_ok());
+        m.bind(Some(2));
+        assert_eq!(m.click(7), Err(IdError::Stale));
     }
 
     #[test]

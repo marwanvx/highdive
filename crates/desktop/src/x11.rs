@@ -1,7 +1,6 @@
 //! Local X11 root pixels and Linux evdev keycodes. Dispatch only through the executor.
 use crate::{
     adapters::{Adapter, Button, Capabilities, Capture, Input, InputEvent},
-    capture::filter::{self, ModelFrame, Scene},
     coords::{Layout, ModelPoint, Rect, Stream},
     keymap::{Active, Keymap, Step},
     text::{Clipboard, type_text},
@@ -116,100 +115,6 @@ impl X11 {
         Ok(&self.layout)
     }
 
-    pub fn scene(&mut self) -> io::Result<Scene> {
-        let layout = self.layout()?;
-        if layout.streams().len() != 1 {
-            return Err(Error::new(
-                ErrorKind::Unsupported,
-                "X11 frames need exactly one monitor",
-            ));
-        }
-        let generation = layout.generation();
-        filter::x11::snapshot(&self.conn, generation, self.own_windows()?)
-    }
-
-    async fn masked_scene(&mut self) -> io::Result<Scene> {
-        let mut scene = self.scene()?;
-        let top = self
-            .toplevels()?
-            .into_iter()
-            .find(|t| t.focused)
-            .ok_or_else(|| Error::other("no focused X11 window"))?;
-        // Raw X clients on a bare server may have neither a process property nor an accessible tree.
-        let managed = self
-            .conn
-            .get_property(
-                false,
-                self.root,
-                self.atom(b"_NET_ACTIVE_WINDOW")?,
-                AtomEnum::WINDOW,
-                0,
-                1,
-            )
-            .map_err(Error::other)?
-            .reply()
-            .map_err(Error::other)?
-            .type_
-            != 0;
-        if managed || top.pid.is_some() {
-            tokio::time::timeout(
-                std::time::Duration::from_millis(500),
-                crate::elements::atspi::mask_window(&mut scene, &top),
-            )
-            .await??;
-        }
-        Ok(scene)
-    }
-
-    // A popup can appear and disappear between identical snapshots. Serialize just the
-    // geometry check and root read with other X clients, never an AT-SPI call or await.
-    fn capture_stable(&self, before: &Scene) -> io::Result<Frame> {
-        struct Grab<'a>(&'a RustConnection);
-        impl Drop for Grab<'_> {
-            fn drop(&mut self) {
-                let _ = self.0.ungrab_server();
-                let _ = self.0.flush();
-            }
-        }
-        self.conn
-            .grab_server()
-            .map_err(Error::other)?
-            .check()
-            .map_err(Error::other)?;
-        let _grab = Grab(&self.conn);
-        let mut current =
-            filter::x11::snapshot(&self.conn, before.generation >> 32, self.own_windows()?)?;
-        current.passwords.clone_from(&before.passwords);
-        current.notifications.clone_from(&before.notifications);
-        if current != *before {
-            return Err(Error::other("X11 scene changed before capture"));
-        }
-        self.read_root()
-    }
-
-    pub async fn capture_for_model(
-        &mut self,
-        marks: Vec<(u32, filter::Rect)>,
-    ) -> io::Result<(Scene, ModelFrame)> {
-        let mut before = self.masked_scene().await?;
-        let raw = self.capture_stable(&before)?;
-        let root = before.transform.logical;
-        if i32::from(raw.width) != root.width
-            || i32::from(raw.height) != root.height
-            || self.masked_scene().await? != before
-        {
-            return Err(Error::other("X11 scene changed during capture"));
-        }
-        before.marks = marks;
-        let model = before.filter(&crate::capture::Frame {
-            width: raw.width.into(),
-            height: raw.height.into(),
-            pixels: raw.bgrx.into(),
-            timestamp: std::time::Duration::ZERO,
-        })?;
-        Ok((before, model))
-    }
-
     /// Highdive's own windows (bar, buttons, text box, overlay), which are all titled "Highdive ...",
     /// as root pixels: they never belong in a model frame. Another app's window with that title is
     /// masked too, which only hides more.
@@ -275,6 +180,48 @@ impl X11 {
             .reply()
             .ok()?;
         Some(reply.value)
+    }
+
+    /// Input focus can be a child of the managed client, or an unmanaged Xvfb window.
+    pub fn focused_id(&self) -> io::Result<u64> {
+        let focus = self
+            .conn
+            .get_input_focus()
+            .map_err(Error::other)?
+            .reply()
+            .map_err(Error::other)?
+            .focus;
+        if focus <= 1 || focus == self.root {
+            return Err(Error::other("no focused window"));
+        }
+        let mut id = focus;
+        for _ in 0..64 {
+            let attrs = self
+                .conn
+                .get_window_attributes(id)
+                .map_err(Error::other)?
+                .reply()
+                .map_err(Error::other)?;
+            if attrs.map_state != MapState::VIEWABLE {
+                return Err(Error::other("focused window is hidden"));
+            }
+            let parent = self
+                .conn
+                .query_tree(id)
+                .map_err(Error::other)?
+                .reply()
+                .map_err(Error::other)?
+                .parent;
+            if parent == self.root
+                || self
+                    .text_property(id, AtomEnum::WM_CLASS.into(), AtomEnum::STRING.into())
+                    .is_some_and(|v| !v.is_empty())
+            {
+                return Ok(id.into());
+            }
+            id = parent;
+        }
+        Err(Error::other("cannot resolve focused window"))
     }
 
     /// Managed windows, topmost first, for switching. Needs a window manager that sets
@@ -429,12 +376,6 @@ impl Adapter for X11 {
 impl Capture for X11 {
     type Frame = Frame;
     async fn capture(&mut self) -> io::Result<Frame> {
-        self.read_root()
-    }
-}
-
-impl X11 {
-    fn read_root(&self) -> io::Result<Frame> {
         let GetGeometryReply { width, height, .. } = self.geometry()?;
         let size = (u32::from(width) * u32::from(height))
             .checked_mul(4)

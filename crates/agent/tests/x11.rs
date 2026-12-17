@@ -8,6 +8,9 @@ use x11rb::{
     protocol::{Event, xproto::*},
 };
 
+/// One pointer and one keyboard for the whole binary: the tests move it and read where it is, so they take turns.
+static SERVER: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 fn retry<T, E: std::fmt::Debug>(mut connect: impl FnMut() -> Result<T, E>) -> T {
     for _ in 0..9 {
         if let Ok(v) = connect() {
@@ -21,6 +24,7 @@ fn retry<T, E: std::fmt::Debug>(mut connect: impl FnMut() -> Result<T, E>) -> T 
 #[tokio::test]
 #[ignore = "injects input, run only inside a dedicated xvfb-run"]
 async fn real_click_type_drag_and_scroll_through_the_executor() {
+    let _server = SERVER.lock().await;
     assert_eq!(std::env::var("HIGHDIVE_TEST_XVFB").as_deref(), Ok("1"));
     assert!(
         std::process::Command::new("setxkbmap")
@@ -61,26 +65,17 @@ async fn real_click_type_drag_and_scroll_through_the_executor() {
         .check()
         .unwrap();
 
-    let above = c.generate_id().unwrap();
-    c.create_window(
-        0,
-        above,
-        root,
-        45,
-        35,
-        20,
-        20,
-        0,
-        WindowClass::INPUT_OUTPUT,
-        0,
-        &CreateWindowAux::new()
-            .background_pixel(0xff0000u32)
-            .override_redirect(1),
-    )
-    .unwrap()
-    .check()
-    .unwrap();
-    c.map_window(above).unwrap().check().unwrap();
+    let probe = retry(X11::connect);
+    assert_eq!(probe.focused_id().unwrap(), u64::from(win));
+    c.set_input_focus(InputFocus::NONE, 0u32, 0u32)
+        .unwrap()
+        .check()
+        .unwrap();
+    assert!(probe.focused_id().is_err());
+    c.set_input_focus(InputFocus::PARENT, win, 0u32)
+        .unwrap()
+        .check()
+        .unwrap();
 
     let approvals = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
     let counted = approvals.clone();
@@ -100,11 +95,11 @@ async fn real_click_type_drag_and_scroll_through_the_executor() {
         r
     };
     let shot = run("screenshot", "{}").await.image.unwrap();
-    assert_eq!((shot.width, shot.height), (200, 120));
-    for (i, pixel) in shot.bgr.as_chunks::<3>().0.iter().enumerate() {
-        let covered = (5..25).contains(&(i % 200)) && (5..25).contains(&(i / 200));
-        assert_eq!(*pixel, if covered { [0; 3] } else { [0x56, 0x34, 0x12] });
-    }
+    let root_size = c.setup().roots[screen].width_in_pixels;
+    assert_eq!(shot.width, u32::from(root_size));
+    // The window's own pixel, as the model sees it.
+    let offset = (35 * shot.width as usize + 45) * 3;
+    assert_eq!(shot.bgr[offset..offset + 3], [0x56, 0x34, 0x12]);
 
     run("click", r#"{"at":{"x":100,"y":60}}"#).await;
     run("type_text", r#"{"text":"hi"}"#).await;
@@ -115,7 +110,9 @@ async fn real_click_type_drag_and_scroll_through_the_executor() {
         r#"{"direction":"down","amount":2,"at":{"x":100,"y":60}}"#,
     )
     .await;
-    // Enter with an unknown target asks the trusted prompt (which approves here).
+    // There is no evidence this Enter commits anything.
+    run("clipboard_write", r#"{"text":"ordinary text"}"#).await;
+    assert_eq!(run("clipboard_read", "{}").await.text, "ordinary text");
     run("press_keys", r#"{"keys":["enter"]}"#).await;
     drop(run);
 
@@ -132,26 +129,118 @@ async fn real_click_type_drag_and_scroll_through_the_executor() {
             _ => {}
         }
     }
-    // Model coordinates are now relative to the window at (40, 30).
+    // Window origin is (40, 30): root (100, 60) is window (60, 30).
     assert_eq!(
         buttons,
         [
-            (true, 1, (100, 60)),
-            (false, 1, (100, 60)),
-            (true, 1, (60, 50)),
-            (false, 1, (120, 90)),
-            (true, 5, (100, 60)),
-            (false, 5, (100, 60)),
-            (true, 5, (100, 60)),
-            (false, 5, (100, 60)),
+            (true, 1, (60, 30)),
+            (false, 1, (60, 30)),
+            (true, 1, (20, 20)),
+            (false, 1, (80, 60)),
+            (true, 5, (60, 30)),
+            (false, 5, (60, 30)),
+            (true, 5, (60, 30)),
+            (false, 5, (60, 30)),
         ]
     );
     let keymap = Keymap::from_names("evdev", "pc105", "us", "", "").unwrap();
     assert_eq!(keymap.decode(&keys[..2]), "hi");
-    assert_eq!(keys[4].0, 28, "Enter was sent after approval");
+    assert_eq!(keys[4].0, 28, "Enter was sent");
     assert_eq!(keys[2].0, 29, "Control goes down first");
     assert_eq!(keys[3].0, 30);
     assert_ne!(keys[3].1 & 4, 0, "Control is held for a");
-    // Pointer, text, shortcut and scroll input is reversible; only the Enter asked.
-    assert_eq!(approvals.load(std::sync::atomic::Ordering::SeqCst), 1);
+    // All these actions are ordinary.
+    assert_eq!(approvals.load(std::sync::atomic::Ordering::SeqCst), 0);
+}
+
+/// Pointer positions the server reports while `go` runs, each distinct one once, with when it first showed.
+async fn watched<F: Future>(go: F) -> (F::Output, Vec<(i16, i16)>, std::time::Duration) {
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let seen = {
+        let stop = stop.clone();
+        std::thread::spawn(move || {
+            let (c, screen) = retry(|| x11rb::connect(None));
+            let root = c.setup().roots[screen].root;
+            let mut path: Vec<(i16, i16)> = vec![];
+            while !stop.load(std::sync::atomic::Ordering::SeqCst) {
+                let p = c.query_pointer(root).unwrap().reply().unwrap();
+                if path.last() != Some(&(p.root_x, p.root_y)) {
+                    path.push((p.root_x, p.root_y));
+                }
+                std::thread::sleep(std::time::Duration::from_millis(4));
+            }
+            path
+        })
+    };
+    let began = std::time::Instant::now();
+    let out = go.await;
+    let took = began.elapsed();
+    std::thread::sleep(std::time::Duration::from_millis(30));
+    stop.store(true, std::sync::atomic::Ordering::SeqCst);
+    (out, seen.join().unwrap(), took)
+}
+
+#[tokio::test]
+#[ignore = "injects input, run only inside a dedicated xvfb-run"]
+async fn the_pointer_glides_for_the_configured_time_and_instant_jumps_with_the_same_result() {
+    let _server = SERVER.lock().await;
+    assert_eq!(std::env::var("HIGHDIVE_TEST_XVFB").as_deref(), Ok("1"));
+    let (c, screen) = retry(|| x11rb::connect(None));
+    let root = c.setup().roots[screen].root;
+    let win = c.generate_id().unwrap();
+    c.create_window(
+        0,
+        win,
+        root,
+        40,
+        30,
+        300,
+        200,
+        0,
+        WindowClass::INPUT_OUTPUT,
+        0,
+        &CreateWindowAux::new().background_pixel(0x123456u32),
+    )
+    .unwrap()
+    .check()
+    .unwrap();
+    c.map_window(win).unwrap().check().unwrap();
+    c.set_input_focus(InputFocus::PARENT, win, 0u32)
+        .unwrap()
+        .check()
+        .unwrap();
+    let mut tools = Tools::new(X11Desktop::new(retry(X11::connect)), |_| true);
+    assert!(tools.run("1", parse("screenshot", "{}").unwrap()).await.ok);
+    let go = async |tools: &mut Tools<X11Desktop>, x: u32, y: u32| {
+        let args = format!(r#"{{"at":{{"x":{x},"y":{y}}}}}"#);
+        let r = tools.run("1", parse("move", &args).unwrap()).await;
+        assert!(r.ok, "{}", r.text);
+        r.text
+    };
+
+    // Instant: from a known spot, the pointer is on the target at once, never seen anywhere between.
+    go(&mut tools, 20, 20).await;
+    let (said_instant, path, took) = watched(go(&mut tools, 250, 150)).await;
+    assert_eq!(path.last(), Some(&(250, 150)), "{path:?}");
+    assert!(
+        path.len() <= 2 && took < std::time::Duration::from_millis(150),
+        "{path:?} {took:?}"
+    );
+
+    // Slow-to-watch: the same move takes the configured time and passes through many points on the way.
+    tools.set_glide(std::time::Duration::from_millis(600));
+    let (said_slow, path, took) = watched(go(&mut tools, 20, 20)).await;
+    assert_eq!(path.last(), Some(&(20, 20)), "{path:?}");
+    assert!(
+        took >= std::time::Duration::from_millis(550)
+            && took < std::time::Duration::from_millis(1500),
+        "{took:?}"
+    );
+    assert!(path.len() >= 12, "{} distinct points: {path:?}", path.len());
+    assert!(
+        path.windows(2)
+            .all(|w| w[1].0 <= w[0].0 && w[1].1 <= w[0].1),
+        "a steady line toward the target: {path:?}"
+    );
+    assert_eq!(said_instant, said_slow, "the same result either way");
 }

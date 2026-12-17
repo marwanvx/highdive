@@ -41,6 +41,7 @@ enum Request {
     Listen {},
     Status {},
     Timing {},
+    Capture {},
     Record {
         timeline: Timeline,
     },
@@ -64,6 +65,19 @@ enum Request {
     Say {
         text: String,
     },
+    /// Open a window of the bar: the settings page, or the text box from idle (the type shortcut,
+    /// `highdive type`, `highdive settings`). Nothing happens unless the bar is running.
+    Open {
+        page: Page,
+    },
+}
+
+/// Windows of the bar that can be opened from outside it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Page {
+    Settings,
+    Text,
 }
 
 pub(crate) fn bind(path: &Path) -> io::Result<UnixListener> {
@@ -89,13 +103,17 @@ pub(crate) async fn serve(
     listener: UnixListener,
     jobs: mpsc::UnboundedSender<Job>,
     supervisor: Supervisor,
+    speak: Option<crate::daemon::Speak>,
 ) -> io::Result<()> {
+    let tx = broadcast::channel(64).0;
+    let speech = speak.map(|f| Speech::start(f, tx.clone(), supervisor.clone()));
     let events = Arc::new(VoiceBus {
-        tx: broadcast::channel(16).0,
+        tx,
         sessions: Mutex::new(0),
         supervisor,
         running: AtomicUsize::new(0),
         prompt: Mutex::new(None),
+        speech,
     });
     let history = Arc::new(Mutex::new(History::default()));
     loop {
@@ -142,17 +160,24 @@ async fn handle(
             Ok(Request::Pause {}) => events.halt(true),
             Ok(Request::Ask { request }) => {
                 events
-                    .task(&mut reader, &mut writer, request, &jobs)
+                    .task(&mut reader, &mut writer, request, &jobs, &history)
                     .await?;
                 continue;
             }
             Ok(Request::Say { text }) => match events.route(&text) {
                 Routed::Reply(reply) => reply,
                 Routed::Request => {
-                    events.task(&mut reader, &mut writer, text, &jobs).await?;
+                    events
+                        .task(&mut reader, &mut writer, text, &jobs, &history)
+                        .await?;
                     continue;
                 }
             },
+            Ok(Request::Open { page }) => events.open(page),
+            Ok(Request::Capture {}) => {
+                timing = serde_json::to_string(&crate::capture_stats::summary())? + "\n";
+                &timing
+            }
             Ok(Request::Timing {}) => {
                 let latest = history.lock().unwrap().0.back().cloned();
                 timing = serde_json::to_string(&serde_json::json!({"timeline": latest}))? + "\n";
@@ -176,6 +201,10 @@ const ANSWERED: &str = "{\"answered\":true}\n";
 
 const STALE: &str = "{\"answered\":false}\n";
 
+const OPENED: &str = "{\"opened\":true}\n";
+
+const NOT_OPENED: &str = "{\"opened\":false}\n";
+
 const ACTING: &str = "{\"acting\":true}\n";
 
 const IDLE: &str = "{\"acting\":false}\n";
@@ -187,6 +216,12 @@ async fn exchange(path: &Path, request: Request) -> io::Result<Vec<u8>> {
     line.push(b'\n');
     stream.write_all(&line).await?;
     read_line(&mut BufReader::new(stream)).await
+}
+
+pub(crate) async fn capture_stats(path: &Path) -> io::Result<String> {
+    Ok(serde_json::from_slice(
+        &exchange(path, Request::Capture {}).await?,
+    )?)
 }
 
 pub(crate) async fn probe(path: &Path) -> io::Result<()> {
@@ -213,6 +248,18 @@ pub fn publish(timeline: Timeline) -> io::Result<()> {
 #[serde(tag = "event", rename_all = "lowercase", deny_unknown_fields)]
 pub enum VoiceEvent {
     Listening,
+    Push {
+        down: bool,
+    },
+    Level {
+        percent: u8,
+    },
+    Partial {
+        text: String,
+    },
+    Speaking {
+        active: bool,
+    },
     Heard {
         text: String,
         done: bool,
@@ -238,9 +285,47 @@ pub enum VoiceEvent {
         shapes: Vec<crate::overlay::Shape>,
         seconds: u32,
     },
+    /// Show this window of the bar.
+    Open {
+        page: Page,
+    },
+}
+
+struct Speech {
+    generation: Arc<AtomicUsize>,
+    queue: std::sync::mpsc::Sender<(usize, u64, String)>,
+}
+
+impl Speech {
+    fn start(
+        speak: crate::daemon::Speak,
+        tx: broadcast::Sender<VoiceEvent>,
+        supervisor: Supervisor,
+    ) -> Self {
+        let (queue, rx) = std::sync::mpsc::channel::<(usize, u64, String)>();
+        let generation = Arc::new(AtomicUsize::new(0));
+        let current = generation.clone();
+        std::thread::spawn(move || {
+            for (id, stops, text) in rx {
+                let cancelled =
+                    || current.load(Ordering::SeqCst) != id || supervisor.stops() != stops;
+                if !cancelled() && crate::voice_settings().is_ok_and(|s| s.spoken_replies) {
+                    speak(&text, &cancelled, &|| {
+                        let _ = tx.send(VoiceEvent::Speaking { active: true });
+                    });
+                    let _ = tx.send(VoiceEvent::Speaking { active: false });
+                }
+            }
+        });
+        Self { generation, queue }
+    }
+    fn interrupt(&self) {
+        self.generation.fetch_add(1, Ordering::SeqCst);
+    }
 }
 
 struct VoiceBus {
+    speech: Option<Speech>,
     tx: broadcast::Sender<VoiceEvent>,
     sessions: Mutex<usize>,
     supervisor: Supervisor,
@@ -309,8 +394,20 @@ impl VoiceBus {
         sender.is_some_and(|(_, to)| to.send(Answer { id, yes }).is_ok())
     }
 
+    /// Tell the bar to open a window; the reply says whether a bar was there to hear it.
+    fn open(&self, page: Page) -> &'static str {
+        if self.tx.send(VoiceEvent::Open { page }).is_ok() {
+            OPENED
+        } else {
+            NOT_OPENED
+        }
+    }
+
     /// Stop or pause the running task, if there is one; the reply says whether there was.
     fn halt(&self, pause: bool) -> &'static str {
+        if let Some(s) = &self.speech {
+            s.interrupt();
+        }
         if self.running.load(Ordering::SeqCst) == 0 {
             return IDLE;
         }
@@ -354,7 +451,21 @@ impl VoiceBus {
         writer: &mut (impl AsyncWriteExt + Unpin),
         request: String,
         jobs: &mpsc::UnboundedSender<Job>,
+        history: &Mutex<History>,
     ) -> io::Result<()> {
+        let started = std::time::Instant::now();
+        let speech = self.speech.as_ref().map(|s| {
+            s.interrupt();
+            (
+                s,
+                s.generation.load(Ordering::SeqCst),
+                self.supervisor.stops(),
+            )
+        });
+        let _ = self.tx.send(VoiceEvent::Heard {
+            text: clip(&request),
+            done: false,
+        });
         self.running.fetch_add(1, Ordering::SeqCst);
         let _running = Running(&self.running);
         let (events, mut lines) = mpsc::unbounded_channel();
@@ -398,7 +509,20 @@ impl VoiceBus {
                         open.take();
                     }
                 }
+                if matches!(event, TaskEvent::Risky { .. }) {
+                    // History carries timing only. Labels stay on the transient task stream.
+                    let mut timer = crate::timeline::RequestTimer::new(started);
+                    timer.mark(crate::timeline::Stage::RiskyAction);
+                    history.lock().unwrap().record(timer.finish());
+                }
                 self.show(&event);
+                use crate::task::EndKind::{Asked, Done, Said};
+                if let TaskEvent::End(e) = &event
+                    && matches!(e.kind, Done | Asked | Said)
+                    && let Some((s, id, stops)) = speech
+                {
+                    let _ = s.queue.send((id, stops, clip(&e.text)));
+                }
                 if !matches!(event, TaskEvent::Annotate { .. }) {
                     let mut line = serde_json::to_vec(&event)?;
                     line.push(b'\n');
@@ -440,7 +564,12 @@ impl VoiceBus {
                 });
                 return;
             }
-            TaskEvent::Call { text } => ("working", text.clone()),
+            TaskEvent::Call { text }
+                if text.starts_with("done ") || text.starts_with("ask_user ") =>
+            {
+                return;
+            }
+            TaskEvent::Call { text } | TaskEvent::Risky { text } => ("working", text.clone()),
             TaskEvent::Result { .. } => return,
             TaskEvent::Approve { text, .. } => ("question", format!("Allow? {text}")),
             TaskEvent::End(e) => match (e.kind, e.success) {
@@ -478,8 +607,20 @@ impl VoiceBus {
         while !reader.fill_buf().await?.is_empty() {
             let line = timeout(Duration::from_secs(30), read_line(reader)).await??;
             let event = serde_json::from_slice(&line)?;
-            if !matches!(event, VoiceEvent::Heard { .. } | VoiceEvent::Retry { .. }) {
+            if !matches!(
+                event,
+                VoiceEvent::Heard { .. }
+                    | VoiceEvent::Retry { .. }
+                    | VoiceEvent::Push { .. }
+                    | VoiceEvent::Partial { .. }
+                    | VoiceEvent::Level { percent: 0..=100 }
+            ) {
                 break;
+            }
+            if matches!(event, VoiceEvent::Push { down: true })
+                && let Some(s) = &self.speech
+            {
+                s.interrupt();
             }
             let _ = self.tx.send(event);
         }
@@ -517,6 +658,11 @@ impl VoiceSession {
         check_uid(stream.peer_cred()?.uid())?;
         stream.write_all(b"{\"command\":\"listen\"}\n").await?;
         Ok(Self(stream.into_std()?))
+    }
+
+    pub fn feedback(&mut self, event: VoiceEvent) -> io::Result<()> {
+        use std::io::Write;
+        self.0.write_all(&event.frame()?)
     }
 
     pub fn heard(&mut self, text: String, done: bool) -> io::Result<()> {
@@ -572,6 +718,11 @@ pub async fn halt_at(path: &Path, pause: bool) -> io::Result<bool> {
     };
     let reply = timeout(Duration::from_millis(500), exchange(path, request)).await??;
     Ok(reply == ACTING.as_bytes())
+}
+
+/// Ask the bar to open a window; false when no bar is running to open it.
+pub fn open(page: Page) -> io::Result<bool> {
+    Ok(query(Request::Open { page })? == OPENED.as_bytes())
 }
 
 /// Answer the prompt with this id (the bar's Allow and Deny, the user's spoken yes or no). True when
@@ -752,11 +903,12 @@ mod tests {
     #[tokio::test]
     async fn drawings_reach_the_bar_and_not_the_asking_client() {
         let bus = VoiceBus {
-            tx: broadcast::channel(16).0,
+            tx: broadcast::channel(64).0,
             sessions: Mutex::new(0),
             supervisor: Supervisor::default(),
             running: AtomicUsize::new(0),
             prompt: Mutex::new(None),
+            speech: None,
         };
         let mut bar = bus.tx.subscribe();
         let shapes = vec![crate::overlay::Shape::Highlight {
@@ -786,12 +938,46 @@ mod tests {
 
     fn bus() -> Arc<VoiceBus> {
         Arc::new(VoiceBus {
-            tx: broadcast::channel(16).0,
+            tx: broadcast::channel(64).0,
             sessions: Mutex::new(0),
             supervisor: Supervisor::default(),
             running: AtomicUsize::new(0),
             prompt: Mutex::new(None),
+            speech: None,
         })
+    }
+
+    #[tokio::test]
+    async fn speech_is_interrupted_even_after_the_agent_has_finished() {
+        let mut events = bus();
+        let (queue, _) = std::sync::mpsc::channel();
+        let generation = Arc::new(AtomicUsize::new(0));
+        Arc::get_mut(&mut events).unwrap().speech = Some(Speech {
+            generation: generation.clone(),
+            queue,
+        });
+        let mut bar = events.tx.subscribe();
+        assert_eq!(events.halt(false), IDLE);
+        assert_eq!(generation.load(Ordering::SeqCst), 1);
+        events
+            .read_results(&mut VoiceEvent::Push { down: true }.frame().unwrap().as_slice())
+            .await
+            .unwrap();
+        assert_eq!(generation.load(Ordering::SeqCst), 2);
+        assert!(matches!(
+            bar.recv().await.unwrap(),
+            VoiceEvent::Push { down: true }
+        ));
+        for invalid in [
+            VoiceEvent::Level { percent: 101 },
+            VoiceEvent::Speaking { active: true },
+        ] {
+            events
+                .read_results(&mut invalid.frame().unwrap().as_slice())
+                .await
+                .unwrap();
+            assert!(bar.try_recv().is_err());
+        }
     }
 
     /// Send one typed line through `handle` and read the first line back.
@@ -808,6 +994,39 @@ mod tests {
         writer.write_all(&line).await.unwrap();
         std::mem::forget(writer);
         (read_line(&mut BufReader::new(reader)).await.unwrap(), task)
+    }
+
+    #[tokio::test]
+    async fn opening_a_window_reaches_every_bar_window_and_says_when_no_bar_runs() {
+        let events = bus();
+        let (jobs, _worker) = mpsc::unbounded_channel();
+        let ask = async |page| {
+            let (client, server) = UnixStream::pair().unwrap();
+            tokio::spawn(handle(server, Arc::default(), events.clone(), jobs.clone()));
+            let (reader, mut writer) = client.into_split();
+            let mut line = serde_json::to_vec(&Request::Open { page }).unwrap();
+            line.push(b'\n');
+            writer.write_all(&line).await.unwrap();
+            std::mem::forget(writer);
+            read_line(&mut BufReader::new(reader)).await.unwrap()
+        };
+        // Nobody subscribed: the bar is not running, and the caller is told so.
+        assert_eq!(ask(Page::Text).await, NOT_OPENED.as_bytes());
+        let (mut bar, mut overlay) = (events.tx.subscribe(), events.tx.subscribe());
+        assert_eq!(ask(Page::Settings).await, OPENED.as_bytes());
+        for window in [&mut bar, &mut overlay] {
+            assert!(matches!(
+                window.recv().await.unwrap(),
+                VoiceEvent::Open {
+                    page: Page::Settings
+                }
+            ));
+        }
+        assert_eq!(
+            serde_json::to_string(&VoiceEvent::Open { page: Page::Text }).unwrap(),
+            r#"{"event":"open","page":"text"}"#
+        );
+        assert!(serde_json::from_str::<Request>(r#"{"command":"open","page":"shell"}"#).is_err());
     }
 
     #[tokio::test]

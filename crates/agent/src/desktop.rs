@@ -13,6 +13,12 @@ use highdive_desktop::{
 use std::io;
 
 pub trait Desktop: Send {
+    fn clipboard(
+        &mut self,
+        authorized: Authorized,
+    ) -> impl Future<Output = io::Result<String>> + Send {
+        crate::clipboard::access(authorized)
+    }
     /// Recognize only the requested crop, without changing the model’s coordinate reference.
     fn ocr(&mut self, _area: crate::ocr::Area) -> impl Future<Output = Option<String>> + Send {
         async { None }
@@ -40,9 +46,13 @@ pub trait Desktop: Send {
     /// window moved since that frame, or when the point is outside it.
     fn locate(&mut self, x: f64, y: f64) -> impl Future<Output = io::Result<(f64, f64)>> + Send;
     /// What an input at this global logical point lands on (None: the focused element), from the
-    /// accessibility tree and window manager. Unknown parts stay None, which makes commit-like keys
-    /// ask for confirmation.
+    /// accessibility tree and window manager. Missing window identity blocks all input.
+    /// Missing element metadata still allows ordinary keys in an identified window.
     fn context(&mut self, at: Option<(f64, f64)>) -> impl Future<Output = Context> + Send;
+    /// Only clicks and keyboard input need the accessibility lookup, never glide steps.
+    fn input_context(&mut self, at: Option<(f64, f64)>) -> impl Future<Output = Context> + Send {
+        self.context(at)
+    }
     /// The evdev key that types this character under the keymap in effect now.
     fn key_code(&mut self, c: char) -> io::Result<u32>;
     /// Controls of the focused window in global logical coordinates, for element ids.
@@ -77,6 +87,13 @@ pub trait Desktop: Send {
     /// Take the drawing down; nothing drawn is fine.
     fn clear_annotations(&mut self) -> impl Future<Output = io::Result<()>> + Send {
         async { Ok(()) }
+    }
+    /// Desktop entry handling a URL scheme or file.
+    fn handler(
+        &mut self,
+        target: &highdive_core::action::Open,
+    ) -> impl Future<Output = Option<String>> + Send {
+        crate::open::handler(target)
     }
     /// Start an authorized app, URL, file or folder. The same on every backend, so it has a default.
     fn launch(&mut self, authorized: Authorized) -> impl Future<Output = io::Result<()>> + Send {

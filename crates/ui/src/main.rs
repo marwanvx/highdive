@@ -1,4 +1,6 @@
 #[cfg(target_os = "linux")]
+mod settings;
+#[cfg(target_os = "linux")]
 mod status;
 
 #[cfg(target_os = "linux")]
@@ -22,7 +24,7 @@ fn main() -> std::io::Result<()> {
             }
         })
         .release();
-    for file in ["Bar", "Overlay"] {
+    for file in ["Bar", "Overlay", "SettingsPage"] {
         engine.pin_mut().load(&QUrl::from(
             format!("qrc:/qt/qml/Highdive/{file}.qml").as_str(),
         ));

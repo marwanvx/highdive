@@ -3,7 +3,7 @@
 //! test targets cannot link its Qt bridge. Run only inside a dedicated xvfb-run, never on a live desktop:
 //! they open windows and click.
 #![cfg(target_os = "linux")]
-use highdive_core::{VoiceEvent, overlay::Shape};
+use highdive_core::{Page, VoiceEvent, overlay::Shape};
 use highdive_desktop::{capture::filter::blank, x11::X11};
 use std::{
     io::{BufRead, BufReader, Write},
@@ -31,7 +31,7 @@ struct Ui {
     _runtime: tempfile::TempDir,
     config: tempfile::TempDir,
     daemon: UnixListener,
-    /// The bar's and the overlay's subscriptions: events written here show on both.
+    /// The subscriptions of the bar, the overlay and the settings page: events written here reach all three.
     subscribers: Vec<UnixStream>,
 }
 
@@ -103,9 +103,11 @@ impl Ui {
             .env("XDG_CONFIG_HOME", home.path())
             .env("QT_QUICK_BACKEND", "software")
             .env_remove("WAYLAND_DISPLAY")
+            // The page talks to the keyring on the session bus: never to the owner's.
+            .env_remove("DBUS_SESSION_BUS_ADDRESS")
             .spawn()
             .unwrap();
-        let subscribers = (0..2)
+        let subscribers = (0..3)
             .map(|_| {
                 let (mut stream, _) = accept(&daemon, &mut child);
                 let mut line = String::new();
@@ -125,6 +127,10 @@ impl Ui {
             daemon,
             subscribers,
         }
+    }
+
+    fn config_text(&self) -> String {
+        std::fs::read_to_string(self.config.path().join("highdive/config.toml")).unwrap()
     }
 
     /// A new config.toml, as the agent's `set_subtitle_style` writes it.
@@ -334,24 +340,18 @@ fn subtitles_use_the_configured_style_and_a_change_shows_on_the_next_reply() {
         state: "done".into(),
         text: "Dark mode is on".into(),
     });
-    let bar = until("the bar", || window(&c, root, "Highdive"));
-    let area = geometry(&c, bar);
-    // A 30 px line makes the bar taller than the 52 px default.
-    assert!(area.3 > 52, "bar height {}", area.3);
-    let shot = screen(&c, root, w, h);
-    assert!(
-        count(&shot, w, area, [0xff, 0xe1, 0x4d]) > 60,
-        "yellow text"
-    );
-    assert!(
-        count(&shot, w, area, [0x0b, 0x1f, 0x4d]) > 1000,
-        "navy background"
-    );
-    assert_eq!(
-        count(&shot, w, area, [0xf5, 0xf8, 0xff]),
-        0,
-        "none of the default text colour"
-    );
+    // X11 can map or resize the window before Qt paints the corresponding frame.
+    let height = until("yellow text on navy in a bar taller than 52 px", || {
+        let area = geometry(&c, window(&c, root, "Highdive")?);
+        if area.3 <= 52 {
+            return None;
+        }
+        let shot = screen(&c, root, w, h);
+        (count(&shot, w, area, [0xff, 0xe1, 0x4d]) > 60
+            && count(&shot, w, area, [0x0b, 0x1f, 0x4d]) > 1000
+            && count(&shot, w, area, [0xf5, 0xf8, 0xff]) == 0)
+            .then_some(area.3)
+    });
 
     // The agent changes the style: the next status line brings the new look, no restart.
     ui.set_config(
@@ -361,20 +361,15 @@ fn subtitles_use_the_configured_style_and_a_change_shows_on_the_next_reply() {
         state: "done".into(),
         text: "Bigger now".into(),
     });
-    let bigger = until("a taller bar", || {
-        let g = geometry(&c, window(&c, root, "Highdive")?);
-        (g.3 > area.3).then_some(g)
+    until("white text with no yellow left in a taller bar", || {
+        let area = geometry(&c, window(&c, root, "Highdive")?);
+        if area.3 <= height {
+            return None;
+        }
+        let shot = screen(&c, root, w, h);
+        (count(&shot, w, area, [0xff; 3]) > 100 && count(&shot, w, area, [0xff, 0xe1, 0x4d]) == 0)
+            .then_some(())
     });
-    let shot = screen(&c, root, w, h);
-    assert!(
-        count(&shot, w, bigger, [0xff, 0xff, 0xff]) > 100,
-        "white text"
-    );
-    assert_eq!(
-        count(&shot, w, bigger, [0xff, 0xe1, 0x4d]),
-        0,
-        "no yellow left"
-    );
 }
 
 fn click(c: &RustConnection, root: Window, x: i16, y: i16) {
@@ -489,4 +484,236 @@ fn the_text_box_takes_typed_requests_and_escape_closes_it_without_sending() {
     std::thread::sleep(Duration::from_millis(300));
     ui.daemon.set_nonblocking(true).unwrap();
     assert!(ui.daemon.accept().is_err(), "nothing was sent");
+}
+
+const TAB: u32 = 0xff09;
+
+/// Open the settings page the way `highdive settings` does and focus it: with no window manager the
+/// pointer decides who gets keys.
+fn open_settings(ui: &mut Ui, c: &RustConnection, root: Window) -> Window {
+    ui.send(&VoiceEvent::Open {
+        page: Page::Settings,
+    });
+    let page = until("the settings page", || window(c, root, "Highdive settings"));
+    let g = geometry(c, page);
+    // An empty spot of the page: the title row.
+    click(c, root, g.0 + g.2 as i16 - 20, g.1 + 40);
+    page
+}
+
+#[test]
+#[ignore = "opens windows, run only inside a dedicated xvfb-run"]
+fn the_settings_page_saves_choices_by_keyboard_keeps_comments_and_refuses_unreadable_subtitles() {
+    let mut ui = Ui::start(
+        "# my setup\nlanguage = 'ar' # always Arabic\nsubtitle_color = '#ffffff'\nsubtitle_background = '#000000'\n",
+    );
+    let (c, root, w, h) = connect();
+    let page = open_settings(&mut ui, &c, root);
+    // Tab walks the pills in page order (engine 5, speed 2, sharing 2, then pointer speed: instant, fast,
+    // normal, slow); Space picks the one that has the focus.
+    for _ in 0..13 {
+        type_keys(&c, &[TAB]);
+    }
+    type_keys(&c, &text_keys(" "));
+    until("the pointer speed in config.toml", || {
+        ui.config_text()
+            .contains("pointer_speed = \"slow\"")
+            .then_some(())
+    });
+    let saved = ui.config_text();
+    assert!(
+        saved.contains("# my setup\n") && saved.contains("language = 'ar' # always Arabic\n"),
+        "the user's comments and layout stay:\n{saved}"
+    );
+
+    // The page shows what was saved: the chosen pill is the highlighted one.
+    let g = geometry(&c, page);
+    let shot = screen(&c, root, w, h);
+    assert!(
+        count(&shot, w, g, [0x2d, 0x4a, 0x6e]) > 2000,
+        "chosen pills are drawn selected"
+    );
+
+    // Approvals follow Teach me. Pick Full access with the keyboard.
+    for _ in 13..26 {
+        type_keys(&c, &[TAB]);
+    }
+    type_keys(&c, &[RETURN]);
+    until("full access in config.toml", || {
+        ui.config_text()
+            .contains(r#"approvals = "never""#)
+            .then_some(())
+    });
+    let saved = ui.config_text();
+
+    // Background white under white text cannot be read: refused, nothing is written, the page says why.
+    // (pointer 13, talking 14-15, language 16-18, model 19-22, teach 23-24, approvals 25-26, cap 27, colours 28-37, then
+    // backgrounds from 38: white is the first.)
+    for _ in 26..38 {
+        type_keys(&c, &[TAB]);
+    }
+    type_keys(&c, &text_keys(" "));
+    until("the refusal on the page", || {
+        let shot = screen(&c, root, w, h);
+        (count(&shot, w, g, [0xff, 0x8a, 0x8a]) > 30).then_some(())
+    });
+    assert_eq!(ui.config_text(), saved, "an unreadable pair writes nothing");
+
+    // Bigger (after the 20 swatches and Smaller) is a valid change: 17 px becomes 19.
+    for _ in 0..11 {
+        type_keys(&c, &[TAB]);
+    }
+    type_keys(&c, &[RETURN]);
+    until("the new size", || {
+        ui.config_text()
+            .contains("subtitle_size = 19")
+            .then_some(())
+    });
+    assert!(
+        ui.config_text()
+            .contains("language = 'ar' # always Arabic\n")
+    );
+
+    // Escape closes the page without ending the app.
+    type_keys(&c, &[ESCAPE]);
+    until("the page to close", || {
+        window(&c, root, "Highdive settings")
+            .is_none()
+            .then_some(())
+    });
+    assert!(
+        ui.child.try_wait().unwrap().is_none(),
+        "the bar is still running"
+    );
+    ui.send(&VoiceEvent::Open {
+        page: Page::Settings,
+    });
+    until("the page again", || window(&c, root, "Highdive settings"));
+}
+
+#[test]
+#[ignore = "opens windows, run only inside a dedicated xvfb-run"]
+fn an_api_key_never_reaches_config_toml_even_when_the_keyring_is_missing() {
+    let mut ui = Ui::start("engine = 'claude'\n");
+    let (c, root, w, h) = connect();
+    let page = open_settings(&mut ui, &c, root);
+    let before = ui.config_text();
+    // Engine pills 1-5, then the key field (6) and Save (7).
+    for _ in 0..6 {
+        type_keys(&c, &[TAB]);
+    }
+    type_keys(&c, &text_keys("sk-ant-secret-123"));
+    type_keys(&c, &[TAB]);
+    type_keys(&c, &[RETURN]);
+    // No Secret Service is on this bus: the page says so, and the key is nowhere on disk.
+    let g = geometry(&c, page);
+    until("the keyring complaint", || {
+        let shot = screen(&c, root, w, h);
+        (count(&shot, w, g, [0xff, 0x8a, 0x8a]) > 30).then_some(())
+    });
+    assert_eq!(ui.config_text(), before);
+    assert!(!ui.config_text().contains("sk-ant"));
+}
+
+#[test]
+#[ignore = "opens windows, run only inside a dedicated xvfb-run"]
+fn the_type_shortcut_opens_the_text_box_from_idle() {
+    let mut ui = Ui::start("");
+    let (c, root, _, _) = connect();
+    assert!(
+        window(&c, root, "Highdive").is_none(),
+        "nothing shows when idle"
+    );
+    ui.send(&VoiceEvent::Open { page: Page::Text });
+    let input = until("the text box", || window(&c, root, "Highdive input"));
+    let g = geometry(&c, input);
+    click(&c, root, g.0 + 100, g.1 + 20);
+    type_keys(&c, &text_keys("open settings"));
+    type_keys(&c, &[RETURN]);
+    assert_eq!(said(&mut ui), r#"{"command":"say","text":"open settings"}"#);
+    until("the box to close", || {
+        window(&c, root, "Highdive input").is_none().then_some(())
+    });
+}
+
+#[test]
+#[ignore = "opens windows, run only inside a dedicated xvfb-run"]
+fn conversation_panel_tracks_voice_and_reply() {
+    let mut ui = Ui::start("");
+    let (c, root, _, _) = connect();
+    ui.send(&VoiceEvent::Listening);
+    let bar = until("idle bar", || window(&c, root, "Highdive"));
+    let painted_from = |rgb: [u8; 3], offset: usize| {
+        let start = Instant::now();
+        loop {
+            let g = geometry(&c, bar);
+            let image = c
+                .get_image(
+                    ImageFormat::Z_PIXMAP,
+                    bar,
+                    0,
+                    0,
+                    g.2.min(160),
+                    g.3.min(32),
+                    !0,
+                )
+                .unwrap()
+                .reply()
+                .unwrap();
+            if image
+                .data
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .enumerate()
+                .any(|(i, p)| {
+                    i % usize::from(g.2.min(160)) >= offset && near([p[2], p[1], p[0]], rgb)
+                })
+            {
+                return g.3;
+            }
+            assert!(start.elapsed() < Duration::from_secs(3), "missing {rgb:?}");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    };
+    let painted = |rgb| painted_from(rgb, 0);
+    painted([126, 191, 255]);
+    let start = Instant::now();
+    ui.send(&VoiceEvent::Push { down: true });
+    let listening = painted([99, 230, 190]);
+    let elapsed = start.elapsed();
+    eprintln!("push event to Listening pixels {elapsed:?}");
+    assert!(elapsed < Duration::from_millis(100));
+    ui.send(&VoiceEvent::Level { percent: 70 });
+    painted_from([99, 230, 190], 50);
+    ui.send(&VoiceEvent::Partial {
+        text: "سامع".into(),
+    });
+    until("partial transcript", || {
+        (geometry(&c, bar).3 > listening).then_some(())
+    });
+    ui.send(&VoiceEvent::Push { down: false });
+    painted([255, 212, 133]);
+    ui.send(&VoiceEvent::Heard {
+        text: "سامعني؟".into(),
+        done: false,
+    });
+    ui.send(&VoiceEvent::Status {
+        state: "working".into(),
+        text: "screenshot".into(),
+    });
+    let acting = painted([255, 157, 122]);
+    ui.send(&VoiceEvent::Status {
+        state: "done".into(),
+        text: "أيوه، سامعك.".into(),
+    });
+    ui.send(&VoiceEvent::Speaking { active: true });
+    assert!(painted([201, 167, 255]) > acting);
+    ui.send(&VoiceEvent::Speaking { active: false });
+    painted([126, 191, 255]);
+    ui.send(&VoiceEvent::Push { down: true });
+    assert!(
+        painted([99, 230, 190]) > listening,
+        "prior turn remains visible"
+    );
 }

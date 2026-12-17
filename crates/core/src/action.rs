@@ -95,15 +95,17 @@ pub enum Open {
 }
 
 impl Open {
-    /// Only the web, mail, apps, folders and plain files are undoable inside a task the user asked for.
+    /// Local file URLs have already been resolved to a file, program or folder.
     fn asks(&self) -> bool {
         match self {
             Open::Program(_) => true,
             Open::Url(u) => {
                 let u = u.to_lowercase();
-                !["http://", "https://", "mailto:"]
-                    .iter()
-                    .any(|s| u.starts_with(s))
+                matches!(
+                    u.split_once(':').map(|(scheme, _)| scheme),
+                    Some("apt" | "apt+http" | "snap" | "appstream" | "market" | "file")
+                ) || u.starts_with("steam://run/")
+                    || u.starts_with("steam://install/")
             }
             _ => false,
         }
@@ -144,6 +146,8 @@ pub enum Display {
 pub enum Effect {
     /// Read the screen. Nothing changes, but a paused or out-of-scope task still cannot look.
     Observe,
+    ClipboardRead,
+    ClipboardWrite(Text),
     Input(InputEvent),
     Scroll(Scroll),
     Commit {
@@ -181,7 +185,11 @@ impl Action {
     /// Risk follows the normalized effect and what it lands on. Callers cannot downgrade it.
     pub fn risk_in(&self, context: &Context) -> Risk {
         match &self.effect {
-            Effect::Observe | Effect::Scroll(_) => Risk::Reversible,
+            Effect::ClipboardWrite(text) if text.sensitive => Risk::Forbidden,
+            Effect::ClipboardRead
+            | Effect::ClipboardWrite(_)
+            | Effect::Observe
+            | Effect::Scroll(_) => Risk::Reversible,
             Effect::Input(event) => risk::input_risk(event, context),
             Effect::Commit { .. } => Risk::Irreversible,
             Effect::Credentials | Effect::Payment => Risk::Manual,
@@ -229,6 +237,7 @@ impl Preview {
 }
 
 pub enum Blocked {
+    UnknownFocus,
     Confirm(Preview),
     Deny,
     HandBack,
@@ -289,7 +298,10 @@ impl Executor {
                 InputEvent::Chord(_) | InputEvent::Text(_) => self.target == Target::Focused,
                 _ => self.target == Target::Pointer,
             },
-            (Effect::Observe, Effect::Observe) => true,
+            (Effect::Observe, Effect::Observe) | (Effect::ClipboardRead, Effect::ClipboardRead) => {
+                true
+            }
+            (Effect::ClipboardWrite(a), Effect::ClipboardWrite(b)) => a == b,
             (Effect::Scroll(a), Effect::Scroll(b)) => a == b,
             (Effect::Open(a), Effect::Open(b)) => a == b,
             (Effect::Control(a), Effect::Control(b)) => a == b,
@@ -336,8 +348,16 @@ impl Executor {
         }
         // Every attempt consumes any previous approval, even on dispatch failure.
         let prior = std::mem::replace(&mut self.state, State::Ready);
-        if self.teach_me && !matches!(action.effect, Effect::Observe | Effect::Display(_)) {
+        if self.teach_me
+            && !matches!(
+                action.effect,
+                Effect::Observe | Effect::ClipboardRead | Effect::Display(_)
+            )
+        {
             return Err(Blocked::Deny);
+        }
+        if matches!(action.effect, Effect::Input(_)) && context.window.is_none() {
+            return Err(Blocked::UnknownFocus);
         }
         match action.risk_in(&context) {
             Risk::Manual => {
@@ -351,6 +371,10 @@ impl Executor {
                 let preview = Arc::new(Request { action, context });
                 self.state = State::Pending(preview.clone());
                 return Err(Blocked::Confirm(Preview(preview)));
+            }
+            // Losing the label during review cannot turn an approved commit into an ordinary click.
+            Risk::Reversible if matches!(&prior, State::Approved(a) if a.context != context) => {
+                return Err(Blocked::Deny);
             }
             Risk::Reversible | Risk::Irreversible => {}
         }

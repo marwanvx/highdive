@@ -1,10 +1,15 @@
 //! AT-SPI queries for a window already matched to trusted desktop geometry.
-use super::{Rect, Scene, uncertain};
-use std::{collections::HashMap, io};
+use super::{Rect, Scene, denied, reason};
+use crate::elements::{Toplevel, atspi};
+use highdive_core::capture_stats::record;
+use std::{collections::HashMap, io, time::Duration};
 use zbus::{Connection, OwnedObjectPath};
 
 const PASSWORD_TEXT: u32 = 40;
 const NOTIFICATION: u32 = 101;
+/// A big Chrome page can take ~100 ms to scan for a role it does not contain.
+const BUDGET: Duration = Duration::from_millis(400);
+const MAX_NODES: usize = 2000;
 
 #[derive(Clone, Copy)]
 pub enum Coordinates {
@@ -15,18 +20,45 @@ pub enum Coordinates {
 impl Coordinates {
     fn global(self, (x, y, width, height): (i32, i32, i32, i32)) -> io::Result<Rect> {
         if x == i32::MIN || y == i32::MIN || width <= 0 || height <= 0 {
-            return Err(uncertain());
+            return Err(denied("mask_bounds"));
         }
         let (dx, dy) = match self {
             Self::Screen => (0, 0),
             Self::Window { client_x, client_y } => (client_x, client_y),
         };
         Ok(Rect {
-            x: x.checked_add(dx).ok_or_else(uncertain)?,
-            y: y.checked_add(dy).ok_or_else(uncertain)?,
+            x: x.checked_add(dx).ok_or_else(|| denied("mask_x"))?,
+            y: y.checked_add(dy).ok_or_else(|| denied("mask_y"))?,
             width,
             height,
         })
+    }
+}
+
+/// Masks for the focused window `top`: its visible password fields and notifications.
+/// An application that exposes no accessibility tree, a window that cannot be matched or a scan
+/// that does not finish shows no field we know of, so nothing is masked (counted as
+/// `mask_unknown`). A field that is found and cannot be masked blocks the frame.
+pub async fn protect(scene: &mut Scene, bus: &Connection, top: &Toplevel) -> io::Result<()> {
+    let found = match atspi::windows(bus).await {
+        Ok(windows) => atspi::find(&windows, top).map(|(app, path, (client_x, client_y))| {
+            (app.to_owned(), path.to_owned(), client_x, client_y)
+        }),
+        Err(_) => None,
+    };
+    let Some((app, path, client_x, client_y)) = found else {
+        record("mask_unknown", Duration::ZERO);
+        return Ok(());
+    };
+    let space = Coordinates::Window { client_x, client_y };
+    match add_masks(scene, bus, &app, &path, space).await {
+        // GTK4 and Qt have no Collection: walk the tree instead.
+        Err(e) if reason(&e) == "mask_collection" => walk(scene, bus, &app, &path, space).await,
+        Err(e) if reason(&e) == "mask_timeout" => {
+            record("mask_unknown", Duration::ZERO);
+            Ok(())
+        }
+        other => other,
     }
 }
 
@@ -39,9 +71,9 @@ pub async fn add_masks(
     window: &str,
     space: Coordinates,
 ) -> io::Result<()> {
-    tokio::time::timeout(super::super::MAX_AGE, query(scene, bus, app, window, space))
+    tokio::time::timeout(BUDGET, query(scene, bus, app, window, space))
         .await
-        .map_err(|_| uncertain())?
+        .map_err(|_| denied("mask_timeout"))?
 }
 
 async fn query(
@@ -59,7 +91,7 @@ async fn query(
         roles[(role / 32) as usize] |= 1 << (role % 32);
     }
     let rule = (
-        vec![crate::elements::atspi::SHOWING_AND_VISIBLE as i32, 0],
+        vec![atspi::SHOWING_AND_VISIBLE as i32, 0],
         ALL,
         HashMap::<String, String>::new(),
         ALL,
@@ -69,7 +101,7 @@ async fn query(
         ALL,
         false,
     );
-    let matches: Vec<(String, OwnedObjectPath)> = match bus
+    let matches: Vec<(String, OwnedObjectPath)> = bus
         .call_method(
             Some(app),
             window,
@@ -78,25 +110,16 @@ async fn query(
             &(rule, 1u32, LIMIT, true),
         )
         .await
-    {
-        Ok(reply) => reply.body().deserialize().map_err(|_| uncertain())?,
-        Err(zbus::Error::FDO(e))
-            if matches!(
-                *e,
-                zbus::fdo::Error::UnknownMethod(_) | zbus::fdo::Error::UnknownInterface(_)
-            ) =>
-        {
-            crate::elements::atspi::mask_paths(bus, app, window, &[PASSWORD_TEXT, NOTIFICATION])
-                .await?
-        }
-        Err(_) => return Err(uncertain()),
-    };
+        .map_err(|_| denied("mask_collection"))?
+        .body()
+        .deserialize()
+        .map_err(|_| denied("mask_decode"))?;
     if matches.len() >= LIMIT as usize {
-        return Err(uncertain());
+        return Err(denied("mask_limit"));
     }
     for (name, path) in matches {
         if name != app {
-            return Err(uncertain());
+            return Err(denied("mask_foreign"));
         }
         let role: u32 = bus
             .call_method(
@@ -107,30 +130,81 @@ async fn query(
                 &(),
             )
             .await
-            .map_err(|_| uncertain())?
+            .map_err(|_| denied("mask_role"))?
             .body()
             .deserialize()
-            .map_err(|_| uncertain())?;
-        let coordinates = u32::from(matches!(space, Coordinates::Window { .. }));
-        let bounds = bus
-            .call_method(
-                Some(app),
-                path.as_str(),
-                Some("org.a11y.atspi.Component"),
-                "GetExtents",
-                &(coordinates,),
-            )
-            .await
-            .map_err(|_| uncertain())?
-            .body()
-            .deserialize()
-            .map_err(|_| uncertain())?;
-        let rect = space.global(bounds)?;
-        match role {
-            PASSWORD_TEXT => scene.passwords.push(rect),
-            NOTIFICATION => scene.notifications.push(rect),
-            _ => return Err(uncertain()),
+            .map_err(|_| denied("mask_role_decode"))?;
+        mask(scene, bus, app, path.as_str(), role, space).await?;
+    }
+    Ok(())
+}
+
+async fn mask(
+    scene: &mut Scene,
+    bus: &Connection,
+    app: &str,
+    path: &str,
+    role: u32,
+    space: Coordinates,
+) -> io::Result<()> {
+    let coordinates = u32::from(matches!(space, Coordinates::Window { .. }));
+    let bounds = bus
+        .call_method(
+            Some(app),
+            path,
+            Some("org.a11y.atspi.Component"),
+            "GetExtents",
+            &(coordinates,),
+        )
+        .await
+        .map_err(|_| denied("mask_extent"))?
+        .body()
+        .deserialize()
+        .map_err(|_| denied("mask_extent_decode"))?;
+    let rect = space.global(bounds)?;
+    match role {
+        PASSWORD_TEXT => scene.passwords.push(rect),
+        NOTIFICATION => scene.notifications.push(rect),
+        _ => return Err(denied("mask_unexpected")),
+    }
+    Ok(())
+}
+
+/// Level by level from the window, for toolkits without Collection. Hidden subtrees are skipped.
+/// Running out of nodes or time ends the walk with what it found: an unfinished walk knows of no
+/// further field.
+async fn walk(
+    scene: &mut Scene,
+    bus: &Connection,
+    app: &str,
+    window: &str,
+    space: Coordinates,
+) -> io::Result<()> {
+    let deadline = tokio::time::Instant::now() + BUDGET;
+    let (mut level, mut seen) = (vec![window.to_owned()], 0);
+    while !level.is_empty() {
+        seen += level.len();
+        let step = futures_util::future::join_all(level.iter().map(|p| atspi::node(bus, app, p)));
+        let Ok(nodes) = tokio::time::timeout_at(deadline, step).await else {
+            record("mask_unknown", Duration::ZERO);
+            return Ok(());
+        };
+        let mut next = vec![];
+        for (path, node) in level.into_iter().zip(nodes) {
+            let Ok(node) = node else { continue };
+            if !node.shown {
+                continue;
+            }
+            if matches!(node.role, PASSWORD_TEXT | NOTIFICATION) {
+                mask(scene, bus, app, &path, node.role, space).await?;
+            }
+            next.extend(node.children);
         }
+        if seen + next.len() > MAX_NODES {
+            record("mask_unknown", Duration::ZERO);
+            return Ok(());
+        }
+        level = next;
     }
     Ok(())
 }
@@ -236,6 +310,7 @@ mod fake_bus {
         };
         Scene {
             generation: 1,
+            window: 1,
             transform: Transform {
                 logical: r,
                 rotation: Rotation::Upright,
@@ -285,6 +360,96 @@ mod fake_bus {
                 height: 3
             }]
         );
+    }
+
+    /// A toolkit with no Collection: the window has one child that is a password field.
+    struct Node(u32, Vec<&'static str>);
+    #[interface(name = "org.a11y.atspi.Accessible")]
+    impl Node {
+        fn get_role(&self) -> u32 {
+            self.0
+        }
+        fn get_state(&self) -> Vec<u32> {
+            vec![atspi::SHOWING_AND_VISIBLE, 0]
+        }
+        fn get_children(&self) -> Vec<(String, OwnedObjectPath)> {
+            self.1
+                .iter()
+                .map(|p| (APP.to_owned(), OwnedObjectPath::try_from(*p).unwrap()))
+                .collect()
+        }
+    }
+
+    async fn tree(extents: Extent) -> Connection {
+        let (a, b) = UnixStream::pair().unwrap();
+        let server = Builder::unix_stream(a)
+            .p2p()
+            .server(zbus::Guid::generate())
+            .serve_at(WINDOW, Node(23, vec!["/pw"]))
+            .serve_at("/pw", Node(PASSWORD_TEXT, vec![]))
+            .serve_at("/pw", Extents(extents));
+        let (server, client) = tokio::join!(server.build(), Builder::unix_stream(b).p2p().build());
+        std::mem::forget(server.unwrap());
+        client.unwrap()
+    }
+
+    #[tokio::test]
+    async fn without_collection_the_tree_is_walked_and_a_found_field_must_be_maskable() {
+        let mut scene = empty();
+        let bus = tree((5, 6, 7, 8)).await;
+        assert_eq!(
+            add_masks(&mut scene, &bus, APP, WINDOW, WIN)
+                .await
+                .map_err(|e| reason(&e)),
+            Err("mask_collection")
+        );
+        walk(&mut scene, &bus, APP, WINDOW, WIN).await.unwrap();
+        assert_eq!(scene.passwords.len(), 1);
+        // The field is found but its extent is unusable: the frame is refused, not shared unmasked.
+        let mut scene = empty();
+        let bus = tree((i32::MIN, 0, 1, 1)).await;
+        let err = walk(&mut scene, &bus, APP, WINDOW, WIN).await.unwrap_err();
+        assert_eq!(reason(&err), "mask_bounds");
+    }
+
+    #[tokio::test]
+    async fn sentinel_password_pixels_never_reach_the_model_frame() {
+        use super::super::ModelFrame;
+        use crate::capture::Frame;
+        let bus = bus(vec!["/pw"], APP, &[("/pw", PASSWORD_TEXT, (2, 2, 4, 3))]).await;
+        let mut scene = empty();
+        scene.focused = Rect {
+            x: 0,
+            y: 0,
+            width: 10,
+            height: 10,
+        };
+        add_masks(
+            &mut scene,
+            &bus,
+            APP,
+            WINDOW,
+            Coordinates::Window {
+                client_x: 0,
+                client_y: 0,
+            },
+        )
+        .await
+        .unwrap();
+        let raw = Frame {
+            width: 10,
+            height: 10,
+            pixels: [0xAB, 0xAB, 0xAB, 255].repeat(100).into(),
+            timestamp: std::time::Duration::ZERO,
+        };
+        let ModelFrame { bgr, .. } = scene.filter(&raw).unwrap();
+        let masked = |x: usize, y: usize| (2..6).contains(&x) && (2..5).contains(&y);
+        for y in 0..10 {
+            for x in 0..10 {
+                let px = &bgr[(y * 10 + x) * 3..][..3];
+                assert_eq!(px == [0xAB; 3], !masked(x, y), "pixel {x},{y}");
+            }
+        }
     }
 
     #[tokio::test]

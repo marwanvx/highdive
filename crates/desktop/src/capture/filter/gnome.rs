@@ -1,7 +1,7 @@
 //! GNOME Wayland geometry from the Highdive Shell extension (`gnome-extension/`).
 //! GNOME refuses `org.gnome.Shell.Introspect.GetWindows` to normal clients, so the
 //! extension answers only the process that owns [`BUS_NAME`]; [`Shell::connect`] takes it.
-use super::{Rect, Scene, Transform, uncertain};
+use super::{Rect, Scene, Transform, denied};
 use crate::{elements::Toplevel, windows};
 use futures_util::{Stream, StreamExt};
 use std::io;
@@ -96,15 +96,48 @@ impl Shell {
         self.0
             .call_method(Some("org.gnome.Shell"), PATH, Some(IFACE), "Snapshot", &())
             .await
-            .map_err(|_| uncertain())?
+            .map_err(|e| match &e {
+                _ if unknown_method(&e) => denied("snapshot_method"),
+                zbus::Error::MethodError(name, ..)
+                    if name.as_str() == "org.freedesktop.DBus.Error.AccessDenied" =>
+                {
+                    denied("snapshot_denied")
+                }
+                zbus::Error::MethodError(name, ..)
+                    if matches!(
+                        name.as_str(),
+                        "org.freedesktop.DBus.Error.ServiceUnknown"
+                            | "org.freedesktop.DBus.Error.UnknownObject"
+                    ) =>
+                {
+                    denied("snapshot_unavailable")
+                }
+                _ => denied("snapshot"),
+            })?
             .body()
             .deserialize()
-            .map_err(|_| uncertain())
+            .map_err(|_| denied("decode"))
     }
 
     /// `transform` comes from the portal stream; `overlays` are Highdive's own rectangles.
     pub async fn snapshot(&self, transform: Transform, overlays: Vec<Rect>) -> io::Result<Scene> {
+        self.focused(transform, overlays)
+            .await
+            .map(|(scene, _)| scene)
+    }
+
+    /// The scene and the window system's record of its focused window, for the accessibility masks.
+    pub async fn focused(
+        &self,
+        transform: Transform,
+        overlays: Vec<Rect>,
+    ) -> io::Result<(Scene, Toplevel)> {
         scene(self.reply().await?, transform, overlays)
+    }
+
+    /// Apply the same isolation checks to input as to a frame.
+    pub async fn focused_id(&self, transform: Transform) -> io::Result<u64> {
+        scene(self.reply().await?, transform, vec![]).map(|(scene, _)| scene.window)
     }
 
     /// Draw the shapes above all windows for `seconds`, replacing an earlier drawing. Needs extension version 4.
@@ -139,12 +172,12 @@ impl Shell {
             Ok(reply) => Ok(reply
                 .body()
                 .deserialize::<Vec<Box4>>()
-                .map_err(|_| uncertain())?
+                .map_err(|_| denied("overlay_decode"))?
                 .into_iter()
                 .map(rect)
                 .collect()),
             Err(e) if unknown_method(&e) => Ok(vec![]),
-            Err(_) => Err(uncertain()),
+            Err(_) => Err(denied("overlay_snapshot")),
         }
     }
 
@@ -205,33 +238,48 @@ fn rect((x, y, width, height): Box4) -> Rect {
     }
 }
 
-fn scene(reply: Reply, transform: Transform, overlays: Vec<Rect>) -> io::Result<Scene> {
+fn scene(reply: Reply, transform: Transform, overlays: Vec<Rect>) -> io::Result<(Scene, Toplevel)> {
     let (generation, overview, banners, monitors, windows) = reply;
     let on_stream = monitors
         .iter()
         .any(|&(x, y, w, h, _)| rect((x, y, w, h)) == transform.logical);
     let mut focused = windows.iter().enumerate().filter(|(_, w)| w.6);
     let (Some((top, win)), None) = (focused.next(), focused.next()) else {
-        return Err(uncertain());
+        return Err(denied("focus_count"));
     };
     // Translucent windows would show what lies below them; per-pixel alpha is not reported.
-    if overview || !on_stream || win.7 != u8::MAX {
-        return Err(uncertain());
+    if !on_stream {
+        return Err(denied("monitor"));
     }
-    Ok(Scene {
-        generation,
-        transform,
-        focused: rect(win.2),
-        overlays,
-        notifications: banners.into_iter().map(rect).collect(),
-        passwords: vec![],
-        marks: vec![],
-        occluders: windows[top + 1..]
-            .iter()
-            .map(|w| rect(w.4))
-            .filter(|r| r.width > 0 && r.height > 0)
-            .collect(),
-    })
+    if win.7 != u8::MAX {
+        return Err(denied("opacity"));
+    }
+    if overview {
+        return Err(denied("overview"));
+    }
+    Ok((
+        Scene {
+            generation,
+            window: win.0,
+            transform,
+            focused: rect(win.2),
+            overlays,
+            notifications: banners.into_iter().map(rect).collect(),
+            passwords: vec![],
+            marks: vec![],
+            occluders: windows[top + 1..]
+                .iter()
+                .map(|w| rect(w.4))
+                .filter(|r| r.width > 0 && r.height > 0)
+                .collect(),
+        },
+        Toplevel {
+            pid: Some(win.1),
+            frame: rect(win.2),
+            client: rect(win.3),
+            focused: true,
+        },
+    ))
 }
 
 #[cfg(test)]
@@ -382,8 +430,24 @@ mod tests {
         let mut r = reply();
         r.3 = vec![(0, 0, 1920, 1080, 1.0)];
         bad.push(r);
-        for r in bad {
-            assert!(client(r).await.snapshot(transform(), vec![]).await.is_err());
+        for (r, code) in bad.into_iter().zip([
+            "focus_count",
+            "focus_count",
+            "overview",
+            "opacity",
+            "monitor",
+        ]) {
+            let shell = client(r).await;
+            assert_eq!(
+                shell
+                    .snapshot(transform(), vec![])
+                    .await
+                    .err()
+                    .unwrap()
+                    .to_string(),
+                code
+            );
+            assert!(shell.focused_id(transform()).await.is_err());
         }
         // The extension is not installed or denied us: nothing answers at that path.
         let (a, b) = UnixStream::pair().unwrap();
@@ -393,17 +457,15 @@ mod tests {
             .serve_at("/elsewhere", Fake(reply(), 3));
         let (server, c) = tokio::join!(server.build(), Builder::unix_stream(b).p2p().build());
         std::mem::forget(server.unwrap());
-        assert!(
-            Shell(c.unwrap())
-                .snapshot(transform(), vec![])
-                .await
-                .is_err()
-        );
+        let shell = Shell(c.unwrap());
+        assert!(shell.snapshot(transform(), vec![]).await.is_err());
+        assert!(shell.focused_id(transform()).await.is_err());
     }
 
     #[tokio::test]
     async fn windows_are_listed_and_only_a_listed_one_activates() {
         let shell = client(reply()).await;
+        assert_eq!(shell.focused_id(transform()).await.unwrap(), 2);
         let listed = shell.windows().await.unwrap();
         assert_eq!(
             listed,
@@ -415,6 +477,34 @@ mod tests {
         );
         shell.activate(5).await.unwrap();
         assert!(shell.activate(6).await.is_err());
+    }
+
+    struct Malformed;
+    #[interface(name = "io.github.marwanvx.Highdive.Windows1")]
+    impl Malformed {
+        fn snapshot(&self) -> String {
+            "private".into()
+        }
+        fn overlays(&self) -> String {
+            "private".into()
+        }
+    }
+
+    #[tokio::test]
+    async fn malformed_replies_are_classified_without_content() {
+        let (a, b) = UnixStream::pair().unwrap();
+        let server = Builder::unix_stream(a)
+            .p2p()
+            .server(zbus::Guid::generate())
+            .serve_at(PATH, Malformed);
+        let (server, c) = tokio::join!(server.build(), Builder::unix_stream(b).p2p().build());
+        let _server = server.unwrap();
+        let shell = Shell(c.unwrap());
+        assert_eq!(shell.reply().await.unwrap_err().to_string(), "decode");
+        assert_eq!(
+            shell.overlays().await.unwrap_err().to_string(),
+            "overlay_decode"
+        );
     }
 
     struct Drawing(std::sync::Arc<std::sync::Mutex<Vec<String>>>);

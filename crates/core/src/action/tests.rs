@@ -19,8 +19,13 @@ fn draft() -> Effect {
 }
 
 fn blocked(executor: &mut Executor, action: Action) -> Blocked {
+    let context = if matches!(action.effect, Effect::Input(_)) {
+        button("Submit")
+    } else {
+        Context::default()
+    };
     executor
-        .execute(action, |_| panic!("unexpected dispatch"))
+        .execute_in(action, context, |_| panic!("unexpected dispatch"))
         .unwrap_err()
 }
 
@@ -58,7 +63,7 @@ fn opening_needs_the_exact_target_and_one_confirmation() {
 }
 
 #[test]
-fn opening_asks_only_for_handlers_and_programs() {
+fn opening_asks_only_for_code_and_installers() {
     let risk = |open| {
         Action {
             source: Source::Planner,
@@ -76,6 +81,7 @@ fn opening_asks_only_for_handlers_and_programs() {
         Open::Url(s("https://youtube.com")),
         Open::Url(s("HTTP://example.com/a")),
         Open::Url(s("mailto:a@example.com")),
+        Open::Url(s("myapp:open?x=1")),
         Open::Folder(s("/home/a")),
         Open::File(s("/home/a/notes.txt")),
     ] {
@@ -85,7 +91,6 @@ fn opening_asks_only_for_handlers_and_programs() {
         Open::Url(s("steam://run/440")),
         Open::Url(s("apt:vim")),
         Open::Url(s("file:///home/a/x.sh")),
-        Open::Url(s("myapp:open?x=1")),
         Open::Program(s("/home/a/run.sh")),
     ] {
         assert_eq!(risk(asked.clone()), Risk::Irreversible, "{asked:?}");
@@ -364,7 +369,11 @@ fn physical_input_requires_exact_scope_and_one_confirmation() {
     assert!(matches!(blocked(&mut executor, changed), Blocked::Deny));
     let prompt = preview(&mut executor, &action);
     executor.approve(prompt);
-    assert!(executor.execute(action.clone(), |_| ()).is_ok());
+    assert!(
+        executor
+            .execute_in(action.clone(), button("Submit"), |_| ())
+            .is_ok()
+    );
     preview(&mut executor, &action);
     let mut pointer = Executor::new(Target::Pointer, action.effect.clone());
     assert!(matches!(
@@ -402,13 +411,17 @@ fn typed_text_needs_focus_scope_and_never_prints() {
     };
     // Typing is reversible where it lands on an ordinary field, and handed back on a password field.
     let mut executor = Executor::new(Target::Focused, action.effect.clone());
-    assert!(executor.execute(action.clone(), |_| ()).is_ok());
+    assert!(
+        executor
+            .execute_in(action.clone(), Context::focused(1), |_| ())
+            .is_ok()
+    );
     let password = Context {
         element: Some(Element {
             role: "password text".into(),
             name: "Password".into(),
         }),
-        window: None,
+        ..Context::focused(1)
     };
     assert!(matches!(
         executor.execute_in(action.clone(), password, |_| panic!("typed a password")),
@@ -426,7 +439,7 @@ fn button(name: &str) -> Context {
             role: "push button".into(),
             name: name.into(),
         }),
-        window: None,
+        ..Context::focused(1)
     }
 }
 
@@ -451,6 +464,17 @@ fn clicks_confirm_only_when_they_commit_and_the_approval_is_bound_to_the_target(
             panic!("{name} must be confirmed")
         };
         assert_eq!(prompt.context(), &button(name));
+        task.approve(prompt);
+        assert!(matches!(
+            task.execute_in(click.clone(), Context::focused(1), |_| panic!(
+                "lost target"
+            )),
+            Err(Blocked::Deny)
+        ));
+        let Err(Blocked::Confirm(prompt)) = task.execute_in(click.clone(), button(name), |_| ())
+        else {
+            panic!("fresh approval required")
+        };
         // Approving the Send click does not approve the same click on another button.
         task.approve(prompt);
         let other = if name == "Send" { "Delete" } else { "حذف" };
@@ -479,11 +503,11 @@ fn the_caller_cannot_hide_a_commit_by_leaving_the_target_unknown() {
     let mut task = Executor::new(Target::Focused, enter.effect.clone());
     assert!(matches!(
         task.execute(enter.clone(), |_| panic!("sent")),
-        Err(Blocked::Confirm(_))
+        Err(Blocked::UnknownFocus)
     ));
     assert!(matches!(
         task.execute_in(enter.clone(), Context::default(), |_| panic!("sent")),
-        Err(Blocked::Confirm(_))
+        Err(Blocked::UnknownFocus)
     ));
 }
 
@@ -619,12 +643,13 @@ fn drawing_is_a_reversible_non_input_effect_and_teach_me_refuses_every_act() {
     let click = Effect::Input(InputEvent::Click(Button::Left));
     assert!(
         Executor::new(Target::Pointer, click.clone())
-            .execute(
+            .execute_in(
                 Action {
                     source: Source::Planner,
                     target: Target::Pointer,
                     effect: click
                 },
+                Context::focused(1),
                 |_| ()
             )
             .is_ok()

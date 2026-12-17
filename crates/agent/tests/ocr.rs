@@ -64,7 +64,7 @@ async fn read_an_image_only_field() {
         .unwrap();
         let shot = tools.run("1", parse("screenshot", "{}").unwrap()).await;
         assert!(shot.ok, "{}", shot.text);
-        let request = parse("read_text", r#"{"region":{"x":10,"y":20,"w":300,"h":60}}"#).unwrap();
+        let request = parse("read_text", r#"{"region":{"x":50,"y":50,"w":300,"h":60}}"#).unwrap();
         let result = tools.run("2", request).await;
         assert!(
             result.ok && result.text.contains(expected),

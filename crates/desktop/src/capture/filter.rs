@@ -1,5 +1,5 @@
 //! The model boundary. Raw frames and desktop metadata stay local.
-use super::{Frame, ScreenStream, fresh, pixels};
+use super::{Frame, ScreenStream, pixels};
 use ashpd::desktop::screencast::Stream;
 use std::io;
 
@@ -35,6 +35,8 @@ pub struct Transform {
 #[derive(PartialEq, Eq)]
 pub struct Scene {
     pub generation: u64,
+    /// The compositor's id of the focused window: later points and input must land on this one.
+    pub window: u64,
     pub transform: Transform,
     pub focused: Rect,
     pub overlays: Vec<Rect>,
@@ -52,28 +54,103 @@ pub struct ModelFrame {
     pub bgr: Vec<u8>,
 }
 
-fn uncertain() -> io::Error {
-    io::Error::other("cannot isolate focused window")
-}
+mod diagnostics;
+pub use diagnostics::reason;
+use diagnostics::{denied, timed};
+use highdive_core::capture_stats::record;
+use tokio::time::Instant;
 
 impl ScreenStream {
-    /// The provider must report a complete scene for this stream, or fail
-    /// (e.g. missing UI publication, ambiguous focus or non-opaque window).
     pub async fn capture_for_model(
         &mut self,
-        mut snapshot: impl AsyncFnMut() -> io::Result<Scene>,
+        snapshot: impl AsyncFnMut() -> io::Result<Scene>,
     ) -> io::Result<ModelFrame> {
-        let before = snapshot().await?;
-        let start = pixels::now()?;
-        let frame = self.capture_matching(|f| f.timestamp >= start).await?;
-        let output = before.filter(&frame)?;
-        if snapshot().await? != before
-            || self.frames.has_changed().is_err()
-            || !fresh(frame.timestamp, pixels::now()?)
-        {
-            return Err(uncertain());
+        self.capture_with(snapshot, Scene::filter).await
+    }
+
+    async fn capture_with(
+        &mut self,
+        mut snapshot: impl AsyncFnMut() -> io::Result<Scene>,
+        filter: fn(&Scene, &Frame) -> io::Result<ModelFrame>,
+    ) -> io::Result<ModelFrame> {
+        let deadline = Instant::now() + super::STARTUP * 2 + super::MAX_AGE;
+        for attempt in 1..=3 {
+            let result = async {
+                let before = timed("before", deadline, "before_timeout", snapshot()).await?;
+                let start = pixels::now().map_err(|_| denied("clock"))?;
+                let frame = timed(
+                    "acquire",
+                    deadline,
+                    "acquisition_timeout",
+                    self.capture_matching(|f| f.timestamp >= start),
+                )
+                .await
+                .map_err(|err| match err.kind() {
+                    io::ErrorKind::BrokenPipe => denied("stream_closed"),
+                    io::ErrorKind::TimedOut => denied("acquisition_timeout"),
+                    _ => err,
+                })?;
+                let pts = frame.timestamp;
+                record("age_acquired", pixels::now()?.saturating_sub(pts));
+                // Filtering can outlast MAX_AGE. Keep it off the executor and measure age without
+                // rejecting an already fresh acquisition for the time spent masking it.
+                let (before, output) = timed("filter", deadline, "filter_timeout", async move {
+                    tokio::task::spawn_blocking(move || {
+                        filter(&before, &frame).map(|image| (before, image))
+                    })
+                    .await
+                    .map_err(|_| denied("filter_worker"))?
+                })
+                .await?;
+                record("age_filtered", pixels::now()?.saturating_sub(pts));
+                let after = timed("after", deadline, "after_timeout", snapshot()).await?;
+                if self.frames.has_changed().is_err() {
+                    return Err(denied("stream_closed"));
+                }
+                before.validate(&after)?;
+                record("age_handoff", pixels::now()?.saturating_sub(pts));
+                Ok(output)
+            }
+            .await;
+            if attempt == 3
+                || !matches!(&result,Err(e) if reason(e).starts_with("changed_") || matches!(reason(e),"snapshot"|"focus_count"))
+            {
+                return result;
+            }
+            tokio::time::sleep_until(
+                deadline.min(Instant::now() + std::time::Duration::from_millis(15)),
+            )
+            .await;
         }
-        Ok(output)
+        unreachable!()
+    }
+}
+
+impl Scene {
+    fn validate(&self, after: &Self) -> io::Result<()> {
+        if self == after {
+            return Ok(());
+        }
+        let code = if self.window != after.window {
+            "changed_window"
+        } else if self.transform != after.transform {
+            "changed_transform"
+        } else if self.focused != after.focused {
+            "changed_focus"
+        } else if self.overlays != after.overlays {
+            "changed_overlays"
+        } else if self.notifications != after.notifications {
+            "changed_notifications"
+        } else if self.passwords != after.passwords {
+            "changed_passwords"
+        } else if self.occluders != after.occluders {
+            "changed_occluders"
+        } else if self.marks != after.marks {
+            "changed_marks"
+        } else {
+            "changed_generation"
+        };
+        Err(denied(code))
     }
 }
 
@@ -109,10 +186,10 @@ struct Bounds {
 impl Transform {
     /// Monitor metadata describes the stream, never the focused window.
     pub fn from_portal(stream: &Stream, rotation: Rotation) -> io::Result<Self> {
-        let (x, y) = stream.position().ok_or_else(uncertain)?;
-        let (width, height) = stream.size().ok_or_else(uncertain)?;
+        let (x, y) = stream.position().ok_or_else(|| denied("stream_position"))?;
+        let (width, height) = stream.size().ok_or_else(|| denied("stream_size"))?;
         if width <= 0 || height <= 0 {
-            return Err(uncertain());
+            return Err(denied("stream_dimensions"));
         }
         Ok(Self {
             logical: Rect {
@@ -131,7 +208,7 @@ impl Transform {
             .into_iter()
             .any(|v| v <= 0)
         {
-            return Err(uncertain());
+            return Err(denied("invalid_rect"));
         }
         let axis = |pos: i32, origin: i32, length: i32, size: i32, flip: bool, pixels: u32| {
             let size = i64::from(size);
@@ -171,18 +248,18 @@ impl Transform {
 }
 
 impl Scene {
-    pub(crate) fn filter(&self, frame: &Frame) -> io::Result<ModelFrame> {
+    fn filter(&self, frame: &Frame) -> io::Result<ModelFrame> {
         let stride = frame.width as usize;
         if stride
             .checked_mul(frame.height as usize)
             .and_then(|n| n.checked_mul(4))
             != Some(frame.pixels.len())
         {
-            return Err(uncertain());
+            return Err(denied("stream_buffer"));
         }
         let crop = self.transform.project(self.focused, frame, false)?;
         if crop.left >= crop.right || crop.top >= crop.bottom {
-            return Err(uncertain());
+            return Err(denied("crop_empty"));
         }
         let width = crop.right - crop.left;
         let height = crop.bottom - crop.top;

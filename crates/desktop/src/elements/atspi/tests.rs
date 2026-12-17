@@ -320,6 +320,14 @@ async fn the_focused_editable_field_is_read_and_a_password_field_never_is() {
     let mut secret = field("hunter2", (0, 30, 50, 20), FOCUSED_EDITABLE);
     secret.role = 40;
     let bus = self::bus(&[window(&["/pw"]), ("/pw", secret)], None).await;
+    for at in [None, Some((10, 35))] {
+        let target = value::target_in(&bus, APP, "/win", at)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(target.role, "password text");
+        assert!(target.name.is_empty());
+    }
     assert_eq!(value::focused_in(&bus, APP, "/win").await.unwrap(), None);
     assert_eq!(value::public_bounds(&bus, APP, "/pw").await.unwrap(), None);
     let empty = self::bus(&[window(&[])], None).await;
@@ -367,64 +375,4 @@ async fn a_long_text_is_read_around_the_caret_not_whole() {
     .await;
     let read = value::focused_in(&bus, APP, "/win").await.unwrap().unwrap();
     assert!(read.ends_with("END") && read.len() <= value::WHOLE as usize);
-}
-
-#[tokio::test]
-async fn password_and_notification_masks_cover_pixels_with_and_without_collection() {
-    use crate::capture::{
-        Frame,
-        filter::{
-            Rotation, Scene, Transform,
-            accessibility::{Coordinates, add_masks},
-        },
-    };
-    let nodes = [
-        window(&["/password", "/notice"]),
-        ("/password", node(40, "", (1, 1, 2, 1))),
-        ("/notice", node(101, "", (0, 0, 1, 1))),
-    ];
-    for collection in [None, Some(vec![(APP, "/password"), (APP, "/notice")])] {
-        let bus = bus(&nodes, collection).await;
-        let mut scene = Scene {
-            generation: 0,
-            transform: Transform {
-                logical: rect(0, 0, 6, 4),
-                rotation: Rotation::Upright,
-            },
-            focused: rect(1, 1, 4, 2),
-            overlays: vec![],
-            occluders: vec![],
-            notifications: vec![],
-            passwords: vec![],
-            marks: vec![],
-        };
-        add_masks(
-            &mut scene,
-            &bus,
-            APP,
-            "/win",
-            Coordinates::Window {
-                client_x: 1,
-                client_y: 1,
-            },
-        )
-        .await
-        .unwrap();
-        let image = scene
-            .filter(&Frame {
-                width: 6,
-                height: 4,
-                pixels: vec![255; 96].into(),
-                timestamp: Duration::ZERO,
-            })
-            .unwrap();
-        assert_eq!(
-            image.bgr.as_chunks::<3>().0,
-            &[
-                [0; 3], [255; 3], [255; 3], [255; 3], [255; 3], [0; 3], [0; 3], [255; 3]
-            ]
-        );
-    }
-    let missing = bus(&[window(&["/missing"])], None).await;
-    assert!(mask_paths(&missing, APP, "/win", &[40, 101]).await.is_err());
 }

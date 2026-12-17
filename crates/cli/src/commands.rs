@@ -1,5 +1,6 @@
 use crate::router::{Daemon, Routed, Router};
 use highdive_core::{
+    VoiceEvent,
     action::{Control, Target, instant_control, instant_scroll},
     commands::Reflex,
     task::TaskEvent,
@@ -89,6 +90,17 @@ impl Daemon for Socket {
     }
 }
 
+/// Run `open` on each press of the type shortcut (the release edge does nothing), on a thread of its own.
+pub fn open_text_on_press(keys: std::sync::mpsc::Receiver<bool>, open: impl Fn() + Send + 'static) {
+    std::thread::spawn(move || {
+        for down in keys {
+            if down {
+                open();
+            }
+        }
+    });
+}
+
 /// Lost or doubtful audio never acts: the bar shows what was heard and asks to repeat.
 /// Some(empty text) means the audio was lost.
 fn retry(result: &Final) -> Option<String> {
@@ -106,19 +118,49 @@ pub fn run(path: Option<&Path>) -> Result<()> {
     let desktop = runtime
         .block_on(Desktop::start())
         .map_err(|e| e.to_string())?;
-    let mut session = highdive_core::VoiceSession::start().ok();
+    let session = std::sync::Arc::new(std::sync::Mutex::new(
+        highdive_core::VoiceSession::start().ok(),
+    ));
+    let feedback = move |event| {
+        if let Some(stream) = session.lock().unwrap().as_mut() {
+            let _ = stream.feedback(event);
+        }
+    };
+    let partial = feedback.clone();
+    if hotkey.is_none() {
+        let vad = feedback.clone();
+        engine.on_vad(move |event| {
+            vad(VoiceEvent::Push {
+                down: event == highdive_voice::Event::Onset,
+            })
+        });
+    }
     let router = Router::new(Socket);
     let early = router.clone();
-    engine.on_partial(move |text, end| early.partial(text, end));
+    engine.on_partial(move |text, end| {
+        early.partial(text, end);
+        partial(VoiceEvent::Partial {
+            text: highdive_core::task::clip(text),
+        });
+    });
     let emit = |result: Final| -> Result<()> {
         let mut timer = RequestTimer::new(result.speech_end);
         timer.mark(Stage::TranscriptFinal);
         let retry = retry(&result);
         // Anything that is not a reflex is a request for the agent. The daemon shows it on the bar.
+        let mut reply_timer = timer.clone();
         let routed = if retry.is_some() {
             Routed::Nothing
         } else {
-            router.heard(&result.text)
+            reply_timer.mark(Stage::RouteDecision);
+            router.route(&result.text, move |event| {
+                if let TaskEvent::End(end) = event
+                    && !end.text.is_empty()
+                {
+                    reply_timer.mark(Stage::FirstReplyText);
+                    let _ = highdive_core::publish(reply_timer.finish());
+                }
+            })
         };
         timer.mark(Stage::RouteDecision);
         match routed {
@@ -156,14 +198,13 @@ pub fn run(path: Option<&Path>) -> Result<()> {
             routed,
             Routed::Halted | Routed::Answered(_) | Routed::Reflex(_)
         );
-        if let Some(stream) = &mut session {
-            let sent = match retry.clone() {
-                Some(text) => stream.retry(text),
-                None => stream.heard(result.text, done),
-            };
-            if sent.is_err() {
-                session = None;
-            }
+        if let Some(text) = &retry {
+            feedback(VoiceEvent::Retry { text: text.clone() });
+        } else if routed != Routed::Agent {
+            feedback(VoiceEvent::Heard {
+                text: result.text,
+                done,
+            });
         }
         for (stage, _, elapsed) in timeline.stages() {
             eprint!("{}={:.1}ms ", stage.name(), elapsed.as_secs_f64() * 1000.);
@@ -179,7 +220,8 @@ pub fn run(path: Option<&Path>) -> Result<()> {
                 _ => "ignored",
             }
         );
-        if let Err(err) = highdive_core::publish(timeline)
+        if routed != Routed::Agent
+            && let Err(err) = highdive_core::publish(timeline)
             && !gone(&err)
         {
             eprintln!("could not publish timeline: {err}");
@@ -189,7 +231,15 @@ pub fn run(path: Option<&Path>) -> Result<()> {
     let result = match path {
         Some(path) => engine.replay(path, emit),
         // Registered only for a live session: replay needs no permission.
-        None => engine.listen(super::talk_keys(hotkey)?, emit),
+        None => {
+            super::type_key(highdive_core::voice_settings()?.type_hotkey);
+            engine.listen_with_feedback(super::talk_keys(hotkey)?, emit, |down, level| {
+                feedback(match level {
+                    Some(percent) => VoiceEvent::Level { percent },
+                    None => VoiceEvent::Push { down },
+                })
+            })
+        }
     };
     let closed = runtime.block_on(desktop.close());
     result?;
@@ -211,6 +261,33 @@ mod tests {
             confident: true,
             latency: Duration::ZERO,
         }
+    }
+
+    #[test]
+    fn only_a_press_of_the_type_shortcut_opens_the_text_box() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+            mpsc,
+        };
+        let (edges, keys) = mpsc::channel();
+        let opened = Arc::new(AtomicUsize::new(0));
+        let count = opened.clone();
+        let (done, finished) = mpsc::channel();
+        open_text_on_press(keys, move || {
+            count.fetch_add(1, Ordering::SeqCst);
+            let _ = done.send(());
+        });
+        for edge in [true, false, true, false] {
+            edges.send(edge).unwrap();
+        }
+        // Two presses, two opens; the two releases opened nothing.
+        for _ in 0..2 {
+            finished.recv_timeout(Duration::from_secs(3)).unwrap();
+        }
+        drop(edges);
+        assert!(finished.recv_timeout(Duration::from_millis(200)).is_err());
+        assert_eq!(opened.load(Ordering::SeqCst), 2);
     }
 
     #[test]

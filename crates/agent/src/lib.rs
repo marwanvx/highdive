@@ -3,6 +3,8 @@
 #[cfg(target_os = "linux")]
 pub mod agent;
 #[cfg(target_os = "linux")]
+mod clipboard;
+#[cfg(target_os = "linux")]
 pub mod codex;
 #[cfg(target_os = "linux")]
 pub mod control;

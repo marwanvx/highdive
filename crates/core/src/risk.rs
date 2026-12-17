@@ -14,17 +14,31 @@ pub struct Element {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Window {
+    pub id: u64,
     pub app: String,
     pub title: String,
     /// The message of a dialog in front, empty when there is none.
     pub dialog: String,
 }
 
-/// Unknown parts are None: the policy then fails safe for commit-like keys.
+/// Missing window identity blocks input. Missing element metadata requires care with commit-like keys.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Context {
     pub element: Option<Element>,
     pub window: Option<Window>,
+}
+
+impl Context {
+    /// A window identified by the compositor, even when accessibility metadata is absent.
+    pub fn focused(id: u64) -> Self {
+        Self {
+            window: Some(Window {
+                id,
+                ..Default::default()
+            }),
+            element: None,
+        }
+    }
 }
 
 /// Lowercase, Arabic letter variants folded and diacritics removed, so one list covers spellings.
@@ -70,6 +84,16 @@ fn has_phrase(text: &str, list: &[&str]) -> bool {
 }
 
 const COMMIT: &[&str] = &[
+    "overwrite",
+    "install",
+    "discard",
+    "تثبيت",
+    "ثبت",
+    "استبدال",
+    "تقديم",
+    "قدم",
+    "مسح",
+    "ازاله",
     "send",
     "post",
     "publish",
@@ -93,6 +117,40 @@ const COMMIT: &[&str] = &[
     "ادفعي",
 ];
 const COMMIT_PHRASES: &[&str] = &[
+    "replace file",
+    "replace all files",
+    "remove message",
+    "remove email",
+    "empty trash",
+    "move to bin",
+    "erase data",
+    "delete account",
+    "حذف الحساب",
+    "الكتابه فوق",
+    "نقل الي المهملات",
+    "تحويل اموال",
+    "تحويل نقود",
+    "تحويل مالي",
+    "تحويل المبلغ",
+    "replace existing",
+    "move to trash",
+    "delete permanently",
+    "remove account",
+    "transfer money",
+    "transfer funds",
+    "send money",
+    "confirm transfer",
+    "bank transfer",
+    "run script",
+    "run program",
+    "execute file",
+    "run executable",
+    "تحويل المال",
+    "تحويل الاموال",
+    "تاكيد التحويل",
+    "تحويل مبلغ",
+    "تشغيل برنامج",
+    "تشغيل نص برمجي",
     "place order",
     "confirm order",
     "تاكيد الطلب",
@@ -110,14 +168,13 @@ const COMPOSE: &[&str] = &[
     "signal",
     "slack",
     "discord",
-    "thunderbird",
     "رساله",
     "محادثه",
     "تعليق",
     "رد",
     "واتساب",
     "تيليجرام",
-    "اكتب",
+    "دردشه",
 ];
 const FILE_MANAGERS: &[&str] = &[
     "nautilus",
@@ -189,10 +246,83 @@ fn editable(e: &Element) -> bool {
 }
 
 fn commit_named(e: &Element) -> bool {
-    !editable(e) && (has_word(&e.name, COMMIT) || has_phrase(&e.name, COMMIT_PHRASES))
+    if editable(e)
+        || matches!(
+            fold(&e.role).as_str(),
+            "list item" | "listitem" | "treeitem" | "table cell" | "icon" | "label"
+        )
+    {
+        return false;
+    }
+    let name = &e.name;
+    let label = fold(name.trim());
+    if [
+        "view post",
+        "edit post",
+        "new post",
+        "open post",
+        "post details",
+        "send options",
+        "send settings",
+        "install instructions",
+    ]
+    .contains(&label.as_str())
+    {
+        return false;
+    }
+    has_word(name, COMMIT)
+        || has_phrase(name, COMMIT_PHRASES)
+        || matches!(
+            label.as_str(),
+            "replace" | "transfer" | "تحويل" | "تجاهل" | "run anyway"
+        )
+        || (has_word(
+            name,
+            &[
+                "change",
+                "reset",
+                "save",
+                "edit",
+                "update",
+                "disable",
+                "enable",
+                "manage",
+                "تغيير",
+                "تعديل",
+                "حفظ",
+                "تحديث",
+                "تعطيل",
+                "تفعيل",
+                "تعيين",
+            ],
+        ) && has_phrase(
+            name,
+            &[
+                "password",
+                "security",
+                "account",
+                "two-factor",
+                "two factor",
+                "2-step",
+                "المصادقه",
+                "2fa",
+                "كلمه المرور",
+                "كلمه السر",
+                "الامان",
+                "الحساب",
+            ],
+        ))
 }
 
 fn composing(ctx: &Context) -> bool {
+    if ctx.element.as_ref().is_some_and(|e| {
+        has_word(
+            &e.name,
+            &["search", "بحث", "filter", "address", "subject", "موضوع"],
+        )
+    }) {
+        return false;
+    }
     let window = ctx
         .window
         .as_ref()
@@ -204,6 +334,13 @@ fn composing(ctx: &Context) -> bool {
             .is_some_and(|e| has_word(&e.name, COMPOSE))
 }
 
+pub fn sending(ctx: &Context) -> bool {
+    ctx.element.as_ref().is_some_and(|e| {
+        has_word(&e.name, &["send", "ارسال", "ارسل"])
+            && !has_word(&e.name, &["money", "funds", "اموال", "مال"])
+    }) || (ctx.element.as_ref().is_none_or(editable) && composing(ctx))
+}
+
 fn file_manager(ctx: &Context) -> bool {
     ctx.window
         .as_ref()
@@ -211,6 +348,14 @@ fn file_manager(ctx: &Context) -> bool {
 }
 
 fn discarding(ctx: &Context) -> bool {
+    if ctx.element.as_ref().is_some_and(|e| {
+        matches!(
+            fold(e.name.trim()).as_str(),
+            "cancel" | "save" | "keep editing" | "الغاء" | "حفظ"
+        )
+    }) {
+        return false;
+    }
     ctx.window
         .as_ref()
         .is_some_and(|w| has_phrase(&w.dialog, DISCARD))
@@ -253,18 +398,29 @@ fn key_risk(k: Key, ctx: &Context) -> Risk {
     if discarding(ctx) && k != Key::Delete {
         return Irreversible;
     }
-    let Some(e) = &ctx.element else {
-        // Nothing known about the target: a key that can commit must be confirmed.
-        return if k == Key::Space {
-            Reversible
-        } else {
-            Irreversible
-        };
-    };
+    let element = ctx.element.as_ref();
     let hit = match k {
-        Key::Enter | Key::CtrlEnter if editable(e) => composing(ctx),
-        Key::Enter | Key::CtrlEnter | Key::Space => commit_named(e),
-        Key::Delete => !editable(e) && file_manager(ctx),
+        Key::Enter | Key::CtrlEnter if element.is_none_or(editable) => composing(ctx),
+        Key::Enter | Key::CtrlEnter | Key::Space => element.is_some_and(commit_named),
+        Key::Delete => {
+            !element.is_some_and(editable)
+                && (file_manager(ctx)
+                    || ctx.window.as_ref().is_some_and(|w| {
+                        has_word(
+                            &w.app,
+                            &[
+                                "thunderbird",
+                                "mail",
+                                "outlook",
+                                "evolution",
+                                "telegram",
+                                "whatsapp",
+                            ],
+                        )
+                    })
+                    || element
+                        .is_some_and(|e| has_word(&e.name, &["email", "message", "رساله", "بريد"])))
+        }
     };
     if hit { Irreversible } else { Reversible }
 }
@@ -273,6 +429,28 @@ pub fn input_risk(event: &InputEvent, ctx: &Context) -> Risk {
     use InputEvent::*;
     if matches!(event, Click(_) | DoubleClick(_) | Text(_) | Chord(_)) && manual_field(ctx) {
         return Risk::Manual;
+    }
+    let terminal = ctx
+        .element
+        .as_ref()
+        .is_some_and(|e| e.role.eq_ignore_ascii_case("terminal"))
+        || (ctx.element.is_none()
+            && ctx.window.as_ref().is_some_and(|w| {
+                has_word(
+                    &w.app,
+                    &[
+                        "terminal",
+                        "konsole",
+                        "xterm",
+                        "alacritty",
+                        "kitty",
+                        "wezterm",
+                        "ptyxis",
+                    ],
+                )
+            }));
+    if terminal && matches!(event, Text(_) | Chord(_)) {
+        return Risk::Forbidden;
     }
     match event {
         Move { .. } | Scroll { .. } | Drag { .. } => Risk::Reversible,

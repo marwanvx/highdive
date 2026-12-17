@@ -97,7 +97,7 @@ fn context(role: &str, name: &str) -> highdive_core::action::Context {
             role: role.into(),
             name: name.into(),
         }),
-        window: None,
+        ..highdive_core::action::Context::focused(1)
     }
 }
 
@@ -125,8 +125,8 @@ fn ordinary_input_needs_no_approval_but_commits_do_and_a_refusal_stops_them() {
         [InputEvent::Move { x: 100.5, y: 50.5 }],
         "only the move ran"
     );
-    // So is Enter when nothing is known about the target.
-    *s.context.lock().unwrap() = Default::default();
+    // Enter in compose also needs approval.
+    *s.context.lock().unwrap() = context("entry", "Message");
     assert!(!run(&mut t, "press_keys", r#"{"keys":["enter"]}"#).ok);
     assert!(events(&s).is_empty());
     assert_eq!(*s.approvals.lock().unwrap(), 2);
@@ -259,9 +259,23 @@ fn read_text_returns_the_value_under_the_region_centre_and_says_when_there_is_no
 }
 
 #[test]
-fn tools_outside_this_slice_say_so() {
-    let (mut t, s) = tools(true);
-    assert!(!run(&mut t, "clipboard_read", "{}").ok);
+fn ordinary_clipboard_text_needs_no_prompt_and_secrets_never_reach_it() {
+    let (mut t, s) = tools(false);
+    assert!(run(&mut t, "clipboard_write", r#"{"text":"hello"}"#).ok);
+    assert_eq!(run(&mut t, "clipboard_read", "{}").text, "hello");
+    t.set_approvals(highdive_core::Approvals::Never);
+    assert!(
+        !run(
+            &mut t,
+            "clipboard_write",
+            r#"{"text":"secret","sensitive":true}"#
+        )
+        .ok
+    );
+    t.set_teach_me(true);
+    assert!(!run(&mut t, "clipboard_write", r#"{"text":"no"}"#).ok);
+    assert_eq!(*s.clipboard.lock().unwrap(), "hello");
+    assert_eq!(*s.approvals.lock().unwrap(), 0);
     assert!(events(&s).is_empty());
 }
 
@@ -558,7 +572,11 @@ fn opened(s: &Shared) -> Vec<Open> {
 fn open_app_starts_the_installed_entry_and_a_site_name_opens_the_website() {
     let (mut t, s) = tools(true);
     let r = run(&mut t, "open_app", r#"{"name":"calculator"}"#);
-    assert!(r.ok && r.text == "opened Calculator", "{}", r.text);
+    assert!(
+        r.ok && r.text.starts_with("opened Calculator."),
+        "{}",
+        r.text
+    );
     let [Open::App { name, entry }] = &opened(&s)[..] else {
         panic!("one app")
     };
@@ -621,7 +639,7 @@ fn temp_file(name: &str, mode: u32) -> String {
 }
 
 #[test]
-fn only_handlers_and_programs_ask_before_opening() {
+fn only_code_and_installers_ask_before_opening() {
     let sample = format!("{}/tests/fixtures/sample.txt", env!("CARGO_MANIFEST_DIR"));
     let folder = format!("{}/tests/fixtures", env!("CARGO_MANIFEST_DIR"));
     let plain = [
@@ -630,6 +648,7 @@ fn only_handlers_and_programs_ask_before_opening() {
         ("open_url", r#"{"url":"https://example.com"}"#.to_string()),
         ("open_url", r#"{"url":"http://example.com"}"#.to_string()),
         ("open_url", r#"{"url":"mailto:a@example.com"}"#.to_string()),
+        ("open_url", r#"{"url":"file:///etc/hosts"}"#.to_string()),
         ("open_folder", format!(r#"{{"path":{folder:?}}}"#)),
         ("open_file", format!(r#"{{"path":{sample:?}}}"#)),
     ];
@@ -640,7 +659,7 @@ fn only_handlers_and_programs_ask_before_opening() {
     let asked = [
         ("open_url", r#"{"url":"steam://run/440"}"#.to_string()),
         ("open_url", r#"{"url":"apt:vim"}"#.to_string()),
-        ("open_url", r#"{"url":"file:///etc/hosts"}"#.to_string()),
+        ("open_url", format!(r#"{{"url":"file://{script}"}}"#)),
         ("open_file", format!(r#"{{"path":{script:?}}}"#)),
         ("open_file", format!(r#"{{"path":{program:?}}}"#)),
         ("open_file", format!(r#"{{"path":{desktop:?}}}"#)),
@@ -648,6 +667,11 @@ fn only_handlers_and_programs_ask_before_opening() {
     ];
     // Refusing every prompt: the plain ones still go through, the asked ones start nothing.
     let (mut t, s) = tools(false);
+    *s.windows.lock().unwrap() = vec![
+        win(1, "Calculator", ""),
+        win(2, "firefox", ""),
+        win(3, "TextEditor", ""),
+    ];
     for (tool, args) in &plain {
         assert!(run(&mut t, tool, args).ok, "{tool} {args}");
     }
@@ -665,6 +689,7 @@ fn only_handlers_and_programs_ask_before_opening() {
     assert_eq!(*s.approvals.lock().unwrap(), asked.len() as u32);
     // Approved, each asked launch runs once.
     let (mut t, s) = tools(true);
+    *s.windows.lock().unwrap() = vec![win(2, "firefox", "")];
     for (tool, args) in &asked {
         assert!(run(&mut t, tool, args).ok, "{tool} {args}");
     }
@@ -1087,4 +1112,193 @@ fn an_element_missing_text_uses_its_resolved_bounds() {
     let result = run(&mut t, "read_text", r#"{"element":"1"}"#);
     assert!(result.ok && result.text.contains("42"));
     assert_eq!(*s.ocr_calls.lock().unwrap(), [Area::Element(bounds)]);
+}
+
+fn moves(s: &Shared) -> Vec<(f64, f64)> {
+    events(s)
+        .into_iter()
+        .map(|e| match e {
+            InputEvent::Move { x, y } => (x, y),
+            other => panic!("only moves expected, got {other:?}"),
+        })
+        .collect()
+}
+
+#[test]
+fn a_slow_pointer_glides_to_the_target_in_the_configured_time_and_instant_jumps() {
+    let (mut t, s) = tools(true);
+    run(&mut t, "screenshot", "{}");
+    // The first move of a session has no known start: it jumps whatever the speed.
+    t.set_glide(Duration::from_millis(320));
+    assert!(run(&mut t, "move", r#"{"at":{"x":0,"y":0}}"#).ok);
+    assert_eq!(moves(&s), [(100., 50.)]);
+
+    let began = Instant::now();
+    assert!(run(&mut t, "move", r#"{"at":{"x":400,"y":200}}"#).ok);
+    let took = began.elapsed();
+    let path = moves(&s);
+    assert!(
+        took >= Duration::from_millis(300) && took < Duration::from_millis(1500),
+        "{took:?}"
+    );
+    assert_eq!(path.last(), Some(&(300., 150.)), "ends on the target");
+    assert!(path.len() >= 10, "{} steps", path.len());
+    // An eased line from where it was: every step is further along, and the pointer stays on the line.
+    assert!(
+        path.windows(2).all(|w| w[1].0 > w[0].0 && w[1].1 > w[0].1),
+        "{path:?}"
+    );
+    assert!(
+        path.iter()
+            .all(|&(x, y)| ((y - 50.) * 200. - (x - 100.) * 100.).abs() < 1e-6)
+    );
+
+    // Instant: the same move is one event and takes no time, and the result is the same.
+    t.set_glide(Duration::ZERO);
+    let began = Instant::now();
+    assert!(run(&mut t, "move", r#"{"at":{"x":0,"y":0}}"#).ok);
+    assert_eq!(moves(&s), [(100., 50.)]);
+    assert!(began.elapsed() < Duration::from_millis(100));
+}
+
+#[test]
+fn a_glide_obeys_the_executor_like_any_other_move() {
+    let (mut t, s) = tools(true);
+    run(&mut t, "screenshot", "{}");
+    t.set_glide(Duration::from_millis(320));
+    assert!(run(&mut t, "move", r#"{"at":{"x":0,"y":0}}"#).ok);
+    events(&s);
+    // Teach-me and a stopped task refuse the first step: the pointer does not travel at all.
+    t.set_teach_me(true);
+    assert!(!run(&mut t, "move", r#"{"at":{"x":400,"y":200}}"#).ok);
+    t.set_teach_me(false);
+    t.supervisor().stop();
+    assert!(!run(&mut t, "move", r#"{"at":{"x":400,"y":200}}"#).ok);
+    assert!(events(&s).is_empty());
+}
+
+#[test]
+fn unknown_focus_blocks_all_input_even_after_a_good_frame() {
+    let (mut t, s) = tools(true);
+    assert!(run(&mut t, "screenshot", "{}").ok);
+    s.context.lock().unwrap().window = None;
+    for (name, args) in [
+        ("click", r#"{"at":{"x":1,"y":1}}"#),
+        ("type_text", r#"{"text":"hi"}"#),
+        ("press_keys", r#"{"keys":["ctrl","l"]}"#),
+        ("scroll", r#"{"direction":"down"}"#),
+    ] {
+        let r = run(&mut t, name, args);
+        assert!(
+            !r.ok && r.text.contains("focused window unknown"),
+            "{name}: {}",
+            r.text
+        );
+    }
+    assert!(events(&s).is_empty());
+    assert_eq!(*s.approvals.lock().unwrap(), 0);
+}
+
+#[test]
+fn opening_a_url_focuses_the_existing_browser() {
+    let (mut t, s) = tools(true);
+    *s.windows.lock().unwrap() = vec![win(1, "Terminal", "Firefox"), win(2, "Firefox", "Inbox")];
+    let r = run(
+        &mut t,
+        "open_url",
+        r#"{"url":"https://studio.youtube.com"}"#,
+    );
+    assert!(r.ok && r.text.contains("focused Firefox"), "{}", r.text);
+    assert!(matches!(
+        &s.controls.lock().unwrap()[..],
+        [Control::Focus { id: 2, .. }]
+    ));
+}
+
+#[test]
+fn app_and_file_launch_prefer_a_new_matching_window() {
+    let path = format!("{}/tests/fixtures/sample.txt", env!("CARGO_MANIFEST_DIR"));
+    for (tool, args, app) in [
+        (
+            "open_app",
+            r#"{"name":"calculator"}"#.to_owned(),
+            "org.gnome.Calculator",
+        ),
+        ("open_file", format!(r#"{{"path":{path:?}}}"#), "TextEditor"),
+    ] {
+        let (mut t, s) = tools(true);
+        *s.windows.lock().unwrap() = vec![win(1, "Terminal", ""), win(2, app, "Old")];
+        *s.appears.lock().unwrap() = Some(win(3, app, "New"));
+        let r = run(&mut t, tool, &args);
+        assert!(
+            r.ok && r.text.contains(&format!("focused {app} (window 3)")),
+            "{}",
+            r.text
+        );
+        assert!(matches!(
+            &s.controls.lock().unwrap()[..],
+            [Control::Focus { id: 3, .. }]
+        ));
+    }
+}
+
+#[test]
+fn launch_does_not_claim_focus_when_it_cannot_be_verified() {
+    let (mut t, s) = tools(true);
+    s.context.lock().unwrap().window = None;
+    *s.appears.lock().unwrap() = Some(win(2, "Firefox", ""));
+    let r = run(&mut t, "open_url", r#"{"url":"https://example.com"}"#);
+    assert!(
+        r.ok && r.text.contains("focused window unknown"),
+        "{}",
+        r.text
+    );
+    assert_eq!(opened(&s).len(), 1);
+}
+
+#[test]
+fn approval_cannot_follow_focus_to_another_window() {
+    let (desktop, s) = desktop();
+    *s.context.lock().unwrap() = context("entry", "Message");
+    let context = s.context.clone();
+    let mut t = Tools::new(desktop, move |_| {
+        *context.lock().unwrap() = Context::focused(2);
+        true
+    });
+    let r = run(&mut t, "press_keys", r#"{"keys":["enter"]}"#);
+    assert!(
+        !r.ok && r.text.contains("blocked after approval"),
+        "{}",
+        r.text
+    );
+    assert!(events(&s).is_empty());
+}
+
+#[tokio::test]
+async fn full_access_never_overrides_hard_limits() {
+    for (role, name) in [("password text", "Password"), ("entry", "Card number")] {
+        let (mut t, s) = tools(false);
+        t.set_approvals(highdive_core::Approvals::Never);
+        assert!(
+            t.gate(Target::Focused, Effect::Shell, Context::default())
+                .await
+                .is_err()
+        );
+        t.set_teach_me(true);
+        assert!(
+            t.input(Target::Pointer, InputEvent::Click(Button::Left), None)
+                .await
+                .is_err()
+        );
+        t.set_teach_me(false);
+        *s.context.lock().unwrap() = context(role, name);
+        assert!(
+            t.input(Target::Focused, InputEvent::Chord(vec![28]), None)
+                .await
+                .is_err()
+        );
+        assert_eq!(t.supervisor().state(), State::Paused);
+        assert!(events(&s).is_empty());
+        assert_eq!(*s.approvals.lock().unwrap(), 0);
+    }
 }

@@ -1,4 +1,5 @@
-//! Focused X11 window pixels and XTEST input.
+//! The X11 desktop: root pixels and XTEST input. A single monitor only, because the model image
+//! is the whole root.
 use crate::serve::Link;
 use crate::{
     desktop::{Desktop, drawing, focus_id, focused_elements},
@@ -9,9 +10,9 @@ use highdive_core::{
     task::TaskEvent,
 };
 use highdive_desktop::{
-    adapters::Input,
-    capture::filter::Rect,
-    coords::{self, Stream},
+    adapters::{Capture, Input},
+    capture::filter::{Rect, blank},
+    coords::ModelPoint,
     elements::{
         Element,
         atspi::{Coords, Values},
@@ -26,7 +27,7 @@ pub struct X11Desktop {
     /// Where drawings go: the daemon shows them on the bar's Qt overlay.
     overlay: Option<Link>,
     /// Layout generation of the last frame.
-    shown: Option<(u64, Rect)>,
+    shown: Option<u64>,
     values: Values,
 }
 
@@ -48,16 +49,40 @@ impl X11Desktop {
         self
     }
 
-    async fn grab(&mut self, marks: Vec<(u32, Rect)>) -> io::Result<((u64, Rect), Image)> {
-        let (scene, model) = self.x11.capture_for_model(marks).await?;
-        Ok((
-            (scene.generation, scene.focused),
-            Image {
-                width: model.width,
-                height: model.height,
-                bgr: model.bgr,
-            },
-        ))
+    // shortcut: no numbers on X11 frames (the whole root is sent unfiltered), upgrade with the X11 scene filter.
+    async fn grab(&mut self) -> io::Result<(u64, Image)> {
+        let layout = self.x11.layout()?;
+        if layout.streams().len() != 1 {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "X11 frames need exactly one monitor",
+            ));
+        }
+        let (generation, buffer) = (layout.generation(), layout.streams()[0].buffer);
+        let frame = self.x11.capture().await?;
+        // The root may have been resized between the layout read and the capture.
+        if self.x11.layout()?.generation() != generation
+            || (u32::from(frame.width), u32::from(frame.height)) != buffer
+        {
+            return Err(io::Error::other(
+                "the screen layout changed while capturing",
+            ));
+        }
+        let mut bgr: Vec<u8> = frame
+            .bgrx
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .flat_map(|p| [p[0], p[1], p[2]])
+            .collect();
+        // The bar, its buttons and the overlay never reach a model; failing to list them fails the frame.
+        blank(&mut bgr, frame.width.into(), &self.x11.own_windows()?);
+        let image = Image {
+            width: frame.width.into(),
+            height: frame.height.into(),
+            bgr,
+        };
+        Ok((generation, image))
     }
 }
 
@@ -78,13 +103,9 @@ impl Desktop for X11Desktop {
             Area::Focused => Area::Element(self.values.field_bounds(&top).await?),
             other => other,
         };
-        let ((_, crop), image) = self.grab(vec![]).await.ok()?;
-        let logical = coords::Rect::new(
-            crop.x.into(),
-            crop.y.into(),
-            image.width.into(),
-            image.height.into(),
-        );
+        let image = self.peek().await.ok()?;
+        let logical =
+            highdive_desktop::coords::Rect::new(0., 0., image.width.into(), image.height.into());
         if !self.x11.toplevels().ok()?.contains(&top) {
             return None;
         }
@@ -93,14 +114,14 @@ impl Desktop for X11Desktop {
         ocr::read(field).await
     }
 
-    async fn frame(&mut self, marks: Vec<(u32, Rect)>) -> io::Result<Image> {
-        let (generation, image) = self.grab(marks).await?;
+    async fn frame(&mut self, _marks: Vec<(u32, Rect)>) -> io::Result<Image> {
+        let (generation, image) = self.grab().await?;
         self.shown = Some(generation);
         Ok(image)
     }
 
     async fn peek(&mut self) -> io::Result<Image> {
-        Ok(self.grab(vec![]).await?.1)
+        Ok(self.grab().await?.1)
     }
 
     async fn field_text(&mut self) -> io::Result<Option<String>> {
@@ -113,25 +134,39 @@ impl Desktop for X11Desktop {
     }
 
     async fn locate(&mut self, x: f64, y: f64) -> io::Result<(f64, f64)> {
-        let (generation, crop) = self
+        let generation = self
             .shown
             .ok_or_else(|| io::Error::other("take a screenshot first"))?;
-        let current = self.x11.scene()?;
-        if (generation, crop) != (current.generation, current.focused) {
-            return Err(io::Error::other("focused window changed"));
-        }
-        let logical = coords::Rect::new(
-            crop.x.into(),
-            crop.y.into(),
-            crop.width.into(),
-            crop.height.into(),
-        );
-        Ok(Stream::new(logical, (crop.width as u32, crop.height as u32))?.to_logical(x, y)?)
+        self.x11.root_point(&ModelPoint::new(generation, 0, x, y))
     }
 
-    // shortcut: no accessibility source on bare X11 yet, so every target is unknown.
     async fn context(&mut self, _at: Option<(f64, f64)>) -> Context {
-        Context::default()
+        self.x11
+            .focused_id()
+            .map(Context::focused)
+            .unwrap_or_default()
+    }
+
+    async fn input_context(&mut self, at: Option<(f64, f64)>) -> Context {
+        let mut ctx = self.context(at).await;
+        let Some(win) = &mut ctx.window else {
+            return ctx;
+        };
+        if let Ok(windows) = self.windows().await
+            && let Some(w) = windows.into_iter().find(|w| w.id == win.id)
+        {
+            win.title = w.title;
+            win.app = w.app;
+        }
+        if let Ok(tops) = self.x11.toplevels()
+            && let Some(top) = tops.iter().rev().find(|t| t.focused)
+        {
+            ctx.element = self.values.target(top, at).await;
+        }
+        if self.context(at).await.window.map(|w| w.id) != Some(win.id) {
+            return Context::default();
+        }
+        ctx
     }
 
     fn key_code(&mut self, c: char) -> io::Result<u32> {

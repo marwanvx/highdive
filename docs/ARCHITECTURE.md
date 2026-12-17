@@ -8,26 +8,28 @@ the fixed tool catalogue (JSON schemas, validated calls), the turn-based engine 
 tools that run through the action-safety executor. Pointer and scroll tools take pixels of the last
 screenshot; the backend maps them with the per-stream transform and refuses a point whose frame is
 stale. Every effect (including `Observe` for screenshots) gets its own executor, and the desktop
-supplies what each input lands on (`Context`: element role and name, window, dialog text). Input is
-reversible unless `core/src/risk.rs` finds it commits (commit-named button, Enter or Ctrl+Enter in a
-message field, Delete in a file manager, a click in a discard dialog, any commit key on an unknown
-target), which asks the trusted approval callback with that context bound into the approval; password
-and card fields are handed back. `stream::run_turn` runs each call as soon as its argument object closes
+supplies what each input lands on (`Context`: element role and name, window, dialog text). See [Action approvals](SAFETY.md) for the full policy.
+The daemon loads `approvals` for each task. A risky effect uses the same bound preview in both
+modes. Full access emits a `risky` task event and allows time for Stop before rechecking focus.
+Password and card fields are handed back. `stream::run_turn` runs each call as soon as its argument object closes
 (or the model starts the next call), in the order written, while the engine is still sending; one
 failed or refused call skips the rest of the turn, and a dropped connection never runs a half-written
-call. `elements` lists the focused window's controls by number; `click`, `move`, `scroll` and `type_text` accept that number instead of a point and re-read the map first, so an id from before a change is refused until the model lists the elements (or takes a numbered screenshot) again. The element's role and name from the accessibility tree go to the executor as the input's `Context`, so a "Send" or "إرسال" button asks for confirmation and a password or card field is handed back. `open_app`, `open_url`, `open_file` and `open_folder` resolve the model's words first (installed desktop entries by name, id, other-language name or keyword; a lone word with no app becomes `https://word.com`; URLs need a scheme and no spaces; files must exist and be absolute), then the executor classifies the resolved `Effect::Open`: apps, folders, plain files and http, https and mailto addresses are reversible inside the task and start with no prompt, while any other URL scheme (`steam:`, `apt:`, `file:`, custom handlers) and any file that can run code (executable bit, script or installer extension, `.desktop`, AppImage, `#!` first line; `Open::Program`) ask first. Only that authorization starts `gio launch` or `xdg-open` with one argument. `switch_window` takes an app or title, picks the most recently used match among the windows the Shell extension (or X11 window manager) lists, and returns app names only when nothing matches. `volume` and `media` resolve to `Effect::Control` and run `wpctl` or an MPRIS call with fixed arguments; the answer is read back (level, mute, play state). `wait_for_change` polls the window every 100 ms, compares the region (at least one pixel in a thousand moved) and sends a frame only when it changed, stamped with seconds waited and seconds into the task. Run the real-input check with
-`xvfb-run -a env XDG_SESSION_TYPE=x11 HIGHDIVE_TEST_XVFB=1 cargo test -p highdive-agent --test x11 -- --ignored`.
+call. `elements` lists the focused window's controls by number; `click`, `move`, `scroll` and `type_text` accept that number instead of a point and re-read the map first, so an id from before a change is refused until the model lists the elements (or takes a numbered screenshot) again. The element's role and name from the accessibility tree go to the executor as the input's `Context`, so a "Send" or "إرسال" button asks for confirmation and a password or card field is handed back. `open_app`, `open_url`, `open_file` and `open_folder` resolve the model's words first (installed desktop entries by name, id, other-language name or keyword; a lone word with no app becomes `https://word.com`; URLs need a scheme and no spaces; files must exist and be absolute), then the executor classifies the resolved `Effect::Open`: ordinary handlers run directly, local file URLs use file classification, and code or installer targets require approval by default. Only that authorization starts `gio launch` or `xdg-open` with one argument. `switch_window` takes an app or title, picks the most recently used match among the windows the Shell extension (or X11 window manager) lists, and returns app names only when nothing matches. `volume` and `media` resolve to `Effect::Control` and run `wpctl` or an MPRIS call with fixed arguments; the answer is read back (level, mute, play state). `wait_for_change` polls the window every 100 ms, compares the region (at least one pixel in a thousand moved) and sends a frame only when it changed, stamped with seconds waited and seconds into the task. Run the real-input check with
+`xvfb-run -a env XDG_SESSION_TYPE=x11 HIGHDIVE_TEST_XVFB=1 cargo test -p highdive-agent --test x11 -- --ignored` (the tests take turns on the one pointer).
 
 ## Dependencies
 
 | Dependency | Version | Why | Alternative |
 |---|---|---|---|
+| xclip | 0.13 | X11 clipboard text and target formats | native X11 selection owner |
+| wl-clipboard | 2.2.1 | Wayland clipboard text and MIME types | native Wayland data device |
 | highdive-core (workspace) | 0.1.0 | Require a single-use authorization at the desktop boundary | Separate safety crate |
 | Rust standard library | 1.100.1 | CLI arguments, scoped decoder thread and bounded audio queue | clap if the CLI grows |
 | tokio | 1.54.2 | Linux daemon loop, signals, bounded focus queries, the `codex app-server` child process and app/URL launches | async-std |
 | tempfile | 3.27.0 | Atomically replace private portal tokens and the daily spend totals, and isolate config and runtime paths with automatic cleanup | std::env::temp_dir with manual cleanup |
 | serde | 1.0.230 | Derive typed config defaults and serialization | Manual table conversion |
-| toml | 1.2.3 | Read and write the settings file | toml_edit |
+| toml | 1.2.3 | Read the settings file and write its first version | toml_edit |
+| toml_edit | 0.25.21 | Change settings in place: the user's comments, order and spacing in config.toml survive a save (already in the lock through proc-macro-crate) | toml (rewrites the whole file, drops comments) |
 | rustix | 1.1.6 | Peer UID checks and monotonic EIS timestamps | nix |
 | x11rb | 0.14.0 | Local X11 MIT-SHM frame capture, XTEST input, RandR monitors, XKB layout group and focus, stacking and shape reads for the frame filter, XInput2 raw key events for the double Escape stop | libX11 with Xext and Xtst |
 | xkbcommon-dl | 0.4.2 | Load libxkbcommon at run time to turn text and shortcut characters into keys, modifiers, layout groups and dead-key sequences for any keymap | xkbcommon (needs dev headers to build) |
@@ -41,7 +43,7 @@ call. `elements` lists the focused window's controls by number; `click`, `move`,
 | PipeWire (Linux) | 1.6.2 locally, ≥0.3.65 | Portal video transport | GStreamer |
 | libclang (build) | 21 locally | Generate SPA and PipeWire bindings | Pre-generated bindings |
 | Xvfb + libX11 (manual test) | 21.1.22 + 1.8.13 | Read a throwaway colour window without a desktop grant | Headless compositor |
-| zbus | 6.6.0 | Check AT-SPI terminal focus without reading text; walk AT-SPI for the element map; call the Shell extension and MPRIS players (the `atspi` crate pins zbus 5 on async-io, a second D-Bus stack) | atspi 0.30 |
+| zbus | 6.6.0 | Check AT-SPI terminal focus without reading text; walk AT-SPI for the element map; call the Shell extension and MPRIS players (the `atspi` crate pins zbus 5 on async-io, a second D-Bus stack); keep API keys in the desktop's Secret Service (`core/src/secret.rs`, the plain session algorithm, about 100 lines) | atspi 0.30; oo7 or secret-service for the keyring (each brings its own crypto and async stacks to encrypt a hop that stays on the user's own session bus) |
 | Node.js (manual test only) | 24.21.0 | Read Chrome scroll offsets through DevTools with built-in WebSocket | Playwright |
 | PyGObject + GTK (manual test only) | 3.56.2 + 4.22.4 | Observe Wayland wheel events and actual page movement | Manual browser check |
 | cpal | 0.18.2 | Capture default microphone audio | PipeWire directly |
@@ -52,6 +54,8 @@ call. `elements` lists the focused window's controls by number; `click`, `move`,
 | sha2 | 0.11.3 | Check each downloaded model file against its pinned SHA-256 | Hand-written hash |
 | libloading | 0.9.1 | Resolve the local Moonshine C ABI on demand | Link at build time |
 | Tesseract (optional Linux executable) | 5.5.0 tested | Local English and Arabic OCR via stdin, one CPU thread | ocrs is Latin-only. PaddleOCR would need another inference runtime and model conversion. |
+| Piper (piper-tts) | 1.9.2, CPU ONNX Runtime 1.32.0 | Local English and Arabic synthesis in a cancellable child process | eSpeak NG alone |
+| aplay (alsa-utils) | 1.2.15.2 | Stream raw mono PCM from Piper without a temporary file | PipeWire pw-play |
 | Moonshine Voice | 0.1.6 (ABI 30000) | Local streaming English and Arabic transcription | whisper.cpp |
 | whisper.cpp (optional) | 1.8.2 | Local whisper-cli using libwhisper, in-memory WAV pipe | Moonshine streaming |
 | Qt Quick / QML | 6.10.2 locally | Render the Linux bar and shape multilingual text | Slint |
@@ -68,8 +72,10 @@ call. `elements` lists the focused window's controls by number; `click`, `move`,
 ```toml
 language = "auto" # en, ar or auto
 voice_model = "medium" # tiny, small, medium or whisper
+spoken_replies = true # false keeps replies on screen only
 voice_activation = "push-to-talk" # or hands-free
 talk_hotkey = "Ctrl+Alt+Space" # non-empty, push-to-talk only
+type_hotkey = "Ctrl+Alt+Return" # non-empty: opens the text box from idle; also `highdive type`
 engine = "codex" # non-empty
 codex_consent = false # true lets highdive drive your signed-in Codex; nothing goes to it before
 provider_consent = false # true lets highdive send requests to the key-based engine in `engine`; nothing goes out before
@@ -78,6 +84,9 @@ base_url = "" # engine "compatible" only: https address up to but not including 
 codex_path = "" # empty: PATH, ~/.local/bin, ~/.nvm/versions/node/*/bin, /usr/local/bin
 stop_hotkey = "Ctrl+Alt+Esc" # non-empty
 diagnostics = false
+speed = "faster" # faster or smarter: Codex reasoning effort low or high per turn
+approvals = "dangerous" # never skips the confirmation with a stoppable announcement
+pointer_speed = "instant" # instant, fast (200 ms), normal (600 ms) or slow (1.5 s): how the pointer travels to a target
 daily_spend_cap_usd = 0 # integer US cents, minimum 0
 double_escape_ms = 600 # two Escape presses this close stop the agent; 0 turns it off
 ```
@@ -114,23 +123,45 @@ input-transparent window. GNOME controls fullscreen and system layers. The Shell
 extension in jarvis-ui will handle native placement.
 
 Stopping. `{"command":"stop"}` and `{"command":"pause"}` reach the daemon's `Supervisor` (core, one handle shared with the agent's tools) and
-nothing else, so they never wait for the worker, the engine or the bar; the reply is `{"acting":true}` when a task was running and
-`{"acting":false}` when there was nothing to stop (nothing is changed then). `highdive stop` sends the first one and exits 0 when it
+interrupt the speech worker, so they never wait for the worker, the engine or the bar; the reply is `{"acting":true}` when a task was running and
+`{"acting":false}` when no task was running (speech still stops). `highdive stop` sends the first one and exits 0 when it
 stopped a task and 1 when none was running, which is how a desktop shortcut can be both the stop hotkey and the start shortcut pressed again
 (`highdive stop || <start listening>`).
 
 The UI sends `{"command":"subscribe"}` and gets the running reply followed by
 live events. A voice producer opens `{"command":"listen"}` on a separate socket,
-then sends one line like `{"event":"heard","text":"Scroll down.","done":true}`
-after routing each final. When nothing may act, it sends `{"event":"retry","text":""}`
+sends push edges, mic levels and partial text, then sends a reflex result like `{"event":"heard","text":"Scroll down.","done":true}`
+after routing. For an agent turn the daemon broadcasts the final transcript before dispatch. When nothing may act, it sends `{"event":"retry","text":""}`
 instead (empty text: audio was lost mid-command; otherwise the text that was heard)
 and the bar asks the user to say it again. Success requires portal acknowledgement. The daemon
 forwards results to current subscribers only, sends `{"event":"listening"}`
 while a session is active (including to new subscribers), and emits
 `{"event":"idle"}` on the last producer disconnect. Streams can wait indefinitely
-between frames. The bar holds the last result for three seconds, then returns
-to listening or hides. Daemon shutdown ends the UI. Voice commands work without
+between frames. The bar keeps the last two completed exchanges in memory and shows them alongside
+the current turn. It collapses eight seconds after the reply or playback ends. Daemon shutdown ends the UI. Voice commands work without
 either process.
+
+## Local spoken replies
+
+Put `piper` from `piper-tts` and `aplay` on the daemon's PATH. Run
+`highdive setup voice download tts` once. Setup resumes partial downloads and verifies
+the four pinned files under `$XDG_CACHE_HOME/highdive/piper` (default `~/.cache/highdive/piper`).
+The low quality tier uses 16 kHz mono voices, Amy (US English, 63,104,526 bytes) and
+Kareem (Jordanian Arabic, 63,201,294 bytes). The model writes Egyptian Arabic replies.
+Kareem has a Jordanian accent. Moonshine TTS also supports Arabic, but its
+Arabic front end needs a separate transformer bundle. Piper bundles a 4.8 MB
+diacritizer. The bilingual_pcm smoke test on Sandy Bridge produced 43,008 bytes
+of English PCM and 36,864 bytes of Arabic PCM without opening an audio device. The voice worker checks the selected model
+and config before use. Missing binaries or assets leave text available. Synthesis uses
+stdin and a pipe to ALSA. Only explicit setup downloads assets. Use headphones for
+hands-free operation because the microphone has no echo cancellation.
+
+`highdive timing` reports `transcript_final` and `first_reply_text` relative to speech end.
+Subtract their elapsed times for the interval through receipt of the terminal reply.
+On the i7-2600 the fake greeting took 1.79 ms through the socket. In Xvfb a synthetic
+push event reached Listening pixels in 4.22 ms. Interrupting two stand-in child
+processes took 6.39 ms through reaping. These measurements exclude the live hotkey,
+remote inference and audio device buffering.
 
 ## Asking the agent
 
@@ -164,7 +195,7 @@ words, because a boost cannot be shown safe without speaker data (agent not hear
 
 ## Confirmation on the bar
 
-When the executor needs the user (a commit-like input, an open, a control) the worker numbers the prompt (`Link`, ids start at 1 and
+When the executor needs the user (a commit-like input or code launch) the worker numbers the prompt (`Link`, ids start at 1 and
 never repeat in a daemon) and sends `{"event":"approve","text":...,"id":N}` to the asking client; `text` is the action and what it lands
 on in words (`prompt()`: the key chord or click, the element's role and name, the window's app and title; for an open, the resolved app,
 URL, file or folder; typed text is never shown). The daemon registers that one open prompt and broadcasts
@@ -180,13 +211,39 @@ which sends `{"command":"say","text":"..."}` on a connection of its own, on a th
 spoken utterance (`VoiceBus::route`): stop, cancel and pause halt (reply `{"acting":bool}`), a whole-text yes or no answers the prompt that is open (`{"answered":bool}`), blank text is
 refused, anything else is a request like `ask` (same worker, same engine session, so a typed request continues the spoken conversation) whose `TaskEvent` lines end with `end`.
 The bar sees the task on its subscription, so the `say` client (`highdive_core::say`) ignores them. The scroll, volume and media reflexes run in the voice process on a
-transcript, so typed they go to the agent, which has the same tools. There is no shortcut that opens the box from idle: the bar (and so the button) is hidden then.
+transcript, so typed they go to the agent, which has the same tools. From idle the box opens by `{"command":"open","page":"text"}`, sent by the type shortcut and by `highdive type`: the bar comes up with it. The shortcut is `type_hotkey` (default Ctrl+Alt+Return), bound
+by the voice process (`debug voice-commands`, whether push to talk or hands-free) through the same GlobalShortcuts path as push to talk (`PortalHotkey::type_box`, its own portal id and session); a desktop that refuses it prints a notice and listening goes on,
+and `highdive type` (exit 0 opened, 1 no bar, 2 no daemon) does the same from any shortcut the desktop lets the user bind. A live bind asks the owner for permission, so no test binds it: the fake adapter tests the edges, an Xvfb test opens the box from idle and sends what is typed, and the CLI test sends the request to a daemon.
 
 An answer allows one action once: the daemon takes the prompt out of its registry when it is answered, so a second click, a repeated
 "yes" or an answer carrying an earlier id returns `{"answered":false}` and changes nothing, and the worker ignores any answer whose id is
 not the one it is waiting on. The prompt closes (`{"event":"approval","id":0}`, buttons gone) when anything else follows it: the answer,
 60 s of silence (a no), a stop or pause, or the end of the task. The executor still checks its own approval (`Executor::approve`, bound to
 the exact action and context), so the bar can only say yes to what was previewed.
+
+## Settings page
+
+`highdive settings`, the bar's Settings button or `{"command":"open","page":"settings"}` (the daemon tells every subscribed bar window, `{"event":"open","page":"settings"}`; the reply is `{"opened":true}`, or `false` when no bar listens, which is exit 1 of the CLI and 2 when there is no daemon) open `SettingsPage.qml`, a window of its own (the bar is hidden when idle,
+and a window under a hidden window never shows; closing it hides it, so the app does not end with the last window). The `Preferences` object (`crates/ui/src/settings.rs`) reads and writes through the core, never the file:
+`settings_json` gives every key of config.toml plus the engine's speed tiers and the subtitle palette, and `change_settings` takes `{"key": "value"}` pairs, types each value by the setting it names, checks the whole result
+as a config (unknown keys, wrong types, bad values and unreadable subtitle pairs write nothing) and saves in place with `toml_edit`, so the comments and layout of the user's file survive. A choice is saved the moment it is made. Pills, fields and buttons
+take Tab, Space and Enter, Escape closes the page. The page covers engine (Codex, or OpenAI, Claude, Gemini or an OpenAI-compatible endpoint with a key), speed tier (hidden for an endpoint that serves one model: `tiers`), sharing consent (`codex_consent`),
+pointer speed, push to talk or hands-free, language, speech model, teach-me, the daily cap in dollars (stored as cents), and the subtitle colours (the palette), size and a preview. Not on the page: a tray icon (GNOME has none and Qt's tray
+needs a module the install list does not have) and Arabic text (jarvis-ui 3.2).
+
+**Keys.** An API key goes to the desktop's Secret Service (GNOME Keyring, KWallet) through `core/src/secret.rs`, one item per provider with the attributes `application=highdive` and `provider=<name>`, and is never written to
+config.toml or logged; asking whether a key exists never reads it, and a locked keyring or a missing service is a message on the page, not a hang (5 s limit). The transport is the "plain" session algorithm: the key crosses the user's own session bus once. No
+engine uses a key yet (agent-loop 1.3), so the page stores it for them. The tests use a fake service on a private peer-to-peer bus (`core/src/secret/tests.rs`), and the UI test removes `DBUS_SESSION_BUS_ADDRESS` so nothing can reach the owner's keyring. Against
+a real keyring, on a private session bus with its own HOME and XDG directories only:
+`dbus-run-session -- sh -c 'printf pw | gnome-keyring-daemon --unlock --components=secrets & sleep 2; <core test binary> real_keyring --ignored'` (run once on this machine: store, find, delete passed).
+
+**Speed tier.** `speed` is Codex's reasoning effort for each turn (`turn/start` carries `effort`: faster is `low`, smarter is `high`), read before every request like `teach_me`, so a change applies to the next task on the same warm thread.
+Nothing measured whether the tiers differ in latency or accuracy: the bench (agent-loop 1.6) decides the defaults.
+
+**Pointer speed.** `pointer_speed` is how long `move`, `click` and `drag` (its start) take to travel: `Tools::glide_to` sends an eased line of moves every 16 ms, each through the executor like any input, so a stop ends it at the next step and teach-me
+refuses it; the move onto the target follows with its full context and the verification (cursor and window change) runs after, so the result is the same as an instant move. The first move of a daemon, and a move from an unknown spot, jump (nothing reads the cursor).
+A drag still jumps to its end. Measured on Xvfb (`... --test x11 -- --ignored pointer_glides`, three runs): a 600 ms glide passed through at least 12 distinct points in a steady line, finished in 0.55 to 1.5 s, and the instant move took one jump in under 150 ms.
+Xvfb UI tests (`crates/agent/tests/ui.rs`): the page by keyboard saves a choice and keeps the comments in the file, refuses a white-on-white subtitle pair with nothing written, saves Bigger, closes on Escape; a missing keyring is shown and the key is nowhere in config.toml.
 
 ## Stop controls
 
@@ -504,12 +561,24 @@ of GNOME portal permissions and GPU import.
 
 ## Frames for models
 
-`ScreenStream::capture_for_model` is the only path from raw frames to a model. It asks a provider
+`ScreenStream::capture_for_model` filters portal frames before sharing. It asks a provider
 for a `Scene` (trusted global logical coordinates) before and after the capture and refuses the
-frame if the scene changed, the stream broke or the frame is stale. `Scene::filter` crops to the
+frame if the scene changed, the stream broke or the frame was stale at acquisition. `Scene::filter` crops to the
 focused window, then zeroes Highdive's published UI rectangles, notifications, AT-SPI password
 fields and windows stacked above the focus. It returns packed BGR with no coordinates or IDs. Any
 malformed, missing or ambiguous geometry is an error, never a full-screen fallback.
+
+Each attempt requires a presentation after the first snapshot. Filtering and the second
+snapshot count toward one 4.1 s deadline. A transient snapshot failure, ambiguous focus or a
+changed scene allows up to two retries from scratch. Stop cancels the wait and discards any
+outstanding filter result. No input is retried by capture.
+
+On GNOME every model frame also takes its masks from AT-SPI (`filter::accessibility::protect`): visible password fields and notifications of the focused window, through Collection or, for GTK4 and Qt, a tree walk. A field that is found and cannot be masked blocks the frame. An application with no accessibility tree, a window that cannot be matched or a scan that outruns its 400 ms budget shows no known field, so nothing is masked and `mask_unknown` is counted. Both snapshots must agree on the masks. `Scene::window` is the compositor's window id: a change of window between snapshots is `changed_window`, `locate` refuses points for any other window or size than the last frame showed, pointer input gets no window identity (so the executor blocks it) unless that window is still focused, and element ids are stale once the focused window differs. The X11 desktop still sends the whole root, only blanking Highdive's own windows.
+
+`highdive doctor` reads the running daemon's capture counts and total microseconds per stage
+over its control socket. Ages at acquisition, filter completion and handoff are measured from
+presentation. Denial codes count events and carry zero duration. Restarting clears the totals.
+The first Codex turn includes image availability, a fixed reason on failure and the same totals.
 
 - `Transform::from_portal` maps a stream's logical rectangle and rotation to pixels. Portal
   metadata describes the monitor, never the focused window.
@@ -613,14 +682,14 @@ The agent side: the `annotate` tool (`shape` circle, arrow, highlight or text; a
 `seconds` 1 to 60, default 8) becomes `Effect::Display(Display::Annotate)`, reversible and not an input: it passes the executor like every effect (a stopped or paused task is refused, a stale id is
 refused like for a click), then `Desktop::annotate` takes the `Authorized` token. Any later call that acts (pointer, keys, scroll, open, switch, clipboard write, volume, media) takes the drawing down first, looking does not,
 and a stopped, paused or failed task clears it (`Session::interrupted`); a finished task leaves it until its lifetime ends, so a teaching arrow stays readable. **Teach-me mode** (`teach_me = true` in
-config.toml, read before every request, unreadable means on) is enforced by `Executor::teach_me`: only `Observe` and `Display` effects run, every input, scroll, open, control and commit is denied whatever asked for it, and the tool result tells the model to show instead.
-The catalogue still lists every tool in teach-me mode (the model learns from the refusal). `clipboard_write` is not implemented yet, so there is nothing to refuse.
+config.toml, read before every request, unreadable means on) is enforced by `Executor::teach_me`: only `Observe`, `ClipboardRead` and `Display` effects run, every input, scroll, open, control and commit is denied whatever asked for it, and the tool result tells the model to show instead.
+The catalogue still lists every tool in teach-me mode (the model learns from the refusal). `clipboard_write` is refused even with full access.
 
 **Subtitles.** The bar shows the agent's replies (status lines: the call, the question, the `done` summary) in the style kept in config.toml: `subtitle_color` and `subtitle_background`
 (`#rrggbb`, default `#f5f8ff` on `#161c26`) and `subtitle_size` (14 to 48 px, default 17); `config` refuses a file whose pair has a WCAG contrast under 4.5. The `set_subtitle_style` tool
 (`color` and `background` from the fixed palette white, yellow, cyan, green, orange, red, black, navy, dark, grey; `size` 14 to 48; at least one) is `Effect::Display(Display::Subtitles)`: it
 passes the executor (a stopped task is refused, teach-me allows it), `SubtitleStyle::patched` rejects an unreadable pair or an out-of-range size with the contrast in the message, and
-`change_subtitle_style` rewrites config.toml atomically (temp file and rename, same permissions; the other settings stay, comments in the file do not). The bar's `Status` object re-reads the style at
+`change_subtitle_style` rewrites config.toml atomically (temp file and rename, same permissions; the other settings, the comments and the layout of the file stay: `toml_edit` changes only the keys written). The bar's `Status` object re-reads the style at
 every status line and on start, so a change shows on the next reply with no restart; the bar grows with the size. No settings page yet (jarvis-ui 3.4).
 
 Tests: `gjs -m gnome-extension/test.js` (validation, bounds, paint calls against a recording cairo), `cargo test -p highdive-desktop --lib filter` (fake extension on a private D-Bus connection, `blank`) and, in an

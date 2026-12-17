@@ -26,6 +26,14 @@ mod ffi {
 
         #[qsignal]
         fn listening(self: Pin<&mut Status>, active: bool);
+        #[qsignal]
+        fn push(self: Pin<&mut Status>, down: bool);
+        #[qsignal]
+        fn level(self: Pin<&mut Status>, percent: u8);
+        #[qsignal]
+        fn partial(self: Pin<&mut Status>, text: QString);
+        #[qsignal]
+        fn speaking(self: Pin<&mut Status>, active: bool);
 
         #[qsignal]
         fn heard(self: Pin<&mut Status>, text: QString, done: bool);
@@ -51,6 +59,15 @@ mod ffi {
         /// Allow or Deny for the prompt with this id: a late or repeated click is refused by the daemon.
         #[qinvokable]
         fn answer(self: Pin<&mut Status>, id: u64, yes: bool);
+
+        /// Another process asked for a window of the bar: `settings` or `text`.
+        #[qsignal]
+        fn opened(self: Pin<&mut Status>, page: QString);
+
+        /// The bar's Settings button: asks the daemon, which tells every window of the bar (the page is one).
+        #[qinvokable]
+        #[cxx_name = "openPage"]
+        fn open_page(self: Pin<&mut Status>, page: QString);
 
         #[qsignal]
         fn disconnected(self: Pin<&mut Status>);
@@ -78,6 +95,18 @@ impl ffi::Status {
             if let Err(err) = highdive_core::say(&text) {
                 eprintln!("say: {err}");
             }
+        });
+    }
+
+    fn open_page(self: std::pin::Pin<&mut Self>, page: ffi::QString) {
+        let page = match page.to_string().as_str() {
+            "settings" => highdive_core::Page::Settings,
+            _ => highdive_core::Page::Text,
+        };
+        std::thread::spawn(move || match highdive_core::open(page) {
+            Ok(true) => {}
+            Ok(false) => eprintln!("open: no bar is listening"),
+            Err(err) => eprintln!("open: {err}"),
         });
     }
 
@@ -110,6 +139,10 @@ impl ffi::Status {
                     show_style(&gui);
                 }
                 gui.queue(move |status| match event {
+                    VoiceEvent::Push { down } => status.push(down),
+                    VoiceEvent::Partial { text } => status.partial(text.as_str().into()),
+                    VoiceEvent::Level { percent } => status.level(percent),
+                    VoiceEvent::Speaking { active } => status.speaking(active),
                     VoiceEvent::Listening => status.listening(true),
                     VoiceEvent::Idle => status.listening(false),
                     VoiceEvent::Heard { text, done } => status.heard(text.as_str().into(), done),
@@ -119,6 +152,13 @@ impl ffi::Status {
                         let json = serde_json::to_string(&shapes).unwrap_or_else(|_| "[]".into());
                         status.annotate(json.as_str().into(), seconds)
                     }
+                    VoiceEvent::Open { page } => status.opened(
+                        match page {
+                            highdive_core::Page::Settings => "settings",
+                            highdive_core::Page::Text => "text",
+                        }
+                        .into(),
+                    ),
                     VoiceEvent::Status { state, text } => {
                         status.status(text.as_str().into(), state.as_str().into())
                     }

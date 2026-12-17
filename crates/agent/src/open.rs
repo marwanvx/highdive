@@ -204,8 +204,7 @@ pub fn app(name: &str, entries: &[Entry]) -> Result<Open, String> {
 
 const MAX_URL: usize = 2048;
 
-/// A `scheme:rest` address without spaces. Other schemes than http, https and mailto start a
-/// handler, so the executor asks first; this only keeps options and paths out.
+/// Resolve local file URLs through the same metadata checks as open_file.
 pub fn url(url: &str) -> Result<Open, String> {
     let url = url.trim();
     let lower = url.to_lowercase();
@@ -230,6 +229,17 @@ pub fn url(url: &str) -> Result<Open, String> {
                 .is_some_and(|h| !h.is_empty() && !h.starts_with('/')))
         && url.len() <= MAX_URL
         && !url.chars().any(|c| c.is_whitespace() || c.is_control());
+    if ok && scheme == "file" {
+        let path = url[5..].strip_prefix("//").unwrap_or(&url[5..]);
+        if !path.starts_with('/') || path.contains(['%', '?', '#']) {
+            return Err("use open_file or open_folder with the decoded local path".into());
+        }
+        return if Path::new(path).is_dir() {
+            folder(path)
+        } else {
+            file(path)
+        };
+    }
     if ok {
         Ok(Open::Url(url.to_owned()))
     } else {
@@ -343,6 +353,53 @@ pub async fn launch(authorized: Authorized) -> io::Result<()> {
             Ok(())
         }
     }
+}
+
+async fn query(kind: &str, value: &str) -> Option<String> {
+    let output = Command::new("xdg-mime")
+        .args(["query", kind, value])
+        .stdin(Stdio::null())
+        .kill_on_drop(true)
+        .output()
+        .await
+        .ok()?;
+    let text = String::from_utf8(output.stdout).ok()?.trim().to_owned();
+    (output.status.success() && !text.is_empty()).then_some(text)
+}
+
+pub(crate) async fn handler(target: &Open) -> Option<String> {
+    timeout(Duration::from_millis(500), async {
+        let mime = match target {
+            Open::Url(url) => format!(
+                "x-scheme-handler/{}",
+                url.split_once(':')?.0.to_ascii_lowercase()
+            ),
+            Open::File(path) => query("filetype", path).await?,
+            Open::Folder(_) => "inode/directory".into(),
+            _ => return None,
+        };
+        query("default", &mime).await
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+/// Match application identity only. Titles can change on a tab switch but cannot identify a browser.
+pub(crate) fn matches_app(app: &str, entry: &str, name: &str) -> bool {
+    let normalize = |s: &str| {
+        s.chars()
+            .filter(|c| c.is_alphanumeric())
+            .flat_map(char::to_lowercase)
+            .collect::<String>()
+    };
+    let class = normalize(app);
+    let id = Path::new(entry)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default();
+    let short = id.rsplit('.').next().unwrap_or(id);
+    !class.is_empty() && [name, id, short].iter().any(|s| normalize(s) == class)
 }
 
 #[cfg(test)]

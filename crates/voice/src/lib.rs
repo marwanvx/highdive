@@ -3,6 +3,8 @@ mod keyterms;
 mod mic;
 pub mod models;
 mod moonshine;
+#[cfg(target_os = "linux")]
+pub mod speech;
 mod whisper;
 use earshot::{Detector, FRAME_SIZE};
 use moonshine::Moonshine;
