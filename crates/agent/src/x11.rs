@@ -140,9 +140,11 @@ impl Desktop for X11Desktop {
         self.x11.root_point(&ModelPoint::new(generation, 0, x, y))
     }
 
-    // shortcut: no accessibility source on bare X11 yet, so every target is unknown.
     async fn context(&mut self, _at: Option<(f64, f64)>) -> Context {
-        Context::default()
+        self.x11
+            .focused_id()
+            .map(Context::focused)
+            .unwrap_or_default()
     }
 
     fn key_code(&mut self, c: char) -> io::Result<u32> {

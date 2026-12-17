@@ -207,7 +207,7 @@ fn a_failed_call_cancels_the_rest_of_the_turn() {
             role: "push button".into(),
             name: "Send".into(),
         }),
-        window: None,
+        ..highdive_core::action::Context::focused(1)
     };
     let mut engine = Scripted::new(vec![
         start(0, "click"),

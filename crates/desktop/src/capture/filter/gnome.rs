@@ -104,7 +104,12 @@ impl Shell {
 
     /// `transform` comes from the portal stream; `overlays` are Highdive's own rectangles.
     pub async fn snapshot(&self, transform: Transform, overlays: Vec<Rect>) -> io::Result<Scene> {
-        scene(self.reply().await?, transform, overlays)
+        scene(self.reply().await?, transform, overlays).map(|(_, scene)| scene)
+    }
+
+    /// Apply the same isolation checks to input as to a frame.
+    pub async fn focused_id(&self, transform: Transform) -> io::Result<u64> {
+        scene(self.reply().await?, transform, vec![]).map(|(id, _)| id)
     }
 
     /// Draw the shapes above all windows for `seconds`, replacing an earlier drawing. Needs extension version 4.
@@ -205,7 +210,7 @@ fn rect((x, y, width, height): Box4) -> Rect {
     }
 }
 
-fn scene(reply: Reply, transform: Transform, overlays: Vec<Rect>) -> io::Result<Scene> {
+fn scene(reply: Reply, transform: Transform, overlays: Vec<Rect>) -> io::Result<(u64, Scene)> {
     let (generation, overview, banners, monitors, windows) = reply;
     let on_stream = monitors
         .iter()
@@ -218,20 +223,23 @@ fn scene(reply: Reply, transform: Transform, overlays: Vec<Rect>) -> io::Result<
     if overview || !on_stream || win.7 != u8::MAX {
         return Err(uncertain());
     }
-    Ok(Scene {
-        generation,
-        transform,
-        focused: rect(win.2),
-        overlays,
-        notifications: banners.into_iter().map(rect).collect(),
-        passwords: vec![],
-        marks: vec![],
-        occluders: windows[top + 1..]
-            .iter()
-            .map(|w| rect(w.4))
-            .filter(|r| r.width > 0 && r.height > 0)
-            .collect(),
-    })
+    Ok((
+        win.0,
+        Scene {
+            generation,
+            transform,
+            focused: rect(win.2),
+            overlays,
+            notifications: banners.into_iter().map(rect).collect(),
+            passwords: vec![],
+            marks: vec![],
+            occluders: windows[top + 1..]
+                .iter()
+                .map(|w| rect(w.4))
+                .filter(|r| r.width > 0 && r.height > 0)
+                .collect(),
+        },
+    ))
 }
 
 #[cfg(test)]
@@ -383,7 +391,9 @@ mod tests {
         r.3 = vec![(0, 0, 1920, 1080, 1.0)];
         bad.push(r);
         for r in bad {
-            assert!(client(r).await.snapshot(transform(), vec![]).await.is_err());
+            let shell = client(r).await;
+            assert!(shell.snapshot(transform(), vec![]).await.is_err());
+            assert!(shell.focused_id(transform()).await.is_err());
         }
         // The extension is not installed or denied us: nothing answers at that path.
         let (a, b) = UnixStream::pair().unwrap();
@@ -393,17 +403,15 @@ mod tests {
             .serve_at("/elsewhere", Fake(reply(), 3));
         let (server, c) = tokio::join!(server.build(), Builder::unix_stream(b).p2p().build());
         std::mem::forget(server.unwrap());
-        assert!(
-            Shell(c.unwrap())
-                .snapshot(transform(), vec![])
-                .await
-                .is_err()
-        );
+        let shell = Shell(c.unwrap());
+        assert!(shell.snapshot(transform(), vec![]).await.is_err());
+        assert!(shell.focused_id(transform()).await.is_err());
     }
 
     #[tokio::test]
     async fn windows_are_listed_and_only_a_listed_one_activates() {
         let shell = client(reply()).await;
+        assert_eq!(shell.focused_id(transform()).await.unwrap(), 2);
         let listed = shell.windows().await.unwrap();
         assert_eq!(
             listed,

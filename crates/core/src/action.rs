@@ -229,6 +229,7 @@ impl Preview {
 }
 
 pub enum Blocked {
+    UnknownFocus,
     Confirm(Preview),
     Deny,
     HandBack,
@@ -338,6 +339,9 @@ impl Executor {
         let prior = std::mem::replace(&mut self.state, State::Ready);
         if self.teach_me && !matches!(action.effect, Effect::Observe | Effect::Display(_)) {
             return Err(Blocked::Deny);
+        }
+        if matches!(action.effect, Effect::Input(_)) && context.window.is_none() {
+            return Err(Blocked::UnknownFocus);
         }
         match action.risk_in(&context) {
             Risk::Manual => {

@@ -438,7 +438,9 @@ async fn a_prompt_that_nobody_answers_is_a_no_after_its_wait() {
         effect: Effect::Input(InputEvent::Chord(vec![28])),
     };
     let mut executor = Executor::new(action.target.clone(), action.effect.clone());
-    let Err(Blocked::Confirm(preview)) = executor.execute(action, |a| a) else {
+    let Err(Blocked::Confirm(preview)) =
+        executor.execute_in(action, highdive_core::action::Context::focused(1), |a| a)
+    else {
         panic!("a chord asks first")
     };
     let started = Instant::now();

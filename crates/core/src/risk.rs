@@ -14,17 +14,31 @@ pub struct Element {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Window {
+    pub id: u64,
     pub app: String,
     pub title: String,
     /// The message of a dialog in front, empty when there is none.
     pub dialog: String,
 }
 
-/// Unknown parts are None: the policy then fails safe for commit-like keys.
+/// Missing window identity blocks input. Missing element metadata requires care with commit-like keys.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Context {
     pub element: Option<Element>,
     pub window: Option<Window>,
+}
+
+impl Context {
+    /// A window identified by the compositor, even when accessibility metadata is absent.
+    pub fn focused(id: u64) -> Self {
+        Self {
+            window: Some(Window {
+                id,
+                ..Default::default()
+            }),
+            element: None,
+        }
+    }
 }
 
 /// Lowercase, Arabic letter variants folded and diacritics removed, so one list covers spellings.

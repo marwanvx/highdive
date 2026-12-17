@@ -14,6 +14,7 @@ fn el(role: &str, name: &str) -> Context {
 
 fn in_window(mut c: Context, app: &str, title: &str, dialog: &str) -> Context {
     c.window = Some(Window {
+        id: 1,
         app: app.into(),
         title: title.into(),
         dialog: dialog.into(),
