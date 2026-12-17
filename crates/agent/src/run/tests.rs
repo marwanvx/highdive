@@ -310,6 +310,15 @@ fn an_action_that_changes_nothing_is_reported_never_success() {
     *s.inert.lock().unwrap() = false;
     let r = run(&mut t, "click", r#"{"at":{"x":100,"y":60}}"#);
     assert!(r.ok && r.text == "clicked", "{}", r.text);
+    // A screen still changing after the click is watched until it holds still.
+    *s.animating.lock().unwrap() = 6;
+    let r = run(&mut t, "click", r#"{"at":{"x":100,"y":60}}"#);
+    assert!(r.ok, "{}", r.text);
+    assert_eq!(
+        *s.animating.lock().unwrap(),
+        0,
+        "returned while still changing"
+    );
 }
 
 #[test]

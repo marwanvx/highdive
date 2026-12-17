@@ -70,8 +70,13 @@ fn differs(a: &Image, b: &Image) -> bool {
 /// Wheel notches when the model gives no amount.
 const DEFAULT_SCROLL: u32 = 3;
 
-/// How long the screen or a field gets to show an action's effect before it counts as missing.
+/// How long the screen or a field gets to start showing an action's effect before it counts as
+/// missing. Input is acknowledged within a few frames (a pressed button, a caret, a spinner).
 const SETTLE: Duration = Duration::from_millis(800);
+/// Once the screen reacts, it is watched until two frames in a row are equal, at most this long
+/// (an endless animation); the `wait` tool covers anything longer.
+const SETTLE_MAX: Duration = Duration::from_secs(4);
+
 const CHECK_POLL: Duration = Duration::from_millis(20);
 /// How long a window manager gets to acknowledge a focus request.
 const FOCUS_VERIFY: Duration = Duration::from_secs(1);
@@ -902,13 +907,25 @@ impl<D: Desktop> Tools<D> {
         self.ocr(Area::Focused).await.or(value)
     }
 
-    /// Whether the screen changed outside the ignored boxes within [`SETTLE`]; None when it cannot be seen.
+    /// Whether the screen changed outside the ignored boxes within [`SETTLE`]; None when it
+    /// cannot be seen. After a change it waits for two equal frames in a row, so the next look
+    /// shows where the screen ended up, not a page halfway through loading.
     async fn changed_since(&mut self, before: &Option<Image>, ignore: &[Region]) -> Option<bool> {
         let before = before.as_ref()?;
-        let end = Instant::now() + SETTLE;
+        let start = Instant::now();
+        let end = start + SETTLE;
         loop {
             let now = self.baseline().await?;
             if before.changed(&now, ignore) {
+                let mut last = now;
+                while start.elapsed() < SETTLE_MAX {
+                    tokio::time::sleep(CHECK_POLL).await;
+                    let next = self.baseline().await?;
+                    if !last.changed(&next, ignore) {
+                        break;
+                    }
+                    last = next;
+                }
                 return Some(true);
             }
             if Instant::now() >= end {

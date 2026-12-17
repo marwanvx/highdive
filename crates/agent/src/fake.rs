@@ -52,6 +52,8 @@ pub(crate) struct Shared {
     pub activation_does_not_focus: Arc<Mutex<bool>>,
     /// Blue channel of the right part of every frame: a test changes the "screen" by setting it.
     pub tint: Arc<Mutex<u8>>,
+    /// Frames still to come that differ from the one before, like a page that is still loading.
+    pub animating: Arc<Mutex<u32>>,
     /// Woken after every dispatch, so a test can hold the engine until an action has started.
     pub dispatched: Arc<tokio::sync::Notify>,
     /// Shown on screen: input changes it unless `inert`, so verification has something to see.
@@ -113,6 +115,14 @@ impl Desktop for Fake {
         }
         if let Some(image) = self.shared.fixture.lock().unwrap().as_ref() {
             return Ok(image.clone());
+        }
+        {
+            let mut left = self.shared.animating.lock().unwrap();
+            if *left > 0 {
+                *left -= 1;
+                let mut tint = self.shared.tint.lock().unwrap();
+                *tint = tint.wrapping_add(40);
+            }
         }
         // Input shifts the whole screen; the tint only the right part, so a test can change either.
         let shift = self.shared.screen.lock().unwrap().wrapping_mul(50);
