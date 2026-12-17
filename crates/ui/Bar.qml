@@ -70,7 +70,7 @@ Window {
         working: qsTr("Working"), speaking: qsTr("Speaking"), paused: qsTr("Paused"),
         error: qsTr("That did not work"), done: qsTr("Done"), waiting: qsTr("Waiting for you"),
         allowTitle: qsTr("Allow this?"), allow: qsTr("Allow"), deny: qsTr("Don't allow"),
-        carryOn: qsTr("Carry on"), hint: qsTr("Or say “yes” or “no”"), stop: qsTr("Stop"),
+        carryOn: qsTr("Carry on"), hint: qsTr("Or say “no”"), stop: qsTr("Stop"),
         type: qsTr("Type"), settings: qsTr("Settings"), placeholder: qsTr("Type a request…"),
         retry: qsTr("Please repeat that")
     })
@@ -79,7 +79,7 @@ Window {
         working: "جارٍ العمل", speaking: "أتحدث", paused: "متوقف مؤقتًا",
         error: "لم ينجح ذلك", done: "تم", waiting: "بانتظارك",
         allowTitle: "هل تسمح بهذا؟", allow: "السماح", deny: "عدم السماح",
-        carryOn: "تابع", hint: "أو قل «نعم» أو «لا»", stop: "إيقاف",
+        carryOn: "تابع", hint: "أو قل «لا»", stop: "إيقاف",
         type: "كتابة", settings: "الإعدادات", placeholder: "اكتب طلبك…",
         retry: "أعد ذلك من فضلك"
     })
