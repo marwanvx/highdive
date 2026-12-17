@@ -447,10 +447,11 @@ file that the check reads. Approvals are all denied, so a Send-like click must n
 the dev machine and no terminal fixture exists.
 
 The fake engine plays a plan derived from the same data (click the field, type, press), so it checks the harness, the
-fixtures and the scripted checks, not a model. It must pass every task it can run; CI runs it and fails on a failed
+fixtures and the scripted checks, not a model. CI requires every run to pass and rejects any skipped
 task. Exit code is non-zero for a failed task only with the fake engine, because a real model failing a task is a
 result, not a broken build. A task that cannot run (no browser, or the X server did not load the `ara` layout, so
-Arabic letters cannot be typed) is skipped; `--strict` turns a skip into a failure. Real engines need a key (Secret
+Arabic letters cannot be typed) is skipped. `--strict` turns a skip into a failure. The private Xvfb uses
+`-noreset` to retain the keymap when the last client disconnects. Real engines need a key (Secret
 Service or the env var) and cost money, so they obey the daily cap.
 
 `HIGHDIVE_BENCH_TRACE=1` prints each call and its answer; set to an existing folder it also saves each screenshot

@@ -537,8 +537,6 @@ async fn run_one<E: Engine>(task: &Task, lang: Lang, engine: E, options: &Option
     row(result, ended(&outcome))
 }
 
-/// Typing Arabic needs the layout in the X server; the Xvfb here (Ubuntu 24.04, run as a user) does not
-/// load a keymap that setxkbmap sets, so those tasks are skipped, never failed, until a server does.
 const NO_ARABIC: &str =
     "this X server did not load the ara layout, so Arabic letters cannot be typed on it";
 
