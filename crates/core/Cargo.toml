@@ -13,5 +13,8 @@ tokio = { version = "1.54.2", features = ["rt", "macros", "signal", "net", "io-u
 serde = { version = "1.0.230", features = ["derive"] }
 toml = "1.2.3"
 
+[features]
+live-codex-test = []
+
 [dev-dependencies]
 tempfile = "3.27.0"

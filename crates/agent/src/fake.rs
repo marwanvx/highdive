@@ -21,6 +21,7 @@ pub(crate) type Drawing = (Vec<highdive_core::overlay::Shape>, u32);
 
 #[derive(Clone, Default)]
 pub(crate) struct Shared {
+    pub fixture: Arc<Mutex<Option<Image>>>,
     pub layout: Arc<Mutex<Layout>>,
     pub events: Arc<Mutex<Vec<InputEvent>>>,
     pub approvals: Arc<Mutex<u32>>,
@@ -74,6 +75,9 @@ impl Desktop for Fake {
     }
 
     async fn peek(&mut self) -> io::Result<Image> {
+        if let Some(image) = self.shared.fixture.lock().unwrap().as_ref() {
+            return Ok(image.clone());
+        }
         // Input shifts the whole screen; the tint only the right part, so a test can change either.
         let shift = self.shared.screen.lock().unwrap().wrapping_mul(50);
         let tint = shift.wrapping_add(*self.shared.tint.lock().unwrap());
