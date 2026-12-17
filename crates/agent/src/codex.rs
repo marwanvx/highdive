@@ -141,6 +141,12 @@ impl<D: Desktop> ToolHost for Host<D> {
         };
         if !self.tools.has_ended() {
             self.tools.show_screen(&mut result).await;
+            if result.image.is_none() {
+                result.text.push_str(&format!(
+                    " [Capture counts/total time: {}]",
+                    highdive_core::capture_stats::summary()
+                ));
+            }
         }
         encode(result)
     }
@@ -165,14 +171,27 @@ where
     host.tools.supervisor().reset();
     host.tools.take_end();
     (host.used, host.limited) = (0, false);
-    let frame = match host.tools.frame().await {
-        Ok(image) => image.to_png().ok().map(|bytes| WireImage {
-            mime: "image/png",
-            bytes,
-        }),
-        Err(_) => None,
+    let captured = host.tools.frame().await.and_then(|image| {
+        image
+            .to_png()
+            .map(|bytes| WireImage {
+                mime: "image/png",
+                bytes,
+            })
+            .map_err(|_| "encode".to_owned())
+    });
+    if host.supervisor().state() == State::Stopped {
+        return Ok(Outcome::Stopped);
+    }
+    let capability = match &captured {
+        Ok(_) => "focused image available".to_owned(),
+        Err(reason) => format!("no image ({reason}). Do not use previous coordinates."),
     };
-    let reply = codex.run(request, frame.as_ref(), host).await?;
+    let request = format!(
+        "{request}\n[Desktop capture: {capability} Counts/total time: {}]",
+        highdive_core::capture_stats::summary()
+    );
+    let reply = codex.run(&request, captured.as_ref().ok(), host).await?;
     if let Some(spend) = spend {
         spend
             .record(&Billing::Plan, Tokens::default())

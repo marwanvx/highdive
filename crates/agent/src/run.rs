@@ -480,7 +480,11 @@ impl<D: Desktop> Tools<D> {
     /// One look at the window that changes nothing the model's points refer to.
     async fn peek(&mut self) -> Result<Image, String> {
         self.observe().await?;
-        self.desktop.frame(vec![]).await.map_err(|e| e.to_string())
+        tokio::select! {
+            biased;
+            _=self.supervisor.stopped()=>Err("stopped".into()),
+            result=self.desktop.frame(vec![])=>result.map_err(|e|highdive_desktop::capture::filter::reason(&e).to_owned()),
+        }
     }
 
     /// Wait until the region differs from the last screenshot. A frame goes back only when it
@@ -622,18 +626,36 @@ impl<D: Desktop> Tools<D> {
     }
 
     async fn look(&mut self) -> Result<&Image, String> {
+        self.last = None;
+        let supervisor = self.supervisor();
+        tokio::select! {
+            biased;
+            _=supervisor.stopped()=>Err("stopped".into()),
+            result=self.capture()=>result,
+        }
+    }
+
+    async fn capture(&mut self) -> Result<&Image, String> {
         self.observe().await?;
         // Numbers on the frame count as showing the ids; without an element map the frame is plain.
         let marks = match self.refresh().await {
             Ok(()) => self.elements.marks(),
             Err(_) => vec![],
         };
-        let image = self.desktop.frame(marks).await.map_err(|e| e.to_string())?;
+        let image = self
+            .desktop
+            .frame(marks)
+            .await
+            .map_err(|e| highdive_desktop::capture::filter::reason(&e).to_owned())?;
         Ok(self.last.insert(image))
     }
 
     async fn baseline(&mut self) -> Option<Image> {
-        self.desktop.peek().await.ok()
+        tokio::select! {
+            biased;
+            _=self.supervisor.stopped()=>None,
+            result=self.desktop.peek()=>result.ok(),
+        }
     }
 
     async fn ocr(&mut self, area: Area) -> Option<String> {
@@ -658,7 +680,7 @@ impl<D: Desktop> Tools<D> {
         let before = before.as_ref()?;
         let end = Instant::now() + SETTLE;
         loop {
-            let now = self.desktop.peek().await.ok()?;
+            let now = self.baseline().await?;
             if before.changed(&now, ignore) {
                 return Some(true);
             }

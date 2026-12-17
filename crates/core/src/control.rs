@@ -41,6 +41,7 @@ enum Request {
     Listen {},
     Status {},
     Timing {},
+    Capture {},
     Record {
         timeline: Timeline,
     },
@@ -173,6 +174,10 @@ async fn handle(
                 }
             },
             Ok(Request::Open { page }) => events.open(page),
+            Ok(Request::Capture {}) => {
+                timing = serde_json::to_string(&crate::capture_stats::summary())? + "\n";
+                &timing
+            }
             Ok(Request::Timing {}) => {
                 let latest = history.lock().unwrap().0.back().cloned();
                 timing = serde_json::to_string(&serde_json::json!({"timeline": latest}))? + "\n";
@@ -211,6 +216,12 @@ async fn exchange(path: &Path, request: Request) -> io::Result<Vec<u8>> {
     line.push(b'\n');
     stream.write_all(&line).await?;
     read_line(&mut BufReader::new(stream)).await
+}
+
+pub(crate) async fn capture_stats(path: &Path) -> io::Result<String> {
+    Ok(serde_json::from_slice(
+        &exchange(path, Request::Capture {}).await?,
+    )?)
 }
 
 pub(crate) async fn probe(path: &Path) -> io::Result<()> {

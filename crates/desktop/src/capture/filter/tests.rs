@@ -149,17 +149,20 @@ fn fractional_crop_rounds_in_masks_round_out_after_rotation() {
 fn malformed_or_unmapped_geometry_has_no_full_screen_fallback() {
     let mut s = scene();
     s.overlays.push(rect(0, 0, -1, 1));
-    assert!(s.filter(&frame()).is_err());
+    assert_eq!(reason(&s.filter(&frame()).err().unwrap()), "invalid_rect");
     s.overlays.clear();
     s.focused = rect(i32::MAX, i32::MIN, 10, 10);
-    assert!(s.filter(&frame()).is_err());
+    assert_eq!(reason(&s.filter(&frame()).err().unwrap()), "crop_empty");
     s.focused = scene().focused;
     s.transform.logical.width = 0;
-    assert!(s.filter(&frame()).is_err());
+    assert_eq!(reason(&s.filter(&frame()).err().unwrap()), "invalid_rect");
     let mut short = frame();
     short.width = u32::MAX;
     short.height = u32::MAX;
-    assert!(scene().filter(&short).is_err());
+    assert_eq!(
+        reason(&scene().filter(&short).err().unwrap()),
+        "stream_buffer"
+    );
 }
 
 #[tokio::test]
@@ -168,28 +171,133 @@ async fn stale_or_missing_publication_never_yields_a_model_frame() {
     let mut stream = ScreenStream { frames };
     assert!(
         stream
-            .capture_for_model(async || Err(uncertain()))
+            .capture_for_model(async || Err(denied("snapshot")))
             .await
             .is_err()
     );
-    let mut generation = 0;
-    let (result, ()) = tokio::join!(
-        stream.capture_for_model(async || {
-            generation += 1;
-            Ok(Scene {
-                generation,
-                ..scene()
-            })
-        }),
-        async {
-            tokio::time::sleep(Duration::from_millis(5)).await;
-            tx.send_replace(Some(Frame {
-                timestamp: pixels::now().unwrap(),
-                ..frame()
-            }));
+    let stale = Frame {
+        timestamp: pixels::now().unwrap().saturating_sub(super::super::MAX_AGE),
+        ..frame()
+    };
+    tx.send_replace(Some(stale));
+    let err = stream
+        .capture_for_model(async || Ok(scene()))
+        .await
+        .err()
+        .unwrap();
+    assert_eq!(reason(&err), "acquisition_timeout");
+    drop(tx);
+    let err = stream
+        .capture_for_model(async || Ok(scene()))
+        .await
+        .err()
+        .unwrap();
+    assert_eq!(reason(&err), "stream_closed");
+}
+
+#[tokio::test]
+async fn retries_reacquire_and_slow_filtering_does_not_expire_a_fresh_frame() {
+    for churn in [true, false] {
+        let (tx, frames) = tokio::sync::watch::channel(None);
+        let mut stream = ScreenStream { frames };
+        let mut reads = 0;
+        let result = stream
+            .capture_with(
+                async || {
+                    reads += 1;
+                    if reads % 2 == 1 {
+                        let tx = tx.clone();
+                        tokio::spawn(async move {
+                            tx.send_replace(Some(Frame {
+                                timestamp: pixels::now().unwrap(),
+                                ..frame()
+                            }));
+                        });
+                    }
+                    Ok(Scene {
+                        generation: if churn { reads } else { reads.min(2) },
+                        ..scene()
+                    })
+                },
+                |scene, frame| {
+                    std::thread::sleep(Duration::from_millis(120));
+                    scene.filter(frame)
+                },
+            )
+            .await;
+        if churn {
+            assert_eq!(reason(&result.err().unwrap()), "changed_generation");
+            assert_eq!(reads, 6);
+        } else {
+            assert_eq!(result.unwrap().bgr, scene().filter(&frame()).unwrap().bgr);
+            assert_eq!(reads, 4);
         }
+    }
+}
+
+#[test]
+fn changes_identify_the_affected_field() {
+    let before = scene();
+    for (after, code) in [
+        (
+            Scene {
+                focused: rect(0, 0, 1, 1),
+                ..scene()
+            },
+            "changed_focus",
+        ),
+        (
+            Scene {
+                transform: Transform {
+                    rotation: Rotation::Half,
+                    ..scene().transform
+                },
+                ..scene()
+            },
+            "changed_transform",
+        ),
+        (
+            Scene {
+                overlays: vec![],
+                ..scene()
+            },
+            "changed_overlays",
+        ),
+        (
+            Scene {
+                notifications: vec![],
+                ..scene()
+            },
+            "changed_notifications",
+        ),
+        (
+            Scene {
+                passwords: vec![],
+                ..scene()
+            },
+            "changed_passwords",
+        ),
+        (
+            Scene {
+                occluders: vec![],
+                ..scene()
+            },
+            "changed_occluders",
+        ),
+        (
+            Scene {
+                marks: vec![(1, before.focused)],
+                ..scene()
+            },
+            "changed_marks",
+        ),
+    ] {
+        assert_eq!(reason(&before.validate(&after).unwrap_err()), code)
+    }
+    assert_eq!(
+        reason(&io::Error::other("private window name")),
+        "unavailable"
     );
-    assert!(result.is_err());
 }
 
 #[test]
@@ -215,4 +323,31 @@ fn blank_clears_only_the_rectangles_inside_the_image() {
     // Degenerate input is not a panic.
     blank(&mut [], 0, &[rect(0, 0, 1, 1)]);
     blank(&mut bgr, 5, &[rect(i32::MAX, i32::MAX, i32::MAX, i32::MAX)]);
+}
+
+#[tokio::test]
+async fn cancellation_drops_pending_snapshot_and_permanent_denials_do_not_retry() {
+    let (_tx, frames) = tokio::sync::watch::channel(None);
+    let mut stream = ScreenStream { frames };
+    let mut reads = 0;
+    let err = stream
+        .capture_for_model(async || {
+            reads += 1;
+            Err(denied("opacity"))
+        })
+        .await
+        .err()
+        .unwrap();
+    assert_eq!(reads, 1);
+    assert_eq!(reason(&err), "opacity");
+    let pending = stream.capture_for_model(async || {
+        reads += 1;
+        std::future::pending().await
+    });
+    assert!(
+        tokio::time::timeout(Duration::from_millis(10), pending)
+            .await
+            .is_err()
+    );
+    assert_eq!(reads, 2);
 }

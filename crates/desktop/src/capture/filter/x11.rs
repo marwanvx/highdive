@@ -1,5 +1,5 @@
 //! Native X11 root captures only. XWayland cannot enumerate Wayland surfaces.
-use super::{Rect, Rotation, Scene, Transform, uncertain};
+use super::{Rect, Rotation, Scene, Transform, denied};
 use crate::elements::Toplevel;
 use std::io;
 use x11rb::{
@@ -20,7 +20,7 @@ pub fn snapshot(conn: &impl Connection, generation: u64, overlays: Vec<Rect>) ->
         .map_err(io::Error::other)?
         .focus;
     if focus <= 1 {
-        return Err(uncertain());
+        return Err(denied("x11_focus"));
     }
     let mut node = focus;
     let mut occluders = Vec::new();
@@ -50,7 +50,7 @@ pub fn snapshot(conn: &impl Connection, generation: u64, overlays: Vec<Rect>) ->
                     },
                     rotation: Rotation::Upright,
                 },
-                focused: focused.ok_or_else(uncertain)?,
+                focused: focused.ok_or_else(|| denied("x11_geometry"))?,
                 overlays,
                 occluders,
                 notifications: vec![],
@@ -67,7 +67,7 @@ pub fn snapshot(conn: &impl Connection, generation: u64, overlays: Vec<Rect>) ->
         let index = siblings
             .iter()
             .position(|&w| w == node)
-            .ok_or_else(uncertain)?;
+            .ok_or_else(|| denied("x11_sibling"))?;
         for &id in &siblings[index..] {
             let attrs = conn
                 .get_window_attributes(id)
@@ -76,7 +76,7 @@ pub fn snapshot(conn: &impl Connection, generation: u64, overlays: Vec<Rect>) ->
                 .map_err(io::Error::other)?;
             if attrs.map_state != MapState::VIEWABLE || attrs.class != WindowClass::INPUT_OUTPUT {
                 if id == node {
-                    return Err(uncertain());
+                    return Err(denied("x11_hidden"));
                 }
                 continue;
             }
@@ -103,7 +103,7 @@ pub fn snapshot(conn: &impl Connection, generation: u64, overlays: Vec<Rect>) ->
                     .reply()
                     .map_err(io::Error::other)?;
                 if geo.depth == 32 || shape.bounding_shaped || shape.clip_shaped {
-                    return Err(uncertain());
+                    return Err(denied("x11_opacity"));
                 }
                 focused = Some(match focused {
                     Some(inner) => intersect(inner, rect),
@@ -121,7 +121,7 @@ pub fn snapshot(conn: &impl Connection, generation: u64, overlays: Vec<Rect>) ->
         }
         node = tree.parent;
     }
-    Err(uncertain())
+    Err(denied("x11_depth"))
 }
 
 /// Mapped top-level windows, bottom to top, for the element map. A reparenting window manager

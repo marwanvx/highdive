@@ -1,4 +1,5 @@
 use super::{Frame, Result, fresh};
+use highdive_core::capture_stats::record;
 use pipewire::{
     buffer::Buffer,
     spa::{
@@ -29,15 +30,24 @@ pub(super) fn read(
     previous: Duration,
 ) -> Result<Option<Frame>> {
     let Some(header) = buf.find_meta::<MetaHeader>() else {
+        record("timestamp_missing", Duration::ZERO);
         return Ok(None);
     };
     let timestamp = Duration::from_nanos(header.pts() as u64);
+    let now = now()?;
     if header
         .flags()
         .intersects(MetaHeaderFlags::CORRUPTED | MetaHeaderFlags::GAP)
-        || timestamp <= previous
-        || !fresh(timestamp, now()?)
     {
+        record("stream_corrupt", Duration::ZERO);
+        return Ok(None);
+    }
+    if timestamp <= previous || timestamp > now {
+        record("timestamp_invalid", Duration::ZERO);
+        return Ok(None);
+    }
+    if !fresh(timestamp, now) {
+        record("timestamp_stale", now - timestamp);
         return Ok(None);
     }
     let [data] = buf.datas_mut() else {

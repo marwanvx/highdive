@@ -1,5 +1,5 @@
 //! AT-SPI queries for a window already matched to trusted desktop geometry.
-use super::{Rect, Scene, uncertain};
+use super::{Rect, Scene, denied};
 use std::{collections::HashMap, io};
 use zbus::{Connection, OwnedObjectPath};
 
@@ -15,15 +15,15 @@ pub enum Coordinates {
 impl Coordinates {
     fn global(self, (x, y, width, height): (i32, i32, i32, i32)) -> io::Result<Rect> {
         if x == i32::MIN || y == i32::MIN || width <= 0 || height <= 0 {
-            return Err(uncertain());
+            return Err(denied("mask_bounds"));
         }
         let (dx, dy) = match self {
             Self::Screen => (0, 0),
             Self::Window { client_x, client_y } => (client_x, client_y),
         };
         Ok(Rect {
-            x: x.checked_add(dx).ok_or_else(uncertain)?,
-            y: y.checked_add(dy).ok_or_else(uncertain)?,
+            x: x.checked_add(dx).ok_or_else(|| denied("mask_x"))?,
+            y: y.checked_add(dy).ok_or_else(|| denied("mask_y"))?,
             width,
             height,
         })
@@ -41,7 +41,7 @@ pub async fn add_masks(
 ) -> io::Result<()> {
     tokio::time::timeout(super::super::MAX_AGE, query(scene, bus, app, window, space))
         .await
-        .map_err(|_| uncertain())?
+        .map_err(|_| denied("mask_timeout"))?
 }
 
 async fn query(
@@ -78,16 +78,16 @@ async fn query(
             &(rule, 1u32, LIMIT, true),
         )
         .await
-        .map_err(|_| uncertain())?
+        .map_err(|_| denied("mask_collection"))?
         .body()
         .deserialize()
-        .map_err(|_| uncertain())?;
+        .map_err(|_| denied("mask_decode"))?;
     if matches.len() >= LIMIT as usize {
-        return Err(uncertain());
+        return Err(denied("mask_limit"));
     }
     for (name, path) in matches {
         if name != app {
-            return Err(uncertain());
+            return Err(denied("mask_foreign"));
         }
         let role: u32 = bus
             .call_method(
@@ -98,10 +98,10 @@ async fn query(
                 &(),
             )
             .await
-            .map_err(|_| uncertain())?
+            .map_err(|_| denied("mask_role"))?
             .body()
             .deserialize()
-            .map_err(|_| uncertain())?;
+            .map_err(|_| denied("mask_role_decode"))?;
         let coordinates = u32::from(matches!(space, Coordinates::Window { .. }));
         let bounds = bus
             .call_method(
@@ -112,15 +112,15 @@ async fn query(
                 &(coordinates,),
             )
             .await
-            .map_err(|_| uncertain())?
+            .map_err(|_| denied("mask_extent"))?
             .body()
             .deserialize()
-            .map_err(|_| uncertain())?;
+            .map_err(|_| denied("mask_extent_decode"))?;
         let rect = space.global(bounds)?;
         match role {
             PASSWORD_TEXT => scene.passwords.push(rect),
             NOTIFICATION => scene.notifications.push(rect),
-            _ => return Err(uncertain()),
+            _ => return Err(denied("mask_unexpected")),
         }
     }
     Ok(())
