@@ -242,7 +242,13 @@ unsafe fn text_of(result: Option<&Transcript>) -> Result<String> {
     for i in 0..result.count {
         let p = unsafe { (*result.lines.add(i as usize)).text };
         if !p.is_null() {
-            text.push(unsafe { CStr::from_ptr(p) }.to_str()?.trim())
+            // A stray byte in one line must not fail the utterance.
+            text.push(
+                unsafe { CStr::from_ptr(p) }
+                    .to_string_lossy()
+                    .trim()
+                    .to_owned(),
+            )
         }
     }
     Ok(text.join(" "))
@@ -265,4 +271,31 @@ impl Drop for Moonshine {
             (self.api.release)(self.handle);
         }
     }
+}
+
+#[test]
+fn a_transcript_with_a_stray_byte_is_still_text() {
+    let bad = CString::new(vec![b'o', b'p', 0xff, b'n']).unwrap();
+    let line = Line {
+        text: bad.as_ptr(),
+        audio: ptr::null(),
+        samples: 0,
+        start: 0.,
+        duration: 0.,
+        id: 0,
+        flags: [0; 5],
+        speakers: ptr::null(),
+        speaker_count: 0,
+        latency: 0,
+        words: ptr::null(),
+        word_count: 0,
+    };
+    let transcript = Transcript {
+        lines: &line,
+        count: 1,
+    };
+    assert_eq!(
+        unsafe { text_of(Some(&transcript)) }.unwrap(),
+        "op\u{fffd}n"
+    );
 }

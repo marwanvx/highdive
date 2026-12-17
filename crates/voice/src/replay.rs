@@ -229,10 +229,43 @@ fn bilingual_commands() {
 
 #[test]
 fn automatic_language_switches_only_on_clear_evidence() {
-    assert!(super::select_arabic("noise", "افتح يوتيوب", false));
-    assert!(!super::select_arabic("Scroll down", "شيء", true));
-    assert!(super::select_arabic("noise", "شيء", true));
+    let secs = std::time::Duration::from_secs(2);
+    assert_eq!(
+        super::select_arabic("noise", "افتح يوتيوب", false, secs),
+        (true, false)
+    );
+    assert_eq!(
+        super::select_arabic("Scroll down", "شيء", true, secs),
+        (false, false)
+    );
     assert!(Recognizer::load("fr").is_err());
+}
+
+/// No command verb in either transcript: the one the audio can really be wins, whatever came before.
+#[test]
+fn without_a_verb_the_plausible_transcript_wins_and_a_guess_from_the_last_one_is_flagged() {
+    let secs = std::time::Duration::from_secs(2);
+    let loop_ar = "ما ما ما ما ما";
+    let loop_en = "the the the the the";
+    // English after an Arabic utterance.
+    let weather = "What is the weather in Cairo today";
+    assert_eq!(
+        super::select_arabic(weather, loop_ar, true, secs),
+        (false, false)
+    );
+    assert_eq!(
+        super::select_arabic(loop_en, "ما هو الطقس اليوم", false, secs),
+        (true, false)
+    );
+    // Both fluent, or neither: only the last utterance is left to go on.
+    assert_eq!(
+        super::select_arabic(weather, "ما هو الطقس في القاهرة اليوم", true, secs),
+        (true, true)
+    );
+    assert_eq!(
+        super::select_arabic(loop_en, loop_ar, false, secs),
+        (false, true)
+    );
 }
 
 #[test]

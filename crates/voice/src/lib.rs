@@ -215,24 +215,8 @@ fn pipeline(
     let (tx, rx) = mpsc::sync_channel(128);
     thread::scope(|scope| {
         let worker = scope.spawn(move || decode(rx).map_err(|e| e.to_string()));
-        // A full queue loses audio. Never block the microphone: tell the decoder instead.
         let overflowed = std::cell::Cell::new(false);
-        let send = |mut item: Option<Packet>| -> Result<()> {
-            if let Some(packet) = &mut item {
-                packet.gap |= overflowed.replace(false);
-            }
-            match mode {
-                Mode::Live | Mode::Paced(_) => match tx.try_send(item) {
-                    Ok(()) => {}
-                    Err(TrySendError::Full(_)) => overflowed.set(true),
-                    Err(TrySendError::Disconnected(_)) => {
-                        return Err("voice decoder stopped".into());
-                    }
-                },
-                Mode::Offline => tx.send(item).map_err(|_| "voice decoder stopped")?,
-            }
-            Ok(())
-        };
+        let send = |item| deliver(&tx, !matches!(mode, Mode::Offline), &overflowed, item);
         let inputs = inputs.take_while(|_| !worker.is_finished());
         let due = match mode {
             Mode::Paced(start) => Some(start),
@@ -246,6 +230,31 @@ fn pipeline(
     })
 }
 
+/// A full queue loses frames: never block the microphone, tell the decoder instead. The end of an
+/// utterance and EOF are never dropped (the decoder would run two utterances together), so they wait.
+fn deliver(
+    tx: &mpsc::SyncSender<Option<Packet>>,
+    live: bool,
+    overflowed: &std::cell::Cell<bool>,
+    mut item: Option<Packet>,
+) -> Result<()> {
+    let marker = item.as_ref().is_none_or(|p| p.quiet == PAUSE);
+    if let Some(packet) = &mut item {
+        packet.gap |= overflowed.replace(false);
+    }
+    if live && !marker {
+        return match tx.try_send(item) {
+            Err(TrySendError::Full(_)) => {
+                overflowed.set(true);
+                Ok(())
+            }
+            Err(TrySendError::Disconnected(_)) => Err("voice decoder stopped".into()),
+            Ok(()) => Ok(()),
+        };
+    }
+    tx.send(item).map_err(|_| "voice decoder stopped".into())
+}
+
 trait Engine: Send {
     fn begin(&mut self) -> Result<Box<dyn Utterance + '_>>;
 }
@@ -255,6 +264,22 @@ trait Utterance {
     /// What the decoder has so far: only lines it has already closed, often nothing.
     fn update(&mut self) -> Result<String>;
     fn finish(self: Box<Self>) -> Result<String>;
+}
+
+/// Keep what an engine returned; a failure is said once and marks the utterance lost.
+fn lost<T>(result: Result<T>, incomplete: &mut bool) -> Option<T> {
+    result
+        .map_err(|e| {
+            eprintln!("speech engine failed, utterance dropped: {e}");
+            *incomplete = true;
+        })
+        .ok()
+}
+
+fn feed(streams: &mut [Box<dyn Utterance + '_>], frame: &Frame, incomplete: &mut bool) {
+    for s in streams {
+        lost(s.feed(frame), incomplete);
+    }
 }
 
 const FRAME_TIME: Duration = Duration::from_millis(16);
@@ -282,7 +307,8 @@ fn normalize(text: &str) -> String {
     )
 }
 
-fn select_arabic(en: &str, ar: &str, previous: bool) -> bool {
+/// Whether the Arabic transcript is the one to use, and whether that rests on the last utterance alone.
+fn select_arabic(en: &str, ar: &str, previous: bool, voiced: Duration) -> (bool, bool) {
     let first = |text: &str| {
         normalize(text)
             .split_whitespace()
@@ -323,9 +349,24 @@ fn select_arabic(en: &str, ar: &str, previous: bool) -> bool {
             | "مرر"
     );
     if en.is_empty() || ar.is_empty() {
-        return en.is_empty();
+        return (en.is_empty(), false);
     }
-    if arabic == english { previous } else { arabic }
+    if arabic != english {
+        return (arabic, false);
+    }
+    if arabic {
+        // A verb in both (English heard as Arabic letters): the language of the last utterance holds.
+        return (previous, false);
+    }
+    // No verb in either: the transcript this audio could really have produced wins.
+    match (
+        confidence::plausible(en, voiced),
+        confidence::plausible(ar, voiced),
+    ) {
+        (true, false) => (false, false),
+        (false, true) => (true, false),
+        _ => (previous, true),
+    }
 }
 
 impl Recognizer {
@@ -423,12 +464,13 @@ impl Recognizer {
             let mut speech_end = first.speech_end;
             let mut incomplete = first.gap;
             let mut voiced = FRAME_TIME * u32::from(first.voiced);
-            let mut stream = self.primary.begin()?;
-            let mut other = self.alternate.as_mut().map(Engine::begin).transpose()?;
-            if let Some(s) = &mut other {
-                s.feed(&first.frame)?;
+            // An engine that fails spoils this utterance only: it ends as lost audio and listening goes on.
+            let mut streams = Vec::new();
+            streams.extend(lost(self.primary.begin(), &mut incomplete));
+            if let Some(alternate) = self.alternate.as_mut() {
+                streams.extend(lost(Engine::begin(alternate), &mut incomplete));
             }
-            stream.feed(&first.frame)?;
+            feed(&mut streams, &first.frame, &mut incomplete);
             let mut count = 1usize;
             loop {
                 match packets.next() {
@@ -446,20 +488,14 @@ impl Recognizer {
                         incomplete |= gap;
                         if quiet == PAUSE {
                             if !incomplete {
-                                stream.feed(&frame)?;
-                                if let Some(s) = &mut other {
-                                    s.feed(&frame)?;
-                                }
+                                feed(&mut streams, &frame, &mut incomplete);
                             }
                             break;
                         }
                         if incomplete {
                             continue;
                         }
-                        stream.feed(&frame)?;
-                        if let Some(s) = &mut other {
-                            s.feed(&frame)?;
-                        }
+                        feed(&mut streams, &frame, &mut incomplete);
                         count += 1;
                         // Compare against this frame's deadline, not the last voiced frame.
                         let lag = if paced {
@@ -467,11 +503,11 @@ impl Recognizer {
                         } else {
                             Duration::ZERO
                         };
-                        if update_due(count, quiet, lag, cost) {
+                        if !incomplete && update_due(count, quiet, lag, cost) {
                             let started = Instant::now();
-                            let mut heard = vec![stream.update()?];
-                            if let Some(s) = &mut other {
-                                heard.push(s.update()?);
+                            let mut heard = Vec::new();
+                            for s in &mut streams {
+                                heard.extend(lost(s.update(), &mut incomplete));
                             }
                             if let Some(partial) = &mut self.partial {
                                 for text in heard.iter().filter(|t| !t.is_empty()) {
@@ -489,10 +525,15 @@ impl Recognizer {
             if let Some(hook) = &mut self.vad {
                 hook(Event::EndOfSpeech);
             }
+            let start = Instant::now();
+            let mut texts = Vec::new();
+            if !incomplete {
+                for s in streams {
+                    texts.extend(lost(s.finish(), &mut incomplete));
+                }
+            }
             if incomplete {
                 // Nothing transcribed from a damaged utterance may leave this thread.
-                drop(other);
-                drop(stream);
                 emit(Final {
                     speech_end,
                     text: String::new(),
@@ -502,12 +543,15 @@ impl Recognizer {
                 })?;
                 continue;
             }
-            let start = Instant::now();
-            let mut text = stream.finish()?;
-            if let Some(s) = other {
-                let ar = s.finish()?;
-                self.prefer_arabic = select_arabic(&text, &ar, self.prefer_arabic);
-                if self.prefer_arabic {
+            let mut texts = texts.into_iter();
+            let mut text = texts.next().unwrap_or_default();
+            let mut confident = true;
+            if let Some(ar) = texts.next() {
+                let (arabic, by_previous) = select_arabic(&text, &ar, self.prefer_arabic, voiced);
+                self.prefer_arabic = arabic;
+                // A pick that rests on the last utterance alone is a guess: show it, do not act on it.
+                confident = !by_previous;
+                if arabic {
                     text = ar;
                 }
             }
@@ -517,7 +561,7 @@ impl Recognizer {
             if !text.is_empty() {
                 emit(Final {
                     speech_end,
-                    confident: confidence::plausible(&text, voiced),
+                    confident: confident && confidence::plausible(&text, voiced),
                     text,
                     incomplete: false,
                     latency: start.elapsed(),
@@ -654,6 +698,110 @@ fn validate_format(spec: hound::WavSpec) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An engine that fails one stage of its first utterance and then works.
+    struct Flaky {
+        stage: &'static str,
+        began: usize,
+    }
+
+    struct Heard {
+        broken: bool,
+        stage: &'static str,
+    }
+
+    impl Engine for Flaky {
+        fn begin(&mut self) -> Result<Box<dyn Utterance + '_>> {
+            self.began += 1;
+            if self.stage == "begin" && self.began == 1 {
+                return Err("begin failed".into());
+            }
+            Ok(Box::new(Heard {
+                broken: self.began == 1,
+                stage: self.stage,
+            }))
+        }
+    }
+
+    impl Utterance for Heard {
+        fn feed(&mut self, _: &[f32]) -> Result<()> {
+            if self.broken && self.stage == "feed" {
+                return Err("feed failed".into());
+            }
+            Ok(())
+        }
+        fn update(&mut self) -> Result<String> {
+            if self.broken && self.stage == "update" {
+                return Err("update failed".into());
+            }
+            Ok(String::new())
+        }
+        fn finish(self: Box<Self>) -> Result<String> {
+            if self.broken && self.stage == "finish" {
+                return Err("finish failed".into());
+            }
+            Ok("scroll down".into())
+        }
+    }
+
+    #[test]
+    fn an_engine_error_loses_that_utterance_and_listening_goes_on() {
+        let clip = &include_bytes!("../tests/fixtures/en0.wav")[..];
+        for stage in ["begin", "feed", "update", "finish"] {
+            let mut engine = Recognizer {
+                primary: Box::new(Flaky { stage, began: 0 }),
+                vad: None,
+                alternate: None,
+                prefer_arabic: false,
+                decode_cost: None,
+                partial: None,
+            };
+            let silence = (0..40).map(|_| Ok(Input::Frame([0.; FRAME_SIZE])));
+            let frames = wav_frames(clip)
+                .unwrap()
+                .chain(silence)
+                .chain(wav_frames(clip).unwrap());
+            let mut heard = Vec::new();
+            engine
+                .run(frames, Mode::Offline, false, |result| {
+                    heard.push((result.incomplete, result.text));
+                    Ok(())
+                })
+                .unwrap_or_else(|e| panic!("{stage}: the error ended listening: {e}"));
+            assert_eq!(
+                heard,
+                [(true, String::new()), (false, "scroll down".into())],
+                "{stage}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_end_of_an_utterance_and_eof_survive_a_full_queue_but_frames_do_not() {
+        let packet = |quiet| Packet {
+            speech_end: Instant::now(),
+            frame: [0.; FRAME_SIZE],
+            quiet,
+            gap: false,
+            voiced: true,
+        };
+        let (tx, rx) = mpsc::sync_channel(1);
+        let reader = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(200));
+            rx.into_iter().collect::<Vec<_>>()
+        });
+        let overflowed = std::cell::Cell::new(false);
+        for item in [Some(packet(0)), Some(packet(1)), Some(packet(PAUSE)), None] {
+            deliver(&tx, true, &overflowed, item).unwrap();
+        }
+        drop(tx);
+        let got = reader.join().unwrap();
+        // The second frame found the queue full and was lost; the marker that follows says so.
+        assert_eq!(got.len(), 3);
+        assert!(got[1].as_ref().is_some_and(|p| p.quiet == PAUSE && p.gap));
+        assert!(got[2].is_none());
+    }
+
     #[test]
     fn rejects_incompatible_audio() {
         let mono = hound::WavSpec {

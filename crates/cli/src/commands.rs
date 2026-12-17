@@ -158,28 +158,36 @@ pub fn run(path: Option<&Path>) -> Result<()> {
         timer.mark(Stage::RouteDecision);
         match routed {
             Routed::Reflex(Reflex::Scroll(direction)) => {
-                let dispatch = instant_scroll(Target::Focused, direction, |action| {
+                // A reflex that fails is said and forgotten: an error out of here would end listening.
+                match instant_scroll(Target::Focused, direction, |action| {
                     desktop.dispatch(action)
-                })
-                .map_err(|_| "focused scroll blocked")?;
-                runtime.block_on(dispatch).map_err(|e| e.to_string())?;
-                timer.mark(Stage::FirstAction);
+                }) {
+                    Ok(dispatch) => match runtime.block_on(dispatch) {
+                        Ok(_) => timer.mark(Stage::FirstAction),
+                        Err(e) => eprintln!("scroll failed: {e}"),
+                    },
+                    Err(_) => eprintln!("focused scroll blocked"),
+                }
             }
             Routed::Reflex(reflex) => {
                 if let Some(control) = reflex.control() {
                     // The same executor and the same functions as the agent's volume and media tools.
                     let media = control == Control::PlayPause;
-                    let run = instant_control(control, |authorized| async move {
+                    match instant_control(control, |authorized| async move {
                         if media {
                             highdive_agent::control::media(authorized).await
                         } else {
                             highdive_agent::control::volume(authorized).await
                         }
-                    })
-                    .map_err(|_| "volume and media control blocked")?;
-                    match runtime.block_on(run) {
-                        Ok(state) => eprintln!("{reflex:?}: {state}"),
-                        Err(e) => eprintln!("{reflex:?} failed: {e}"),
+                    }) {
+                        Ok(run) => {
+                            match runtime.block_on(run) {
+                                Ok(state) => eprintln!("{reflex:?}: {state}"),
+                                Err(e) => eprintln!("{reflex:?} failed: {e}"),
+                            }
+                            timer.mark(Stage::FirstAction);
+                        }
+                        Err(_) => eprintln!("volume and media control blocked"),
                     }
                     timer.mark(Stage::FirstAction);
                 }
