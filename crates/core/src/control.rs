@@ -332,7 +332,7 @@ struct VoiceBus {
     /// Tasks that were asked for and have not ended: the agent is acting.
     running: AtomicUsize,
     /// The one prompt that is waiting for the user: its id and where the answer goes.
-    prompt: Mutex<Option<(u64, std::sync::mpsc::Sender<Answer>)>>,
+    prompt: Mutex<Option<(u64, mpsc::UnboundedSender<Answer>)>>,
 }
 
 /// A prompt the user can answer while this lives; dropping it takes the prompt off the bar.
@@ -408,15 +408,15 @@ impl VoiceBus {
         if let Some(s) = &self.speech {
             s.interrupt();
         }
-        if self.running.load(Ordering::SeqCst) == 0 {
-            return IDLE;
-        }
-        if pause {
-            self.supervisor.pause();
-        } else {
+        let acting = self.running.load(Ordering::SeqCst) > 0;
+        // A stop also ends requests queued behind the task and a task the worker has not counted yet,
+        // so it never waits for the count.
+        if !pause {
             self.supervisor.stop();
+        } else if acting {
+            self.supervisor.pause();
         }
-        ACTING
+        if acting { ACTING } else { IDLE }
     }
 
     async fn forward(
@@ -469,7 +469,7 @@ impl VoiceBus {
         self.running.fetch_add(1, Ordering::SeqCst);
         let _running = Running(&self.running);
         let (events, mut lines) = mpsc::unbounded_channel();
-        let (answer, answers) = std::sync::mpsc::channel();
+        let (answer, answers) = mpsc::unbounded_channel();
         let (cancel, cancelled) = oneshot::channel();
         let job = Job {
             request,
@@ -1068,6 +1068,11 @@ mod tests {
         });
         let mut bar = events.tx.subscribe();
         assert_eq!(events.halt(false), IDLE);
+        assert_eq!(
+            events.supervisor.state(),
+            crate::supervisor::State::Stopped,
+            "an idle stop still reaches a task the count has not seen yet"
+        );
         assert_eq!(generation.load(Ordering::SeqCst), 1);
         events
             .read_results(&mut VoiceEvent::Push { down: true }.frame().unwrap().as_slice())
@@ -1156,14 +1161,14 @@ mod tests {
         assert!(worker.try_recv().is_err(), "a reflex is not a request");
 
         // Yes answers the prompt that is open, once; with no prompt it is an ordinary request.
-        let (answers, taken) = std::sync::mpsc::channel();
+        let (answers, mut taken) = mpsc::unbounded_channel();
         *events.prompt.lock().unwrap() = Some((7, answers));
         let (reply, _) = typed(&events, jobs.clone(), "yes").await;
         assert_eq!(reply, ANSWERED.as_bytes());
         let taken = taken.try_recv().unwrap();
         assert_eq!((taken.id, taken.yes), (7, true));
         assert!(worker.try_recv().is_err());
-        let (answers, _kept) = std::sync::mpsc::channel();
+        let (answers, _kept) = mpsc::unbounded_channel();
         *events.prompt.lock().unwrap() = Some((8, answers));
         let (reply, _) = typed(&events, jobs.clone(), "no").await;
         assert_eq!(reply, ANSWERED.as_bytes());

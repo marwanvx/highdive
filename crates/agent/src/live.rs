@@ -9,7 +9,10 @@ use crate::{
     supervisor::Supervisor,
     x11::X11Desktop,
 };
-use highdive_core::engine::{EngineError, codex::Codex};
+use highdive_core::engine::{
+    EngineError,
+    codex::{Codex, Consent},
+};
 use highdive_desktop::{keys, x11::X11};
 use std::io;
 use tokio::process::{ChildStdin, ChildStdout};
@@ -18,7 +21,7 @@ use tokio::process::{ChildStdin, ChildStdout};
 pub struct CodexSession<D> {
     codex: Codex<ChildStdout, ChildStdin>,
     host: Host<D>,
-    spend: Spend,
+    spend: Option<Spend>,
 }
 
 impl<D: Desktop> Session for CodexSession<D> {
@@ -32,13 +35,22 @@ impl<D: Desktop> Session for CodexSession<D> {
             .set_glide(highdive_core::pointer_glide().unwrap_or_default());
         self.codex
             .set_speed(highdive_core::speed().unwrap_or_default());
-        ask(&mut self.codex, &mut self.host, request, Some(&self.spend))
-            .await
-            .map_err(io::Error::other)
+        ask(
+            &mut self.codex,
+            &mut self.host,
+            request,
+            self.spend.as_ref(),
+        )
+        .await
+        .map_err(io::Error::other)
     }
 
     fn supervisor(&self) -> Supervisor {
         self.host.supervisor()
+    }
+
+    fn current(&self) -> bool {
+        codex_allowed().is_ok()
     }
 
     async fn interrupted(&mut self) {
@@ -66,6 +78,13 @@ impl Session for Live {
         }
     }
 
+    fn current(&self) -> bool {
+        match self {
+            Self::X11(s) => s.current(),
+            Self::Portal(s) => s.current(),
+        }
+    }
+
     async fn interrupted(&mut self) {
         match self {
             Self::X11(s) => s.interrupted().await,
@@ -74,17 +93,25 @@ impl Session for Live {
     }
 }
 
-async fn start(link: Link) -> Result<Live, String> {
+/// The engine and the user's consent as the config says now.
+fn codex_allowed() -> Result<Consent, String> {
     let engine = highdive_core::engine_name().map_err(|e| e.to_string())?;
     if engine != "codex" {
         return Err(format!(
             "engine {engine:?} is not available yet; set engine = \"codex\" in config.toml"
         ));
     }
-    let consent = highdive_core::codex_consent()
+    highdive_core::codex_consent()
         .map_err(|e| e.to_string())?
-        .ok_or_else(|| EngineError::NoConsent.to_string())?;
-    let spend = Spend::from_config().map_err(|e| e.to_string())?;
+        .ok_or_else(|| EngineError::NoConsent.to_string())
+}
+
+async fn start(link: Link) -> Result<Live, String> {
+    let consent = codex_allowed()?;
+    // Plan turns are only counted, never refused: a damaged spend file must not keep Codex from starting.
+    let spend = Spend::from_config()
+        .inspect_err(|e| eprintln!("highdive: usage is not counted: {e}"))
+        .ok();
     let codex = Codex::spawn(consent, &tool_specs(), INSTRUCTIONS)
         .await
         .map_err(|e| e.to_string())?;

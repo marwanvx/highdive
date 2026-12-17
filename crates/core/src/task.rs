@@ -3,7 +3,6 @@
 //! the terminal, the voice client and the bar.
 use crate::supervisor::Supervisor;
 use serde::{Deserialize, Serialize};
-use std::sync::mpsc;
 use tokio::sync::{mpsc::UnboundedReceiver, mpsc::UnboundedSender, oneshot};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -78,7 +77,7 @@ pub struct Job {
     pub request: String,
     pub events: UnboundedSender<TaskEvent>,
     /// The answers to `Approve` events, from the asking client or the bar. Closed when the client is gone.
-    pub answers: mpsc::Receiver<Answer>,
+    pub answers: UnboundedReceiver<Answer>,
     /// Fires when the client hangs up: stop the task.
     pub cancel: oneshot::Receiver<()>,
     /// `Supervisor::stops` when the request was queued. A stop since then was meant for this request

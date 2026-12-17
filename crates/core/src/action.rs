@@ -4,28 +4,11 @@ pub use crate::risk::{Context, Element, Window};
 use crate::{commands::Scroll, risk};
 use std::sync::Arc;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Source {
-    Instant,
-    NamedClick,
-    Planner,
-    Alias,
-    Workflow,
-    DirectApi,
-}
-
 #[derive(Clone, PartialEq, Eq)]
 pub enum Target {
     Focused,
     Pointer,
     Window { app: String, id: u64 },
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Operation {
-    Send,
-    Delete,
-    Publish,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -95,18 +78,17 @@ pub enum Open {
 }
 
 impl Open {
-    /// Local file URLs have already been resolved to a file, program or folder.
+    /// Local file URLs have already been resolved to a file, program or folder. Every scheme but
+    /// the web and mail starts some other handler, and the list of those never ends.
     fn asks(&self) -> bool {
         match self {
             Open::Program(_) => true,
-            Open::Url(u) => {
-                let u = u.to_lowercase();
-                matches!(
-                    u.split_once(':').map(|(scheme, _)| scheme),
-                    Some("apt" | "apt+http" | "snap" | "appstream" | "market" | "file")
-                ) || u.starts_with("steam://run/")
-                    || u.starts_with("steam://install/")
-            }
+            Open::Url(u) => !matches!(
+                u.split_once(':')
+                    .map(|(scheme, _)| scheme.to_ascii_lowercase())
+                    .as_deref(),
+                Some("http" | "https" | "mailto")
+            ),
             _ => false,
         }
     }
@@ -150,16 +132,6 @@ pub enum Effect {
     ClipboardWrite(Text),
     Input(InputEvent),
     Scroll(Scroll),
-    Commit {
-        operation: Operation,
-        destination: String,
-        content: Vec<u8>,
-        attachments: Vec<Vec<u8>>,
-    },
-    Credentials,
-    Payment,
-    Shell,
-    Unknown,
     /// Start an app or hand a URL, file or folder to its default app. Never a command line.
     Open(Open),
     Control(Control),
@@ -176,7 +148,6 @@ pub enum Risk {
 
 #[derive(Clone, PartialEq)]
 pub struct Action {
-    pub source: Source,
     pub target: Target,
     pub effect: Effect,
 }
@@ -186,14 +157,9 @@ impl Action {
     pub fn risk_in(&self, context: &Context) -> Risk {
         match &self.effect {
             Effect::ClipboardWrite(text) if text.sensitive => Risk::Forbidden,
-            Effect::ClipboardRead
-            | Effect::ClipboardWrite(_)
-            | Effect::Observe
-            | Effect::Scroll(_) => Risk::Reversible,
+            Effect::ClipboardRead => Risk::Irreversible,
+            Effect::ClipboardWrite(_) | Effect::Observe | Effect::Scroll(_) => Risk::Reversible,
             Effect::Input(event) => risk::input_risk(event, context),
-            Effect::Commit { .. } => Risk::Irreversible,
-            Effect::Credentials | Effect::Payment => Risk::Manual,
-            Effect::Shell | Effect::Unknown => Risk::Forbidden,
             Effect::Open(open) if open.asks() => Risk::Irreversible,
             Effect::Open(_) => Risk::Reversible,
             Effect::Control(_) | Effect::Display(_) => Risk::Reversible,
@@ -306,23 +272,6 @@ impl Executor {
             (Effect::Open(a), Effect::Open(b)) => a == b,
             (Effect::Control(a), Effect::Control(b)) => a == b,
             (Effect::Display(a), Effect::Display(b)) => a == b,
-            (
-                Effect::Commit {
-                    operation,
-                    destination,
-                    ..
-                },
-                Effect::Commit {
-                    operation: op,
-                    destination: to,
-                    ..
-                },
-            ) => {
-                matches!(&self.target, Target::Window { app, .. } if !app.trim().is_empty())
-                    && !to.trim().is_empty()
-                    && operation == op
-                    && destination == to
-            }
             _ => false,
         }
     }
@@ -389,14 +338,7 @@ pub fn instant_scroll<T>(
     dispatch: impl FnOnce(Authorized) -> T,
 ) -> Result<T, Blocked> {
     let effect = Effect::Scroll(direction);
-    Executor::new(target.clone(), effect.clone()).execute(
-        Action {
-            source: Source::Instant,
-            target,
-            effect,
-        },
-        dispatch,
-    )
+    Executor::new(target.clone(), effect.clone()).execute(Action { target, effect }, dispatch)
 }
 
 /// A complete volume or media command is its own scope, like a scroll: reversible, one step, the same
@@ -408,7 +350,6 @@ pub fn instant_control<T>(
     let effect = Effect::Control(control);
     Executor::new(Target::Focused, effect.clone()).execute(
         Action {
-            source: Source::Instant,
             target: Target::Focused,
             effect,
         },

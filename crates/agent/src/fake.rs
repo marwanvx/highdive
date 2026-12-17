@@ -266,7 +266,7 @@ pub(crate) fn tools(approve: bool) -> (Tools<Fake>, Shared) {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/applications");
     let tools = Tools::new(desktop, move |_| {
         *counted.lock().unwrap() += 1;
-        approve
+        std::future::ready(approve)
     })
     .with_app_dirs(vec![fixtures]);
     let (kept, written) = (shared.style.clone(), shared.styled.clone());

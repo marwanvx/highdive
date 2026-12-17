@@ -15,7 +15,7 @@ use crate::{
 use highdive_core::{
     action::{
         Action, Authorized, Blocked, Button, Context, Control, Display, Effect,
-        Element as RiskElement, Executor, InputEvent, Open, Preview, Source, Target, Text,
+        Element as RiskElement, Executor, InputEvent, Open, Preview, Target, Text,
     },
     overlay::{self, Shape},
     subtitle::{StylePatch, SubtitleStyle, palette},
@@ -27,6 +27,7 @@ use highdive_desktop::{
 use std::{
     io,
     path::PathBuf,
+    pin::Pin,
     time::{Duration, Instant},
 };
 
@@ -141,6 +142,8 @@ pub enum End {
     Asked(String),
 }
 
+/// The user's answer to the trusted prompt, which takes as long as the user does.
+type Approval = Pin<Box<dyn Future<Output = bool> + Send>>;
 type Observer = Box<dyn FnMut(&str, Option<&ToolResult>) + Send>;
 type StyleStore = Box<dyn FnMut(&StylePatch) -> io::Result<SubtitleStyle> + Send>;
 
@@ -149,7 +152,7 @@ pub struct Tools<D> {
     supervisor: Supervisor,
     ended: Option<End>,
     /// The trusted prompt. Told what is about to happen, answers whether the user agrees.
-    approve: Box<dyn FnMut(&Preview) -> bool + Send>,
+    approve: Box<dyn FnMut(&Preview) -> Approval + Send>,
     last: Option<Image>,
     /// Ids the model may use; a changed map invalidates them until it is shown again.
     elements: Elements,
@@ -176,12 +179,15 @@ pub struct Tools<D> {
 }
 
 impl<D: Desktop> Tools<D> {
-    pub fn new(desktop: D, approve: impl FnMut(&Preview) -> bool + Send + 'static) -> Self {
+    pub fn new<A: Future<Output = bool> + Send + 'static>(
+        desktop: D,
+        mut approve: impl FnMut(&Preview) -> A + Send + 'static,
+    ) -> Self {
         Self {
             desktop,
             supervisor: Supervisor::default(),
             ended: None,
-            approve: Box::new(approve),
+            approve: Box::new(move |preview| Box::pin(approve(preview))),
             last: None,
             elements: Elements::default(),
             apps: open::app_dirs(),
@@ -323,7 +329,6 @@ impl<D: Desktop> Tools<D> {
         context: Context,
     ) -> Result<Authorized, String> {
         let action = Action {
-            source: Source::Planner,
             target: target.clone(),
             effect: effect.clone(),
         };
@@ -346,7 +351,7 @@ impl<D: Desktop> Tools<D> {
                         _ = self.supervisor.stopped() => return Err("stopped by the user".into()),
                         _ = tokio::time::sleep(Duration::from_secs(1)) => {}
                     }
-                } else if !(self.approve)(&preview) {
+                } else if !(self.approve)(&preview).await {
                     return Err("the user did not approve this action".into());
                 }
                 // The approval dialog may itself have taken focus.

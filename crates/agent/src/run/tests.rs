@@ -259,10 +259,14 @@ fn read_text_returns_the_value_under_the_region_centre_and_says_when_there_is_no
 }
 
 #[test]
-fn ordinary_clipboard_text_needs_no_prompt_and_secrets_never_reach_it() {
+fn reading_the_clipboard_asks_writing_ordinary_text_does_not_and_secrets_never_reach_it() {
     let (mut t, s) = tools(false);
     assert!(run(&mut t, "clipboard_write", r#"{"text":"hello"}"#).ok);
-    assert_eq!(run(&mut t, "clipboard_read", "{}").text, "hello");
+    let r = run(&mut t, "clipboard_read", "{}");
+    assert!(!r.ok && r.text.contains("did not approve"), "{}", r.text);
+    let (mut asked, _) = tools(true);
+    run(&mut asked, "clipboard_write", r#"{"text":"hello"}"#);
+    assert_eq!(run(&mut asked, "clipboard_read", "{}").text, "hello");
     t.set_approvals(highdive_core::Approvals::Never);
     assert!(
         !run(
@@ -275,7 +279,7 @@ fn ordinary_clipboard_text_needs_no_prompt_and_secrets_never_reach_it() {
     t.set_teach_me(true);
     assert!(!run(&mut t, "clipboard_write", r#"{"text":"no"}"#).ok);
     assert_eq!(*s.clipboard.lock().unwrap(), "hello");
-    assert_eq!(*s.approvals.lock().unwrap(), 0);
+    assert_eq!(*s.approvals.lock().unwrap(), 1, "only the read asked");
     assert!(events(&s).is_empty());
 }
 
@@ -659,6 +663,7 @@ fn only_code_and_installers_ask_before_opening() {
     let asked = [
         ("open_url", r#"{"url":"steam://run/440"}"#.to_string()),
         ("open_url", r#"{"url":"apt:vim"}"#.to_string()),
+        ("open_url", r#"{"url":"tel:+1234"}"#.to_string()),
         ("open_url", format!(r#"{{"url":"file://{script}"}}"#)),
         ("open_file", format!(r#"{{"path":{script:?}}}"#)),
         ("open_file", format!(r#"{{"path":{program:?}}}"#)),
@@ -1337,7 +1342,7 @@ fn approval_cannot_follow_focus_to_another_window() {
     let context = s.context.clone();
     let mut t = Tools::new(desktop, move |_| {
         *context.lock().unwrap() = Context::focused(2);
-        true
+        std::future::ready(true)
     });
     let r = run(&mut t, "press_keys", r#"{"keys":["enter"]}"#);
     assert!(
@@ -1354,9 +1359,16 @@ async fn full_access_never_overrides_hard_limits() {
         let (mut t, s) = tools(false);
         t.set_approvals(highdive_core::Approvals::Never);
         assert!(
-            t.gate(Target::Focused, Effect::Shell, Context::default())
-                .await
-                .is_err()
+            t.gate(
+                Target::Focused,
+                Effect::ClipboardWrite(Text {
+                    text: "secret".into(),
+                    sensitive: true,
+                }),
+                Context::default()
+            )
+            .await
+            .is_err()
         );
         t.set_teach_me(true);
         assert!(

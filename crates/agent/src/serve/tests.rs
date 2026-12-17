@@ -7,7 +7,7 @@ use crate::{
 };
 use highdive_core::{
     VoiceEvent,
-    action::{Action, Blocked, Effect, Executor, InputEvent, Source, Target},
+    action::{Action, Blocked, Effect, Executor, InputEvent, Target},
     answer_at, ask_at, halt_at, run_in,
     task::{EndKind, TaskEvent},
 };
@@ -446,15 +446,22 @@ async fn stop_and_pause_end_an_open_prompt_at_once_and_nothing_is_pressed() {
     }
 }
 
-#[tokio::test]
-async fn a_prompt_that_nobody_answers_is_a_no_after_its_wait() {
-    let supervisor = Supervisor::default();
-    let link = Link::new(supervisor).with_approval_wait(Duration::from_millis(60));
-    let (events, mut seen) = tokio::sync::mpsc::unbounded_channel();
-    let (_keep, answers) = mpsc::channel();
+/// A link with one open task, the events it reports, where answers go, and an action that asks.
+fn prompting(
+    supervisor: Supervisor,
+    wait: Duration,
+) -> (
+    Link,
+    tokio::sync::mpsc::UnboundedReceiver<TaskEvent>,
+    tokio::sync::mpsc::UnboundedSender<Answer>,
+    Preview,
+) {
+    let link = Link::new(supervisor).with_approval_wait(wait);
+    let (events, seen) = tokio::sync::mpsc::unbounded_channel();
+    let (answer, answers) = tokio::sync::mpsc::unbounded_channel();
+    let answers = Arc::new(AsyncMutex::new(answers));
     *link.active.lock().unwrap() = Some(Active { events, answers });
     let action = Action {
-        source: Source::Planner,
         target: Target::Focused,
         effect: Effect::Input(InputEvent::Chord(vec![28])),
     };
@@ -472,10 +479,119 @@ async fn a_prompt_that_nobody_answers_is_a_no_after_its_wait() {
     ) else {
         panic!("a chord asks first")
     };
+    (link, seen, answer, preview)
+}
+
+#[tokio::test]
+async fn a_prompt_that_nobody_answers_is_a_no_after_its_wait() {
+    let (link, mut seen, _keep, preview) =
+        prompting(Supervisor::default(), Duration::from_millis(60));
     let started = Instant::now();
-    assert!(!link.approve(&preview));
+    assert!(!link.approve(&preview).await);
     assert!(started.elapsed() >= Duration::from_millis(60));
     assert!(matches!(seen.try_recv(), Ok(TaskEvent::Approve { .. })));
+}
+
+#[tokio::test]
+async fn only_the_answer_to_this_prompt_counts() {
+    let (link, _seen, answer, preview) = prompting(Supervisor::default(), Duration::from_secs(5));
+    // The first prompt of a link is number 1; an answer to any other number is a late one.
+    answer.send(Answer { id: 9, yes: true }).unwrap();
+    answer.send(Answer { id: 1, yes: false }).unwrap();
+    assert!(
+        !link.approve(&preview).await,
+        "the stale yes allowed nothing"
+    );
+    let (link, _seen, answer, preview) = prompting(Supervisor::default(), Duration::from_secs(5));
+    answer.send(Answer { id: 1, yes: true }).unwrap();
+    assert!(link.approve(&preview).await);
+}
+
+/// The worker runs on one thread and double Escape is watched on that thread too: a prompt that
+/// blocked it would never see the stop that ends it.
+#[tokio::test(flavor = "current_thread")]
+async fn a_stop_from_a_task_on_the_same_runtime_ends_a_pending_approval() {
+    let supervisor = Supervisor::default();
+    let (link, _seen, _keep, preview) = prompting(supervisor.clone(), Duration::from_secs(60));
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        supervisor.stop();
+    });
+    let started = Instant::now();
+    assert!(!link.approve(&preview).await);
+    within_budget(started.elapsed());
+}
+
+/// A session whose config can be switched off, like `codex_consent` in config.toml.
+struct Switched {
+    allowed: Arc<std::sync::atomic::AtomicBool>,
+    asked: Arc<AtomicUsize>,
+    supervisor: Supervisor,
+}
+
+impl Session for Switched {
+    async fn ask(&mut self, _: &str) -> io::Result<Outcome> {
+        self.asked.fetch_add(1, Ordering::SeqCst);
+        Ok(Outcome::Said("hello".into()))
+    }
+
+    fn supervisor(&self) -> Supervisor {
+        self.supervisor.clone()
+    }
+
+    fn current(&self) -> bool {
+        self.allowed.load(Ordering::SeqCst)
+    }
+}
+
+#[tokio::test]
+async fn consent_withdrawn_after_the_first_task_sends_nothing_for_the_second() {
+    use std::sync::atomic::AtomicBool;
+    let dir = tempfile::tempdir().unwrap();
+    let (path, root) = (dir.path().join("control.sock"), dir.path().to_owned());
+    let (allowed, asked) = (
+        Arc::new(AtomicBool::new(true)),
+        Arc::new(AtomicUsize::new(0)),
+    );
+    let (flag, count) = (allowed.clone(), asked.clone());
+    let worker = worker(move |link: Link| {
+        let (flag, count, supervisor) = (flag.clone(), count.clone(), link.supervisor.clone());
+        async move {
+            if !flag.load(Ordering::SeqCst) {
+                return Err("set codex_consent = true to let highdive use your Codex".to_string());
+            }
+            Ok(Switched {
+                allowed: flag,
+                asked: count,
+                supervisor,
+            })
+        }
+    });
+    std::thread::spawn(move || run_in(&root, worker).unwrap());
+    for _ in 0..200 {
+        if path.exists() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    let (_, end, _) = ask(&path, "hi", true).await;
+    assert_eq!(end.kind, EndKind::Said);
+    allowed.store(false, Ordering::SeqCst);
+    let (_, end, _) = ask(&path, "hi again", true).await;
+    assert_eq!(end.kind, EndKind::Failed);
+    assert!(end.text.contains("codex_consent"), "{}", end.text);
+    assert_eq!(
+        asked.load(Ordering::SeqCst),
+        1,
+        "the second task sent nothing"
+    );
+    allowed.store(true, Ordering::SeqCst);
+    let (_, end, _) = ask(&path, "back", true).await;
+    assert_eq!(
+        end.kind,
+        EndKind::Said,
+        "consent back, a new session starts"
+    );
 }
 
 #[tokio::test]
