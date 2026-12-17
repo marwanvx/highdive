@@ -198,7 +198,7 @@ never repeat in a daemon) and sends `{"event":"approve","text":...,"id":N}` to t
 on in words (`prompt()`: the key chord or click, the element's role and name, the window's app and title; for an open, the resolved app,
 URL, file or folder; typed text is never shown). The daemon registers that one open prompt and broadcasts
 `{"event":"approval","id":N,"text":...}` to the bar, which shows the text on its sheet with "Don't allow" (first) and "Allow" (`Pill.qml`; both ignore clicks for 400 ms after the sheet appears) and sends `{"command":"approve","id":N,"yes":true|false}` on a connection of its own.
-The voice client sees the same `approve` line, and while a prompt is open a whole-utterance "yes", "yeah", "allow", "go ahead",
+The voice client sends what it hears as `say`, so the daemon (`VoiceBus::route`) alone decides: while a prompt is open a whole-utterance "yes", "yeah", "allow", "go ahead",
 "confirm", "أيوه", "ايوة", "نعم", "موافق" or "no", "nope", "deny", "لا", "لاء", "ارفض" (`commands::answer`; "ok" and "تمام" are not
 answers) is that answer; with no open prompt the same words are an ordinary request, and stop, cancel and pause always stop first.
 
@@ -387,8 +387,9 @@ permission, so tests drive the same code with a fake adapter and nothing binds a
 shortcut automatically. If the desktop refuses the shortcut, `debug listen` fails
 with a hint to set `voice_activation = "hands-free"`. A portal that drops the shortcut session
 is registered again after 1 s, doubling to 30 s, with one line on stderr per outage. Hands-free listens
-continuously through the gate. It is opt-in by config. It does not reject
-playback or background voices, so use it with headphones.
+continuously through the gate. It does not reject
+playback or background voices, so use it with headphones, and a spoken "yes" never allows an action there
+(the router drops it; "no" and stop still work): the Allow button or push-to-talk does.
 
 Lost audio spoils the utterance in flight: a frame dropped on a full microphone
 queue, an xrun, a default-device switch (cpal `DeviceChanged`) or a decoder queue

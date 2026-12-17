@@ -1,9 +1,9 @@
 use crate::router::{Daemon, Routed, Router};
 use highdive_core::{
-    VoiceEvent,
+    Said, VoiceEvent,
     action::{Control, Target, instant_control, instant_scroll},
     commands::Reflex,
-    task::TaskEvent,
+    task::Ended,
     timeline::{RequestTimer, Stage},
 };
 use highdive_desktop::Desktop;
@@ -71,21 +71,16 @@ impl Daemon for Socket {
         }
     }
 
-    fn ask(&self, request: &str, seen: &mut dyn FnMut(&TaskEvent)) {
+    fn say(&self, text: &str) -> Option<Ended> {
         // Nobody answers a prompt from here: the bar's buttons or the user's voice do, and silence is a no.
-        match highdive_core::ask(request, seen, |_| None) {
-            Ok(_) => {}
-            Err(e) if gone(&e) => {}
-            Err(e) => eprintln!("could not ask the agent: {e}"),
-        }
-    }
-
-    fn answer(&self, id: u64, yes: bool) {
-        match highdive_core::answer(id, yes) {
-            Ok(true) => {}
-            Ok(false) => eprintln!("that prompt is already over"),
-            Err(e) if gone(&e) => {}
-            Err(e) => eprintln!("could not answer the prompt: {e}"),
+        match highdive_core::say(text) {
+            Ok(Said::Ended(end)) => Some(end),
+            Ok(Said::Halted(_) | Said::Answered(_)) => None,
+            Err(e) if gone(&e) => None,
+            Err(e) => {
+                eprintln!("could not reach the agent: {e}");
+                None
+            }
         }
     }
 }
@@ -135,7 +130,7 @@ pub fn run(path: Option<&Path>) -> Result<()> {
             })
         });
     }
-    let router = Router::new(Socket);
+    let router = Router::new(Socket, hotkey.is_some());
     let early = router.clone();
     engine.on_partial(move |text, end| {
         early.partial(text, end);
@@ -153,10 +148,8 @@ pub fn run(path: Option<&Path>) -> Result<()> {
             Routed::Nothing
         } else {
             reply_timer.mark(Stage::RouteDecision);
-            router.route(&result.text, move |event| {
-                if let TaskEvent::End(end) = event
-                    && !end.text.is_empty()
-                {
+            router.route(&result.text, move |end| {
+                if !end.text.is_empty() {
                     reply_timer.mark(Stage::FirstReplyText);
                     let _ = highdive_core::publish(reply_timer.finish());
                 }
@@ -194,10 +187,7 @@ pub fn run(path: Option<&Path>) -> Result<()> {
             _ => {}
         }
         let timeline = timer.finish();
-        let done = matches!(
-            routed,
-            Routed::Halted | Routed::Answered(_) | Routed::Reflex(_)
-        );
+        let done = matches!(routed, Routed::Halted | Routed::Reflex(_));
         if let Some(text) = &retry {
             feedback(VoiceEvent::Retry { text: text.clone() });
         } else if routed != Routed::Agent {
@@ -214,7 +204,6 @@ pub fn run(path: Option<&Path>) -> Result<()> {
             match routed {
                 _ if retry.is_some() => "retry",
                 Routed::Halted => "halted",
-                Routed::Answered(_) => "answered",
                 Routed::Reflex(Reflex::Scroll(_)) => "portal",
                 Routed::Reflex(_) => "control",
                 _ => "ignored",
