@@ -35,7 +35,8 @@ fn talk_keys(
             highdive_desktop::hotkey::PortalHotkey::new(),
             shortcut,
         )
-        .map(Some)
+        // The start key pressed while the agent acts is a stop and never starts listening.
+        .map(|keys| Some(highdive_core::start_key::start_key(keys)))
         .map_err(|err| {
             format!("push-to-talk key unavailable ({err}); set voice_activation = \"hands-free\"")
                 .into()
