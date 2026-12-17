@@ -87,6 +87,33 @@ impl X11Desktop {
 }
 
 impl Desktop for X11Desktop {
+    async fn ocr(&mut self, area: crate::ocr::Area) -> Option<String> {
+        use crate::ocr::{self, Area};
+        if !highdive_voice::models::ocr_available() {
+            return None;
+        }
+        let top = self
+            .x11
+            .toplevels()
+            .ok()?
+            .into_iter()
+            .rev()
+            .find(|t| t.focused)?;
+        let area = match area {
+            Area::Focused => Area::Element(self.values.field_bounds(&top).await?),
+            other => other,
+        };
+        let image = self.peek().await.ok()?;
+        let logical =
+            highdive_desktop::coords::Rect::new(0., 0., image.width.into(), image.height.into());
+        if !self.x11.toplevels().ok()?.contains(&top) {
+            return None;
+        }
+        let field = ocr::crop(&image, area, logical, top.frame)?;
+        drop(image);
+        ocr::read(field).await
+    }
+
     async fn frame(&mut self, _marks: Vec<(u32, Rect)>) -> io::Result<Image> {
         let (generation, image) = self.grab().await?;
         self.shown = Some(generation);

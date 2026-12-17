@@ -1,4 +1,4 @@
-//! Pinned Moonshine model files: resumable download with a SHA-256 check.
+//! Pinned Moonshine and Tesseract model files: resumable download with a SHA-256 check.
 use crate::Result;
 use sha2::{Digest, Sha256};
 use std::{
@@ -13,6 +13,61 @@ const BASE: &str = "https://download.moonshine.ai/model";
 /// `sha256 size model-dir/quantization/file`, hashed from the copies that pass the
 /// benchmark on the reference machine. Nothing here was fetched from the server.
 const MANIFEST: &str = include_str!("models.sha256");
+const OCR: [(&str, u64, &str); 2] = [
+    (
+        "eng.traineddata",
+        4113088,
+        "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2",
+    ),
+    (
+        "ara.traineddata",
+        1432056,
+        "e3206d3dc87fd50c24a0fb9f01838615911d25168f4e64415244b67d2bb3e729",
+    ),
+];
+
+fn ocr_dir() -> Result<PathBuf> {
+    let cache = env::var_os("XDG_CACHE_HOME")
+        .map(PathBuf::from)
+        .or_else(|| env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))
+        .ok_or("missing cache directory")?;
+    Ok(cache.join("highdive/tessdata"))
+}
+
+/// Only setup can initiate a network request. Inference stays offline.
+pub fn download_ocr() -> Result<()> {
+    let dir = ocr_dir()?;
+    for (name, size, hash) in OCR {
+        let path = dir.join(name);
+        if !verified(&path, hash, size) {
+            fetch(
+                &format!(
+                    "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main/{name}"
+                ),
+                &path,
+                hash,
+                size,
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// Check before taking an extra frame on installations without OCR.
+pub fn ocr_available() -> bool {
+    ocr_dir().is_ok_and(|dir| {
+        OCR.iter()
+            .all(|(name, size, _)| len(&dir.join(name)) == *size)
+    })
+}
+
+/// Recheck both pins before letting the OCR engine load the files.
+pub fn installed_ocr() -> Option<PathBuf> {
+    let dir = ocr_dir().ok()?;
+    OCR.iter()
+        .all(|(name, size, hash)| verified(&dir.join(name), hash, *size))
+        .then_some(dir)
+}
 
 pub(crate) fn root() -> Result<PathBuf> {
     let home = PathBuf::from(env::var_os("HOME").ok_or("missing HOME")?);

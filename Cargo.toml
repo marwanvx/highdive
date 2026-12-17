@@ -13,3 +13,7 @@ debug = "line-tables-only"
 
 [profile.dev.package."*"]
 debug = false
+
+# Verify both OCR models on every read without spending the field latency budget on hashing.
+[profile.dev.package.sha2]
+opt-level = 3

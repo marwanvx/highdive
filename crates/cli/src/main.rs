@@ -114,6 +114,9 @@ fn main() -> ExitCode {
         };
     }
     let result: highdive_voice::Result<()> = match args.as_slice() {
+        [cmd, mode, action] if cmd == "setup" && mode == "ocr" && action == "download" => {
+            highdive_voice::models::download_ocr()
+        }
         [cmd] if cmd == "bench" => highdive_bench::run(),
         [cmd, mode] if cmd == "bench" && mode == "replay" => highdive_bench::run(),
         [cmd, mode] if cmd == "setup" && mode == "voice" => highdive_bench::recommend::run(),
@@ -166,7 +169,7 @@ fn main() -> ExitCode {
                 ""
             };
             eprintln!(
-                "Usage: highdive --version | bench [replay] | setup voice [download tiny|medium|ar] | {linux}debug transcribe <wav> | debug listen"
+                "Usage: highdive --version | bench [replay] | setup ocr download | setup voice [download tiny|medium|ar] | {linux}debug transcribe <wav> | debug listen"
             );
             return ExitCode::from(2);
         }

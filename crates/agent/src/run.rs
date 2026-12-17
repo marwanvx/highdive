@@ -4,6 +4,7 @@ use crate::{
     desktop::Desktop,
     engine::ToolResult,
     image::Image,
+    ocr::Area,
     open,
     supervisor::{State, Supervisor},
     tools::{
@@ -466,6 +467,23 @@ impl<D: Desktop> Tools<D> {
         self.desktop.peek().await.ok()
     }
 
+    async fn ocr(&mut self, area: Area) -> Option<String> {
+        self.observe().ok()?;
+        tokio::select! {
+            biased;
+            _ = self.supervisor.stopped() => None,
+            result = self.desktop.ocr(area) => result,
+        }
+    }
+
+    async fn field_value(&mut self) -> Option<String> {
+        let value = self.desktop.field_text().await.ok().flatten();
+        if value.as_ref().is_some_and(|s| !s.is_empty()) {
+            return value;
+        }
+        self.ocr(Area::Focused).await.or(value)
+    }
+
     /// Whether the screen changed outside the ignored boxes within [`SETTLE`]; None when it cannot be seen.
     async fn changed_since(&mut self, before: &Option<Image>, ignore: &[Region]) -> Option<bool> {
         let before = before.as_ref()?;
@@ -499,12 +517,18 @@ impl<D: Desktop> Tools<D> {
     /// Reads the field until it holds the typed text. None when it has no readable value.
     async fn read_back(&mut self, typed: &str, before: &str) -> Option<Result<(), String>> {
         let end = Instant::now() + SETTLE;
+        let mut last = None;
         loop {
-            let after = self.desktop.field_text().await.ok().flatten()?;
+            let after = self.field_value().await;
+            if self.supervisor.state() != State::Running {
+                return Some(Err("typing verification interrupted".into()));
+            }
+            let lost = after.is_none();
+            let after = after.or(last)?;
             if after.contains(typed) && after != before {
                 return Some(Ok(()));
             }
-            if Instant::now() >= end {
+            if lost || Instant::now() >= end {
                 let tail: Vec<char> = after.chars().rev().take(80).collect();
                 let shown: String = tail.into_iter().rev().collect();
                 return Some(Err(format!(
@@ -512,6 +536,7 @@ impl<D: Desktop> Tools<D> {
                     typed.chars().count()
                 )));
             }
+            last = Some(after);
             tokio::time::sleep(CHECK_POLL).await;
         }
     }
@@ -837,7 +862,7 @@ impl<D: Desktop> Tools<D> {
                 let readable = !sensitive && !text.contains(['\n', '\r', '\t']);
                 let typed = text.clone();
                 let field = if readable {
-                    self.desktop.field_text().await.ok().flatten()
+                    self.field_value().await
                 } else {
                     None
                 };
@@ -845,8 +870,10 @@ impl<D: Desktop> Tools<D> {
                 let text = Text { text, sensitive };
                 self.input_on(Target::Focused, InputEvent::Text(text), None, on)
                     .await?;
-                if let Some(field) = field
-                    && let Some(read) = self.read_back(&typed, &field).await
+                if readable
+                    && let Some(read) = self
+                        .read_back(&typed, field.as_deref().unwrap_or_default())
+                        .await
                 {
                     read?;
                     return said("typed, and the field holds the text");
@@ -928,7 +955,7 @@ impl<D: Desktop> Tools<D> {
                 Ok((text, None))
             }
             Call::ReadText { element, region } => {
-                let (x, y) = match (element, region) {
+                let (point, area) = match (element, region) {
                     (Some(element), None) => {
                         let id = self.element_id(&element).await?;
                         let InputEvent::Move { x, y } =
@@ -936,25 +963,35 @@ impl<D: Desktop> Tools<D> {
                         else {
                             return Err("no position for that element".into());
                         };
-                        (x, y)
+                        (
+                            (x, y),
+                            Area::Element(self.elements.resolve(id).map_err(Self::id_error)?.rect),
+                        )
                     }
                     (None, Some(r)) => {
                         self.observe()?;
-                        self.desktop
+                        let point = self
+                            .desktop
                             .locate(r.x + r.w / 2., r.y + r.h / 2.)
                             .await
-                            .map_err(|e| e.to_string())?
+                            .map_err(|e| e.to_string())?;
+                        (point, Area::Pixels(r))
                     }
                     _ => return Err("give either element or region".into()),
                 };
-                // shortcut: no OCR engine is installed, so text that is not in the accessibility tree is not read; add a cropped-region OCR here (agent-loop 2.5a).
                 let text = self
                     .desktop
-                    .text_at((x, y))
+                    .text_at(point)
                     .await
                     .map_err(|e| e.to_string())?;
+                let text = match text {
+                    Some(t) if !t.is_empty() => Some(t),
+                    _ => self.ocr(area).await,
+                };
                 let Some(text) = text else {
-                    return said("no text: the element exposes none, read it from the screenshot");
+                    return said(
+                        "no text: check the crop or install tesseract and run highdive setup ocr download",
+                    );
                 };
                 let shown: String = text.chars().take(MAX_TEXT).collect();
                 said(&format!("text: {shown:?}"))
