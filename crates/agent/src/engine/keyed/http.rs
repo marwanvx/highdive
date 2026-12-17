@@ -1,0 +1,144 @@
+//! The one HTTPS transport (ureq with rustls, as the model downloads use) and the API key.
+use super::Provider;
+use serde_json::Value;
+use std::{
+    fmt,
+    io::{self, BufRead, BufReader},
+    process::{Command, Stdio},
+    time::Duration,
+};
+
+/// An API key. It has no Display and its Debug prints nothing, so it cannot reach a log by accident.
+#[derive(Clone)]
+pub struct Key(String);
+
+impl fmt::Debug for Key {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Key(..)")
+    }
+}
+
+impl Key {
+    pub fn new(key: impl Into<String>) -> Option<Self> {
+        Some(key.into().trim().to_owned())
+            .filter(|k| !k.is_empty())
+            .map(Self)
+    }
+
+    /// For a header value.
+    pub(super) fn secret(&self) -> &str {
+        &self.0
+    }
+
+    /// The Secret Service entry (`secret-tool store --label=highdive service highdive provider openai`), then
+    /// the provider's usual environment variable. None when neither holds a key.
+    pub fn read(provider: Provider) -> Option<Self> {
+        let stored = Command::new("secret-tool")
+            .args([
+                "lookup",
+                "service",
+                "highdive",
+                "provider",
+                provider.engine(),
+            ])
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .and_then(|o| Self::new(String::from_utf8_lossy(&o.stdout)));
+        stored.or_else(|| Self::new(std::env::var(provider.env_key()).ok()?))
+    }
+}
+
+/// A POST with a JSON body. Debug shows the address only: headers carry the key.
+pub struct Request {
+    pub url: String,
+    pub headers: Vec<(&'static str, String)>,
+    pub body: Value,
+}
+
+impl fmt::Debug for Request {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Request").field("url", &self.url).finish()
+    }
+}
+
+pub trait Post: Send + Sync {
+    /// Sends the request and calls `data` with the payload of each server-sent event as it
+    /// arrives. A non-2xx answer is an error carrying the provider's message.
+    fn post(
+        &self,
+        request: &Request,
+        data: &mut dyn FnMut(&str) -> io::Result<()>,
+    ) -> io::Result<()>;
+}
+
+pub struct Ureq(ureq::Agent);
+
+impl Ureq {
+    pub fn new() -> Self {
+        // ring avoids aws-lc's C++ build. An Err means a provider is already installed.
+        #[allow(deprecated)]
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        Self(ureq::Agent::new_with_config(
+            ureq::Agent::config_builder()
+                .timeout_connect(Some(Duration::from_secs(15)))
+                // A model may think for a while before its first token; a dead link must still fail.
+                .timeout_per_read(Some(Duration::from_secs(120)))
+                .http_status_as_error(false)
+                .build(),
+        ))
+    }
+}
+
+impl Default for Ureq {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+pub(super) fn answer(status: u16, body: &str) -> io::Error {
+    let message = serde_json::from_str::<Value>(body)
+        .ok()
+        .and_then(|v| {
+            let e = v.get("error").unwrap_or(&v);
+            e.get("message").and_then(Value::as_str).map(str::to_owned)
+        })
+        .unwrap_or_else(|| body.chars().take(200).collect());
+    let kind = match status {
+        401 | 403 => io::ErrorKind::PermissionDenied,
+        _ => io::ErrorKind::Other,
+    };
+    io::Error::new(kind, format!("the provider answered {status}: {message}"))
+}
+
+impl Post for Ureq {
+    fn post(
+        &self,
+        request: &Request,
+        data: &mut dyn FnMut(&str) -> io::Result<()>,
+    ) -> io::Result<()> {
+        let mut builder = self
+            .0
+            .post(&request.url)
+            .header("content-type", "application/json");
+        for (name, value) in &request.headers {
+            builder = builder.header(*name, value.as_str());
+        }
+        let mut response = builder
+            .send(request.body.to_string())
+            .map_err(io::Error::other)?;
+        let status = response.status().as_u16();
+        if !(200..300).contains(&status) {
+            let body = response.body_mut().read_to_string().unwrap_or_default();
+            return Err(answer(status, &body));
+        }
+        for line in BufReader::new(response.into_body().into_reader()).lines() {
+            if let Some(payload) = line?.strip_prefix("data:") {
+                data(payload.trim_start())?;
+            }
+        }
+        Ok(())
+    }
+}

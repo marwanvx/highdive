@@ -6,7 +6,7 @@
 - [x] 1.2 Implement the Codex app-server route (consent, warm thread, shell/MCP/file-write/web disabled, only catalogue tools); verify a test that a thread cannot run a shell command
 - [x] 1.2b Consented live smoke on the owner's Codex: one image turn with a catalogue tool call (`live_codex_denies_send`, fake desktop, Send denied, turn ends with `done`)
 - [ ] 1.2a Later, owner step: request a client ID for Sign in with ChatGPT; then implement Responses plan access for users without Codex (per-host identity, denied consent, revocation, isolated credentials)
-- [ ] 1.3 Implement key-based engines (OpenAI API, Claude, Gemini, OpenAI-compatible); verify recorded-response tests for each
+- [x] 1.3 Implement key-based engines (OpenAI API, Claude, Gemini, OpenAI-compatible); verify recorded-response tests for each. `engine::keyed` (see ARCHITECTURE, Key-based engines): recorded streams per provider check chunk order, argument pieces, usage, the replayed conversation, one frame kept, truncated streams and a first action that runs before the second call arrives. Not run live: no keys on this machine, so the `parametersJsonSchema` and Gemini nested-frame shapes follow the docs only
 
 ## 1b. Sharing and engine choice
 

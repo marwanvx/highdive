@@ -740,10 +740,12 @@ dependencies = [
  "highdive-desktop",
  "highdive-voice",
  "png",
+ "rustls",
  "serde",
  "serde_json",
  "tempfile",
  "tokio",
+ "ureq",
  "x11rb",
  "zbus",
 ]

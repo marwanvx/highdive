@@ -10,8 +10,9 @@ pub use daemon::{run, run_in};
 mod doctor;
 #[cfg(target_os = "linux")]
 pub use config::{
-    Diagnostics, VoiceSettings, change_subtitle_style, codex_consent, daily_spend_cap_cents,
-    double_escape, engine_name, subtitle_style, teach_me, voice_settings,
+    Diagnostics, ProviderConsent, VoiceSettings, change_subtitle_style, codex_consent,
+    daily_spend_cap_cents, double_escape, engine_name, provider_consent, subtitle_style, teach_me,
+    voice_settings,
 };
 #[cfg(target_os = "linux")]
 pub use doctor::doctor;

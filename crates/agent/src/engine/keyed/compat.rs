@@ -1,0 +1,176 @@
+//! OpenAI-compatible chat completions at a base URL (Ollama, vLLM, OpenRouter, Mistral, ...).
+use super::{Key, Msg, Request, Round, Wire, event_json, failure, invalid};
+use crate::{engine::Chunk, spend::Tokens, tools::ToolSpec};
+use serde_json::{Value, json};
+use std::io;
+
+pub(super) struct Chat {
+    model: String,
+    key: Option<Key>,
+    instructions: String,
+    url: String,
+}
+
+/// `{base}/chat/completions`. The key travels in a header, so a plain-http address must be this machine.
+fn endpoint(base: &str) -> io::Result<String> {
+    let base = base.trim().trim_end_matches('/');
+    let local = ["http://localhost", "http://127.0.0.1", "http://[::1]"]
+        .iter()
+        .any(|h| {
+            base.strip_prefix(h)
+                .is_some_and(|r| r.is_empty() || r.starts_with([':', '/']))
+        });
+    if !(base.starts_with("https://") || local) || base.contains(char::is_whitespace) {
+        return Err(invalid(
+            "set base_url in config.toml to the endpoint's https:// address (plain http only for localhost)",
+        ));
+    }
+    Ok(format!("{base}/chat/completions"))
+}
+
+impl Chat {
+    pub fn new(model: &str, key: Option<Key>, instructions: &str, base: &str) -> io::Result<Self> {
+        Ok(Self {
+            model: model.into(),
+            key,
+            instructions: instructions.into(),
+            url: endpoint(base)?,
+        })
+    }
+}
+
+impl Wire for Chat {
+    fn reset(&mut self) {}
+
+    fn request(&self, tools: &[ToolSpec], history: &[Msg]) -> Request {
+        let mut messages = vec![json!({"role": "system", "content": self.instructions})];
+        for msg in history {
+            match msg {
+                Msg::User(text) => messages.push(json!({"role": "user", "content": text})),
+                Msg::Model(m) => {
+                    let mut message = json!({"role": "assistant", "content": (!m.text.is_empty()).then_some(&m.text)});
+                    if !m.calls.is_empty() {
+                        message["tool_calls"] = m
+                            .calls
+                            .iter()
+                            .map(|c| json!({"id": c.id, "type": "function", "function": {"name": c.name, "arguments": c.args}}))
+                            .collect();
+                    }
+                    messages.push(message);
+                }
+                Msg::Results(results) => {
+                    // A tool message takes text only: the frame follows as a user message.
+                    for r in results {
+                        let text = if r.ok {
+                            r.text.clone()
+                        } else {
+                            format!("error: {}", r.text)
+                        };
+                        messages
+                            .push(json!({"role": "tool", "tool_call_id": r.id, "content": text}));
+                    }
+                    if let Some(url) = results.iter().rev().find_map(|r| r.image.as_ref()) {
+                        messages.push(json!({"role": "user", "content": [
+                            {"type": "text", "text": "The screen after those calls:"},
+                            {"type": "image_url", "image_url": {"url": url}},
+                        ]}));
+                    }
+                }
+            }
+        }
+        let tools: Vec<Value> = tools
+            .iter()
+            .map(|t| json!({"type": "function", "function": {"name": t.name, "description": t.description, "parameters": t.schema}}))
+            .collect();
+        Request {
+            url: self.url.clone(),
+            headers: self
+                .key
+                .iter()
+                .map(|k| ("authorization", format!("Bearer {}", k.secret())))
+                .collect(),
+            body: json!({
+                "model": self.model,
+                "messages": messages,
+                "tools": tools,
+                "stream": true,
+                "stream_options": {"include_usage": true},
+            }),
+        }
+    }
+
+    fn event(
+        &mut self,
+        data: &str,
+        round: &mut Round,
+        usage: &mut Tokens,
+        emit: &mut dyn FnMut(Chunk) -> io::Result<()>,
+    ) -> io::Result<()> {
+        if data == "[DONE]" {
+            round.done = true;
+            return Ok(());
+        }
+        let v = event_json(data)?;
+        if v.get("error").is_some() {
+            return Err(failure(&v));
+        }
+        let get = |x: &Value| x.as_u64().unwrap_or_default();
+        let choice = &v["choices"][0];
+        let delta = &choice["delta"];
+        if let Some(text) = delta["content"].as_str() {
+            round.text.push_str(text);
+        }
+        for call in delta["tool_calls"].as_array().into_iter().flatten() {
+            let at = call["index"].as_u64().unwrap_or_default() as usize;
+            let function = &call["function"];
+            // The first piece of a call carries its id and name; later pieces only argument text.
+            if at >= round.calls.len() {
+                let id = call["id"]
+                    .as_str()
+                    .map_or_else(|| format!("call-{at}"), str::to_owned);
+                round.start(&id, function["name"].as_str().unwrap_or_default(), emit)?;
+            }
+            if let Some(args) = function["arguments"].as_str() {
+                round.args(at, args, emit)?;
+            }
+        }
+        match choice["finish_reason"].as_str() {
+            Some("length") => return Err(io::Error::other("the response was cut off (length)")),
+            Some(_) => round.done = true,
+            None => {}
+        }
+        if v["usage"].is_object() {
+            let u = &v["usage"];
+            let cached = get(&u["prompt_tokens_details"]["cached_tokens"]);
+            usage.input += get(&u["prompt_tokens"]).saturating_sub(cached);
+            usage.cached_input += cached;
+            usage.output += get(&u["completion_tokens"]);
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::endpoint;
+
+    #[test]
+    fn a_key_never_goes_over_plain_http_to_another_machine() {
+        assert_eq!(
+            endpoint("https://openrouter.ai/api/v1/").unwrap(),
+            "https://openrouter.ai/api/v1/chat/completions"
+        );
+        assert!(endpoint("http://localhost:11434/v1").is_ok());
+        assert!(endpoint("http://127.0.0.1/v1").is_ok());
+        for bad in [
+            "",
+            "http://example.com/v1",
+            "http://localhost.evil.com/v1",
+            "ftp://x",
+            "https://a b",
+            "api.x.com",
+        ] {
+            assert!(endpoint(bad).is_err(), "{bad}");
+        }
+    }
+}

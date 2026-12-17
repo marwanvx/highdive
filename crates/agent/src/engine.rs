@@ -6,6 +6,9 @@ use crate::tools::{Call, Reject, ToolSpec, catalogue, parse};
 use std::io;
 use tokio::sync::mpsc::Sender;
 
+#[cfg(target_os = "linux")]
+pub mod keyed;
+
 /// A tool call exactly as the model wrote it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RawCall {

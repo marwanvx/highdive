@@ -47,7 +47,7 @@ call. `elements` lists the focused window's controls by number; `click`, `move`,
 | cpal | 0.18.2 | Capture default microphone audio | PipeWire directly |
 | earshot | 2.0.0 | Detect speech boundaries on 16 kHz frames | WebRTC VAD |
 | hound | 3.5.1 | Read PCM WAV fixtures | wav_io |
-| ureq | 3.6.0 | Blocking HTTPS download of model files with Range resume (no gzip, so offsets stay byte-exact) | reqwest, curl subprocess |
+| ureq | 3.6.0 | Blocking HTTPS download of model files with Range resume (no gzip, so offsets stay byte-exact); the key-based engines' streamed requests (read on a blocking thread, no second HTTP stack) | reqwest, curl subprocess |
 | rustls | 0.23.49 | TLS for ureq with the ring provider, avoiding aws-lc-rs and its C++ build | native-tls, aws-lc-rs |
 | sha2 | 0.11.3 | Check each downloaded model file against its pinned SHA-256 | Hand-written hash |
 | libloading | 0.9.1 | Resolve the local Moonshine C ABI on demand | Link at build time |
@@ -72,6 +72,9 @@ voice_activation = "push-to-talk" # or hands-free
 talk_hotkey = "Ctrl+Alt+Space" # non-empty, push-to-talk only
 engine = "codex" # non-empty
 codex_consent = false # true lets highdive drive your signed-in Codex; nothing goes to it before
+provider_consent = false # true lets highdive send requests to the key-based engine in `engine`; nothing goes out before
+model = "" # key-based engines: the provider's model id; empty uses highdive's default
+base_url = "" # engine "compatible" only: https address up to but not including /chat/completions
 codex_path = "" # empty: PATH, ~/.local/bin, ~/.nvm/versions/node/*/bin, /usr/local/bin
 stop_hotkey = "Ctrl+Alt+Esc" # non-empty
 diagnostics = false
@@ -675,6 +678,10 @@ On the i7-2600 with Tesseract 5.5.0, five debug runs per fixture matched all thr
 ### Spend
 
 `spend::PRICES` is the per-provider price table (OpenAI, Anthropic, Google; each source URL and the 2026-12-16 reading date are in the comment above it; where a model has a dated or long-prompt tier the dearer rate is used). Money is integer nano-USD per token. Before each round `Agent` asks `Spend::admit` and afterwards records `Engine::take_usage`; the day's totals (UTC day, `paid_requests`, `plan_turns`, `nano_usd`) persist in `$XDG_STATE_HOME/highdive/spend.json`, and a damaged file is an error rather than a reset to zero. A paid request is refused when the day's spend has reached `daily_spend_cap_usd` (integer cents; 0 allows none), or when the model has no price row, so an OpenAI-compatible endpoint needs a row before it can be used with a cap. The refusal text says nothing was sent. Reflexes never pass through `Agent`, so they run at the cap. The ChatGPT plan through Codex is `Billing::Plan`: each turn is counted, no money is, and `Codex::plan_usage` reads the plan's usage windows (`account/rateLimits/read`: percent used, window length, reset time) where the app-server reports them.
+
+### Key-based engines
+
+`engine::keyed::Keyed` is one `Engine` over four providers, chosen by `engine` in config.toml: `openai` (Responses API, `store: false`, function tools, `input_image` inside the function output), `anthropic` (Messages, `tool_use`, images inside `tool_result`), `gemini` (`streamGenerateContent?alt=sse`, `functionDeclarations` as `parametersJsonSchema`, frame nested in `functionResponse`) and `compatible` (chat completions at `base_url`; the frame follows the tool messages as a user message, and plain http is refused except to localhost, because the key travels in a header). Default models are the ids of the price table (`gpt-6.2-sol`, `claude-sonnet-5-5`, `gemini-3.8-flash`); `compatible` has none, so set `model`, and it needs a price row before a cap lets it run. The conversation is provider-neutral and rendered into each provider's request every round; only the newest screenshot stays in it, a task that ended on `done` or `ask_user` has its open calls answered before the next request, and the provider's own opaque items (OpenAI reasoning items with `encrypted_content`, Gemini signed parts) go back untouched, which stateless mode needs. Each round runs on a blocking thread and sends `Chunk`s as events arrive, so a call runs while the model writes the next (OpenAI and Anthropic stream arguments; Gemini sends a call whole). A stream that ends before its terminal event is an error and never runs a half-written call; a stopped task drops the receiver, which ends the read and the connection. Nothing is sent before a round starts, and `provider_consent = true` is required to build the engine (`highdive_core::provider_consent`). Keys come from the Secret Service (`secret-tool store --label=highdive service highdive provider openai`; the provider is `openai`, `anthropic`, `gemini` or `compatible`), then `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY` or `HIGHDIVE_COMPATIBLE_API_KEY`; a key has no Display, a redacted Debug, and sits only in a request header. Anthropic cache writes are counted at the input rate (the price table has no write row). Tests replay recorded event streams (`engine/keyed/fixtures/`, shaped as the vendor docs show them); `HIGHDIVE_LIVE_KEYS=1 cargo test -p highdive-agent --lib live_keys -- --ignored` sends one tiny real request per provider that has a key.
 
 ### Codex engine
 

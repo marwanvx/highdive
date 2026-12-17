@@ -1,0 +1,163 @@
+//! Anthropic Messages API: tool use, image input, streamed events.
+use super::{Key, Msg, Request, Round, Wire, base64, event_json, failure};
+use crate::{engine::Chunk, spend::Tokens, tools::ToolSpec};
+use serde_json::{Value, json};
+use std::{collections::HashMap, io};
+
+const URL: &str = "https://api.anthropic.com/v1/messages";
+/// A tool call is a few hundred tokens; this bounds a runaway answer.
+const MAX_TOKENS: u32 = 4096;
+
+pub(super) struct Messages {
+    model: String,
+    key: Key,
+    instructions: String,
+    /// Content block index -> the call it carries.
+    calls: HashMap<u64, usize>,
+    /// Calls that received argument text, so a call with none still gets an empty object.
+    fed: Vec<usize>,
+}
+
+impl Messages {
+    pub fn new(model: &str, key: Key, instructions: &str) -> Self {
+        Self {
+            model: model.into(),
+            key,
+            instructions: instructions.into(),
+            calls: HashMap::new(),
+            fed: vec![],
+        }
+    }
+}
+
+impl Wire for Messages {
+    fn reset(&mut self) {
+        self.calls.clear();
+        self.fed.clear();
+    }
+
+    fn request(&self, tools: &[ToolSpec], history: &[Msg]) -> Request {
+        let mut messages = vec![];
+        for msg in history {
+            match msg {
+                Msg::User(text) => messages.push(json!({"role": "user", "content": text})),
+                Msg::Model(m) => {
+                    let mut content = vec![];
+                    if !m.text.is_empty() {
+                        content.push(json!({"type": "text", "text": m.text}));
+                    }
+                    for c in &m.calls {
+                        let input = serde_json::from_str(&c.args).unwrap_or_else(|_| json!({}));
+                        content.push(
+                            json!({"type": "tool_use", "id": c.id, "name": c.name, "input": input}),
+                        );
+                    }
+                    if !content.is_empty() {
+                        messages.push(json!({"role": "assistant", "content": content}));
+                    }
+                }
+                Msg::Results(results) => {
+                    let content: Vec<Value> = results
+                        .iter()
+                        .map(|r| {
+                            let mut parts = vec![json!({"type": "text", "text": r.text})];
+                            if let Some(url) = &r.image {
+                                parts.push(json!({"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": base64(url)}}));
+                            }
+                            json!({"type": "tool_result", "tool_use_id": r.id, "content": parts, "is_error": !r.ok})
+                        })
+                        .collect();
+                    messages.push(json!({"role": "user", "content": content}));
+                }
+            }
+        }
+        let tools: Vec<Value> = tools
+            .iter()
+            .map(
+                |t| json!({"name": t.name, "description": t.description, "input_schema": t.schema}),
+            )
+            .collect();
+        Request {
+            url: URL.into(),
+            headers: vec![
+                ("x-api-key", self.key.secret().into()),
+                ("anthropic-version", "2023-06-01".into()),
+            ],
+            body: json!({
+                "model": self.model,
+                "max_tokens": MAX_TOKENS,
+                "system": self.instructions,
+                "messages": messages,
+                "tools": tools,
+                "stream": true,
+            }),
+        }
+    }
+
+    fn event(
+        &mut self,
+        data: &str,
+        round: &mut Round,
+        usage: &mut Tokens,
+        emit: &mut dyn FnMut(Chunk) -> io::Result<()>,
+    ) -> io::Result<()> {
+        let v = event_json(data)?;
+        let at = v["index"].as_u64().unwrap_or_default();
+        let get = |x: &Value| x.as_u64().unwrap_or_default();
+        match v["type"].as_str().unwrap_or_default() {
+            "message_start" => {
+                let u = &v["message"]["usage"];
+                let cached = get(&u["cache_read_input_tokens"]);
+                // Cache writes are billed above the input rate; the price table has no row for them.
+                usage.input += get(&u["input_tokens"]) + get(&u["cache_creation_input_tokens"]);
+                usage.cached_input += cached;
+            }
+            "content_block_start" if v["content_block"]["type"] == "tool_use" => {
+                let b = &v["content_block"];
+                let index = round.start(
+                    b["id"].as_str().unwrap_or_default(),
+                    b["name"].as_str().unwrap_or_default(),
+                    emit,
+                )?;
+                self.calls.insert(at, index);
+            }
+            "content_block_delta" => {
+                let d = &v["delta"];
+                match d["type"].as_str().unwrap_or_default() {
+                    "text_delta" => round.text.push_str(d["text"].as_str().unwrap_or_default()),
+                    "input_json_delta" => {
+                        if let Some(&index) = self.calls.get(&at) {
+                            self.fed.push(index);
+                            round.args(
+                                index,
+                                d["partial_json"].as_str().unwrap_or_default(),
+                                emit,
+                            )?;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            "content_block_stop" => {
+                // A tool with no parameters streams no argument text; close it now, not at the end of the turn.
+                if let Some(&index) = self.calls.get(&at)
+                    && !self.fed.contains(&index)
+                {
+                    self.fed.push(index);
+                    round.args(index, "{}", emit)?;
+                }
+            }
+            "message_delta" => {
+                // Cumulative for the message, sent once at its end.
+                usage.output += get(&v["usage"]["output_tokens"]);
+                if v["delta"]["stop_reason"] == "max_tokens" {
+                    return Err(io::Error::other("the response was cut off (max_tokens)"));
+                }
+            }
+            "message_stop" => round.done = true,
+            "error" => return Err(failure(&v)),
+            _ => {}
+        }
+        Ok(())
+    }
+}

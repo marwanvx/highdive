@@ -16,6 +16,12 @@ pub(crate) struct Config {
     talk_hotkey: String,
     engine: String,
     codex_consent: bool,
+    /// true lets highdive send requests to the key-based engine named in `engine`; nothing goes out before.
+    provider_consent: bool,
+    /// The provider's model id; empty uses highdive's default for the engine.
+    model: String,
+    /// Only for engine "compatible": the endpoint's address, up to but not including /chat/completions.
+    base_url: String,
     /// Empty means look for codex on PATH and the usual install folders.
     codex_path: String,
     stop_hotkey: String,
@@ -62,6 +68,9 @@ impl Default for Config {
             talk_hotkey: "Ctrl+Alt+Space".into(),
             engine: "codex".into(),
             codex_consent: false,
+            provider_consent: false,
+            model: String::new(),
+            base_url: String::new(),
             codex_path: String::new(),
             stop_hotkey: "Ctrl+Alt+Esc".into(),
             diagnostics: false,
@@ -190,6 +199,27 @@ fn change_subtitle_style_in(home: &Path, patch: &StylePatch) -> io::Result<Subti
     Ok(style)
 }
 
+/// What the user agreed to for a key-based engine (`provider_consent = true`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProviderConsent {
+    /// openai, anthropic, gemini or compatible.
+    pub engine: String,
+    pub model: Option<String>,
+    pub base_url: Option<String>,
+}
+
+/// Some only after the user set `provider_consent = true`; no request body leaves for a key-based
+/// engine before that. Says nothing about the engine itself: an unknown name fails where it is built.
+pub fn provider_consent() -> io::Result<Option<ProviderConsent>> {
+    let c = load()?;
+    let some = |s: String| Some(s).filter(|s| !s.trim().is_empty());
+    Ok(c.provider_consent.then(|| ProviderConsent {
+        engine: c.engine,
+        model: some(c.model),
+        base_url: some(c.base_url),
+    }))
+}
+
 /// The configured engine name.
 pub fn engine_name() -> io::Result<String> {
     Ok(load()?.engine)
@@ -266,7 +296,7 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         assert_eq!(load_from(home.path()).unwrap(), Config::default());
         let text = fs::read_to_string(home.path().join("highdive/config.toml")).unwrap();
-        assert_eq!(text.parse::<toml::Table>().unwrap().len(), 15);
+        assert_eq!(text.parse::<toml::Table>().unwrap().len(), 18);
         assert_eq!(load_from(home.path()).unwrap(), Config::default());
     }
 
@@ -304,6 +334,17 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         assert!(!load_from(home.path()).unwrap().codex_consent);
         assert!(Config::parse("codex_consent = true").unwrap().codex_consent);
+    }
+
+    #[test]
+    fn a_key_based_engine_stays_off_until_the_user_consents() {
+        let c = Config::parse("engine = 'openai'\nmodel = 'gpt-x'").unwrap();
+        assert!(!c.provider_consent);
+        let c = Config::parse(
+            "provider_consent = true\nengine = 'compatible'\nbase_url = 'https://h/v1'",
+        )
+        .unwrap();
+        assert!(c.provider_consent && c.model.is_empty());
     }
 
     #[test]
@@ -379,6 +420,8 @@ mod tests {
             "stop_hotkey=''",
             "diagnostics=1",
             "codex_consent='yes'",
+            "provider_consent='yes'",
+            "model=1",
             "codex_path=1",
             "daily_spend_cap_usd=1.5",
             "typo=true",

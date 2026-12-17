@@ -1,0 +1,135 @@
+//! Gemini generateContent: function calling, image input (also inside function responses), SSE.
+use super::{Key, Msg, Request, Round, Wire, base64, event_json, failure};
+use crate::{engine::Chunk, spend::Tokens, tools::ToolSpec};
+use serde_json::{Value, json};
+use std::io;
+
+const BASE: &str = "https://generativelanguage.googleapis.com/v1beta/models/";
+/// Older Gemini models send calls without an id; this prefix marks the ones we made up.
+const MADE_UP: &str = "gemini-call-";
+
+pub(super) struct Generate {
+    model: String,
+    key: Key,
+    instructions: String,
+}
+
+impl Generate {
+    pub fn new(model: &str, key: Key, instructions: &str) -> Self {
+        Self {
+            model: model.into(),
+            key,
+            instructions: instructions.into(),
+        }
+    }
+}
+
+impl Wire for Generate {
+    fn reset(&mut self) {}
+
+    fn request(&self, tools: &[ToolSpec], history: &[Msg]) -> Request {
+        let mut contents = vec![];
+        let mut asked: &[crate::engine::RawCall] = &[];
+        for msg in history {
+            match msg {
+                Msg::User(text) => {
+                    contents.push(json!({"role": "user", "parts": [{"text": text}]}))
+                }
+                Msg::Model(m) => {
+                    asked = &m.calls;
+                    // Signed parts go back exactly as they came, in order.
+                    if !m.raw.is_empty() {
+                        contents.push(json!({"role": "model", "parts": m.raw}));
+                    }
+                }
+                Msg::Results(results) => {
+                    let parts: Vec<Value> = results
+                        .iter()
+                        .enumerate()
+                        .map(|(n, r)| {
+                            let name = asked.iter().find(|c| c.id == r.id).map_or("", |c| &c.name);
+                            let mut response = json!({"ok": r.ok, "text": r.text});
+                            let mut part = json!({"name": name});
+                            if !r.id.starts_with(MADE_UP) {
+                                part["id"] = json!(r.id);
+                            }
+                            if let Some(url) = &r.image {
+                                let shot = format!("screenshot-{n}.png");
+                                response["screenshot"] = json!({"$ref": shot});
+                                part["parts"] = json!([{"inlineData": {"displayName": shot, "mimeType": "image/png", "data": base64(url)}}]);
+                            }
+                            part["response"] = response;
+                            json!({"functionResponse": part})
+                        })
+                        .collect();
+                    contents.push(json!({"role": "user", "parts": parts}));
+                }
+            }
+        }
+        let declarations: Vec<Value> = tools
+            .iter()
+            .map(|t| json!({"name": t.name, "description": t.description, "parametersJsonSchema": t.schema}))
+            .collect();
+        Request {
+            url: format!("{BASE}{}:streamGenerateContent?alt=sse", self.model),
+            headers: vec![("x-goog-api-key", self.key.secret().into())],
+            body: json!({
+                "systemInstruction": {"parts": [{"text": self.instructions}]},
+                "contents": contents,
+                "tools": [{"functionDeclarations": declarations}],
+            }),
+        }
+    }
+
+    fn event(
+        &mut self,
+        data: &str,
+        round: &mut Round,
+        usage: &mut Tokens,
+        emit: &mut dyn FnMut(Chunk) -> io::Result<()>,
+    ) -> io::Result<()> {
+        let v = event_json(data)?;
+        if v.get("error").is_some() {
+            return Err(failure(&v));
+        }
+        if let Some(why) = v["promptFeedback"]["blockReason"].as_str() {
+            return Err(io::Error::other(format!("the prompt was blocked ({why})")));
+        }
+        let get = |x: &Value| x.as_u64().unwrap_or_default();
+        let candidate = &v["candidates"][0];
+        for part in candidate["content"]["parts"]
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            round.raw.push(part.clone());
+            if let Some(text) = part["text"].as_str().filter(|_| part["thought"] != true) {
+                round.text.push_str(text);
+            }
+            let call = &part["functionCall"];
+            if call.is_object() {
+                // Gemini sends a call whole: start and arguments in one go.
+                let id = call["id"]
+                    .as_str()
+                    .map_or_else(|| format!("{MADE_UP}{}", round.calls.len()), str::to_owned);
+                let index = round.start(&id, call["name"].as_str().unwrap_or_default(), emit)?;
+                round.args(index, &call["args"].to_string(), emit)?;
+            }
+        }
+        if let Some(reason) = candidate["finishReason"].as_str() {
+            if !matches!(reason, "STOP" | "FINISH_REASON_UNSPECIFIED") {
+                return Err(io::Error::other(format!(
+                    "the response ended early ({reason})"
+                )));
+            }
+            round.done = true;
+            // Usage is cumulative within a response and the last chunk holds the total.
+            let u = &v["usageMetadata"];
+            let cached = get(&u["cachedContentTokenCount"]);
+            usage.input += get(&u["promptTokenCount"]).saturating_sub(cached);
+            usage.cached_input += cached;
+            usage.output += get(&u["candidatesTokenCount"]) + get(&u["thoughtsTokenCount"]);
+        }
+        Ok(())
+    }
+}

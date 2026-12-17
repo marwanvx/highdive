@@ -1,0 +1,442 @@
+//! Key-based engines: OpenAI (Responses API), Anthropic (Messages), Gemini (generateContent) and any
+//! OpenAI-compatible chat-completions endpoint, on the same [`Engine`] trait as every other engine.
+//!
+//! One [`Keyed`] engine owns a provider-neutral conversation and a [`Wire`] that renders it into one
+//! provider's request and turns that provider's event stream into [`Chunk`]s, so streamed calls reach
+//! [`crate::stream::run_turn`] while the model is still writing. Only the newest screenshot stays in
+//! the conversation. Nothing is sent until a round starts, and a [`ProviderConsent`] is needed to build one.
+use super::{Chunk, Engine, Input, RawCall, ToolResult};
+use crate::spend::{Billing, Tokens};
+use crate::tools::ToolSpec;
+use highdive_core::{ProviderConsent, engine::Image as Png};
+use serde_json::Value;
+use std::{
+    io,
+    sync::{Arc, Mutex, PoisonError},
+};
+use tokio::sync::mpsc;
+
+mod anthropic;
+mod compat;
+mod gemini;
+mod http;
+mod openai;
+
+pub use http::{Key, Post, Request, Ureq};
+
+/// Older rounds are dropped when a new request would start past this many messages.
+// shortcut: a hard cut, not a summary; a daemon that lives for days would need compaction.
+const MAX_HISTORY: usize = 160;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Provider {
+    OpenAi,
+    Anthropic,
+    Gemini,
+    Compatible,
+}
+
+impl Provider {
+    /// The `engine` names of config.toml.
+    pub fn parse(engine: &str) -> Option<Self> {
+        Some(match engine {
+            "openai" => Self::OpenAi,
+            "anthropic" => Self::Anthropic,
+            "gemini" => Self::Gemini,
+            "compatible" => Self::Compatible,
+            _ => return None,
+        })
+    }
+
+    pub fn engine(self) -> &'static str {
+        match self {
+            Self::OpenAi => "openai",
+            Self::Anthropic => "anthropic",
+            Self::Gemini => "gemini",
+            Self::Compatible => "compatible",
+        }
+    }
+
+    /// The provider name in [`crate::spend::PRICES`].
+    pub fn priced_as(self) -> &'static str {
+        match self {
+            Self::Gemini => "google",
+            other => other.engine(),
+        }
+    }
+
+    /// The ids of the price table, read from each vendor's pricing page on 2026-12-16.
+    pub fn default_model(self) -> &'static str {
+        match self {
+            Self::OpenAi => "gpt-6.2-sol",
+            Self::Anthropic => "claude-sonnet-5-5",
+            Self::Gemini => "gemini-3.8-flash",
+            Self::Compatible => "",
+        }
+    }
+
+    pub fn env_key(self) -> &'static str {
+        match self {
+            Self::OpenAi => "OPENAI_API_KEY",
+            Self::Anthropic => "ANTHROPIC_API_KEY",
+            Self::Gemini => "GEMINI_API_KEY",
+            Self::Compatible => "HIGHDIVE_COMPATIBLE_API_KEY",
+        }
+    }
+}
+
+/// A tool result as the conversation keeps it: the frame already a data URL, once.
+pub(crate) struct Res {
+    pub id: String,
+    pub ok: bool,
+    pub text: String,
+    pub image: Option<String>,
+}
+
+pub(crate) struct Model {
+    pub text: String,
+    pub calls: Vec<RawCall>,
+    /// Provider-shaped items to send back untouched (OpenAI reasoning items, Gemini signed parts).
+    pub raw: Vec<Value>,
+}
+
+pub(crate) enum Msg {
+    User(String),
+    Results(Vec<Res>),
+    Model(Model),
+}
+
+/// What one round has produced so far.
+#[derive(Default)]
+pub(crate) struct Round {
+    pub calls: Vec<RawCall>,
+    pub text: String,
+    pub raw: Vec<Value>,
+    pub done: bool,
+}
+
+impl Round {
+    pub fn start(
+        &mut self,
+        id: &str,
+        name: &str,
+        emit: &mut dyn FnMut(Chunk) -> io::Result<()>,
+    ) -> io::Result<usize> {
+        let index = self.calls.len();
+        self.calls.push(RawCall {
+            id: id.into(),
+            name: name.into(),
+            args: String::new(),
+        });
+        emit(Chunk::Start {
+            index,
+            id: id.into(),
+            name: name.into(),
+        })?;
+        Ok(index)
+    }
+
+    pub fn args(
+        &mut self,
+        index: usize,
+        fragment: &str,
+        emit: &mut dyn FnMut(Chunk) -> io::Result<()>,
+    ) -> io::Result<()> {
+        if let Some(call) = self.calls.get_mut(index) {
+            call.args.push_str(fragment);
+            emit(Chunk::Args {
+                index,
+                fragment: fragment.into(),
+            })?;
+        }
+        Ok(())
+    }
+}
+
+/// One provider's request and event formats.
+pub(crate) trait Wire: Send {
+    /// Forget what the last round left behind.
+    fn reset(&mut self);
+    /// The whole conversation as one request.
+    fn request(&self, tools: &[ToolSpec], history: &[Msg]) -> Request;
+    /// One event payload of the stream. Usage goes to `usage`; a terminal event sets `round.done`.
+    fn event(
+        &mut self,
+        data: &str,
+        round: &mut Round,
+        usage: &mut Tokens,
+        emit: &mut dyn FnMut(Chunk) -> io::Result<()>,
+    ) -> io::Result<()>;
+}
+
+pub(crate) fn invalid(e: impl std::fmt::Display) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, e.to_string())
+}
+
+pub(crate) fn event_json(data: &str) -> io::Result<Value> {
+    serde_json::from_str(data).map_err(|e| invalid(format!("unreadable event: {e}")))
+}
+
+/// The message of an in-stream error object, whatever the provider calls the fields.
+pub(crate) fn failure(v: &Value) -> io::Error {
+    let e = &v["error"];
+    let text = e["message"].as_str().or_else(|| v["message"].as_str());
+    io::Error::other(text.unwrap_or("the provider reported an error").to_owned())
+}
+
+/// The base64 part of a data URL.
+pub(crate) fn base64(data_url: &str) -> &str {
+    data_url.split_once(',').map_or(data_url, |(_, b)| b)
+}
+
+struct State {
+    wire: Box<dyn Wire>,
+    history: Vec<Msg>,
+    round: Round,
+    usage: Tokens,
+}
+
+impl State {
+    fn begin(&mut self, input: Input) {
+        match input {
+            Input::Request(text) => {
+                if self.history.len() > MAX_HISTORY {
+                    self.history.clear();
+                }
+                // A task that ended on done, ask_user, a pause or an error leaves its last calls
+                // unanswered, and every provider refuses a conversation with open calls.
+                if let Some(Msg::Model(m)) = self.history.last() {
+                    let answers = m
+                        .calls
+                        .iter()
+                        .map(|c| ToolResult::failed(&c.id, "the task ended before this ran".into()))
+                        .map(res)
+                        .collect::<Vec<_>>();
+                    if !answers.is_empty() {
+                        self.history.push(Msg::Results(answers));
+                    }
+                }
+                self.history.push(Msg::User(text));
+            }
+            Input::Results(results) => {
+                let asked: Vec<String> = match self.history.last() {
+                    Some(Msg::Model(m)) => m.calls.iter().map(|c| c.id.clone()).collect(),
+                    _ => results.iter().map(|r| r.id.clone()).collect(),
+                };
+                // Every call needs an answer in the provider's order, or the request is refused.
+                let rs = asked
+                    .iter()
+                    .map(|id| {
+                        results
+                            .iter()
+                            .find(|r| &r.id == id)
+                            .cloned()
+                            .unwrap_or_else(|| ToolResult::failed(id, "no result".into()))
+                    })
+                    .map(res)
+                    .collect();
+                for old in &mut self.history {
+                    if let Msg::Results(rs) = old {
+                        rs.iter_mut().for_each(|r| r.image = None);
+                    }
+                }
+                self.history.push(Msg::Results(rs));
+            }
+        }
+    }
+}
+
+fn res(r: ToolResult) -> Res {
+    let mut text = r.text;
+    let image = r.image.and_then(|image| match image.to_png() {
+        Ok(bytes) => Some(
+            Png {
+                mime: "image/png",
+                bytes,
+            }
+            .data_url(),
+        ),
+        Err(e) => {
+            text.push_str(&format!(" (the screenshot could not be encoded: {e})"));
+            None
+        }
+    });
+    Res {
+        id: r.id,
+        ok: r.ok,
+        text,
+        image,
+    }
+}
+
+/// Blocking: one HTTP round trip with the conversation so far.
+fn round(
+    state: &mut State,
+    http: &dyn Post,
+    tools: &[ToolSpec],
+    input: Input,
+    emit: &mut dyn FnMut(Chunk) -> io::Result<()>,
+) -> io::Result<()> {
+    state.begin(input);
+    let request = state.wire.request(tools, &state.history);
+    state.round = Round::default();
+    state.wire.reset();
+    let State {
+        wire, round, usage, ..
+    } = &mut *state;
+    http.post(&request, &mut |data| wire.event(data, round, usage, emit))?;
+    if !state.round.done {
+        // A cut connection must not look like a finished turn, or half a call could run.
+        return Err(io::Error::new(
+            io::ErrorKind::UnexpectedEof,
+            "the provider's stream ended before the turn was complete",
+        ));
+    }
+    let r = std::mem::take(&mut state.round);
+    state.history.push(Msg::Model(Model {
+        text: r.text,
+        calls: r.calls,
+        raw: r.raw,
+    }));
+    Ok(())
+}
+
+pub struct Keyed {
+    state: Arc<Mutex<State>>,
+    http: Arc<dyn Post>,
+    billing: Billing,
+}
+
+impl Keyed {
+    /// The user agreed to this provider (`provider_consent`); the key comes from [`Key::read`].
+    pub fn new(
+        consent: &ProviderConsent,
+        key: Option<Key>,
+        instructions: &str,
+    ) -> io::Result<Self> {
+        Self::with_transport(consent, key, instructions, Arc::new(Ureq::new()))
+    }
+
+    pub fn with_transport(
+        consent: &ProviderConsent,
+        key: Option<Key>,
+        instructions: &str,
+        http: Arc<dyn Post>,
+    ) -> io::Result<Self> {
+        let provider = Provider::parse(&consent.engine)
+            .ok_or_else(|| invalid(format!("{:?} is not a key-based engine", consent.engine)))?;
+        let model = consent
+            .model
+            .clone()
+            .unwrap_or_else(|| provider.default_model().into());
+        // The model is part of Gemini's address, so there it cannot reach another path.
+        let extra = if provider == Provider::Compatible {
+            "._-:/"
+        } else {
+            "._-"
+        };
+        if model.is_empty()
+            || model.contains("..")
+            || !model
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || extra.contains(c))
+        {
+            return Err(invalid(
+                "set model in config.toml to the provider's model id",
+            ));
+        }
+        let missing = || invalid(format!("no API key for {}", provider.engine()));
+        let wire: Box<dyn Wire> = match provider {
+            Provider::OpenAi => Box::new(openai::Responses::new(
+                &model,
+                key.ok_or_else(missing)?,
+                instructions,
+            )),
+            Provider::Anthropic => Box::new(anthropic::Messages::new(
+                &model,
+                key.ok_or_else(missing)?,
+                instructions,
+            )),
+            Provider::Gemini => Box::new(gemini::Generate::new(
+                &model,
+                key.ok_or_else(missing)?,
+                instructions,
+            )),
+            Provider::Compatible => Box::new(compat::Chat::new(
+                &model,
+                key,
+                instructions,
+                consent.base_url.as_deref().unwrap_or_default(),
+            )?),
+        };
+        Ok(Self {
+            billing: Billing::Paid {
+                provider: provider.priced_as().into(),
+                model,
+            },
+            state: Arc::new(Mutex::new(State {
+                wire,
+                history: vec![],
+                round: Round::default(),
+                usage: Tokens::default(),
+            })),
+            http,
+        })
+    }
+}
+
+impl Engine for Keyed {
+    fn billing(&self) -> Billing {
+        self.billing.clone()
+    }
+
+    fn take_usage(&mut self) -> Tokens {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        std::mem::take(&mut state.usage)
+    }
+
+    async fn turn(&mut self, tools: &'static [ToolSpec], input: Input) -> io::Result<Vec<RawCall>> {
+        let (tx, mut rx) = mpsc::channel(64);
+        let collect = async {
+            let mut calls: Vec<RawCall> = vec![];
+            while let Some(chunk) = rx.recv().await {
+                match chunk {
+                    Chunk::Start { id, name, .. } => calls.push(RawCall {
+                        id,
+                        name,
+                        args: String::new(),
+                    }),
+                    Chunk::Args { index, fragment } => calls[index].args.push_str(&fragment),
+                    Chunk::Done => {}
+                }
+            }
+            calls
+        };
+        let (sent, calls) = tokio::join!(self.stream(tools, input, tx), collect);
+        sent?;
+        Ok(calls)
+    }
+
+    async fn stream(
+        &mut self,
+        tools: &'static [ToolSpec],
+        input: Input,
+        out: mpsc::Sender<Chunk>,
+    ) -> io::Result<()> {
+        let (state, http) = (self.state.clone(), self.http.clone());
+        tokio::task::spawn_blocking(move || {
+            let mut state = state.lock().unwrap_or_else(PoisonError::into_inner);
+            // A closed receiver (the task was stopped) ends the read and drops the connection.
+            let mut emit = |chunk| {
+                out.blocking_send(chunk)
+                    .map_err(|_| io::Error::from(io::ErrorKind::BrokenPipe))
+            };
+            round(&mut state, &*http, tools, input, &mut emit)
+        })
+        .await
+        .map_err(io::Error::other)?
+    }
+}
+
+#[cfg(test)]
+mod tests;
