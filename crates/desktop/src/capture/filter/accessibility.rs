@@ -44,7 +44,9 @@ pub async fn protect(scene: &mut Scene, bus: &Connection, top: &Toplevel) -> io:
         Ok(windows) => atspi::find(&windows, top).map(|(app, path, (client_x, client_y))| {
             (app.to_owned(), path.to_owned(), client_x, client_y)
         }),
-        Err(_) => None,
+        // A registry that does not answer is a dead bus, not an app without a tree: say so, so the
+        // caller connects again, and share nothing meanwhile.
+        Err(_) => return Err(denied("mask_bus")),
     };
     let Some((app, path, client_x, client_y)) = found else {
         record("mask_unknown", Duration::ZERO);
@@ -328,6 +330,25 @@ mod fake_bus {
         client_x: 100,
         client_y: 50,
     };
+
+    #[tokio::test]
+    async fn a_bus_whose_registry_does_not_answer_blocks_the_frame() {
+        let r = Rect {
+            x: 0,
+            y: 0,
+            width: 10,
+            height: 10,
+        };
+        let top = Toplevel {
+            pid: Some(1),
+            frame: r,
+            client: r,
+            focused: true,
+        };
+        let dead = bus(vec![], APP, &[]).await;
+        let err = protect(&mut empty(), &dead, &top).await.unwrap_err();
+        assert_eq!(reason(&err), "mask_bus");
+    }
 
     #[tokio::test]
     async fn password_and_notification_extents_become_masks() {

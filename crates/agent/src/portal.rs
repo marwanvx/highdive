@@ -102,8 +102,28 @@ impl<S: SceneSource> PortalDesktop<S> {
 pub struct Gnome {
     shell: Shell,
     transform: Transform,
-    /// The accessibility bus, connected once; none when it cannot be reached.
-    bus: tokio::sync::OnceCell<zbus::Connection>,
+    /// The accessibility bus; none when it cannot be reached.
+    bus: Reconnecting<zbus::Connection>,
+}
+
+/// A connection made when first needed and forgotten after a failure, so the next use connects
+/// again: the accessibility bus is restarted with the session's accessibility service.
+struct Reconnecting<T>(Mutex<Option<T>>);
+
+impl<T: Clone> Reconnecting<T> {
+    async fn get<E>(&self, connect: impl AsyncFnOnce() -> Result<T, E>) -> Option<T> {
+        let cached = self.0.lock().unwrap().clone();
+        if cached.is_some() {
+            return cached;
+        }
+        let made = connect().await.ok()?;
+        *self.0.lock().unwrap() = Some(made.clone());
+        Some(made)
+    }
+
+    fn forget(&self) {
+        self.0.lock().unwrap().take();
+    }
 }
 
 impl SceneSource for Gnome {
@@ -116,14 +136,26 @@ impl SceneSource for Gnome {
     async fn protected(&self) -> io::Result<Scene> {
         let overlays = self.shell.overlays().await?;
         let (mut scene, top) = self.shell.focused(self.transform, overlays).await?;
-        match self.bus.get_or_try_init(atspi::connect).await {
-            Ok(bus) => accessibility::protect(&mut scene, bus, &top).await?,
-            Err(_) => highdive_core::capture_stats::record("mask_unknown", Duration::ZERO),
+        match self.bus.get(atspi::connect).await {
+            Some(bus) => {
+                let masked = accessibility::protect(&mut scene, &bus, &top).await;
+                if masked.is_err() {
+                    self.bus.forget();
+                }
+                masked?;
+            }
+            None => highdive_core::capture_stats::record("mask_unknown", Duration::ZERO),
         }
         Ok(scene)
     }
 
-    async fn annotate(&self, shapes: Vec<Shape>, seconds: u32) -> io::Result<()> {
+    async fn annotate(&self, mut shapes: Vec<Shape>, seconds: u32) -> io::Result<()> {
+        let screen = self.transform.logical;
+        overlay::fit(
+            &mut shapes,
+            (screen.x, screen.y, screen.width, screen.height),
+        )
+        .map_err(io::Error::other)?;
         self.shell.annotate(&shapes, seconds).await
     }
 
@@ -169,7 +201,7 @@ impl PortalDesktop<Gnome> {
             Gnome {
                 shell,
                 transform,
-                bus: tokio::sync::OnceCell::new(),
+                bus: Reconnecting(Mutex::new(None)),
             },
             input,
         );
@@ -486,6 +518,29 @@ mod tests {
             window: 7,
             extent: (40., 50.),
         }
+    }
+
+    #[tokio::test]
+    async fn a_failed_bus_is_connected_again_next_time() {
+        let bus = Reconnecting(Mutex::new(None));
+        let connects = std::cell::Cell::new(0);
+        let connect = async || {
+            connects.set(connects.get() + 1);
+            Ok::<_, io::Error>(connects.get())
+        };
+        assert_eq!(bus.get(&connect).await, Some(1));
+        assert_eq!(bus.get(&connect).await, Some(1), "kept while it works");
+        bus.forget();
+        assert_eq!(
+            bus.get(&connect).await,
+            Some(2),
+            "connected again after a failure"
+        );
+        bus.forget();
+        let refused = bus
+            .get(async || Err::<u32, _>(io::Error::other("no bus")))
+            .await;
+        assert_eq!(refused, None);
     }
 
     #[test]
