@@ -387,7 +387,6 @@ mod tests {
                 Target::Pointer
             };
             let action = Action {
-                source: Source::DirectApi,
                 target,
                 effect: Effect::Input(event),
             };

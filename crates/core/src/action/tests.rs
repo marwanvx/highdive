@@ -1,21 +1,8 @@
 use super::*;
 
-const SOURCES: [Source; 6] = [
-    Source::Instant,
-    Source::NamedClick,
-    Source::Planner,
-    Source::Alias,
-    Source::Workflow,
-    Source::DirectApi,
-];
-
+/// An irreversible effect: it asks, and what an approval covers is exactly this.
 fn draft() -> Effect {
-    Effect::Commit {
-        operation: Operation::Send,
-        destination: "alice".into(),
-        content: b"hello".to_vec(),
-        attachments: vec![b"file".to_vec()],
-    }
+    Effect::Open(Open::Url("steam://run/440".into()))
 }
 
 fn blocked(executor: &mut Executor, action: Action) -> Blocked {
@@ -42,7 +29,6 @@ fn opening_needs_the_exact_target_and_one_confirmation() {
     let open = |url: &str| Effect::Open(Open::Url(url.into()));
     let (yt, evil) = ("steam://run/440", "steam://run/999");
     let action = |effect| Action {
-        source: Source::Planner,
         target: Target::Focused,
         effect,
     };
@@ -66,7 +52,6 @@ fn opening_needs_the_exact_target_and_one_confirmation() {
 fn opening_asks_for_code_installers_and_every_scheme_but_web_and_mail() {
     let risk = |open| {
         Action {
-            source: Source::Planner,
             target: Target::Focused,
             effect: Effect::Open(open),
         }
@@ -103,7 +88,6 @@ fn opening_asks_for_code_installers_and_every_scheme_but_web_and_mail() {
 #[test]
 fn controls_run_without_a_prompt_but_only_the_scoped_one() {
     let action = |c: Control| Action {
-        source: Source::Planner,
         target: Target::Focused,
         effect: Effect::Control(c),
     };
@@ -144,74 +128,51 @@ fn controls_run_without_a_prompt_but_only_the_scoped_one() {
 }
 
 #[test]
-fn same_policy_for_every_source() {
-    for source in SOURCES {
-        let action = Action {
-            source,
-            target: Target::Focused,
-            effect: Effect::Scroll(Scroll::Down),
-        };
-        let mut executor = Executor::new(Target::Focused, Effect::Scroll(Scroll::Down));
-        let Ok(sent) = executor.execute(action.clone(), Authorized::into_action) else {
-            panic!("{source:?}")
-        };
-        assert!(sent == action);
-        for effect in [
-            Effect::Unknown,
-            Effect::Shell,
-            Effect::Scroll(Scroll::Up),
-            draft(),
-        ] {
-            assert!(matches!(
-                blocked(
-                    &mut executor,
-                    Action {
-                        effect,
-                        ..action.clone()
-                    }
-                ),
-                Blocked::Deny
-            ));
-        }
+fn only_the_scoped_effect_runs_and_an_approval_is_single_use() {
+    let action = Action {
+        target: Target::Focused,
+        effect: Effect::Scroll(Scroll::Down),
+    };
+    let mut executor = Executor::new(Target::Focused, Effect::Scroll(Scroll::Down));
+    let Ok(sent) = executor.execute(action.clone(), Authorized::into_action) else {
+        panic!("the scoped scroll runs")
+    };
+    assert!(sent == action);
+    for effect in [Effect::Scroll(Scroll::Up), draft()] {
         assert!(matches!(
             blocked(
                 &mut executor,
                 Action {
-                    target: Target::Pointer,
+                    effect,
                     ..action.clone()
                 }
             ),
             Blocked::Deny
         ));
-        for effect in [Effect::Credentials, Effect::Payment] {
-            let mut task = Executor::new(Target::Focused, action.effect.clone());
-            assert!(matches!(
-                blocked(
-                    &mut task,
-                    Action {
-                        effect,
-                        ..action.clone()
-                    }
-                ),
-                Blocked::HandBack
-            ));
-            assert!(matches!(blocked(&mut task, action.clone()), Blocked::Deny));
-        }
-        let target = Target::Window {
-            app: "mail".into(),
-            id: 1,
-        };
-        let mut task = Executor::new(target.clone(), draft());
-        let send = Action {
-            source,
-            target,
-            effect: draft(),
-        };
-        let prompt = preview(&mut task, &send);
-        task.approve(prompt);
-        assert!(task.execute(send.clone(), |_| ()).is_ok());
-        preview(&mut task, &send);
     }
+    assert!(matches!(
+        blocked(
+            &mut executor,
+            Action {
+                target: Target::Pointer,
+                ..action.clone()
+            }
+        ),
+        Blocked::Deny
+    ));
+    let target = Target::Window {
+        app: "mail".into(),
+        id: 1,
+    };
+    let mut task = Executor::new(target.clone(), draft());
+    let send = Action {
+        target,
+        effect: draft(),
+    };
+    let prompt = preview(&mut task, &send);
+    task.approve(prompt);
+    assert!(task.execute(send.clone(), |_| ()).is_ok());
+    preview(&mut task, &send);
 }
 
 #[test]
@@ -221,7 +182,6 @@ fn approval_cannot_follow_changes_or_cross_tasks() {
         id: 1,
     };
     let send = Action {
-        source: Source::Planner,
         target: target.clone(),
         effect: draft(),
     };
@@ -231,33 +191,19 @@ fn approval_cannot_follow_changes_or_cross_tasks() {
     preview(&mut task, &send);
     task.approve(foreign);
     preview(&mut task, &send);
-    let mut body = send.clone();
-    let mut attachment = send.clone();
-    let mut recipient = send.clone();
-    let mut operation = send.clone();
-    if let Effect::Commit { content, .. } = &mut body.effect {
-        content.push(1);
-    }
-    if let Effect::Commit { attachments, .. } = &mut attachment.effect {
-        attachments[0].push(1);
-    }
-    if let Effect::Commit { destination, .. } = &mut recipient.effect {
-        destination.push('x');
-    }
-    if let Effect::Commit { operation, .. } = &mut operation.effect {
-        *operation = Operation::Publish;
-    }
-    let different_source = Action {
-        source: Source::Alias,
+
+    // The same action on another screen asks again.
+    let prompt = preview(&mut task, &send);
+    task.approve(prompt);
+    assert!(matches!(
+        task.execute_in(send.clone(), Context::focused(2), |_| ()),
+        Err(Blocked::Confirm(_))
+    ));
+
+    let other_url = Action {
+        effect: Effect::Open(Open::Url("steam://run/999".into())),
         ..send.clone()
     };
-    for edited in [body, attachment, different_source] {
-        let prompt = preview(&mut task, &send);
-        task.approve(prompt);
-        preview(&mut task, &edited);
-        preview(&mut task, &send);
-    }
-
     let dialog = Action {
         target: Target::Window {
             app: "mail".into(),
@@ -272,47 +218,12 @@ fn approval_cannot_follow_changes_or_cross_tasks() {
         },
         ..send.clone()
     };
-    for edited in [recipient, operation, dialog, browser] {
+    for edited in [other_url, dialog, browser] {
         let prompt = preview(&mut task, &send);
         task.approve(prompt);
         assert!(matches!(blocked(&mut task, edited), Blocked::Deny));
         preview(&mut task, &send);
     }
-}
-
-#[test]
-fn ambiguous_commit_scope_never_reaches_a_prompt() {
-    for target in [
-        Target::Focused,
-        Target::Pointer,
-        Target::Window {
-            app: " ".into(),
-            id: 1,
-        },
-    ] {
-        let mut executor = Executor::new(target.clone(), draft());
-        let action = Action {
-            source: Source::NamedClick,
-            target,
-            effect: draft(),
-        };
-        assert!(matches!(blocked(&mut executor, action), Blocked::Deny));
-    }
-    let mut effect = draft();
-    if let Effect::Commit { destination, .. } = &mut effect {
-        destination.clear();
-    }
-    let target = Target::Window {
-        app: "mail".into(),
-        id: 1,
-    };
-    let mut executor = Executor::new(target.clone(), effect.clone());
-    let action = Action {
-        source: Source::Alias,
-        target,
-        effect,
-    };
-    assert!(matches!(blocked(&mut executor, action), Blocked::Deny));
 }
 
 #[test]
@@ -323,7 +234,6 @@ fn stale_prompts_failed_dispatch_and_pause_cannot_authorize_another_attempt() {
     };
     let mut executor = Executor::new(target.clone(), draft());
     let action = Action {
-        source: Source::Workflow,
         target,
         effect: draft(),
     };
@@ -344,21 +254,22 @@ fn stale_prompts_failed_dispatch_and_pause_cannot_authorize_another_attempt() {
 
 #[test]
 fn forbidden_effects_cannot_be_granted_even_by_matching_scope() {
-    for effect in [Effect::Shell, Effect::Unknown] {
-        let mut executor = Executor::new(Target::Focused, effect.clone());
-        let action = Action {
-            source: Source::Instant,
-            target: Target::Focused,
-            effect,
-        };
-        assert!(matches!(blocked(&mut executor, action), Blocked::Deny));
-    }
+    // A secret never goes through the clipboard, whatever the scope says.
+    let effect = Effect::ClipboardWrite(Text {
+        text: "hunter2".into(),
+        sensitive: true,
+    });
+    let mut executor = Executor::new(Target::Focused, effect.clone());
+    let action = Action {
+        target: Target::Focused,
+        effect,
+    };
+    assert!(matches!(blocked(&mut executor, action), Blocked::Deny));
 }
 
 #[test]
 fn physical_input_requires_exact_scope_and_one_confirmation() {
     let action = Action {
-        source: Source::DirectApi,
         target: Target::Focused,
         effect: Effect::Input(InputEvent::Chord(vec![28])),
     };
@@ -401,14 +312,12 @@ fn typed_text_needs_focus_scope_and_never_prints() {
     };
     assert!(!format!("{:?}", text()).contains("hunter2"));
     let action = Action {
-        source: Source::DirectApi,
         target: Target::Pointer,
         effect: Effect::Input(text()),
     };
     let mut executor = Executor::new(Target::Pointer, action.effect.clone());
     assert!(matches!(blocked(&mut executor, action), Blocked::Deny));
     let action = Action {
-        source: Source::DirectApi,
         target: Target::Focused,
         effect: Effect::Input(text()),
     };
@@ -449,7 +358,6 @@ fn button(name: &str) -> Context {
 #[test]
 fn clicks_confirm_only_when_they_commit_and_the_approval_is_bound_to_the_target() {
     let click = Action {
-        source: Source::Planner,
         target: Target::Pointer,
         effect: Effect::Input(InputEvent::Click(Button::Left)),
     };
@@ -499,7 +407,6 @@ fn clicks_confirm_only_when_they_commit_and_the_approval_is_bound_to_the_target(
 #[test]
 fn the_caller_cannot_hide_a_commit_by_leaving_the_target_unknown() {
     let enter = Action {
-        source: Source::Planner,
         target: Target::Focused,
         effect: Effect::Input(InputEvent::Chord(vec![28])),
     };
@@ -517,7 +424,6 @@ fn the_caller_cannot_hide_a_commit_by_leaving_the_target_unknown() {
 #[test]
 fn observing_is_reversible_but_still_scoped_and_stoppable() {
     let look = Action {
-        source: Source::Planner,
         target: Target::Focused,
         effect: Effect::Observe,
     };
@@ -553,7 +459,6 @@ fn volume_and_media_reflexes_pass_the_executor_and_only_for_their_own_control() 
         (Target::Pointer, Control::VolumeUp),
     ] {
         let action = Action {
-            source: Source::Instant,
             target,
             effect: Effect::Control(control),
         };
@@ -577,7 +482,6 @@ fn drawing_is_a_reversible_non_input_effect_and_teach_me_refuses_every_act() {
         seconds: 8,
     });
     let action = |effect: Effect| Action {
-        source: Source::Planner,
         target: Target::Focused,
         effect,
     };
@@ -612,28 +516,22 @@ fn drawing_is_a_reversible_non_input_effect_and_teach_me_refuses_every_act() {
         Effect::Open(Open::Url("https://example.com".into())),
         Effect::Open(Open::Url("steam://run/440".into())),
         Effect::Control(Control::VolumeUp),
-        draft(),
-        Effect::Credentials,
-        Effect::Payment,
     ];
     for effect in acts {
-        for source in SOURCES {
-            let target = if matches!(effect, Effect::Input(InputEvent::Click(_))) {
-                Target::Pointer
-            } else {
-                Target::Focused
-            };
-            let mut executor = Executor::new(target.clone(), effect.clone()).teach_me(true);
-            let denied = executor.execute(
-                Action {
-                    source,
-                    target,
-                    effect: effect.clone(),
-                },
-                |_| panic!("dispatched"),
-            );
-            assert!(matches!(denied, Err(Blocked::Deny)));
-        }
+        let target = if matches!(effect, Effect::Input(InputEvent::Click(_))) {
+            Target::Pointer
+        } else {
+            Target::Focused
+        };
+        let mut executor = Executor::new(target.clone(), effect.clone()).teach_me(true);
+        let denied = executor.execute(
+            Action {
+                target,
+                effect: effect.clone(),
+            },
+            |_| panic!("dispatched"),
+        );
+        assert!(matches!(denied, Err(Blocked::Deny)));
     }
     let teach = |effect: Effect| {
         Executor::new(Target::Focused, effect.clone())
@@ -648,7 +546,6 @@ fn drawing_is_a_reversible_non_input_effect_and_teach_me_refuses_every_act() {
         Executor::new(Target::Pointer, click.clone())
             .execute_in(
                 Action {
-                    source: Source::Planner,
                     target: Target::Pointer,
                     effect: click
                 },

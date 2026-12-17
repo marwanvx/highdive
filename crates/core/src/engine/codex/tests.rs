@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    action::{Action, Effect, Executor, Source, Target},
+    action::{Action, Effect, Executor, Target},
     commands::Scroll,
 };
 use tokio::{
@@ -102,7 +102,6 @@ impl ToolHost for Host {
             Scroll::Up
         };
         let action = Action {
-            source: Source::Planner,
             target: Target::Focused,
             effect: Effect::Scroll(scroll),
         };

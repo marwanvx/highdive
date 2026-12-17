@@ -7,7 +7,7 @@ use crate::{
 };
 use highdive_core::{
     VoiceEvent,
-    action::{Action, Blocked, Effect, Executor, InputEvent, Source, Target},
+    action::{Action, Blocked, Effect, Executor, InputEvent, Target},
     answer_at, ask_at, halt_at, run_in,
     task::{EndKind, TaskEvent},
 };
@@ -462,7 +462,6 @@ fn prompting(
     let answers = Arc::new(AsyncMutex::new(answers));
     *link.active.lock().unwrap() = Some(Active { events, answers });
     let action = Action {
-        source: Source::Planner,
         target: Target::Focused,
         effect: Effect::Input(InputEvent::Chord(vec![28])),
     };

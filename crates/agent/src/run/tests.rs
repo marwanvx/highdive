@@ -1310,9 +1310,16 @@ async fn full_access_never_overrides_hard_limits() {
         let (mut t, s) = tools(false);
         t.set_approvals(highdive_core::Approvals::Never);
         assert!(
-            t.gate(Target::Focused, Effect::Shell, Context::default())
-                .await
-                .is_err()
+            t.gate(
+                Target::Focused,
+                Effect::ClipboardWrite(Text {
+                    text: "secret".into(),
+                    sensitive: true,
+                }),
+                Context::default()
+            )
+            .await
+            .is_err()
         );
         t.set_teach_me(true);
         assert!(

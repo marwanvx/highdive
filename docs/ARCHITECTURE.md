@@ -185,7 +185,7 @@ the AT-SPI read-back, `read_text` and the window's own log.
 transcript must equal a listed phrase): stop, cancel, pause (always; they go to the supervisor, see Stop controls), and scroll up and down, volume up
 and down, mute (one toggle, like the agent's `volume` tool) and play/pause in English, MSA and Egyptian ("انزل لتحت", "علي الصوت", "وطي الصوت", "اكتم
 الصوت", "شغل الموسيقى"). A bare "pause" is always the agent's pause; only a phrase that names the media ("pause the music") is the player's. Scroll, volume and media
-run in the voice process through `instant_scroll` and `instant_control` (one executor, `Source::Instant`, scope of that one command),
+run in the voice process through `instant_scroll` and `instant_control` (one executor, scope of that one command),
 and volume and media call `agent::control::volume` and `media`, the functions behind the agent's own tools, so a denial sends nothing and
 no model or network is involved. Quoted, negated or longer sentences ("she said stop", "stop the music", "turn the volume up to fifty") are not
 reflexes and go to the agent. There is no on/off setting yet: all of them are reversible. Moonshine's keyterms were not extended with the stop
@@ -727,7 +727,7 @@ pause and a few offline controls are local reflexes. The catalogue is in
 
 ### Agent loop
 
-`agent::Agent` runs one request: each model round streams calls through `stream::run_turn` (a call runs when its arguments close, at most 8 per round, the rest are cut with a message), `done` and `ask_user` end the task and cancel the rest of the batch, and every round ends with a fresh frame on its last result. After 40 rounds (`DEFAULT_ROUNDS`) it returns `Paused("Paused after 40 steps. Say continue.")` and keeps the unsent round, so `resume()` carries on with a fresh budget. `supervisor::Supervisor` (pause, resume, stop; defined in core and shared with the daemon's control socket by `Link::tools`) is read in `Tools::gate` and pauses that effect's executor first, so a pause or stop refuses calls that were already streamed in without asking the user; a credential hand-back also pauses it. A stopped task cannot be resumed.
+`agent::Agent` runs one request: each model round streams calls through `stream::run_turn` (a call runs when its arguments close, at most 8 per round, the rest are cut with a message), `done` and `ask_user` end the task and cancel the rest of the batch, and every round ends with a fresh frame on its last result. After 40 rounds (`DEFAULT_ROUNDS`) it returns `Paused("Paused after 40 steps. Say continue.")` and a new request ("continue") carries on with a fresh budget; the engine keeps the conversation. `supervisor::Supervisor` (pause, resume, stop; defined in core and shared with the daemon's control socket by `Link::tools`) is read in `Tools::gate` and pauses that effect's executor first, so a pause or stop refuses calls that were already streamed in without asking the user; a credential hand-back also pauses it. A stopped task cannot be resumed.
 
 ### Verified actions
 

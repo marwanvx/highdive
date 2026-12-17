@@ -357,7 +357,6 @@ fn authorize(event: InputEvent) -> highdive_core::action::Authorized {
         Target::Pointer
     };
     let action = Action {
-        source: Source::DirectApi,
         target,
         effect: Effect::Input(event),
     };

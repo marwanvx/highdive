@@ -204,11 +204,6 @@ fn prompt(preview: &Preview) -> String {
         Effect::Open(Open::Folder(path)) => format!("open the folder {path}"),
         Effect::Control(control) => format!("{control:?}"),
         Effect::ClipboardRead => "read the clipboard".into(),
-        Effect::Commit {
-            operation,
-            destination,
-            ..
-        } => format!("{operation:?} to {destination}"),
         _ => "an action".into(),
     };
     let context = preview.context();
