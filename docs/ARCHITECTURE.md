@@ -110,6 +110,7 @@ another `engine` or without a desktop session answers with an `end` of kind `fai
 
 Build with `qt6-base-dev qt6-declarative-dev`. For the desktop install
 `qt6-qpa-plugins qml6-module-qtquick qml6-module-qtquick-window qml6-module-qtquick-shapes qml6-module-qtqml-workerscript`
+(the tests also need `libglib2.0-bin gsettings-desktop-schemas`, which the text size and contrast checks read)
 and XWayland. Windows builds a stub and requires no Qt installation.
 
 After `cargo build`, start `target/debug/highdive daemon`, then
