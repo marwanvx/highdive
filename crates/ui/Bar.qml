@@ -24,9 +24,13 @@ Window {
     readonly property bool expanded: phase !== "Idle" || settle.running || approvalId !== 0
 
     function begin() {
-        if (reply && transcript)
-            history = history.length ? [history[history.length - 1], transcript + "   ·   " + reply]
-                                     : [transcript + "   ·   " + reply]
+        if (reply && transcript) {
+            // Isolate each side so mixed Arabic and English keep their punctuation.
+            const start = String.fromCharCode(0x2068)
+            const end = String.fromCharCode(0x2069)
+            const turn = start + transcript + end + "   ·   " + start + reply + end
+            history = history.length ? [history[history.length - 1], turn] : [turn]
+        }
         reply = ""
         progress = ""
         transcript = ""
@@ -193,9 +197,8 @@ Window {
             Repeater {
                 model: bar.expanded ? bar.history : []
                 delegate: Text {
-                    id: previous
                     required property string modelData
-                    text: previous.modelData
+                    text: modelData
                     width: panel.width
                     color: bar.subtitleColor
                     opacity: 0.72

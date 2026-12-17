@@ -631,7 +631,7 @@ fn conversation_panel_tracks_voice_and_reply() {
     let (c, root, _, _) = connect();
     ui.send(&VoiceEvent::Listening);
     let bar = until("idle bar", || window(&c, root, "Highdive"));
-    let painted = |rgb: [u8; 3]| {
+    let painted_from = |rgb: [u8; 3], offset: usize| {
         let start = Instant::now();
         loop {
             let g = geometry(&c, bar);
@@ -653,7 +653,10 @@ fn conversation_panel_tracks_voice_and_reply() {
                 .as_chunks::<4>()
                 .0
                 .iter()
-                .any(|p| near([p[2], p[1], p[0]], rgb))
+                .enumerate()
+                .any(|(i, p)| {
+                    i % usize::from(g.2.min(160)) >= offset && near([p[2], p[1], p[0]], rgb)
+                })
             {
                 return g.3;
             }
@@ -661,6 +664,7 @@ fn conversation_panel_tracks_voice_and_reply() {
             std::thread::sleep(Duration::from_millis(2));
         }
     };
+    let painted = |rgb| painted_from(rgb, 0);
     painted([126, 191, 255]);
     let start = Instant::now();
     ui.send(&VoiceEvent::Push { down: true });
@@ -669,6 +673,7 @@ fn conversation_panel_tracks_voice_and_reply() {
     eprintln!("push event to Listening pixels {elapsed:?}");
     assert!(elapsed < Duration::from_millis(100));
     ui.send(&VoiceEvent::Level { percent: 70 });
+    painted_from([99, 230, 190], 50);
     ui.send(&VoiceEvent::Partial {
         text: "سامع".into(),
     });
