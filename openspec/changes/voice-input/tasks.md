@@ -18,5 +18,5 @@
 
 ## 3. Spoken replies
 
-- [x] 3.1 Implement the TTS trait with local Piper (EN/AR), on by default with a text-only setting. Verify both voices with the bilingual_pcm smoke test.
+- [x] 3.1 Implement the TTS trait with local Piper (EN/AR), off by default with a spoken-reply opt-in setting. Verify both voices with the bilingual_pcm smoke test.
 - [x] 3.2 Interrupt speech on push-to-talk, hands-free onset or stop. Verified push and stop cancellation in core and a 6.39 ms simulated interruption through child termination. Live mic onset and device buffering remain unmeasured.

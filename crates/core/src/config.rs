@@ -94,7 +94,7 @@ impl Default for Config {
             language: "auto".into(),
             voice_model: "medium".into(),
             voice_activation: "hands-free".into(),
-            spoken_replies: true,
+            spoken_replies: false,
             talk_hotkey: "Super+Alt+Space".into(),
             type_hotkey: "Ctrl+Alt+Return".into(),
             engine: "codex".into(),
@@ -465,6 +465,7 @@ mod tests {
     fn a_new_install_listens_hands_free_and_never_binds_a_key_other_apps_own() {
         let config = Config::default();
         assert_eq!(config.voice_activation, "hands-free");
+        assert!(!config.spoken_replies);
         // Taken by the Claude app on the owner's desktop.
         assert_ne!(config.talk_hotkey, "Ctrl+Alt+Space");
         config
@@ -480,12 +481,12 @@ mod tests {
         let text = fs::read_to_string(home.path().join("highdive/config.toml")).unwrap();
         let saved = text.parse::<toml::Table>().unwrap();
         assert_eq!(saved["approvals"].as_str(), Some("dangerous"));
+        assert_eq!(saved["spoken_replies"].as_bool(), Some(false));
         assert_eq!(saved, toml::Table::try_from(Config::default()).unwrap());
-        assert!(Config::default().spoken_replies);
         change_settings_in(home.path(), &[("spoken_replies".into(), "false".into())]).unwrap();
         assert!(!load_from(home.path()).unwrap().spoken_replies);
         change_settings_in(home.path(), &[("spoken_replies".into(), "true".into())]).unwrap();
-        assert_eq!(load_from(home.path()).unwrap(), Config::default());
+        assert!(load_from(home.path()).unwrap().spoken_replies);
     }
 
     #[test]

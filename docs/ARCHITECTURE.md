@@ -72,7 +72,7 @@ call. `elements` lists the focused window's controls by number; `click`, `move`,
 ```toml
 language = "auto" # en, ar or auto
 voice_model = "medium" # tiny, small, medium or whisper
-spoken_replies = true # false keeps replies on screen only
+spoken_replies = false # true opts in to local spoken replies
 voice_activation = "hands-free" # or push-to-talk
 talk_hotkey = "Super+Alt+Space" # non-empty, push-to-talk only
 type_hotkey = "Ctrl+Alt+Return" # non-empty: opens the text box from idle; also `highdive type`
@@ -144,18 +144,22 @@ either process.
 
 ## Local spoken replies
 
-Put `piper` from `piper-tts` and `aplay` on the daemon's PATH. Run
-`highdive setup voice download tts` once. Setup resumes partial downloads and verifies
-the four pinned files under `$XDG_CACHE_HOME/highdive/piper` (default `~/.cache/highdive/piper`).
+Spoken replies are off by default. Turn them on in Settings or set
+`spoken_replies = true` in `config.toml` to opt in. Put `piper` from
+`piper-tts` and `aplay` on the daemon's PATH. Run
+`highdive setup voice download tts` once. Setup resumes partial downloads
+and verifies the four pinned files under `$XDG_CACHE_HOME/highdive/piper`
+(default `~/.cache/highdive/piper`).
 The low quality tier uses 16 kHz mono voices, Amy (US English, 63,104,526 bytes) and
 Kareem (Jordanian Arabic, 63,201,294 bytes). The model writes Egyptian Arabic replies.
 Kareem has a Jordanian accent. Moonshine TTS also supports Arabic, but its
 Arabic front end needs a separate transformer bundle. Piper bundles a 4.8 MB
 diacritizer. The bilingual_pcm smoke test on Sandy Bridge produced 43,008 bytes
 of English PCM and 36,864 bytes of Arabic PCM without opening an audio device. The voice worker checks the selected model
-and config before use. Missing binaries or assets leave text available. Synthesis uses
-stdin and a pipe to ALSA. Only explicit setup downloads assets. Use headphones for
-hands-free operation because the microphone has no echo cancellation.
+and config before use. Missing binaries or assets leave text available.
+Synthesis uses stdin and a pipe to ALSA. Only explicit setup downloads assets.
+With spoken replies off, the assistant keeps its reply on screen. Use headphones
+for hands-free operation because the microphone has no echo cancellation.
 
 `highdive timing` reports `transcript_final` and `first_reply_text` relative to speech end.
 Subtract their elapsed times for the interval through receipt of the terminal reply.
