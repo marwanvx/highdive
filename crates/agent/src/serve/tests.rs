@@ -446,12 +446,20 @@ async fn stop_and_pause_end_an_open_prompt_at_once_and_nothing_is_pressed() {
     }
 }
 
-#[tokio::test]
-async fn a_prompt_that_nobody_answers_is_a_no_after_its_wait() {
-    let supervisor = Supervisor::default();
-    let link = Link::new(supervisor).with_approval_wait(Duration::from_millis(60));
-    let (events, mut seen) = tokio::sync::mpsc::unbounded_channel();
-    let (_keep, answers) = mpsc::channel();
+/// A link with one open task, the events it reports, where answers go, and an action that asks.
+fn prompting(
+    supervisor: Supervisor,
+    wait: Duration,
+) -> (
+    Link,
+    tokio::sync::mpsc::UnboundedReceiver<TaskEvent>,
+    tokio::sync::mpsc::UnboundedSender<Answer>,
+    Preview,
+) {
+    let link = Link::new(supervisor).with_approval_wait(wait);
+    let (events, seen) = tokio::sync::mpsc::unbounded_channel();
+    let (answer, answers) = tokio::sync::mpsc::unbounded_channel();
+    let answers = Arc::new(AsyncMutex::new(answers));
     *link.active.lock().unwrap() = Some(Active { events, answers });
     let action = Action {
         source: Source::Planner,
@@ -472,10 +480,47 @@ async fn a_prompt_that_nobody_answers_is_a_no_after_its_wait() {
     ) else {
         panic!("a chord asks first")
     };
+    (link, seen, answer, preview)
+}
+
+#[tokio::test]
+async fn a_prompt_that_nobody_answers_is_a_no_after_its_wait() {
+    let (link, mut seen, _keep, preview) =
+        prompting(Supervisor::default(), Duration::from_millis(60));
     let started = Instant::now();
-    assert!(!link.approve(&preview));
+    assert!(!link.approve(&preview).await);
     assert!(started.elapsed() >= Duration::from_millis(60));
     assert!(matches!(seen.try_recv(), Ok(TaskEvent::Approve { .. })));
+}
+
+#[tokio::test]
+async fn only_the_answer_to_this_prompt_counts() {
+    let (link, _seen, answer, preview) = prompting(Supervisor::default(), Duration::from_secs(5));
+    // The first prompt of a link is number 1; an answer to any other number is a late one.
+    answer.send(Answer { id: 9, yes: true }).unwrap();
+    answer.send(Answer { id: 1, yes: false }).unwrap();
+    assert!(
+        !link.approve(&preview).await,
+        "the stale yes allowed nothing"
+    );
+    let (link, _seen, answer, preview) = prompting(Supervisor::default(), Duration::from_secs(5));
+    answer.send(Answer { id: 1, yes: true }).unwrap();
+    assert!(link.approve(&preview).await);
+}
+
+/// The worker runs on one thread and double Escape is watched on that thread too: a prompt that
+/// blocked it would never see the stop that ends it.
+#[tokio::test(flavor = "current_thread")]
+async fn a_stop_from_a_task_on_the_same_runtime_ends_a_pending_approval() {
+    let supervisor = Supervisor::default();
+    let (link, _seen, _keep, preview) = prompting(supervisor.clone(), Duration::from_secs(60));
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        supervisor.stop();
+    });
+    let started = Instant::now();
+    assert!(!link.approve(&preview).await);
+    within_budget(started.elapsed());
 }
 
 #[tokio::test]

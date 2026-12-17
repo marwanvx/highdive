@@ -18,11 +18,13 @@ use std::{
     sync::{
         Arc, Mutex,
         atomic::{AtomicU64, Ordering},
-        mpsc,
     },
-    time::{Duration, Instant},
+    time::Duration,
 };
-use tokio::time::timeout;
+use tokio::{
+    sync::{Mutex as AsyncMutex, mpsc::UnboundedReceiver},
+    time::timeout,
+};
 
 /// How long an approval prompt waits for the user before it counts as a no.
 pub const APPROVAL_WAIT: Duration = Duration::from_secs(60);
@@ -61,10 +63,10 @@ impl<E: Engine, D: Desktop> Session for Agent<E, D> {
 
 struct Active {
     events: tokio::sync::mpsc::UnboundedSender<TaskEvent>,
-    answers: mpsc::Receiver<Answer>,
-}
         // A round dropped mid-flight was still sent: count what it used before the session goes.
         let _ = self.bill(true);
+    answers: Arc<AsyncMutex<UnboundedReceiver<Answer>>>,
+}
 
 /// Where the running task reports to. Tools made by [`Link::tools`] show their calls and ask the
 /// user's approval through whichever task is current.
@@ -99,27 +101,36 @@ impl Link {
         }
     }
 
-    /// Blocks the worker until the client answers; no client, no answer, no time, a stop or a pause
-    /// is a no.
-    fn approve(&self, preview: &Preview) -> bool {
-        let guard = self.active.lock().unwrap();
-        let Some(active) = &*guard else { return false };
+    /// Waits for the client's answer without holding the runtime, so a stop (or the Escape watcher)
+    /// on the same thread still runs; no client, no answer, no time, a stop or a pause is a no.
+    fn approve(&self, preview: &Preview) -> impl Future<Output = bool> + Send + use<> {
+        let text = clip(&prompt(preview));
+        let active = self
+            .active
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|a| (a.events.clone(), a.answers.clone()));
         let id = self.prompts.fetch_add(1, Ordering::SeqCst) + 1;
-        let _ = active.events.send(TaskEvent::Approve {
-            text: clip(&prompt(preview)),
-            id,
-        });
-        let deadline = Instant::now() + self.wait;
-        loop {
-            let left = deadline.saturating_duration_since(Instant::now());
-            if left.is_zero() || self.supervisor.state() != State::Running {
+        let (supervisor, wait) = (self.supervisor.clone(), self.wait);
+        async move {
+            let Some((events, answers)) = active else {
                 return false;
-            }
-            match active.answers.recv_timeout(left.min(POLL)) {
-                Ok(Answer { id: answered, yes }) if answered == id => return yes,
-                Ok(_) => {}
-                Err(mpsc::RecvTimeoutError::Timeout) => {}
-                Err(mpsc::RecvTimeoutError::Disconnected) => return false,
+            };
+            let _ = events.send(TaskEvent::Approve { text, id });
+            let mut answers = answers.lock().await;
+            let deadline = tokio::time::sleep(wait);
+            tokio::pin!(deadline);
+            loop {
+                tokio::select! {
+                    () = &mut deadline => return false,
+                    () = interrupted(&supervisor) => return false,
+                    answer = answers.recv() => match answer {
+                        Some(Answer { id: answered, yes }) if answered == id => return yes,
+                        Some(_) => {}
+                        None => return false,
+                    },
+                }
             }
         }
     }
@@ -175,6 +186,13 @@ fn prompt(preview: &Preview) -> String {
     let what = match &preview.action().effect {
         Effect::Input(event) => format!("{event:?}"),
         Effect::Open(Open::App { name, .. }) => format!("open the app {name}"),
+/// Ready once the task is stopped or paused; neither state is a yes.
+async fn interrupted(supervisor: &Supervisor) {
+    while supervisor.state() == State::Running {
+        tokio::time::sleep(POLL).await;
+    }
+}
+
         Effect::Open(Open::Url(url)) => format!("open {url}"),
         Effect::Open(Open::Program(path)) => format!("open the program {path}"),
         Effect::Open(Open::File(path)) => format!("open the file {path}"),
@@ -185,6 +203,7 @@ fn prompt(preview: &Preview) -> String {
             destination,
             ..
         } => format!("{operation:?} to {destination}"),
+        Effect::ClipboardRead => "read the clipboard".into(),
         _ => "an action".into(),
     };
     let context = preview.context();
@@ -205,7 +224,6 @@ fn ended(kind: EndKind, text: impl Into<String>, success: bool) -> Ended {
     Ended {
         kind,
         text: text.into(),
-        Effect::ClipboardRead => "read the clipboard".into(),
         success,
     }
 }
@@ -272,7 +290,7 @@ where
         }
         *link.active.lock().unwrap() = Some(Active {
             events: events.clone(),
-            answers,
+            answers: Arc::new(AsyncMutex::new(answers)),
         });
         if session.is_none() {
             let made = tokio::select! {

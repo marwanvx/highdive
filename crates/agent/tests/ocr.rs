@@ -36,7 +36,9 @@ async fn read_an_image_only_field() {
         .unwrap()
         .check()
         .unwrap();
-    let mut tools = Tools::new(X11Desktop::new(X11::connect().unwrap()), |_| false);
+    let mut tools = Tools::new(X11Desktop::new(X11::connect().unwrap()), |_| {
+        std::future::ready(false)
+    });
     for (pgm, expected) in [
         (include_bytes!("fixtures/ocr/eng.pgm"), "Hello world"),
         (include_bytes!("fixtures/ocr/ara.pgm"), "مرحبا بالعالم"),

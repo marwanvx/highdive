@@ -1293,7 +1293,7 @@ fn approval_cannot_follow_focus_to_another_window() {
     let context = s.context.clone();
     let mut t = Tools::new(desktop, move |_| {
         *context.lock().unwrap() = Context::focused(2);
-        true
+        std::future::ready(true)
     });
     let r = run(&mut t, "press_keys", r#"{"keys":["enter"]}"#);
     assert!(

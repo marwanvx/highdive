@@ -81,7 +81,7 @@ async fn real_click_type_drag_and_scroll_through_the_executor() {
     let counted = approvals.clone();
     let mut tools = Tools::new(X11Desktop::new(retry(X11::connect)), move |_| {
         counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        true
+        std::future::ready(true)
     });
     let mut run = async |name: &str, args: &str| {
         let r = tools.run("1", parse(name, args).unwrap()).await;
@@ -209,7 +209,9 @@ async fn the_pointer_glides_for_the_configured_time_and_instant_jumps_with_the_s
         .unwrap()
         .check()
         .unwrap();
-    let mut tools = Tools::new(X11Desktop::new(retry(X11::connect)), |_| true);
+    let mut tools = Tools::new(X11Desktop::new(retry(X11::connect)), |_| {
+        std::future::ready(true)
+    });
     assert!(tools.run("1", parse("screenshot", "{}").unwrap()).await.ok);
     let go = async |tools: &mut Tools<X11Desktop>, x: u32, y: u32| {
         let args = format!(r#"{{"at":{{"x":{x},"y":{y}}}}}"#);

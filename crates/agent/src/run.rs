@@ -27,6 +27,7 @@ use highdive_desktop::{
 use std::{
     io,
     path::PathBuf,
+    pin::Pin,
     time::{Duration, Instant},
 };
 
@@ -149,7 +150,7 @@ pub struct Tools<D> {
     supervisor: Supervisor,
     ended: Option<End>,
     /// The trusted prompt. Told what is about to happen, answers whether the user agrees.
-    approve: Box<dyn FnMut(&Preview) -> bool + Send>,
+    approve: Box<dyn FnMut(&Preview) -> Pin<Box<dyn Future<Output = bool> + Send>> + Send>,
     last: Option<Image>,
     /// Ids the model may use; a changed map invalidates them until it is shown again.
     elements: Elements,
@@ -176,12 +177,15 @@ pub struct Tools<D> {
 }
 
 impl<D: Desktop> Tools<D> {
-    pub fn new(desktop: D, approve: impl FnMut(&Preview) -> bool + Send + 'static) -> Self {
+    pub fn new<A: Future<Output = bool> + Send + 'static>(
+        desktop: D,
+        mut approve: impl FnMut(&Preview) -> A + Send + 'static,
+    ) -> Self {
         Self {
             desktop,
             supervisor: Supervisor::default(),
             ended: None,
-            approve: Box::new(approve),
+            approve: Box::new(move |preview| Box::pin(approve(preview))),
             last: None,
             elements: Elements::default(),
             apps: open::app_dirs(),
@@ -346,7 +350,7 @@ impl<D: Desktop> Tools<D> {
                         _ = self.supervisor.stopped() => return Err("stopped by the user".into()),
                         _ = tokio::time::sleep(Duration::from_secs(1)) => {}
                     }
-                } else if !(self.approve)(&preview) {
+                } else if !(self.approve)(&preview).await {
                     return Err("the user did not approve this action".into());
                 }
                 // The approval dialog may itself have taken focus.
