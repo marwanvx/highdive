@@ -19,9 +19,14 @@ impl Drop for Process {
     }
 }
 
+/// Most letters are Arabic: an English reply that names one Arabic word keeps the English voice.
 fn arabic(text: &str) -> bool {
-    text.chars()
-        .any(|c| c.is_alphabetic() && ('\u{0600}'..='\u{06ff}').contains(&c))
+    let letters = || text.chars().filter(|c| c.is_alphabetic());
+    letters()
+        .filter(|c| ('\u{0600}'..='\u{06ff}').contains(c))
+        .count()
+        * 2
+        > letters().count()
 }
 
 impl Tts for Piper {
@@ -82,8 +87,10 @@ mod tests {
     use super::*;
     #[test]
     fn selects_voice_by_reply_script() {
-        assert!(arabic("Highdive سامعك"));
+        assert!(arabic("فتحت لك Highdive الآن"));
+        assert!(arabic("أيوه، سامعك."));
         assert!(!arabic("Yes, I hear you!"));
+        assert!(!arabic("Highdive سامعك"));
     }
 
     #[test]
