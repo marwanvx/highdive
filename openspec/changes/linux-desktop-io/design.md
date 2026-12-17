@@ -18,7 +18,7 @@ Test each desktop and portal version independently. Window geometry, stream pixe
 - **Coordinates.** Use global logical desktop units with signed monitor origins. Normalize AT-SPI and XWayland extents from their actual coordinate space. Translate client-local rectangles by client origin exactly once. For each stream subtract its logical origin, apply output rotation and scale by negotiated pixel/logical dimensions per axis, subtract crop offset and apply model resize. Split across monitors. Invert for model clicks, convert to stream-local logical input or X11 root pixels and round only at dispatch. Version transforms with layout, focus, stream, crop and window geometry. Invalidate frames, marks and pending clicks on change or hotplug. Refuse ambiguous mappings.
 - **Capture.** Negotiate DMA-BUF formats and modifiers, retry via shared memory (SHM) on import failure. Check timestamps and expected visual changes for black or frozen streams. Retry and refuse suspect frames. Restrict to the focused window by default. Mask detectable secrets and notifications before encoding or deriving marks. Block sharing when isolation fails.
 - **Provenance.** Report physical event visibility separately from injection. Timing correlation cannot establish source.
-- **Typing.** Separate shortcuts from Unicode text. Resolve active layouts and composition state at dispatch. Never paste sensitive text. For ordinary text use clipboard fallback only if restorable and restore only while ownership is unchanged.
+- **Typing.** Separate shortcuts from Unicode text. Resolve active layouts and composition state at dispatch. Text the active layout cannot produce exactly is refused; nothing is ever pasted, so typing never touches the clipboard.
 
 ## Risks / Trade-offs
 

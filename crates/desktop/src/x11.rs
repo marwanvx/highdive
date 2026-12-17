@@ -3,7 +3,7 @@ use crate::{
     adapters::{Adapter, Button, Capabilities, Capture, Input, InputEvent},
     coords::{Layout, ModelPoint, Rect, Stream},
     keymap::{Active, Keymap, Step},
-    text::{Clipboard, type_text},
+    text::type_text,
 };
 use std::{
     fs::File,
@@ -20,7 +20,6 @@ pub struct X11 {
     conn: RustConnection,
     root: Window,
     layout: Layout,
-    clipboard: Option<Box<dyn Clipboard + Send>>,
 }
 
 pub struct Frame {
@@ -71,7 +70,6 @@ impl X11 {
             conn,
             root,
             layout: Layout::default(),
-            clipboard: None,
         })
     }
 
@@ -306,11 +304,6 @@ impl X11 {
         fake(&self.conn, self.root, kind, detail, x, y)
     }
 
-    /// Used only for non-sensitive text the keymap cannot type. None means such text is refused.
-    pub fn set_clipboard(&mut self, clipboard: Box<dyn Clipboard + Send>) {
-        self.clipboard = Some(clipboard);
-    }
-
     /// The server's keymap, re-read on every call so layout switches are seen, and the layout
     /// group and locked modifiers in effect now.
     fn keyboard(&self) -> io::Result<(Keymap, Active)> {
@@ -539,11 +532,7 @@ impl Input for X11 {
             InputEvent::Text(text) => {
                 let (keymap, active) = self.keyboard()?;
                 let (conn, root) = (&self.conn, self.root);
-                let clipboard = self
-                    .clipboard
-                    .as_deref_mut()
-                    .map(|c| c as &mut dyn Clipboard);
-                type_text(&keymap, active, &text, clipboard, &mut |steps| {
+                type_text(&keymap, active, &text.text, &mut |steps| {
                     inject(conn, root, steps, active.group)
                 })?;
             }

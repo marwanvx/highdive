@@ -2,7 +2,7 @@ use crate::{
     adapters::{Adapter, Button, Capabilities, Input, InputEvent},
     keymap::{Active, Keymap, Step},
     keys::Injected,
-    text::{Clipboard, type_text},
+    text::type_text,
 };
 use futures_util::StreamExt;
 use reis::{
@@ -25,7 +25,6 @@ pub struct EisInput {
     /// Latest (layout group, locked modifiers) the compositor reported for the keyboard.
     modifiers: watch::Receiver<(u32, u32)>,
     connection: Connection,
-    clipboard: Option<Box<dyn Clipboard + Send>>,
     injected: Injected,
 }
 
@@ -106,7 +105,6 @@ impl EisInput {
                 devices,
                 modifiers,
                 connection,
-                clipboard: None,
                 injected: Injected::default(),
             })
         })
@@ -140,11 +138,6 @@ impl EisInput {
     /// When this input pressed Escape, for the double Escape watcher to tell it from the user's.
     pub fn injected(&self) -> Injected {
         self.injected.clone()
-    }
-
-    /// Used only for non-sensitive text the keymap cannot type. None means such text is refused.
-    pub fn set_clipboard(&mut self, clipboard: Box<dyn Clipboard + Send>) {
-        self.clipboard = Some(clipboard);
     }
 }
 
@@ -301,11 +294,7 @@ impl Input for EisInput {
                     ime: false,
                     switch_group: false,
                 };
-                let clipboard = self
-                    .clipboard
-                    .as_deref_mut()
-                    .map(|c| c as &mut dyn Clipboard);
-                type_text(&keymap, active, &text, clipboard, &mut |steps| {
+                type_text(&keymap, active, &text.text, &mut |steps| {
                     for step in steps {
                         let Step::Key { code, down } = *step else {
                             return Err(io::ErrorKind::Unsupported.into());

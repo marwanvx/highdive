@@ -261,13 +261,13 @@ async fn exact_text_and_shortcuts_per_layout() {
     x.dispatch(authorize(text("abc ي", false))).await.unwrap();
     assert_eq!(both.decode(&presses(&c)), "abc ي");
     assert_eq!(locked_group(&c), 1);
-    // Sensitive text the keymap cannot type is refused, and nothing reaches the window.
+    // Text the keymap cannot type is refused, sensitive or not, and nothing reaches the window.
     setxkbmap("fr", "");
     let err = x
         .dispatch(authorize(text("пароль", true)))
         .await
         .unwrap_err();
-    assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied);
+    assert_eq!(err.kind(), std::io::ErrorKind::Unsupported);
     let err = x
         .dispatch(authorize(text("日本", false)))
         .await
