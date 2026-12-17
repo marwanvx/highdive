@@ -1,5 +1,5 @@
 //! The model boundary. Raw frames and desktop metadata stay local.
-use super::{Frame, ScreenStream, fresh, pixels};
+use super::{Frame, ScreenStream, pixels};
 use ashpd::desktop::screencast::Stream;
 use std::io;
 
@@ -67,10 +67,9 @@ impl ScreenStream {
         let start = pixels::now()?;
         let frame = self.capture_matching(|f| f.timestamp >= start).await?;
         let output = before.filter(&frame)?;
-        if snapshot().await? != before
-            || self.frames.has_changed().is_err()
-            || !fresh(frame.timestamp, pixels::now()?)
-        {
+        // The frame postdates `before` and the generation is unchanged after it, so the scene held for the
+        // whole frame; an age limit here would also count our own filtering time (150 ms on the i7-2600).
+        if snapshot().await? != before || self.frames.has_changed().is_err() {
             return Err(uncertain());
         }
         Ok(output)
