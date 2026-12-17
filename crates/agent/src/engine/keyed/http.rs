@@ -4,7 +4,6 @@ use serde_json::Value;
 use std::{
     fmt,
     io::{self, BufRead, BufReader},
-    process::{Command, Stdio},
     time::Duration,
 };
 
@@ -30,23 +29,21 @@ impl Key {
         &self.0
     }
 
-    /// The Secret Service entry (`secret-tool store --label=highdive service highdive provider openai`), then
-    /// the provider's usual environment variable. None when neither holds a key.
+    /// The key the settings page saved in the Secret Service (attributes `application highdive`,
+    /// `provider <engine>`), then the provider's usual environment variable. None when neither holds one.
     pub fn read(provider: Provider) -> Option<Self> {
-        let stored = Command::new("secret-tool")
-            .args([
-                "lookup",
-                "service",
-                "highdive",
-                "provider",
-                provider.engine(),
-            ])
-            .stdin(Stdio::null())
-            .stderr(Stdio::null())
-            .output()
-            .ok()
-            .filter(|o| o.status.success())
-            .and_then(|o| Self::new(String::from_utf8_lossy(&o.stdout)));
+        Self::read_with(provider, highdive_core::secret::find)
+    }
+
+    pub(super) fn read_with(
+        provider: Provider,
+        find: impl FnOnce(&str) -> io::Result<Option<String>> + Send,
+    ) -> Option<Self> {
+        // The lookup runs its own runtime, which must not start inside the daemon's.
+        let stored = std::thread::scope(|s| s.spawn(|| find(provider.engine())).join().ok())
+            .and_then(Result::ok)
+            .flatten()
+            .and_then(Self::new);
         stored.or_else(|| Self::new(std::env::var(provider.env_key()).ok()?))
     }
 }

@@ -370,9 +370,13 @@ impl Keyed {
             )?),
         };
         Ok(Self {
-            billing: Billing::Paid {
-                provider: provider.priced_as().into(),
-                model,
+            billing: if provider == Provider::Compatible {
+                Billing::Reported { model }
+            } else {
+                Billing::Paid {
+                    provider: provider.priced_as().into(),
+                    model,
+                }
             },
             state: Arc::new(Mutex::new(State {
                 wire,
@@ -393,6 +397,14 @@ impl Engine for Keyed {
     fn take_usage(&mut self) -> Tokens {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         std::mem::take(&mut state.usage)
+    }
+
+    fn take_text(&mut self) -> String {
+        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        match state.history.last() {
+            Some(Msg::Model(m)) => m.text.trim().to_owned(),
+            _ => String::new(),
+        }
     }
 
     async fn turn(&mut self, tools: &'static [ToolSpec], input: Input) -> io::Result<Vec<RawCall>> {

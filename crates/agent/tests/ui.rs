@@ -594,7 +594,7 @@ fn the_settings_page_saves_choices_by_keyboard_keeps_comments_and_refuses_unread
 #[test]
 #[ignore = "opens windows, run only inside a dedicated xvfb-run"]
 fn an_api_key_never_reaches_config_toml_even_when_the_keyring_is_missing() {
-    let mut ui = Ui::start("engine = 'claude'\n");
+    let mut ui = Ui::start("engine = 'anthropic'\n");
     let (c, root, w, h) = connect();
     let page = open_settings(&mut ui, &c, root);
     let before = ui.config_text();
@@ -613,6 +613,26 @@ fn an_api_key_never_reaches_config_toml_even_when_the_keyring_is_missing() {
     });
     assert_eq!(ui.config_text(), before);
     assert!(!ui.config_text().contains("sk-ant"));
+}
+
+#[test]
+#[ignore = "opens windows, run only inside a dedicated xvfb-run"]
+fn the_model_id_of_a_key_engine_is_saved_from_its_field_and_a_key_is_not_written_with_it() {
+    let mut ui = Ui::start("engine = 'compatible'\n");
+    let (c, root, _, _) = connect();
+    open_settings(&mut ui, &c, root);
+    // Engine pills 1-5, key field 6, Save 7, then the model id field; Tab out of it saves.
+    for _ in 0..8 {
+        type_keys(&c, &[TAB]);
+    }
+    type_keys(&c, &text_keys("google/gemini-2.5-flash"));
+    type_keys(&c, &[TAB]);
+    until("the model in config.toml", || {
+        ui.config_text()
+            .contains(r#"model = "google/gemini-2.5-flash""#)
+            .then_some(())
+    });
+    assert!(ui.config_text().contains("engine = 'compatible'"));
 }
 
 #[test]

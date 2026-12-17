@@ -144,7 +144,7 @@ pub fn keyed_engine(name: &str) -> Result<Keyed, String> {
     let key = Key::read(provider);
     if key.is_none() && provider != Provider::Compatible {
         return Err(format!(
-            "no API key for {name}: store it with `secret-tool store --label=highdive service highdive provider {name}` or set {}",
+            "no API key for {name}: save it in Settings (it goes to your system keyring) or set {}",
             provider.env_key()
         ));
     }

@@ -77,6 +77,11 @@ pub trait Engine: Send {
         Tokens::default()
     }
 
+    /// What the model said in its last round, for a turn that ended on text with no call.
+    fn take_text(&mut self) -> String {
+        String::new()
+    }
+
     /// One model round trip.
     fn turn(
         &mut self,

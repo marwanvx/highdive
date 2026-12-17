@@ -513,6 +513,33 @@ mod tests {
     }
 
     #[test]
+    fn the_settings_page_sets_everything_openrouter_needs_in_one_save() {
+        let home = tempfile::tempdir().unwrap();
+        change_settings_in(
+            home.path(),
+            &[
+                ("engine".into(), "compatible".into()),
+                ("base_url".into(), "https://openrouter.ai/api/v1".into()),
+                ("model".into(), "google/gemini-2.5-flash".into()),
+                ("provider_consent".into(), "true".into()),
+            ],
+        )
+        .unwrap();
+        let c = load_from(home.path()).unwrap();
+        assert_eq!(
+            (c.engine.as_str(), c.base_url.as_str(), c.model.as_str()),
+            (
+                "compatible",
+                "https://openrouter.ai/api/v1",
+                "google/gemini-2.5-flash"
+            )
+        );
+        assert!(c.provider_consent);
+        let page: serde_json::Value = serde_json::to_value(&c).unwrap();
+        assert_eq!(page["base_url"], "https://openrouter.ai/api/v1");
+    }
+
+    #[test]
     fn a_key_based_engine_stays_off_until_the_user_consents() {
         let c = Config::parse("engine = 'openai'\nmodel = 'gpt-x'").unwrap();
         assert!(!c.provider_consent);

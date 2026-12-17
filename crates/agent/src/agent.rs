@@ -107,7 +107,7 @@ impl<E: Engine, D: Desktop> Agent<E, D> {
                 None => {}
             }
             let Some(last) = results.last_mut() else {
-                return Ok(Outcome::Said(String::new()));
+                return Ok(Outcome::Said(self.engine.take_text()));
             };
             self.tools.show_screen(last).await;
             input = Input::Results(results);

@@ -252,7 +252,9 @@ async fn every_provider_streams_its_calls_and_replays_the_conversation() {
             Tokens {
                 input: 200,
                 cached_input: 1000,
-                output: 80
+                output: 80,
+                // OpenRouter's cost in credits (1 credit = 1 USD), as nano-USD.
+                reported_nano_usd: (name == "compatible").then_some(2_100_000),
             },
             "{name}"
         );
@@ -477,29 +479,167 @@ async fn through_the_agent_the_first_action_starts_before_the_second_call_arrive
 }
 
 #[tokio::test]
-async fn usage_is_priced_and_an_unpriced_endpoint_sends_nothing() {
+async fn a_priced_model_is_billed_by_table_and_an_endpoint_by_the_cost_it_reports() {
     let all = providers();
     let day = 20_000;
-    for (p, priced) in [(&all[0], true), (&all[3], false)] {
+    // gpt-6.2-sol: 200 in, 1000 cached, 80 out at table rates, twice. OpenRouter: 0.0021 + 0.0004 credits.
+    let table = 2 * (200 * 2_000 + 1_000 * 100 + 80 * 10_000);
+    for (p, want) in [(&all[0], table), (&all[3], 2_500_000)] {
         let (mut tools, _) = fake::tools(true);
         assert!(tools.run("s", parse("screenshot", "{}").unwrap()).await.ok);
         let http = Replay::new([p.rounds[0].into(), p.rounds[1].into()]);
         let spend = Spend::new(Meter::open(None, 100_000, day).unwrap());
         let mut agent = Agent::new(keyed(p, http.clone()), tools).with_spend(spend.clone());
         let outcome = agent.run("go").await.unwrap();
-        if priced {
-            assert!(matches!(outcome, Outcome::Done { .. }));
-            // 200 in, 1000 cached, 80 out at gpt-6.2-sol rates, twice.
-            let want = 2 * (200 * 2_000 + 1_000 * 100 + 80 * 10_000);
-            assert_eq!(spend.today().nano_usd, want);
-        } else {
-            assert!(
-                matches!(outcome, Outcome::Refused(_)),
-                "no price row, no request"
-            );
-            assert!(http.bodies().is_empty());
-        }
+        assert!(matches!(outcome, Outcome::Done { .. }), "{}", p.engine);
+        assert_eq!(spend.today().nano_usd, want, "{}", p.engine);
     }
+}
+
+#[tokio::test]
+async fn an_endpoint_that_reports_no_cost_stops_the_task_after_one_round() {
+    let p = &providers()[3];
+    let (mut tools, _) = fake::tools(true);
+    assert!(tools.run("s", parse("screenshot", "{}").unwrap()).await.ok);
+    let rounds = p.rounds.map(|r| {
+        r.replace("\"cost\":0.0021,", "")
+            .replace("\"cost\":0.0004,", "")
+    });
+    let http = Replay::new(rounds);
+    let spend = Spend::new(Meter::open(None, 100_000, 20_000).unwrap());
+    let mut agent = Agent::new(keyed(p, http.clone()), tools).with_spend(spend);
+    let err = agent.run("go").await.unwrap_err();
+    assert!(err.to_string().contains("reported no cost"), "{err}");
+    assert_eq!(http.bodies().len(), 1, "no second request without a cost");
+}
+
+#[tokio::test]
+async fn a_cap_of_zero_sends_nothing_to_a_reporting_endpoint() {
+    let p = &providers()[3];
+    let (tools, _) = fake::tools(true);
+    let http = Replay::new([]);
+    let spend = Spend::new(Meter::open(None, 0, 20_000).unwrap());
+    let mut agent = Agent::new(keyed(p, http.clone()), tools).with_spend(spend);
+    assert!(matches!(
+        agent.run("go").await.unwrap(),
+        Outcome::Refused(_)
+    ));
+    assert!(http.bodies().is_empty());
+}
+
+/// What the owner sets for OpenRouter: engine, base_url, a model id and a key.
+#[tokio::test]
+async fn openrouter_gets_the_chat_request_with_the_key_the_model_and_the_frame() {
+    let all = providers();
+    let p = &all[3];
+    let model = "google/gemini-2.5-flash:free";
+    let consent = ProviderConsent {
+        engine: "compatible".into(),
+        model: Some(model.into()),
+        base_url: Some("https://openrouter.ai/api/v1".into()),
+    };
+    let http = Replay::new([p.rounds[0].into(), p.rounds[1].into()]);
+    let mut engine = Keyed::with_transport(
+        &consent,
+        Key::new("sk-or-v1-abc"),
+        "Use the tools.",
+        http.clone(),
+    )
+    .unwrap();
+    stream(&mut engine, Input::Request("open youtube".into()))
+        .await
+        .unwrap();
+    let results = vec![result(p.ids[0], None), result(p.ids[1], Some(frame(1)))];
+    stream(&mut engine, Input::Results(results)).await.unwrap();
+
+    let sent = http.sent.lock().unwrap();
+    let (url, headers, body) = &sent[1];
+    assert_eq!(url, "https://openrouter.ai/api/v1/chat/completions");
+    assert_eq!(
+        headers,
+        &[("authorization".to_owned(), "Bearer sk-or-v1-abc".to_owned())]
+    );
+    assert_eq!(body["model"], model);
+    assert_eq!(body["stream"], true);
+    assert!(body["tools"].as_array().unwrap().len() >= catalogue().len());
+    let frame = body["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find_map(|m| {
+            m["content"]
+                .as_array()?
+                .iter()
+                .find(|c| c["type"] == "image_url")
+        })
+        .expect("the frame is sent as an image");
+    assert!(
+        frame["image_url"]["url"]
+            .as_str()
+            .unwrap()
+            .starts_with("data:image/png;base64,")
+    );
+}
+
+#[tokio::test]
+async fn a_model_that_answers_in_plain_text_gives_the_user_that_reply() {
+    let say = r#"data: {"choices":[{"index":0,"delta":{"role":"assistant","content":"Yes, I "},"finish_reason":null}]}
+
+data: {"choices":[{"index":0,"delta":{"content":"can hear you."},"finish_reason":null}]}
+
+data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}
+
+data: {"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":5,"cost":0.0001}}
+
+data: [DONE]
+"#;
+    let (tools, _) = fake::tools(true);
+    let http = Replay::new([say.to_owned()]);
+    let mut agent = Agent::new(keyed(&providers()[3], http), tools);
+    assert_eq!(
+        agent.run("do you hear me?").await.unwrap(),
+        Outcome::Said("Yes, I can hear you.".into())
+    );
+}
+
+#[test]
+fn a_saved_key_wins_over_the_environment_and_a_missing_one_is_none() {
+    let p = Provider::Compatible;
+    let saved = Key::read_with(p, |name| {
+        assert_eq!(
+            name, "compatible",
+            "the settings page saves under the engine name"
+        );
+        Ok(Some(" sk-or-saved\n".into()))
+    });
+    assert_eq!(saved.unwrap().reveal(), "sk-or-saved");
+    assert!(Key::read_with(p, |_| Ok(None)).is_none() || std::env::var(p.env_key()).is_ok());
+    assert!(
+        Key::read_with(p, |_| Err(io::Error::other("no keyring"))).is_none()
+            || std::env::var(p.env_key()).is_ok()
+    );
+}
+
+#[test]
+fn the_settings_page_offers_exactly_the_engines_that_exist() {
+    let page = include_str!("../../../../ui/SettingsPage.qml");
+    for p in [
+        Provider::OpenAi,
+        Provider::Anthropic,
+        Provider::Gemini,
+        Provider::Compatible,
+    ] {
+        assert!(
+            page.contains(&format!("[\"{}\",", p.engine())),
+            "{}",
+            p.engine()
+        );
+        assert!(Provider::parse(p.engine()).is_some());
+    }
+    assert!(
+        !page.contains("[\"claude\","),
+        "engine is anthropic, not claude"
+    );
 }
 
 #[test]

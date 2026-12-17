@@ -145,6 +145,12 @@ impl Wire for Chat {
             usage.input += get(&u["prompt_tokens"]).saturating_sub(cached);
             usage.cached_input += cached;
             usage.output += get(&u["completion_tokens"]);
+            // OpenRouter reports what the request cost in credits (1 credit = 1 USD) on every stream.
+            if let Some(cost) = u["cost"].as_f64().filter(|c| c.is_finite() && *c >= 0.0) {
+                let nano = (cost * 1e9).round() as u64;
+                usage.reported_nano_usd =
+                    Some(usage.reported_nano_usd.unwrap_or(0).saturating_add(nano));
+            }
         }
         Ok(())
     }

@@ -15,7 +15,7 @@ Window {
     // The settings as the core reads them, the engine's speed tiers and the subtitle colours.
     // Placeholders until the first read, which is the config.toml defaults.
     property var config: ({
-        engine: "codex", speed: "faster", codex_consent: false, pointer_speed: "instant",
+        engine: "codex", speed: "faster", codex_consent: false, provider_consent: false, model: "", base_url: "", pointer_speed: "instant",
         voice_activation: "push-to-talk", language: "auto", voice_model: "medium", teach_me: false, approvals: "dangerous", spoken_replies: true,
         daily_spend_cap_usd: 0, subtitle_color: "#f5f8ff", subtitle_background: "#161c26", subtitle_size: 17
     })
@@ -39,6 +39,8 @@ Window {
         tiers = snapshot.tiers
         palette = snapshot.palette
         capField.text = (config.daily_spend_cap_usd / 100).toFixed(2)
+        modelField.text = config.model
+        baseField.text = config.base_url
         if (usesKey) prefs.checkKey(config.engine)
     }
 
@@ -134,7 +136,7 @@ Window {
                     options: page.labelled([
                         ["codex", qsTr("ChatGPT plan (Codex)")],
                         ["openai", qsTr("OpenAI key")],
-                        ["claude", qsTr("Claude key")],
+                        ["anthropic", qsTr("Claude key")],
                         ["gemini", qsTr("Gemini key")],
                         ["compatible", qsTr("Other (OpenAI-compatible)")]
                     ])
@@ -165,11 +167,27 @@ Window {
                     visible: page.usesKey
                     width: body.width
                     text: (page.keySaved ? qsTr("A key is saved in your system keyring.") : qsTr("No key saved."))
-                          + " " + qsTr("It is never written to config.toml. Engines that use a key are not built yet, so the key waits for them.")
+                          + " " + qsTr("It is never written to config.toml.")
                     color: page.keySaved ? "#63e6be" : "#9aa7bb"
                     font.pixelSize: 13
                     wrapMode: Text.WordWrap
                     textFormat: Text.PlainText
+                }
+                Field {
+                    id: modelField
+                    visible: page.usesKey
+                    width: 300
+                    label: qsTr("Model id")
+                    placeholder: page.config.engine === "compatible" ? qsTr("Model id, e.g. google/gemini-2.5-flash") : qsTr("Model id (empty: highdive's default)")
+                    onAccepted: if (text !== page.config.model) page.apply({ model: text })
+                }
+                Field {
+                    id: baseField
+                    visible: page.config.engine === "compatible"
+                    width: 300
+                    label: qsTr("Endpoint address")
+                    placeholder: qsTr("https://openrouter.ai/api/v1")
+                    onAccepted: if (text !== page.config.base_url) page.apply({ base_url: text })
                 }
             }
 
@@ -189,11 +207,17 @@ Window {
             SettingRow {
                 width: body.width
                 title: qsTr("Sharing")
-                hint: qsTr("Allow highdive to send the focused window and your request to your Codex. Nothing is sent until this is on, and the bar says when it is sending.")
+                hint: page.usesKey
+                      ? qsTr("Allow highdive to send the focused window and your request to the provider you chose, with your key. Nothing is sent until this is on.")
+                      : qsTr("Allow highdive to send the focused window and your request to your Codex. Nothing is sent until this is on, and the bar says when it is sending.")
                 Choice {
-                    value: String(page.config.codex_consent)
-                    options: page.labelled([["false", qsTr("Nothing is shared")], ["true", qsTr("Share with my Codex")]])
-                    onPicked: function(id) { page.apply({ codex_consent: id }) }
+                    value: String(page.usesKey ? page.config.provider_consent : page.config.codex_consent)
+                    options: page.labelled([["false", qsTr("Nothing is shared")], ["true", page.usesKey ? qsTr("Share with this provider") : qsTr("Share with my Codex")]])
+                    onPicked: function(id) {
+                        const change = {}
+                        change[page.usesKey ? "provider_consent" : "codex_consent"] = id
+                        page.apply(change)
+                    }
                 }
             }
 

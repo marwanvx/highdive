@@ -4,7 +4,7 @@ data: {"id":"chatcmpl-1","object":"chat.completion.chunk","choices":[{"index":0,
 
 data: {"id":"chatcmpl-1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}
 
-data: {"id":"chatcmpl-2","choices":[],"usage":{"prompt_tokens":1200,"completion_tokens":80,"prompt_tokens_details":{"cached_tokens":1000}}}
+data: {"id":"chatcmpl-2","choices":[],"usage":{"prompt_tokens":1200,"completion_tokens":80,"cost":0.0004,"prompt_tokens_details":{"cached_tokens":1000}}}
 
 data: [DONE]
 
