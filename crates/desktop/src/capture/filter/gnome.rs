@@ -121,12 +121,23 @@ impl Shell {
 
     /// `transform` comes from the portal stream; `overlays` are Highdive's own rectangles.
     pub async fn snapshot(&self, transform: Transform, overlays: Vec<Rect>) -> io::Result<Scene> {
-        scene(self.reply().await?, transform, overlays).map(|(_, scene)| scene)
+        self.focused(transform, overlays)
+            .await
+            .map(|(scene, _)| scene)
+    }
+
+    /// The scene and the window system's record of its focused window, for the accessibility masks.
+    pub async fn focused(
+        &self,
+        transform: Transform,
+        overlays: Vec<Rect>,
+    ) -> io::Result<(Scene, Toplevel)> {
+        scene(self.reply().await?, transform, overlays)
     }
 
     /// Apply the same isolation checks to input as to a frame.
     pub async fn focused_id(&self, transform: Transform) -> io::Result<u64> {
-        scene(self.reply().await?, transform, vec![]).map(|(id, _)| id)
+        scene(self.reply().await?, transform, vec![]).map(|(scene, _)| scene.window)
     }
 
     /// Draw the shapes above all windows for `seconds`, replacing an earlier drawing. Needs extension version 4.
@@ -227,7 +238,7 @@ fn rect((x, y, width, height): Box4) -> Rect {
     }
 }
 
-fn scene(reply: Reply, transform: Transform, overlays: Vec<Rect>) -> io::Result<(u64, Scene)> {
+fn scene(reply: Reply, transform: Transform, overlays: Vec<Rect>) -> io::Result<(Scene, Toplevel)> {
     let (generation, overview, banners, monitors, windows) = reply;
     let on_stream = monitors
         .iter()
@@ -247,9 +258,9 @@ fn scene(reply: Reply, transform: Transform, overlays: Vec<Rect>) -> io::Result<
         return Err(denied("overview"));
     }
     Ok((
-        win.0,
         Scene {
             generation,
+            window: win.0,
             transform,
             focused: rect(win.2),
             overlays,
@@ -261,6 +272,12 @@ fn scene(reply: Reply, transform: Transform, overlays: Vec<Rect>) -> io::Result<
                 .map(|w| rect(w.4))
                 .filter(|r| r.width > 0 && r.height > 0)
                 .collect(),
+        },
+        Toplevel {
+            pid: Some(win.1),
+            frame: rect(win.2),
+            client: rect(win.3),
+            focused: true,
         },
     ))
 }

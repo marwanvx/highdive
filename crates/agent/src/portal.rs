@@ -12,13 +12,13 @@ use highdive_desktop::{
     adapters::Input,
     capture::{
         ScreenStream,
-        filter::{Rect as Bounds, Rotation, Scene, Transform, gnome::Shell},
+        filter::{Rect as Bounds, Rotation, Scene, Transform, accessibility, gnome::Shell},
     },
     coords::{Layout, ModelPoint, Rect, Stream},
     eis::EisInput,
     elements::{
         Element, Toplevel,
-        atspi::{Coords, Values},
+        atspi::{self, Coords, Values},
     },
     keys,
     portal::{Authorization, PortalSession},
@@ -27,12 +27,17 @@ use highdive_desktop::{
 use std::{
     io,
     sync::{Arc, Mutex},
+    time::Duration,
 };
 
 /// Where the focused window is right now, from the Shell extension, KWin or AT-SPI.
 pub trait SceneSource: Send + Sync + 'static {
     fn scene(&self) -> impl Future<Output = io::Result<Scene>> + Send;
     fn focused_id(&self) -> impl Future<Output = io::Result<u64>> + Send;
+    /// Like `scene`, plus the masks a model frame needs. The default has none to add.
+    fn protected(&self) -> impl Future<Output = io::Result<Scene>> + Send {
+        self.scene()
+    }
     /// Every visible window, for the element map.
     fn toplevels(&self) -> impl Future<Output = io::Result<Vec<Toplevel>>> + Send;
     /// Switchable windows, most recently used first.
@@ -61,8 +66,8 @@ pub struct PortalDesktop<S> {
     scenes: Arc<S>,
     input: EisInput,
     layout: Layout,
-    /// Layout generation and image size of the last frame.
-    shown: Option<(u64, (u32, u32))>,
+    /// What the last frame showed, so points and input are refused for any other window.
+    shown: Option<Shown>,
     values: Values,
     /// The granted session must outlive the streams and the input device.
     _session: Option<PortalSession>,
@@ -97,6 +102,8 @@ impl<S: SceneSource> PortalDesktop<S> {
 pub struct Gnome {
     shell: Shell,
     transform: Transform,
+    /// The accessibility bus, connected once; none when it cannot be reached.
+    bus: tokio::sync::OnceCell<zbus::Connection>,
 }
 
 impl SceneSource for Gnome {
@@ -104,6 +111,16 @@ impl SceneSource for Gnome {
         // What the extension draws is never in a model frame: its rectangles are masked like the bar.
         let overlays = self.shell.overlays().await?;
         self.shell.snapshot(self.transform, overlays).await
+    }
+
+    async fn protected(&self) -> io::Result<Scene> {
+        let overlays = self.shell.overlays().await?;
+        let (mut scene, top) = self.shell.focused(self.transform, overlays).await?;
+        match self.bus.get_or_try_init(atspi::connect).await {
+            Ok(bus) => accessibility::protect(&mut scene, bus, &top).await?,
+            Err(_) => highdive_core::capture_stats::record("mask_unknown", Duration::ZERO),
+        }
+        Ok(scene)
     }
 
     async fn annotate(&self, shapes: Vec<Shape>, seconds: u32) -> io::Result<()> {
@@ -147,7 +164,15 @@ impl PortalDesktop<Gnome> {
             .ok_or_else(|| io::Error::other("the grant has no input device"))?;
         let input = EisInput::connect(eis).await?;
         let shell = Shell::connect().await?;
-        let mut desktop = Self::new(screen, Gnome { shell, transform }, input);
+        let mut desktop = Self::new(
+            screen,
+            Gnome {
+                shell,
+                transform,
+                bus: tokio::sync::OnceCell::new(),
+            },
+            input,
+        );
         desktop._session = Some(session);
         Ok(desktop)
     }
@@ -167,6 +192,40 @@ impl PortalDesktop<Gnome> {
             window, presses, injected, stop,
         ))));
         Ok(())
+    }
+}
+
+/// What a frame showed: the layout generation, the image size and which window, of what size.
+#[derive(Clone, Copy)]
+struct Shown {
+    generation: u64,
+    size: (u32, u32),
+    window: u64,
+    extent: (f64, f64),
+}
+
+impl Shown {
+    /// Points of the frame are valid only for the window it showed, at the size it had.
+    fn check(&self, scene: &Scene) -> io::Result<()> {
+        let now = (
+            f64::from(scene.focused.width),
+            f64::from(scene.focused.height),
+        );
+        if scene.window != self.window || now != self.extent {
+            return Err(io::Error::other(
+                "the focused window is not the one in the screenshot: take a new one",
+            ));
+        }
+        Ok(())
+    }
+
+    /// Input whose point came from `shown` has no identified window unless that window is still focused.
+    fn context(shown: Option<&Self>, focused: io::Result<u64>) -> Context {
+        match (focused, shown) {
+            (Ok(id), Some(shown)) if shown.window != id => Context::default(),
+            (Ok(id), _) => Context::focused(id),
+            (Err(_), _) => Context::default(),
+        }
     }
 }
 
@@ -191,7 +250,7 @@ fn window(scene: &Scene, size: (u32, u32)) -> io::Result<Stream> {
 
 impl<S: SceneSource> PortalDesktop<S> {
     /// A filtered frame of the focused window, numbered by `marks`, and where that window is.
-    async fn grab(&mut self, marks: Vec<(u32, Bounds)>) -> io::Result<(Image, Stream)> {
+    async fn grab(&mut self, marks: Vec<(u32, Bounds)>) -> io::Result<(Image, Stream, u64)> {
         // Owned handles only: a closure borrowing self would not satisfy the Send future of the trait.
         let seen = Arc::new(Mutex::new(None));
         let (scenes, record) = (self.scenes.clone(), seen.clone());
@@ -200,15 +259,15 @@ impl<S: SceneSource> PortalDesktop<S> {
             .capture_for_model(move || {
                 let (scenes, record, marks) = (scenes.clone(), record.clone(), marks.clone());
                 async move {
-                    let mut scene = scenes.scene().await?;
+                    let mut scene = scenes.protected().await?;
                     scene.marks = marks;
-                    *record.lock().unwrap() = Some(window(&scene, (1, 1))?.logical);
+                    *record.lock().unwrap() = Some((window(&scene, (1, 1))?.logical, scene.window));
                     Ok(scene)
                 }
             })
             .await?;
         let size = (model.width, model.height);
-        let logical = seen
+        let (logical, id) = seen
             .lock()
             .unwrap()
             .take()
@@ -218,7 +277,7 @@ impl<S: SceneSource> PortalDesktop<S> {
             height: size.1,
             bgr: model.bgr,
         };
-        Ok((image, Stream::new(logical, size)?))
+        Ok((image, Stream::new(logical, size)?, id))
     }
 }
 
@@ -240,7 +299,7 @@ impl<S: SceneSource> Desktop for PortalDesktop<S> {
             Area::Focused => Area::Element(self.values.field_bounds(&top).await?),
             other => other,
         };
-        let (image, stream) = self.grab(vec![]).await.ok()?;
+        let (image, stream, _) = self.grab(vec![]).await.ok()?;
         let logical = stream.logical;
         if logical
             != Rect::new(
@@ -261,10 +320,16 @@ impl<S: SceneSource> Desktop for PortalDesktop<S> {
     }
 
     async fn frame(&mut self, marks: Vec<(u32, Bounds)>) -> io::Result<Image> {
-        let (image, stream) = self.grab(marks).await?;
+        let (image, stream, window) = self.grab(marks).await?;
         let size = (image.width, image.height);
+        let extent = (stream.logical.w, stream.logical.h);
         self.layout.replace(vec![stream]);
-        self.shown = Some((self.layout.generation(), size));
+        self.shown = Some(Shown {
+            generation: self.layout.generation(),
+            size,
+            window,
+            extent,
+        });
         Ok(image)
     }
 
@@ -284,22 +349,21 @@ impl<S: SceneSource> Desktop for PortalDesktop<S> {
     }
 
     async fn locate(&mut self, x: f64, y: f64) -> io::Result<(f64, f64)> {
-        let (generation, size) = self
+        let shown = self
             .shown
             .ok_or_else(|| io::Error::other("take a screenshot first"))?;
         let scene = self.scenes.scene().await?;
-        self.layout.replace(vec![window(&scene, size)?]);
+        shown.check(&scene)?;
+        self.layout.replace(vec![window(&scene, shown.size)?]);
         Ok(self
             .layout
-            .to_logical(&ModelPoint::new(generation, 0, x, y))?)
+            .to_logical(&ModelPoint::new(shown.generation, 0, x, y))?)
     }
 
-    async fn context(&mut self, _at: Option<(f64, f64)>) -> Context {
-        self.scenes
-            .focused_id()
-            .await
-            .map(Context::focused)
-            .unwrap_or_default()
+    async fn context(&mut self, at: Option<(f64, f64)>) -> Context {
+        let focused = self.scenes.focused_id().await;
+        // Input at a point of the screenshot lands only in the window the screenshot showed.
+        Shown::context(self.shown.as_ref().filter(|_| at.is_some()), focused)
     }
 
     fn key_code(&mut self, c: char) -> io::Result<u32> {
@@ -311,6 +375,7 @@ impl<S: SceneSource> Desktop for PortalDesktop<S> {
     }
 
     async fn activate(&mut self, authorized: Authorized) -> io::Result<()> {
+        self.shown = None;
         self.scenes.activate(focus_id(authorized)?).await
     }
 
@@ -329,5 +394,82 @@ impl<S: SceneSource> Desktop for PortalDesktop<S> {
 
     async fn clear_annotations(&mut self) -> io::Result<()> {
         self.scenes.clear_annotations().await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use highdive_desktop::capture::filter::Rect as R;
+
+    fn scene(window: u64, width: i32) -> Scene {
+        let r = R {
+            x: 0,
+            y: 0,
+            width,
+            height: 50,
+        };
+        Scene {
+            generation: 1,
+            window,
+            transform: Transform {
+                logical: R {
+                    x: 0,
+                    y: 0,
+                    width: 100,
+                    height: 100,
+                },
+                rotation: Rotation::Upright,
+            },
+            focused: r,
+            overlays: vec![],
+            notifications: vec![],
+            passwords: vec![],
+            occluders: vec![],
+            marks: vec![],
+        }
+    }
+
+    fn shown() -> Shown {
+        Shown {
+            generation: 1,
+            size: (10, 5),
+            window: 7,
+            extent: (40., 50.),
+        }
+    }
+
+    #[test]
+    fn a_swapped_or_resized_window_gets_no_points() {
+        shown().check(&scene(7, 40)).unwrap();
+        assert!(
+            shown().check(&scene(8, 40)).is_err(),
+            "same size, other window"
+        );
+        assert!(
+            shown().check(&scene(7, 41)).is_err(),
+            "same window, resized"
+        );
+    }
+
+    #[test]
+    fn pointer_input_needs_the_observed_window_still_focused() {
+        let shown = shown();
+        let id = |c: Context| c.window.map(|w| w.id);
+        assert_eq!(id(Shown::context(Some(&shown), Ok(7))), Some(7));
+        assert_eq!(
+            id(Shown::context(Some(&shown), Ok(8))),
+            None,
+            "decoy window: no identity, no input"
+        );
+        assert_eq!(
+            id(Shown::context(None, Ok(8))),
+            Some(8),
+            "keys and element ids are not tied to a frame"
+        );
+        assert_eq!(
+            id(Shown::context(Some(&shown), Err(io::Error::other("x")))),
+            None
+        );
     }
 }

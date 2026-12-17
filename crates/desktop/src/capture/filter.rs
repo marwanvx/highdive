@@ -35,6 +35,8 @@ pub struct Transform {
 #[derive(PartialEq, Eq)]
 pub struct Scene {
     pub generation: u64,
+    /// The compositor's id of the focused window: later points and input must land on this one.
+    pub window: u64,
     pub transform: Transform,
     pub focused: Rect,
     pub overlays: Vec<Rect>,
@@ -129,7 +131,9 @@ impl Scene {
         if self == after {
             return Ok(());
         }
-        let code = if self.transform != after.transform {
+        let code = if self.window != after.window {
+            "changed_window"
+        } else if self.transform != after.transform {
             "changed_transform"
         } else if self.focused != after.focused {
             "changed_focus"

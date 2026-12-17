@@ -672,12 +672,15 @@ impl<D: Desktop> Tools<D> {
 
     /// Re-read the map, so an id from before a change is seen as stale.
     async fn refresh(&mut self) -> Result<(), String> {
+        // Read the window first: a swap in between leaves the items under the older id, never the newer.
+        let window = self.desktop.context(None).await.window.map(|w| w.id);
         let items = self
             .desktop
             .elements()
             .await
             .map_err(|e| format!("no element map: {e}; use x and y from the screenshot"))?;
         self.elements.replace(items);
+        self.elements.bind(window);
         Ok(())
     }
 

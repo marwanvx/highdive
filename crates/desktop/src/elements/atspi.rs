@@ -46,7 +46,7 @@ const INTERACTIVE: [(u32, &str); 16] = [
     (91, "treeitem"),
 ];
 const ACTIVE: u32 = 1 << 1;
-const SHOWING_AND_VISIBLE: u32 = 1 << 25 | 1 << 30;
+pub(crate) const SHOWING_AND_VISIBLE: u32 = 1 << 25 | 1 << 30;
 
 type Objects = Vec<(String, OwnedObjectPath)>;
 type Extents = (i32, i32, i32, i32);
@@ -195,6 +195,12 @@ pub fn locate<'a>(windows: &'a [Win], top: &Toplevel) -> Option<&'a Win> {
     })
 }
 
+/// The application, window path and window-coordinate origin of the accessible window that is `top`.
+pub fn find<'a>(windows: &'a [Win], top: &Toplevel) -> Option<(&'a str, &'a str, (i32, i32))> {
+    let win = locate(windows, top)?;
+    Some((&win.app, &win.path, origin(top, win.size)?))
+}
+
 pub async fn map(
     bus: &Connection,
     windows: &[Win],
@@ -312,13 +318,14 @@ async fn matches(
         .collect())
 }
 
-struct Node {
-    shown: bool,
+pub(crate) struct Node {
+    pub role: u32,
+    pub shown: bool,
     interactive: bool,
-    children: Vec<String>,
+    pub children: Vec<String>,
 }
 
-async fn node(bus: &Connection, app: &str, path: &str) -> zbus::Result<Node> {
+pub(crate) async fn node(bus: &Connection, app: &str, path: &str) -> zbus::Result<Node> {
     let (role, states, children) = tokio::join!(
         async { zbus::Result::Ok(call!(bus, app, path, "Accessible", "GetRole", &())) },
         async { zbus::Result::Ok(call!(bus, app, path, "Accessible", "GetState", &())) },
@@ -326,6 +333,7 @@ async fn node(bus: &Connection, app: &str, path: &str) -> zbus::Result<Node> {
     );
     let (role, states, children): (u32, Vec<u32>, Objects) = (role?, states?, children?);
     Ok(Node {
+        role,
         shown: states
             .first()
             .is_some_and(|s| s & SHOWING_AND_VISIBLE == SHOWING_AND_VISIBLE),

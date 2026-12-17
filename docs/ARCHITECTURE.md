@@ -541,6 +541,8 @@ snapshot count toward one 4.1 s deadline. A transient snapshot failure, ambiguou
 changed scene allows up to two retries from scratch. Stop cancels the wait and discards any
 outstanding filter result. No input is retried by capture.
 
+On GNOME every model frame also takes its masks from AT-SPI (`filter::accessibility::protect`): visible password fields and notifications of the focused window, through Collection or, for GTK4 and Qt, a tree walk. A field that is found and cannot be masked blocks the frame. An application with no accessibility tree, a window that cannot be matched or a scan that outruns its 400 ms budget shows no known field, so nothing is masked and `mask_unknown` is counted. Both snapshots must agree on the masks. `Scene::window` is the compositor's window id: a change of window between snapshots is `changed_window`, `locate` refuses points for any other window or size than the last frame showed, pointer input gets no window identity (so the executor blocks it) unless that window is still focused, and element ids are stale once the focused window differs. The X11 desktop still sends the whole root, only blanking Highdive's own windows.
+
 `highdive doctor` reads the running daemon's capture counts and total microseconds per stage
 over its control socket. Ages at acquisition, filter completion and handoff are measured from
 presentation. Denial codes count events and carry zero duration. Restarting clears the totals.
