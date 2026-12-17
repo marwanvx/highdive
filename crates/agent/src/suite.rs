@@ -326,6 +326,8 @@ fn browser(profile: &Path, url: &str) -> io::Result<Command> {
         let mut c = Command::new(chrome);
         // --no-sandbox: a throwaway profile that only opens this local page, and runner images block user namespaces.
         c.arg(format!("--user-data-dir={}", profile.display()))
+            .env("ACCESSIBILITY_ENABLED", "1")
+            .env("GTK_A11Y", "atspi")
             .args([
                 "--no-first-run",
                 "--no-default-browser-check",
@@ -340,6 +342,7 @@ fn browser(profile: &Path, url: &str) -> io::Result<Command> {
             ])
             .args([
                 "--ozone-platform=x11",
+                "--force-renderer-accessibility",
                 "--window-position=0,0",
                 "--window-size=1280,720",
             ])

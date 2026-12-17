@@ -171,7 +171,7 @@ impl Transform {
 }
 
 impl Scene {
-    fn filter(&self, frame: &Frame) -> io::Result<ModelFrame> {
+    pub(crate) fn filter(&self, frame: &Frame) -> io::Result<ModelFrame> {
         let stride = frame.width as usize;
         if stride
             .checked_mul(frame.height as usize)

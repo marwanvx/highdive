@@ -59,7 +59,7 @@ async fn query(
         roles[(role / 32) as usize] |= 1 << (role % 32);
     }
     let rule = (
-        vec![0i32; 2],
+        vec![crate::elements::atspi::SHOWING_AND_VISIBLE as i32, 0],
         ALL,
         HashMap::<String, String>::new(),
         ALL,
@@ -69,7 +69,7 @@ async fn query(
         ALL,
         false,
     );
-    let matches: Vec<(String, OwnedObjectPath)> = bus
+    let matches: Vec<(String, OwnedObjectPath)> = match bus
         .call_method(
             Some(app),
             window,
@@ -78,10 +78,19 @@ async fn query(
             &(rule, 1u32, LIMIT, true),
         )
         .await
-        .map_err(|_| uncertain())?
-        .body()
-        .deserialize()
-        .map_err(|_| uncertain())?;
+    {
+        Ok(reply) => reply.body().deserialize().map_err(|_| uncertain())?,
+        Err(zbus::Error::FDO(e))
+            if matches!(
+                *e,
+                zbus::fdo::Error::UnknownMethod(_) | zbus::fdo::Error::UnknownInterface(_)
+            ) =>
+        {
+            crate::elements::atspi::mask_paths(bus, app, window, &[PASSWORD_TEXT, NOTIFICATION])
+                .await?
+        }
+        Err(_) => return Err(uncertain()),
+    };
     if matches.len() >= LIMIT as usize {
         return Err(uncertain());
     }
