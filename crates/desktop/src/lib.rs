@@ -7,6 +7,7 @@ pub mod doctor;
 pub mod eis;
 pub mod elements;
 pub mod keymap;
+pub mod keys;
 pub mod portal;
 mod terminal;
 pub mod text;

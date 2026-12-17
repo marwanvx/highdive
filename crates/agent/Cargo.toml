@@ -17,6 +17,7 @@ highdive-desktop = { version = "0.1.0", path = "../desktop" }
 zbus = { version = "6.6.0", default-features = false, features = ["tokio"] }
 
 [dev-dependencies]
+highdive-bench = { version = "0.1.0", path = "../bench" }
 tokio = { version = "1.54.2", features = ["rt", "time"] }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]

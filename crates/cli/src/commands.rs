@@ -1,6 +1,7 @@
+use crate::router::{Daemon, Routed, Router};
 use highdive_core::{
     action::{Target, instant_scroll},
-    commands::scroll,
+    commands::Reflex,
     timeline::{RequestTimer, Stage},
 };
 use highdive_desktop::Desktop;
@@ -43,17 +44,37 @@ pub async fn elements(list: bool) -> Result<()> {
     Ok(())
 }
 
-/// A spoken request to the agent. No terminal is listening, so a confirmation is a no and the
-/// agent's question stays on the bar for the user to answer by speaking again.
-fn ask(request: &str) {
-    match highdive_core::ask(request, |_| {}, |_| false) {
-        Ok(_) => {}
-        Err(e)
-            if matches!(
-                e.kind(),
-                std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused
-            ) => {}
-        Err(e) => eprintln!("could not ask the agent: {e}"),
+/// The running daemon, over its control socket. Nothing here needs a terminal: a confirmation is
+/// answered on the bar, and the agent's question stays there for the user to answer by speaking.
+struct Socket;
+
+fn gone(e: &std::io::Error) -> bool {
+    matches!(
+        e.kind(),
+        std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused
+    )
+}
+
+impl Daemon for Socket {
+    fn halt(&self, pause: bool) {
+        let sent = if pause {
+            highdive_core::pause()
+        } else {
+            highdive_core::stop()
+        };
+        if let Err(e) = sent
+            && !gone(&e)
+        {
+            eprintln!("could not stop the agent: {e}");
+        }
+    }
+
+    fn ask(&self, request: &str) {
+        match highdive_core::ask(request, |_| {}, |_| false) {
+            Ok(_) => {}
+            Err(e) if gone(&e) => {}
+            Err(e) => eprintln!("could not ask the agent: {e}"),
+        }
     }
 }
 
@@ -66,11 +87,19 @@ pub fn run(path: Option<&Path>) -> Result<()> {
         .block_on(Desktop::start())
         .map_err(|e| e.to_string())?;
     let mut session = highdive_core::VoiceSession::start().ok();
+    let router = Router::new(Socket);
+    let early = router.clone();
+    engine.on_partial(move |text, end| early.partial(text, end));
     let emit = |result: Final| -> Result<()> {
         let mut timer = RequestTimer::new(result.speech_end);
         timer.mark(Stage::TranscriptFinal);
-        let direction = scroll(&result.text);
+        // Anything that is not a reflex is a request for the agent. The daemon shows it on the bar.
+        let routed = router.heard(&result.text);
         timer.mark(Stage::RouteDecision);
+        let direction = match routed {
+            Routed::Reflex(Reflex::Scroll(direction)) => Some(direction),
+            _ => None,
+        };
         if let Some(direction) = direction {
             let dispatch = instant_scroll(Target::Focused, direction, |action| {
                 desktop.dispatch(action)
@@ -80,13 +109,9 @@ pub fn run(path: Option<&Path>) -> Result<()> {
             timer.mark(Stage::FirstAction);
         }
         let timeline = timer.finish();
-        // Anything that is not a reflex is a request for the agent. The daemon shows it on the bar.
-        if direction.is_none() && !result.text.trim().is_empty() {
-            let request = result.text.clone();
-            std::thread::spawn(move || ask(&request));
-        }
+        let done = matches!(routed, Routed::Halted | Routed::Reflex(_));
         if let Some(stream) = &mut session
-            && stream.heard(result.text, direction.is_some()).is_err()
+            && stream.heard(result.text, done).is_err()
         {
             session = None;
         }
@@ -95,17 +120,14 @@ pub fn run(path: Option<&Path>) -> Result<()> {
         }
         eprintln!(
             "{}",
-            if direction.is_some() {
-                "portal"
-            } else {
-                "ignored"
+            match routed {
+                Routed::Halted => "halted",
+                Routed::Reflex(_) => "portal",
+                _ => "ignored",
             }
         );
         if let Err(err) = highdive_core::publish(timeline)
-            && !matches!(
-                err.kind(),
-                std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused
-            )
+            && !gone(&err)
         {
             eprintln!("could not publish timeline: {err}");
         }

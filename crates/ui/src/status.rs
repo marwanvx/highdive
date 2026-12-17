@@ -16,6 +16,10 @@ mod ffi {
         #[qinvokable]
         fn subscribe(self: Pin<&mut Status>);
 
+        /// The stop button: the daemon's supervisor, on a thread of its own so a slow daemon cannot freeze the bar.
+        #[qinvokable]
+        fn stop(self: Pin<&mut Status>);
+
         #[qsignal]
         fn listening(self: Pin<&mut Status>, active: bool);
 
@@ -36,6 +40,14 @@ mod ffi {
 pub struct StatusRust;
 
 impl ffi::Status {
+    fn stop(self: std::pin::Pin<&mut Self>) {
+        std::thread::spawn(|| {
+            if let Err(err) = highdive_core::stop() {
+                eprintln!("stop: {err}");
+            }
+        });
+    }
+
     fn subscribe(self: std::pin::Pin<&mut Self>) {
         let gui = self.qt_thread();
         std::thread::spawn(move || {

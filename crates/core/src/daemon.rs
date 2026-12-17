@@ -1,4 +1,4 @@
-use crate::task::Jobs;
+use crate::{supervisor::Supervisor, task::Jobs};
 use std::{
     env,
     fs::{DirBuilder, File, Permissions, TryLockError},
@@ -43,14 +43,19 @@ pub async fn run_in(dir: &Path, worker: impl FnOnce(Jobs) + Send + 'static) -> i
     let path = dir.join("control.sock");
     let listener = crate::control::bind(&path)?;
     let (jobs, queue) = tokio::sync::mpsc::unbounded_channel();
+    let supervisor = Supervisor::default();
+    let jobs_for_worker = Jobs {
+        queue,
+        supervisor: supervisor.clone(),
+    };
     std::thread::Builder::new()
         .name("highdive-agent".into())
-        .spawn(move || worker(Jobs(queue)))?;
+        .spawn(move || worker(jobs_for_worker))?;
     eprintln!("highdive ready");
     let result = tokio::select! {
         _ = terminate.recv() => Ok(()),
         _ = interrupt.recv() => Ok(()),
-        result = crate::control::serve(listener, jobs) => result,
+        result = crate::control::serve(listener, jobs, supervisor) => result,
     };
     std::fs::remove_file(path)?;
     result

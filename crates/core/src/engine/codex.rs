@@ -52,6 +52,10 @@ const HARMLESS_ITEMS: &[&str] = &[
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// How long a stopped turn gets to acknowledge its interrupt before it is left behind. Whatever
+/// the turn still sends is ignored: it is no longer the current turn.
+const INTERRUPT_WAIT: Duration = Duration::from_millis(100);
+
 fn protocol(e: impl Display) -> EngineError {
     EngineError::Protocol(e.to_string())
 }
@@ -385,7 +389,13 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Engine for Codex<R, W> {
         loop {
             let msg = match self.queue.pop_front() {
                 Some(msg) => msg,
-                None => self.read().await?,
+                None => tokio::select! {
+                    msg = self.read() => msg?,
+                    () = host.stopped() => {
+                        let _ = timeout(INTERRUPT_WAIT, self.cancel(&turn)).await;
+                        return Ok(String::new());
+                    }
+                },
             };
             if let Some(done) = self.handle(msg, &turn, &mut reply, host).await? {
                 return Ok(done);

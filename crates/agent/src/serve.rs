@@ -6,7 +6,7 @@ use crate::{
     desktop::Desktop,
     engine::{Engine, ToolResult},
     run::Tools,
-    supervisor::Supervisor,
+    supervisor::{State, Supervisor},
 };
 use highdive_core::{
     action::{Effect, Preview},
@@ -14,12 +14,21 @@ use highdive_core::{
 };
 use std::{
     io,
+    pin::Pin,
     sync::{Arc, Mutex, mpsc},
-    time::Duration,
+    time::{Duration, Instant},
 };
+use tokio::time::timeout;
 
 /// How long an approval prompt waits for the user before it counts as a no.
 pub const APPROVAL_WAIT: Duration = Duration::from_secs(60);
+
+/// How often a waiting prompt looks at the supervisor, so a stop does not wait for an answer.
+const POLL: Duration = Duration::from_millis(20);
+
+/// What a stopped task gets to finish by itself (an effect already on its way) before it is
+/// dropped and the stop is reported. An engine that waits for a model never finishes in time.
+const WIND_DOWN: Duration = Duration::from_millis(50);
 
 /// Something that runs one request after another and keeps its conversation between them.
 pub trait Session {
@@ -45,31 +54,62 @@ struct Active {
 
 /// Where the running task reports to. Tools made by [`Link::tools`] show their calls and ask the
 /// user's approval through whichever task is current.
-#[derive(Clone, Default)]
-pub struct Link(Arc<Mutex<Option<Active>>>);
+#[derive(Clone)]
+pub struct Link {
+    active: Arc<Mutex<Option<Active>>>,
+    /// The daemon's own, so a stop from the socket reaches the tools without this thread.
+    supervisor: Supervisor,
+    wait: Duration,
+}
 
 impl Link {
+    pub fn new(supervisor: Supervisor) -> Self {
+        Self {
+            active: Arc::default(),
+            supervisor,
+            wait: APPROVAL_WAIT,
+        }
+    }
+
+    pub fn with_approval_wait(mut self, wait: Duration) -> Self {
+        self.wait = wait;
+        self
+    }
+
     fn event(&self, event: TaskEvent) {
-        if let Some(active) = &*self.0.lock().unwrap() {
+        if let Some(active) = &*self.active.lock().unwrap() {
             let _ = active.events.send(event);
         }
     }
 
-    /// Blocks the worker until the client answers; no client, no answer or no time is a no.
+    /// Blocks the worker until the client answers; no client, no answer, no time, a stop or a pause
+    /// is a no.
     fn approve(&self, preview: &Preview) -> bool {
-        let guard = self.0.lock().unwrap();
+        let guard = self.active.lock().unwrap();
         let Some(active) = &*guard else { return false };
         let _ = active.events.send(TaskEvent::Approve {
             text: clip(&prompt(preview)),
         });
-        active.answers.recv_timeout(APPROVAL_WAIT).unwrap_or(false)
+        let deadline = Instant::now() + self.wait;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() || self.supervisor.state() != State::Running {
+                return false;
+            }
+            match active.answers.recv_timeout(left.min(POLL)) {
+                Ok(yes) => return yes,
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => return false,
+            }
+        }
     }
 
     /// Tools whose calls are reported and whose confirmations go to the user of the task.
     pub fn tools<D: Desktop>(&self, desktop: D) -> Tools<D> {
         let (approve, observe) = (self.clone(), self.clone());
-        Tools::new(desktop, move |preview| approve.approve(preview)).with_observer(
-            move |call, result: Option<&ToolResult>| {
+        Tools::new(desktop, move |preview| approve.approve(preview))
+            .with_supervisor(self.supervisor.clone())
+            .with_observer(move |call, result: Option<&ToolResult>| {
                 observe.event(match result {
                     None => TaskEvent::Call { text: clip(call) },
                     Some(r) => TaskEvent::Result {
@@ -77,8 +117,7 @@ impl Link {
                         text: clip(&r.text),
                     },
                 });
-            },
-        )
+            })
     }
 }
 
@@ -122,6 +161,16 @@ fn describe(outcome: io::Result<Outcome>) -> Ended {
     }
 }
 
+/// A stopped task gets a moment to end by itself, then is dropped: the stop is reported either way.
+async fn wind_down(
+    task: Pin<&mut impl Future<Output = io::Result<Outcome>>>,
+) -> (io::Result<Outcome>, bool) {
+    match timeout(WIND_DOWN, task).await {
+        Ok(outcome) => (outcome, false),
+        Err(_) => (Ok(Outcome::Stopped), true),
+    }
+}
+
 /// Runs the tasks of `jobs` on a runtime of its own until the daemon goes away. `make` builds the
 /// session on the first request (and again after a failure), so a daemon starts without a desktop.
 pub fn worker<S, F>(make: impl FnMut(Link) -> F + Send + 'static) -> impl FnOnce(Jobs) + Send
@@ -143,7 +192,8 @@ where
     S: Session,
     F: Future<Output = Result<S, String>>,
 {
-    let (link, mut session): (Link, Option<S>) = (Link::default(), None);
+    let supervisor = jobs.supervisor();
+    let (link, mut session): (Link, Option<S>) = (Link::new(supervisor.clone()), None);
     while let Some(Job {
         request,
         events,
@@ -151,38 +201,49 @@ where
         mut cancel,
     }) = jobs.next().await
     {
-        *link.0.lock().unwrap() = Some(Active {
+        // A stop belongs to the task it stopped.
+        supervisor.reset();
+        *link.active.lock().unwrap() = Some(Active {
             events: events.clone(),
             answers,
         });
         if session.is_none() {
-            match make(link.clone()).await {
+            let made = tokio::select! {
+                made = make(link.clone()) => made,
+                () = supervisor.stopped() => Err(String::new()),
+            };
+            match made {
                 Ok(made) => session = Some(made),
                 Err(why) => {
-                    let _ = events.send(TaskEvent::End(ended(EndKind::Failed, clip(&why), false)));
-                    *link.0.lock().unwrap() = None;
+                    let end = match why.is_empty() {
+                        true => ended(EndKind::Stopped, "Stopped", false),
+                        false => ended(EndKind::Failed, clip(&why), false),
+                    };
+                    let _ = events.send(TaskEvent::End(end));
+                    *link.active.lock().unwrap() = None;
                     continue;
                 }
             }
         }
-        let outcome = {
+        let (outcome, hung) = {
             let live = session.as_mut().expect("just made");
-            let supervisor = live.supervisor();
             let task = live.ask(&request);
             tokio::pin!(task);
             tokio::select! {
-                outcome = &mut task => outcome,
+                outcome = &mut task => (outcome, false),
+                () = supervisor.stopped() => wind_down(task.as_mut()).await,
                 Ok(()) = &mut cancel => {
                     supervisor.stop();
-                    task.await
+                    wind_down(task.as_mut()).await
                 }
             }
         };
-        // A broken session (a dead engine process) is rebuilt for the next request.
-        if outcome.is_err() {
+        // A broken session (a dead engine process) or one that did not answer a stop is rebuilt
+        // for the next request.
+        if outcome.is_err() || hung {
             session = None;
         }
-        *link.0.lock().unwrap() = None;
+        *link.active.lock().unwrap() = None;
         let mut end = describe(outcome);
         end.text = clip(&end.text);
         let _ = events.send(TaskEvent::End(end));

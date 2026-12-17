@@ -3,6 +3,8 @@ mod ask;
 #[cfg(target_os = "linux")]
 mod commands;
 #[cfg(target_os = "linux")]
+mod router;
+#[cfg(target_os = "linux")]
 use highdive_core::{
     action::{Target, instant_scroll},
     commands::Scroll,
@@ -29,6 +31,25 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
         return ExitCode::SUCCESS;
+    }
+    // For a desktop shortcut: the stop hotkey, or the start shortcut pressed again while the agent
+    // acts (`highdive stop || <start listening>`). Exit 0: a task was stopped; 1: none was running.
+    #[cfg(target_os = "linux")]
+    if env::args_os().skip(1).eq(["stop"]) {
+        return match highdive_core::stop() {
+            Ok(true) => {
+                println!("stopped");
+                ExitCode::SUCCESS
+            }
+            Ok(false) => {
+                println!("idle");
+                ExitCode::FAILURE
+            }
+            Err(err) => {
+                eprintln!("highdive: stop: {err}");
+                ExitCode::from(2)
+            }
+        };
     }
     #[cfg(target_os = "linux")]
     if env::args_os().skip(1).eq(["doctor"]) {
@@ -102,7 +123,7 @@ fn main() -> ExitCode {
         }
         _ => {
             let linux = if cfg!(target_os = "linux") {
-                "daemon | ask <request> | timing | doctor | setup screen | debug scroll down|up | debug voice-commands [wav] | debug elements [--list] | "
+                "daemon | ask <request> | stop | timing | doctor | setup screen | debug scroll down|up | debug voice-commands [wav] | debug elements [--list] | "
             } else {
                 ""
             };

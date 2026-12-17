@@ -10,7 +10,7 @@ use crate::{
     x11::X11Desktop,
 };
 use highdive_core::engine::{EngineError, codex::Codex};
-use highdive_desktop::x11::X11;
+use highdive_desktop::{keys, x11::X11};
 use std::io;
 use tokio::process::{ChildStdin, ChildStdout};
 
@@ -79,7 +79,26 @@ async fn start(link: Link) -> Result<Live, String> {
     Ok(Live::X11(Box::new(CodexSession { codex, host, spend })))
 }
 
+/// Double Escape stops the agent, where the session shows physical keys. Says so when it cannot.
+fn watch_escape(supervisor: Supervisor) {
+    let window = match highdive_core::double_escape() {
+        Ok(Some(window)) => window,
+        Ok(None) => return,
+        Err(e) => return eprintln!("highdive: double Escape stop is off: {e}"),
+    };
+    if let Some(why) = keys::unavailable() {
+        return eprintln!("highdive: double Escape stop is unavailable: {why}");
+    }
+    if let Err(e) = keys::watch(window, false, move || supervisor.stop()) {
+        eprintln!("highdive: double Escape stop is unavailable: {e}");
+    }
+}
+
 /// For `highdive_core::run`: every request runs on the user's Codex and the live desktop.
 pub fn live() -> impl FnOnce(highdive_core::task::Jobs) + Send {
-    worker(start)
+    let work = worker(start);
+    move |jobs| {
+        watch_escape(jobs.supervisor());
+        work(jobs)
+    }
 }

@@ -1,4 +1,5 @@
 use crate::{
+    supervisor::Supervisor,
     task::{Ended, Job, TaskEvent, clip},
     timeline::Timeline,
 };
@@ -6,7 +7,10 @@ use rustix::process::geteuid;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::VecDeque,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
 };
 
 use std::{fs, io, os::unix::fs::FileTypeExt, path::Path, time::Duration};
@@ -47,6 +51,10 @@ enum Request {
     Approve {
         yes: bool,
     },
+    /// Stop the running task now: the spoken reflex, the bar's button, the start shortcut pressed
+    /// again and the stop hotkey all send this. It touches the supervisor and nothing else.
+    Stop {},
+    Pause {},
 }
 
 pub(crate) fn bind(path: &Path) -> io::Result<UnixListener> {
@@ -71,10 +79,13 @@ fn check_uid(peer: u32) -> io::Result<()> {
 pub(crate) async fn serve(
     listener: UnixListener,
     jobs: mpsc::UnboundedSender<Job>,
+    supervisor: Supervisor,
 ) -> io::Result<()> {
     let events = Arc::new(VoiceBus {
         tx: broadcast::channel(16).0,
         sessions: Mutex::new(0),
+        supervisor,
+        running: AtomicUsize::new(0),
     });
     let history = Arc::new(Mutex::new(History::default()));
     loop {
@@ -110,6 +121,8 @@ async fn handle(
             Ok(Request::Subscribe {}) => return events.forward(reader, writer).await,
             Ok(Request::Listen {}) => return events.receive(reader).await,
             Ok(Request::Status {}) => RUNNING,
+            Ok(Request::Stop {}) => events.halt(false),
+            Ok(Request::Pause {}) => events.halt(true),
             Ok(Request::Ask { request }) => {
                 events
                     .task(&mut reader, &mut writer, request, &jobs)
@@ -134,6 +147,10 @@ async fn handle(
 const RUNNING: &str = "{\"status\":\"running\"}\n";
 
 const RECORDED: &str = "{\"recorded\":true}\n";
+
+const ACTING: &str = "{\"acting\":true}\n";
+
+const IDLE: &str = "{\"acting\":false}\n";
 
 async fn exchange(path: &Path, request: Request) -> io::Result<Vec<u8>> {
     let mut stream = UnixStream::connect(path).await?;
@@ -183,9 +200,33 @@ pub enum VoiceEvent {
 struct VoiceBus {
     tx: broadcast::Sender<VoiceEvent>,
     sessions: Mutex<usize>,
+    supervisor: Supervisor,
+    /// Tasks that were asked for and have not ended: the agent is acting.
+    running: AtomicUsize,
+}
+
+struct Running<'a>(&'a AtomicUsize);
+
+impl Drop for Running<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 impl VoiceBus {
+    /// Stop or pause the running task, if there is one; the reply says whether there was.
+    fn halt(&self, pause: bool) -> &'static str {
+        if self.running.load(Ordering::SeqCst) == 0 {
+            return IDLE;
+        }
+        if pause {
+            self.supervisor.pause();
+        } else {
+            self.supervisor.stop();
+        }
+        ACTING
+    }
+
     async fn forward(
         &self,
         mut reader: impl AsyncBufReadExt + Unpin,
@@ -219,6 +260,8 @@ impl VoiceBus {
         request: String,
         jobs: &mpsc::UnboundedSender<Job>,
     ) -> io::Result<()> {
+        self.running.fetch_add(1, Ordering::SeqCst);
+        let _running = Running(&self.running);
         let (events, mut lines) = mpsc::unbounded_channel();
         let (answer, answers) = std::sync::mpsc::channel();
         let (cancel, cancelled) = oneshot::channel();
@@ -376,6 +419,32 @@ pub async fn subscribe(mut emit: impl FnMut(VoiceEvent) -> bool) -> io::Result<(
         }
     }
     Ok(())
+}
+
+/// Stop the task that is running; true when there was one. A bounded wait: a stop that cannot reach
+/// the daemon must say so instead of hanging its caller.
+pub fn stop() -> io::Result<bool> {
+    halt(Request::Stop {})
+}
+
+pub fn pause() -> io::Result<bool> {
+    halt(Request::Pause {})
+}
+
+#[tokio::main(flavor = "current_thread")]
+async fn halt(request: Request) -> io::Result<bool> {
+    let path = crate::daemon::runtime_dir()?.join("control.sock");
+    halt_at(&path, matches!(request, Request::Pause {})).await
+}
+
+pub async fn halt_at(path: &Path, pause: bool) -> io::Result<bool> {
+    let request = if pause {
+        Request::Pause {}
+    } else {
+        Request::Stop {}
+    };
+    let reply = timeout(Duration::from_millis(500), exchange(path, request)).await??;
+    Ok(reply == ACTING.as_bytes())
 }
 
 /// Runs one request through the running daemon and returns how it ended. `on_event` sees every

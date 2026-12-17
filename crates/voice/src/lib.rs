@@ -152,7 +152,8 @@ trait Engine: Send {
 
 trait Utterance {
     fn feed(&mut self, audio: &[f32]) -> Result<()>;
-    fn update(&mut self) -> Result<()>;
+    /// What the decoder has so far: only lines it has already closed, often nothing.
+    fn update(&mut self) -> Result<String>;
     fn finish(self: Box<Self>) -> Result<String>;
 }
 
@@ -163,11 +164,14 @@ fn update_due(count: usize, quiet: usize, lag: Duration, cost: Duration) -> bool
     candidate && lag < FRAME_TIME && cost * 2 + lag < FRAME_TIME * (PAUSE - quiet) as u32
 }
 
+type Partial = Box<dyn FnMut(&str, Instant) + Send>;
+
 pub struct Recognizer {
     primary: Box<dyn Engine>,
     alternate: Option<Moonshine>,
     prefer_arabic: bool,
     decode_cost: Option<Duration>,
+    partial: Option<Partial>,
 }
 
 fn normalize(text: &str) -> String {
@@ -248,6 +252,7 @@ impl Recognizer {
                 alternate: None,
                 prefer_arabic: false,
                 decode_cost: None,
+                partial: None,
             });
         }
         let arabic = language == "ar" || (language == "auto" && !Self::available(false, name)?);
@@ -262,7 +267,14 @@ impl Recognizer {
             alternate,
             prefer_arabic: arabic,
             decode_cost: None,
+            partial: None,
         })
+    }
+
+    /// Hear the text of an utterance before it ends, with the time its last voiced frame was heard.
+    /// For controls that must not wait for the final (stop). The text can be wrong or empty.
+    pub fn on_partial(&mut self, f: impl FnMut(&str, Instant) + Send + 'static) {
+        self.partial = Some(Box::new(f));
     }
 
     fn run(
@@ -325,9 +337,14 @@ impl Recognizer {
                         };
                         if update_due(count, quiet, lag, cost) {
                             let started = Instant::now();
-                            stream.update()?;
+                            let mut heard = vec![stream.update()?];
                             if let Some(s) = &mut other {
-                                s.update()?;
+                                heard.push(s.update()?);
+                            }
+                            if let Some(partial) = &mut self.partial {
+                                for text in heard.iter().filter(|t| !t.is_empty()) {
+                                    partial(text, speech_end);
+                                }
                             }
                             if paced {
                                 peak = peak.max(started.elapsed());

@@ -1,6 +1,7 @@
 //! One agent task over the control socket. This crate cannot name the agent, so the daemon hands each
 //! request to a worker the embedder starts and relays what the worker reports. The same lines drive
 //! the terminal, the voice client and the bar.
+use crate::supervisor::Supervisor;
 use serde::{Deserialize, Serialize};
 use std::sync::mpsc;
 use tokio::sync::{mpsc::UnboundedReceiver, mpsc::UnboundedSender, oneshot};
@@ -64,10 +65,19 @@ pub struct Job {
 }
 
 /// Requests in arrival order; the worker runs them one at a time.
-pub struct Jobs(pub(crate) UnboundedReceiver<Job>);
+pub struct Jobs {
+    pub(crate) queue: UnboundedReceiver<Job>,
+    pub(crate) supervisor: Supervisor,
+}
 
 impl Jobs {
     pub async fn next(&mut self) -> Option<Job> {
-        self.0.recv().await
+        self.queue.recv().await
+    }
+
+    /// The daemon's stop: the worker's tools must read this one, so that a stop from the socket
+    /// reaches them without the worker's help.
+    pub fn supervisor(&self) -> Supervisor {
+        self.supervisor.clone()
     }
 }

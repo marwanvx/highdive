@@ -237,6 +237,48 @@ async fn items_that_run_commands_edit_files_or_browse_cancel_the_turn() {
     }
 }
 
+/// A host that is never asked for a tool and stops when its supervisor does.
+struct Waiting(crate::supervisor::Supervisor);
+
+impl ToolHost for Waiting {
+    async fn call(&mut self, _: &str, _: Value) -> super::super::ToolOutput {
+        unreachable!("the model never answers")
+    }
+
+    async fn stopped(&self) {
+        self.0.stopped().await
+    }
+}
+
+#[tokio::test]
+async fn stop_ends_a_turn_the_model_never_answers_and_the_thread_stays_usable() {
+    let (mut codex, server) = session(include_str!("transcripts/hung_turn.jsonl")).await;
+    let supervisor = crate::supervisor::Supervisor::default();
+    let mut host = Waiting(supervisor.clone());
+    let stop = supervisor.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        stop.stop();
+    });
+    let started = std::time::Instant::now();
+    assert_eq!(codex.run("scroll down", None, &mut host).await.unwrap(), "");
+    assert!(
+        started.elapsed() < Duration::from_millis(200),
+        "{:?}",
+        started.elapsed()
+    );
+    // The interrupted turn's late "completed" is not the next turn's.
+    struct Plain;
+    impl ToolHost for Plain {
+        async fn call(&mut self, _: &str, _: Value) -> super::super::ToolOutput {
+            unreachable!()
+        }
+    }
+    assert_eq!(codex.run("again", None, &mut Plain).await.unwrap(), "two");
+    drop(codex);
+    server.await.unwrap();
+}
+
 #[tokio::test]
 async fn signed_out_codex_sends_nothing_further() {
     let signed_out = HANDSHAKE

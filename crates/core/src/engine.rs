@@ -46,6 +46,12 @@ pub struct ToolOutput {
 /// The registry side. `call` must pass the action-safety executor before any effect.
 pub trait ToolHost {
     fn call(&mut self, name: &str, args: Value) -> impl Future<Output = ToolOutput>;
+
+    /// Ready once the user stopped the task. An engine that is waiting for the model must then give
+    /// the turn up instead of waiting for a reply that may never come.
+    fn stopped(&self) -> impl Future<Output = ()> {
+        std::future::pending()
+    }
 }
 
 pub trait Engine {

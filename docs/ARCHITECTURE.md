@@ -29,7 +29,7 @@ call. `elements` lists the focused window's controls by number; `click`, `move`,
 | serde | 1.0.230 | Derive typed config defaults and serialization | Manual table conversion |
 | toml | 1.2.3 | Read and write the settings file | toml_edit |
 | rustix | 1.1.6 | Peer UID checks and monotonic EIS timestamps | nix |
-| x11rb | 0.14.0 | Local X11 MIT-SHM frame capture, XTEST input, RandR monitors, XKB layout group and focus, stacking and shape reads for the frame filter | libX11 with Xext and Xtst |
+| x11rb | 0.14.0 | Local X11 MIT-SHM frame capture, XTEST input, RandR monitors, XKB layout group and focus, stacking and shape reads for the frame filter, XInput2 raw key events for the double Escape stop | libX11 with Xext and Xtst |
 | xkbcommon-dl | 0.4.2 | Load libxkbcommon at run time to turn text and shortcut characters into keys, modifiers, layout groups and dead-key sequences for any keymap | xkbcommon (needs dev headers to build) |
 | png | 0.18.1 | Encode model frames as PNG for Codex's image input, fast deflate | image (many codecs we do not need) |
 | serde_json | 1.0.157 | Decode JSON control requests | json crate |
@@ -70,6 +70,7 @@ codex_path = "" # empty: PATH, ~/.local/bin, ~/.nvm/versions/node/*/bin, /usr/lo
 stop_hotkey = "Ctrl+Alt+Esc" # non-empty
 diagnostics = false
 daily_spend_cap_usd = 0 # integer US cents, minimum 0
+double_escape_ms = 600 # two Escape presses this close stop the agent; 0 turns it off
 ```
 
 ## Linux control socket
@@ -103,6 +104,12 @@ for a replay with no scroll. The bar uses Qt's xcb backend with an override-redi
 input-transparent window. GNOME controls fullscreen and system layers. The Shell
 extension in jarvis-ui will handle native placement.
 
+Stopping. `{"command":"stop"}` and `{"command":"pause"}` reach the daemon's `Supervisor` (core, one handle shared with the agent's tools) and
+nothing else, so they never wait for the worker, the engine or the bar; the reply is `{"acting":true}` when a task was running and
+`{"acting":false}` when there was nothing to stop (nothing is changed then). `highdive stop` sends the first one and exits 0 when it
+stopped a task and 1 when none was running, which is how a desktop shortcut can be both the stop hotkey and the start shortcut pressed again
+(`highdive stop || <start listening>`).
+
 The UI sends `{"command":"subscribe"}` and gets the running reply followed by
 live events. A voice producer opens `{"command":"listen"}` on a separate socket,
 then sends one line like `{"event":"heard","text":"Scroll down.","done":true}`
@@ -121,7 +128,7 @@ Codex engine) on the live desktop (the portal session and Shell extension under 
 requests. `highdive ask <request>` sends one request over the control socket, prints `> tool {args}` and each result as the agent
 works, asks `Allow ...? [y/N]` in the terminal when the policy needs the user, reads the answer to an `ask_user` question from stdin and
 prints the summary; its exit code says whether the task succeeded. The voice commands process sends every final that is not a reflex
-(today only scroll) to the same path; with no terminal a confirmation is answered no and a question stays on the bar. The daemon also
+(stop, cancel and pause go to the supervisor instead, see Stop controls; scroll is the one local control left) to the same path; with no terminal a confirmation is answered no and a question stays on the bar. The daemon also
 broadcasts a `{"event":"status","state":"working|done|failed|question","text":...}` line to subscribers, which the bar shows as its status
 line (current action while working, then the summary or question for 8 s).
 
@@ -131,6 +138,37 @@ driven live, because a live session needs the owner's one grant. Check the X11 r
 `xvfb-run -a dbus-run-session -- env -u WAYLAND_DISPLAY XDG_SESSION_TYPE=x11 HIGHDIVE_TEST_XVFB=1 <binary> --ignored --nocapture`:
 a scripted engine behind a real daemon socket clicks and types into a GTK 3 window (`tests/fixtures/window.py`) and the test checks
 the AT-SPI read-back, `read_text` and the window's own log.
+
+## Stop controls
+
+Stop works while the agent is planning, waiting for a model or acting, and never waits for a model reply. Five routes end in the same
+`Supervisor` (`highdive_core::supervisor`; `stop` is final for the task, `pause` keeps it for "continue"):
+
+| Route | Path | Where |
+|---|---|---|
+| Spoken stop, cancel, pause | `commands::reflex` matches the whole normalised utterance (English, MSA and Egyptian; the fixed lists are in `core/src/commands.rs`) on the final and on every partial the recognizer shows, then `{"command":"stop"}`; the text never goes to an engine | `cli/src/router.rs`, `Recognizer::on_partial` |
+| Stop button | The bar's `BarControls` window (the bar itself lets clicks through, so the button is its own small window beside it, shown while the agent works) calls `highdive_core::stop()` on a thread of its own | `crates/ui` |
+| Escape twice | `double_escape_ms` (600, 0 = off): XInput2 raw key press events on the root window, so nothing is grabbed and the app still gets both; a press from the XTEST device (our own injection) is ignored, so the agent pressing Escape twice cannot stop itself. X11 only: a Wayland session shows a client no physical key events, so the daemon prints that it is unavailable and the button, the spoken stop and `highdive stop` remain | `desktop/src/keys.rs`, `agent/src/live.rs` |
+| Start shortcut again | `highdive stop`, bound by the desktop to the start shortcut: stops when a task runs, exit 1 when idle so the binding goes on to start listening | `cli/src/main.rs` |
+| Stop hotkey | The same `highdive stop` bound to the `stop_hotkey` key; the daemon does not register global shortcuts itself yet (no portal/Shell hotkey code exists) | |
+
+What a stop does inside the worker (`agent/src/serve.rs`): the approval wait looks at the supervisor every 20 ms and answers no; the Codex
+turn (`engine::codex`, `ToolHost::stopped`) sends `turn/interrupt` and returns instead of waiting for the model; every tool call reads the
+supervisor before its executor (so streamed and late calls are refused); and if the task has not ended 50 ms after the stop it is dropped
+and its session rebuilt, so an engine that ignores the interrupt cannot keep the task alive. A task begins with a reset, so a stop belongs to
+the task it stopped.
+
+Measured on this machine (debug build, other agents compiling, so an upper bound): socket `stop` to the end of a task whose agent never
+answers 56 ms (the 50 ms wind-down, then the end); stop with an approval prompt open 20 ms; second Escape (real XInput2 events on Xvfb) to the
+supervisor stopped 1.1 ms, and to the end of a hung task 52 ms. The budget is `bench::budgets::STOP_MS` = 200. For a spoken stop add the
+recognizer: end of speech to the text, Moonshine tiny, paced replay of the "Open YouTube" fixture, debug build: partial 153 ms, final 343 ms
+(and 430 and 402 ms for the other fixtures, which had no partial: the existing backlog rule skips a partial when the decoder could not
+finish it before the next frame, always on a cold model). So end of word to input halted is about partial or final plus under 60 ms, i.e.
+about 210 ms at best and 400-540 ms on a final; a Medium model decodes too slowly to offer partials, so use the button, Escape or
+`highdive stop` when that matters. Reproduce with
+`xvfb-run -a env -u WAYLAND_DISPLAY XDG_SESSION_TYPE=x11 HIGHDIVE_TEST_XVFB=1 cargo test -p highdive-desktop --test keys -- --ignored --nocapture`,
+`... cargo test -p highdive-agent --lib double_escape -- --ignored --nocapture`, `cargo test -p highdive-agent --lib serve -- --nocapture` and
+`HIGHDIVE_MOONSHINE_EN=tiny cargo test -p highdive-voice partials_vs_final -- --ignored --nocapture`.
 
 ## Voice debugging
 
@@ -467,7 +505,7 @@ pause and a few offline controls are local reflexes. The catalogue is in
 
 ### Agent loop
 
-`agent::Agent` runs one request: each model round streams calls through `stream::run_turn` (a call runs when its arguments close, at most 8 per round, the rest are cut with a message), `done` and `ask_user` end the task and cancel the rest of the batch, and every round ends with a fresh frame on its last result. After 40 rounds (`DEFAULT_ROUNDS`) it returns `Paused("Paused after 40 steps. Say continue.")` and keeps the unsent round, so `resume()` carries on with a fresh budget. `supervisor::Supervisor` (pause, resume, stop) is read in `Tools::gate` and pauses that effect's executor first, so a pause or stop refuses calls that were already streamed in without asking the user; a credential hand-back also pauses it. A stopped task cannot be resumed.
+`agent::Agent` runs one request: each model round streams calls through `stream::run_turn` (a call runs when its arguments close, at most 8 per round, the rest are cut with a message), `done` and `ask_user` end the task and cancel the rest of the batch, and every round ends with a fresh frame on its last result. After 40 rounds (`DEFAULT_ROUNDS`) it returns `Paused("Paused after 40 steps. Say continue.")` and keeps the unsent round, so `resume()` carries on with a fresh budget. `supervisor::Supervisor` (pause, resume, stop; defined in core and shared with the daemon's control socket by `Link::tools`) is read in `Tools::gate` and pauses that effect's executor first, so a pause or stop refuses calls that were already streamed in without asking the user; a credential hand-back also pauses it. A stopped task cannot be resumed.
 
 ### Verified actions
 

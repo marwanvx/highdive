@@ -145,6 +145,12 @@ impl<D: Desktop> Tools<D> {
         self
     }
 
+    /// Share the daemon's pause and stop, so they reach this task from outside the worker.
+    pub fn with_supervisor(mut self, supervisor: Supervisor) -> Self {
+        self.supervisor = supervisor;
+        self
+    }
+
     /// Pause and stop for this task. Clones share one state.
     pub fn supervisor(&self) -> Supervisor {
         self.supervisor.clone()

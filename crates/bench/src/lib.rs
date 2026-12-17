@@ -214,8 +214,7 @@ pub fn run() -> Result<()> {
     Ok(())
 }
 
-#[cfg(test)]
-mod budgets;
+pub mod budgets;
 
 #[cfg(test)]
 mod tests {

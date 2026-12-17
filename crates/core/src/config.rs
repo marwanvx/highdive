@@ -18,6 +18,8 @@ pub(crate) struct Config {
     stop_hotkey: String,
     diagnostics: bool,
     daily_spend_cap_usd: i64,
+    /// Two Escape presses this close together stop the agent; 0 turns the shortcut off.
+    double_escape_ms: u64,
 }
 
 /// The only disk writer for screenshots, audio and transcripts.
@@ -53,6 +55,7 @@ impl Default for Config {
             stop_hotkey: "Ctrl+Alt+Esc".into(),
             diagnostics: false,
             daily_spend_cap_usd: 0,
+            double_escape_ms: 600,
         }
     }
 }
@@ -86,6 +89,9 @@ impl Config {
                 "daily_spend_cap_usd must be >= 0 (integer cents)",
             ));
         }
+        if config.double_escape_ms > 5000 {
+            return Err(io::Error::other("double_escape_ms must be 0 to 5000"));
+        }
         Ok(config)
     }
 }
@@ -102,6 +108,12 @@ pub fn codex_consent() -> io::Result<Option<crate::engine::codex::Consent>> {
 /// The daily spend cap in US cents; 0 allows no paid request.
 pub fn daily_spend_cap_cents() -> io::Result<u64> {
     Ok(u64::try_from(load()?.daily_spend_cap_usd).unwrap_or(0))
+}
+
+/// How close two Escape presses must be to stop the agent; None when the shortcut is off.
+pub fn double_escape() -> io::Result<Option<std::time::Duration>> {
+    let ms = load()?.double_escape_ms;
+    Ok((ms > 0).then(|| std::time::Duration::from_millis(ms)))
 }
 
 /// The configured engine name.
@@ -166,7 +178,7 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         assert_eq!(load_from(home.path()).unwrap(), Config::default());
         let text = fs::read_to_string(home.path().join("highdive/config.toml")).unwrap();
-        assert_eq!(text.parse::<toml::Table>().unwrap().len(), 8);
+        assert_eq!(text.parse::<toml::Table>().unwrap().len(), 9);
         assert_eq!(load_from(home.path()).unwrap(), Config::default());
     }
 
@@ -215,6 +227,8 @@ mod tests {
             "codex_path=1",
             "daily_spend_cap_usd=1.5",
             "typo=true",
+            "double_escape_ms=-1",
+            "double_escape_ms=9000",
         ] {
             assert!(Config::parse(text).is_err(), "{text}");
         }

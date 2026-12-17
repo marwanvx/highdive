@@ -19,7 +19,17 @@ Window {
     property string statusState
     property string statusText
 
+    BarControls {
+        id: controls
+        working: bar.visible && bar.statusState === "working"
+        // Beside the bar, never over it: separate windows with no window manager stack in map order.
+        x: bar.x + bar.width + 8
+        y: bar.y + (bar.height - height) / 2
+        onStop: status.stop()
+    }
+
     Status {
+        id: status
         Component.onCompleted: subscribe()
         onDisconnected: Qt.quit()
         onListening: function(active) {
