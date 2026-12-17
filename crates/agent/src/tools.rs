@@ -313,7 +313,7 @@ static CATALOGUE: LazyLock<Vec<ToolSpec>> = LazyLock::new(|| {
         ),
         spec(
             "open_url",
-            "Open a URL in the default browser.",
+            "Open a URL in a new tab of the default browser and focus it (no need to open a tab first).",
             object(json!({"url": string()}), &["url"]),
         ),
         spec(
