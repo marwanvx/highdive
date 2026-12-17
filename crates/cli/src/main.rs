@@ -11,12 +11,40 @@ use highdive_core::{
 };
 use std::{env, process::ExitCode};
 
-fn recognizer() -> highdive_voice::Result<highdive_voice::Recognizer> {
+/// The engine and the push-to-talk shortcut from the config (`None`: hands-free).
+fn recognizer() -> highdive_voice::Result<(highdive_voice::Recognizer, Option<String>)> {
     #[cfg(target_os = "linux")]
-    let (language, model) = highdive_core::voice_settings()?;
+    let settings = highdive_core::voice_settings()?;
+    #[cfg(target_os = "linux")]
+    let (language, model, hotkey) = (settings.language, settings.model, settings.talk_hotkey);
     #[cfg(not(target_os = "linux"))]
-    let (language, model) = (String::from("en"), String::from("medium"));
-    highdive_voice::Recognizer::configured(&language, &model)
+    let (language, model, hotkey) = (String::from("en"), String::from("medium"), None);
+    Ok((
+        highdive_voice::Recognizer::configured(&language, &model)?,
+        hotkey,
+    ))
+}
+
+/// Bind the push-to-talk key. The desktop may refuse it, so fail before listening.
+fn talk_keys(
+    hotkey: Option<String>,
+) -> highdive_voice::Result<Option<std::sync::mpsc::Receiver<bool>>> {
+    #[cfg(target_os = "linux")]
+    if let Some(shortcut) = hotkey {
+        return highdive_desktop::hotkey::push_to_talk(
+            highdive_desktop::hotkey::PortalHotkey::new(),
+            shortcut,
+        )
+        // The start key pressed while the agent acts is a stop and never starts listening.
+        .map(|keys| Some(highdive_core::start_key::start_key(keys)))
+        .map_err(|err| {
+            format!("push-to-talk key unavailable ({err}); set voice_activation = \"hands-free\"")
+                .into()
+        });
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = hotkey;
+    Ok(None)
 }
 
 fn main() -> ExitCode {
@@ -88,6 +116,12 @@ fn main() -> ExitCode {
     let result: highdive_voice::Result<()> = match args.as_slice() {
         [cmd] if cmd == "bench" => highdive_bench::run(),
         [cmd, mode] if cmd == "bench" && mode == "replay" => highdive_bench::run(),
+        [cmd, mode] if cmd == "setup" && mode == "voice" => highdive_bench::recommend::run(),
+        [cmd, mode, action, model] if cmd == "setup" && mode == "voice" && action == "download" => {
+            let name = model.to_str().unwrap_or_default();
+            highdive_voice::models::download(name, |file| eprintln!("downloading {file}"))
+                .map(|n| println!("{n} file(s) downloaded and checked against their SHA-256"))
+        }
         #[cfg(target_os = "linux")]
         [cmd, mode] if cmd == "setup" && mode == "screen" => setup_screen(),
         #[cfg(target_os = "linux")]
@@ -105,15 +139,19 @@ fn main() -> ExitCode {
             commands::elements(!rest.is_empty())
         }
         [debug, cmd] if debug == "debug" && cmd == "listen" => {
-            recognizer().and_then(|mut engine| {
-                engine.listen(|r| {
-                    println!("{}", r.text);
+            recognizer().and_then(|(mut engine, hotkey)| {
+                engine.listen(talk_keys(hotkey)?, |r| {
+                    if r.incomplete {
+                        println!("(audio lost, please repeat)");
+                    } else {
+                        println!("{}", r.text);
+                    }
                     Ok(())
                 })
             })
         }
         [debug, cmd, path] if debug == "debug" && cmd == "transcribe" => {
-            recognizer().and_then(|mut engine| {
+            recognizer().and_then(|(mut engine, _)| {
                 for result in engine.transcribe(path.as_ref())? {
                     println!("{}", result.text);
                     eprintln!("final decode {:.2?}", result.latency);
@@ -128,7 +166,7 @@ fn main() -> ExitCode {
                 ""
             };
             eprintln!(
-                "Usage: highdive --version | bench [replay] | {linux}debug transcribe <wav> | debug listen"
+                "Usage: highdive --version | bench [replay] | setup voice [download tiny|medium|ar] | {linux}debug transcribe <wav> | debug listen"
             );
             return ExitCode::from(2);
         }

@@ -6,6 +6,7 @@ pub mod coords;
 pub mod doctor;
 pub mod eis;
 pub mod elements;
+pub mod hotkey;
 pub mod keymap;
 pub mod keys;
 pub mod portal;

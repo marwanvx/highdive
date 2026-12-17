@@ -89,8 +89,17 @@ impl Daemon for Socket {
     }
 }
 
+/// Lost or doubtful audio never acts: the bar shows what was heard and asks to repeat.
+/// Some(empty text) means the audio was lost.
+fn retry(result: &Final) -> Option<String> {
+    if result.incomplete {
+        return Some(String::new());
+    }
+    (!result.confident).then(|| result.text.clone())
+}
+
 pub fn run(path: Option<&Path>) -> Result<()> {
-    let mut engine = super::recognizer()?;
+    let (mut engine, hotkey) = super::recognizer()?;
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
@@ -104,8 +113,13 @@ pub fn run(path: Option<&Path>) -> Result<()> {
     let emit = |result: Final| -> Result<()> {
         let mut timer = RequestTimer::new(result.speech_end);
         timer.mark(Stage::TranscriptFinal);
+        let retry = retry(&result);
         // Anything that is not a reflex is a request for the agent. The daemon shows it on the bar.
-        let routed = router.heard(&result.text);
+        let routed = if retry.is_some() {
+            Routed::Nothing
+        } else {
+            router.heard(&result.text)
+        };
         timer.mark(Stage::RouteDecision);
         match routed {
             Routed::Reflex(Reflex::Scroll(direction)) => {
@@ -142,10 +156,14 @@ pub fn run(path: Option<&Path>) -> Result<()> {
             routed,
             Routed::Halted | Routed::Answered(_) | Routed::Reflex(_)
         );
-        if let Some(stream) = &mut session
-            && stream.heard(result.text, done).is_err()
-        {
-            session = None;
+        if let Some(stream) = &mut session {
+            let sent = match retry.clone() {
+                Some(text) => stream.retry(text),
+                None => stream.heard(result.text, done),
+            };
+            if sent.is_err() {
+                session = None;
+            }
         }
         for (stage, _, elapsed) in timeline.stages() {
             eprint!("{}={:.1}ms ", stage.name(), elapsed.as_secs_f64() * 1000.);
@@ -153,6 +171,7 @@ pub fn run(path: Option<&Path>) -> Result<()> {
         eprintln!(
             "{}",
             match routed {
+                _ if retry.is_some() => "retry",
                 Routed::Halted => "halted",
                 Routed::Answered(_) => "answered",
                 Routed::Reflex(Reflex::Scroll(_)) => "portal",
@@ -169,10 +188,97 @@ pub fn run(path: Option<&Path>) -> Result<()> {
     };
     let result = match path {
         Some(path) => engine.replay(path, emit),
-        None => engine.listen(emit),
+        // Registered only for a live session: replay needs no permission.
+        None => engine.listen(super::talk_keys(hotkey)?, emit),
     };
     let closed = runtime.block_on(desktop.close());
     result?;
     closed?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use highdive_voice::Recognizer;
+    use std::time::{Duration, Instant};
+
+    fn heard(text: &str, incomplete: bool) -> Final {
+        Final {
+            speech_end: Instant::now(),
+            text: text.into(),
+            incomplete,
+            confident: true,
+            latency: Duration::ZERO,
+        }
+    }
+
+    #[test]
+    fn complete_command_is_not_retried() {
+        assert_eq!(retry(&heard("Scroll down.", false)), None);
+    }
+
+    #[test]
+    fn doubtful_text_is_shown_not_run_even_if_it_is_a_command() {
+        let mut result = heard("scroll down", false);
+        result.confident = false;
+        assert_eq!(retry(&result), Some("scroll down".into()));
+    }
+
+    #[test]
+    fn lost_audio_never_acts_even_if_the_text_looks_like_a_command() {
+        assert_eq!(retry(&heard("scroll down", true)), Some(String::new()));
+    }
+
+    /// `scroll down` played backwards over noise: whatever the model makes of it, no action.
+    fn garbled(wav: &[u8]) -> Vec<u8> {
+        let mut samples: Vec<i16> = hound::WavReader::new(wav)
+            .unwrap()
+            .into_samples::<i16>()
+            .map(|s| s.unwrap())
+            .collect();
+        samples.reverse();
+        let mut seed = 7u32;
+        for s in &mut samples {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            *s = s.saturating_add(((seed >> 16) as i16) / 6);
+        }
+        let mut out = std::io::Cursor::new(Vec::new());
+        let spec = hound::WavSpec {
+            channels: 1,
+            sample_rate: 16000,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        };
+        let mut writer = hound::WavWriter::new(&mut out, spec).unwrap();
+        for s in samples {
+            writer.write_sample(s).unwrap();
+        }
+        writer.finalize().unwrap();
+        out.into_inner()
+    }
+
+    #[test]
+    fn garbled_clip_through_the_real_model_runs_nothing() {
+        if !Recognizer::has_model(false, "tiny").unwrap() {
+            eprintln!("skipping garbled clip: Moonshine tiny is not installed");
+            return;
+        }
+        let wav = garbled(include_bytes!("../../voice/tests/fixtures/en0.wav"));
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("garbled.wav");
+        std::fs::write(&path, wav).unwrap();
+        let mut engine = Recognizer::with_model("en", "tiny").unwrap();
+        for result in engine.transcribe(&path).unwrap() {
+            eprintln!(
+                "garbled clip heard {:?} confident={}",
+                result.text, result.confident
+            );
+            assert!(
+                retry(&result).is_some() || highdive_core::commands::scroll(&result.text).is_none(),
+                "{:?}",
+                result.text
+            );
+        }
+    }
 }

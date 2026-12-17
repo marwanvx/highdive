@@ -128,8 +128,9 @@ impl PortalDesktop<Gnome> {
         stop: impl FnMut() + Send + 'static,
     ) -> io::Result<()> {
         let presses = self.scenes.shell.escapes().await?;
+        let injected = self.input.injected();
         self.escape = Some(AbortOnDrop(tokio::spawn(keys::watch_presses(
-            window, presses, stop,
+            window, presses, injected, stop,
         ))));
         Ok(())
     }

@@ -11,7 +11,7 @@
 
 - [x] 1.4 A stop also cancels every request queued when it arrives (a stop token taken at queueing), so a stop between queueing and the worker's reset is never lost; verify with a test that stops while a second request waits behind a hung one
 - [x] 1.5 Double Escape on GNOME Wayland: the Shell extension (version 3) reports a fresh Escape press, never another key and never consuming it, to the daemon only; verify the handler with fake events (gjs) and the daemon with a fake extension on D-Bus. Not yet run on a live or nested Shell
-- [ ] 1.6 Wrap the push-to-talk key edges in `highdive_core::start_key::start_key` (done and tested; needs the push-to-talk hotkey, still in the open voice-robust PR), so the start shortcut pressed while the agent acts is a stop
+- [x] 1.6 Wrap the push-to-talk key edges in `highdive_core::start_key::start_key` (`talk_keys` in `cli/src/main.rs`), so the start shortcut pressed while the agent acts is a stop
 
 ## 2. Integration
 

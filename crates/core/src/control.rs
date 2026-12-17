@@ -203,6 +203,10 @@ pub enum VoiceEvent {
         text: String,
         done: bool,
     },
+    /// Nothing acted: ask the user to say it again. Empty text means audio was lost.
+    Retry {
+        text: String,
+    },
     Idle,
     /// A prompt waits for the user (the bar shows Allow and Deny, and the voice client listens for
     /// yes or no); id 0 means no prompt is open any more.
@@ -419,9 +423,10 @@ impl VoiceBus {
         // Silence between utterances has no deadline. Bound each frame once it starts.
         while !reader.fill_buf().await?.is_empty() {
             let line = timeout(Duration::from_secs(30), read_line(reader)).await??;
-            let event @ VoiceEvent::Heard { .. } = serde_json::from_slice(&line)? else {
+            let event = serde_json::from_slice(&line)?;
+            if !matches!(event, VoiceEvent::Heard { .. } | VoiceEvent::Retry { .. }) {
                 break;
-            };
+            }
             let _ = self.tx.send(event);
         }
         Ok(())
@@ -463,6 +468,11 @@ impl VoiceSession {
     pub fn heard(&mut self, text: String, done: bool) -> io::Result<()> {
         use std::io::Write;
         self.0.write_all(&VoiceEvent::Heard { text, done }.frame()?)
+    }
+
+    pub fn retry(&mut self, text: String) -> io::Result<()> {
+        use std::io::Write;
+        self.0.write_all(&VoiceEvent::Retry { text }.frame()?)
     }
 }
 
@@ -628,6 +638,16 @@ mod tests {
             .unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
         assert_eq!(std::io::Read::read(&mut reader, &mut [0]).unwrap(), 0);
+    }
+
+    #[test]
+    fn retry_frame_has_a_stable_shape() {
+        let line = VoiceEvent::Retry {
+            text: String::new(),
+        }
+        .frame()
+        .unwrap();
+        assert_eq!(line, b"{\"event\":\"retry\",\"text\":\"\"}\n");
     }
 
     #[test]

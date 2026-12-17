@@ -15,6 +15,7 @@ Window {
     property bool activeSession: false
     property string transcript
     property bool completed
+    property bool retry
     // What the agent is doing: working, done, failed or question. Empty when it is quiet.
     property string statusState
     property string statusText
@@ -53,6 +54,13 @@ Window {
         onHeard: function(text, done) {
             bar.transcript = text
             bar.completed = done
+            bar.retry = false
+            hold.restart()
+        }
+        onRetry: function(text) {
+            bar.transcript = text
+            bar.completed = false
+            bar.retry = true
             hold.restart()
         }
     }
@@ -89,7 +97,7 @@ Window {
                  : bar.statusState === "done" ? "#63e6be"
                  : bar.statusState === "failed" ? "#ff8a8a"
                  : bar.statusState === "question" ? "#c9a7ff"
-                 : !hold.running ? "#7ebfff" : bar.completed ? "#63e6be" : "#ffd485"
+                 : !hold.running ? "#7ebfff" : bar.retry ? "#ff9d7a" : bar.completed ? "#63e6be" : "#ffd485"
         }
         Text {
             id: label
@@ -106,6 +114,7 @@ Window {
             elide: Text.ElideRight
             text: bar.statusState !== "" ? bar.statusText :
                   !hold.running ? "Listening…" :
+                  bar.retry ? (bar.transcript === "" ? "Please repeat that" : "Heard: " + bar.transcript + " — say it again") :
                   (bar.completed ? "Done ✓" : "Didn't catch that") + "   " + bar.transcript
         }
     }

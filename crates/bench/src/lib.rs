@@ -215,6 +215,7 @@ pub fn run() -> Result<()> {
 }
 
 pub mod budgets;
+pub mod recommend;
 
 #[cfg(test)]
 mod tests {
@@ -243,6 +244,8 @@ mod tests {
             Final {
                 text: "Scroll up.".into(),
                 speech_end: std::time::Instant::now(),
+                incomplete: false,
+                confident: true,
                 latency: Duration::ZERO,
             },
             &ENGLISH[0],

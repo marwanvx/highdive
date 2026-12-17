@@ -11,6 +11,8 @@ use std::{
 pub(crate) struct Config {
     language: String,
     voice_model: String,
+    voice_activation: String,
+    talk_hotkey: String,
     engine: String,
     codex_consent: bool,
     /// Empty means look for codex on PATH and the usual install folders.
@@ -49,6 +51,8 @@ impl Default for Config {
         Self {
             language: "auto".into(),
             voice_model: "medium".into(),
+            voice_activation: "push-to-talk".into(),
+            talk_hotkey: "Ctrl+Alt+Space".into(),
             engine: "codex".into(),
             codex_consent: false,
             codex_path: String::new(),
@@ -74,8 +78,17 @@ impl Config {
                 "voice_model must be tiny, small, medium or whisper",
             ));
         }
+        if !matches!(
+            config.voice_activation.as_str(),
+            "push-to-talk" | "hands-free"
+        ) {
+            return Err(io::Error::other(
+                "voice_activation must be push-to-talk or hands-free",
+            ));
+        }
         for (field, value) in [
             ("engine", &config.engine),
+            ("talk_hotkey", &config.talk_hotkey),
             ("stop_hotkey", &config.stop_hotkey),
         ] {
             if value.trim().is_empty() {
@@ -121,9 +134,20 @@ pub fn engine_name() -> io::Result<String> {
     Ok(load()?.engine)
 }
 
-pub fn voice_settings() -> io::Result<(String, String)> {
+pub struct VoiceSettings {
+    pub language: String,
+    pub model: String,
+    /// The push-to-talk shortcut; `None` means hands-free.
+    pub talk_hotkey: Option<String>,
+}
+
+pub fn voice_settings() -> io::Result<VoiceSettings> {
     let c = load()?;
-    Ok((c.language, c.voice_model))
+    Ok(VoiceSettings {
+        language: c.language,
+        model: c.voice_model,
+        talk_hotkey: (c.voice_activation == "push-to-talk").then_some(c.talk_hotkey),
+    })
 }
 
 pub(crate) fn load() -> io::Result<Config> {
@@ -178,7 +202,7 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         assert_eq!(load_from(home.path()).unwrap(), Config::default());
         let text = fs::read_to_string(home.path().join("highdive/config.toml")).unwrap();
-        assert_eq!(text.parse::<toml::Table>().unwrap().len(), 9);
+        assert_eq!(text.parse::<toml::Table>().unwrap().len(), 11);
         assert_eq!(load_from(home.path()).unwrap(), Config::default());
     }
 
@@ -201,6 +225,17 @@ mod tests {
     }
 
     #[test]
+    fn explicit_model_choice_is_never_replaced_by_a_recommendation() {
+        let home = tempfile::tempdir().unwrap();
+        fs::create_dir(home.path().join("highdive")).unwrap();
+        let file = home.path().join("highdive/config.toml");
+        for model in ["tiny", "small", "medium", "whisper"] {
+            fs::write(&file, format!("voice_model = '{model}'")).unwrap();
+            assert_eq!(load_from(home.path()).unwrap().voice_model, model);
+        }
+    }
+
+    #[test]
     fn codex_stays_off_until_the_user_consents() {
         let home = tempfile::tempdir().unwrap();
         assert!(!load_from(home.path()).unwrap().codex_consent);
@@ -220,6 +255,8 @@ mod tests {
         for text in [
             "language='fr'",
             "voice_model='large'",
+            "voice_activation='always'",
+            "talk_hotkey=' '",
             "engine=' '",
             "stop_hotkey=''",
             "diagnostics=1",

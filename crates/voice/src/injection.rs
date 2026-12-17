@@ -1,0 +1,344 @@
+//! Fault injection through the production gate and queue with a fake decoder.
+use super::*;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, AtomicUsize, Ordering},
+};
+
+const SPEECH: &[u8] = include_bytes!("../tests/fixtures/en0.wav");
+
+struct Fake(Arc<AtomicUsize>);
+struct FakeStream(Arc<AtomicUsize>);
+
+impl Engine for Fake {
+    fn begin(&mut self) -> Result<Box<dyn Utterance + '_>> {
+        Ok(Box::new(FakeStream(self.0.clone())))
+    }
+}
+
+impl Utterance for FakeStream {
+    fn feed(&mut self, _: &[f32]) -> Result<()> {
+        Ok(())
+    }
+    fn update(&mut self) -> Result<String> {
+        Ok(String::new())
+    }
+    fn finish(self: Box<Self>) -> Result<String> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        Ok("scroll down".into())
+    }
+}
+
+fn fake() -> (Recognizer, Arc<AtomicUsize>) {
+    let finished = Arc::new(AtomicUsize::new(0));
+    let engine = Recognizer {
+        primary: Box::new(Fake(finished.clone())),
+        vad: None,
+        alternate: None,
+        prefer_arabic: false,
+        decode_cost: None,
+        partial: None,
+    };
+    (engine, finished)
+}
+
+fn speech() -> Vec<Input> {
+    wav_frames(SPEECH).unwrap().map(Result::unwrap).collect()
+}
+
+fn quiet(frames: usize) -> Vec<Input> {
+    (0..frames)
+        .map(|_| Input::Frame([0.; FRAME_SIZE]))
+        .collect()
+}
+
+/// Index of the frame where the gate declares speech.
+fn onset(inputs: &[Input]) -> usize {
+    let mut gate = Gate::default();
+    inputs
+        .iter()
+        .position(|input| match input {
+            Input::Frame(frame) => gate.push(*frame) == Some(Event::Onset),
+            _ => false,
+        })
+        .expect("fixture has speech")
+}
+
+/// One utterance, optionally losing audio eight frames after speech starts.
+fn utterance(push_to_talk: bool, gap: bool) -> Vec<Input> {
+    let mut audio = speech();
+    if gap {
+        audio.insert(onset(&audio) + 8, Input::Gap);
+    }
+    if push_to_talk {
+        [vec![Input::Key(true)], audio, vec![Input::Key(false)]].concat()
+    } else {
+        [audio, quiet(PAUSE + 2)].concat()
+    }
+}
+
+fn finals(engine: &mut Recognizer, inputs: Vec<Input>, push_to_talk: bool) -> Vec<Final> {
+    let mut out = Vec::new();
+    engine
+        .run(
+            inputs.into_iter().map(Ok),
+            Mode::Offline,
+            push_to_talk,
+            |f| {
+                out.push(f);
+                Ok(())
+            },
+        )
+        .unwrap();
+    out
+}
+
+#[test]
+fn clean_utterance_is_one_final_in_both_modes() {
+    for push_to_talk in [false, true] {
+        let (mut engine, finished) = fake();
+        let out = finals(&mut engine, utterance(push_to_talk, false), push_to_talk);
+        assert_eq!(out.len(), 1, "push_to_talk={push_to_talk}");
+        assert!(!out[0].incomplete && out[0].text == "scroll down");
+        assert_eq!(finished.load(Ordering::SeqCst), 1);
+    }
+}
+
+#[test]
+fn lost_audio_mid_command_is_incomplete_then_recovers() {
+    for push_to_talk in [false, true] {
+        let (mut engine, finished) = fake();
+        let inputs = [
+            utterance(push_to_talk, true),
+            quiet(5),
+            utterance(push_to_talk, false),
+        ]
+        .concat();
+        let out = finals(&mut engine, inputs, push_to_talk);
+        assert_eq!(out.len(), 2, "push_to_talk={push_to_talk}");
+        // Zero actions: the damaged one carries no text and was never decoded.
+        assert!(out[0].incomplete && out[0].text.is_empty());
+        assert!(!out[1].incomplete && out[1].text == "scroll down");
+        assert_eq!(finished.load(Ordering::SeqCst), 1);
+    }
+}
+
+#[test]
+fn gap_between_utterances_costs_nothing() {
+    let (mut engine, _) = fake();
+    let inputs = [
+        quiet(4),
+        vec![Input::Gap],
+        quiet(4),
+        utterance(false, false),
+    ]
+    .concat();
+    let out = finals(&mut engine, inputs, false);
+    assert!(out.len() == 1 && !out[0].incomplete);
+}
+
+#[test]
+fn speech_without_the_talk_key_is_ignored() {
+    // Playback and background voices never open a push-to-talk utterance.
+    let (mut engine, finished) = fake();
+    let out = finals(&mut engine, [speech(), quiet(PAUSE + 2)].concat(), true);
+    assert!(out.is_empty());
+    let late = [speech(), vec![Input::Key(true), Input::Key(false)]].concat();
+    assert!(finals(&mut engine, late, true).is_empty());
+    assert_eq!(finished.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn held_key_ignores_a_pause_inside_the_command() {
+    let (mut engine, _) = fake();
+    let mut audio = speech();
+    let at = onset(&audio) + 20;
+    audio.splice(at..at, quiet(PAUSE * 3));
+    let out = finals(
+        &mut engine,
+        [vec![Input::Key(true)], audio, vec![Input::Key(false)]].concat(),
+        true,
+    );
+    assert_eq!(out.len(), 1, "one hold is one utterance");
+}
+
+/// One unbroken utterance of `frames` voiced frames, longer than the decoder queue.
+fn long_utterance(frames: usize) -> Vec<Input> {
+    let audio = speech();
+    let start = onset(&audio);
+    let mut gate = Gate::default();
+    let end = audio
+        .iter()
+        .position(
+            |input| matches!(input, Input::Frame(f) if gate.push(*f) == Some(Event::EndOfSpeech)),
+        )
+        .unwrap()
+        - PAUSE;
+    audio[start..=end]
+        .iter()
+        .cycle()
+        .take(frames)
+        .cloned()
+        .collect()
+}
+
+/// Withhold the decoder until the producer has filled the queue, then keep producing.
+fn stalled(
+    first: Vec<Input>,
+    rest: Vec<Input>,
+    produced: &AtomicBool,
+) -> impl Iterator<Item = Result<Input>> {
+    first.into_iter().map(Ok).chain(
+        std::iter::once_with(|| {
+            produced.store(true, Ordering::SeqCst);
+            thread::sleep(Duration::from_millis(200));
+        })
+        .flat_map(move |_| rest.clone().into_iter().map(Ok)),
+    )
+}
+
+fn wait_for(produced: &AtomicBool) {
+    while !produced.load(Ordering::SeqCst) {
+        thread::sleep(Duration::from_millis(1));
+    }
+}
+
+#[test]
+fn queue_overflow_tells_the_decoder_frames_were_lost() {
+    let produced = AtomicBool::new(false);
+    let inputs = stalled(long_utterance(400), quiet(PAUSE + 2), &produced);
+    let mut gaps = Vec::new();
+    pipeline(inputs, Mode::Live, false, |rx| {
+        wait_for(&produced);
+        gaps.extend(rx.into_iter().flatten().map(|p| p.gap));
+        Ok(())
+    })
+    .unwrap();
+    assert!(
+        gaps.contains(&true),
+        "decoder must learn that frames were lost"
+    );
+}
+
+#[test]
+fn overflow_spoils_one_command_and_listening_goes_on() {
+    // A slow decoder used to end the session; now only the overrun command is lost.
+    let produced = AtomicBool::new(false);
+    let rest = [quiet(PAUSE + 2), utterance(false, false)].concat();
+    let inputs = stalled(long_utterance(400), rest, &produced);
+    let (mut engine, finished) = fake();
+    let mut out = Vec::new();
+    pipeline(inputs, Mode::Live, false, |rx| {
+        wait_for(&produced);
+        engine.decode(rx, false, |f| {
+            out.push(f);
+            Ok(())
+        })
+    })
+    .unwrap();
+    assert_eq!(out.len(), 2);
+    assert!(out[0].incomplete && out[0].text.is_empty());
+    assert!(!out[1].incomplete && out[1].text == "scroll down");
+    assert_eq!(finished.load(Ordering::SeqCst), 1);
+}
+
+const CLIPS: [&[u8]; 12] = [
+    include_bytes!("../tests/fixtures/en0.wav"),
+    include_bytes!("../tests/fixtures/en1.wav"),
+    include_bytes!("../tests/fixtures/en2.wav"),
+    include_bytes!("../tests/fixtures/en3.wav"),
+    include_bytes!("../tests/fixtures/en4.wav"),
+    include_bytes!("../tests/fixtures/en5.wav"),
+    include_bytes!("../tests/fixtures/ar0.wav"),
+    include_bytes!("../tests/fixtures/ar1.wav"),
+    include_bytes!("../tests/fixtures/ar2.wav"),
+    include_bytes!("../tests/fixtures/ar3.wav"),
+    include_bytes!("../tests/fixtures/ar4.wav"),
+    include_bytes!("../tests/fixtures/ar5.wav"),
+];
+
+fn with_vad(engine: &mut Recognizer) -> Arc<std::sync::Mutex<Vec<Event>>> {
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let sink = seen.clone();
+    engine.on_vad(move |event| sink.lock().unwrap().push(event));
+    seen
+}
+
+#[test]
+fn recorded_speech_is_bracketed_by_onset_and_end() {
+    for (i, wav) in CLIPS.iter().enumerate() {
+        for push_to_talk in [false, true] {
+            let (mut engine, _) = fake();
+            let seen = with_vad(&mut engine);
+            let mut inputs: Vec<_> = wav_frames(*wav).unwrap().map(Result::unwrap).collect();
+            if push_to_talk {
+                inputs.insert(0, Input::Key(true));
+                inputs.push(Input::Key(false));
+            } else {
+                inputs.extend(quiet(PAUSE + 2));
+            }
+            let out = finals(&mut engine, inputs, push_to_talk);
+            assert_eq!(out.len(), 1, "clip {i} push_to_talk={push_to_talk}");
+            assert_eq!(
+                *seen.lock().unwrap(),
+                [Event::Onset, Event::EndOfSpeech],
+                "clip {i} push_to_talk={push_to_talk}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_minute_of_silence_makes_no_request() {
+    // 60 s is 3750 frames. A quiet room (white noise near -48 dBFS) must not wake the gate.
+    // Louder broadband noise can: Earshot has no noise guarantee, so that is a stated limit.
+    let mut seed = 12345u32;
+    let mut noise = || {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        ((seed >> 8) as f32 / (1u32 << 24) as f32 - 0.5) * 0.008
+    };
+    for push_to_talk in [false, true] {
+        for loud in [false, true] {
+            let mut inputs: Vec<_> = (0..3750)
+                .map(|_| Input::Frame(std::array::from_fn(|_| if loud { noise() } else { 0. })))
+                .collect();
+            if push_to_talk {
+                inputs.insert(0, Input::Key(true));
+                inputs.push(Input::Key(false));
+            }
+            let (mut engine, finished) = fake();
+            let seen = with_vad(&mut engine);
+            assert!(finals(&mut engine, inputs, push_to_talk).is_empty());
+            // No onset means no packet ever reached the decoder.
+            assert!(seen.lock().unwrap().is_empty());
+            assert_eq!(finished.load(Ordering::SeqCst), 0);
+        }
+    }
+}
+
+#[test]
+fn paced_tail_includes_the_silence_gate() {
+    // The reference gate is 21 quiet frames of 16 ms; a final cannot land sooner.
+    let (mut engine, _) = fake();
+    let mut tails = Vec::new();
+    engine
+        .replay_from(SPEECH, |result| {
+            tails.push(result.speech_end.elapsed());
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(tails.len(), 1);
+    assert!(tails[0] >= Duration::from_millis(336), "{:?}", tails[0]);
+}
+
+#[test]
+fn text_too_slow_for_its_audio_is_not_confident_but_is_kept_for_display() {
+    let (mut engine, _) = fake();
+    let slow = [long_utterance(400), quiet(PAUSE + 2)].concat();
+    let out = finals(&mut engine, slow, false);
+    // "scroll down" over six seconds of speech: shown as heard, never acted on.
+    assert!(out.len() == 1 && !out[0].confident && out[0].text == "scroll down");
+    let (mut engine, _) = fake();
+    let out = finals(&mut engine, utterance(false, false), false);
+    assert!(out[0].confident, "a normal command must pass");
+}

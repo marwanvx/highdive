@@ -68,6 +68,7 @@ pub struct Moonshine {
 pub(crate) struct Stream<'a> {
     engine: &'a Moonshine,
     id: i32,
+    stopped: bool,
 }
 
 fn english_model(name: &str) -> Result<u32> {
@@ -98,13 +99,16 @@ pub(crate) fn paths(arabic: bool, name: &str) -> Result<(PathBuf, PathBuf, u32)>
         .unwrap_or_else(|| {
             home.join(".local/share/highdive/moonshine/moonshine_voice/libmoonshine.so")
         });
+    let models = crate::models::root()?;
     if arabic {
-        return Ok((lib, home.join(".cache/moonshine_voice/download.moonshine.ai/model/tiny-streaming-ar/quantized_26_08_24"), TINY_STREAMING));
+        return Ok((
+            lib,
+            models.join("tiny-streaming-ar/quantized_26_08_24"),
+            TINY_STREAMING,
+        ));
     }
     let arch = english_model(name)?;
-    let model = home.join(format!(
-        ".cache/moonshine_voice/download.moonshine.ai/model/{name}-streaming-en/quantized_26_11_02"
-    ));
+    let model = models.join(format!("{name}-streaming-en/quantized_26_11_02"));
     Ok((lib, model, arch))
 }
 
@@ -170,7 +174,11 @@ impl Moonshine {
         let id = self
             .api
             .check(unsafe { (self.api.create)(self.handle, 0) })?;
-        let stream = Stream { engine: self, id };
+        let stream = Stream {
+            engine: self,
+            id,
+            stopped: false,
+        };
         self.api
             .check(unsafe { (self.api.start)(self.handle, id) })?;
         Ok(stream)
@@ -221,6 +229,7 @@ impl Stream<'_> {
     fn final_text(&mut self) -> Result<String> {
         let Moonshine { api, handle } = self.engine;
         api.check(unsafe { (api.stop)(*handle, self.id) })?;
+        self.stopped = true;
         // Copy borrowed strings before freeing or mutating the stream.
         unsafe { text_of(self.decode(FORCE_UPDATE)?.as_ref()) }
     }
@@ -242,6 +251,10 @@ unsafe fn text_of(result: Option<&Transcript>) -> Result<String> {
 impl Drop for Stream<'_> {
     fn drop(&mut self) {
         unsafe {
+            // A discarded utterance never reached final_text.
+            if !self.stopped {
+                (self.engine.api.stop)(self.engine.handle, self.id);
+            }
             (self.engine.api.free)(self.engine.handle, self.id);
         }
     }

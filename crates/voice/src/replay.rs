@@ -25,6 +25,8 @@ fn english_commands() {
         let results = engine.transcribe(path).unwrap();
         assert_eq!(results.len(), 1, "en{i}");
         let gated = &results[0];
+        // Clean speech must never be mistaken for a garble.
+        assert!(gated.confident && !gated.incomplete, "en{i}");
 
         // Measure the full WAV separately because the gate can close before EOF.
         let audio = hound::WavReader::open(path)
@@ -132,11 +134,14 @@ fn live_gate_runs_ahead_of_stalled_decoder() {
         .collect::<Vec<_>>();
     let frames = audio.as_chunks::<{ super::FRAME_SIZE }>().0;
     let (done, wait) = mpsc::channel();
-    let input = frames.iter().map(|f| Ok(*f)).chain(std::iter::from_fn(|| {
-        done.send(()).unwrap();
-        None
-    }));
-    super::pipeline(input, super::Mode::Live, move |rx| {
+    let input = frames
+        .iter()
+        .map(|f| Ok(super::Input::Frame(*f)))
+        .chain(std::iter::from_fn(|| {
+            done.send(()).unwrap();
+            None
+        }));
+    super::pipeline(input, super::Mode::Live, false, move |rx| {
         wait.recv_timeout(Duration::from_secs(3))?;
         // Returning at the first pause can disconnect the producer before it sends EOF.
         let mut saw_pause = false;
@@ -147,23 +152,6 @@ fn live_gate_runs_ahead_of_stalled_decoder() {
         Ok(())
     })
     .unwrap();
-
-    let (guard, dropped) = mpsc::channel::<()>();
-    let input = frames.iter().cycle().take(frames.len() * 3).map(move |f| {
-        let _keep_alive = &guard;
-        Ok(*f)
-    });
-    let err = super::pipeline(input, super::Mode::Live, move |rx| {
-        // The iterator must drop on overflow even if the decoder never reads.
-        assert_eq!(
-            dropped.recv_timeout(Duration::from_secs(3)),
-            Err(mpsc::RecvTimeoutError::Disconnected)
-        );
-        assert!(rx.into_iter().all(|packet| packet.is_some()));
-        Ok(())
-    })
-    .unwrap_err();
-    assert_eq!(err.to_string(), "voice decoder overloaded");
 }
 
 #[test]
@@ -173,16 +161,23 @@ fn paced_endpoint_excludes_silence_even_when_producer_is_late() {
     let mut gate = super::Gate::default();
     let end = super::wav_frames(wav)
         .unwrap()
-        .position(|frame| gate.push(frame.unwrap()) == Some(super::Event::EndOfSpeech))
+        .position(|input| {
+            matches!(input.unwrap(), super::Input::Frame(f) if gate.push(f) == Some(super::Event::EndOfSpeech))
+        })
         .unwrap();
     let start = Instant::now() - Duration::from_secs(10);
     let mut endpoints = Vec::new();
-    super::produce(super::wav_frames(wav).unwrap(), Some(start), |packet| {
-        if packet.quiet == super::PAUSE {
-            endpoints.push(packet.speech_end);
-        }
-        Ok(())
-    })
+    super::produce(
+        super::wav_frames(wav).unwrap(),
+        Some(start),
+        false,
+        |packet| {
+            if packet.quiet == super::PAUSE {
+                endpoints.push(packet.speech_end);
+            }
+            Ok(())
+        },
+    )
     .unwrap();
     assert_eq!(
         endpoints,
@@ -222,6 +217,7 @@ fn bilingual_commands() {
                     .unwrap();
                 assert_eq!(results.len(), 1, "{prefix}{i}");
                 eprintln!("{language}/{prefix}{i} {}", results[0].text);
+                assert!(results[0].confident, "{language}/{prefix}{i}");
                 let got = super::normalize(&results[0].text);
                 score += usize::from(got == *want);
             }
@@ -351,6 +347,7 @@ fn overdue_audio_reaches_one_final_without_partial_work() {
     }
     let mut engine = Recognizer {
         primary: Box::new(Mock(0)),
+        vad: None,
         alternate: None,
         prefer_arabic: false,
         decode_cost: Some(std::time::Duration::ZERO),
@@ -363,6 +360,8 @@ fn overdue_audio_reaches_one_final_without_partial_work() {
             speech_end: end,
             frame: [n as f32; super::FRAME_SIZE],
             quiet: n.saturating_sub(63),
+            gap: false,
+            voiced: false,
         }))
         .unwrap();
     }
@@ -399,6 +398,7 @@ fn partial_text_reaches_the_listener_before_the_final() {
     let log = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let mut engine = Recognizer {
         primary: Box::new(Mock),
+        vad: None,
         alternate: None,
         prefer_arabic: false,
         decode_cost: None,
@@ -414,6 +414,8 @@ fn partial_text_reaches_the_listener_before_the_final() {
             speech_end: end,
             frame,
             quiet,
+            gap: false,
+            voiced: false,
         }))
         .unwrap();
     }

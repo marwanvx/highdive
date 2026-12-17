@@ -47,6 +47,9 @@ call. `elements` lists the focused window's controls by number; `click`, `move`,
 | cpal | 0.18.2 | Capture default microphone audio | PipeWire directly |
 | earshot | 2.0.0 | Detect speech boundaries on 16 kHz frames | WebRTC VAD |
 | hound | 3.5.1 | Read PCM WAV fixtures | wav_io |
+| ureq | 3.6.0 | Blocking HTTPS download of model files with Range resume (no gzip, so offsets stay byte-exact) | reqwest, curl subprocess |
+| rustls | 0.23.49 | TLS for ureq with the ring provider, avoiding aws-lc-rs and its C++ build | native-tls, aws-lc-rs |
+| sha2 | 0.11.3 | Check each downloaded model file against its pinned SHA-256 | Hand-written hash |
 | libloading | 0.9.1 | Resolve the local Moonshine C ABI on demand | Link at build time |
 | Moonshine Voice | 0.1.6 (ABI 30000) | Local streaming English and Arabic transcription | whisper.cpp |
 | whisper.cpp (optional) | 1.8.2 | Local whisper-cli using libwhisper, in-memory WAV pipe | Moonshine streaming |
@@ -64,6 +67,8 @@ call. `elements` lists the focused window's controls by number; `click`, `move`,
 ```toml
 language = "auto" # en, ar or auto
 voice_model = "medium" # tiny, small, medium or whisper
+voice_activation = "push-to-talk" # or hands-free
+talk_hotkey = "Ctrl+Alt+Space" # non-empty, push-to-talk only
 engine = "codex" # non-empty
 codex_consent = false # true lets highdive drive your signed-in Codex; nothing goes to it before
 codex_path = "" # empty: PATH, ~/.local/bin, ~/.nvm/versions/node/*/bin, /usr/local/bin
@@ -113,7 +118,9 @@ stopped a task and 1 when none was running, which is how a desktop shortcut can 
 The UI sends `{"command":"subscribe"}` and gets the running reply followed by
 live events. A voice producer opens `{"command":"listen"}` on a separate socket,
 then sends one line like `{"event":"heard","text":"Scroll down.","done":true}`
-after routing each final. Success requires portal acknowledgement. The daemon
+after routing each final. When nothing may act, it sends `{"event":"retry","text":""}`
+instead (empty text: audio was lost mid-command; otherwise the text that was heard)
+and the bar asks the user to say it again. Success requires portal acknowledgement. The daemon
 forwards results to current subscribers only, sends `{"event":"listening"}`
 while a session is active (including to new subscribers), and emits
 `{"event":"idle"}` on the last producer disconnect. Streams can wait indefinitely
@@ -178,8 +185,8 @@ Stop works while the agent is planning, waiting for a model or acting, and never
 |---|---|---|
 | Spoken stop, cancel, pause | `commands::reflex` matches the whole normalised utterance (English, MSA and Egyptian; the fixed lists are in `core/src/commands.rs`) on the final and on every partial the recognizer shows, then `{"command":"stop"}`; the text never goes to an engine | `cli/src/router.rs`, `Recognizer::on_partial` |
 | Stop button | The bar's `BarControls` window (the bar itself lets clicks through, so the button is its own small window beside it, shown while the agent works) calls `highdive_core::stop()` on a thread of its own | `crates/ui` |
-| Escape twice | `double_escape_ms` (600, 0 = off): XInput2 raw key press events on the root window, so nothing is grabbed and the app still gets both; a press from the XTEST device (our own injection) is ignored, so the agent pressing Escape twice cannot stop itself. On X11 only; GNOME Wayland shows a client no physical key events, so the Shell extension reports each fresh Escape press (below) and the same rule runs on it. Another Wayland desktop, or an extension older than version 3, gets a printed notice and keeps the button, the spoken stop and `highdive stop` | `desktop/src/keys.rs`, `agent/src/live.rs`, `agent/src/portal.rs` |
-| Start shortcut again | The push-to-talk key's edges go through `highdive_core::start_key::start_key` before the recognizer: a press while a task runs is `stop` and is swallowed with its release, otherwise it starts listening as before (no daemon counts as idle). The push-to-talk code is PR 24 (`desktop::hotkey::push_to_talk`); wrapping its receiver is its one-line hook. Until then `highdive stop`, bound by the desktop to the start shortcut, does the same: exit 0 when a task was stopped, 1 when idle | `core/src/start_key.rs`, `cli/src/main.rs` |
+| Escape twice | `double_escape_ms` (600, 0 = off): XInput2 raw key press events on the root window, so nothing is grabbed and the app still gets both; a press from the XTEST device (our own injection) is ignored, so the agent pressing Escape twice cannot stop itself. On X11 only; GNOME Wayland shows a client no physical key events, so the Shell extension reports each fresh Escape press (below) and the same rule runs on it, minus the agent's own recorded Escapes. Another Wayland desktop, or an extension older than version 3, gets a printed notice and keeps the button, the spoken stop and `highdive stop` | `desktop/src/keys.rs`, `agent/src/live.rs`, `agent/src/portal.rs` |
+| Start shortcut again | The push-to-talk key's edges go through `highdive_core::start_key::start_key` before the recognizer: a press while a task runs is `stop` and is swallowed with its release, otherwise it starts listening as before (no daemon counts as idle). `talk_keys` wraps the receiver of `desktop::hotkey::push_to_talk`. Hands-free has no key; `highdive stop`, bound by the desktop to any shortcut, does the same: exit 0 when a task was stopped, 1 when idle | `core/src/start_key.rs`, `cli/src/main.rs` |
 | Stop hotkey | The same `highdive stop` bound to the `stop_hotkey` key; the daemon does not register global shortcuts itself yet (no portal/Shell hotkey code exists) | |
 
 A stop belongs to every request queued when it arrives, not only the running one: each request takes `Supervisor::stops()` when the daemon queues it, and
@@ -245,8 +252,40 @@ override takes precedence over the configured Moonshine size. All three
 settings use Tiny for Arabic. The models use the eight files from the corresponding Moonshine model directory
 (adapter, cross_kv, decoder_kv, encoder, frontend.model and frontend.weights
 in ORT format, streaming_config.json and tokenizer.bin).
-No model downloads happen at runtime. The English replay test skips if
-the library or model is absent.
+The daemon and the recognizer never download anything. `highdive setup voice download
+tiny|medium|ar` fetches the eight files of one model into that cache from
+`https://download.moonshine.ai/model/<dir>/<quantization>/<file>`. Each file goes to
+`<file>.part`, resumes with an HTTP `Range` request after any dropped connection (a
+server that ignores Range restarts the file, never appends at a wrong offset), is
+read at most to its pinned size, and is renamed into place only if its SHA-256
+matches `crates/voice/src/models.sha256`. A mismatch deletes the partial file. Three
+attempts without progress stop the download. The pins were hashed from the copies
+installed on the reference machine; no download was run against the real server, so
+its URL layout (the same as the cache layout) is unverified. Small has no pins and
+cannot be downloaded. The resume tests use a local server that cuts the connection
+mid-file. A stalled read times out after 30 s. The English replay test skips if the
+library or model is absent.
+
+Low confidence: Moonshine's C API returns no token probabilities, so `Final.confident`
+is a plausibility check on the transcript (`crates/voice/src/confidence.rs`): at least
+250 ms of gated speech, 2 to 40 letters per second of speech, no word making up more
+than half of four or more, and under one character in five outside letters, digits
+and basic punctuation. A final that fails it is sent as `retry` with the heard text
+("Heard: … say it again") and nothing acts, even if the text is an exact command.
+The check does not catch a fluent hallucination. Reversed "scroll down" over noise
+decoded as "I'm gonna go." with the tiny model and passed. Only an exact command
+match stopped it, so a future planner path needs a real confidence signal before it
+may act on free text.
+
+`highdive setup voice` is the first-run benchmark. It replays the six English clips
+at microphone speed through every installed English model (one unmeasured warm-up
+clip first), then recommends the most accurate model whose p90 from speech end to
+final text, including the 336 ms gate, stays within `MODEL_TAIL_P90_MS` (1000 ms,
+`crates/bench/src/budgets.rs`); ties go to the larger model, and if none fits the
+fastest wins. It only advises: `voice_model` in the config is never written, and
+tiny, small, medium or whisper stay selectable. Run it on an idle machine. On the
+i7-2600 with another build running (load average 5) tiny scored 6/6 at p90 about
+500 ms and medium 6/6 at about 1400 ms, so tiny was recommended.
 
 `highdive debug listen` prints each final utterance. `highdive debug transcribe <wav>`
 replays mono 16 kHz PCM16 through the same gate. Final decode timing starts
@@ -263,9 +302,34 @@ still overflow the live queue if another command follows immediately.
 
 Earshot forwards gated frames and up to 16 frames of onset history to a
 scoped decoder thread. Live input uses nonblocking sends to a 128-frame queue
-(2.048 s). Overflow stops listening with an error and drops the unfinished
-utterance. Offline WAV replay can wait for capacity. Only a clean EOF or a
-complete pause commits a final. Moonshine can update every 64 voiced
+(2.048 s). Offline WAV replay can wait for capacity. Only a clean EOF, a
+complete pause or a key release commits a final.
+
+`Recognizer::on_vad` reports each utterance's onset and end (key release in
+push-to-talk) from the decoding thread. Silence, including a minute of it, produces
+no event and no request; the unit tests cover all 12 fixture clips and quiet noise.
+Louder broadband noise can open Earshot's gate.
+
+Push-to-talk is the default (`voice_activation`). The microphone is read all the
+time but frames outside a key hold are discarded before the gate, so playback and
+background speech never open an utterance. One hold is one utterance: a pause
+inside it does not split the command, and release finalizes at once. The key comes
+from the XDG GlobalShortcuts portal (`crates/desktop/src/hotkey.rs`, GNOME 48+
+and KDE), behind the `Hotkey` adapter trait, which reports press and release.
+GNOME 50.1 serves the portal (version 1). A live bind asks the owner for a new
+permission, so tests drive the same code with a fake adapter and nothing binds a
+shortcut automatically. If the desktop refuses the shortcut, `debug listen` fails
+with a hint to set `voice_activation = "hands-free"`. Hands-free listens
+continuously through the gate. It is opt-in by config. It does not reject
+playback or background voices, so use it with headphones.
+
+Lost audio spoils the utterance in flight: a frame dropped on a full microphone
+queue, an xrun, a default-device switch (cpal `DeviceChanged`) or a decoder queue
+overflow places a gap marker in the stream. The decoder then discards all partials,
+never decodes the utterance and emits a final with `incomplete = true` and no text.
+The CLI routes it to `retry` and nothing acts. Listening continues. A gap between
+utterances costs only the onset history. A lost device (`DeviceNotAvailable`)
+still stops listening with an error. Moonshine can update every 64 voiced
 frames and at 4, 12 and 20 quiet frames. Paced and live recognition measure
 the first final before attempting speculative updates. Skip a partial when
 a frame is late by 16 ms or twice the estimated decode time would exceed
@@ -480,8 +544,10 @@ that claims the name before the daemon starts would receive geometry (no titles 
 and no other key, text or timing leaves the Shell. The signal has no arguments and goes to the owner of the Highdive name only, like `Changed`.
 The daemon (`Shell::escapes`) checks `Version` first, receives it from `org.gnome.Shell` only (a signal from another peer is not matched) and runs
 `keys::watch_presses` (the same two-in-`double_escape_ms` rule as X11); the watcher lives and dies with the portal desktop. A new extension version
-loads only after a re-login. An Escape injected through the Shell's remote-desktop virtual devices is not marked synthetic as far as we know, so the agent
-pressing Escape twice quickly can stop itself here (the X11 path excludes it); a stop is the safe side, and it is untested on a live Shell.
+loads only after a re-login. An Escape injected through the Shell's remote-desktop virtual devices is not marked synthetic as far as we know, so the EIS input records
+the time of every Escape it presses (`keys::Injected`) and the watcher lets each recorded injection explain one report within 300 ms: the agent
+pressing Escape twice cannot stop itself here either. A real Escape inside that window after the agent's own is read as the agent's (the one
+known gap); it is untested on a live Shell.
 
 Install and enable (once, owner's session; GNOME on Wayland finds new extensions only after re-login):
 

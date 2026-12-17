@@ -28,9 +28,16 @@ pub trait Tree: Adapter {
     fn snapshot(&mut self) -> impl Future<Output = io::Result<Self::Snapshot>> + Send;
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Edge {
+    Pressed,
+    Released,
+}
+
 pub trait Hotkey: Adapter {
     fn register(&mut self, shortcut: &str) -> impl Future<Output = io::Result<()>> + Send;
-    fn wait(&mut self) -> impl Future<Output = io::Result<()>> + Send;
+    /// Push-to-talk needs both edges, so a held key is distinguishable from a tap.
+    fn wait(&mut self) -> impl Future<Output = io::Result<Edge>> + Send;
 }
 
 pub use highdive_core::action::{Button, InputEvent};
