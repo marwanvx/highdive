@@ -252,7 +252,7 @@ Window {
                         width: 380
                         label: qsTr("Endpoint address")
                         placeholder: qsTr("https://openrouter.ai/api/v1")
-                        onAccepted: if (text !== page.config.base_url) page.apply({ base_url: text })
+                        onAccepted: if (text.trim() !== page.config.base_url) page.apply({ base_url: text.trim() })
                     }
                     Row {
                         spacing: 8
@@ -312,7 +312,7 @@ Window {
                         label: qsTr("Model")
                         placeholder: qsTr("Search, or type a model id (empty: the default)")
                         onTextChanged: page.fillModels()
-                        onAccepted: if (text !== page.config.model) page.apply({ model: text })
+                        onAccepted: if (text.trim() !== page.config.model) page.apply({ model: text.trim() })
                     }
                     ListView {
                         id: modelList
