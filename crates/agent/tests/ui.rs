@@ -169,9 +169,21 @@ impl Ui {
 /// Height of the desktop panel the tests pretend to have: the bar must sit below it.
 const PANEL: u32 = 32;
 
+/// A connection to the X server. Xvfb now and then resets one that arrives while it is busy with a
+/// bar that was just killed (seen on CI and here), so a reset is tried again.
+fn x_connect() -> (RustConnection, usize) {
+    for _ in 0..9 {
+        if let Ok(connected) = x11rb::connect(None) {
+            return connected;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    x11rb::connect(None).unwrap()
+}
+
 /// What a desktop's panel does: say where windows may go (_NET_WORKAREA), as Qt reads it for the bar.
 fn set_work_area(top: u32) {
-    let (c, screen) = x11rb::connect(None).unwrap();
+    let (c, screen) = x_connect();
     let s = &c.setup().roots[screen];
     let (root, w, h) = (
         s.root,
@@ -201,7 +213,7 @@ fn set_work_area(top: u32) {
 }
 
 fn connect() -> (RustConnection, Window, u16, u16) {
-    let (c, screen) = x11rb::connect(None).unwrap();
+    let (c, screen) = x_connect();
     let s = &c.setup().roots[screen];
     let (root, w, h) = (s.root, s.width_in_pixels, s.height_in_pixels);
     (c, root, w, h)
