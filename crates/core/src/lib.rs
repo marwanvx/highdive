@@ -10,8 +10,9 @@ pub use daemon::{run, run_in};
 mod doctor;
 #[cfg(target_os = "linux")]
 pub use config::{
-    Diagnostics, VoiceSettings, change_subtitle_style, codex_consent, daily_spend_cap_cents,
-    double_escape, engine_name, subtitle_style, teach_me, voice_settings,
+    Diagnostics, POINTER_SPEEDS, Speed, VoiceSettings, change_settings, change_subtitle_style,
+    codex_consent, daily_spend_cap_cents, double_escape, engine_name, pointer_glide, settings_json,
+    speed, subtitle_style, teach_me, tiers, voice_settings,
 };
 #[cfg(target_os = "linux")]
 pub use doctor::doctor;
@@ -20,13 +21,15 @@ pub mod engine;
 pub mod timeline;
 #[cfg(target_os = "linux")]
 pub use control::{
-    Said, VoiceEvent, VoiceSession, answer, answer_at, ask, ask_at, halt_at, pause, publish, say,
-    say_at, stop, subscribe, timing,
+    Page, Said, VoiceEvent, VoiceSession, answer, answer_at, ask, ask_at, halt_at, open, pause,
+    publish, say, say_at, stop, subscribe, timing,
 };
 pub mod action;
 pub mod commands;
 pub mod overlay;
 pub mod risk;
+#[cfg(target_os = "linux")]
+pub mod secret;
 #[cfg(target_os = "linux")]
 pub mod start_key;
 pub mod subtitle;

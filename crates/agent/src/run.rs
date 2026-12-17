@@ -68,6 +68,8 @@ const SETTLE: Duration = Duration::from_millis(800);
 const CHECK_POLL: Duration = Duration::from_millis(20);
 /// Half the side of the box ignored around a point the pointer moved to (the cursor is in frames).
 const CURSOR: f64 = 24.;
+/// One step of a pointer glide: about a display frame.
+const GLIDE_STEP_MS: u128 = 16;
 
 /// How far from its tip an arrow starts.
 const ARROW: i32 = 90;
@@ -160,6 +162,10 @@ pub struct Tools<D> {
     teach_me: bool,
     /// Something of ours is on the overlay, to take down at the next action.
     drawn: bool,
+    /// How long a pointer move takes to travel (config `pointer_speed`); zero jumps.
+    glide: Duration,
+    /// Where the last move left the pointer, the start of the next glide.
+    pointer: Option<(f64, f64)>,
 }
 
 impl<D: Desktop> Tools<D> {
@@ -177,6 +183,8 @@ impl<D: Desktop> Tools<D> {
             style: Box::new(highdive_core::change_subtitle_style),
             teach_me: false,
             drawn: false,
+            glide: Duration::ZERO,
+            pointer: None,
         }
     }
 
@@ -192,6 +200,11 @@ impl<D: Desktop> Tools<D> {
     /// Switch teach-me mode (config `teach_me`), read by the daemon before each task.
     pub fn set_teach_me(&mut self, on: bool) {
         self.teach_me = on;
+    }
+
+    /// How long a pointer move takes (config `pointer_speed`), read by the daemon before each task.
+    pub fn set_glide(&mut self, glide: Duration) {
+        self.glide = glide;
     }
 
     /// Take the drawing down: when the agent acts, or the task is stopped or paused. Always allowed.
@@ -609,13 +622,46 @@ impl<D: Desktop> Tools<D> {
             }
             _ => return Err("give either at or element".into()),
         };
+        self.glide_to(spot).await?;
         let event = InputEvent::Move {
             x: spot.0,
             y: spot.1,
         };
         self.input_on(Target::Pointer, event, Some(spot), on.clone())
             .await?;
+        self.pointer = Some(spot);
         Ok((spot, on))
+    }
+
+    /// The path to a target, as moves the user can watch: an eased line over the configured time,
+    /// ending just short of the target (the move onto it follows, with its full context). Each
+    /// step goes through the executor, so a stop ends the glide at the next step.
+    // shortcut: the first move of a daemon has no known start and jumps; a backend that can read the cursor would fix that.
+    async fn glide_to(&mut self, spot: (f64, f64)) -> Result<(), String> {
+        let Some(from) = self.pointer.filter(|_| !self.glide.is_zero()) else {
+            return Ok(());
+        };
+        let distance = (spot.0 - from.0).hypot(spot.1 - from.1);
+        let steps = (self.glide.as_millis() / GLIDE_STEP_MS) as u32;
+        if distance < 8. || steps < 2 {
+            return Ok(());
+        }
+        for i in 1..steps {
+            let t = f64::from(i) / f64::from(steps);
+            let eased = t * t * (3. - 2. * t);
+            let event = InputEvent::Move {
+                x: from.0 + (spot.0 - from.0) * eased,
+                y: from.1 + (spot.1 - from.1) * eased,
+            };
+            let authorized =
+                self.gate(Target::Pointer, Effect::Input(event), Context::default())?;
+            self.desktop
+                .dispatch(authorized)
+                .await
+                .map_err(|e| e.to_string())?;
+            tokio::time::sleep(self.glide / steps).await;
+        }
+        Ok(())
     }
 
     fn chord(&mut self, keys: &[String]) -> Result<Vec<u32>, String> {
@@ -818,6 +864,7 @@ impl<D: Desktop> Tools<D> {
                 let before = self.baseline().await;
                 self.input(Target::Pointer, InputEvent::Drag { x, y }, None)
                     .await?;
+                self.pointer = Some((x, y));
                 // The cursor itself moved from one end to the other.
                 let near = |p: Point| Region {
                     x: p.x - CURSOR,

@@ -42,7 +42,7 @@ call. `elements` lists the focused window's controls by number; `click`, `move`,
 | PipeWire (Linux) | 1.6.2 locally, ≥0.3.65 | Portal video transport | GStreamer |
 | libclang (build) | 21 locally | Generate SPA and PipeWire bindings | Pre-generated bindings |
 | Xvfb + libX11 (manual test) | 21.1.22 + 1.8.13 | Read a throwaway colour window without a desktop grant | Headless compositor |
-| zbus | 6.6.0 | Check AT-SPI terminal focus without reading text; walk AT-SPI for the element map; call the Shell extension and MPRIS players (the `atspi` crate pins zbus 5 on async-io, a second D-Bus stack) | atspi 0.30 |
+| zbus | 6.6.0 | Check AT-SPI terminal focus without reading text; walk AT-SPI for the element map; call the Shell extension and MPRIS players (the `atspi` crate pins zbus 5 on async-io, a second D-Bus stack); keep API keys in the desktop's Secret Service (`core/src/secret.rs`, the plain session algorithm, about 100 lines) | atspi 0.30; oo7 or secret-service for the keyring (each brings its own crypto and async stacks to encrypt a hop that stays on the user's own session bus) |
 | Node.js (manual test only) | 24.21.0 | Read Chrome scroll offsets through DevTools with built-in WebSocket | Playwright |
 | PyGObject + GTK (manual test only) | 3.56.2 + 4.22.4 | Observe Wayland wheel events and actual page movement | Manual browser check |
 | cpal | 0.18.2 | Capture default microphone audio | PipeWire directly |
@@ -76,6 +76,8 @@ codex_consent = false # true lets highdive drive your signed-in Codex; nothing g
 codex_path = "" # empty: PATH, ~/.local/bin, ~/.nvm/versions/node/*/bin, /usr/local/bin
 stop_hotkey = "Ctrl+Alt+Esc" # non-empty
 diagnostics = false
+speed = "faster" # faster or smarter: Codex reasoning effort low or high per turn
+pointer_speed = "instant" # instant, fast (200 ms), normal (600 ms) or slow (1.5 s): how the pointer travels to a target
 daily_spend_cap_usd = 0 # integer US cents, minimum 0
 double_escape_ms = 600 # two Escape presses this close stop the agent; 0 turns it off
 ```
@@ -178,13 +180,37 @@ which sends `{"command":"say","text":"..."}` on a connection of its own, on a th
 spoken utterance (`VoiceBus::route`): stop, cancel and pause halt (reply `{"acting":bool}`), a whole-text yes or no answers the prompt that is open (`{"answered":bool}`), blank text is
 refused, anything else is a request like `ask` (same worker, same engine session, so a typed request continues the spoken conversation) whose `TaskEvent` lines end with `end`.
 The bar sees the task on its subscription, so the `say` client (`highdive_core::say`) ignores them. The scroll, volume and media reflexes run in the voice process on a
-transcript, so typed they go to the agent, which has the same tools. There is no shortcut that opens the box from idle: the bar (and so the button) is hidden then.
+transcript, so typed they go to the agent, which has the same tools. From idle the box opens by `{"command":"open","page":"text"}`: the bar comes up with it.
 
 An answer allows one action once: the daemon takes the prompt out of its registry when it is answered, so a second click, a repeated
 "yes" or an answer carrying an earlier id returns `{"answered":false}` and changes nothing, and the worker ignores any answer whose id is
 not the one it is waiting on. The prompt closes (`{"event":"approval","id":0}`, buttons gone) when anything else follows it: the answer,
 60 s of silence (a no), a stop or pause, or the end of the task. The executor still checks its own approval (`Executor::approve`, bound to
 the exact action and context), so the bar can only say yes to what was previewed.
+
+## Settings page
+
+`highdive settings`, the bar's Settings button or `{"command":"open","page":"settings"}` (the daemon tells every subscribed bar window, `{"event":"open","page":"settings"}`; the reply is `{"opened":true}`, or `false` when no bar listens, which is exit 1 of the CLI and 2 when there is no daemon) open `SettingsPage.qml`, a window of its own (the bar is hidden when idle,
+and a window under a hidden window never shows; closing it hides it, so the app does not end with the last window). The `Preferences` object (`crates/ui/src/settings.rs`) reads and writes through the core, never the file:
+`settings_json` gives every key of config.toml plus the engine's speed tiers and the subtitle palette, and `change_settings` takes `{"key": "value"}` pairs, types each value by the setting it names, checks the whole result
+as a config (unknown keys, wrong types, bad values and unreadable subtitle pairs write nothing) and saves in place with `toml_edit`, so the comments and layout of the user's file survive. A choice is saved the moment it is made. Pills, fields and buttons
+take Tab, Space and Enter, Escape closes the page. The page covers engine (Codex, or OpenAI, Claude, Gemini or an OpenAI-compatible endpoint with a key), speed tier (hidden for an endpoint that serves one model: `tiers`), sharing consent (`codex_consent`),
+pointer speed, push to talk or hands-free, language, speech model, teach-me, the daily cap in dollars (stored as cents), and the subtitle colours (the palette), size and a preview. Not on the page: a tray icon (GNOME has none and Qt's tray
+needs a module the install list does not have) and Arabic text (jarvis-ui 3.2).
+
+**Keys.** An API key goes to the desktop's Secret Service (GNOME Keyring, KWallet) through `core/src/secret.rs`, one item per provider with the attributes `application=highdive` and `provider=<name>`, and is never written to
+config.toml or logged; asking whether a key exists never reads it, and a locked keyring or a missing service is a message on the page, not a hang (5 s limit). The transport is the "plain" session algorithm: the key crosses the user's own session bus once. No
+engine uses a key yet (agent-loop 1.3), so the page stores it for them. The tests use a fake service on a private peer-to-peer bus (`core/src/secret/tests.rs`), and the UI test removes `DBUS_SESSION_BUS_ADDRESS` so nothing can reach the owner's keyring. Against
+a real keyring, on a private session bus with its own HOME and XDG directories only:
+`dbus-run-session -- sh -c 'printf pw | gnome-keyring-daemon --unlock --components=secrets & sleep 2; <core test binary> real_keyring --ignored'` (run once on this machine: store, find, delete passed).
+
+**Speed tier.** `speed` is Codex's reasoning effort for each turn (`turn/start` carries `effort`: faster is `low`, smarter is `high`), read before every request like `teach_me`, so a change applies to the next task on the same warm thread.
+Nothing measured whether the tiers differ in latency or accuracy: the bench (agent-loop 1.6) decides the defaults.
+
+**Pointer speed.** `pointer_speed` is how long `move`, `click` and `drag` (its start) take to travel: `Tools::glide_to` sends an eased line of moves every 16 ms, each through the executor like any input, so a stop ends it at the next step and teach-me
+refuses it; the move onto the target follows with its full context and the verification (cursor and window change) runs after, so the result is the same as an instant move. The first move of a daemon, and a move from an unknown spot, jump (nothing reads the cursor).
+A drag still jumps to its end. Measured on Xvfb (`cargo test -p highdive-agent --test x11 -- --ignored pointer_glides`, three runs): a 600 ms glide passed through at least 12 distinct points in a steady line, finished in 0.55 to 1.5 s, and the instant move took one jump in under 150 ms.
+Xvfb UI tests (`crates/agent/tests/ui.rs`): the page by keyboard saves a choice and keeps the comments in the file, refuses a white-on-white subtitle pair with nothing written, saves Bigger, closes on Escape; a missing keyring is shown and the key is nowhere in config.toml.
 
 ## Stop controls
 

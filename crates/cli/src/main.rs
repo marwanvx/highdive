@@ -79,6 +79,11 @@ fn main() -> ExitCode {
             }
         };
     }
+    // Opens the settings page on the running bar, for a launcher or a shell.
+    #[cfg(target_os = "linux")]
+    if env::args_os().skip(1).eq(["settings"]) {
+        return open(highdive_core::Page::Settings);
+    }
     #[cfg(target_os = "linux")]
     if env::args_os().skip(1).eq(["doctor"]) {
         return if highdive_core::doctor() & highdive_desktop::doctor::check() {
@@ -164,7 +169,7 @@ fn main() -> ExitCode {
         }
         _ => {
             let linux = if cfg!(target_os = "linux") {
-                "daemon | ask <request> | stop | timing | doctor | setup screen | debug scroll down|up | debug voice-commands [wav] | debug elements [--list] | "
+                "daemon | ask <request> | stop | settings | timing | doctor | setup screen | debug scroll down|up | debug voice-commands [wav] | debug elements [--list] | "
             } else {
                 ""
             };
@@ -179,6 +184,22 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
     ExitCode::SUCCESS
+}
+
+/// Ask the bar to open one of its windows. Exit 0: opened; 1: the bar is not running; 2: no daemon.
+#[cfg(target_os = "linux")]
+fn open(page: highdive_core::Page) -> ExitCode {
+    match highdive_core::open(page) {
+        Ok(true) => ExitCode::SUCCESS,
+        Ok(false) => {
+            eprintln!("highdive: the bar is not running (start highdive-ui)");
+            ExitCode::FAILURE
+        }
+        Err(err) => {
+            eprintln!("highdive: {err}");
+            ExitCode::from(2)
+        }
+    }
 }
 
 #[cfg(target_os = "linux")]

@@ -134,3 +134,94 @@ async fn real_click_type_drag_and_scroll_through_the_executor() {
     // Pointer, text, shortcut and scroll input is reversible; only the Enter asked.
     assert_eq!(approvals.load(std::sync::atomic::Ordering::SeqCst), 1);
 }
+
+/// Pointer positions the server reports while `go` runs, each distinct one once, with when it first showed.
+async fn watched<F: Future>(go: F) -> (F::Output, Vec<(i16, i16)>, std::time::Duration) {
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let seen = {
+        let stop = stop.clone();
+        std::thread::spawn(move || {
+            let (c, screen) = retry(|| x11rb::connect(None));
+            let root = c.setup().roots[screen].root;
+            let mut path: Vec<(i16, i16)> = vec![];
+            while !stop.load(std::sync::atomic::Ordering::SeqCst) {
+                let p = c.query_pointer(root).unwrap().reply().unwrap();
+                if path.last() != Some(&(p.root_x, p.root_y)) {
+                    path.push((p.root_x, p.root_y));
+                }
+                std::thread::sleep(std::time::Duration::from_millis(4));
+            }
+            path
+        })
+    };
+    let began = std::time::Instant::now();
+    let out = go.await;
+    let took = began.elapsed();
+    std::thread::sleep(std::time::Duration::from_millis(30));
+    stop.store(true, std::sync::atomic::Ordering::SeqCst);
+    (out, seen.join().unwrap(), took)
+}
+
+#[tokio::test]
+#[ignore = "injects input, run only inside a dedicated xvfb-run"]
+async fn the_pointer_glides_for_the_configured_time_and_instant_jumps_with_the_same_result() {
+    assert_eq!(std::env::var("HIGHDIVE_TEST_XVFB").as_deref(), Ok("1"));
+    let (c, screen) = retry(|| x11rb::connect(None));
+    let root = c.setup().roots[screen].root;
+    let win = c.generate_id().unwrap();
+    c.create_window(
+        0,
+        win,
+        root,
+        40,
+        30,
+        300,
+        200,
+        0,
+        WindowClass::INPUT_OUTPUT,
+        0,
+        &CreateWindowAux::new().background_pixel(0x123456u32),
+    )
+    .unwrap()
+    .check()
+    .unwrap();
+    c.map_window(win).unwrap().check().unwrap();
+    c.set_input_focus(InputFocus::PARENT, win, 0u32)
+        .unwrap()
+        .check()
+        .unwrap();
+    let mut tools = Tools::new(X11Desktop::new(retry(X11::connect)), |_| true);
+    assert!(tools.run("1", parse("screenshot", "{}").unwrap()).await.ok);
+    let go = async |tools: &mut Tools<X11Desktop>, x: u32, y: u32| {
+        let args = format!(r#"{{"at":{{"x":{x},"y":{y}}}}}"#);
+        let r = tools.run("1", parse("move", &args).unwrap()).await;
+        assert!(r.ok, "{}", r.text);
+        r.text
+    };
+
+    // Instant: from a known spot, the pointer is on the target at once, never seen anywhere between.
+    go(&mut tools, 20, 20).await;
+    let (said_instant, path, took) = watched(go(&mut tools, 250, 150)).await;
+    assert_eq!(path.last(), Some(&(250, 150)), "{path:?}");
+    assert!(
+        path.len() <= 2 && took < std::time::Duration::from_millis(150),
+        "{path:?} {took:?}"
+    );
+
+    // Slow-to-watch: the same move takes the configured time and passes through many points on the way.
+    tools.set_glide(std::time::Duration::from_millis(600));
+    let (said_slow, path, took) = watched(go(&mut tools, 20, 20)).await;
+    assert_eq!(path.last(), Some(&(20, 20)), "{path:?}");
+    assert!(
+        took >= std::time::Duration::from_millis(550)
+            && took < std::time::Duration::from_millis(1500),
+        "{took:?}"
+    );
+    assert!(path.len() >= 12, "{} distinct points: {path:?}", path.len());
+    assert!(
+        path.windows(2)
+            .all(|w| w[1].0 <= w[0].0 && w[1].1 <= w[0].1),
+        "a steady line toward the target: {path:?}"
+    );
+    assert_eq!(said_instant, said_slow, "the same result either way");
+}

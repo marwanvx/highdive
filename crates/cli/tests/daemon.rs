@@ -90,6 +90,37 @@ fn same_user_can_query_status_after_stale_socket() {
     assert_eq!(replies.next().unwrap().unwrap(), r#"{"status":"running"}"#);
 }
 
+/// `highdive <word>` against a daemon: exit code and what a subscribed bar hears.
+fn open_window(home: &TempDir, word: &str) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_highdive"))
+        .arg(word)
+        .env("XDG_RUNTIME_DIR", home.path())
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn the_cli_opens_the_bars_windows_and_says_when_no_bar_runs() {
+    use std::{io::Write, os::unix::net::UnixStream, time::Duration};
+    let home = tempfile::tempdir().unwrap();
+    let _daemon = start(&home);
+    let none = open_window(&home, "settings");
+    assert_eq!(none.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&none.stderr).contains("bar is not running"));
+
+    let mut bar = UnixStream::connect(home.path().join("highdive/control.sock")).unwrap();
+    bar.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+    bar.write_all(b"{\"command\":\"subscribe\"}\n").unwrap();
+    let mut heard = BufReader::new(bar);
+    let mut line = String::new();
+    heard.read_line(&mut line).unwrap();
+    assert_eq!(line.trim(), r#"{"status":"running"}"#);
+    assert!(open_window(&home, "settings").status.success());
+    line.clear();
+    heard.read_line(&mut line).unwrap();
+    assert_eq!(line.trim(), r#"{"event":"open","page":"settings"}"#);
+}
+
 #[test]
 fn preserves_non_socket_at_control_path() {
     let home = tempfile::tempdir().unwrap();

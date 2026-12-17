@@ -7,9 +7,13 @@ fn main() {
         "BarInput.qml",
         "BarControls.qml",
         "Overlay.qml",
+        "SettingsPage.qml",
+        "SettingRow.qml",
+        "Choice.qml",
+        "Field.qml",
     ]))
     .qt_module("Quick")
-    .files(["src/status.rs"])
+    .files(["src/status.rs", "src/settings.rs"])
     .build();
 }
 

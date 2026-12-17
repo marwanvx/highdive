@@ -5,6 +5,7 @@ use std::{
     io::{self, Write},
     os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
+    time::Duration,
 };
 
 #[derive(Debug, PartialEq, Deserialize, Serialize)]
@@ -23,6 +24,10 @@ pub(crate) struct Config {
     daily_spend_cap_usd: i64,
     /// Two Escape presses this close together stop the agent; 0 turns the shortcut off.
     double_escape_ms: u64,
+    /// Which model tier the engine uses: faster or smarter.
+    speed: String,
+    /// How the pointer travels to a target: instant, fast, normal or slow.
+    pointer_speed: String,
     /// The agent shows with annotations and never acts: the executor refuses every input, open and control.
     teach_me: bool,
     /// `#rrggbb` text and background of the bar's subtitles, and the text size in pixels.
@@ -30,6 +35,14 @@ pub(crate) struct Config {
     subtitle_background: String,
     subtitle_size: u32,
 }
+
+/// How long the pointer takes to travel to a target, by setting. Instant jumps.
+pub const POINTER_SPEEDS: [(&str, Duration); 4] = [
+    ("instant", Duration::ZERO),
+    ("fast", Duration::from_millis(200)),
+    ("normal", Duration::from_millis(600)),
+    ("slow", Duration::from_millis(1500)),
+];
 
 /// The only disk writer for screenshots, audio and transcripts.
 pub struct Diagnostics(bool);
@@ -67,6 +80,8 @@ impl Default for Config {
             diagnostics: false,
             daily_spend_cap_usd: 0,
             double_escape_ms: 600,
+            speed: "faster".into(),
+            pointer_speed: "instant".into(),
             teach_me: false,
             subtitle_color: SubtitleStyle::default().color,
             subtitle_background: SubtitleStyle::default().background,
@@ -119,6 +134,17 @@ impl Config {
         if config.daily_spend_cap_usd < 0 {
             return Err(io::Error::other(
                 "daily_spend_cap_usd must be >= 0 (integer cents)",
+            ));
+        }
+        if !matches!(config.speed.as_str(), "faster" | "smarter") {
+            return Err(io::Error::other("speed must be faster or smarter"));
+        }
+        if !POINTER_SPEEDS
+            .iter()
+            .any(|(name, _)| *name == config.pointer_speed)
+        {
+            return Err(io::Error::other(
+                "pointer_speed must be instant, fast, normal or slow",
             ));
         }
         if config.double_escape_ms > 5000 {
@@ -184,9 +210,9 @@ fn change_subtitle_style_in(home: &Path, patch: &StylePatch) -> io::Result<Subti
 
 /// Set keys in config.toml in place: comments, order and spacing are kept, the result must still be a
 /// valid config (or nothing is written), and the file is replaced whole so a crash never leaves half of it.
-fn write_values(
+fn write_values<'a>(
     home: &Path,
-    values: impl IntoIterator<Item = (&'static str, toml_edit::Value)>,
+    values: impl IntoIterator<Item = (&'a str, toml_edit::Value)>,
 ) -> io::Result<()> {
     load_from(home)?;
     let file = home.join("highdive/config.toml");
@@ -206,6 +232,93 @@ fn write_values(
     fs::write(&tmp, text)?;
     fs::set_permissions(&tmp, fs::metadata(&file)?.permissions())?;
     fs::rename(tmp, file)
+}
+
+/// How long the pointer takes to reach a target: zero jumps there.
+pub fn pointer_glide() -> io::Result<Duration> {
+    let name = load()?.pointer_speed;
+    Ok(POINTER_SPEEDS
+        .iter()
+        .find(|(n, _)| *n == name)
+        .map_or(Duration::ZERO, |(_, d)| *d))
+}
+
+/// The model tier the user chose for the engine.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Speed {
+    #[default]
+    Faster,
+    Smarter,
+}
+
+impl Speed {
+    /// Codex's reasoning effort for the tier: the same model thinks less, or more, per step.
+    pub fn effort(self) -> &'static str {
+        match self {
+            Self::Faster => "low",
+            Self::Smarter => "high",
+        }
+    }
+}
+
+/// The tier setting; unreadable config means the default.
+pub fn speed() -> io::Result<Speed> {
+    Ok(match load()?.speed.as_str() {
+        "smarter" => Speed::Smarter,
+        _ => Speed::Faster,
+    })
+}
+
+/// The tiers an engine offers; none for an endpoint that serves a single model, where the setting is hidden.
+pub fn tiers(engine: &str) -> &'static [&'static str] {
+    match engine {
+        "compatible" => &[],
+        _ => &["faster", "smarter"],
+    }
+}
+
+/// The settings page's view of config.toml: every key, as JSON.
+pub fn settings_json() -> io::Result<String> {
+    let config = load()?;
+    serde_json::to_string(&serde_json::json!({
+        "config": config,
+        "tiers": tiers(&config.engine),
+        "palette": crate::subtitle::PALETTE,
+    }))
+    .map_err(io::Error::other)
+}
+
+/// Change settings from the page: each value is text and takes the type of the setting it names
+/// (true or false, a whole number, or text). All or nothing: an unknown key, a value of the wrong
+/// type or a result that is not a valid config writes nothing. Comments and layout stay.
+pub fn change_settings(changes: &[(String, String)]) -> io::Result<()> {
+    change_settings_in(&config_home()?, changes)
+}
+
+fn change_settings_in(home: &Path, changes: &[(String, String)]) -> io::Result<()> {
+    let known = toml::Table::try_from(Config::default()).map_err(io::Error::other)?;
+    let mut values = vec![];
+    for (key, raw) in changes {
+        let current = known
+            .get(key)
+            .ok_or_else(|| io::Error::other(format!("no setting named {key}")))?;
+        let bad = |what| io::Error::other(format!("{key} must be {what}"));
+        values.push((
+            key.as_str(),
+            match current {
+                toml::Value::Boolean(_) => raw
+                    .parse::<bool>()
+                    .map_err(|_| bad("true or false"))?
+                    .into(),
+                toml::Value::Integer(_) => raw
+                    .parse::<i64>()
+                    .map_err(|_| bad("a whole number"))?
+                    .into(),
+                _ => raw.as_str().into(),
+            },
+        ));
+    }
+    write_values(home, values)
 }
 
 /// The configured engine name.
@@ -284,7 +397,7 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         assert_eq!(load_from(home.path()).unwrap(), Config::default());
         let text = fs::read_to_string(home.path().join("highdive/config.toml")).unwrap();
-        assert_eq!(text.parse::<toml::Table>().unwrap().len(), 15);
+        assert_eq!(text.parse::<toml::Table>().unwrap().len(), 17);
         assert_eq!(load_from(home.path()).unwrap(), Config::default());
     }
 
@@ -417,6 +530,96 @@ mod tests {
     }
 
     #[test]
+    fn the_page_changes_settings_by_name_and_a_bad_change_writes_nothing() {
+        let home = tempfile::tempdir().unwrap();
+        fs::create_dir(home.path().join("highdive")).unwrap();
+        let file = home.path().join("highdive/config.toml");
+        fs::write(&file, "# mine\npointer_speed = 'fast' # watchable\n").unwrap();
+        let set = |pairs: &[(&str, &str)]| {
+            let pairs: Vec<_> = pairs
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect();
+            change_settings_in(home.path(), &pairs)
+        };
+        set(&[
+            ("pointer_speed", "slow"),
+            ("teach_me", "true"),
+            ("daily_spend_cap_usd", "250"),
+            ("speed", "smarter"),
+            ("engine", "claude"),
+        ])
+        .unwrap();
+        let text = fs::read_to_string(&file).unwrap();
+        assert!(
+            text.contains("# mine\n") && text.contains("pointer_speed = \"slow\" # watchable"),
+            "{text}"
+        );
+        let c = load_from(home.path()).unwrap();
+        assert_eq!(
+            (
+                c.pointer_speed.as_str(),
+                c.teach_me,
+                c.daily_spend_cap_usd,
+                c.speed.as_str(),
+                c.engine.as_str()
+            ),
+            ("slow", true, 250, "smarter", "claude")
+        );
+        // Each of these must leave the file exactly as it is, even when other keys in the same call were fine.
+        for bad in [
+            vec![("pointer_speed", "ludicrous")],
+            vec![("teach_me", "maybe")],
+            vec![("daily_spend_cap_usd", "2.5")],
+            vec![("speed", "smarter"), ("nonsense", "1")],
+            vec![("speed", "smarter"), ("voice_model", "huge")],
+            vec![
+                ("subtitle_color", "#ffffff"),
+                ("subtitle_background", "#ffffff"),
+            ],
+        ] {
+            assert!(set(&bad).is_err(), "{bad:?}");
+            assert_eq!(fs::read_to_string(&file).unwrap(), text, "{bad:?}");
+        }
+        assert!(
+            set(&[
+                ("subtitle_color", "#000000"),
+                ("subtitle_background", "#ffffff")
+            ])
+            .is_ok(),
+            "a pair that is readable together may be saved together"
+        );
+        assert_eq!(load_from(home.path()).unwrap().subtitle_color, "#000000");
+    }
+
+    #[test]
+    fn the_page_snapshot_lists_the_settings_the_engine_tiers_and_the_palette() {
+        // XDG_CONFIG_HOME is shared by the process, so this reads the shape of a default config only.
+        let config = serde_json::to_value(Config::default()).unwrap();
+        assert_eq!(config["pointer_speed"], "instant");
+        assert_eq!(config["speed"], "faster");
+        assert_eq!(
+            serde_json::to_value(tiers("codex"))
+                .unwrap()
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+        assert_eq!(
+            serde_json::to_value(crate::subtitle::PALETTE).unwrap()[1][0],
+            "yellow"
+        );
+    }
+
+    #[test]
+    fn engines_with_one_model_have_no_tiers() {
+        assert_eq!(tiers("codex"), ["faster", "smarter"]);
+        assert!(tiers("compatible").is_empty());
+        assert!(Speed::Faster.effort() != Speed::Smarter.effort());
+    }
+
+    #[test]
     fn negative_cap_names_field_and_range() {
         let err = Config::parse("daily_spend_cap_usd = -1")
             .unwrap_err()
@@ -441,6 +644,8 @@ mod tests {
             "double_escape_ms=-1",
             "double_escape_ms=9000",
             "teach_me='yes'",
+            "speed='fastest'",
+            "pointer_speed='warp'",
             "subtitle_size=13",
             "subtitle_size=49",
             "subtitle_size=-1",
