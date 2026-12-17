@@ -223,18 +223,35 @@ async fn items_that_run_commands_edit_files_or_browse_cancel_the_turn() {
         "collabAgentToolCall",
     ] {
         let transcript = include_str!("transcripts/forbidden_item.jsonl").replace("__ITEM__", item);
-        let (mut codex, server) = session(&transcript).await;
-        let err = codex
-            .run("scroll down", Some(&frame()), &mut Host::new())
-            .await
-            .unwrap_err();
-        assert!(
-            matches!(err, EngineError::Forbidden(m) if m == item),
-            "{item}"
-        );
-        drop(codex);
-        server.await.unwrap();
+        for method in ["item/started", "item/completed"] {
+            let (mut codex, server) = session(&transcript.replace("item/started", method)).await;
+            let err = codex
+                .run("scroll down", Some(&frame()), &mut Host::new())
+                .await
+                .unwrap_err();
+            assert!(
+                matches!(err, EngineError::Forbidden(m) if m == item),
+                "{item}"
+            );
+            drop(codex);
+            server.await.unwrap();
+        }
     }
+}
+
+#[tokio::test]
+async fn mcp_startup_during_handshake_is_forbidden() {
+    let (mut codex, server) = fake_server(format!(
+        "{}\n{}",
+        HANDSHAKE.lines().next().unwrap(),
+        r#"{"out":{"method":"mcpServer/startupStatus/updated","params":{"status":"starting"}}}"#
+    ));
+    assert!(matches!(
+        codex.handshake().await,
+        Err(EngineError::Forbidden(_))
+    ));
+    drop(codex);
+    server.await.unwrap();
 }
 
 /// A host that is never asked for a tool and stops when its supervisor does.
@@ -304,7 +321,7 @@ async fn signed_out_codex_sends_nothing_further() {
 #[tokio::test]
 #[ignore = "needs the owner's signed-in Codex"]
 async fn live_model_list() {
-    if std::env::var_os("HIGHDIVE_LIVE_CODEX").is_none() {
+    if std::env::var("HIGHDIVE_LIVE_CODEX").as_deref() != Ok("1") {
         return;
     }
     let mut codex = Codex::launch(&Consent::granted(None)).await.unwrap();
@@ -313,7 +330,6 @@ async fn live_model_list() {
     codex.open_thread(&models, &tools(), "test").await.unwrap();
     let quiet = Duration::from_secs(6);
     while let Ok(msg) = timeout(quiet, codex.read()).await {
-        let msg = msg.unwrap();
-        assert_ne!(msg["method"], "mcpServer/startupStatus/updated", "{msg}");
+        msg.unwrap();
     }
 }

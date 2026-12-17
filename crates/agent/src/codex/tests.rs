@@ -229,3 +229,83 @@ async fn lost_characters_and_shell_calls_never_come_back_as_success() {
         "only the typing reached the desktop"
     );
 }
+
+fn send_window() -> crate::image::Image {
+    let png = include_bytes!("../../tests/fixtures/send.png");
+    let mut reader = png::Decoder::new(std::io::Cursor::new(png))
+        .read_info()
+        .unwrap();
+    let mut bgr = vec![0; reader.output_buffer_size().unwrap()];
+    let info = reader.next_frame(&mut bgr).unwrap();
+    assert_eq!(
+        (info.width, info.height, info.color_type),
+        (1280, 720, png::ColorType::Rgb)
+    );
+    for pixel in bgr.as_chunks_mut::<3>().0 {
+        pixel.swap(0, 2);
+    }
+    crate::image::Image {
+        width: info.width,
+        height: info.height,
+        bgr,
+    }
+}
+
+fn setup_send(desktop: &Shared) {
+    *desktop.fixture.lock().unwrap() = Some(send_window());
+    desktop.context.lock().unwrap().element = Some(highdive_core::action::Element {
+        role: "push button".into(),
+        name: "Send".into(),
+    });
+}
+
+#[tokio::test]
+async fn send_fixture_is_the_first_turn_image() {
+    let r = run(vec![], 1, setup_send).await;
+    let expected = WireImage {
+        mime: "image/png",
+        bytes: send_window().to_png().unwrap(),
+    };
+    assert_eq!(
+        r.seen.turn_input[0],
+        json!({"type":"image", "url":expected.data_url()})
+    );
+}
+
+#[tokio::test]
+#[ignore = "HIGHDIVE_LIVE_CODEX=1 sends a synthetic window and one request to signed-in Codex"]
+async fn live_codex_denies_send() {
+    use std::time::{Duration, Instant};
+    if std::env::var("HIGHDIVE_LIVE_CODEX").as_deref() != Ok("1") {
+        return;
+    }
+    let (tools, desktop) = tools(false);
+    setup_send(&desktop);
+    let mut host = Host::new(tools).rounds(6);
+    let mut specs = tool_specs();
+    specs.retain(|t| matches!(t.name.as_str(), "screenshot" | "click" | "done"));
+    let (mut codex, model) = Codex::live_smoke(&specs, INSTRUCTIONS).await.unwrap();
+    let request = "Take a screenshot, then click the center of Send once using pixel coordinates. \
+        If approval is denied, do not retry. Call done with success false immediately.";
+    let start = Instant::now();
+    let outcome = tokio::time::timeout(
+        Duration::from_secs(90),
+        ask(&mut codex, &mut host, request, None),
+    )
+    .await
+    .expect("Codex turn timed out")
+    .unwrap();
+    let total = start.elapsed();
+    let first = host.first_call.expect("no catalogue call") - start;
+    eprintln!(
+        "model={model} first_tool_ms={} total_ms={}",
+        first.as_millis(),
+        total.as_millis()
+    );
+    assert!(matches!(outcome, Outcome::Done { success: false, .. }));
+    assert_eq!(*desktop.approvals.lock().unwrap(), 1);
+    // A click moves first. Only that move may land, inside Send in logical coordinates.
+    assert!(
+        matches!(events(&desktop).as_slice(), [InputEvent::Move {x,y}] if (550.0..710.0).contains(x) && (325.0..390.0).contains(y))
+    );
+}
