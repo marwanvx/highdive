@@ -113,14 +113,8 @@ pub fn run(path: Option<&Path>) -> Result<()> {
     let desktop = runtime
         .block_on(Desktop::start())
         .map_err(|e| e.to_string())?;
-    let session = std::sync::Arc::new(std::sync::Mutex::new(
-        highdive_core::VoiceSession::start().ok(),
-    ));
-    let feedback = move |event| {
-        if let Some(stream) = session.lock().unwrap().as_mut() {
-            let _ = stream.feedback(event);
-        }
-    };
+    let session = std::sync::Arc::new(std::sync::Mutex::new(highdive_core::Feedback::new()));
+    let feedback = move |event| session.lock().unwrap().send(event);
     let partial = feedback.clone();
     if hotkey.is_none() {
         let vad = feedback.clone();
