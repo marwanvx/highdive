@@ -333,3 +333,26 @@ async fn live_model_list() {
         msg.unwrap();
     }
 }
+
+#[test]
+fn latency_preference_requires_visible_image_model_and_low_effort() {
+    let model = json!({
+        "id": PREFERRED_MODEL, "inputModalities":["image"],
+        "supportedReasoningEfforts":[{"reasoningEffort":"low"}]
+    });
+    let offered = |m| offers_low_vision(&[m], PREFERRED_MODEL);
+    assert!(offered(model.clone()));
+    for (field, value) in [
+        ("hidden", json!(true)),
+        ("id", json!("other")),
+        ("inputModalities", json!(["text"])),
+        (
+            "supportedReasoningEfforts",
+            json!([{"reasoningEffort":"medium"}]),
+        ),
+    ] {
+        let mut unavailable = model.clone();
+        unavailable[field] = value;
+        assert!(!offered(unavailable), "{field}");
+    }
+}

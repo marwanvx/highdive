@@ -17,18 +17,15 @@ impl Image {
     /// The frame as a PNG, which is what the model's image input takes. Fast deflate: a frame is
     /// encoded in every round, and the smallest file is not worth the wait.
     pub fn to_png(&self) -> std::io::Result<Vec<u8>> {
-        let rgb: Vec<u8> = self
-            .bgr
-            .as_chunks::<3>()
-            .0
-            .iter()
-            .flat_map(|p| [p[2], p[1], p[0]])
-            .collect();
+        let mut rgb = self.bgr.clone();
+        for pixel in rgb.as_chunks_mut::<3>().0 {
+            pixel.swap(0, 2);
+        }
         let mut bytes = Vec::new();
         let mut encoder = png::Encoder::new(&mut bytes, self.width, self.height);
         encoder.set_color(png::ColorType::Rgb);
         encoder.set_depth(png::BitDepth::Eight);
-        encoder.set_compression(png::Compression::Fast);
+        encoder.set_compression(png::Compression::Fastest);
         let mut writer = encoder.write_header().map_err(std::io::Error::other)?;
         writer
             .write_image_data(&rgb)
