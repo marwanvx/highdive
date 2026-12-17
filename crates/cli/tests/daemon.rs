@@ -16,19 +16,54 @@ impl Drop for Daemon {
 }
 
 fn command(home: &TempDir) -> Command {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_highdive"));
-    cmd.arg("daemon")
-        .env("XDG_RUNTIME_DIR", home.path())
-        .env("XDG_CONFIG_HOME", home.path().join("config"));
+    let mut cmd = cli(home);
+    cmd.arg("daemon");
     cmd
 }
 
-fn start(home: &TempDir) -> Daemon {
-    let mut daemon = Daemon(command(home).stderr(Stdio::piped()).spawn().unwrap());
+fn cli(home: &TempDir) -> Command {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_highdive"));
+    cmd.env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default());
+    isolate(&mut cmd, home);
+    cmd
+}
+
+fn isolate(command: &mut Command, home: &TempDir) {
+    let config = home.path().join("config");
+    let state = home.path().join("state");
+    let data = home.path().join("data");
+    for dir in [&config, &state, &data] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    command
+        .env("HOME", home.path())
+        .env("XDG_CONFIG_HOME", config)
+        .env("XDG_STATE_HOME", state)
+        .env("XDG_DATA_HOME", data)
+        .env("XDG_RUNTIME_DIR", home.path())
+        .env("XDG_SESSION_TYPE", "tty")
+        .env_remove("DBUS_SESSION_BUS_ADDRESS")
+        .env_remove("DBUS_STARTER_ADDRESS")
+        .env_remove("DBUS_STARTER_BUS_TYPE")
+        .env_remove("DISPLAY")
+        .env_remove("XAUTHORITY")
+        .env_remove("WAYLAND_DISPLAY")
+        .env_remove("XDG_CURRENT_DESKTOP")
+        .env_remove("XDG_SESSION_DESKTOP")
+        .env_remove("HIGHDIVE_LIVE_PORTAL");
+}
+
+fn start_command(mut command: Command) -> Daemon {
+    let mut daemon = Daemon(command.stderr(Stdio::piped()).spawn().unwrap());
     // The agent worker may say first that a stop shortcut is unavailable in this session.
     let mut lines = BufReader::new(daemon.0.stderr.take().unwrap()).lines();
     assert!(lines.any(|line| line.unwrap().trim() == "highdive ready"));
     daemon
+}
+
+fn start(home: &TempDir) -> Daemon {
+    start_command(command(home))
 }
 
 #[test]
@@ -50,6 +85,59 @@ fn rejects_second_start_and_releases_lock_on_shutdown() {
         assert!(daemon.0.wait().unwrap().success());
         assert!(!home.path().join("highdive/control.sock").exists());
     }
+}
+
+#[test]
+fn daemon_starts_with_fresh_existing_xdg_dirs_and_no_session() {
+    use std::ffi::OsStr;
+
+    let home = tempfile::tempdir().unwrap();
+    let command = command(&home);
+    let configured = |name| {
+        command
+            .get_envs()
+            .find_map(|(key, value)| (key == OsStr::new(name)).then_some(value))
+    };
+
+    for (name, path) in [
+        ("HOME", home.path().to_path_buf()),
+        ("XDG_CONFIG_HOME", home.path().join("config")),
+        ("XDG_STATE_HOME", home.path().join("state")),
+        ("XDG_DATA_HOME", home.path().join("data")),
+        ("XDG_RUNTIME_DIR", home.path().to_path_buf()),
+    ] {
+        assert_eq!(configured(name), Some(Some(path.as_os_str())));
+        if name.starts_with("XDG_") && name != "XDG_RUNTIME_DIR" {
+            assert!(path.is_dir(), "{name} must exist before the child starts");
+        }
+    }
+    for name in [
+        "DBUS_SESSION_BUS_ADDRESS",
+        "DBUS_STARTER_ADDRESS",
+        "DBUS_STARTER_BUS_TYPE",
+        "DISPLAY",
+        "XAUTHORITY",
+        "WAYLAND_DISPLAY",
+        "XDG_CURRENT_DESKTOP",
+        "XDG_SESSION_DESKTOP",
+        "HIGHDIVE_LIVE_PORTAL",
+    ] {
+        assert_eq!(
+            configured(name).flatten(),
+            None,
+            "{name} must not reach the child"
+        );
+    }
+    assert_eq!(
+        configured("XDG_SESSION_TYPE"),
+        Some(Some(OsStr::new("tty")))
+    );
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    assert_eq!(configured("PATH").flatten(), Some(path.as_os_str()));
+
+    let daemon = start(&home);
+    assert!(home.path().join("config/highdive/config.toml").is_file());
+    drop(daemon);
 }
 
 #[test]
@@ -92,11 +180,7 @@ fn same_user_can_query_status_after_stale_socket() {
 
 /// `highdive <word>` against a daemon: exit code and what a subscribed bar hears.
 fn open_window(home: &TempDir, word: &str) -> std::process::Output {
-    Command::new(env!("CARGO_BIN_EXE_highdive"))
-        .arg(word)
-        .env("XDG_RUNTIME_DIR", home.path())
-        .output()
-        .unwrap()
+    cli(home).arg(word).output().unwrap()
 }
 
 #[test]
@@ -168,12 +252,8 @@ fn rejects_relative_runtime_and_symlinked_directory() {
 }
 
 fn doctor(home: &TempDir) -> Command {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_highdive"));
-    cmd.arg("doctor")
-        .env("XDG_SESSION_TYPE", "tty")
-        .env("XDG_STATE_HOME", home.path().join("state"))
-        .env("XDG_RUNTIME_DIR", home.path())
-        .env("XDG_CONFIG_HOME", home.path().join("config"));
+    let mut cmd = cli(home);
+    cmd.arg("doctor").env("XDG_SESSION_TYPE", "tty");
     cmd
 }
 
@@ -235,11 +315,7 @@ fn timing_reads_last_valid_request_without_recording_queries() {
     let home = tempfile::tempdir().unwrap();
     let _daemon = start(&home);
     let timing = || {
-        let out = Command::new(env!("CARGO_BIN_EXE_highdive"))
-            .arg("timing")
-            .env("XDG_RUNTIME_DIR", home.path())
-            .output()
-            .unwrap();
+        let out = cli(&home).arg("timing").output().unwrap();
         assert!(out.status.success());
         String::from_utf8(out.stdout).unwrap()
     };
@@ -265,11 +341,8 @@ fn headless_replay_publishes_last_request() {
     let home = tempfile::tempdir().unwrap();
     let _daemon = start(&home);
     let run = |cmd| {
-        let output = Command::new(env!("CARGO_BIN_EXE_highdive"))
+        let output = cli(&home)
             .arg(cmd)
-            .env_clear()
-            .env("HOME", home.path())
-            .env("XDG_RUNTIME_DIR", home.path())
             .current_dir(home.path())
             .output()
             .unwrap();
