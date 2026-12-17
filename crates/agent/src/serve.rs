@@ -299,7 +299,7 @@ where
             tokio::select! {
                 outcome = &mut task => (outcome, false),
                 () = supervisor.stopped() => wind_down(task.as_mut()).await,
-                Ok(()) = &mut cancel => {
+                _ = &mut cancel => {
                     supervisor.stop_current();
                     wind_down(task.as_mut()).await
                 }

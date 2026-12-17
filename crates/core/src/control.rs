@@ -408,15 +408,15 @@ impl VoiceBus {
         if let Some(s) = &self.speech {
             s.interrupt();
         }
-        if self.running.load(Ordering::SeqCst) == 0 {
-            return IDLE;
-        }
-        if pause {
-            self.supervisor.pause();
-        } else {
+        let acting = self.running.load(Ordering::SeqCst) > 0;
+        // A stop also ends requests queued behind the task and a task the worker has not counted yet,
+        // so it never waits for the count.
+        if !pause {
             self.supervisor.stop();
+        } else if acting {
+            self.supervisor.pause();
         }
-        ACTING
+        if acting { ACTING } else { IDLE }
     }
 
     async fn forward(
@@ -960,6 +960,11 @@ mod tests {
         });
         let mut bar = events.tx.subscribe();
         assert_eq!(events.halt(false), IDLE);
+        assert_eq!(
+            events.supervisor.state(),
+            crate::supervisor::State::Stopped,
+            "an idle stop still reaches a task the count has not seen yet"
+        );
         assert_eq!(generation.load(Ordering::SeqCst), 1);
         events
             .read_results(&mut VoiceEvent::Push { down: true }.frame().unwrap().as_slice())
