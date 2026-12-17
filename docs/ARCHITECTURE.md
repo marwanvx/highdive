@@ -27,7 +27,8 @@ call. `elements` lists the focused window's controls by number; `click`, `move`,
 | tokio | 1.54.2 | Linux daemon loop, signals, bounded focus queries, the `codex app-server` child process and app/URL launches | async-std |
 | tempfile | 3.27.0 | Atomically replace private portal tokens and the daily spend totals, and isolate config and runtime paths with automatic cleanup | std::env::temp_dir with manual cleanup |
 | serde | 1.0.230 | Derive typed config defaults and serialization | Manual table conversion |
-| toml | 1.2.3 | Read and write the settings file | toml_edit |
+| toml | 1.2.3 | Read the settings file and write its first version | toml_edit |
+| toml_edit | 0.25.21 | Change settings in place: the user's comments, order and spacing in config.toml survive a save (already in the lock through proc-macro-crate) | toml (rewrites the whole file, drops comments) |
 | rustix | 1.1.6 | Peer UID checks and monotonic EIS timestamps | nix |
 | x11rb | 0.14.0 | Local X11 MIT-SHM frame capture, XTEST input, RandR monitors, XKB layout group and focus, stacking and shape reads for the frame filter, XInput2 raw key events for the double Escape stop | libX11 with Xext and Xtst |
 | xkbcommon-dl | 0.4.2 | Load libxkbcommon at run time to turn text and shortcut characters into keys, modifiers, layout groups and dead-key sequences for any keymap | xkbcommon (needs dev headers to build) |
@@ -586,7 +587,7 @@ The catalogue still lists every tool in teach-me mode (the model learns from the
 (`#rrggbb`, default `#f5f8ff` on `#161c26`) and `subtitle_size` (14 to 48 px, default 17); `config` refuses a file whose pair has a WCAG contrast under 4.5. The `set_subtitle_style` tool
 (`color` and `background` from the fixed palette white, yellow, cyan, green, orange, red, black, navy, dark, grey; `size` 14 to 48; at least one) is `Effect::Display(Display::Subtitles)`: it
 passes the executor (a stopped task is refused, teach-me allows it), `SubtitleStyle::patched` rejects an unreadable pair or an out-of-range size with the contrast in the message, and
-`change_subtitle_style` rewrites config.toml atomically (temp file and rename, same permissions; the other settings stay, comments in the file do not). The bar's `Status` object re-reads the style at
+`change_subtitle_style` rewrites config.toml atomically (temp file and rename, same permissions; the other settings, the comments and the layout of the file stay: `toml_edit` changes only the keys written). The bar's `Status` object re-reads the style at
 every status line and on start, so a change shows on the next reply with no restart; the bar grows with the size. No settings page yet (jarvis-ui 3.4).
 
 Tests: `gjs -m gnome-extension/test.js` (validation, bounds, paint calls against a recording cairo), `cargo test -p highdive-desktop --lib filter` (fake extension on a private D-Bus connection, `blank`) and, in an

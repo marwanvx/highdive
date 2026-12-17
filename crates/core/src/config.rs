@@ -161,7 +161,7 @@ pub fn subtitle_style() -> io::Result<SubtitleStyle> {
 
 /// Apply a change to the subtitle style and keep it in config.toml; the style that is now in effect.
 /// A change that would be unreadable or out of bounds is an error and nothing is written. The other
-/// settings stay as they are (comments in the file do not).
+/// settings, the comments and the layout of the file stay as they are.
 pub fn change_subtitle_style(patch: &StylePatch) -> io::Result<SubtitleStyle> {
     change_subtitle_style_in(&config_home()?, patch)
 }
@@ -171,23 +171,41 @@ fn change_subtitle_style_in(home: &Path, patch: &StylePatch) -> io::Result<Subti
         .subtitles()
         .patched(patch)
         .map_err(io::Error::other)?;
+    write_values(
+        home,
+        [
+            ("subtitle_color", style.color.clone().into()),
+            ("subtitle_background", style.background.clone().into()),
+            ("subtitle_size", i64::from(style.size).into()),
+        ],
+    )?;
+    Ok(style)
+}
+
+/// Set keys in config.toml in place: comments, order and spacing are kept, the result must still be a
+/// valid config (or nothing is written), and the file is replaced whole so a crash never leaves half of it.
+fn write_values(
+    home: &Path,
+    values: impl IntoIterator<Item = (&'static str, toml_edit::Value)>,
+) -> io::Result<()> {
+    load_from(home)?;
     let file = home.join("highdive/config.toml");
-    let mut table: toml::Table = fs::read_to_string(&file)?
+    let mut doc: toml_edit::DocumentMut = fs::read_to_string(&file)?
         .parse()
         .map_err(io::Error::other)?;
-    table.insert("subtitle_color".into(), style.color.clone().into());
-    table.insert(
-        "subtitle_background".into(),
-        style.background.clone().into(),
-    );
-    table.insert("subtitle_size".into(), i64::from(style.size).into());
-    let text = toml::to_string(&table).map_err(io::Error::other)?;
+    for (key, mut value) in values {
+        // The decor holds the spacing and the comment at the end of the line.
+        if let Some(old) = doc.get(key).and_then(|i| i.as_value()) {
+            *value.decor_mut() = old.decor().clone();
+        }
+        doc[key] = toml_edit::value(value);
+    }
+    let text = doc.to_string();
     Config::parse(&text)?;
     let tmp = file.with_extension("toml.tmp");
     fs::write(&tmp, text)?;
     fs::set_permissions(&tmp, fs::metadata(&file)?.permissions())?;
-    fs::rename(tmp, file)?;
-    Ok(style)
+    fs::rename(tmp, file)
 }
 
 /// The configured engine name.
@@ -358,6 +376,44 @@ mod tests {
             (style.color.as_str(), style.background.as_str(), style.size),
             ("#ffe14d", "#000000", 40)
         );
+    }
+
+    #[test]
+    fn a_save_keeps_the_users_comments_and_layout() {
+        let home = tempfile::tempdir().unwrap();
+        fs::create_dir(home.path().join("highdive")).unwrap();
+        let file = home.path().join("highdive/config.toml");
+        let before = "# my setup\nlanguage = 'ar'   # Arabic, always\n\n[ignored]\n";
+        // A table is not a setting: the file is invalid, so nothing may be written over it.
+        fs::write(&file, before).unwrap();
+        let blue = StylePatch {
+            background: Some("#0b1f4d".into()),
+            ..StylePatch::default()
+        };
+        assert!(change_subtitle_style_in(home.path(), &blue).is_err());
+        assert_eq!(fs::read_to_string(&file).unwrap(), before);
+
+        let before = "# my setup\nlanguage = 'ar'   # Arabic, always\n\nsubtitle_size = 20 # big eyes\n# end\n";
+        fs::write(&file, before).unwrap();
+        change_subtitle_style_in(
+            home.path(),
+            &StylePatch {
+                size: Some(30),
+                ..blue
+            },
+        )
+        .unwrap();
+        let after = fs::read_to_string(&file).unwrap();
+        for kept in [
+            "# my setup\n",
+            "language = 'ar'   # Arabic, always\n\n",
+            "subtitle_size = 30 # big eyes\n",
+            "# end\n",
+        ] {
+            assert!(after.contains(kept), "{kept:?} missing from\n{after}");
+        }
+        assert!(after.contains("subtitle_background = \"#0b1f4d\""));
+        assert_eq!(load_from(home.path()).unwrap().subtitle_size, 30);
     }
 
     #[test]
