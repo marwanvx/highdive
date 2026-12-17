@@ -25,6 +25,8 @@ pub use control::{
 pub mod action;
 pub mod commands;
 pub mod risk;
+#[cfg(target_os = "linux")]
+pub mod start_key;
 pub mod supervisor;
 #[cfg(target_os = "linux")]
 pub mod task;
