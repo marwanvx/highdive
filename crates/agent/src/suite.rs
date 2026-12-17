@@ -326,6 +326,8 @@ fn browser(profile: &Path, url: &str) -> io::Result<Command> {
         let mut c = Command::new(chrome);
         // --no-sandbox: a throwaway profile that only opens this local page, and runner images block user namespaces.
         c.arg(format!("--user-data-dir={}", profile.display()))
+            .env("ACCESSIBILITY_ENABLED", "1")
+            .env("GTK_A11Y", "atspi")
             .args([
                 "--no-first-run",
                 "--no-default-browser-check",
@@ -340,6 +342,7 @@ fn browser(profile: &Path, url: &str) -> io::Result<Command> {
             ])
             .args([
                 "--ozone-platform=x11",
+                "--force-renderer-accessibility",
                 "--window-position=0,0",
                 "--window-size=1280,720",
             ])
@@ -537,8 +540,6 @@ async fn run_one<E: Engine>(task: &Task, lang: Lang, engine: E, options: &Option
     row(result, ended(&outcome))
 }
 
-/// Typing Arabic needs the layout in the X server; the Xvfb here (Ubuntu 24.04, run as a user) does not
-/// load a keymap that setxkbmap sets, so those tasks are skipped, never failed, until a server does.
 const NO_ARABIC: &str =
     "this X server did not load the ara layout, so Arabic letters cannot be typed on it";
 

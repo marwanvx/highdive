@@ -447,10 +447,11 @@ file that the check reads. Approvals are all denied, so a Send-like click must n
 the dev machine and no terminal fixture exists.
 
 The fake engine plays a plan derived from the same data (click the field, type, press), so it checks the harness, the
-fixtures and the scripted checks, not a model. It must pass every task it can run; CI runs it and fails on a failed
+fixtures and the scripted checks, not a model. CI requires every run to pass and rejects any skipped
 task. Exit code is non-zero for a failed task only with the fake engine, because a real model failing a task is a
 result, not a broken build. A task that cannot run (no browser, or the X server did not load the `ara` layout, so
-Arabic letters cannot be typed) is skipped; `--strict` turns a skip into a failure. Real engines need a key (Secret
+Arabic letters cannot be typed) is skipped. `--strict` turns a skip into a failure. The private Xvfb uses
+`-noreset` to retain the keymap when the last client disconnects. Real engines need a key (Secret
 Service or the env var) and cost money, so they obey the daily cap.
 
 `HIGHDIVE_BENCH_TRACE=1` prints each call and its answer; set to an existing folder it also saves each screenshot
@@ -512,8 +513,12 @@ malformed, missing or ambiguous geometry is an error, never a full-screen fallba
 
 - `Transform::from_portal` maps a stream's logical rectangle and rotation to pixels. Portal
   metadata describes the monitor, never the focused window.
-- `filter::x11::snapshot` reads focus, stacking and geometry from a native X11 connection and
-  refuses shaped, 32-bit or unmapped focus windows. XWayland cannot see Wayland surfaces.
+- `X11::capture_for_model` checks the scene on both sides of the root read. On a managed desktop
+  `filter::x11::snapshot` checks keyboard focus against `_NET_ACTIVE_WINDOW`, clips frame extents to
+  actual ancestors and masks higher clients in `_NET_CLIENT_LIST_STACKING`. Tree stacking also covers
+  override-redirect windows and bare X servers. Shaped, 32-bit or unmapped focus windows are refused.
+  Managed windows and clients with a PID require a matching AT-SPI window. Bare clients without a PID
+  get geometry masks only. XWayland cannot see Wayland surfaces.
 - `filter::accessibility::add_masks` asks AT-SPI for password and notification extents and fails
   on a lost bus, a foreign sender, an unexpected role or a full result page.
 - `filter::gnome::Shell::snapshot` builds the GNOME Wayland `Scene` from our Shell extension
@@ -600,7 +605,7 @@ The agent's drawings (circle, arrow, highlight, a label of at most 80 characters
   The bar's own Qt windows are X11 windows above the focus, so the existing occluder rule already masks them.
 - **X11** (and anywhere `highdive-ui` runs): the daemon sends `TaskEvent::Annotate` and the control socket forwards it to subscribers as `VoiceEvent::Annotate` (an empty list clears). `Overlay.qml`
   is a window of its own (its own subscription, since the bar window is hidden when idle): override-redirect, always on top, `WindowTransparentForInput` (an empty XShape input region), as big as
-  the union of the shapes, clearing itself after the lifetime. `X11Desktop` blanks every mapped root window titled "Highdive ..." (bar, buttons, text box, overlay; `X11::own_windows`, `filter::blank`)
+  the union of the shapes, clearing itself after the lifetime. `X11Desktop` blanks every mapped root window titled "Highdive ..." (bar, buttons, text box, overlay; `X11::own_windows`, `Scene::filter`)
   in every frame and fails the frame if it cannot list them. A transparent window needs a compositing manager; without one the box around the drawing shows black.
 - Shortcuts: no LayerShellQt (KDE/wlroots) path yet, the Qt overlay is X11 coordinates at device pixel ratio 1; `highdive-ui` forces xcb, so on Wayland it only draws where the Shell extension does not.
 

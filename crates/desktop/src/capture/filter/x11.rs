@@ -10,6 +10,71 @@ use x11rb::{
     },
 };
 
+fn atom(conn: &impl Connection, name: &[u8]) -> io::Result<u32> {
+    Ok(conn
+        .intern_atom(false, name)
+        .map_err(io::Error::other)?
+        .reply()
+        .map_err(io::Error::other)?
+        .atom)
+}
+
+fn property(
+    conn: &impl Connection,
+    id: u32,
+    name: &[u8],
+    kind: AtomEnum,
+) -> io::Result<Option<Vec<u32>>> {
+    let reply = conn
+        .get_property(false, id, atom(conn, name)?, kind, 0, 16384)
+        .map_err(io::Error::other)?
+        .reply()
+        .map_err(io::Error::other)?;
+    if reply.type_ == 0 {
+        return Ok(None);
+    }
+    if reply.bytes_after != 0 || reply.type_ != u32::from(kind) {
+        return Err(uncertain());
+    }
+    Ok(Some(reply.value32().ok_or_else(uncertain)?.collect()))
+}
+
+fn frame_bounds(conn: &impl Connection, id: u32, client: Rect) -> io::Result<Rect> {
+    let Some(extents) = property(conn, id, b"_NET_FRAME_EXTENTS", AtomEnum::CARDINAL)? else {
+        return Ok(client);
+    };
+    let [l, r, t, b] = extents.as_slice() else {
+        return Err(uncertain());
+    };
+    let extent = |v: &u32| u16::try_from(*v).map(i32::from).map_err(|_| uncertain());
+    let (l, r, t, b) = (extent(l)?, extent(r)?, extent(t)?, extent(b)?);
+    Ok(Rect {
+        x: client.x - l,
+        y: client.y - t,
+        width: client.width + l + r,
+        height: client.height + t + b,
+    })
+}
+
+fn bounds(conn: &impl Connection, root: u32, id: u32) -> io::Result<Rect> {
+    let geo = conn
+        .get_geometry(id)
+        .map_err(io::Error::other)?
+        .reply()
+        .map_err(io::Error::other)?;
+    let pos = conn
+        .translate_coordinates(id, root, 0, 0)
+        .map_err(io::Error::other)?
+        .reply()
+        .map_err(io::Error::other)?;
+    Ok(Rect {
+        x: pos.dst_x.into(),
+        y: pos.dst_y.into(),
+        width: geo.width.into(),
+        height: geo.height.into(),
+    })
+}
+
 /// Run on the capture worker with an established native X11 connection.
 /// The caller supplies the current UI publication and adds accessible masks.
 pub fn snapshot(conn: &impl Connection, generation: u64, overlays: Vec<Rect>) -> io::Result<Scene> {
@@ -22,9 +87,49 @@ pub fn snapshot(conn: &impl Connection, generation: u64, overlays: Vec<Rect>) ->
     if focus <= 1 {
         return Err(uncertain());
     }
+    let root = conn
+        .query_tree(focus)
+        .map_err(io::Error::other)?
+        .reply()
+        .map_err(io::Error::other)?
+        .root;
+    let active = property(conn, root, b"_NET_ACTIVE_WINDOW", AtomEnum::WINDOW)?;
+    let stack = property(conn, root, b"_NET_CLIENT_LIST_STACKING", AtomEnum::WINDOW)?;
     let mut node = focus;
     let mut occluders = Vec::new();
     let mut focused = None;
+    let mut managed = false;
+    match (active.as_deref(), stack) {
+        (Some([client]), Some(ids)) if *client > 1 && *client != root => {
+            let index = ids.iter().position(|w| w == client).ok_or_else(uncertain)?;
+            for &id in &ids[index + 1..] {
+                occluders.push(frame_bounds(conn, id, bounds(conn, root, id)?)?);
+            }
+            // Keyboard focus may be a descendant of the active client.
+            for _ in 0..64 {
+                if node == *client {
+                    break;
+                }
+                if node == root {
+                    return Err(uncertain());
+                }
+                node = conn
+                    .query_tree(node)
+                    .map_err(io::Error::other)?
+                    .reply()
+                    .map_err(io::Error::other)?
+                    .parent;
+            }
+            if node != *client {
+                return Err(uncertain());
+            }
+            managed = true;
+        }
+        (None, None) => {}
+        _ => return Err(uncertain()),
+    }
+    let client = node;
+    let mut private = false;
     // Clip to every ancestor and mask siblings above us at each level,
     // including unmanaged override-redirect notifications.
     for _ in 0..64 {
@@ -39,18 +144,25 @@ pub fn snapshot(conn: &impl Connection, generation: u64, overlays: Vec<Rect>) ->
                 .map_err(io::Error::other)?
                 .reply()
                 .map_err(io::Error::other)?;
+            let logical = Rect {
+                x: 0,
+                y: 0,
+                width: root.width.into(),
+                height: root.height.into(),
+            };
+            let focused = intersect(focused.ok_or_else(uncertain)?, logical);
+            let mut overlays = overlays;
+            if private {
+                overlays.push(focused);
+            }
             return Ok(Scene {
-                generation,
+                // Equal-sized windows can trade focus without changing the layout.
+                generation: generation << 32 | u64::from(focus),
                 transform: Transform {
-                    logical: Rect {
-                        x: 0,
-                        y: 0,
-                        width: root.width.into(),
-                        height: root.height.into(),
-                    },
+                    logical,
                     rotation: Rotation::Upright,
                 },
-                focused: focused.ok_or_else(uncertain)?,
+                focused,
                 overlays,
                 occluders,
                 notifications: vec![],
@@ -105,6 +217,30 @@ pub fn snapshot(conn: &impl Connection, generation: u64, overlays: Vec<Rect>) ->
                 if geo.depth == 32 || shape.bounding_shaped || shape.clip_shaped {
                     return Err(uncertain());
                 }
+                let title = conn
+                    .get_property(
+                        false,
+                        id,
+                        atom(conn, b"_NET_WM_NAME")?,
+                        AtomEnum::ANY,
+                        0,
+                        16,
+                    )
+                    .map_err(io::Error::other)?
+                    .reply()
+                    .map_err(io::Error::other)?;
+                let notification = atom(conn, b"_NET_WM_WINDOW_TYPE_NOTIFICATION")?;
+                private |= title.value.starts_with(b"Highdive")
+                    || property(conn, id, b"_NET_WM_WINDOW_TYPE", AtomEnum::ATOM)?
+                        .is_some_and(|types| types.contains(&notification))
+                    || property(conn, id, b"_NET_WM_WINDOW_OPACITY", AtomEnum::CARDINAL)?
+                        .is_some_and(|opacity| opacity != [u32::MAX]);
+                // Never expand beyond an actual frame ancestor into unrelated root pixels.
+                let rect = if managed && id == client && tree.parent != tree.root {
+                    frame_bounds(conn, id, rect)?
+                } else {
+                    rect
+                };
                 focused = Some(match focused {
                     Some(inner) => intersect(inner, rect),
                     None => rect,
@@ -152,24 +288,7 @@ pub fn toplevels(conn: &impl Connection, root: u32) -> io::Result<Vec<Toplevel>>
         .reply()
         .map_err(io::Error::other)?
         .atom;
-    let rect_of = |id: u32| -> io::Result<Rect> {
-        let geo = conn
-            .get_geometry(id)
-            .map_err(io::Error::other)?
-            .reply()
-            .map_err(io::Error::other)?;
-        let pos = conn
-            .translate_coordinates(id, root, 0, 0)
-            .map_err(io::Error::other)?
-            .reply()
-            .map_err(io::Error::other)?;
-        Ok(Rect {
-            x: pos.dst_x.into(),
-            y: pos.dst_y.into(),
-            width: geo.width.into(),
-            height: geo.height.into(),
-        })
-    };
+    let rect_of = |id| bounds(conn, root, id);
     let pid_of = |id: u32| -> Option<u32> {
         conn.get_property(false, id, pid_atom, AtomEnum::CARDINAL, 0, 1)
             .ok()?
@@ -380,6 +499,72 @@ mod tests {
     fn has_colour(bgr: &[u8], color: u32) -> bool {
         let [_, r, g, b] = color.to_be_bytes();
         bgr.as_chunks::<3>().0.contains(&[b, g, r])
+    }
+
+    #[test]
+    #[ignore = "requires Xvfb on PATH"]
+    fn managed_frame_requires_consistent_focus_and_masks_stacked_clients() {
+        let d = Desktop::start();
+        let c = &d.conn;
+        let outer = rect(40, 50, 120, 100);
+        let frame = d.window(outer, BLUE, false);
+        let client = d.window(rect(0, 0, 100, 70), RED, false);
+        c.reparent_window(client, frame, 10, 20).unwrap();
+        c.map_window(client).unwrap();
+        let above = d.window(rect(130, 100, 60, 60), GREEN, false);
+        c.set_input_focus(xproto::InputFocus::PARENT, client, 0u32)
+            .unwrap();
+        let active = atom(c, b"_NET_ACTIVE_WINDOW").unwrap();
+        c.change_property32(
+            xproto::PropMode::REPLACE,
+            d.root,
+            active,
+            AtomEnum::WINDOW,
+            &[client],
+        )
+        .unwrap();
+        assert!(snapshot(c, 1, vec![]).is_err());
+        c.change_property32(
+            xproto::PropMode::REPLACE,
+            d.root,
+            atom(c, b"_NET_CLIENT_LIST_STACKING").unwrap(),
+            AtomEnum::WINDOW,
+            &[client, above],
+        )
+        .unwrap();
+        c.change_property32(
+            xproto::PropMode::REPLACE,
+            client,
+            atom(c, b"_NET_FRAME_EXTENTS").unwrap(),
+            AtomEnum::CARDINAL,
+            &[10, 10, 20, 10],
+        )
+        .unwrap();
+        let scene = snapshot(c, 1, vec![]).unwrap();
+        assert_eq!(scene.focused, outer);
+        let model = scene.filter(&d.frame()).unwrap();
+        assert!(has_colour(&model.bgr, RED));
+        assert!(has_colour(&model.bgr, BLUE));
+        assert!(!has_colour(&model.bgr, GREEN));
+        c.change_property8(
+            xproto::PropMode::REPLACE,
+            client,
+            atom(c, b"_NET_WM_NAME").unwrap(),
+            atom(c, b"UTF8_STRING").unwrap(),
+            b"Highdive controls",
+        )
+        .unwrap();
+        let model = snapshot(c, 1, vec![]).unwrap().filter(&d.frame()).unwrap();
+        assert!(model.bgr.iter().all(|&b| b == 0));
+        c.change_property32(
+            xproto::PropMode::REPLACE,
+            d.root,
+            active,
+            AtomEnum::WINDOW,
+            &[above],
+        )
+        .unwrap();
+        assert!(snapshot(c, 1, vec![]).is_err());
     }
 
     #[test]

@@ -46,7 +46,7 @@ const INTERACTIVE: [(u32, &str); 16] = [
     (91, "treeitem"),
 ];
 const ACTIVE: u32 = 1 << 1;
-const SHOWING_AND_VISIBLE: u32 = 1 << 25 | 1 << 30;
+pub(crate) const SHOWING_AND_VISIBLE: u32 = 1 << 25 | 1 << 30;
 
 type Objects = Vec<(String, OwnedObjectPath)>;
 type Extents = (i32, i32, i32, i32);
@@ -195,6 +195,27 @@ pub fn locate<'a>(windows: &'a [Win], top: &Toplevel) -> Option<&'a Win> {
     })
 }
 
+pub(crate) async fn mask_window(
+    scene: &mut crate::capture::filter::Scene,
+    top: &Toplevel,
+) -> io::Result<()> {
+    use crate::capture::filter::accessibility::{Coordinates, add_masks};
+    let bus = connect().await.map_err(io::Error::other)?;
+    let windows = windows(&bus).await?;
+    let win =
+        locate(&windows, top).ok_or_else(|| io::Error::other("no matching accessible window"))?;
+    let (client_x, client_y) =
+        origin(top, win.size).ok_or_else(|| io::Error::other("window size differs"))?;
+    add_masks(
+        scene,
+        &bus,
+        &win.app,
+        &win.path,
+        Coordinates::Window { client_x, client_y },
+    )
+    .await
+}
+
 pub async fn map(
     bus: &Connection,
     windows: &[Win],
@@ -314,7 +335,8 @@ async fn matches(
 
 struct Node {
     shown: bool,
-    interactive: bool,
+    role: u32,
+    foreign: bool,
     children: Vec<String>,
 }
 
@@ -329,13 +351,49 @@ async fn node(bus: &Connection, app: &str, path: &str) -> zbus::Result<Node> {
         shown: states
             .first()
             .is_some_and(|s| s & SHOWING_AND_VISIBLE == SHOWING_AND_VISIBLE),
-        interactive: INTERACTIVE.iter().any(|(r, _)| *r == role),
+        role,
+        foreign: children.iter().any(|(a, _)| a != app),
         children: children
             .into_iter()
             .filter(|(a, _)| a == app)
             .map(|(_, p)| p.to_string())
             .collect(),
     })
+}
+
+/// GTK4 and Qt can lack Collection. A partial element map is useful, but a partial mask is unsafe.
+pub(crate) async fn mask_paths(
+    bus: &Connection,
+    app: &str,
+    window: &str,
+    roles: &[u32],
+) -> io::Result<Objects> {
+    let mut level = vec![window.to_owned()];
+    let mut seen = 0;
+    let mut found = vec![];
+    while !level.is_empty() {
+        seen += level.len();
+        if seen > MAX_NODES {
+            return Err(io::Error::other("accessibility tree too large"));
+        }
+        let nodes = join_all(level.iter().map(|p| node(bus, app, p))).await;
+        let mut next = vec![];
+        for (path, result) in level.into_iter().zip(nodes) {
+            let item = result.map_err(io::Error::other)?;
+            if item.foreign {
+                return Err(io::Error::other("foreign accessibility child"));
+            }
+            if item.shown && roles.contains(&item.role) {
+                found.push((
+                    app.to_owned(),
+                    OwnedObjectPath::try_from(path).map_err(io::Error::other)?,
+                ));
+            }
+            next.extend(item.children);
+        }
+        level = next;
+    }
+    Ok(found)
 }
 
 /// Level by level, so a deadline keeps every level finished so far. Hidden subtrees are skipped.
@@ -360,7 +418,7 @@ async fn breadth_first(
             if !node.shown {
                 continue;
             }
-            if node.interactive {
+            if INTERACTIVE.iter().any(|(r, _)| *r == node.role) {
                 found.push(path);
             }
             next.extend(node.children);

@@ -368,3 +368,63 @@ async fn a_long_text_is_read_around_the_caret_not_whole() {
     let read = value::focused_in(&bus, APP, "/win").await.unwrap().unwrap();
     assert!(read.ends_with("END") && read.len() <= value::WHOLE as usize);
 }
+
+#[tokio::test]
+async fn password_and_notification_masks_cover_pixels_with_and_without_collection() {
+    use crate::capture::{
+        Frame,
+        filter::{
+            Rotation, Scene, Transform,
+            accessibility::{Coordinates, add_masks},
+        },
+    };
+    let nodes = [
+        window(&["/password", "/notice"]),
+        ("/password", node(40, "", (1, 1, 2, 1))),
+        ("/notice", node(101, "", (0, 0, 1, 1))),
+    ];
+    for collection in [None, Some(vec![(APP, "/password"), (APP, "/notice")])] {
+        let bus = bus(&nodes, collection).await;
+        let mut scene = Scene {
+            generation: 0,
+            transform: Transform {
+                logical: rect(0, 0, 6, 4),
+                rotation: Rotation::Upright,
+            },
+            focused: rect(1, 1, 4, 2),
+            overlays: vec![],
+            occluders: vec![],
+            notifications: vec![],
+            passwords: vec![],
+            marks: vec![],
+        };
+        add_masks(
+            &mut scene,
+            &bus,
+            APP,
+            "/win",
+            Coordinates::Window {
+                client_x: 1,
+                client_y: 1,
+            },
+        )
+        .await
+        .unwrap();
+        let image = scene
+            .filter(&Frame {
+                width: 6,
+                height: 4,
+                pixels: vec![255; 96].into(),
+                timestamp: Duration::ZERO,
+            })
+            .unwrap();
+        assert_eq!(
+            image.bgr.as_chunks::<3>().0,
+            &[
+                [0; 3], [255; 3], [255; 3], [255; 3], [255; 3], [0; 3], [0; 3], [255; 3]
+            ]
+        );
+    }
+    let missing = bus(&[window(&["/missing"])], None).await;
+    assert!(mask_paths(&missing, APP, "/win", &[40, 101]).await.is_err());
+}

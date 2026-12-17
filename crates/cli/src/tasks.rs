@@ -67,6 +67,7 @@ fn list(only: Option<&str>) {
     }
 }
 
+/// Keep the keymap across gaps between X clients, including after setxkbmap exits.
 /// Run again on a private X server (1280x720, the size the fixtures are laid out for) and D-Bus session.
 /// A key stays in the environment of that child only.
 fn on_private_display(args: &[String], engine: &str) -> ExitCode {
@@ -76,7 +77,7 @@ fn on_private_display(args: &[String], engine: &str) -> ExitCode {
         .args([
             "-a",
             "-s",
-            "-screen 0 1280x720x24",
+            "-noreset -screen 0 1280x720x24",
             "dbus-run-session",
             "--",
             "env",
