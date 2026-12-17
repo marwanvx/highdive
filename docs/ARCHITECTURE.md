@@ -385,7 +385,8 @@ and KDE), behind the `Hotkey` adapter trait, which reports press and release.
 GNOME 50.1 serves the portal (version 1). A live bind asks the owner for a new
 permission, so tests drive the same code with a fake adapter and nothing binds a
 shortcut automatically. If the desktop refuses the shortcut, `debug listen` fails
-with a hint to set `voice_activation = "hands-free"`. Hands-free listens
+with a hint to set `voice_activation = "hands-free"`. A portal that drops the shortcut session
+is registered again after 1 s, doubling to 30 s, with one line on stderr per outage. Hands-free listens
 continuously through the gate. It is opt-in by config. It does not reject
 playback or background voices, so use it with headphones.
 

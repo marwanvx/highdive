@@ -7,7 +7,7 @@ use ashpd::desktop::{
     global_shortcuts::{Activated, Deactivated, GlobalShortcuts, NewShortcut},
 };
 use futures_util::{Stream, StreamExt};
-use std::{io, pin::Pin, sync::mpsc, thread};
+use std::{io, pin::Pin, sync::mpsc, thread, time::Duration};
 
 /// The portal's shortcut ids and what the desktop's shortcut settings call them.
 const TALK: (&str, &str) = ("push-to-talk", "Highdive push to talk");
@@ -140,8 +140,18 @@ impl Hotkey for PortalHotkey {
 /// Register `shortcut` and stream its edges (any key: push to talk, or the one that opens the text box): true while the key goes down, false on release.
 /// Fails here, not later, when the desktop refuses the shortcut.
 pub fn push_to_talk<H: Hotkey + 'static>(
+    hotkey: H,
+    shortcut: String,
+) -> io::Result<mpsc::Receiver<bool>> {
+    keep_registered(hotkey, shortcut, Duration::from_secs(1))
+}
+
+/// A portal that drops the session (a restart of the desktop's shortcut service) ends `wait`:
+/// register again, waiting longer after each failure up to 30 s, and say so once per outage.
+fn keep_registered<H: Hotkey + 'static>(
     mut hotkey: H,
     shortcut: String,
+    first_pause: Duration,
 ) -> io::Result<mpsc::Receiver<bool>> {
     let (keys, edges) = mpsc::channel();
     let (ready, registered) = mpsc::sync_channel(1);
@@ -157,9 +167,20 @@ pub fn push_to_talk<H: Hotkey + 'static>(
             let outcome = hotkey.register(&shortcut).await;
             let failed = outcome.is_err();
             let _ = ready.send(outcome);
-            while !failed && let Ok(edge) = hotkey.wait().await {
-                if keys.send(edge == Edge::Pressed).is_err() {
-                    break;
+            if failed {
+                return;
+            }
+            loop {
+                while let Ok(edge) = hotkey.wait().await {
+                    if keys.send(edge == Edge::Pressed).is_err() {
+                        return;
+                    }
+                }
+                eprintln!("highdive: the shortcut was lost, registering it again");
+                let mut pause = first_pause;
+                while hotkey.register(&shortcut).await.is_err() {
+                    tokio::time::sleep(pause).await;
+                    pause = (pause * 2).min(Duration::from_secs(30));
                 }
             }
         });
@@ -200,7 +221,63 @@ mod tests {
             "Ctrl+Alt+Space".into(),
         )
         .unwrap();
-        assert_eq!(keys.iter().collect::<Vec<_>>(), [true, false]);
+        let got: Vec<_> = (0..2)
+            .map(|_| keys.recv_timeout(Duration::from_secs(5)).unwrap())
+            .collect();
+        assert_eq!(got, [true, false]);
+    }
+
+    /// Registers fine, then loses the session after one edge, `lost` times.
+    struct Flaky {
+        lost: u32,
+        registers: std::sync::Arc<std::sync::atomic::AtomicU32>,
+        fail_registers: u32,
+        pending: Vec<Edge>,
+    }
+    impl Adapter for Flaky {
+        fn capabilities(&self) -> Capabilities {
+            Capabilities::default()
+        }
+    }
+    impl Hotkey for Flaky {
+        async fn register(&mut self, _: &str) -> io::Result<()> {
+            use std::sync::atomic::Ordering::SeqCst;
+            let n = self.registers.fetch_add(1, SeqCst);
+            // The first registration works; re-registering fails a few times first.
+            if n >= 1 && n <= self.fail_registers {
+                return Err(io::ErrorKind::NotConnected.into());
+            }
+            self.pending = vec![Edge::Pressed];
+            Ok(())
+        }
+        async fn wait(&mut self) -> io::Result<Edge> {
+            match self.pending.pop() {
+                Some(edge) => Ok(edge),
+                None if self.lost > 0 => {
+                    self.lost -= 1;
+                    Err(io::ErrorKind::BrokenPipe.into())
+                }
+                None => std::future::pending().await,
+            }
+        }
+    }
+
+    #[test]
+    fn a_lost_shortcut_session_is_registered_again_with_backoff() {
+        let registers = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let flaky = Flaky {
+            lost: 2,
+            registers: registers.clone(),
+            fail_registers: 2,
+            pending: vec![],
+        };
+        let keys = keep_registered(flaky, "F9".into(), Duration::from_millis(1)).unwrap();
+        // One press per registration: the key keeps working after every loss.
+        for _ in 0..3 {
+            assert_eq!(keys.recv_timeout(Duration::from_secs(5)), Ok(true));
+        }
+        // 1 first + 2 refused + 2 that worked.
+        assert_eq!(registers.load(std::sync::atomic::Ordering::SeqCst), 5);
     }
 
     #[test]
