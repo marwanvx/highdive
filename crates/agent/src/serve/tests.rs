@@ -513,3 +513,13 @@ async fn double_escape_ends_a_hung_task_within_the_budget_and_one_escape_does_no
     assert_eq!(end.kind, EndKind::Stopped);
     within_budget(took);
 }
+
+#[tokio::test]
+async fn greeting_replies_without_desktop_effects() {
+    let reply = call("done",r#"{"summary":"أيوه، سامعك.","success":true}"#);
+    let (_dir,path,shared)=daemon(vec![vec![reply]],false);
+    let (_,end,prompts)=ask(&path,"سامعني؟",false).await;
+    assert_eq!(end.text,"أيوه، سامعك.");
+    assert!(end.success && prompts.is_empty());
+    assert!(shared.events.lock().unwrap().is_empty());
+}
