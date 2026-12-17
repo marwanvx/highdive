@@ -25,6 +25,7 @@ use tokio::sync::watch;
 
 const MAX_AGE: Duration = Duration::from_millis(100);
 const STARTUP: Duration = Duration::from_secs(2);
+const RESTART: Duration = Duration::from_millis(500);
 
 #[derive(Clone)]
 pub struct Frame {
@@ -126,7 +127,30 @@ fn run(remote: OwnedFd, node: u32, tx: watch::Sender<Option<Frame>>) -> Result<(
     let main = pw::main_loop::MainLoopRc::new(None)?;
     let context = pw::context::ContextRc::new(&main, None)?;
     let core = context.connect_fd_rc(remote, None)?;
-    with_fallback(&tx, |dma| listen(&main, &core, node, &tx, dma))
+    keep_streaming(&tx, RESTART, |dma| listen(&main, &core, node, &tx, dma));
+    Ok(())
+}
+
+/// One bad frame or a stream that never started must not end capture for good: start the stream
+/// again until nobody listens. A reader waiting meanwhile gets its own timeout.
+fn keep_streaming(
+    tx: &watch::Sender<Option<Frame>>,
+    pause: Duration,
+    mut attempt: impl FnMut(bool) -> Result<()>,
+) {
+    while !tx.is_closed() {
+        let _ = with_fallback(tx, &mut attempt);
+        tx.send_replace(None);
+        if !tx.is_closed() {
+            std::thread::sleep(pause);
+        }
+    }
+}
+
+/// An all-black frame is a stream that is alive (a locked screen, a screen being switched on), so
+/// only silence ends the wait for the first frame.
+fn silent(elapsed: Duration, heard: bool) -> bool {
+    !heard && elapsed >= STARTUP
 }
 
 fn with_fallback(
@@ -159,6 +183,8 @@ fn listen(
     let failed = Rc::new(Cell::new(false));
     let negotiation = failed.clone();
     let import = failed.clone();
+    let heard = Rc::new(Cell::new(false));
+    let alive = heard.clone();
     let output = tx.clone();
     let reset = tx.clone();
     let mut previous = Duration::ZERO;
@@ -184,10 +210,12 @@ fn listen(
             let Some(format) = *format else { return };
             match pixels::read(&mut buf, format, previous) {
                 Ok(Some(frame)) => {
+                    alive.set(true);
                     previous = frame.timestamp;
                     output.send_replace(Some(frame));
                 }
                 Ok(None) => {
+                    alive.set(true);
                     output.send_replace(None);
                 }
                 Err(_) => import.set(true),
@@ -207,7 +235,6 @@ fn listen(
         &mut offers,
     )?;
     let start = Instant::now();
-    let mut received = false;
     while !tx.is_closed() {
         if main
             .loop_()
@@ -221,9 +248,8 @@ fn listen(
         {
             return Err("PipeWire stream failed".into());
         }
-        received |= tx.borrow().is_some();
-        if !received && start.elapsed() >= STARTUP {
-            return Err("no usable frame".into());
+        if silent(start.elapsed(), heard.get()) {
+            return Err("no frame".into());
         }
     }
     Ok(())
@@ -260,6 +286,34 @@ mod tests {
         assert!(fresh(now - Duration::from_millis(99), now));
         assert!(!fresh(now - MAX_AGE, now));
         assert!(!fresh(now + Duration::from_nanos(1), now));
+    }
+
+    #[test]
+    fn a_failing_stream_is_restarted_until_nobody_listens() {
+        let (tx, rx) = watch::channel(Some(red()));
+        let mut rx = Some(rx);
+        let mut starts = 0;
+        keep_streaming(&tx, Duration::ZERO, |_| {
+            starts += 1;
+            // Every try fails (a bad frame, a stream that never started); the reader leaves at the sixth.
+            if starts >= 6 {
+                rx.take();
+            }
+            Err("bad frame".into())
+        });
+        // Each restart tries DMA, then SHM: it did not stop at the first failure.
+        assert_eq!(starts, 6);
+        assert!(
+            tx.borrow().is_none(),
+            "no stale frame is served after a failure"
+        );
+    }
+
+    #[test]
+    fn black_frames_keep_the_stream_waiting_only_silence_gives_up() {
+        assert!(!silent(STARTUP * 2, true), "black frames are a live stream");
+        assert!(!silent(STARTUP / 2, false));
+        assert!(silent(STARTUP, false));
     }
 
     #[test]

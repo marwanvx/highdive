@@ -512,8 +512,11 @@ frames. Use `capture_matching` to require an expected visual change. A timeout
 supplies no target. These raw frames must be filtered before sharing.
 
 SHM is listed first. Only single-plane linear DMA-BUF is offered for CPU reads.
-Negotiation or import failure retries once with SHM alone. Dropping the stream
-ends the worker. The caller owns portal shutdown.
+Negotiation or import failure retries once with SHM alone. Any failure of both (a bad frame,
+a stream that never started) restarts the stream after 500 ms, until the stream is dropped, which
+ends the worker; an all-black frame counts as a live stream (a locked screen), only silence for 2 s
+is a failed start. A portal session is closed when its owner is dropped inside a runtime
+(`CloseOnDrop`), so a rebuilt desktop or a failed start leaves none open.
 
 For the isolated colour test install `xvfb xauth libx11-dev` and run in a
 PipeWire session with a session manager.
