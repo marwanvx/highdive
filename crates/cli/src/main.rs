@@ -5,6 +5,8 @@ mod commands;
 #[cfg(target_os = "linux")]
 mod router;
 #[cfg(target_os = "linux")]
+mod tasks;
+#[cfg(target_os = "linux")]
 use highdive_core::{
     action::{Target, instant_scroll},
     commands::Scroll,
@@ -96,6 +98,13 @@ fn main() -> ExitCode {
             }
             return ExitCode::SUCCESS;
         }
+    }
+    #[cfg(target_os = "linux")]
+    if let [cmd, tasks, rest @ ..] = env::args().skip(1).collect::<Vec<_>>().as_slice()
+        && cmd == "bench"
+        && tasks == "--tasks"
+    {
+        return tasks::run_tasks(rest);
     }
     let args: Vec<_> = env::args_os().skip(1).collect();
     #[cfg(target_os = "linux")]

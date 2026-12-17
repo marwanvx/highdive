@@ -534,7 +534,7 @@ fn a_provider_needs_its_key_a_known_engine_and_a_sane_model() {
 #[test]
 fn a_key_never_shows_in_debug_output_or_errors() {
     let key = Key::new(format!("  {SECRET}\n")).unwrap();
-    assert_eq!(key.secret(), SECRET);
+    assert_eq!(key.reveal(), SECRET);
     assert!(!format!("{key:?}").contains(SECRET));
     assert!(Key::new(" \n").is_none());
     let request = Request {

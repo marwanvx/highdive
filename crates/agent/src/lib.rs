@@ -27,6 +27,8 @@ pub mod serve;
 pub mod spend;
 #[cfg(target_os = "linux")]
 pub mod stream;
+#[cfg(target_os = "linux")]
+pub mod suite;
 pub mod supervisor;
 pub mod tools;
 #[cfg(target_os = "linux")]

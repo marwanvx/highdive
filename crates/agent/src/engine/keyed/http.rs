@@ -25,8 +25,8 @@ impl Key {
             .map(Self)
     }
 
-    /// For a header value.
-    pub(super) fn secret(&self) -> &str {
+    /// For a header value, or to hand to a child process that reads the provider's variable.
+    pub fn reveal(&self) -> &str {
         &self.0
     }
 

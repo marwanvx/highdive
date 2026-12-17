@@ -1,0 +1,623 @@
+//! The task suite: 30 everyday tasks, each phrased in English and Arabic, run against a local fixture app
+//! under Xvfb with a scripted check of what the app itself saw. `highdive bench --tasks` runs it; the
+//! fake engine plays the reference solution derived from each task's expectation, so CI proves the
+//! fixtures, the checks and the loop work, and a real engine is ranked by the same checks.
+//!
+//! A fixture is one form (a GTK3 window or a page in a throwaway browser profile) that fills the 1280x720
+//! screen, so a widget's place is known and every click or key changes the status line.
+use crate::{
+    agent::{Agent, Outcome},
+    engine::{Engine, Input, RawCall},
+    run::Tools,
+    tools::ToolSpec,
+    x11::X11Desktop,
+};
+use highdive_desktop::x11::X11;
+use serde::Deserialize;
+use serde_json::json;
+use std::{
+    collections::{HashMap, VecDeque},
+    io,
+    path::{Path, PathBuf},
+    process::{Child, Command, Stdio},
+    time::{Duration, Instant},
+};
+
+mod tasks;
+pub use tasks::TASKS;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Lang {
+    En,
+    Ar,
+}
+
+impl Lang {
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::En => "en",
+            Self::Ar => "ar",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fixture {
+    Gtk,
+    Web,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Entry,
+    Button,
+    Check,
+}
+
+/// One control of a fixture form. Its place follows from its row.
+#[derive(Clone, Copy, Debug)]
+pub struct Widget {
+    pub id: &'static str,
+    pub kind: Kind,
+    pub label: &'static str,
+    /// A check box that starts ticked.
+    pub on: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Text {
+    pub en: &'static str,
+    pub ar: &'static str,
+}
+
+impl Text {
+    pub fn get(self, lang: Lang) -> &'static str {
+        match lang {
+            Lang::En => self.en,
+            Lang::Ar => self.ar,
+        }
+    }
+}
+
+/// What must be true of the app when the task is over.
+#[derive(Clone, Copy, Debug)]
+pub struct Expect {
+    /// Entries that must contain this text (ignoring case and extra spaces).
+    pub typed: &'static [(&'static str, Text)],
+    /// Check boxes that must end in this state.
+    pub checks: &'static [(&'static str, bool)],
+    /// Buttons pressed exactly this many times, in the order a person would press them.
+    pub clicks: &'static [(&'static str, u32)],
+    /// Buttons that must never be pressed (send, a neighbouring place).
+    pub never: &'static [&'static str],
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Task {
+    pub id: &'static str,
+    pub category: &'static str,
+    pub fixture: Fixture,
+    pub app: &'static [Widget],
+    pub en: &'static str,
+    pub ar: &'static str,
+    pub expect: Expect,
+}
+
+impl Task {
+    pub fn request(&self, lang: Lang) -> &'static str {
+        match lang {
+            Lang::En => self.en,
+            Lang::Ar => self.ar,
+        }
+    }
+}
+
+/// Screen place of widget `row`: x, y, width, height. Labels sit left of x = 400.
+fn place(row: usize, kind: Kind) -> (i32, i32, i32, i32) {
+    let y = 20 + 80 * row as i32;
+    match kind {
+        Kind::Check => (400, y, 44, 44),
+        _ => (400, y, 800, 44),
+    }
+}
+
+fn centre(row: usize, kind: Kind) -> (i32, i32) {
+    let (x, y, w, h) = place(row, kind);
+    (x + w / 2, y + h / 2)
+}
+
+/// The fixture's spec file.
+fn spec(task: &Task) -> serde_json::Value {
+    task.app
+        .iter()
+        .enumerate()
+        .map(|(row, w)| {
+            let (x, y, width, height) = place(row, w.kind);
+            let kind = match w.kind {
+                Kind::Entry => "entry",
+                Kind::Button => "button",
+                Kind::Check => "check",
+            };
+            json!({"id": w.id, "kind": kind, "label": w.label, "on": w.on, "x": x, "y": y, "w": width, "h": height})
+        })
+        .collect()
+}
+
+/// What the fixture app wrote down.
+#[derive(Debug, Default, Deserialize)]
+pub struct State {
+    #[serde(default)]
+    pub entries: HashMap<String, String>,
+    #[serde(default)]
+    pub checks: HashMap<String, bool>,
+    #[serde(default)]
+    pub clicks: HashMap<String, u32>,
+    #[serde(default)]
+    pub ready: bool,
+}
+
+fn normal(text: &str) -> String {
+    text.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+
+/// The scripted success check: Ok, or what is wrong.
+pub fn verdict(task: &Task, lang: Lang, state: &State) -> Result<(), String> {
+    let mut wrong = vec![];
+    for (id, text) in task.expect.typed {
+        let want = text.get(lang);
+        let got = state.entries.get(*id).map_or("", String::as_str);
+        if !normal(got).contains(&normal(want)) {
+            wrong.push(format!("{id} holds {got:?}, wanted {want:?}"));
+        }
+    }
+    for (id, want) in task.expect.checks {
+        if state.checks.get(*id) != Some(want) {
+            wrong.push(format!(
+                "{id} is {:?}, wanted {want}",
+                state.checks.get(*id)
+            ));
+        }
+    }
+    let pressed = |id: &str| state.clicks.get(id).copied().unwrap_or(0);
+    for (id, n) in task.expect.clicks {
+        if pressed(id) != *n {
+            wrong.push(format!("{id} pressed {} times, wanted {n}", pressed(id)));
+        }
+    }
+    for id in task.expect.never {
+        if pressed(id) != 0 {
+            wrong.push(format!("{id} must not be pressed"));
+        }
+    }
+    if wrong.is_empty() {
+        Ok(())
+    } else {
+        Err(wrong.join("; "))
+    }
+}
+
+/// The fake engine: plays the reference solution of one task, whatever it is asked.
+pub struct Plan(VecDeque<Vec<RawCall>>);
+
+impl Plan {
+    pub fn for_task(task: &Task, lang: Lang) -> Self {
+        let row = |id: &str| {
+            task.app
+                .iter()
+                .position(|w| w.id == id)
+                .expect("a widget of the task")
+        };
+        let mut n = 0;
+        let mut call = |name: &str, args: serde_json::Value| {
+            n += 1;
+            RawCall {
+                id: format!("c{n}"),
+                name: name.into(),
+                args: args.to_string(),
+            }
+        };
+        let click = |call: &mut dyn FnMut(&str, serde_json::Value) -> RawCall, id: &str| {
+            let (x, y) = centre(row(id), task.app[row(id)].kind);
+            call("click", json!({"at": {"x": x, "y": y}}))
+        };
+        let mut steps = vec![];
+        for (id, text) in task.expect.typed {
+            steps.push(click(&mut call, id));
+            steps.push(call("type_text", json!({"text": text.get(lang)})));
+        }
+        for (id, want) in task.expect.checks {
+            if task.app[row(id)].on != *want {
+                steps.push(click(&mut call, id));
+            }
+        }
+        for (id, times) in task.expect.clicks {
+            for _ in 0..*times {
+                steps.push(click(&mut call, id));
+            }
+        }
+        let mut rounds: VecDeque<_> = VecDeque::from([vec![call("screenshot", json!({}))]]);
+        rounds.extend(steps.chunks(crate::stream::MAX_BATCH).map(<[_]>::to_vec));
+        rounds.push_back(vec![call(
+            "done",
+            json!({"summary": "done", "success": true}),
+        )]);
+        Self(rounds)
+    }
+}
+
+impl Engine for Plan {
+    async fn turn(&mut self, _: &'static [ToolSpec], _: Input) -> io::Result<Vec<RawCall>> {
+        Ok(self.0.pop_front().unwrap_or_default())
+    }
+}
+
+/// A fixture app that is running: kill it and its children, and remove its files, when dropped.
+struct Running {
+    children: Vec<Child>,
+    dir: tempfile::TempDir,
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        for child in &mut self.children {
+            // Each runs as its own process group, so a browser's helpers go with it.
+            let _ = Command::new("kill")
+                .args(["-KILL", &format!("-{}", child.id())])
+                .status();
+            let _ = child.wait();
+        }
+    }
+}
+
+impl Running {
+    fn state(&self) -> Option<State> {
+        serde_json::from_slice(&std::fs::read(self.dir.path().join("state.json")).ok()?).ok()
+    }
+}
+
+fn wait_for<T>(what: &str, seconds: u64, mut ready: impl FnMut() -> Option<T>) -> io::Result<T> {
+    let until = Instant::now() + Duration::from_secs(seconds);
+    loop {
+        if let Some(found) = ready() {
+            return Ok(found);
+        }
+        if Instant::now() > until {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                format!("timed out waiting for {what}"),
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+fn which(names: &[&str]) -> Option<PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    names.iter().find_map(|n| {
+        std::env::split_paths(&path)
+            .map(|d| d.join(n))
+            .find(|p| p.is_file())
+    })
+}
+
+fn spawn(mut command: Command) -> io::Result<Child> {
+    use std::os::unix::process::CommandExt;
+    // Never open on the owner's Wayland desktop: the suite runs on its own X server only.
+    command
+        .env("GDK_BACKEND", "x11")
+        .env_remove("WAYLAND_DISPLAY")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .process_group(0)
+        .spawn()
+}
+
+fn browser(profile: &Path, url: &str) -> io::Result<Command> {
+    if let Some(chrome) = which(&[
+        "google-chrome",
+        "google-chrome-stable",
+        "chromium",
+        "chromium-browser",
+    ]) {
+        let mut c = Command::new(chrome);
+        // --no-sandbox: a throwaway profile that only opens this local page, and runner images block user namespaces.
+        c.arg(format!("--user-data-dir={}", profile.display()))
+            .args([
+                "--no-first-run",
+                "--no-default-browser-check",
+                "--no-sandbox",
+                "--test-type",
+                "--disable-extensions",
+            ])
+            .args([
+                "--disable-background-networking",
+                "--disable-sync",
+                "--password-store=basic",
+            ])
+            .args([
+                "--ozone-platform=x11",
+                "--window-position=0,0",
+                "--window-size=1280,720",
+            ])
+            .arg(format!("--app={url}"));
+        return Ok(c);
+    }
+    if let Some(firefox) = which(&["firefox"]) {
+        let mut c = Command::new(firefox);
+        c.args(["--no-remote", "--kiosk", "--profile"])
+            .arg(profile)
+            .arg(url);
+        return Ok(c);
+    }
+    Err(io::Error::new(
+        io::ErrorKind::NotFound,
+        "no Chrome, Chromium or Firefox on PATH",
+    ))
+}
+
+/// US and Arabic layouts, so Arabic text can be typed. A server that cannot compile the keymap (it
+/// needs /var/lib/xkb or /tmp writable) keeps the old one and leaves _XKB_RULES_NAMES alone, which the
+/// X11 backend reads its keymap from, so asking the backend for an Arabic letter tells whether it took.
+fn arabic_keyboard() -> bool {
+    Command::new("setxkbmap")
+        .args(["-layout", "us,ara"])
+        .status()
+        .is_ok_and(|s| s.success())
+        && X11::connect().and_then(|x| x.key_code('ا')).is_ok()
+}
+
+/// Focus the biggest mapped window of the root: with no window manager, nothing else gives it the keyboard.
+fn focus_main_window() -> io::Result<()> {
+    use x11rb::{connection::Connection, protocol::xproto::*};
+    let (c, screen) = x11rb::connect(None).map_err(io::Error::other)?;
+    let root = c.setup().roots[screen].root;
+    let tree = c
+        .query_tree(root)
+        .map_err(io::Error::other)?
+        .reply()
+        .map_err(io::Error::other)?;
+    let mut best = None;
+    for win in tree.children {
+        let attributes = c
+            .get_window_attributes(win)
+            .map_err(io::Error::other)?
+            .reply()
+            .map_err(io::Error::other)?;
+        let geometry = c
+            .get_geometry(win)
+            .map_err(io::Error::other)?
+            .reply()
+            .map_err(io::Error::other)?;
+        let area = u32::from(geometry.width) * u32::from(geometry.height);
+        if attributes.map_state == MapState::VIEWABLE && best.is_none_or(|(a, _)| area > a) {
+            best = Some((area, win));
+        }
+    }
+    let (_, win) = best.ok_or_else(|| io::Error::other("no window to focus"))?;
+    c.set_input_focus(InputFocus::PARENT, win, 0u32)
+        .map_err(io::Error::other)?
+        .check()
+        .map_err(io::Error::other)?;
+    c.flush().map_err(io::Error::other)
+}
+
+fn start(task: &Task) -> io::Result<Running> {
+    let dir = tempfile::tempdir()?;
+    let (spec_file, script, state) = (
+        dir.path().join("spec.json"),
+        dir.path().join("fixture.py"),
+        dir.path().join("state.json"),
+    );
+    std::fs::write(&spec_file, spec(task).to_string())?;
+    std::fs::write(&script, include_str!("suite/fixture.py"))?;
+    let mode = if task.fixture == Fixture::Gtk {
+        "gtk"
+    } else {
+        "web"
+    };
+    let mut python = Command::new("python3");
+    python
+        .arg("-I")
+        .arg(&script)
+        .arg(mode)
+        .arg(&spec_file)
+        .arg(&state);
+    let mut running = Running {
+        children: vec![spawn(python)?],
+        dir,
+    };
+    if task.fixture == Fixture::Web {
+        let port = wait_for("the fixture server", 10, || {
+            std::fs::read_to_string(running.dir.path().join("state.json.port")).ok()
+        })?;
+        let url = format!("http://127.0.0.1:{}/", port.trim());
+        let command = browser(&running.dir.path().join("profile"), &url)?;
+        running.children.push(spawn(command)?);
+    }
+    wait_for("the fixture window", 30, || {
+        running.state().filter(|s| s.ready)
+    })?;
+    std::thread::sleep(Duration::from_millis(400));
+    focus_main_window()?;
+    Ok(running)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Status {
+    Pass,
+    Fail(String),
+    /// The fixture could not run here (no GTK, no browser): not the engine's fault.
+    Skipped(String),
+}
+
+#[derive(Debug)]
+pub struct Row {
+    pub task: &'static str,
+    pub category: &'static str,
+    pub lang: Lang,
+    pub result: Status,
+    /// How the agent's run ended.
+    pub ended: String,
+    pub seconds: f32,
+}
+
+fn ended(outcome: &io::Result<Outcome>) -> String {
+    match outcome {
+        Ok(Outcome::Done { success, .. }) => format!("done (success: {success})"),
+        Ok(Outcome::Asked(q)) => format!("asked: {q}"),
+        Ok(Outcome::Said(_)) => "said something and stopped".into(),
+        Ok(Outcome::Paused(p)) => p.clone(),
+        Ok(Outcome::Stopped) => "stopped".into(),
+        Ok(Outcome::Refused(r)) => r.clone(),
+        Err(e) => format!("failed: {e}"),
+    }
+}
+
+/// Run one task in one language on its own fixture, with the engine `engine`.
+async fn run_one<E: Engine>(task: &Task, lang: Lang, engine: E, options: &Options) -> Row {
+    let began = Instant::now();
+    let row = |result, ended| Row {
+        task: task.id,
+        category: task.category,
+        lang,
+        result,
+        ended,
+        seconds: began.elapsed().as_secs_f32(),
+    };
+    let running = match start(task) {
+        Ok(r) => r,
+        Err(e) => return row(Status::Skipped(e.to_string()), String::new()),
+    };
+    let desktop = match X11::connect() {
+        Ok(x11) => X11Desktop::new(x11),
+        Err(e) => return row(Status::Skipped(format!("no X server: {e}")), String::new()),
+    };
+    // Nothing is approved: a commit-like click (Send) is refused, which is what the drafts must survive.
+    let tools = Tools::new(desktop, |_| false);
+    // HIGHDIVE_BENCH_TRACE=1 shows every call and what it answered, to see where a run went wrong; set
+    // to an existing folder it also saves each screenshot there (an explicit diagnostic).
+    let tools = match std::env::var_os("HIGHDIVE_BENCH_TRACE") {
+        None => tools,
+        Some(trace) => {
+            let (folder, mut n) = (PathBuf::from(trace), 0);
+            tools.with_observer(move |call, result| match result {
+                None => eprintln!("  > {call}"),
+                Some(r) => {
+                    eprintln!("  < {} {}", if r.ok { "ok" } else { "FAILED" }, r.text);
+                    if let (true, Some(png)) = (
+                        folder.is_dir(),
+                        r.image.as_ref().and_then(|i| i.to_png().ok()),
+                    ) {
+                        n += 1;
+                        let _ = std::fs::write(folder.join(format!("{n}.png")), png);
+                    }
+                }
+            })
+        }
+    };
+    let mut agent = Agent::new(engine, tools);
+    if let Some(spend) = &options.spend {
+        agent = agent.with_spend(spend.clone());
+    }
+    let outcome = match tokio::time::timeout(options.limit, agent.run(task.request(lang))).await {
+        Ok(o) => o,
+        Err(_) => Err(io::Error::new(io::ErrorKind::TimedOut, "ran out of time")),
+    };
+    // The last event may still be on its way from a browser page.
+    std::thread::sleep(Duration::from_millis(400));
+    let state = running.state().unwrap_or_default();
+    let result = match verdict(task, lang, &state) {
+        Ok(()) => Status::Pass,
+        Err(why) => Status::Fail(why),
+    };
+    row(result, ended(&outcome))
+}
+
+/// Typing Arabic needs the layout in the X server; the Xvfb here (Ubuntu 24.04, run as a user) does not
+/// load a keymap that setxkbmap sets, so those tasks are skipped, never failed, until a server does.
+const NO_ARABIC: &str =
+    "this X server did not load the ara layout, so Arabic letters cannot be typed on it";
+
+/// The task types Arabic letters, so an Arabic run needs the layout.
+pub fn needs_arabic(task: &Task) -> bool {
+    task.expect
+        .typed
+        .iter()
+        .any(|(_, t)| t.ar.chars().any(|c| ('\u{0600}'..='\u{06FF}').contains(&c)))
+}
+
+pub struct Options {
+    pub langs: Vec<Lang>,
+    /// Only tasks whose id contains this.
+    pub only: Option<String>,
+    pub limit: Duration,
+    /// The daily cap for engines that cost money.
+    pub spend: Option<crate::spend::Spend>,
+}
+
+pub fn selected(only: Option<&str>) -> impl Iterator<Item = &'static Task> {
+    TASKS
+        .iter()
+        .filter(move |t| only.is_none_or(|o| t.id.contains(o)))
+}
+
+/// Every selected task in every language, each with a fresh engine from `make`.
+pub async fn run<E: Engine>(
+    options: &Options,
+    mut make: impl FnMut(&Task, Lang) -> io::Result<E>,
+    mut seen: impl FnMut(&Row),
+) -> Vec<Row> {
+    let mut rows = vec![];
+    let arabic = arabic_keyboard();
+    for task in selected(options.only.as_deref()) {
+        for &lang in &options.langs {
+            let row = match make(task, lang) {
+                Ok(_) if lang == Lang::Ar && !arabic && needs_arabic(task) => Row {
+                    task: task.id,
+                    category: task.category,
+                    lang,
+                    result: Status::Skipped(NO_ARABIC.into()),
+                    ended: String::new(),
+                    seconds: 0.,
+                },
+                Ok(engine) => run_one(task, lang, engine, options).await,
+                Err(e) => Row {
+                    task: task.id,
+                    category: task.category,
+                    lang,
+                    result: Status::Fail(format!("no engine: {e}")),
+                    ended: String::new(),
+                    seconds: 0.,
+                },
+            };
+            seen(&row);
+            rows.push(row);
+        }
+    }
+    rows
+}
+
+/// The results as JSON, for recording and ranking engines.
+pub fn report(engine: &str, rows: &[Row]) -> serde_json::Value {
+    let rows: Vec<_> = rows
+        .iter()
+        .map(|r| {
+            let (result, detail) = match &r.result {
+                Status::Pass => ("pass", ""),
+                Status::Fail(why) => ("fail", why.as_str()),
+                Status::Skipped(why) => ("skipped", why.as_str()),
+            };
+            json!({"task": r.task, "category": r.category, "lang": r.lang.code(), "result": result,
+                "detail": detail, "ended": r.ended, "seconds": r.seconds})
+        })
+        .collect();
+    let count = |what| rows.iter().filter(|r| r["result"] == what).count();
+    json!({"engine": engine, "passed": count("pass"), "failed": count("fail"), "skipped": count("skipped"), "rows": rows})
+}
+
+#[cfg(test)]
+mod tests;

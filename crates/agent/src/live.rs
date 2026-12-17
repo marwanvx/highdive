@@ -123,8 +123,8 @@ fn wayland() -> bool {
     std::env::var_os("WAYLAND_DISPLAY").is_some()
 }
 
-/// A key-based engine, once the user agreed to it (`provider_consent`) and a key is stored.
-async fn start_keyed(link: Link, name: &str) -> Result<Live, String> {
+/// The key-based engine of config.toml, once the user agreed to it (`provider_consent`) and a key is stored.
+pub fn keyed_engine(name: &str) -> Result<Keyed, String> {
     let provider = Provider::parse(name).ok_or_else(|| {
         format!(
             "engine {name:?} is not available; use codex, openai, anthropic, gemini or compatible in config.toml"
@@ -142,7 +142,11 @@ async fn start_keyed(link: Link, name: &str) -> Result<Live, String> {
             provider.env_key()
         ));
     }
-    let engine = Keyed::new(&consent, key, INSTRUCTIONS).map_err(|e| e.to_string())?;
+    Keyed::new(&consent, key, INSTRUCTIONS).map_err(|e| e.to_string())
+}
+
+async fn start_keyed(link: Link, name: &str) -> Result<Live, String> {
+    let engine = keyed_engine(name)?;
     let spend = Spend::from_config().map_err(|e| e.to_string())?;
     if wayland() {
         let tools = link.tools(portal(&link).await?);

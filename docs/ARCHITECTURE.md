@@ -430,6 +430,32 @@ with the millisecond budgets in `crates/bench/src/budgets.rs`. More than 20%
 over budget fails the check. Separate clip medians keep the five no-action
 clips from masking a regression in the scroll command.
 
+## Task suite
+
+`highdive bench --tasks` runs 30 tasks, each in English and Arabic (web 12, files 5, settings 5, media 4,
+messaging 4), through the real tool layer and agent loop against local fixture apps. It re-runs itself under
+`xvfb-run` and `dbus-run-session` with `WAYLAND_DISPLAY` removed (`HIGHDIVE_BENCH_XVFB=1` marks that it did), so it
+never opens a portal session and never touches the user's windows. Flags: `--engine fake|openai|anthropic|gemini|compatible`
+(default `fake`), `--lang en|ar|both`, `--only <id part>`, `--json <file>`, `--list`, `--strict`. The Codex engine is
+not available here (task 1.6).
+
+A task is data in `crates/agent/src/suite/tasks.rs`: the request in both languages, the fixture layout (rows of
+entries, buttons and checkboxes) and what must hold at the end (text typed, boxes set, buttons pressed, buttons
+that must not be). One script, `suite/fixture.py`, draws every layout as a 1280x720 GTK3 window, or as a page in a
+throwaway Chrome (app mode) or Firefox (kiosk) profile when the task is a web one, and writes each event to a state
+file that the check reads. Approvals are all denied, so a Send-like click must not happen. xterm is not installed on
+the dev machine and no terminal fixture exists.
+
+The fake engine plays a plan derived from the same data (click the field, type, press), so it checks the harness, the
+fixtures and the scripted checks, not a model. It must pass every task it can run; CI runs it and fails on a failed
+task. Exit code is non-zero for a failed task only with the fake engine, because a real model failing a task is a
+result, not a broken build. A task that cannot run (no browser, or the X server did not load the `ara` layout, so
+Arabic letters cannot be typed) is skipped; `--strict` turns a skip into a failure. Real engines need a key (Secret
+Service or the env var) and cost money, so they obey the daily cap.
+
+`HIGHDIVE_BENCH_TRACE=1` prints each call and its answer; set to an existing folder it also saves each screenshot
+there. A fixture window must never be titled "Highdive ...": the X11 frame blanks those as the app's own windows.
+
 ## Action authorization
 
 Core owns one executor per trusted task. The voice router, debug wheel command

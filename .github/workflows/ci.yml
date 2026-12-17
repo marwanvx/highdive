@@ -143,7 +143,7 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       CARGO_PROFILE_DEV_DEBUG: 0
-      PACKAGES: libasound2-dev libpipewire-0.3-dev libclang-dev qt6-base-dev qt6-declarative-dev qt6-qpa-plugins qml6-module-qtquick qml6-module-qtquick-window qml6-module-qtqml-workerscript xvfb xauth x11-xkb-utils libxkbcommon0 xkb-data
+      PACKAGES: libasound2-dev libpipewire-0.3-dev libclang-dev qt6-base-dev qt6-declarative-dev qt6-qpa-plugins qml6-module-qtquick qml6-module-qtquick-window qml6-module-qtqml-workerscript xvfb xauth x11-xkb-utils libxkbcommon0 xkb-data python3-gi gir1.2-gtk-3.0 dbus-daemon at-spi2-core
     steps:
       - *checkout
       - *apt-cache
@@ -152,5 +152,6 @@ jobs:
       - run: xvfb-run -a env XDG_SESSION_TYPE=x11 HIGHDIVE_TEST_XVFB=1 cargo test --locked -p highdive-desktop --test x11 -- --ignored
       - run: cargo test --locked -p highdive-desktop --lib filter::x11 -- --ignored
       - run: xvfb-run -a env XDG_SESSION_TYPE=x11 HIGHDIVE_TEST_XVFB=1 cargo test --locked -p highdive-agent --test x11 -- --ignored
+      - run: cargo run --locked -p highdive-cli -- bench --tasks --engine fake
       - run: cargo build --locked -p highdive-ui
       - run: xvfb-run -a env XDG_SESSION_TYPE=x11 HIGHDIVE_TEST_XVFB=1 cargo test --locked -p highdive-agent --test ui -- --ignored

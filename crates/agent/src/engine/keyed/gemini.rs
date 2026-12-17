@@ -72,7 +72,7 @@ impl Wire for Generate {
             .collect();
         Request {
             url: format!("{BASE}{}:streamGenerateContent?alt=sse", self.model),
-            headers: vec![("x-goog-api-key", self.key.secret().into())],
+            headers: vec![("x-goog-api-key", self.key.reveal().into())],
             body: json!({
                 "systemInstruction": {"parts": [{"text": self.instructions}]},
                 "contents": contents,

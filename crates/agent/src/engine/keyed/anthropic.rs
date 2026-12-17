@@ -80,7 +80,7 @@ impl Wire for Messages {
         Request {
             url: URL.into(),
             headers: vec![
-                ("x-api-key", self.key.secret().into()),
+                ("x-api-key", self.key.reveal().into()),
                 ("anthropic-version", "2023-06-01".into()),
             ],
             body: json!({

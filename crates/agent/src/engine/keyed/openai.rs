@@ -71,7 +71,7 @@ impl Wire for Responses {
             .collect();
         Request {
             url: URL.into(),
-            headers: vec![("authorization", format!("Bearer {}", self.key.secret()))],
+            headers: vec![("authorization", format!("Bearer {}", self.key.reveal()))],
             body: json!({
                 "model": self.model,
                 "instructions": self.instructions,

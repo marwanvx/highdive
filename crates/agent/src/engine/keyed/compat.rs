@@ -87,7 +87,7 @@ impl Wire for Chat {
             headers: self
                 .key
                 .iter()
-                .map(|k| ("authorization", format!("Bearer {}", k.secret())))
+                .map(|k| ("authorization", format!("Bearer {}", k.reveal())))
                 .collect(),
             body: json!({
                 "model": self.model,
