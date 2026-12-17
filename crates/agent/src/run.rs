@@ -503,7 +503,8 @@ impl<D: Desktop> Tools<D> {
         let mut requested = None;
         let mut actual = None;
         let mut activation_failed = false;
-        for attempt in 0..=10 {
+        // A cold browser start on the i7-2600 takes seconds to map its first window.
+        for attempt in 0..=100 {
             if attempt > 0 {
                 tokio::time::sleep(POLL).await;
             }
