@@ -11,7 +11,8 @@
 ## 1b. Sharing and engine choice
 
 - [ ] 1.3a Add the speed tier (faster or smarter) per engine; verify the Codex and a key-based fake engine select different models and a single-model endpoint hides the setting
-- [ ] 1.4 Inspect outbound payloads for all adapters. Test zero upload during speech and for reflexes, redaction after consent, indicator lifetime and provider-specific retention disclosures
+- [x] 1.4 Inspect outbound payloads for all adapters: zero upload during speech and for reflexes, nothing before the request is final and consented, only the frames the desktop produced. Done as tests, no new runtime code. `crates/core/tests/egress.rs` scans every crate for network code (only the model download and `engine/keyed/http.rs` may have any; a check proves it flags a planted connection); the keyed engine tests record every request: before a request nothing is sent, a reached cap sends zero bytes, the first request holds only the allowed fields and no frame or local state, each image sent equals the desktop frame, and docs/PRIVACY.md has a row per provider while OpenAI requests carry `store: false`; the router test shows partials and reflexes never ask the agent
+- [ ] 1.4a Redaction after consent, indicator lifetime and per-provider disclosure shown before enabling (needs the consent wizard and the sharing indicator, which do not exist yet)
 - [ ] 1.5 Build the 30-task suite (EN + AR) with scripted success checks in `highdive bench --tasks`; verify it runs against the fake engine
 - [ ] 1.6 Run the suite against the ChatGPT models (and key-based engines when keys exist) on the owner's machine; verify results are recorded and the default ChatGPT model is set from them
 

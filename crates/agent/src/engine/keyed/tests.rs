@@ -573,6 +573,138 @@ fn only_the_catalogue_is_offered_and_nothing_is_sent_until_a_round_starts() {
     }
 }
 
+/// The top-level fields of each provider's request, and nothing else.
+fn allowed_fields(engine: &str) -> &'static [&'static str] {
+    match engine {
+        "openai" => &["input", "instructions", "model", "store", "stream", "tools"],
+        "anthropic" => &[
+            "max_tokens",
+            "messages",
+            "model",
+            "stream",
+            "system",
+            "tools",
+        ],
+        "gemini" => &["contents", "systemInstruction", "tools"],
+        _ => &["messages", "model", "stream", "stream_options", "tools"],
+    }
+}
+
+/// Every image in a request, as base64.
+fn images(v: &Value, found: &mut Vec<String>) {
+    match v {
+        Value::String(s) if s.starts_with("data:image/") || s.starts_with(png_marker()) => {
+            found.push(base64(s).to_owned());
+        }
+        Value::Array(items) => items.iter().for_each(|i| images(i, found)),
+        Value::Object(map) => map.values().for_each(|i| images(i, found)),
+        _ => {}
+    }
+}
+
+async fn local_tools() -> (crate::run::Tools<fake::Fake>, fake::Shared) {
+    let (mut tools, shared) = fake::tools(true);
+    // Looking at the screen is local: it must not send anything.
+    assert!(tools.run("s", parse("screenshot", "{}").unwrap()).await.ok);
+    (tools, shared)
+}
+
+#[tokio::test]
+async fn nothing_leaves_before_a_request_is_sent_and_then_only_the_allowed_fields() {
+    for p in providers() {
+        let (tools, shared) = local_tools().await;
+        *shared.field.lock().unwrap() = Some("hunter2 private draft".into());
+        *shared.under.lock().unwrap() = Some("text on the screen".into());
+        let http = Replay::new([p.rounds[0].into(), p.rounds[1].into()]);
+        let mut agent = Agent::new(keyed(&p, http.clone()), tools);
+        assert_eq!(
+            http.sent.lock().unwrap().len(),
+            0,
+            "{}: before the request",
+            p.engine
+        );
+        agent.run("go").await.unwrap();
+
+        let first = &http.bodies()[0];
+        let mut fields: Vec<_> = first
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        fields.sort_unstable();
+        assert_eq!(fields, allowed_fields(p.engine), "{}", p.engine);
+        let text = first.to_string();
+        // The model has not asked to see anything yet: no frame, and none of the local state.
+        assert!(!text.contains(png_marker()), "{}", p.engine);
+        for local in ["hunter2", "text on the screen"] {
+            assert!(!text.contains(local), "{} leaked {local}", p.engine);
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_reached_cap_sends_zero_bytes() {
+    let p = &providers()[0];
+    let (tools, _) = local_tools().await;
+    let http = Replay::new([]);
+    // A cap of 0 allows no paid request.
+    let spend = Spend::new(Meter::open(None, 0, 20_000).unwrap());
+    let mut agent = Agent::new(keyed(p, http.clone()), tools).with_spend(spend);
+    assert!(matches!(
+        agent.run("go").await.unwrap(),
+        Outcome::Refused(_)
+    ));
+    assert!(http.sent.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn every_image_sent_is_the_frame_the_desktop_produced() {
+    for p in providers() {
+        let (tools, _) = local_tools().await;
+        let http = Replay::new([p.rounds[0].into(), p.rounds[1].into()]);
+        let mut agent = Agent::new(keyed(&p, http.clone()), tools);
+        agent.run("go").await.unwrap();
+        let frame = agent.tools.frame().await.unwrap();
+        let png = Png {
+            mime: "image/png",
+            bytes: frame.to_png().unwrap(),
+        }
+        .data_url();
+        let mut sent = vec![];
+        http.bodies().iter().for_each(|b| images(b, &mut sent));
+        assert!(!sent.is_empty(), "{}: the loop attaches a frame", p.engine);
+        assert!(
+            sent.iter().all(|s| s == base64(&png)),
+            "{}: not the desktop's frame",
+            p.engine
+        );
+    }
+}
+
+#[test]
+fn every_key_based_provider_has_a_retention_row_and_openai_opts_out_of_storage() {
+    let privacy = include_str!("../../../../../docs/PRIVACY.md");
+    for row in [
+        "| [OpenAI API]",
+        "| [Claude API]",
+        "| [Gemini API]",
+        "| OpenAI-compatible endpoint",
+    ] {
+        assert!(privacy.contains(row), "docs/PRIVACY.md lacks {row}");
+    }
+    assert!(privacy.contains("store=false"));
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let p = &providers()[0];
+    let http = Replay::new([p.rounds[0].into()]);
+    let mut engine = keyed(p, http.clone());
+    rt.block_on(stream(&mut engine, Input::Request("hi".into())))
+        .unwrap();
+    assert_eq!(http.bodies()[0]["store"], false);
+}
+
 /// `HIGHDIVE_LIVE_KEYS=1 cargo test -p highdive-agent --lib live_keys -- --ignored`: one tiny real request
 /// for each provider whose key is stored or in the environment (a compatible endpoint also needs
 /// HIGHDIVE_LIVE_BASE_URL and HIGHDIVE_LIVE_MODEL). It costs a few cents and sends no screenshot.
