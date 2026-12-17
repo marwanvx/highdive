@@ -372,11 +372,7 @@ impl Keyed {
             )?),
         };
         Ok(Self {
-            billing: if provider == Provider::Compatible
-                && compat::flat_rate(consent.base_url.as_deref().unwrap_or_default())
-            {
-                Billing::Plan
-            } else if provider == Provider::Compatible {
+            billing: if provider == Provider::Compatible {
                 Billing::Reported { model }
             } else {
                 Billing::Paid {

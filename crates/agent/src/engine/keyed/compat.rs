@@ -9,20 +9,9 @@ pub(super) struct Chat {
     key: Option<Key>,
     instructions: String,
     url: String,
-    /// OpenCode routes a conversation by this header and Go refuses requests without it.
-    session: Option<String>,
-}
-
-/// Endpoints paid by a flat subscription or free credits, which report no per-request cost:
-/// OpenCode Go and NVIDIA NIM. Their requests are counted like plan turns, never priced.
-pub(super) fn flat_rate(base: &str) -> bool {
-    let base = format!("{}/", base.trim().trim_end_matches('/'));
-    [
-        "https://opencode.ai/inference/go/",
-        "https://integrate.api.nvidia.com/",
-    ]
-    .iter()
-    .any(|p| base.starts_with(p))
+    /// A stable id per conversation, which routers use to keep one conversation on one cache
+    /// (OpenCode Go refuses requests without it). Random, so it says nothing about the user.
+    session: String,
 }
 
 /// `{base}/chat/completions`. The key travels in a header, so a plain-http address must be this machine.
@@ -49,13 +38,13 @@ impl Chat {
             key,
             instructions: instructions.into(),
             url: endpoint(base)?,
-            session: base.trim().starts_with("https://opencode.ai/").then(|| {
+            session: {
                 let nanos = std::time::SystemTime::UNIX_EPOCH
                     .elapsed()
                     .unwrap_or_default()
                     .as_nanos();
                 format!("ses_highdive{}{nanos}", std::process::id())
-            }),
+            },
         })
     }
 }
@@ -117,11 +106,7 @@ impl Wire for Chat {
                 .key
                 .iter()
                 .map(|k| ("authorization", format!("Bearer {}", k.reveal())))
-                .chain(
-                    self.session
-                        .iter()
-                        .map(|s| ("x-opencode-session", s.clone())),
-                )
+                .chain([("x-opencode-session", self.session.clone())])
                 .collect(),
             body: json!({
                 "model": self.model,
@@ -192,26 +177,7 @@ impl Wire for Chat {
 
 #[cfg(test)]
 mod tests {
-    use super::{endpoint, flat_rate};
-
-    #[test]
-    fn only_opencode_go_and_nvidia_nim_are_counted_as_flat_rate() {
-        for ok in [
-            "https://opencode.ai/inference/go/openai/v1",
-            "https://integrate.api.nvidia.com/v1/",
-        ] {
-            assert!(flat_rate(ok), "{ok}");
-        }
-        for paid in [
-            "https://opencode.ai/inference/openai/v1",
-            "https://opencode.ai/inference/gopher/v1",
-            "https://integrate.api.nvidia.com.evil.com/v1",
-            "https://openrouter.ai/api/v1",
-            "http://integrate.api.nvidia.com/v1",
-        ] {
-            assert!(!flat_rate(paid), "{paid}");
-        }
-    }
+    use super::endpoint;
 
     #[test]
     fn a_key_never_goes_over_plain_http_to_another_machine() {

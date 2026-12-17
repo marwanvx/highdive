@@ -94,7 +94,9 @@ pub enum Billing {
         model: String,
     },
     /// An endpoint that prices every model its own way (OpenRouter): no price table row exists, so
-    /// the cost is what the endpoint reports for each request, and one that reports none is refused.
+    /// the cost is what the endpoint reports for each request. One that reports none (a
+    /// subscription, free credits, a local model) is counted like a plan turn: the endpoint's own
+    /// limits apply, and nothing guesses which endpoints are free.
     Reported {
         model: String,
     },
@@ -221,15 +223,13 @@ impl Meter {
         self.roll(day);
         match billing {
             Billing::Plan => self.today.plan_turns += 1,
-            Billing::Reported { model } => {
-                let cost = used.reported_nano_usd.ok_or_else(|| {
-                    io::Error::other(format!(
-                        "{model}: the endpoint reported no cost, so the daily cap cannot be enforced; the task stopped"
-                    ))
-                })?;
-                self.today.nano_usd = self.today.nano_usd.saturating_add(cost);
-                self.today.paid_requests += 1;
-            }
+            Billing::Reported { .. } => match used.reported_nano_usd {
+                Some(cost) => {
+                    self.today.nano_usd = self.today.nano_usd.saturating_add(cost);
+                    self.today.paid_requests += 1;
+                }
+                None => self.today.plan_turns += 1,
+            },
             Billing::Paid { provider, model } => {
                 let price = price(provider, model)
                     .ok_or_else(|| io::Error::other("usage for a model without a price"))?;
