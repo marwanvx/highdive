@@ -1,5 +1,5 @@
 // Run: gjs -m gnome-extension/test.js
-import {find, isTrusted, listing, snapshot} from './windows.js';
+import {XML, captured, find, isTrusted, listing, snapshot} from './windows.js';
 
 const eq = (a, b, what) => {
     if (JSON.stringify(a) !== JSON.stringify(b))
@@ -47,4 +47,34 @@ eq(isTrusted(':1.6', ':1.5'), false, 'other peer');
 eq(isTrusted(':1.5', null), false, 'nobody owns the name');
 eq(isTrusted(null, null), false, 'no sender');
 eq(isTrusted('', ''), false, 'empty sender');
+// Escape: only a fresh press is reported, nothing else is read, and no event is ever consumed.
+const C = {
+    EventType: {KEY_PRESS: 1, KEY_RELEASE: 2, MOTION: 3},
+    EventFlags: {FLAG_REPEATED: 4, FLAG_SYNTHETIC: 1},
+    KEY_Escape: 0xff1b, EVENT_PROPAGATE: false, EVENT_STOP: true,
+};
+const touched = [];
+const key = (type, symbol, flags = 0) => ({
+    type: () => type,
+    get_key_symbol: () => { touched.push(symbol); return symbol; },
+    get_flags: () => flags,
+});
+const run = event => {
+    let reported = 0;
+    const out = captured(event, C, () => reported++);
+    eq(out, C.EVENT_PROPAGATE, 'the app still gets the event');
+    return reported;
+};
+eq(run(key(1, 0xff1b)), 1, 'Escape press');
+eq(run(key(1, 0xff1b, 4)), 0, 'held Escape repeats');
+eq(run(key(1, 0xff1b, 1)), 0, 'synthesized Escape');
+eq(run(key(2, 0xff1b)), 0, 'Escape release');
+for (const symbol of [0x61, 0x20, 0xff0d, 0xffe3, 0xff1c])
+    eq(run(key(1, symbol)), 0, `key ${symbol} is not reported`);
+const pointer = {type: () => 3, get_key_symbol: () => { throw new Error('read a pointer event'); }};
+eq(run(pointer), 0, 'pointer events are not looked into');
+eq(touched.length, 8, 'the key of a key press only');
+
+// The interface declares the signal with no arguments, so nothing but "Escape was pressed" travels.
+eq(/<signal name="EscapePressed"\/>/.test(XML), true, 'EscapePressed has no arguments');
 print('ok');

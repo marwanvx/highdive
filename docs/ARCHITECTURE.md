@@ -178,9 +178,13 @@ Stop works while the agent is planning, waiting for a model or acting, and never
 |---|---|---|
 | Spoken stop, cancel, pause | `commands::reflex` matches the whole normalised utterance (English, MSA and Egyptian; the fixed lists are in `core/src/commands.rs`) on the final and on every partial the recognizer shows, then `{"command":"stop"}`; the text never goes to an engine | `cli/src/router.rs`, `Recognizer::on_partial` |
 | Stop button | The bar's `BarControls` window (the bar itself lets clicks through, so the button is its own small window beside it, shown while the agent works) calls `highdive_core::stop()` on a thread of its own | `crates/ui` |
-| Escape twice | `double_escape_ms` (600, 0 = off): XInput2 raw key press events on the root window, so nothing is grabbed and the app still gets both; a press from the XTEST device (our own injection) is ignored, so the agent pressing Escape twice cannot stop itself. X11 only: a Wayland session shows a client no physical key events, so the daemon prints that it is unavailable and the button, the spoken stop and `highdive stop` remain | `desktop/src/keys.rs`, `agent/src/live.rs` |
-| Start shortcut again | `highdive stop`, bound by the desktop to the start shortcut: stops when a task runs, exit 1 when idle so the binding goes on to start listening | `cli/src/main.rs` |
+| Escape twice | `double_escape_ms` (600, 0 = off): XInput2 raw key press events on the root window, so nothing is grabbed and the app still gets both; a press from the XTEST device (our own injection) is ignored, so the agent pressing Escape twice cannot stop itself. On X11 only; GNOME Wayland shows a client no physical key events, so the Shell extension reports each fresh Escape press (below) and the same rule runs on it. Another Wayland desktop, or an extension older than version 3, gets a printed notice and keeps the button, the spoken stop and `highdive stop` | `desktop/src/keys.rs`, `agent/src/live.rs`, `agent/src/portal.rs` |
+| Start shortcut again | The push-to-talk key's edges go through `highdive_core::start_key::start_key` before the recognizer: a press while a task runs is `stop` and is swallowed with its release, otherwise it starts listening as before (no daemon counts as idle). The push-to-talk code is PR 24 (`desktop::hotkey::push_to_talk`); wrapping its receiver is its one-line hook. Until then `highdive stop`, bound by the desktop to the start shortcut, does the same: exit 0 when a task was stopped, 1 when idle | `core/src/start_key.rs`, `cli/src/main.rs` |
 | Stop hotkey | The same `highdive stop` bound to the `stop_hotkey` key; the daemon does not register global shortcuts itself yet (no portal/Shell hotkey code exists) | |
+
+A stop belongs to every request queued when it arrives, not only the running one: each request takes `Supervisor::stops()` when the daemon queues it, and
+the worker ends it as stopped without starting it if the count moved (`Supervisor::stop` moves it; a client hanging up uses `stop_current` and moves nothing). The
+worker resets the state first and compares after, so a stop between queueing and the reset is never lost; a stop with nothing queued or running (the Escape watcher) still does not leak into the next request.
 
 What a stop does inside the worker (`agent/src/serve.rs`): the approval wait looks at the supervisor every 20 ms and answers no; the Codex
 turn (`engine::codex`, `ToolHost::stopped`) sends `turn/interrupt` and returns instead of waiting for the model; every tool call reads the
@@ -470,6 +474,15 @@ time (`Shell::connect` takes that name without queueing or replacement); everyon
 `AccessDenied`. `Changed` is sent to that owner only, never broadcast. A process of the same user
 that claims the name before the daemon starts would receive geometry (no titles or pixels).
 
+`EscapePressed()` (extension version 3, the `Version` property) fires when a fresh Escape key press crosses the stage. The handler
+(`captured` in `windows.js`) connects to `global.stage` `captured-event`, reads the event type and then the key, reports only a press of Escape
+(not a held key's repeats, not an event the Shell synthesized) and always returns `Clutter.EVENT_PROPAGATE`, so the focused app still gets every key
+and no other key, text or timing leaves the Shell. The signal has no arguments and goes to the owner of the Highdive name only, like `Changed`.
+The daemon (`Shell::escapes`) checks `Version` first, receives it from `org.gnome.Shell` only (a signal from another peer is not matched) and runs
+`keys::watch_presses` (the same two-in-`double_escape_ms` rule as X11); the watcher lives and dies with the portal desktop. A new extension version
+loads only after a re-login. An Escape injected through the Shell's remote-desktop virtual devices is not marked synthetic as far as we know, so the agent
+pressing Escape twice quickly can stop itself here (the X11 path excludes it); a stop is the safe side, and it is untested on a live Shell.
+
 Install and enable (once, owner's session; GNOME on Wayland finds new extensions only after re-login):
 
 ```sh
@@ -478,7 +491,7 @@ ln -sfn ~/highdive/gnome-extension ~/.local/share/gnome-shell/extensions/highdiv
 gnome-extensions enable highdive@marwanvx.github.io
 ```
 
-Tests: `gjs -m gnome-extension/test.js` (logic and trust check). The nested check runs a headless Shell
+Tests: `gjs -m gnome-extension/test.js` (logic, trust check and the Escape handler with fake events) and `cargo test -p highdive-desktop --lib filter::gnome` (the daemon side against a fake extension on a private peer-to-peer D-Bus connection). The nested check runs a headless Shell
 on a private D-Bus session with its own `XDG_DATA_HOME`, `XDG_CONFIG_HOME`, `XDG_RUNTIME_DIR` and
 `GSETTINGS_BACKEND=keyfile`, so nothing touches the live session or its dconf:
 

@@ -1,7 +1,9 @@
 //! Two quick Escape presses as a stop, read from the physical key stream and never grabbed: the
 //! focused app still gets both. X11 only. The XInput2 raw events say which device a press came from,
 //! so the agent's own injected Escape (the XTEST device) never counts. Wayland offers a normal client
-//! no such stream, so there the stop is reported unavailable and the button and hotkey remain.
+//! no such stream; on GNOME the Highdive Shell extension reports each fresh Escape press instead
+//! (`Shell::escapes`) and [`watch_presses`] applies the same rule to it.
+use futures_util::{Stream, StreamExt};
 use std::{
     io::{self, Error, ErrorKind},
     thread,
@@ -132,7 +134,23 @@ impl Keys {
     }
 }
 
-/// Why double Escape cannot be watched here, if it cannot.
+/// Calls `stop` for every double press in a stream of Escape presses that something else already
+/// vetted as physical (the GNOME extension); ends with the stream.
+pub async fn watch_presses(
+    window: Duration,
+    presses: impl Stream<Item = ()>,
+    mut stop: impl FnMut(),
+) {
+    let mut detector = EscapeTwice::new(window);
+    let mut presses = std::pin::pin!(presses);
+    while presses.next().await.is_some() {
+        if detector.press(true, Instant::now()) {
+            stop();
+        }
+    }
+}
+
+/// Whether this is a Wayland session, where `watch` has no key stream (GNOME has the extension's).
 pub fn unavailable() -> Option<&'static str> {
     let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some()
         || std::env::var("XDG_SESSION_TYPE").is_ok_and(|s| s == "wayland");
@@ -160,6 +178,23 @@ pub fn watch(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_stream_of_presses_stops_on_every_second_one_inside_the_window() {
+        let stops = std::cell::Cell::new(0);
+        let presses = futures_util::stream::iter([(), (), (), ()]);
+        watch_presses(Duration::from_secs(5), presses, || {
+            stops.set(stops.get() + 1)
+        })
+        .await;
+        assert_eq!(stops.get(), 2, "pairs, not a rolling count");
+        let slow = futures_util::stream::iter([(), ()]).then(|()| async {
+            tokio::time::sleep(Duration::from_millis(40)).await;
+        });
+        let stops = std::cell::Cell::new(0);
+        watch_presses(Duration::from_millis(10), slow, || stops.set(1)).await;
+        assert_eq!(stops.get(), 0, "too slow");
+    }
 
     #[test]
     fn two_presses_inside_the_window_stop_and_one_does_not() {

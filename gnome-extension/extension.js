@@ -2,11 +2,14 @@
 // that currently owns io.github.marwanvx.Highdive on the session bus (the Highdive daemon).
 // Anyone else gets AccessDenied, and Changed is sent only to that owner, never broadcast.
 // Residual risk: another process of the same user that claims the name first.
+// EscapePressed is the one thing seen of the keyboard: a fresh Escape press, observed on the stage
+// without consuming it and sent to that same owner only. No other key is read or reported.
+import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
-import {IFACE, PATH, TRUSTED_NAME, XML, find, isTrusted, listing, snapshot} from './windows.js';
+import {IFACE, PATH, TRUSTED_NAME, XML, captured, find, isTrusted, listing, snapshot} from './windows.js';
 
 const DEBOUNCE_MS = 30;
 
@@ -33,9 +36,12 @@ export default class HighdiveWindows extends Extension {
         })]);
         for (const a of global.get_window_actors())
             this._watch(a.meta_window);
+        this._escape = global.stage.connect('captured-event', (_stage, event) =>
+            captured(event, Clutter, () => this._emit('EscapePressed', null)));
     }
 
     disable() {
+        global.stage.disconnect(this._escape);
         for (const [obj, id] of this._ids)
             obj.disconnect(id);
         for (const [w, ids] of this._windows)
@@ -64,10 +70,14 @@ export default class HighdiveWindows extends Extension {
             return;
         this._timer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, DEBOUNCE_MS, () => {
             this._timer = 0;
-            this._owner().then(owner => owner && Gio.DBus.session.emit_signal(
-                owner, PATH, IFACE, 'Changed', GLib.Variant.new_tuple([GLib.Variant.new_uint64(this._generation)]))).catch(() => {});
+            this._emit('Changed', GLib.Variant.new_tuple([GLib.Variant.new_uint64(this._generation)]));
             return GLib.SOURCE_REMOVE;
         });
+    }
+
+    // To the owner of the Highdive name only, never broadcast.
+    _emit(signal, parameters) {
+        this._owner().then(owner => owner && Gio.DBus.session.emit_signal(owner, PATH, IFACE, signal, parameters)).catch(() => {});
     }
 
     _owner() {
@@ -131,6 +141,6 @@ export default class HighdiveWindows extends Extension {
     }
 
     get Version() {
-        return 2;
+        return 3;
     }
 }

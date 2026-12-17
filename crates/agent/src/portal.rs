@@ -17,6 +17,7 @@ use highdive_desktop::{
         Element, Toplevel,
         atspi::{Coords, Values},
     },
+    keys,
     portal::{Authorization, PortalSession},
     windows::Window,
 };
@@ -45,6 +46,16 @@ pub struct PortalDesktop<S> {
     values: Values,
     /// The granted session must outlive the streams and the input device.
     _session: Option<PortalSession>,
+    /// The double Escape watcher: it holds the Shell connection, so it ends with the desktop.
+    escape: Option<AbortOnDrop>,
+}
+
+struct AbortOnDrop(tokio::task::JoinHandle<()>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
 }
 
 impl<S: SceneSource> PortalDesktop<S> {
@@ -57,6 +68,7 @@ impl<S: SceneSource> PortalDesktop<S> {
             shown: None,
             values: Values::default(),
             _session: None,
+            escape: None,
         }
     }
 }
@@ -104,6 +116,22 @@ impl PortalDesktop<Gnome> {
         let mut desktop = Self::new(screen, Gnome { shell, transform }, input);
         desktop._session = Some(session);
         Ok(desktop)
+    }
+}
+
+impl PortalDesktop<Gnome> {
+    /// Calls `stop` for every double Escape the Shell extension reports, until this desktop is
+    /// dropped. The error says why it cannot (an older extension, none installed).
+    pub async fn watch_escape(
+        &mut self,
+        window: std::time::Duration,
+        stop: impl FnMut() + Send + 'static,
+    ) -> io::Result<()> {
+        let presses = self.scenes.shell.escapes().await?;
+        self.escape = Some(AbortOnDrop(tokio::spawn(keys::watch_presses(
+            window, presses, stop,
+        ))));
+        Ok(())
     }
 }
 

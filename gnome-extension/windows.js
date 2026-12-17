@@ -18,8 +18,22 @@ export const XML = `<node><interface name="${IFACE}">
     <arg type="t" direction="in" name="id"/>
   </method>
   <signal name="Changed"><arg type="t" name="generation"/></signal>
+  <signal name="EscapePressed"/>
   <property name="Version" type="u" access="read"/>
 </interface></node>`;
+
+/**
+ * The stage's captured-event handler. It looks at the event type, then at the key, and reports only
+ * a fresh press of Escape (no key repeat, nothing the Shell synthesized): no other key, text or
+ * timing ever leaves it. It never consumes an event, so the focused app still gets every key.
+ * `C` holds the Clutter constants, so the logic runs without the Shell.
+ */
+export function captured(event, C, report) {
+    if (event.type() === C.EventType.KEY_PRESS && event.get_key_symbol() === C.KEY_Escape &&
+        !(event.get_flags() & (C.EventFlags.FLAG_REPEATED | C.EventFlags.FLAG_SYNTHETIC)))
+        report();
+    return C.EVENT_PROPAGATE;
+}
 
 /** Only the process that owns TRUSTED_NAME right now may call. */
 export const isTrusted = (sender, owner) => !!sender && sender === owner;

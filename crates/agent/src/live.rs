@@ -70,7 +70,17 @@ async fn start(link: Link) -> Result<Live, String> {
         .map_err(|e| e.to_string())?;
     // Wayland sessions also have an XWayland DISPLAY, so ask for Wayland first.
     if std::env::var_os("WAYLAND_DISPLAY").is_some() {
-        let desktop = PortalDesktop::start().await.map_err(|e| e.to_string())?;
+        let mut desktop = PortalDesktop::start().await.map_err(|e| e.to_string())?;
+        // GNOME shows a Wayland client no physical keys: the Shell extension reports Escape.
+        if let Ok(Some(window)) = highdive_core::double_escape() {
+            let supervisor = link.supervisor.clone();
+            if let Err(e) = desktop
+                .watch_escape(window, move || supervisor.stop())
+                .await
+            {
+                eprintln!("highdive: double Escape stop is unavailable: {e}");
+            }
+        }
         let host = Host::new(link.tools(desktop));
         return Ok(Live::Portal(Box::new(CodexSession { codex, host, spend })));
     }
@@ -79,15 +89,16 @@ async fn start(link: Link) -> Result<Live, String> {
     Ok(Live::X11(Box::new(CodexSession { codex, host, spend })))
 }
 
-/// Double Escape stops the agent, where the session shows physical keys. Says so when it cannot.
+/// Double Escape stops the agent on X11, where the session shows physical keys (Wayland: see `start`).
+/// Says so when it cannot.
 fn watch_escape(supervisor: Supervisor) {
     let window = match highdive_core::double_escape() {
         Ok(Some(window)) => window,
         Ok(None) => return,
         Err(e) => return eprintln!("highdive: double Escape stop is off: {e}"),
     };
-    if let Some(why) = keys::unavailable() {
-        return eprintln!("highdive: double Escape stop is unavailable: {why}");
+    if keys::unavailable().is_some() {
+        return;
     }
     if let Err(e) = keys::watch(window, false, move || supervisor.stop()) {
         eprintln!("highdive: double Escape stop is unavailable: {e}");
