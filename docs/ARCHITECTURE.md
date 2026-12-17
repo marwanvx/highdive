@@ -529,12 +529,22 @@ of GNOME portal permissions and GPU import.
 
 ## Frames for models
 
-`ScreenStream::capture_for_model` is the only path from raw frames to a model. It asks a provider
+`ScreenStream::capture_for_model` filters portal frames before sharing. It asks a provider
 for a `Scene` (trusted global logical coordinates) before and after the capture and refuses the
-frame if the scene changed, the stream broke or the frame is stale. `Scene::filter` crops to the
+frame if the scene changed, the stream broke or the frame was stale at acquisition. `Scene::filter` crops to the
 focused window, then zeroes Highdive's published UI rectangles, notifications, AT-SPI password
 fields and windows stacked above the focus. It returns packed BGR with no coordinates or IDs. Any
 malformed, missing or ambiguous geometry is an error, never a full-screen fallback.
+
+Each attempt requires a presentation after the first snapshot. Filtering and the second
+snapshot count toward one 4.1 s deadline. A transient snapshot failure, ambiguous focus or a
+changed scene allows up to two retries from scratch. Stop cancels the wait and discards any
+outstanding filter result. No input is retried by capture.
+
+`highdive doctor` reads the running daemon's capture counts and total microseconds per stage
+over its control socket. Ages at acquisition, filter completion and handoff are measured from
+presentation. Denial codes count events and carry zero duration. Restarting clears the totals.
+The first Codex turn includes image availability, a fixed reason on failure and the same totals.
 
 - `Transform::from_portal` maps a stream's logical rectangle and rotation to pixels. Portal
   metadata describes the monitor, never the focused window.

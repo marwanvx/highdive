@@ -185,7 +185,7 @@ fn doctor_passes_with_live_daemon() {
     assert!(output.status.success());
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
-        "PASS  Config valid\nPASS  Runtime directory writable\nPASS  Daemon running\nSKIP  No graphical session detected. Run doctor inside the desktop session.\n"
+        "PASS  Config valid\nPASS  Runtime directory writable\nPASS  Daemon running\nINFO  Capture no samples\nSKIP  No graphical session detected. Run doctor inside the desktop session.\n"
     );
 }
 

@@ -272,6 +272,7 @@ fn engines_that_cannot_stream_still_work() {
     }
     let (mut tools, shared) = tools(true);
     let results = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
         .build()
         .unwrap()
         .block_on(async {

@@ -23,6 +23,7 @@ pub(crate) type Drawing = (Vec<highdive_core::overlay::Shape>, u32);
 pub(crate) struct Shared {
     pub ocr_calls: Arc<Mutex<Vec<crate::ocr::Area>>>,
     pub readings: Arc<Mutex<std::collections::VecDeque<String>>>,
+    pub capture_error: Arc<Mutex<bool>>,
     pub fixture: Arc<Mutex<Option<Image>>>,
     pub layout: Arc<Mutex<Layout>>,
     pub events: Arc<Mutex<Vec<InputEvent>>>,
@@ -72,6 +73,9 @@ impl Desktop for Fake {
         self.shared.readings.lock().unwrap().pop_front()
     }
     async fn frame(&mut self, marks: Vec<(u32, Bounds)>) -> io::Result<Image> {
+        if *self.shared.capture_error.lock().unwrap() {
+            return Err(io::Error::other("private title"));
+        }
         *self.shared.marks.lock().unwrap() = marks.into_iter().map(|m| m.0).collect();
         {
             let mut layout = self.shared.layout.lock().unwrap();

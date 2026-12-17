@@ -189,7 +189,12 @@ async fn a_request_runs_through_codex_the_registry_the_executor_and_the_desktop_
     let names: Vec<_> = catalogue().iter().map(|t| t.name.to_owned()).collect();
     assert_eq!(r.seen.dynamic_tools, names);
     assert_eq!(r.seen.turn_input[0]["type"], "image");
-    assert_eq!(r.seen.turn_input[1]["text"], "open the settings");
+    assert!(
+        r.seen.turn_input[1]["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("open the settings\n[Desktop capture: focused image available")
+    );
     let day = r.spend.today();
     assert_eq!((day.plan_turns, day.nano_usd), (1, 0));
 }
@@ -324,4 +329,12 @@ async fn live_codex_denies_send() {
     assert!(
         matches!(events(&desktop).as_slice(), [InputEvent::Move {x,y}] if (550.0..710.0).contains(x) && (325.0..390.0).contains(y))
     );
+}
+
+#[tokio::test]
+async fn first_turn_reports_capture_denial_without_desktop_content() {
+    let r = run(vec![], 1, |s| *s.capture_error.lock().unwrap() = true).await;
+    let input = r.seen.turn_input[0]["text"].as_str().unwrap();
+    assert!(input.contains("no image (unavailable)"));
+    assert!(!input.contains("private title"));
 }

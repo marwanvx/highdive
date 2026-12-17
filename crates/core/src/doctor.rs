@@ -19,6 +19,16 @@ async fn running() -> io::Result<()> {
     timeout(Duration::from_secs(2), control::probe(&path)).await?
 }
 
+/// Counts and total time per capture stage (fixed codes, no content) from the running daemon.
+async fn capture() -> String {
+    let stats = async { control::capture_stats(&runtime_dir()?.join("control.sock")).await };
+    match timeout(Duration::from_secs(2), stats).await {
+        Ok(Ok(s)) if s.is_empty() => "no samples".into(),
+        Ok(Ok(s)) => format!("count/total time: {s}"),
+        _ => "diagnostics unavailable".into(),
+    }
+}
+
 #[tokio::main(flavor = "current_thread")]
 pub async fn doctor() -> bool {
     let checks = [
@@ -39,6 +49,7 @@ pub async fn doctor() -> bool {
         },
     ];
     let mut healthy = true;
+    let daemon = checks[2].result.is_ok();
     for check in checks {
         match check.result {
             Ok(()) => println!("PASS  {}", check.name),
@@ -47,6 +58,9 @@ pub async fn doctor() -> bool {
                 println!("FAIL  {}: {err}\n      {}", check.name, check.fix);
             }
         }
+    }
+    if daemon {
+        println!("INFO  Capture {}", capture().await);
     }
     healthy
 }
