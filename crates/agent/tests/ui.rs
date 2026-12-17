@@ -26,8 +26,19 @@ use x11rb::{
 /// One screen for all the tests: each one needs it to itself.
 static SCREEN: Mutex<()> = Mutex::new(());
 
+thread_local! {
+    /// This test took the screen for all of its bars (see `lock_screen`).
+    static OWNED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The screen for one bar, or nothing when the test already holds it. A test that draws a backdrop
+/// takes it first, so no other test looks at the screen while the backdrop is up.
+fn lock_screen() -> Option<MutexGuard<'static, ()>> {
+    (!OWNED.get()).then(|| SCREEN.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
 struct Ui {
-    _screen: MutexGuard<'static, ()>,
+    _screen: Option<MutexGuard<'static, ()>>,
     child: Child,
     _runtime: tempfile::TempDir,
     config: tempfile::TempDir,
@@ -91,7 +102,7 @@ impl Ui {
 
     /// The same with more environment for the bar, and a desktop panel 32 px high at the top.
     fn start_with(config: &str, env: &[(&str, &str)]) -> Self {
-        let screen = SCREEN.lock().unwrap_or_else(|e| e.into_inner());
+        let screen = lock_screen();
         assert_eq!(
             std::env::var("HIGHDIVE_TEST_XVFB").as_deref(),
             Ok("1"),
@@ -1029,6 +1040,8 @@ fn every_state_of_the_bar_in_english_and_arabic_is_drawn_below_the_panel() {
             },
         ),
     ];
+    let _screen = lock_screen();
+    OWNED.set(true);
     let (c, root, w, h) = connect();
     backdrop(&c, root, w, h);
     for (lang, words) in languages {
