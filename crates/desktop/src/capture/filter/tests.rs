@@ -12,6 +12,7 @@ fn rect(x: i32, y: i32, width: i32, height: i32) -> Rect {
 fn scene() -> Scene {
     Scene {
         generation: 7,
+        window: 3,
         transform: Transform {
             logical: rect(-6, 10, 6, 4),
             rotation: Rotation::Upright,
@@ -44,6 +45,7 @@ fn marks_are_drawn_on_the_model_copy_only_and_masks_still_win() {
     let raw = big(Duration::ZERO);
     let mut s = Scene {
         generation: 1,
+        window: 1,
         transform: Transform {
             logical: rect(0, 0, 200, 100),
             rotation: Rotation::Upright,
@@ -239,6 +241,13 @@ async fn retries_reacquire_and_slow_filtering_does_not_expire_a_fresh_frame() {
 fn changes_identify_the_affected_field() {
     let before = scene();
     for (after, code) in [
+        (
+            Scene {
+                window: 4,
+                ..scene()
+            },
+            "changed_window",
+        ),
         (
             Scene {
                 focused: rect(0, 0, 1, 1),

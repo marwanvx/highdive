@@ -41,6 +41,7 @@ pub fn snapshot(conn: &impl Connection, generation: u64, overlays: Vec<Rect>) ->
                 .map_err(io::Error::other)?;
             return Ok(Scene {
                 generation,
+                window: focus.into(),
                 transform: Transform {
                     logical: Rect {
                         x: 0,
