@@ -207,6 +207,20 @@ fn target<'a, T: 'a>(mut matches: impl Iterator<Item = &'a T>) -> io::Result<&'a
     Ok(first)
 }
 
+/// Presses only once the destination is resolved, so a refused point sends no button event at all,
+/// and releases even when the move fails.
+fn drag<T>(
+    to: io::Result<T>,
+    mut button: impl FnMut(bool),
+    motion: impl FnOnce(T) -> io::Result<()>,
+) -> io::Result<()> {
+    let to = to?;
+    button(true);
+    let moved = motion(to);
+    button(false);
+    moved
+}
+
 impl Input for EisInput {
     async fn dispatch(&mut self, authorized: highdive_core::action::Authorized) -> io::Result<()> {
         let highdive_core::action::Effect::Input(event) = authorized.into_action().effect else {
@@ -221,15 +235,17 @@ impl Input for EisInput {
                 .ok_or_else(disconnected)
         };
         let frame = |device: &Device| device.device().frame(self.connection.serial(), timestamp());
-        let absolute = |x: f64, y: f64| {
-            let d = target(devices.iter().filter(|d| {
+        let pointer = |x: f64, y: f64| {
+            target(devices.iter().filter(|d| {
                 d.has_capability(Cap::PointerAbsolute)
                     && d.regions().iter().any(|r| {
                         let (left, top) = (f64::from(r.x), f64::from(r.y));
                         (left..left + f64::from(r.width)).contains(&x)
                             && (top..top + f64::from(r.height)).contains(&y)
                     })
-            }))?;
+            }))
+        };
+        let motion = |d: &Device, x: f64, y: f64| {
             d.interface::<ei::PointerAbsolute>()
                 .ok_or_else(disconnected)?
                 .motion_absolute(x as f32, y as f32);
@@ -237,18 +253,19 @@ impl Input for EisInput {
             io::Result::Ok(())
         };
         match event {
-            InputEvent::Move { x, y } => absolute(x, y)?,
+            InputEvent::Move { x, y } => motion(pointer(x, y)?, x, y)?,
             InputEvent::Drag { x, y } => {
                 use ei::button::ButtonState::*;
                 let d = find(Cap::Button)?;
                 let buttons = d.interface::<ei::Button>().ok_or_else(disconnected)?;
-                // Check the destination before pressing so a refused point leaves no button held.
-                buttons.button(0x110, Press);
-                frame(d);
-                let moved = absolute(x, y);
-                buttons.button(0x110, Released);
-                frame(d);
-                moved?;
+                drag(
+                    pointer(x, y),
+                    |down| {
+                        buttons.button(0x110, if down { Press } else { Released });
+                        frame(d);
+                    },
+                    |to| motion(to, x, y),
+                )?;
             }
             InputEvent::Click(button) | InputEvent::DoubleClick(button) => {
                 use ei::button::ButtonState::*;
@@ -343,6 +360,26 @@ mod tests {
         let (socket, peer) = UnixStream::pair().unwrap();
         drop(peer);
         assert!(EisInput::connect(socket.into()).await.is_err());
+    }
+
+    #[test]
+    fn a_refused_drag_destination_sends_no_button_event() {
+        let mut events = vec![];
+        let refused = drag::<()>(
+            Err(disconnected()),
+            |down| events.push(down),
+            |()| unreachable!("no motion either"),
+        );
+        assert!(refused.is_err());
+        assert!(events.is_empty(), "pressed before checking: {events:?}");
+        // A failed move still lets go.
+        let failed = drag(
+            Ok(()),
+            |down| events.push(down),
+            |()| Err(io::ErrorKind::InvalidInput.into()),
+        );
+        assert!(failed.is_err());
+        assert_eq!(events, [true, false]);
     }
 
     #[test]
