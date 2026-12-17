@@ -15,7 +15,9 @@ pub fn replay_ms(stage: Stage) -> u64 {
         Stage::RouteDecision => 1,
         Stage::FirstAction => 1,
         Stage::Verification => 1,
-        Stage::Capture | Stage::FirstModelToken => panic!("no replay budget for {}", stage.name()),
+        Stage::FirstReplyText | Stage::Capture | Stage::FirstModelToken => {
+            panic!("no replay budget for {}", stage.name())
+        }
     }
 }
 

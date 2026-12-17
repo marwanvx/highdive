@@ -75,7 +75,10 @@ fn main() -> ExitCode {
     }
     #[cfg(target_os = "linux")]
     if env::args_os().skip(1).eq(["daemon"]) {
-        if let Err(err) = highdive_core::run(highdive_agent::live::live()) {
+        if let Err(err) = highdive_core::run_with_speech(
+            highdive_agent::live::live(),
+            highdive_voice::speech::reply,
+        ) {
             eprintln!("highdive: {err}");
             return ExitCode::FAILURE;
         }
@@ -199,7 +202,7 @@ fn main() -> ExitCode {
                 ""
             };
             eprintln!(
-                "Usage: highdive --version | bench [replay] | setup ocr download | setup voice [download tiny|medium|ar] | {linux}debug transcribe <wav> | debug listen"
+                "Usage: highdive --version | bench [replay] | setup ocr download | setup voice [download tiny|medium|ar|tts] | {linux}debug transcribe <wav> | debug listen"
             );
             return ExitCode::from(2);
         }

@@ -21,6 +21,15 @@ impl Recognizer {
         keys: Option<Receiver<bool>>,
         emit: impl FnMut(Final) -> Result<()> + Send,
     ) -> Result<()> {
+        self.listen_with_feedback(keys, emit, |_, _| {})
+    }
+
+    pub fn listen_with_feedback(
+        &mut self,
+        keys: Option<Receiver<bool>>,
+        emit: impl FnMut(Final) -> Result<()> + Send,
+        mut feedback: impl FnMut(bool, Option<u8>) + Send,
+    ) -> Result<()> {
         let device = cpal::default_host()
             .default_input_device()
             .ok_or("no default microphone")?;
@@ -46,8 +55,23 @@ impl Recognizer {
             format => return Err(format!("unsupported microphone format {format}").into()),
         }?;
         stream.play()?;
+        let mut held = false;
+        let mut last = std::time::Instant::now();
         self.run(
-            rx.into_iter().map(|item| item.map_err(Into::into)),
+            rx.into_iter()
+                .inspect(move |item| match item {
+                    Ok(Input::Key(down)) => {
+                        held = *down;
+                        feedback(held, None);
+                    }
+                    Ok(Input::Frame(samples)) if held && last.elapsed().as_millis() >= 65 => {
+                        let peak = samples.iter().fold(0.0_f32, |p, x| p.max(x.abs()));
+                        feedback(true, Some((peak.sqrt() * 100.).min(100.) as u8));
+                        last = std::time::Instant::now();
+                    }
+                    _ => {}
+                })
+                .map(|item| item.map_err(Into::into)),
             Mode::Live,
             push_to_talk,
             emit,

@@ -53,6 +53,8 @@ call. `elements` lists the focused window's controls by number; `click`, `move`,
 | sha2 | 0.11.3 | Check each downloaded model file against its pinned SHA-256 | Hand-written hash |
 | libloading | 0.9.1 | Resolve the local Moonshine C ABI on demand | Link at build time |
 | Tesseract (optional Linux executable) | 5.5.0 tested | Local English and Arabic OCR via stdin, one CPU thread | ocrs is Latin-only. PaddleOCR would need another inference runtime and model conversion. |
+| Piper (piper-tts) | 1.9.2, CPU ONNX Runtime 1.32.0 | Local English and Arabic synthesis in a cancellable child process | eSpeak NG alone |
+| aplay (alsa-utils) | 1.2.15.2 | Stream raw mono PCM from Piper without a temporary file | PipeWire pw-play |
 | Moonshine Voice | 0.1.6 (ABI 30000) | Local streaming English and Arabic transcription | whisper.cpp |
 | whisper.cpp (optional) | 1.8.2 | Local whisper-cli using libwhisper, in-memory WAV pipe | Moonshine streaming |
 | Qt Quick / QML | 6.10.2 locally | Render the Linux bar and shape multilingual text | Slint |
@@ -69,6 +71,7 @@ call. `elements` lists the focused window's controls by number; `click`, `move`,
 ```toml
 language = "auto" # en, ar or auto
 voice_model = "medium" # tiny, small, medium or whisper
+spoken_replies = true # false keeps replies on screen only
 voice_activation = "push-to-talk" # or hands-free
 talk_hotkey = "Ctrl+Alt+Space" # non-empty, push-to-talk only
 type_hotkey = "Ctrl+Alt+Return" # non-empty: opens the text box from idle; also `highdive type`
@@ -115,23 +118,45 @@ input-transparent window. GNOME controls fullscreen and system layers. The Shell
 extension in jarvis-ui will handle native placement.
 
 Stopping. `{"command":"stop"}` and `{"command":"pause"}` reach the daemon's `Supervisor` (core, one handle shared with the agent's tools) and
-nothing else, so they never wait for the worker, the engine or the bar; the reply is `{"acting":true}` when a task was running and
-`{"acting":false}` when there was nothing to stop (nothing is changed then). `highdive stop` sends the first one and exits 0 when it
+interrupt the speech worker, so they never wait for the worker, the engine or the bar; the reply is `{"acting":true}` when a task was running and
+`{"acting":false}` when no task was running (speech still stops). `highdive stop` sends the first one and exits 0 when it
 stopped a task and 1 when none was running, which is how a desktop shortcut can be both the stop hotkey and the start shortcut pressed again
 (`highdive stop || <start listening>`).
 
 The UI sends `{"command":"subscribe"}` and gets the running reply followed by
 live events. A voice producer opens `{"command":"listen"}` on a separate socket,
-then sends one line like `{"event":"heard","text":"Scroll down.","done":true}`
-after routing each final. When nothing may act, it sends `{"event":"retry","text":""}`
+sends push edges, mic levels and partial text, then sends a reflex result like `{"event":"heard","text":"Scroll down.","done":true}`
+after routing. For an agent turn the daemon broadcasts the final transcript before dispatch. When nothing may act, it sends `{"event":"retry","text":""}`
 instead (empty text: audio was lost mid-command; otherwise the text that was heard)
 and the bar asks the user to say it again. Success requires portal acknowledgement. The daemon
 forwards results to current subscribers only, sends `{"event":"listening"}`
 while a session is active (including to new subscribers), and emits
 `{"event":"idle"}` on the last producer disconnect. Streams can wait indefinitely
-between frames. The bar holds the last result for three seconds, then returns
-to listening or hides. Daemon shutdown ends the UI. Voice commands work without
+between frames. The bar keeps the last two completed exchanges in memory and shows them alongside
+the current turn. It collapses eight seconds after the reply or playback ends. Daemon shutdown ends the UI. Voice commands work without
 either process.
+
+## Local spoken replies
+
+Put `piper` from `piper-tts` and `aplay` on the daemon's PATH. Run
+`highdive setup voice download tts` once. Setup resumes partial downloads and verifies
+the four pinned files under `$XDG_CACHE_HOME/highdive/piper` (default `~/.cache/highdive/piper`).
+The low quality tier uses 16 kHz mono voices, Amy (US English, 63,104,526 bytes) and
+Kareem (Jordanian Arabic, 63,201,294 bytes). The model writes Egyptian Arabic replies.
+Kareem has a Jordanian accent. Moonshine TTS also supports Arabic, but its
+Arabic front end needs a separate transformer bundle. Piper bundles a 4.8 MB
+diacritizer. The bilingual_pcm smoke test on Sandy Bridge produced 43,008 bytes
+of English PCM and 36,864 bytes of Arabic PCM without opening an audio device. The voice worker checks the selected model
+and config before use. Missing binaries or assets leave text available. Synthesis uses
+stdin and a pipe to ALSA. Only explicit setup downloads assets. Use headphones for
+hands-free operation because the microphone has no echo cancellation.
+
+`highdive timing` reports `transcript_final` and `first_reply_text` relative to speech end.
+Subtract their elapsed times for the interval through receipt of the terminal reply.
+On the i7-2600 the fake greeting took 1.79 ms through the socket. In Xvfb a synthetic
+push event reached Listening pixels in 4.22 ms. Interrupting two stand-in child
+processes took 6.39 ms through reaping. These measurements exclude the live hotkey,
+remote inference and audio device buffering.
 
 ## Asking the agent
 

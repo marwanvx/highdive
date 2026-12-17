@@ -18,7 +18,7 @@ Measured 2026-12-16 on the i7-2600 (Google-TTS clips, clean audio, optimistic): 
 - **Speculative final:** request the final transcript during the end-of-speech pause; discard if speech resumes.
 - **Keyterms:** feed Moonshine keyterms from installed app names and the reflex phrase list (EN + Egyptian/MSA Arabic).
 - **Language auto mode:** run the language picked last; switch when the other model's partial is clearly better (measure; may stay manual in v1).
-- **TTS: Moonshine TTS** (EN/AR) behind a trait; cloud voice only after beta with separate consent.
+- **TTS: local Piper with verified low-tier voices** (EN/AR) behind a trait; cloud voice only after beta with separate consent.
 
 ## Risks / Trade-offs
 

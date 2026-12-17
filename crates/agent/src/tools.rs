@@ -401,7 +401,7 @@ static CATALOGUE: LazyLock<Vec<ToolSpec>> = LazyLock::new(|| {
         ),
         spec(
             "done",
-            "Finish the request with a short result.",
+            "Reply to the user in their language. For conversation, call this directly without acting.",
             object(
                 json!({"summary": string(), "success": {"type": "boolean"}}),
                 &["summary", "success"],

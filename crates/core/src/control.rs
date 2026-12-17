@@ -102,13 +102,17 @@ pub(crate) async fn serve(
     listener: UnixListener,
     jobs: mpsc::UnboundedSender<Job>,
     supervisor: Supervisor,
+    speak: Option<crate::daemon::Speak>,
 ) -> io::Result<()> {
+    let tx = broadcast::channel(64).0;
+    let speech = speak.map(|f| Speech::start(f, tx.clone(), supervisor.clone()));
     let events = Arc::new(VoiceBus {
-        tx: broadcast::channel(16).0,
+        tx,
         sessions: Mutex::new(0),
         supervisor,
         running: AtomicUsize::new(0),
         prompt: Mutex::new(None),
+        speech,
     });
     let history = Arc::new(Mutex::new(History::default()));
     loop {
@@ -231,6 +235,18 @@ pub fn publish(timeline: Timeline) -> io::Result<()> {
 #[serde(tag = "event", rename_all = "lowercase", deny_unknown_fields)]
 pub enum VoiceEvent {
     Listening,
+    Push {
+        down: bool,
+    },
+    Level {
+        percent: u8,
+    },
+    Partial {
+        text: String,
+    },
+    Speaking {
+        active: bool,
+    },
     Heard {
         text: String,
         done: bool,
@@ -262,7 +278,41 @@ pub enum VoiceEvent {
     },
 }
 
+struct Speech {
+    generation: Arc<AtomicUsize>,
+    queue: std::sync::mpsc::Sender<(usize, u64, String)>,
+}
+
+impl Speech {
+    fn start(
+        speak: crate::daemon::Speak,
+        tx: broadcast::Sender<VoiceEvent>,
+        supervisor: Supervisor,
+    ) -> Self {
+        let (queue, rx) = std::sync::mpsc::channel::<(usize, u64, String)>();
+        let generation = Arc::new(AtomicUsize::new(0));
+        let current = generation.clone();
+        std::thread::spawn(move || {
+            for (id, stops, text) in rx {
+                let cancelled =
+                    || current.load(Ordering::SeqCst) != id || supervisor.stops() != stops;
+                if !cancelled() && crate::voice_settings().is_ok_and(|s| s.spoken_replies) {
+                    speak(&text, &cancelled, &|| {
+                        let _ = tx.send(VoiceEvent::Speaking { active: true });
+                    });
+                    let _ = tx.send(VoiceEvent::Speaking { active: false });
+                }
+            }
+        });
+        Self { generation, queue }
+    }
+    fn interrupt(&self) {
+        self.generation.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
 struct VoiceBus {
+    speech: Option<Speech>,
     tx: broadcast::Sender<VoiceEvent>,
     sessions: Mutex<usize>,
     supervisor: Supervisor,
@@ -342,6 +392,9 @@ impl VoiceBus {
 
     /// Stop or pause the running task, if there is one; the reply says whether there was.
     fn halt(&self, pause: bool) -> &'static str {
+        if let Some(s) = &self.speech {
+            s.interrupt();
+        }
         if self.running.load(Ordering::SeqCst) == 0 {
             return IDLE;
         }
@@ -386,6 +439,18 @@ impl VoiceBus {
         request: String,
         jobs: &mpsc::UnboundedSender<Job>,
     ) -> io::Result<()> {
+        let speech = self.speech.as_ref().map(|s| {
+            s.interrupt();
+            (
+                s,
+                s.generation.load(Ordering::SeqCst),
+                self.supervisor.stops(),
+            )
+        });
+        let _ = self.tx.send(VoiceEvent::Heard {
+            text: clip(&request),
+            done: false,
+        });
         self.running.fetch_add(1, Ordering::SeqCst);
         let _running = Running(&self.running);
         let (events, mut lines) = mpsc::unbounded_channel();
@@ -430,6 +495,13 @@ impl VoiceBus {
                     }
                 }
                 self.show(&event);
+                use crate::task::EndKind::{Asked, Done, Said};
+                if let TaskEvent::End(e) = &event
+                    && matches!(e.kind, Done | Asked | Said)
+                    && let Some((s, id, stops)) = speech
+                {
+                    let _ = s.queue.send((id, stops, clip(&e.text)));
+                }
                 if !matches!(event, TaskEvent::Annotate { .. }) {
                     let mut line = serde_json::to_vec(&event)?;
                     line.push(b'\n');
@@ -471,6 +543,11 @@ impl VoiceBus {
                 });
                 return;
             }
+            TaskEvent::Call { text }
+                if text.starts_with("done ") || text.starts_with("ask_user ") =>
+            {
+                return;
+            }
             TaskEvent::Call { text } => ("working", text.clone()),
             TaskEvent::Result { .. } => return,
             TaskEvent::Approve { text, .. } => ("question", format!("Allow? {text}")),
@@ -509,8 +586,20 @@ impl VoiceBus {
         while !reader.fill_buf().await?.is_empty() {
             let line = timeout(Duration::from_secs(30), read_line(reader)).await??;
             let event = serde_json::from_slice(&line)?;
-            if !matches!(event, VoiceEvent::Heard { .. } | VoiceEvent::Retry { .. }) {
+            if !matches!(
+                event,
+                VoiceEvent::Heard { .. }
+                    | VoiceEvent::Retry { .. }
+                    | VoiceEvent::Push { .. }
+                    | VoiceEvent::Partial { .. }
+                    | VoiceEvent::Level { percent: 0..=100 }
+            ) {
                 break;
+            }
+            if matches!(event, VoiceEvent::Push { down: true })
+                && let Some(s) = &self.speech
+            {
+                s.interrupt();
             }
             let _ = self.tx.send(event);
         }
@@ -548,6 +637,11 @@ impl VoiceSession {
         check_uid(stream.peer_cred()?.uid())?;
         stream.write_all(b"{\"command\":\"listen\"}\n").await?;
         Ok(Self(stream.into_std()?))
+    }
+
+    pub fn feedback(&mut self, event: VoiceEvent) -> io::Result<()> {
+        use std::io::Write;
+        self.0.write_all(&event.frame()?)
     }
 
     pub fn heard(&mut self, text: String, done: bool) -> io::Result<()> {
@@ -788,11 +882,12 @@ mod tests {
     #[tokio::test]
     async fn drawings_reach_the_bar_and_not_the_asking_client() {
         let bus = VoiceBus {
-            tx: broadcast::channel(16).0,
+            tx: broadcast::channel(64).0,
             sessions: Mutex::new(0),
             supervisor: Supervisor::default(),
             running: AtomicUsize::new(0),
             prompt: Mutex::new(None),
+            speech: None,
         };
         let mut bar = bus.tx.subscribe();
         let shapes = vec![crate::overlay::Shape::Highlight {
@@ -822,12 +917,46 @@ mod tests {
 
     fn bus() -> Arc<VoiceBus> {
         Arc::new(VoiceBus {
-            tx: broadcast::channel(16).0,
+            tx: broadcast::channel(64).0,
             sessions: Mutex::new(0),
             supervisor: Supervisor::default(),
             running: AtomicUsize::new(0),
             prompt: Mutex::new(None),
+            speech: None,
         })
+    }
+
+    #[tokio::test]
+    async fn speech_is_interrupted_even_after_the_agent_has_finished() {
+        let mut events = bus();
+        let (queue, _) = std::sync::mpsc::channel();
+        let generation = Arc::new(AtomicUsize::new(0));
+        Arc::get_mut(&mut events).unwrap().speech = Some(Speech {
+            generation: generation.clone(),
+            queue,
+        });
+        let mut bar = events.tx.subscribe();
+        assert_eq!(events.halt(false), IDLE);
+        assert_eq!(generation.load(Ordering::SeqCst), 1);
+        events
+            .read_results(&mut VoiceEvent::Push { down: true }.frame().unwrap().as_slice())
+            .await
+            .unwrap();
+        assert_eq!(generation.load(Ordering::SeqCst), 2);
+        assert!(matches!(
+            bar.recv().await.unwrap(),
+            VoiceEvent::Push { down: true }
+        ));
+        for invalid in [
+            VoiceEvent::Level { percent: 101 },
+            VoiceEvent::Speaking { active: true },
+        ] {
+            events
+                .read_results(&mut invalid.frame().unwrap().as_slice())
+                .await
+                .unwrap();
+            assert!(bar.try_recv().is_err());
+        }
     }
 
     /// Send one typed line through `handle` and read the first line back.

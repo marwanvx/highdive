@@ -11,6 +11,7 @@ pub enum Stage {
     FirstModelToken,
     FirstAction,
     Verification,
+    FirstReplyText,
 }
 
 impl Stage {
@@ -23,6 +24,7 @@ impl Stage {
             Self::FirstModelToken => "first_model_token",
             Self::FirstAction => "first_action",
             Self::Verification => "verification",
+            Self::FirstReplyText => "first_reply_text",
         }
     }
 }
@@ -54,6 +56,7 @@ impl Timeline {
     }
 }
 
+#[derive(Clone)]
 pub struct RequestTimer {
     start: Instant,
     timeline: Timeline,
@@ -95,6 +98,7 @@ mod tests {
             FirstModelToken,
             FirstAction,
             Verification,
+            FirstReplyText,
         ];
         for &stage in &stages[1..] {
             timer.mark(stage);

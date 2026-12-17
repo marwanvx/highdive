@@ -623,3 +623,85 @@ fn the_type_shortcut_opens_the_text_box_from_idle() {
         window(&c, root, "Highdive input").is_none().then_some(())
     });
 }
+
+#[test]
+#[ignore = "opens windows, run only inside a dedicated xvfb-run"]
+fn conversation_panel_tracks_voice_and_reply() {
+    let mut ui = Ui::start("");
+    let (c, root, _, _) = connect();
+    ui.send(&VoiceEvent::Listening);
+    let bar = until("idle bar", || window(&c, root, "Highdive"));
+    let painted_from = |rgb: [u8; 3], offset: usize| {
+        let start = Instant::now();
+        loop {
+            let g = geometry(&c, bar);
+            let image = c
+                .get_image(
+                    ImageFormat::Z_PIXMAP,
+                    bar,
+                    0,
+                    0,
+                    g.2.min(160),
+                    g.3.min(32),
+                    !0,
+                )
+                .unwrap()
+                .reply()
+                .unwrap();
+            if image
+                .data
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .enumerate()
+                .any(|(i, p)| {
+                    i % usize::from(g.2.min(160)) >= offset && near([p[2], p[1], p[0]], rgb)
+                })
+            {
+                return g.3;
+            }
+            assert!(start.elapsed() < Duration::from_secs(3), "missing {rgb:?}");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    };
+    let painted = |rgb| painted_from(rgb, 0);
+    painted([126, 191, 255]);
+    let start = Instant::now();
+    ui.send(&VoiceEvent::Push { down: true });
+    let listening = painted([99, 230, 190]);
+    let elapsed = start.elapsed();
+    eprintln!("push event to Listening pixels {elapsed:?}");
+    assert!(elapsed < Duration::from_millis(100));
+    ui.send(&VoiceEvent::Level { percent: 70 });
+    painted_from([99, 230, 190], 50);
+    ui.send(&VoiceEvent::Partial {
+        text: "سامع".into(),
+    });
+    until("partial transcript", || {
+        (geometry(&c, bar).3 > listening).then_some(())
+    });
+    ui.send(&VoiceEvent::Push { down: false });
+    painted([255, 212, 133]);
+    ui.send(&VoiceEvent::Heard {
+        text: "سامعني؟".into(),
+        done: false,
+    });
+    ui.send(&VoiceEvent::Status {
+        state: "working".into(),
+        text: "screenshot".into(),
+    });
+    let acting = painted([255, 157, 122]);
+    ui.send(&VoiceEvent::Status {
+        state: "done".into(),
+        text: "أيوه، سامعك.".into(),
+    });
+    ui.send(&VoiceEvent::Speaking { active: true });
+    assert!(painted([201, 167, 255]) > acting);
+    ui.send(&VoiceEvent::Speaking { active: false });
+    painted([126, 191, 255]);
+    ui.send(&VoiceEvent::Push { down: true });
+    assert!(
+        painted([99, 230, 190]) > listening,
+        "prior turn remains visible"
+    );
+}

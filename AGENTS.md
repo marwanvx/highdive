@@ -11,6 +11,7 @@ Plan and requirements: `openspec/` (`openspec list`, `openspec show <change>`, o
 |---|---|
 | Build | `cargo build` |
 | Everything CI checks | `cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test && cargo test --locked -p highdive-bench --lib -- --ignored --nocapture` |
+| Download verified English and Arabic reply voices | `highdive setup voice download tts` |
 | OpenSpec | `npx -y @fission-ai/openspec@latest validate --all --strict` |
 
 ## Rules
