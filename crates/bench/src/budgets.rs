@@ -18,3 +18,8 @@ pub fn replay_ms(stage: Stage) -> u64 {
         Stage::Capture | Stage::FirstModelToken => panic!("no replay budget for {}", stage.name()),
     }
 }
+
+/// Warm Codex thread, from ask (including encoding) to the first catalogue call.
+pub const CODEX_FIRST_TOOL_MS: u64 = 1500;
+/// Same start, through the terminal outcome of a one-click request.
+pub const CODEX_SIMPLE_TURN_MS: u64 = 5000;

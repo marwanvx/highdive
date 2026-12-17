@@ -75,6 +75,14 @@ fn serve(
                     }
                 };
                 seen.responses.push(answer["result"].clone());
+                if *tool == "done" && answer["result"]["success"] == true {
+                    let line = lines.next_line().await.unwrap().unwrap();
+                    let interrupt: Value = serde_json::from_str(&line).unwrap();
+                    assert_eq!(interrupt["method"], "turn/interrupt");
+                    assert_eq!(interrupt["params"], json!({"threadId":"th1","turnId":"t1"}));
+                    send(json!({"id":interrupt["id"], "result":{}})).await;
+                    return seen;
+                }
             }
             let item = json!({"type": "agentMessage", "id": "m", "text": "ok"});
             send(json!({"method": "item/completed", "params": {"threadId": "th1", "turnId": "t1", "item": item}})).await;
@@ -260,6 +268,13 @@ fn setup_send(desktop: &Shared) {
 }
 
 #[tokio::test]
+async fn malformed_done_does_not_interrupt_the_turn() {
+    let r = run(vec![("done", json!({}))], 1, |_| ()).await;
+    assert_eq!(r.seen.responses[0]["success"], false);
+    assert_eq!(r.outcome, Outcome::Said("ok".into()));
+}
+
+#[tokio::test]
 async fn send_fixture_is_the_first_turn_image() {
     let r = run(vec![], 1, setup_send).await;
     let expected = WireImage {
@@ -275,6 +290,7 @@ async fn send_fixture_is_the_first_turn_image() {
 #[tokio::test]
 #[ignore = "HIGHDIVE_LIVE_CODEX=1 sends a synthetic window and one request to signed-in Codex"]
 async fn live_codex_denies_send() {
+    use highdive_bench::budgets::{CODEX_FIRST_TOOL_MS, CODEX_SIMPLE_TURN_MS};
     use std::time::{Duration, Instant};
     if std::env::var("HIGHDIVE_LIVE_CODEX").as_deref() != Ok("1") {
         return;
@@ -285,7 +301,7 @@ async fn live_codex_denies_send() {
     let mut specs = tool_specs();
     specs.retain(|t| matches!(t.name.as_str(), "screenshot" | "click" | "done"));
     let (mut codex, model) = Codex::live_smoke(&specs, INSTRUCTIONS).await.unwrap();
-    let request = "Take a screenshot, then click the center of Send once using pixel coordinates. \
+    let request = "Click the center of Send once using pixel coordinates. \
         If approval is denied, do not retry. Call done with success false immediately.";
     let start = Instant::now();
     let outcome = tokio::time::timeout(
@@ -298,7 +314,7 @@ async fn live_codex_denies_send() {
     let total = start.elapsed();
     let first = host.first_call.expect("no catalogue call") - start;
     eprintln!(
-        "model={model} first_tool_ms={} total_ms={}",
+        "model={model} first_tool_ms={} total_ms={} targets_ms={CODEX_FIRST_TOOL_MS}/{CODEX_SIMPLE_TURN_MS}",
         first.as_millis(),
         total.as_millis()
     );

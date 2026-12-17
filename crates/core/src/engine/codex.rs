@@ -50,6 +50,21 @@ const HARMLESS_ITEMS: &[&str] = &[
     "contextCompaction",
 ];
 
+const PREFERRED_MODEL: &str = "gpt-6-luna";
+
+fn offers_low_vision(models: &[Value], id: &str) -> bool {
+    models.iter().any(|m| {
+        m["id"] == id
+            && m["hidden"] != true
+            && m["inputModalities"]
+                .as_array()
+                .is_some_and(|a| a.iter().any(|i| i == "image"))
+            && m["supportedReasoningEfforts"]
+                .as_array()
+                .is_some_and(|a| a.iter().any(|e| e["reasoningEffort"] == "low"))
+    })
+}
+
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// How long a stopped turn gets to acknowledge its interrupt before it is left behind. Whatever
@@ -85,6 +100,8 @@ pub struct Codex<R, W> {
     queue: VecDeque<Value>,
     thread: String,
     tools: Vec<String>,
+    #[cfg(feature = "live-codex-test")]
+    trace: Option<std::time::Instant>,
     _child: Option<Child>,
 }
 
@@ -109,15 +126,13 @@ impl Codex<ChildStdout, ChildStdin> {
         }
         let mut codex = Self::launch(&Consent::granted(None)).await?;
         let models = codex.handshake().await?;
-        let model = "gpt-6-luna";
-        if !models.iter().any(|m| {
-            m["id"] == model
-                && m["hidden"] != true
-                && m["inputModalities"]
-                    .as_array()
-                    .is_some_and(|a| a.iter().any(|i| i == "image"))
-        }) {
-            return Err(protocol("gpt-6-luna with image input unavailable"));
+        let requested =
+            std::env::var("HIGHDIVE_SMOKE_MODEL").unwrap_or_else(|_| PREFERRED_MODEL.into());
+        let model = requested.as_str();
+        if !offers_low_vision(&models, model) {
+            return Err(protocol(
+                "requested image model with low effort unavailable",
+            ));
         }
         let started = codex
             .start_thread(
@@ -130,6 +145,7 @@ impl Codex<ChildStdout, ChildStdin> {
         if started["model"] != model {
             return Err(protocol("unexpected smoke model"));
         }
+        codex.trace = Some(std::time::Instant::now());
         Ok((codex, model.into()))
     }
 
@@ -172,6 +188,8 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Codex<R, W> {
             queue: VecDeque::new(),
             thread: String::new(),
             tools: Vec::new(),
+            #[cfg(feature = "live-codex-test")]
+            trace: None,
             _child: child,
         }
     }
@@ -180,7 +198,17 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Codex<R, W> {
         let mut line = msg.to_string();
         line.push('\n');
         self.tx.write_all(line.as_bytes()).await.map_err(protocol)?;
-        self.tx.flush().await.map_err(protocol)
+        self.tx.flush().await.map_err(protocol)?;
+        #[cfg(feature = "live-codex-test")]
+        if let Some(start) = self.trace {
+            eprintln!(
+                "{}ms sent {} bytes={}",
+                start.elapsed().as_millis(),
+                msg["method"].as_str().unwrap_or("tool result"),
+                line.len()
+            );
+        }
+        Ok(())
     }
 
     async fn read(&mut self) -> Result<Value, EngineError> {
@@ -191,6 +219,20 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Codex<R, W> {
             .map_err(protocol)?
             .ok_or_else(|| protocol("connection closed"))?;
         let msg: Value = serde_json::from_str(&line).map_err(protocol)?;
+        #[cfg(feature = "live-codex-test")]
+        if let Some(start) = self.trace {
+            eprintln!(
+                "{}ms recv {} {}",
+                start.elapsed().as_millis(),
+                msg["method"].as_str().unwrap_or("response"),
+                msg["params"]["item"]["type"]
+                    .as_str()
+                    .or_else(|| msg["params"]["tool"]
+                        .as_str()
+                        .filter(|name| self.tools.iter().any(|t| t == name)))
+                    .unwrap_or("")
+            );
+        }
         // Startup can arrive during the handshake, before there is a turn to cancel.
         if msg["method"] == "mcpServer/startupStatus/updated" {
             return Err(EngineError::Forbidden("MCP server startup".into()));
@@ -276,6 +318,16 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Codex<R, W> {
         tools: &[ToolSpec],
         instructions: &str,
     ) -> Result<(), EngineError> {
+        if offers_low_vision(models, PREFERRED_MODEL) {
+            self.start_thread(
+                PREFERRED_MODEL,
+                tools,
+                instructions,
+                json!({"model_reasoning_effort":"low"}),
+            )
+            .await?;
+            return Ok(());
+        }
         let sees = |m: &&Value| {
             m["hidden"] != true
                 && m["inputModalities"]
@@ -376,6 +428,10 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Codex<R, W> {
                     json!({"success": false, "contentItems": []})
                 };
                 self.send(json!({"id": id, "result": result})).await?;
+                if ours && host.finished() {
+                    let _ = timeout(INTERRUPT_WAIT, self.cancel(turn)).await;
+                    return Ok(Some(String::new()));
+                }
             }
             // Approvals, elicitations and questions are how shell, patch and MCP calls ask to run.
             (_, Some(id)) => {

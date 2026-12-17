@@ -45,6 +45,11 @@ pub struct ToolOutput {
 
 /// The registry side. `call` must pass the action-safety executor before any effect.
 pub trait ToolHost {
+    /// A validated terminal tool supplied the outcome. No assistant prose is needed.
+    fn finished(&self) -> bool {
+        false
+    }
+
     fn call(&mut self, name: &str, args: Value) -> impl Future<Output = ToolOutput>;
 
     /// Ready once the user stopped the task. An engine that is waiting for the model must then give
