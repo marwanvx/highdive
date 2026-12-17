@@ -83,9 +83,9 @@ Each line must arrive within 30 seconds and fit in 4096 bytes including the newl
 
 Starting a task. `{"command":"ask","request":"..."}` hands the request to the agent worker and keeps the
 connection open: the daemon writes `{"event":"call","text":...}` before each tool call,
-`{"event":"result","ok":...,"text":...}` after it, `{"event":"approve","text":...}` when the trusted prompt needs the
+`{"event":"result","ok":...,"text":...}` after it, `{"event":"approve","text":...,"id":N}` when the trusted prompt needs the
 user, and finally `{"event":"end","kind":"done|asked|said|paused|stopped|refused|failed","text":...,"success":...}`. The client
-answers an `approve` line with `{"command":"approve","yes":true}`; no answer for 60 s, or a hang-up, is a no. A hang-up
+answers an `approve` line with `{"command":"approve","id":N,"yes":true}` (see Confirmation on the bar); no answer for 60 s, or a hang-up, is a no. A hang-up
 also stops the task. Requests queue and run one at a time on the worker's own thread; a daemon without `codex_consent`, with
 another `engine` or without a desktop session answers with an `end` of kind `failed` that says what to change.
 
@@ -128,7 +128,7 @@ Codex engine) on the live desktop (the portal session and Shell extension under 
 requests. `highdive ask <request>` sends one request over the control socket, prints `> tool {args}` and each result as the agent
 works, asks `Allow ...? [y/N]` in the terminal when the policy needs the user, reads the answer to an `ask_user` question from stdin and
 prints the summary; its exit code says whether the task succeeded. The voice commands process sends every final that is not a reflex
-(stop, cancel and pause go to the supervisor instead, see Stop controls; scroll is the one local control left) to the same path; with no terminal a confirmation is answered no and a question stays on the bar. The daemon also
+(stop, cancel and pause go to the supervisor instead, see Stop controls; scroll is the one local control left) to the same path; with no terminal it leaves a confirmation to the bar and to the user's voice (see Confirmation on the bar), and a question stays on the bar. The daemon also
 broadcasts a `{"event":"status","state":"working|done|failed|question","text":...}` line to subscribers, which the bar shows as its status
 line (current action while working, then the summary or question for 8 s).
 
@@ -138,6 +138,24 @@ driven live, because a live session needs the owner's one grant. Check the X11 r
 `xvfb-run -a dbus-run-session -- env -u WAYLAND_DISPLAY XDG_SESSION_TYPE=x11 HIGHDIVE_TEST_XVFB=1 <binary> --ignored --nocapture`:
 a scripted engine behind a real daemon socket clicks and types into a GTK 3 window (`tests/fixtures/window.py`) and the test checks
 the AT-SPI read-back, `read_text` and the window's own log.
+
+## Confirmation on the bar
+
+When the executor needs the user (a commit-like input, an open, a control) the worker numbers the prompt (`Link`, ids start at 1 and
+never repeat in a daemon) and sends `{"event":"approve","text":...,"id":N}` to the asking client; `text` is the action and what it lands
+on in words (`prompt()`: the key chord or click, the element's role and name, the window's app and title; for an open, the resolved app,
+URL, file or folder; typed text is never shown). The daemon registers that one open prompt and broadcasts
+`{"event":"approval","id":N,"text":...}` to the bar, which shows the text with Allow and Deny (`BarControls.qml`; the bar's own window stays
+click-through, the buttons are a small window beside it) and sends `{"command":"approve","id":N,"yes":true|false}` on a connection of its own.
+The voice client sees the same `approve` line, and while a prompt is open a whole-utterance "yes", "yeah", "allow", "go ahead",
+"confirm", "أيوه", "ايوة", "نعم", "موافق" or "no", "nope", "deny", "لا", "لاء", "ارفض" (`commands::answer`; "ok" and "تمام" are not
+answers) is that answer; with no open prompt the same words are an ordinary request, and stop, cancel and pause always stop first.
+
+An answer allows one action once: the daemon takes the prompt out of its registry when it is answered, so a second click, a repeated
+"yes" or an answer carrying an earlier id returns `{"answered":false}` and changes nothing, and the worker ignores any answer whose id is
+not the one it is waiting on. The prompt closes (`{"event":"approval","id":0}`, buttons gone) when anything else follows it: the answer,
+60 s of silence (a no), a stop or pause, or the end of the task. The executor still checks its own approval (`Executor::approve`, bound to
+the exact action and context), so the bar can only say yes to what was previewed.
 
 ## Stop controls
 

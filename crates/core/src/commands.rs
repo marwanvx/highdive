@@ -93,6 +93,39 @@ const PAUSE: &[&str] = &[
     "انتظر",
     "ايقاف مؤقت",
 ];
+/// An approval is bound to one action, so only an unmistakable whole-utterance yes allows it. "ok",
+/// "تمام" and "اه" are too easy to say to something else.
+const YES: &[&str] = &[
+    "yes",
+    "yeah",
+    "yep",
+    "yes please",
+    "allow",
+    "allow it",
+    "approve",
+    "confirm",
+    "go ahead",
+    "do it",
+    "ايوه",
+    "ايوة",
+    "نعم",
+    "موافق",
+    "اسمح",
+];
+const NO: &[&str] = &[
+    "no",
+    "nope",
+    "no thanks",
+    "deny",
+    "dont",
+    "do not",
+    "not now",
+    "لا",
+    "لاء",
+    "لا شكرا",
+    "ارفض",
+    "مش موافق",
+];
 const SCROLL_DOWN: &[&str] = &["scroll", "scroll down", "go down"];
 const SCROLL_UP: &[&str] = &["scroll up", "go up"];
 
@@ -109,6 +142,18 @@ pub fn reflex(text: &str) -> Option<Reflex> {
     ]
     .into_iter()
     .find_map(|(list, reflex)| has(list).then_some(reflex))
+}
+
+/// The user's answer to an open prompt: Some(true) for yes, Some(false) for no. Whole utterance only,
+/// so "yes, send it to everyone" is not a yes.
+pub fn answer(text: &str) -> Option<bool> {
+    let text = normalize(text);
+    let has = |list: &[&str]| list.iter().any(|p| normalize(p) == text);
+    match (has(YES), has(NO)) {
+        (true, _) => Some(true),
+        (_, true) => Some(false),
+        _ => None,
+    }
 }
 
 pub fn scroll(text: &str) -> Option<Scroll> {
@@ -194,9 +239,37 @@ mod tests {
     }
 
     #[test]
+    fn yes_and_no_in_both_languages_and_nothing_else() {
+        for text in ["Yes.", "yeah", "Go ahead!", "أيوه", "ايوة", "نعم", "موافق."] {
+            assert_eq!(answer(text), Some(true), "{text}");
+        }
+        for text in ["No", "nope.", "Don't", "لا", "لأ", "لاء", "ارفض"] {
+            assert_eq!(answer(text), Some(false), "{text}");
+        }
+        for text in [
+            "yes send it to everyone",
+            "no wait",
+            "not yes",
+            "maybe",
+            "ok",
+            "تمام",
+            "لا تبعت",
+            "ايوه ابعت لكل الناس",
+            "",
+        ] {
+            assert_eq!(answer(text), None, "{text}");
+        }
+        // Neither list is a stop word, and the other way round: stopping is not an answer.
+        for p in YES.iter().chain(NO) {
+            assert_eq!(reflex(p), None, "{p}");
+        }
+        assert_eq!(answer("stop"), None);
+    }
+
+    #[test]
     fn every_listed_phrase_is_already_normal_and_listed_once() {
         let mut seen = std::collections::HashSet::new();
-        for p in STOP.iter().chain(CANCEL).chain(PAUSE) {
+        for p in STOP.iter().chain(CANCEL).chain(PAUSE).chain(YES).chain(NO) {
             // A phrase in two lists would make the order of the lists matter.
             assert!(seen.insert(normalize(p)), "{p} is listed twice");
         }

@@ -18,23 +18,31 @@ Window {
     // What the agent is doing: working, done, failed or question. Empty when it is quiet.
     property string statusState
     property string statusText
+    // The prompt waiting for the user: Allow and Deny answer this one action, and only while it is open.
+    property real approvalId: 0
 
     BarControls {
         id: controls
         working: bar.visible && bar.statusState === "working"
+        approvalId: bar.visible ? bar.approvalId : 0
         // Beside the bar, never over it: separate windows with no window manager stack in map order.
         x: bar.x + bar.width + 8
         y: bar.y + (bar.height - height) / 2
-        onStop: status.stop()
+        onStop: daemon.stop()
+        onAllow: bar.answer(true)
+        onDeny: bar.answer(false)
     }
 
     Status {
-        id: status
+        id: daemon
         Component.onCompleted: subscribe()
         onDisconnected: Qt.quit()
         onListening: function(active) {
             bar.activeSession = active
             if (active) hold.stop()
+        }
+        onApproval: function(id, text) {
+            bar.approvalId = id
         }
         onStatus: function(text, state) {
             bar.statusText = text
@@ -47,6 +55,11 @@ Window {
             bar.completed = done
             hold.restart()
         }
+    }
+
+    function answer(yes) {
+        daemon.answer(approvalId, yes)
+        approvalId = 0
     }
 
     Timer {

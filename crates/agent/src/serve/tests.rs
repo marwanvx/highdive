@@ -8,7 +8,7 @@ use crate::{
 use highdive_core::{
     VoiceEvent,
     action::{Action, Blocked, Effect, Executor, InputEvent, Source, Target},
-    ask_at, halt_at, run_in,
+    answer_at, ask_at, halt_at, run_in,
     task::{EndKind, TaskEvent},
 };
 use std::{
@@ -73,7 +73,7 @@ async fn ask(path: &Path, request: &str, yes: bool) -> (Vec<TaskEvent>, Ended, V
         |e| events.push(e.clone()),
         |p| {
             prompts.push(p.to_owned());
-            yes
+            Some(yes)
         },
     )
     .await
@@ -183,13 +183,100 @@ async fn a_client_that_hangs_up_on_a_prompt_does_not_leave_the_worker_waiting() 
     // The next request is served at once, not after the 60 s approval wait.
     let next = tokio::time::timeout(
         Duration::from_secs(10),
-        ask_at(&path, "again", |_| {}, |_| false),
+        ask_at(&path, "again", |_| {}, |_| Some(false)),
     );
     assert_eq!(next.await.unwrap().unwrap().kind, EndKind::Done);
     assert!(
         shared.events.lock().unwrap().is_empty(),
         "nothing was pressed"
     );
+}
+
+/// The bar subscribes and waits for the next open prompt: its id and text.
+async fn next_prompt(bar: &mut BufReader<tokio::net::UnixStream>) -> (u64, String) {
+    loop {
+        let mut line = String::new();
+        bar.read_line(&mut line).await.unwrap();
+        if let VoiceEvent::Approval { id, text } = serde_json::from_str(&line).unwrap()
+            && id != 0
+        {
+            return (id, text);
+        }
+    }
+}
+
+async fn subscribe(path: &Path) -> BufReader<tokio::net::UnixStream> {
+    let mut bar = BufReader::new(tokio::net::UnixStream::connect(path).await.unwrap());
+    bar.get_mut()
+        .write_all(b"{\"command\":\"subscribe\"}\n")
+        .await
+        .unwrap();
+    bar.read_line(&mut String::new()).await.unwrap();
+    bar
+}
+
+#[tokio::test]
+async fn the_bar_answers_one_prompt_once_and_a_stale_answer_allows_nothing() {
+    let enter = || vec![call("press_keys", r#"{"keys":["enter"]}"#)];
+    let (_dir, path, shared) = daemon(vec![enter(), enter(), vec![done()]], false);
+    let mut bar = subscribe(&path).await;
+    // The asking client leaves every prompt to the bar (None); the task waits for it.
+    let asking = {
+        let path = path.clone();
+        tokio::spawn(async move { ask_at(&path, "send it", |_| {}, |_| None).await })
+    };
+    let (first, text) = next_prompt(&mut bar).await;
+    assert!(text.contains("Chord"), "the bar shows the action: {text}");
+    assert!(
+        shared.events.lock().unwrap().is_empty(),
+        "nothing before the answer"
+    );
+    // Nobody else's id answers it, then the right one does, once.
+    assert!(!answer_at(&path, first + 100, true).await.unwrap());
+    assert!(answer_at(&path, first, true).await.unwrap());
+    assert!(!answer_at(&path, first, true).await.unwrap(), "once only");
+    // The next action is a new prompt: yesterday's yes does not allow it, and a no keeps it out.
+    let (second, _) = next_prompt(&mut bar).await;
+    assert_ne!(first, second);
+    assert!(!answer_at(&path, first, true).await.unwrap());
+    assert_eq!(
+        shared.events.lock().unwrap().len(),
+        1,
+        "only the first action ran"
+    );
+    assert!(answer_at(&path, second, false).await.unwrap());
+    let end = asking.await.unwrap().unwrap();
+    assert_eq!(end.kind, EndKind::Done);
+    assert_eq!(
+        shared.events.lock().unwrap().len(),
+        1,
+        "the denied action never ran"
+    );
+}
+
+#[tokio::test]
+async fn a_prompt_closes_on_the_bar_when_its_task_ends_or_is_stopped() {
+    let enter = || vec![call("press_keys", r#"{"keys":["enter"]}"#)];
+    let (_dir, path, _) = daemon(vec![enter(), vec![done()]], false);
+    let mut bar = subscribe(&path).await;
+    let asking = {
+        let path = path.clone();
+        tokio::spawn(async move { ask_at(&path, "send it", |_| {}, |_| None).await })
+    };
+    next_prompt(&mut bar).await;
+    assert!(halt_at(&path, false).await.unwrap());
+    asking.await.unwrap().unwrap();
+    // After the stop the bar is told the prompt is over (id 0), so it takes the buttons away.
+    loop {
+        let mut line = String::new();
+        bar.read_line(&mut line).await.unwrap();
+        if matches!(
+            serde_json::from_str(&line).unwrap(),
+            VoiceEvent::Approval { id: 0, .. }
+        ) {
+            break;
+        }
+    }
 }
 
 /// An agent that is stuck waiting for a model that never answers.
@@ -245,7 +332,7 @@ async fn stop_ends_a_task_whose_agent_is_hung_within_the_budget_and_the_next_req
     assert!(!halt_at(&path, false).await.unwrap());
     let asking = {
         let path = path.clone();
-        tokio::spawn(async move { ask_at(&path, "scroll", |_| {}, |_| false).await })
+        tokio::spawn(async move { ask_at(&path, "scroll", |_| {}, |_| Some(false)).await })
     };
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert!(!asking.is_finished(), "the agent is hung");
@@ -257,7 +344,7 @@ async fn stop_ends_a_task_whose_agent_is_hung_within_the_budget_and_the_next_req
     assert_eq!((end.kind, end.success), (EndKind::Stopped, false));
     within_budget(took);
     // The hung session is rebuilt rather than reused, and a stop does not outlive its task.
-    let again = ask_at(&path, "scroll", |_| {}, |_| false);
+    let again = ask_at(&path, "scroll", |_| {}, |_| Some(false));
     tokio::time::timeout(Duration::from_millis(300), async {
         tokio::select! { _ = again => panic!("a hung agent cannot finish"), () = tokio::time::sleep(Duration::from_millis(250)) => {} }
     })
@@ -349,7 +436,7 @@ async fn double_escape_ends_a_hung_task_within_the_budget_and_one_escape_does_no
     let (_dir, path, shared) = hung_daemon(Arc::new(AtomicUsize::new(0)));
     let asking = {
         let path = path.clone();
-        tokio::spawn(async move { ask_at(&path, "scroll", |_| {}, |_| false).await })
+        tokio::spawn(async move { ask_at(&path, "scroll", |_| {}, |_| Some(false)).await })
     };
     tokio::time::sleep(Duration::from_millis(300)).await;
     let supervisor = shared

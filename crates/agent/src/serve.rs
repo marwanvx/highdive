@@ -9,13 +9,17 @@ use crate::{
     supervisor::{State, Supervisor},
 };
 use highdive_core::{
-    action::{Effect, Preview},
-    task::{EndKind, Ended, Job, Jobs, TaskEvent, clip},
+    action::{Effect, Open, Preview},
+    task::{Answer, EndKind, Ended, Job, Jobs, TaskEvent, clip},
 };
 use std::{
     io,
     pin::Pin,
-    sync::{Arc, Mutex, mpsc},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+        mpsc,
+    },
     time::{Duration, Instant},
 };
 use tokio::time::timeout;
@@ -49,7 +53,7 @@ impl<E: Engine, D: Desktop> Session for Agent<E, D> {
 
 struct Active {
     events: tokio::sync::mpsc::UnboundedSender<TaskEvent>,
-    answers: mpsc::Receiver<bool>,
+    answers: mpsc::Receiver<Answer>,
 }
 
 /// Where the running task reports to. Tools made by [`Link::tools`] show their calls and ask the
@@ -60,6 +64,8 @@ pub struct Link {
     /// The daemon's own, so a stop from the socket reaches the tools without this thread.
     supervisor: Supervisor,
     wait: Duration,
+    /// Numbers the prompts, so an answer belongs to one action and a late one allows nothing.
+    prompts: Arc<AtomicU64>,
 }
 
 impl Link {
@@ -68,6 +74,7 @@ impl Link {
             active: Arc::default(),
             supervisor,
             wait: APPROVAL_WAIT,
+            prompts: Arc::default(),
         }
     }
 
@@ -87,8 +94,10 @@ impl Link {
     fn approve(&self, preview: &Preview) -> bool {
         let guard = self.active.lock().unwrap();
         let Some(active) = &*guard else { return false };
+        let id = self.prompts.fetch_add(1, Ordering::SeqCst) + 1;
         let _ = active.events.send(TaskEvent::Approve {
             text: clip(&prompt(preview)),
+            id,
         });
         let deadline = Instant::now() + self.wait;
         loop {
@@ -97,7 +106,8 @@ impl Link {
                 return false;
             }
             match active.answers.recv_timeout(left.min(POLL)) {
-                Ok(yes) => return yes,
+                Ok(Answer { id: answered, yes }) if answered == id => return yes,
+                Ok(_) => {}
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
                 Err(mpsc::RecvTimeoutError::Disconnected) => return false,
             }
@@ -125,6 +135,16 @@ impl Link {
 fn prompt(preview: &Preview) -> String {
     let what = match &preview.action().effect {
         Effect::Input(event) => format!("{event:?}"),
+        Effect::Open(Open::App { name, .. }) => format!("open the app {name}"),
+        Effect::Open(Open::Url(url)) => format!("open {url}"),
+        Effect::Open(Open::File(path)) => format!("open the file {path}"),
+        Effect::Open(Open::Folder(path)) => format!("open the folder {path}"),
+        Effect::Control(control) => format!("{control:?}"),
+        Effect::Commit {
+            operation,
+            destination,
+            ..
+        } => format!("{operation:?} to {destination}"),
         _ => "an action".into(),
     };
     let context = preview.context();

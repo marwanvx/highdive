@@ -40,9 +40,10 @@ pub enum TaskEvent {
         ok: bool,
         text: String,
     },
-    /// The trusted prompt: the client answers with `approve`, and silence is a no.
+    /// The trusted prompt: the client answers with `approve` and this `id`, and silence is a no.
     Approve {
         text: String,
+        id: u64,
     },
     End(Ended),
 }
@@ -54,12 +55,20 @@ pub fn clip(text: &str) -> String {
     text.chars().take(MAX_LINE_TEXT).collect()
 }
 
+/// What the user decided about the prompt with this id. An answer for any other id is ignored, so an
+/// approval is bound to the one action it was asked for and an old answer cannot allow a later one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Answer {
+    pub id: u64,
+    pub yes: bool,
+}
+
 /// One request for the worker. Dropping `events` without an `End` fails the task.
 pub struct Job {
     pub request: String,
     pub events: UnboundedSender<TaskEvent>,
-    /// The client's answers to `Approve` events. Closed when the client is gone.
-    pub answers: mpsc::Receiver<bool>,
+    /// The answers to `Approve` events, from the asking client or the bar. Closed when the client is gone.
+    pub answers: mpsc::Receiver<Answer>,
     /// Fires when the client hangs up: stop the task.
     pub cancel: oneshot::Receiver<()>,
 }

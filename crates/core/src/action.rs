@@ -21,7 +21,7 @@ pub enum Target {
     Window { app: String, id: u64 },
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Operation {
     Send,
     Delete,

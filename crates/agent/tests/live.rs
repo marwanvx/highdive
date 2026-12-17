@@ -120,7 +120,7 @@ async fn a_request_clicks_and_types_in_a_gtk_window_through_the_daemon() {
                 lines.push((*ok, text.clone()));
             }
         },
-        |_| false,
+        |_| Some(false),
     )
     .await
     .unwrap();

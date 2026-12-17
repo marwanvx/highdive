@@ -2,6 +2,7 @@ use crate::router::{Daemon, Routed, Router};
 use highdive_core::{
     action::{Target, instant_scroll},
     commands::Reflex,
+    task::TaskEvent,
     timeline::{RequestTimer, Stage},
 };
 use highdive_desktop::Desktop;
@@ -69,11 +70,21 @@ impl Daemon for Socket {
         }
     }
 
-    fn ask(&self, request: &str) {
-        match highdive_core::ask(request, |_| {}, |_| false) {
+    fn ask(&self, request: &str, seen: &mut dyn FnMut(&TaskEvent)) {
+        // Nobody answers a prompt from here: the bar's buttons or the user's voice do, and silence is a no.
+        match highdive_core::ask(request, seen, |_| None) {
             Ok(_) => {}
             Err(e) if gone(&e) => {}
             Err(e) => eprintln!("could not ask the agent: {e}"),
+        }
+    }
+
+    fn answer(&self, id: u64, yes: bool) {
+        match highdive_core::answer(id, yes) {
+            Ok(true) => {}
+            Ok(false) => eprintln!("that prompt is already over"),
+            Err(e) if gone(&e) => {}
+            Err(e) => eprintln!("could not answer the prompt: {e}"),
         }
     }
 }
@@ -109,7 +120,10 @@ pub fn run(path: Option<&Path>) -> Result<()> {
             timer.mark(Stage::FirstAction);
         }
         let timeline = timer.finish();
-        let done = matches!(routed, Routed::Halted | Routed::Reflex(_));
+        let done = matches!(
+            routed,
+            Routed::Halted | Routed::Answered(_) | Routed::Reflex(_)
+        );
         if let Some(stream) = &mut session
             && stream.heard(result.text, done).is_err()
         {
@@ -122,6 +136,7 @@ pub fn run(path: Option<&Path>) -> Result<()> {
             "{}",
             match routed {
                 Routed::Halted => "halted",
+                Routed::Answered(_) => "answered",
                 Routed::Reflex(_) => "portal",
                 _ => "ignored",
             }

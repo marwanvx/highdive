@@ -29,6 +29,14 @@ mod ffi {
         #[qsignal]
         fn status(self: Pin<&mut Status>, text: QString, state: QString);
 
+        /// A prompt waits for the user; id 0 means there is none now.
+        #[qsignal]
+        fn approval(self: Pin<&mut Status>, id: u64, text: QString);
+
+        /// Allow or Deny for the prompt with this id: a late or repeated click is refused by the daemon.
+        #[qinvokable]
+        fn answer(self: Pin<&mut Status>, id: u64, yes: bool);
+
         #[qsignal]
         fn disconnected(self: Pin<&mut Status>);
     }
@@ -40,6 +48,14 @@ mod ffi {
 pub struct StatusRust;
 
 impl ffi::Status {
+    fn answer(self: std::pin::Pin<&mut Self>, id: u64, yes: bool) {
+        std::thread::spawn(move || match highdive_core::answer(id, yes) {
+            Ok(true) => {}
+            Ok(false) => eprintln!("that prompt is already over"),
+            Err(err) => eprintln!("answer: {err}"),
+        });
+    }
+
     fn stop(self: std::pin::Pin<&mut Self>) {
         std::thread::spawn(|| {
             if let Err(err) = highdive_core::stop() {
@@ -56,6 +72,7 @@ impl ffi::Status {
                     VoiceEvent::Listening => status.listening(true),
                     VoiceEvent::Idle => status.listening(false),
                     VoiceEvent::Heard { text, done } => status.heard(text.as_str().into(), done),
+                    VoiceEvent::Approval { id, text } => status.approval(id, text.as_str().into()),
                     VoiceEvent::Status { state, text } => {
                         status.status(text.as_str().into(), state.as_str().into())
                     }

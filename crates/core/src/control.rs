@@ -1,6 +1,6 @@
 use crate::{
     supervisor::Supervisor,
-    task::{Ended, Job, TaskEvent, clip},
+    task::{Answer, Ended, Job, TaskEvent, clip},
     timeline::Timeline,
 };
 use rustix::process::geteuid;
@@ -47,8 +47,10 @@ enum Request {
     Ask {
         request: String,
     },
-    /// The client's answer to an `approve` event.
+    /// The answer to the prompt with this `id`: from the client that asked or from the bar. Only the
+    /// prompt that is open is answered, and only once.
     Approve {
+        id: u64,
         yes: bool,
     },
     /// Stop the running task now: the spoken reflex, the bar's button, the start shortcut pressed
@@ -86,6 +88,7 @@ pub(crate) async fn serve(
         sessions: Mutex::new(0),
         supervisor,
         running: AtomicUsize::new(0),
+        prompt: Mutex::new(None),
     });
     let history = Arc::new(Mutex::new(History::default()));
     loop {
@@ -121,6 +124,13 @@ async fn handle(
             Ok(Request::Subscribe {}) => return events.forward(reader, writer).await,
             Ok(Request::Listen {}) => return events.receive(reader).await,
             Ok(Request::Status {}) => RUNNING,
+            Ok(Request::Approve { id, yes }) => {
+                if events.answer(id, yes) {
+                    ANSWERED
+                } else {
+                    STALE
+                }
+            }
             Ok(Request::Stop {}) => events.halt(false),
             Ok(Request::Pause {}) => events.halt(true),
             Ok(Request::Ask { request }) => {
@@ -147,6 +157,10 @@ async fn handle(
 const RUNNING: &str = "{\"status\":\"running\"}\n";
 
 const RECORDED: &str = "{\"recorded\":true}\n";
+
+const ANSWERED: &str = "{\"answered\":true}\n";
+
+const STALE: &str = "{\"answered\":false}\n";
 
 const ACTING: &str = "{\"acting\":true}\n";
 
@@ -190,6 +204,12 @@ pub enum VoiceEvent {
         done: bool,
     },
     Idle,
+    /// A prompt waits for the user (the bar shows Allow and Deny, and the voice client listens for
+    /// yes or no); id 0 means no prompt is open any more.
+    Approval {
+        id: u64,
+        text: String,
+    },
     /// What the agent is doing, for the bar. `state` is working, done, failed or question.
     Status {
         state: String,
@@ -203,6 +223,25 @@ struct VoiceBus {
     supervisor: Supervisor,
     /// Tasks that were asked for and have not ended: the agent is acting.
     running: AtomicUsize,
+    /// The one prompt that is waiting for the user: its id and where the answer goes.
+    prompt: Mutex<Option<(u64, std::sync::mpsc::Sender<Answer>)>>,
+}
+
+/// A prompt the user can answer while this lives; dropping it takes the prompt off the bar.
+struct Open<'a>(&'a VoiceBus, u64);
+
+impl Drop for Open<'_> {
+    fn drop(&mut self) {
+        self.0
+            .prompt
+            .lock()
+            .unwrap()
+            .take_if(|(id, _)| *id == self.1);
+        let _ = self.0.tx.send(VoiceEvent::Approval {
+            id: 0,
+            text: String::new(),
+        });
+    }
 }
 
 struct Running<'a>(&'a AtomicUsize);
@@ -214,6 +253,13 @@ impl Drop for Running<'_> {
 }
 
 impl VoiceBus {
+    /// Deliver the user's answer to the prompt with this id. False for any other id, for a prompt
+    /// that was already answered or is over: an answer allows one action, once.
+    fn answer(&self, id: u64, yes: bool) -> bool {
+        let sender = self.prompt.lock().unwrap().take_if(|(open, _)| *open == id);
+        sender.is_some_and(|(_, to)| to.send(Answer { id, yes }).is_ok())
+    }
+
     /// Stop or pause the running task, if there is one; the reply says whether there was.
     fn halt(&self, pause: bool) -> &'static str {
         if self.running.load(Ordering::SeqCst) == 0 {
@@ -279,6 +325,7 @@ impl VoiceBus {
             })
         };
         let mut cancel = Some(cancel);
+        let mut open: Option<Open<'_>> = None;
         let mut event = match jobs.send(job) {
             Ok(()) => None,
             Err(_) => Some(failed("no agent is running in this daemon")),
@@ -286,6 +333,21 @@ impl VoiceBus {
         loop {
             if let Some(event) = event.take() {
                 let ended = matches!(event, TaskEvent::End(_));
+                match &event {
+                    TaskEvent::Approve { id, text } => {
+                        // Answerable before the asker or the bar has even seen it.
+                        *self.prompt.lock().unwrap() = Some((*id, answer.clone()));
+                        open.replace(Open(self, *id));
+                        let _ = self.tx.send(VoiceEvent::Approval {
+                            id: *id,
+                            text: text.clone(),
+                        });
+                    }
+                    // Whatever follows a prompt means it is over: answered, denied, timed out or stopped.
+                    _ => {
+                        open.take();
+                    }
+                }
                 self.show(&event);
                 let mut line = serde_json::to_vec(&event)?;
                 line.push(b'\n');
@@ -307,8 +369,8 @@ impl VoiceBus {
                         return Ok(());
                     }
                     let line = timeout(Duration::from_secs(30), read_line(reader)).await??;
-                    if let Ok(Request::Approve { yes }) = serde_json::from_slice(&line) {
-                        let _ = answer.send(yes);
+                    if let Ok(Request::Approve { id, yes }) = serde_json::from_slice(&line) {
+                        self.answer(id, yes);
                     }
                 }
             }
@@ -321,7 +383,7 @@ impl VoiceBus {
         let (state, text) = match event {
             TaskEvent::Call { text } => ("working", text.clone()),
             TaskEvent::Result { .. } => return,
-            TaskEvent::Approve { text } => ("question", format!("Allow? {text}")),
+            TaskEvent::Approve { text, .. } => ("question", format!("Allow? {text}")),
             TaskEvent::End(e) => match (e.kind, e.success) {
                 (Asked, _) => ("question", e.text.clone()),
                 (Done, true) => ("done", e.text.clone()),
@@ -447,13 +509,35 @@ pub async fn halt_at(path: &Path, pause: bool) -> io::Result<bool> {
     Ok(reply == ACTING.as_bytes())
 }
 
+/// Answer the prompt with this id (the bar's Allow and Deny, the user's spoken yes or no). True when
+/// it was the open prompt; a late or repeated answer is refused.
+pub fn answer(id: u64, yes: bool) -> io::Result<bool> {
+    answer_blocking(id, yes)
+}
+
+#[tokio::main(flavor = "current_thread")]
+async fn answer_blocking(id: u64, yes: bool) -> io::Result<bool> {
+    let path = crate::daemon::runtime_dir()?.join("control.sock");
+    answer_at(&path, id, yes).await
+}
+
+pub async fn answer_at(path: &Path, id: u64, yes: bool) -> io::Result<bool> {
+    let reply = timeout(
+        Duration::from_millis(500),
+        exchange(path, Request::Approve { id, yes }),
+    )
+    .await??;
+    Ok(reply == ANSWERED.as_bytes())
+}
+
 /// Runs one request through the running daemon and returns how it ended. `on_event` sees every
-/// line; `approve` answers the trusted prompt with what the user decided.
+/// line; `approve` answers the trusted prompt with what the user decided, or returns None to leave
+/// it to someone else.
 #[tokio::main(flavor = "current_thread")]
 pub async fn ask(
     request: &str,
     on_event: impl FnMut(&TaskEvent),
-    approve: impl FnMut(&str) -> bool,
+    approve: impl FnMut(&str) -> Option<bool>,
 ) -> io::Result<Ended> {
     let path = crate::daemon::runtime_dir()?.join("control.sock");
     ask_at(&path, request, on_event, approve).await
@@ -463,7 +547,7 @@ pub async fn ask_at(
     path: &Path,
     request: &str,
     mut on_event: impl FnMut(&TaskEvent),
-    mut approve: impl FnMut(&str) -> bool,
+    mut approve: impl FnMut(&str) -> Option<bool>,
 ) -> io::Result<Ended> {
     let mut stream = UnixStream::connect(path).await?;
     check_uid(stream.peer_cred()?.uid())?;
@@ -484,12 +568,14 @@ pub async fn ask_at(
         on_event(&event);
         match event {
             TaskEvent::End(ended) => return Ok(ended),
-            TaskEvent::Approve { text } => {
-                let mut line = serde_json::to_vec(&Request::Approve {
-                    yes: approve(&text),
-                })?;
-                line.push(b'\n');
-                reader.get_mut().write_all(&line).await?;
+            TaskEvent::Approve { text, id } => {
+                // None: someone else answers (the bar, or the user speaking), and the task goes on
+                // when they do.
+                if let Some(yes) = approve(&text) {
+                    let mut line = serde_json::to_vec(&Request::Approve { id, yes })?;
+                    line.push(b'\n');
+                    reader.get_mut().write_all(&line).await?;
+                }
             }
             _ => {}
         }
