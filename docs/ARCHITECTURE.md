@@ -104,7 +104,10 @@ connection open: the daemon writes `{"event":"call","text":...}` before each too
 `{"event":"result","ok":...,"text":...}` after it, `{"event":"approve","text":...,"id":N}` when the trusted prompt needs the
 user, and finally `{"event":"end","kind":"done|asked|said|paused|stopped|refused|failed","text":...,"success":...}`. The client
 answers an `approve` line with `{"command":"approve","id":N,"yes":true}` (see Confirmation on the bar); no answer for 60 s, or a hang-up, is a no. A hang-up
-also stops the task. Requests queue and run one at a time on the worker's own thread; a daemon without `codex_consent`, with
+also stops the task. Requests run one at a time on the worker's own thread and at most one
+waits behind the running task: a further request is refused at once with an `end` of kind
+`failed` ("the agent is busy"), so noise or a fast talker cannot line up a queue of stale
+commands. Reflexes (stop, pause) never queue. A daemon without `codex_consent`, with
 another `engine` or without a desktop session answers with an `end` of kind `failed` that says what to change.
 
 ## Linux voice status bar

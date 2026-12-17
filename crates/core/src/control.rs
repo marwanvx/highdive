@@ -363,6 +363,11 @@ struct VoiceBus {
     prompt: Mutex<Option<(u64, mpsc::UnboundedSender<Answer>)>>,
 }
 
+/// Requests in flight: the running task plus one waiting behind it. More are refused, so
+/// background noise or a fast talker cannot line up a queue of stale commands. Reflexes never
+/// come here: stop and pause are always answered.
+const MAX_RUNNING: usize = 2;
+
 /// A prompt the user can answer while this lives; dropping it takes the prompt off the bar.
 struct Open<'a>(&'a VoiceBus, u64);
 
@@ -481,6 +486,22 @@ impl VoiceBus {
         jobs: &mpsc::UnboundedSender<Job>,
         history: &Mutex<History>,
     ) -> io::Result<()> {
+        // One request may wait behind the running task; more are refused with an end of their
+        // own, so noise or a fast talker cannot line up a queue of stale commands. Admission is
+        // one atomic step, and the reply is written before anything is claimed as heard.
+        if self.running.fetch_add(1, Ordering::SeqCst) >= MAX_RUNNING {
+            self.running.fetch_sub(1, Ordering::SeqCst);
+            let busy = TaskEvent::End(Ended {
+                kind: crate::task::EndKind::Failed,
+                text: "the agent is busy: one request is already waiting".into(),
+                success: false,
+            });
+            self.show(&busy);
+            let mut line = serde_json::to_vec(&busy)?;
+            line.push(b'\n');
+            return writer.write_all(&line).await;
+        }
+        let _running = Running(&self.running);
         let started = std::time::Instant::now();
         let speech = self.speech.as_ref().map(|s| {
             s.interrupt();
@@ -494,8 +515,6 @@ impl VoiceBus {
             text: clip(&request),
             done: false,
         });
-        self.running.fetch_add(1, Ordering::SeqCst);
-        let _running = Running(&self.running);
         let (events, mut lines) = mpsc::unbounded_channel();
         let (answer, answers) = mpsc::unbounded_channel();
         let (cancel, cancelled) = oneshot::channel();
@@ -1238,6 +1257,54 @@ mod tests {
         ));
         drop(writer);
         task.abort();
+    }
+
+    #[tokio::test]
+    async fn one_request_waits_behind_the_agent_and_more_are_refused() {
+        let events = bus();
+        let (jobs, mut worker) = mpsc::unbounded_channel();
+
+        // One task in flight: a new request is accepted and waits for it.
+        events.running.store(1, Ordering::SeqCst);
+        let (client, server) = UnixStream::pair().unwrap();
+        let waiting = tokio::spawn(handle(server, Arc::default(), events.clone(), jobs.clone()));
+        let (reader, mut writer) = client.into_split();
+        writer
+            .write_all(b"{\"command\":\"say\",\"text\":\"while you work\"}\n")
+            .await
+            .unwrap();
+        let job = worker.recv().await.unwrap();
+        assert_eq!(job.request, "while you work");
+        job.events
+            .send(TaskEvent::End(Ended {
+                kind: crate::task::EndKind::Done,
+                text: "ok".into(),
+                success: true,
+            }))
+            .unwrap();
+        assert!(matches!(
+            serde_json::from_slice(&read_line(&mut BufReader::new(reader)).await.unwrap()),
+            Ok(TaskEvent::End(Ended { success: true, .. }))
+        ));
+        drop(writer);
+        waiting.abort();
+
+        // The waiting one has not ended for the count yet: a further request is refused at once
+        // with an end of its own, and never reaches the agent.
+        events.running.store(2, Ordering::SeqCst);
+        let (reply, refused) = typed(&events, jobs, "a third one").await;
+        assert!(matches!(
+            serde_json::from_slice(&reply),
+            Ok(TaskEvent::End(Ended {
+                kind: crate::task::EndKind::Failed,
+                ..
+            }))
+        ));
+        assert!(
+            worker.try_recv().is_err(),
+            "a refused request is not queued"
+        );
+        refused.abort();
     }
 
     #[test]
