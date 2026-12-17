@@ -5,7 +5,9 @@
 //! (`Shell::escapes`) and [`watch_presses`] applies the same rule to it.
 use futures_util::{Stream, StreamExt};
 use std::{
+    collections::VecDeque,
     io::{self, Error, ErrorKind},
+    sync::{Arc, Mutex},
     thread,
     time::{Duration, Instant},
 };
@@ -48,6 +50,37 @@ impl EscapeTwice {
                 self.last = Some(at);
                 false
             }
+        }
+    }
+}
+
+/// The Escape presses the agent itself injected. On Wayland the Shell extension reports those like
+/// a real key, so the watcher asks here first and never counts the agent's own Escape as a stop.
+#[derive(Clone, Default)]
+pub struct Injected(Arc<Mutex<VecDeque<Instant>>>);
+
+impl Injected {
+    /// How long after an injection its report may still arrive (EIS, compositor, Shell, D-Bus).
+    // shortcut: a real Escape inside this window after the agent's own is read as the agent's; upgrade if the extension can name the source device.
+    const REPORT_LAG: Duration = Duration::from_millis(300);
+
+    pub fn escape(&self, at: Instant) {
+        self.0.lock().unwrap().push_back(at);
+    }
+
+    /// True when a reported press at `at` is the agent's own: each injection explains one press.
+    pub fn explains(&self, at: Instant) -> bool {
+        let mut sent = self.0.lock().unwrap();
+        while sent
+            .front()
+            .is_some_and(|t| at.saturating_duration_since(*t) > Self::REPORT_LAG)
+        {
+            sent.pop_front();
+        }
+        // A press that came before the injection is a real one and leaves it for its own report.
+        match sent.front() {
+            Some(t) if *t <= at => sent.pop_front().is_some(),
+            _ => false,
         }
     }
 }
@@ -139,12 +172,14 @@ impl Keys {
 pub async fn watch_presses(
     window: Duration,
     presses: impl Stream<Item = ()>,
+    injected: Injected,
     mut stop: impl FnMut(),
 ) {
     let mut detector = EscapeTwice::new(window);
     let mut presses = std::pin::pin!(presses);
     while presses.next().await.is_some() {
-        if detector.press(true, Instant::now()) {
+        let now = Instant::now();
+        if !injected.explains(now) && detector.press(true, now) {
             stop();
         }
     }
@@ -183,7 +218,7 @@ mod tests {
     async fn a_stream_of_presses_stops_on_every_second_one_inside_the_window() {
         let stops = std::cell::Cell::new(0);
         let presses = futures_util::stream::iter([(), (), (), ()]);
-        watch_presses(Duration::from_secs(5), presses, || {
+        watch_presses(Duration::from_secs(5), presses, Injected::default(), || {
             stops.set(stops.get() + 1)
         })
         .await;
@@ -192,8 +227,60 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(40)).await;
         });
         let stops = std::cell::Cell::new(0);
-        watch_presses(Duration::from_millis(10), slow, || stops.set(1)).await;
+        watch_presses(Duration::from_millis(10), slow, Injected::default(), || {
+            stops.set(1)
+        })
+        .await;
         assert_eq!(stops.get(), 0, "too slow");
+    }
+
+    #[tokio::test]
+    async fn the_agents_own_escapes_never_stop_it_but_real_ones_still_do() {
+        let stops = std::cell::Cell::new(0);
+        let injected = Injected::default();
+        // The agent pressed Escape twice; the Shell reports both.
+        injected.escape(Instant::now());
+        injected.escape(Instant::now());
+        let presses = futures_util::stream::iter([(), ()]);
+        watch_presses(Duration::from_secs(5), presses, injected.clone(), || {
+            stops.set(stops.get() + 1)
+        })
+        .await;
+        assert_eq!(
+            stops.get(),
+            0,
+            "two injected presses are not a double Escape"
+        );
+        // One injected, then the user's two real presses: the real pair stops.
+        injected.escape(Instant::now());
+        let presses = futures_util::stream::iter([(), (), ()]);
+        watch_presses(Duration::from_secs(5), presses, injected, || {
+            stops.set(stops.get() + 1)
+        })
+        .await;
+        assert_eq!(stops.get(), 1);
+    }
+
+    #[test]
+    fn an_injection_explains_one_report_shortly_after_it_and_no_other() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let injected = Injected::default();
+        injected.escape(at(100));
+        assert!(
+            !injected.explains(at(50)),
+            "a press before the injection is real"
+        );
+        assert!(injected.explains(at(130)));
+        assert!(
+            !injected.explains(at(140)),
+            "one injection explains one press"
+        );
+        injected.escape(at(1000));
+        assert!(
+            !injected.explains(at(1500)),
+            "its report never came; too late to be it"
+        );
     }
 
     #[test]

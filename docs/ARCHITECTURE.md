@@ -185,7 +185,7 @@ Stop works while the agent is planning, waiting for a model or acting, and never
 |---|---|---|
 | Spoken stop, cancel, pause | `commands::reflex` matches the whole normalised utterance (English, MSA and Egyptian; the fixed lists are in `core/src/commands.rs`) on the final and on every partial the recognizer shows, then `{"command":"stop"}`; the text never goes to an engine | `cli/src/router.rs`, `Recognizer::on_partial` |
 | Stop button | The bar's `BarControls` window (the bar itself lets clicks through, so the button is its own small window beside it, shown while the agent works) calls `highdive_core::stop()` on a thread of its own | `crates/ui` |
-| Escape twice | `double_escape_ms` (600, 0 = off): XInput2 raw key press events on the root window, so nothing is grabbed and the app still gets both; a press from the XTEST device (our own injection) is ignored, so the agent pressing Escape twice cannot stop itself. On X11 only; GNOME Wayland shows a client no physical key events, so the Shell extension reports each fresh Escape press (below) and the same rule runs on it. Another Wayland desktop, or an extension older than version 3, gets a printed notice and keeps the button, the spoken stop and `highdive stop` | `desktop/src/keys.rs`, `agent/src/live.rs`, `agent/src/portal.rs` |
+| Escape twice | `double_escape_ms` (600, 0 = off): XInput2 raw key press events on the root window, so nothing is grabbed and the app still gets both; a press from the XTEST device (our own injection) is ignored, so the agent pressing Escape twice cannot stop itself. On X11 only; GNOME Wayland shows a client no physical key events, so the Shell extension reports each fresh Escape press (below) and the same rule runs on it, minus the agent's own recorded Escapes. Another Wayland desktop, or an extension older than version 3, gets a printed notice and keeps the button, the spoken stop and `highdive stop` | `desktop/src/keys.rs`, `agent/src/live.rs`, `agent/src/portal.rs` |
 | Start shortcut again | The push-to-talk key's edges go through `highdive_core::start_key::start_key` before the recognizer: a press while a task runs is `stop` and is swallowed with its release, otherwise it starts listening as before (no daemon counts as idle). `talk_keys` wraps the receiver of `desktop::hotkey::push_to_talk`. Hands-free has no key; `highdive stop`, bound by the desktop to any shortcut, does the same: exit 0 when a task was stopped, 1 when idle | `core/src/start_key.rs`, `cli/src/main.rs` |
 | Stop hotkey | The same `highdive stop` bound to the `stop_hotkey` key; the daemon does not register global shortcuts itself yet (no portal/Shell hotkey code exists) | |
 
@@ -544,8 +544,10 @@ that claims the name before the daemon starts would receive geometry (no titles 
 and no other key, text or timing leaves the Shell. The signal has no arguments and goes to the owner of the Highdive name only, like `Changed`.
 The daemon (`Shell::escapes`) checks `Version` first, receives it from `org.gnome.Shell` only (a signal from another peer is not matched) and runs
 `keys::watch_presses` (the same two-in-`double_escape_ms` rule as X11); the watcher lives and dies with the portal desktop. A new extension version
-loads only after a re-login. An Escape injected through the Shell's remote-desktop virtual devices is not marked synthetic as far as we know, so the agent
-pressing Escape twice quickly can stop itself here (the X11 path excludes it); a stop is the safe side, and it is untested on a live Shell.
+loads only after a re-login. An Escape injected through the Shell's remote-desktop virtual devices is not marked synthetic as far as we know, so the EIS input records
+the time of every Escape it presses (`keys::Injected`) and the watcher lets each recorded injection explain one report within 300 ms: the agent
+pressing Escape twice cannot stop itself here either. A real Escape inside that window after the agent's own is read as the agent's (the one
+known gap); it is untested on a live Shell.
 
 Install and enable (once, owner's session; GNOME on Wayland finds new extensions only after re-login):
 

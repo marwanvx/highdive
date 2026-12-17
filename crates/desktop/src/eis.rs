@@ -1,6 +1,7 @@
 use crate::{
     adapters::{Adapter, Button, Capabilities, Input, InputEvent},
     keymap::{Active, Keymap, Step},
+    keys::Injected,
     text::{Clipboard, type_text},
 };
 use futures_util::StreamExt;
@@ -25,6 +26,7 @@ pub struct EisInput {
     modifiers: watch::Receiver<(u32, u32)>,
     connection: Connection,
     clipboard: Option<Box<dyn Clipboard + Send>>,
+    injected: Injected,
 }
 
 fn disconnected() -> io::Error {
@@ -105,6 +107,7 @@ impl EisInput {
                 modifiers,
                 connection,
                 clipboard: None,
+                injected: Injected::default(),
             })
         })
         .await?
@@ -132,6 +135,11 @@ impl EisInput {
             .last()
             .copied()
             .ok_or(io::ErrorKind::InvalidInput.into())
+    }
+
+    /// When this input pressed Escape, for the double Escape watcher to tell it from the user's.
+    pub fn injected(&self) -> Injected {
+        self.injected.clone()
     }
 
     /// Used only for non-sensitive text the keymap cannot type. None means such text is refused.
@@ -170,6 +178,9 @@ impl Adapter for EisInput {
         }
     }
 }
+
+/// The evdev code of Escape, the key of the double Escape stop.
+const KEY_ESC: u32 = 1;
 
 fn timestamp() -> u64 {
     let now = rustix::time::clock_gettime(rustix::time::ClockId::Monotonic);
@@ -310,6 +321,9 @@ impl Input for EisInput {
                 validate_chord(&keys)?;
                 let d = find(Cap::Keyboard)?;
                 let keyboard = d.interface::<ei::Keyboard>().ok_or_else(disconnected)?;
+                if keys.contains(&KEY_ESC) {
+                    self.injected.escape(std::time::Instant::now());
+                }
                 for &k in &keys {
                     keyboard.key(k, Press);
                     frame(d);
