@@ -87,9 +87,9 @@ impl Default for Config {
         Self {
             language: "auto".into(),
             voice_model: "medium".into(),
-            voice_activation: "push-to-talk".into(),
+            voice_activation: "hands-free".into(),
             spoken_replies: true,
-            talk_hotkey: "Ctrl+Alt+Space".into(),
+            talk_hotkey: "Super+Alt+Space".into(),
             type_hotkey: "Ctrl+Alt+Return".into(),
             engine: "codex".into(),
             codex_consent: false,
@@ -429,6 +429,18 @@ mod tests {
         assert_eq!(read(), Approvals::Never);
         save("dangerous").unwrap();
         assert_eq!(read(), Approvals::Dangerous);
+    }
+
+    #[test]
+    fn a_new_install_listens_hands_free_and_never_binds_a_key_other_apps_own() {
+        let config = Config::default();
+        assert_eq!(config.voice_activation, "hands-free");
+        // Taken by the Claude app on the owner's desktop.
+        assert_ne!(config.talk_hotkey, "Ctrl+Alt+Space");
+        config
+            .talk_hotkey
+            .split('+')
+            .for_each(|k| assert!(!k.is_empty()));
     }
 
     #[test]

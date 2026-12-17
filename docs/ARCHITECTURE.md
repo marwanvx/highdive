@@ -73,8 +73,8 @@ call. `elements` lists the focused window's controls by number; `click`, `move`,
 language = "auto" # en, ar or auto
 voice_model = "medium" # tiny, small, medium or whisper
 spoken_replies = true # false keeps replies on screen only
-voice_activation = "push-to-talk" # or hands-free
-talk_hotkey = "Ctrl+Alt+Space" # non-empty, push-to-talk only
+voice_activation = "hands-free" # or push-to-talk
+talk_hotkey = "Super+Alt+Space" # non-empty, push-to-talk only
 type_hotkey = "Ctrl+Alt+Return" # non-empty: opens the text box from idle; also `highdive type`
 engine = "codex" # non-empty
 codex_consent = false # true lets highdive drive your signed-in Codex; nothing goes to it before
@@ -376,7 +376,7 @@ push-to-talk) from the decoding thread. Silence, including a minute of it, produ
 no event and no request; the unit tests cover all 12 fixture clips and quiet noise.
 Louder broadband noise can open Earshot's gate.
 
-Push-to-talk is the default (`voice_activation`). The microphone is read all the
+Hands-free is the default (`voice_activation`); push-to-talk is the choice. The microphone is read all the
 time but frames outside a key hold are discarded before the gate, so playback and
 background speech never open an utterance. One hold is one utterance: a pause
 inside it does not split the command, and release finalizes at once. The key comes

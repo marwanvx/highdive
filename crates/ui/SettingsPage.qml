@@ -16,7 +16,7 @@ Window {
     // Placeholders until the first read, which is the config.toml defaults.
     property var config: ({
         engine: "codex", speed: "faster", codex_consent: false, pointer_speed: "instant",
-        voice_activation: "push-to-talk", language: "auto", voice_model: "medium", teach_me: false, approvals: "dangerous", spoken_replies: true,
+        voice_activation: "hands-free", language: "auto", voice_model: "medium", teach_me: false, approvals: "dangerous", spoken_replies: true,
         daily_spend_cap_usd: 0, subtitle_color: "#f5f8ff", subtitle_background: "#161c26", subtitle_size: 17
     })
     property var tiers: []
