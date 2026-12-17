@@ -13,8 +13,10 @@ mod ffi {
         #[qml_element]
         type Status = super::StatusRust;
 
+        /// `bar` is true for the bar alone: only it shows the subtitle style and the desktop's look, so only
+        /// it reads them (the look costs three `gsettings` processes each time).
         #[qinvokable]
-        fn subscribe(self: Pin<&mut Status>);
+        fn subscribe(self: Pin<&mut Status>, bar: bool);
 
         /// The stop button: the daemon's supervisor, on a thread of its own so a slow daemon cannot freeze the bar.
         #[qinvokable]
@@ -160,7 +162,7 @@ impl ffi::Status {
         });
     }
 
-    fn subscribe(self: std::pin::Pin<&mut Self>) {
+    fn subscribe(self: std::pin::Pin<&mut Self>, bar: bool) {
         let gui = self.qt_thread();
         std::thread::spawn(move || {
             // The style is read again at every status line, so a change by the agent shows on its next reply.
@@ -196,13 +198,17 @@ impl ffi::Status {
                     });
                 });
             };
-            show_style(&gui);
-            show_appearance(&gui);
+            if bar {
+                show_style(&gui);
+                show_appearance(&gui);
+            }
             if let Err(err) = highdive_core::subscribe(|event| {
-                if matches!(
-                    event,
-                    VoiceEvent::Status { .. } | VoiceEvent::Push { down: true }
-                ) {
+                if bar
+                    && matches!(
+                        event,
+                        VoiceEvent::Status { .. } | VoiceEvent::Push { down: true }
+                    )
+                {
                     show_style(&gui);
                     show_appearance(&gui);
                 }

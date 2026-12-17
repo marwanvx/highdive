@@ -24,7 +24,7 @@ Window {
     height: area.height
 
     Status {
-        Component.onCompleted: subscribe()
+        Component.onCompleted: subscribe(false)
         onAnnotate: function(json, seconds) {
             overlay.show(json, seconds)
         }

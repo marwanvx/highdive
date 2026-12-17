@@ -86,6 +86,24 @@ fn trigger(shortcut: &str) -> String {
     out.join("+")
 }
 
+/// A bind can succeed and still leave the shortcut with no key (another app owns it): the portal's
+/// answer names what it bound, so a missing or empty one is an error, not a key that never fires.
+fn has_trigger<'a>(
+    id: &str,
+    bound: impl IntoIterator<Item = (&'a str, &'a str)>,
+) -> io::Result<()> {
+    match bound.into_iter().find(|(bound, _)| *bound == id) {
+        None => Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "the desktop did not bind the shortcut",
+        )),
+        Some((_, trigger)) if trigger.trim().is_empty() => Err(io::Error::other(
+            "the desktop left the shortcut without a key (another app may own it): choose one in its keyboard shortcut settings",
+        )),
+        Some(_) => Ok(()),
+    }
+}
+
 impl Hotkey for PortalHotkey {
     async fn register(&mut self, shortcut: &str) -> io::Result<()> {
         let proxy = GlobalShortcuts::new().await.map_err(other)?;
@@ -96,7 +114,7 @@ impl Hotkey for PortalHotkey {
             .await
             .map_err(other)?;
         let wanted = trigger(shortcut);
-        proxy
+        let bound = proxy
             .bind_shortcuts(
                 &session,
                 &[NewShortcut::new(self.id, self.label).preferred_trigger(wanted.as_str())],
@@ -107,6 +125,13 @@ impl Hotkey for PortalHotkey {
             .map_err(other)?
             .response()
             .map_err(other)?;
+        has_trigger(
+            self.id,
+            bound
+                .shortcuts()
+                .iter()
+                .map(|s| (s.id(), s.trigger_description())),
+        )?;
         self.bound = Some(Bound {
             _proxy: proxy,
             _session: session,
@@ -284,6 +309,16 @@ mod tests {
     fn refused_shortcut_fails_up_front() {
         let err = push_to_talk(Fake(vec![], false), "F1".into()).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+    }
+
+    #[test]
+    fn a_bind_that_left_no_key_is_an_error() {
+        assert!(has_trigger("a", [("a", "Super+Alt+Space")]).is_ok());
+        let missing = has_trigger("a", [("b", "F1")]).unwrap_err();
+        assert_eq!(missing.kind(), io::ErrorKind::NotFound);
+        assert!(has_trigger("a", []).is_err());
+        let empty = has_trigger("a", [("b", "F1"), ("a", " ")]).unwrap_err();
+        assert!(empty.to_string().contains("without a key"));
     }
 
     #[test]

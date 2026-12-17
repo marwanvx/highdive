@@ -10,7 +10,9 @@ Plan and requirements: `openspec/` (`openspec list`, `openspec show <change>`, o
 | What | Command |
 |---|---|
 | Build | `cargo build` |
-| Everything CI checks | `cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test && cargo test --locked -p highdive-bench --lib -- --ignored --nocapture` |
+| CI job Ubuntu | `gjs -m gnome-extension/test.js && cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked && cargo test --locked -p highdive-bench --lib -- --ignored --nocapture` |
+| CI job X11 (after `cargo build -p highdive-ui`; each Xvfb test target in `ci.yml`) | `xvfb-run -n 187 env XDG_SESSION_TYPE=x11 HIGHDIVE_TEST_XVFB=1 cargo test --locked -p highdive-agent --test ui -- --ignored` |
+| CI job Sandy Bridge (release build under `qemu-x86_64 -cpu SandyBridge`) | `highdive --version`, `doctor`, Tesseract on both scripts, `debug transcribe` of `crates/voice/tests/fixtures/en0.wav` with the pinned Moonshine wheel and tiny model (steps in `ci.yml`) |
 | Download verified English and Arabic reply voices | `highdive setup voice download tts` |
 | OpenSpec | `npx -y @fission-ai/openspec@latest validate --all --strict` |
 
@@ -36,6 +38,7 @@ Plan and requirements: `openspec/` (`openspec list`, `openspec show <change>`, o
 - Specs and tasks: the `openspec-*` skills.
 
 ## Rules learned (one line each; rewrite, don't append history)
+- `xvfb-run -a` picks the same display when two runs start together (parallel worktrees), and the tests then share one screen: pass a number of your own, `xvfb-run -n 187`.
 - Config is written only through `core/src/config.rs` (`write_values`: `toml_edit`, validated whole, atomic), never by re-serializing the table: the user's comments must survive a save. API keys go to the Secret Service, never to the config file or a log; a test that touches the keyring uses a fake or a private bus (`DBUS_SESSION_BUS_ADDRESS` removed), never the owner's.
 - Stop is the daemon's shared `Supervisor` (core): spoken reflex, button, double Escape and `highdive stop` all end there, never through the worker or an engine; anything that can wait for the user or a model must poll it (approval wait) or race `ToolHost::stopped`.
 - After changing a `#[cxx_qt::bridge]` (signals, invokables), run `cargo clean -p highdive-ui` before testing the bar: stale generated QML code segfaults at start.
