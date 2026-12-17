@@ -8,6 +8,9 @@ use x11rb::{
     protocol::{Event, xproto::*},
 };
 
+/// One pointer and one keyboard for the whole binary: the tests move it and read where it is, so they take turns.
+static SERVER: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 fn retry<T, E: std::fmt::Debug>(mut connect: impl FnMut() -> Result<T, E>) -> T {
     for _ in 0..9 {
         if let Ok(v) = connect() {
@@ -21,6 +24,7 @@ fn retry<T, E: std::fmt::Debug>(mut connect: impl FnMut() -> Result<T, E>) -> T 
 #[tokio::test]
 #[ignore = "injects input, run only inside a dedicated xvfb-run"]
 async fn real_click_type_drag_and_scroll_through_the_executor() {
+    let _server = SERVER.lock().await;
     assert_eq!(std::env::var("HIGHDIVE_TEST_XVFB").as_deref(), Ok("1"));
     assert!(
         std::process::Command::new("setxkbmap")
@@ -165,6 +169,7 @@ async fn watched<F: Future>(go: F) -> (F::Output, Vec<(i16, i16)>, std::time::Du
 #[tokio::test]
 #[ignore = "injects input, run only inside a dedicated xvfb-run"]
 async fn the_pointer_glides_for_the_configured_time_and_instant_jumps_with_the_same_result() {
+    let _server = SERVER.lock().await;
     assert_eq!(std::env::var("HIGHDIVE_TEST_XVFB").as_deref(), Ok("1"));
     let (c, screen) = retry(|| x11rb::connect(None));
     let root = c.setup().roots[screen].root;
