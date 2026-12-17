@@ -59,6 +59,21 @@ export function bounds(shapes, measure) {
     return [x0, y0, x1 - x0, y1 - y0];
 }
 
+/**
+ * Put the drawing on the Shell's chrome. The Shell adds the actor to its stage before it checks the
+ * options, so a refusal would leave the actor on screen with nothing to take it down: on failure
+ * the actor is destroyed here. Only options every Shell accepts: Shell 50 refuses any it does not
+ * know (it dropped `affectsInputRegion`), and a non-reactive actor lets clicks through anyway.
+ */
+export function place(layoutManager, actor) {
+    try {
+        layoutManager.addChrome(actor, {trackFullscreen: false, affectsStruts: false});
+    } catch (e) {
+        actor.destroy();
+        throw e;
+    }
+}
+
 /** Draw into a cairo context whose origin is the top-left corner `origin` of the global desktop. */
 export function paint(cr, shapes, [ox, oy]) {
     cr.setLineWidth(LINE);

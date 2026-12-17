@@ -1,5 +1,5 @@
 // Run: gjs -m gnome-extension/test.js
-import {FILL, MAX_LABEL, MAX_MS, STROKE, bounds, lifetime, paint, parse} from './overlay.js';
+import {FILL, MAX_LABEL, MAX_MS, STROKE, bounds, lifetime, paint, parse, place} from './overlay.js';
 import {XML, captured, find, isTrusted, listing, snapshot} from './windows.js';
 
 const eq = (a, b, what) => {
@@ -102,6 +102,32 @@ for (const bad of refused) {
     eq(threw, true, `refused ${bad.slice(0, 40)}`);
 }
 eq([lifetime(8000), lifetime(0), lifetime(-5), lifetime(NaN), lifetime(1e9)], [8000, 1, 1, 1, MAX_MS], 'lifetime');
+
+// The Shell 50 chrome takes only these options and adds the actor before it checks them.
+const chrome = () => {
+    const stage = [];
+    return {
+        stage,
+        addChrome(actor, params = {}) {
+            stage.push(actor);
+            for (const key of Object.keys(params))
+                if (!['trackFullscreen', 'affectsStruts'].includes(key))
+                    throw new Error(`Unrecognized parameter "${key}"`);
+        },
+    };
+};
+const marker = () => ({destroyed: false, destroy() { this.destroyed = true; }});
+{
+    const layout = chrome(), actor = marker();
+    place(layout, actor);
+    eq([layout.stage.length, actor.destroyed], [1, false], 'a drawing is placed once and kept');
+    // A Shell that refuses leaves no actor behind: the one it was given is destroyed and the error is raised.
+    const refusing = {addChrome: (a, p) => { throw new Error('refused'); }};
+    const lost = marker();
+    let threw = false;
+    try { place(refusing, lost); } catch { threw = true; }
+    eq([threw, lost.destroyed], [true, true], 'a refused drawing is destroyed');
+}
 
 const recorder = () => {
     const calls = [];

@@ -953,6 +953,19 @@ fn annotate_draws_on_an_element_or_a_point_sends_no_input_and_goes_with_the_next
 }
 
 #[test]
+fn a_drawing_whose_call_failed_is_still_taken_down_by_the_next_action() {
+    let (mut t, s) = tools(true);
+    offer(&s, vec![button("Save", 100)]);
+    run(&mut t, "elements", "");
+    *s.draw_fails.lock().unwrap() = true;
+    let r = run(&mut t, "annotate", r#"{"shape":"circle","element":"1"}"#);
+    assert!(!r.ok && drawn(&s).is_some(), "{}", r.text);
+    *s.draw_fails.lock().unwrap() = false;
+    assert!(run(&mut t, "click", r#"{"element":"1"}"#).ok);
+    assert_eq!(drawn(&s), None, "the orphan would stay on screen");
+}
+
+#[test]
 fn annotate_refuses_a_stale_id_an_outside_point_and_a_stopped_task() {
     let (mut t, s) = tools(true);
     offer(&s, vec![button("Save", 100)]);

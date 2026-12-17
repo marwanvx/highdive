@@ -945,11 +945,12 @@ impl<D: Desktop> Tools<D> {
         let authorized = self
             .gate(Target::Focused, effect, Context::default())
             .await?;
+        // Even a call that failed or timed out may have left a drawing, so it is taken down later.
+        self.drawn = true;
         self.desktop
             .annotate(authorized)
             .await
             .map_err(|e| e.to_string())?;
-        self.drawn = true;
         Ok((
             format!("drawn for {seconds} s; it is not in screenshots and goes away when you act"),
             None,

@@ -194,6 +194,9 @@ impl Desktop for Fake {
 
     async fn annotate(&mut self, authorized: Authorized) -> io::Result<()> {
         *self.shared.drawn.lock().unwrap() = Some(crate::desktop::drawing(authorized)?);
+        if *self.shared.draw_fails.lock().unwrap() {
+            return Err(io::Error::other("timed out"));
+        }
         Ok(())
     }
 
