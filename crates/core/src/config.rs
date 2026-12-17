@@ -14,6 +14,7 @@ pub(crate) struct Config {
     language: String,
     voice_model: String,
     voice_activation: String,
+    spoken_replies: bool,
     talk_hotkey: String,
     /// Opens the text box from idle (also `highdive type`).
     type_hotkey: String,
@@ -74,6 +75,7 @@ impl Default for Config {
             language: "auto".into(),
             voice_model: "medium".into(),
             voice_activation: "push-to-talk".into(),
+            spoken_replies: true,
             talk_hotkey: "Ctrl+Alt+Space".into(),
             type_hotkey: "Ctrl+Alt+Return".into(),
             engine: "codex".into(),
@@ -331,6 +333,7 @@ pub fn engine_name() -> io::Result<String> {
 }
 
 pub struct VoiceSettings {
+    pub spoken_replies: bool,
     pub language: String,
     pub model: String,
     /// The push-to-talk shortcut; `None` means hands-free.
@@ -342,6 +345,7 @@ pub struct VoiceSettings {
 pub fn voice_settings() -> io::Result<VoiceSettings> {
     let c = load()?;
     Ok(VoiceSettings {
+        spoken_replies: c.spoken_replies,
         language: c.language,
         model: c.voice_model,
         talk_hotkey: (c.voice_activation == "push-to-talk").then_some(c.talk_hotkey),
@@ -404,7 +408,11 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         assert_eq!(load_from(home.path()).unwrap(), Config::default());
         let text = fs::read_to_string(home.path().join("highdive/config.toml")).unwrap();
-        assert_eq!(text.parse::<toml::Table>().unwrap().len(), 18);
+        assert_eq!(text.parse::<toml::Table>().unwrap().len(), 19);
+        assert!(Config::default().spoken_replies);
+        change_settings_in(home.path(), &[("spoken_replies".into(), "false".into())]).unwrap();
+        assert!(!load_from(home.path()).unwrap().spoken_replies);
+        change_settings_in(home.path(), &[("spoken_replies".into(), "true".into())]).unwrap();
         assert_eq!(load_from(home.path()).unwrap(), Config::default());
     }
 
@@ -645,6 +653,7 @@ mod tests {
             "engine=' '",
             "stop_hotkey=''",
             "diagnostics=1",
+            "spoken_replies=1",
             "codex_consent='yes'",
             "codex_path=1",
             "daily_spend_cap_usd=1.5",

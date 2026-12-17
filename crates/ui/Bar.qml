@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import Highdive
 
@@ -7,20 +8,31 @@ Window {
     flags: Qt.FramelessWindowHint | Qt.X11BypassWindowManagerHint
          | Qt.WindowStaysOnTopHint | Qt.WindowDoesNotAcceptFocus | Qt.WindowTransparentForInput
     color: "transparent"
-    width: Math.min(Screen.width - 32, Math.max(180, Math.ceil(label.implicitWidth) + 70))
-    height: Math.max(52, Math.ceil(label.implicitHeight) + 24)
-    x: (Screen.width - width) / 2
-    y: Screen.height - height - 90
-    visible: activeSession || hold.running || statusState !== "" || typing
-    // The text box is open: the bar stays up beside it.
+    width: Math.min(Screen.width - controls.width - 32, expanded ? 580 : 205)
+    height: panel.implicitHeight + 20
+    x: Math.round((Screen.width - width - controls.width - 8) / 2)
+    y: Screen.height - height - 12
+    visible: activeSession || expanded || typing
     property bool typing: false
     property bool activeSession: false
+    property string phase: "Idle"
+    property int peak: 0
     property string transcript
-    property bool completed
-    property bool retry
-    // What the agent is doing: working, done, failed or question. Empty when it is quiet.
-    property string statusState
-    property string statusText
+    property string reply
+    property string progress
+    property list<string> history: []
+    readonly property bool expanded: phase !== "Idle" || settle.running || approvalId !== 0
+
+    function begin() {
+        if (reply && transcript)
+            history = history.length ? [history[history.length - 1], transcript + "   ·   " + reply]
+                                     : [transcript + "   ·   " + reply]
+        reply = ""
+        progress = ""
+        transcript = ""
+        settle.stop()
+    }
+
     // The prompt waiting for the user: Allow and Deny answer this one action, and only while it is open.
     property real approvalId: 0
     // The subtitle look from config.toml, kept up to date by the daemon's status lines.
@@ -31,7 +43,7 @@ Window {
     BarControls {
         id: controls
         shown: bar.visible
-        working: bar.statusState === "working"
+        working: bar.phase !== "Idle" && bar.phase !== "Listening"
         approvalId: bar.approvalId
         // Beside the bar, never over it: separate windows with no window manager stack in map order.
         x: bar.x + bar.width + 8
@@ -66,7 +78,7 @@ Window {
         }
         onListening: function(active) {
             bar.activeSession = active
-            if (active) hold.stop()
+            if (!active && bar.phase === "Listening") bar.phase = "Idle"
         }
         onStyle: function(color, background, size) {
             bar.subtitleColor = color
@@ -76,23 +88,48 @@ Window {
         onApproval: function(id, text) {
             bar.approvalId = id
         }
+        onPush: function(down) {
+            silence.stop()
+            if (down) bar.begin()
+            bar.peak = 0
+            bar.phase = down ? "Listening" : "Thinking"
+            if (!down) silence.restart()
+        }
+        onLevel: function(percent) { bar.peak = percent }
+        onPartial: function(text) { bar.transcript = text }
+        onSpeaking: function(active) {
+            if (active && bar.reply) bar.phase = "Speaking"
+            else if (!active && bar.phase === "Speaking") {
+                bar.phase = "Idle"
+                settle.restart()
+            }
+        }
         onStatus: function(text, state) {
-            bar.statusText = text
-            bar.statusState = state
-            if (state === "working") settle.stop()
-            else settle.restart()
+            silence.stop()
+            if (state === "working") {
+                bar.phase = "Acting"
+                bar.progress = text.split(" ")[0]
+            } else {
+                bar.phase = "Idle"
+                bar.progress = ""
+                bar.reply = text
+                settle.restart()
+            }
         }
         onHeard: function(text, done) {
+            silence.stop()
+            bar.begin()
             bar.transcript = text
-            bar.completed = done
-            bar.retry = false
-            hold.restart()
+            bar.phase = done ? "Idle" : "Thinking"
+            if (done) settle.restart()
         }
         onRetry: function(text) {
+            silence.stop()
+            bar.begin()
             bar.transcript = text
-            bar.completed = false
-            bar.retry = true
-            hold.restart()
+            bar.reply = qsTr("Please repeat that")
+            bar.phase = "Idle"
+            settle.restart()
         }
     }
 
@@ -101,53 +138,95 @@ Window {
         approvalId = 0
     }
 
+    Timer { id: settle; interval: 8000 }
     Timer {
-        id: settle
-        interval: 8000
-        onTriggered: bar.statusState = ""
-    }
-
-    Timer {
-        id: hold
-        interval: 3000
-        onTriggered: bar.transcript = ""
+        id: silence
+        interval: 5000
+        onTriggered: if (bar.phase === "Thinking") bar.phase = "Idle"
     }
 
     Rectangle {
         anchors.fill: parent
-        radius: height / 2
+        radius: 16
         color: bar.subtitleBackground
         border.color: "#465263"
-        Rectangle {
-            x: 20
-            anchors.verticalCenter: parent.verticalCenter
-            width: 10
-            height: 10
-            radius: 5
-            color: bar.statusState === "working" ? "#ffd485"
-                 : bar.statusState === "done" ? "#63e6be"
-                 : bar.statusState === "failed" ? "#ff8a8a"
-                 : bar.statusState === "question" ? "#c9a7ff"
-                 : !hold.running ? "#7ebfff" : bar.retry ? "#ff9d7a" : bar.completed ? "#63e6be" : "#ffd485"
-        }
-        Text {
-            id: label
-            anchors {
-                left: parent.left
-                leftMargin: 42
-                right: parent.right
-                rightMargin: 22
-                verticalCenter: parent.verticalCenter
+        Column {
+            id: panel
+            x: 16
+            y: 10
+            width: parent.width - 32
+            spacing: 3
+            Row {
+                spacing: 10
+                Rectangle {
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 12
+                    height: 12
+                    radius: 6
+                    color: bar.phase === "Listening" ? "#63e6be"
+                         : bar.phase === "Thinking" ? "#ffd485"
+                         : bar.phase === "Acting" ? "#ff9d7a"
+                         : bar.phase === "Speaking" ? "#c9a7ff" : "#7ebfff"
+                }
+                Text {
+                    text: bar.phase + (bar.progress ? "  ·  " + bar.progress : "")
+                    textFormat: Text.PlainText
+                    font.pixelSize: 15
+                    font.bold: true
+                    color: bar.subtitleColor
+                }
+                Rectangle {
+                    visible: bar.phase === "Listening"
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 90
+                    height: 6
+                    radius: 3
+                    color: "#465263"
+                    Rectangle {
+                        width: parent.width * bar.peak / 100
+                        height: parent.height
+                        radius: 3
+                        color: "#63e6be"
+                    }
+                }
             }
-            font.pixelSize: bar.subtitleSize
-            color: bar.subtitleColor
-            textFormat: Text.PlainText
-            elide: Text.ElideRight
-            text: bar.statusState !== "" ? bar.statusText :
-                  bar.typing && !hold.running && !bar.activeSession ? "Type your request" :
-                  !hold.running ? "Listening…" :
-                  bar.retry ? (bar.transcript === "" ? "Please repeat that" : "Heard: " + bar.transcript + " — say it again") :
-                  (bar.completed ? "Done ✓" : "Didn't catch that") + "   " + bar.transcript
+            Repeater {
+                model: bar.expanded ? bar.history : []
+                delegate: Text {
+                    id: previous
+                    required property string modelData
+                    text: previous.modelData
+                    width: panel.width
+                    color: bar.subtitleColor
+                    opacity: 0.72
+                    font.pixelSize: 14
+                    textFormat: Text.PlainText
+                    elide: Text.ElideRight
+                    maximumLineCount: 1
+                }
+            }
+            Text {
+                visible: bar.expanded && text.length > 0
+                width: panel.width
+                text: bar.transcript
+                textFormat: Text.PlainText
+                color: bar.subtitleColor
+                opacity: 0.86
+                font.pixelSize: bar.subtitleSize
+                elide: Text.ElideLeft
+                maximumLineCount: 1
+            }
+            Text {
+                visible: bar.expanded && text.length > 0
+                width: panel.width
+                text: bar.reply
+                textFormat: Text.PlainText
+                color: bar.subtitleColor
+                font.pixelSize: bar.subtitleSize
+                wrapMode: Text.Wrap
+                maximumLineCount: 3
+                elide: Text.ElideRight
+            }
         }
     }
 }

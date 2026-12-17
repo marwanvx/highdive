@@ -26,6 +26,14 @@ mod ffi {
 
         #[qsignal]
         fn listening(self: Pin<&mut Status>, active: bool);
+        #[qsignal]
+        fn push(self: Pin<&mut Status>, down: bool);
+        #[qsignal]
+        fn level(self: Pin<&mut Status>, percent: u8);
+        #[qsignal]
+        fn partial(self: Pin<&mut Status>, text: QString);
+        #[qsignal]
+        fn speaking(self: Pin<&mut Status>, active: bool);
 
         #[qsignal]
         fn heard(self: Pin<&mut Status>, text: QString, done: bool);
@@ -131,6 +139,10 @@ impl ffi::Status {
                     show_style(&gui);
                 }
                 gui.queue(move |status| match event {
+                    VoiceEvent::Push { down } => status.push(down),
+                    VoiceEvent::Partial { text } => status.partial(text.as_str().into()),
+                    VoiceEvent::Level { percent } => status.level(percent),
+                    VoiceEvent::Speaking { active } => status.speaking(active),
                     VoiceEvent::Listening => status.listening(true),
                     VoiceEvent::Idle => status.listening(false),
                     VoiceEvent::Heard { text, done } => status.heard(text.as_str().into(), done),

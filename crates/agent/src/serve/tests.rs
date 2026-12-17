@@ -139,7 +139,7 @@ async fn a_request_runs_through_the_socket_and_every_call_is_reported_and_shown_
             states.push(state);
         }
     }
-    assert_eq!(states, ["working", "working", "working", "done"]);
+    assert_eq!(states, ["working", "working", "done"]);
 }
 
 #[tokio::test]
@@ -516,10 +516,23 @@ async fn double_escape_ends_a_hung_task_within_the_budget_and_one_escape_does_no
 
 #[tokio::test]
 async fn greeting_replies_without_desktop_effects() {
-    let reply = call("done",r#"{"summary":"أيوه، سامعك.","success":true}"#);
-    let (_dir,path,shared)=daemon(vec![vec![reply]],false);
-    let (_,end,prompts)=ask(&path,"سامعني؟",false).await;
-    assert_eq!(end.text,"أيوه، سامعك.");
+    let reply = call("done", r#"{"summary":"أيوه، سامعك.","success":true}"#);
+    let (_dir, path, shared) = daemon(vec![vec![reply]], false);
+    let mut bar = subscribe(&path).await;
+    let start = Instant::now();
+    let (_, end, prompts) = ask(&path, "سامعني؟", false).await;
+    eprintln!("fake final transcript to reply text {:?}", start.elapsed());
+    let mut line = String::new();
+    bar.read_line(&mut line).await.unwrap();
+    assert!(
+        matches!(serde_json::from_str(&line).unwrap(), VoiceEvent::Heard{text,done:false} if text=="سامعني؟")
+    );
+    line.clear();
+    bar.read_line(&mut line).await.unwrap();
+    assert!(
+        matches!(serde_json::from_str(&line).unwrap(),VoiceEvent::Status{state,text} if state=="done" && text==end.text)
+    );
+    assert_eq!(end.text, "أيوه، سامعك.");
     assert!(end.success && prompts.is_empty());
     assert!(shared.events.lock().unwrap().is_empty());
 }

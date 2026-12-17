@@ -68,7 +68,12 @@ impl<D: Daemon> Router<D> {
     }
 
     /// A finished utterance.
+    #[cfg(test)]
     pub fn heard(&self, text: &str) -> Routed {
+        self.route(text, |_| {})
+    }
+
+    pub fn route(&self, text: &str, finished: impl FnOnce(&TaskEvent) + Send + 'static) -> Routed {
         match reflex(text) {
             Some(r) if r.is_halt() => {
                 self.daemon.halt(r == Reflex::Pause);
@@ -86,13 +91,20 @@ impl<D: Daemon> Router<D> {
                 let (daemon, request) = (self.daemon.clone(), text.to_owned());
                 let prompt = self.prompt.clone();
                 std::thread::spawn(move || {
+                    let mut reply = None;
                     daemon.ask(&request, &mut |event| {
+                        if matches!(event, TaskEvent::End(_)) {
+                            reply = Some(event.clone());
+                        }
                         // A prompt stays open until the task says anything else.
                         *prompt.lock().unwrap() = match event {
                             TaskEvent::Approve { id, .. } => Some(*id),
                             _ => None,
                         };
-                    })
+                    });
+                    if let Some(event) = reply {
+                        finished(&event);
+                    }
                 });
                 Routed::Agent
             }

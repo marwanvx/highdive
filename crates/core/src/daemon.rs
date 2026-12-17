@@ -24,11 +24,25 @@ pub(crate) fn runtime_dir() -> io::Result<PathBuf> {
 /// Runs the daemon in `$XDG_RUNTIME_DIR/highdive`. `worker` runs on its own thread and takes the
 /// agent tasks that arrive on the control socket.
 pub fn run(worker: impl FnOnce(Jobs) + Send + 'static) -> io::Result<()> {
-    run_in(&runtime_dir()?, worker)
+    start(&runtime_dir()?, worker, None)
+}
+
+pub type Speak = fn(&str, &dyn Fn() -> bool, &dyn Fn());
+
+pub fn run_with_speech(worker: impl FnOnce(Jobs) + Send + 'static, speak: Speak) -> io::Result<()> {
+    start(&runtime_dir()?, worker, Some(speak))
+}
+
+pub fn run_in(dir: &Path, worker: impl FnOnce(Jobs) + Send + 'static) -> io::Result<()> {
+    start(dir, worker, None)
 }
 
 #[tokio::main(flavor = "current_thread")]
-pub async fn run_in(dir: &Path, worker: impl FnOnce(Jobs) + Send + 'static) -> io::Result<()> {
+async fn start(
+    dir: &Path,
+    worker: impl FnOnce(Jobs) + Send + 'static,
+    speech: Option<Speak>,
+) -> io::Result<()> {
     let mut terminate = signal(SignalKind::terminate())?;
     let mut interrupt = signal(SignalKind::interrupt())?;
     // Lock the directory itself so a stale lock file never needs removal.
@@ -55,7 +69,7 @@ pub async fn run_in(dir: &Path, worker: impl FnOnce(Jobs) + Send + 'static) -> i
     let result = tokio::select! {
         _ = terminate.recv() => Ok(()),
         _ = interrupt.recv() => Ok(()),
-        result = crate::control::serve(listener, jobs, supervisor) => result,
+        result = crate::control::serve(listener, jobs, supervisor,speech) => result,
     };
     std::fs::remove_file(path)?;
     result

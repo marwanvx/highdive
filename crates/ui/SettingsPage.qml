@@ -16,7 +16,7 @@ Window {
     // Placeholders until the first read, which is the config.toml defaults.
     property var config: ({
         engine: "codex", speed: "faster", codex_consent: false, pointer_speed: "instant",
-        voice_activation: "push-to-talk", language: "auto", voice_model: "medium", teach_me: false,
+        voice_activation: "push-to-talk", language: "auto", voice_model: "medium", teach_me: false, spoken_replies: true,
         daily_spend_cap_usd: 0, subtitle_color: "#f5f8ff", subtitle_background: "#161c26", subtitle_size: 17
     })
     property var tiers: []
@@ -338,6 +338,16 @@ Window {
                         font.pixelSize: 15
                         textFormat: Text.PlainText
                     }
+                }
+            }
+            SettingRow {
+                width: body.width
+                title: qsTr("Spoken replies")
+                hint: qsTr("Use local Piper voices installed with highdive setup voice download tts.")
+                Choice {
+                    value: String(page.config.spoken_replies)
+                    options: page.labelled([["false", qsTr("Off")], ["true", qsTr("On")]])
+                    onPicked: function(id) { page.apply({ spoken_replies: id }) }
                 }
             }
         }
