@@ -3,9 +3,12 @@ fn main() {
     use cxx_qt_build::{CxxQtBuilder, QmlModule};
     CxxQtBuilder::new_qml_module(QmlModule::new("Highdive").qml_files([
         "Bar.qml",
+        "Pill.qml",
+        "Orb.qml",
+        "Waveform.qml",
+        "Glyph.qml",
         "BarButton.qml",
         "BarInput.qml",
-        "BarControls.qml",
         "Overlay.qml",
         "SettingsPage.qml",
         "SettingRow.qml",

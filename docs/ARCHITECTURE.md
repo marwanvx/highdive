@@ -31,7 +31,7 @@ call. `elements` lists the focused window's controls by number; `click`, `move`,
 | toml | 1.2.3 | Read the settings file and write its first version | toml_edit |
 | toml_edit | 0.25.21 | Change settings in place: the user's comments, order and spacing in config.toml survive a save (already in the lock through proc-macro-crate) | toml (rewrites the whole file, drops comments) |
 | rustix | 1.1.6 | Peer UID checks and monotonic EIS timestamps | nix |
-| x11rb | 0.14.0 | Local X11 MIT-SHM frame capture, XTEST input, RandR monitors, XKB layout group and focus, stacking and shape reads for the frame filter, XInput2 raw key events for the double Escape stop | libX11 with Xext and Xtst |
+| x11rb | 0.14.0 | Local X11 MIT-SHM frame capture, the work area (panel and dock excluded) for the status bar, XTEST input, RandR monitors, XKB layout group and focus, stacking and shape reads for the frame filter, XInput2 raw key events for the double Escape stop | libX11 with Xext and Xtst |
 | xkbcommon-dl | 0.4.2 | Load libxkbcommon at run time to turn text and shortcut characters into keys, modifiers, layout groups and dead-key sequences for any keymap | xkbcommon (needs dev headers to build) |
 | png | 0.18.1 | Encode model frames as PNG for Codex's image input, fast deflate | image (many codecs we do not need) |
 | serde_json | 1.0.157 | Decode JSON control requests | json crate |
@@ -196,8 +196,7 @@ When the executor needs the user (a commit-like input or code launch) the worker
 never repeat in a daemon) and sends `{"event":"approve","text":...,"id":N}` to the asking client; `text` is the action and what it lands
 on in words (`prompt()`: the key chord or click, the element's role and name, the window's app and title; for an open, the resolved app,
 URL, file or folder; typed text is never shown). The daemon registers that one open prompt and broadcasts
-`{"event":"approval","id":N,"text":...}` to the bar, which shows the text with Allow and Deny (`BarControls.qml`; the bar's own window stays
-click-through, the buttons are a small window beside it) and sends `{"command":"approve","id":N,"yes":true|false}` on a connection of its own.
+`{"event":"approval","id":N,"text":...}` to the bar, which shows the text on its sheet with "Don't allow" (first) and "Allow" (`Pill.qml`; both ignore clicks for 400 ms after the sheet appears) and sends `{"command":"approve","id":N,"yes":true|false}` on a connection of its own.
 The voice client sees the same `approve` line, and while a prompt is open a whole-utterance "yes", "yeah", "allow", "go ahead",
 "confirm", "أيوه", "ايوة", "نعم", "موافق" or "no", "nope", "deny", "لا", "لاء", "ارفض" (`commands::answer`; "ok" and "تمام" are not
 answers) is that answer; with no open prompt the same words are an ordinary request, and stop, cancel and pause always stop first.
@@ -250,7 +249,7 @@ Stop works while the agent is planning, waiting for a model or acting, and never
 | Route | Path | Where |
 |---|---|---|
 | Spoken stop, cancel, pause | `commands::reflex` matches the whole normalised utterance (English, MSA and Egyptian; the fixed lists are in `core/src/commands.rs`) on the final and on every partial the recognizer shows, then `{"command":"stop"}`; the text never goes to an engine | `cli/src/router.rs`, `Recognizer::on_partial` |
-| Stop button | The bar's `BarControls` window (the bar itself lets clicks through, so the button is its own small window beside it, shown while the agent works) calls `highdive_core::stop()` on a thread of its own | `crates/ui` |
+| Stop button | The round button of the bar's pill (a keyboard that opens the text box while nothing runs, Stop in the same spot while the agent works) calls `highdive_core::stop()` on a thread of its own | `crates/ui` |
 | Escape twice | `double_escape_ms` (600, 0 = off): XInput2 raw key press events on the root window, so nothing is grabbed and the app still gets both; a press from the XTEST device (our own injection) is ignored, so the agent pressing Escape twice cannot stop itself. On X11 only; GNOME Wayland shows a client no physical key events, so the Shell extension reports each fresh Escape press (below) and the same rule runs on it, minus the agent's own recorded Escapes. Another Wayland desktop, or an extension older than version 3, gets a printed notice and keeps the button, the spoken stop and `highdive stop` | `desktop/src/keys.rs`, `agent/src/live.rs`, `agent/src/portal.rs` |
 | Start shortcut again | The push-to-talk key's edges go through `highdive_core::start_key::start_key` before the recognizer: a press while a task runs is `stop` and is swallowed with its release, otherwise it starts listening as before (no daemon counts as idle). `talk_keys` wraps the receiver of `desktop::hotkey::push_to_talk`. Hands-free has no key; `highdive stop`, bound by the desktop to any shortcut, does the same: exit 0 when a task was stopped, 1 when idle | `core/src/start_key.rs`, `cli/src/main.rs` |
 | Stop hotkey | The same `highdive stop` bound to the `stop_hotkey` key; the daemon does not register global shortcuts itself yet (no portal/Shell hotkey code exists) | |
