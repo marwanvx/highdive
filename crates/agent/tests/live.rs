@@ -21,13 +21,17 @@ struct Script(VecDeque<Vec<RawCall>>);
 
 impl Engine for Script {
     async fn turn(&mut self, _: &'static [ToolSpec], _: Input) -> io::Result<Vec<RawCall>> {
-        Ok(self.0.pop_front().unwrap_or_default())
+        let mut batch = self.0.pop_front().unwrap_or_default();
+        for (index, call) in batch.iter_mut().enumerate() {
+            call.id = format!("fixture-{index}");
+        }
+        Ok(batch)
     }
 }
 
 fn call(name: &str, args: &str) -> RawCall {
     RawCall {
-        id: name.into(),
+        id: String::new(),
         name: name.into(),
         args: args.into(),
     }

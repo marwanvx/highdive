@@ -72,7 +72,7 @@ struct KeySession<D> {
 impl<D: Desktop> Session for KeySession<D> {
     async fn ask(&mut self, request: &str) -> io::Result<Outcome> {
         apply_request_settings(&mut self.agent, RequestSettings::read()?)?;
-        self.agent.run(request).await
+        self.agent.run_admitted(request).await
     }
 
     fn supervisor(&self) -> Supervisor {
@@ -255,7 +255,8 @@ pub fn keyed_engine(name: &str) -> Result<Keyed, String> {
 }
 
 async fn start_keyed(link: Link, name: &str) -> Result<Live, String> {
-    let (engine, identity) = keyed_setup(name)?;
+    let (mut engine, identity) = keyed_setup(name)?;
+    engine.link = Some(link.clone());
     let spend = Spend::from_config().map_err(|e| e.to_string())?;
     if wayland() {
         let tools = link.tools(portal(&link).await?);
@@ -277,7 +278,9 @@ pub async fn models() -> Result<Vec<String>, String> {
     let provider = Provider::parse(&engine).ok_or_else(|| format!("unknown engine {engine:?}"))?;
     let base = highdive_core::provider_consent()
         .map_err(|e| e.to_string())?
-        .and_then(|c| c.base_url)
+        .filter(|c| c.engine == engine)
+        .ok_or_else(|| "Enable sharing for this provider before listing models.".to_owned())?
+        .base_url
         .unwrap_or_default();
     tokio::task::spawn_blocking(move || crate::engine::keyed::models(provider, &base))
         .await

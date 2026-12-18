@@ -1517,7 +1517,7 @@ fn launch_does_not_claim_focus_when_it_cannot_be_verified() {
     *s.appears.lock().unwrap() = Some(win(2, "Firefox", ""));
     let r = run(&mut t, "open_url", r#"{"url":"https://example.com"}"#);
     assert!(
-        r.ok && r.text.contains("focused window unknown"),
+        r.ok && r.text.contains("target focus unconfirmed"),
         "{}",
         r.text
     );

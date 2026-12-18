@@ -335,6 +335,10 @@ async fn every_provider_streams_its_calls_and_replays_the_conversation() {
         let fourth = http.bodies()[3].to_string();
         assert!(fourth.contains("again"), "{name}");
         assert!(
+            !fourth.contains(png_marker()),
+            "{name}: a new request must not resend a previous desktop"
+        );
+        assert!(
             fourth.matches(&last).count() >= 2,
             "{name}: {last} unanswered"
         );
@@ -936,4 +940,17 @@ fn model_listings_of_every_provider_become_ids_the_agent_can_use() {
     ]});
     assert_eq!(super::model_ids(&gemini), ["gemini-x"]);
     assert!(super::model_ids(&serde_json::json!({"error": "x"})).is_empty());
+}
+
+#[test]
+fn stop_can_bill_while_the_provider_is_still_reading() {
+    let mut engine = keyed(&providers()[0], Replay::new([]));
+    let state = engine.state.clone();
+    let reading = state.lock().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let worker = std::thread::spawn(move || tx.send(engine.take_usage()));
+    let result = rx.recv_timeout(Duration::from_secs(1));
+    drop(reading);
+    worker.join().unwrap().unwrap();
+    assert_eq!(result.unwrap(), Tokens::default());
 }

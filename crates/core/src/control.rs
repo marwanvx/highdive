@@ -1,7 +1,7 @@
 use crate::{
     commands::{self, Reflex, reflex},
     supervisor::Supervisor,
-    task::{Answer, Ended, Job, TaskEvent, clip},
+    task::{Answer, Ended, Job, Phase, TaskEvent, clip},
     timeline::Timeline,
 };
 use rustix::process::geteuid;
@@ -23,7 +23,105 @@ use tokio::{
 };
 
 #[derive(Default)]
-struct History(VecDeque<Timeline>);
+struct History(VecDeque<Timeline>, Trace);
+
+/// Keep only fixed names and monotonic milliseconds. The tail fits a 4096-byte control reply.
+#[derive(Default, Serialize, Deserialize)]
+struct Trace {
+    task: u64,
+    round: u32,
+    marks: VecDeque<(u64, u32, String)>,
+}
+
+impl Trace {
+    fn start(&mut self) {
+        self.task += 1;
+        self.round = 0;
+        self.marks.clear();
+        self.mark("start", Duration::ZERO);
+    }
+
+    fn mark(&mut self, label: &'static str, elapsed: Duration) {
+        if self.marks.len() >= 64 {
+            self.marks.pop_front();
+        }
+        let ms = elapsed.as_millis() as u64;
+        eprintln!(
+            "task={} round={} elapsed_ms={ms} phase={label}",
+            self.task, self.round
+        );
+        self.marks.push_back((ms, self.round, label.into()));
+    }
+
+    fn event(&mut self, event: &TaskEvent, elapsed: Duration) {
+        let label = match event {
+            TaskEvent::Progress { phase } => match phase {
+                Phase::Round => {
+                    self.round += 1;
+                    "prepare"
+                }
+                Phase::Capture => "capture",
+                Phase::Verify => "verify",
+                Phase::LaunchFocus => "launch_focus",
+                Phase::Wait => "wait_for_change",
+                Phase::Headers => "headers",
+                Phase::Send => "send",
+                Phase::FirstData => "first_data",
+                Phase::StreamEnd => "stream_end",
+                Phase::Model => "model",
+            },
+            TaskEvent::Call { text } => {
+                // A fixed vocabulary prevents model-controlled names or arguments entering diagnostics.
+                const SAFE: &[&str] = &[
+                    "plan",
+                    "screenshot",
+                    "zoom",
+                    "elements",
+                    "move",
+                    "click",
+                    "drag",
+                    "type_text",
+                    "press_keys",
+                    "scroll",
+                    "open_app",
+                    "open_url",
+                    "open_file",
+                    "open_folder",
+                    "list_windows",
+                    "focus_window",
+                    "switch_window",
+                    "clipboard_read",
+                    "clipboard_write",
+                    "volume",
+                    "media",
+                    "wait_for_change",
+                    "read_text",
+                    "annotate",
+                    "set_subtitle_style",
+                    "ask_user",
+                    "done",
+                ];
+                SAFE.iter()
+                    .copied()
+                    .find(|&name| Some(name) == text.split_whitespace().next())
+                    .unwrap_or("tool")
+            }
+            TaskEvent::Result { ok: true, .. } => "tool_ok",
+            TaskEvent::Result { .. } => "tool_error",
+            TaskEvent::Risky { .. } => "risk_notice",
+            TaskEvent::Approve { .. } => "approval",
+            TaskEvent::Annotate { .. } => return,
+            TaskEvent::End(e) => match e.kind {
+                crate::task::EndKind::Stopped => "stopped",
+                crate::task::EndKind::Paused => "paused",
+                crate::task::EndKind::Asked => "question",
+                _ if e.success => "complete",
+                _ => "failed",
+            },
+        };
+        self.mark(label, elapsed);
+    }
+}
 
 impl History {
     fn record(&mut self, timeline: Timeline) {
@@ -112,6 +210,7 @@ pub(crate) async fn serve(
         sessions: Mutex::new(0),
         supervisor,
         running: AtomicUsize::new(0),
+        foreground: tokio::sync::Mutex::new(()),
         prompt: Mutex::new(None),
         speech,
     });
@@ -207,8 +306,10 @@ async fn handle(
                 &timing
             }
             Ok(Request::Timing {}) => {
-                let latest = history.lock().unwrap().0.back().cloned();
-                timing = serde_json::to_string(&serde_json::json!({"timeline": latest}))? + "\n";
+                let history = history.lock().unwrap();
+                timing = serde_json::to_string(
+                    &serde_json::json!({"timeline": history.0.back(), "trace":history.1}),
+                )? + "\n";
                 &timing
             }
             Ok(Request::Record { timeline }) if timeline.valid() => {
@@ -359,6 +460,7 @@ struct VoiceBus {
     supervisor: Supervisor,
     /// Tasks that were asked for and have not ended: the agent is acting.
     running: AtomicUsize,
+    foreground: tokio::sync::Mutex<()>,
     /// The one prompt that is waiting for the user: its id and where the answer goes.
     prompt: Mutex<Option<(u64, mpsc::UnboundedSender<Answer>)>>,
 }
@@ -489,6 +591,7 @@ impl VoiceBus {
         // One request may wait behind the running task; more are refused with an end of their
         // own, so noise or a fast talker cannot line up a queue of stale commands. Admission is
         // one atomic step, and the reply is written before anything is claimed as heard.
+        let stops = self.supervisor.stops();
         if self.running.fetch_add(1, Ordering::SeqCst) >= MAX_RUNNING {
             self.running.fetch_sub(1, Ordering::SeqCst);
             let busy = TaskEvent::End(Ended {
@@ -496,20 +599,49 @@ impl VoiceBus {
                 text: "the agent is busy: one request is already waiting".into(),
                 success: false,
             });
-            self.show(&busy);
+
             let mut line = serde_json::to_vec(&busy)?;
             line.push(b'\n');
             return writer.write_all(&line).await;
         }
         let _running = Running(&self.running);
+        // Keep the request, approval and completion on the same foreground task.
+        // Halt and approval replies bypass this gate in route().
+        let _foreground = match self.foreground.try_lock() {
+            Ok(lock) => lock,
+            Err(_) => {
+                let _ = self.tx.send(VoiceEvent::Status {
+                    state: "queued".into(),
+                    text: String::new(),
+                });
+                tokio::select! {
+                    biased;
+                    _ = reader.fill_buf() => {
+                        let _ = self.tx.send(VoiceEvent::Status { state: "unqueued".into(), text: String::new() });
+                        return Ok(());
+                    }
+                    lock = self.foreground.lock() => lock,
+                }
+            }
+        };
+        if stops != self.supervisor.stops() {
+            let _ = self.tx.send(VoiceEvent::Status {
+                state: "unqueued".into(),
+                text: String::new(),
+            });
+            let mut line = serde_json::to_vec(&TaskEvent::End(Ended {
+                kind: crate::task::EndKind::Stopped,
+                text: "Stopped".into(),
+                success: false,
+            }))?;
+            line.push(b'\n');
+            return writer.write_all(&line).await;
+        }
         let started = std::time::Instant::now();
+        history.lock().unwrap().1.start();
         let speech = self.speech.as_ref().map(|s| {
             s.interrupt();
-            (
-                s,
-                s.generation.load(Ordering::SeqCst),
-                self.supervisor.stops(),
-            )
+            (s, s.generation.load(Ordering::SeqCst), stops)
         });
         let _ = self.tx.send(VoiceEvent::Heard {
             text: clip(&request),
@@ -523,7 +655,7 @@ impl VoiceBus {
             events,
             answers,
             cancel: cancelled,
-            stops: self.supervisor.stops(),
+            stops,
         };
         let failed = |text: &str| {
             TaskEvent::End(Ended {
@@ -534,12 +666,32 @@ impl VoiceBus {
         };
         let mut cancel = Some(cancel);
         let mut open: Option<Open<'_>> = None;
+        let mut review = false;
         let mut event = match jobs.send(job) {
             Ok(()) => None,
             Err(_) => Some(failed("no agent is running in this daemon")),
         };
         loop {
             if let Some(event) = event.take() {
+                history.lock().unwrap().1.event(&event, started.elapsed());
+                if let TaskEvent::Progress { phase } = &event {
+                    let state = match phase {
+                        Phase::Round | Phase::Model => "model",
+                        Phase::Capture => "capturing",
+                        Phase::Verify => "checking",
+                        Phase::Wait
+                        | Phase::LaunchFocus
+                        | Phase::Headers
+                        | Phase::Send
+                        | Phase::FirstData
+                        | Phase::StreamEnd => continue,
+                    };
+                    let _ = self.tx.send(VoiceEvent::Status {
+                        state: state.into(),
+                        text: String::new(),
+                    });
+                    continue;
+                }
                 let ended = matches!(event, TaskEvent::End(_));
                 match &event {
                     TaskEvent::Approve { id, text } => {
@@ -561,6 +713,21 @@ impl VoiceBus {
                     let mut timer = crate::timeline::RequestTimer::new(started);
                     timer.mark(crate::timeline::Stage::RiskyAction);
                     history.lock().unwrap().record(timer.finish());
+                }
+                match &event {
+                    TaskEvent::Call { text } => {
+                        review = !matches!(
+                            text.split_whitespace().next(),
+                            Some("done" | "ask_user" | "plan")
+                        );
+                    }
+                    TaskEvent::Result { ok, .. } if std::mem::take(&mut review) => {
+                        let _ = self.tx.send(VoiceEvent::Status {
+                            state: if *ok { "model" } else { "recovering" }.into(),
+                            text: String::new(),
+                        });
+                    }
+                    _ => {}
                 }
                 self.show(&event);
                 use crate::task::EndKind::{Asked, Done, Said};
@@ -589,6 +756,7 @@ impl VoiceBus {
                         if let Some(cancel) = cancel.take() {
                             let _ = cancel.send(());
                         }
+                        let _ = self.tx.send(VoiceEvent::Status { state: "stopped".into(), text: String::new() });
                         return Ok(());
                     }
                     let line = timeout(Duration::from_secs(30), read_line(reader)).await??;
@@ -617,7 +785,7 @@ impl VoiceBus {
                 return;
             }
             TaskEvent::Call { text } | TaskEvent::Risky { text } => ("working", text.clone()),
-            TaskEvent::Result { .. } => return,
+            TaskEvent::Progress { .. } | TaskEvent::Result { .. } => return,
             TaskEvent::Approve { text, .. } => ("question", format!("Allow? {text}")),
             TaskEvent::End(e) => match (e.kind, e.success) {
                 (Asked, _) => ("question", e.text.clone()),
@@ -942,8 +1110,20 @@ pub fn timing() -> io::Result<()> {
     #[serde(deny_unknown_fields)]
     struct Reply {
         timeline: Option<Timeline>,
+        #[serde(default)]
+        trace: Trace,
     }
     let reply: Reply = serde_json::from_slice(&query(Request::Timing {})?)?;
+    if !reply.trace.marks.is_empty() {
+        println!(
+            "Task {} (latest 64 milestones, times from dispatch)",
+            reply.trace.task
+        );
+        for (ms, round, label) in reply.trace.marks {
+            println!("{ms:>8} ms  round {round:>2}  {label}");
+        }
+        return Ok(());
+    }
     let Some(timeline) = reply.timeline else {
         println!("No requests recorded");
         return Ok(());
@@ -1036,6 +1216,32 @@ mod tests {
     }
 
     #[test]
+    fn task_trace_is_bounded_and_contains_no_content() {
+        let mut trace = Trace::default();
+        for _ in 0..2 {
+            trace.start();
+            assert_eq!(trace.marks.len(), 1);
+            for i in 0..100 {
+                trace.event(
+                    &TaskEvent::Progress {
+                        phase: Phase::Round,
+                    },
+                    Duration::from_secs(i),
+                );
+                trace.event(
+                    &TaskEvent::Call {
+                        text: "private input".into(),
+                    },
+                    Duration::from_secs(i),
+                );
+            }
+        }
+        let line = serde_json::to_string(&trace).unwrap();
+        assert_eq!((trace.task, trace.round, trace.marks.len()), (2, 100, 64));
+        assert!(line.len() < 3500 && !line.contains("private"));
+    }
+
+    #[test]
     fn retains_only_latest_hundred() {
         let mut history = History::default();
         for _ in 0..101 {
@@ -1074,6 +1280,7 @@ mod tests {
             sessions: Mutex::new(0),
             supervisor: Supervisor::default(),
             running: AtomicUsize::new(0),
+            foreground: tokio::sync::Mutex::new(()),
             prompt: Mutex::new(None),
             speech: None,
         };
@@ -1109,6 +1316,7 @@ mod tests {
             sessions: Mutex::new(0),
             supervisor: Supervisor::default(),
             running: AtomicUsize::new(0),
+            foreground: tokio::sync::Mutex::new(()),
             prompt: Mutex::new(None),
             speech: None,
         })

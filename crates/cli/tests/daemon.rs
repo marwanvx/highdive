@@ -473,3 +473,15 @@ fn doctor_reports_malformed_token_without_exposing_it() {
     assert!(report.contains("FAIL  Portal restore token malformed"));
     assert!(!report.contains("private-token"));
 }
+
+#[test]
+fn model_discovery_is_off_before_provider_consent() {
+    let home = tempfile::tempdir().unwrap();
+    let mut cmd = cli(&home);
+    let dir = home.path().join("config/highdive");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("config.toml"), "engine = 'openai'\n").unwrap();
+    let result = cmd.arg("models").output().unwrap();
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("Enable sharing"));
+}

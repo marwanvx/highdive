@@ -15,13 +15,13 @@ Item {
     property bool reduced: false
     readonly property bool swells: phase === "Listening" || phase === "Speaking"
 
-    implicitWidth: 26 * unit
-    implicitHeight: 26 * unit
+    implicitWidth: 28 * unit
+    implicitHeight: 28 * unit
     Accessible.ignored: true
 
     Rectangle {
         anchors.centerIn: parent
-        width: orb.width * (orb.swells ? 1.1 + 0.7 * orb.level : 1.3)
+        width: orb.width * (orb.swells ? 1.2 + 0.44 * orb.level : 1.35)
         height: width
         radius: width / 2
         color: orb.tone
@@ -32,12 +32,44 @@ Item {
         }
     }
 
+    // Translucent folded lobes catch the edge of the core as the level rises.
+    Item {
+        anchors.fill: parent
+        scale: orb.swells && !orb.reduced ? 0.94 + 0.15 * orb.level : 1
+        Behavior on scale { NumberAnimation { duration: 100 } }
+        Repeater {
+            model: 6
+            delegate: Item {
+                required property int index
+                anchors.fill: parent
+                rotation: index * 60
+                Rectangle {
+                    x: 4 * orb.unit
+                    y: -5 * orb.unit
+                    width: 17 * orb.unit
+                    height: 25 * orb.unit
+                    radius: width / 2
+                    rotation: 30
+                    color: parent.index % 2 ? orb.tone : "#659bff"
+                    opacity: 0.9
+                }
+            }
+        }
+        RotationAnimator on rotation {
+            running: orb.phase === "Thinking" && !orb.reduced && orb.visible
+            from: 0
+            to: 360
+            duration: 4200
+            loops: Animation.Infinite
+        }
+    }
+
     Rectangle {
         id: disc
         anchors.fill: parent
         radius: width / 2
         gradient: Gradient {
-            GradientStop { position: 0; color: Qt.lighter(orb.tone, 1.12) }
+            GradientStop { position: 0; color: Qt.lighter(orb.tone, 1.08) }
             GradientStop { position: 1; color: orb.tone }
         }
 
@@ -57,7 +89,7 @@ Item {
             kind: orb.phase === "Paused" ? "pause"
                 : orb.phase === "Error" ? "warn"
                 : orb.phase === "Done" ? "check"
-                : orb.phase === "Idle" || orb.swells || orb.phase === "Waiting" ? "mic" : ""
+                : orb.swells ? "mic" : "dive"
         }
 
         ScaleAnimator on scale {

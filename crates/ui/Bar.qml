@@ -11,6 +11,12 @@ Window {
          | Qt.WindowStaysOnTopHint | Qt.WindowDoesNotAcceptFocus
     color: "transparent"
 
+    // The gear opens this window directly. CLI requests arrive via its subscription.
+    SettingsPage {
+        id: preferencesWindow
+        transientParent: null
+    }
+
     // How the desktop wants things drawn, from the daemon's status stream.
     property string language: "auto"
     property real textScale: 1
@@ -45,7 +51,13 @@ Window {
     visible: true
 
     property bool typing: false
-    property bool activeSession: false
+    property bool inFlight: false
+    property bool queued: false
+    property list<string> milestones: []
+    property bool voice: false
+    property bool voiceReady: false
+    property bool voiceFailed: false
+    property int current: 0
     property string phase: "Idle"
     property string step
     property int peak: 0
@@ -67,6 +79,12 @@ Window {
     property int subtitleSize: 17
 
     readonly property var en: ({
+        planDetails: qsTr("Show or hide the plan"), answer: qsTr("Reply to Highdive…"),
+        startMic: qsTr("Start listening"), endMic: qsTr("Turn off microphone"), micStarting: qsTr("Starting mic…"), micOn: qsTr("Mic on"), micError: qsTr("Check voice setup"),
+        model: qsTr("Waiting for model…"), capturing: qsTr("Reading screen…"),
+        slowModel: qsTr("Still waiting for model"),
+        checking: qsTr("Checking the result…"), recovering: qsTr("Reviewing a problem…"),
+        planning: qsTr("Planning"), queued: qsTr("1 waiting"), send: qsTr("Send"),
         ask: qsTr("Ask Highdive…"), listening: qsTr("Listening"), thinking: qsTr("Thinking…"),
         working: qsTr("Working"), speaking: qsTr("Speaking"), paused: qsTr("Paused"),
         error: qsTr("That did not work"), done: qsTr("Done"), waiting: qsTr("Waiting for you"),
@@ -76,6 +94,11 @@ Window {
         retry: qsTr("Please repeat that")
     })
     readonly property var ar: ({
+        planDetails: "إظهار أو إخفاء الخطة", answer: "أجب المساعد…",
+        startMic: "ابدأ الاستماع", endMic: "أغلق الميكروفون", micStarting: "بدء الميكروفون…", micOn: "الميكروفون يعمل", micError: "راجع إعدادات الصوت",
+        model: "أنتظر النموذج…", capturing: "أقرأ الشاشة…", slowModel: "ما زلت أنتظر النموذج",
+        checking: "أتحقّق من النتيجة…", recovering: "أراجع المشكلة…",
+        planning: "أخطّط", queued: "طلب في الانتظار", send: "إرسال",
         ask: "اسأل Highdive…", listening: "أستمع", thinking: "أفكّر…",
         working: "جارٍ العمل", speaking: "أتحدث", paused: "متوقف مؤقتًا",
         error: "لم ينجح ذلك", done: "تم", waiting: "بانتظارك",
@@ -100,7 +123,10 @@ Window {
         open_url: [qsTr("Opening a page"), "جارٍ فتح صفحة"],
         open_file: [qsTr("Opening a file"), "جارٍ فتح ملف"],
         open_folder: [qsTr("Opening a folder"), "جارٍ فتح مجلد"],
+        list_windows: [qsTr("Finding a window"), "أبحث عن نافذة"],
+        elements: [qsTr("Finding controls"), "أبحث عن عناصر التحكم"],
         switch_window: [qsTr("Switching windows"), "جارٍ تبديل النوافذ"],
+        focus_window: [qsTr("Switching windows"), "جارٍ تبديل النوافذ"],
         volume: [qsTr("Changing the volume"), "جارٍ تغيير الصوت"],
         media: [qsTr("Controlling the player"), "أتحكم بالمشغّل"],
         annotate: [qsTr("Showing you"), "أريك"],
@@ -115,8 +141,15 @@ Window {
         const name = space < 0 ? call : call.slice(0, space)
         let args = {}
         try { args = JSON.parse(space < 0 ? "{}" : call.slice(space + 1)) } catch (e) { args = {} }
+        if (name === "plan" && Array.isArray(args?.steps) && args.steps.length >= 2
+                && args.steps.length <= 6 && args.steps.every(s => typeof s === "string")
+                && Number.isInteger(args.current) && args.current >= 1 && args.current <= args.steps.length) {
+            milestones = args.steps
+            current = args.current
+            return words.planning
+        }
         const line = bar.steps[name]
-        if (!line) return bar.words.working
+        if (!Array.isArray(line)) return bar.words.working
         const text = line[bar.rtl ? 1 : 0]
         if (text.indexOf("%1") < 0) return text
         // The name of an app on screen is untrusted and may be in another script: isolate it.
@@ -133,6 +166,8 @@ Window {
             const turn = start + transcript + end + "   ·   " + start + reply + end
             history = history.length ? [history[history.length - 1], turn] : [turn]
         }
+        milestones = []
+        current = 0
         reply = ""
         step = ""
         transcript = ""
@@ -147,7 +182,7 @@ Window {
 
     function level(percent) {
         peak = percent
-        push(Math.sqrt(percent / 100))
+        push(percent / 100)
     }
 
     function push(value) {
@@ -165,7 +200,14 @@ Window {
         }
     }
 
+    Timer {
+        id: slowResponse
+        interval: 8000
+        onTriggered: if (bar.phase === "Acting" && bar.step === bar.words.model) bar.step = bar.words.slowModel
+    }
+
     function reset(next) {
+        slowResponse.stop()
         silence.stop()
         doneTimer.stop()
         errorTimer.stop()
@@ -182,22 +224,37 @@ Window {
         contrast: bar.highContrast
         labels: bar.words
         step: bar.step
+        milestones: bar.milestones
+        current: bar.current
+        queued: bar.queued
         transcript: bar.transcript
         reply: bar.reply
         history: bar.history
         approval: bar.approvalId !== 0 ? bar.approvalText || bar.words.allowTitle : ""
         armed: bar.armed
         typing: bar.typing
-        open: bar.expanded && (bar.approvalId !== 0 || bar.transcript !== "" || bar.reply !== "")
+        voiceReady: bar.voiceReady
+        voice: bar.voice
+        voiceFailed: bar.voiceFailed
+        onMicrophone: {
+            const start = !bar.voice
+            bar.voiceReady = false
+            bar.voice = daemon.microphone(start)
+            bar.voiceFailed = start && !bar.voice
+        }
+        open: (!bar.typing || bar.inFlight || bar.phase === "Question" || bar.approvalId !== 0) && bar.expanded && (bar.approvalId !== 0 || bar.transcript !== "" || bar.reply !== "")
         samples: bar.samples
-        level: bar.phase === "Listening" ? Math.sqrt(bar.peak / 100) : bar.phase === "Speaking" ? bar.samples[bar.samples.length - 1] : 0
+        level: bar.phase === "Listening" ? bar.peak / 100 : bar.phase === "Speaking" ? bar.samples[bar.samples.length - 1] : 0
         maxWidth: bar.work.width - 32
         textColor: bar.highContrast ? "#ffffff" : bar.subtitleColor
         surfaceColor: bar.highContrast ? "#000000" : bar.subtitleBackground
         subtitleSize: bar.subtitleSize
         onType: bar.typing = !bar.typing
-        onSettings: daemon.openPage("settings")
-        onStop: daemon.stop()
+        onSettings: preferencesWindow.openSettings()
+        onStop: {
+            if (bar.voice && bar.phase === "Listening") bar.voice = daemon.microphone(false)
+            daemon.stop()
+        }
         // "Carry on" is the word a spoken one would be: the daemon routes it as any request.
         onCarryOn: daemon.submit("continue")
         onAllow: bar.answer(true)
@@ -209,8 +266,10 @@ Window {
         textColor: pill.textColor
         background: pill.surfaceColor
         accent: pill.accent
-        placeholder: bar.words.placeholder
-        accessibleName: bar.words.placeholder
+        placeholder: bar.phase === "Question" ? bar.words.answer : bar.words.placeholder
+        sendLabel: bar.words.send
+        reduced: !bar.animations
+        accessibleName: placeholder
         rtl: bar.rtl
         unit: bar.textScale
         contrast: bar.highContrast
@@ -233,7 +292,7 @@ Window {
             if (page === "text") bar.typing = true
         }
         onListening: function(active) {
-            bar.activeSession = active
+            bar.voiceReady = active && bar.voice
             if (!active && bar.phase === "Listening") bar.phase = "Idle"
         }
         onStyle: function(color, background, size) {
@@ -266,6 +325,7 @@ Window {
             else arm.stop()
         }
         onPush: function(down) {
+            if (bar.inFlight) return
             bar.reset(down ? "Listening" : "Thinking")
             if (down) {
                 bar.begin()
@@ -275,17 +335,31 @@ Window {
             if (!down) silence.restart()
         }
         onLevel: function(percent) { bar.level(percent) }
-        onPartial: function(text) { bar.transcript = text }
+        onPartial: function(text) { if (!bar.inFlight) bar.transcript = text }
         onSpeaking: function(active) {
-            if (active && bar.reply) bar.phase = "Speaking"
+            if (active && bar.reply && bar.phase !== "Question" && !bar.inFlight) bar.phase = "Speaking"
             else if (!active && bar.phase === "Speaking") {
                 bar.phase = "Idle"
                 settle.restart()
             }
         }
         onStatus: function(text, state) {
+            if (state === "queued" || state === "unqueued") {
+                bar.queued = state === "queued"
+                return
+            }
+            if (state === "question" && text.indexOf("Allow? ") === 0) return
+            bar.inFlight = ["working", "checking", "recovering", "model", "capturing"].includes(state)
+            if (!bar.inFlight && state !== "paused") {
+                bar.milestones = []
+                bar.current = 0
+            }
             silence.stop()
-            if (state === "working") {
+            if (["checking", "recovering", "model", "capturing"].includes(state)) {
+                bar.reset("Acting")
+                bar.step = bar.words[state]
+                if (state === "model") slowResponse.restart()
+            } else if (state === "working") {
                 bar.reset("Acting")
                 bar.step = bar.stepLine(text)
             } else if (state === "paused") {
@@ -300,10 +374,8 @@ Window {
                 bar.reply = text
                 errorTimer.restart()
                 settle.restart()
-            } else if (state === "question" && text.indexOf("Allow? ") === 0) {
-                // The prompt itself is on the sheet, with its buttons.
             } else {
-                bar.reset(state === "done" ? "Done" : "Idle")
+                bar.reset(state === "done" ? "Done" : state === "question" ? "Question" : "Idle")
                 bar.step = ""
                 bar.reply = text
                 if (state === "done") doneTimer.restart()
@@ -311,18 +383,33 @@ Window {
             }
         }
         onHeard: function(text, done) {
+            if (done && bar.inFlight) return
+            bar.inFlight = !done
+            bar.queued = false
             bar.reset(done ? "Idle" : "Thinking")
             bar.begin()
             bar.transcript = text
             if (done) settle.restart()
-            else silence.restart()
+            // Only an unanswered microphone release times out. A real request keeps Stop.
         }
         onRetry: function(text) {
+            if (bar.inFlight) return
             bar.reset("Idle")
             bar.begin()
             bar.transcript = text
             bar.reply = bar.words.retry
             settle.restart()
+        }
+    }
+
+    Timer {
+        interval: 600
+        repeat: true
+        running: bar.voice
+        onTriggered: if (!daemon.voiceRunning()) {
+            bar.voice = false
+            bar.voiceFailed = true
+            if (bar.phase === "Listening") bar.reset("Idle")
         }
     }
 

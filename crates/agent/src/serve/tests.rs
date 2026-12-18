@@ -105,6 +105,7 @@ fn texts(events: &[TaskEvent]) -> Vec<String> {
     events
         .iter()
         .map(|e| match e {
+            TaskEvent::Progress { .. } => panic!("internal progress leaked to client"),
             TaskEvent::Risky { text } => format!("risk {text}"),
             TaskEvent::Call { text } => format!("call {text}"),
             TaskEvent::Result { ok, .. } => format!("result {ok}"),
@@ -160,19 +161,33 @@ async fn a_request_runs_through_the_socket_and_every_call_is_reported_and_shown_
             states.push(state);
         }
     }
-    assert_eq!(states, ["working", "working", "done"]);
+    assert_eq!(
+        states,
+        [
+            "model",
+            "working",
+            "capturing",
+            "model",
+            "working",
+            "checking",
+            "model",
+            "capturing",
+            "model",
+            "done"
+        ]
+    );
 }
 
 #[tokio::test]
 async fn an_approval_goes_to_the_client_and_a_no_keeps_the_key_from_the_desktop() {
     let enter = || vec![call("press_keys", r#"{"keys":["enter"]}"#)];
-    let rounds = vec![enter(), vec![done()], enter(), vec![done()]];
+    let rounds = vec![enter(), enter(), vec![done()]];
     let (_dir, path, shared) = daemon(rounds, false);
     let (events, end, prompts) = ask(&path, "submit", false).await;
     assert!(texts(&events).contains(&"approve".to_string()));
     assert_eq!(prompts.len(), 1);
     assert!(prompts[0].contains("Chord"), "{prompts:?}");
-    assert_eq!(end.kind, EndKind::Done);
+    assert_eq!((end.kind, end.success), (EndKind::Done, false));
     assert!(
         shared.events.lock().unwrap().is_empty(),
         "refused: nothing was pressed"
@@ -268,7 +283,7 @@ async fn the_bar_answers_one_prompt_once_and_a_stale_answer_allows_nothing() {
     );
     assert!(answer_at(&path, second, false).await.unwrap());
     let end = asking.await.unwrap().unwrap();
-    assert_eq!(end.kind, EndKind::Done);
+    assert_eq!((end.kind, end.success), (EndKind::Done, false));
     assert_eq!(
         shared.events.lock().unwrap().len(),
         1,
@@ -671,6 +686,11 @@ async fn greeting_replies_without_desktop_effects() {
     bar.read_line(&mut line).await.unwrap();
     assert!(
         matches!(serde_json::from_str(&line).unwrap(), VoiceEvent::Heard{text,done:false} if text=="سامعني؟")
+    );
+    line.clear();
+    bar.read_line(&mut line).await.unwrap();
+    assert!(
+        matches!(serde_json::from_str(&line).unwrap(), VoiceEvent::Status {state,text} if state=="model" && text.is_empty())
     );
     line.clear();
     bar.read_line(&mut line).await.unwrap();

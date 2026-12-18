@@ -1,6 +1,7 @@
 use super::*;
 
-const SAMPLES: [(&str, &str); 26] = [
+const SAMPLES: [(&str, &str); 27] = [
+    ("plan", r#"{"steps":["Find","Save"],"current":1}"#),
     ("screenshot", "{}"),
     ("zoom", r#"{"region":{"x":0,"y":0,"w":100,"h":50}}"#),
     ("elements", ""),
@@ -136,4 +137,19 @@ fn malformed_arguments_are_rejected() {
             "{name} {args}"
         );
     }
+}
+
+#[test]
+fn progress_is_bounded_plain_text_with_a_real_current_step() {
+    for s in [
+        r#"{"steps":[],"current":1}"#,
+        r#"{"steps":["Find","Save"],"current":0}"#,
+        r#"{"steps":["Find","Save"],"current":3}"#,
+        r#"{"steps":["Find","  "],"current":2}"#,
+        r#"{"steps":["Find","Save\nnow"],"current":2}"#,
+        r#"{"steps":["Find","\u202eSave"],"current":2}"#,
+    ] {
+        assert!(parse("plan", s).is_err(), "{s}");
+    }
+    assert!(parse("plan", r#"{"steps":["Find","Save"],"current":2}"#).is_ok());
 }

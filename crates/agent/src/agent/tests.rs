@@ -308,3 +308,57 @@ async fn plan_turns_are_counted_never_priced_and_unpriced_models_are_refused() {
     assert!(matches!(outcome, Outcome::Refused(m) if m.contains("No price")));
     assert!(seen.lock().unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn a_stop_during_session_startup_is_not_reset_by_the_engine() {
+    let (tools, _) = setup().await;
+    tools.supervisor().stop();
+    let mut agent = Agent::new(Rounds::new(vec![done()]), tools);
+    assert_eq!(
+        crate::serve::Session::ask(&mut agent, "go").await.unwrap(),
+        Outcome::Stopped
+    );
+    assert!(agent.engine.seen.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn progress_alone_never_shares_a_picture_but_an_action_still_does() {
+    let plan = || call(0, "plan", r#"{"steps":["Find","Open"],"current":1}"#);
+    let engine = Rounds::new(vec![
+        vec![plan()],
+        vec![plan(), call(1, "move", AT)],
+        done(),
+    ]);
+    let seen = engine.seen.clone();
+    let (tools, shared) = setup().await;
+    Agent::new(engine, tools).run("go").await.unwrap();
+    assert_eq!(events(&shared).len(), 1);
+    assert_eq!(
+        *seen.lock().unwrap(),
+        [
+            "request go",
+            "results 1 ok 1 image false",
+            "results 2 ok 2 image true"
+        ]
+    );
+}
+
+#[tokio::test]
+async fn planning_and_pictures_cannot_erase_a_failed_action() {
+    let bad = vec![call(0, "click", r#"{"at":{"x":99999,"y":500}}"#)];
+    let plan = vec![call(0, "plan", r#"{"steps":["Try","Check"],"current":2}"#)];
+    let engine = Rounds::new(vec![bad, plan, vec![call(0, "screenshot", "{}")], done()]);
+    let (tools, shared) = setup().await;
+    let end = Agent::new(engine, tools).run("go").await.unwrap();
+    assert!(matches!(end, Outcome::Done { success: false, .. }));
+    assert!(events(&shared).is_empty());
+}
+
+#[tokio::test]
+async fn metadata_does_not_trigger_a_screenshot() {
+    let engine = Rounds::new(vec![vec![call(0, "list_windows", "{}")], done()]);
+    let seen = engine.seen.clone();
+    let (tools, _) = setup().await;
+    Agent::new(engine, tools).run("go").await.unwrap();
+    assert!(seen.lock().unwrap()[1].ends_with("image false"));
+}

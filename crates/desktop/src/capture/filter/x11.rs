@@ -221,6 +221,15 @@ pub fn toplevels(conn: &impl Connection, root: u32) -> io::Result<Vec<Toplevel>>
     Ok(found)
 }
 
+/// Changes outside the outgoing view cannot affect its pixels. In particular,
+/// resizing the task bar over a different window must not interrupt verification.
+pub(crate) fn clip_masks(focused: Rect, masks: &mut Vec<Rect>) {
+    masks.retain_mut(|r| {
+        *r = intersect(focused, *r);
+        r.width > 0 && r.height > 0
+    });
+}
+
 fn intersect(a: Rect, b: Rect) -> Rect {
     let x = a.x.max(b.x);
     let y = a.y.max(b.y);
@@ -372,6 +381,13 @@ mod tests {
             width,
             height,
         }
+    }
+
+    #[test]
+    fn unrelated_motion_does_not_change_the_focus_mask() {
+        let mut masks = vec![rect(0, 0, 100, 30), rect(90, 90, 40, 40)];
+        clip_masks(rect(100, 100, 200, 200), &mut masks);
+        assert_eq!(masks, [rect(100, 100, 30, 30)]);
     }
 
     fn contains(r: Rect, x: i32, y: i32) -> bool {

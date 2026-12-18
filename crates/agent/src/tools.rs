@@ -84,6 +84,10 @@ pub enum MediaAction {
     deny_unknown_fields
 )]
 pub enum Call {
+    Plan {
+        steps: Vec<String>,
+        current: usize,
+    },
     Screenshot {},
     Zoom {
         region: Region,
@@ -257,6 +261,17 @@ static CATALOGUE: LazyLock<Vec<ToolSpec>> = LazyLock::new(|| {
         props
     };
     vec![
+        spec(
+            "plan",
+            "For multi-stage tasks, show 2-6 short user-facing milestones and the current 1-based step. Reissue at milestones or when the route changes. No private data or reasoning.",
+            object(
+                json!({
+                    "steps":{"type":"array","minItems":2,"maxItems":6,"items":{"type":"string","maxLength":60}},
+                    "current":{"type":"integer","minimum":1,"maximum":6}
+                }),
+                &["steps", "current"],
+            ),
+        ),
         spec("screenshot", "Fresh image of the focused window.", none()),
         spec(
             "zoom",
@@ -382,7 +397,7 @@ static CATALOGUE: LazyLock<Vec<ToolSpec>> = LazyLock::new(|| {
         ),
         spec(
             "wait_for_change",
-            "Wait until the region (default: the window) changes, or time out.",
+            "Wait only for visible loading. Return on change, otherwise after 1500 ms by default, capped at 3000 ms. Never use as a fixed delay.",
             object(
                 json!({"region": region(), "timeout_ms": {"type": "integer", "minimum": 1, "maximum": 30000}}),
                 &[],
@@ -467,6 +482,25 @@ fn check_region(tool: &str, r: &Region) -> Result<(), Reject> {
 
 fn check(call: &Call, tool: &str) -> Result<(), Reject> {
     match call {
+        Call::Plan { steps, current } => {
+            if !(2..=6).contains(&steps.len())
+                || !(1..=steps.len()).contains(current)
+                || steps.iter().any(|s| {
+                    s.trim().is_empty()
+                        || s.chars().count() > 60
+                        || s.chars().any(|c| {
+                            c.is_control()
+                                || matches!(c, '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+                        })
+                })
+            {
+                return Err(bad(
+                    tool,
+                    "use 2-6 short single-line steps with a current step in range",
+                ));
+            }
+            Ok(())
+        }
         Call::Move { at, element } | Call::Click { at, element, .. } => {
             check_aim(tool, *at, element)
         }

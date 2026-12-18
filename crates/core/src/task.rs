@@ -27,10 +27,30 @@ pub struct Ended {
     pub success: bool,
 }
 
+/// Fixed diagnostic milestones. No request, tool arguments or model text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Phase {
+    Round,
+    Capture,
+    Verify,
+    LaunchFocus,
+    Wait,
+    Headers,
+    Send,
+    FirstData,
+    StreamEnd,
+    Model,
+}
+
 /// One line of a running task.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "event", rename_all = "lowercase")]
 pub enum TaskEvent {
+    /// Internal progress, consumed by the daemon before forwarding to clients.
+    Progress {
+        phase: Phase,
+    },
     /// A tool call is starting.
     Call {
         text: String,

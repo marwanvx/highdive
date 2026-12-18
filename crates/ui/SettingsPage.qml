@@ -1,8 +1,7 @@
 import QtQuick
 import Highdive
 
-// The settings page: a window of its own (the bar is hidden when idle, and a window under a hidden
-// window never shows). Every choice is saved the moment it is made, through the core, which keeps
+// Settings has a separate window. Every choice is saved through the core, which keeps
 // the comments in config.toml; API keys go to the system keyring and never into the file.
 Window {
     id: page
@@ -30,6 +29,21 @@ Window {
     property string modelsProblem
     property string listedFor
 
+    readonly property bool sharing: usesKey ? config.provider_consent : config.codex_consent
+    readonly property string nextStep: {
+        if (config.engine === "compatible" && !config.base_url)
+            return qsTr("Enter the endpoint address under Connection.")
+        if (usesKey && config.engine !== "compatible" && !keySaved)
+            return qsTr("Save your API key or set the provider’s environment key.")
+        if (!sharing)
+            return qsTr("Choose an engine, then enable Sharing if you agree to send your request and focused window.")
+        if (config.engine === "compatible" && !config.model)
+            return qsTr("Choose a model with vision and tool support.")
+        if (usesKey && config.daily_spend_cap_usd === 0)
+            return qsTr("Set a daily spend cap above $0 to allow requests, including local endpoints.")
+        return usesKey ? qsTr("Close Settings and try “What’s in the focused window?”")
+                       : qsTr("Sign in to Codex if needed. Close Settings and try “What’s in the focused window?”")
+    }
     readonly property bool usesKey: config.engine !== "codex"
     readonly property var swatches: palette.map(function(p) { return { id: p[1], label: p[0], swatch: p[1] } })
 
@@ -52,12 +66,13 @@ Window {
 
     // Asked again only when the answer can differ: another engine, endpoint or key.
     function listModels() {
-        const asked = config.engine + " " + config.base_url + " " + keySaved
+        const asked = sharing + " " + config.engine + " " + config.base_url + " " + keySaved
         if (asked === listedFor) return
         listedFor = asked
         models = []
         modelsProblem = ""
-        prefs.listModels()
+        fillModels()
+        if (sharing) prefs.listModels()
     }
 
     function apply(changes) {
@@ -74,21 +89,19 @@ Window {
         return { codex: qsTr("ChatGPT plan (Codex)"), openai: "OpenAI", anthropic: "Anthropic", gemini: "Google Gemini" }[engine]
     }
 
-    // The listed models under the company that makes each one ("vendor/model" ids, as routers name
-    // them), else under the provider; typing filters, the saved model alone shows them all.
+    // The models the provider itself offers, under the provider's name; typing filters, the saved
+    // model alone shows them all.
     function fillModels() {
         const typed = modelField.text === config.model ? "" : modelField.text.toLowerCase()
-        const rows = []
-        models.forEach(function(id) {
-            if (typed !== "" && id.toLowerCase().indexOf(typed) < 0) return
-            const cut = id.indexOf("/")
-            const maker = cut > 0 ? id.slice(0, cut).replace(/^~/, "") : providerName(config.engine)
-            rows.push({ modelId: id, group: maker.charAt(0).toUpperCase() + maker.slice(1), name: cut > 0 ? id.slice(cut + 1) : id })
-        })
-        rows.sort(function(a, b) { return a.group === b.group ? a.name.localeCompare(b.name) : a.group.localeCompare(b.group) })
+        const provider = providerName(config.engine)
         modelRows.clear()
-        rows.forEach(function(r) { modelRows.append(r) })
-        const chosen = rows.findIndex(function(r) { return r.modelId === config.model })
+        let chosen = -1
+        models.filter(function(id) { return typed === "" || id.toLowerCase().indexOf(typed) >= 0 })
+            .sort(function(a, b) { return a.localeCompare(b) })
+            .forEach(function(id) {
+                if (id === config.model) chosen = modelRows.count
+                modelRows.append({ modelId: id, group: provider, name: id })
+            })
         if (chosen >= 0) Qt.callLater(function() { modelList.positionViewAtIndex(chosen, ListView.Center) })
     }
 
@@ -96,7 +109,7 @@ Window {
         return names.map(function(n) { return { id: n[0], label: n[1] } })
     }
 
-    function show() {
+    function openSettings() {
         reload()
         visible = true
         listModels()
@@ -104,11 +117,15 @@ Window {
         requestActivate()
     }
 
-    Component.onCompleted: reload()
+    Component.onCompleted: {
+        if (Qt.application.arguments.includes("--setup")) openSettings()
+        else reload()
+    }
 
-    // Closing hides the page; the app must not end with it.
+    // A user close hides just this page. A daemon disconnect must let Qt exit.
+    property bool shuttingDown: false
     onClosing: function(close) {
-        close.accepted = false
+        close.accepted = shuttingDown
         visible = false
     }
 
@@ -120,9 +137,13 @@ Window {
     Status {
         Component.onCompleted: subscribe(false)
         onOpened: function(which) {
-            if (which === "settings") page.show()
+            if (which === "settings") page.openSettings()
         }
-        onDisconnected: Qt.quit()
+        onDisconnected: {
+            page.shuttingDown = true
+            page.visible = false
+            Qt.quit()
+        }
     }
 
     Preferences {
@@ -135,6 +156,7 @@ Window {
             if (page.visible) page.listModels()
         }
         onModelsListed: function(ids, why) {
+            if (!page.sharing) return
             page.models = ids.split("\n").filter(function(id) { return id !== "" })
             page.modelsProblem = why
             page.fillModels()
@@ -192,10 +214,9 @@ Window {
                         textFormat: Text.PlainText
                     }
                     Text {
-                        readonly property bool shared: page.usesKey ? page.config.provider_consent : page.config.codex_consent
+                        readonly property bool shared: page.sharing
                         width: parent.width
-                        text: shared ? qsTr("Sharing is on: your requests and the focused window go to this provider.")
-                                     : qsTr("Sharing is off: nothing is sent, so the agent cannot work yet.")
+                        text: (shared ? qsTr("Sharing on · ") : qsTr("Sharing off · ")) + page.nextStep
                         color: shared ? "#9fd7b8" : "#ffb38a"
                         font.pixelSize: 13
                         wrapMode: Text.WordWrap
@@ -235,7 +256,7 @@ Window {
                             ["compatible", qsTr("Other endpoint")]
                         ])
                         // A model id belongs to one provider.
-                        onPicked: function(id) { page.apply({ engine: id, model: "" }) }
+                        onPicked: function(id) { if (id !== page.config.engine) page.apply({ engine: id, model: "", provider_consent: "false", codex_consent: "false" }) }
                     }
                 }
 
@@ -252,7 +273,7 @@ Window {
                         width: 380
                         label: qsTr("Endpoint address")
                         placeholder: qsTr("https://openrouter.ai/api/v1")
-                        onAccepted: if (text.trim() !== page.config.base_url) page.apply({ base_url: text.trim() })
+                        onAccepted: if (text.trim() !== page.config.base_url) page.apply({ base_url: text.trim(), provider_consent: "false", model: "" })
                     }
                     Row {
                         spacing: 8
@@ -304,8 +325,8 @@ Window {
                     width: parent.width
                     title: qsTr("Model")
                     hint: page.models.length > 0
-                          ? qsTr("%1 models from %2 that can see the screen and use tools, by maker.").arg(page.models.length).arg(page.providerName(page.config.engine))
-                          : qsTr("Asked of %1 when this page opens. Empty uses its default.").arg(page.providerName(page.config.engine))
+                          ? qsTr("%1 models from %2. Choose one that supports images and tools.").arg(page.models.length).arg(page.providerName(page.config.engine))
+                          : qsTr("Models load after sharing is enabled for %1.").arg(page.providerName(page.config.engine))
                     Field {
                         id: modelField
                         width: parent.width
@@ -405,7 +426,7 @@ Window {
                 SettingRow {
                     width: parent.width
                     title: qsTr("Talking")
-                    hint: qsTr("How the agent listens, and in which language. Applies the next time voice starts.")
+                    hint: qsTr("Click the mic to start or stop. Push to talk also requires holding your shortcut. Changes apply next time you start the mic.")
                     Choice {
                         value: page.config.voice_activation
                         options: page.labelled([["push-to-talk", qsTr("Push to talk")], ["hands-free", qsTr("Hands-free")]])
@@ -413,7 +434,7 @@ Window {
                     }
                     Choice {
                         value: page.config.language
-                        options: page.labelled([["auto", qsTr("Any language")], ["en", qsTr("English")], ["ar", qsTr("Arabic")]])
+                        options: page.labelled([["auto", qsTr("Auto (English / Arabic)")], ["en", qsTr("English")], ["ar", qsTr("Arabic")]])
                         onPicked: function(id) { page.apply({ language: id }) }
                     }
                 }
@@ -453,12 +474,12 @@ Window {
                 SettingRow {
                     width: parent.width
                     title: qsTr("Approvals")
-                    hint: qsTr("Full access lets the agent send messages, delete files and pay without asking.")
+                    hint: qsTr("Full access skips approval prompts for risky actions.")
                     Choice {
                         value: page.config.approvals
                         options: page.labelled([
                             ["dangerous", qsTr("Ask before risky actions")],
-                            ["never", qsTr("Full access: never ask")]
+                            ["never", qsTr("Full access")]
                         ])
                         onPicked: function(id) { page.apply({ approvals: id }) }
                     }

@@ -1,0 +1,73 @@
+# Highdive task workflow
+
+The model chooses which tools to request. Highdive owns their order, permission checks, execution and feedback. The desktop never accepts an arbitrary command line from the model. The microphone feeds local speech recognition. The current model routes consume text, tool results and still images.
+
+## Start with a controlled task
+
+Use `highdive-start` for the installed release or `./run` from the checkout for development. The first launch opens Settings if consent is missing or the API spending cap is zero. No microphone starts automatically. Pick a provider you trust and enable Sharing only for that destination. Changing providers or endpoint addresses in the UI clears the previous approval to share. A Codex session uses the local signed-in app server. Key-based providers use the system secret service or an environment key. An OpenAI-compatible endpoint also needs a model ID and a base URL. Start with the default approval policy.
+
+1. Open a disposable editor window. Make a request with a concrete target and end condition, such as “Type hello in this blank document and tell me whether the field contains hello. Leave the file unsaved.”
+2. The keyboard button opens an editor below the bar. Enter and the arrow send. Escape clears a draft. Changing focus hides the editor and keeps the draft. Click the mic once and wait for “Mic on” before speaking. This means the input stream started. In hands-free mode it stays on between requests until you click the mic again. Push to talk also requires holding your configured shortcut. Check the launcher log under `$XDG_STATE_HOME/highdive` (normally `~/.local/state/highdive`) if voice setup fails.
+3. During a task, the header shows the current operation. Expand the milestone row to see the model's intended route. A milestone represents intent. A successful tool receipt represents an observation by the executor. Neither alone proves the overall goal.
+4. A question calls for a new answer. A permission prompt concerns one specific operation. Check the target before allowing it. Refusal ends that request. An answer to a closed prompt grants nothing.
+5. The square interrupts work. The microphone toggle ends the listening process launched by this bar. To pause, type “pause”. To resume, choose Carry on. Resumption is another request in the warm conversation, so Highdive must inspect the current window again.
+
+## Who decides what
+
+| Stage | Runtime behavior | Implementation |
+|---|---|---|
+| Route | Local stop and pause bypass the provider. The daemon admits one foreground task plus one waiter. A further request is refused. | `crates/cli/src/router.rs`, `crates/core/src/control.rs` |
+| Prepare | Recheck the engine session, consent and spending rules. Discard old pointer, element, window and image state. | `agent/src/live.rs`, `serve.rs`, `run.rs` |
+| Observe | Codex attempts a focused frame at the start. Keyed engines begin with the request and can request a screenshot, window inventory or element map. | `codex.rs`, `agent.rs`, `engine/keyed.rs` |
+| Plan | The shared instructions request two to six short milestones for complex tasks. The optional plan tool has no desktop effect. | `codex.rs`, `tools.rs`, `ui/Bar.qml` |
+| Execute | Assemble streamed arguments by call index. Reject duplicate IDs. Execute complete calls in order. A failure, terminal call or window transition prevents further actions from that batch. | `stream.rs`, `run.rs` |
+| Check | Inspect tool results, compare frames or read back text where possible. After actions, the provider normally gets an updated picture. The bar shows checking or recovery without echoing raw results. | `run.rs`, `agent.rs`, `control.rs` |
+| Finish | Ask a specific question, return a result or pause at the budget. A failed tracked effect blocks a success claim until another tracked effect succeeds. | `run.rs`, `agent.rs`, `codex.rs` |
+
+Paths in the table are relative to the repository, `crates/` or `crates/agent/src/`.
+
+## If a task stalls
+
+| Symptom | Check |
+|---|---|
+| No bar | Run `./run` in the desktop session. Qt requires X11 or XWayland. Keep the two binaries together. |
+| No model response | Open Settings. Verify consent, provider login or key, model support and the API cap. Run `./run models` only if you intend to contact that destination. |
+| No screen | Focus an ordinary opaque window. On GNOME Wayland check the Shell extension and screen permission. A focus change, missing geometry or unsupported surface can invalidate the frame. |
+| Voice process exits | Try `./run listen` for terminal diagnostics. This starts real listening if the device and model are available. For typed requests, no voice model is needed. |
+| Unclear action order | Use `./run ask "Describe the focused window without changing anything"` with the daemon running. The terminal prints tool calls and results. These can contain private text. |
+
+## Limits
+
+- The task plan is model-authored and optional. A provider may skip it. The code enforces order and gates. It cannot prove that a valid action matches a person's intent. A changed image can be inconclusive. The failure guard tracks recent modifying calls and does not independently verify every milestone.
+- Batches are limited to eight calls. The default budget is 40 model rounds for keyed engines and 40 tool calls for Codex. A plan update consumes budget. Stop cancels queued work. A completed external effect cannot be undone by Stop.
+- A warm conversation retains text and tool receipts. Keyed requests discard prior images when beginning another request. Codex maintains its own thread. The remote service's retention is outside this code.
+- Native X11 supports one monitor on this route. Frames keep desktop dimensions and mask unrelated areas. X11 geometry filtering cannot identify every secret in a focused app. Keep sensitive windows and fields out of the task. The GNOME portal and extension have separate capture logic.
+- Local tests exercise scripted decisions and real fixture windows. Live-provider accuracy, hardware microphone quality and the full desktop compatibility matrix require separate evaluation.
+
+## Reproduce the desktop smoke test
+
+Build both binaries with `./run --version`. The test needs Xvfb, xauth, Python 3 and Tk. Pass the built CLI path as the last argument. Use a free display number in place of 207. Xvfb must be a dedicated server because the test moves and clicks the pointer.
+
+```bash
+xvfb-run -n 207 env -u WAYLAND_DISPLAY HIGHDIVE_TEST_XVFB=1 \
+  python3 -I crates/agent/tests/fixtures/provider_smoke.py /path/to/debug/highdive
+```
+
+The script starts a loopback HTTP server, uses temporary settings with no provider key, opens a single disposable button, and drives the real launcher, control socket, model adapter and X11 executor. It checks for exactly one activation and verifies that the next request excludes old screenshots. It then tests an out-of-bounds click followed by a false success claim, and Stop during an intentionally stalled stream. The fixture never needs a cloud account or an audio device.
+
+## Diagnosing a slow task
+
+After a release upgrade, finish any active work and run `highdive-start --restart` once. This explicitly ends the old release daemon and its session. Normal `highdive-start` reuses a running session. The restart option uses Linux process handles and Python 3 to verify the release executable behind the user's control socket.
+
+Run `highdive-start --timing` during or after a task. The daemon keeps the latest 64 milestones for the current or most recent agent request. Each entry has milliseconds since dispatch, a round number and a fixed event name. The launcher also writes those milestones to `$XDG_STATE_HOME/highdive/launcher.log` (normally `~/.local/state/highdive/launcher.log`). Task numbering restarts with each daemon. Speech timing is separate.
+
+| Interval | How to interpret it |
+|---|---|
+| prepare to send | Building provider input, including picture encoding if present |
+| send to first_data | HTTP setup, upload, network and provider processing up to the first nonempty event. This can include protocol metadata. |
+| first_data to stream_end | Remaining response stream. A validated tool may already be running. |
+| tool to tool_ok or tool_error | Local call, including approvals, verification or capture within the call |
+| verify | Comparing screen changes or reading back a typed value |
+| capture | Obtaining a fresh view. After a modifying call this can fall between tool completion and the next round. |
+
+Times can overlap. Use the event order and avoid adding overlapping intervals. Codex uses a separate app-server connection, so it only has local milestones and model boundaries. The HTTP transport for keyed providers allows 15 seconds to connect, 60 seconds per read and 120 seconds total per request. These are failure limits. A timeout does not retry the desktop action. Check the current screen before resuming.

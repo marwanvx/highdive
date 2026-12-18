@@ -27,7 +27,10 @@ fn show(event: &TaskEvent) {
         TaskEvent::Call { text } | TaskEvent::Risky { text } => println!("> {}", plain(text)),
         TaskEvent::Result { ok: true, text } => println!("  {}", plain(text)),
         TaskEvent::Result { ok: false, text } => println!("  failed: {}", plain(text)),
-        TaskEvent::Approve { .. } | TaskEvent::Annotate { .. } | TaskEvent::End(_) => {}
+        TaskEvent::Progress { .. }
+        | TaskEvent::Approve { .. }
+        | TaskEvent::Annotate { .. }
+        | TaskEvent::End(_) => {}
     }
 }
 

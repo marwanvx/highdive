@@ -119,12 +119,7 @@ Build with `qt6-base-dev qt6-declarative-dev`. For the desktop install
 (the tests also need `libglib2.0-bin gsettings-desktop-schemas`, which the text size and contrast checks read)
 and XWayland. Windows builds a stub and requires no Qt installation.
 
-After `cargo build`, start `target/debug/highdive daemon`, then
-`target/debug/highdive-ui` in the same session. Run
-`HIGHDIVE_MOONSHINE_EN=tiny target/debug/highdive debug voice-commands crates/voice/tests/fixtures/en1.wav`
-for a replay with no scroll. The bar uses Qt's xcb backend with an override-redirect,
-input-transparent window. GNOME controls fullscreen and system layers. The Shell
-extension in jarvis-ui will handle native placement.
+Run `./run` in a checkout or launch the installed `highdive` executable. The default launcher starts the daemon and the sibling Qt executable, or routes to a running session. To supervise each process separately, run `highdive daemon` and then `highdive-ui`. The always-visible bar uses Qt xcb with a non-focusable override-redirect window. The separate text editor can take focus. The microphone button starts a local `highdive listen --bar` process whose lifetime is tied to a pipe held by the bar. See [task order and status transitions](WORKFLOW.md).
 
 Stopping. `{"command":"stop"}` and `{"command":"pause"}` reach the daemon's `Supervisor` (core, one handle shared with the agent's tools) and
 interrupt the speech worker, so they never wait for the worker, the engine or the bar; the reply is `{"acting":true}` when a task was running and
@@ -175,7 +170,7 @@ requests. `highdive ask <request>` sends one request over the control socket, pr
 works, asks `Allow ...? [y/N]` in the terminal when the policy needs the user, reads the answer to an `ask_user` question from stdin and
 prints the summary; its exit code says whether the task succeeded. The voice commands process sends every final that is not a reflex
 (stop, cancel and pause go to the supervisor instead, see Stop controls; scroll is the one local control left) to the same path; with no terminal it leaves a confirmation to the bar and to the user's voice (see Confirmation on the bar), and a question stays on the bar. The daemon also
-broadcasts a `{"event":"status","state":"working|done|failed|question","text":...}` line to subscribers, which the bar shows as its status
+broadcasts a `{"event":"status","state":"working|checking|recovering|queued|unqueued|paused|stopped|done|failed|question","text":...}` line to subscribers, which the bar shows as its status
 line (current action while working, then the summary or question for 8 s).
 
 The portal desktop takes the first monitor only (`PortalDesktop::start`), and was written against the reference code paths but not
@@ -210,7 +205,7 @@ answers) is that answer; with no open prompt the same words are an ordinary requ
 client: hands-free (no talk key) drops a spoken yes before it is sent, because any voice the microphone catches would otherwise allow a risky action.
 
 **Text box.** The bar's `Type` button (first of the buttons beside the bar, shown whenever the bar is up) opens `BarInput.qml`, the only bar window that takes the keyboard
-(a frameless managed window with a `TextInput`, up to 1000 characters; Enter sends, Escape or losing focus closes it; the bar stays up while it is open) and calls `Status.submit`,
+(a frameless managed window with a `TextInput`, up to 1000 characters; Enter or the arrow sends, Escape clears the draft and losing focus hides it; the bar stays up while it is open) and calls `Status.submit`,
 which sends `{"command":"say","text":"..."}` on a connection of its own, on a thread so a slow daemon cannot freeze the bar. The daemon routes typed text as it routes a
 spoken utterance (`VoiceBus::route`): stop, cancel and pause halt (reply `{"acting":bool}`), a whole-text yes or no answers the prompt that is open (`{"answered":bool}`), blank text is
 refused, anything else is a request like `ask` (same worker, same engine session, so a typed request continues the spoken conversation) whose `TaskEvent` lines end with `end`.
@@ -227,7 +222,7 @@ the exact action and context), so the bar can only say yes to what was previewed
 
 ## Settings page
 
-`highdive settings`, the bar's Settings button or `{"command":"open","page":"settings"}` (the daemon tells every subscribed bar window, `{"event":"open","page":"settings"}`; the reply is `{"opened":true}`, or `false` when no bar listens, which is exit 1 of the CLI and 2 when there is no daemon) open `SettingsPage.qml`, a window of its own (the bar is hidden when idle,
+`highdive settings`, the bar's Settings button or `{"command":"open","page":"settings"}` (the daemon tells every subscribed bar window, `{"event":"open","page":"settings"}`; the reply is `{"opened":true}`, or `false` when no bar listens, which is exit 1 of the CLI and 2 when there is no daemon) open `SettingsPage.qml`, a window of its own (the bar stays visible when idle,
 and a window under a hidden window never shows; closing it hides it, so the app does not end with the last window). The `Preferences` object (`crates/ui/src/settings.rs`) reads and writes through the core, never the file:
 `settings_json` gives every key of config.toml plus the engine's speed tiers and the subtitle palette, and `change_settings` takes `{"key": "value"}` pairs, types each value by the setting it names, checks the whole result
 as a config (unknown keys, wrong types, bad values and unreadable subtitle pairs write nothing) and saves in place with `toml_edit`, so the comments and layout of the user's file survive. A choice is saved the moment it is made. Pills, fields and buttons
@@ -606,13 +601,8 @@ The first Codex turn includes image availability, a fixed reason on failure and 
 
 - `Transform::from_portal` maps a stream's logical rectangle and rotation to pixels. Portal
   metadata describes the monitor, never the focused window.
-- `X11::capture_for_model` checks the scene on both sides of the root read. On a managed desktop
-  `filter::x11::snapshot` checks keyboard focus against `_NET_ACTIVE_WINDOW`, clips frame extents to
-  actual ancestors and masks higher clients in `_NET_CLIENT_LIST_STACKING`. Tree stacking also covers
-  override-redirect windows and bare X servers. Shaped, 32-bit or unmapped focus windows are refused.
-  Managed windows and clients with a PID require a matching AT-SPI window. Bare clients without a PID
-  get geometry masks only. XWayland cannot see Wayland surfaces.
-- `filter::accessibility::add_masks` asks AT-SPI for password and notification extents and fails
+- On native X11, `X11Desktop::grab` checks `X11::model_scene` before and after the root read. `filter::x11::snapshot` clips to focus ancestors and masks higher siblings, including override-redirect windows. Focused clients with shaped, 32-bit or unmapped ancestors may be refused. Root dimensions preserve pointer coordinates. Only focused pixels are copied to the black canvas. Coverage changes permit two retries with the same focus. The X11 path uses geometry masks and does not apply the GNOME accessibility password masks.
+- `filter::accessibility::protect` asks AT-SPI for password and notification extents and fails
   on a lost bus, a foreign sender, an unexpected role or a full result page.
 - `filter::gnome::Shell::snapshot` builds the GNOME Wayland `Scene` from our Shell extension
   (`gnome-extension/`): the focused window's frame rect, the buffer rects of windows stacked above it

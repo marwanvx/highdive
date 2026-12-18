@@ -11,6 +11,7 @@ fn main() -> std::io::Result<()> {
     // GNOME's native Wayland toplevels can take focus even with Qt's no-focus hint.
     if env::var_os("QT_QPA_PLATFORM").as_deref() != Some("xcb".as_ref()) {
         return Err(Command::new(env::current_exe()?)
+            .args(env::args_os().skip(1))
             .env("QT_QPA_PLATFORM", "xcb")
             .exec());
     }
@@ -24,7 +25,7 @@ fn main() -> std::io::Result<()> {
             }
         })
         .release();
-    for file in ["Bar", "Overlay", "SettingsPage"] {
+    for file in ["Bar", "Overlay"] {
         engine.pin_mut().load(&QUrl::from(
             format!("qrc:/qt/qml/Highdive/{file}.qml").as_str(),
         ));

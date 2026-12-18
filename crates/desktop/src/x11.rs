@@ -193,6 +193,15 @@ impl X11 {
         Err(Error::other("window nested too deep"))
     }
 
+    /// Native X11 focus and occlusion at the model boundary.
+    pub fn model_scene(&self, generation: u64) -> io::Result<crate::capture::filter::Scene> {
+        use crate::capture::filter::x11::{clip_masks, snapshot};
+        let mut scene = snapshot(&self.conn, generation, self.own_windows()?)?;
+        clip_masks(scene.focused, &mut scene.overlays);
+        clip_masks(scene.focused, &mut scene.occluders);
+        Ok(scene)
+    }
+
     /// Mapped windows, bottom to top, for the element map.
     pub fn toplevels(&self) -> io::Result<Vec<crate::elements::Toplevel>> {
         crate::capture::filter::x11::toplevels(&self.conn, self.root)

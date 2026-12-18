@@ -102,6 +102,30 @@ impl Ui {
 
     /// The same with more environment for the bar, and a desktop panel 32 px high at the top.
     fn start_with(config: &str, env: &[(&str, &str)]) -> Self {
+        Self::start_binary(config, env, ui_binary())
+    }
+
+    fn start_binary(config: &str, env: &[(&str, &str)], binary: PathBuf) -> Self {
+        Self::launch(config, env, binary, None)
+    }
+
+    fn with_appearance(language: &str, scale: &str, contrast: &str) -> Self {
+        Self::launch(
+            &format!("language = '{language}'\n"),
+            &[("GSETTINGS_BACKEND", "keyfile")],
+            ui_binary(),
+            Some(&format!(
+                "[org/gnome/desktop/interface]\ntext-scaling-factor={scale}\n\n[org/gnome/desktop/a11y/interface]\nhigh-contrast={contrast}\n"
+            )),
+        )
+    }
+
+    fn launch(
+        config: &str,
+        env: &[(&str, &str)],
+        binary: PathBuf,
+        appearance: Option<&str>,
+    ) -> Self {
         let screen = lock_screen();
         assert_eq!(
             std::env::var("HIGHDIVE_TEST_XVFB").as_deref(),
@@ -115,8 +139,14 @@ impl Ui {
         let home = tempfile::tempdir().unwrap();
         std::fs::create_dir(home.path().join("highdive")).unwrap();
         std::fs::write(home.path().join("highdive/config.toml"), config).unwrap();
+        // The bar reads GSettings during startup, before we get its subscriptions.
+        if let Some(settings) = appearance {
+            let dir = home.path().join("glib-2.0/settings");
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("keyfile"), settings).unwrap();
+        }
         set_work_area(PANEL);
-        let mut child = Command::new(ui_binary())
+        let mut child = Command::new(binary)
             .envs(env.iter().copied())
             .env("XDG_RUNTIME_DIR", runtime.path())
             .env("XDG_CONFIG_HOME", home.path())
@@ -528,7 +558,9 @@ fn the_text_box_takes_typed_requests_and_escape_closes_it_without_sending() {
     let g = geometry(&c, input);
     click(&c, root, g.0 + 100, g.1 + 20);
     type_keys(&c, &text_keys("stop"));
-    type_keys(&c, &[RETURN]);
+    pause(400);
+    let g = geometry(&c, input);
+    click(&c, root, g.0 + g.2 as i16 - 24, g.1 + 24);
     assert_eq!(said(&mut ui), r#"{"command":"say","text":"stop"}"#);
 
     // Escape closes the box and sends nothing.
@@ -546,6 +578,32 @@ fn the_text_box_takes_typed_requests_and_escape_closes_it_without_sending() {
 }
 
 const TAB: u32 = 0xff09;
+
+#[test]
+#[ignore = "opens windows, run only inside a dedicated xvfb-run"]
+fn clicking_the_gear_reopens_settings_without_losing_the_bar() {
+    let mut ui = Ui::start("language = 'en'\n");
+    let (c, root, _, _) = connect();
+    let bar = until("the bar", || window(&c, root, "Highdive"));
+    pause(500);
+    for _ in 0..3 {
+        let g = geometry(&c, bar);
+        click(&c, root, g.0 + g.2 as i16 - 104, g.1 + 24);
+        let page = until("gear opens settings", || {
+            window(&c, root, "Highdive settings")
+        });
+        assert_eq!(window(&c, root, "Highdive"), Some(bar));
+        let g = geometry(&c, page);
+        click(&c, root, g.0 + 20, g.1 + 40);
+        type_keys(&c, &[ESCAPE]);
+        until("close settings", || {
+            window(&c, root, "Highdive settings")
+                .is_none()
+                .then_some(())
+        });
+        assert!(ui.child.try_wait().unwrap().is_none());
+    }
+}
 
 /// Open the settings page the way `highdive settings` does and focus it: with no window manager the
 /// pointer decides who gets keys.
@@ -568,9 +626,20 @@ fn the_settings_page_saves_choices_by_keyboard_keeps_comments_and_refuses_unread
     );
     let (c, root, w, h) = connect();
     let page = open_settings(&mut ui, &c, root);
-    // Tab walks the page in order (engine 5, the model field, speed 2, sharing 2, then pointer speed:
-    // instant, fast, normal, slow); Space picks the one that has the focus.
-    for _ in 0..14 {
+    // Tab walks the page in order. AI: provider 1-5, sharing 6-7, model 8, speed 9-10. Voice: talking
+    // 11-12, language 13-15, recognition 16-19, spoken replies 20-21. Control: approvals 22-23, teach me
+    // 24-25, pointer speed 26-29 (instant, fast, normal, slow), cap 30. Appearance: text colours 31-40,
+    // backgrounds 41-50, Smaller 51, Bigger 52. Space or Enter picks the one that has the focus.
+    for _ in 0..23 {
+        type_keys(&c, &[TAB]);
+    }
+    type_keys(&c, &[RETURN]);
+    until("full access in config.toml", || {
+        ui.config_text()
+            .contains(r#"approvals = "never""#)
+            .then_some(())
+    });
+    for _ in 23..29 {
         type_keys(&c, &[TAB]);
     }
     type_keys(&c, &text_keys(" "));
@@ -593,22 +662,8 @@ fn the_settings_page_saves_choices_by_keyboard_keeps_comments_and_refuses_unread
         "chosen pills are drawn selected"
     );
 
-    // Approvals follow Teach me. Pick Full access with the keyboard.
-    for _ in 14..27 {
-        type_keys(&c, &[TAB]);
-    }
-    type_keys(&c, &[RETURN]);
-    until("full access in config.toml", || {
-        ui.config_text()
-            .contains(r#"approvals = "never""#)
-            .then_some(())
-    });
-    let saved = ui.config_text();
-
     // Background white under white text cannot be read: refused, nothing is written, the page says why.
-    // (pointer 14, talking 15-16, language 17-19, model 20-23, teach 24-25, approvals 26-27, cap 28, colours 29-38,
-    // then backgrounds from 39: white is the first.)
-    for _ in 27..39 {
+    for _ in 29..41 {
         type_keys(&c, &[TAB]);
     }
     type_keys(&c, &text_keys(" "));
@@ -657,7 +712,7 @@ fn an_api_key_never_reaches_config_toml_even_when_the_keyring_is_missing() {
     let (c, root, w, h) = connect();
     let page = open_settings(&mut ui, &c, root);
     let before = ui.config_text();
-    // Engine pills 1-5, then the key field (6) and Save (7).
+    // Provider pills 1-5, then the key field (6) and Save (7).
     for _ in 0..6 {
         type_keys(&c, &[TAB]);
     }
@@ -680,8 +735,9 @@ fn the_model_id_of_a_key_engine_is_saved_from_its_field_and_a_key_is_not_written
     let mut ui = Ui::start("engine = 'compatible'\n");
     let (c, root, _, _) = connect();
     open_settings(&mut ui, &c, root);
-    // Engine pills 1-5, key field 6, Save 7, then the model id field; Tab out of it saves.
-    for _ in 0..8 {
+    // Provider pills 1-5, endpoint 6, key field 7, Save 8, sharing 9-10, then the model field; Tab out
+    // of it saves.
+    for _ in 0..11 {
         type_keys(&c, &[TAB]);
     }
     type_keys(&c, &text_keys("google/gemini-2.5-flash"));
@@ -758,12 +814,20 @@ fn asked(ui: &mut Ui, reply: &str) -> String {
 
 /// How many pixels of this colour the bar window shows inside the given area (relative to its corner).
 fn painted(c: &RustConnection, bar: Window, area: (i16, i16, u16, u16), rgb: [u8; 3]) -> usize {
-    let g = geometry(c, bar);
-    let image = c
-        .get_image(ImageFormat::Z_PIXMAP, bar, 0, 0, g.2, g.3, !0)
-        .unwrap()
-        .reply()
-        .unwrap();
+    // Qt can resize the animated pill between GetGeometry and GetImage.
+    // Retry only when the old bounds are no longer valid.
+    let (g, image) = until("stable image bounds", || {
+        let g = geometry(c, bar);
+        match c
+            .get_image(ImageFormat::Z_PIXMAP, bar, 0, 0, g.2, g.3, !0)
+            .unwrap()
+            .reply()
+        {
+            Ok(image) => Some((g, image)),
+            Err(_) if geometry(c, bar) != g => None,
+            Err(e) => panic!("read bar pixels: {e}"),
+        }
+    });
     let bgr: Vec<u8> = image
         .data
         .as_chunks::<4>()
@@ -801,10 +865,10 @@ fn the_bar_follows_voice_agent_and_reply_state_by_state() {
     let (c, root, _, _) = connect();
     ui.send(&VoiceEvent::Listening);
     let bar = until("idle bar", || window(&c, root, "Highdive"));
-    // Idle is a round pill of about 232 x 40, below the panel and centred on the work area.
+    // Idle is a round pill of about 320 x 50, below the panel and centred on the work area.
     pause(500);
     let g = geometry(&c, bar);
-    assert_eq!((g.2, g.3), (232, 40), "idle pill");
+    assert_eq!((g.2, g.3), (320, 50), "idle pill");
     assert!(
         g.1 >= PANEL as i16 + 8,
         "the bar sits below the panel, not on it: y = {}",
@@ -842,6 +906,33 @@ fn the_bar_follows_voice_agent_and_reply_state_by_state() {
         text: "open settings".into(),
         done: false,
     });
+
+    // Stop remains visible past the silence timeout for a slow first response.
+    pause(5200);
+    let g = geometry(&c, bar);
+    assert!(painted(&c, bar, (g.2 as i16 - 40, 0, 40, 40), TEXT) > 300);
+    ui.send(&VoiceEvent::Status {
+        state: "working".into(),
+        text: r#"plan {"steps":["Find settings","Open settings"],"current":1}"#.into(),
+    });
+    until("plan segments", || {
+        (painted(&c, bar, (0, 80, 380, 40), TEAL) > 180).then_some(())
+    });
+
+    // The local check, capture and provider wait all preserve Stop and the plan.
+    for state in ["checking", "capturing", "model"] {
+        ui.send(&VoiceEvent::Status {
+            state: state.into(),
+            text: String::new(),
+        });
+        pause(300);
+        until("Stop and plan during progress", || {
+            let g = geometry(&c, bar);
+            (painted(&c, bar, (g.2 as i16 - 40, 0, 40, 40), TEXT) > 300
+                && painted(&c, bar, (0, 80, 380, 40), TEAL) > 180)
+                .then_some(())
+        });
+    }
 
     // Acting: one short line, and Stop in the place of the type button.
     ui.send(&VoiceEvent::Status {
@@ -930,21 +1021,7 @@ fn an_approval_names_the_action_ignores_clicks_at_first_and_answers_once() {
 #[test]
 #[ignore = "opens windows, run only inside a dedicated xvfb-run"]
 fn arabic_mirrors_the_pill_and_a_taller_desktop_text_size_and_high_contrast_are_followed() {
-    let home_settings = |scale: &str, contrast: &str| {
-        format!(
-            "[org/gnome/desktop/interface]\ntext-scaling-factor={scale}\n\n[org/gnome/desktop/a11y/interface]\nhigh-contrast={contrast}\n"
-        )
-    };
-    let start = |language: &str, scale: &str, contrast: &str| {
-        let ui = Ui::start_with(
-            &format!("language = '{language}'\n"),
-            &[("GSETTINGS_BACKEND", "keyfile")],
-        );
-        let dir = ui.config.path().join("glib-2.0/settings");
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("keyfile"), home_settings(scale, contrast)).unwrap();
-        ui
-    };
+    let start = Ui::with_appearance;
     let (c, root, _, _) = connect();
 
     // English: the round button is at the right, the orb at the left.
@@ -1149,6 +1226,32 @@ fn every_state_of_the_bar_in_english_and_arabic_is_drawn_below_the_panel() {
         pause(500);
         shot("04-thinking");
 
+        let steps = if lang == "ar" {
+            ["افتح ديسكورد", "ابحث عن المحادثة", "راجع الرسالة"]
+        } else {
+            [
+                "Open Discord",
+                "Find the conversation",
+                "Review the message",
+            ]
+        };
+        let plan = serde_json::json!({"steps": steps, "current": 1});
+        say(&mut ui, "working", &format!("plan {plan}"));
+        pause(450);
+        shot("04-plan");
+        let g = geometry(&c, bar);
+        let toggle = || click(&c, root, g.0 + g.2 as i16 / 2, g.1 + g.3 as i16 - 24);
+        toggle();
+        until("the expanded plan", || {
+            (geometry(&c, bar).3 > g.3 + 40).then_some(())
+        });
+        pause(400);
+        shot("04-route");
+        toggle();
+        until("the compact plan", || {
+            (geometry(&c, bar).3 == g.3).then_some(())
+        });
+
         say(&mut ui, "working", r#"open_app {"name":"Discord"}"#);
         ui.send(&VoiceEvent::Annotate {
             shapes: vec![
@@ -1168,6 +1271,9 @@ fn every_state_of_the_bar_in_english_and_arabic_is_drawn_below_the_panel() {
         });
         pause(900);
         shot("05-acting");
+        say(&mut ui, "checking", "");
+        pause(450);
+        shot("05-checking");
         let marker = until("the marker", || window(&c, root, "Highdive overlay"));
         let m = geometry(&c, marker);
         shoot(
@@ -1227,14 +1333,7 @@ fn every_state_of_the_bar_in_english_and_arabic_is_drawn_below_the_panel() {
     }
 
     // Bigger text and high contrast, as GNOME's settings say.
-    let mut ui = Ui::start_with("language = 'en'\n", &[("GSETTINGS_BACKEND", "keyfile")]);
-    let dir = ui.config.path().join("glib-2.0/settings");
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(
-        dir.join("keyfile"),
-        "[org/gnome/desktop/interface]\ntext-scaling-factor=1.5\n\n[org/gnome/desktop/a11y/interface]\nhigh-contrast=true\n",
-    )
-    .unwrap();
+    let mut ui = Ui::with_appearance("en", "1.5", "true");
     ui.send(&VoiceEvent::Listening);
     ui.send(&VoiceEvent::Push { down: true });
     let bar = until("the bar", || window(&c, root, "Highdive"));
@@ -1251,4 +1350,52 @@ fn every_state_of_the_bar_in_english_and_arabic_is_drawn_below_the_panel() {
         (g.0 - 40, 0, g.2 + 80, (g.1 + g.3 as i16 + 30) as u16),
         "en/14-high-contrast-large-text-approval",
     );
+}
+
+#[test]
+#[ignore = "opens a bar with a stub voice process, only inside dedicated xvfb-run"]
+fn microphone_launch_is_explicit_and_its_private_pipe_closes_on_toggle() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let binary = dir.path().join("highdive-ui");
+    std::fs::copy(ui_binary(), &binary).unwrap();
+    let listener = dir.path().join("highdive");
+    std::fs::write(
+        &listener,
+        r#"#!/bin/sh
+[ "$*" = "listen --bar" ] || exit 1
+touch "$XDG_RUNTIME_DIR/started"
+cat >/dev/null
+touch "$XDG_RUNTIME_DIR/stopped"
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(listener, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let ui = Ui::start_binary("", &[], binary);
+    let (c, root, _, _) = connect();
+    let bar = until("the bar", || window(&c, root, "Highdive"));
+    pause(500);
+    let g = geometry(&c, bar);
+    let mark = |name| ui._runtime.path().join(name).exists();
+    assert!(!mark("started"));
+    let toggle = || click(&c, root, g.0 + g.2 as i16 - 24, g.1 + 24);
+    toggle();
+    until("start listening", || mark("started").then_some(()));
+    pause(750);
+    assert!(!mark("stopped"));
+    toggle();
+    until("end listening", || mark("stopped").then_some(()));
+}
+
+#[test]
+#[ignore = "opens windows, run only inside a dedicated xvfb-run"]
+fn disconnect_quits_the_ui_even_with_settings_open() {
+    let mut ui = Ui::start("");
+    let (c, root, _, _) = connect();
+    open_settings(&mut ui, &c, root);
+    ui.subscribers.clear();
+    let status = until("the UI to exit after daemon shutdown", || {
+        ui.child.try_wait().unwrap()
+    });
+    assert!(status.success());
 }

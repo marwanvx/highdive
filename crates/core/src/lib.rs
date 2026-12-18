@@ -5,7 +5,7 @@ mod control;
 #[cfg(target_os = "linux")]
 mod daemon;
 #[cfg(target_os = "linux")]
-pub use daemon::{run, run_in, run_with_speech};
+pub use daemon::{run, run_in, run_with_bar, run_with_speech};
 #[cfg(target_os = "linux")]
 pub mod capture_stats;
 #[cfg(target_os = "linux")]

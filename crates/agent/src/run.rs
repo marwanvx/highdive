@@ -19,6 +19,7 @@ use highdive_core::{
     },
     overlay::{self, Shape},
     subtitle::{StylePatch, SubtitleStyle, palette},
+    task::Phase,
 };
 use highdive_desktop::{
     capture::filter::Rect as Bounds,
@@ -41,7 +42,9 @@ const MAX_NAME: usize = 80;
 /// How often a wait looks at the window.
 const POLL: Duration = Duration::from_millis(100);
 /// How long a wait lasts when the model gives no timeout.
-const DEFAULT_WAIT: Duration = Duration::from_secs(5);
+const DEFAULT_WAIT: Duration = Duration::from_millis(1500);
+const MAX_WAIT: Duration = Duration::from_secs(3);
+const LAUNCH_FOCUS: Duration = Duration::from_secs(3);
 
 /// Whether at least one pixel in a thousand moved by a visible amount; cursor blink and noise
 /// stay below that on a region the size of a field.
@@ -194,6 +197,7 @@ pub struct Tools<D> {
     desktop: D,
     supervisor: Supervisor,
     ended: Option<End>,
+    failed_effect: bool,
     /// The trusted prompt. Told what is about to happen, answers whether the user agrees.
     approve: Box<dyn FnMut(&Preview) -> Approval + Send>,
     last: Option<Image>,
@@ -207,6 +211,7 @@ pub struct Tools<D> {
     started: Instant,
     /// Told of every call before it runs (no result) and after it ended (with the result).
     observer: Option<Observer>,
+    progress: Option<Box<dyn Fn(Phase) + Send>>,
     /// Keeps a subtitle change in config.toml and answers with the style now in effect.
     style: StyleStore,
     /// Teach-me mode: the executor refuses every effect except looking and drawing.
@@ -232,6 +237,7 @@ impl<D: Desktop> Tools<D> {
             desktop,
             supervisor: Supervisor::default(),
             ended: None,
+            failed_effect: false,
             approve: Box::new(move |preview| Box::pin(approve(preview))),
             last: None,
             elements: Elements::default(),
@@ -239,6 +245,7 @@ impl<D: Desktop> Tools<D> {
             apps: open::app_dirs(),
             started: Instant::now(),
             observer: None,
+            progress: None,
             style: Box::new(highdive_core::change_subtitle_style),
             teach_me: false,
             approvals: highdive_core::Approvals::default(),
@@ -261,6 +268,17 @@ impl<D: Desktop> Tools<D> {
 
     pub fn set_approvals(&mut self, mode: highdive_core::Approvals) {
         self.approvals = mode;
+    }
+
+    pub(crate) fn with_progress(mut self, callback: impl Fn(Phase) + Send + 'static) -> Self {
+        self.progress = Some(Box::new(callback));
+        self
+    }
+
+    pub(crate) fn phase(&self, phase: Phase) {
+        if let Some(report) = &self.progress {
+            report(phase);
+        }
     }
 
     pub(crate) fn with_announcement(
@@ -319,6 +337,11 @@ impl<D: Desktop> Tools<D> {
         self.look().await.cloned()
     }
 
+    pub(crate) fn unresolved(&self) -> Option<&'static str> {
+        self.failed_effect
+            .then_some("The last action failed. I couldn't confirm the requested result.")
+    }
+
     pub fn has_ended(&self) -> bool {
         self.ended.is_some()
     }
@@ -326,6 +349,12 @@ impl<D: Desktop> Tools<D> {
     /// Begin a fresh user request. Handles are deliberately not reusable across turns.
     pub(crate) fn begin_request(&mut self) {
         self.window_handles.clear();
+        self.ended = None;
+        self.failed_effect = false;
+        self.started = Instant::now();
+        self.last = None;
+        self.elements = Elements::default();
+        self.pointer = None;
     }
 
     /// Set by `done` or `ask_user`; reading it clears it.
@@ -352,6 +381,7 @@ impl<D: Desktop> Tools<D> {
     }
 
     pub async fn run(&mut self, id: &str, call: Call) -> ToolResult {
+        let effect = acts(&call) && !matches!(call, Call::Move { .. });
         let seen = self.observer.is_some().then(|| describe(&call));
         if let (Some(f), Some(seen)) = (&mut self.observer, &seen) {
             f(seen, None);
@@ -360,6 +390,9 @@ impl<D: Desktop> Tools<D> {
             Ok((text, image)) => (true, text, image),
             Err(why) => (false, why, None),
         };
+        if effect {
+            self.failed_effect = !ok;
+        }
         let result = ToolResult {
             id: id.into(),
             ok,
@@ -403,6 +436,13 @@ impl<D: Desktop> Tools<D> {
                         _ = tokio::time::sleep(Duration::from_secs(1)) => {}
                     }
                 } else if !(self.approve)(&preview).await {
+                    // A refusal ends this request locally, even if the model would retry.
+                    if self.supervisor.state() == State::Running {
+                        self.ended = Some(End::Done {
+                            success: false,
+                            summary: "Action not approved. I stopped here.".into(),
+                        });
+                    }
                     return Err("the user did not approve this action".into());
                 }
                 // The approval dialog may itself have taken focus.
@@ -784,7 +824,14 @@ impl<D: Desktop> Tools<D> {
             .map_err(|e| e.to_string())?;
         self.last = None;
         self.elements.replace(vec![]);
-        let status = self.focus_launch(&target, before.as_deref()).await;
+        self.phase(Phase::LaunchFocus);
+        let status =
+            tokio::time::timeout(LAUNCH_FOCUS, self.focus_launch(&target, before.as_deref()))
+                .await
+                .unwrap_or_else(|_| {
+                    "target focus unconfirmed. Check the current view before proceeding."
+                        .to_string()
+                });
         Ok((format!("{said}. {status}"), None))
     }
 
@@ -800,8 +847,8 @@ impl<D: Desktop> Tools<D> {
         let mut requested = None;
         let mut actual = None;
         let mut activation_failed = false;
-        // A cold browser start on the i7-2600 takes seconds to map its first window.
-        for attempt in 0..=100 {
+        // Each inventory or focus query consumes the same wall-clock budget.
+        for attempt in 0.. {
             if attempt > 0 {
                 tokio::time::sleep(POLL).await;
             }
@@ -857,6 +904,7 @@ impl<D: Desktop> Tools<D> {
     }
 
     async fn look(&mut self) -> Result<&Image, String> {
+        self.phase(Phase::Capture);
         self.last = None;
         let supervisor = self.supervisor();
         tokio::select! {
@@ -911,6 +959,7 @@ impl<D: Desktop> Tools<D> {
     /// shows where the screen ended up, not a page halfway through loading.
     async fn changed_since(&mut self, before: &Option<Image>, ignore: &[Region]) -> Option<bool> {
         let before = before.as_ref()?;
+        self.phase(Phase::Verify);
         let start = Instant::now();
         let end = start + SETTLE;
         loop {
@@ -950,6 +999,7 @@ impl<D: Desktop> Tools<D> {
 
     /// Reads the field until it holds the typed text. None when it has no readable value.
     async fn read_back(&mut self, typed: &str, before: &str) -> Option<Result<(), String>> {
+        self.phase(Phase::Verify);
         let end = Instant::now() + SETTLE;
         let mut last = None;
         loop {
@@ -1261,6 +1311,10 @@ impl<D: Desktop> Tools<D> {
                 text,
                 seconds,
             } => self.annotate(shape, at, element, text, seconds).await,
+            Call::Plan { current, steps } => said(&format!(
+                "Showing step {current} of {}. This is a progress update only.",
+                steps.len()
+            )),
             Call::Screenshot {} => {
                 let image = self.look().await?.clone();
                 let text = format!(
@@ -1546,6 +1600,13 @@ impl<D: Desktop> Tools<D> {
                 .await
             }
             Call::Done { summary, success } => {
+                if success && let Some(reason) = self.unresolved() {
+                    self.ended = Some(End::Done {
+                        summary: reason.into(),
+                        success: false,
+                    });
+                    return Err(reason.into());
+                }
                 self.ended = Some(End::Done { summary, success });
                 said("done")
             }
@@ -1555,7 +1616,13 @@ impl<D: Desktop> Tools<D> {
             }
             Call::WaitForChange { region, timeout_ms } => {
                 let limit = timeout_ms.map_or(DEFAULT_WAIT, |ms| Duration::from_millis(ms.into()));
-                self.wait(region, limit).await
+                self.phase(Phase::Wait);
+                let budget = limit.min(MAX_WAIT);
+                // The inner wait returns its own timed result; the outer guard only catches a hung capture.
+                let guard = budget + Duration::from_millis(500);
+                tokio::time::timeout(guard, self.wait(region, budget)).await.unwrap_or_else(|_| {
+                    Ok((format!("no change confirmed in {} ms; no new image. Recheck before any action.",budget.as_millis()),None))
+                })
             }
             Call::ClipboardRead {} | Call::ClipboardWrite { .. } => {
                 let effect = if let Call::ClipboardWrite { text, sensitive } = call {

@@ -234,8 +234,8 @@ async fn lost_characters_and_shell_calls_never_come_back_as_success() {
         "{typed}"
     );
     assert_eq!(r.seen.responses[1]["success"], false);
-    // No done, so nothing claims success.
-    assert_eq!(r.outcome, Outcome::Said("ok".into()));
+    // A generic text reply cannot override the failed typing receipt.
+    assert!(matches!(r.outcome, Outcome::Done { success: false, .. }));
     assert_eq!(
         events(&r.desktop).len(),
         1,

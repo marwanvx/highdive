@@ -50,9 +50,9 @@ fn talk_keys(
 }
 
 /// Bind the key that opens the text box from idle. Failure is a notice, not an error: listening still
-/// works and `highdive type` does the same thing from any shortcut the desktop offers. `notify` shows it on the bar.
+/// works and `highdive type` does the same thing from any shortcut the desktop offers.
 #[cfg(target_os = "linux")]
-fn type_key(shortcut: String, notify: impl Fn(String)) {
+fn type_key(shortcut: String) {
     match highdive_desktop::hotkey::push_to_talk(
         highdive_desktop::hotkey::PortalHotkey::type_box(),
         shortcut,
@@ -69,12 +69,58 @@ fn type_key(shortcut: String, notify: impl Fn(String)) {
                 "type shortcut unavailable ({err}); `highdive type` still opens the text box"
             );
             eprintln!("highdive: {notice}");
-            notify(notice);
         }
     }
 }
 
+#[cfg(target_os = "linux")]
+fn launch() -> std::io::Result<()> {
+    use highdive_core as core;
+    use std::{io::ErrorKind, os::unix::process::CommandExt, process::Command};
+    if env::var_os("DISPLAY").is_none() {
+        return Err(std::io::Error::other(
+            "Highdive needs an X11 or XWayland display. Use highdive daemon for background operation.",
+        ));
+    }
+    let setup = if core::engine_name()? == "codex" {
+        core::codex_consent()?.is_none()
+    } else {
+        core::provider_consent()?.is_none() || core::daily_spend_cap_cents()? == 0
+    };
+    let mut bar = Command::new(env::current_exe()?.with_file_name("highdive-ui"));
+    if setup {
+        bar.arg("--setup");
+    }
+    let page = if setup {
+        core::Page::Settings
+    } else {
+        core::Page::Text
+    };
+    match core::open(page) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(bar.exec()),
+        Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::ConnectionRefused) => {
+            core::run_with_bar(
+                highdive_agent::live::live(),
+                highdive_voice::speech::reply,
+                bar,
+            )
+        }
+        Err(e) => Err(e),
+    }
+}
+
 fn main() -> ExitCode {
+    #[cfg(target_os = "linux")]
+    if env::args_os().len() == 1 {
+        return match launch() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(err) => {
+                eprintln!("highdive: {err}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     if env::args_os().skip(1).eq(["--version"]) {
         println!("highdive {}", env!("CARGO_PKG_VERSION"));
         return ExitCode::SUCCESS;
@@ -160,6 +206,23 @@ fn main() -> ExitCode {
         };
     }
     #[cfg(target_os = "linux")]
+    if args.as_slice() == ["listen"] || args.as_slice() == ["listen", "--bar"] {
+        if args.len() == 2 {
+            // A private pipe ties microphone lifetime to the bar even if Qt crashes.
+            std::thread::spawn(|| {
+                let _ = std::io::Read::read(&mut std::io::stdin(), &mut [0u8; 1]);
+                std::process::exit(0);
+            });
+        }
+        return match commands::run(None) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("highdive: {e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    #[cfg(target_os = "linux")]
     if args.len() == 1 && args[0] == "models" {
         let listed = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -230,7 +293,7 @@ fn main() -> ExitCode {
         }
         _ => {
             let linux = if cfg!(target_os = "linux") {
-                "daemon | ask <request> | stop | settings | models | type | timing | doctor | setup screen | debug scroll down|up | debug voice-commands [wav] | debug elements [--list] | "
+                "daemon | listen | ask <request> | stop | settings | models | type | timing | doctor | setup screen | debug scroll down|up | debug voice-commands [wav] | debug elements [--list] | "
             } else {
                 ""
             };

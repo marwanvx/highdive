@@ -22,6 +22,13 @@ mod ffi {
         #[qinvokable]
         fn stop(self: Pin<&mut Status>);
 
+        #[qinvokable]
+        fn microphone(self: &Status, enabled: bool) -> bool;
+
+        #[qinvokable]
+        #[cxx_name = "voiceRunning"]
+        fn voice_running(self: &Status) -> bool;
+
         /// The text box: a typed request goes the way a spoken one does, on a thread of its own.
         #[qinvokable]
         fn submit(self: Pin<&mut Status>, text: QString);
@@ -82,11 +89,6 @@ mod ffi {
         #[qsignal]
         fn opened(self: Pin<&mut Status>, page: QString);
 
-        /// The bar's Settings button: asks the daemon, which tells every window of the bar (the page is one).
-        #[qinvokable]
-        #[cxx_name = "openPage"]
-        fn open_page(self: Pin<&mut Status>, page: QString);
-
         #[qsignal]
         fn disconnected(self: Pin<&mut Status>);
     }
@@ -95,7 +97,9 @@ mod ffi {
 }
 
 #[derive(Default)]
-pub struct StatusRust;
+pub struct StatusRust {
+    voice: std::sync::Mutex<Option<std::process::Child>>,
+}
 
 /// The work area the desktop publishes on the root window (`_NET_WORKAREA` of the current desktop): the
 /// screen without the panel and the dock. A bar placed inside it never covers either.
@@ -124,6 +128,43 @@ fn work_area() -> Option<(i32, i32, i32, i32)> {
 }
 
 impl ffi::Status {
+    fn voice_running(&self) -> bool {
+        let mut slot = self.voice.lock().unwrap();
+        if slot
+            .as_mut()
+            .is_some_and(|p| matches!(p.try_wait(), Ok(None)))
+        {
+            return true;
+        }
+        *slot = None;
+        false
+    }
+
+    fn microphone(&self, enabled: bool) -> bool {
+        use std::process::{Command, Stdio};
+        let mut slot = self.voice.lock().unwrap();
+        if !enabled {
+            if let Some(mut child) = slot.take() {
+                drop(child.stdin.take());
+                std::thread::spawn(move || {
+                    let _ = child.wait();
+                });
+            }
+            return false;
+        }
+        if slot.is_none() {
+            *slot = std::env::current_exe()
+                .and_then(|exe| {
+                    Command::new(exe.with_file_name("highdive"))
+                        .args(["listen", "--bar"])
+                        .stdin(Stdio::piped())
+                        .spawn()
+                })
+                .ok();
+        }
+        slot.is_some()
+    }
+
     fn answer(self: std::pin::Pin<&mut Self>, id: u64, yes: bool) {
         std::thread::spawn(move || match highdive_core::answer(id, yes) {
             Ok(true) => {}
@@ -134,23 +175,17 @@ impl ffi::Status {
 
     fn submit(self: std::pin::Pin<&mut Self>, text: ffi::QString) {
         let text = text.to_string();
+        let gui = self.qt_thread();
         std::thread::spawn(move || {
-            // The bar's own subscription shows what the agent does; only a failure is reported here.
-            if let Err(err) = highdive_core::say(&text) {
-                eprintln!("say: {err}");
+            // Normal task outcomes already arrive on the subscription.
+            if highdive_core::say(&text).is_err() {
+                let _ = gui.queue(|status| {
+                    status.status(
+                        "Could not reach Highdive. Check the daemon and try again.".into(),
+                        "failed".into(),
+                    )
+                });
             }
-        });
-    }
-
-    fn open_page(self: std::pin::Pin<&mut Self>, page: ffi::QString) {
-        let page = match page.to_string().as_str() {
-            "settings" => highdive_core::Page::Settings,
-            _ => highdive_core::Page::Text,
-        };
-        std::thread::spawn(move || match highdive_core::open(page) {
-            Ok(true) => {}
-            Ok(false) => eprintln!("open: no bar is listening"),
-            Err(err) => eprintln!("open: {err}"),
         });
     }
 
@@ -165,7 +200,7 @@ impl ffi::Status {
     fn subscribe(self: std::pin::Pin<&mut Self>, bar: bool) {
         let gui = self.qt_thread();
         std::thread::spawn(move || {
-            // The style is read again at every status line, so a change by the agent shows on its next reply.
+            // The style is read again at request boundaries, so a change by the agent shows on its next reply.
             let show_style = |gui: &cxx_qt::CxxQtThread<ffi::Status>| {
                 if let Ok(s) = highdive_core::subtitle_style() {
                     let _ = gui.queue(move |status| {
@@ -204,10 +239,10 @@ impl ffi::Status {
             }
             if let Err(err) = highdive_core::subscribe(|event| {
                 if bar
-                    && matches!(
+                    && (matches!(
                         event,
-                        VoiceEvent::Status { .. } | VoiceEvent::Push { down: true }
-                    )
+                        VoiceEvent::Heard { .. } | VoiceEvent::Push { down: true }
+                    ) || matches!(&event, VoiceEvent::Status { state, .. } if matches!(state.as_str(), "done" | "failed" | "stopped")))
                 {
                     show_style(&gui);
                     show_appearance(&gui);

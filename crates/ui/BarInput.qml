@@ -10,6 +10,8 @@ Window {
     property color accent: "#46d4c4"
     property string placeholder: qsTr("Type a request…")
     property string accessibleName: qsTr("Type a request")
+    property bool reduced: false
+    property string sendLabel: qsTr("Send")
     property bool rtl: false
     property real unit: 1
     property bool contrast: false
@@ -19,11 +21,10 @@ Window {
     title: "Highdive input"
     flags: Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
     color: "transparent"
-    height: Math.round(44 * unit)
+    height: Math.round(50 * unit)
 
     onVisibleChanged: {
         if (visible) {
-            field.text = ""
             requestActivate()
             field.forceActiveFocus()
         }
@@ -32,8 +33,9 @@ Window {
 
     function send() {
         const text = field.text.trim()
-        if (text !== "") submitted(text)
-        else dismissed()
+        if (!text || field.inputMethodComposing) return
+        field.clear()
+        submitted(text)
     }
 
     Rectangle {
@@ -45,13 +47,27 @@ Window {
         LayoutMirroring.enabled: box.rtl
         LayoutMirroring.childrenInherit: true
 
+        BarButton {
+            anchors.right: parent.right
+            anchors.rightMargin: 8 * box.unit
+            anchors.verticalCenter: parent.verticalCenter
+            glyph: "send"
+            strong: true
+            ready: field.text.trim().length > 0 && !field.inputMethodComposing
+            tone: box.accent
+            reduced: box.reduced
+            unit: box.unit
+            Accessible.name: box.sendLabel
+            onClicked: box.send()
+        }
+
         TextInput {
             id: field
             anchors {
                 left: parent.left
                 leftMargin: Math.round(20 * box.unit)
                 right: parent.right
-                rightMargin: Math.round(20 * box.unit)
+                rightMargin: Math.round(54 * box.unit)
                 verticalCenter: parent.verticalCenter
             }
             // Short enough for one control-socket line with room to spare.
@@ -66,7 +82,7 @@ Window {
             Accessible.name: box.accessibleName
             Keys.onReturnPressed: box.send()
             Keys.onEnterPressed: box.send()
-            Keys.onEscapePressed: box.dismissed()
+            Keys.onEscapePressed: { field.clear(); box.dismissed() }
 
             Text {
                 // Hidden once a letter is typed, and while an input method is composing one.

@@ -24,17 +24,45 @@ pub(crate) fn runtime_dir() -> io::Result<PathBuf> {
 /// Runs the daemon in `$XDG_RUNTIME_DIR/highdive`. `worker` runs on its own thread and takes the
 /// agent tasks that arrive on the control socket.
 pub fn run(worker: impl FnOnce(Jobs) + Send + 'static) -> io::Result<()> {
-    start(&runtime_dir()?, worker, None)
+    start(&runtime_dir()?, worker, None, None)
 }
 
 pub type Speak = fn(&str, &dyn Fn() -> bool, &dyn Fn());
 
 pub fn run_with_speech(worker: impl FnOnce(Jobs) + Send + 'static, speak: Speak) -> io::Result<()> {
-    start(&runtime_dir()?, worker, Some(speak))
+    start(&runtime_dir()?, worker, Some(speak), None)
+}
+
+/// Desktop launcher owns both processes. Bind before spawning the subscriber.
+pub fn run_with_bar(
+    worker: impl FnOnce(Jobs) + Send + 'static,
+    speak: Speak,
+    bar: std::process::Command,
+) -> io::Result<()> {
+    start(&runtime_dir()?, worker, Some(speak), Some(bar))
+}
+
+async fn bar_exit(bar: Option<std::process::Command>) -> io::Result<()> {
+    let Some(mut command) = bar else {
+        return std::future::pending().await;
+    };
+    let mut child = command.spawn()?;
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return if status.success() {
+                Ok(())
+            } else {
+                Err(io::Error::other(format!(
+                    "highdive-ui exited with {status}"
+                )))
+            };
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    }
 }
 
 pub fn run_in(dir: &Path, worker: impl FnOnce(Jobs) + Send + 'static) -> io::Result<()> {
-    start(dir, worker, None)
+    start(dir, worker, None, None)
 }
 
 #[tokio::main(flavor = "current_thread")]
@@ -42,6 +70,7 @@ async fn start(
     dir: &Path,
     worker: impl FnOnce(Jobs) + Send + 'static,
     speech: Option<Speak>,
+    bar: Option<std::process::Command>,
 ) -> io::Result<()> {
     let mut terminate = signal(SignalKind::terminate())?;
     let mut interrupt = signal(SignalKind::interrupt())?;
@@ -67,6 +96,7 @@ async fn start(
         .spawn(move || worker(jobs_for_worker))?;
     eprintln!("highdive ready");
     let result = tokio::select! {
+        result = bar_exit(bar) => result,
         _ = terminate.recv() => Ok(()),
         _ = interrupt.recv() => Ok(()),
         result = crate::control::serve(listener, jobs, supervisor,speech) => result,
