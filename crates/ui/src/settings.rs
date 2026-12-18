@@ -35,6 +35,16 @@ mod ffi {
         #[cxx_name = "checkKey"]
         fn check_key(self: Pin<&mut Preferences>, provider: QString);
 
+        /// The models the chosen engine offers, asked of `highdive models`; answered by `modelsListed`.
+        #[qinvokable]
+        #[cxx_name = "listModels"]
+        fn list_models(self: Pin<&mut Preferences>);
+
+        /// One id per line, or why the engine could not list them.
+        #[qsignal]
+        #[cxx_name = "modelsListed"]
+        fn models_listed(self: Pin<&mut Preferences>, ids: QString, problem: QString);
+
         /// A keyring answer: whether a key is saved, and what went wrong when something did.
         #[qsignal]
         #[cxx_name = "keyState"]
@@ -104,5 +114,30 @@ impl ffi::Preferences {
 
     fn check_key(self: std::pin::Pin<&mut Self>, provider: ffi::QString) {
         self.keyring(provider, |_| Ok(()));
+    }
+
+    /// The listing needs the engine, the keyring and the network, which live in `highdive`, not here.
+    fn list_models(self: std::pin::Pin<&mut Self>) {
+        let gui = self.qt_thread();
+        std::thread::spawn(move || {
+            let run = std::env::current_exe()
+                .map(|exe| exe.with_file_name("highdive"))
+                .and_then(|exe| std::process::Command::new(exe).arg("models").output());
+            let (ids, problem) = match run {
+                Ok(out) if out.status.success() => (
+                    String::from_utf8_lossy(&out.stdout).into_owned(),
+                    String::new(),
+                ),
+                Ok(out) => {
+                    let why = String::from_utf8_lossy(&out.stderr);
+                    let why = why.trim().trim_start_matches("highdive: models: ");
+                    (String::new(), why.to_owned())
+                }
+                Err(e) => (String::new(), e.to_string()),
+            };
+            let _ = gui.queue(move |prefs| {
+                prefs.models_listed(ids.as_str().into(), problem.as_str().into())
+            });
+        });
     }
 }

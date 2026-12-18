@@ -54,7 +54,7 @@ pub trait Session {
 
 impl<E: Engine, D: Desktop> Session for Agent<E, D> {
     fn ask(&mut self, request: &str) -> impl Future<Output = io::Result<Outcome>> {
-        self.run(request)
+        self.run_admitted(request)
     }
 
     fn supervisor(&self) -> Supervisor {
@@ -100,6 +100,15 @@ impl Link {
         self
     }
 
+    // Blocking reads can outlive Stop. Pin their diagnostics to this job only.
+    pub(crate) fn task_sender(&self) -> Option<tokio::sync::mpsc::UnboundedSender<TaskEvent>> {
+        self.active
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|a| a.events.clone())
+    }
+
     pub(crate) fn event(&self, event: TaskEvent) {
         if let Some(active) = &*self.active.lock().unwrap() {
             let _ = active.events.send(event);
@@ -143,8 +152,10 @@ impl Link {
     /// Tools whose calls are reported and whose confirmations go to the user of the task.
     pub fn tools<D: Desktop>(&self, desktop: D) -> Tools<D> {
         let (approve, observe) = (self.clone(), self.clone());
+        let progress = self.clone();
         let announce = self.clone();
         Tools::new(desktop, move |preview| approve.approve(preview))
+            .with_progress(move |phase| progress.event(TaskEvent::Progress { phase }))
             .with_marker()
             .with_supervisor(self.supervisor.clone())
             .with_announcement(move |preview| {
@@ -245,7 +256,7 @@ async fn wind_down(
     task: Pin<&mut impl Future<Output = io::Result<Outcome>>>,
 ) -> (io::Result<Outcome>, bool) {
     match timeout(WIND_DOWN, task).await {
-        Ok(outcome) => (outcome, false),
+        Ok(_) => (Ok(Outcome::Stopped), false),
         Err(_) => (Ok(Outcome::Stopped), true),
     }
 }
@@ -298,8 +309,10 @@ where
         }
         if session.is_none() {
             let made = tokio::select! {
-                made = make(link.clone()) => made,
+                biased;
+                _ = &mut cancel => Err(String::new()),
                 () = supervisor.stopped() => Err(String::new()),
+                made = make(link.clone()) => made,
             };
             match made {
                 Ok(made) => session = Some(made),
@@ -314,17 +327,25 @@ where
                 }
             }
         }
+        if !matches!(
+            cancel.try_recv(),
+            Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+        ) {
+            *link.active.lock().unwrap() = None;
+            continue;
+        }
         let (outcome, hung) = {
             let live = session.as_mut().expect("just made");
             let task = live.ask(&request);
             tokio::pin!(task);
             tokio::select! {
-                outcome = &mut task => (outcome, false),
+                biased;
                 () = supervisor.stopped() => wind_down(task.as_mut()).await,
                 _ = &mut cancel => {
                     supervisor.stop_current();
                     wind_down(task.as_mut()).await
                 }
+                outcome = &mut task => (outcome, false),
             }
         };
         // A task that did not end by itself leaves nothing drawn behind.

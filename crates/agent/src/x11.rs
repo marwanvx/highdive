@@ -1,5 +1,4 @@
-//! The X11 desktop: root pixels and XTEST input. A single monitor only, because the model image
-//! is the whole root.
+//! Native X11 keeps root coordinates, but only visible focused-window pixels leave the desktop.
 use crate::serve::Link;
 use crate::{
     desktop::{Desktop, drawing, focus_id, focused_elements},
@@ -50,7 +49,6 @@ impl X11Desktop {
         self
     }
 
-    // shortcut: no numbers on X11 frames (the whole root is sent unfiltered), upgrade with the X11 scene filter.
     async fn grab(&mut self) -> io::Result<(u64, Image)> {
         let layout = self.x11.layout()?;
         if layout.streams().len() != 1 {
@@ -60,7 +58,26 @@ impl X11Desktop {
             ));
         }
         let (generation, buffer) = (layout.generation(), layout.streams()[0].buffer);
-        let frame = self.x11.capture().await?;
+        let mut scene = self.x11.model_scene(generation)?;
+        let mut retries = 2;
+        let frame = loop {
+            let frame = self.x11.capture().await?;
+            let after = self.x11.model_scene(generation)?;
+            if scene == after {
+                break frame;
+            }
+            if retries == 0 || scene.window != after.window || scene.focused != after.focused {
+                return Err(io::Error::other(
+                    "the focused window or its coverage changed during capture",
+                ));
+            }
+            retries -= 1;
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            scene = self.x11.model_scene(generation)?;
+            if scene.window != after.window || scene.focused != after.focused {
+                return Err(io::Error::other("focus changed while retrying the frame"));
+            }
+        };
         // The root may have been resized between the layout read and the capture.
         if self.x11.layout()?.generation() != generation
             || (u32::from(frame.width), u32::from(frame.height)) != buffer
@@ -69,15 +86,39 @@ impl X11Desktop {
                 "the screen layout changed while capturing",
             ));
         }
-        let mut bgr: Vec<u8> = frame
-            .bgrx
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .flat_map(|p| [p[0], p[1], p[2]])
-            .collect();
-        // The bar, its buttons and the overlay never reach a model; failing to list them fails the frame.
-        blank(&mut bgr, frame.width.into(), &self.x11.own_windows()?);
+        // A black canvas preserves root coordinates for input. Copy only the focused
+        // area, so unrelated pixels never enter the candidate model image.
+        let width = usize::from(frame.width);
+        let height = usize::from(frame.height);
+        let mut bgr = vec![0; width * height * 3];
+        let f = scene.focused;
+        let clamp_x = |x: i32| x.clamp(0, i32::from(frame.width)) as usize;
+        let clamp_y = |y: i32| y.clamp(0, i32::from(frame.height)) as usize;
+        let (left, right) = (clamp_x(f.x), clamp_x(f.x.saturating_add(f.width)));
+        let (top, bottom) = (clamp_y(f.y), clamp_y(f.y.saturating_add(f.height)));
+        if left >= right || top >= bottom {
+            return Err(io::Error::other("empty focused window"));
+        }
+        for y in top..bottom {
+            let (start, end) = (y * width + left, y * width + right);
+            let pixels = frame.bgrx[start * 4..end * 4].as_chunks::<4>().0;
+            for (dst, src) in bgr[start * 3..end * 3]
+                .as_chunks_mut::<3>()
+                .0
+                .iter_mut()
+                .zip(pixels)
+            {
+                dst.copy_from_slice(&src[..3]);
+            }
+        }
+        for masks in [
+            scene.overlays,
+            scene.occluders,
+            scene.notifications,
+            scene.passwords,
+        ] {
+            blank(&mut bgr, width, &masks);
+        }
         let image = Image {
             width: frame.width.into(),
             height: frame.height.into(),
@@ -116,6 +157,7 @@ impl Desktop for X11Desktop {
     }
 
     async fn frame(&mut self, _marks: Vec<(u32, Rect)>) -> io::Result<Image> {
+        self.shown = None;
         let (generation, image) = self.grab().await?;
         self.shown = Some(generation);
         Ok(image)

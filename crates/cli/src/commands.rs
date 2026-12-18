@@ -107,12 +107,15 @@ fn retry(result: &Final) -> Option<String> {
 
 pub fn run(path: Option<&Path>) -> Result<()> {
     let (mut engine, hotkey) = super::recognizer()?;
-    let runtime = tokio::runtime::Builder::new_current_thread()
+    // A worker keeps the shared portal connection served while this thread blocks on the shortcut
+    // threads' registration; on a current-thread runtime both wait for each other forever.
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
         .enable_all()
         .build()?;
-    let desktop = runtime
-        .block_on(Desktop::start())
-        .map_err(|e| e.to_string())?;
+    // Speech and typed agent requests do not need a second remote desktop session.
+    // Only the local scroll reflex uses this connection.
+    let mut desktop = None;
     let session = std::sync::Arc::new(std::sync::Mutex::new(highdive_core::Feedback::new()));
     let feedback = move |event| session.lock().unwrap().send(event);
     let partial = feedback.clone();
@@ -153,10 +156,14 @@ pub fn run(path: Option<&Path>) -> Result<()> {
         match routed {
             Routed::Reflex(Reflex::Scroll(direction)) => {
                 // A reflex that fails is said and forgotten: an error out of here would end listening.
-                match instant_scroll(Target::Focused, direction, |action| {
-                    desktop.dispatch(action)
-                }) {
-                    Ok(dispatch) => match runtime.block_on(dispatch) {
+                match instant_scroll(Target::Focused, direction, |action| action) {
+                    Ok(action) => match runtime.block_on(async {
+                        let connection = match &desktop {
+                            Some(connection) => connection,
+                            None => desktop.insert(Desktop::start().await?),
+                        };
+                        connection.dispatch(action).await
+                    }) {
                         Ok(_) => timer.mark(Stage::FirstAction),
                         Err(e) => eprintln!("scroll failed: {e}"),
                     },
@@ -188,7 +195,7 @@ pub fn run(path: Option<&Path>) -> Result<()> {
             _ => {}
         }
         let timeline = timer.finish();
-        let done = matches!(routed, Routed::Halted | Routed::Reflex(_));
+        let done = routed != Routed::Agent;
         if let Some(text) = &retry {
             feedback(VoiceEvent::Retry { text: text.clone() });
         } else if routed != Routed::Agent {
@@ -222,14 +229,10 @@ pub fn run(path: Option<&Path>) -> Result<()> {
         Some(path) => engine.replay(path, emit),
         // Registered only for a live session: replay needs no permission.
         None => {
-            let failed = |text| {
-                feedback(VoiceEvent::Status {
-                    state: "failed".into(),
-                    text,
-                })
-            };
-            super::type_key(highdive_core::voice_settings()?.type_hotkey, failed);
-            let keys = super::talk_keys(hotkey).inspect_err(|err| failed(err.to_string()))?;
+            // The feedback socket accepts audio events only. A shortcut diagnostic sent
+            // as a task status would close it and discard the first speech events.
+            super::type_key(highdive_core::voice_settings()?.type_hotkey);
+            let keys = super::talk_keys(hotkey)?;
             engine.listen_with_feedback(keys, emit, |down, level| {
                 feedback(match level {
                     Some(percent) => VoiceEvent::Level { percent },
@@ -238,9 +241,13 @@ pub fn run(path: Option<&Path>) -> Result<()> {
             })
         }
     };
-    let closed = runtime.block_on(desktop.close());
-    result?;
-    closed?;
+    if let Some(desktop) = desktop {
+        let closed = runtime.block_on(desktop.close());
+        result?;
+        closed?;
+    } else {
+        result?;
+    }
     Ok(())
 }
 

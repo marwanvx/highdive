@@ -84,6 +84,40 @@ impl Drop for AbortOnDrop {
 }
 
 impl<S: SceneSource> PortalDesktop<S> {
+    /// Typing to us in the text box moves focus there; the window the last screenshot showed gets
+    /// it back before any input, or every input would be refused as aimed at another window. Only
+    /// focus held by one of our own clients (by process, `is_client`) is taken back: a window the
+    /// user or the agent switched to stays.
+    async fn refocus(&mut self) {
+        let Some(shown) = self.shown.as_ref() else {
+            return;
+        };
+        let Ok(id) = self.scenes.focused_id().await else {
+            return;
+        };
+        if id == shown.window {
+            return;
+        }
+        let ours = self.scenes.toplevels().await.is_ok_and(|all| {
+            all.iter()
+                .any(|t| t.focused && t.pid.is_some_and(highdive_core::is_client))
+        });
+        if !ours || self.scenes.activate(shown.window).await.is_err() {
+            return;
+        }
+        for _ in 0..20 {
+            if self
+                .scenes
+                .focused_id()
+                .await
+                .is_ok_and(|f| f == shown.window)
+            {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+
     pub fn new(screen: ScreenStream, scenes: S, input: EisInput) -> Self {
         Self {
             screen,
@@ -228,12 +262,16 @@ impl PortalDesktop<Gnome> {
 }
 
 /// What a frame showed: the layout generation, the image size and which window, of what size.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Shown {
     generation: u64,
     size: (u32, u32),
     window: u64,
     extent: (f64, f64),
+    /// Drawings that were already up when this frame was taken: they are masked in it, so the
+    /// model never saw the pixels under them. A drawing made afterwards (the pointer marker) is
+    /// not here, and input goes through it to the pixels the model did see.
+    overlays: Vec<Bounds>,
 }
 
 impl Shown {
@@ -251,15 +289,36 @@ impl Shown {
         Ok(())
     }
 
+    /// Whether a point hides from the model: under a notification or another window now, or under
+    /// a drawing that was already up when the last frame was taken and is still up.
+    fn covered(shown: Option<&Self>, scene: &Scene, x: f64, y: f64) -> bool {
+        let inside = |r: &Bounds| {
+            (f64::from(r.x)..f64::from(r.x) + f64::from(r.width)).contains(&x)
+                && (f64::from(r.y)..f64::from(r.y) + f64::from(r.height)).contains(&y)
+        };
+        scene
+            .notifications
+            .iter()
+            .chain(&scene.occluders)
+            .any(&inside)
+            || shown.is_some_and(|shown| {
+                scene
+                    .overlays
+                    .iter()
+                    .any(|o| inside(o) && shown.overlays.contains(o))
+            })
+    }
+
     /// The focused window for input at `at`: none when the point lies under a pop-up, a
-    /// notification or one of our own drawings, which the model never saw.
+    /// notification or a drawing the model never saw.
     fn reachable(
+        shown: Option<&Shown>,
         focused: io::Result<u64>,
         scene: io::Result<Scene>,
         at: Option<(f64, f64)>,
     ) -> io::Result<u64> {
         if let Some((x, y)) = at
-            && !scene.is_ok_and(|s| !s.covers(x, y))
+            && !scene.is_ok_and(|s| !Shown::covered(shown, &s, x, y))
         {
             return Err(io::Error::other("the point is covered"));
         }
@@ -296,8 +355,12 @@ fn window(scene: &Scene, size: (u32, u32)) -> io::Result<Stream> {
 }
 
 impl<S: SceneSource> PortalDesktop<S> {
-    /// A filtered frame of the focused window, numbered by `marks`, and where that window is.
-    async fn grab(&mut self, marks: Vec<(u32, Bounds)>) -> io::Result<(Image, Stream, u64)> {
+    /// A filtered frame of the focused window, numbered by `marks`, where that window is, and the
+    /// drawings that were up when it was taken.
+    async fn grab(
+        &mut self,
+        marks: Vec<(u32, Bounds)>,
+    ) -> io::Result<(Image, Stream, u64, Vec<Bounds>)> {
         // Owned handles only: a closure borrowing self would not satisfy the Send future of the trait.
         let seen = Arc::new(Mutex::new(None));
         let (scenes, record) = (self.scenes.clone(), seen.clone());
@@ -308,13 +371,17 @@ impl<S: SceneSource> PortalDesktop<S> {
                 async move {
                     let mut scene = scenes.protected().await?;
                     scene.marks = marks;
-                    *record.lock().unwrap() = Some((window(&scene, (1, 1))?.logical, scene.window));
+                    *record.lock().unwrap() = Some((
+                        window(&scene, (1, 1))?.logical,
+                        scene.window,
+                        scene.overlays.clone(),
+                    ));
                     Ok(scene)
                 }
             })
             .await?;
         let size = (model.width, model.height);
-        let (logical, id) = seen
+        let (logical, id, overlays) = seen
             .lock()
             .unwrap()
             .take()
@@ -324,7 +391,7 @@ impl<S: SceneSource> PortalDesktop<S> {
             height: size.1,
             bgr: model.bgr,
         };
-        Ok((image, Stream::new(logical, size)?, id))
+        Ok((image, Stream::new(logical, size)?, id, overlays))
     }
 }
 
@@ -346,7 +413,7 @@ impl<S: SceneSource> Desktop for PortalDesktop<S> {
             Area::Focused => Area::Element(self.values.field_bounds(&top).await?),
             other => other,
         };
-        let (image, stream, _) = self.grab(vec![]).await.ok()?;
+        let (image, stream, _, _) = self.grab(vec![]).await.ok()?;
         let logical = stream.logical;
         if logical
             != Rect::new(
@@ -367,7 +434,7 @@ impl<S: SceneSource> Desktop for PortalDesktop<S> {
     }
 
     async fn frame(&mut self, marks: Vec<(u32, Bounds)>) -> io::Result<Image> {
-        let (image, stream, window) = self.grab(marks).await?;
+        let (image, stream, window, overlays) = self.grab(marks).await?;
         let size = (image.width, image.height);
         let extent = (stream.logical.w, stream.logical.h);
         self.layout.replace(vec![stream]);
@@ -376,6 +443,7 @@ impl<S: SceneSource> Desktop for PortalDesktop<S> {
             size,
             window,
             extent,
+            overlays,
         });
         Ok(image)
     }
@@ -396,8 +464,10 @@ impl<S: SceneSource> Desktop for PortalDesktop<S> {
     }
 
     async fn locate(&mut self, x: f64, y: f64) -> io::Result<(f64, f64)> {
+        self.refocus().await;
         let shown = self
             .shown
+            .as_ref()
             .ok_or_else(|| io::Error::other("take a screenshot first"))?;
         let scene = self.scenes.scene().await?;
         shown.check(&scene)?;
@@ -405,7 +475,7 @@ impl<S: SceneSource> Desktop for PortalDesktop<S> {
         let (x, y) = self
             .layout
             .to_logical(&ModelPoint::new(shown.generation, 0, x, y))?;
-        if scene.covers(x, y) {
+        if Shown::covered(self.shown.as_ref(), &scene, x, y) {
             return Err(io::Error::other(
                 "another window or a notification is over that point: take a new screenshot",
             ));
@@ -414,13 +484,14 @@ impl<S: SceneSource> Desktop for PortalDesktop<S> {
     }
 
     async fn context(&mut self, at: Option<(f64, f64)>) -> Context {
+        self.refocus().await;
         let focused = self.scenes.focused_id().await;
         // Also for element ids, which never pass through `locate`.
         let scene = match at {
             Some(_) => self.scenes.scene().await,
             None => Err(io::ErrorKind::NotFound.into()),
         };
-        let focused = Shown::reachable(focused, scene, at);
+        let focused = Shown::reachable(self.shown.as_ref(), focused, scene, at);
         // Input at a point of the screenshot lands only in the window the screenshot showed.
         Shown::context(self.shown.as_ref().filter(|_| at.is_some()), focused)
     }
@@ -517,6 +588,7 @@ mod tests {
             size: (10, 5),
             window: 7,
             extent: (40., 50.),
+            overlays: vec![],
         }
     }
 
@@ -567,7 +639,7 @@ mod tests {
         }];
         let ok = || Ok(7);
         assert_eq!(
-            Shown::reachable(ok(), Ok(popup), Some((12., 12.))).ok(),
+            Shown::reachable(None, ok(), Ok(popup), Some((12., 12.))).ok(),
             None
         );
         let mut popup = scene(7, 40);
@@ -578,15 +650,62 @@ mod tests {
             height: 5,
         }];
         assert_eq!(
-            Shown::reachable(ok(), Ok(popup), Some((20., 20.))).ok(),
+            Shown::reachable(None, ok(), Ok(popup), Some((20., 20.))).ok(),
             Some(7)
         );
-        assert!(Shown::reachable(ok(), Err(io::Error::other("x")), Some((20., 20.))).is_err());
+        assert!(
+            Shown::reachable(None, ok(), Err(io::Error::other("x")), Some((20., 20.))).is_err()
+        );
         assert_eq!(
-            Shown::reachable(ok(), Err(io::Error::other("x")), None).ok(),
+            Shown::reachable(None, ok(), Err(io::Error::other("x")), None).ok(),
             Some(7),
             "keys carry no point"
         );
+    }
+
+    #[test]
+    fn a_drawing_made_after_the_frame_does_not_hide_its_own_target() {
+        // The pointer marker is drawn on the target after the frame was taken: the input goes
+        // through it to the pixels the model saw.
+        let ring = R {
+            x: 10,
+            y: 10,
+            width: 28,
+            height: 28,
+        };
+        let mut with_ring = scene(7, 40);
+        with_ring.overlays = vec![ring];
+        let fresh = Shown {
+            overlays: vec![],
+            ..shown()
+        };
+        assert!(!Shown::covered(Some(&fresh), &with_ring, 20., 20.));
+        assert_eq!(
+            Shown::reachable(Some(&fresh), Ok(7), Ok(with_ring), Some((20., 20.))).ok(),
+            Some(7)
+        );
+    }
+
+    #[test]
+    fn a_drawing_from_the_frame_still_hides_its_point() {
+        // A drawing that was up when the frame was taken is masked in it: the model never saw
+        // those pixels, so a point under it stays refused even while the drawing is up.
+        let ring = R {
+            x: 10,
+            y: 10,
+            width: 28,
+            height: 28,
+        };
+        let mut with_ring = scene(7, 40);
+        with_ring.overlays = vec![ring];
+        let stale = Shown {
+            overlays: vec![ring],
+            ..shown()
+        };
+        assert!(Shown::covered(Some(&stale), &with_ring, 20., 20.));
+        assert!(Shown::reachable(Some(&stale), Ok(7), Ok(with_ring), Some((20., 20.))).is_err());
+        // The same drawing gone from the scene hides nothing.
+        assert!(!Shown::covered(Some(&stale), &scene(7, 40), 20., 20.));
     }
 
     #[test]

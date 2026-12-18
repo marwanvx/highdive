@@ -13,6 +13,11 @@ use std::{io, pin::Pin, sync::mpsc, thread, time::Duration};
 const TALK: (&str, &str) = ("push-to-talk", "Highdive push to talk");
 const TYPE: (&str, &str) = ("type-a-request", "Highdive type a request");
 
+/// Our identity for the portal: xdg-desktop-portal 1.20+ refuses shortcut sessions from a
+/// host app that has not declared an app id ("An app id is required"). The id needs a
+/// matching `<id>.desktop` installed (packaging/); the portal shows that file's name there.
+pub const APP_ID: &str = "io.github.marwanvx.highdive";
+
 type Signals<T> = Pin<Box<dyn Stream<Item = T> + Send>>;
 
 pub struct PortalHotkey {
@@ -106,6 +111,12 @@ fn has_trigger<'a>(
 
 impl Hotkey for PortalHotkey {
     async fn register(&mut self, shortcut: &str) -> io::Result<()> {
+        // Declare the app id on the connection the portal proxies share. Portals before
+        // 1.20 have no Registry interface and need no id, so the call is best effort: any
+        // failure here surfaces as the bind's own error, which says what the desktop needs.
+        if let Ok(app_id) = ashpd::AppID::try_from(APP_ID) {
+            let _ = ashpd::register_host_app(app_id).await;
+        }
         let proxy = GlobalShortcuts::new().await.map_err(other)?;
         let pressed = Box::pin(proxy.receive_activated().await.map_err(other)?);
         let released = Box::pin(proxy.receive_deactivated().await.map_err(other)?);

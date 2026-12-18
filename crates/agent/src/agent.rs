@@ -5,7 +5,7 @@ use crate::{
     engine::{Engine, Input},
     run::{End, Tools},
     spend::{Spend, Tokens},
-    stream::run_turn,
+    stream::run_batch,
     supervisor::State,
 };
 use std::io;
@@ -71,9 +71,14 @@ impl<E: Engine, D: Desktop> Agent<E, D> {
     /// A new request. The engine keeps its own conversation, so an answer to `ask_user` goes here too.
     pub async fn run(&mut self, request: impl Into<String>) -> io::Result<Outcome> {
         self.tools.supervisor().reset();
+        self.run_admitted(request).await
+    }
+
+    /// The daemon has already admitted this request. A stop during startup must survive.
+    pub(crate) async fn run_admitted(&mut self, request: impl Into<String>) -> io::Result<Outcome> {
         self.tools.begin_request();
         let mut input = Input::Request(request.into());
-        for _ in 0..self.rounds {
+        for round in 0..self.rounds {
             match self.tools.supervisor().state() {
                 State::Stopped => return Ok(Outcome::Stopped),
                 State::Paused => return Ok(Outcome::Paused("Paused. Say continue.".into())),
@@ -84,22 +89,47 @@ impl<E: Engine, D: Desktop> Agent<E, D> {
             {
                 return Ok(Outcome::Refused(refusal.to_string()));
             }
-            // A failed round was still sent, and the provider billed what it used.
-            let turn = run_turn(&mut self.engine, &mut self.tools, input).await;
-            let billed = self.bill(turn.is_err());
-            let mut results = turn?;
-            billed?;
-            match self.tools.take_end() {
-                Some(End::Done { summary, success }) => {
-                    return Ok(Outcome::Done { summary, success });
+            if round == 0 && self.engine.wants_view() {
+                let view = self.tools.frame().await.ok();
+                match self.tools.supervisor().state() {
+                    State::Stopped => return Ok(Outcome::Stopped),
+                    State::Paused => return Ok(Outcome::Paused("Paused. Say continue.".into())),
+                    State::Running => self.engine.set_view(view),
                 }
-                Some(End::Asked(question)) => return Ok(Outcome::Asked(question)),
-                None => {}
+            }
+            // A failed round was still sent, and the provider billed what it used.
+            self.tools.phase(highdive_core::task::Phase::Round);
+            let turn = run_batch(&mut self.engine, &mut self.tools, input).await;
+            let billed = self.bill(turn.is_err());
+            let (mut results, observe) = turn?;
+            billed?;
+            if let Some(end) = self.tools.take_end() {
+                self.engine.finish_turn(results);
+                return Ok(match end {
+                    End::Done { summary, success } => Outcome::Done { summary, success },
+                    End::Asked(question) => Outcome::Asked(question),
+                });
             }
             let Some(last) = results.last_mut() else {
+                if let Some(reason) = self.tools.unresolved() {
+                    return Ok(Outcome::Done {
+                        summary: reason.into(),
+                        success: false,
+                    });
+                }
                 return Ok(Outcome::Said(self.engine.take_text()));
             };
-            self.tools.show_screen(last).await;
+            if self.tools.supervisor().state() != State::Running || round + 1 == self.rounds {
+                self.engine.finish_turn(results);
+                match self.tools.supervisor().state() {
+                    State::Stopped => return Ok(Outcome::Stopped),
+                    State::Paused => return Ok(Outcome::Paused("Paused. Say continue.".into())),
+                    State::Running => break,
+                }
+            }
+            if observe {
+                self.tools.show_screen(last).await;
+            }
             input = Input::Results(results);
         }
         Ok(Outcome::Paused(format!(

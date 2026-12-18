@@ -189,7 +189,8 @@ pub fn codex_consent() -> io::Result<Option<crate::engine::codex::Consent>> {
     let c = load()?;
     Ok(c.codex_consent.then(|| {
         let path = Some(PathBuf::from(c.codex_path)).filter(|p| !p.as_os_str().is_empty());
-        crate::engine::codex::Consent::granted(path)
+        let model = Some(c.model).filter(|m| !m.trim().is_empty());
+        crate::engine::codex::Consent::granted(path, model)
     }))
 }
 
@@ -298,11 +299,11 @@ pub fn speed() -> io::Result<Speed> {
     })
 }
 
-/// The tiers an engine offers; none for an endpoint that serves a single model, where the setting is hidden.
+/// Only Codex consumes the speed preference. Keyed engines use the chosen model.
 pub fn tiers(engine: &str) -> &'static [&'static str] {
     match engine {
-        "compatible" => &[],
-        _ => &["faster", "smarter"],
+        "codex" => &["faster", "smarter"],
+        _ => &[],
     }
 }
 
@@ -740,7 +741,9 @@ mod tests {
     #[test]
     fn engines_with_one_model_have_no_tiers() {
         assert_eq!(tiers("codex"), ["faster", "smarter"]);
-        assert!(tiers("compatible").is_empty());
+        for engine in ["openai", "anthropic", "gemini", "compatible"] {
+            assert!(tiers(engine).is_empty());
+        }
         assert!(Speed::Faster.effort() != Speed::Smarter.effort());
     }
 

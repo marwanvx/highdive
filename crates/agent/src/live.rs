@@ -72,7 +72,7 @@ struct KeySession<D> {
 impl<D: Desktop> Session for KeySession<D> {
     async fn ask(&mut self, request: &str) -> io::Result<Outcome> {
         apply_request_settings(&mut self.agent, RequestSettings::read()?)?;
-        self.agent.run(request).await
+        self.agent.run_admitted(request).await
     }
 
     fn supervisor(&self) -> Supervisor {
@@ -255,7 +255,8 @@ pub fn keyed_engine(name: &str) -> Result<Keyed, String> {
 }
 
 async fn start_keyed(link: Link, name: &str) -> Result<Live, String> {
-    let (engine, identity) = keyed_setup(name)?;
+    let (mut engine, identity) = keyed_setup(name)?;
+    engine.link = Some(link.clone());
     let spend = Spend::from_config().map_err(|e| e.to_string())?;
     if wayland() {
         let tools = link.tools(portal(&link).await?);
@@ -265,6 +266,26 @@ async fn start_keyed(link: Link, name: &str) -> Result<Live, String> {
     let tools = link.tools(x11(&link)?);
     let agent = Agent::new(engine, tools).with_spend(spend);
     Ok(Live::KeyX11(Box::new(KeySession { agent, identity })))
+}
+
+/// The models of the engine in config.toml, for the settings page to offer.
+pub async fn models() -> Result<Vec<String>, String> {
+    let engine = highdive_core::engine_name().map_err(|e| e.to_string())?;
+    if engine == "codex" {
+        let consent = codex_allowed()?;
+        return Codex::models(&consent).await.map_err(|e| e.to_string());
+    }
+    let provider = Provider::parse(&engine).ok_or_else(|| format!("unknown engine {engine:?}"))?;
+    let base = highdive_core::provider_consent()
+        .map_err(|e| e.to_string())?
+        .filter(|c| c.engine == engine)
+        .ok_or_else(|| "Enable sharing for this provider before listing models.".to_owned())?
+        .base_url
+        .unwrap_or_default();
+    tokio::task::spawn_blocking(move || crate::engine::keyed::models(provider, &base))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
 }
 
 /// The engine and the user's consent as the config says now.

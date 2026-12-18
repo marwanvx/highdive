@@ -8,6 +8,7 @@
 use super::{Chunk, Engine, Input, RawCall, ToolResult};
 use crate::spend::{Billing, Tokens};
 use crate::tools::ToolSpec;
+use highdive_core::task::{Phase, TaskEvent};
 use highdive_core::{ProviderConsent, engine::Image as Png};
 use serde_json::Value;
 use std::{
@@ -23,6 +24,74 @@ mod http;
 mod openai;
 
 pub use http::{Key, Post, Request, Ureq};
+
+/// The models the provider lists for the saved key, for the user to pick from.
+pub fn models(provider: Provider, base_url: &str) -> io::Result<Vec<String>> {
+    let key = Key::read(provider);
+    let secret = || {
+        key.as_ref()
+            .map(|k| k.reveal().to_owned())
+            .ok_or_else(|| io::Error::other("save a key first"))
+    };
+    let bearer = |k: Option<&Key>| {
+        k.map(|k| ("authorization", format!("Bearer {}", k.reveal())))
+            .into_iter()
+            .collect::<Vec<_>>()
+    };
+    let (url, headers) = match provider {
+        Provider::OpenAi => (
+            "https://api.openai.com/v1/models".to_owned(),
+            vec![("authorization", format!("Bearer {}", secret()?))],
+        ),
+        Provider::Compatible => {
+            let chat = compat::endpoint(base_url)?;
+            let base = chat.strip_suffix("/chat/completions").unwrap_or(&chat);
+            (format!("{base}/models"), bearer(key.as_ref()))
+        }
+        Provider::Anthropic => (
+            "https://api.anthropic.com/v1/models?limit=1000".to_owned(),
+            vec![
+                ("x-api-key", secret()?),
+                ("anthropic-version", "2023-06-01".to_owned()),
+            ],
+        ),
+        Provider::Gemini => (
+            "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000".to_owned(),
+            vec![("x-goog-api-key", secret()?)],
+        ),
+    };
+    Ok(model_ids(&Ureq::new().get_json(&url, &headers)?))
+}
+
+/// Ids of a model listing (`data` of OpenAI, Anthropic and compatible endpoints, `models` of
+/// Gemini), without the ones the listing itself says cannot read an image, call tools or chat.
+fn model_ids(listing: &Value) -> Vec<String> {
+    let lists = |field: &Value, want: &str| {
+        field
+            .as_array()
+            .is_none_or(|all| all.iter().any(|v| v == want))
+    };
+    let mut ids: Vec<String> = listing["data"]
+        .as_array()
+        .or(listing["models"].as_array())
+        .into_iter()
+        .flatten()
+        .filter(|m| {
+            lists(&m["architecture"]["input_modalities"], "image")
+                && lists(&m["supported_parameters"], "tools")
+                && lists(&m["supportedGenerationMethods"], "generateContent")
+        })
+        .filter_map(|m| {
+            m["id"]
+                .as_str()
+                .or_else(|| m["name"].as_str()?.strip_prefix("models/"))
+        })
+        .map(str::to_owned)
+        .collect();
+    ids.sort();
+    ids.dedup();
+    ids
+}
 
 /// Older rounds are dropped when a new request would start past this many messages.
 // shortcut: a hard cut, not a summary; a daemon that lives for days would need compaction.
@@ -155,6 +224,8 @@ impl Round {
 
 /// One provider's request and event formats.
 pub(crate) trait Wire: Send {
+    fn set_view(&mut self, _view: Option<crate::image::Image>) {}
+
     /// Compare a fresh setting-service lookup without copying the held key into the session.
     fn matches_key(&self, key: Option<&Key>) -> bool;
     /// Forget what the last round left behind.
@@ -195,23 +266,32 @@ struct State {
     wire: Box<dyn Wire>,
     history: Vec<Msg>,
     round: Round,
-    usage: Tokens,
 }
 
 impl State {
     fn begin(&mut self, input: Input) {
+        // A new request may be for a different window. Never replay a previous picture.
+        for old in &mut self.history {
+            if let Msg::Results(rs) = old {
+                rs.iter_mut().for_each(|r| r.image = None);
+            }
+        }
         match input {
             Input::Request(text) => {
                 if self.history.len() > MAX_HISTORY {
                     self.history.clear();
                 }
-                // A task that ended on done, ask_user, a pause or an error leaves its last calls
-                // unanswered, and every provider refuses a conversation with open calls.
+                // Cancellation can leave open calls with no receipts. Their effects are unknown.
                 if let Some(Msg::Model(m)) = self.history.last() {
                     let answers = m
                         .calls
                         .iter()
-                        .map(|c| ToolResult::failed(&c.id, "the task ended before this ran".into()))
+                        .map(|c| {
+                            ToolResult::failed(
+                                &c.id,
+                                "interrupted; result unknown, verify before retrying".into(),
+                            )
+                        })
                         .map(res)
                         .collect::<Vec<_>>();
                     if !answers.is_empty() {
@@ -220,7 +300,11 @@ impl State {
                 }
                 self.history.push(Msg::User(text));
             }
-            Input::Results(results) => {
+            Input::Results(mut results) => {
+                // Earlier pictures in a batch can predate an effect. Only the final observation is current.
+                if let Some((_, older)) = results.split_last_mut() {
+                    older.iter_mut().for_each(|r| r.image = None);
+                }
                 let asked: Vec<String> = match self.history.last() {
                     Some(Msg::Model(m)) => m.calls.iter().map(|c| c.id.clone()).collect(),
                     _ => results.iter().map(|r| r.id.clone()).collect(),
@@ -231,17 +315,12 @@ impl State {
                     .map(|id| {
                         results
                             .iter()
-                            .find(|r| &r.id == id)
-                            .cloned()
+                            .position(|r| &r.id == id)
+                            .map(|at| results.swap_remove(at))
                             .unwrap_or_else(|| ToolResult::failed(id, "no result".into()))
                     })
                     .map(res)
                     .collect();
-                for old in &mut self.history {
-                    if let Msg::Results(rs) = old {
-                        rs.iter_mut().for_each(|r| r.image = None);
-                    }
-                }
                 self.history.push(Msg::Results(rs));
             }
         }
@@ -274,19 +353,34 @@ fn res(r: ToolResult) -> Res {
 /// Blocking: one HTTP round trip with the conversation so far.
 fn round(
     state: &mut State,
+    meter: &Mutex<Tokens>,
     http: &dyn Post,
     tools: &[ToolSpec],
     input: Input,
     emit: &mut dyn FnMut(Chunk) -> io::Result<()>,
+    progress: impl Fn(Phase),
 ) -> io::Result<()> {
     state.begin(input);
     let request = state.wire.request(tools, &state.history);
     state.round = Round::default();
     state.wire.reset();
-    let State {
-        wire, round, usage, ..
-    } = &mut *state;
-    http.post(&request, &mut |data| wire.event(data, round, usage, emit))?;
+    let State { wire, round, .. } = &mut *state;
+    let mut usage = *meter.lock().unwrap_or_else(PoisonError::into_inner);
+    progress(Phase::Send);
+    let mut first = true;
+    http.post(&request, &mut |data| {
+        if first && !data.is_empty() {
+            progress(Phase::FirstData);
+            first = false;
+        }
+        let before = usage;
+        let result = wire.event(data, round, &mut usage, emit);
+        if usage != before {
+            *meter.lock().unwrap_or_else(PoisonError::into_inner) = usage;
+        }
+        result
+    })?;
+    progress(Phase::StreamEnd);
     if !state.round.done {
         // A cut connection must not look like a finished turn, or half a call could run.
         return Err(io::Error::new(
@@ -304,8 +398,12 @@ fn round(
 }
 
 pub struct Keyed {
+    // Billing during Stop must never wait for the blocking HTTP reader.
+    usage: Arc<Mutex<Tokens>>,
     state: Arc<Mutex<State>>,
     http: Arc<dyn Post>,
+    pub(crate) link: Option<crate::serve::Link>,
+    initial_view: bool,
     billing: Billing,
 }
 
@@ -371,9 +469,14 @@ impl Keyed {
                 consent.base_url.as_deref().unwrap_or_default(),
             )?),
         };
+        let initial_view = provider == Provider::Compatible
+            && compat::nvidia_qwen(&model, consent.base_url.as_deref().unwrap_or_default())
+            && std::env::var("HIGHDIVE_NVIDIA_QWEN4_INITIAL_FRAME").as_deref() == Ok("1");
         Ok(Self {
             billing: if provider == Provider::Compatible {
-                Billing::Reported { model }
+                Billing::Reported {
+                    model: model.clone(),
+                }
             } else {
                 Billing::Paid {
                     provider: provider.priced_as().into(),
@@ -384,8 +487,10 @@ impl Keyed {
                 wire,
                 history: vec![],
                 round: Round::default(),
-                usage: Tokens::default(),
             })),
+            link: None,
+            initial_view,
+            usage: Arc::default(),
             http,
         })
     }
@@ -396,13 +501,31 @@ impl Keyed {
 }
 
 impl Engine for Keyed {
+    fn wants_view(&self) -> bool {
+        self.initial_view
+    }
+    fn set_view(&mut self, view: Option<crate::image::Image>) {
+        self.state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .wire
+            .set_view(view);
+    }
+
     fn billing(&self) -> Billing {
         self.billing.clone()
     }
 
     fn take_usage(&mut self) -> Tokens {
-        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        std::mem::take(&mut state.usage)
+        std::mem::take(&mut *self.usage.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    fn finish_turn(&mut self, mut results: Vec<ToolResult>) {
+        results.iter_mut().for_each(|r| r.image = None);
+        self.state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .begin(Input::Results(results));
     }
 
     fn take_text(&mut self) -> String {
@@ -441,6 +564,8 @@ impl Engine for Keyed {
         input: Input,
         out: mpsc::Sender<Chunk>,
     ) -> io::Result<()> {
+        let events = self.link.as_ref().and_then(crate::serve::Link::task_sender);
+        let meter = self.usage.clone();
         let (state, http) = (self.state.clone(), self.http.clone());
         tokio::task::spawn_blocking(move || {
             let mut state = state.lock().unwrap_or_else(PoisonError::into_inner);
@@ -449,7 +574,19 @@ impl Engine for Keyed {
                 out.blocking_send(chunk)
                     .map_err(|_| io::Error::from(io::ErrorKind::BrokenPipe))
             };
-            round(&mut state, &*http, tools, input, &mut emit)
+            round(
+                &mut state,
+                &meter,
+                &*http,
+                tools,
+                input,
+                &mut emit,
+                |phase| {
+                    if let Some(events) = &events {
+                        let _ = events.send(TaskEvent::Progress { phase });
+                    }
+                },
+            )
         })
         .await
         .map_err(io::Error::other)?

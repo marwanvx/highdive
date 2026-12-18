@@ -66,6 +66,15 @@ pub enum Chunk {
 }
 
 pub trait Engine: Send {
+    /// An opted-in visual model may receive a fresh, filtered view with the first turn.
+    fn wants_view(&self) -> bool {
+        false
+    }
+    fn set_view(&mut self, _view: Option<Image>) {}
+
+    /// Close the last tool calls when no further model turn is needed.
+    fn finish_turn(&mut self, _results: Vec<ToolResult>) {}
+
     /// How this engine's requests are paid for. A key-based engine must name its model, or its
     /// requests are refused for lack of a price.
     fn billing(&self) -> Billing {

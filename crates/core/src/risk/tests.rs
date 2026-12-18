@@ -255,17 +255,28 @@ fn deleting_files_and_discarding_need_confirmation() {
 }
 
 #[test]
-fn unidentified_elements_alone_do_not_imply_a_commit() {
+fn an_unknown_target_asks_before_enter_or_delete_in_any_app() {
     let unknown = Context::default();
     for keys in [ENTER, CTRL_ENTER, KP_ENTER, DELETE, SHIFT_DELETE] {
-        assert_eq!(input_risk(&chord(keys), &unknown), Reversible, "{keys:?}");
+        assert_eq!(input_risk(&chord(keys), &unknown), Irreversible, "{keys:?}");
     }
-    // An element is known but the window is not: still decided by the element.
-    assert_eq!(
-        input_risk(&chord(DELETE), &el("list item", "a.txt")),
-        Reversible
-    );
-    assert_eq!(input_risk(&text("a\nb"), &unknown), Reversible);
+    assert_eq!(input_risk(&text("a\nb"), &unknown), Irreversible);
+    // No app list: a chat or file manager nobody named is covered the same way.
+    let chat = in_window(el("entry", "Message #general"), "im.riot.Element", "", "");
+    assert_eq!(input_risk(&chord(ENTER), &chat), Irreversible);
+    let files = in_window(el("list item", "a.txt"), "some-new-file-manager", "", "");
+    assert_eq!(input_risk(&chord(DELETE), &files), Irreversible);
+    // Fields that only navigate, documents that take new lines, and text being edited stay free.
+    for (role, name) in [
+        ("entry", "Search"),
+        ("entry", "Address and search bar"),
+        ("document text", ""),
+    ] {
+        let ctx = in_window(el(role, name), "any", "", "");
+        assert_eq!(input_risk(&chord(ENTER), &ctx), Reversible, "{name}");
+    }
+    let field = in_window(el("entry", "Name"), "any", "", "");
+    assert_eq!(input_risk(&chord(DELETE), &field), Reversible);
 }
 
 #[test]

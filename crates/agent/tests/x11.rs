@@ -2,7 +2,7 @@
 //! the X11 backend. No portal is involved. Run only inside a dedicated xvfb-run.
 #![cfg(target_os = "linux")]
 use highdive_agent::{run::Tools, tools::parse, x11::X11Desktop};
-use highdive_core::action::{Action, Effect, Risk, Target};
+use highdive_core::action::{Action, Effect, InputEvent, Risk, Target};
 use highdive_desktop::{keymap::Keymap, x11::X11};
 use x11rb::{
     connection::Connection,
@@ -83,18 +83,21 @@ async fn real_click_type_drag_and_scroll_through_the_executor() {
     let mut tools = Tools::new(X11Desktop::new(retry(X11::connect)), move |preview| {
         let expected = Action {
             target: Target::Focused,
-            effect: Effect::ClipboardRead,
+            effect: match counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst) {
+                0 => Effect::ClipboardRead,
+                1 => Effect::Input(InputEvent::Chord(vec![28])),
+                _ => panic!("unexpected approval"),
+            },
         };
         assert!(
             preview.action() == &expected,
-            "the only confirmation should cover reading the clipboard"
+            "only clipboard read and Enter in an unknown field need confirmation"
         );
         assert_eq!(
             preview.action().risk_in(preview.context()),
             Risk::Irreversible,
-            "the action policy classifies ClipboardRead as irreversible"
+            "the action policy treats both as irreversible"
         );
-        counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         std::future::ready(true)
     });
     let mut run = async |name: &str, args: &str| {
@@ -108,7 +111,32 @@ async fn real_click_type_drag_and_scroll_through_the_executor() {
         );
         r
     };
+    // A window above the focused client crosses its edge. Neither the overlap nor
+    // the part outside the client may be included in the outgoing image.
+    let other = c.generate_id().unwrap();
+    c.create_window(
+        0,
+        other,
+        root,
+        200,
+        100,
+        100,
+        80,
+        0,
+        WindowClass::INPUT_OUTPUT,
+        0,
+        &CreateWindowAux::new().background_pixel(0xff00ffu32),
+    )
+    .unwrap()
+    .check()
+    .unwrap();
+    c.map_window(other).unwrap().check().unwrap();
     let shot = run("screenshot", "{}").await.image.unwrap();
+    for x in [220, 265] {
+        let start = (110 * shot.width as usize + x) * 3;
+        assert_eq!(&shot.bgr[start..start + 3], &[0; 3]);
+    }
+    c.destroy_window(other).unwrap().check().unwrap();
     let root_size = c.setup().roots[screen].width_in_pixels;
     assert_eq!(shot.width, u32::from(root_size));
     // The window's own pixel, as the model sees it.
@@ -124,7 +152,7 @@ async fn real_click_type_drag_and_scroll_through_the_executor() {
         r#"{"direction":"down","amount":2,"at":{"x":100,"y":60}}"#,
     )
     .await;
-    // There is no evidence this Enter commits anything.
+    // The test window has no accessible field, so Enter could submit.
     run("clipboard_write", r#"{"text":"ordinary text"}"#).await;
     assert_eq!(run("clipboard_read", "{}").await.text, "ordinary text");
     run("press_keys", r#"{"keys":["enter"]}"#).await;
@@ -163,11 +191,11 @@ async fn real_click_type_drag_and_scroll_through_the_executor() {
     assert_eq!(keys[2].0, 29, "Control goes down first");
     assert_eq!(keys[3].0, 30);
     assert_ne!(keys[3].1 & 4, 0, "Control is held for a");
-    // The clipboard read is irreversible; every pointer and keyboard action is ordinary.
+
     assert_eq!(
         approvals.load(std::sync::atomic::Ordering::SeqCst),
-        1,
-        "clipboard_read alone asks for confirmation"
+        2,
+        "clipboard_read and Enter both ask for confirmation"
     );
 }
 

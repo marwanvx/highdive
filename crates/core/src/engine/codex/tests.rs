@@ -72,7 +72,7 @@ async fn session(transcript: &str) -> (Fake, JoinHandle<()>) {
     let (mut codex, server) = fake_server(format!("{HANDSHAKE}{transcript}"));
     let models = codex.handshake().await.unwrap();
     codex
-        .open_thread(&models, &tools(), "You operate a computer.")
+        .open_thread(&models, &tools(), "You operate a computer.", None)
         .await
         .unwrap();
     (codex, server)
@@ -325,10 +325,13 @@ async fn live_model_list() {
     if std::env::var("HIGHDIVE_LIVE_CODEX").as_deref() != Ok("1") {
         return;
     }
-    let mut codex = Codex::launch(&Consent::granted(None)).await.unwrap();
+    let mut codex = Codex::launch(&Consent::granted(None, None)).await.unwrap();
     let models = codex.handshake().await.unwrap();
     assert!(!models.is_empty());
-    codex.open_thread(&models, &tools(), "test").await.unwrap();
+    codex
+        .open_thread(&models, &tools(), "test", None)
+        .await
+        .unwrap();
     let quiet = Duration::from_secs(6);
     while let Ok(msg) = timeout(quiet, codex.read()).await {
         msg.unwrap();
@@ -356,4 +359,33 @@ fn latency_preference_requires_visible_image_model_and_low_effort() {
         unavailable[field] = value;
         assert!(!offered(unavailable), "{field}");
     }
+}
+
+#[test]
+fn the_users_pick_wins_while_codex_offers_it() {
+    let models = [
+        json!({"id": "gpt-6-luna", "inputModalities": ["text", "image"]}),
+        json!({"id": "gpt-6.2-sol", "inputModalities": ["text", "image"], "isDefault": true}),
+        json!({"id": "text-only", "inputModalities": ["text"]}),
+        json!({"id": "secret", "hidden": true}),
+    ];
+    assert_eq!(super::pick(&models, Some("gpt-6-luna")), Some("gpt-6-luna"));
+    assert_eq!(
+        super::pick(&models, None),
+        Some("gpt-6.2-sol"),
+        "Codex's default"
+    );
+    for unusable in ["text-only", "secret", "retired-model"] {
+        assert_eq!(
+            super::pick(&models, Some(unusable)),
+            Some("gpt-6.2-sol"),
+            "{unusable}"
+        );
+    }
+    assert_eq!(
+        super::pick(&models[..1], None),
+        Some("gpt-6-luna"),
+        "the only usable one"
+    );
+    assert_eq!(super::pick(&models[2..], None), None);
 }

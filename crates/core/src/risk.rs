@@ -156,36 +156,6 @@ const COMMIT_PHRASES: &[&str] = &[
     "تاكيد الطلب",
     "اتمام الشراء",
 ];
-const COMPOSE: &[&str] = &[
-    "message",
-    "chat",
-    "compose",
-    "reply",
-    "comment",
-    "messenger",
-    "whatsapp",
-    "telegram",
-    "signal",
-    "slack",
-    "discord",
-    "رساله",
-    "محادثه",
-    "تعليق",
-    "رد",
-    "واتساب",
-    "تيليجرام",
-    "دردشه",
-];
-const FILE_MANAGERS: &[&str] = &[
-    "nautilus",
-    "files",
-    "dolphin",
-    "thunar",
-    "nemo",
-    "caja",
-    "pcmanfm",
-    "ملفات",
-];
 /// Window app ids of terminals; typing into one is shell access.
 const TERMINALS: &[&str] = &[
     "terminal",
@@ -338,37 +308,35 @@ fn commit_named(e: &Element) -> bool {
         ))
 }
 
-fn composing(ctx: &Context) -> bool {
-    if ctx.element.as_ref().is_some_and(|e| {
-        has_word(
-            &e.name,
-            &["search", "بحث", "filter", "address", "subject", "موضوع"],
-        )
-    }) {
-        return false;
-    }
-    let window = ctx
-        .window
-        .as_ref()
-        .is_some_and(|w| has_word(&format!("{} {}", w.app, w.title), COMPOSE));
-    window
-        || ctx
-            .element
-            .as_ref()
-            .is_some_and(|e| has_word(&e.name, COMPOSE))
+/// Enter in a field commits what was typed in it (a chat message, a comment, a form), whatever
+/// the app: only a field that navigates (search, address, filter) or a document that takes new
+/// lines is safe. An unknown field counts as one that commits; a wrong guess costs one question.
+fn submits(ctx: &Context) -> bool {
+    ctx.element.as_ref().is_none_or(|e| {
+        let role = fold(&e.role);
+        !(role.contains("document")
+            || role.contains("terminal")
+            || has_word(
+                &e.name,
+                &[
+                    "search",
+                    "find",
+                    "filter",
+                    "address",
+                    "url",
+                    "location",
+                    "بحث",
+                    "عنوان",
+                ],
+            ))
+    })
 }
 
 pub fn sending(ctx: &Context) -> bool {
     ctx.element.as_ref().is_some_and(|e| {
         has_word(&e.name, &["send", "ارسال", "ارسل"])
             && !has_word(&e.name, &["money", "funds", "اموال", "مال"])
-    }) || (ctx.element.as_ref().is_none_or(editable) && composing(ctx))
-}
-
-fn file_manager(ctx: &Context) -> bool {
-    ctx.window
-        .as_ref()
-        .is_some_and(|w| has_word(&w.app, FILE_MANAGERS))
+    })
 }
 
 fn discarding(ctx: &Context) -> bool {
@@ -424,27 +392,10 @@ fn key_risk(k: Key, ctx: &Context) -> Risk {
     }
     let element = ctx.element.as_ref();
     let hit = match k {
-        Key::Enter | Key::CtrlEnter if element.is_none_or(editable) => composing(ctx),
+        Key::Enter | Key::CtrlEnter if element.is_none_or(editable) => submits(ctx),
         Key::Enter | Key::CtrlEnter | Key::Space => element.is_some_and(commit_named),
-        Key::Delete => {
-            !element.is_some_and(editable)
-                && (file_manager(ctx)
-                    || ctx.window.as_ref().is_some_and(|w| {
-                        has_word(
-                            &w.app,
-                            &[
-                                "thunderbird",
-                                "mail",
-                                "outlook",
-                                "evolution",
-                                "telegram",
-                                "whatsapp",
-                            ],
-                        )
-                    })
-                    || element
-                        .is_some_and(|e| has_word(&e.name, &["email", "message", "رساله", "بريد"])))
-        }
+        // Outside a text field Delete removes the selection: a file, a mail, a message, a slide.
+        Key::Delete => !element.is_some_and(editable),
     };
     if hit { Irreversible } else { Reversible }
 }

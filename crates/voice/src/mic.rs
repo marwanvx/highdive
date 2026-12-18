@@ -14,6 +14,22 @@ use std::{
 
 type Item = std::result::Result<Input, cpal::Error>;
 
+/// Feedback only. Reject DC bias and smooth energy before sampling the meter for the UI.
+#[derive(Default)]
+struct Meter(f32);
+
+impl Meter {
+    fn update(&mut self, samples: &Frame) -> u8 {
+        let mean = samples.iter().sum::<f32>() / FRAME_SIZE as f32;
+        let power = samples.iter().map(|s| (s - mean).powi(2)).sum::<f32>() / FRAME_SIZE as f32;
+        let rms = if power.is_finite() { power.sqrt() } else { 0.0 };
+        let level = ((rms - 0.003).max(0.0) * 5.0).sqrt().min(1.0);
+        let rate = if level > self.0 { 0.55 } else { 0.14 };
+        self.0 += rate * (level - self.0);
+        (self.0 * 100.0).round() as u8
+    }
+}
+
 impl Recognizer {
     /// Push-to-talk when `keys` is given (true = key down), hands-free otherwise.
     pub fn listen(
@@ -55,19 +71,26 @@ impl Recognizer {
             format => return Err(format!("unsupported microphone format {format}").into()),
         }?;
         stream.play()?;
+        // Open the feedback session only once input is ready, even before speech.
+        feedback(false, Some(0));
+        let mut meter = Meter::default();
         let mut held = false;
         let mut last = std::time::Instant::now();
         self.run(
             rx.into_iter()
                 .inspect(move |item| match item {
                     Ok(Input::Key(down)) => {
+                        meter = Meter::default();
                         held = *down;
                         feedback(held, None);
                     }
-                    Ok(Input::Frame(samples)) if held && last.elapsed().as_millis() >= 65 => {
-                        let peak = samples.iter().fold(0.0_f32, |p, x| p.max(x.abs()));
-                        feedback(true, Some((peak.sqrt() * 100.).min(100.) as u8));
-                        last = std::time::Instant::now();
+                    Ok(Input::Gap) => meter = Meter::default(),
+                    Ok(Input::Frame(samples)) if held => {
+                        let percent = meter.update(samples);
+                        if last.elapsed().as_millis() >= 65 {
+                            feedback(true, Some(percent));
+                            last = std::time::Instant::now();
+                        }
                     }
                     _ => {}
                 })
@@ -193,4 +216,24 @@ fn dropped_frame_leaves_a_marker_where_audio_is_missing() {
         })
         .collect();
     assert_eq!(shape, [1, 2, 0, 4]);
+}
+
+#[test]
+fn meter_rejects_bias_and_spikes_then_releases_smoothly() {
+    let mut meter = Meter::default();
+    assert_eq!(meter.update(&[0.5; FRAME_SIZE]), 0);
+    assert_eq!(meter.update(&[f32::NAN; FRAME_SIZE]), 0);
+    let mut click = [0.; FRAME_SIZE];
+    click[0] = 1.;
+    assert!(meter.update(&click) < 40);
+    let tone = std::array::from_fn(|i| if i % 2 == 0 { 0.2 } else { -0.2 });
+    for _ in 0..6 {
+        meter.update(&tone);
+    }
+    assert!(meter.update(&tone) > 90);
+    assert!((60..95).contains(&meter.update(&[0.; FRAME_SIZE])));
+    for _ in 0..50 {
+        meter.update(&[0.; FRAME_SIZE]);
+    }
+    assert_eq!(meter.update(&[0.; FRAME_SIZE]), 0);
 }

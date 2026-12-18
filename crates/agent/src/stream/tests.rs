@@ -158,7 +158,7 @@ fn action_one_starts_before_action_three_arrives() {
 }
 
 #[test]
-fn a_call_without_arguments_runs_when_the_next_one_starts_or_the_turn_ends() {
+fn a_call_without_arguments_runs_in_order_at_clean_turn_end() {
     let (mut tools, shared) = tools(true);
     let mut engine = Scripted::new(vec![
         start(0, "screenshot"),
@@ -281,4 +281,58 @@ fn engines_that_cannot_stream_still_work() {
         });
     assert!(results.unwrap().iter().all(|r| r.ok));
     assert_eq!(events(&shared).len(), 1);
+}
+
+#[test]
+fn interleaved_calls_wait_for_their_own_arguments() {
+    let (mut tools, shared) = tools(true);
+    let mut engine = Scripted::new(vec![
+        start(0, "move"),
+        args(0, &MOVE[..9]),
+        start(1, "move"),
+        args(1, MOVE),
+        args(0, &MOVE[9..]),
+    ]);
+    let results = drive(&mut engine, &mut tools).unwrap();
+    assert!(results.iter().all(|r| r.ok), "{results:?}");
+    assert_eq!(events(&shared).len(), 2);
+}
+
+#[test]
+fn a_duplicate_receipt_cannot_repeat_an_effect_or_run_its_tail() {
+    let (mut tools, shared) = tools(true);
+    let mut engine = Scripted::new(vec![
+        start(0, "move"),
+        args(0, MOVE),
+        Chunk::Start {
+            index: 1,
+            id: "c0".into(),
+            name: "move".into(),
+        },
+        args(1, MOVE),
+        start(2, "move"),
+        args(2, MOVE),
+    ]);
+    assert!(drive(&mut engine, &mut tools).is_err());
+    assert_eq!(events(&shared).len(), 1);
+}
+
+#[test]
+fn text_prepared_before_a_window_switch_never_goes_to_the_new_app() {
+    let (mut t, s) = tools(true);
+    *s.windows.lock().unwrap() = vec![highdive_desktop::windows::Window {
+        id: 2,
+        app: "Editor".into(),
+        title: "Test".into(),
+    }];
+    let mut engine = Scripted::new(vec![
+        start(0, "switch_window"),
+        args(0, r#"{"app":"Editor"}"#),
+        start(1, "type_text"),
+        args(1, r#"{"text":"stale"}"#),
+    ]);
+    let results = drive(&mut engine, &mut t).unwrap();
+    assert!(results[0].ok);
+    assert!(!results[1].ok && results[1].text.contains("changing windows"));
+    assert!(events(&s).is_empty());
 }

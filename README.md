@@ -3,12 +3,25 @@
 
 highdive is an AI agent with powerful, safe tools to control your computer. Say what you want in English or Arabic (hands-free or push-to-talk, local speech-to-text) and the agent looks at the focused window and does it with the real mouse and keyboard: click, type, scroll, open apps, URLs, files and folders, switch windows, read text, set volume. The model is the brain for every request; highdive supplies the tools and runs each action through one safety policy with verification, a stop key and takeover.
 
-- Engine: your own Codex through its app-server (shell, MCP and file-write disabled), or your own key for OpenAI, Claude, Gemini or an OpenAI-compatible endpoint, with a daily spend cap. Each engine has a faster or smarter tier, and the pointer moves from slow enough to watch to instant.
+## Run the desktop app
+
+From this checkout on Linux, run `./run`. It builds the CLI and Qt bar together, finds the configured Cargo output directory, and starts Highdive. The launcher prefers the installed Rust toolchain pinned in `rust-toolchain.toml`. See [build dependencies](docs/ARCHITECTURE.md#linux-voice-status-bar) and the [workflow guide](docs/WORKFLOW.md).
+
+1. Choose an engine in Settings. For Codex, use a signed-in local Codex installation. For a compatible endpoint, enter its base URL and a model ID with image and tool support. Use the key field if your provider requires a key.
+2. Review Sharing for that destination. Until you opt in, model requests and model listings are disabled. The API routes also require a positive daily spending cap, even for a local endpoint. The UI shows dollars. The config stores cents.
+3. Close Settings. Focus a non-sensitive test window, click the bar and type “What is in this window? Don't take any action.” Press Enter or click the arrow. Use the microphone button for local recognition once the voice dependencies and model are installed.
+4. For a first action, try “In this empty document, type hello and check the text. Leave it unsaved.” Open the progress row to inspect a plan when the model provides one. Click the square to stop a task. Toggle the microphone off separately to end listening.
+
+![A task with its plan expanded](docs/screenshots/bar/en/04-route.png)
+
+## Capabilities
+
+- Engine: your own Codex through its app-server (shell, MCP and file-write disabled), or your own key for OpenAI, Claude, Gemini or an OpenAI-compatible endpoint, with a daily spend cap. The pointer can move slowly enough to follow or jump directly to a control.
 - Show, don't click: the agent can circle, point at and label things on an overlay that is never in the model's frames, and teach-me mode shows where to click instead of acting. Replies appear as subtitles you can restyle by asking, and the bar has a text box (type or talk, switch anytime) and a stop button.
 - Live mode (later): your own OpenAI Realtime or Gemini Live key lets the agent start working while you are still speaking.
-- Privacy: nothing is shared until you consent, and only the focused window is ever shared.
+- Sharing covers the request, model conversation, tool results and focused-window images. Window lists can include other app names. Review [the limits](docs/WORKFLOW.md#limits) before using personal data.
 - Reflexes: stop, cancel and pause (and a few controls such as scroll) work instantly and offline. Stop is also the stop button, Escape pressed twice or the start shortcut pressed again; your own mouse or keyboard input always wins, and sending or deleting pauses for your review.
-- Listening costs no AI usage: speech-to-text runs on your computer, so only the requests that reach an engine count. This differs from OpenAI Skydive, whose listening draws on your ChatGPT and Codex usage limits. Live mode, which streams audio to your own key, is the exception and is counted.
+- The current voice path transcribes speech on the device. Resulting agent requests use the configured provider and can incur charges.
 
 Rust core, Qt Quick UI, Linux first. Plan: [openspec/ROADMAP.md](openspec/ROADMAP.md).
 

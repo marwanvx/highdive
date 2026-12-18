@@ -85,11 +85,32 @@ impl Ureq {
         Self(ureq::Agent::new_with_config(
             ureq::Agent::config_builder()
                 .timeout_connect(Some(Duration::from_secs(15)))
-                // A model may think for a while before its first token; a dead link must still fail.
-                .timeout_per_read(Some(Duration::from_secs(120)))
+                // Keepalives must not renew a stalled round indefinitely.
+                .timeout_global(Some(Duration::from_secs(120)))
+                .timeout_per_read(Some(Duration::from_secs(60)))
                 .http_status_as_error(false)
                 .build(),
         ))
+    }
+}
+
+impl Ureq {
+    /// A GET answered with JSON, such as the provider's list of models.
+    pub fn get_json(&self, url: &str, headers: &[(&'static str, String)]) -> io::Result<Value> {
+        let mut builder = self.0.get(url);
+        for (name, value) in headers {
+            builder = builder.header(*name, value.as_str());
+        }
+        let mut response = builder.call().map_err(io::Error::other)?;
+        let status = response.status().as_u16();
+        let body = response
+            .body_mut()
+            .read_to_string()
+            .map_err(io::Error::other)?;
+        if !(200..300).contains(&status) {
+            return Err(answer(status, &body));
+        }
+        serde_json::from_str(&body).map_err(io::Error::other)
     }
 }
 
@@ -137,7 +158,13 @@ impl Post for Ureq {
         }
         for line in BufReader::new(response.into_body().into_reader()).lines() {
             if let Some(payload) = line?.strip_prefix("data:") {
-                data(payload.trim_start())?;
+                let payload = payload.trim();
+                data(payload)?;
+                // A finish_reason can precede a separate usage event. Only the
+                // terminal sentinel ends the body early, never the first tool call.
+                if payload == "[DONE]" {
+                    break;
+                }
             }
         }
         Ok(())

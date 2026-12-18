@@ -20,14 +20,19 @@ Rectangle {
     signal clicked
 
     readonly property bool round: glyph !== "" && label === ""
-    implicitWidth: round ? 30 * unit : caption.implicitWidth + 28 * unit
-    implicitHeight: round ? 30 * unit : 34 * unit
+    implicitWidth: round ? 34 * unit : caption.implicitWidth + 28 * unit
+    implicitHeight: round ? 34 * unit : 34 * unit
     radius: height / 2
     color: strong ? (press.pressed ? Qt.darker(tone, 1.25) : tone)
          : Qt.rgba(textColor.r, textColor.g, textColor.b, press.pressed ? 0.3 : hover.hovered ? 0.2 : 0.1)
     border.color: ringed ? textColor : "transparent"
     border.width: ringed ? Math.max(1, Math.round(1.5 * unit)) : 0
     opacity: ready ? 1 : 0.45
+    scale: !reduced && ready && press.pressed ? 0.92 : 1
+    Behavior on scale {
+        enabled: !button.reduced
+        NumberAnimation { duration: 100; easing.type: Easing.OutQuad }
+    }
     activeFocusOnTab: true
     Keys.onReturnPressed: if (ready) clicked()
     Keys.onSpacePressed: if (ready) clicked()
@@ -67,6 +72,7 @@ Rectangle {
 
     MouseArea {
         id: press
+        cursorShape: Qt.PointingHandCursor
         anchors.fill: parent
         onClicked: if (button.ready) button.clicked()
     }

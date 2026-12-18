@@ -335,6 +335,10 @@ async fn every_provider_streams_its_calls_and_replays_the_conversation() {
         let fourth = http.bodies()[3].to_string();
         assert!(fourth.contains("again"), "{name}");
         assert!(
+            !fourth.contains(png_marker()),
+            "{name}: a new request must not resend a previous desktop"
+        );
+        assert!(
             fourth.matches(&last).count() >= 2,
             "{name}: {last} unanswered"
         );
@@ -497,7 +501,7 @@ async fn a_priced_model_is_billed_by_table_and_an_endpoint_by_the_cost_it_report
 }
 
 #[tokio::test]
-async fn an_endpoint_that_reports_no_cost_stops_the_task_after_one_round() {
+async fn an_endpoint_that_reports_no_cost_is_counted_and_keeps_working() {
     let p = &providers()[3];
     let (mut tools, _) = fake::tools(true);
     assert!(tools.run("s", parse("screenshot", "{}").unwrap()).await.ok);
@@ -507,10 +511,15 @@ async fn an_endpoint_that_reports_no_cost_stops_the_task_after_one_round() {
     });
     let http = Replay::new(rounds);
     let spend = Spend::new(Meter::open(None, 100_000, 20_000).unwrap());
-    let mut agent = Agent::new(keyed(p, http.clone()), tools).with_spend(spend);
-    let err = agent.run("go").await.unwrap_err();
-    assert!(err.to_string().contains("reported no cost"), "{err}");
-    assert_eq!(http.bodies().len(), 1, "no second request without a cost");
+    let mut agent = Agent::new(keyed(p, http.clone()), tools).with_spend(spend.clone());
+    let outcome = agent.run("go").await.unwrap();
+    assert!(matches!(outcome, Outcome::Done { .. }));
+    assert_eq!(http.bodies().len(), 2);
+    let today = spend.today();
+    assert_eq!(
+        (today.plan_turns, today.paid_requests, today.nano_usd),
+        (2, 0, 0)
+    );
 }
 
 #[tokio::test]
@@ -556,8 +565,13 @@ async fn openrouter_gets_the_chat_request_with_the_key_the_model_and_the_frame()
     let (url, headers, body) = &sent[1];
     assert_eq!(url, "https://openrouter.ai/api/v1/chat/completions");
     assert_eq!(
-        headers,
-        &[("authorization".to_owned(), "Bearer sk-or-v1-abc".to_owned())]
+        headers[0],
+        ("authorization".to_owned(), "Bearer sk-or-v1-abc".to_owned())
+    );
+    assert_eq!(headers[1].0, "x-opencode-session");
+    assert_eq!(
+        sent[0].1[1], headers[1],
+        "one id for the whole conversation"
     );
     assert_eq!(body["model"], model);
     assert_eq!(body["stream"], true);
@@ -909,4 +923,34 @@ async fn live_keys_call_a_catalogue_tool() {
         assert!(chunks.iter().any(named), "{provider:?} did not call done");
     }
     assert!(tried > 0, "no key found");
+}
+
+#[test]
+fn model_listings_of_every_provider_become_ids_the_agent_can_use() {
+    let openrouter = serde_json::json!({"data": [
+        {"id": "b/vision", "architecture": {"input_modalities": ["text", "image"]}},
+        {"id": "a/text-only", "architecture": {"input_modalities": ["text"]}},
+        {"id": "c/plain"},
+        {"id": "d/no-tools", "supported_parameters": ["temperature"]},
+    ]});
+    assert_eq!(super::model_ids(&openrouter), ["b/vision", "c/plain"]);
+    let gemini = serde_json::json!({"models": [
+        {"name": "models/gemini-x", "supportedGenerationMethods": ["generateContent"]},
+        {"name": "models/embed", "supportedGenerationMethods": ["embedContent"]},
+    ]});
+    assert_eq!(super::model_ids(&gemini), ["gemini-x"]);
+    assert!(super::model_ids(&serde_json::json!({"error": "x"})).is_empty());
+}
+
+#[test]
+fn stop_can_bill_while_the_provider_is_still_reading() {
+    let mut engine = keyed(&providers()[0], Replay::new([]));
+    let state = engine.state.clone();
+    let reading = state.lock().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let worker = std::thread::spawn(move || tx.send(engine.take_usage()));
+    let result = rx.recv_timeout(Duration::from_secs(1));
+    drop(reading);
+    worker.join().unwrap().unwrap();
+    assert_eq!(result.unwrap(), Tokens::default());
 }

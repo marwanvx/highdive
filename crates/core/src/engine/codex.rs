@@ -16,12 +16,35 @@ use tokio::{
 /// Proof that the user agreed to route requests through their Codex (`codex_consent` in config).
 pub struct Consent {
     codex_path: Option<PathBuf>,
+    /// The model the user picked; Codex's own choice when it is empty or no longer offered.
+    model: Option<String>,
 }
 
 impl Consent {
-    pub(crate) fn granted(codex_path: Option<PathBuf>) -> Self {
-        Self { codex_path }
+    pub(crate) fn granted(codex_path: Option<PathBuf>, model: Option<String>) -> Self {
+        Self { codex_path, model }
     }
+}
+
+/// The user's pick while Codex still offers it, else Codex's own default.
+fn pick<'a>(models: &'a [Value], chosen: Option<&'a str>) -> Option<&'a str> {
+    let offered = |id: &&str| models.iter().any(|m| m["id"] == *id && sees(m));
+    chosen.filter(offered).or_else(|| {
+        let mut usable = models.iter().filter(|m| sees(m));
+        let first = usable.clone().next();
+        usable
+            .find(|m| m["isDefault"] == true)
+            .or(first)
+            .and_then(|m| m["id"].as_str())
+    })
+}
+
+/// A model the agent can use: listed for the user and able to read a screenshot.
+fn sees(m: &Value) -> bool {
+    m["hidden"] != true
+        && m["inputModalities"]
+            .as_array()
+            .is_none_or(|a| a.iter().any(|i| i == "image"))
 }
 
 /// Codex features that run commands, edit files, reach MCP servers or browse.
@@ -50,6 +73,7 @@ const HARMLESS_ITEMS: &[&str] = &[
     "contextCompaction",
 ];
 
+#[cfg(any(test, feature = "live-codex-test"))]
 const PREFERRED_MODEL: &str = "gpt-6-luna";
 
 fn offers_low_vision(models: &[Value], id: &str) -> bool {
@@ -114,7 +138,20 @@ impl Codex<ChildStdout, ChildStdin> {
         instructions: &str,
     ) -> Result<Self, EngineError> {
         let codex = Self::launch(&consent).await?;
-        codex.start(tools, instructions).await
+        codex
+            .start(tools, instructions, consent.model.as_deref())
+            .await
+    }
+
+    /// The models this ChatGPT plan offers that can read the screen, as Codex lists them.
+    pub async fn models(consent: &Consent) -> Result<Vec<String>, EngineError> {
+        let mut codex = Self::launch(consent).await?;
+        let models = codex.handshake().await?;
+        Ok(models
+            .iter()
+            .filter(|m| sees(m))
+            .filter_map(|m| m["id"].as_str().map(str::to_owned))
+            .collect())
     }
 
     /// Only the agent's opt-in fixture test may use environment consent.
@@ -126,7 +163,7 @@ impl Codex<ChildStdout, ChildStdin> {
         if std::env::var("HIGHDIVE_LIVE_CODEX").as_deref() != Ok("1") {
             return Err(EngineError::NoConsent);
         }
-        let mut codex = Self::launch(&Consent::granted(None)).await?;
+        let mut codex = Self::launch(&Consent::granted(None, None)).await?;
         let models = codex.handshake().await?;
         let requested =
             std::env::var("HIGHDIVE_SMOKE_MODEL").unwrap_or_else(|_| PREFERRED_MODEL.into());
@@ -173,12 +210,20 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Codex<R, W> {
         tools: &[ToolSpec],
         instructions: &str,
     ) -> Result<Self, EngineError> {
-        Self::connect(rx, tx, None).start(tools, instructions).await
+        Self::connect(rx, tx, None)
+            .start(tools, instructions, None)
+            .await
     }
 
-    async fn start(mut self, tools: &[ToolSpec], instructions: &str) -> Result<Self, EngineError> {
+    async fn start(
+        mut self,
+        tools: &[ToolSpec],
+        instructions: &str,
+        chosen: Option<&str>,
+    ) -> Result<Self, EngineError> {
         let models = self.handshake().await?;
-        self.open_thread(&models, tools, instructions).await?;
+        self.open_thread(&models, tools, instructions, chosen)
+            .await?;
         Ok(self)
     }
 
@@ -319,37 +364,22 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Codex<R, W> {
         })
     }
 
-    /// One warm thread for the session, with only the catalogue registered.
+    /// One warm thread for the session, with only the catalogue registered: on the model the
+    /// user picked, else the preferred one, else Codex's default.
     async fn open_thread(
         &mut self,
         models: &[Value],
         tools: &[ToolSpec],
         instructions: &str,
+        chosen: Option<&str>,
     ) -> Result<(), EngineError> {
-        if offers_low_vision(models, PREFERRED_MODEL) {
-            self.start_thread(
-                PREFERRED_MODEL,
-                tools,
-                instructions,
-                json!({"model_reasoning_effort":"low"}),
-            )
-            .await?;
-            return Ok(());
-        }
-        let sees = |m: &&Value| {
-            m["hidden"] != true
-                && m["inputModalities"]
-                    .as_array()
-                    .is_none_or(|a| a.iter().any(|i| i == "image"))
+        let model = pick(models, chosen).ok_or_else(|| protocol("no model with image input"))?;
+        let effort = if offers_low_vision(models, model) {
+            json!({"model_reasoning_effort":"low"})
+        } else {
+            json!({})
         };
-        let model = models
-            .iter()
-            .filter(sees)
-            .find(|m| m["isDefault"] == true)
-            .or_else(|| models.iter().find(sees))
-            .and_then(|m| m["id"].as_str())
-            .ok_or_else(|| protocol("no model with image input"))?;
-        self.start_thread(model, tools, instructions, json!({}))
+        self.start_thread(model, tools, instructions, effort)
             .await?;
         Ok(())
     }
