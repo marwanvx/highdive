@@ -3,6 +3,7 @@
 //! resolved target as its single argument, and a target never starts with `-`.
 use highdive_core::action::{Authorized, Effect, Open};
 use std::{
+    collections::HashSet,
     env, fs,
     io::{self, Read},
     os::unix::fs::PermissionsExt,
@@ -84,7 +85,8 @@ fn parse(id: &str, path: &Path, text: &str) -> Option<Entry> {
 /// Entries of every directory. The first directory to define an id wins, as in the XDG spec.
 /// shortcut: nested directories are not scanned, upgrade when an app that needs them shows up.
 pub fn scan(dirs: &[PathBuf]) -> Vec<Entry> {
-    let mut found: Vec<Entry> = vec![];
+    let mut found = Vec::new();
+    let mut seen = HashSet::new();
     for dir in dirs {
         let Ok(files) = fs::read_dir(dir) else {
             continue;
@@ -99,12 +101,14 @@ pub fn scan(dirs: &[PathBuf]) -> Vec<Entry> {
             else {
                 continue;
             };
+            // Claim the ID before filtering: a hidden higher-priority entry masks lower copies.
+            if !seen.insert(id.to_owned()) {
+                continue;
+            }
             let Ok(text) = fs::read_to_string(&path) else {
                 continue;
             };
-            if let Some(entry) = parse(id, &path, &text)
-                && !found.iter().any(|e| e.id == entry.id)
-            {
+            if let Some(entry) = parse(id, &path, &text) {
                 found.push(entry);
             }
         }
