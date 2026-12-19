@@ -627,6 +627,57 @@ fn only_a_typed_sharing_error_is_reported_as_a_sharing_refusal() {
 }
 
 #[tokio::test]
+async fn user_stop_still_discards_a_session_if_its_sharing_check_failed() {
+    let task = async { Err(io::Error::other(EngineError::SharingChanged)) };
+    tokio::pin!(task);
+    let (outcome, discard) = wind_down(task.as_mut()).await;
+    assert_eq!(outcome.unwrap(), Outcome::Stopped);
+    assert!(discard, "the revoked provider thread must not be reused");
+}
+
+#[tokio::test]
+async fn revoking_sharing_cancels_pending_session_startup() {
+    use std::sync::atomic::AtomicBool;
+
+    let allowed = Arc::new(AtomicBool::new(true));
+    let current = allowed.clone();
+    let (ready, started) = oneshot::channel();
+    let (closed, mut still_running) = oneshot::channel::<()>();
+    let (_connected, mut cancel) = oneshot::channel();
+    let supervisor = Supervisor::default();
+    let checks = Arc::new(Semaphore::new(1));
+    let start = start_session(
+        |startup| async move {
+            let grant: Sharing = Arc::new(move || current.load(Ordering::SeqCst));
+            assert!(startup.send(grant).is_ok());
+            ready.send(()).unwrap();
+            let start = std::future::pending::<Result<(), String>>().await;
+            drop(closed);
+            start
+        },
+        &mut cancel,
+        &supervisor,
+        &checks,
+    );
+    let revoke = async {
+        started.await.unwrap();
+        allowed.store(false, Ordering::SeqCst);
+    };
+    let (end, ()) = timeout(Duration::from_secs(2), async {
+        tokio::join!(start, revoke)
+    })
+    .await
+    .unwrap();
+    let end = end.unwrap_err();
+    assert_eq!(end.kind, EndKind::Refused);
+    assert!(end.text.contains("Sharing changed"), "{}", end.text);
+    assert!(matches!(
+        still_running.try_recv(),
+        Err(oneshot::error::TryRecvError::Closed)
+    ));
+}
+
+#[tokio::test]
 async fn revoking_sharing_stops_a_silent_session_without_waiting_for_the_provider() {
     use std::sync::atomic::AtomicBool;
     use tokio::sync::oneshot;

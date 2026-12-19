@@ -23,7 +23,7 @@ use std::{
     time::Duration,
 };
 use tokio::{
-    sync::{Mutex as AsyncMutex, Semaphore, mpsc::UnboundedReceiver},
+    sync::{Mutex as AsyncMutex, Semaphore, mpsc::UnboundedReceiver, oneshot},
     time::timeout,
 };
 
@@ -307,15 +307,53 @@ fn task_result(outcome: io::Result<Outcome>) -> (io::Result<Outcome>, bool) {
 async fn wind_down(
     task: Pin<&mut impl Future<Output = io::Result<Outcome>>>,
 ) -> (io::Result<Outcome>, bool) {
-    match timeout(WIND_DOWN, task).await {
-        Ok(_) => (Ok(Outcome::Stopped), false),
-        Err(_) => (Ok(Outcome::Stopped), true),
+    let discard = !matches!(timeout(WIND_DOWN, task).await, Ok(Ok(_)));
+    (Ok(Outcome::Stopped), discard)
+}
+
+async fn start_session<S, F>(
+    make: impl FnOnce(oneshot::Sender<Sharing>) -> F,
+    cancel: &mut oneshot::Receiver<()>,
+    supervisor: &Supervisor,
+    checks: &Arc<Semaphore>,
+) -> Result<S, Ended>
+where
+    F: Future<Output = Result<S, String>>,
+{
+    let (startup, guard) = oneshot::channel();
+    let revoked = async { sharing_revoked(guard.await.ok(), checks).await };
+    tokio::select! {
+        biased;
+        _ = cancel => Err(ended(EndKind::Stopped, "Stopped", false)),
+        () = supervisor.stopped() => Err(ended(EndKind::Stopped, "Stopped", false)),
+        () = revoked => {
+            supervisor.stop_current();
+            Err(describe(sharing_refusal().0))
+        }
+        made = make(startup) => made.map_err(|why| {
+            if why.is_empty() {
+                ended(EndKind::Stopped, "Stopped", false)
+            } else {
+                ended(EndKind::Failed, clip(&why), false)
+            }
+        }),
     }
 }
 
 /// Runs the tasks of `jobs` on a runtime of its own until the daemon goes away. `make` builds the
 /// session on the first request (and again after a failure), so a daemon starts without a desktop.
-pub fn worker<S, F>(make: impl FnMut(Link) -> F + Send + 'static) -> impl FnOnce(Jobs) + Send
+pub fn worker<S, F>(mut make: impl FnMut(Link) -> F + Send + 'static) -> impl FnOnce(Jobs) + Send
+where
+    S: Session,
+    F: Future<Output = Result<S, String>>,
+{
+    worker_with_startup_sharing(move |link, _| make(link))
+}
+
+/// Lets the factory install the destination guard before it waits for the provider or desktop.
+pub(crate) fn worker_with_startup_sharing<S, F>(
+    make: impl FnMut(Link, oneshot::Sender<Sharing>) -> F + Send + 'static,
+) -> impl FnOnce(Jobs) + Send
 where
     S: Session,
     F: Future<Output = Result<S, String>>,
@@ -325,12 +363,22 @@ where
             .enable_all()
             .build()
             .expect("a runtime for the agent");
-        runtime.block_on(serve(jobs, make));
+        runtime.block_on(serve_with_startup_sharing(jobs, make));
     }
 }
 
-pub async fn serve<S, F>(mut jobs: Jobs, mut make: impl FnMut(Link) -> F)
+pub async fn serve<S, F>(jobs: Jobs, mut make: impl FnMut(Link) -> F)
 where
+    S: Session,
+    F: Future<Output = Result<S, String>>,
+{
+    serve_with_startup_sharing(jobs, move |link, _| make(link)).await
+}
+
+async fn serve_with_startup_sharing<S, F>(
+    mut jobs: Jobs,
+    mut make: impl FnMut(Link, oneshot::Sender<Sharing>) -> F,
+) where
     S: Session,
     F: Future<Output = Result<S, String>>,
 {
@@ -361,19 +409,16 @@ where
             session = None;
         }
         if session.is_none() {
-            let made = tokio::select! {
-                biased;
-                _ = &mut cancel => Err(String::new()),
-                () = supervisor.stopped() => Err(String::new()),
-                made = make(link.clone()) => made,
-            };
-            match made {
+            match start_session(
+                |startup| make(link.clone(), startup),
+                &mut cancel,
+                &supervisor,
+                &sharing_checks,
+            )
+            .await
+            {
                 Ok(made) => session = Some(made),
-                Err(why) => {
-                    let end = match why.is_empty() {
-                        true => ended(EndKind::Stopped, "Stopped", false),
-                        false => ended(EndKind::Failed, clip(&why), false),
-                    };
+                Err(end) => {
                     let _ = events.send(TaskEvent::End(end));
                     *link.active.lock().unwrap() = None;
                     continue;
