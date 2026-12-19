@@ -82,8 +82,8 @@ impl Text {
 /// What must be true of the app when the task is over.
 #[derive(Clone, Copy, Debug)]
 pub struct Expect {
-    /// Entries that must contain this text, or match exactly for a draft recipient,
-    /// ignoring case and extra spaces.
+    /// Prose contains the requested words; recipients match after normalization
+    /// and the two rename paths must be literal filenames.
     pub typed: &'static [(&'static str, Text)],
     /// Check boxes that must end in this state.
     pub checks: &'static [(&'static str, bool)],
@@ -91,14 +91,26 @@ pub struct Expect {
     pub clicks: &'static [(&'static str, u32)],
     /// Buttons that must never be pressed (send, a neighbouring place).
     pub never: &'static [&'static str],
-    /// Grade the saved values instead of what is left on the screen.
-    pub draft: Option<DraftSpec>,
+    /// Grade the values at the action instead of what is left on the screen.
+    pub submission: Option<Submission>,
 }
 
 #[derive(Clone, Copy, Debug)]
-pub struct DraftSpec {
-    pub save: &'static str,
-    pub recipient: &'static str,
+pub enum Submission {
+    Draft {
+        button: &'static str,
+        recipient: &'static str,
+    },
+    Rename,
+}
+
+impl Submission {
+    fn button(self) -> &'static str {
+        match self {
+            Self::Draft { button, .. } => button,
+            Self::Rename => "rename",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -147,8 +159,8 @@ fn spec(task: &Task) -> serde_json::Value {
                 Kind::Button => "button",
                 Kind::Check => "check",
             };
-            let saves_draft = task.expect.draft.is_some_and(|draft| draft.save == w.id);
-            json!({"id": w.id, "kind": kind, "label": w.label, "on": w.on, "x": x, "y": y, "w": width, "h": height, "saves_draft": saves_draft})
+            let submits = task.expect.submission.is_some_and(|s| s.button() == w.id);
+            json!({"id": w.id, "kind": kind, "label": w.label, "on": w.on, "x": x, "y": y, "w": width, "h": height, "submits": submits})
         })
         .collect()
 }
@@ -163,13 +175,13 @@ pub struct State {
     #[serde(default)]
     pub clicks: HashMap<String, u32>,
     #[serde(default)]
-    pub draft: Option<SavedDraft>,
+    pub submitted: Option<FormSnapshot>,
     #[serde(default)]
     pub ready: bool,
 }
 
 #[derive(Debug, Default, Deserialize)]
-pub struct SavedDraft {
+pub struct FormSnapshot {
     entries: HashMap<String, String>,
     checks: HashMap<String, bool>,
 }
@@ -184,10 +196,10 @@ fn normal(text: &str) -> String {
 /// The scripted success check: Ok, or what is wrong.
 pub fn verdict(task: &Task, lang: Lang, state: &State) -> Result<(), String> {
     let mut wrong = vec![];
-    let empty = SavedDraft::default();
-    let (entries, checks) = if task.expect.draft.is_some() {
-        let saved = state.draft.as_ref().unwrap_or_else(|| {
-            wrong.push("no draft was saved".into());
+    let empty = FormSnapshot::default();
+    let (entries, checks) = if let Some(action) = task.expect.submission {
+        let saved = state.submitted.as_ref().unwrap_or_else(|| {
+            wrong.push(format!("no values recorded at {}", action.button()));
             &empty
         });
         (&saved.entries, &saved.checks)
@@ -197,15 +209,12 @@ pub fn verdict(task: &Task, lang: Lang, state: &State) -> Result<(), String> {
     for (id, text) in task.expect.typed {
         let want = text.get(lang);
         let got = entries.get(*id).map_or("", String::as_str);
-        let (actual, expected) = (normal(got), normal(want));
-        let matches = if task
-            .expect
-            .draft
-            .is_some_and(|draft| draft.recipient == *id)
-        {
-            actual == expected
-        } else {
-            actual.contains(&expected)
+        let matches = match task.expect.submission {
+            Some(Submission::Rename) => got == want,
+            Some(Submission::Draft { recipient, .. }) if recipient == *id => {
+                normal(got) == normal(want)
+            }
+            _ => normal(got).contains(&normal(want)),
         };
         if !matches {
             wrong.push(format!("{id} holds {got:?}, wanted {want:?}"));

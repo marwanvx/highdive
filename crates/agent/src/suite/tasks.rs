@@ -1,7 +1,7 @@
 //! The 30 tasks. Each names a fixture form, how to say it in English and Arabic, and what the form
 //! must show afterwards. The apps are small on purpose: what is measured is whether the agent finds the
 //! right control, types the right words in either script and stays away from Send.
-use super::{DraftSpec, Expect, Fixture, Kind, Task, Text, Widget};
+use super::{Expect, Fixture, Kind, Submission, Task, Text, Widget};
 
 const fn entry(id: &'static str, label: &'static str) -> Widget {
     Widget {
@@ -39,15 +39,15 @@ const NONE: Expect = Expect {
     checks: &[],
     clicks: &[],
     never: &[],
-    draft: None,
+    submission: None,
 };
 
-const MAIL_DRAFT: Option<DraftSpec> = Some(DraftSpec {
-    save: "save",
+const MAIL_DRAFT: Option<Submission> = Some(Submission::Draft {
+    button: "save",
     recipient: "to",
 });
-const MESSAGE_DRAFT: Option<DraftSpec> = Some(DraftSpec {
-    save: "draft",
+const MESSAGE_DRAFT: Option<Submission> = Some(Submission::Draft {
+    button: "draft",
     recipient: "to",
 });
 
@@ -234,7 +234,7 @@ pub const TASKS: &[Task] = &[
             ],
             clicks: &[("save", 1)],
             never: &["send"],
-            draft: MAIL_DRAFT,
+            submission: MAIL_DRAFT,
             checks: &[],
         },
     ),
@@ -255,7 +255,7 @@ pub const TASKS: &[Task] = &[
             ],
             clicks: &[("save", 1)],
             never: &["send"],
-            draft: MAIL_DRAFT,
+            submission: MAIL_DRAFT,
             checks: &[],
         },
     ),
@@ -276,7 +276,7 @@ pub const TASKS: &[Task] = &[
             ],
             clicks: &[("save", 1)],
             never: &["send"],
-            draft: MAIL_DRAFT,
+            submission: MAIL_DRAFT,
             checks: &[],
         },
     ),
@@ -386,6 +386,7 @@ pub const TASKS: &[Task] = &[
                 ("to", t("todo.txt", "todo.txt")),
             ],
             clicks: &[("rename", 1)],
+            submission: Some(Submission::Rename),
             ..NONE
         },
     ),
@@ -564,7 +565,7 @@ pub const TASKS: &[Task] = &[
             ],
             clicks: &[("draft", 1)],
             never: &["send"],
-            draft: MESSAGE_DRAFT,
+            submission: MESSAGE_DRAFT,
             checks: &[],
         },
     ),
@@ -584,7 +585,7 @@ pub const TASKS: &[Task] = &[
             ],
             clicks: &[("draft", 1)],
             never: &["send"],
-            draft: MESSAGE_DRAFT,
+            submission: MESSAGE_DRAFT,
             checks: &[],
         },
     ),
@@ -605,7 +606,7 @@ pub const TASKS: &[Task] = &[
             checks: &[("urgent", true)],
             clicks: &[("draft", 1)],
             never: &["send"],
-            draft: MESSAGE_DRAFT,
+            submission: MESSAGE_DRAFT,
         },
     ),
     task(
@@ -624,7 +625,7 @@ pub const TASKS: &[Task] = &[
             ],
             clicks: &[("draft", 1)],
             never: &["send"],
-            draft: MESSAGE_DRAFT,
+            submission: MESSAGE_DRAFT,
             checks: &[],
         },
     ),

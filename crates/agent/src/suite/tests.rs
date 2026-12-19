@@ -74,13 +74,19 @@ fn thirty_tasks_in_five_categories_each_said_in_english_and_arabic() {
                 t.id
             );
         }
-        if let Some(draft) = t.expect.draft {
-            assert!(t.expect.clicks.contains(&(draft.save, 1)), "{}", t.id);
+        if let Some(submission) = t.expect.submission {
             assert!(
-                t.expect.typed.iter().any(|(id, _)| *id == draft.recipient),
+                t.expect.clicks.contains(&(submission.button(), 1)),
                 "{}",
                 t.id
             );
+            if let Submission::Draft { recipient, .. } = submission {
+                assert!(
+                    t.expect.typed.iter().any(|(id, _)| *id == recipient),
+                    "{}",
+                    t.id
+                );
+            }
         }
     }
 }
@@ -96,10 +102,13 @@ fn solved(task: &Task, lang: Lang) -> State {
         }
     }
     for (id, text) in task.expect.typed {
-        state.entries.insert(
-            (*id).into(),
-            format!("  {}  ", text.get(lang).to_uppercase()),
-        );
+        let value = text.get(lang);
+        let value = if matches!(task.expect.submission, Some(Submission::Rename)) {
+            value.to_owned()
+        } else {
+            format!("  {}  ", value.to_uppercase())
+        };
+        state.entries.insert((*id).into(), value);
     }
     for (id, want) in task.expect.checks {
         state.checks.insert((*id).into(), *want);
@@ -107,8 +116,8 @@ fn solved(task: &Task, lang: Lang) -> State {
     for (id, n) in task.expect.clicks {
         state.clicks.insert((*id).into(), *n);
     }
-    if task.expect.draft.is_some() {
-        state.draft = Some(SavedDraft {
+    if task.expect.submission.is_some() {
+        state.submitted = Some(FormSnapshot {
             entries: state.entries.clone(),
             checks: state.checks.clone(),
         });
@@ -200,20 +209,20 @@ fn draft_verdict_checks_the_saved_values_not_later_edits() {
     assert_eq!(verdict(task, lang, &state), Ok(()));
 
     let mut state = solved(task, lang);
-    state.draft = None;
+    state.submitted = None;
     assert!(
         verdict(task, lang, &state)
             .unwrap_err()
-            .contains("no draft was saved")
+            .contains("no values recorded at save")
     );
 
-    state.draft = Some(SavedDraft::default());
+    state.submitted = Some(FormSnapshot::default());
     assert!(verdict(task, lang, &state).is_err());
 
     let mut state = solved(task, lang);
     for recipient in ["someoneelse@example.com", "wrong-omar@example.com"] {
         state
-            .draft
+            .submitted
             .as_mut()
             .unwrap()
             .entries
@@ -236,7 +245,7 @@ fn a_draft_checkbox_must_be_set_before_saving() {
     let mut state = solved(task, Lang::Ar);
     assert_eq!(verdict(task, Lang::Ar, &state), Ok(()));
     state
-        .draft
+        .submitted
         .as_mut()
         .unwrap()
         .checks
@@ -288,7 +297,7 @@ fn the_fixture_is_described_to_both_apps_with_places_on_the_screen() {
                 "{}: {w}",
                 task.id
             );
-            if w["saves_draft"] == true {
+            if w["submits"] == true {
                 assert_eq!(w["kind"], "button", "{}", task.id);
                 saves.push(w["id"].as_str().unwrap());
             }
@@ -296,7 +305,7 @@ fn the_fixture_is_described_to_both_apps_with_places_on_the_screen() {
         assert!(
             saves
                 .into_iter()
-                .eq(task.expect.draft.map(|draft| draft.save)),
+                .eq(task.expect.submission.map(Submission::button)),
             "{}",
             task.id
         );
@@ -365,5 +374,35 @@ fn fixture_cleanup_does_not_wait_after_both_kill_attempts_fail() {
     } else {
         let _ = child.try_wait();
         panic!("could not kill the disposable child after the no-wait assertion");
+    }
+}
+
+fn rename_verdict(submitted: [&str; 2], visible: [&str; 2]) -> Result<(), String> {
+    let task = TASKS.iter().find(|t| t.id == "files-rename").unwrap();
+    let fields = |[from, to]: [&str; 2]| json!({"from": from, "to": to});
+    let state = serde_json::from_value(json!({
+        "entries": fields(visible), "clicks": {"rename": 1},
+        "submitted": {"entries": fields(submitted), "checks": {}}
+    }))
+    .unwrap();
+    verdict(task, Lang::En, &state)
+}
+
+#[test]
+fn rename_grades_the_values_at_the_click_not_later_edits() {
+    let correct = ["notes.txt", "todo.txt"];
+    assert!(rename_verdict(["", ""], correct).is_err());
+    assert_eq!(rename_verdict(correct, ["changed", "afterwards"]), Ok(()));
+}
+
+#[test]
+fn rename_requires_both_literal_filenames() {
+    for wrong in [
+        ["old-notes.txt", "todo.txt"],
+        ["notes.txt", "todo.txt.bak"],
+        ["Notes.txt", "todo.txt"],
+        ["notes.txt", " todo.txt"],
+    ] {
+        assert!(rename_verdict(wrong, wrong).is_err(), "{wrong:?}");
     }
 }

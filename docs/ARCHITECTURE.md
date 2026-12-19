@@ -515,7 +515,8 @@ entries, buttons and checkboxes) and what must hold at the end (text typed, boxe
 that must not be). One script, `suite/fixture.py`, draws every layout as a 1280x720 GTK3 window, or as a page in a
 throwaway Chrome (app mode) or Firefox (kiosk) profile when the task is a web one, and writes each event to a state
 file that the check reads. Draft tasks check the values captured when Save was pressed, including the recipient,
-instead of inspecting text that may have been entered afterward. Approvals are all denied, so a Send-like click must
+instead of inspecting text that may have been entered afterward. The rename task likewise checks both filenames
+at the Rename click, case and whitespace included; either field may be filled first. Approvals are all denied, so a Send-like click must
 not happen. xterm is not installed on
 the dev machine and no terminal fixture exists.
 
