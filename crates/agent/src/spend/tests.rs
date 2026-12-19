@@ -114,3 +114,93 @@ fn every_price_row_is_unique_and_cached_input_is_never_dearer() {
         );
     }
 }
+
+#[test]
+fn independent_meters_add_their_settled_usage() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("spend.json");
+    let mut daemon = Meter::open(Some(path.clone()), 20, 1).unwrap();
+    let mut bench = Meter::open(Some(path.clone()), 20, 1).unwrap();
+    daemon.record(&LUNA(), million_in(), 1).unwrap();
+    bench.record(&LUNA(), million_in(), 1).unwrap();
+    let saved = Meter::open(Some(path), 20, 1).unwrap();
+    assert_eq!(saved.today().paid_requests, 2);
+    assert_eq!(saved.today().nano_usd, 200_000_000);
+}
+
+#[test]
+fn another_meters_settled_spend_counts_towards_admission() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("spend.json");
+    let mut daemon = Meter::open(Some(path.clone()), 10, 1).unwrap();
+    let mut bench = Meter::open(Some(path), 10, 1).unwrap();
+    daemon.record(&LUNA(), million_in(), 1).unwrap();
+    assert!(matches!(
+        bench.admit(&LUNA(), 1),
+        Err(Refusal::CapReached { .. })
+    ));
+}
+
+#[test]
+fn a_busy_writer_does_not_lose_charges_or_allow_more_paid_requests() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("spend.json");
+    let mut meter = Meter::open(Some(path.clone()), 10, 1).unwrap();
+    let lock = fs::File::create(path.with_added_extension("lock")).unwrap();
+    lock.try_lock().unwrap();
+    assert_eq!(
+        meter.record(&LUNA(), million_in(), 1).unwrap_err().kind(),
+        io::ErrorKind::WouldBlock
+    );
+    assert_eq!(meter.admit(&LUNA(), 1), Err(Refusal::LedgerUnavailable));
+    drop(lock);
+    assert!(matches!(
+        meter.admit(&LUNA(), 1),
+        Err(Refusal::CapReached { .. })
+    ));
+    assert_eq!(
+        Meter::open(Some(path), 10, 1)
+            .unwrap()
+            .today()
+            .paid_requests,
+        1
+    );
+}
+
+#[test]
+fn a_ledger_damaged_after_open_is_not_overwritten() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("spend.json");
+    let mut meter = Meter::open(Some(path.clone()), 10, 1).unwrap();
+    fs::write(&path, b"{").unwrap();
+    assert_eq!(meter.admit(&LUNA(), 1), Err(Refusal::LedgerUnavailable));
+    assert!(meter.record(&LUNA(), million_in(), 1).is_err());
+    assert_eq!(fs::read(path).unwrap(), b"{");
+}
+
+#[test]
+fn a_previous_day_writer_does_not_replace_newer_settled_charges() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("spend.json");
+    let mut old = Meter::open(Some(path.clone()), 20, 1).unwrap();
+    let mut next = Meter::open(Some(path.clone()), 20, 2).unwrap();
+    next.record(&LUNA(), million_in(), 2).unwrap();
+    old.record(&Billing::Plan, Tokens::default(), 1).unwrap();
+    assert_eq!(
+        Meter::open(Some(path), 20, 2).unwrap().today(),
+        next.today()
+    );
+    assert_eq!(old.today(), next.today());
+}
+
+#[test]
+fn a_previous_day_reader_never_admits_a_paid_round() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("spend.json");
+    let mut old = Meter::open(Some(path.clone()), 20, 1).unwrap();
+    let mut next = Meter::open(Some(path.clone()), 20, 2).unwrap();
+    next.record(&LUNA(), million_in(), 2).unwrap();
+    assert_eq!(old.admit(&LUNA(), 1), Err(Refusal::LedgerUnavailable));
+    assert!(old.admit(&LUNA(), 2).is_ok());
+    assert_eq!(old.today(), next.today());
+}

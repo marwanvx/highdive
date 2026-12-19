@@ -7,11 +7,10 @@
 //! not worth a dependency until someone asks.
 use serde::{Deserialize, Serialize};
 use std::{
-    fmt, fs,
-    io::{self, Write},
-    path::PathBuf,
+    fmt, fs, io,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex},
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 /// Nano-USD per token, by token kind. See [`PRICES`] for where each number comes from.
@@ -105,6 +104,7 @@ pub enum Billing {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Refusal {
     CapReached { spent: u64, cap_cents: u64 },
+    LedgerUnavailable,
     NoPrice { provider: String, model: String },
 }
 
@@ -116,11 +116,14 @@ fn usd(nano: u64) -> String {
 impl fmt::Display for Refusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::LedgerUnavailable => {
+                f.write_str("Daily spend totals could not be read or saved. Nothing was sent.")
+            }
             Self::CapReached { spent, cap_cents } => write!(
                 f,
                 "Daily spend cap reached ({} of {}). Nothing was sent. Raise daily_spend_cap_usd in the config, or wait for tomorrow (UTC); stop, pause and the other reflexes still work.",
                 usd(*spent),
-                usd(cap_cents * NANO_PER_CENT)
+                usd(cap_cents.saturating_mul(NANO_PER_CENT))
             ),
             Self::NoPrice { provider, model } => write!(
                 f,
@@ -145,39 +148,54 @@ pub struct Day {
     pub plan_turns: u64,
 }
 
+impl Day {
+    fn add(&mut self, other: &Self) {
+        self.nano_usd = self.nano_usd.saturating_add(other.nano_usd);
+        self.paid_requests = self.paid_requests.saturating_add(other.paid_requests);
+        self.plan_turns = self.plan_turns.saturating_add(other.plan_turns);
+    }
+}
+
 pub struct Meter {
     cap_cents: u64,
     today: Day,
+    // Charges not yet persisted, kept across a busy lock or a write failure.
+    pending: Day,
     store: Option<PathBuf>,
 }
 
+fn read_day(path: &Path, day: u32) -> io::Result<Day> {
+    match fs::read(path) {
+        Ok(bytes) => {
+            let saved: Day = serde_json::from_slice(&bytes)
+                .map_err(|e| io::Error::other(format!("{}: {e}", path.display())))?;
+            if saved.day >= day {
+                return Ok(saved);
+            }
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
+    }
+    Ok(Day {
+        day,
+        ..Day::default()
+    })
+}
+
 impl Meter {
-    /// Loads today's totals from `store` if it holds any. A damaged file is an error, never a reset
-    /// to zero, because that would quietly lift the cap.
+    /// A damaged ledger never resets the cap to zero.
     pub fn open(store: Option<PathBuf>, cap_cents: u64, day: u32) -> io::Result<Self> {
-        let named = |path: &PathBuf, e: &dyn fmt::Display| {
-            io::Error::other(format!("{}: {e}", path.display()))
-        };
-        let saved = match store.as_ref().map(|path| (path, fs::read(path))) {
-            Some((path, Ok(bytes))) => {
-                serde_json::from_slice::<Day>(&bytes).map_err(|e| named(path, &e))?
-            }
-            Some((path, Err(e))) if e.kind() != io::ErrorKind::NotFound => {
-                return Err(named(path, &e));
-            }
-            _ => Day::default(),
-        };
-        let today = if saved.day == day {
-            saved
-        } else {
-            Day {
+        let today = match &store {
+            Some(path) => read_day(path, day)?,
+            None => Day {
                 day,
                 ..Day::default()
-            }
+            },
         };
         Ok(Self {
             cap_cents,
             today,
+            pending: Day::default(),
             store,
         })
     }
@@ -187,7 +205,8 @@ impl Meter {
     }
 
     fn roll(&mut self, day: u32) {
-        if self.today.day != day {
+        if self.today.day < day {
+            self.pending = Day::default();
             self.today = Day {
                 day,
                 ..Day::default()
@@ -209,6 +228,16 @@ impl Meter {
             }
             Billing::Paid { .. } | Billing::Reported { .. } => {}
         }
+        if let Some(path) = &self.store {
+            if self.pending != Day::default() {
+                self.save().map_err(|_| Refusal::LedgerUnavailable)?;
+            } else {
+                self.today = read_day(path, day).map_err(|_| Refusal::LedgerUnavailable)?;
+            }
+        }
+        if self.today.day > day {
+            return Err(Refusal::LedgerUnavailable);
+        }
         if self.today.nano_usd >= self.cap_cents.saturating_mul(NANO_PER_CENT) {
             return Err(Refusal::CapReached {
                 spent: self.today.nano_usd,
@@ -221,29 +250,39 @@ impl Meter {
     /// Counts a finished request. The last request may overshoot the cap; the next is refused.
     pub fn record(&mut self, billing: &Billing, used: Tokens, day: u32) -> io::Result<()> {
         self.roll(day);
+        if self.today.day > day {
+            return Ok(()); // This ledger retains only the newest UTC day.
+        }
+        let mut delta = Day::default();
         match billing {
-            Billing::Plan => self.today.plan_turns += 1,
+            Billing::Plan => delta.plan_turns = 1,
             Billing::Reported { .. } => match used.reported_nano_usd {
                 Some(cost) => {
-                    self.today.nano_usd = self.today.nano_usd.saturating_add(cost);
-                    self.today.paid_requests += 1;
+                    delta.nano_usd = cost;
+                    delta.paid_requests = 1;
                 }
-                None => self.today.plan_turns += 1,
+                None => delta.plan_turns = 1,
             },
             Billing::Paid { provider, model } => {
                 let price = price(provider, model)
                     .ok_or_else(|| io::Error::other("usage for a model without a price"))?;
-                let cost = used.input.saturating_mul(price.input)
-                    + used.cached_input.saturating_mul(price.cached_input)
-                    + used.output.saturating_mul(price.output);
-                self.today.nano_usd = self.today.nano_usd.saturating_add(cost);
-                self.today.paid_requests += 1;
+                delta.nano_usd = used
+                    .input
+                    .saturating_mul(price.input)
+                    .saturating_add(used.cached_input.saturating_mul(price.cached_input))
+                    .saturating_add(used.output.saturating_mul(price.output));
+                delta.paid_requests = 1;
             }
         }
-        self.save()
+        self.today.add(&delta);
+        if self.store.is_some() {
+            self.pending.add(&delta);
+            self.save()?;
+        }
+        Ok(())
     }
 
-    fn save(&self) -> io::Result<()> {
+    fn save(&mut self) -> io::Result<()> {
         let Some(path) = &self.store else {
             return Ok(());
         };
@@ -255,10 +294,39 @@ impl Meter {
         #[cfg(unix)]
         std::os::unix::fs::DirBuilderExt::mode(&mut folder, 0o700);
         folder.create(dir)?;
-        // Replace atomically: a crash must leave the old totals, not half a file.
+        // The daemon and benchmark can both settle charges. Lock a separate inode:
+        // the atomic rename replaces the ledger inode and readers don't need a lock.
+        let mut options = fs::File::options();
+        options.create(true).truncate(false).read(true).write(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let lock = options.open(path.with_added_extension("lock"))?;
+        if !lock.metadata()?.is_file() {
+            return Err(io::Error::other("expected a regular spend lock file"));
+        }
+        let until = Instant::now() + Duration::from_millis(50);
+        loop {
+            match lock.try_lock() {
+                Ok(()) => break,
+                Err(fs::TryLockError::WouldBlock) if Instant::now() < until => {
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+                Err(e) => return Err(e.into()),
+            }
+        }
+        let mut total = read_day(path, self.today.day)?;
+        if total.day > self.today.day {
+            // A writer that woke up after midnight must not replace the newer day.
+            self.today = total;
+            self.pending = Day::default();
+            return Ok(());
+        }
+        total.add(&self.pending);
         let mut file = tempfile::NamedTempFile::new_in(dir)?;
-        file.write_all(&serde_json::to_vec(&self.today)?)?;
+        serde_json::to_writer(&mut file, &total)?;
         file.persist(path).map_err(|e| e.error)?;
+        self.today = total;
+        self.pending = Day::default();
         Ok(())
     }
 }
@@ -300,6 +368,7 @@ impl Spend {
         self.0.lock().unwrap().record(billing, used, utc_day())
     }
 
+    #[cfg(target_os = "linux")]
     pub(crate) fn set_cap_cents(&self, cap_cents: u64) {
         self.0.lock().unwrap().cap_cents = cap_cents;
     }
