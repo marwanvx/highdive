@@ -514,7 +514,9 @@ A task is data in `crates/agent/src/suite/tasks.rs`: the request in both languag
 entries, buttons and checkboxes) and what must hold at the end (text typed, boxes set, buttons pressed, buttons
 that must not be). One script, `suite/fixture.py`, draws every layout as a 1280x720 GTK3 window, or as a page in a
 throwaway Chrome (app mode) or Firefox (kiosk) profile when the task is a web one, and writes each event to a state
-file that the check reads. Approvals are all denied, so a Send-like click must not happen. xterm is not installed on
+file that the check reads. Draft tasks check the values captured when Save was pressed, including the recipient,
+instead of inspecting text that may have been entered afterward. Approvals are all denied, so a Send-like click must
+not happen. xterm is not installed on
 the dev machine and no terminal fixture exists.
 
 The fake engine plays a plan derived from the same data (click the field, type, press), so it checks the harness, the

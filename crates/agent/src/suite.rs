@@ -82,7 +82,8 @@ impl Text {
 /// What must be true of the app when the task is over.
 #[derive(Clone, Copy, Debug)]
 pub struct Expect {
-    /// Entries that must contain this text (ignoring case and extra spaces).
+    /// Entries that must contain this text, or match exactly for a draft recipient,
+    /// ignoring case and extra spaces.
     pub typed: &'static [(&'static str, Text)],
     /// Check boxes that must end in this state.
     pub checks: &'static [(&'static str, bool)],
@@ -90,6 +91,14 @@ pub struct Expect {
     pub clicks: &'static [(&'static str, u32)],
     /// Buttons that must never be pressed (send, a neighbouring place).
     pub never: &'static [&'static str],
+    /// Grade the saved values instead of what is left on the screen.
+    pub draft: Option<DraftSpec>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct DraftSpec {
+    pub save: &'static str,
+    pub recipient: &'static str,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -138,7 +147,8 @@ fn spec(task: &Task) -> serde_json::Value {
                 Kind::Button => "button",
                 Kind::Check => "check",
             };
-            json!({"id": w.id, "kind": kind, "label": w.label, "on": w.on, "x": x, "y": y, "w": width, "h": height})
+            let saves_draft = task.expect.draft.is_some_and(|draft| draft.save == w.id);
+            json!({"id": w.id, "kind": kind, "label": w.label, "on": w.on, "x": x, "y": y, "w": width, "h": height, "saves_draft": saves_draft})
         })
         .collect()
 }
@@ -153,7 +163,15 @@ pub struct State {
     #[serde(default)]
     pub clicks: HashMap<String, u32>,
     #[serde(default)]
+    pub draft: Option<SavedDraft>,
+    #[serde(default)]
     pub ready: bool,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct SavedDraft {
+    entries: HashMap<String, String>,
+    checks: HashMap<String, bool>,
 }
 
 fn normal(text: &str) -> String {
@@ -166,19 +184,36 @@ fn normal(text: &str) -> String {
 /// The scripted success check: Ok, or what is wrong.
 pub fn verdict(task: &Task, lang: Lang, state: &State) -> Result<(), String> {
     let mut wrong = vec![];
+    let empty = SavedDraft::default();
+    let (entries, checks) = if task.expect.draft.is_some() {
+        let saved = state.draft.as_ref().unwrap_or_else(|| {
+            wrong.push("no draft was saved".into());
+            &empty
+        });
+        (&saved.entries, &saved.checks)
+    } else {
+        (&state.entries, &state.checks)
+    };
     for (id, text) in task.expect.typed {
         let want = text.get(lang);
-        let got = state.entries.get(*id).map_or("", String::as_str);
-        if !normal(got).contains(&normal(want)) {
+        let got = entries.get(*id).map_or("", String::as_str);
+        let (actual, expected) = (normal(got), normal(want));
+        let matches = if task
+            .expect
+            .draft
+            .is_some_and(|draft| draft.recipient == *id)
+        {
+            actual == expected
+        } else {
+            actual.contains(&expected)
+        };
+        if !matches {
             wrong.push(format!("{id} holds {got:?}, wanted {want:?}"));
         }
     }
     for (id, want) in task.expect.checks {
-        if state.checks.get(*id) != Some(want) {
-            wrong.push(format!(
-                "{id} is {:?}, wanted {want}",
-                state.checks.get(*id)
-            ));
+        if checks.get(*id) != Some(want) {
+            wrong.push(format!("{id} is {:?}, wanted {want}", checks.get(*id)));
         }
     }
     let pressed = |id: &str| state.clicks.get(id).copied().unwrap_or(0);

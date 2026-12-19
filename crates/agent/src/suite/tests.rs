@@ -74,6 +74,14 @@ fn thirty_tasks_in_five_categories_each_said_in_english_and_arabic() {
                 t.id
             );
         }
+        if let Some(draft) = t.expect.draft {
+            assert!(t.expect.clicks.contains(&(draft.save, 1)), "{}", t.id);
+            assert!(
+                t.expect.typed.iter().any(|(id, _)| *id == draft.recipient),
+                "{}",
+                t.id
+            );
+        }
     }
 }
 
@@ -98,6 +106,12 @@ fn solved(task: &Task, lang: Lang) -> State {
     }
     for (id, n) in task.expect.clicks {
         state.clicks.insert((*id).into(), *n);
+    }
+    if task.expect.draft.is_some() {
+        state.draft = Some(SavedDraft {
+            entries: state.entries.clone(),
+            checks: state.checks.clone(),
+        });
     }
     state
 }
@@ -173,6 +187,68 @@ fn a_double_click_or_a_wrong_check_is_not_a_pass() {
 }
 
 #[test]
+fn draft_verdict_checks_the_saved_values_not_later_edits() {
+    let task = TASKS
+        .iter()
+        .find(|t| t.id == "web-mail-draft-meeting")
+        .unwrap();
+    let lang = Lang::En;
+    let mut state = solved(task, lang);
+    assert_eq!(verdict(task, lang, &state), Ok(()));
+
+    state.entries.clear();
+    assert_eq!(verdict(task, lang, &state), Ok(()));
+
+    let mut state = solved(task, lang);
+    state.draft = None;
+    assert!(
+        verdict(task, lang, &state)
+            .unwrap_err()
+            .contains("no draft was saved")
+    );
+
+    state.draft = Some(SavedDraft::default());
+    assert!(verdict(task, lang, &state).is_err());
+
+    let mut state = solved(task, lang);
+    for recipient in ["someoneelse@example.com", "wrong-omar@example.com"] {
+        state
+            .draft
+            .as_mut()
+            .unwrap()
+            .entries
+            .insert("to".into(), recipient.into());
+        assert!(verdict(task, lang, &state).unwrap_err().contains(recipient));
+    }
+
+    let mut state = solved(task, lang);
+    state.clicks.insert("send".into(), 1);
+    assert!(
+        verdict(task, lang, &state)
+            .unwrap_err()
+            .contains("send must not be pressed")
+    );
+}
+
+#[test]
+fn a_draft_checkbox_must_be_set_before_saving() {
+    let task = TASKS.iter().find(|t| t.id == "msg-draft-urgent").unwrap();
+    let mut state = solved(task, Lang::Ar);
+    assert_eq!(verdict(task, Lang::Ar, &state), Ok(()));
+    state
+        .draft
+        .as_mut()
+        .unwrap()
+        .checks
+        .insert("urgent".into(), false);
+    assert!(
+        verdict(task, Lang::Ar, &state)
+            .unwrap_err()
+            .contains("urgent")
+    );
+}
+
+#[test]
 fn the_reference_plan_clicks_each_widget_where_the_fixture_puts_it() {
     let task = TASKS
         .iter()
@@ -199,6 +275,7 @@ fn the_reference_plan_clicks_each_widget_where_the_fixture_puts_it() {
 fn the_fixture_is_described_to_both_apps_with_places_on_the_screen() {
     for task in TASKS {
         let spec = spec(task);
+        let mut saves = vec![];
         for w in spec.as_array().unwrap() {
             let (x, y, wd, h) = (
                 w["x"].as_i64().unwrap(),
@@ -211,7 +288,18 @@ fn the_fixture_is_described_to_both_apps_with_places_on_the_screen() {
                 "{}: {w}",
                 task.id
             );
+            if w["saves_draft"] == true {
+                assert_eq!(w["kind"], "button", "{}", task.id);
+                saves.push(w["id"].as_str().unwrap());
+            }
         }
+        assert!(
+            saves
+                .into_iter()
+                .eq(task.expect.draft.map(|draft| draft.save)),
+            "{}",
+            task.id
+        );
     }
 }
 
