@@ -475,10 +475,8 @@ fn partial_text_reaches_the_listener_before_the_final() {
 #[test]
 #[ignore = "needs the Moonshine library and models; paced, so it takes a few seconds"]
 fn partials_vs_final() {
-    if !Recognizer::installed("en").unwrap() {
-        return;
-    }
-    let mut engine = Recognizer::load("en").unwrap();
+    let mut engine = Recognizer::load("en")
+        .expect("the requested partial/final timing diagnostic needs an installed English model");
     let log = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let seen = log.clone();
     engine.on_partial(move |text, end| {
