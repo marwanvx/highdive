@@ -1,35 +1,39 @@
 import QtQuick
 
-// A titled setting with a line of explanation; whatever is declared inside goes under them.
+// A setting inside a card: a title, a short hint, and the control (or controls) underneath.
 Column {
     id: row
     property string title
     property string hint
     default property alias content: slot.data
 
-    spacing: 6
+    width: parent ? parent.width : 300
+    spacing: 7
 
     Text {
+        width: parent.width
         text: row.title
-        color: "#f5f8ff"
-        font.pixelSize: 17
-        font.bold: true
+        color: "#edf3fb"
+        font.pixelSize: 15
+        font.weight: Font.DemiBold
+        wrapMode: Text.Wrap
         textFormat: Text.PlainText
     }
 
     Text {
         visible: row.hint !== ""
-        width: row.width
+        width: parent.width
         text: row.hint
-        color: "#9aa7bb"
+        color: "#97a7bc"
         font.pixelSize: 13
+        lineHeight: 1.14
         wrapMode: Text.WordWrap
         textFormat: Text.PlainText
     }
 
     Column {
         id: slot
-        width: row.width
-        spacing: 8
+        width: parent.width
+        spacing: 9
     }
 }

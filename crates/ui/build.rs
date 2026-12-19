@@ -14,7 +14,23 @@ fn main() {
         "Group.qml",
         "SettingRow.qml",
         "Choice.qml",
+        "ChoiceCard.qml",
         "Field.qml",
+        "Toggle.qml",
+        "SwitchRow.qml",
+        "StatusChip.qml",
+        "Notice.qml",
+        "SettingsSection.qml",
+        "SettingsButton.qml",
+        "SettingsScrollBar.qml",
+        "SwatchGrid.qml",
+        "NavItem.qml",
+        "InfoRow.qml",
+        "ProviderSettings.qml",
+        "VoiceSettings.qml",
+        "ControlsSettings.qml",
+        "AppearanceSettings.qml",
+        "AdvancedSettings.qml",
     ]))
     .qt_module("Quick")
     .files(["src/status.rs", "src/settings.rs"])

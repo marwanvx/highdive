@@ -1,125 +1,343 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import Highdive
 
-// Settings has a separate window. Every choice is saved through the core, which keeps
-// the comments in config.toml; API keys go to the system keyring and never into the file.
+// Settings is a separate window. Every choice is saved through the core, which keeps the comments
+// in config.toml; API keys go to the system keyring and never into the file. This window is the
+// controller and shell for the five destinations; each destination lives in its own QML file.
 Window {
     id: page
     title: "Highdive settings"
-    width: 720
-    height: Math.min(Screen.height - 80, 800)
-    color: "#161c26"
+    width: Math.min(Screen.width - 80, 1120)
+    height: Math.min(Screen.height - 100, 860)
+    minimumWidth: 560
+    minimumHeight: 520
+    color: "#0b121b"
     visible: false
 
+    property string destination: "provider"
+
     // The settings as the core reads them, the engine's speed tiers and the subtitle colours.
-    // Placeholders until the first read, which is the config.toml defaults.
+    // Placeholders until the first read, which are the config.toml defaults.
     property var config: ({
-        engine: "codex", speed: "faster", codex_consent: false, provider_consent: false, model: "", base_url: "", pointer_speed: "instant",
-        voice_activation: "hands-free", language: "auto", voice_model: "medium", teach_me: false, approvals: "dangerous", spoken_replies: true,
-        daily_spend_cap_usd: 0, subtitle_color: "#f5f8ff", subtitle_background: "#161c26", subtitle_size: 17
+        engine: "codex", speed: "faster", codex_consent: false, provider_consent: false,
+        model: "", base_url: "", codex_path: "", pointer_speed: "instant",
+        voice_activation: "hands-free", language: "auto", voice_model: "medium",
+        talk_hotkey: "Super+Alt+Space", type_hotkey: "Ctrl+Alt+Return",
+        stop_hotkey: "Ctrl+Alt+Esc", teach_me: false, approvals: "dangerous",
+        spoken_replies: true, double_escape_ms: 600, diagnostics: false,
+        daily_spend_cap_usd: 0, subtitle_color: "#f5f8ff",
+        subtitle_background: "#161c26", subtitle_size: 17
     })
     property var tiers: []
     property var palette: []
-    // Why the last change was refused, or the keyring's complaint.
-    property string problem
-    // Whether the keyring holds a key for the engine that is chosen.
-    property bool keySaved: false
-    // What the chosen engine offers, as it lists them, and what it was asked for.
-    property var models: []
-    property string modelsProblem
-    property string listedFor
+    // Why the last change was refused, or a field validation message.
+    property string problem: ""
 
-    readonly property bool sharing: usesKey ? config.provider_consent : config.codex_consent
-    readonly property string nextStep: {
-        if (config.engine === "compatible" && !config.base_url)
-            return qsTr("Enter the endpoint address under Connection.")
-        if (usesKey && config.engine !== "compatible" && !keySaved)
-            return qsTr("Save your API key or set the provider’s environment key.")
-        if (!sharing)
-            return qsTr("Choose an engine, then enable Sharing if you agree to send your request and focused window.")
-        if (config.engine === "compatible" && !config.model)
-            return qsTr("Choose a model with vision and tool support.")
-        if (usesKey && config.daily_spend_cap_usd === 0)
-            return qsTr("Set a daily spend cap above $0 to allow requests, including local endpoints.")
-        return usesKey ? qsTr("Close Settings and try “What’s in the focused window?”")
-                       : qsTr("Sign in to Codex if needed. Close Settings and try “What’s in the focused window?”")
-    }
+    // Keyring state for the active key-based provider.
+    property int keySeq: 0
+    property string activeKeyRequest: ""
+    property string keyOp: ""
+    // idle · checking · saved · missing · unavailable
+    property string keyStateKind: "idle"
+    property string keyCheckedFor: ""
+    property string keyProblem: ""
+    readonly property bool keyBusy: keyOp === "save" || keyOp === "remove"
+
+    // Model listing state for the active destination.
+    property int modelSeq: 0
+    property string activeModelRequest: ""
+    // blocked · idle · loading · ready · empty · error
+    property string modelState: "blocked"
+    property var models: []
+    property string modelsProblem: ""
+    property string listedFor: ""
+
     readonly property bool usesKey: config.engine !== "codex"
-    readonly property var swatches: palette.map(function(p) { return { id: p[1], label: p[0], swatch: p[1] } })
+    readonly property bool sharing: usesKey ? config.provider_consent : config.codex_consent
+    readonly property bool modelsLoading: modelState === "loading"
+    readonly property bool compact: width < 780
+    readonly property string providerTitle: providerName(config.engine)
+    readonly property string envKey: providerEnvKey(config.engine)
+
+    // The engine literal tokens are checked by a source test: every real engine appears once,
+    // and the invented "claude" name never does.
+    property var providers: [
+        ["codex", qsTr("ChatGPT plan (Codex)"), qsTr("Uses the Codex app-server already signed in on this computer. Billed to your ChatGPT plan; no per-request spend cap.")],
+        ["openai", "OpenAI", qsTr("Your own OpenAI API key. Paid per token from your OpenAI account.")],
+        ["anthropic", "Anthropic", qsTr("Your own Claude API key. Paid per token from your Anthropic account.")],
+        ["gemini", "Google Gemini", qsTr("Your own Gemini API key. Paid per token from your Google AI account.")],
+        ["compatible", qsTr("OpenAI-compatible endpoint"), qsTr("OpenRouter, a local model or another server. Enter its base URL, an optional key and a model ID.")]
+    ]
+
+    property var destinations: [
+        { id: "provider", label: qsTr("Provider"), glyph: "provider", title: qsTr("Provider & sharing"), description: qsTr("Choose who answers, authenticate, control sharing, and set the model and spending limit.") },
+        { id: "voice", label: qsTr("Voice"), glyph: "mic", title: qsTr("Voice"), description: qsTr("Control how Highdive listens, recognizes speech and reads replies aloud.") },
+        { id: "controls", label: qsTr("Controls"), glyph: "controls", title: qsTr("Controls"), description: qsTr("Set approval policy, guidance mode, pointer travel and stop shortcuts.") },
+        { id: "appearance", label: qsTr("Appearance"), glyph: "appearance", title: qsTr("Appearance"), description: qsTr("Style on-screen subtitles with a live preview and contrast checks.") },
+        { id: "advanced", label: qsTr("Advanced"), glyph: "advanced", title: qsTr("Advanced"), description: qsTr("Review diagnostics permissions and how settings and secrets are stored.") }
+    ]
+
+    readonly property var currentDest: {
+        for (let i = 0; i < destinations.length; ++i)
+            if (destinations[i].id === destination) return destinations[i]
+        return destinations[0]
+    }
+
+    // What is true right now, before reading the rest of the page.
+    readonly property bool setupComplete: {
+        if (config.engine === "compatible" && config.base_url.trim() === "") return false
+        if (usesKey && config.engine !== "compatible" && keyStateKind !== "saved") return false
+        if (!sharing) return false
+        if (config.engine === "compatible" && config.model.trim() === "") return false
+        if (usesKey && config.daily_spend_cap_usd === 0) return false
+        if (modelState === "loading" || modelState === "error") return false
+        if (modelState === "empty" && config.model.trim() === "") return false
+        return true
+    }
+    readonly property string nextStep: {
+        if (config.engine === "compatible" && config.base_url.trim() === "")
+            return qsTr("Enter your endpoint address under Connection.")
+        if (usesKey && config.engine !== "compatible") {
+            if (keyStateKind === "checking" || keyStateKind === "idle")
+                return qsTr("Checking the system keyring for an API key…")
+            if (keyStateKind === "unavailable")
+                return qsTr("The keyring could not be read. Set %1 for Highdive or fix the keyring.").arg(envKey)
+            if (keyStateKind === "missing")
+                return qsTr("Save an API key in the keyring, or set %1 for Highdive.").arg(envKey)
+        }
+        if (!sharing)
+            return qsTr("Turn on Sharing with %1 when you are ready to send requests and screen context.").arg(providerTitle)
+        if (config.engine === "compatible" && config.model.trim() === "")
+            return qsTr("Choose or enter a model ID that accepts images and tool calls.")
+        if (usesKey && config.daily_spend_cap_usd === 0)
+            return qsTr("Set a daily spend cap above $0. Requests are blocked while it is $0.")
+        if (modelState === "loading" || keyStateKind === "checking")
+            return qsTr("Asking %1 which models it offers…").arg(providerTitle)
+        if (modelState === "error")
+            return qsTr("Could not list models. Review the error under Model and try again, or enter a model ID.")
+        if (modelState === "empty") {
+            if (config.model.trim() === "")
+                return qsTr("No models were listed. Enter the model ID your provider expects under Model.")
+            return qsTr("The model ID is set, but the provider listed no matching models. Check its image and tool support before sending.")
+        }
+        if (config.engine === "codex")
+            return qsTr("Sharing is on. Close Settings and try a request; Codex must be installed and signed in.")
+        return qsTr("All required settings are in place. Close Settings and try a request.")
+    }
+    readonly property string stepTone: setupComplete && modelState !== "empty" ? "success" : "warning"
+
+    signal reloaded()
+    signal keySettled()
+
+    // Who serves the model: the plan, a vendor, or the host of the endpoint address.
+    function providerName(engine) {
+        if (engine === "compatible") {
+            let host = String(config.base_url).trim()
+                .replace(/^[a-z][a-z0-9+.-]*:\/\//i, "")
+                .split(/[/?#]/)[0]
+            const at = host.lastIndexOf("@")
+            if (at >= 0) host = host.slice(at + 1)
+            if (host === "") return qsTr("Your endpoint")
+            return host.length > 28 ? host.slice(0, 27) + "…" : host
+        }
+        return {
+            codex: qsTr("ChatGPT plan (Codex)"),
+            openai: "OpenAI",
+            anthropic: "Anthropic",
+            gemini: "Google Gemini"
+        }[engine] || engine
+    }
+
+    function providerEnvKey(engine) {
+        return {
+            openai: "OPENAI_API_KEY",
+            anthropic: "ANTHROPIC_API_KEY",
+            gemini: "GEMINI_API_KEY",
+            compatible: "HIGHDIVE_COMPATIBLE_API_KEY"
+        }[engine] || ""
+    }
+
+    // Mirrors the compatible-endpoint rule in the engine: https:// anywhere, or plain http for
+    // localhost, 127.0.0.1 and [::1], with no whitespace.
+    function validEndpoint(value) {
+        const base = String(value).trim().replace(/\/+$/, "")
+        const local = ["http://localhost", "http://127.0.0.1", "http://[::1]"].some(function(h) {
+            return base === h || base.startsWith(h + ":") || base.startsWith(h + "/")
+        })
+        return (base.startsWith("https://") || local) && !/\s/.test(base)
+    }
+
+    function showProblem(text) { problem = text }
+    function showKeyProblem(text) { keyProblem = text }
+    function clearProblem() { problem = "" }
+
+    // Keyboard focus can move to a control below the fold; bring it into the scrolling viewport.
+    function insideBody(item) {
+        for (let p = item; p; p = p.parent)
+            if (p === body) return true
+        return false
+    }
+    function revealFocus() {
+        const item = page.activeFocusItem
+        if (!item || !insideBody(item)) return
+        const top = item.mapToItem(scroller, 0, 0).y
+        const bottom = top + Math.max(item.height, 24)
+        const padding = 16
+        if (top < padding)
+            scroller.contentY = Math.max(0, scroller.contentY + top - padding)
+        else if (bottom > scroller.height - padding)
+            scroller.contentY = Math.min(
+                Math.max(0, scroller.contentHeight - scroller.height),
+                scroller.contentY + bottom - scroller.height + padding)
+    }
+    onActiveFocusItemChanged: revealFocus()
+
+    function selectDestination(id) {
+        if (destination === id) return
+        destination = id
+        problem = ""
+        scroller.contentY = 0
+    }
+
+    function openSettings() {
+        if (!visible) destination = "provider"
+        problem = ""
+        keyProblem = ""
+        keyCheckedFor = ""
+        listedFor = ""
+        reload()
+        scroller.contentY = 0
+        visible = true
+        raise()
+        requestActivate()
+    }
 
     function reload() {
         const snapshot = JSON.parse(prefs.snapshot())
         if (snapshot.error !== undefined) {
             problem = snapshot.error
-            return
+            return false
         }
         config = snapshot.config
         tiers = snapshot.tiers
         palette = snapshot.palette
-        capField.text = (config.daily_spend_cap_usd / 100).toFixed(2)
-        modelField.text = config.model
-        baseField.text = config.base_url
-        fillModels()
-        if (usesKey) prefs.checkKey(config.engine)
-        if (visible) listModels()
+        syncKeyState()
+        syncModels()
+        reloaded()
+        return true
     }
 
-    // Asked again only when the answer can differ: another engine, endpoint or key.
-    function listModels() {
-        const asked = sharing + " " + config.engine + " " + config.base_url + " " + keySaved
-        if (asked === listedFor) return
-        listedFor = asked
-        models = []
-        modelsProblem = ""
-        fillModels()
-        if (sharing) prefs.listModels()
-    }
-
+    // Commit a setting through the core. All named keys are written together or not at all.
     function apply(changes) {
-        problem = prefs.change(JSON.stringify(changes))
-        reload()
-    }
-
-    // Who serves the model: the plan, a vendor, or the host of the endpoint address.
-    function providerName(engine) {
-        if (engine === "compatible") {
-            const host = config.base_url.replace(/^https?:\/\//, "").split("/")[0]
-            return host !== "" ? host : qsTr("Your endpoint")
+        const why = prefs.change(JSON.stringify(changes))
+        if (why !== "") {
+            problem = why
+            return false
         }
-        return { codex: qsTr("ChatGPT plan (Codex)"), openai: "OpenAI", anthropic: "Anthropic", gemini: "Google Gemini" }[engine]
+        problem = ""
+        return reload()
     }
 
-    // The models the provider itself offers, under the provider's name; typing filters, the saved
-    // model alone shows them all.
-    function fillModels() {
-        const typed = modelField.text === config.model ? "" : modelField.text.toLowerCase()
-        const provider = providerName(config.engine)
-        modelRows.clear()
-        let chosen = -1
-        models.filter(function(id) { return typed === "" || id.toLowerCase().indexOf(typed) >= 0 })
-            .sort(function(a, b) { return a.localeCompare(b) })
-            .forEach(function(id) {
-                if (id === config.model) chosen = modelRows.count
-                modelRows.append({ modelId: id, group: provider, name: id })
-            })
-        if (chosen >= 0) Qt.callLater(function() { modelList.positionViewAtIndex(chosen, ListView.Center) })
+    function syncKeyState() {
+        if (!usesKey) {
+            if (keyCheckedFor !== "" || keyStateKind !== "idle" || keyOp !== "") {
+                ++keySeq
+                activeKeyRequest = ""
+                keyOp = ""
+                keyStateKind = "idle"
+                keyCheckedFor = ""
+                keyProblem = ""
+            }
+            return
+        }
+        if (keyCheckedFor !== config.engine) {
+            keyCheckedFor = config.engine
+            keyProblem = ""
+            keyStateKind = "checking"
+            keyOp = "check"
+            ++keySeq
+            activeKeyRequest = "key-" + keySeq
+            prefs.checkKey(config.engine, activeKeyRequest)
+        }
     }
 
-    function labelled(names) {
-        return names.map(function(n) { return { id: n[0], label: n[1] } })
+    function currentModelKey() {
+        return config.engine + "|" + String(config.base_url).trim() + "|"
+            + (usesKey ? keyStateKind : "codex")
     }
 
-    function openSettings() {
-        reload()
-        visible = true
-        listModels()
-        raise()
-        requestActivate()
+    function invalidateModels() {
+        if (activeModelRequest !== "") {
+            ++modelSeq
+            activeModelRequest = ""
+        }
     }
 
-    Component.onCompleted: {
-        if (Qt.application.arguments.includes("--setup")) openSettings()
-        else reload()
+    function syncModels() {
+        if (!sharing) {
+            invalidateModels()
+            listedFor = ""
+            models = []
+            modelsProblem = ""
+            modelState = "blocked"
+            return
+        }
+        if (usesKey && keyStateKind === "checking") {
+            invalidateModels()
+            listedFor = ""
+            models = []
+            modelsProblem = ""
+            modelState = "idle"
+            return
+        }
+        const key = currentModelKey()
+        if (key === listedFor) return
+        refreshModels(key)
+    }
+
+    function refreshModels(key) {
+        listedFor = key
+        ++modelSeq
+        activeModelRequest = "models-" + modelSeq
+        modelState = "loading"
+        modelsProblem = ""
+        models = []
+        prefs.listModels(activeModelRequest)
+    }
+
+    function checkModels() {
+        if (!sharing || modelsLoading) return
+        if (usesKey && keyStateKind === "checking") return
+        refreshModels(currentModelKey())
+    }
+
+    function chooseEngine(engine) {
+        if (engine === config.engine) return
+        // Consent and the saved model belong to one destination.
+        apply({ engine: engine, model: "", provider_consent: "false", codex_consent: "false" })
+    }
+
+    function saveKey(text) {
+        if (!usesKey) return
+        if (String(text).trim() === "") {
+            showKeyProblem(qsTr("Paste an API key first."))
+            return
+        }
+        ++keySeq
+        activeKeyRequest = "key-" + keySeq
+        keyOp = "save"
+        keyProblem = ""
+        prefs.saveKey(config.engine, String(text), activeKeyRequest)
+    }
+
+    function forgetKey() {
+        if (!usesKey) return
+        ++keySeq
+        activeKeyRequest = "key-" + keySeq
+        keyOp = "remove"
+        keyProblem = ""
+        prefs.forgetKey(config.engine, activeKeyRequest)
     }
 
     // A user close hides just this page. A daemon disconnect must let Qt exit.
@@ -127,6 +345,11 @@ Window {
     onClosing: function(close) {
         close.accepted = shuttingDown
         visible = false
+    }
+
+    Component.onCompleted: {
+        if (Qt.application.arguments.includes("--setup")) openSettings()
+        else reload()
     }
 
     Shortcut {
@@ -148,459 +371,394 @@ Window {
 
     Preferences {
         id: prefs
-        onKeyState: function(provider, saved, why) {
-            if (provider !== page.config.engine) return
-            page.keySaved = saved
-            keyField.text = ""
-            if (why !== "") page.problem = why
-            if (page.visible) page.listModels()
+        onKeyState: function(request, provider, saved, why) {
+            if (request !== page.activeKeyRequest || provider !== page.config.engine) return
+            page.activeKeyRequest = ""
+            page.keyOp = ""
+            page.keyStateKind = why !== "" ? "unavailable" : saved ? "saved" : "missing"
+            page.keyProblem = why
+            page.keySettled()
+            if (page.visible) page.syncModels()
         }
-        onModelsListed: function(ids, why) {
-            if (!page.sharing) return
-            page.models = ids.split("\n").filter(function(id) { return id !== "" })
-            page.modelsProblem = why
-            page.fillModels()
+        onModelsListed: function(request, ids, why) {
+            if (request !== page.activeModelRequest) return
+            page.activeModelRequest = ""
+            const list = String(ids).split("\n")
+                .map(function(id) { return id.trim() })
+                .filter(function(id) { return id !== "" })
+            if (why !== "") {
+                page.models = []
+                page.modelsProblem = why
+                page.modelState = "error"
+                return
+            }
+            page.models = list
+            page.modelsProblem = ""
+            page.modelState = list.length === 0 ? "empty" : "ready"
         }
     }
 
-    ListModel {
-        id: modelRows
-    }
+    // ---------------------------------------------------------------------------------------------
+    // Shell: destination sidebar on a wide window, wrapped destination chips on a narrow one.
 
-    Flickable {
+    Rectangle {
         anchors.fill: parent
-        contentWidth: width
-        contentHeight: body.implicitHeight + 48
-        clip: true
-        boundsBehavior: Flickable.StopAtBounds
+        color: "#0b121b"
+    }
+
+    Rectangle {
+        id: sidebar
+        visible: !page.compact
+        width: 246
+        anchors.left: parent.left
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
+        color: "#101a27"
+
+        Rectangle {
+            width: 1
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.bottom: parent.bottom
+            color: "#203044"
+        }
 
         Column {
-            id: body
-            x: 28
-            y: 24
-            width: parent.width - 56
-            spacing: 28
+            x: 18
+            y: 22
+            width: parent.width - 36
+            spacing: 26
 
-            Text {
-                width: body.width
-                text: qsTr("Settings")
-                color: "#ffffff"
-                font.pixelSize: 26
-                font.bold: true
-                textFormat: Text.PlainText
-            }
+            Row {
+                spacing: 11
 
-            // What answers right now, so nobody has to read the whole page to know.
-            Rectangle {
-                width: body.width
-                height: summary.implicitHeight + 28
-                radius: 14
-                color: "#22324a"
-                border.color: "#3b5878"
+                Rectangle {
+                    width: 38
+                    height: 38
+                    radius: 11
+                    color: "#173449"
+                    border.color: "#2b5a76"
+
+                    Glyph {
+                        anchors.centerIn: parent
+                        kind: "dive"
+                        size: 23
+                        color: "#63e6be"
+                    }
+                }
+
                 Column {
-                    id: summary
-                    x: 20
-                    y: 14
-                    width: parent.width - 40
-                    spacing: 4
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: 1
+
                     Text {
-                        width: parent.width
-                        text: qsTr("Now using %1 · %2").arg(page.providerName(page.config.engine))
-                              .arg(page.config.model !== "" ? page.config.model : qsTr("its default model"))
+                        text: "Highdive"
                         color: "#ffffff"
-                        font.pixelSize: 16
-                        font.bold: true
-                        elide: Text.ElideRight
+                        font.pixelSize: 18
+                        font.weight: Font.DemiBold
                         textFormat: Text.PlainText
                     }
+
                     Text {
-                        readonly property bool shared: page.sharing
-                        width: parent.width
-                        text: (shared ? qsTr("Sharing on · ") : qsTr("Sharing off · ")) + page.nextStep
-                        color: shared ? "#9fd7b8" : "#ffb38a"
-                        font.pixelSize: 13
-                        wrapMode: Text.WordWrap
+                        text: qsTr("Settings")
+                        color: "#8fa2b9"
+                        font.pixelSize: 12
                         textFormat: Text.PlainText
                     }
                 }
             }
 
-            Text {
-                visible: page.problem !== ""
-                width: body.width
-                text: page.problem
-                color: "#ff8a8a"
-                font.pixelSize: 15
-                wrapMode: Text.WordWrap
-                textFormat: Text.PlainText
-                Accessible.role: Accessible.AlertMessage
-                Accessible.name: page.problem
-            }
+            Column {
+                width: parent.width
+                spacing: 10
 
-            Group {
-                width: body.width
-                title: qsTr("AI")
-
-                SettingRow {
-                    width: parent.width
-                    title: qsTr("Provider")
-                    hint: qsTr("Who thinks for the agent: your ChatGPT plan through Codex, or a provider you pay with your own key.")
-                    Choice {
-                        width: parent.width
-                        value: page.config.engine
-                        options: page.labelled([
-                            ["codex", qsTr("ChatGPT plan (Codex)")],
-                            ["openai", "OpenAI"],
-                            ["anthropic", "Anthropic"],
-                            ["gemini", "Google Gemini"],
-                            ["compatible", qsTr("Other endpoint")]
-                        ])
-                        // A model id belongs to one provider.
-                        onPicked: function(id) { if (id !== page.config.engine) page.apply({ engine: id, model: "", provider_consent: "false", codex_consent: "false" }) }
-                    }
+                Text {
+                    x: 12
+                    text: qsTr("SETTINGS")
+                    color: "#6f849c"
+                    font.pixelSize: 11
+                    font.weight: Font.DemiBold
+                    font.letterSpacing: 1.1
+                    textFormat: Text.PlainText
+                    Accessible.role: Accessible.Heading
+                    Accessible.name: qsTr("Settings sections")
                 }
 
-                SettingRow {
-                    visible: page.usesKey
+                Column {
                     width: parent.width
-                    title: qsTr("Connection")
-                    hint: page.config.engine === "compatible"
-                          ? qsTr("Any OpenAI-compatible address: OpenRouter, OpenCode Go, NVIDIA, a model on this computer. The key is optional for a local one.")
-                          : qsTr("Your API key from %1.").arg(page.providerName(page.config.engine))
-                    Field {
-                        id: baseField
-                        visible: page.config.engine === "compatible"
-                        width: 380
-                        label: qsTr("Endpoint address")
-                        placeholder: qsTr("https://openrouter.ai/api/v1")
-                        onAccepted: if (text.trim() !== page.config.base_url) page.apply({ base_url: text.trim(), provider_consent: "false", model: "" })
-                    }
-                    Row {
-                        spacing: 8
-                        Field {
-                            id: keyField
-                            width: 300
-                            secret: true
-                            label: qsTr("API key")
-                            placeholder: page.keySaved ? qsTr("Saved. Paste a new one to replace it") : qsTr("Paste your key")
-                        }
-                        BarButton {
-                            label: qsTr("Save key")
-                            tone: "#63e6be"
-                            onClicked: prefs.saveKey(page.config.engine, keyField.text)
-                        }
-                        BarButton {
-                            visible: page.keySaved
-                            label: qsTr("Remove")
-                            onClicked: prefs.forgetKey(page.config.engine)
+                    spacing: 4
+
+                    Repeater {
+                        model: page.destinations
+
+                        delegate: NavItem {
+                            required property var modelData
+                            width: parent ? parent.width : 210
+                            label: modelData.label
+                            glyph: modelData.glyph
+                            selected: page.destination === modelData.id
+                            onPicked: page.selectDestination(modelData.id)
                         }
                     }
+                }
+            }
+        }
+
+        Rectangle {
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            anchors.leftMargin: 16
+            anchors.rightMargin: 16
+            anchors.bottomMargin: 18
+            height: privacyText.implicitHeight + 24
+            radius: 10
+            color: "#0c1622"
+            border.color: "#1f3247"
+
+            Column {
+                id: privacyText
+                x: 12
+                y: 12
+                width: parent.width - 24
+                spacing: 5
+
+                Row {
+                    spacing: 7
+
+                    Glyph {
+                        anchors.verticalCenter: parent.verticalCenter
+                        kind: "privacy"
+                        size: 15
+                        color: "#63e6be"
+                    }
+
                     Text {
-                        width: parent.width
-                        text: (page.keySaved ? qsTr("A key is saved in your system keyring.") : qsTr("No key saved."))
-                              + " " + qsTr("It is never written to config.toml.")
-                        color: page.keySaved ? "#63e6be" : "#9aa7bb"
-                        font.pixelSize: 13
-                        wrapMode: Text.WordWrap
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: qsTr("Private by default")
+                        color: "#d8e5f3"
+                        font.pixelSize: 12
+                        font.weight: Font.DemiBold
                         textFormat: Text.PlainText
                     }
                 }
 
-                SettingRow {
+                Text {
                     width: parent.width
-                    title: qsTr("Sharing")
-                    hint: qsTr("Nothing leaves this computer until this is on; the bar shows when it is sending.")
-                    Choice {
-                        value: String(page.usesKey ? page.config.provider_consent : page.config.codex_consent)
-                        options: page.labelled([["false", qsTr("Nothing is shared")], ["true", qsTr("Share with %1").arg(page.providerName(page.config.engine))]])
-                        onPicked: function(id) {
-                            const change = {}
-                            change[page.usesKey ? "provider_consent" : "codex_consent"] = id
-                            page.apply(change)
-                        }
+                    text: qsTr("Speech and reflexes stay local. Sharing is off until you allow it.")
+                    color: "#8296ad"
+                    font.pixelSize: 11
+                    lineHeight: 1.16
+                    wrapMode: Text.WordWrap
+                    textFormat: Text.PlainText
+                }
+            }
+        }
+    }
+
+    Rectangle {
+        id: compactHeader
+        visible: page.compact
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: parent.top
+        height: compactColumn.implicitHeight + 28
+        color: "#101a27"
+
+        Rectangle {
+            height: 1
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            color: "#203044"
+        }
+
+        Column {
+            id: compactColumn
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.leftMargin: 20
+            anchors.rightMargin: 20
+            anchors.topMargin: 14
+            spacing: 12
+
+            Row {
+                spacing: 9
+
+                Rectangle {
+                    width: 30
+                    height: 30
+                    radius: 9
+                    color: "#173449"
+                    border.color: "#2b5a76"
+
+                    Glyph {
+                        anchors.centerIn: parent
+                        kind: "dive"
+                        size: 19
+                        color: "#63e6be"
                     }
                 }
 
-                SettingRow {
-                    width: parent.width
-                    title: qsTr("Model")
-                    hint: page.models.length > 0
-                          ? qsTr("%1 models from %2. Choose one that supports images and tools.").arg(page.models.length).arg(page.providerName(page.config.engine))
-                          : qsTr("Models load after sharing is enabled for %1.").arg(page.providerName(page.config.engine))
-                    Field {
-                        id: modelField
-                        width: parent.width
-                        label: qsTr("Model")
-                        placeholder: qsTr("Search, or type a model id (empty: the default)")
-                        onTextChanged: page.fillModels()
-                        onAccepted: if (text.trim() !== page.config.model) page.apply({ model: text.trim() })
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: qsTr("Highdive Settings")
+                    color: "#ffffff"
+                    font.pixelSize: 16
+                    font.weight: Font.DemiBold
+                    textFormat: Text.PlainText
+                }
+            }
+
+            Flow {
+                width: parent.width
+                spacing: 6
+
+                Repeater {
+                    model: page.destinations
+
+                    delegate: NavItem {
+                        required property var modelData
+                        compact: true
+                        label: modelData.label
+                        glyph: modelData.glyph
+                        selected: page.destination === modelData.id
+                        onPicked: page.selectDestination(modelData.id)
                     }
-                    ListView {
-                        id: modelList
-                        width: parent.width
-                        height: Math.min(contentHeight, 300)
-                        visible: count > 0
-                        clip: true
-                        boundsBehavior: Flickable.StopAtBounds
-                        model: modelRows
-                        section.property: "group"
-                        section.delegate: Text {
-                            required property string section
-                            width: ListView.view.width
-                            topPadding: 10
-                            bottomPadding: 4
-                            leftPadding: 4
-                            text: section
-                            color: "#7ebfff"
-                            font.pixelSize: 13
-                            font.bold: true
+                }
+            }
+        }
+    }
+
+    Item {
+        id: mainArea
+        anchors.left: page.compact ? parent.left : sidebar.right
+        anchors.right: parent.right
+        anchors.top: page.compact ? compactHeader.bottom : parent.top
+        anchors.bottom: parent.bottom
+        anchors.leftMargin: page.compact ? 20 : 34
+        anchors.rightMargin: page.compact ? 20 : 34
+        anchors.topMargin: page.compact ? 18 : 24
+
+        Item {
+            id: column
+            width: Math.min(mainArea.width, 920)
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.top: parent.top
+            anchors.bottom: parent.bottom
+
+            Column {
+                id: mainHeader
+                width: parent.width
+                spacing: 8
+
+                Row {
+                    width: parent.width
+                    spacing: 12
+
+                    Column {
+                        width: parent.width - sharingChip.width - 12
+                        spacing: 4
+
+                        Text {
+                            width: parent.width
+                            text: page.currentDest.title
+                            color: "#ffffff"
+                            font.pixelSize: 25
+                            font.weight: Font.DemiBold
+                            wrapMode: Text.Wrap
                             textFormat: Text.PlainText
                             Accessible.role: Accessible.Heading
-                            Accessible.name: section
+                            Accessible.name: text
                         }
-                        delegate: Rectangle {
-                            id: row
-                            required property string modelId
-                            required property string name
-                            readonly property bool current: modelId === page.config.model
-                            width: ListView.view.width
-                            height: 32
-                            radius: 8
-                            color: current ? "#2d4a6e" : pick.containsMouse ? "#252d3b" : "transparent"
-                            border.color: activeFocus ? "#ffffff" : "transparent"
-                            activeFocusOnTab: true
-                            Accessible.role: Accessible.RadioButton
-                            Accessible.name: modelId
-                            Accessible.checkable: true
-                            Accessible.checked: current
-                            Accessible.onPressAction: page.apply({ model: modelId })
-                            Keys.onReturnPressed: page.apply({ model: modelId })
-                            Keys.onSpacePressed: page.apply({ model: modelId })
-                            Text {
-                                x: 16
-                                width: parent.width - 32
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: row.name
-                                color: row.current ? "#ffffff" : "#c5cfdf"
-                                font.pixelSize: 14
-                                elide: Text.ElideRight
-                                textFormat: Text.PlainText
-                            }
-                            MouseArea {
-                                id: pick
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                onClicked: page.apply({ model: row.modelId })
-                            }
-                        }
-                    }
-                    Text {
-                        visible: page.modelsProblem !== ""
-                        width: parent.width
-                        text: qsTr("Could not list the models: ") + page.modelsProblem
-                        color: "#ff8a8a"
-                        font.pixelSize: 13
-                        wrapMode: Text.WordWrap
-                        textFormat: Text.PlainText
-                    }
-                }
 
-                SettingRow {
-                    visible: page.tiers.length > 0
-                    width: parent.width
-                    title: qsTr("Speed")
-                    hint: qsTr("Faster answers quicker; smarter thinks longer on every step.")
-                    Choice {
-                        value: page.config.speed
-                        options: page.labelled([["faster", qsTr("Faster")], ["smarter", qsTr("Smarter")]])
-                            .filter(function(o) { return page.tiers.indexOf(o.id) >= 0 })
-                        onPicked: function(id) { page.apply({ speed: id }) }
-                    }
-                }
-            }
-
-            Group {
-                width: body.width
-                title: qsTr("Voice")
-
-                SettingRow {
-                    width: parent.width
-                    title: qsTr("Talking")
-                    hint: qsTr("Click the mic to start or stop. Push to talk also requires holding your shortcut. Changes apply next time you start the mic.")
-                    Choice {
-                        value: page.config.voice_activation
-                        options: page.labelled([["push-to-talk", qsTr("Push to talk")], ["hands-free", qsTr("Hands-free")]])
-                        onPicked: function(id) { page.apply({ voice_activation: id }) }
-                    }
-                    Choice {
-                        value: page.config.language
-                        options: page.labelled([["auto", qsTr("Auto (English / Arabic)")], ["en", qsTr("English")], ["ar", qsTr("Arabic")]])
-                        onPicked: function(id) { page.apply({ language: id }) }
-                    }
-                }
-
-                SettingRow {
-                    width: parent.width
-                    title: qsTr("Speech recognition")
-                    hint: qsTr("Smaller is quicker, larger hears better. Speech stays on this computer.")
-                    Choice {
-                        value: page.config.voice_model
-                        options: page.labelled([
-                            ["tiny", qsTr("Tiny")],
-                            ["small", qsTr("Small")],
-                            ["medium", qsTr("Medium")],
-                            ["whisper", qsTr("Whisper")]
-                        ])
-                        onPicked: function(id) { page.apply({ voice_model: id }) }
-                    }
-                }
-
-                SettingRow {
-                    width: parent.width
-                    title: qsTr("Spoken replies")
-                    hint: qsTr("The agent answers out loud with voices that run on this computer.")
-                    Choice {
-                        value: String(page.config.spoken_replies)
-                        options: page.labelled([["false", qsTr("Off")], ["true", qsTr("On")]])
-                        onPicked: function(id) { page.apply({ spoken_replies: id }) }
-                    }
-                }
-            }
-
-            Group {
-                width: body.width
-                title: qsTr("Control")
-
-                SettingRow {
-                    width: parent.width
-                    title: qsTr("Approvals")
-                    hint: qsTr("Full access skips approval prompts for risky actions.")
-                    Choice {
-                        value: page.config.approvals
-                        options: page.labelled([
-                            ["dangerous", qsTr("Ask before risky actions")],
-                            ["never", qsTr("Full access")]
-                        ])
-                        onPicked: function(id) { page.apply({ approvals: id }) }
-                    }
-                }
-
-                SettingRow {
-                    width: parent.width
-                    title: qsTr("Teach me")
-                    hint: qsTr("The agent shows you what to do with drawings and never acts.")
-                    Choice {
-                        value: String(page.config.teach_me)
-                        options: page.labelled([["false", qsTr("Off")], ["true", qsTr("On")]])
-                        onPicked: function(id) { page.apply({ teach_me: id }) }
-                    }
-                }
-
-                SettingRow {
-                    width: parent.width
-                    title: qsTr("Pointer speed")
-                    hint: qsTr("How the pointer travels to a target, so you can watch it go.")
-                    Choice {
-                        value: page.config.pointer_speed
-                        options: page.labelled([
-                            ["instant", qsTr("Instant")],
-                            ["fast", qsTr("Fast")],
-                            ["normal", qsTr("Normal")],
-                            ["slow", qsTr("Slow to watch")]
-                        ])
-                        onPicked: function(id) { page.apply({ pointer_speed: id }) }
-                    }
-                }
-
-                SettingRow {
-                    width: parent.width
-                    title: qsTr("Daily spend cap")
-                    hint: qsTr("US dollars a day for requests that cost money. 0 allows none; a plan or subscription costs nothing per request.")
-                    Field {
-                        id: capField
-                        width: 140
-                        label: qsTr("Daily spend cap in US dollars")
-                        onAccepted: {
-                            const cents = Math.round(parseFloat(text) * 100)
-                            if (isNaN(cents) || cents < 0) {
-                                page.problem = qsTr("The cap must be a number of dollars, 0 or more.")
-                                return
-                            }
-                            // Leaving the field without a change writes nothing.
-                            if (cents !== page.config.daily_spend_cap_usd) page.apply({ daily_spend_cap_usd: String(cents) })
-                        }
-                    }
-                }
-            }
-
-            Group {
-                width: body.width
-                title: qsTr("Appearance")
-
-                SettingRow {
-                    width: parent.width
-                    title: qsTr("Subtitles")
-                    hint: qsTr("Text colour, background and size of the bar. Pairs that are hard to read are refused.")
-                    Rectangle {
-                        width: sample.implicitWidth + 40
-                        height: sample.implicitHeight + 20
-                        radius: height / 2
-                        color: page.config.subtitle_background
-                        border.color: "#465263"
                         Text {
-                            id: sample
-                            anchors.centerIn: parent
-                            text: qsTr("Opening your settings")
-                            color: page.config.subtitle_color
-                            font.pixelSize: page.config.subtitle_size
+                            width: parent.width
+                            text: page.currentDest.description
+                            color: "#93a6bd"
+                            font.pixelSize: 13
+                            lineHeight: 1.16
+                            wrapMode: Text.WordWrap
                             textFormat: Text.PlainText
                         }
                     }
-                    Text {
-                        text: qsTr("Text")
-                        color: "#9aa7bb"
-                        font.pixelSize: 13
-                        textFormat: Text.PlainText
-                    }
-                    Choice {
-                        width: parent.width
-                        value: page.config.subtitle_color
-                        options: page.swatches
-                        onPicked: function(id) { page.apply({ subtitle_color: id }) }
-                    }
-                    Text {
-                        text: qsTr("Background")
-                        color: "#9aa7bb"
-                        font.pixelSize: 13
-                        textFormat: Text.PlainText
-                    }
-                    Choice {
-                        width: parent.width
-                        value: page.config.subtitle_background
-                        options: page.swatches
-                        onPicked: function(id) { page.apply({ subtitle_background: id }) }
-                    }
-                    Row {
-                        spacing: 8
-                        BarButton {
-                            label: qsTr("Smaller")
-                            tone: "#7ebfff"
-                            onClicked: page.apply({ subtitle_size: String(page.config.subtitle_size - 2) })
-                        }
-                        BarButton {
-                            label: qsTr("Bigger")
-                            tone: "#7ebfff"
-                            onClicked: page.apply({ subtitle_size: String(page.config.subtitle_size + 2) })
-                        }
-                        Text {
-                            anchors.verticalCenter: parent.verticalCenter
-                            text: qsTr("%1 px").arg(page.config.subtitle_size)
-                            color: "#c5cfdf"
-                            font.pixelSize: 15
-                            textFormat: Text.PlainText
-                        }
+
+                    StatusChip {
+                        id: sharingChip
+                        anchors.top: parent.top
+                        text: page.sharing
+                              ? qsTr("Sharing with %1 · on").arg(page.providerTitle)
+                              : qsTr("Sharing off")
+                        tone: page.sharing ? "success" : "neutral"
                     }
                 }
+
+                Notice {
+                    visible: page.problem !== ""
+                    width: parent.width
+                    tone: "danger"
+                    title: qsTr("Setting not saved")
+                    text: page.problem
+                }
+            }
+
+            Flickable {
+                id: scroller
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: mainHeader.bottom
+                anchors.bottom: parent.bottom
+                anchors.topMargin: 18
+                anchors.rightMargin: 22
+                contentWidth: width
+                contentHeight: body.implicitHeight + 40
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
+                flickableDirection: Flickable.VerticalFlick
+
+                Column {
+                    id: body
+                    width: scroller.width
+                    spacing: 26
+
+                    ProviderSettings {
+                        visible: page.destination === "provider"
+                        width: parent.width
+                        controller: page
+                    }
+
+                    VoiceSettings {
+                        visible: page.destination === "voice"
+                        width: parent.width
+                        controller: page
+                    }
+
+                    ControlsSettings {
+                        visible: page.destination === "controls"
+                        width: parent.width
+                        controller: page
+                    }
+
+                    AppearanceSettings {
+                        visible: page.destination === "appearance"
+                        width: parent.width
+                        controller: page
+                    }
+
+                    AdvancedSettings {
+                        visible: page.destination === "advanced"
+                        width: parent.width
+                        controller: page
+                    }
+                }
+            }
+
+            SettingsScrollBar {
+                x: scroller.width + 8
+                y: scroller.y
+                height: scroller.height
+                target: scroller
             }
         }
     }
