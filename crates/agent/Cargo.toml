@@ -7,14 +7,15 @@ license.workspace = true
 [dependencies]
 highdive-core = { version = "0.1.0", path = "../core" }
 png = "0.18.1"
-rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 tempfile = "3.27.0"
-tokio = { version = "1.54.2", features = ["io-util", "sync", "macros", "process", "rt", "time"] }
-ureq = { version = "3.6.0", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
+tokio = { version = "1.54.2", features = ["sync"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+ureq = { version = "3.6.0", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
+tokio = { version = "1.54.2", features = ["io-util", "macros", "process", "rt", "time"] }
 highdive-voice = { version = "0.1.0", path = "../voice" }
 highdive-desktop = { version = "0.1.0", path = "../desktop" }
 zbus = { version = "6.6.0", default-features = false, features = ["tokio"] }
@@ -23,7 +24,6 @@ x11rb = "0.14.0"
 [dev-dependencies]
 highdive-core = { path = "../core", features = ["live-codex-test"] }
 highdive-bench = { version = "0.1.0", path = "../bench" }
-tokio = { version = "1.54.2", features = ["rt", "time"] }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 x11rb = { version = "0.14.0", features = ["shape", "xtest"] }
