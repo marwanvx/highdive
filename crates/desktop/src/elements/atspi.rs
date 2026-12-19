@@ -19,7 +19,7 @@ const MAX_NODES: usize = 2000;
 const MATCH_COUNT: i32 = 60;
 const NAME_CHARS: usize = 100;
 const WINDOW_COORDS: u32 = 1;
-const SIZE_SLACK: i32 = 3;
+const SIZE_SLACK: u32 = 3;
 
 const ROOT: &str = "/org/a11y/atspi/accessible/root";
 const REGISTRY: &str = "org.a11y.atspi.Registry";
@@ -153,7 +153,7 @@ async fn app_windows(bus: &Connection, app: &str) -> zbus::Result<Vec<Win>> {
 }
 
 fn near(a: i32, b: i32) -> bool {
-    (a - b).abs() <= SIZE_SLACK
+    a.abs_diff(b) <= SIZE_SLACK
 }
 
 /// The window origin the toolkit's window coordinates start from, for a window of this size.

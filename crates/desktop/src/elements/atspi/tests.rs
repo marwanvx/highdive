@@ -263,6 +263,16 @@ async fn the_window_origin_is_added_exactly_once() {
 }
 
 #[test]
+fn locate_ignores_an_unavailable_screen_position() {
+    let unknown = win("unknown", (400, 300), (i32::MIN, i32::MIN), false);
+    let placed = win("placed", (400, 300), (100, 50), false);
+    assert_eq!(
+        locate(&[unknown, placed], &top(false)).unwrap().app,
+        "placed"
+    );
+}
+
+#[test]
 fn locate_needs_one_unambiguous_window_of_the_right_process() {
     let a = win("a", (400, 300), (100, 50), false);
     let b = win("b", (400, 300), (0, 0), true);
