@@ -13,14 +13,16 @@ pub struct Measured {
 }
 
 /// The most accurate model whose tail fits the budget; the larger one on a tie.
-/// If none fits, the fastest. `results` runs from smallest to largest model.
+/// If none fits, the fastest measured model. Without any measured tail, no recommendation.
+/// `results` runs from smallest to largest model.
 /// This only advises: any supported model stays selectable in the config.
 pub fn recommend(results: &[Measured]) -> Option<&Measured> {
-    results
-        .iter()
+    let measured = results.iter().filter(|m| m.p90_ms.is_finite());
+    measured
+        .clone()
         .filter(|m| m.p90_ms <= MODEL_TAIL_P90_MS)
         .max_by_key(|m| m.correct)
-        .or_else(|| results.iter().min_by(|a, b| a.p90_ms.total_cmp(&b.p90_ms)))
+        .or_else(|| measured.min_by(|a, b| a.p90_ms.total_cmp(&b.p90_ms)))
 }
 
 fn measure(model: &'static str) -> Result<Measured> {
@@ -81,15 +83,23 @@ pub fn run() -> Result<()> {
         }
         println!("measuring {model} at microphone speed...");
         let result = measure(model)?;
-        println!(
-            "{:<7} {}/{} clips  p90 speech end to final {:.0} ms  (all: {:?})",
-            result.model, result.correct, result.total, result.p90_ms, result.tails_ms
-        );
+        if result.tails_ms.is_empty() {
+            println!(
+                "{model:<7} 0/{} clips  no measurable final transcript",
+                result.total
+            );
+        } else {
+            println!(
+                "{:<7} {}/{} clips  p90 speech end to final {:.0} ms  (all: {:?})",
+                result.model, result.correct, result.total, result.p90_ms, result.tails_ms
+            );
+        }
         results.push(result);
     }
-    let Some(best) = recommend(&results) else {
+    if results.is_empty() {
         return Err("no English model installed; run: highdive setup voice download medium".into());
-    };
+    }
+    let best = recommend(&results).ok_or("no recommendation: none of the installed English models produced a measurable final transcript")?;
     println!(
         "Recommended: {} (tail budget {MODEL_TAIL_P90_MS:.0} ms). Set voice_model in the config to use it. Any installed model, or whisper, can be chosen instead.",
         best.model
@@ -137,5 +147,14 @@ mod tests {
         let all = [m("tiny", 6, 2500.), m("medium", 6, 1800.)];
         assert_eq!(recommend(&all).unwrap().model, "medium");
         assert!(recommend(&[]).is_none());
+    }
+
+    #[test]
+    fn never_recommend_a_model_without_a_measured_final() {
+        let missing = m("medium", 0, f64::INFINITY);
+        assert!(recommend(std::slice::from_ref(&missing)).is_none());
+
+        let all = [m("tiny", 0, 1400.), missing];
+        assert_eq!(recommend(&all).unwrap().model, "tiny");
     }
 }
