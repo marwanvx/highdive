@@ -1,6 +1,7 @@
 //! First-run model recommendation from paced microphone-speed measurements.
 use crate::{ENGLISH, budgets::MODEL_TAIL_P90_MS, machine, percentiles};
-use highdive_voice::{Recognizer, Result};
+use highdive_voice::{Final, Recognizer, Result};
+use std::time::Duration;
 
 pub struct Measured {
     pub model: &'static str,
@@ -25,6 +26,13 @@ pub fn recommend(results: &[Measured]) -> Option<&Measured> {
         .or_else(|| measured.min_by(|a, b| a.p90_ms.total_cmp(&b.p90_ms)))
 }
 
+fn single_complete_final(heard: &[(Final, Duration)]) -> Option<(&str, Duration)> {
+    let [(result, tail)] = heard else {
+        return None;
+    };
+    (!result.incomplete && !result.text.trim().is_empty()).then_some((&result.text, *tail))
+}
+
 fn measure(model: &'static str) -> Result<Measured> {
     let mut engine = Recognizer::with_model("en", model)?;
     let mut correct = 0;
@@ -36,18 +44,19 @@ fn measure(model: &'static str) -> Result<Measured> {
     {
         let mut heard = Vec::new();
         engine.replay_from(clip.wav, |result| {
-            heard.push((result.text, result.speech_end.elapsed()));
+            let tail = result.speech_end.elapsed();
+            heard.push((result, tail));
             Ok(())
         })?;
         if i == 0 {
             continue;
         }
-        if let [(text, tail)] = heard.as_slice() {
+        if let Some((text, tail)) = single_complete_final(&heard) {
             let text = text
                 .to_lowercase()
                 .replace(|c: char| c.is_ascii_punctuation(), "");
             correct += usize::from(text.trim() == clip.expected);
-            tails.push(*tail);
+            tails.push(tail);
         }
     }
     let tails_ms = tails.iter().map(|t| t.as_millis() as u32).collect();
@@ -156,5 +165,41 @@ mod tests {
 
         let all = [m("tiny", 0, 1400.), missing];
         assert_eq!(recommend(&all).unwrap().model, "tiny");
+    }
+
+    fn final_result(text: &str, incomplete: bool) -> Final {
+        Final {
+            speech_end: std::time::Instant::now(),
+            text: text.into(),
+            incomplete,
+            talk_timed_out: false,
+            confident: !incomplete,
+            latency: Duration::ZERO,
+        }
+    }
+
+    #[test]
+    fn a_tail_requires_one_complete_nonempty_final() {
+        let tail = Duration::from_millis(400);
+        assert!(single_complete_final(&[(final_result("", true), tail)]).is_none());
+        assert!(single_complete_final(&[(final_result("", false), tail)]).is_none());
+        assert!(single_complete_final(&[(final_result("  ", false), tail)]).is_none());
+        assert!(single_complete_final(&[(final_result("scroll down", true), tail)]).is_none());
+        assert_eq!(
+            single_complete_final(&[(final_result("scroll down", false), tail)]),
+            Some(("scroll down", tail))
+        );
+    }
+
+    #[test]
+    fn a_complete_final_plus_a_failed_one_is_not_a_single_final() {
+        let tail = Duration::from_millis(400);
+        assert!(
+            single_complete_final(&[
+                (final_result("", true), tail),
+                (final_result("scroll down", false), tail),
+            ])
+            .is_none()
+        );
     }
 }
