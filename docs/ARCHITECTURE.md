@@ -381,8 +381,8 @@ ending stay on the raw frame threshold (0.5), exactly as before: the 336 ms
 pause is tuned to it, and the smoothing lag must not split a mid-sentence
 pause. The 20 s cap ends a hands-free utterance and the usual confidence
 rules still apply. In push-to-talk, reaching the cap before release cancels
-the utterance and asks the user to repeat. The rest of that hold is ignored
-until release; the next press can start a fresh command.
+the utterance and prompts the user to release and press again. The rest of
+that hold and its release are ignored; the next press starts a fresh hold.
 
 `Recognizer::on_vad` reports each utterance's onset and end (key release in
 push-to-talk) from the decoding thread. Silence, including a minute of it, produces

@@ -1,4 +1,4 @@
-use super::{FRAME_SIZE, Final, Frame, Input, Mode, Recognizer, Result};
+use super::{FRAME_SIZE, Final, Frame, Input, Mode, Recognizer, Result, TalkFeedback};
 use cpal::{
     ErrorKind, SampleFormat,
     traits::{DeviceTrait, HostTrait, StreamTrait},
@@ -16,10 +16,10 @@ type Item = std::result::Result<Input, cpal::Error>;
 
 /// Feedback only. Reject DC bias and smooth energy before sampling the meter for the UI.
 #[derive(Default)]
-struct Meter(f32);
+pub(super) struct Meter(f32);
 
 impl Meter {
-    fn update(&mut self, samples: &Frame) -> u8 {
+    pub(super) fn update(&mut self, samples: &Frame) -> u8 {
         let mean = samples.iter().sum::<f32>() / FRAME_SIZE as f32;
         let power = samples.iter().map(|s| (s - mean).powi(2)).sum::<f32>() / FRAME_SIZE as f32;
         let rms = if power.is_finite() { power.sqrt() } else { 0.0 };
@@ -37,14 +37,14 @@ impl Recognizer {
         keys: Option<Receiver<bool>>,
         emit: impl FnMut(Final) -> Result<()> + Send,
     ) -> Result<()> {
-        self.listen_with_feedback(keys, emit, |_, _| {})
+        self.listen_with_feedback(keys, emit, |_| {})
     }
 
     pub fn listen_with_feedback(
         &mut self,
         keys: Option<Receiver<bool>>,
         emit: impl FnMut(Final) -> Result<()> + Send,
-        mut feedback: impl FnMut(bool, Option<u8>) + Send,
+        mut feedback: impl FnMut(TalkFeedback),
     ) -> Result<()> {
         let device = cpal::default_host()
             .default_input_device()
@@ -72,30 +72,10 @@ impl Recognizer {
         }?;
         stream.play()?;
         // Open the feedback session only once input is ready, even before speech.
-        feedback(false, Some(0));
-        let mut meter = Meter::default();
-        let mut held = false;
-        let mut last = std::time::Instant::now();
+        feedback(TalkFeedback::Level(0));
         self.run(
-            rx.into_iter()
-                .inspect(move |item| match item {
-                    Ok(Input::Key(down)) => {
-                        meter = Meter::default();
-                        held = *down;
-                        feedback(held, None);
-                    }
-                    Ok(Input::Gap) => meter = Meter::default(),
-                    Ok(Input::Frame(samples)) if held => {
-                        let percent = meter.update(samples);
-                        if last.elapsed().as_millis() >= 65 {
-                            feedback(true, Some(percent));
-                            last = std::time::Instant::now();
-                        }
-                    }
-                    _ => {}
-                })
-                .map(|item| item.map_err(Into::into)),
-            Mode::Live,
+            rx.into_iter().map(|item| item.map_err(Into::into)),
+            Mode::Microphone(&mut feedback),
             push_to_talk,
             emit,
         )

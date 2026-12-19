@@ -91,7 +91,8 @@ Window {
         allowTitle: qsTr("Allow this?"), allow: qsTr("Allow"), deny: qsTr("Don't allow"),
         carryOn: qsTr("Carry on"), hint: qsTr("Or say “no”"), stop: qsTr("Stop"),
         type: qsTr("Type"), settings: qsTr("Settings"), placeholder: qsTr("Type a request…"),
-        retry: qsTr("Please repeat that")
+        retry: qsTr("Please repeat that"),
+        talkTimedOut: qsTr("Time limit reached. Release and press again to retry.")
     })
     readonly property var ar: ({
         planDetails: "إظهار أو إخفاء الخطة", answer: "أجب المساعد…",
@@ -105,7 +106,8 @@ Window {
         allowTitle: "هل تسمح بهذا؟", allow: "السماح", deny: "عدم السماح",
         carryOn: "تابع", hint: "أو قل «لا»", stop: "إيقاف",
         type: "كتابة", settings: "الإعدادات", placeholder: "اكتب طلبك…",
-        retry: "أعد ذلك من فضلك"
+        retry: "أعد ذلك من فضلك",
+        talkTimedOut: "انتهت مهلة التحدث. حرّر مفتاح التحدث واضغط عليه مجددًا للمحاولة."
     })
     readonly property var words: rtl ? ar : en
 
@@ -398,6 +400,13 @@ Window {
             bar.begin()
             bar.transcript = text
             bar.reply = bar.words.retry
+            settle.restart()
+        }
+        onTalkTimedOut: {
+            if (bar.inFlight) return
+            bar.reset("Idle")
+            bar.begin()
+            bar.reply = bar.words.talkTimedOut
             settle.restart()
         }
     }

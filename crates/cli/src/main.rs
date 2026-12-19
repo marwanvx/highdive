@@ -273,7 +273,9 @@ fn main() -> ExitCode {
         [debug, cmd] if debug == "debug" && cmd == "listen" => {
             recognizer().and_then(|(mut engine, hotkey)| {
                 engine.listen(talk_keys(hotkey)?, |r| {
-                    if r.incomplete {
+                    if r.talk_timed_out {
+                        println!("(time limit reached, release and press again to retry)");
+                    } else if r.incomplete {
                         println!("(audio lost, please repeat)");
                     } else {
                         println!("{}", r.text);

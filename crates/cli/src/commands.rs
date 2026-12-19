@@ -7,8 +7,8 @@ use highdive_core::{
     timeline::{RequestTimer, Stage},
 };
 use highdive_desktop::Desktop;
-use highdive_voice::{Final, Result};
-use std::path::Path;
+use highdive_voice::{Final, Result, TalkFeedback};
+use std::{path::Path, time::Instant};
 
 /// Per-window element counts; with `list` also role, rectangle and name of every element, to stdout only.
 #[tokio::main(flavor = "current_thread")]
@@ -105,6 +105,36 @@ fn retry(result: &Final) -> Option<String> {
     (!result.confident).then(|| result.text.clone())
 }
 
+#[derive(Default)]
+struct Feedback {
+    bus: highdive_core::Feedback,
+    timed_out_through: Option<Instant>,
+}
+
+impl Feedback {
+    fn capture(&mut self, event: TalkFeedback) {
+        let event = match event {
+            TalkFeedback::Push(down) => VoiceEvent::Push { down },
+            TalkFeedback::Level(percent) => VoiceEvent::Level { percent },
+            TalkFeedback::TimedOut { through } => {
+                self.timed_out_through = Some(through);
+                VoiceEvent::TalkTimedOut
+            }
+        };
+        self.bus.send(event);
+    }
+
+    fn partial(&mut self, text: &str, end: Instant) {
+        // A decoder update already in progress can outlive the hold. Never let it
+        // replace the time-limit message or the next hold's caption.
+        if self.timed_out_through.is_none_or(|through| end > through) {
+            self.bus.send(VoiceEvent::Partial {
+                text: highdive_core::task::clip(text),
+            });
+        }
+    }
+}
+
 pub fn run(path: Option<&Path>) -> Result<()> {
     let (mut engine, hotkey) = super::recognizer()?;
     // A worker keeps the shared portal connection served while this thread blocks on the shortcut
@@ -116,9 +146,10 @@ pub fn run(path: Option<&Path>) -> Result<()> {
     // Speech and typed agent requests do not need a second remote desktop session.
     // Only the local scroll reflex uses this connection.
     let mut desktop = None;
-    let session = std::sync::Arc::new(std::sync::Mutex::new(highdive_core::Feedback::new()));
-    let feedback = move |event| session.lock().unwrap().send(event);
-    let partial = feedback.clone();
+    let voice = std::sync::Arc::new(std::sync::Mutex::new(Feedback::default()));
+    let session = voice.clone();
+    let feedback = move |event| session.lock().unwrap().bus.send(event);
+    let partial = voice.clone();
     if hotkey.is_none() {
         let vad = feedback.clone();
         engine.on_vad(move |event| {
@@ -131,11 +162,13 @@ pub fn run(path: Option<&Path>) -> Result<()> {
     let early = router.clone();
     engine.on_partial(move |text, end| {
         early.partial(text, end);
-        partial(VoiceEvent::Partial {
-            text: highdive_core::task::clip(text),
-        });
+        partial.lock().unwrap().partial(text, end);
     });
     let emit = |result: Final| -> Result<()> {
+        // The producer already notified the bar, before any new key events.
+        if result.talk_timed_out {
+            return Ok(());
+        }
         let mut timer = RequestTimer::new(result.speech_end);
         timer.mark(Stage::TranscriptFinal);
         let retry = retry(&result);
@@ -233,12 +266,7 @@ pub fn run(path: Option<&Path>) -> Result<()> {
             // as a task status would close it and discard the first speech events.
             super::type_key(highdive_core::voice_settings()?.type_hotkey);
             let keys = super::talk_keys(hotkey)?;
-            engine.listen_with_feedback(keys, emit, |down, level| {
-                feedback(match level {
-                    Some(percent) => VoiceEvent::Level { percent },
-                    None => VoiceEvent::Push { down },
-                })
-            })
+            engine.listen_with_feedback(keys, emit, |event| voice.lock().unwrap().capture(event))
         }
     };
     if let Some(desktop) = desktop {
@@ -255,13 +283,14 @@ pub fn run(path: Option<&Path>) -> Result<()> {
 mod tests {
     use super::*;
     use highdive_voice::Recognizer;
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     fn heard(text: &str, incomplete: bool) -> Final {
         Final {
             speech_end: Instant::now(),
             text: text.into(),
             incomplete,
+            talk_timed_out: false,
             confident: true,
             latency: Duration::ZERO,
         }

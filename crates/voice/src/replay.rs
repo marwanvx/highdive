@@ -171,6 +171,7 @@ fn paced_endpoint_excludes_silence_even_when_producer_is_late() {
         super::wav_frames(wav).unwrap(),
         Some(start),
         false,
+        None,
         |packet| {
             if packet.quiet == super::PAUSE {
                 endpoints.push(packet.speech_end);
@@ -394,6 +395,7 @@ fn overdue_audio_reaches_one_final_without_partial_work() {
             frame: [n as f32; super::FRAME_SIZE],
             quiet: n.saturating_sub(63),
             gap: false,
+            talk_timed_out: false,
             voiced: false,
         }))
         .unwrap();
@@ -448,6 +450,7 @@ fn partial_text_reaches_the_listener_before_the_final() {
             frame,
             quiet,
             gap: false,
+            talk_timed_out: false,
             voiced: false,
         }))
         .unwrap();

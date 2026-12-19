@@ -230,7 +230,8 @@ fn a_missing_talk_key_release_cancels_the_hold_only_once() {
     .concat();
     let out = finals(&mut engine, inputs, true);
     assert_eq!(out.len(), 1, "the cap must not start another utterance");
-    assert!(out[0].incomplete && !out[0].confident && out[0].text.is_empty());
+    assert!(out[0].incomplete && out[0].talk_timed_out);
+    assert!(!out[0].confident && out[0].text.is_empty());
     assert_eq!(finished.load(Ordering::SeqCst), 0);
 }
 
@@ -246,9 +247,60 @@ fn a_new_talk_key_hold_recovers_after_an_overlong_hold() {
     .concat();
     let out = finals(&mut engine, inputs, true);
     assert_eq!(out.len(), 2, "the release cannot send a trailing fragment");
-    assert!(out[0].incomplete && !out[0].confident && out[0].text.is_empty());
-    assert!(!out[1].incomplete && out[1].confident && out[1].text == "scroll down");
+    assert!(out[0].incomplete && out[0].talk_timed_out);
+    assert!(!out[0].confident && out[0].text.is_empty());
+    assert!(!out[1].incomplete && !out[1].talk_timed_out);
+    assert!(out[1].confident && out[1].text == "scroll down");
     assert_eq!(finished.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn talk_timeout_replaces_release_feedback_even_with_a_backlogged_decoder() {
+    use std::cell::RefCell;
+
+    let inputs = [
+        vec![Input::Key(true)],
+        long_utterance(MAX_UTTERANCE_FRAMES + 200),
+        vec![Input::Key(true), Input::Key(false)],
+        utterance(true, false),
+    ]
+    .concat();
+    let sequence = RefCell::new(Vec::new());
+    // No decoder consumes the packets. Capture feedback cannot wait for a finalized result.
+    produce(
+        inputs.into_iter().map(Ok),
+        None,
+        true,
+        Some(&mut |event| match event {
+            TalkFeedback::Push(true) => sequence.borrow_mut().push("press"),
+            TalkFeedback::Push(false) => sequence.borrow_mut().push("release"),
+            TalkFeedback::TimedOut { .. } => sequence.borrow_mut().push("time limit"),
+            TalkFeedback::Level(_) => {}
+        }),
+        |packet| {
+            if packet.quiet == PAUSE {
+                sequence.borrow_mut().push(if packet.talk_timed_out {
+                    assert!(packet.gap);
+                    "cancel decode"
+                } else {
+                    "finish decode"
+                });
+            }
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        sequence.into_inner(),
+        [
+            "press",
+            "time limit",
+            "cancel decode",
+            "press",
+            "release",
+            "finish decode"
+        ]
+    );
 }
 
 #[test]
