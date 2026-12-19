@@ -1,26 +1,18 @@
 # Design
 
-## Context
+The first vertical slice answers a concrete question: can English speech scroll the **focused** application on an i7-2600 without AVX2? Real GNOME/microphone routing, recorded WAV replay and simulated desktop input prove different parts. [Tasks](tasks.md) links the original measurements and remaining release gates.
 
-Reference CPU is an i7-2600 with AVX and no AVX2. Use measured paced latency from docs/ARCHITECTURE.md.
+## Runtime
 
-## Goals / Non-Goals
+Use a native Rust workspace with Tokio; the Linux CLI and Qt bar are separate executables. The daemon accepts same-user commands on a Unix socket in the private runtime directory; a second daemon cannot take the existing lock. Configuration lives at `$XDG_CONFIG_HOME/highdive/config.toml` (default `~/.config/highdive/config.toml`) with validated defaults. Do not persist user content without explicit diagnostic opt-in.
 
-**Goals:** daemon, config, doctor, thin voice→command→scroll slice on GNOME, timeline + bench, CI with budgets.
-**Non-Goals:** the agent and its tools, final UI (later changes widen the slice).
+Keep monotonic content-free timings in memory (last 100 requests). Report stages a request actually entered; a direct reflex should not report a fictional model-token or screen-capture time. Core doctor currently checks config, runtime directory and daemon; Linux adds desktop/portal or X11 checks. The release doctor must distinguish optional features intentionally disabled from broken microphone, portal, accessibility, models, GPU and engine.
 
-## Decisions
+## Benchmarks and release evidence
 
-- **Vertical slice before layers.** The slice uses the real portal session, real Moonshine and real input, so later changes add breadth, not unknowns. Alternative (layer-first) defers the riskiest integration (portal + audio + timing on old CPU) to the end.
-- **Rust workspace, tokio.** One small binary, native OS access. Alternatives rejected: Electron (116-152 MB, Python portal helpers, unsigned native add-on blocks), Go (weak desktop libraries).
-- **Control interface:** Unix socket in `$XDG_RUNTIME_DIR`, peer-credential check.
-- **Config:** TOML in `$XDG_CONFIG_HOME/highdive/config.toml`, serde defaults, explicit validation.
-- **Timeline:** monotonic timestamps per stage on every request, kept in memory (last 100), no content.
-- **Bench replay.** Keep recorded finals and fake input for isolated regression checks. Release CI requires installed, checksum-verified models, paced WAV injection at the mic boundary and the live router, safety checks and focused action dispatch. Observe actual navigation in an isolated headless compositor where possible. Record equivalent desktop evidence on hardware for unsupported cases. Keep budgets in one file.
-- **Doctor.** Register mic, portal, accessibility, model, GPU and engine probes as adapters land. Distinguish intentionally disabled from failed. Report actionable fixes without secrets.
-- **No-AVX2:** never `target-cpu=native`; CI runs the release binary and loads native dependencies under `qemu-x86_64 -cpu SandyBridge`, exercising real inference.
+- Use bounded voice decoding and paced real speech fixtures for latency on the reference machine. The historical Tiny/GNOME focused-scroll measurements are not a latency bound for every model, desktop or command.
+- For ordinary CI, use inline fixtures, model-free recorded finals and simulated navigation with per-stage budgets in `crates/bench/src/budgets.rs`. Compare medians of 20 replay runs. When available, the replay command may transcribe with a real model; it is still an unpaced fake-desktop benchmark.
+- Release CI must require verified installed models and pace audio at the mic boundary through live routing, authorization and dispatch. Verify observable effects in the intended window (and no motion in its decoy), under an isolated compositor where possible. Record equivalent hardware evidence for cases it cannot cover. A portal acknowledgement or printed transcript alone is insufficient.
+- Build without `target-cpu=native`. QEMU SandyBridge CI starts the release-mode CLI and exercises separate English OCR and Tiny inference fixtures. Keep the **packaged** dependency/inference and incompatible-native-build checks open until a release bundle is tested.
 
-## Risks / Trade-offs
-
-- [Slice code gets thrown away] → slice code is the first version of the real crates, not a prototype.
-- [CI timing noise] → budget checks use replay with a fake desktop and compare medians of 20 runs.
+The whole agent, final UI and packaged installer have their own changes. The initial status bar and test fixtures are retained as integration evidence; their age or scope is not a reason to mark later release gates complete.

@@ -4,6 +4,8 @@
 
 A few fixed controls work instantly and offline in English without asking the agent.
 
+Coverage: the voice CLI routes exact local controls without a model. Desktop-action reflexes wait for a complete final transcript. The CLI can halt on an exact partial; this conflicts with the whole-utterance requirement below when the speaker goes on to say more. The 50 ms and 200 ms acceptance budgets still need end-to-end measurements ([tasks](../../tasks.md)).
+
 ## ADDED Requirements
 
 ### Requirement: Instant execution
@@ -25,7 +27,7 @@ The reflex set SHALL be limited to stop, cancel, pause and optionally scroll up/
 - **THEN** the request goes to the agent and no reflex fires
 
 ### Requirement: Whole-utterance matching
-A reflex SHALL fire only when the full normalised transcript equals a listed phrase.
+A reflex SHALL fire only when the full normalized transcript equals a listed phrase.
 
 #### Scenario: Quoted instruction
 - **WHEN** a speaker says “she said scroll down”

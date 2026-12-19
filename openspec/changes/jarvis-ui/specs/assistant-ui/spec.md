@@ -4,6 +4,8 @@
 
 Gives the user a polished, always-available interface that shows what the assistant hears, plans and does, in English.
 
+These are acceptance requirements, not a list of supported desktops. The current Qt bar uses xcb; GNOME has a separate Shell overlay for target marks and annotations. Native layer-shell, the sharing-on-UI-loss interlock, live audio, and the full accessibility/GPU checks are tracked in [tasks.md](../../tasks.md).
+
 ## ADDED Requirements
 
 ### Requirement: Accessible operation
@@ -49,7 +51,7 @@ The bar SHALL identify the provider throughout sharing and the core SHALL pause 
 - **THEN** sharing and input stop and no action resumes automatically
 
 ### Requirement: Annotation overlay
-The overlay SHALL render the agent's annotations (circle, arrow, highlight, short text) above all windows without taking input focus, with a GNOME Shell extension on GNOME and a Qt layer-shell or X11 override-redirect window elsewhere. Annotations SHALL never appear in frames sent to models and SHALL keep their on-screen position when the target window moves.
+The overlay SHALL render the agent's annotations (circle, arrow, highlight, short text) above all windows without taking input focus, with a GNOME Shell extension on GNOME and a Qt layer-shell or X11 override-redirect window elsewhere. Annotations SHALL never appear in frames sent to models. When a target moves, the overlay SHALL reposition its annotation on the target or clear it.
 
 #### Scenario: Circle on GNOME
 - **WHEN** the agent annotates a button on GNOME

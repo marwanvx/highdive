@@ -2,24 +2,14 @@
 
 ## Why
 
-A permission grant, stream geometry and input capabilities can change between sessions. Verify outcomes on each supported combination.
+A desktop session can change its permissions, focus or geometry between planning an action and delivering it. A successful API call does not establish which view received the action or which pixels were shared.
 
-## What Changes
+## What changes
 
-- Screen capture through a capability-probed RemoteDesktop+ScreenCast portal session on GNOME and KDE (widening the walking-skeleton session), XShm on X11. wlroots compositors (Sway, Hyprland) move to v1.1: their portals have no input path yet, so they need a separate backend.
-- Pointer, keyboard and scroll input through EIS (portal) on GNOME/KDE and XTest on X11.
-- Default to filtered focused-window capture with DMA-BUF to SHM fallback and invalid-frame checks.
-- Share one coordinate transform across input and capture. Verify layout-aware typing, navigation outcomes and physical event visibility.
-- Capability reporting per desktop so later changes can fall back cleanly.
-
-## Capabilities
-
-### New Capabilities
-- `screen-capture`: obtaining current, privacy-filtered frames of the user's screen.
-- `desktop-input`: performing pointer, keyboard and scroll actions on the user's desktop.
-
-### Modified Capabilities
+- Implement `screen-capture`: obtain fresh frames for the authorized focused window; exclude the overlay and detectable private regions. Use PipeWire on permitted Wayland sessions and MIT-SHM on X11; recover from failed DMA-BUF import or refuse the frame.
+- Implement `desktop-input`: authorize pointer, keyboard and scroll actions; deliver through EIS or XTEST and map coordinates consistently with capture. Check text, shortcuts, focus, navigation outcomes and physical-event provenance separately.
+- Expose backend-specific capabilities and doctor diagnostics. GNOME/KDE Wayland and X11 are the design targets, not equally verified support. wlroots compositors require a separate backend.
 
 ## Impact
 
-Extends `crates/desktop` (backends `portal`, `x11`); doctor checks; depends on `agent-runtime`.
+The adapters live in `crates/desktop` and use `agent-runtime` and the shared action policy. [Tasks](tasks.md) separates the tests already recorded from real session, IME, graphics and input-provenance work. See [Compatibility](../../../docs/COMPATIBILITY.md) before promising a platform.

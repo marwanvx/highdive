@@ -16,7 +16,8 @@ accept a spoken yes. Pressing push-to-talk while the prompt is open stops the ta
 | `type_text` in normal fields, ordinary `press_keys`, search and navigation | Run | Run |
 | `open_app` installed app or site, `open_url` normal handler, `open_file` plain document, `open_folder` | Run | Run |
 | `switch_window`, `volume`, `media` and corresponding reflexes | Run | Run |
-| Requested plain text `clipboard_read`, non-sensitive `clipboard_write` | Run | Run |
+| `clipboard_read` (even plain text) | Ask | Announce and run |
+| Non-sensitive plain text `clipboard_write` | Run | Run |
 | Display with `annotate` or `set_subtitle_style` | Run | Run |
 | `ask_user` and `done` end the turn without desktop effects | Run | Run |
 | Send, post, submit or publish, including Enter, Ctrl+Enter or newline in compose/chat | Ask | Announce and run |
@@ -42,6 +43,6 @@ code or installer suffixes classify program files. Known package and Steam run/i
 links are risky. Other handlers can have app-specific effects Highdive cannot infer.
 
 Clipboard helpers check advertised formats for sensitivity markers. Unmarked secrets cannot
-be identified reliably. Clipboard text goes to the requesting model, stays out of task
-status lines and is never written to a Highdive file. Model sharing consent and Stop
-are independent of this setting.
+be identified reliably. An authorized read can send clipboard text to the requesting model. Keeping the clipboard out of bar status lines does not control the provider’s retention or any traces you choose to save. In Teach me mode, reads still follow the approval policy and writes are refused. Sharing consent and Stop are independent of the approval setting. Stop cannot undo an effect already dispatched.
+
+See the [effect classification](../crates/core/src/action.rs), [contextual input rules](../crates/core/src/risk.rs) and [tool-path tests](../crates/agent/src/run/tests.rs).

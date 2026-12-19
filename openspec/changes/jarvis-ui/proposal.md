@@ -23,4 +23,4 @@ The owner wants it to feel like Jarvis, not a browser page. The interface is als
 
 ## Impact
 
-New crate `crates/ui` (CXX-Qt + QML), `gnome-extension/` (GJS); Qt 6 runtime dependency.
+`crates/ui` provides the Qt 6/CXX-Qt bar, text input, subtitles and settings. The UI process uses Qt xcb (X11 or XWayland); the Shell 50 extension supplies GNOME geometry and drawing, not a native bar. Native layer-shell placement, the sharing-on-UI-loss interlock, sound cues and the full accessibility/hardware acceptance runs remain in [tasks.md](tasks.md). A proposed feature in this document is not a support claim.

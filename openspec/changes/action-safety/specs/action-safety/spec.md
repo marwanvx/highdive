@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Keeps the user in control: the assistant stops when the user really takes over or asks it to, and asks before irreversible actions, without needless pauses.
+Required behavior for effect authorization, physical takeover, Stop and handoff. The [task ledger](../../tasks.md) distinguishes implemented policy and fixtures from unverified desktop-level guarantees.
 
 ## ADDED Requirements
 
@@ -33,7 +33,7 @@ A global stop hotkey, the stop button, Escape pressed twice and the start shortc
 - **THEN** no further action runs and screen sharing ends
 
 ### Requirement: Confirm irreversible actions
-With `approvals = "dangerous"` (default), only before sending, posting, submitting, publishing, deleting or overwriting data, buying, paying or transferring money, changing passwords, account or security settings, running program or script files or installing software, the executor SHALL require fresh explicit approval bound to the exact recipient or destination, content and effect in a trusted persistent prompt.
+With `approvals = "dangerous"` (default), the executor SHALL require a fresh, trusted prompt for risky actions: sending/posting/submitting, deleting or overwriting, purchases and transfers, account/security changes, program/installer launches, and clipboard reads that disclose data. Approval SHALL be bound to the exact recipient or destination, content and effect. Approval SHALL NOT authorize automated credential or payment entry.
 
 #### Scenario: Delete
 - **WHEN** the next action would delete a file or message
@@ -44,11 +44,15 @@ With `approvals = "dangerous"` (default), only before sending, posting, submitti
 - **THEN** the assistant shows what will be sent to whom and waits for confirmation
 
 ### Requirement: Approval preference
-Settings SHALL offer “Ask before risky actions” and “Full access: never ask” with a warning. A validated, atomic config save SHALL apply to the next task. Full access SHALL bypass only the approval question.
+Settings SHALL offer “Ask before risky actions” and “Full access” with a warning. A validated, atomic config save SHALL apply to the next task. Full access SHALL bypass only the approval question.
 
 #### Scenario: Ordinary work in either mode
-- **WHEN** an attended task navigates, opens ordinary apps, sites, files or folders, reads text, uses non-sensitive clipboard text, types, clicks, scrolls, uses ordinary shortcuts, switches windows or controls volume or media
+- **WHEN** an attended task navigates, opens ordinary apps, sites, files or folders, reads ordinary on-screen text, writes non-sensitive clipboard text, types, clicks, scrolls, uses ordinary shortcuts, switches windows or controls volume or media
 - **THEN** it runs without approval
+
+#### Scenario: Clipboard read
+- **WHEN** an attended task asks to read the clipboard
+- **THEN** the default policy requires approval, Full access announces the read, and neither may disclose entries marked sensitive
 
 #### Scenario: Full access Send
 - **WHEN** `approvals = "never"` and the target is Send

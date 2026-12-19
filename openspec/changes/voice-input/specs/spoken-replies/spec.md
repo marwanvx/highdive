@@ -4,6 +4,8 @@
 
 Lets the assistant answer out loud in English, for users who want a hands-free conversation.
 
+The local path uses Piper with an explicitly installed English voice and a playback device. The child-cancellation test does not measure when sound stops at the speaker; see [task 3.2](../../tasks.md).
+
 ## ADDED Requirements
 
 ### Requirement: Optional spoken replies

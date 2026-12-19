@@ -2,22 +2,14 @@
 
 ## Why
 
-Installation and first-run problems are the most reported pain across clones (freefall #920/#925/#883, opensky #110/#157). Version 1 must install in one step on Linux and guide the user through permissions and models.
+A checkout that runs on the developer's desktop is not yet an installer. A Linux user on an older CPU or an unreliable connection needs a verified download, an account-free starting point, and a way back after a failed update.
 
-## What Changes
+## What changes
 
-- AppImage and tarball for x86-64 (no-AVX2 safe), plus an install script that verifies checksums.
-- Accessible wizard with resumable models and an engine choice (the user's Codex by default, or BYOK). Nothing is shared before consent.
-- Signed updates with rollback, key rotation and downgrade protection.
-- Previewable local crash reports, zero automatic telemetry and a published Linux test matrix.
+- Publish a no-AVX2 AppImage and tarball, an installer that verifies checksums and signatures, and a tested signed update/rollback path.
+- Build an accessible first-run flow around the existing local model downloader, consent settings and permission setup. Enable local English voice and reflexes even when all engines are skipped.
+- Publish a scoped Linux compatibility matrix and allow preview/cancel/local export of a redacted crash summary. No automatic telemetry.
 
-## Capabilities
+## Capabilities and impact
 
-### New Capabilities
-- `distribution`: how users install, set up and update the assistant on Linux.
-
-### Modified Capabilities
-
-## Impact
-
-Release CI workflow, signing key (owner secret), install script, wizard screens in `crates/ui`.
+`distribution` covers packaged install, setup and updates. The CLI already verifies and resumes pinned downloads. Release CI, signing, end-user installation, first-run acceptance, updater and packaged compatibility evidence remain [open](tasks.md). They affect packaging, release operations and the Qt setup flow; current source installation is described in the [README](../../../README.md).

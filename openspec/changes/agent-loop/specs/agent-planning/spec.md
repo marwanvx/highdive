@@ -2,7 +2,7 @@
 
 ## Purpose
 
-An AI agent carries out the user's requests on the computer: it looks at the screen, calls safe tools, checks the result and reports.
+Requirements for the turn-based desktop agent, and a separate post-beta live mode. These are acceptance criteria, not a list of shipped features; see the [task ledger](../../tasks.md) for tested configurations and open gates. Agent replies and task-suite requests are English; quoted user data retains its original Unicode.
 
 ## ADDED Requirements
 
@@ -18,7 +18,7 @@ Every final request that is not a reflex SHALL go to the agent, with no local ph
 - **THEN** nothing is sent anywhere and the assistant explains how to enable an engine
 
 ### Requirement: Tool catalogue
-The agent SHALL be given exactly these tool groups with fixed schemas: see (screenshot, zoom, elements), pointer (move, click, double, right, drag), keyboard (type text, key chords), scroll, open (app, URL, file, folder), window switch, clipboard read and write, volume and media, wait for change, read text, display (annotate, set subtitle style), ask the user and done. No tool SHALL accept free-form shell input.
+The agent SHALL be given exactly these tool groups with fixed schemas: see (screenshot, zoom, elements), pointer (move, click with left/right/double options, drag), keyboard (type text, key chords), scroll, open (app, URL, file, folder), window list, exact focus, window switch, clipboard read and write, volume and media, wait for change, read text, display (annotate, set subtitle style), display a short plan, ask the user and done. No tool SHALL accept free-form shell input.
 
 #### Scenario: Unknown or shell call
 - **WHEN** the engine calls a tool outside the catalogue or passes a command line
@@ -29,14 +29,18 @@ The agent SHALL be given exactly these tool groups with fixed schemas: see (scre
 - **THEN** they are disabled and only the catalogue is registered
 
 ### Requirement: One executor for every tool
-Every tool call SHALL pass the action-safety executor before any effect and screen, element and clipboard content SHALL be treated as untrusted.
+Every tool that performs a desktop or direct system effect SHALL pass the action-safety executor before dispatch. Planning and dialogue SHALL NOT grant authority. Screen, element and clipboard content SHALL be treated as untrusted.
 
 #### Scenario: Hostile page text
 - **WHEN** a page tells the agent to run a terminal command
 - **THEN** no tool call carries it out
 
 ### Requirement: Clipboard privacy
-Clipboard read SHALL use the user’s request without a separate confirmation, SHALL refuse content marked sensitive and SHALL NOT persist content. Sensitive text SHALL NOT be written through the clipboard.
+A clipboard read discloses content and SHALL require a fresh approval by default. Under Full access, the executor SHALL announce it before reading instead of prompting; the same restrictions apply. Reads SHALL refuse content marked sensitive and SHALL NOT persist clipboard content. Sensitive text SHALL NOT be written through the clipboard. An ordinary explicit clipboard write replaces the clipboard.
+
+#### Scenario: Requested read
+- **WHEN** the user asks a task to read the clipboard with default approval settings
+- **THEN** the request alone does not disclose the clipboard; the executor first asks for approval
 
 #### Scenario: Password manager copy
 - **WHEN** the clipboard holds an entry marked sensitive by a password manager
@@ -56,9 +60,9 @@ The assistant SHALL, with the user's consent, use the user's installed and signe
 - **WHEN** a signed-in Codex user has not yet granted consent
 - **THEN** reflexes work and no plan request is made
 
-#### Scenario: Authorized plan
-- **WHEN** the user grants Highdive plan access and makes a request
-- **THEN** only Highdive credentials and catalogue tools are used
+#### Scenario: Authorized Codex session
+- **WHEN** the user grants Highdive plan access through Codex and makes a request
+- **THEN** Codex uses its existing login without exposing credentials to Highdive and the model receives only Highdive's catalogue tools
 
 ### Requirement: Pluggable engines
 The user SHALL be able to switch to another engine (OpenAI API, Claude, Gemini, or any OpenAI-compatible endpoint) by supplying its key. Live mode (see below) adds OpenAI Realtime and Gemini Live.
@@ -184,11 +188,11 @@ A setting SHALL let the user choose how fast the pointer moves, from slow enough
 - **THEN** the pointer jumps to the target and clicks without an animation delay
 
 ### Requirement: Speed tier
-Each engine SHALL have a speed tier setting, faster or smarter, that selects a lighter or a stronger model (and reasoning effort where the engine has one). The default is smarter, set from the task-suite results.
+Each engine SHALL have a speed tier setting, faster or smarter, that selects a lighter or a stronger model (and reasoning effort where the engine has one). The release default SHALL be selected using the measured-model requirement, not assumed from a tier name.
 
 #### Scenario: Faster
 - **WHEN** the user switches the Codex engine to faster
-- **THEN** the next request uses the lighter model and the setting is shown in the bar
+- **THEN** the next request uses the lighter model and the selected tier is shown in the bar
 
 #### Scenario: Engine without tiers
 - **WHEN** an OpenAI-compatible endpoint has one model configured

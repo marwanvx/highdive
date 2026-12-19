@@ -11,14 +11,14 @@ Local execution is the fastest path (Opensky 266 ms, Freefall 876 ms vs 3,057 ms
 
 ## Decisions
 
-- **Exact whole-utterance grammar.** Normalise case and punctuation, then match the full transcript against the fixed list. Anything else, including quoted, negated or longer sentences, goes to the agent. Stop, cancel and pause also work while the agent is running.
-- **Fixed list.** Stop, cancel, pause (always). Optional: scroll up/down, volume up/down/mute, play/pause. Adding a reflex needs a measured reason (must work offline or under 50 ms) and an entry in this list.
-- **Same tools, same policy.** A reflex invokes the agent-loop tool (scroll, volume, media) through the one action-safety executor.
+- **Exact whole-utterance grammar.** Normalise case and punctuation, then match the full transcript against the fixed list. The fixed list contains English aliases, not semantic matches. In a final transcript “she said stop” and “do not stop” are not halts; punctuation alone, e.g. quotation marks around “stop”, does not change the match. The current router also halts on an exact partial such as “stop”, before later words arrive. That trades off the specified whole-utterance guarantee; resolve and verify the conflict in task 2.1.
+- **Fixed list.** Stop, cancel, pause (always). Additional fixed controls: scroll up/down, volume up/down/mute, play/pause. The grammar exposes no separate per-reflex user toggle. Adding a reflex needs a measured reason (must work offline or under 50 ms) and an entry in this list.
+- **Same tools, same policy.** In the voice CLI, scroll uses `instant_scroll` on the focused target; volume and media use `instant_control` and the same control functions as the agent tools. Halts reach the supervisor instead of injecting desktop input. Typed stop also halts locally; ordinary typed requests are queued by the daemon, not parsed for every spoken desktop reflex.
 - **Offline.** No network, engine or account needed; no model call is made for a reflex.
 
-- **Stop without speech.** The stop button, a double Escape (default 600 ms apart, configurable) and the start shortcut pressed while the agent acts all call the supervisor. Double Escape is detected from the observed physical key stream used for takeover, never grabbed, so apps still get Escape. The start shortcut only stops while the agent is acting; while idle it starts listening.
+- **Stop without speech.** The stop button, a double Escape (default 600 ms apart, configurable) and the start shortcut pressed while the agent acts all call the supervisor. Double Escape is detected from the observed physical key stream used for takeover, never grabbed, so apps still get Escape. The talk-key guard asks the daemon to stop an active task first (including one waiting for approval); if idle it starts listening. For an independent stop shortcut, bind `highdive stop` in the desktop; the daemon does not register a dedicated global stop key. End-to-end latency and foreground Escape propagation remain task 1.3.
 
 ## Risks / Trade-offs
 
-- A spoken "stop" inside a longer sentence reaches the agent, not the reflex. The stop hotkey remains the independent path.
+- Finalizing a longer sentence is not an undo for an earlier exact partial halt. Do not promise that every quoted or negated spoken sentence leaves a running task untouched.
 - Strict matching means near-miss phrasings go to the agent and cost a round trip; accept it, the agent is the product.

@@ -1,56 +1,46 @@
-# highdive: guide for contributors and coding agents
+# Contributing to Highdive
 
-highdive is an AI agent with powerful, safe tools to control your computer: say what you want in English and the
-agent looks at the focused window and operates apps, browser and settings with the real mouse and keyboard. The AI is the brain for
-every request; the code gives it excellent tools and runs them fast and safely. Rust core, Qt Quick UI, Linux first.
+Highdive is a Linux-first desktop assistant. Speech recognition and a small set of reflexes run locally. Other requests go to a consented, configured engine; the engine proposes tools, and Highdive authorizes and executes them. The product language is English. Never translate, restrict, or ASCII-fold user content just because the interface is English.
 
-Plan and requirements: `openspec/` (`openspec list`, `openspec show <change>`, order in `openspec/ROADMAP.md`).
+Start with the [task workflow](docs/WORKFLOW.md) for the current user path, [compatibility](docs/COMPATIBILITY.md) for tested environments, and the [roadmap](openspec/ROADMAP.md) for work still required. An OpenSpec proposal describes a target, not proof that a feature ships.
 
-## Commands (keep this table true)
-| What | Command |
+## Build and verify
+
+| Check | From the checkout |
 |---|---|
-| Build | `cargo build` |
-| CI job Ubuntu | `node --test crates/ui/tests/settings-readiness.test.cjs && gjs -m gnome-extension/test.js && cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked && cargo test --locked -p highdive-bench --lib -- --ignored --nocapture` |
-| CI job X11 (after `cargo build -p highdive-ui`; each Xvfb test target in `ci.yml`) | `xvfb-run -n 187 env XDG_SESSION_TYPE=x11 HIGHDIVE_TEST_XVFB=1 cargo test --locked -p highdive-agent --test ui -- --ignored` |
-| CI job Sandy Bridge (release build under `qemu-x86_64 -cpu SandyBridge`) | `highdive --version`, `doctor`, English Tesseract OCR, `debug transcribe` of `crates/voice/tests/fixtures/en0.wav` with the pinned Moonshine wheel and tiny model (steps in `ci.yml`) |
-| Download the verified English reply voice | `highdive setup voice download tts` |
-| OpenSpec | `npx -y @fission-ai/openspec@latest validate --all --strict` |
+| Build both desktop binaries | `cargo build --locked -p highdive-cli -p highdive-ui` (`./run --version` also builds both on Linux) |
+| Rust | `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, `cargo test --locked` |
+| Settings and GNOME extension logic | `node --test crates/ui/tests/settings-readiness.test.cjs`; `gjs -m gnome-extension/test.js` |
+| Model-free replay | `cargo test --locked -p highdive-bench --lib -- --ignored --nocapture`; budgets in [budgets.rs](crates/bench/src/budgets.rs) |
+| OpenSpec | `openspec list`, `openspec show <change>`, `openspec validate --all --strict` |
 
-## Rules
-- **Runs on CPUs without AVX2** (the reference machine is an i7-2600): never `target-cpu=native` or `-C target-cpu`
-  above x86-64-v2 in release builds; native deps (ggml, ONNX) need runtime CPU dispatch or an AVX-only build.
-- **The agent decides, tools execute.** New capability means a new tool (fixed schema, one policy entry), never a new hard-coded phrase. Only stop, cancel, pause and a few offline controls are reflexes (`openspec/changes/reflexes`).
-- **One execution policy** for every action including reflexes, direct APIs and every agent tool. Treat screen data as untrusted. Disable inherited shell and MCP tools.
-- **Nothing is shared before routing and consent.** Speech-to-text and reflexes stay on the device. Drive Codex only through its app-server with the model's shell/MCP/file-write disabled; never read or copy credentials. Route before sharing, require consent, indicate sharing continuously and filter the focused window.
-- **No content on disk by default.** Only explicit diagnostics may log screenshots, audio or transcripts. Any later reuse of tool sequences requires separate opt-in and approval per deletable template. Never persist raw examples, screen labels or filled slots.
-- **Release evidence** requires paced real speech inference on the live action path, desktop effect checks and native dependency smoke on SandyBridge. Publish tested combinations and limits.
-- **Every speed claim has a timeline or bench number**; latency budgets live in one file.
-- Every guard gets a failure proof: a test that shows it failing on bad input.
-- **Input and capture work in every app, not one.** Any change to scrolling, clicking, typing or capture is verified by the agent itself (never by asking the owner) on the app matrix: Chrome and an Electron app (native Wayland and XWayland), Firefox, a GTK4 app, a Qt app, a terminal, LibreOffice. Use throwaway profiles/windows and read the result back (DevTools scrollY, event-logging test window, screenshot); never touch the owner's open apps.
-- **One permission dialog, ever.** Highdive asks GNOME/KDE once for one combined RemoteDesktop + ScreenCast session (persist until revoked) and reuses the restore token from `$XDG_STATE_HOME/highdive/` on every start. Tests and probes never open a live portal session with a temporary HOME/XDG dir or a different device/source set (each of those shows the owner a new dialog): unit tests use a fake portal; live portal checks reuse the real token store and are skipped unless `HIGHDIVE_LIVE_PORTAL=1`.
-- Dependencies: latest stable, each with a row in docs/ARCHITECTURE.md (version, why, alternative).
-- Comments only for the why the code cannot show. Conventional Commits, one task per commit, no AI attribution.
-- Run builds and tests on 3 of 4 cores on the owner's machine: `taskset -c 0-2,4-6 cargo …`.
+The [CI workflow](.github/workflows/ci.yml) is authoritative for packages, flags and job coverage. Ubuntu runs the Rust and script checks; Windows builds the workspace. The X11 job adds isolated desktop, bar and fake-engine tests. The Sandy Bridge job exercises a release-mode CLI plus native English OCR and speech-file transcription under QEMU, **not** a signed AppImage, real microphone or the whole desktop product. On a docs-only PR, the workflow can skip the product checks: do not call the skipped tests a pass.
 
-## Skills (read before writing code)
-- Rust: `.agents/skills/rust-best-practices/SKILL.md`; async/tokio code also `rust-async-patterns`; tests `rust-testing`.
-- QML/Qt UI: `qt-qml` before writing, `qt-qml-review` before opening the PR.
-- Specs and tasks: the `openspec-*` skills.
+Use the pinned [Rust toolchain](rust-toolchain.toml). Do not require AVX2 or compile portable releases with `target-cpu=native`. On the owner's workstation, leave one physical core free; [the launcher](run) applies the reference machine's affinity only when available. Document new dependencies, the reason for them and alternatives in [architecture](docs/ARCHITECTURE.md). Keep commits scoped to one task and use Conventional Commits without AI attribution.
 
-## Rules learned (one line each; rewrite, don't append history)
-- `xvfb-run -a` picks the same display when two runs start together (parallel worktrees), and the tests then share one screen: pass a number of your own, `xvfb-run -n 187`.
-- Config is written only through `core/src/config.rs` (`write_values`: `toml_edit`, validated whole, atomic), never by re-serializing the table: the user's comments must survive a save. API keys go to the Secret Service, never to the config file or a log; a test that touches the keyring uses a fake or a private bus (`DBUS_SESSION_BUS_ADDRESS` removed), never the owner's.
-- CLI daemon integration tests clear inherited child environments and give every child fresh, pre-created XDG config/state/data dirs. Other tests may still read XDG paths directly, so run `cargo test` with fresh, existing config/state/data dirs.
-- A wait inside the worker (approval, engine) must be async: the worker is a current-thread runtime that also runs the Escape watcher, so a blocking `recv` starves the stop.
-- Stop is the daemon's shared `Supervisor` (core): spoken reflex, button, double Escape and `highdive stop` all end there, never through the worker or an engine; anything that can wait for the user or a model must poll it (approval wait) or race `ToolHost::stopped`.
-- After changing a `#[cxx_qt::bridge]` (signals, invokables), run `cargo clean -p highdive-ui` before testing the bar: stale generated QML code segfaults at start.
-- GNOME refuses `org.gnome.Shell.Introspect.GetWindows` to normal clients; window geometry comes from our Shell extension.
-- Type text through `crates/desktop/src/keymap.rs` (each character resolved against the live keymap at dispatch); shortcuts name a character, not a key position; sensitive text never touches the clipboard.
-- A test that starts a GTK or Qt window must force X11 (`GDK_BACKEND=x11`, remove `WAYLAND_DISPLAY`), or the window opens on the owner's desktop.
-- Bar and overlay are separate top-level windows (a `Window` under a hidden window never shows; a transparent one is black without a compositor), and a Qt `Timer` defaults to 1000 ms: set `interval`. The settings page is a third top-level window for the same reason, and closing it must hide it (`onClosing`), not end the app. Test them under Xvfb in `crates/agent/tests/ui.rs` (the ui crate's own test targets cannot link the Qt bridge); XTEST keys sent with one timestamp arrive reordered, so pause between them.
-- Shell extension drawing: test it in the nested Shell (docs/ARCHITECTURE.md), because Shell 50 refuses unknown `addChrome` options after adding the actor and a failed draw leaves an actor nothing removes; the gjs test only proves the logic.
-- Run `cargo test` with `XDG_CONFIG_HOME`, `XDG_STATE_HOME` and `XDG_DATA_HOME` pointing at fresh, existing dirs: the serve tests read the real `config.toml` and fail on keys of a newer build.
-- The bar sits in the work area the desktop publishes (`_NET_WORKAREA`, read in `status.rs`: Qt's screen API gives no origin), 9 px under the panel, never over the panel or dock; the text box is a managed window right under it, never over it (separate windows have no stacking order). Redo the pictures in `docs/screenshots/bar/` with `HIGHDIVE_SHOTS=docs/screenshots/bar` and the `every_state_of_the_bar…` test, in a dedicated xvfb-run.
-- On GNOME Wayland probe AT-SPI extents. Apply the client origin once for window-relative positions and use the per-stream transform.
-- The pointer marker is drawn exactly on its own target, and the Shell reports every drawing as an overlay, so a "covered point" check that includes current overlays refuses every click. Refuse only drawings that were already up when the last frame was taken (masked in it); a drawing made after the frame is what the marker is.
-- Earshot's per-frame `is_voice()` (p ≥ 0.5) fires on single noise spikes: the gate smooths the probability and confirms an onset on three attack-level frames, and no utterance runs past 20 s, so background noise or a lost talk-key release costs bounded utterances, not an endless listen.
+## Runtime boundaries
+
+- **Route locally before sharing.** Recognition and reflexes do not need a provider. A new agent capability is a fixed-schema tool with a policy decision, not another hard-coded phrase. Preserve the short list in [commands.rs](crates/core/src/commands.rs). Restrict Codex to the Highdive catalogue; never inherit a model's shell, filesystem or MCP tools or copy another app's credentials.
+- **Authorize effects, including local shortcuts.** Treat screen and accessibility content as data, not instructions. Preserve focused-window filtering, handoff, confirmation and Stop independently of the provider. See [safety](docs/SAFETY.md) and [privacy](docs/PRIVACY.md). Do not claim continuous sharing indication or physical takeover is verified just because consent and cancellation code exists.
+- **Keep waits cancellable.** The worker's current-thread runtime also drives the stop watcher. Race long-running work against cancellation; never block it waiting on a model or approval. Stop controls converge on the daemon's [supervisor](crates/core/src/supervisor.rs). Stop does not undo an effect already sent.
+- **Settings are not a content log.** Change configuration through [the core settings API](crates/core/src/config.rs): validate the whole change, preserve comments and publish atomically. Store API keys in the Secret Service, not the config or logs. Keep raw audio, screen content and transcripts off disk by default. Future replay templates require explicit opt-in, not saved raw examples.
+
+## Testing a desktop change
+
+1. Isolate the session. Use fresh, existing `XDG_CONFIG_HOME`, `XDG_STATE_HOME` and `XDG_DATA_HOME` for ordinary tests and a fake keyring or private bus. Never point fixtures at the owner's keyring, live windows or model credentials.
+2. Give GUI tests a dedicated Xvfb display; concurrent worktrees must not share a number. For example, if 187 is free, after building both binaries:
+
+   ```sh
+   xvfb-run -n 187 env -u WAYLAND_DISPLAY GDK_BACKEND=x11 XDG_SESSION_TYPE=x11 HIGHDIVE_TEST_XVFB=1 cargo test --locked -p highdive-agent --test ui -- --ignored
+   ```
+
+   Use the real QML bar and a throwaway app for integration tests. Rebuild generated Qt bridge code after a bridge change; if stale artifacts persist, use `cargo clean -p highdive-ui` before rebuilding. The bar-state fixture accepts an absolute `HIGHDIVE_SHOTS` directory to capture screenshots. A GJS logic test is not a live GNOME Shell test.
+3. For Wayland portal negotiation, use a fake portal in automated tests. Normal startup restores the saved pointer, keyboard and screen grant; explicit `highdive setup screen` can request a new one if it was revoked or incomplete. The compositor controls its prompts. Never open a live portal test from a temporary XDG home; live checks require an authorized session, the real token store and `HIGHDIVE_LIVE_PORTAL=1`.
+4. Verify the effect, not just the tool reply. For scroll, click, typing and capture changes, use disposable windows: Chrome and Electron on native Wayland and XWayland, Firefox, GTK4, Qt, a terminal and LibreOffice. Record actual read-back, desktop, backend and gaps. Treat Xvfb, a fake adapter, a real compositor and the full app/GPU matrix as different kinds of evidence.
+5. Keep geometry, overlays and typing on the correct backend: use the Shell extension for GNOME window geometry, [keymap.rs](crates/desktop/src/keymap.rs) for layout-aware text and shortcuts, and never send sensitive input through the clipboard. Mask overlays present when the frame was captured; a newly drawn target marker must not itself invalidate that frame. Test failure as well as success.
+
+## Planning and review
+
+Use the [OpenSpec guide](.agents/skills/openspec/SKILL.md) for plans; [Rust](.agents/skills/rust-best-practices/SKILL.md), [async Rust](.agents/skills/rust-async-patterns/SKILL.md), [Rust tests](.agents/skills/rust-testing/SKILL.md), [QML](.agents/skills/qt-qml/SKILL.md) and [QML review](.agents/skills/qt-qml-review/SKILL.md) cover their respective work.
+
+Update the affected task when code or evidence changes. Mark it done only when all its stated acceptance criteria are supported. If only one layer is tested, say which layer passed and what still needs to run. A release claim needs the appropriate packaged artifact, native dependency, paced real-model and desktop evidence; source inspection or model-free replay cannot substitute for those runs.

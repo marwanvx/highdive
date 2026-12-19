@@ -4,6 +4,8 @@
 
 Lets the assistant move the pointer, click, type and scroll on the user's desktop as if the user did it, on the supported Linux desktops.
 
+The following requirements apply to target desktops; they are not a support matrix. Real-device provenance, live IME detection and cross-desktop verification remain open. English is the product language; supported Unicode text is still valid input. See the [task ledger](../../tasks.md).
+
 ## ADDED Requirements
 
 ### Requirement: Pointer, keyboard and scroll actions

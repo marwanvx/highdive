@@ -4,6 +4,8 @@
 
 Lets a Linux user install, set up and keep the assistant updated in a few clicks, with every download verified.
 
+These are packaged-release requirements, not source-install instructions. The implemented CLI model downloader resumes and verifies files; the signed installer, updater, packaged first run and release matrix are still open. See the [task ledger](../../tasks.md).
+
 ## ADDED Requirements
 
 ### Requirement: Verified install

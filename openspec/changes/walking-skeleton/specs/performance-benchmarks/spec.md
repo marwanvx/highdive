@@ -4,14 +4,16 @@
 
 Makes the assistant's speed and accuracy measurable, reproducible and published, so every change can be checked against real numbers instead of claims.
 
+Ordinary replay times only stages the request entered and uses a simulated desktop. A model-free run does not measure speech accuracy. The paced live-action and packaged-inference release gates below remain separate. See the [task ledger](../../tasks.md).
+
 ## ADDED Requirements
 
 ### Requirement: Request timeline
-Every request SHALL record the duration of each stage (end of speech, transcript final, route decision, capture, first model token, first action, verification) and SHALL show it on demand.
+Every request SHALL record and show the timing of each stage it enters: end of speech, transcript final, route decision, capture, first model token, first action and verification, as applicable. A request that never uses a model SHALL NOT report a fictional first-token duration.
 
 #### Scenario: Show timing
 - **WHEN** the user asks for the timing of the last request
-- **THEN** the assistant shows each stage with its duration in milliseconds
+- **THEN** the assistant shows each recorded stage with its duration in milliseconds
 
 ### Requirement: Reproducible benchmark
 A bench command SHALL replay a versioned set of recorded audio clips and screen tasks through the real pipeline and report median and 90th-percentile latency per stage and accuracy per task set.

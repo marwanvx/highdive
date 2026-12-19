@@ -21,4 +21,4 @@ Speech must work across speakers and recording conditions. Missing even one word
 
 ## Impact
 
-Extends `crates/voice` (cpal, earshot VAD, Moonshine C API); model downloads are explicit; first-run setup recommends an installed model based on paced English replay.
+`crates/voice` captures and decodes English locally (cpal, earshot VAD, Moonshine C API or optional Whisper). Model downloads are explicit. Run `highdive setup voice` for a recommendation based on paced replay of installed models; starting the daemon does not launch setup. The held-out speaker/microphone evaluation, long-session usage check and live interruption measurements remain open in [tasks.md](tasks.md).

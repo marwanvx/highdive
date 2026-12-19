@@ -1,28 +1,20 @@
 # Design
 
-## Context
+A control is actionable only if its accessibility rectangle agrees with the *current* authorized window. A Chrome accessibility query can return window-relative positions on Wayland; a role and label without trustworthy geometry are not enough.
 
-Chrome on GNOME Wayland can expose window-relative positions even for AT-SPI screen queries. Probe coordinate space and browser accessibility in each session. Standard clients cannot rely on GNOME Shell GetWindows.
+## Geometry and mapping
 
-## Goals / Non-Goals
+- On GNOME the Shell extension supplies frame/client rectangles, focus and stacking over D-Bus. Native X11 reads window-manager geometry. KWin/Plasma integration is a design target, not a verified KDE equivalent.
+- The AT-SPI walker uses an 80 ms per-window traversal budget and returns at most 150 visible, enabled controls. That is not a budget for connecting to the bus or surveying all applications. Exclude sensitive fields and notifications, and treat labels as data, never permission.
+- Bind IDs and numbered marks to the frame generation. Re-read the map before using an ID and refuse changed targets until shown again. Invalidate stale results after actions or changes in layout, stream, window or focus. Keep the [shared coordinate contract](../linux-desktop-io/design.md) and action-safety checks for every targeting mode.
+- Draw numbers on the filtered model copy, under privacy masks, not on the user's desktop. The Portal backend draws marks; native X11 can resolve element IDs but does not yet draw their numbers on model frames. `read_text` is wired; local OCR of an eligible region is a fallback for **reading text**, not OCR-based discovery of clickable controls.
 
-**Goals:** element map (AT-SPI + window geometry), set-of-marks frames, element-id tools for the agent, consent-based enablement.
-**Non-Goals:** OCR-based element detection (later if vision fallback proves weak); a browser extension (only if accessibility proves insufficient on real sites — measure first).
+## When the map is empty or ambiguous
 
-## Decisions
+Do not guess a target when multiple visible controls share a name. Offer candidates, request clarification in English, and confirm consequential actions separately. If accessibility supplies no controls, use pixel coordinates only when scoped vision is authorized. The timeline must identify this fallback; that mode tag remains open.
 
-- **Window geometry from our GNOME extension** over D-Bus (frame rect + client rect per window, focus, stacking). KDE: KWin scripting/Plasma window management; X11: direct. Alternative rejected: guessing window position by matching screenshots (fragile).
-- **Map.** Apply linux-desktop-io stream transforms to visible, enabled controls in the authorized focused window. Limit to 150. Exclude sensitive fields and notifications. Treat labels as untrusted. Bind marks to the frame generation and authorize every target through action-safety.
-- **Set-of-marks:** numbers drawn on the downscaled frame for the model only; the user sees the target preview instead.
-- **Caching:** rebuild the map on layout, stream, window or focus changes and after actions, not per frame.
-- **Browser accessibility:** wizard offers to set desktop accessibility on (gsettings) and add `--force-renderer-accessibility` to the user's browser launcher; measure Chrome CPU cost before recommending by default.
+## Consent and verification
 
-## Risks / Trade-offs
+The proposed doctor/wizard flow should explain desktop accessibility and browser flags (for example, `--force-renderer-accessibility`) and ask before changing launchers or preferences. Measure Chrome CPU with accessibility off/on on the i7-2600 before setting the default recommendation. A browser extension and OCR-based element discovery are outside this change.
 
-- [Accessibility trees can be slow or huge (Electron)] → time-boxed walk (≤80 ms), prune by visibility.
-- [Enabling accessibility costs some CPU in browsers] → measure on the i7-2600; keep opt-in if cost is high.
-- [Extension API changes across GNOME versions] → small surface, CI on current GNOME.
-
-## Open Questions
-
-- Real coverage across the owner's daily apps (Chrome sites, Discord, Files, Settings) — measured in task 1.3; does not change the approach (vision fallback exists).
+Historical evidence is limited to a nested GNOME 50.1 geometry probe and isolated Chrome/GTK map measurements. Coverage in real daily apps (including Chrome sites, Discord, Files and Settings), desktop versions and KDE needs separate results. See [tasks](tasks.md); counts from the two-app probe are not that matrix.
