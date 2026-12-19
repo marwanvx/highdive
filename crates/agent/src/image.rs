@@ -79,12 +79,12 @@ impl Image {
             return None;
         }
         let (stride, w) = (self.width as usize * 3, (x1 - x0) as usize);
-        let bgr = (y0..y1)
-            .flat_map(|row| {
-                let start = row as usize * stride + x0 as usize * 3;
-                self.bgr[start..start + w * 3].iter().copied()
-            })
-            .collect();
+        let row_bytes = w * 3;
+        let mut bgr = Vec::with_capacity(row_bytes * (y1 - y0) as usize);
+        for row in y0..y1 {
+            let start = row as usize * stride + x0 as usize * 3;
+            bgr.extend_from_slice(&self.bgr[start..start + row_bytes]);
+        }
         Some(Image {
             width: x1 - x0,
             height: y1 - y0,
@@ -110,6 +110,25 @@ mod tests {
             let at = ((y * image.width + x + i) * 3) as usize;
             image.bgr[at..at + 3].fill(value);
         }
+    }
+
+    #[test]
+    fn crop_rounds_outwards_and_copies_only_each_visible_row_span() {
+        let image = Image {
+            width: 4,
+            height: 3,
+            bgr: (0..36).collect(),
+        };
+        let region = Region {
+            x: 1.8,
+            y: 1.1,
+            w: 1.1,
+            h: 4.0,
+        };
+        let crop = image.crop(&region).unwrap();
+        assert_eq!((crop.width, crop.height), (2, 2));
+        assert_eq!(crop.bgr, [15, 16, 17, 18, 19, 20, 27, 28, 29, 30, 31, 32]);
+        assert!(image.crop(&Region { x: 4.0, ..region }).is_none());
     }
 
     #[test]
