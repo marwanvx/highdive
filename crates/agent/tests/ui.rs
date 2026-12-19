@@ -477,6 +477,29 @@ fn click(c: &RustConnection, root: Window, x: i16, y: i16) {
     c.flush().unwrap();
 }
 
+/// Wheel the settings page down with real pointer events, as a person would.
+fn scroll(c: &RustConnection, root: Window, w: u16, h: u16, times: usize) {
+    c.xtest_fake_input(
+        MOTION_NOTIFY_EVENT,
+        0,
+        0,
+        root,
+        w as i16 / 2,
+        h as i16 / 2,
+        0,
+    )
+    .unwrap();
+    for _ in 0..times {
+        c.xtest_fake_input(BUTTON_PRESS_EVENT, 5, 0, root, 0, 0, 0)
+            .unwrap();
+        c.xtest_fake_input(BUTTON_RELEASE_EVENT, 5, 0, root, 0, 0, 0)
+            .unwrap();
+        c.flush().unwrap();
+        std::thread::sleep(Duration::from_millis(30));
+    }
+    c.flush().unwrap();
+}
+
 /// Type text on the keyboard the X server has, with real key events.
 fn type_keys(c: &RustConnection, keysyms: &[u32]) {
     let setup = c.setup();
@@ -626,11 +649,14 @@ fn the_settings_page_saves_choices_by_keyboard_keeps_comments_and_refuses_unread
     );
     let (c, root, w, h) = connect();
     let page = open_settings(&mut ui, &c, root);
-    // Tab walks the page in order. AI: provider 1-5, sharing 6-7, model 8, speed 9-10. Voice: talking
-    // 11-12, language 13-15, recognition 16-19, spoken replies 20-21. Control: approvals 22-23, teach me
-    // 24-25, pointer speed 26-29 (instant, fast, normal, slow), cap 30. Appearance: text colours 31-40,
-    // backgrounds 41-50, Smaller 51, Bigger 52. Space or Enter picks the one that has the focus.
-    for _ in 0..23 {
+    // Tab walks the page in order: the five destinations, then the visible destination's controls.
+    // Go to Controls by keyboard, then to Full access: 3 Tabs and Enter for the destination, then
+    // Appearance, Advanced, Ask and Full access.
+    for _ in 0..3 {
+        type_keys(&c, &[TAB]);
+    }
+    type_keys(&c, &[RETURN]);
+    for _ in 0..4 {
         type_keys(&c, &[TAB]);
     }
     type_keys(&c, &[RETURN]);
@@ -639,7 +665,8 @@ fn the_settings_page_saves_choices_by_keyboard_keeps_comments_and_refuses_unread
             .contains(r#"approvals = "never""#)
             .then_some(())
     });
-    for _ in 23..29 {
+    // Teach me, Instant, Fast, Normal, Slow: the last pointer speed.
+    for _ in 0..5 {
         type_keys(&c, &[TAB]);
     }
     type_keys(&c, &text_keys(" "));
@@ -662,8 +689,13 @@ fn the_settings_page_saves_choices_by_keyboard_keeps_comments_and_refuses_unread
         "chosen pills are drawn selected"
     );
 
-    // Background white under white text cannot be read: refused, nothing is written, the page says why.
-    for _ in 29..41 {
+    // Remaining Controls fields, then the destination row again: Appearance, Advanced, then the
+    // 11 text colours and the white background. White on white is refused, nothing is written.
+    for _ in 0..8 {
+        type_keys(&c, &[TAB]);
+    }
+    type_keys(&c, &[RETURN]);
+    for _ in 0..13 {
         type_keys(&c, &[TAB]);
     }
     type_keys(&c, &text_keys(" "));
@@ -673,22 +705,16 @@ fn the_settings_page_saves_choices_by_keyboard_keeps_comments_and_refuses_unread
     });
     assert_eq!(ui.config_text(), saved, "an unreadable pair writes nothing");
 
-    // Bigger (after the 20 swatches and Smaller) is a valid change: 17 px becomes 19.
-    for _ in 0..11 {
+    // The invalid draft stays on screen until Reset to saved (after the swatches and buttons and
+    // the destination row), which restores the saved colors without writing.
+    for _ in 0..17 {
         type_keys(&c, &[TAB]);
     }
     type_keys(&c, &[RETURN]);
-    until("the new size", || {
-        ui.config_text()
-            .contains("subtitle_size = 19")
-            .then_some(())
-    });
-    assert!(
-        ui.config_text()
-            .contains("language = 'ar' # always Arabic\n")
-    );
+    pause(250);
+    assert_eq!(ui.config_text(), saved, "reset writes nothing");
 
-    // Escape closes the page without ending the app.
+    // Escape closes the page without ending the app; opening it again starts at the saved state.
     type_keys(&c, &[ESCAPE]);
     until("the page to close", || {
         window(&c, root, "Highdive settings")
@@ -702,7 +728,41 @@ fn the_settings_page_saves_choices_by_keyboard_keeps_comments_and_refuses_unread
     ui.send(&VoiceEvent::Open {
         page: Page::Settings,
     });
-    until("the page again", || window(&c, root, "Highdive settings"));
+    let page = until("the page again", || window(&c, root, "Highdive settings"));
+    let g = geometry(&c, page);
+    click(&c, root, g.0 + g.2 as i16 - 20, g.1 + 40);
+
+    // Appearance again by keyboard: 4 destinations, then Advanced, 11 text swatches, 10 background
+    // swatches and Smaller, to Larger. A valid change: 17 px becomes 18.
+    for _ in 0..4 {
+        type_keys(&c, &[TAB]);
+    }
+    type_keys(&c, &[RETURN]);
+    for _ in 0..24 {
+        type_keys(&c, &[TAB]);
+    }
+    type_keys(&c, &[RETURN]);
+    until("the new size", || {
+        ui.config_text()
+            .contains("subtitle_size = 18")
+            .then_some(())
+    });
+    assert!(
+        ui.config_text()
+            .contains("language = 'ar' # always Arabic\n")
+    );
+
+    // Escape closes the page without ending the app.
+    type_keys(&c, &[ESCAPE]);
+    until("the page to close again", || {
+        window(&c, root, "Highdive settings")
+            .is_none()
+            .then_some(())
+    });
+    assert!(
+        ui.child.try_wait().unwrap().is_none(),
+        "the bar is still running"
+    );
 }
 
 #[test]
@@ -712,14 +772,16 @@ fn an_api_key_never_reaches_config_toml_even_when_the_keyring_is_missing() {
     let (c, root, w, h) = connect();
     let page = open_settings(&mut ui, &c, root);
     let before = ui.config_text();
-    // Provider pills 1-5, then the key field (6) and Save (7).
-    for _ in 0..6 {
+    // The five destinations and the five provider cards, then the key field and Save.
+    for _ in 0..10 {
         type_keys(&c, &[TAB]);
     }
     type_keys(&c, &text_keys("sk-ant-secret-123"));
     type_keys(&c, &[TAB]);
     type_keys(&c, &[RETURN]);
     // No Secret Service is on this bus: the page says so, and the key is nowhere on disk.
+    pause(500);
+    scroll(&c, root, w, h, 8);
     let g = geometry(&c, page);
     until("the keyring complaint", || {
         let shot = screen(&c, root, w, h);
@@ -735,9 +797,9 @@ fn the_model_id_of_a_key_engine_is_saved_from_its_field_and_a_key_is_not_written
     let mut ui = Ui::start("engine = 'compatible'\n");
     let (c, root, _, _) = connect();
     open_settings(&mut ui, &c, root);
-    // Provider pills 1-5, endpoint 6, key field 7, Save 8, sharing 9-10, then the model field; Tab out
-    // of it saves.
-    for _ in 0..11 {
+    // The five destinations, five provider cards, endpoint, key field, Sharing and the model field.
+    // Tab out of the model field saves it.
+    for _ in 0..14 {
         type_keys(&c, &[TAB]);
     }
     type_keys(&c, &text_keys("google/gemini-2.5-flash"));
@@ -748,6 +810,48 @@ fn the_model_id_of_a_key_engine_is_saved_from_its_field_and_a_key_is_not_written
             .then_some(())
     });
     assert!(ui.config_text().contains("engine = 'compatible'"));
+}
+
+#[test]
+#[ignore = "opens windows, run only inside a dedicated xvfb-run"]
+fn switching_provider_clears_consent_and_the_saved_model() {
+    let mut ui = Ui::start("engine = 'codex'\ncodex_consent = true\nmodel = 'gpt-x'\n");
+    let (c, root, _, _) = connect();
+    open_settings(&mut ui, &c, root);
+    // The five destinations and the Codex card, then OpenAI.
+    for _ in 0..7 {
+        type_keys(&c, &[TAB]);
+    }
+    type_keys(&c, &[RETURN]);
+    until("the provider switch", || {
+        let saved = ui.config_text();
+        (saved.contains(r#"engine = "openai""#)
+            && saved.contains(r#"model = """#)
+            && saved.contains("provider_consent = false")
+            && saved.contains("codex_consent = false"))
+        .then_some(())
+    });
+}
+
+#[test]
+#[ignore = "opens windows, run only inside a dedicated xvfb-run"]
+fn the_daily_spend_cap_is_entered_in_dollars_and_saved_in_cents() {
+    let mut ui = Ui::start("engine = 'openai'\n");
+    let (c, root, _, _) = connect();
+    open_settings(&mut ui, &c, root);
+    // Five destinations, five cards, key field, Sharing, model field, then the cap. Tab out saves.
+    for _ in 0..14 {
+        type_keys(&c, &[TAB]);
+    }
+    // The field displays the saved cap (0.00), which must be replaced rather than appended to.
+    type_keys(&c, &[0xff50, 0xffff, 0xffff, 0xffff, 0xffff]); // Home, then Delete.
+    type_keys(&c, &text_keys("12.50"));
+    type_keys(&c, &[TAB]);
+    until("the cap in cents", || {
+        ui.config_text()
+            .contains("daily_spend_cap_usd = 1250")
+            .then_some(())
+    });
 }
 
 #[test]

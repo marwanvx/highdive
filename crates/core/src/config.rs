@@ -421,11 +421,36 @@ fn load_from(home: &Path) -> io::Result<Config> {
     match fs::read_to_string(&file) {
         Ok(text) => Config::parse(&text),
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            // The bar and the settings page read on separate threads: only one of them may
+            // create the first file, and the others must read it once it is complete.
+            static FIRST_LOAD: std::sync::Mutex<()> = std::sync::Mutex::new(());
+            let _guard = FIRST_LOAD.lock().unwrap_or_else(|e| e.into_inner());
+            if let Ok(text) = fs::read_to_string(&file) {
+                return Config::parse(&text);
+            }
             let defaults = Config::default();
             let text = toml::to_string(&defaults).map_err(io::Error::other)?;
             fs::create_dir_all(dir)?;
-            fs::File::create_new(file)?.write_all(text.as_bytes())?;
-            Ok(defaults)
+            match fs::File::create_new(&file) {
+                Ok(mut file) => {
+                    file.write_all(text.as_bytes())?;
+                    Ok(defaults)
+                }
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                    // Another process created it between the read and the create; wait for its
+                    // write to finish before parsing.
+                    let mut last = None;
+                    for _ in 0..40 {
+                        match fs::read_to_string(&file).and_then(|t| Config::parse(&t)) {
+                            Ok(config) => return Ok(config),
+                            Err(e) => last = Some(e),
+                        }
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    Err(last.unwrap_or_else(|| io::Error::other("config.toml could not be read")))
+                }
+                Err(e) => Err(e),
+            }
         }
         Err(e) => Err(e),
     }
@@ -487,6 +512,31 @@ mod tests {
         assert!(!load_from(home.path()).unwrap().spoken_replies);
         change_settings_in(home.path(), &[("spoken_replies".into(), "true".into())]).unwrap();
         assert_eq!(load_from(home.path()).unwrap(), Config::default());
+    }
+
+    #[test]
+    fn concurrent_first_loads_share_one_created_file() {
+        use std::sync::{Arc, Barrier};
+        let home = tempfile::tempdir().unwrap();
+        let barrier = Arc::new(Barrier::new(8));
+        let handles: Vec<_> = (0..8)
+            .map(|_| {
+                let path = home.path().to_path_buf();
+                let barrier = Arc::clone(&barrier);
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    load_from(&path).map(|c| c == Config::default())
+                })
+            })
+            .collect();
+        for handle in handles {
+            assert!(handle.join().unwrap().unwrap());
+        }
+        let text = fs::read_to_string(home.path().join("highdive/config.toml")).unwrap();
+        assert_eq!(
+            text.parse::<toml::Table>().unwrap(),
+            toml::Table::try_from(Config::default()).unwrap()
+        );
     }
 
     #[test]
