@@ -609,6 +609,23 @@ async fn consent_withdrawn_after_the_first_task_sends_nothing_for_the_second() {
     );
 }
 
+#[test]
+fn only_a_typed_sharing_error_is_reported_as_a_sharing_refusal() {
+    for kind in [io::ErrorKind::PermissionDenied, io::ErrorKind::Other] {
+        let (outcome, discard) =
+            task_result(Err(io::Error::new(kind, EngineError::SharingChanged)));
+        assert!(discard);
+        assert_eq!(
+            outcome.unwrap(),
+            Outcome::Refused(EngineError::SharingChanged.to_string())
+        );
+    }
+    let permission_error =
+        io::Error::new(io::ErrorKind::PermissionDenied, "provider denied access");
+    let (outcome, _) = task_result(Err(permission_error));
+    assert_eq!(outcome.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+}
+
 #[tokio::test]
 async fn revoking_sharing_stops_a_silent_session_without_waiting_for_the_provider() {
     use std::sync::atomic::AtomicBool;

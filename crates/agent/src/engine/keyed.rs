@@ -372,7 +372,6 @@ fn round(
     state.wire.reset();
     let State { wire, round, .. } = &mut *state;
     let mut usage = *meter.lock().unwrap_or_else(PoisonError::into_inner);
-    progress(Phase::Send);
     let mut first = true;
     post(&request, &mut |data| {
         if first && !data.is_empty() {
@@ -582,6 +581,11 @@ impl Engine for Keyed {
                 out.blocking_send(chunk)
                     .map_err(|_| io::Error::from(io::ErrorKind::BrokenPipe))
             };
+            let progress = |phase| {
+                if let Some(events) = &events {
+                    let _ = events.send(TaskEvent::Progress { phase });
+                }
+            };
             round(
                 &mut state,
                 &meter,
@@ -595,16 +599,13 @@ impl Engine for Keyed {
                     if out.is_closed() {
                         return Err(io::Error::from(io::ErrorKind::BrokenPipe));
                     }
+                    progress(Phase::Send);
                     http.post(request, data)
                 },
                 tools,
                 input,
                 &mut emit,
-                |phase| {
-                    if let Some(events) = &events {
-                        let _ = events.send(TaskEvent::Progress { phase });
-                    }
-                },
+                progress,
             )
         })
         .await

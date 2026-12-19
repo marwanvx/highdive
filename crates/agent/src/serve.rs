@@ -23,7 +23,7 @@ use std::{
     time::Duration,
 };
 use tokio::{
-    sync::{Mutex as AsyncMutex, mpsc::UnboundedReceiver},
+    sync::{Mutex as AsyncMutex, Semaphore, mpsc::UnboundedReceiver},
     time::timeout,
 };
 
@@ -212,11 +212,23 @@ async fn interrupted(supervisor: &Supervisor) {
     }
 }
 
-async fn sharing_revoked(sharing: Option<Sharing>) {
+async fn sharing_revoked(sharing: Option<Sharing>, checks: &Arc<Semaphore>) {
     let Some(allowed) = sharing else {
         return std::future::pending().await;
     };
-    while allowed() {
+    loop {
+        // A blocking config read can outlive a canceled poll. Keep one pending read per worker.
+        let Ok(permit) = checks.clone().acquire_owned().await else {
+            return;
+        };
+        let allowed = allowed.clone();
+        let check = tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            allowed()
+        });
+        if !check.await.unwrap_or(false) {
+            return;
+        }
         tokio::time::sleep(POLL).await;
     }
 }
@@ -268,6 +280,29 @@ fn describe(outcome: io::Result<Outcome>) -> Ended {
     }
 }
 
+fn sharing_refusal() -> (io::Result<Outcome>, bool) {
+    (
+        Ok(Outcome::Refused(EngineError::SharingChanged.to_string())),
+        true,
+    )
+}
+
+fn task_result(outcome: io::Result<Outcome>) -> (io::Result<Outcome>, bool) {
+    match outcome {
+        Err(error)
+            if matches!(
+                error
+                    .get_ref()
+                    .and_then(|e| e.downcast_ref::<EngineError>()),
+                Some(EngineError::SharingChanged)
+            ) =>
+        {
+            sharing_refusal()
+        }
+        outcome => (outcome, false),
+    }
+}
+
 /// A stopped task gets a moment to end by itself, then is dropped: the stop is reported either way.
 async fn wind_down(
     task: Pin<&mut impl Future<Output = io::Result<Outcome>>>,
@@ -301,6 +336,7 @@ where
 {
     let supervisor = jobs.supervisor();
     let (link, mut session): (Link, Option<S>) = (Link::new(supervisor.clone()), None);
+    let sharing_checks = Arc::new(Semaphore::new(1));
     while let Some(Job {
         request,
         events,
@@ -363,12 +399,12 @@ where
                     supervisor.stop_current();
                     wind_down(task.as_mut()).await
                 }
-                () = sharing_revoked(sharing) => {
+                () = sharing_revoked(sharing, &sharing_checks) => {
                     supervisor.stop_current();
                     let _ = wind_down(task.as_mut()).await;
-                    (Ok(Outcome::Refused(EngineError::SharingChanged.to_string())), true)
+                    sharing_refusal()
                 }
-                outcome = &mut task => (outcome, false),
+                outcome = &mut task => task_result(outcome),
             }
         };
         // A task that did not end by itself leaves nothing drawn behind.
