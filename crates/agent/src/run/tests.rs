@@ -990,6 +990,34 @@ fn a_quiet_wait_times_out_without_an_image_and_a_change_returns_a_stamped_frame(
 }
 
 #[test]
+fn wait_compares_the_unmarked_pixels_under_numbered_screenshot_labels() {
+    let (mut t, s) = tools(true);
+    *s.paint_marks.lock().unwrap() = true;
+    offer(&s, vec![button("Example", 100)]);
+    let frame = Image {
+        width: 200,
+        height: 150,
+        bgr: vec![0; 200 * 150 * 3],
+    };
+    *s.fixture.lock().unwrap() = Some(frame.clone());
+    let shot = run(&mut t, "screenshot", "{}").image.unwrap();
+    assert!(differs(&shot, &frame), "fixture marks must be visible");
+
+    let quiet = run(&mut t, "wait_for_change", r#"{"timeout_ms":100}"#);
+    assert!(quiet.ok && quiet.image.is_none(), "{}", quiet.text);
+    assert!(quiet.text.starts_with("no change after"), "{}", quiet.text);
+
+    run(&mut t, "screenshot", "{}");
+    let mut changed = frame;
+    // Only change the region under the numbered label.
+    changed.bgr[..420].fill(160);
+    *s.fixture.lock().unwrap() = Some(changed.clone());
+    let changed_result = run(&mut t, "wait_for_change", r#"{"timeout_ms":100}"#);
+    assert!(changed_result.ok && changed_result.text.starts_with("changed after"));
+    assert_eq!(changed_result.image, Some(changed));
+}
+
+#[test]
 fn a_static_screen_that_sends_no_frame_is_no_change_not_an_error() {
     let (mut t, s) = tools(true);
     run(&mut t, "screenshot", "{}");
@@ -1681,11 +1709,11 @@ mod covered {
         async fn frame(
             &mut self,
             _: Vec<(u32, highdive_desktop::capture::filter::Rect)>,
-        ) -> io::Result<Image> {
+        ) -> io::Result<crate::desktop::View> {
             self.layout.replace(vec![window(100.)]);
             self.shown = Some(self.layout.generation());
             self.at_frame = self.up.clone();
-            Ok(picture(self.screen()))
+            Ok(picture(self.screen()).into())
         }
         async fn peek(&mut self) -> io::Result<Image> {
             Ok(picture(self.screen()))

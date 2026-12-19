@@ -1,7 +1,7 @@
 //! Runs validated calls on a desktop. Every effect passes the action-safety executor first; a
 //! call it blocks never reaches the desktop and the model is told why.
 use crate::{
-    desktop::Desktop,
+    desktop::{Desktop, View},
     engine::ToolResult,
     image::Image,
     ocr::Area,
@@ -200,7 +200,7 @@ pub struct Tools<D> {
     failed_effect: bool,
     /// The trusted prompt. Told what is about to happen, answers whether the user agrees.
     approve: Box<dyn FnMut(&Preview) -> Approval + Send>,
-    last: Option<Image>,
+    last: Option<View>,
     /// Ids the model may use; a changed map invalidates them until it is shown again.
     elements: Elements,
     /// Opaque handles returned by the latest window inventory in this request.
@@ -738,13 +738,15 @@ impl<D: Desktop> Tools<D> {
         }
     }
 
-    /// One look at the window that changes nothing the model's points refer to.
-    async fn peek(&mut self) -> Result<Image, String> {
+    /// The unmarked frame for a wait; its geometry also applies if returned to the model.
+    async fn wait_frame(&mut self) -> Result<Image, String> {
         self.observe().await?;
         tokio::select! {
             biased;
             _=self.supervisor.stopped()=>Err("stopped".into()),
-            result=self.desktop.frame(vec![])=>result.map_err(|e|highdive_desktop::capture::filter::reason(&e).to_owned()),
+            result=self.desktop.frame(vec![])=>result
+                .map(|view| view.image)
+                .map_err(|e|highdive_desktop::capture::filter::reason(&e).to_owned()),
         }
     }
 
@@ -756,15 +758,14 @@ impl<D: Desktop> Tools<D> {
         limit: Duration,
     ) -> Result<(String, Option<Image>), String> {
         let start = Instant::now();
-        let before = match self.last.clone() {
-            Some(image) => image,
-            None => self.peek().await?,
-        };
         let cut = |image: &Image| match region {
             Some(r) => image.crop(&r).ok_or("the region is outside the screenshot"),
             None => Ok(image.clone()),
         };
-        let before = cut(&before)?;
+        let before = match &self.last {
+            Some(view) => cut(view.ordinary())?,
+            None => cut(&self.wait_frame().await?)?,
+        };
         let stamp = |s: &Self| {
             format!(
                 "after {:.1} s, {:.1} s into the task",
@@ -774,7 +775,7 @@ impl<D: Desktop> Tools<D> {
         };
         loop {
             tokio::time::sleep(POLL).await;
-            let now = match self.peek().await {
+            let now = match self.wait_frame().await {
                 Ok(now) => now,
                 // A static screen sends no new frame, which is the answer: nothing changed.
                 Err(e) if e == "acquisition_timeout" => {
@@ -787,7 +788,7 @@ impl<D: Desktop> Tools<D> {
             };
             let changed = differs(&before, &cut(&now)?);
             // Later points refer to the newest frame the desktop took, so that is the one kept.
-            self.last = Some(now.clone());
+            self.last = Some(now.clone().into());
             if changed {
                 return Ok((format!("changed {}", stamp(self)), Some(now)));
             }
@@ -921,12 +922,12 @@ impl<D: Desktop> Tools<D> {
             Ok(()) => self.elements.marks(),
             Err(_) => vec![],
         };
-        let image = self
+        let view = self
             .desktop
             .frame(marks)
             .await
             .map_err(|e| highdive_desktop::capture::filter::reason(&e).to_owned())?;
-        Ok(self.last.insert(image))
+        Ok(&self.last.insert(view).image)
     }
 
     async fn baseline(&mut self) -> Option<Image> {
@@ -1327,6 +1328,7 @@ impl<D: Desktop> Tools<D> {
                 self.observe().await?;
                 let last = self.last.as_ref().ok_or("take a screenshot first")?;
                 let crop = last
+                    .image
                     .crop(&region)
                     .ok_or("the region is outside the screenshot")?;
                 let text = format!(
@@ -1470,7 +1472,7 @@ impl<D: Desktop> Tools<D> {
                 } else {
                     // The wheel acts under the pointer, so default to the middle of the focused window.
                     let image = match &self.last {
-                        Some(image) => image,
+                        Some(view) => &view.image,
                         None => self.look().await?,
                     };
                     let centre = Point {

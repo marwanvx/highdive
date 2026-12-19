@@ -12,6 +12,27 @@ use highdive_desktop::{
 };
 use std::io;
 
+pub struct View {
+    pub image: Image,
+    /// Same capture and masks, without the accessibility marks drawn for the model.
+    pub unmarked: Option<Image>,
+}
+
+impl From<Image> for View {
+    fn from(image: Image) -> Self {
+        Self {
+            image,
+            unmarked: None,
+        }
+    }
+}
+
+impl View {
+    pub(crate) fn ordinary(&self) -> &Image {
+        self.unmarked.as_ref().unwrap_or(&self.image)
+    }
+}
+
 pub trait Desktop: Send {
     fn clipboard(
         &mut self,
@@ -25,7 +46,7 @@ pub trait Desktop: Send {
     }
     /// A fresh, filtered image of the focused window. Later points refer to this image. `marks`
     /// are element numbers to draw on the model's copy.
-    fn frame(&mut self, marks: Vec<(u32, Rect)>) -> impl Future<Output = io::Result<Image>> + Send;
+    fn frame(&mut self, marks: Vec<(u32, Rect)>) -> impl Future<Output = io::Result<View>> + Send;
     /// The same pixels as [`Desktop::frame`] without making them the image later points refer to,
     /// so checking an action cannot re-aim a point the model chose on an older frame.
     fn peek(&mut self) -> impl Future<Output = io::Result<Image>> + Send;
