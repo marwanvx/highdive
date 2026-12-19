@@ -34,6 +34,8 @@ impl View {
 }
 
 pub trait Desktop: Send {
+    type FrameTarget: Send;
+
     fn clipboard(
         &mut self,
         authorized: Authorized,
@@ -44,12 +46,26 @@ pub trait Desktop: Send {
     fn ocr(&mut self, _area: crate::ocr::Area) -> impl Future<Output = Option<String>> + Send {
         async { None }
     }
-    /// A fresh, filtered image of the focused window. Later points refer to this image. `marks`
-    /// are element numbers to draw on the model's copy.
-    fn frame(&mut self, marks: Vec<(u32, Rect)>) -> impl Future<Output = io::Result<View>> + Send;
-    /// The same pixels as [`Desktop::frame`] without making them the image later points refer to,
-    /// so checking an action cannot re-aim a point the model chose on an older frame.
-    fn peek(&mut self) -> impl Future<Output = io::Result<Image>> + Send;
+    /// A fresh, filtered image and its coordinate reference, without changing what points target.
+    /// `marks` are element numbers to draw on the model's copy.
+    fn capture(
+        &mut self,
+        marks: Vec<(u32, Rect)>,
+    ) -> impl Future<Output = io::Result<(View, Self::FrameTarget)>> + Send;
+    /// A capture that is immediately returned to the model.
+    fn frame(&mut self, marks: Vec<(u32, Rect)>) -> impl Future<Output = io::Result<View>> + Send {
+        async move {
+            let (view, target) = self.capture(marks).await?;
+            self.show_frame(target);
+            Ok(view)
+        }
+    }
+    /// Make future points refer to the frame being returned to the model.
+    fn show_frame(&mut self, target: Self::FrameTarget);
+    /// Compare pixels without re-aiming points chosen on the last shown frame.
+    fn peek(&mut self) -> impl Future<Output = io::Result<Image>> + Send {
+        async { self.capture(vec![]).await.map(|(view, _)| view.image) }
+    }
     /// The accessibility value of the focused editable field, never a password field. None when
     /// the field exposes no text, so the caller falls back to comparing frames.
     fn field_text(&mut self) -> impl Future<Output = io::Result<Option<String>>> + Send {

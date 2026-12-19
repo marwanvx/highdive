@@ -85,6 +85,8 @@ pub(crate) struct Fake {
 }
 
 impl Desktop for Fake {
+    type FrameTarget = ();
+
     async fn clipboard(&mut self, authorized: Authorized) -> io::Result<String> {
         let mut clip = self.shared.clipboard.lock().unwrap();
         match authorized.into_action().effect {
@@ -100,29 +102,35 @@ impl Desktop for Fake {
         self.shared.ocr_calls.lock().unwrap().push(area);
         self.shared.readings.lock().unwrap().pop_front()
     }
-    async fn frame(&mut self, marks: Vec<(u32, Bounds)>) -> io::Result<View> {
+    async fn capture(
+        &mut self,
+        marks: Vec<(u32, Bounds)>,
+    ) -> io::Result<(View, Self::FrameTarget)> {
         if *self.shared.capture_error.lock().unwrap() {
             return Err(io::Error::other("private title"));
         }
         *self.shared.marks.lock().unwrap() = marks.into_iter().map(|m| m.0).collect();
-        {
-            let mut layout = self.shared.layout.lock().unwrap();
-            layout.replace(vec![window(100.)]);
-            self.shown = Some(layout.generation());
-        }
         let unmarked = self.peek().await?;
-        if *self.shared.paint_marks.lock().unwrap() && !self.shared.marks.lock().unwrap().is_empty()
+        let view = if *self.shared.paint_marks.lock().unwrap()
+            && !self.shared.marks.lock().unwrap().is_empty()
         {
             let mut image = unmarked.clone();
             let badge = image.bgr.len().min(420);
             image.bgr[..badge].fill(255);
-            Ok(View {
+            View {
                 image,
                 unmarked: Some(unmarked),
-            })
+            }
         } else {
-            Ok(unmarked.into())
-        }
+            unmarked.into()
+        };
+        Ok((view, ()))
+    }
+
+    fn show_frame(&mut self, (): Self::FrameTarget) {
+        let mut layout = self.shared.layout.lock().unwrap();
+        layout.replace(vec![window(100.)]);
+        self.shown = Some(layout.generation());
     }
 
     async fn peek(&mut self) -> io::Result<Image> {

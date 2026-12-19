@@ -129,6 +129,8 @@ impl X11Desktop {
 }
 
 impl Desktop for X11Desktop {
+    type FrameTarget = u64;
+
     async fn ocr(&mut self, area: crate::ocr::Area) -> Option<String> {
         use crate::ocr::{self, Area};
         if !highdive_voice::models::ocr_available() {
@@ -156,15 +158,20 @@ impl Desktop for X11Desktop {
         ocr::read(field).await
     }
 
-    async fn frame(&mut self, _marks: Vec<(u32, Rect)>) -> io::Result<View> {
-        self.shown = None;
+    async fn capture(&mut self, _marks: Vec<(u32, Rect)>) -> io::Result<(View, Self::FrameTarget)> {
         let (generation, image) = self.grab().await?;
-        self.shown = Some(generation);
-        Ok(image.into())
+        Ok((image.into(), generation))
     }
 
-    async fn peek(&mut self) -> io::Result<Image> {
-        Ok(self.grab().await?.1)
+    async fn frame(&mut self, marks: Vec<(u32, Rect)>) -> io::Result<View> {
+        self.shown = None;
+        let (view, target) = self.capture(marks).await?;
+        self.show_frame(target);
+        Ok(view)
+    }
+
+    fn show_frame(&mut self, generation: Self::FrameTarget) {
+        self.shown = Some(generation);
     }
 
     async fn field_text(&mut self) -> io::Result<Option<String>> {

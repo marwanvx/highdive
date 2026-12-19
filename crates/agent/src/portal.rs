@@ -354,13 +354,16 @@ fn window(scene: &Scene, size: (u32, u32)) -> io::Result<Stream> {
     Ok(Stream::new(logical, size)?)
 }
 
+pub struct FrameTarget {
+    stream: Stream,
+    window: u64,
+    overlays: Vec<Bounds>,
+}
+
 impl<S: SceneSource> PortalDesktop<S> {
     /// A filtered frame of the focused window, numbered by `marks`, where that window is, and the
     /// drawings that were up when it was taken.
-    async fn grab(
-        &mut self,
-        marks: Vec<(u32, Bounds)>,
-    ) -> io::Result<(View, Stream, u64, Vec<Bounds>)> {
+    async fn grab(&mut self, marks: Vec<(u32, Bounds)>) -> io::Result<(View, FrameTarget)> {
         // Owned handles only: a closure borrowing self would not satisfy the Send future of the trait.
         let seen = Arc::new(Mutex::new(None));
         let (scenes, record) = (self.scenes.clone(), seen.clone());
@@ -395,11 +398,18 @@ impl<S: SceneSource> PortalDesktop<S> {
             image: image(model.bgr),
             unmarked: model.unmarked_bgr.map(image),
         };
-        Ok((view, Stream::new(logical, size)?, id, overlays))
+        let target = FrameTarget {
+            stream: Stream::new(logical, size)?,
+            window: id,
+            overlays,
+        };
+        Ok((view, target))
     }
 }
 
 impl<S: SceneSource> Desktop for PortalDesktop<S> {
+    type FrameTarget = FrameTarget;
+
     async fn ocr(&mut self, area: crate::ocr::Area) -> Option<String> {
         use crate::ocr::{self, Area};
         if !highdive_voice::models::ocr_available() {
@@ -417,9 +427,9 @@ impl<S: SceneSource> Desktop for PortalDesktop<S> {
             Area::Focused => Area::Element(self.values.field_bounds(&top).await?),
             other => other,
         };
-        let (view, stream, _, _) = self.grab(vec![]).await.ok()?;
+        let (view, target) = self.grab(vec![]).await.ok()?;
         let image = view.image;
-        let logical = stream.logical;
+        let logical = target.stream.logical;
         if logical
             != Rect::new(
                 top.frame.x.into(),
@@ -438,23 +448,29 @@ impl<S: SceneSource> Desktop for PortalDesktop<S> {
         ocr::read(field).await
     }
 
-    async fn frame(&mut self, marks: Vec<(u32, Bounds)>) -> io::Result<View> {
-        let (view, stream, window, overlays) = self.grab(marks).await?;
-        let size = (view.image.width, view.image.height);
-        let extent = (stream.logical.w, stream.logical.h);
+    async fn capture(
+        &mut self,
+        marks: Vec<(u32, Bounds)>,
+    ) -> io::Result<(View, Self::FrameTarget)> {
+        self.grab(marks).await
+    }
+
+    fn show_frame(
+        &mut self,
+        FrameTarget {
+            stream,
+            window,
+            overlays,
+        }: Self::FrameTarget,
+    ) {
         self.layout.replace(vec![stream]);
         self.shown = Some(Shown {
             generation: self.layout.generation(),
-            size,
+            size: stream.model,
             window,
-            extent,
+            extent: (stream.logical.w, stream.logical.h),
             overlays,
         });
-        Ok(view)
-    }
-
-    async fn peek(&mut self) -> io::Result<Image> {
-        Ok(self.grab(vec![]).await?.0.image)
     }
 
     async fn field_text(&mut self) -> io::Result<Option<String>> {

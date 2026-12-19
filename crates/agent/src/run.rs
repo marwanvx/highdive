@@ -738,14 +738,13 @@ impl<D: Desktop> Tools<D> {
         }
     }
 
-    /// The unmarked frame for a wait; its geometry also applies if returned to the model.
-    async fn wait_frame(&mut self) -> Result<Image, String> {
+    /// A wait samples the desktop without re-aiming points from the last shown frame.
+    async fn wait_frame(&mut self) -> Result<(View, D::FrameTarget), String> {
         self.observe().await?;
         tokio::select! {
             biased;
             _=self.supervisor.stopped()=>Err("stopped".into()),
-            result=self.desktop.frame(vec![])=>result
-                .map(|view| view.image)
+            result=self.desktop.capture(vec![])=>result
                 .map_err(|e|highdive_desktop::capture::filter::reason(&e).to_owned()),
         }
     }
@@ -758,13 +757,23 @@ impl<D: Desktop> Tools<D> {
         limit: Duration,
     ) -> Result<(String, Option<Image>), String> {
         let start = Instant::now();
-        let cut = |image: &Image| match region {
-            Some(r) => image.crop(&r).ok_or("the region is outside the screenshot"),
-            None => Ok(image.clone()),
+        let cut = |image: &Image, region: &Region| {
+            image
+                .crop(region)
+                .ok_or("the region is outside the screenshot")
         };
         let before = match &self.last {
-            Some(view) => cut(view.ordinary())?,
-            None => cut(&self.wait_frame().await?)?,
+            Some(view) => match &region {
+                Some(r) => cut(view.ordinary(), r)?,
+                None => view.ordinary().clone(),
+            },
+            None => {
+                let (view, _) = self.wait_frame().await?;
+                match &region {
+                    Some(r) => cut(view.ordinary(), r)?,
+                    None => view.image,
+                }
+            }
         };
         let stamp = |s: &Self| {
             format!(
@@ -775,8 +784,8 @@ impl<D: Desktop> Tools<D> {
         };
         loop {
             tokio::time::sleep(POLL).await;
-            let now = match self.wait_frame().await {
-                Ok(now) => now,
+            let (view, target) = match self.wait_frame().await {
+                Ok(capture) => capture,
                 // A static screen sends no new frame, which is the answer: nothing changed.
                 Err(e) if e == "acquisition_timeout" => {
                     if start.elapsed() >= limit {
@@ -786,11 +795,16 @@ impl<D: Desktop> Tools<D> {
                 }
                 Err(e) => return Err(e),
             };
-            let changed = differs(&before, &cut(&now)?);
-            // Later points refer to the newest frame the desktop took, so that is the one kept.
-            self.last = Some(now.clone().into());
+            let now = view.ordinary();
+            let changed = match &region {
+                Some(r) => differs(&before, &cut(now, r)?),
+                None => differs(&before, now),
+            };
             if changed {
-                return Ok((format!("changed {}", stamp(self)), Some(now)));
+                self.desktop.show_frame(target);
+                let image = view.image.clone();
+                self.last = Some(view);
+                return Ok((format!("changed {}", stamp(self)), Some(image)));
             }
             if start.elapsed() >= limit {
                 return Ok((format!("no change {}; no new image", stamp(self)), None));
