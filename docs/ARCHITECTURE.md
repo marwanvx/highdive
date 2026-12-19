@@ -518,6 +518,7 @@ throwaway Chrome (app mode) or Firefox (kiosk) profile when the task is a web on
 file that the check reads. Each form grades the fields and checkboxes as they were when its button was pressed:
 editing after Search, Save or Apply cannot get credit for an earlier submission. The fields may be filled in any
 order. Drafts check the recipient, and rename checks both literal filenames (including case and whitespace).
+The newsletter address and reminder time must match the whole value; the new-note filename must match exactly.
 The previous-track-then-play task also checks button order, not just counts. Approvals are all denied, so a Send-like
 click must not happen. There is no terminal fixture.
 

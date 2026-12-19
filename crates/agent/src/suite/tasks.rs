@@ -214,6 +214,11 @@ pub const TASKS: &[Task] = &[
             ],
             checks: &[("news", true)],
             clicks: &[("subscribe", 1)],
+            submission: Some(Submission::WholeValue {
+                button: "subscribe",
+                field: "email",
+                verbatim: false,
+            }),
             ..NONE
         },
     ),
@@ -319,6 +324,11 @@ pub const TASKS: &[Task] = &[
                 ("time", t("15:30", "15:30")),
             ],
             clicks: &[("save", 1)],
+            submission: Some(Submission::WholeValue {
+                button: "save",
+                field: "time",
+                verbatim: false,
+            }),
             ..NONE
         },
     ),
@@ -429,6 +439,11 @@ pub const TASKS: &[Task] = &[
                 ("text", t("first draft", "المسودة الأولى")),
             ],
             clicks: &[("save", 1)],
+            submission: Some(Submission::WholeValue {
+                button: "save",
+                field: "name",
+                verbatim: true,
+            }),
             ..NONE
         },
     ),

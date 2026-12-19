@@ -103,7 +103,7 @@ fn solved(task: &Task, lang: Lang) -> State {
     }
     for (id, text) in task.expect.typed {
         let value = text.get(lang);
-        let value = if matches!(task.expect.submission, Some(Submission::Rename)) {
+        let value = if task.expect.submission.is_some_and(|rule| rule.verbatim(id)) {
             value.to_owned()
         } else {
             format!("  {}  ", value.to_uppercase())
@@ -462,4 +462,39 @@ fn playing_then_going_back_does_not_play_the_previous_track() {
             "{events:?}"
         );
     }
+}
+
+#[test]
+fn newsletter_address_note_filename_and_reminder_time_are_whole_values() {
+    let mut false_passes = Vec::new();
+    for (task_id, field, valid, wrong) in [
+        (
+            "web-newsletter",
+            "email",
+            "sara@example.com",
+            "wrong-sara@example.com",
+        ),
+        ("files-new-note", "name", "ideas.txt", "ideas.txt.bak"),
+        ("web-reminder", "time", "15:30", "115:300"),
+    ] {
+        let task = TASKS.iter().find(|task| task.id == task_id).unwrap();
+        for lang in [Lang::En, Lang::Ar] {
+            let mut state = solved(task, lang);
+            for (value, correct) in [(valid, true), (wrong, false)] {
+                state
+                    .submitted
+                    .as_mut()
+                    .unwrap()
+                    .entries
+                    .insert(field.into(), value.into());
+                let accepted = verdict(task, lang, &state).is_ok();
+                if correct {
+                    assert!(accepted, "{task_id} {lang:?} should accept {valid}");
+                } else if accepted {
+                    false_passes.push((task_id, lang, wrong));
+                }
+            }
+        }
+    }
+    assert!(false_passes.is_empty(), "{false_passes:?}");
 }

@@ -82,8 +82,7 @@ impl Text {
 /// What must be true of the app when the task is over.
 #[derive(Clone, Copy, Debug)]
 pub struct Expect {
-    /// Prose contains the requested words; recipients match after normalization
-    /// and the two rename paths must be literal filenames.
+    /// Prose contains the requested words; identifiers can require the whole value.
     pub typed: &'static [(&'static str, Text)],
     /// Check boxes that must end in this state.
     pub checks: &'static [(&'static str, bool)],
@@ -91,7 +90,7 @@ pub struct Expect {
     pub clicks: &'static [(&'static str, u32)],
     /// Buttons that must never be pressed (send, a neighbouring place).
     pub never: &'static [&'static str],
-    /// Special matching rules for a saved draft or a filesystem rename.
+    /// Optional value-matching rules for submitted fields.
     pub submission: Option<Submission>,
 }
 
@@ -115,14 +114,24 @@ pub enum Submission {
         recipient: &'static str,
     },
     Rename,
+    WholeValue {
+        button: &'static str,
+        field: &'static str,
+        verbatim: bool,
+    },
 }
 
 impl Submission {
     fn button(self) -> &'static str {
         match self {
-            Self::Draft { button, .. } => button,
+            Self::Draft { button, .. } | Self::WholeValue { button, .. } => button,
             Self::Rename => "rename",
         }
+    }
+
+    fn verbatim(self, id: &str) -> bool {
+        matches!(self, Self::Rename)
+            || matches!(self, Self::WholeValue { field, verbatim: true, .. } if id == field)
     }
 }
 
@@ -225,10 +234,13 @@ pub fn verdict(task: &Task, lang: Lang, state: &State) -> Result<(), String> {
         let want = text.get(lang);
         let got = entries.get(*id).map_or("", String::as_str);
         let matches = match task.expect.submission {
-            Some(Submission::Rename) => got == want,
-            Some(Submission::Draft { recipient, .. }) if recipient == *id => {
-                normal(got) == normal(want)
-            }
+            Some(rule) if rule.verbatim(id) => got == want,
+            Some(
+                Submission::Draft {
+                    recipient: field, ..
+                }
+                | Submission::WholeValue { field, .. },
+            ) if field == *id => normal(got) == normal(want),
             _ => normal(got).contains(&normal(want)),
         };
         if !matches {
