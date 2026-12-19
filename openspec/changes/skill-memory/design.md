@@ -1,20 +1,21 @@
-# Design
+# Local workflow templates design
 
 ## Context
 
-Depends on element maps (names, roles) and per-step verification. Prior art: workflow replay in browser automation; Opensky "workflows" (local file `app/workflows.js`) resolve names as the desktop changes.
+**Post-beta design, not shipped.** Current plans display progress and current element/window handles refer to a specific observation or request. Neither is a durable selector; don't serialize a live handle and treat it as authority for a later task.
 
 ## Goals / Non-Goals
 
-**Goals:** save verified tool sequences, deterministic replay by stable control ID, agent fallback, local management. Opt-in only and after beta.
-**Non-Goals:** sharing skills between users; parameterised skills beyond simple slots (later); learning from failed tasks.
+Repeat an approved workflow locally when each step can be re-resolved and verified. No cross-user sharing, persistent transcripts, learning from failure, or parameterization beyond simple slots.
 
 ## Decisions
 
-- **Store only approved templates.** Learning starts off. Preview each fully verified workflow with app IDs, action types, stable non-content control IDs, roles, empty slots and expected effects. Require explicit approval for each save or replacement. Keep one private local JSON file per skill. Delete it and any index entries together.
-- **Match** a request against saved templates in the approved app and tool scope. Resolve live names in memory only. Never persist transcripts, element names, pixels, recipients, filled arguments or approvals. Refuse to save if a stable selector is unavailable.
-- **Replay** through action-safety step by step. Reconfirm irreversible effects and hand credentials and payments back. Stop on mismatch. Offer clarification or hand back to the agent with consent and fresh context.
+- **Save:** learning defaults off. Offer a preview only after the full task verified. Save a private local JSON file only after approval; list, rename and delete it and its index consistently. A replacement requires its own approval.
+- **Contents:** keep app ID, action type, stable non-content control identifier/role, empty slots and expected effect. Never store pixels, live labels, transcripts, filled arguments, recipients or previous approvals. If no stable selector exists, decline to save.
+- **Match:** normalize the English request and match within the approved app/action scope. Keep user-provided Unicode slot values in memory, not the template. Ask if more than one template could apply.
+- **Replay:** resolve the current target and check the effect at each step through action-safety. Reapply ordinary approval rules and manual handoff. Stop on mismatch, without silently editing the template. Offer local clarification or a new, consented agent request.
+- **Measure:** compare first-run and replay times on five owner workflows only after correctness and storage-privacy checks pass. The agent benchmark does not measure this feature.
 
 ## Risks / Trade-offs
 
-Duplicate templates can resolve ambiguously. Ask which one to use and never silently overwrite.
+Labels can change, and two controls can look alike. Prefer declining a match over replaying against an uncertain target. The [task ledger](tasks.md) lists the evidence required before claiming support.

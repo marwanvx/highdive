@@ -14,18 +14,14 @@ const BASE: &str = "https://download.moonshine.ai/model";
 /// `sha256 size model-dir/quantization/file`, hashed from the copies that pass the
 /// benchmark on the reference machine. Nothing here was fetched from the server.
 const MANIFEST: &str = include_str!("models.sha256");
-const OCR: [(&str, u64, &str); 2] = [
-    (
-        "eng.traineddata",
-        4113088,
-        "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2",
-    ),
-    (
-        "ara.traineddata",
-        1432056,
-        "e3206d3dc87fd50c24a0fb9f01838615911d25168f4e64415244b67d2bb3e729",
-    ),
-];
+/// Tesseract's language identifier; use the same ID for recognition and setup.
+pub const OCR_LANGUAGE: &str = "eng";
+const OCR_SIZE: u64 = 4113088;
+const OCR_HASH: &str = "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2";
+
+fn ocr_file(dir: &Path) -> PathBuf {
+    dir.join(OCR_LANGUAGE).with_extension("traineddata")
+}
 
 fn ocr_dir() -> Result<PathBuf> {
     let cache = env::var_os("XDG_CACHE_HOME")
@@ -38,36 +34,29 @@ fn ocr_dir() -> Result<PathBuf> {
 /// Only setup can initiate a network request. Inference stays offline.
 pub fn download_ocr() -> Result<()> {
     let dir = ocr_dir()?;
-    for (name, size, hash) in OCR {
-        let path = dir.join(name);
-        if !verified(&path, hash, size) {
-            fetch(
-                &format!(
-                    "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main/{name}"
-                ),
-                &path,
-                hash,
-                size,
-            )?;
-        }
+    let path = ocr_file(&dir);
+    if !verified(&path, OCR_HASH, OCR_SIZE) {
+        fetch(
+            &format!(
+                "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main/{OCR_LANGUAGE}.traineddata"
+            ),
+            &path,
+            OCR_HASH,
+            OCR_SIZE,
+        )?;
     }
     Ok(())
 }
 
 /// Check before taking an extra frame on installations without OCR.
 pub fn ocr_available() -> bool {
-    ocr_dir().is_ok_and(|dir| {
-        OCR.iter()
-            .all(|(name, size, _)| len(&dir.join(name)) == *size)
-    })
+    ocr_dir().is_ok_and(|dir| len(&ocr_file(&dir)) == OCR_SIZE)
 }
 
-/// Recheck both pins before letting the OCR engine load the files.
+/// Recheck the pin before letting the OCR engine load the file.
 pub fn installed_ocr() -> Option<PathBuf> {
     let dir = ocr_dir().ok()?;
-    OCR.iter()
-        .all(|(name, size, hash)| verified(&dir.join(name), hash, *size))
-        .then_some(dir)
+    verified(&ocr_file(&dir), OCR_HASH, OCR_SIZE).then_some(dir)
 }
 
 pub(crate) fn root() -> Result<PathBuf> {
@@ -81,17 +70,15 @@ struct Entry<'a> {
     path: &'a str,
 }
 
-/// `tiny` and `medium` are the English models, `ar` the Arabic one. Small has no
-/// pinned checksums yet, so it cannot be downloaded.
+/// Small has no pinned checksums yet, so it cannot be downloaded.
 fn entries(model: &str) -> Result<Vec<Entry<'static>>> {
     let dir = match model {
         "tts" => "",
         "tiny" => "tiny-streaming-en/",
         "medium" => "medium-streaming-en/",
-        "ar" => "tiny-streaming-ar/",
         _ => {
             return Err(
-                format!("no pinned checksums for {model}; choose tiny, medium, ar or tts").into(),
+                format!("no pinned checksums for {model}; choose tiny, medium or tts").into(),
             );
         }
     };
@@ -119,8 +106,7 @@ fn entries(model: &str) -> Result<Vec<Entry<'static>>> {
 
 /// Setup creates the directory before the first download. Only finished components count.
 /// Small is installed manually: it uses the same filenames as Tiny but has no size pins.
-pub(super) fn moonshine_ready(dir: &Path, arabic: bool, name: &str) -> Result<bool> {
-    let model = if arabic { "ar" } else { name };
+pub(super) fn moonshine_ready(dir: &Path, model: &str) -> Result<bool> {
     let manual = model == "small";
     for entry in entries(if manual { "tiny" } else { model })? {
         let (_, filename) = entry
@@ -185,25 +171,21 @@ fn piper_dir() -> Result<PathBuf> {
     Ok(ocr_dir()?.with_file_name("piper"))
 }
 
-/// The voice of one language, once its files match their pins. Hashing them takes half a second, so
-/// that happens on the first reply of each language and every later one only compares lengths.
-pub(crate) fn piper_model(arabic: bool) -> Option<PathBuf> {
-    static CHECKED: [OnceLock<()>; 2] = [OnceLock::new(), OnceLock::new()];
-    let checked = &CHECKED[usize::from(arabic)];
-    let prefix = if arabic { "ar/" } else { "en/" };
+/// Hash the reply voice on first use; subsequent replies only recheck component lengths.
+pub(crate) fn piper_model() -> Option<PathBuf> {
+    static CHECKED: OnceLock<()> = OnceLock::new();
     let model = installed(
         &piper_dir().ok()?,
         entries("tts").ok()?,
-        prefix,
-        checked.get().is_some(),
+        CHECKED.get().is_some(),
     )?;
-    let _ = checked.set(());
+    let _ = CHECKED.set(());
     Some(model)
 }
 
-fn installed(dir: &Path, entries: Vec<Entry>, prefix: &str, trusted: bool) -> Option<PathBuf> {
+fn installed(dir: &Path, entries: Vec<Entry>, trusted: bool) -> Option<PathBuf> {
     let mut model = None;
-    for entry in entries.into_iter().filter(|e| e.path.starts_with(prefix)) {
+    for entry in entries {
         let path = dir.join(entry.path);
         let whole = if trusted {
             len(&path) == entry.size
@@ -450,14 +432,10 @@ mod tests {
 
     #[test]
     fn moonshine_readiness_requires_all_finished_components_of_the_selected_model() {
-        for (arabic, name, manifest) in [
-            (false, "tiny", "tiny"),
-            (false, "medium", "medium"),
-            (true, "medium", "ar"),
-        ] {
+        for name in ["tiny", "medium"] {
             let dir = tempfile::tempdir().unwrap();
-            let ready = || moonshine_ready(dir.path(), arabic, name).unwrap();
-            let mut files = entries(manifest).unwrap().into_iter().map(|entry| {
+            let ready = || moonshine_ready(dir.path(), name).unwrap();
+            let mut files = entries(name).unwrap().into_iter().map(|entry| {
                 (
                     dir.path().join(Path::new(entry.path).file_name().unwrap()),
                     entry.size,
@@ -482,7 +460,7 @@ mod tests {
     #[test]
     fn manual_small_checks_component_names_without_applying_tiny_size_pins() {
         let dir = tempfile::tempdir().unwrap();
-        let ready = || moonshine_ready(dir.path(), false, "small").unwrap();
+        let ready = || moonshine_ready(dir.path(), "small").unwrap();
         for entry in entries("tiny").unwrap() {
             fs::write(
                 dir.path().join(Path::new(entry.path).file_name().unwrap()),
@@ -512,22 +490,22 @@ mod tests {
                 path: "en/v.onnx",
             }]
         };
-        let found = installed(dir.path(), entries(), "en/", false);
+        let found = installed(dir.path(), entries(), false);
         assert_eq!(found, Some(dir.path().join("en/v.onnx")));
         // Same length, other bytes: only a full check notices.
         fs::write(dir.path().join("en/v.onnx"), b"VOICE").unwrap();
-        assert!(installed(dir.path(), entries(), "en/", false).is_none());
-        assert!(installed(dir.path(), entries(), "en/", true).is_some());
+        assert!(installed(dir.path(), entries(), false).is_none());
+        assert!(installed(dir.path(), entries(), true).is_some());
         // A truncated or missing file is never trusted.
         fs::write(dir.path().join("en/v.onnx"), b"voi").unwrap();
-        assert!(installed(dir.path(), entries(), "en/", true).is_none());
+        assert!(installed(dir.path(), entries(), true).is_none());
         fs::remove_file(dir.path().join("en/v.onnx")).unwrap();
-        assert!(installed(dir.path(), entries(), "en/", true).is_none());
+        assert!(installed(dir.path(), entries(), true).is_none());
     }
 
     #[test]
     fn manifest_lists_whole_models_and_refuses_unpinned_ones() {
-        for (model, files) in [("tiny", 8), ("medium", 8), ("ar", 8), ("tts", 4)] {
+        for (model, files) in [("tiny", 8), ("medium", 8), ("tts", 2)] {
             let entries = entries(model).unwrap();
             assert_eq!(entries.len(), files, "{model}");
             for e in entries {
@@ -536,6 +514,13 @@ mod tests {
             }
         }
         assert!(entries("small").is_err());
+        assert!(entries("ar").is_err(), "retired model must not download");
+        assert!(
+            entries("tts")
+                .unwrap()
+                .iter()
+                .all(|e| e.path.starts_with("en/"))
+        );
     }
 
     #[test]
@@ -543,7 +528,7 @@ mod tests {
     fn installed_files_match_their_pins() {
         // Skips models that are not installed on this machine.
         let root = root().unwrap();
-        for model in ["tiny", "medium", "ar"] {
+        for model in ["tiny", "medium"] {
             for e in entries(model).unwrap() {
                 let path = root.join(e.path);
                 if path.exists() {

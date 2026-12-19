@@ -1,6 +1,6 @@
 import QtQuick
 
-// Voice: activation, language, the local recognition model, spoken replies and the push-to-talk key.
+// Voice: activation, the local recognition model, spoken replies and the push-to-talk key.
 Column {
     id: root
     property var controller
@@ -105,24 +105,7 @@ Column {
     SettingsSection {
         width: parent.width
         title: qsTr("Recognition")
-        hint: qsTr("What the local recognizer listens for and which model it uses.")
-
-        SettingRow {
-            width: parent.width
-            title: qsTr("Language")
-            hint: qsTr("Auto accepts English and Arabic. Pick one to improve recognition when you only speak that language.")
-
-            Choice {
-                width: parent.width
-                value: root.cfg.language
-                options: [
-                    { id: "auto", label: qsTr("Auto (English / Arabic)") },
-                    { id: "en", label: qsTr("English") },
-                    { id: "ar", label: qsTr("Arabic") }
-                ]
-                onPicked: function(id) { root.controller.apply({ language: id }) }
-            }
-        }
+        hint: qsTr("Choose the on-device model for English speech.")
 
         SettingRow {
             width: parent.width

@@ -1,4 +1,4 @@
-//! The task suite: 30 everyday tasks, each phrased in English and Arabic, run against a local fixture app
+//! The task suite: 30 everyday tasks, run against a local fixture app
 //! under Xvfb with a scripted check of what the app itself saw. `highdive bench --tasks` runs it; the
 //! fake engine plays the reference solution derived from each task's expectation, so CI proves the
 //! fixtures, the checks and the loop work, and a real engine is ranked by the same checks.
@@ -27,21 +27,6 @@ mod tasks;
 pub use tasks::TASKS;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Lang {
-    En,
-    Ar,
-}
-
-impl Lang {
-    pub fn code(self) -> &'static str {
-        match self {
-            Self::En => "en",
-            Self::Ar => "ar",
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Fixture {
     Gtk,
     Web,
@@ -64,26 +49,11 @@ pub struct Widget {
     pub on: bool,
 }
 
-#[derive(Clone, Copy, Debug)]
-pub struct Text {
-    pub en: &'static str,
-    pub ar: &'static str,
-}
-
-impl Text {
-    pub fn get(self, lang: Lang) -> &'static str {
-        match lang {
-            Lang::En => self.en,
-            Lang::Ar => self.ar,
-        }
-    }
-}
-
 /// What must be true of the app when the task is over.
 #[derive(Clone, Copy, Debug)]
 pub struct Expect {
     /// Prose contains the requested words; identifiers can require the whole value.
-    pub typed: &'static [(&'static str, Text)],
+    pub typed: &'static [(&'static str, &'static str)],
     /// Check boxes that must end in this state.
     pub checks: &'static [(&'static str, bool)],
     /// Buttons pressed exactly this many times, in the order a person would press them.
@@ -141,18 +111,8 @@ pub struct Task {
     pub category: &'static str,
     pub fixture: Fixture,
     pub app: &'static [Widget],
-    pub en: &'static str,
-    pub ar: &'static str,
+    pub request: &'static str,
     pub expect: Expect,
-}
-
-impl Task {
-    pub fn request(&self, lang: Lang) -> &'static str {
-        match lang {
-            Lang::En => self.en,
-            Lang::Ar => self.ar,
-        }
-    }
 }
 
 /// Screen place of widget `row`: x, y, width, height. Labels sit left of x = 400.
@@ -218,7 +178,7 @@ fn normal(text: &str) -> String {
 }
 
 /// The scripted success check: Ok, or what is wrong.
-pub fn verdict(task: &Task, lang: Lang, state: &State) -> Result<(), String> {
+pub fn verdict(task: &Task, state: &State) -> Result<(), String> {
     let mut wrong = vec![];
     let empty = FormSnapshot::default();
     let (entries, checks) = if let Some(button) = task.expect.submit_button() {
@@ -230,9 +190,8 @@ pub fn verdict(task: &Task, lang: Lang, state: &State) -> Result<(), String> {
     } else {
         (&state.entries, &state.checks)
     };
-    for (id, text) in task.expect.typed {
-        let want = text.get(lang);
-        let got = entries.get(*id).map_or("", String::as_str);
+    for &(id, want) in task.expect.typed {
+        let got = entries.get(id).map_or("", String::as_str);
         let matches = match task.expect.submission {
             Some(rule) if rule.verbatim(id) => got == want,
             Some(
@@ -240,7 +199,7 @@ pub fn verdict(task: &Task, lang: Lang, state: &State) -> Result<(), String> {
                     recipient: field, ..
                 }
                 | Submission::WholeValue { field, .. },
-            ) if field == *id => normal(got) == normal(want),
+            ) if field == id => normal(got) == normal(want),
             _ => normal(got).contains(&normal(want)),
         };
         if !matches {
@@ -288,7 +247,7 @@ pub fn verdict(task: &Task, lang: Lang, state: &State) -> Result<(), String> {
 pub struct Plan(VecDeque<Vec<RawCall>>);
 
 impl Plan {
-    pub fn for_task(task: &Task, lang: Lang) -> Self {
+    pub fn for_task(task: &Task) -> Self {
         let row = |id: &str| {
             task.app
                 .iter()
@@ -311,7 +270,7 @@ impl Plan {
         let mut steps = vec![];
         for (id, text) in task.expect.typed {
             steps.push(click(&mut call, id));
-            steps.push(call("type_text", json!({"text": text.get(lang)})));
+            steps.push(call("type_text", json!({"text": text})));
         }
         for (id, want) in task.expect.checks {
             if task.app[row(id)].on != *want {
@@ -462,17 +421,6 @@ fn browser(profile: &Path, url: &str) -> io::Result<Command> {
     ))
 }
 
-/// US and Arabic layouts, so Arabic text can be typed. A server that cannot compile the keymap (it
-/// needs /var/lib/xkb or /tmp writable) keeps the old one and leaves _XKB_RULES_NAMES alone, which the
-/// X11 backend reads its keymap from, so asking the backend for an Arabic letter tells whether it took.
-fn arabic_keyboard() -> bool {
-    Command::new("setxkbmap")
-        .args(["-layout", "us,ara"])
-        .status()
-        .is_ok_and(|s| s.success())
-        && X11::connect().and_then(|x| x.key_code('ا')).is_ok()
-}
-
 /// Focus the biggest mapped window of the root: with no window manager, nothing else gives it the keyboard.
 fn focus_main_window() -> io::Result<()> {
     use x11rb::{connection::Connection, protocol::xproto::*};
@@ -561,7 +509,6 @@ pub enum Status {
 pub struct Row {
     pub task: &'static str,
     pub category: &'static str,
-    pub lang: Lang,
     pub result: Status,
     /// How the agent's run ended.
     pub ended: String,
@@ -580,13 +527,12 @@ fn ended(outcome: &io::Result<Outcome>) -> String {
     }
 }
 
-/// Run one task in one language on its own fixture, with the engine `engine`.
-async fn run_one<E: Engine>(task: &Task, lang: Lang, engine: E, options: &Options) -> Row {
+/// Run one task on its own fixture, with the engine `engine`.
+async fn run_one<E: Engine>(task: &Task, engine: E, options: &Options) -> Row {
     let began = Instant::now();
     let row = |result, ended| Row {
         task: task.id,
         category: task.category,
-        lang,
         result,
         ended,
         seconds: began.elapsed().as_secs_f32(),
@@ -626,33 +572,21 @@ async fn run_one<E: Engine>(task: &Task, lang: Lang, engine: E, options: &Option
     if let Some(spend) = &options.spend {
         agent = agent.with_spend(spend.clone());
     }
-    let outcome = match tokio::time::timeout(options.limit, agent.run(task.request(lang))).await {
+    let outcome = match tokio::time::timeout(options.limit, agent.run(task.request)).await {
         Ok(o) => o,
         Err(_) => Err(io::Error::new(io::ErrorKind::TimedOut, "ran out of time")),
     };
     // The last event may still be on its way from a browser page.
     std::thread::sleep(Duration::from_millis(400));
     let state = running.state().unwrap_or_default();
-    let result = match verdict(task, lang, &state) {
+    let result = match verdict(task, &state) {
         Ok(()) => Status::Pass,
         Err(why) => Status::Fail(why),
     };
     row(result, ended(&outcome))
 }
 
-const NO_ARABIC: &str =
-    "this X server did not load the ara layout, so Arabic letters cannot be typed on it";
-
-/// The task types Arabic letters, so an Arabic run needs the layout.
-pub fn needs_arabic(task: &Task) -> bool {
-    task.expect
-        .typed
-        .iter()
-        .any(|(_, t)| t.ar.chars().any(|c| ('\u{0600}'..='\u{06FF}').contains(&c)))
-}
-
 pub struct Options {
-    pub langs: Vec<Lang>,
     /// Only tasks whose id contains this.
     pub only: Option<String>,
     pub limit: Duration,
@@ -666,38 +600,26 @@ pub fn selected(only: Option<&str>) -> impl Iterator<Item = &'static Task> {
         .filter(move |t| only.is_none_or(|o| t.id.contains(o)))
 }
 
-/// Every selected task in every language, each with a fresh engine from `make`.
+/// Every selected task, each with a fresh engine from `make`.
 pub async fn run<E: Engine>(
     options: &Options,
-    mut make: impl FnMut(&Task, Lang) -> io::Result<E>,
+    mut make: impl FnMut(&Task) -> io::Result<E>,
     mut seen: impl FnMut(&Row),
 ) -> Vec<Row> {
     let mut rows = vec![];
-    let arabic = arabic_keyboard();
     for task in selected(options.only.as_deref()) {
-        for &lang in &options.langs {
-            let row = match make(task, lang) {
-                Ok(_) if lang == Lang::Ar && !arabic && needs_arabic(task) => Row {
-                    task: task.id,
-                    category: task.category,
-                    lang,
-                    result: Status::Skipped(NO_ARABIC.into()),
-                    ended: String::new(),
-                    seconds: 0.,
-                },
-                Ok(engine) => run_one(task, lang, engine, options).await,
-                Err(e) => Row {
-                    task: task.id,
-                    category: task.category,
-                    lang,
-                    result: Status::Fail(format!("no engine: {e}")),
-                    ended: String::new(),
-                    seconds: 0.,
-                },
-            };
-            seen(&row);
-            rows.push(row);
-        }
+        let row = match make(task) {
+            Ok(engine) => run_one(task, engine, options).await,
+            Err(e) => Row {
+                task: task.id,
+                category: task.category,
+                result: Status::Fail(format!("no engine: {e}")),
+                ended: String::new(),
+                seconds: 0.,
+            },
+        };
+        seen(&row);
+        rows.push(row);
     }
     rows
 }
@@ -712,7 +634,7 @@ pub fn report(engine: &str, rows: &[Row]) -> serde_json::Value {
                 Status::Fail(why) => ("fail", why.as_str()),
                 Status::Skipped(why) => ("skipped", why.as_str()),
             };
-            json!({"task": r.task, "category": r.category, "lang": r.lang.code(), "result": result,
+            json!({"task": r.task, "category": r.category, "lang": "en", "result": result,
                 "detail": detail, "ended": r.ended, "seconds": r.seconds})
         })
         .collect();

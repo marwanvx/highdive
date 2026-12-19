@@ -109,9 +109,9 @@ impl Ui {
         Self::launch(config, env, binary, None)
     }
 
-    fn with_appearance(language: &str, scale: &str, contrast: &str) -> Self {
+    fn with_appearance(scale: &str, contrast: &str) -> Self {
         Self::launch(
-            &format!("language = '{language}'\n"),
+            "",
             &[("GSETTINGS_BACKEND", "keyfile")],
             ui_binary(),
             Some(&format!(
@@ -605,7 +605,7 @@ const TAB: u32 = 0xff09;
 #[test]
 #[ignore = "opens windows, run only inside a dedicated xvfb-run"]
 fn clicking_the_gear_reopens_settings_without_losing_the_bar() {
-    let mut ui = Ui::start("language = 'en'\n");
+    let mut ui = Ui::start("");
     let (c, root, _, _) = connect();
     let bar = until("the bar", || window(&c, root, "Highdive"));
     pause(500);
@@ -645,7 +645,7 @@ fn open_settings(ui: &mut Ui, c: &RustConnection, root: Window) -> Window {
 #[ignore = "opens windows, run only inside a dedicated xvfb-run"]
 fn the_settings_page_saves_choices_by_keyboard_keeps_comments_and_refuses_unreadable_subtitles() {
     let mut ui = Ui::start(
-        "# my setup\nlanguage = 'ar' # always Arabic\nsubtitle_color = '#ffffff'\nsubtitle_background = '#000000'\n",
+        "# my setup\ndaily_spend_cap_usd = 5 # keep my cap\nsubtitle_color = '#ffffff'\nsubtitle_background = '#000000'\n",
     );
     let (c, root, w, h) = connect();
     let page = open_settings(&mut ui, &c, root);
@@ -677,7 +677,7 @@ fn the_settings_page_saves_choices_by_keyboard_keeps_comments_and_refuses_unread
     });
     let saved = ui.config_text();
     assert!(
-        saved.contains("# my setup\n") && saved.contains("language = 'ar' # always Arabic\n"),
+        saved.contains("# my setup\n") && saved.contains("daily_spend_cap_usd = 5 # keep my cap\n"),
         "the user's comments and layout stay:\n{saved}"
     );
 
@@ -749,7 +749,7 @@ fn the_settings_page_saves_choices_by_keyboard_keeps_comments_and_refuses_unread
     });
     assert!(
         ui.config_text()
-            .contains("language = 'ar' # always Arabic\n")
+            .contains("daily_spend_cap_usd = 5 # keep my cap\n")
     );
 
     // Escape closes the page without ending the app.
@@ -1000,7 +1000,7 @@ fn the_bar_follows_voice_agent_and_reply_state_by_state() {
 
     // What is heard opens the sheet under the pill.
     ui.send(&VoiceEvent::Partial {
-        text: "سامع".into(),
+        text: "open".into(),
     });
     until("the live caption", || {
         (geometry(&c, bar).3 > 60).then_some(())
@@ -1124,12 +1124,11 @@ fn an_approval_names_the_action_ignores_clicks_at_first_and_answers_once() {
 
 #[test]
 #[ignore = "opens windows, run only inside a dedicated xvfb-run"]
-fn arabic_mirrors_the_pill_and_a_taller_desktop_text_size_and_high_contrast_are_followed() {
-    let start = Ui::with_appearance;
+fn bar_layout_follows_desktop_text_size_and_high_contrast() {
     let (c, root, _, _) = connect();
 
-    // English: the round button is at the right, the orb at the left.
-    let mut ui = start("en", "1.0", "false");
+    // An unsupported RTL desktop locale does not switch the English interface.
+    let mut ui = Ui::start_with("", &[("LANG", "he_IL.UTF-8"), ("LC_ALL", "he_IL.UTF-8")]);
     ui.send(&VoiceEvent::Listening);
     ui.send(&VoiceEvent::Status {
         state: "working".into(),
@@ -1143,26 +1142,8 @@ fn arabic_mirrors_the_pill_and_a_taller_desktop_text_size_and_high_contrast_are_
     assert!(painted(&c, bar, (0, 0, 40, 40), TEXT) < 100);
     drop(ui);
 
-    // Arabic: all of it mirrored, so Stop is at the left and the orb at the right.
-    let mut ui = start("ar", "1.0", "false");
-    ui.send(&VoiceEvent::Listening);
-    ui.send(&VoiceEvent::Status {
-        state: "working".into(),
-        text: "click {}".into(),
-    });
-    let bar = until("the bar", || window(&c, root, "Highdive"));
-    until("Stop at the left", || {
-        (painted(&c, bar, (0, 0, 40, 40), TEXT) > 300).then_some(())
-    });
-    let g = geometry(&c, bar);
-    assert!(
-        painted(&c, bar, (g.2 as i16 - 40, 0, 40, 40), TEAL) > 200,
-        "the orb is at the right"
-    );
-    drop(ui);
-
     // The desktop asks for bigger text and high contrast: the pill grows, and is black with a white edge.
-    let mut ui = start("en", "1.5", "true");
+    let mut ui = Ui::with_appearance("1.5", "true");
     ui.send(&VoiceEvent::Listening);
     ui.send(&VoiceEvent::Push { down: true });
     let bar = until("the bar", || window(&c, root, "Highdive"));
@@ -1249,46 +1230,17 @@ fn shoot(c: &RustConnection, root: Window, area: (i16, i16, u16, u16), name: &st
         .unwrap();
 }
 
-/// The words of one language for the pictures.
-struct Words {
-    heard: &'static str,
-    caption: &'static str,
-    reply: &'static str,
-    ask: &'static str,
-    fail: &'static str,
-}
-
 #[test]
 #[ignore = "opens windows, run only inside a dedicated xvfb-run"]
-fn every_state_of_the_bar_in_english_and_arabic_is_drawn_below_the_panel() {
-    let languages = [
-        (
-            "en",
-            Words {
-                heard: "open discord and tell Sam I am late",
-                caption: "open discord and",
-                reply: "Opened Discord and sent your message to Sam.",
-                ask: "Send \"I am running late, start without me\" to Sam in Discord",
-                fail: "Could not find the Save button.",
-            },
-        ),
-        (
-            "ar",
-            Words {
-                heard: "افتح ديسكورد وأخبر سامي أنني متأخر",
-                caption: "افتح ديسكورد و",
-                reply: "فتحت ديسكورد وأرسلت رسالتك إلى سامي.",
-                ask: "إرسال «أنا متأخر، ابدؤوا بدوني» إلى سامي في Discord",
-                fail: "لم أجد زر الحفظ.",
-            },
-        ),
-    ];
+fn every_state_of_the_bar_is_drawn_below_the_panel() {
+    let reply = "Opened Discord and sent your message to Sam.";
+    let confirmation = "Send \"I am running late, start without me\" to Sam in Discord";
     let _screen = lock_screen();
     OWNED.set(true);
     let (c, root, w, h) = connect();
     backdrop(&c, root, w, h);
-    for (lang, words) in languages {
-        let mut ui = Ui::start(&format!("language = '{lang}'\n"));
+    {
+        let mut ui = Ui::start("");
         let say = |ui: &mut Ui, state: &str, text: &str| {
             ui.send(&VoiceEvent::Status {
                 state: state.into(),
@@ -1302,7 +1254,7 @@ fn every_state_of_the_bar_in_english_and_arabic_is_drawn_below_the_panel() {
             let g = geometry(&c, bar);
             assert!(g.1 >= PANEL as i16 + 8, "{name}: y = {}", g.1);
             let area = (g.0 - 40, 0, g.2 + 80, (g.1 + g.3 as i16 + 70) as u16);
-            shoot(&c, root, area, &format!("{lang}/{name}"));
+            shoot(&c, root, area, &format!("en/{name}"));
         };
         pause(700);
         shot("01-idle");
@@ -1317,28 +1269,24 @@ fn every_state_of_the_bar_in_english_and_arabic_is_drawn_below_the_panel() {
         pause(500);
         shot("02-listening");
         ui.send(&VoiceEvent::Partial {
-            text: words.caption.into(),
+            text: "open discord and".into(),
         });
         pause(700);
         shot("03-listening-caption");
 
         ui.send(&VoiceEvent::Push { down: false });
         ui.send(&VoiceEvent::Heard {
-            text: words.heard.into(),
+            text: "open discord and tell Sam I am late".into(),
             done: false,
         });
         pause(500);
         shot("04-thinking");
 
-        let steps = if lang == "ar" {
-            ["افتح ديسكورد", "ابحث عن المحادثة", "راجع الرسالة"]
-        } else {
-            [
-                "Open Discord",
-                "Find the conversation",
-                "Review the message",
-            ]
-        };
+        let steps = [
+            "Open Discord",
+            "Find the conversation",
+            "Review the message",
+        ];
         let plan = serde_json::json!({"steps": steps, "current": 1});
         say(&mut ui, "working", &format!("plan {plan}"));
         pause(450);
@@ -1384,7 +1332,7 @@ fn every_state_of_the_bar_in_english_and_arabic_is_drawn_below_the_panel() {
             &c,
             root,
             (m.0 - 40, m.1 - 40, m.2 + 80, m.3 + 80),
-            &format!("{lang}/06-agent-marker"),
+            "en/06-agent-marker",
         );
         ui.send(&VoiceEvent::Annotate {
             shapes: vec![],
@@ -1394,10 +1342,10 @@ fn every_state_of_the_bar_in_english_and_arabic_is_drawn_below_the_panel() {
         say(&mut ui, "paused", "Paused. Say continue.");
         pause(700);
         shot("07-paused");
-        say(&mut ui, "failed", words.fail);
+        say(&mut ui, "failed", "Could not find the Save button.");
         pause(700);
         shot("08-error");
-        say(&mut ui, "done", words.reply);
+        say(&mut ui, "done", reply);
         pause(700);
         shot("09-done");
         ui.send(&VoiceEvent::Speaking { active: true });
@@ -1412,7 +1360,7 @@ fn every_state_of_the_bar_in_english_and_arabic_is_drawn_below_the_panel() {
 
         ui.send(&VoiceEvent::Approval {
             id: 1,
-            text: words.ask.into(),
+            text: confirmation.into(),
         });
         pause(900);
         shot("12-approval");
@@ -1437,14 +1385,14 @@ fn every_state_of_the_bar_in_english_and_arabic_is_drawn_below_the_panel() {
     }
 
     // Bigger text and high contrast, as GNOME's settings say.
-    let mut ui = Ui::with_appearance("en", "1.5", "true");
+    let mut ui = Ui::with_appearance("1.5", "true");
     ui.send(&VoiceEvent::Listening);
     ui.send(&VoiceEvent::Push { down: true });
     let bar = until("the bar", || window(&c, root, "Highdive"));
     until("larger text", || (geometry(&c, bar).3 >= 58).then_some(()));
     ui.send(&VoiceEvent::Approval {
         id: 1,
-        text: "Send \"I am running late, start without me\" to Sam in Discord".into(),
+        text: confirmation.into(),
     });
     pause(1200);
     let g = geometry(&c, bar);

@@ -1,5 +1,5 @@
 [Desktop Entry]
 Type=Application
 Name=Calculator
-Name[ar]=الآلة الحاسبة
+Name[fr]=Calculatrice
 Exec=gnome-calculator

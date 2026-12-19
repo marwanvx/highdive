@@ -408,7 +408,7 @@ mod tests {
 
     #[test]
     fn garbled_clip_through_the_real_model_runs_nothing() {
-        if !Recognizer::has_model(false, "tiny").unwrap() {
+        if !Recognizer::has_model("tiny").unwrap() {
             eprintln!("skipping garbled clip: Moonshine tiny is not installed");
             return;
         }
@@ -416,7 +416,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("garbled.wav");
         std::fs::write(&path, wav).unwrap();
-        let mut engine = Recognizer::with_model("en", "tiny").unwrap();
+        let mut engine = Recognizer::with_model("tiny").unwrap();
         for result in engine.transcribe(&path).unwrap() {
             eprintln!(
                 "garbled clip heard {:?} confident={}",

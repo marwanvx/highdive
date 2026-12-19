@@ -4,6 +4,8 @@
 
 Gives the assistant fresh, accurate images of the user's screen while keeping its own overlay and excluded content out of them.
 
+The requirements include target hardware and sessions. Fake-portal and isolated image tests are not a live combined grant, a physical GPU test or KDE geometry support. See the [task ledger](../../tasks.md).
+
 ## ADDED Requirements
 
 ### Requirement: Capability-based access

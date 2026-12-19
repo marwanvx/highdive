@@ -1,19 +1,21 @@
-# Proposal
+# Action safety
 
 ## Why
 
-A reflex, a click by element id and a keyboard shortcut can send the same message as any other agent tool. One authorization must cover every tool before the toolset grows.
+Sending a message by clicking and sending it with a shortcut have the same consequence. Authorization must follow the effect and its target, not which model or input mechanism requested it.
 
 ## What Changes
 
-- Put one policy between intent and every desktop or direct API effect.
-- Bind permissions to the user's task and keep cancellation independent of planning and UI availability.
+- Route desktop input and direct system actions through one executor. Default to review before risky actions, including disclosure of clipboard contents; full access changes the approval question, not the hard limits.
+- Bind any approval to the specific task, target, effect and context. Treat content read from the screen or a provider as data, never as permission.
+- Keep cancellation independent of the model. The plan also requires evidence of physical takeover and end-to-end Stop timings for each supported desktop; component tests are not that evidence.
 
 ## Capabilities
 
 ### New Capabilities
-- `action-safety`: scope, confirmation, supervision and stop for all actions.
+
+- `action-safety`: trusted scope, confirmation, manual handoff, supervision and stop.
 
 ## Impact
 
-Core owns dispatch and cancellation. Desktop adapters supply fresh observations and capability evidence. The bar supplies trusted prompts and a liveness signal.
+Core owns classification and authorization; the agent, reflexes and adapters use authorized effects. The bar presents trusted prompts. See [tasks](tasks.md) for completed policy work, open cross-caller tests and hardware gates.

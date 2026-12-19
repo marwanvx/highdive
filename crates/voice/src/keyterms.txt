@@ -1,0 +1,12 @@
+scroll
+scroll down
+scroll up
+go up
+go down
+open
+close this tab
+turn the volume up
+turn the volume down
+search for
+click
+send button

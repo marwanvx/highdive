@@ -2,22 +2,14 @@
 
 ## Why
 
-Named controls allow precise targeting when accessibility data and window geometry agree. The desktop transform ties those controls to a fresh frame.
+Named and numbered controls are more precise than a model guessing from pixels, provided accessibility data and trusted window geometry agree. When they do not, do not reuse an old target.
 
-## What Changes
+## What changes
 
-- An element map per screen: named controls (role, name, exact screen rectangle) from accessibility plus window geometry from the GNOME extension (or X11/KDE directly).
-- Agent tools on top of the map: `elements` (named elements with role and position), click and type by element id, `read_text` for an element. Numbered marks on the frame the model sees let it pick "#7" instead of guessing coordinates; pixels only as fallback.
-- Submit all element, numbered and visual targets to action-safety.
-- Doctor and wizard turn on desktop accessibility (and Chrome/Electron accessibility) with user consent.
+- Build a bounded map of the authorized window's visible controls (role, name and rectangle) from AT-SPI and session-specific geometry. The GNOME extension and X11 paths exist; KDE geometry remains a target.
+- Let the agent list controls and click, type or read by current element ID. Add numbered marks to model frames and support policy-gated visual fallback when the map is empty. `read_text` is available; X11 mark rendering and the fallback timeline tag are outstanding.
+- Submit element, numbered and visual targets to the same action policy. Offer consent-based accessibility setup rather than silently changing a browser or desktop preference.
 
-## Capabilities
+## Capabilities and impact
 
-### New Capabilities
-- `screen-understanding`: knowing what is on screen as named, precisely located elements.
-
-### Modified Capabilities
-
-## Impact
-
-`crates/desktop` Tree adapter (AT-SPI), GNOME extension D-Bus API for window geometry, `agent-planning` tools (element map, click and type by element id, read text).
+`screen-understanding` supplies precise, named targets to the [agent loop](../agent-loop/proposal.md). It spans the desktop Tree adapter, GNOME Shell extension and agent tools. [Tasks](tasks.md) records which observations came from a nested desktop or isolated apps and what the wizard still needs to do.

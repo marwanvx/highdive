@@ -4,6 +4,8 @@
 
 Lets the assistant move the pointer, click, type and scroll on the user's desktop as if the user did it, on the supported Linux desktops.
 
+The following requirements apply to target desktops; they are not a support matrix. Real-device provenance, live IME detection and cross-desktop verification remain open. English is the product language; supported Unicode text is still valid input. See the [task ledger](../../tasks.md).
+
 ## ADDED Requirements
 
 ### Requirement: Pointer, keyboard and scroll actions
@@ -13,9 +15,9 @@ The assistant SHALL move the pointer to a screen position, click (left, right, d
 - **WHEN** the agent clicks at a position on a GNOME Wayland session with access granted
 - **THEN** the application under that position receives the click at that position
 
-#### Scenario: Arabic text
-- **WHEN** the agent types an Arabic sentence into a text field
-- **THEN** the field contains exactly that sentence
+#### Scenario: Unicode text
+- **WHEN** the agent types a name with non-ASCII characters supported by the active keyboard layout
+- **THEN** the field contains the exact requested name
 
 ### Requirement: Works in every application
 Navigation SHALL be verified by observable movement in the intended view across native Wayland and XWayland Chromium/Electron, Firefox, GTK, Qt, terminals and office suites.
@@ -46,7 +48,7 @@ Input and capture SHALL share invertible per-stream transforms for mixed scales,
 - **THEN** the old click is refused and positions are rebuilt
 
 ### Requirement: Layout-aware input
-Shortcuts and text SHALL be tested separately on AZERTY, QWERTZ, Arabic, dead keys and IME. Typing SHALL never use the clipboard.
+Shortcuts and text SHALL be tested separately on AZERTY, QWERTZ, non-Latin layouts, dead keys and IME. Typing SHALL never use the clipboard.
 
 #### Scenario: Layout changes
 - **WHEN** characters cannot be entered under the new layout

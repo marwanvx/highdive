@@ -13,11 +13,11 @@ const COMMANDS: [&str; 6] = [
 
 #[test]
 fn english_commands() {
-    if !Recognizer::installed("en").unwrap() {
+    if !Recognizer::installed().unwrap() {
         eprintln!("skipping English replay: missing Moonshine library or model");
         return;
     }
-    let mut engine = Recognizer::load("en").unwrap();
+    let mut engine = Recognizer::load().unwrap();
     let mut errors = vec![];
     for (i, expected) in COMMANDS.iter().enumerate() {
         let file = format!("tests/fixtures/en{i}.wav");
@@ -34,7 +34,7 @@ fn english_commands() {
             .samples::<i16>()
             .map(|x| x.unwrap() as f32 / 32768.)
             .collect::<Vec<_>>();
-        let mut stream = engine.primary.begin().unwrap();
+        let mut stream = engine.engine.begin().unwrap();
         let mut chunks = audio.chunks(1600).peekable();
         let mut count = 0;
         while let Some(chunk) = chunks.next() {
@@ -95,7 +95,7 @@ fn mid_sentence_pause() {
 #[test]
 #[ignore = "requires Moonshine and real-time playback"]
 fn paced_commands() {
-    let mut engine = Recognizer::load("en").unwrap();
+    let mut engine = Recognizer::load().unwrap();
     for (i, expected) in COMMANDS.iter().enumerate() {
         let file = format!("tests/fixtures/en{i}.wav");
         let mut finals = 0;
@@ -186,89 +186,6 @@ fn paced_endpoint_excludes_silence_even_when_producer_is_late() {
     );
 }
 
-const ARABIC: [&str; 6] = [
-    "انزل لتحت",
-    "افتح يوتيوب",
-    "اقفل التاب ده",
-    "علي الصوت",
-    "ابحث عن حالة الطقس في القاهرة",
-    "اضغط على زر الإرسال",
-];
-
-#[test]
-fn bilingual_commands() {
-    if !Recognizer::installed("ar").unwrap() {
-        eprintln!("missing Arabic model or library");
-        return;
-    }
-    for language in ["ar", "auto"] {
-        if language == "auto" && !Recognizer::installed("en").unwrap() {
-            eprintln!("missing English model");
-            continue;
-        }
-        let mut engine = Recognizer::load(language).unwrap();
-        for (prefix, expected) in [("ar", ARABIC), ("en", COMMANDS)] {
-            if language == "ar" && prefix == "en" {
-                continue;
-            }
-            let mut score = 0;
-            for (i, want) in expected.iter().enumerate() {
-                let results = engine
-                    .transcribe(Path::new(&format!("tests/fixtures/{prefix}{i}.wav")))
-                    .unwrap();
-                assert_eq!(results.len(), 1, "{prefix}{i}");
-                eprintln!("{language}/{prefix}{i} {}", results[0].text);
-                assert!(results[0].confident, "{language}/{prefix}{i}");
-                let got = super::normalize(&results[0].text);
-                score += usize::from(got == *want);
-            }
-            eprintln!("{language}/{prefix} {score}/6");
-            assert_eq!(score, 6);
-        }
-    }
-}
-
-#[test]
-fn automatic_language_switches_only_on_clear_evidence() {
-    let secs = std::time::Duration::from_secs(2);
-    assert_eq!(
-        super::select_arabic("noise", "افتح يوتيوب", false, secs),
-        (true, false)
-    );
-    assert_eq!(
-        super::select_arabic("Scroll down", "شيء", true, secs),
-        (false, false)
-    );
-    assert!(Recognizer::load("fr").is_err());
-}
-
-/// No command verb in either transcript: the one the audio can really be wins, whatever came before.
-#[test]
-fn without_a_verb_the_plausible_transcript_wins_and_a_guess_from_the_last_one_is_flagged() {
-    let secs = std::time::Duration::from_secs(2);
-    let loop_ar = "ما ما ما ما ما";
-    let loop_en = "the the the the the";
-    // English after an Arabic utterance.
-    let weather = "What is the weather in Cairo today";
-    assert_eq!(
-        super::select_arabic(weather, loop_ar, true, secs),
-        (false, false)
-    );
-    assert_eq!(
-        super::select_arabic(loop_en, "ما هو الطقس اليوم", false, secs),
-        (true, false)
-    );
-    // Both fluent, or neither: only the last utterance is left to go on.
-    assert_eq!(
-        super::select_arabic(weather, "ما هو الطقس في القاهرة اليوم", true, secs),
-        (true, true)
-    );
-    assert_eq!(
-        super::select_arabic(loop_en, loop_ar, false, secs),
-        (false, true)
-    );
-}
-
 #[test]
 fn skips_late_or_expensive_partials_and_recovers() {
     use super::{FRAME_TIME as frame, update_due};
@@ -289,39 +206,33 @@ fn loaded_finals() {
     let test = std::thread::spawn(|| {
         let mut failures = vec![];
         let mut tested = 0;
-        for (lang, model, clip) in [
-            ("en", "tiny", 0),
-            ("ar", "tiny", 1),
-            ("en", "small", 0),
-            ("en", "medium", 0),
-            ("en", "whisper", 0),
-        ] {
+        for model in ["tiny", "small", "medium", "whisper"] {
             if model == "whisper" && std::env::var_os("HIGHDIVE_WHISPER_CLI").is_none()
-                || model != "whisper" && !Recognizer::available(lang == "ar", model).unwrap()
+                || model != "whisper" && !Recognizer::has_model(model).unwrap()
             {
-                eprintln!("missing {lang}/{model}");
+                eprintln!("missing {model}");
                 continue;
             }
-            let mut engine = Recognizer::with_model(lang, model).unwrap();
+            let mut engine = Recognizer::with_model(model).unwrap();
             tested += 1;
             for _ in 0..2 {
                 let mut count = 0;
-                let path = format!("tests/fixtures/{lang}{clip}.wav");
-                engine.replay(Path::new(&path), |r| {
-                    let elapsed = r.speech_end.elapsed();
-                    let excess = elapsed.saturating_sub(FRAME_TIME * PAUSE as u32 + r.latency);
-                    eprintln!(
-                        "{lang}/{model} total {elapsed:.2?} finish {:.2?} extra {excess:.2?} {}",
-                        r.latency, r.text
-                    );
-                    // Keep scheduler jitter separate from whole frames of backlog.
-                    if excess >= FRAME_TIME {
-                        failures.push(model);
-                    }
-                    count += 1;
-                    Ok(())
-                })
-                .unwrap();
+                engine
+                    .replay(Path::new("tests/fixtures/en0.wav"), |r| {
+                        let elapsed = r.speech_end.elapsed();
+                        let excess = elapsed.saturating_sub(FRAME_TIME * PAUSE as u32 + r.latency);
+                        eprintln!(
+                            "{model} total {elapsed:.2?} finish {:.2?} extra {excess:.2?} {}",
+                            r.latency, r.text
+                        );
+                        // Keep scheduler jitter separate from whole frames of backlog.
+                        if excess >= FRAME_TIME {
+                            failures.push(model);
+                        }
+                        count += 1;
+                        Ok(())
+                    })
+                    .unwrap();
                 assert_eq!(count, 1);
             }
         }
@@ -338,24 +249,6 @@ fn loaded_finals() {
         }
     });
     test.join().unwrap();
-}
-
-#[test]
-#[ignore = "requires Arabic Tiny and real-time playback"]
-fn paced_egyptian_commands() {
-    let mut engine = Recognizer::load("ar").unwrap();
-    for i in [0, 2] {
-        let path = format!("tests/fixtures/ar{i}.wav");
-        let mut finals = Vec::new();
-        engine
-            .replay(Path::new(&path), |r| {
-                eprintln!("ar{i} {:?} {:.2?}", r.text, r.speech_end.elapsed());
-                finals.push(super::normalize(&r.text));
-                Ok(())
-            })
-            .unwrap();
-        assert_eq!(finals, [ARABIC[i]]);
-    }
 }
 
 #[test]
@@ -380,10 +273,8 @@ fn overdue_audio_reaches_one_final_without_partial_work() {
         }
     }
     let mut engine = Recognizer {
-        primary: Box::new(Mock(0)),
+        engine: Box::new(Mock(0)),
         vad: None,
-        alternate: None,
-        prefer_arabic: false,
         decode_cost: Some(std::time::Duration::ZERO),
         partial: None,
     };
@@ -432,10 +323,8 @@ fn partial_text_reaches_the_listener_before_the_final() {
     }
     let log = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let mut engine = Recognizer {
-        primary: Box::new(Mock),
+        engine: Box::new(Mock),
         vad: None,
-        alternate: None,
-        prefer_arabic: false,
         decode_cost: None,
         partial: None,
     };
@@ -475,7 +364,7 @@ fn partial_text_reaches_the_listener_before_the_final() {
 #[test]
 #[ignore = "needs the Moonshine library and models; paced, so it takes a few seconds"]
 fn partials_vs_final() {
-    let mut engine = Recognizer::load("en")
+    let mut engine = Recognizer::load()
         .expect("the requested partial/final timing diagnostic needs an installed English model");
     let log = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let seen = log.clone();

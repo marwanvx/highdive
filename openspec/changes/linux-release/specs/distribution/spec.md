@@ -4,6 +4,8 @@
 
 Lets a Linux user install, set up and keep the assistant updated in a few clicks, with every download verified.
 
+These are packaged-release requirements, not source-install instructions. The implemented CLI model downloader resumes and verifies files; the signed installer, updater, packaged first run and release matrix are still open. See the [task ledger](../../tasks.md).
+
 ## ADDED Requirements
 
 ### Requirement: Verified install
@@ -14,7 +16,7 @@ Every release artifact SHALL be published with checksums and a signature, and th
 - **THEN** the install script stops and installs nothing
 
 ### Requirement: First-run setup
-On first start the assistant SHALL guide the user through microphone, screen access, language, local model recommendation with override and engine choice (the user's Codex recommended, or BYOK) with nothing shared by default, and SHALL run reflexes before any engine is set up.
+On first start the assistant SHALL guide the user through microphone, screen access, local model recommendation with override and engine choice (the user's Codex recommended, or BYOK) with nothing shared by default, and SHALL run reflexes before any engine is set up.
 
 #### Scenario: No key yet
 - **WHEN** the user skips engine setup without an account

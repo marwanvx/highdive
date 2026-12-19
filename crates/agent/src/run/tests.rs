@@ -131,7 +131,7 @@ fn ordinary_input_needs_no_approval_but_commits_do_and_a_refusal_stops_them() {
     assert!(events(&s).is_empty());
     assert_eq!(*s.approvals.lock().unwrap(), 2);
     // A password field is handed back to the user, never asked about.
-    *s.context.lock().unwrap() = context("password text", "كلمة المرور");
+    *s.context.lock().unwrap() = context("password text", "Secret");
     let r = run(&mut t, "type_text", r#"{"text":"secret"}"#);
     assert!(!r.ok && r.text.contains("for the user"), "{}", r.text);
     assert!(events(&s).is_empty());
@@ -140,7 +140,7 @@ fn ordinary_input_needs_no_approval_but_commits_do_and_a_refusal_stops_them() {
     // Approved, the same click goes through.
     let (mut t, s) = tools(true);
     run(&mut t, "screenshot", "{}");
-    *s.context.lock().unwrap() = context("push button", "إرسال");
+    *s.context.lock().unwrap() = context("push button", "送信");
     assert!(run(&mut t, "click", r#"{"at":{"x":1,"y":1}}"#).ok);
     assert_eq!(
         *s.approvals.lock().unwrap(),
@@ -506,7 +506,7 @@ fn named(role: &'static str, name: &str, x: i32) -> Element {
 
 #[test]
 fn clicking_a_send_element_asks_and_other_elements_do_not() {
-    for send in ["Send", "إرسال", "ارسال الرسالة"] {
+    for send in ["Send", "Send message", "送信"] {
         let (mut t, s) = tools(false);
         offer(
             &s,
@@ -548,7 +548,7 @@ fn typing_into_a_password_or_card_field_is_handed_back() {
     for (role, name) in [
         ("password text", "Secret"),
         ("textbox", "Password"),
-        ("textbox", "كلمة المرور"),
+        ("textbox", "暗証番号"),
         ("textbox", "Card number"),
     ] {
         let (mut t, s) = tools(true);
@@ -1380,8 +1380,8 @@ fn ocr_reads_only_missing_values_and_checks_typing() {
     s.readings
         .lock()
         .unwrap()
-        .extend(["مرحبا".into(), "before".into(), "hello world".into()]);
-    assert!(run(&mut t, "read_text", region).text.contains("مرحبا"));
+        .extend(["Café".into(), "before".into(), "hello world".into()]);
+    assert!(run(&mut t, "read_text", region).text.contains("Café"));
     let typed = run(&mut t, "type_text", r#"{"text":"hello world"}"#);
     assert!(
         typed.ok && typed.text.contains("holds the text"),

@@ -32,10 +32,8 @@ impl Utterance for FakeStream {
 fn fake() -> (Recognizer, Arc<AtomicUsize>) {
     let finished = Arc::new(AtomicUsize::new(0));
     let engine = Recognizer {
-        primary: Box::new(Fake(finished.clone())),
+        engine: Box::new(Fake(finished.clone())),
         vad: None,
-        alternate: None,
-        prefer_arabic: false,
         decode_cost: None,
         partial: None,
     };
@@ -342,19 +340,13 @@ fn overflow_spoils_one_command_and_listening_goes_on() {
     assert_eq!(finished.load(Ordering::SeqCst), 1);
 }
 
-const CLIPS: [&[u8]; 12] = [
+const CLIPS: [&[u8]; 6] = [
     include_bytes!("../tests/fixtures/en0.wav"),
     include_bytes!("../tests/fixtures/en1.wav"),
     include_bytes!("../tests/fixtures/en2.wav"),
     include_bytes!("../tests/fixtures/en3.wav"),
     include_bytes!("../tests/fixtures/en4.wav"),
     include_bytes!("../tests/fixtures/en5.wav"),
-    include_bytes!("../tests/fixtures/ar0.wav"),
-    include_bytes!("../tests/fixtures/ar1.wav"),
-    include_bytes!("../tests/fixtures/ar2.wav"),
-    include_bytes!("../tests/fixtures/ar3.wav"),
-    include_bytes!("../tests/fixtures/ar4.wav"),
-    include_bytes!("../tests/fixtures/ar5.wav"),
 ];
 
 fn with_vad(engine: &mut Recognizer) -> Arc<std::sync::Mutex<Vec<Event>>> {

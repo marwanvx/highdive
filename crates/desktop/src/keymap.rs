@@ -1,5 +1,5 @@
 //! Exact text and shortcuts from an XKB keymap. Each character is resolved at dispatch to the
-//! physical keys, modifiers and layout group that produce it, so AZERTY, QWERTZ, Arabic and dead
+//! physical keys, modifiers and layout group that produce it, so AZERTY, QWERTZ, alternate groups and dead
 //! keys type what was meant. Characters the keymap cannot produce are an error, never a guess.
 use std::{
     collections::HashMap,
@@ -428,7 +428,7 @@ impl Keymap {
     }
 
     /// Evdev codes for a shortcut by the character on its key, so Ctrl+Z is whichever key types z.
-    /// A character only on another layout group (Arabic active, Ctrl+C) uses that group's key.
+    /// A character only on another layout group (a non-Latin layout active, Ctrl+C) uses that group's key.
     pub fn shortcut(&self, mods: &[Modifier], key: char, active: Active) -> io::Result<Vec<u32>> {
         let ix = self.index(active.locked);
         let key = key.to_lowercase().next().unwrap_or(key);
@@ -491,7 +491,7 @@ impl Drop for Keymap {
 mod tests {
     use super::*;
 
-    const ARABIC: &str = "مرحبا بالعالم";
+    const GREEK: &str = "γεια σου";
     const A: Active = Active {
         group: 0,
         locked: 0,
@@ -604,9 +604,9 @@ mod tests {
     }
 
     #[test]
-    fn arabic_sentence_is_exact() {
-        types("ara", "", ARABIC);
-        types("ara", "", "كيف حالك 123");
+    fn non_latin_sentence_is_exact() {
+        types("gr", "", GREEK);
+        types("gr", "", "δοκιμη 123");
     }
 
     #[test]
@@ -617,20 +617,20 @@ mod tests {
 
     #[test]
     fn layout_switch_locks_the_needed_group_and_restores_the_users() {
-        let k = map("us,ara", "");
-        let text = format!("ok {ARABIC}");
+        let k = map("us,gr", "");
+        let text = format!("ok {GREEK}");
         let steps = k.plan(&text, A).unwrap();
         assert!(steps.contains(&Step::Group(1)));
         assert_eq!(steps.last(), Some(&Step::Group(0)));
         assert_eq!(replay(&k, &steps, 0, 0), text);
-        // The user switched to Arabic: Latin text must follow, then give Arabic back.
-        let on_arabic = Active { group: 1, ..A };
-        let steps = k.plan("abc", on_arabic).unwrap();
+        // Switch for Latin text, then give the user their original group back.
+        let on_second_group = Active { group: 1, ..A };
+        let steps = k.plan("abc", on_second_group).unwrap();
         assert_eq!(replay(&k, &steps, 1, 0), "abc");
         assert_eq!(steps.last(), Some(&Step::Group(1)));
-        // Ctrl+C with Arabic active presses the Latin layout's C key.
+        // Ctrl+C with the other group active presses the Latin layout's C key.
         assert_eq!(
-            k.shortcut(&[Modifier::Ctrl], 'c', on_arabic).unwrap(),
+            k.shortcut(&[Modifier::Ctrl], 'c', on_second_group).unwrap(),
             [29, 46]
         );
         // A backend that cannot switch groups refuses instead of typing the wrong layout.
@@ -639,7 +639,7 @@ mod tests {
             ..A
         };
         assert_eq!(
-            k.plan(ARABIC, fixed).unwrap_err().kind(),
+            k.plan(GREEK, fixed).unwrap_err().kind(),
             io::ErrorKind::Unsupported
         );
     }

@@ -6,7 +6,6 @@ import QtQuick
 Item {
     id: pill
     property string phase: "Idle"
-    property bool rtl: false
     property real unit: 1
     property bool reduced: false
     property bool contrast: false
@@ -67,8 +66,6 @@ Item {
                                             open || typing ? sheetWidth : 0))
     width: wanted
     height: headHeight + separation + (open ? Math.round(body.implicitHeight + 22 * unit) : 0)
-    LayoutMirroring.enabled: rtl
-    LayoutMirroring.childrenInherit: true
 
     Behavior on width {
         enabled: !pill.reduced

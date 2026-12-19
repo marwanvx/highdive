@@ -374,8 +374,8 @@ fn lost<T>(result: Result<T>, incomplete: &mut bool) -> Option<T> {
         .ok()
 }
 
-fn feed(streams: &mut [Box<dyn Utterance + '_>], frame: &Frame, incomplete: &mut bool) {
-    for s in streams {
+fn feed(stream: &mut Option<Box<dyn Utterance + '_>>, frame: &Frame, incomplete: &mut bool) {
+    if let Some(s) = stream {
         lost(s.feed(frame), incomplete);
     }
 }
@@ -389,82 +389,21 @@ fn update_due(count: usize, quiet: usize, lag: Duration, cost: Duration) -> bool
 
 type Partial = Box<dyn FnMut(&str, Instant) + Send>;
 
+const DEFAULT_MODEL: &str = "medium";
+
+fn moonshine_model(default: &str) -> Result<String> {
+    match std::env::var("HIGHDIVE_MOONSHINE_EN") {
+        Ok(name) => Ok(name),
+        Err(std::env::VarError::NotPresent) => Ok(default.to_owned()),
+        Err(std::env::VarError::NotUnicode(_)) => Err("invalid English model name".into()),
+    }
+}
+
 pub struct Recognizer {
-    primary: Box<dyn Engine>,
+    engine: Box<dyn Engine>,
     vad: Option<Box<dyn FnMut(Event) + Send>>,
-    alternate: Option<Moonshine>,
-    prefer_arabic: bool,
     decode_cost: Option<Duration>,
     partial: Option<Partial>,
-}
-
-fn normalize(text: &str) -> String {
-    text.to_lowercase().replace(
-        |c: char| c.is_ascii_punctuation() || ('\u{64b}'..='\u{652}').contains(&c),
-        "",
-    )
-}
-
-/// Whether the Arabic transcript is the one to use, and whether that rests on the last utterance alone.
-fn select_arabic(en: &str, ar: &str, previous: bool, voiced: Duration) -> (bool, bool) {
-    let first = |text: &str| {
-        normalize(text)
-            .split_whitespace()
-            .next()
-            .unwrap_or_default()
-            .to_owned()
-    };
-    let english = matches!(
-        first(en).as_str(),
-        "open"
-            | "close"
-            | "scroll"
-            | "go"
-            | "click"
-            | "search"
-            | "turn"
-            | "stop"
-            | "send"
-            | "type"
-            | "show"
-            | "play"
-            | "switch"
-    );
-    let arabic = matches!(
-        first(ar).as_str(),
-        "افتح"
-            | "اقفل"
-            | "أغلق"
-            | "انزل"
-            | "اطلع"
-            | "اضغط"
-            | "ابحث"
-            | "علي"
-            | "ارفع"
-            | "اكتب"
-            | "شغل"
-            | "أرسل"
-            | "مرر"
-    );
-    if en.is_empty() || ar.is_empty() {
-        return (en.is_empty(), false);
-    }
-    if arabic != english {
-        return (arabic, false);
-    }
-    if arabic {
-        // A verb in both (English heard as Arabic letters): the language of the last utterance holds.
-        return (previous, false);
-    }
-    // No verb in either: the transcript this audio could really have produced wins.
-    match (
-        confidence::plausible(en, voiced),
-        confidence::plausible(ar, voiced),
-    ) {
-        (true, false) => (false, false),
-        (false, true) => (true, false),
-        _ => (previous, true),
-    }
 }
 
 impl Recognizer {
@@ -474,48 +413,28 @@ impl Recognizer {
         self.vad = Some(Box::new(hook));
     }
 
-    pub fn load(language: &str) -> Result<Self> {
-        Self::configured(language, "medium")
+    pub fn load() -> Result<Self> {
+        Self::configured(DEFAULT_MODEL)
     }
 
-    pub fn configured(language: &str, model: &str) -> Result<Self> {
-        let name = std::env::var_os("HIGHDIVE_MOONSHINE_EN");
-        let name = name
-            .as_deref()
-            .map(|n| n.to_str().ok_or("invalid English model name"))
-            .transpose()?
-            .unwrap_or(model);
-        Self::with_model(language, if model == "whisper" { "whisper" } else { name })
+    pub fn configured(model: &str) -> Result<Self> {
+        if model == "whisper" {
+            return Self::with_model(model);
+        }
+        Self::with_model(&moonshine_model(model)?)
     }
 
     /// Load exactly `name` ("tiny", "small", "medium" or "whisper"), ignoring the
     /// `HIGHDIVE_MOONSHINE_EN` override. Benchmarks must not measure a different model.
-    pub fn with_model(language: &str, name: &str) -> Result<Self> {
-        if !matches!(language, "ar" | "en" | "auto") {
-            return Err("language must be en, ar or auto".into());
-        }
-        if name == "whisper" {
-            return Ok(Self {
-                primary: Box::new(whisper::Whisper::load(language)?),
-                vad: None,
-                alternate: None,
-                prefer_arabic: false,
-                decode_cost: None,
-                partial: None,
-            });
-        }
-        let arabic = language == "ar" || (language == "auto" && !Self::available(false, name)?);
-        let primary = Box::new(Moonshine::load(arabic, name)?);
-        let alternate = if language == "auto" && !arabic && Self::available(true, name)? {
-            Some(Moonshine::load(true, name)?)
+    pub fn with_model(name: &str) -> Result<Self> {
+        let engine: Box<dyn Engine> = if name == "whisper" {
+            Box::new(whisper::Whisper::load()?)
         } else {
-            None
+            Box::new(Moonshine::load(name)?)
         };
         Ok(Self {
-            primary,
+            engine,
             vad: None,
-            alternate,
-            prefer_arabic: arabic,
             decode_cost: None,
             partial: None,
         })
@@ -564,12 +483,8 @@ impl Recognizer {
             let mut timed_out = false;
             let mut voiced = FRAME_TIME * u32::from(first.voiced);
             // An engine that fails spoils this utterance only: it ends as lost audio and listening goes on.
-            let mut streams = Vec::new();
-            streams.extend(lost(self.primary.begin(), &mut incomplete));
-            if let Some(alternate) = self.alternate.as_mut() {
-                streams.extend(lost(Engine::begin(alternate), &mut incomplete));
-            }
-            feed(&mut streams, &first.frame, &mut incomplete);
+            let mut stream = lost(self.engine.begin(), &mut incomplete);
+            feed(&mut stream, &first.frame, &mut incomplete);
             let mut count = 1usize;
             loop {
                 match packets.next() {
@@ -589,14 +504,14 @@ impl Recognizer {
                         if quiet == PAUSE {
                             timed_out = talk_timed_out;
                             if !incomplete {
-                                feed(&mut streams, &frame, &mut incomplete);
+                                feed(&mut stream, &frame, &mut incomplete);
                             }
                             break;
                         }
                         if incomplete {
                             continue;
                         }
-                        feed(&mut streams, &frame, &mut incomplete);
+                        feed(&mut stream, &frame, &mut incomplete);
                         count += 1;
                         // Compare against this frame's deadline, not the last voiced frame.
                         let lag = if paced {
@@ -606,14 +521,13 @@ impl Recognizer {
                         };
                         if !incomplete && update_due(count, quiet, lag, cost) {
                             let started = Instant::now();
-                            let mut heard = Vec::new();
-                            for s in &mut streams {
-                                heard.extend(lost(s.update(), &mut incomplete));
-                            }
-                            if let Some(partial) = &mut self.partial {
-                                for text in heard.iter().filter(|t| !t.is_empty()) {
-                                    partial(text, speech_end);
-                                }
+                            let heard = stream
+                                .as_mut()
+                                .and_then(|s| lost(s.update(), &mut incomplete));
+                            if let (Some(partial), Some(text)) =
+                                (&mut self.partial, heard.filter(|t| !t.is_empty()))
+                            {
+                                partial(&text, speech_end);
                             }
                             if paced {
                                 peak = peak.max(started.elapsed());
@@ -627,12 +541,11 @@ impl Recognizer {
                 hook(Event::EndOfSpeech);
             }
             let start = Instant::now();
-            let mut texts = Vec::new();
-            if !incomplete {
-                for s in streams {
-                    texts.extend(lost(s.finish(), &mut incomplete));
-                }
-            }
+            let text = if incomplete {
+                None
+            } else {
+                stream.and_then(|s| lost(s.finish(), &mut incomplete))
+            };
             if incomplete {
                 // Nothing transcribed from a damaged utterance may leave this thread.
                 emit(Final {
@@ -645,25 +558,13 @@ impl Recognizer {
                 })?;
                 continue;
             }
-            let mut texts = texts.into_iter();
-            let mut text = texts.next().unwrap_or_default();
-            let mut confident = true;
-            if let Some(ar) = texts.next() {
-                let (arabic, by_previous) = select_arabic(&text, &ar, self.prefer_arabic, voiced);
-                self.prefer_arabic = arabic;
-                // A pick that rests on the last utterance alone is a guess: show it, do not act on it.
-                confident = !by_previous;
-                if arabic {
-                    text = ar;
-                }
-            }
             if paced {
                 self.decode_cost = Some(peak.max(start.elapsed()));
             }
-            if !text.is_empty() {
+            if let Some(text) = text.filter(|t| !t.is_empty()) {
                 emit(Final {
                     speech_end,
-                    confident: confident && confidence::plausible(&text, voiced),
+                    confident: confidence::plausible(&text, voiced),
                     text,
                     incomplete: false,
                     talk_timed_out: false,
@@ -714,19 +615,14 @@ impl Recognizer {
         )
     }
 
-    pub fn installed(language: &str) -> Result<bool> {
-        let name = std::env::var("HIGHDIVE_MOONSHINE_EN").unwrap_or_else(|_| "medium".into());
-        Self::available(language == "ar", &name)
+    pub fn installed() -> Result<bool> {
+        Self::has_model(&moonshine_model(DEFAULT_MODEL)?)
     }
 
-    /// Whether the library and files of English model `name` (or Arabic) are installed.
-    pub fn has_model(arabic: bool, name: &str) -> Result<bool> {
-        Self::available(arabic, name)
-    }
-
-    fn available(arabic: bool, name: &str) -> Result<bool> {
-        let (library, model, _) = moonshine::paths(arabic, name)?;
-        Ok(models::file_size(&library)? > 0 && models::moonshine_ready(&model, arabic, name)?)
+    /// Whether the Moonshine library and files for this model are installed.
+    pub fn has_model(name: &str) -> Result<bool> {
+        let (library, model, _) = moonshine::paths(name)?;
+        Ok(models::file_size(&library)? > 0 && models::moonshine_ready(&model, name)?)
     }
 }
 
@@ -853,10 +749,8 @@ mod tests {
         let clip = &include_bytes!("../tests/fixtures/en0.wav")[..];
         for stage in ["begin", "feed", "update", "finish"] {
             let mut engine = Recognizer {
-                primary: Box::new(Flaky { stage, began: 0 }),
+                engine: Box::new(Flaky { stage, began: 0 }),
                 vad: None,
-                alternate: None,
-                prefer_arabic: false,
                 decode_cost: None,
                 partial: None,
             };

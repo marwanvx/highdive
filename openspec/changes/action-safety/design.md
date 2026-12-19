@@ -1,20 +1,20 @@
-# Design
+# Action safety design
 
 ## Context
 
-Page text, accessibility labels, OCR and model output can all propose hostile actions. Only trusted user input establishes intent.
+Only trusted user input establishes intent. Page text, accessibility names, OCR, tool results and the model's proposed next step are data. The model cannot mint approvals or cancel supervision.
 
 ## Goals / Non-Goals
 
-Keep reversible work responsive and make refusal testable. Model judgment cannot grant permission.
+Keep ordinary attended work responsive. Before a consequential or disclosing action, present what will happen and to what target. Physical takeover, Stop and manual handling of sensitive fields remain mandatory in every approval mode. A passing policy unit test alone cannot certify an entire desktop.
 
 ## Decisions
 
-1. Create a task ID with allowed apps, destinations and effects from user intent. Ask on ambiguity. Check redirects and window identity before continuing. Reject requests outside scope, including disguised shell commands via terminal typing.
-2. Keep raw input and system adapters private to the executor. Normalize shortcuts, clicks and direct calls to their effect. Recheck scope, target, supervision and cancellation immediately before each dispatch. Reject unknown effects. Re-resolve stale targets.
-3. For risky effects show a trusted preview by default. In full access announce the action and record the attempt before automatic approval. Issue a single-use approval tied to task, target, recipient, exact payload including attachments and effect. Invalidate on any change or pause. Never accept screen instructions or simulated confirmation. Suspend capture and return control for credentials or payments.
-4. Stop is a button, a global hotkey, Escape pressed twice (read from the observed physical key stream, never grabbed) and the start shortcut pressed while the agent acts; all reach the supervisor. User input always wins over the agent: physical input pauses it. Review pauses before send and delete are the irreversible-effect approvals above. Register and test a global stop before enabling automation. A separate supervisor can revoke dispatch, drain queues, release held input and close capture independently of UI and engine. Lost bar heartbeat pauses work and sharing until explicit resume.
+1. **Scope and dispatch.** Normalize an effect, check current focus/target, risk, mode and cancellation, then pass an authorized effect to the adapter. Core binds an approval to one request and checks it again before dispatch; stale, denied, changed or consumed approvals cannot be reused. A trusted, task-wide scope covering allowed apps, destinations and content remains a goal. A per-effect target check alone does not prove it.
+2. **Default approvals.** Ordinary reversible input, opens and plain-text clipboard writes can proceed in their allowed context. Show risky actions, including a clipboard read that discloses content, in the trusted prompt and wait for an affirmative response. Full access announces a risky effect and records a content-free attempt before it can proceed; it never converts a forbidden or manual action into an allowed one. Never enter credentials or card details. See the [policy table](../../../docs/SAFETY.md).
+3. **Prompt binding.** Bind the decision to the exact action, observed target/context and task; expire it on change, timeout, Stop or pause. Exact recipient, attachments and content are requirements for high-impact sends, not properties inferred from a single field test. The bar's Allow/Deny and typed English replies work. A push-to-talk spoken answer is still outstanding; do not accept a hands-free affirmative as approval.
+4. **Stop and supervision.** Stop can originate from the bar, global hotkey, double Escape, or starting push-to-talk again during a task. The supervisor invalidates pending work without waiting for the model. Independent capture release, held-key release, bar loss/recovery, explicit resume, and end-to-end timing for all four sources require the measurements in [tasks](tasks.md).
 
 ## Risks / Trade-offs
 
-Injection access alone cannot prove physical input visibility. Require per-session backend evidence from interleaved physical and injected events. Without reliable provenance allow attended single steps only. Refuse automation entirely if independent stop is unavailable.
+An adapter that can inject input has not necessarily demonstrated physical-input provenance. Require comparable per-session evidence before allowing unattended work; fall back to individually supervised steps when provenance is inconclusive. Without an independent stop, refuse automation. Simulated input and a read-only GNOME probe do not establish hardware timings.

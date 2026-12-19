@@ -9,11 +9,10 @@ use std::{
 pub(super) struct Whisper {
     cli: PathBuf,
     model: PathBuf,
-    language: String,
 }
 
 impl Whisper {
-    pub fn load(language: &str) -> Result<Self> {
+    pub fn load() -> Result<Self> {
         let path = |key: &str| -> Result<PathBuf> {
             env::var_os(key)
                 .map(PathBuf::from)
@@ -23,7 +22,6 @@ impl Whisper {
         Ok(Self {
             cli: path("HIGHDIVE_WHISPER_CLI")?,
             model: path("HIGHDIVE_WHISPER_MODEL")?,
-            language: language.into(),
         })
     }
 }
@@ -73,10 +71,9 @@ impl Utterance for Recording<'_> {
         let mut child = Command::new(&self.engine.cli)
             .arg("-m")
             .arg(&self.engine.model)
-            .arg("-l")
-            .arg(&self.engine.language)
             .args([
-                "-t", "1", "-bs", "1", "-bo", "1", "-np", "-nt", "-otxt", "-of", "-", "-f", "-",
+                "-l", "en", "-t", "1", "-bs", "1", "-bo", "1", "-np", "-nt", "-otxt", "-of", "-",
+                "-f", "-",
             ])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -94,4 +91,32 @@ impl Utterance for Recording<'_> {
         }
         Ok(String::from_utf8_lossy(&result.stdout).trim().to_owned())
     }
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn whisper_receives_an_english_request_and_preserves_unicode_in_the_transcript() {
+    use std::{fs, os::unix::fs::PermissionsExt};
+
+    let dir = tempfile::tempdir().unwrap();
+    let cli = dir.path().join("whisper-cli");
+    fs::write(
+        &cli,
+        r#"#!/bin/sh
+while [ "$#" -gt 0 ] && [ "$1" != -l ]; do shift; done
+[ "$1" = -l ] && [ "$2" = en ] || exit 1
+[ "$(head -c 4)" = RIFF ] || exit 1
+cat >/dev/null
+printf '%s\n' 'Open Café Studio'
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&cli, fs::Permissions::from_mode(0o700)).unwrap();
+    let mut whisper = Whisper {
+        cli,
+        model: dir.path().join("test-model"),
+    };
+    let mut stream = whisper.begin().unwrap();
+    stream.feed(&[0.0; 256]).unwrap();
+    assert_eq!(stream.finish().unwrap(), "Open Café Studio");
 }
