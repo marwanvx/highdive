@@ -127,6 +127,14 @@ impl Config {
         }
     }
 
+    fn codex_consent(self) -> Option<crate::engine::codex::Consent> {
+        (self.engine == "codex" && self.codex_consent).then(|| {
+            let path = Some(PathBuf::from(self.codex_path)).filter(|p| !p.as_os_str().is_empty());
+            let model = Some(self.model).filter(|m| !m.trim().is_empty());
+            crate::engine::codex::Consent::granted(path, model)
+        })
+    }
+
     fn parse(text: &str) -> io::Result<Self> {
         let config: Self = toml::from_str(text).map_err(io::Error::other)?;
         if !matches!(config.language.as_str(), "en" | "ar" | "auto") {
@@ -184,14 +192,9 @@ impl Config {
     }
 }
 
-/// Some only after the user set `codex_consent = true`; nothing is sent to Codex before that.
+/// Some only when Codex is selected and the user agreed to share with it.
 pub fn codex_consent() -> io::Result<Option<crate::engine::codex::Consent>> {
-    let c = load()?;
-    Ok(c.codex_consent.then(|| {
-        let path = Some(PathBuf::from(c.codex_path)).filter(|p| !p.as_os_str().is_empty());
-        let model = Some(c.model).filter(|m| !m.trim().is_empty());
-        crate::engine::codex::Consent::granted(path, model)
-    }))
+    Ok(load()?.codex_consent())
 }
 
 /// The daily spend cap in US cents; 0 allows no paid request.
@@ -590,6 +593,30 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         assert!(!load_from(home.path()).unwrap().codex_consent);
         assert!(Config::parse("codex_consent = true").unwrap().codex_consent);
+    }
+
+    #[test]
+    fn codex_session_identity_tracks_model_and_executable_but_not_speed() {
+        let identity = |extra: &str| {
+            Config::parse(&format!("codex_consent = true\n{extra}"))
+                .unwrap()
+                .codex_consent()
+        };
+        let original = identity("model = 'first'\ncodex_path = '/opt/one/codex'");
+        assert!(original.is_some());
+        assert_eq!(
+            original,
+            identity("model = 'first'\ncodex_path = '/opt/one/codex'\nspeed = 'smarter'")
+        );
+        assert_ne!(
+            original,
+            identity("model = 'second'\ncodex_path = '/opt/one/codex'")
+        );
+        assert_ne!(
+            original,
+            identity("model = 'first'\ncodex_path = '/opt/two/codex'")
+        );
+        assert_eq!(identity("engine = 'compatible'"), None);
     }
 
     #[test]

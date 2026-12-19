@@ -25,6 +25,7 @@ use tokio::process::{ChildStdin, ChildStdout};
 /// Codex, the registry and one desktop.
 pub struct CodexSession<D> {
     codex: Codex<ChildStdout, ChildStdin>,
+    consent: Consent,
     host: Host<D>,
     spend: Option<Spend>,
 }
@@ -55,7 +56,7 @@ impl<D: Desktop> Session for CodexSession<D> {
     }
 
     fn current(&self) -> bool {
-        codex_allowed().is_ok()
+        highdive_core::codex_consent().is_ok_and(|current| current.as_ref() == Some(&self.consent))
     }
 
     async fn interrupted(&mut self) {
@@ -311,16 +312,26 @@ async fn start(link: Link) -> Result<Live, String> {
     let spend = Spend::from_config()
         .inspect_err(|e| eprintln!("highdive: usage is not counted: {e}"))
         .ok();
-    let codex = Codex::spawn(consent, &tool_specs(), INSTRUCTIONS)
+    let codex = Codex::spawn(&consent, &tool_specs(), INSTRUCTIONS)
         .await
         .map_err(|e| e.to_string())?;
     if wayland() {
         let host = Host::new(link.tools(portal(&link).await?));
-        return Ok(Live::Portal(Box::new(CodexSession { codex, host, spend })));
+        return Ok(Live::Portal(Box::new(CodexSession {
+            codex,
+            consent,
+            host,
+            spend,
+        })));
     }
     let desktop = x11(&link)?;
     let host = Host::new(link.tools(desktop));
-    Ok(Live::X11(Box::new(CodexSession { codex, host, spend })))
+    Ok(Live::X11(Box::new(CodexSession {
+        codex,
+        consent,
+        host,
+        spend,
+    })))
 }
 
 /// Double Escape stops the agent on X11, where the session shows physical keys (Wayland: see `start`).

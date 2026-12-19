@@ -14,6 +14,7 @@ use tokio::{
 };
 
 /// Proof that the user agreed to route requests through their Codex (`codex_consent` in config).
+#[derive(Debug, PartialEq, Eq)]
 pub struct Consent {
     codex_path: Option<PathBuf>,
     /// The model the user picked; Codex's own choice when it is empty or no longer offered.
@@ -133,11 +134,11 @@ pub struct Codex<R, W> {
 
 impl Codex<ChildStdout, ChildStdin> {
     pub async fn spawn(
-        consent: Consent,
+        consent: &Consent,
         tools: &[ToolSpec],
         instructions: &str,
     ) -> Result<Self, EngineError> {
-        let codex = Self::launch(&consent).await?;
+        let codex = Self::launch(consent).await?;
         codex
             .start(tools, instructions, consent.model.as_deref())
             .await
