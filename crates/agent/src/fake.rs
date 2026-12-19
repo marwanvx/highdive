@@ -74,6 +74,8 @@ pub(crate) struct Shared {
     pub field: Arc<Mutex<Option<String>>>,
     /// Positions of typed characters the field loses.
     pub lose: Arc<Mutex<Vec<usize>>>,
+    /// The app receives text, but the adapter cannot acknowledge it to the caller.
+    pub lose_text_ack: Arc<Mutex<bool>>,
     /// The accessibility text under any point, and the last point asked about.
     pub under: Arc<Mutex<Option<String>>>,
     pub asked: Arc<Mutex<Option<(f64, f64)>>>,
@@ -295,8 +297,15 @@ impl Desktop for Fake {
             let mut screen = self.shared.screen.lock().unwrap();
             *screen = screen.wrapping_add(1);
         }
+        let text = matches!(event, InputEvent::Text(_));
         self.shared.events.lock().unwrap().push(event);
         self.shared.dispatched.notify_one();
+        if text && *self.shared.lose_text_ack.lock().unwrap() {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "scripted input acknowledgement lost",
+            ));
+        }
         Ok(())
     }
 }

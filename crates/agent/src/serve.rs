@@ -18,7 +18,7 @@ use std::{
     pin::Pin,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::Duration,
 };
@@ -90,6 +90,8 @@ struct Active {
 #[derive(Clone)]
 pub struct Link {
     active: Arc<Mutex<Option<Active>>>,
+    /// Reset by the serial worker per job. Only its tools can mark adapter entry.
+    text_attempted: Arc<AtomicBool>,
     /// The daemon's own, so a stop from the socket reaches the tools without this thread.
     pub(crate) supervisor: Supervisor,
     wait: Duration,
@@ -101,6 +103,7 @@ impl Link {
     pub fn new(supervisor: Supervisor) -> Self {
         Self {
             active: Arc::default(),
+            text_attempted: Arc::default(),
             supervisor,
             wait: APPROVAL_WAIT,
             prompts: Arc::default(),
@@ -125,6 +128,21 @@ impl Link {
         if let Some(active) = &*self.active.lock().unwrap() {
             let _ = active.events.send(event);
         }
+    }
+
+    fn finish(&self, outcome: io::Result<Outcome>) -> Ended {
+        *self.active.lock().unwrap() = None;
+        let text_attempted = self.text_attempted.swap(false, Ordering::Relaxed);
+        let mut end = describe(outcome);
+        if end.kind == EndKind::Failed && text_attempted {
+            // Put the warning first so a long error doesn't hide it in the bar.
+            end.text = format!(
+                "Some text may already have been entered. Check the app before retrying. {}",
+                end.text
+            );
+        }
+        end.text = clip(&end.text);
+        end
     }
 
     /// Waits for the client's answer without holding the runtime, so a stop (or the Escape watcher)
@@ -166,8 +184,10 @@ impl Link {
         let (approve, observe) = (self.clone(), self.clone());
         let progress = self.clone();
         let announce = self.clone();
+        let attempted = self.text_attempted.clone();
         Tools::new(desktop, move |preview| approve.approve(preview))
             .with_progress(move |phase| progress.event(TaskEvent::Progress { phase }))
+            .with_text_dispatch(move || attempted.store(true, Ordering::Relaxed))
             .with_marker()
             .with_supervisor(self.supervisor.clone())
             .with_announcement(move |preview| {
@@ -413,6 +433,7 @@ async fn serve_with_startup_sharing<S, F>(
             let _ = events.send(TaskEvent::End(ended(EndKind::Stopped, "Stopped", false)));
             continue;
         }
+        link.text_attempted.store(false, Ordering::Relaxed);
         *link.active.lock().unwrap() = Some(Active {
             events: events.clone(),
             answers: Arc::new(AsyncMutex::new(answers)),
@@ -472,10 +493,7 @@ async fn serve_with_startup_sharing<S, F>(
         if outcome.is_err() || discard {
             session = None;
         }
-        *link.active.lock().unwrap() = None;
-        let mut end = describe(outcome);
-        end.text = clip(&end.text);
-        let _ = events.send(TaskEvent::End(end));
+        let _ = events.send(TaskEvent::End(link.finish(outcome)));
     }
 }
 

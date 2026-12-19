@@ -965,3 +965,263 @@ async fn full_access_announces_send_records_the_attempt_and_obeys_stop() {
         );
     }
 }
+
+mod interrupted_text {
+    use super::*;
+    use crate::engine::Chunk;
+    use tokio::sync::{Notify, mpsc};
+    use tokio::time::timeout;
+
+    const NOTE: &str = "Café";
+    const LOST_TURN: &str = "scripted provider disconnected";
+    const WARNING: &str = "Some text may already have been entered. Check the app before retrying.";
+
+    #[derive(Default)]
+    struct Peer {
+        reports: Notify,
+        calls: AtomicUsize,
+    }
+
+    struct NoteEngine(Arc<Peer>);
+
+    async fn emit(sender: &mpsc::Sender<Chunk>, index: usize, name: &str, args: &str) {
+        sender
+            .send(Chunk::Start {
+                index,
+                id: format!("note-{index}"),
+                name: name.into(),
+            })
+            .await
+            .unwrap();
+        sender
+            .send(Chunk::Args {
+                index,
+                fragment: args.into(),
+            })
+            .await
+            .unwrap();
+    }
+
+    impl Engine for NoteEngine {
+        async fn turn(&mut self, _: &'static [ToolSpec], _: Input) -> io::Result<Vec<RawCall>> {
+            unreachable!("this peer models a streamed turn")
+        }
+
+        async fn stream(
+            &mut self,
+            _: &'static [ToolSpec],
+            input: Input,
+            sender: mpsc::Sender<Chunk>,
+        ) -> io::Result<()> {
+            self.0.calls.fetch_add(1, Ordering::Relaxed);
+            let Input::Request(scenario) = input else {
+                panic!("unexpected extra provider call")
+            };
+            match scenario.as_str() {
+                "partial" => emit(&sender, 0, "type_text", r#"{"text":"Café"#).await,
+                "observe" => {
+                    emit(&sender, 0, "list_windows", "{}").await;
+                    self.0.reports.notified().await;
+                }
+                _ => {
+                    emit(&sender, 0, "type_text", r#"{"text":"Café"}"#).await;
+                    if scenario == "success" {
+                        emit(&sender, 1, "done", r#"{"summary":"noted","success":true}"#).await;
+                        return Ok(());
+                    }
+                    if scenario == "stop" {
+                        // The peer has only begun its next call; it must never reach the desktop.
+                        emit(&sender, 1, "type_text", r#"{"text":"Not entered"#).await;
+                    }
+                    self.0.reports.notified().await;
+                    if scenario == "stop" {
+                        std::future::pending::<()>().await;
+                    }
+                }
+            }
+            Err(io::Error::new(io::ErrorKind::UnexpectedEof, LOST_TURN))
+        }
+    }
+
+    fn check(end: &Ended, kind: EndKind, attempted: bool) {
+        assert_eq!(end.kind, kind);
+        assert_eq!(end.text.starts_with(WARNING), attempted, "{}", end.text);
+        assert_eq!(end.success, kind == EndKind::Done);
+        assert!(
+            !end.text.contains(NOTE),
+            "the terminal warning must not copy the note"
+        );
+        if kind == EndKind::Failed {
+            assert!(
+                end.text.contains(LOST_TURN),
+                "the original failure must still be shown"
+            );
+        }
+    }
+
+    async fn linked_request(
+        link: &Link,
+        agent: &mut Agent<NoteEngine, crate::fake::Fake>,
+        peer: &Peer,
+        scenario: &str,
+    ) -> (Ended, Vec<bool>) {
+        let (events, mut reports) = mpsc::unbounded_channel();
+        let (_answers, answers) = mpsc::unbounded_channel();
+        *link.active.lock().unwrap() = Some(Active {
+            events,
+            answers: Arc::new(AsyncMutex::new(answers)),
+        });
+        link.supervisor.reset();
+        let run = async {
+            let task = agent.run_admitted(scenario);
+            tokio::pin!(task);
+            let outcome = tokio::select! {
+                biased;
+                () = link.supervisor.stopped() => wind_down(task.as_mut()).await.0,
+                result = &mut task => task_result(result).0,
+            };
+            link.finish(outcome)
+        };
+        let record = async {
+            let mut ok = vec![];
+            while let Some(event) = reports.recv().await {
+                if let TaskEvent::Result { ok: result, .. } = event {
+                    ok.push(result);
+                    if scenario == "stop" {
+                        link.supervisor.stop();
+                    } else if scenario != "success" {
+                        peer.reports.notify_one();
+                    }
+                }
+            }
+            ok
+        };
+        timeout(Duration::from_secs(4), async { tokio::join!(run, record) })
+            .await
+            .expect("the offline peer and the worker terminal must finish")
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn interrupted_text_is_reported_only_for_this_requests_attempt() {
+        let (desktop, shared) = desktop();
+        *shared.field.lock().unwrap() = Some(String::new());
+        let peer = Arc::new(Peer::default());
+        let link = Link::new(Supervisor::default());
+        let mut agent = Agent::new(NoteEngine(peer.clone()), link.tools(desktop));
+
+        for (scenario, kind, warning, reports, write) in [
+            ("partial", EndKind::Failed, false, &[][..], false),
+            ("observe", EndKind::Failed, false, &[true], false),
+            ("denied", EndKind::Failed, false, &[false], false),
+            ("success", EndKind::Done, false, &[true, true], true),
+            ("partial", EndKind::Failed, false, &[], false),
+            ("post_write", EndKind::Failed, true, &[true], true),
+            ("lost_ack", EndKind::Failed, true, &[false], true),
+            ("mismatch", EndKind::Failed, true, &[false], true),
+            ("partial", EndKind::Failed, false, &[], false),
+            ("stop", EndKind::Stopped, false, &[true], true),
+        ] {
+            *shared.context.lock().unwrap() = if scenario == "denied" {
+                highdive_core::action::Context::default()
+            } else {
+                highdive_core::action::Context::focused(1)
+            };
+            *shared.lose_text_ack.lock().unwrap() = scenario == "lost_ack";
+            // Test a real readback mismatch in a fresh field, not an earlier matching note.
+            let appended = if scenario == "mismatch" {
+                *shared.field.lock().unwrap() = Some(String::new());
+                *shared.lose.lock().unwrap() = vec![1];
+                "Cfé"
+            } else {
+                shared.lose.lock().unwrap().clear();
+                NOTE
+            };
+            let before = peer.calls.load(Ordering::Relaxed);
+            let old_note = shared.field.lock().unwrap().clone().unwrap();
+            let (end, seen) = linked_request(&link, &mut agent, &peer, scenario).await;
+            // Verify real fixture state & events before the displayed-warning assertion.
+            assert_eq!(seen, reports, "{scenario}: {end:?}");
+            assert_eq!(peer.calls.load(Ordering::Relaxed), before + 1, "{scenario}");
+            let events = std::mem::take(&mut *shared.events.lock().unwrap());
+            assert_eq!(events.len(), usize::from(write), "{scenario}: {events:?}");
+            assert!(
+                events
+                    .iter()
+                    .all(|e| matches!(e, InputEvent::Text(t) if t.text == NOTE))
+            );
+            let note = shared.field.lock().unwrap().clone().unwrap();
+            assert_eq!(
+                note,
+                if write { old_note + appended } else { old_note },
+                "{scenario}"
+            );
+            eprintln!("{scenario}: {end:?}");
+            check(&end, kind, warning);
+        }
+    }
+
+    #[tokio::test]
+    async fn the_daemon_reports_interrupted_text_on_its_existing_bar_status() {
+        let dir = tempfile::tempdir().unwrap();
+        let (fake, shared) = desktop();
+        let mut fake = Some(fake);
+        *shared.field.lock().unwrap() = Some(String::new());
+        let root = dir.path().to_owned();
+        let peer = Arc::new(Peer::default());
+        let provider = peer.clone();
+        std::thread::spawn(move || {
+            run_in(
+                &root,
+                worker(move |link| {
+                    let fake = fake.take().unwrap();
+                    let engine = NoteEngine(provider.clone());
+                    async move { Ok(Agent::new(engine, link.tools(fake))) }
+                }),
+            )
+            .unwrap();
+        });
+        let path = dir.path().join("control.sock");
+        for _ in 0..200 {
+            if path.exists() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let mut bar = subscribe(&path).await;
+        let end = timeout(
+            Duration::from_secs(5),
+            ask_at(
+                &path,
+                "post_write",
+                |event| {
+                    if let TaskEvent::Result { ok, .. } = event {
+                        assert!(*ok);
+                        peer.reports.notify_one();
+                    }
+                },
+                |_| Some(false),
+            ),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(peer.calls.load(Ordering::Relaxed), 1);
+        assert_eq!(shared.field.lock().unwrap().as_deref(), Some(NOTE));
+        assert_eq!(shared.events.lock().unwrap().len(), 1);
+        check(&end, EndKind::Failed, true);
+        timeout(Duration::from_secs(3), async {
+            loop {
+                let mut line = String::new();
+                assert_ne!(bar.read_line(&mut line).await.unwrap(), 0);
+                if let VoiceEvent::Status { state, text } = serde_json::from_str(&line).unwrap()
+                    && state == "failed"
+                {
+                    assert_eq!(text, end.text);
+                    break;
+                }
+            }
+        })
+        .await
+        .unwrap();
+    }
+}

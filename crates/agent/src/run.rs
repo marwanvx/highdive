@@ -235,6 +235,7 @@ pub struct Tools<D> {
     started: Instant,
     /// Told of every call before it runs (no result) and after it ended (with the result).
     observer: Option<Observer>,
+    text_dispatch: Option<Box<dyn Fn() + Send>>,
     progress: Option<Box<dyn Fn(Phase) + Send>>,
     /// Keeps a subtitle change in config.toml and answers with the style now in effect.
     style: StyleStore,
@@ -269,6 +270,7 @@ impl<D: Desktop> Tools<D> {
             apps: open::app_dirs(),
             started: Instant::now(),
             observer: None,
+            text_dispatch: None,
             progress: None,
             style: Box::new(highdive_core::change_subtitle_style),
             teach_me: false,
@@ -342,6 +344,12 @@ impl<D: Desktop> Tools<D> {
         f: impl FnMut(&str, Option<&ToolResult>) + Send + 'static,
     ) -> Self {
         self.observer = Some(Box::new(f));
+        self
+    }
+
+    /// Report that authorized text is about to reach the input adapter, without its contents.
+    pub(crate) fn with_text_dispatch(mut self, f: impl Fn() + Send + 'static) -> Self {
+        self.text_dispatch = Some(Box::new(f));
         self
     }
 
@@ -566,7 +574,11 @@ impl<D: Desktop> Tools<D> {
         if context.element.is_none() {
             context.element = on;
         }
+        let is_text = matches!(event, InputEvent::Text(_));
         let authorized = self.gate(target, Effect::Input(event), context).await?;
+        if is_text && let Some(report) = &self.text_dispatch {
+            report();
+        }
         self.desktop
             .dispatch(authorized)
             .await
