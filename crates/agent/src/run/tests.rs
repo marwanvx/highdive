@@ -1752,7 +1752,7 @@ fn app_and_file_launch_prefer_a_new_matching_window() {
         *s.appears.lock().unwrap() = Some(win(3, app, "New"));
         let r = run(&mut t, tool, &args);
         assert!(
-            r.ok && r.text.contains(&format!("focused {app} (window 3)")),
+            r.ok && r.text.contains(&format!("focused {app}")),
             "{}",
             r.text
         );

@@ -14,6 +14,16 @@ const NOISE: u8 = 8;
 const MIN_PIXELS: usize = 12;
 
 impl Image {
+    /// Don't arm a fresh window target for a malformed image the transport could not publish.
+    pub(crate) fn has_tight_rows(&self) -> bool {
+        self.width > 0
+            && self.height > 0
+            && (self.width as usize)
+                .checked_mul(self.height as usize)
+                .and_then(|pixels| pixels.checked_mul(3))
+                == Some(self.bgr.len())
+    }
+
     /// The frame as a PNG, which is what the model's image input takes. Fast deflate: a frame is
     /// encoded in every round, and the smallest file is not worth the wait.
     pub fn to_png(&self) -> std::io::Result<Vec<u8>> {

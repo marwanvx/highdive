@@ -68,6 +68,7 @@ pub struct PortalDesktop<S> {
     layout: Layout,
     /// What the last frame showed, so points and input are refused for any other window.
     shown: Option<Shown>,
+    focus_handoff: bool,
     values: Values,
     /// The granted session must outlive the streams and the input device.
     _session: Option<PortalSession>,
@@ -89,6 +90,9 @@ impl<S: SceneSource> PortalDesktop<S> {
     /// focus held by one of our own clients (by process, `is_client`) is taken back: a window the
     /// user or the agent switched to stays.
     async fn refocus(&mut self) {
+        if self.focus_handoff {
+            return;
+        }
         let Some(shown) = self.shown.as_ref() else {
             return;
         };
@@ -125,6 +129,7 @@ impl<S: SceneSource> PortalDesktop<S> {
             input,
             layout: Layout::default(),
             shown: None,
+            focus_handoff: false,
             values: Values::default(),
             _session: None,
             escape: None,
@@ -453,6 +458,22 @@ impl<S: SceneSource> Desktop for PortalDesktop<S> {
         marks: Vec<(u32, Bounds)>,
     ) -> io::Result<(View, Self::FrameTarget)> {
         self.grab(marks).await
+    }
+
+    fn frame_window(target: &Self::FrameTarget) -> Option<u64> {
+        Some(target.window)
+    }
+
+    fn clear_frame(&mut self) {
+        self.shown = None;
+    }
+
+    fn set_focus_handoff(&mut self, active: bool) {
+        self.focus_handoff = active;
+    }
+
+    async fn focused_window(&mut self) -> Option<u64> {
+        self.scenes.focused_id().await.ok()
     }
 
     fn show_frame(

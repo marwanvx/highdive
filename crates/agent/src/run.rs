@@ -46,6 +46,11 @@ const POLL: Duration = Duration::from_millis(100);
 const DEFAULT_WAIT: Duration = Duration::from_millis(1500);
 const MAX_WAIT: Duration = Duration::from_secs(3);
 const LAUNCH_FOCUS: Duration = Duration::from_secs(3);
+const HANDOFF_UNCONFIRMED: &str =
+    "target focus unconfirmed; select the intended window before continuing";
+const HANDOFF_CHANGED: &str =
+    "focus changed after the window handoff; select the intended window again before acting";
+const HANDOFF_NEEDS_FRAME: &str = "take a fresh screenshot of the intended window before acting";
 
 /// Whether at least one pixel in a thousand moved by a visible amount; cursor blink and noise
 /// stay below that on a region the size of a field.
@@ -217,6 +222,11 @@ type Approval = Pin<Box<dyn Future<Output = bool> + Send>>;
 type Observer = Box<dyn FnMut(&str, Option<&ToolResult>) + Send>;
 type StyleStore = Box<dyn FnMut(&StylePatch) -> io::Result<SubtitleStyle> + Send>;
 
+enum FocusHandoff {
+    Unconfirmed,
+    Confirmed(u64),
+}
+
 pub struct Tools<D> {
     desktop: D,
     supervisor: Supervisor,
@@ -225,6 +235,8 @@ pub struct Tools<D> {
     /// The trusted prompt. Told what is about to happen, answers whether the user agrees.
     approve: Box<dyn FnMut(&Preview) -> Approval + Send>,
     last: Option<View>,
+    /// A dispatched window transition constrains the next view and input for this request.
+    handoff: Option<FocusHandoff>,
     /// Ids the model may use; a changed map invalidates them until it is shown again.
     elements: Elements,
     /// Opaque handles returned by the latest window inventory in this request.
@@ -265,6 +277,7 @@ impl<D: Desktop> Tools<D> {
             failed_effect: false,
             approve: Box::new(move |preview| Box::pin(approve(preview))),
             last: None,
+            handoff: None,
             elements: Elements::default(),
             window_handles: HashMap::new(),
             apps: open::app_dirs(),
@@ -385,6 +398,8 @@ impl<D: Desktop> Tools<D> {
         self.failed_effect = false;
         self.started = Instant::now();
         self.last = None;
+        self.handoff = None;
+        self.desktop.set_focus_handoff(false);
         self.elements = Elements::default();
         self.pointer = None;
     }
@@ -552,6 +567,35 @@ impl<D: Desktop> Tools<D> {
         self.input_on(target, event, at, None).await
     }
 
+    fn invalidate_view(&mut self) {
+        self.last = None;
+        self.elements = Elements::default();
+        self.pointer = None;
+        self.desktop.clear_frame();
+    }
+
+    fn begin_handoff(&mut self) {
+        self.invalidate_view();
+        self.desktop.set_focus_handoff(true);
+        self.handoff = Some(FocusHandoff::Unconfirmed);
+    }
+
+    fn expected_focus(&self) -> Result<Option<u64>, String> {
+        match self.handoff {
+            None => Ok(None),
+            Some(FocusHandoff::Unconfirmed) => Err(HANDOFF_UNCONFIRMED.into()),
+            Some(FocusHandoff::Confirmed(window)) => Ok(Some(window)),
+        }
+    }
+
+    fn input_focus(&self) -> Result<Option<u64>, String> {
+        let expected = self.expected_focus()?;
+        if expected.is_some() && self.last.is_none() {
+            return Err(HANDOFF_NEEDS_FRAME.into());
+        }
+        Ok(expected)
+    }
+
     /// The refreshed element map supplies a fallback when a direct AT-SPI lookup misses.
     async fn input_on(
         &mut self,
@@ -560,6 +604,7 @@ impl<D: Desktop> Tools<D> {
         at: Option<(f64, f64)>,
         on: Option<RiskElement>,
     ) -> Result<(), String> {
+        let expected = self.input_focus()?;
         let mut context = if matches!(
             event,
             InputEvent::Click(_)
@@ -571,11 +616,26 @@ impl<D: Desktop> Tools<D> {
         } else {
             self.desktop.context(at).await
         };
+        if expected.is_some() && context.window.as_ref().map(|window| window.id) != expected {
+            self.begin_handoff();
+            return Err(HANDOFF_CHANGED.into());
+        }
         if context.element.is_none() {
             context.element = on;
         }
         let is_text = matches!(event, InputEvent::Text(_));
         let authorized = self.gate(target, Effect::Input(event), context).await?;
+        // Context, approvals and verification can await. Recheck the actual window immediately
+        // before dispatch, without reactivating it or minting a substitute target.
+        if expected.is_some() {
+            if self.focused_window_id().await? != expected {
+                self.begin_handoff();
+                return Err(HANDOFF_CHANGED.into());
+            }
+            if self.supervisor.state() != State::Running {
+                return Err("stopped or paused by the user".into());
+            }
+        }
         if is_text && let Some(report) = &self.text_dispatch {
             report();
         }
@@ -585,7 +645,7 @@ impl<D: Desktop> Tools<D> {
             .map_err(|e| e.to_string())
     }
 
-    /// A window-focus, volume or media control, through the executor like every effect.
+    /// Volume and media controls, through the executor like every effect.
     async fn control(&mut self, c: Control) -> Result<(String, Option<Image>), String> {
         let authorized = self
             .gate(
@@ -595,15 +655,7 @@ impl<D: Desktop> Tools<D> {
             )
             .await?;
         let said = match &c {
-            Control::Focus { app, .. } => {
-                self.desktop
-                    .activate(authorized)
-                    .await
-                    .map_err(|e| e.to_string())?;
-                // Whatever the model saw belongs to the window it left.
-                self.last = None;
-                format!("focused {app}")
-            }
+            Control::Focus { .. } => unreachable!("focus uses the verified handoff"),
             Control::PlayPause | Control::Next | Control::Previous => self
                 .desktop
                 .media(authorized)
@@ -632,7 +684,7 @@ impl<D: Desktop> Tools<D> {
         tokio::select! {
             biased;
             _ = supervisor.stopped() => Err("stopped by the user".into()),
-            context = self.desktop.context(None) => Ok(context.window.map(|window| window.id)),
+            focus = self.desktop.focused_window() => Ok(focus),
         }
     }
 
@@ -693,7 +745,7 @@ impl<D: Desktop> Tools<D> {
 
     async fn focus_window(
         &mut self,
-        handle: &str,
+        handle: Option<&str>,
         expected: Window,
     ) -> Result<(String, Option<Image>), String> {
         match tokio::time::timeout(
@@ -704,9 +756,9 @@ impl<D: Desktop> Tools<D> {
         {
             Ok(result) => result,
             Err(_) => {
-                self.window_handles.remove(handle);
-                self.last = None;
-                self.elements.replace(vec![]);
+                if let Some(handle) = handle {
+                    self.window_handles.remove(handle);
+                }
                 Err(
                     "window focus timed out; refresh the inventory and verify the focused window"
                         .into(),
@@ -715,20 +767,10 @@ impl<D: Desktop> Tools<D> {
         }
     }
 
-    async fn focus_window_inner(
-        &mut self,
-        handle: &str,
-        expected: Window,
-    ) -> Result<(String, Option<Image>), String> {
-        self.observe().await?;
-        if !self.window_is_current(&expected).await? {
-            self.window_handles.remove(handle);
-            return Err("window changed since list_windows; refresh the inventory".into());
-        }
-
+    async fn activate_window(&mut self, window: &Window, from: Option<u64>) -> Result<(), String> {
         let control = Control::Focus {
-            app: expected.app.clone(),
-            id: expected.id,
+            app: window.app.clone(),
+            id: window.id,
         };
         let authorized = self
             .gate(
@@ -737,52 +779,104 @@ impl<D: Desktop> Tools<D> {
                 Context::default(),
             )
             .await?;
-        self.last = None;
-        self.elements.replace(vec![]);
+        if self.focused_window_id().await? != from {
+            return Err(HANDOFF_CHANGED.into());
+        }
+        if self.supervisor.state() != State::Running {
+            return Err("stopped or paused by the user".into());
+        }
+        self.begin_handoff();
         let supervisor = self.supervisor.clone();
         tokio::select! {
             biased;
-            _ = supervisor.stopped() => return Err("stopped by the user".into()),
+            _ = supervisor.stopped() => Err("stopped by the user".into()),
             result = self.desktop.activate(authorized) => {
-                result.map_err(|_| "window activation failed; focus is unverified".to_string())?;
+                result.map_err(|_| "window activation failed; focus is unverified".to_string())
             }
         }
+    }
 
-        let deadline = Instant::now() + FOCUS_VERIFY;
+    async fn focus_window_inner(
+        &mut self,
+        handle: Option<&str>,
+        expected: Window,
+    ) -> Result<(String, Option<Image>), String> {
+        self.observe().await?;
+        if !self.window_is_current(&expected).await? {
+            if let Some(handle) = handle {
+                self.window_handles.remove(handle);
+            }
+            return Err("window changed since it was selected; refresh the inventory".into());
+        }
+        let from = self.focused_window_id().await?;
+        self.activate_window(&expected, from).await?;
+        let supervisor = self.supervisor.clone();
+        let deadline = VerificationTime::now() + FOCUS_VERIFY;
         loop {
             if !self.window_is_current(&expected).await? {
-                self.window_handles.remove(handle);
+                if let Some(handle) = handle {
+                    self.window_handles.remove(handle);
+                }
                 return Err(
                     "window changed before focus could be confirmed; refresh the inventory".into(),
                 );
             }
-            if self.focused_window_id().await? == Some(expected.id) {
+            let focused = self.focused_window_id().await?;
+            if focused == Some(expected.id) {
                 return if self.supervisor.state() == State::Running {
-                    Ok(("focus confirmed".into(), None))
+                    self.handoff = Some(FocusHandoff::Confirmed(expected.id));
+                    let message = if handle.is_some() {
+                        "focus confirmed".into()
+                    } else {
+                        format!("focused {}", safe_app_id(&expected.app))
+                    };
+                    Ok((message, None))
                 } else {
                     Err("stopped by the user".into())
                 };
             }
-            if Instant::now() >= deadline {
+            if focused.is_some() && focused != from {
+                return Err(HANDOFF_CHANGED.into());
+            }
+            if VerificationTime::now() >= deadline {
                 return Err("focus could not be verified; no further action was taken".into());
             }
             tokio::select! {
                 biased;
-                _ = self.supervisor.stopped() => return Err("stopped by the user".into()),
+                _ = supervisor.stopped() => return Err("stopped by the user".into()),
                 _ = tokio::time::sleep(POLL) => {}
             }
         }
     }
 
+    async fn check_handoff_frame(&mut self, target: &D::FrameTarget) -> Result<(), String> {
+        let Some(expected) = self.expected_focus()? else {
+            return Ok(());
+        };
+        if D::frame_window(target) != Some(expected)
+            || self.focused_window_id().await? != Some(expected)
+        {
+            self.begin_handoff();
+            return Err(HANDOFF_CHANGED.into());
+        }
+        if self.supervisor.state() != State::Running {
+            return Err("stopped or paused by the user".into());
+        }
+        Ok(())
+    }
+
     /// A wait samples the desktop without re-aiming points from the last shown frame.
     async fn wait_frame(&mut self) -> Result<(View, D::FrameTarget), String> {
         self.observe().await?;
-        tokio::select! {
+        self.expected_focus()?;
+        let (view, target) = tokio::select! {
             biased;
             _=self.supervisor.stopped()=>Err("stopped".into()),
             result=self.desktop.capture(vec![])=>result
                 .map_err(|e|highdive_desktop::capture::filter::reason(&e).to_owned()),
-        }
+        }?;
+        self.check_handoff_frame(&target).await?;
+        Ok((view, target))
     }
 
     /// Wait until the region differs from the last screenshot. A frame goes back only when it
@@ -861,7 +955,8 @@ impl<D: Desktop> Tools<D> {
             }
         };
         self.observe().await?;
-        let before = self.desktop.windows().await.ok();
+        let before = self.current_windows().await.ok();
+        let previous_focus = self.focused_window_id().await?;
         let authorized = self
             .gate(
                 Target::Focused,
@@ -869,88 +964,93 @@ impl<D: Desktop> Tools<D> {
                 Context::default(),
             )
             .await?;
+        self.begin_handoff();
         self.desktop
             .launch(authorized)
             .await
             .map_err(|e| e.to_string())?;
-        self.last = None;
-        self.elements.replace(vec![]);
         self.phase(Phase::LaunchFocus);
-        let status =
-            tokio::time::timeout(LAUNCH_FOCUS, self.focus_launch(&target, before.as_deref()))
-                .await
-                .unwrap_or_else(|_| {
-                    "target focus unconfirmed. Check the current view before proceeding."
-                        .to_string()
-                });
+        let stop = self.supervisor();
+        let selected = tokio::select! {
+            biased;
+            _ = stop.stopped() => None,
+            result = tokio::time::timeout(
+                LAUNCH_FOCUS,
+                self.focus_launch(&target, before.as_deref(), previous_focus),
+            ) => result.ok().flatten(),
+        };
+        let status = if let Some(window) = selected {
+            self.handoff = Some(FocusHandoff::Confirmed(window.id));
+            format!("focused {}", safe_app_id(&window.app))
+        } else {
+            HANDOFF_UNCONFIRMED.into()
+        };
         Ok((format!("{said}. {status}"), None))
     }
 
+    /// Window evidence for an app or the OS's known handler, not proof of the URL/tab/file.
     async fn focus_launch(
         &mut self,
         target: &Open,
-        before: Option<&[highdive_desktop::windows::Window]>,
-    ) -> String {
+        before: Option<&[Window]>,
+        previous_focus: Option<u64>,
+    ) -> Option<Window> {
         let (entry, name) = match target {
-            Open::App { entry, name } => (Some(entry.clone()), name.as_str()),
-            _ => (self.desktop.handler(target).await, ""),
+            Open::App { entry, name } => (entry.clone(), name.as_str()),
+            _ => (self.desktop.handler(target).await?, ""),
         };
+        let reuse_after = VerificationTime::now() + (LAUNCH_FOCUS - FOCUS_VERIFY);
         let mut requested = None;
-        let mut actual = None;
-        let mut activation_failed = false;
-        // Each inventory or focus query consumes the same wall-clock budget.
-        for attempt in 0.. {
-            if attempt > 0 {
-                tokio::time::sleep(POLL).await;
+        loop {
+            let windows = self.current_windows().await.ok()?;
+            let focus = self.focused_window_id().await.ok()?;
+            let mut ids = HashSet::new();
+            if windows.iter().any(|w| !ids.insert(w.id)) {
+                return None;
             }
-            if self.supervisor.state() != State::Running {
-                return "focus check stopped".into();
-            }
-            let Ok(windows) = self.desktop.windows().await else {
-                return UNKNOWN_FOCUS.into();
-            };
-            if requested.is_none()
-                && let Some(entry) = &entry
-            {
-                let mut candidates = windows
-                    .iter()
-                    .filter(|w| open::matches_app(&w.app, entry, name));
-                let changed = candidates
-                    .clone()
-                    .find(|w| before.is_some_and(|old| !old.contains(w)));
-                // Give a new window or a reused tab time to distinguish itself from older ones.
-                if let Some(w) =
-                    changed.or_else(|| (attempt >= 2).then(|| candidates.next()).flatten())
+            let matches = |window: &&Window| open::matches_app(&window.app, &entry, name);
+            let matching: Vec<_> = windows.iter().filter(matches).collect();
+            let new: Vec<_> = matching
+                .iter()
+                .copied()
+                .filter(|w| before.is_some_and(|old| old.iter().all(|p| p.id != w.id)))
+                .collect();
+            if let Some(focused) = matching.iter().copied().find(|w| Some(w.id) == focus) {
+                // Prefer a distinct newly opened window over an existing app that still has focus.
+                // Without evidence of a new client, let the installed app reuse a focused window.
+                if requested == Some(focused.id)
+                    || (requested.is_none()
+                        && (new.iter().any(|w| w.id == focused.id)
+                            || (new.is_empty()
+                                && matching.len() == 1
+                                && (focus != previous_focus
+                                    || VerificationTime::now() >= reuse_after))))
                 {
-                    let control = Control::Focus {
-                        app: w.app.clone(),
-                        id: w.id,
-                    };
-                    requested = Some(w.id);
-                    activation_failed = self.control(control).await.is_err();
+                    return Some(focused.clone());
                 }
             }
-            actual = self
-                .desktop
-                .context(None)
-                .await
-                .window
-                .and_then(|focus| windows.into_iter().find(|w| w.id == focus.id));
-            if let Some(w) = &actual
-                && requested == Some(w.id)
-            {
-                return format!("focused {} (window {})", w.app, w.id);
+            if focus.is_some() && focus != previous_focus {
+                // Focus moved somewhere other than the accepted native target above. Even a
+                // different window of the same app isn't permission to override that choice.
+                return None;
             }
-            if entry.is_none() || activation_failed {
-                break;
+            if requested.is_none() {
+                // Never activate a first match from an ambiguous MRU list. Give a slow launch
+                // most of the existing deadline before considering an already open sole handler.
+                let selected = match new.as_slice() {
+                    [w] => Some(*w),
+                    [] if VerificationTime::now() >= reuse_after && matching.len() == 1 => {
+                        Some(matching[0])
+                    }
+                    _ => None,
+                };
+                if let Some(window) = selected {
+                    self.activate_window(window, focus).await.ok()?;
+                    requested = Some(window.id);
+                    continue;
+                }
             }
-        }
-        match actual {
-            Some(w) => format!(
-                "target focus unconfirmed. Currently focused {} (window {})",
-                w.app, w.id
-            ),
-            None => UNKNOWN_FOCUS.into(),
+            tokio::time::sleep(POLL).await;
         }
     }
 
@@ -967,16 +1067,32 @@ impl<D: Desktop> Tools<D> {
 
     async fn capture(&mut self) -> Result<&Image, String> {
         self.observe().await?;
+        let expected = self.expected_focus()?;
+        if expected.is_some() && self.focused_window_id().await? != expected {
+            self.begin_handoff();
+            return Err(HANDOFF_CHANGED.into());
+        }
         // Numbers on the frame count as showing the ids; without an element map the frame is plain.
         let marks = match self.refresh().await {
             Ok(()) => self.elements.marks(),
             Err(_) => vec![],
         };
-        let view = self
-            .desktop
-            .frame(marks)
-            .await
-            .map_err(|e| highdive_desktop::capture::filter::reason(&e).to_owned())?;
+        let deny = |e: io::Error| highdive_desktop::capture::filter::reason(&e).to_owned();
+        let view = if expected.is_some() {
+            // Keep the backend target private until both protected capture and exact-window
+            // checks passed. A normal capture failure does not revive the old reference.
+            self.expected_focus()?;
+            self.desktop.clear_frame();
+            let (view, target) = self.desktop.capture(marks).await.map_err(deny)?;
+            if !view.image.has_tight_rows() {
+                return Err("the protected screenshot cannot be encoded".into());
+            }
+            self.check_handoff_frame(&target).await?;
+            self.desktop.show_frame(target);
+            view
+        } else {
+            self.desktop.frame(marks).await.map_err(deny)?
+        };
         Ok(&self.last.insert(view).image)
     }
 
@@ -1129,12 +1245,29 @@ impl<D: Desktop> Tools<D> {
     /// Re-read the map, so an id from before a change is seen as stale.
     async fn refresh(&mut self) -> Result<(), String> {
         // Read the window first: a swap in between leaves the items under the older id, never the newer.
-        let window = self.desktop.context(None).await.window.map(|w| w.id);
+        let expected = self.expected_focus()?;
+        let window = if expected.is_some() {
+            self.focused_window_id().await?
+        } else {
+            self.desktop
+                .context(None)
+                .await
+                .window
+                .map(|window| window.id)
+        };
+        if expected.is_some() && window != expected {
+            self.begin_handoff();
+            return Err(HANDOFF_CHANGED.into());
+        }
         let items = self
             .desktop
             .elements()
             .await
             .map_err(|e| format!("no element map: {e}; use x and y from the screenshot"))?;
+        if expected.is_some() && self.focused_window_id().await? != expected {
+            self.begin_handoff();
+            return Err(HANDOFF_CHANGED.into());
+        }
         self.elements.replace(items);
         self.elements.bind(window);
         Ok(())
@@ -1379,6 +1512,21 @@ impl<D: Desktop> Tools<D> {
     }
 
     async fn call(&mut self, call: Call) -> Result<(String, Option<Image>), String> {
+        if matches!(
+            call,
+            Call::Move { .. }
+                | Call::Click { .. }
+                | Call::Drag { .. }
+                | Call::TypeText { .. }
+                | Call::PressKeys { .. }
+                | Call::Scroll { .. }
+        ) {
+            let expected = self.input_focus()?;
+            if expected.is_some() && self.focused_window_id().await? != expected {
+                self.begin_handoff();
+                return Err(HANDOFF_CHANGED.into());
+            }
+        }
         let said = |text: &str| Ok((text.to_string(), None));
         if acts(&call) {
             self.clear_overlay().await;
@@ -1682,17 +1830,13 @@ impl<D: Desktop> Tools<D> {
                 let Some(expected) = self.window_handles.get(&handle).cloned() else {
                     return Err("unknown or stale window handle; call list_windows again".into());
                 };
-                self.focus_window(&handle, expected).await
+                self.focus_window(Some(&handle), expected).await
             }
             Call::SwitchWindow { app, title } => {
                 self.observe().await?;
-                let all = self.desktop.windows().await.map_err(|e| e.to_string())?;
+                let all = self.current_windows().await?;
                 let w = highdive_desktop::windows::pick(&all, app.as_deref(), title.as_deref())?;
-                self.control(Control::Focus {
-                    app: w.app.clone(),
-                    id: w.id,
-                })
-                .await
+                self.focus_window(None, w.clone()).await
             }
             Call::Volume { action, level } => {
                 let c = match (action, level) {

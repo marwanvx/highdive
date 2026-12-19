@@ -236,6 +236,14 @@ impl X11 {
             .reply()
             .map_err(Error::other)?
             .focus;
+        self.focus_client(focus.into())
+    }
+
+    /// Resolve the actual focus leaf to the same client identity used by the window inventory.
+    /// A protected capture already has a leaf; looking up a new focus could attach the wrong
+    /// client identity to that capture.
+    pub fn focus_client(&self, leaf: u64) -> io::Result<u64> {
+        let focus: Window = leaf.try_into().map_err(|_| ErrorKind::InvalidInput)?;
         if focus <= 1 || focus == self.root {
             return Err(Error::other("no focused window"));
         }
