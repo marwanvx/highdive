@@ -102,10 +102,17 @@ fn pack(
     {
         return Err("invalid frame layout".into());
     }
-    let mut pixels = Vec::with_capacity(row * rows);
-    for line in bytes.chunks(stride).take(rows) {
-        pixels.extend_from_slice(&line[..row]);
-    }
+    // Borrow a tight plane until the final owned Arc copy, while the PipeWire buffer is held.
+    let mut packed;
+    let pixels = if stride == row {
+        &bytes[..row * rows]
+    } else {
+        packed = Vec::with_capacity(row * rows);
+        for line in bytes.chunks(stride).take(rows) {
+            packed.extend_from_slice(&line[..row]);
+        }
+        &packed[..]
+    };
     if pixels.as_chunks::<4>().0.iter().all(|p| p[..3] == [0; 3]) {
         return Ok(None);
     }
