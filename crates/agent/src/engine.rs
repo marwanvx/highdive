@@ -1,7 +1,7 @@
 //! Turn-based engines. An engine sees only the catalogue; whatever it returns is parsed by the
 //! registry, so tools it brings along itself (shell, MCP, file-write) never reach execution.
 use crate::image::Image;
-use crate::spend::{Billing, Tokens};
+use crate::spend::{Billing, Spend, Tokens};
 use crate::tools::{Call, Reject, ToolSpec, catalogue, parse};
 use std::io;
 use tokio::sync::mpsc::Sender;
@@ -79,6 +79,11 @@ pub trait Engine: Send {
     /// requests are refused for lack of a price.
     fn billing(&self) -> Billing {
         Billing::Plan
+    }
+
+    /// True if the transport records its own rounds, including ones that outlive the task.
+    fn attach_spend(&mut self, _spend: &Spend) -> bool {
+        false
     }
 
     /// Billed tokens of the rounds since the last call.

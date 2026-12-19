@@ -9,7 +9,7 @@ use super::{Chunk, Engine, Input, RawCall, ToolResult};
 use crate::tools::ToolSpec;
 use crate::{
     serve::Sharing,
-    spend::{Billing, Tokens},
+    spend::{Billing, Spend, Tokens},
 };
 use highdive_core::task::{Phase, TaskEvent};
 use highdive_core::{
@@ -435,7 +435,7 @@ fn round(
 }
 
 pub struct Keyed {
-    // Billing during Stop must never wait for the blocking HTTP reader.
+    // For clients that read usage themselves rather than attaching a meter.
     usage: Arc<Mutex<Tokens>>,
     state: Arc<Mutex<State>>,
     http: Arc<dyn Post>,
@@ -443,6 +443,7 @@ pub struct Keyed {
     pub(crate) sharing: Option<Sharing>,
     initial_view: bool,
     billing: Billing,
+    spend: Option<Spend>,
 }
 
 impl Keyed {
@@ -529,6 +530,7 @@ impl Keyed {
             link: None,
             sharing: None,
             initial_view,
+            spend: None,
             usage: Arc::default(),
             http,
         })
@@ -553,6 +555,11 @@ impl Engine for Keyed {
 
     fn billing(&self) -> Billing {
         self.billing.clone()
+    }
+
+    fn attach_spend(&mut self, spend: &Spend) -> bool {
+        self.spend = Some(spend.clone());
+        true
     }
 
     fn take_usage(&mut self) -> Tokens {
@@ -606,21 +613,35 @@ impl Engine for Keyed {
         let events = self.link.as_ref().and_then(crate::serve::Link::task_sender);
         let meter = self.usage.clone();
         let (state, http, sharing) = (self.state.clone(), self.http.clone(), self.sharing.clone());
+        let account = self
+            .spend
+            .clone()
+            .map(|spend| (spend, self.billing.clone()));
         tokio::task::spawn_blocking(move || {
             let mut state = state.lock().unwrap_or_else(PoisonError::into_inner);
-            // A closed receiver (the task was stopped) ends the read and drops the connection.
-            let mut emit = |chunk| {
-                out.blocking_send(chunk)
-                    .map_err(|_| io::Error::from(io::ErrorKind::BrokenPipe))
+            let round_usage = Mutex::default();
+            let meter = if account.is_some() {
+                &round_usage
+            } else {
+                &*meter
+            };
+            // After cancellation, drain an already-sent metered request for its final usage
+            // event. Dropping the receiver still prevents any further local effects.
+            let mut emit = |chunk| match out.blocking_send(chunk) {
+                Ok(()) => Ok(()),
+                Err(_) if account.is_some() => Ok(()),
+                Err(_) => Err(io::Error::from(io::ErrorKind::BrokenPipe)),
             };
             let progress = |phase| {
-                if let Some(events) = &events {
+                if !out.is_closed()
+                    && let Some(events) = &events
+                {
                     let _ = events.send(TaskEvent::Progress { phase });
                 }
             };
-            round(
+            let result = round(
                 &mut state,
-                &meter,
+                meter,
                 |request, data| {
                     if sharing.is_some_and(|allowed| !allowed()) {
                         return Err(io::Error::new(
@@ -638,7 +659,23 @@ impl Engine for Keyed {
                 input,
                 &mut emit,
                 progress,
-            )
+            );
+            drop(state);
+            let accounted = if let Some((spend, billing)) = account {
+                let used = round_usage
+                    .into_inner()
+                    .unwrap_or_else(PoisonError::into_inner);
+                if used != Tokens::default() || (result.is_ok() && !out.is_closed()) {
+                    spend.record(&billing, used).inspect_err(|e| {
+                        eprintln!("highdive: usage could not be saved: {e}");
+                    })
+                } else {
+                    Ok(())
+                }
+            } else {
+                Ok(())
+            };
+            result.and(accounted)
         })
         .await
         .map_err(io::Error::other)?

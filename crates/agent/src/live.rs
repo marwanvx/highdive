@@ -278,10 +278,10 @@ pub fn keyed_engine(name: &str) -> Result<Keyed, String> {
     keyed_setup(name).map(|(engine, _)| engine)
 }
 
-async fn start_keyed(link: Link, name: &str) -> Result<Live, String> {
+async fn start_keyed(link: Link, name: &str, spend: io::Result<Spend>) -> Result<Live, String> {
     let (mut engine, identity) = keyed_setup(name)?;
     engine.link = Some(link.clone());
-    let spend = Spend::from_config().map_err(|e| e.to_string())?;
+    let spend = spend.map_err(|e| e.to_string())?;
     if wayland() {
         let tools = link.tools(portal(&link).await?);
         let agent = Agent::new(engine, tools).with_spend(spend);
@@ -322,14 +322,14 @@ fn codex_allowed() -> Result<Consent, String> {
         .ok_or_else(|| EngineError::NoConsent.to_string())
 }
 
-async fn start(link: Link) -> Result<Live, String> {
+async fn start(link: Link, spend: io::Result<Spend>) -> Result<Live, String> {
     let engine = highdive_core::engine_name().map_err(|e| e.to_string())?;
     if engine != "codex" {
-        return start_keyed(link, &engine).await;
+        return start_keyed(link, &engine, spend).await;
     }
     let consent = codex_allowed()?;
     // Plan turns are only counted, never refused: a damaged spend file must not keep Codex from starting.
-    let spend = Spend::from_config()
+    let spend = spend
         .inspect_err(|e| eprintln!("highdive: usage is not counted: {e}"))
         .ok();
     let codex = Codex::spawn(&consent, &tool_specs(), INSTRUCTIONS)
@@ -373,9 +373,20 @@ fn watch_escape(supervisor: Supervisor) {
     }
 }
 
-/// For `highdive_core::run`: every request runs on the user's Codex and the live desktop.
+fn shared_spend_for_session(shared: &mut Option<Spend>) -> io::Result<Spend> {
+    // A canceled transfer can report usage after its replacement session is already running.
+    if let Some(spend) = shared {
+        return Ok(spend.clone());
+    }
+    let spend = Spend::from_config()?;
+    *shared = Some(spend.clone());
+    Ok(spend)
+}
+
+/// For `highdive_core::run`: requests run on the configured provider and the live desktop.
 pub fn live() -> impl FnOnce(highdive_core::task::Jobs) + Send {
-    let work = worker(start);
+    let mut shared_spend = None;
+    let work = worker(move |link| start(link, shared_spend_for_session(&mut shared_spend)));
     move |jobs| {
         watch_escape(jobs.supervisor());
         work(jobs)

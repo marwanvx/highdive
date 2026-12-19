@@ -36,6 +36,7 @@ pub struct Agent<E, D> {
     pub tools: Tools<D>,
     rounds: usize,
     spend: Option<Spend>,
+    transport_bills: bool,
 }
 
 impl<E: Engine, D: Desktop> Agent<E, D> {
@@ -45,6 +46,7 @@ impl<E: Engine, D: Desktop> Agent<E, D> {
             tools,
             rounds: DEFAULT_ROUNDS,
             spend: None,
+            transport_bills: false,
         }
     }
 
@@ -55,6 +57,7 @@ impl<E: Engine, D: Desktop> Agent<E, D> {
 
     /// Count every round and refuse paid ones at the daily cap. Reflexes never pass through here.
     pub fn with_spend(mut self, spend: Spend) -> Self {
+        self.transport_bills = self.engine.attach_spend(&spend);
         self.spend = Some(spend);
         self
     }
@@ -141,6 +144,9 @@ impl<E: Engine, D: Desktop> Agent<E, D> {
     /// Count what the engine used since the last call. `only_used` is for a round that never
     /// finished (dropped or failed): without tokens there is nothing to count.
     pub(crate) fn bill(&mut self, only_used: bool) -> io::Result<()> {
+        if self.transport_bills {
+            return Ok(());
+        }
         let used = self.engine.take_usage();
         match &self.spend {
             Some(spend) if !only_used || used != Tokens::default() => {

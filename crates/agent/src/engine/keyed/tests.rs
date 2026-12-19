@@ -165,7 +165,7 @@ fn consent(engine: &str) -> ProviderConsent {
     }
 }
 
-fn keyed(p: &Provider1, http: Arc<Replay>) -> Keyed {
+fn keyed(p: &Provider1, http: Arc<dyn Post>) -> Keyed {
     let model = (p.engine == "compatible").then(|| "local-model".to_owned());
     let consent = ProviderConsent {
         model,
@@ -525,6 +525,107 @@ async fn withdrawing_sharing_after_one_provider_round_blocks_the_next_post() {
     assert_eq!(replay.bodies().len(), 1, "round two must not be sent");
 }
 
+#[test]
+fn a_canceled_round_records_late_usage_without_overwriting_new_session_totals() {
+    use tokio::sync::oneshot;
+
+    struct DelayedReply {
+        started: Mutex<Option<oneshot::Sender<()>>>,
+        release: Mutex<Option<oneshot::Receiver<()>>>,
+        replay: Arc<Replay>,
+    }
+
+    impl Post for DelayedReply {
+        fn post(
+            &self,
+            request: &Request,
+            data: &mut dyn FnMut(&str) -> io::Result<()>,
+        ) -> io::Result<()> {
+            self.started
+                .lock()
+                .unwrap()
+                .take()
+                .unwrap()
+                .send(())
+                .unwrap();
+            self.release
+                .lock()
+                .unwrap()
+                .take()
+                .unwrap()
+                .blocking_recv()
+                .unwrap();
+            self.replay.post(request, data)
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("spend.json");
+    let spend = Spend::new(Meter::open(Some(path.clone()), 100, 20_000).unwrap());
+    let provider = &providers()[3];
+    let replay = Replay::new([provider.rounds[0].into()]);
+    let (started, request_sent) = oneshot::channel();
+    let (release, finish_reply) = oneshot::channel();
+    let transport = Arc::new(DelayedReply {
+        started: Mutex::new(Some(started)),
+        release: Mutex::new(Some(finish_reply)),
+        replay: replay.clone(),
+    });
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let (tools, _) = fake::tools(true);
+        let mut agent = Agent::new(keyed(provider, transport), tools).with_spend(spend.clone());
+        tokio::select! {
+            result = agent.run("go") => panic!("run finished before cancellation: {result:?}"),
+            result = request_sent => result.unwrap(),
+        }
+        drop(agent);
+        assert_eq!(spend.today().paid_requests, 0);
+        // A replacement session may count a turn before the canceled provider reports.
+        spend
+            .clone()
+            .record(&Billing::Plan, Tokens::default())
+            .unwrap();
+        release.send(()).unwrap();
+    });
+    drop(runtime); // Wait for the outstanding blocking transfer, not the canceled agent.
+
+    assert_eq!(replay.bodies().len(), 1);
+    let totals = spend.today();
+    assert_eq!(
+        (totals.paid_requests, totals.plan_turns, totals.nano_usd),
+        (1, 1, 2_100_000)
+    );
+    assert_eq!(
+        Meter::open(Some(path), 100, totals.day).unwrap().today(),
+        &totals
+    );
+}
+
+#[tokio::test]
+async fn a_sharing_refusal_before_the_post_records_no_usage() {
+    let provider = &providers()[3];
+    let replay = Replay::new([]);
+    let mut engine = keyed(provider, replay.clone());
+    engine.sharing = Some(Arc::new(|| false));
+    let (tools, _) = fake::tools(true);
+    let spend = Spend::new(Meter::open(None, 100, 20_000).unwrap());
+    let mut agent = Agent::new(engine, tools).with_spend(spend.clone());
+    assert_eq!(
+        agent.run("go").await.unwrap_err().kind(),
+        io::ErrorKind::PermissionDenied
+    );
+    let totals = spend.today();
+    assert_eq!(
+        (totals.paid_requests, totals.plan_turns, totals.nano_usd),
+        (0, 0, 0)
+    );
+    assert!(replay.bodies().is_empty());
+}
+
 #[tokio::test]
 async fn a_priced_model_is_billed_by_table_and_an_endpoint_by_the_cost_it_reports() {
     let all = providers();
@@ -539,7 +640,13 @@ async fn a_priced_model_is_billed_by_table_and_an_endpoint_by_the_cost_it_report
         let mut agent = Agent::new(keyed(p, http.clone()), tools).with_spend(spend.clone());
         let outcome = agent.run("go").await.unwrap();
         assert!(matches!(outcome, Outcome::Done { .. }), "{}", p.engine);
-        assert_eq!(spend.today().nano_usd, want, "{}", p.engine);
+        let totals = spend.today();
+        assert_eq!(
+            (totals.paid_requests, totals.plan_turns, totals.nano_usd),
+            (2, 0, want),
+            "{}",
+            p.engine
+        );
     }
 }
 
