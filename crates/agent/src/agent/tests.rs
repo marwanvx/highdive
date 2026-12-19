@@ -186,6 +186,43 @@ async fn pause_reaches_streamed_calls_through_the_executor() {
     );
 }
 
+#[tokio::test]
+async fn a_text_only_round_that_was_paused_or_stopped_keeps_its_bill_not_its_reply() {
+    for pause in [true, false] {
+        let mut engine = Rounds::new(vec![vec![], done()]);
+        engine.paid = luna();
+        let (tools, shared) = setup().await;
+        let supervisor = tools.supervisor();
+        during_round_one(&mut engine, move || {
+            if pause {
+                supervisor.pause();
+            } else {
+                supervisor.stop();
+            }
+        });
+        let spend = Spend::new(Meter::open(None, 10_000, 0).unwrap());
+        let mut agent = Agent::new(engine, tools).with_spend(spend.clone());
+        let expected = if pause {
+            Outcome::Paused("Paused. Say continue.".into())
+        } else {
+            Outcome::Stopped
+        };
+        assert_eq!(agent.run("go").await.unwrap(), expected);
+        assert!(events(&shared).is_empty());
+        assert_eq!(spend.today().paid_requests, 1);
+        assert!(spend.today().nano_usd > 0);
+        if pause {
+            assert_eq!(
+                agent.run("continue").await.unwrap(),
+                Outcome::Done {
+                    summary: "all set".into(),
+                    success: true,
+                }
+            );
+        }
+    }
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn stop_ends_the_task_and_no_call_after_it_runs() {
     let mut engine = Rounds::new(vec![moves(3), done()]);

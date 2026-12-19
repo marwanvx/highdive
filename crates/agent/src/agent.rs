@@ -31,6 +31,14 @@ pub enum Outcome {
     Refused(String),
 }
 
+fn interruption(state: State) -> Option<Outcome> {
+    match state {
+        State::Stopped => Some(Outcome::Stopped),
+        State::Paused => Some(Outcome::Paused("Paused. Say continue.".into())),
+        State::Running => None,
+    }
+}
+
 pub struct Agent<E, D> {
     pub engine: E,
     pub tools: Tools<D>,
@@ -82,10 +90,8 @@ impl<E: Engine, D: Desktop> Agent<E, D> {
         self.tools.begin_request();
         let mut input = Input::Request(request.into());
         for round in 0..self.rounds {
-            match self.tools.supervisor().state() {
-                State::Stopped => return Ok(Outcome::Stopped),
-                State::Paused => return Ok(Outcome::Paused("Paused. Say continue.".into())),
-                State::Running => {}
+            if let Some(end) = interruption(self.tools.supervisor().state()) {
+                return Ok(end);
             }
             if let Some(spend) = &self.spend
                 && let Err(refusal) = spend.admit(&self.engine.billing())
@@ -94,11 +100,10 @@ impl<E: Engine, D: Desktop> Agent<E, D> {
             }
             if round == 0 && self.engine.wants_view() {
                 let view = self.tools.frame().await.ok();
-                match self.tools.supervisor().state() {
-                    State::Stopped => return Ok(Outcome::Stopped),
-                    State::Paused => return Ok(Outcome::Paused("Paused. Say continue.".into())),
-                    State::Running => self.engine.set_view(view),
+                if let Some(end) = interruption(self.tools.supervisor().state()) {
+                    return Ok(end);
                 }
+                self.engine.set_view(view);
             }
             // A failed round was still sent, and the provider billed what it used.
             self.tools.phase(highdive_core::task::Phase::Round);
@@ -113,6 +118,12 @@ impl<E: Engine, D: Desktop> Agent<E, D> {
                     End::Asked(question) => Outcome::Asked(question),
                 });
             }
+            if let Some(end) = interruption(self.tools.supervisor().state()) {
+                if !results.is_empty() {
+                    self.engine.finish_turn(results);
+                }
+                return Ok(end);
+            }
             let Some(last) = results.last_mut() else {
                 if let Some(reason) = self.tools.unresolved() {
                     return Ok(Outcome::Done {
@@ -122,13 +133,9 @@ impl<E: Engine, D: Desktop> Agent<E, D> {
                 }
                 return Ok(Outcome::Said(self.engine.take_text()));
             };
-            if self.tools.supervisor().state() != State::Running || round + 1 == self.rounds {
+            if round + 1 == self.rounds {
                 self.engine.finish_turn(results);
-                match self.tools.supervisor().state() {
-                    State::Stopped => return Ok(Outcome::Stopped),
-                    State::Paused => return Ok(Outcome::Paused("Paused. Say continue.".into())),
-                    State::Running => break,
-                }
+                break;
             }
             if observe {
                 self.tools.show_screen(last).await;
