@@ -368,6 +368,11 @@ Window {
         id: prefs
         onKeyState: function(request, provider, saved, why) {
             if (request !== page.activeKeyRequest || provider !== page.config.engine) return
+            // Replacing a saved key may select a different account with the same "saved" state.
+            if (why === "" && (page.keyOp === "save" || page.keyOp === "remove")) {
+                page.invalidateModels()
+                page.listedFor = ""
+            }
             page.activeKeyRequest = ""
             page.keyOp = ""
             page.keyStateKind = why !== "" ? "unavailable" : saved ? "saved" : "missing"
