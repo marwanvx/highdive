@@ -10,6 +10,7 @@ use crate::{
 };
 use highdive_core::{
     action::{Effect, Open, Preview},
+    engine::EngineError,
     task::{Answer, EndKind, Ended, Job, Jobs, TaskEvent, clip},
 };
 use std::{
@@ -36,6 +37,9 @@ const POLL: Duration = Duration::from_millis(20);
 /// dropped and the stop is reported. An engine that waits for a model never finishes in time.
 const WIND_DOWN: Duration = Duration::from_millis(50);
 
+/// A fresh check that the configured destination may still receive task data.
+pub type Sharing = Arc<dyn Fn() -> bool + Send + Sync>;
+
 /// Something that runs one request after another and keeps its conversation between them.
 pub trait Session {
     fn ask(&mut self, request: &str) -> impl Future<Output = io::Result<Outcome>>;
@@ -45,6 +49,10 @@ pub trait Session {
     /// dropped before the next request, which then starts a new one or says why it cannot.
     fn current(&self) -> bool {
         true
+    }
+    /// No guard is needed for a session that does not send data to a provider.
+    fn sharing(&self) -> Option<Sharing> {
+        None
     }
     /// The task was stopped, paused or failed: take down what it left on screen.
     fn interrupted(&mut self) -> impl Future<Output = ()> {
@@ -204,6 +212,15 @@ async fn interrupted(supervisor: &Supervisor) {
     }
 }
 
+async fn sharing_revoked(sharing: Option<Sharing>) {
+    let Some(allowed) = sharing else {
+        return std::future::pending().await;
+    };
+    while allowed() {
+        tokio::time::sleep(POLL).await;
+    }
+}
+
 /// What is about to happen and what it lands on, in words; typed text is never shown.
 fn prompt(preview: &Preview) -> String {
     let what = match &preview.action().effect {
@@ -334,8 +351,9 @@ where
             *link.active.lock().unwrap() = None;
             continue;
         }
-        let (outcome, hung) = {
+        let (outcome, discard) = {
             let live = session.as_mut().expect("just made");
+            let sharing = live.sharing();
             let task = live.ask(&request);
             tokio::pin!(task);
             tokio::select! {
@@ -344,6 +362,11 @@ where
                 _ = &mut cancel => {
                     supervisor.stop_current();
                     wind_down(task.as_mut()).await
+                }
+                () = sharing_revoked(sharing) => {
+                    supervisor.stop_current();
+                    let _ = wind_down(task.as_mut()).await;
+                    (Ok(Outcome::Refused(EngineError::SharingChanged.to_string())), true)
                 }
                 outcome = &mut task => (outcome, false),
             }
@@ -356,9 +379,8 @@ where
         {
             live.interrupted().await;
         }
-        // A broken session (a dead engine process) or one that did not answer a stop is rebuilt
-        // for the next request.
-        if outcome.is_err() || hung {
+        // A broken, unresponsive or revoked session must never keep its provider context.
+        if outcome.is_err() || discard {
             session = None;
         }
         *link.active.lock().unwrap() = None;

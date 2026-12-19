@@ -8,7 +8,7 @@ use crate::{
         keyed::{Key, Keyed, Provider},
     },
     portal::{Gnome, PortalDesktop},
-    serve::{Link, Session, worker},
+    serve::{Link, Session, Sharing, worker},
     spend::Spend,
     supervisor::Supervisor,
     x11::X11Desktop,
@@ -19,7 +19,7 @@ use highdive_core::engine::{
     codex::{Codex, Consent},
 };
 use highdive_desktop::{keys, x11::X11};
-use std::{io, time::Duration};
+use std::{io, sync::Arc, time::Duration};
 use tokio::process::{ChildStdin, ChildStdout};
 
 /// Codex, the registry and one desktop.
@@ -59,6 +59,10 @@ impl<D: Desktop> Session for CodexSession<D> {
         highdive_core::codex_consent().is_ok_and(|current| current.as_ref() == Some(&self.consent))
     }
 
+    fn sharing(&self) -> Option<Sharing> {
+        self.host.sharing.clone()
+    }
+
     async fn interrupted(&mut self) {
         self.host.clear_overlay().await;
     }
@@ -82,6 +86,10 @@ impl<D: Desktop> Session for KeySession<D> {
 
     fn current(&self) -> bool {
         keyed_identity_current(&self.identity, &self.agent.engine)
+    }
+
+    fn sharing(&self) -> Option<Sharing> {
+        self.agent.engine.sharing.clone()
     }
 
     async fn interrupted(&mut self) {
@@ -187,6 +195,15 @@ impl Session for Live {
         }
     }
 
+    fn sharing(&self) -> Option<Sharing> {
+        match self {
+            Self::X11(s) => s.sharing(),
+            Self::Portal(s) => s.sharing(),
+            Self::KeyX11(s) => s.sharing(),
+            Self::KeyPortal(s) => s.sharing(),
+        }
+    }
+
     async fn interrupted(&mut self) {
         match self {
             Self::X11(s) => s.interrupted().await,
@@ -247,7 +264,13 @@ fn keyed_setup(name: &str) -> Result<(Keyed, KeyedIdentity), String> {
             provider.env_key()
         ));
     }
-    let engine = Keyed::new(&consent, key, INSTRUCTIONS).map_err(|e| e.to_string())?;
+    let mut engine = Keyed::new(&consent, key, INSTRUCTIONS).map_err(|e| e.to_string())?;
+    let (engine_name, base_url) = (consent.engine.clone(), consent.base_url.clone());
+    engine.sharing = Some(Arc::new(move || {
+        highdive_core::provider_consent().is_ok_and(|current| {
+            current.is_some_and(|c| c.engine == engine_name && c.base_url == base_url)
+        })
+    }));
     Ok((engine, KeyedIdentity { consent }))
 }
 
@@ -315,8 +338,11 @@ async fn start(link: Link) -> Result<Live, String> {
     let codex = Codex::spawn(&consent, &tool_specs(), INSTRUCTIONS)
         .await
         .map_err(|e| e.to_string())?;
+    let sharing: Sharing =
+        Arc::new(|| highdive_core::codex_consent().is_ok_and(|current| current.is_some()));
     if wayland() {
-        let host = Host::new(link.tools(portal(&link).await?));
+        let mut host = Host::new(link.tools(portal(&link).await?));
+        host.sharing = Some(sharing);
         return Ok(Live::Portal(Box::new(CodexSession {
             codex,
             consent,
@@ -324,8 +350,8 @@ async fn start(link: Link) -> Result<Live, String> {
             spend,
         })));
     }
-    let desktop = x11(&link)?;
-    let host = Host::new(link.tools(desktop));
+    let mut host = Host::new(link.tools(x11(&link)?));
+    host.sharing = Some(sharing);
     Ok(Live::X11(Box::new(CodexSession {
         codex,
         consent,

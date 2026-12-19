@@ -27,7 +27,7 @@ pub enum Outcome {
     /// The round limit or the user's pause; the engine keeps its context and a new request carries on.
     Paused(String),
     Stopped,
-    /// The daily cap is reached or the model has no price: nothing was sent.
+    /// Sharing or spending rules prevent the agent from sending anything further.
     Refused(String),
 }
 

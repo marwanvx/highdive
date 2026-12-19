@@ -461,11 +461,19 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Codex<R, W> {
         let ours = p["threadId"] == self.thread && (p["turnId"] == turn || p["turn"]["id"] == turn);
         match (method, msg.get("id")) {
             ("item/tool/call", Some(id)) => {
+                if !host.sharing_allowed() {
+                    let _ = timeout(INTERRUPT_WAIT, self.cancel(turn)).await;
+                    return Err(EngineError::SharingChanged);
+                }
                 let result = if ours {
                     self.call_tool(p, host).await
                 } else {
                     json!({"success": false, "contentItems": []})
                 };
+                if !host.sharing_allowed() {
+                    let _ = timeout(INTERRUPT_WAIT, self.cancel(turn)).await;
+                    return Err(EngineError::SharingChanged);
+                }
                 self.send(json!({"id": id, "result": result})).await?;
                 if ours && host.finished() {
                     let _ = timeout(INTERRUPT_WAIT, self.cancel(turn)).await;
@@ -523,6 +531,9 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Engine for Codex<R, W> {
             input.push(json!({"type": "image", "url": frame.data_url()}));
         }
         input.push(json!({"type": "text", "text": request, "text_elements": []}));
+        if !host.sharing_allowed() {
+            return Err(EngineError::SharingChanged);
+        }
         let started = self
             .request(
                 "turn/start",

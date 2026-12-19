@@ -10,6 +10,7 @@ use crate::{
 use highdive_core::action::InputEvent;
 use std::{
     collections::VecDeque,
+    sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
 };
 
@@ -480,6 +481,48 @@ async fn through_the_agent_the_first_action_starts_before_the_second_call_arrive
             p.engine
         );
     }
+}
+
+#[tokio::test]
+async fn withdrawing_sharing_after_one_provider_round_blocks_the_next_post() {
+    struct RevokingProvider {
+        replay: Arc<Replay>,
+        allowed: Arc<AtomicBool>,
+    }
+
+    impl Post for RevokingProvider {
+        fn post(
+            &self,
+            request: &Request,
+            data: &mut dyn FnMut(&str) -> io::Result<()>,
+        ) -> io::Result<()> {
+            let result = self.replay.post(request, data);
+            self.allowed.store(false, Ordering::SeqCst);
+            result
+        }
+    }
+
+    let provider = &providers()[0];
+    let replay = Replay::new(provider.rounds.map(String::from));
+    let allowed = Arc::new(AtomicBool::new(true));
+    let http = Arc::new(RevokingProvider {
+        replay: replay.clone(),
+        allowed: allowed.clone(),
+    });
+    let mut engine = Keyed::with_transport(
+        &consent(provider.engine),
+        Key::new(SECRET),
+        "Use the tools.",
+        http,
+    )
+    .unwrap();
+    engine.sharing = Some(Arc::new(move || allowed.load(Ordering::SeqCst)));
+    let (mut tools, _) = fake::tools(true);
+    assert!(tools.run("s", parse("screenshot", "{}").unwrap()).await.ok);
+    let mut agent = Agent::new(engine, tools);
+    let error = agent.run("go").await.unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+    assert_eq!(replay.bodies().len(), 1, "round two must not be sent");
 }
 
 #[tokio::test]

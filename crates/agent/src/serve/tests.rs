@@ -610,6 +610,71 @@ async fn consent_withdrawn_after_the_first_task_sends_nothing_for_the_second() {
 }
 
 #[tokio::test]
+async fn revoking_sharing_stops_a_silent_session_without_waiting_for_the_provider() {
+    use std::sync::atomic::AtomicBool;
+    use tokio::sync::oneshot;
+
+    struct Revocable {
+        supervisor: Supervisor,
+        grant: Sharing,
+        started: Option<oneshot::Sender<()>>,
+    }
+
+    impl Session for Revocable {
+        async fn ask(&mut self, _: &str) -> io::Result<Outcome> {
+            if let Some(started) = self.started.take() {
+                let _ = started.send(());
+            }
+            std::future::pending().await
+        }
+
+        fn supervisor(&self) -> Supervisor {
+            self.supervisor.clone()
+        }
+
+        fn sharing(&self) -> Option<Sharing> {
+            Some(self.grant.clone())
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let (path, root) = (dir.path().join("control.sock"), dir.path().to_owned());
+    let (signal, started) = oneshot::channel();
+    let mut signal = Some(signal);
+    let allowed = Arc::new(AtomicBool::new(true));
+    let current = allowed.clone();
+    let grant: Sharing = Arc::new(move || current.load(Ordering::SeqCst));
+    let worker = worker(move |link: Link| {
+        let session = Revocable {
+            supervisor: link.supervisor.clone(),
+            grant: grant.clone(),
+            started: signal.take(),
+        };
+        async move { Ok(session) }
+    });
+    std::thread::spawn(move || run_in(&root, worker).unwrap());
+    for _ in 0..200 {
+        if path.exists() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    let asking = tokio::spawn(async move { ask_at(&path, "wait", |_| {}, |_| Some(false)).await });
+    timeout(Duration::from_secs(2), started)
+        .await
+        .unwrap()
+        .unwrap();
+    allowed.store(false, Ordering::SeqCst);
+    let end = timeout(Duration::from_secs(2), asking)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(end.kind, EndKind::Refused);
+    assert!(end.text.contains("Sharing changed"), "{}", end.text);
+}
+
+#[tokio::test]
 async fn a_daemon_that_cannot_start_the_engine_says_why_instead_of_hanging() {
     let (_dir, path, _) = daemon(vec![], true);
     let (events, end, _) = ask(&path, "anything", true).await;

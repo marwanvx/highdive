@@ -6,10 +6,16 @@
 //! [`crate::stream::run_turn`] while the model is still writing. Only the newest screenshot stays in
 //! the conversation. Nothing is sent until a round starts, and a [`ProviderConsent`] is needed to build one.
 use super::{Chunk, Engine, Input, RawCall, ToolResult};
-use crate::spend::{Billing, Tokens};
 use crate::tools::ToolSpec;
+use crate::{
+    serve::Sharing,
+    spend::{Billing, Tokens},
+};
 use highdive_core::task::{Phase, TaskEvent};
-use highdive_core::{ProviderConsent, engine::Image as Png};
+use highdive_core::{
+    ProviderConsent,
+    engine::{EngineError, Image as Png},
+};
 use serde_json::Value;
 use std::{
     io,
@@ -354,7 +360,7 @@ fn res(r: ToolResult) -> Res {
 fn round(
     state: &mut State,
     meter: &Mutex<Tokens>,
-    http: &dyn Post,
+    post: impl FnOnce(&Request, &mut dyn FnMut(&str) -> io::Result<()>) -> io::Result<()>,
     tools: &[ToolSpec],
     input: Input,
     emit: &mut dyn FnMut(Chunk) -> io::Result<()>,
@@ -368,7 +374,7 @@ fn round(
     let mut usage = *meter.lock().unwrap_or_else(PoisonError::into_inner);
     progress(Phase::Send);
     let mut first = true;
-    http.post(&request, &mut |data| {
+    post(&request, &mut |data| {
         if first && !data.is_empty() {
             progress(Phase::FirstData);
             first = false;
@@ -403,6 +409,7 @@ pub struct Keyed {
     state: Arc<Mutex<State>>,
     http: Arc<dyn Post>,
     pub(crate) link: Option<crate::serve::Link>,
+    pub(crate) sharing: Option<Sharing>,
     initial_view: bool,
     billing: Billing,
 }
@@ -489,6 +496,7 @@ impl Keyed {
                 round: Round::default(),
             })),
             link: None,
+            sharing: None,
             initial_view,
             usage: Arc::default(),
             http,
@@ -566,7 +574,7 @@ impl Engine for Keyed {
     ) -> io::Result<()> {
         let events = self.link.as_ref().and_then(crate::serve::Link::task_sender);
         let meter = self.usage.clone();
-        let (state, http) = (self.state.clone(), self.http.clone());
+        let (state, http, sharing) = (self.state.clone(), self.http.clone(), self.sharing.clone());
         tokio::task::spawn_blocking(move || {
             let mut state = state.lock().unwrap_or_else(PoisonError::into_inner);
             // A closed receiver (the task was stopped) ends the read and drops the connection.
@@ -577,7 +585,18 @@ impl Engine for Keyed {
             round(
                 &mut state,
                 &meter,
-                &*http,
+                |request, data| {
+                    if sharing.is_some_and(|allowed| !allowed()) {
+                        return Err(io::Error::new(
+                            io::ErrorKind::PermissionDenied,
+                            EngineError::SharingChanged,
+                        ));
+                    }
+                    if out.is_closed() {
+                        return Err(io::Error::from(io::ErrorKind::BrokenPipe));
+                    }
+                    http.post(request, data)
+                },
                 tools,
                 input,
                 &mut emit,

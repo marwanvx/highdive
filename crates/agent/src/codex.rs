@@ -6,6 +6,7 @@ use crate::{
     desktop::Desktop,
     engine::ToolResult,
     run::{End, Tools},
+    serve::Sharing,
     spend::{Billing, Spend, Tokens},
     supervisor::{State, Supervisor},
     tools::{catalogue, parse},
@@ -50,6 +51,7 @@ pub fn tool_specs() -> Vec<WireSpec> {
 /// Codex's side of the registry. One call is one round trip, so it is also a batch of one.
 pub struct Host<D> {
     tools: Tools<D>,
+    pub(crate) sharing: Option<Sharing>,
     rounds: usize,
     used: usize,
     limited: bool,
@@ -61,6 +63,7 @@ impl<D: Desktop> Host<D> {
     pub fn new(tools: Tools<D>) -> Self {
         Self {
             tools,
+            sharing: None,
             rounds: DEFAULT_ROUNDS,
             used: 0,
             limited: false,
@@ -120,6 +123,10 @@ fn encode(result: ToolResult) -> ToolOutput {
 impl<D: Desktop> ToolHost for Host<D> {
     fn finished(&self) -> bool {
         self.tools.has_ended()
+    }
+
+    fn sharing_allowed(&self) -> bool {
+        self.sharing.as_ref().is_none_or(|allowed| allowed())
     }
 
     fn stopped(&self) -> impl Future<Output = ()> {
