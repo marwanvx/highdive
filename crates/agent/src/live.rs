@@ -77,8 +77,8 @@ impl<D: Desktop> Session for KeySession<D> {
         self.agent.tools.supervisor()
     }
 
-    fn current(&self) -> bool {
-        keyed_identity_current(&self.identity, &self.agent.engine)
+    async fn reusable(&self) -> bool {
+        keyed_identity_current(&self.identity, &self.agent.engine).await
     }
 
     fn sharing(&self) -> Option<Sharing> {
@@ -101,7 +101,7 @@ impl KeyedIdentity {
     }
 }
 
-fn keyed_identity_current(identity: &KeyedIdentity, keyed: &Keyed) -> bool {
+async fn keyed_identity_current(identity: &KeyedIdentity, keyed: &Keyed) -> bool {
     let Ok(engine) = highdive_core::engine_name() else {
         return false;
     };
@@ -114,7 +114,7 @@ fn keyed_identity_current(identity: &KeyedIdentity, keyed: &Keyed) -> bool {
     let Some(provider) = Provider::parse(&identity.consent.engine) else {
         return false;
     };
-    let key = Key::read(provider);
+    let key = Key::read_async(provider).await;
     keyed.matches_key(key.as_ref())
 }
 
@@ -160,12 +160,12 @@ impl Session for Live {
         }
     }
 
-    fn current(&self) -> bool {
+    async fn reusable(&self) -> bool {
         match self {
             Self::X11(s) => s.current(),
             Self::Portal(s) => s.current(),
-            Self::KeyX11(s) => s.current(),
-            Self::KeyPortal(s) => s.current(),
+            Self::KeyX11(s) => s.reusable().await,
+            Self::KeyPortal(s) => s.reusable().await,
         }
     }
 
@@ -215,7 +215,7 @@ fn wayland() -> bool {
 }
 
 /// The key-based engine of config.toml, once the user agreed to it (`provider_consent`) and a key is stored.
-fn keyed_setup(name: &str) -> Result<(Keyed, KeyedIdentity), String> {
+fn keyed_config(name: &str) -> Result<(Provider, ProviderConsent), String> {
     let provider = Provider::parse(name).ok_or_else(|| {
         format!(
             "engine {name:?} is not available; use codex, openai, anthropic, gemini or compatible in config.toml"
@@ -231,25 +231,40 @@ fn keyed_setup(name: &str) -> Result<(Keyed, KeyedIdentity), String> {
             "engine changed while starting {name}; try the request again"
         ));
     }
-    let key = Key::read(provider);
+    Ok((provider, consent))
+}
+
+fn keyed_sharing(consent: &ProviderConsent) -> Sharing {
+    let (engine_name, base_url) = (consent.engine.clone(), consent.base_url.clone());
+    Arc::new(move || {
+        highdive_core::provider_consent().is_ok_and(|current| {
+            current.is_some_and(|c| c.engine == engine_name && c.base_url == base_url)
+        })
+    })
+}
+
+fn keyed_setup(
+    provider: Provider,
+    consent: ProviderConsent,
+    key: Option<Key>,
+    sharing: Sharing,
+) -> Result<(Keyed, KeyedIdentity), String> {
     if key.is_none() && provider != Provider::Compatible {
         return Err(format!(
-            "no API key for {name}: save it in Settings (it goes to your system keyring) or set {}",
+            "no API key for {}: save it in Settings (it goes to your system keyring) or set {}",
+            provider.engine(),
             provider.env_key()
         ));
     }
     let mut engine = Keyed::new(&consent, key, INSTRUCTIONS).map_err(|e| e.to_string())?;
-    let (engine_name, base_url) = (consent.engine.clone(), consent.base_url.clone());
-    engine.sharing = Some(Arc::new(move || {
-        highdive_core::provider_consent().is_ok_and(|current| {
-            current.is_some_and(|c| c.engine == engine_name && c.base_url == base_url)
-        })
-    }));
+    engine.sharing = Some(sharing);
     Ok((engine, KeyedIdentity { consent }))
 }
 
 pub fn keyed_engine(name: &str) -> Result<Keyed, String> {
-    keyed_setup(name).map(|(engine, _)| engine)
+    let (provider, consent) = keyed_config(name)?;
+    let sharing = keyed_sharing(&consent);
+    keyed_setup(provider, consent, Key::read(provider), sharing).map(|(engine, _)| engine)
 }
 
 async fn start_keyed(
@@ -258,10 +273,11 @@ async fn start_keyed(
     startup: oneshot::Sender<Sharing>,
     spend: io::Result<Spend>,
 ) -> Result<Live, String> {
-    let (mut engine, identity) = keyed_setup(name)?;
-    if let Some(sharing) = engine.sharing.clone() {
-        let _ = startup.send(sharing);
-    }
+    let (provider, consent) = keyed_config(name)?;
+    let sharing = keyed_sharing(&consent);
+    let _ = startup.send(sharing.clone());
+    let (mut engine, identity) =
+        keyed_setup(provider, consent, Key::read_async(provider).await, sharing)?;
     engine.link = Some(link.clone());
     let spend = spend.map_err(|e| e.to_string())?;
     if wayland() {

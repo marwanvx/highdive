@@ -46,9 +46,19 @@ impl Key {
         // The lookup runs its own runtime, which must not start inside the daemon's.
         let stored = std::thread::scope(|s| s.spawn(|| find(provider.engine())).join().ok())
             .and_then(Result::ok)
-            .flatten()
-            .and_then(Self::new);
-        stored.or_else(|| Self::new(std::env::var(provider.env_key()).ok()?))
+            .flatten();
+        Self::stored_or_env(provider, stored)
+    }
+
+    pub(crate) async fn read_async(provider: Provider) -> Option<Self> {
+        let stored = highdive_core::secret::find_async(provider.engine()).await;
+        Self::stored_or_env(provider, stored.ok().flatten())
+    }
+
+    fn stored_or_env(provider: Provider, stored: Option<String>) -> Option<Self> {
+        stored
+            .and_then(Self::new)
+            .or_else(|| Self::new(std::env::var(provider.env_key()).ok()?))
     }
 }
 

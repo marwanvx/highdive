@@ -152,6 +152,10 @@ pub async fn forget_on(bus: &Connection, provider: &str) -> io::Result<()> {
 /// so a keyring that never answers cannot freeze the caller.
 #[tokio::main(flavor = "current_thread")]
 async fn on_session<T>(run: impl AsyncFnOnce(&Connection) -> io::Result<T>) -> io::Result<T> {
+    with_session(run).await
+}
+
+async fn with_session<T>(run: impl AsyncFnOnce(&Connection) -> io::Result<T>) -> io::Result<T> {
     tokio::time::timeout(WAIT, async {
         let bus = Connection::session().await.map_err(|_| {
             io::Error::other("no keyring is reachable: start GNOME Keyring or KWallet")
@@ -168,6 +172,11 @@ pub fn store(provider: &str, key: &str) -> io::Result<()> {
 
 pub fn find(provider: &str) -> io::Result<Option<String>> {
     on_session(async |bus| find_on(bus, provider).await)
+}
+
+/// Read without blocking a runtime thread; dropping the future cancels the wait.
+pub async fn find_async(provider: &str) -> io::Result<Option<String>> {
+    with_session(async |bus| find_on(bus, provider).await).await
 }
 
 pub fn has(provider: &str) -> io::Result<bool> {

@@ -50,6 +50,10 @@ pub trait Session {
     fn current(&self) -> bool {
         true
     }
+    /// Async identity checks must not delay a stop while waiting on the desktop's keyring.
+    fn reusable(&self) -> impl Future<Output = bool> {
+        async { self.current() }
+    }
     /// No guard is needed for a session that does not send data to a provider.
     fn sharing(&self) -> Option<Sharing> {
         None
@@ -311,7 +315,8 @@ async fn wind_down(
     (Ok(Outcome::Stopped), discard)
 }
 
-async fn start_session<S, F>(
+async fn prepare_session<S: Session, F>(
+    previous: Option<S>,
     make: impl FnOnce(oneshot::Sender<Sharing>) -> F,
     cancel: &mut oneshot::Receiver<()>,
     supervisor: &Supervisor,
@@ -321,6 +326,14 @@ where
     F: Future<Output = Result<S, String>>,
 {
     let (startup, guard) = oneshot::channel();
+    let prepare = async {
+        if let Some(live) = previous
+            && live.reusable().await
+        {
+            return Ok(live);
+        }
+        make(startup).await
+    };
     let revoked = async { sharing_revoked(guard.await.ok(), checks).await };
     tokio::select! {
         biased;
@@ -330,7 +343,7 @@ where
             supervisor.stop_current();
             Err(describe(sharing_refusal().0))
         }
-        made = make(startup) => made.map_err(|why| {
+        made = prepare => made.map_err(|why| {
             if why.is_empty() {
                 ended(EndKind::Stopped, "Stopped", false)
             } else {
@@ -404,25 +417,20 @@ async fn serve_with_startup_sharing<S, F>(
             events: events.clone(),
             answers: Arc::new(AsyncMutex::new(answers)),
         });
-        // Config read per request: a session whose engine or consent changed is dropped unused.
-        if session.as_ref().is_some_and(|s| !s.current()) {
-            session = None;
-        }
-        if session.is_none() {
-            match start_session(
-                |startup| make(link.clone(), startup),
-                &mut cancel,
-                &supervisor,
-                &sharing_checks,
-            )
-            .await
-            {
-                Ok(made) => session = Some(made),
-                Err(end) => {
-                    let _ = events.send(TaskEvent::End(end));
-                    *link.active.lock().unwrap() = None;
-                    continue;
-                }
+        let ready = prepare_session(
+            session.take(),
+            |startup| make(link.clone(), startup),
+            &mut cancel,
+            &supervisor,
+            &sharing_checks,
+        )
+        .await;
+        match ready {
+            Ok(made) => session = Some(made),
+            Err(end) => {
+                let _ = events.send(TaskEvent::End(end));
+                *link.active.lock().unwrap() = None;
+                continue;
             }
         }
         if !matches!(
