@@ -101,13 +101,13 @@ pub fn scan(dirs: &[PathBuf]) -> Vec<Entry> {
             else {
                 continue;
             };
-            // Claim the ID before filtering: a hidden higher-priority entry masks lower copies.
-            if !seen.insert(id.to_owned()) {
-                continue;
-            }
             let Ok(text) = fs::read_to_string(&path) else {
                 continue;
             };
+            // Claim the readable ID before filtering: a hidden entry masks lower copies.
+            if !seen.insert(id.to_owned()) {
+                continue;
+            }
             if let Some(entry) = parse(id, &path, &text) {
                 found.push(entry);
             }
