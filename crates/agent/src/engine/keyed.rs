@@ -32,8 +32,38 @@ mod openai;
 pub use http::{Key, Post, Request, Ureq};
 
 /// The models the provider lists for the saved key, for the user to pick from.
-pub fn models(provider: Provider, base_url: &str) -> io::Result<Vec<String>> {
-    let key = Key::read(provider);
+pub(crate) fn models(consent: &ProviderConsent) -> io::Result<Vec<String>> {
+    let transport = Ureq::new();
+    models_with(
+        consent,
+        highdive_core::provider_consent,
+        Key::read,
+        |url, headers| transport.get_json(url, headers),
+    )
+}
+
+fn models_with(
+    consent: &ProviderConsent,
+    read_consent: impl Fn() -> io::Result<Option<ProviderConsent>>,
+    read_key: impl FnOnce(Provider) -> Option<Key>,
+    get_json: impl FnOnce(&str, &[(&'static str, String)]) -> io::Result<Value>,
+) -> io::Result<Vec<String>> {
+    let provider = Provider::parse(&consent.engine)
+        .ok_or_else(|| io::Error::other(format!("unknown engine {:?}", consent.engine)))?;
+    let check_sharing = || {
+        if read_consent()?.is_some_and(|current| {
+            current.engine == consent.engine && current.base_url == consent.base_url
+        }) {
+            Ok(())
+        } else {
+            Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "Enable sharing for this provider before listing models.",
+            ))
+        }
+    };
+    check_sharing()?;
+    let key = read_key(provider);
     let secret = || {
         key.as_ref()
             .map(|k| k.reveal().to_owned())
@@ -50,7 +80,7 @@ pub fn models(provider: Provider, base_url: &str) -> io::Result<Vec<String>> {
             vec![("authorization", format!("Bearer {}", secret()?))],
         ),
         Provider::Compatible => {
-            let chat = compat::endpoint(base_url)?;
+            let chat = compat::endpoint(consent.base_url.as_deref().unwrap_or_default())?;
             let base = chat.strip_suffix("/chat/completions").unwrap_or(&chat);
             (format!("{base}/models"), bearer(key.as_ref()))
         }
@@ -66,7 +96,9 @@ pub fn models(provider: Provider, base_url: &str) -> io::Result<Vec<String>> {
             vec![("x-goog-api-key", secret()?)],
         ),
     };
-    Ok(model_ids(&Ureq::new().get_json(&url, &headers)?))
+    // Secret Service lookup can block while Settings changes the approved destination.
+    check_sharing()?;
+    Ok(model_ids(&get_json(&url, &headers)?))
 }
 
 /// Ids of a model listing (`data` of OpenAI, Anthropic and compatible endpoints, `models` of

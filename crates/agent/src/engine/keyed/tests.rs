@@ -968,6 +968,82 @@ async fn live_keys_call_a_catalogue_tool() {
     assert!(tried > 0, "no key found");
 }
 
+fn model_listing_consent() -> ProviderConsent {
+    ProviderConsent {
+        engine: "compatible".into(),
+        model: Some("fixture-model".into()),
+        base_url: Some("http://127.0.0.1:12345/v1".into()),
+    }
+}
+
+#[test]
+fn a_queued_model_listing_never_reads_a_key_after_consent_is_revoked() {
+    let result = super::models_with(
+        &model_listing_consent(),
+        || Ok(None),
+        |_| panic!("read a key after consent was revoked"),
+        |_, _| panic!("called transport without consent"),
+    );
+    assert_eq!(
+        result.unwrap_err().kind(),
+        std::io::ErrorKind::PermissionDenied
+    );
+}
+
+#[test]
+fn a_model_listing_rechecks_consent_after_key_lookup() {
+    let consent = model_listing_consent();
+    let changed_provider = ProviderConsent {
+        engine: "openai".into(),
+        ..consent.clone()
+    };
+    let changed_endpoint = ProviderConsent {
+        base_url: Some("http://127.0.0.1:54321/v1".into()),
+        ..consent.clone()
+    };
+    for changed in [None, Some(changed_provider), Some(changed_endpoint)] {
+        let current = std::cell::RefCell::new(Some(consent.clone()));
+        let result = super::models_with(
+            &consent,
+            || Ok(current.borrow().clone()),
+            |provider| {
+                assert_eq!(provider, Provider::Compatible);
+                current.replace(changed);
+                Key::new("fixture-secret")
+            },
+            |_, _| panic!("called transport for a revoked or changed destination"),
+        );
+        assert_eq!(
+            result.unwrap_err().kind(),
+            std::io::ErrorKind::PermissionDenied
+        );
+    }
+}
+
+#[test]
+fn a_model_change_alone_does_not_cancel_listing_for_the_same_destination() {
+    let consent = model_listing_consent();
+    let updated = ProviderConsent {
+        model: Some("different-model".into()),
+        ..consent.clone()
+    };
+    let models = super::models_with(
+        &consent,
+        || Ok(Some(updated.clone())),
+        |_| Key::new("fixture-secret"),
+        |url, headers| {
+            assert_eq!(url, "http://127.0.0.1:12345/v1/models");
+            assert_eq!(
+                headers,
+                &[("authorization", "Bearer fixture-secret".into())]
+            );
+            Ok(serde_json::json!({"data":[{"id":"model-b"},{"id":"model-a"}]}))
+        },
+    )
+    .unwrap();
+    assert_eq!(models, ["model-a", "model-b"]);
+}
+
 #[test]
 fn model_listings_of_every_provider_become_ids_the_agent_can_use() {
     let openrouter = serde_json::json!({"data": [

@@ -299,14 +299,11 @@ pub async fn models() -> Result<Vec<String>, String> {
         let consent = codex_allowed()?;
         return Codex::models(&consent).await.map_err(|e| e.to_string());
     }
-    let provider = Provider::parse(&engine).ok_or_else(|| format!("unknown engine {engine:?}"))?;
-    let base = highdive_core::provider_consent()
+    let consent = highdive_core::provider_consent()
         .map_err(|e| e.to_string())?
         .filter(|c| c.engine == engine)
-        .ok_or_else(|| "Enable sharing for this provider before listing models.".to_owned())?
-        .base_url
-        .unwrap_or_default();
-    tokio::task::spawn_blocking(move || crate::engine::keyed::models(provider, &base))
+        .ok_or_else(|| "Enable sharing for this provider before listing models.".to_owned())?;
+    tokio::task::spawn_blocking(move || crate::engine::keyed::models(&consent))
         .await
         .map_err(|e| e.to_string())?
         .map_err(|e| e.to_string())
