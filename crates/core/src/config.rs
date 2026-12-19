@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     env, fs,
     io::{self, Write},
-    os::unix::fs::OpenOptionsExt,
+    os::unix::fs::{OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -85,7 +85,7 @@ pub enum Approvals {
 }
 
 pub fn approvals() -> io::Result<Approvals> {
-    Ok(load()?.approvals)
+    Ok(request_settings()?.approvals)
 }
 
 impl Default for Config {
@@ -199,7 +199,7 @@ pub fn codex_consent() -> io::Result<Option<crate::engine::codex::Consent>> {
 
 /// The daily spend cap in US cents; 0 allows no paid request.
 pub fn daily_spend_cap_cents() -> io::Result<u64> {
-    Ok(u64::try_from(load()?.daily_spend_cap_usd).unwrap_or(0))
+    Ok(request_settings()?.cap_cents)
 }
 
 /// How close two Escape presses must be to stop the agent; None when the shortcut is off.
@@ -210,7 +210,7 @@ pub fn double_escape() -> io::Result<Option<std::time::Duration>> {
 
 /// Whether teach-me mode is on: the agent shows what to do instead of doing it.
 pub fn teach_me() -> io::Result<bool> {
-    Ok(load()?.teach_me)
+    Ok(request_settings()?.teach_me)
 }
 
 /// The subtitle style of the bar.
@@ -226,32 +226,62 @@ pub fn change_subtitle_style(patch: &StylePatch) -> io::Result<SubtitleStyle> {
 }
 
 fn change_subtitle_style_in(home: &Path, patch: &StylePatch) -> io::Result<SubtitleStyle> {
-    let style = load_from(home)?
-        .subtitles()
-        .patched(patch)
-        .map_err(io::Error::other)?;
-    write_values(
-        home,
-        [
-            ("subtitle_color", style.color.clone().into()),
-            ("subtitle_background", style.background.clone().into()),
-            ("subtitle_size", i64::from(style.size).into()),
-        ],
-    )?;
-    Ok(style)
+    let changes = [
+        patch.color.as_deref().map(|s| ("subtitle_color", s.into())),
+        patch
+            .background
+            .as_deref()
+            .map(|s| ("subtitle_background", s.into())),
+        patch.size.map(|n| ("subtitle_size", i64::from(n).into())),
+    ];
+    Ok(write_values(home, changes.into_iter().flatten())?.subtitles())
 }
 
-/// Set keys in config.toml in place: comments, order and spacing are kept, the result must still be a
-/// valid config (or nothing is written), and the file is replaced whole so a crash never leaves half of it.
+/// Config is edited on the GUI or task thread. Give another save a short chance to finish,
+/// but a suspended writer must not freeze either caller indefinitely.
+fn edit_lock(dir: &Path) -> io::Result<fs::File> {
+    let lock = fs::File::options()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .open(dir.join("config.lock"))?;
+    if !lock.metadata()?.is_file() {
+        return Err(io::Error::other("expected a regular settings lock file"));
+    }
+    let until = std::time::Instant::now() + Duration::from_millis(50);
+    loop {
+        match lock.try_lock() {
+            Ok(()) => return Ok(lock),
+            Err(fs::TryLockError::WouldBlock) if std::time::Instant::now() < until => {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            Err(fs::TryLockError::WouldBlock) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::WouldBlock,
+                    "another settings change is in progress; try again",
+                ));
+            }
+            Err(fs::TryLockError::Error(e)) => return Err(e),
+        }
+    }
+}
+
+/// Keep the lock file in place across edits. Renaming config.toml changes its inode, and the
+/// daemon may already hold the directory lock if the runtime and config paths are the same.
+/// Readers see complete revisions without taking the writer lock.
 fn write_values<'a>(
     home: &Path,
     values: impl IntoIterator<Item = (&'a str, toml_edit::Value)>,
-) -> io::Result<()> {
-    load_from(home)?;
-    let file = home.join("highdive/config.toml");
-    let mut doc: toml_edit::DocumentMut = fs::read_to_string(&file)?
-        .parse()
-        .map_err(io::Error::other)?;
+) -> io::Result<Config> {
+    let dir = home.join("highdive");
+    fs::create_dir_all(&dir)?;
+    let _lock = edit_lock(&dir)?;
+    let file = dir.join("config.toml");
+    let text = config_text(&dir)?;
+    Config::parse(&text)?; // An invalid user file must not be overwritten.
+    let mut doc: toml_edit::DocumentMut = text.parse().map_err(io::Error::other)?;
     for (key, mut value) in values {
         // The decor holds the spacing and the comment at the end of the line.
         if let Some(old) = doc.get(key).and_then(|i| i.as_value()) {
@@ -260,20 +290,18 @@ fn write_values<'a>(
         doc[key] = toml_edit::value(value);
     }
     let text = doc.to_string();
-    Config::parse(&text)?;
-    let tmp = file.with_extension("toml.tmp");
-    fs::write(&tmp, text)?;
-    fs::set_permissions(&tmp, fs::metadata(&file)?.permissions())?;
-    fs::rename(tmp, file)
+    let config = Config::parse(&text)?;
+    let mut tmp = tempfile::NamedTempFile::new_in(&dir)?;
+    tmp.write_all(text.as_bytes())?;
+    tmp.as_file()
+        .set_permissions(fs::metadata(&file)?.permissions())?;
+    tmp.persist(file)?;
+    Ok(config)
 }
 
 /// How long the pointer takes to reach a target: zero jumps there.
 pub fn pointer_glide() -> io::Result<Duration> {
-    let name = load()?.pointer_speed;
-    Ok(POINTER_SPEEDS
-        .iter()
-        .find(|(n, _)| *n == name)
-        .map_or(Duration::ZERO, |(_, d)| *d))
+    Ok(request_settings()?.glide)
 }
 
 /// The model tier the user chose for the engine.
@@ -296,10 +324,52 @@ impl Speed {
 
 /// The tier setting; unreadable config means the default.
 pub fn speed() -> io::Result<Speed> {
-    Ok(match load()?.speed.as_str() {
-        "smarter" => Speed::Smarter,
-        _ => Speed::Faster,
-    })
+    Ok(request_settings()?.speed)
+}
+
+/// Policy and presentation settings from the same config revision, refreshed at each request.
+/// Consent is deliberately not included: it must be checked again before transmission.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RequestSettings {
+    pub teach_me: bool,
+    pub approvals: Approvals,
+    pub glide: Duration,
+    pub speed: Speed,
+    pub cap_cents: u64,
+}
+
+impl RequestSettings {
+    /// Codex can still show (but not act) when the config cannot be read. Paid sessions must stop.
+    pub const SHOW_ONLY: Self = Self {
+        teach_me: true,
+        approvals: Approvals::Dangerous,
+        glide: Duration::ZERO,
+        speed: Speed::Faster,
+        cap_cents: 0,
+    };
+}
+
+impl Config {
+    fn request_settings(&self) -> RequestSettings {
+        RequestSettings {
+            teach_me: self.teach_me,
+            approvals: self.approvals,
+            glide: POINTER_SPEEDS
+                .iter()
+                .find(|(name, _)| *name == self.pointer_speed)
+                .map_or(Duration::ZERO, |(_, d)| *d),
+            speed: if self.speed == "smarter" {
+                Speed::Smarter
+            } else {
+                Speed::Faster
+            },
+            cap_cents: u64::try_from(self.daily_spend_cap_usd).unwrap_or(0),
+        }
+    }
+}
+
+pub fn request_settings() -> io::Result<RequestSettings> {
+    Ok(load()?.request_settings())
 }
 
 /// Only Codex consumes the speed preference. Keyed engines use the chosen model.
@@ -368,7 +438,7 @@ fn change_settings_in(home: &Path, changes: &[(String, String)]) -> io::Result<(
             },
         ));
     }
-    write_values(home, values)
+    write_values(home, values).map(|_| ())
 }
 
 /// What the user agreed to for a key-based engine (`provider_consent = true`).
@@ -436,43 +506,30 @@ pub(crate) fn load() -> io::Result<Config> {
 }
 
 fn load_from(home: &Path) -> io::Result<Config> {
-    let dir = home.join("highdive");
+    Config::parse(&config_text(&home.join("highdive"))?)
+}
+
+fn config_text(dir: &Path) -> io::Result<String> {
     let file = dir.join("config.toml");
     match fs::read_to_string(&file) {
-        Ok(text) => Config::parse(&text),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            // The bar and the settings page read on separate threads: only one of them may
-            // create the first file, and the others must read it once it is complete.
-            static FIRST_LOAD: std::sync::Mutex<()> = std::sync::Mutex::new(());
-            let _guard = FIRST_LOAD.lock().unwrap_or_else(|e| e.into_inner());
-            if let Ok(text) = fs::read_to_string(&file) {
-                return Config::parse(&text);
-            }
-            let defaults = Config::default();
-            let text = toml::to_string(&defaults).map_err(io::Error::other)?;
-            fs::create_dir_all(dir)?;
-            match fs::File::create_new(&file) {
-                Ok(mut file) => {
-                    file.write_all(text.as_bytes())?;
-                    Ok(defaults)
-                }
-                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
-                    // Another process created it between the read and the create; wait for its
-                    // write to finish before parsing.
-                    let mut last = None;
-                    for _ in 0..40 {
-                        match fs::read_to_string(&file).and_then(|t| Config::parse(&t)) {
-                            Ok(config) => return Ok(config),
-                            Err(e) => last = Some(e),
-                        }
-                        std::thread::sleep(Duration::from_millis(5));
-                    }
-                    Err(last.unwrap_or_else(|| io::Error::other("config.toml could not be read")))
-                }
-                Err(e) => Err(e),
-            }
-        }
-        Err(e) => Err(e),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => publish_defaults(dir, &file),
+        result => result,
+    }
+}
+
+// Publish complete defaults only if another reader/writer has not already created the file.
+fn publish_defaults(dir: &Path, file: &Path) -> io::Result<String> {
+    fs::create_dir_all(dir)?;
+    let defaults = toml::to_string(&Config::default()).map_err(io::Error::other)?;
+    // Match File::create_new's usual 0666 filtered through the caller's umask.
+    let mut tmp = tempfile::Builder::new()
+        .permissions(fs::Permissions::from_mode(0o666))
+        .tempfile_in(dir)?;
+    tmp.write_all(defaults.as_bytes())?;
+    match tmp.persist_noclobber(file) {
+        Ok(_) => Ok(defaults),
+        Err(e) if e.error.kind() == io::ErrorKind::AlreadyExists => fs::read_to_string(file),
+        Err(e) => Err(e.error),
     }
 }
 
@@ -491,6 +548,45 @@ mod tests {
         let err = diagnostics.write_content(&file, b"second").unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::AlreadyExists);
         assert_eq!(fs::read(file).unwrap(), b"first");
+    }
+
+    #[test]
+    fn request_policy_is_one_snapshot_not_a_live_view() {
+        let home = tempfile::tempdir().unwrap();
+        let read = || load_from(home.path()).map(|c| c.request_settings());
+        let original = read().unwrap();
+        assert!(!original.teach_me);
+        change_settings_in(
+            home.path(),
+            &[
+                ("teach_me".into(), "true".into()),
+                ("approvals".into(), "never".into()),
+                ("pointer_speed".into(), "slow".into()),
+                ("speed".into(), "smarter".into()),
+                ("daily_spend_cap_usd".into(), "42".into()),
+            ],
+        )
+        .unwrap();
+        let changed = read().unwrap();
+        assert_eq!(
+            changed,
+            RequestSettings {
+                teach_me: true,
+                approvals: Approvals::Never,
+                glide: Duration::from_millis(1500),
+                speed: Speed::Smarter,
+                cap_cents: 42
+            }
+        );
+        fs::write(home.path().join("highdive/config.toml"), "not valid toml").unwrap();
+        assert!(read().is_err()); // A keyed request propagates this error.
+        assert_eq!(
+            read().unwrap_or(RequestSettings::SHOW_ONLY),
+            RequestSettings {
+                teach_me: true,
+                ..original
+            }
+        );
     }
 
     #[test]
@@ -532,6 +628,50 @@ mod tests {
         assert!(!load_from(home.path()).unwrap().spoken_replies);
         change_settings_in(home.path(), &[("spoken_replies".into(), "true".into())]).unwrap();
         assert_eq!(load_from(home.path()).unwrap(), Config::default());
+    }
+
+    #[test]
+    fn racing_first_load_keeps_a_config_that_was_just_published() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("config.toml");
+        let saved = "# user's settings\nteach_me = true\n";
+        // A different process published this after our initial NotFound.
+        fs::write(&file, saved).unwrap();
+        assert_eq!(publish_defaults(dir.path(), &file).unwrap(), saved);
+        assert_eq!(fs::read_to_string(file).unwrap(), saved);
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn config_writes_do_not_share_the_daemon_directory_lock() {
+        let home = tempfile::tempdir().unwrap();
+        let dir = home.path().join("highdive");
+        fs::create_dir(&dir).unwrap();
+        let daemon_lock = fs::File::open(&dir).unwrap();
+        daemon_lock.try_lock().unwrap();
+
+        change_settings_in(home.path(), &[("teach_me".into(), "true".into())]).unwrap();
+        assert!(load_from(home.path()).unwrap().teach_me);
+        let lock = dir.join("config.lock").symlink_metadata().unwrap();
+        assert!(lock.is_file());
+        assert_eq!(lock.permissions().mode() & 0o077, 0);
+    }
+
+    #[test]
+    fn a_busy_writer_never_blocks_readers_or_overwrites_the_current_file() {
+        let home = tempfile::tempdir().unwrap();
+        let original = load_from(home.path()).unwrap();
+        let lock = edit_lock(&home.path().join("highdive")).unwrap();
+        assert_eq!(load_from(home.path()).unwrap(), original);
+        let change = [("teach_me".into(), "true".into())];
+        assert_eq!(
+            change_settings_in(home.path(), &change).unwrap_err().kind(),
+            io::ErrorKind::WouldBlock
+        );
+        assert_eq!(load_from(home.path()).unwrap(), original);
+        drop(lock);
+        change_settings_in(home.path(), &change).unwrap();
+        assert!(load_from(home.path()).unwrap().teach_me);
     }
 
     #[test]

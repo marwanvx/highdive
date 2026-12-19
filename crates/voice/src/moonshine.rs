@@ -115,8 +115,8 @@ pub(crate) fn paths(arabic: bool, name: &str) -> Result<(PathBuf, PathBuf, u32)>
 impl Moonshine {
     pub fn load(arabic: bool, name: &str) -> Result<Self> {
         let (lib, model, arch) = paths(arabic, name)?;
-        if !model.is_dir() {
-            return Err(format!("missing model {}", model.display()).into());
+        if !crate::models::moonshine_ready(&model, arabic, name)? {
+            return Err(format!("missing or incomplete model {}", model.display()).into());
         }
         let path = CString::new(model.to_str().ok_or("invalid model path")?)?;
         // Resolve all symbols before allocating handles. Api owns the library

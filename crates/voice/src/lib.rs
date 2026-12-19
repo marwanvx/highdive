@@ -726,7 +726,7 @@ impl Recognizer {
 
     fn available(arabic: bool, name: &str) -> Result<bool> {
         let (library, model, _) = moonshine::paths(arabic, name)?;
-        Ok(library.try_exists()? && model.try_exists()?)
+        Ok(models::file_size(&library)? > 0 && models::moonshine_ready(&model, arabic, name)?)
     }
 }
 

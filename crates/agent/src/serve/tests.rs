@@ -636,6 +636,71 @@ async fn user_stop_still_discards_a_session_if_its_sharing_check_failed() {
 }
 
 #[tokio::test]
+async fn stopping_or_disconnecting_during_cold_or_warm_validation_never_admits_a_session() {
+    struct Held(Arc<tokio::sync::Notify>);
+
+    impl Session for Held {
+        async fn ask(&mut self, _: &str) -> io::Result<Outcome> {
+            panic!("a canceled lookup cannot start a request")
+        }
+
+        fn supervisor(&self) -> Supervisor {
+            Supervisor::default()
+        }
+
+        async fn reusable(&self) -> bool {
+            self.0.notify_one();
+            std::future::pending().await
+        }
+    }
+
+    for warm in [false, true] {
+        for disconnect in [false, true] {
+            let waiting = Arc::new(tokio::sync::Notify::new());
+            let previous = warm.then(|| Held(waiting.clone()));
+            let supervisor = Supervisor::default();
+            let (client, mut cancel) = oneshot::channel();
+            let checks = Arc::new(Semaphore::new(1));
+            let prepare = prepare_session(
+                previous,
+                |_| async {
+                    assert!(
+                        !warm,
+                        "cannot start a replacement after canceled revalidation"
+                    );
+                    waiting.notify_one();
+                    std::future::pending().await
+                },
+                &mut cancel,
+                &supervisor,
+                &checks,
+            );
+            let mut client = Some(client);
+            let halt = async {
+                waiting.notified().await;
+                if disconnect {
+                    client.take().unwrap().send(()).unwrap();
+                } else {
+                    supervisor.stop();
+                }
+            };
+            let (result, ()) = timeout(Duration::from_secs(1), async {
+                tokio::join!(prepare, halt)
+            })
+            .await
+            .expect("the worker waited for the held lookup");
+            assert!(matches!(
+                result,
+                Err(Ended {
+                    kind: EndKind::Stopped,
+                    ..
+                })
+            ));
+        }
+    }
+}
+
+#[tokio::test]
 async fn revoking_sharing_cancels_pending_session_startup() {
     use std::sync::atomic::AtomicBool;
 
@@ -646,12 +711,13 @@ async fn revoking_sharing_cancels_pending_session_startup() {
     let (_connected, mut cancel) = oneshot::channel();
     let supervisor = Supervisor::default();
     let checks = Arc::new(Semaphore::new(1));
-    let start = start_session(
+    let start = prepare_session(
+        None,
         |startup| async move {
             let grant: Sharing = Arc::new(move || current.load(Ordering::SeqCst));
             assert!(startup.send(grant).is_ok());
             ready.send(()).unwrap();
-            let start = std::future::pending::<Result<(), String>>().await;
+            let start = std::future::pending::<Result<Switched, String>>().await;
             drop(closed);
             start
         },
@@ -668,7 +734,9 @@ async fn revoking_sharing_cancels_pending_session_startup() {
     })
     .await
     .unwrap();
-    let end = end.unwrap_err();
+    let Err(end) = end else {
+        panic!("revoked startup admitted a session")
+    };
     assert_eq!(end.kind, EndKind::Refused);
     assert!(end.text.contains("Sharing changed"), "{}", end.text);
     assert!(matches!(

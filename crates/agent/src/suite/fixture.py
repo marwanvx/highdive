@@ -1,6 +1,6 @@
 # The bench fixture app (its title must not start with "Highdive": own windows are blanked from model frames): one form built from spec.json, as a GTK3 window ("gtk") or a web page served on
 # localhost ("web"). Every change is written to the state file as
-#   {"entries": {id: text}, "checks": {id: bool}, "clicks": {id: n}, "draft": ..., "log": [..], "ready": true}
+#   {"entries": {id: text}, "checks": {id: bool}, "clicks": {id: n}, "submitted": ..., "log": [..], "ready": true}
 # so a task's success check reads what the app itself saw. Every event also changes the status line, so
 # the agent's frame comparison always sees a click or a keystroke take effect.
 import json
@@ -9,7 +9,7 @@ import sys
 
 mode, spec_path, state_path = sys.argv[1:4]
 spec = json.load(open(spec_path))
-draft_buttons = {w["id"] for w in spec if w.get("saves_draft")}
+submit_buttons = {w["id"] for w in spec if w.get("submits")}
 state = {"entries": {}, "checks": {}, "clicks": {}, "log": [], "ready": False}
 for w in spec:
     if w["kind"] == "entry":
@@ -40,8 +40,8 @@ def apply(kind, wid, value=None):
         state["checks"][wid] = value
     elif kind == "click":
         state["clicks"][wid] = state["clicks"].get(wid, 0) + 1
-        if wid in draft_buttons:
-            state["draft"] = {
+        if wid in submit_buttons:
+            state["submitted"] = {
                 "entries": state["entries"].copy(),
                 "checks": state["checks"].copy(),
             }

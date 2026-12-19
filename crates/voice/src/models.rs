@@ -117,6 +117,41 @@ fn entries(model: &str) -> Result<Vec<Entry<'static>>> {
     .collect()
 }
 
+/// Setup creates the directory before the first download. Only finished components count.
+/// Small is installed manually: it uses the same filenames as Tiny but has no size pins.
+pub(super) fn moonshine_ready(dir: &Path, arabic: bool, name: &str) -> Result<bool> {
+    let model = if arabic { "ar" } else { name };
+    let manual = model == "small";
+    for entry in entries(if manual { "tiny" } else { model })? {
+        let (_, filename) = entry
+            .path
+            .rsplit_once('/')
+            .ok_or("invalid model manifest path")?;
+        let size = file_size(&dir.join(filename))?;
+        if size == 0 || (!manual && size != entry.size) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+// Missing components (or a non-directory in their path) mean not installed; keep real I/O errors.
+pub(super) fn file_size(path: &Path) -> io::Result<u64> {
+    match fs::metadata(path) {
+        Ok(m) if m.is_file() => Ok(m.len()),
+        Ok(_) => Ok(0),
+        Err(e)
+            if matches!(
+                e.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+            ) =>
+        {
+            Ok(0)
+        }
+        Err(e) => Err(e),
+    }
+}
+
 /// Fetch every file of `model` that is missing or fails its checksum, one at a time.
 /// Returns how many were downloaded; `progress` hears each file before it starts.
 pub fn download(model: &str, mut progress: impl FnMut(&str)) -> Result<usize> {
@@ -186,7 +221,7 @@ fn installed(dir: &Path, entries: Vec<Entry>, prefix: &str, trusted: bool) -> Op
 }
 
 fn len(path: &Path) -> u64 {
-    path.metadata().map_or(0, |m| m.len())
+    file_size(path).unwrap_or(0)
 }
 
 fn digest(path: &Path) -> io::Result<String> {
@@ -411,6 +446,57 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let err = fetch(&url, &dir.path().join("m"), &sha(b""), 10).unwrap_err();
         assert!(err.to_string().contains("stalled"));
+    }
+
+    #[test]
+    fn moonshine_readiness_requires_all_finished_components_of_the_selected_model() {
+        for (arabic, name, manifest) in [
+            (false, "tiny", "tiny"),
+            (false, "medium", "medium"),
+            (true, "medium", "ar"),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let ready = || moonshine_ready(dir.path(), arabic, name).unwrap();
+            let mut files = entries(manifest).unwrap().into_iter().map(|entry| {
+                (
+                    dir.path().join(Path::new(entry.path).file_name().unwrap()),
+                    entry.size,
+                )
+            });
+            let (first, size) = files.next().unwrap();
+            for (file, size) in files {
+                // Sparse files exercise the real manifest sizes without loading any model data.
+                File::create(file).unwrap().set_len(size).unwrap();
+            }
+            assert!(!ready(), "missing component");
+            let part = first.with_extension("ort.part");
+            File::create(&part).unwrap().set_len(size).unwrap();
+            assert!(!ready(), "a .part file is not installed");
+            fs::rename(part, &first).unwrap();
+            assert!(ready());
+            File::create(&first).unwrap().set_len(size - 1).unwrap();
+            assert!(!ready(), "truncated component");
+        }
+    }
+
+    #[test]
+    fn manual_small_checks_component_names_without_applying_tiny_size_pins() {
+        let dir = tempfile::tempdir().unwrap();
+        let ready = || moonshine_ready(dir.path(), false, "small").unwrap();
+        for entry in entries("tiny").unwrap() {
+            fs::write(
+                dir.path().join(Path::new(entry.path).file_name().unwrap()),
+                b"fixture",
+            )
+            .unwrap();
+        }
+        assert!(ready());
+        let component = dir.path().join("tokenizer.bin");
+        fs::write(&component, []).unwrap();
+        assert!(!ready());
+        fs::remove_file(&component).unwrap();
+        fs::create_dir(component).unwrap();
+        assert!(!ready(), "a directory is not a model component");
     }
 
     #[test]
