@@ -441,10 +441,7 @@ fn load_from(home: &Path) -> io::Result<Config> {
                     // write to finish before parsing.
                     let mut last = None;
                     for _ in 0..40 {
-                        match fs::read_to_string(&file)
-                            .map_err(io::Error::from)
-                            .and_then(|t| Config::parse(&t))
-                        {
+                        match fs::read_to_string(&file).and_then(|t| Config::parse(&t)) {
                             Ok(config) => return Ok(config),
                             Err(e) => last = Some(e),
                         }

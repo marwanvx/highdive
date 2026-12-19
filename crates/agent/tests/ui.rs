@@ -728,9 +728,7 @@ fn the_settings_page_saves_choices_by_keyboard_keeps_comments_and_refuses_unread
     ui.send(&VoiceEvent::Open {
         page: Page::Settings,
     });
-    let page = until("the page again", || {
-        window(&c, root, "Highdive settings")
-    });
+    let page = until("the page again", || window(&c, root, "Highdive settings"));
     let g = geometry(&c, page);
     click(&c, root, g.0 + g.2 as i16 - 20, g.1 + 40);
 
