@@ -34,6 +34,7 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
     time::{Duration, Instant},
 };
+use tokio::time::{Instant as VerificationTime, sleep_until, timeout_at};
 
 const UNKNOWN_FOCUS: &str = "focused window unknown or changed since the last screenshot: take a new screenshot before acting again (on GNOME, focus comes from the Highdive extension)";
 
@@ -72,12 +73,35 @@ fn differs(a: &Image, b: &Image) -> bool {
 /// Wheel notches when the model gives no amount.
 const DEFAULT_SCROLL: u32 = 3;
 
-/// How long the screen or a field gets to start showing an action's effect before it counts as
-/// missing. Input is acknowledged within a few frames (a pressed button, a caret, a spinner).
+/// Evidence of an input's effect must arrive within this long after dispatch returns.
 const SETTLE: Duration = Duration::from_millis(800);
-/// Once the screen reacts, it is watched until two frames in a row are equal, at most this long
-/// (an endless animation); the `wait` tool covers anything longer.
+/// If a change is observed, wait for two comparable stable frames within this total time
+/// from the same dispatch. An animation or stalled read can't extend the deadline.
 const SETTLE_MAX: Duration = Duration::from_secs(4);
+
+const VERIFY_TIMEOUT: &str =
+    "action sent, but verification timed out. Check the current state before repeating it.";
+const VERIFY_INTERRUPTED: &str = "action sent, but verification interrupted.";
+
+enum VisualCheck {
+    Changed,
+    Unchanged,
+    Unavailable,
+    TimedOut,
+    Interrupted,
+}
+
+/// Don't start an adapter call after the deadline or accept a sample that completed late.
+/// This bounds async waits; it cannot preempt an adapter doing synchronous work.
+async fn sample_before<F: Future>(deadline: VerificationTime, sample: F) -> Option<F::Output> {
+    if VerificationTime::now() >= deadline {
+        return None;
+    }
+    timeout_at(deadline, sample)
+        .await
+        .ok()
+        .filter(|_| VerificationTime::now() < deadline)
+}
 
 const CHECK_POLL: Duration = Duration::from_millis(20);
 /// How long a window manager gets to acknowledge a focus request.
@@ -969,74 +993,124 @@ impl<D: Desktop> Tools<D> {
         self.ocr(Area::Focused).await.or(value)
     }
 
-    /// Whether the screen changed outside the ignored boxes within [`SETTLE`]; None when it
-    /// cannot be seen. After a change it waits for two equal frames in a row, so the next look
-    /// shows where the screen ended up, not a page halfway through loading.
-    async fn changed_since(&mut self, before: &Option<Image>, ignore: &[Region]) -> Option<bool> {
-        let before = before.as_ref()?;
+    /// Observe visible changes after dispatch, without changing what model coordinates mean.
+    /// A changed frame, even if it settles, isn't proof that the intended outcome happened.
+    async fn changed_since(
+        &mut self,
+        before: &Option<Image>,
+        ignore: &[Region],
+        dispatched: VerificationTime,
+    ) -> VisualCheck {
+        let Some(before) = before.as_ref() else {
+            return VisualCheck::Unavailable;
+        };
         self.phase(Phase::Verify);
-        let start = Instant::now();
-        let end = start + SETTLE;
+        let initial_deadline = dispatched + SETTLE;
+        let settle_deadline = dispatched + SETTLE_MAX;
+        let mut last = None;
         loop {
-            let now = self.baseline().await?;
-            if before.changed(&now, ignore) {
-                let mut last = now;
-                while start.elapsed() < SETTLE_MAX {
-                    tokio::time::sleep(CHECK_POLL).await;
-                    let next = self.baseline().await?;
-                    if !last.changed(&next, ignore) {
-                        break;
-                    }
-                    last = next;
-                }
-                return Some(true);
+            if self.supervisor.state() != State::Running {
+                return VisualCheck::Interrupted;
             }
-            if Instant::now() >= end {
-                return Some(false);
+            let deadline = if last.is_some() {
+                settle_deadline
+            } else {
+                initial_deadline
+            };
+            let now = sample_before(deadline, self.baseline()).await;
+            if self.supervisor.state() != State::Running {
+                return VisualCheck::Interrupted;
             }
-            tokio::time::sleep(CHECK_POLL).await;
+            let now = match now {
+                Some(Some(frame)) => frame,
+                Some(None) => return VisualCheck::Unavailable,
+                None => return VisualCheck::TimedOut,
+            };
+            if last.as_ref().unwrap_or(before).changed(&now, ignore) {
+                last = Some(now);
+            } else if last.is_some() {
+                return VisualCheck::Changed;
+            }
+            let deadline = if last.is_some() {
+                settle_deadline
+            } else {
+                initial_deadline
+            };
+            sleep_until((VerificationTime::now() + CHECK_POLL).min(deadline)).await;
+            if self.supervisor.state() != State::Running {
+                return VisualCheck::Interrupted;
+            }
+            if VerificationTime::now() >= deadline {
+                return if last.is_some() {
+                    VisualCheck::TimedOut
+                } else {
+                    VisualCheck::Unchanged
+                };
+            }
         }
     }
 
-    /// An action that should change the screen did not: report it, never success.
+    /// Keep an unavailable frame distinct from a timeout or a known lack of visual change.
     async fn expect_change(
         &mut self,
         before: &Option<Image>,
         ignore: &[Region],
+        dispatched: VerificationTime,
         no_change: &str,
     ) -> Result<&'static str, String> {
-        match self.changed_since(before, ignore).await {
-            Some(true) => Ok(""),
-            Some(false) => Err(no_change.into()),
-            None => Ok(" (not verified: no frame to compare)"),
+        match self.changed_since(before, ignore, dispatched).await {
+            VisualCheck::Changed => Ok(""),
+            VisualCheck::Unchanged => Err(no_change.into()),
+            VisualCheck::Unavailable => Ok(" (not verified: no frame to compare)"),
+            VisualCheck::TimedOut => Err(VERIFY_TIMEOUT.into()),
+            VisualCheck::Interrupted => Err(VERIFY_INTERRUPTED.into()),
         }
     }
 
-    /// Reads the field until it holds the typed text. None when it has no readable value.
-    async fn read_back(&mut self, typed: &str, before: &str) -> Option<Result<(), String>> {
+    /// Reads the field within the same initial window as image verification. None means no
+    /// text was available promptly; the caller can still compare a frame in the time remaining.
+    async fn read_back(
+        &mut self,
+        typed: &str,
+        before: &str,
+        dispatched: VerificationTime,
+    ) -> Option<Result<(), String>> {
         self.phase(Phase::Verify);
-        let end = Instant::now() + SETTLE;
+        let end = dispatched + SETTLE;
+        let supervisor = self.supervisor();
         let mut last = None;
         loop {
-            let after = self.field_value().await;
-            if self.supervisor.state() != State::Running {
-                return Some(Err("typing verification interrupted".into()));
+            let after = tokio::select! {
+                biased;
+                _ = supervisor.stopped() => return Some(Err(VERIFY_INTERRUPTED.into())),
+                result = sample_before(end, self.field_value()) => result,
+            };
+            if supervisor.state() != State::Running {
+                return Some(Err(VERIFY_INTERRUPTED.into()));
             }
-            let lost = after.is_none();
-            let after = after.or(last)?;
+            let lost = !matches!(after, Some(Some(_)));
+            let timed_out = after.is_none();
+            let Some(after) = after.flatten().or(last) else {
+                return timed_out.then(|| Err(VERIFY_TIMEOUT.into()));
+            };
             if after.contains(typed) && after != before {
                 return Some(Ok(()));
             }
-            if lost || Instant::now() >= end {
+            if lost || VerificationTime::now() >= end {
                 let tail: Vec<char> = after.chars().rev().take(80).collect();
                 let shown: String = tail.into_iter().rev().collect();
+                let evidence = if timed_out {
+                    "verification timed out; the last readable value ends with"
+                } else {
+                    "the field ends with"
+                };
                 return Some(Err(format!(
-                    "typing did not arrive intact: {} characters were typed, the field ends with {shown:?}. Retry once or ask the user.",
+                    "typing did not arrive intact: {} characters were sent, {evidence} {shown:?}. Check the field before retrying.",
                     typed.chars().count()
                 )));
             }
             last = Some(after);
-            tokio::time::sleep(CHECK_POLL).await;
+            sleep_until((VerificationTime::now() + CHECK_POLL).min(end)).await;
         }
     }
 
@@ -1379,6 +1453,7 @@ impl<D: Desktop> Tools<D> {
                     .expect_change(
                         &before,
                         &[],
+                        VerificationTime::now(),
                         "no visible change after the click: it may have missed, or the control changes nothing on screen. Take a screenshot to check.",
                     )
                     .await?;
@@ -1406,6 +1481,7 @@ impl<D: Desktop> Tools<D> {
                     .expect_change(
                         &before,
                         &[near(from), near(to)],
+                        VerificationTime::now(),
                         "no visible change after the drag: it may have missed. Take a screenshot to check.",
                     )
                     .await?;
@@ -1447,9 +1523,10 @@ impl<D: Desktop> Tools<D> {
                 let text = Text { text, sensitive };
                 self.input_on(Target::Focused, InputEvent::Text(text), None, on)
                     .await?;
+                let dispatched = VerificationTime::now();
                 if readable
                     && let Some(read) = self
-                        .read_back(&typed, field.as_deref().unwrap_or_default())
+                        .read_back(&typed, field.as_deref().unwrap_or_default(), dispatched)
                         .await
                 {
                     read?;
@@ -1459,6 +1536,7 @@ impl<D: Desktop> Tools<D> {
                     .expect_change(
                         &before,
                         &[],
+                        dispatched,
                         "no visible change after typing: the field may not have focus. Take a screenshot to check.",
                     )
                     .await?;
@@ -1470,10 +1548,16 @@ impl<D: Desktop> Tools<D> {
                 self.input(Target::Focused, InputEvent::Chord(codes), None)
                     .await?;
                 // Shortcuts often change nothing visible, so a missing change is a note, not a failure.
-                if self.changed_since(&before, &[]).await == Some(false) {
-                    return said("pressed (no visible change)");
+                match self
+                    .changed_since(&before, &[], VerificationTime::now())
+                    .await
+                {
+                    VisualCheck::Changed => said("pressed"),
+                    VisualCheck::Unchanged => said("pressed (no visible change)"),
+                    VisualCheck::Unavailable => said("pressed (not verified: no frame to compare)"),
+                    VisualCheck::TimedOut => Err(VERIFY_TIMEOUT.into()),
+                    VisualCheck::Interrupted => Err(VERIFY_INTERRUPTED.into()),
                 }
-                said("pressed")
             }
             Call::Scroll {
                 direction,
@@ -1511,6 +1595,7 @@ impl<D: Desktop> Tools<D> {
                     .expect_change(
                         &before,
                         &[],
+                        VerificationTime::now(),
                         "no visible change after scrolling: the page may already be at its end.",
                     )
                     .await?;

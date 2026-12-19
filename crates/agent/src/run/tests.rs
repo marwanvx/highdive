@@ -12,6 +12,10 @@ fn run(tools: &mut Tools<Fake>, name: &str, args: &str) -> ToolResult {
         .block_on(tools.run("1", call))
 }
 
+async fn run_async(tools: &mut Tools<Fake>, name: &str, args: &str) -> ToolResult {
+    tools.run("1", parse(name, args).unwrap()).await
+}
+
 fn events(s: &Shared) -> Vec<InputEvent> {
     std::mem::take(&mut *s.events.lock().unwrap())
 }
@@ -283,11 +287,17 @@ fn reading_the_clipboard_asks_writing_ordinary_text_does_not_and_secrets_never_r
     assert!(events(&s).is_empty());
 }
 
-#[test]
-fn an_action_that_changes_nothing_is_reported_never_success() {
+#[tokio::test(start_paused = true)]
+async fn an_action_that_changes_nothing_is_reported_never_success() {
     let (mut t, s) = tools(true);
-    run(&mut t, "screenshot", "{}");
-    *s.inert.lock().unwrap() = true;
+    // A quiet disposable screen only needs a small, constant frame. The paused clock
+    // tests the policy's deadline rather than the host's time to construct fake pixels.
+    *s.fixture.lock().unwrap() = Some(Image {
+        width: 320,
+        height: 220,
+        bgr: vec![7; 320 * 220 * 3],
+    });
+    run_async(&mut t, "screenshot", "{}").await;
     for (name, args) in [
         ("click", r#"{"at":{"x":100,"y":60}}"#),
         ("scroll", r#"{"direction":"down"}"#),
@@ -296,7 +306,7 @@ fn an_action_that_changes_nothing_is_reported_never_success() {
             r#"{"from":{"x":100,"y":60},"to":{"x":300,"y":200}}"#,
         ),
     ] {
-        let r = run(&mut t, name, args);
+        let r = run_async(&mut t, name, args).await;
         assert!(
             !r.ok && r.text.contains("no visible change"),
             "{name}: {}",
@@ -304,21 +314,212 @@ fn an_action_that_changes_nothing_is_reported_never_success() {
         );
     }
     // Moving, and a shortcut that shows nothing, are not failures.
-    assert!(run(&mut t, "move", r#"{"at":{"x":100,"y":60}}"#).ok);
-    let keys = run(&mut t, "press_keys", r#"{"keys":["ctrl","l"]}"#);
+    assert!(
+        run_async(&mut t, "move", r#"{"at":{"x":100,"y":60}}"#)
+            .await
+            .ok
+    );
+    let keys = run_async(&mut t, "press_keys", r#"{"keys":["ctrl","l"]}"#).await;
     assert!(keys.ok && keys.text.contains("no visible change"));
-    *s.inert.lock().unwrap() = false;
-    let r = run(&mut t, "click", r#"{"at":{"x":100,"y":60}}"#);
+    *s.fixture.lock().unwrap() = None;
+    let r = run_async(&mut t, "click", r#"{"at":{"x":100,"y":60}}"#).await;
     assert!(r.ok && r.text == "clicked", "{}", r.text);
     // A screen still changing after the click is watched until it holds still.
     *s.animating.lock().unwrap() = 6;
-    let r = run(&mut t, "click", r#"{"at":{"x":100,"y":60}}"#);
+    let r = run_async(&mut t, "click", r#"{"at":{"x":100,"y":60}}"#).await;
     assert!(r.ok, "{}", r.text);
     assert_eq!(
         *s.animating.lock().unwrap(),
         0,
         "returned while still changing"
     );
+}
+
+mod verification_deadline {
+    use super::*;
+    use tokio::time::Instant;
+
+    const CLICK: &str = r#"{"at":{"x":100,"y":60}}"#;
+
+    async fn click_fixture() -> (Tools<Fake>, Shared) {
+        let (mut t, s) = tools(true);
+        assert!(run_async(&mut t, "screenshot", "{}").await.ok);
+        (t, s)
+    }
+
+    fn one_click(s: &Shared) {
+        assert_eq!(
+            events(s),
+            [
+                InputEvent::Move { x: 150., y: 80. },
+                InputEvent::Click(Button::Left)
+            ],
+            "verification must not re-dispatch the click or move the pointer"
+        );
+    }
+
+    fn timed_out(result: &ToolResult) {
+        assert!(!result.ok, "{}", result.text);
+        assert!(
+            result.text.contains("verification timed out"),
+            "{}",
+            result.text
+        );
+        assert!(
+            result
+                .text
+                .contains("Check the current state before repeating it."),
+            "{}",
+            result.text
+        );
+        assert!(
+            result.image.is_none(),
+            "local verification is not a new model frame"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn initial_frame_at_or_after_the_deadline_is_not_evidence() {
+        for lag_ms in [795, 800, 805] {
+            let (mut t, s) = click_fixture().await;
+            let shown = t.last.as_ref().unwrap().image.clone();
+            // The first peek is the unchanged baseline. The second would see the click's
+            // redraw, but a result ready exactly at the 800 ms deadline must not be accepted.
+            *s.peek_delays.lock().unwrap() = [Duration::ZERO, Duration::from_millis(lag_ms)].into();
+
+            let began = Instant::now();
+            let result = run_async(&mut t, "click", CLICK).await;
+            let elapsed = began.elapsed();
+            if lag_ms < 800 {
+                assert!(result.ok && result.text == "clicked", "{}", result.text);
+                assert!(elapsed > Duration::from_millis(800), "{elapsed:?}");
+            } else {
+                assert_eq!(elapsed, Duration::from_millis(800), "{result:#?}");
+                timed_out(&result);
+            }
+            assert!(
+                t.last.as_ref().unwrap().image == shown,
+                "the shown frame must not be replaced"
+            );
+            one_click(&s);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn settling_a_visible_redraw_uses_the_absolute_four_second_deadline() {
+        let (mut t, s) = click_fixture().await;
+        // The change arrives at 700 ms. The next sample is in flight at 4 s, not allowed
+        // a new four seconds starting from the redraw (nor a new frame-level timeout).
+        *s.peek_delays.lock().unwrap() = [
+            Duration::ZERO,
+            Duration::from_millis(700),
+            Duration::from_secs(5),
+        ]
+        .into();
+
+        let began = Instant::now();
+        let result = run_async(&mut t, "click", CLICK).await;
+        assert_eq!(began.elapsed(), Duration::from_secs(4), "{result:#?}");
+        timed_out(&result);
+        one_click(&s);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_unavailable_frame_is_not_an_observation_of_no_change() {
+        let (mut t, s) = click_fixture().await;
+        *s.peek_delays.lock().unwrap() = [Duration::ZERO, Duration::from_millis(100)].into();
+        let (result, ()) = tokio::join!(run_async(&mut t, "click", CLICK), async {
+            s.dispatched.notified().await;
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            *s.quiet.lock().unwrap() = true;
+        });
+        assert!(
+            result.ok && result.text.contains("not verified"),
+            "{}",
+            result.text
+        );
+        assert!(
+            !result.text.contains("no visible change"),
+            "{}",
+            result.text
+        );
+        assert!(result.image.is_none());
+        one_click(&s);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_stop_interrupts_an_in_flight_verification_sample() {
+        let (mut t, s) = click_fixture().await;
+        *s.peek_delays.lock().unwrap() = [Duration::ZERO, Duration::from_secs(5)].into();
+        let supervisor = t.supervisor();
+        let began = Instant::now();
+        let (result, ()) = tokio::join!(run_async(&mut t, "click", CLICK), async move {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            supervisor.stop();
+        });
+        // The supervisor's 5 ms polling can see Stop on this tick or the next.
+        let elapsed = began.elapsed();
+        assert!(
+            (Duration::from_millis(200)..=Duration::from_millis(205)).contains(&elapsed),
+            "{elapsed:?}: {}",
+            result.text
+        );
+        assert!(
+            !result.ok && result.text.contains("verification interrupted"),
+            "{}",
+            result.text
+        );
+        assert!(result.image.is_none());
+        one_click(&s);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn typing_readback_and_visual_fallback_share_the_initial_deadline() {
+        let (mut t, s) = tools(true);
+        // There is no accessibility value. Readback takes 700 ms before finding this
+        // out, and then the visual fallback would finish at 900 ms if allowed to run.
+        *s.field_delays.lock().unwrap() = [Duration::ZERO, Duration::from_millis(700)].into();
+        *s.peek_delays.lock().unwrap() = [Duration::ZERO, Duration::from_millis(200)].into();
+
+        let began = Instant::now();
+        let result = run_async(&mut t, "type_text", r#"{"text":"hello"}"#).await;
+        assert_eq!(began.elapsed(), Duration::from_millis(800), "{result:#?}");
+        timed_out(&result);
+        assert_eq!(
+            events(&s),
+            [InputEvent::Text(Text {
+                text: "hello".into(),
+                sensitive: false
+            })]
+        );
+    }
+    #[tokio::test(start_paused = true)]
+    async fn a_stalled_field_resample_does_not_erase_a_known_mismatch() {
+        let (mut t, s) = tools(true);
+        *s.field.lock().unwrap() = Some(String::new());
+        *s.lose.lock().unwrap() = vec![1];
+        *s.field_delays.lock().unwrap() =
+            [Duration::ZERO, Duration::ZERO, Duration::from_secs(5)].into();
+
+        let began = Instant::now();
+        let result = run_async(&mut t, "type_text", r#"{"text":"hello"}"#).await;
+        assert_eq!(began.elapsed(), Duration::from_millis(800), "{result:#?}");
+        assert!(
+            !result.ok
+                && result.text.contains("did not arrive intact")
+                && result.text.contains("hllo"),
+            "{}",
+            result.text
+        );
+        assert!(result.image.is_none());
+        assert_eq!(
+            events(&s),
+            [InputEvent::Text(Text {
+                text: "hello".into(),
+                sensitive: false
+            })]
+        );
+    }
 }
 
 #[test]
@@ -343,24 +544,30 @@ fn typing_is_read_back_and_dropped_characters_are_never_success() {
     assert!(!run(&mut t, "type_text", r#"{"text":"hello world"}"#).ok);
 }
 
-#[test]
-fn secrets_and_unreadable_fields_are_not_read_back() {
+#[tokio::test(start_paused = true)]
+async fn secrets_and_unreadable_fields_are_not_read_back() {
     let (mut t, s) = tools(true);
     *s.field.lock().unwrap() = Some(String::new());
     *s.lose.lock().unwrap() = vec![0];
-    let r = run(
+    let r = run_async(
         &mut t,
         "type_text",
         r#"{"text":"hunter2","sensitive":true}"#,
-    );
+    )
+    .await;
     assert!(r.ok && r.text.contains("not readable"), "{}", r.text);
-    let r = run(&mut t, "type_text", r#"{"text":"a\nb"}"#);
+    let r = run_async(&mut t, "type_text", r#"{"text":"a\nb"}"#).await;
     assert!(r.ok && r.text.contains("not readable"), "{}", r.text);
     // No accessible value: the frame is the only evidence.
     *s.field.lock().unwrap() = None;
-    assert!(run(&mut t, "type_text", r#"{"text":"hi"}"#).ok);
+    assert!(run_async(&mut t, "type_text", r#"{"text":"hi"}"#).await.ok);
     *s.inert.lock().unwrap() = true;
-    let r = run(&mut t, "type_text", r#"{"text":"hi"}"#);
+    *s.fixture.lock().unwrap() = Some(Image {
+        width: 1,
+        height: 1,
+        bgr: vec![7; 3],
+    });
+    let r = run_async(&mut t, "type_text", r#"{"text":"hi"}"#).await;
     assert!(!r.ok && r.text.contains("no visible change"), "{}", r.text);
 }
 
