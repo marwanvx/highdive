@@ -982,11 +982,57 @@ fn a_quiet_wait_times_out_without_an_image_and_a_change_returns_a_stamped_frame(
     });
     let r = run(&mut t, "wait_for_change", r#"{"timeout_ms":5000}"#);
     assert!(r.ok && r.image.is_some(), "{}", r.text);
-    assert!(r.text.starts_with("changed after"), "{}", r.text);
-    assert!(!r.text.contains("5."), "returns early: {}", r.text);
+    let elapsed: f64 = r
+        .text
+        .strip_prefix("changed after ")
+        .and_then(|stamp| stamp.split_once(" s, "))
+        .and_then(|(wait, _)| wait.parse().ok())
+        .expect("a changed result reports its wait duration first");
+    assert!(
+        elapsed < 5.0,
+        "returns before the requested five seconds: {}",
+        r.text
+    );
     // The screen stays as it is now: quiet again.
     let r = run(&mut t, "wait_for_change", r#"{"timeout_ms":200}"#);
     assert!(r.image.is_none(), "{}", r.text);
+}
+
+#[test]
+fn wait_compares_the_unmarked_pixels_under_numbered_screenshot_labels() {
+    let (mut t, s) = tools(true);
+    *s.paint_marks.lock().unwrap() = true;
+    offer(&s, vec![button("Example", 100)]);
+    let frame = Image {
+        width: 200,
+        height: 150,
+        bgr: vec![0; 200 * 150 * 3],
+    };
+    *s.fixture.lock().unwrap() = Some(frame.clone());
+    let shot = run(&mut t, "screenshot", "{}").image.unwrap();
+    assert!(differs(&shot, &frame), "fixture marks must be visible");
+
+    let quiet = run(&mut t, "wait_for_change", r#"{"timeout_ms":100}"#);
+    assert!(quiet.ok && quiet.image.is_none(), "{}", quiet.text);
+    assert!(quiet.text.starts_with("no change after"), "{}", quiet.text);
+
+    let zoom = run(&mut t, "zoom", r#"{"region":{"x":0,"y":0,"w":100,"h":1}}"#);
+    let region = Region {
+        x: 0.,
+        y: 0.,
+        w: 100.,
+        h: 1.,
+    };
+    assert_eq!(zoom.image, shot.crop(&region));
+
+    run(&mut t, "screenshot", "{}");
+    let mut changed = frame;
+    // Only change the region under the numbered label.
+    changed.bgr[..420].fill(160);
+    *s.fixture.lock().unwrap() = Some(changed.clone());
+    let changed_result = run(&mut t, "wait_for_change", r#"{"timeout_ms":100}"#);
+    assert!(changed_result.ok && changed_result.text.starts_with("changed after"));
+    assert_eq!(changed_result.image, Some(changed));
 }
 
 #[test]
@@ -1592,6 +1638,8 @@ mod covered {
     struct Covered {
         layout: Layout,
         shown: Option<u64>,
+        focused: u64,
+        shown_window: Option<u64>,
         /// What the Shell extension reports as drawn right now (`Overlays`).
         up: Option<Vec<Shape>>,
         /// What was drawn when the last frame was taken: masked in it, so the model never saw
@@ -1649,6 +1697,8 @@ mod covered {
                 Self {
                     layout: Layout::default(),
                     shown: None,
+                    focused: 1,
+                    shown_window: None,
                     up: None,
                     at_frame: None,
                     stubborn: false,
@@ -1678,19 +1728,32 @@ mod covered {
     }
 
     impl crate::desktop::Desktop for Covered {
-        async fn frame(
+        type FrameTarget = (u64, Option<Vec<Shape>>);
+
+        async fn capture(
             &mut self,
             _: Vec<(u32, highdive_desktop::capture::filter::Rect)>,
-        ) -> io::Result<Image> {
-            self.layout.replace(vec![window(100.)]);
-            self.shown = Some(self.layout.generation());
-            self.at_frame = self.up.clone();
-            Ok(picture(self.screen()))
+        ) -> io::Result<(crate::desktop::View, Self::FrameTarget)> {
+            Ok((
+                picture(self.screen()).into(),
+                (self.focused, self.up.clone()),
+            ))
         }
-        async fn peek(&mut self) -> io::Result<Image> {
-            Ok(picture(self.screen()))
+
+        fn show_frame(&mut self, (window_id, overlays): Self::FrameTarget) {
+            self.layout.replace(vec![window(window_id as f64 * 100.)]);
+            self.shown_window = Some(window_id);
+            self.shown = Some(self.layout.generation());
+            self.at_frame = overlays;
         }
         async fn locate(&mut self, x: f64, y: f64) -> io::Result<(f64, f64)> {
+            if let Some(shown) = self.shown_window
+                && shown != self.focused
+            {
+                return Err(io::Error::other(
+                    "focused window changed: take a new screenshot",
+                ));
+            }
             let generation = self
                 .shown
                 .ok_or_else(|| io::Error::other("take a screenshot first"))?;
@@ -1708,7 +1771,7 @@ mod covered {
             if at.is_some_and(|(x, y)| self.covers(x, y)) {
                 return Context::default();
             }
-            Context::focused(1)
+            Context::focused(self.focused)
         }
         fn key_code(&mut self, c: char) -> io::Result<u32> {
             match c {
@@ -1759,6 +1822,38 @@ mod covered {
             .build()
             .unwrap()
             .block_on(tools.run("1", call))
+    }
+
+    #[test]
+    fn a_quiet_region_wait_does_not_rebind_points_to_another_window() {
+        let (desktop, events) = Covered::new();
+        let screen = desktop.screen.clone();
+        let mut t = Tools::new(desktop, |_| std::future::ready(true));
+        assert!(run_on(&mut t, "screenshot", "{}").ok);
+
+        // A different app can be focused with the same pixels in the watched region.
+        t.desktop.focused = 2;
+        let args = r#"{"region":{"x":10,"y":10,"w":20,"h":20},"timeout_ms":100}"#;
+        let quiet = run_on(&mut t, "wait_for_change", args);
+        assert!(quiet.ok && quiet.image.is_none(), "{}", quiet.text);
+        let old_point = r#"{"at":{"x":100,"y":60}}"#;
+        let click = run_on(&mut t, "click", old_point);
+        assert!(
+            !click.ok && click.text.contains("take a new screenshot"),
+            "{}",
+            click.text
+        );
+        assert!(events.lock().unwrap().is_empty());
+
+        // Once the changed pixels are sent, their new window and geometry can be used.
+        *screen.lock().unwrap() = 1;
+        let changed = run_on(&mut t, "wait_for_change", args);
+        assert_eq!(changed.image, Some(picture(50)));
+        assert!(run_on(&mut t, "move", old_point).ok);
+        assert_eq!(
+            *events.lock().unwrap(),
+            [InputEvent::Move { x: 250., y: 80. }]
+        );
     }
 
     #[test]

@@ -127,6 +127,14 @@ impl Config {
         }
     }
 
+    fn codex_consent(self) -> Option<crate::engine::codex::Consent> {
+        (self.engine == "codex" && self.codex_consent).then(|| {
+            let path = Some(PathBuf::from(self.codex_path)).filter(|p| !p.as_os_str().is_empty());
+            let model = Some(self.model).filter(|m| !m.trim().is_empty());
+            crate::engine::codex::Consent::granted(path, model)
+        })
+    }
+
     fn parse(text: &str) -> io::Result<Self> {
         let config: Self = toml::from_str(text).map_err(io::Error::other)?;
         if !matches!(config.language.as_str(), "en" | "ar" | "auto") {
@@ -184,14 +192,9 @@ impl Config {
     }
 }
 
-/// Some only after the user set `codex_consent = true`; nothing is sent to Codex before that.
+/// Some only when Codex is selected and the user agreed to share with it.
 pub fn codex_consent() -> io::Result<Option<crate::engine::codex::Consent>> {
-    let c = load()?;
-    Ok(c.codex_consent.then(|| {
-        let path = Some(PathBuf::from(c.codex_path)).filter(|p| !p.as_os_str().is_empty());
-        let model = Some(c.model).filter(|m| !m.trim().is_empty());
-        crate::engine::codex::Consent::granted(path, model)
-    }))
+    Ok(load()?.codex_consent())
 }
 
 /// The daily spend cap in US cents; 0 allows no paid request.
@@ -309,13 +312,30 @@ pub fn tiers(engine: &str) -> &'static [&'static str] {
 
 /// The settings page's view of config.toml: every key, as JSON.
 pub fn settings_json() -> io::Result<String> {
-    let config = load()?;
-    serde_json::to_string(&serde_json::json!({
+    serde_json::to_string(&settings_value(&load()?, |name| {
+        env::var(name).is_ok_and(|value| !value.trim().is_empty())
+    }))
+    .map_err(io::Error::other)
+}
+
+fn settings_value(
+    config: &Config,
+    env_key_present: impl FnOnce(&str) -> bool,
+) -> serde_json::Value {
+    let env_key = match config.engine.as_str() {
+        "openai" => "OPENAI_API_KEY",
+        "anthropic" => "ANTHROPIC_API_KEY",
+        "gemini" => "GEMINI_API_KEY",
+        "compatible" => "HIGHDIVE_COMPATIBLE_API_KEY",
+        _ => "",
+    };
+    serde_json::json!({
         "config": config,
         "tiers": tiers(&config.engine),
         "palette": crate::subtitle::PALETTE,
-    }))
-    .map_err(io::Error::other)
+        "environment_key_name": env_key,
+        "environment_key_available": !env_key.is_empty() && env_key_present(env_key),
+    })
 }
 
 /// Change settings from the page: each value is text and takes the type of the setting it names
@@ -576,6 +596,30 @@ mod tests {
     }
 
     #[test]
+    fn codex_session_identity_tracks_model_and_executable_but_not_speed() {
+        let identity = |extra: &str| {
+            Config::parse(&format!("codex_consent = true\n{extra}"))
+                .unwrap()
+                .codex_consent()
+        };
+        let original = identity("model = 'first'\ncodex_path = '/opt/one/codex'");
+        assert!(original.is_some());
+        assert_eq!(
+            original,
+            identity("model = 'first'\ncodex_path = '/opt/one/codex'\nspeed = 'smarter'")
+        );
+        assert_ne!(
+            original,
+            identity("model = 'second'\ncodex_path = '/opt/one/codex'")
+        );
+        assert_ne!(
+            original,
+            identity("model = 'first'\ncodex_path = '/opt/two/codex'")
+        );
+        assert_eq!(identity("engine = 'compatible'"), None);
+    }
+
+    #[test]
     fn the_settings_page_sets_everything_openrouter_needs_in_one_save() {
         let home = tempfile::tempdir().unwrap();
         change_settings_in(
@@ -770,22 +814,34 @@ mod tests {
 
     #[test]
     fn the_page_snapshot_lists_the_settings_the_engine_tiers_and_the_palette() {
-        // XDG_CONFIG_HOME is shared by the process, so this reads the shape of a default config only.
-        let config = serde_json::to_value(Config::default()).unwrap();
-        assert_eq!(config["pointer_speed"], "instant");
-        assert_eq!(config["speed"], "faster");
-        assert_eq!(
-            serde_json::to_value(tiers("codex"))
-                .unwrap()
-                .as_array()
-                .unwrap()
-                .len(),
-            2
-        );
-        assert_eq!(
-            serde_json::to_value(crate::subtitle::PALETTE).unwrap()[1][0],
-            "yellow"
-        );
+        let page = settings_value(&Config::default(), |_| panic!("Codex has no API key field"));
+        assert_eq!(page["config"]["pointer_speed"], "instant");
+        assert_eq!(page["config"]["speed"], "faster");
+        assert_eq!(page["tiers"].as_array().unwrap().len(), 2);
+        assert_eq!(page["palette"][1][0], "yellow");
+        assert_eq!(page["environment_key_available"], false);
+    }
+
+    #[test]
+    fn the_page_reports_only_the_presence_of_the_selected_providers_environment_key() {
+        for (engine, key) in [
+            ("openai", "OPENAI_API_KEY"),
+            ("anthropic", "ANTHROPIC_API_KEY"),
+            ("gemini", "GEMINI_API_KEY"),
+            ("compatible", "HIGHDIVE_COMPATIBLE_API_KEY"),
+        ] {
+            let config = Config {
+                engine: engine.into(),
+                ..Config::default()
+            };
+            let page = settings_value(&config, |name| name == key);
+            assert_eq!(page["environment_key_name"], key);
+            assert_eq!(page["environment_key_available"], true);
+            assert_eq!(
+                settings_value(&config, |_| false)["environment_key_available"],
+                false
+            );
+        }
     }
 
     #[test]

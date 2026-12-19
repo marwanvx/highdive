@@ -10,6 +10,7 @@ use crate::{
 };
 use highdive_core::{
     action::{Effect, Open, Preview},
+    engine::EngineError,
     task::{Answer, EndKind, Ended, Job, Jobs, TaskEvent, clip},
 };
 use std::{
@@ -22,7 +23,7 @@ use std::{
     time::Duration,
 };
 use tokio::{
-    sync::{Mutex as AsyncMutex, mpsc::UnboundedReceiver},
+    sync::{Mutex as AsyncMutex, Semaphore, mpsc::UnboundedReceiver, oneshot},
     time::timeout,
 };
 
@@ -36,6 +37,9 @@ const POLL: Duration = Duration::from_millis(20);
 /// dropped and the stop is reported. An engine that waits for a model never finishes in time.
 const WIND_DOWN: Duration = Duration::from_millis(50);
 
+/// A fresh check that the configured destination may still receive task data.
+pub type Sharing = Arc<dyn Fn() -> bool + Send + Sync>;
+
 /// Something that runs one request after another and keeps its conversation between them.
 pub trait Session {
     fn ask(&mut self, request: &str) -> impl Future<Output = io::Result<Outcome>>;
@@ -45,6 +49,10 @@ pub trait Session {
     /// dropped before the next request, which then starts a new one or says why it cannot.
     fn current(&self) -> bool {
         true
+    }
+    /// No guard is needed for a session that does not send data to a provider.
+    fn sharing(&self) -> Option<Sharing> {
+        None
     }
     /// The task was stopped, paused or failed: take down what it left on screen.
     fn interrupted(&mut self) -> impl Future<Output = ()> {
@@ -204,6 +212,27 @@ async fn interrupted(supervisor: &Supervisor) {
     }
 }
 
+async fn sharing_revoked(sharing: Option<Sharing>, checks: &Arc<Semaphore>) {
+    let Some(allowed) = sharing else {
+        return std::future::pending().await;
+    };
+    loop {
+        // A blocking config read can outlive a canceled poll. Keep one pending read per worker.
+        let Ok(permit) = checks.clone().acquire_owned().await else {
+            return;
+        };
+        let allowed = allowed.clone();
+        let check = tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            allowed()
+        });
+        if !check.await.unwrap_or(false) {
+            return;
+        }
+        tokio::time::sleep(POLL).await;
+    }
+}
+
 /// What is about to happen and what it lands on, in words; typed text is never shown.
 fn prompt(preview: &Preview) -> String {
     let what = match &preview.action().effect {
@@ -251,19 +280,80 @@ fn describe(outcome: io::Result<Outcome>) -> Ended {
     }
 }
 
+fn sharing_refusal() -> (io::Result<Outcome>, bool) {
+    (
+        Ok(Outcome::Refused(EngineError::SharingChanged.to_string())),
+        true,
+    )
+}
+
+fn task_result(outcome: io::Result<Outcome>) -> (io::Result<Outcome>, bool) {
+    match outcome {
+        Err(error)
+            if matches!(
+                error
+                    .get_ref()
+                    .and_then(|e| e.downcast_ref::<EngineError>()),
+                Some(EngineError::SharingChanged)
+            ) =>
+        {
+            sharing_refusal()
+        }
+        outcome => (outcome, false),
+    }
+}
+
 /// A stopped task gets a moment to end by itself, then is dropped: the stop is reported either way.
 async fn wind_down(
     task: Pin<&mut impl Future<Output = io::Result<Outcome>>>,
 ) -> (io::Result<Outcome>, bool) {
-    match timeout(WIND_DOWN, task).await {
-        Ok(_) => (Ok(Outcome::Stopped), false),
-        Err(_) => (Ok(Outcome::Stopped), true),
+    let discard = !matches!(timeout(WIND_DOWN, task).await, Ok(Ok(_)));
+    (Ok(Outcome::Stopped), discard)
+}
+
+async fn start_session<S, F>(
+    make: impl FnOnce(oneshot::Sender<Sharing>) -> F,
+    cancel: &mut oneshot::Receiver<()>,
+    supervisor: &Supervisor,
+    checks: &Arc<Semaphore>,
+) -> Result<S, Ended>
+where
+    F: Future<Output = Result<S, String>>,
+{
+    let (startup, guard) = oneshot::channel();
+    let revoked = async { sharing_revoked(guard.await.ok(), checks).await };
+    tokio::select! {
+        biased;
+        _ = cancel => Err(ended(EndKind::Stopped, "Stopped", false)),
+        () = supervisor.stopped() => Err(ended(EndKind::Stopped, "Stopped", false)),
+        () = revoked => {
+            supervisor.stop_current();
+            Err(describe(sharing_refusal().0))
+        }
+        made = make(startup) => made.map_err(|why| {
+            if why.is_empty() {
+                ended(EndKind::Stopped, "Stopped", false)
+            } else {
+                ended(EndKind::Failed, clip(&why), false)
+            }
+        }),
     }
 }
 
 /// Runs the tasks of `jobs` on a runtime of its own until the daemon goes away. `make` builds the
 /// session on the first request (and again after a failure), so a daemon starts without a desktop.
-pub fn worker<S, F>(make: impl FnMut(Link) -> F + Send + 'static) -> impl FnOnce(Jobs) + Send
+pub fn worker<S, F>(mut make: impl FnMut(Link) -> F + Send + 'static) -> impl FnOnce(Jobs) + Send
+where
+    S: Session,
+    F: Future<Output = Result<S, String>>,
+{
+    worker_with_startup_sharing(move |link, _| make(link))
+}
+
+/// Lets the factory install the destination guard before it waits for the provider or desktop.
+pub(crate) fn worker_with_startup_sharing<S, F>(
+    make: impl FnMut(Link, oneshot::Sender<Sharing>) -> F + Send + 'static,
+) -> impl FnOnce(Jobs) + Send
 where
     S: Session,
     F: Future<Output = Result<S, String>>,
@@ -273,17 +363,28 @@ where
             .enable_all()
             .build()
             .expect("a runtime for the agent");
-        runtime.block_on(serve(jobs, make));
+        runtime.block_on(serve_with_startup_sharing(jobs, make));
     }
 }
 
-pub async fn serve<S, F>(mut jobs: Jobs, mut make: impl FnMut(Link) -> F)
+pub async fn serve<S, F>(jobs: Jobs, mut make: impl FnMut(Link) -> F)
 where
+    S: Session,
+    F: Future<Output = Result<S, String>>,
+{
+    serve_with_startup_sharing(jobs, move |link, _| make(link)).await
+}
+
+async fn serve_with_startup_sharing<S, F>(
+    mut jobs: Jobs,
+    mut make: impl FnMut(Link, oneshot::Sender<Sharing>) -> F,
+) where
     S: Session,
     F: Future<Output = Result<S, String>>,
 {
     let supervisor = jobs.supervisor();
     let (link, mut session): (Link, Option<S>) = (Link::new(supervisor.clone()), None);
+    let sharing_checks = Arc::new(Semaphore::new(1));
     while let Some(Job {
         request,
         events,
@@ -308,19 +409,16 @@ where
             session = None;
         }
         if session.is_none() {
-            let made = tokio::select! {
-                biased;
-                _ = &mut cancel => Err(String::new()),
-                () = supervisor.stopped() => Err(String::new()),
-                made = make(link.clone()) => made,
-            };
-            match made {
+            match start_session(
+                |startup| make(link.clone(), startup),
+                &mut cancel,
+                &supervisor,
+                &sharing_checks,
+            )
+            .await
+            {
                 Ok(made) => session = Some(made),
-                Err(why) => {
-                    let end = match why.is_empty() {
-                        true => ended(EndKind::Stopped, "Stopped", false),
-                        false => ended(EndKind::Failed, clip(&why), false),
-                    };
+                Err(end) => {
                     let _ = events.send(TaskEvent::End(end));
                     *link.active.lock().unwrap() = None;
                     continue;
@@ -334,8 +432,9 @@ where
             *link.active.lock().unwrap() = None;
             continue;
         }
-        let (outcome, hung) = {
+        let (outcome, discard) = {
             let live = session.as_mut().expect("just made");
+            let sharing = live.sharing();
             let task = live.ask(&request);
             tokio::pin!(task);
             tokio::select! {
@@ -345,7 +444,12 @@ where
                     supervisor.stop_current();
                     wind_down(task.as_mut()).await
                 }
-                outcome = &mut task => (outcome, false),
+                () = sharing_revoked(sharing, &sharing_checks) => {
+                    supervisor.stop_current();
+                    let _ = wind_down(task.as_mut()).await;
+                    sharing_refusal()
+                }
+                outcome = &mut task => task_result(outcome),
             }
         };
         // A task that did not end by itself leaves nothing drawn behind.
@@ -356,9 +460,8 @@ where
         {
             live.interrupted().await;
         }
-        // A broken session (a dead engine process) or one that did not answer a stop is rebuilt
-        // for the next request.
-        if outcome.is_err() || hung {
+        // A broken, unresponsive or revoked session must never keep its provider context.
+        if outcome.is_err() || discard {
             session = None;
         }
         *link.active.lock().unwrap() = None;

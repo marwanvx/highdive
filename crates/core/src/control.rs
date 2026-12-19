@@ -397,6 +397,8 @@ pub enum VoiceEvent {
     Retry {
         text: String,
     },
+    /// The current push-to-talk hold reached its limit without a release.
+    TalkTimedOut,
     Idle,
     /// A prompt waits for the user (the bar shows Allow and Deny, and the voice client listens for
     /// yes or no); id 0 means no prompt is open any more.
@@ -828,6 +830,7 @@ impl VoiceBus {
                 event,
                 VoiceEvent::Heard { .. }
                     | VoiceEvent::Retry { .. }
+                    | VoiceEvent::TalkTimedOut
                     | VoiceEvent::Push { .. }
                     | VoiceEvent::Partial { .. }
                     | VoiceEvent::Level { percent: 0..=100 }
@@ -1271,6 +1274,19 @@ mod tests {
         .frame()
         .unwrap();
         assert_eq!(line, b"{\"event\":\"retry\",\"text\":\"\"}\n");
+    }
+
+    #[tokio::test]
+    async fn talk_timeout_reaches_the_bar_without_a_transcript() {
+        let events = bus();
+        let mut bar = events.tx.subscribe();
+        let line = VoiceEvent::TalkTimedOut.frame().unwrap();
+        assert_eq!(line, b"{\"event\":\"talktimedout\"}\n");
+        events.read_results(&mut line.as_slice()).await.unwrap();
+        assert!(matches!(
+            bar.recv().await.unwrap(),
+            VoiceEvent::TalkTimedOut
+        ));
     }
 
     #[tokio::test]

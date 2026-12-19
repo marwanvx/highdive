@@ -73,23 +73,26 @@ fn marks_are_drawn_on_the_model_copy_only_and_masks_still_win() {
     );
     // The same frame without marks has no red at all: the numbers come only from the map.
     s.marks.clear();
-    assert!(
-        !s.filter(&raw)
-            .unwrap()
-            .bgr
-            .chunks(3)
-            .any(|p| p == [0, 0, 255])
-    );
+    let ordinary = s.filter(&raw).unwrap();
+    assert!(!ordinary.bgr.chunks(3).any(|p| p == [0, 0, 255]));
+    assert_eq!(marked.unmarked_bgr.as_ref(), Some(&ordinary.bgr));
     // A notification over an element hides its mark with the rest of the pixels.
     s.marks = vec![(7, rect(50, 30, 60, 40))];
     s.notifications = vec![rect(40, 20, 90, 60)];
+    let marked = s.filter(&raw).unwrap();
     assert!(
-        s.filter(&raw)
-            .unwrap()
+        marked
             .bgr
             .chunks(3)
             .all(|p| p == [0, 0, 0] || p == [10, 20, 30])
     );
+    s.marks.clear();
+    let ordinary = s.filter(&raw).unwrap();
+    assert!(
+        ordinary.unmarked_bgr.is_none(),
+        "no extra copy without marks"
+    );
+    assert_eq!(marked.unmarked_bgr.as_ref(), Some(&ordinary.bgr));
 }
 
 #[test]
@@ -119,7 +122,9 @@ fn a_point_under_a_popup_a_notification_or_our_drawing_is_covered() {
 
 #[test]
 fn only_uncovered_focus_pixels_and_dimensions_reach_model() {
-    let ModelFrame { width, height, bgr } = scene().filter(&frame()).unwrap();
+    let ModelFrame {
+        width, height, bgr, ..
+    } = scene().filter(&frame()).unwrap();
     assert_eq!((width, height), (4, 2));
     assert_eq!(bgr, [0, 0, 0, 11, 14, 0, 0, 0].map(|v| [v; 3]).concat());
     let mut only_notification = scene();

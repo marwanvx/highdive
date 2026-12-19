@@ -52,6 +52,14 @@ pub trait ToolHost {
 
     fn call(&mut self, name: &str, args: Value) -> impl Future<Output = ToolOutput>;
 
+    /// The provider accepted the turn. Accounting must not depend on it finishing.
+    fn turn_started(&mut self) {}
+
+    /// Whether this turn may still send the request or any tool result.
+    fn sharing_allowed(&self) -> bool {
+        true
+    }
+
     /// Ready once the user stopped the task. An engine that is waiting for the model must then give
     /// the turn up instead of waiting for a reply that may never come.
     fn stopped(&self) -> impl Future<Output = ()> {
@@ -73,6 +81,8 @@ pub trait Engine {
 pub enum EngineError {
     /// The engine route is off until the user agrees in the config.
     NoConsent,
+    /// Sharing was withdrawn or the destination changed during the task.
+    SharingChanged,
     Launch(String),
     NotSignedIn,
     /// The model tried to leave the catalogue (shell, MCP, file write, web); the turn was cancelled.
@@ -86,6 +96,9 @@ impl fmt::Display for EngineError {
         match self {
             Self::NoConsent => {
                 f.write_str("set codex_consent = true to let highdive use your Codex")
+            }
+            Self::SharingChanged => {
+                f.write_str("Sharing changed in Settings, so the task was stopped.")
             }
             Self::Launch(e) => write!(f, "could not start Codex: {e}"),
             Self::NotSignedIn => f.write_str("sign in to Codex with ChatGPT first"),

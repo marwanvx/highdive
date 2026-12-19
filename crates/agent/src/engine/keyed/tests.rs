@@ -10,6 +10,7 @@ use crate::{
 use highdive_core::action::InputEvent;
 use std::{
     collections::VecDeque,
+    sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
 };
 
@@ -164,7 +165,7 @@ fn consent(engine: &str) -> ProviderConsent {
     }
 }
 
-fn keyed(p: &Provider1, http: Arc<Replay>) -> Keyed {
+fn keyed(p: &Provider1, http: Arc<dyn Post>) -> Keyed {
     let model = (p.engine == "compatible").then(|| "local-model".to_owned());
     let consent = ProviderConsent {
         model,
@@ -483,6 +484,149 @@ async fn through_the_agent_the_first_action_starts_before_the_second_call_arrive
 }
 
 #[tokio::test]
+async fn withdrawing_sharing_after_one_provider_round_blocks_the_next_post() {
+    struct RevokingProvider {
+        replay: Arc<Replay>,
+        allowed: Arc<AtomicBool>,
+    }
+
+    impl Post for RevokingProvider {
+        fn post(
+            &self,
+            request: &Request,
+            data: &mut dyn FnMut(&str) -> io::Result<()>,
+        ) -> io::Result<()> {
+            let result = self.replay.post(request, data);
+            self.allowed.store(false, Ordering::SeqCst);
+            result
+        }
+    }
+
+    let provider = &providers()[0];
+    let replay = Replay::new(provider.rounds.map(String::from));
+    let allowed = Arc::new(AtomicBool::new(true));
+    let http = Arc::new(RevokingProvider {
+        replay: replay.clone(),
+        allowed: allowed.clone(),
+    });
+    let mut engine = Keyed::with_transport(
+        &consent(provider.engine),
+        Key::new(SECRET),
+        "Use the tools.",
+        http,
+    )
+    .unwrap();
+    engine.sharing = Some(Arc::new(move || allowed.load(Ordering::SeqCst)));
+    let (mut tools, _) = fake::tools(true);
+    assert!(tools.run("s", parse("screenshot", "{}").unwrap()).await.ok);
+    let mut agent = Agent::new(engine, tools);
+    let error = agent.run("go").await.unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+    assert_eq!(replay.bodies().len(), 1, "round two must not be sent");
+}
+
+#[test]
+fn a_canceled_round_records_late_usage_without_overwriting_new_session_totals() {
+    use tokio::sync::oneshot;
+
+    struct DelayedReply {
+        started: Mutex<Option<oneshot::Sender<()>>>,
+        release: Mutex<Option<oneshot::Receiver<()>>>,
+        replay: Arc<Replay>,
+    }
+
+    impl Post for DelayedReply {
+        fn post(
+            &self,
+            request: &Request,
+            data: &mut dyn FnMut(&str) -> io::Result<()>,
+        ) -> io::Result<()> {
+            self.started
+                .lock()
+                .unwrap()
+                .take()
+                .unwrap()
+                .send(())
+                .unwrap();
+            self.release
+                .lock()
+                .unwrap()
+                .take()
+                .unwrap()
+                .blocking_recv()
+                .unwrap();
+            self.replay.post(request, data)
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("spend.json");
+    let spend = Spend::new(Meter::open(Some(path.clone()), 100, 20_000).unwrap());
+    let provider = &providers()[3];
+    let replay = Replay::new([provider.rounds[0].into()]);
+    let (started, request_sent) = oneshot::channel();
+    let (release, finish_reply) = oneshot::channel();
+    let transport = Arc::new(DelayedReply {
+        started: Mutex::new(Some(started)),
+        release: Mutex::new(Some(finish_reply)),
+        replay: replay.clone(),
+    });
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let (tools, _) = fake::tools(true);
+        let mut agent = Agent::new(keyed(provider, transport), tools).with_spend(spend.clone());
+        tokio::select! {
+            result = agent.run("go") => panic!("run finished before cancellation: {result:?}"),
+            result = request_sent => result.unwrap(),
+        }
+        drop(agent);
+        assert_eq!(spend.today().paid_requests, 0);
+        // A replacement session may count a turn before the canceled provider reports.
+        spend
+            .clone()
+            .record(&Billing::Plan, Tokens::default())
+            .unwrap();
+        release.send(()).unwrap();
+    });
+    drop(runtime); // Wait for the outstanding blocking transfer, not the canceled agent.
+
+    assert_eq!(replay.bodies().len(), 1);
+    let totals = spend.today();
+    assert_eq!(
+        (totals.paid_requests, totals.plan_turns, totals.nano_usd),
+        (1, 1, 2_100_000)
+    );
+    assert_eq!(
+        Meter::open(Some(path), 100, totals.day).unwrap().today(),
+        &totals
+    );
+}
+
+#[tokio::test]
+async fn a_sharing_refusal_before_the_post_records_no_usage() {
+    let provider = &providers()[3];
+    let replay = Replay::new([]);
+    let mut engine = keyed(provider, replay.clone());
+    engine.sharing = Some(Arc::new(|| false));
+    let (tools, _) = fake::tools(true);
+    let spend = Spend::new(Meter::open(None, 100, 20_000).unwrap());
+    let mut agent = Agent::new(engine, tools).with_spend(spend.clone());
+    assert_eq!(
+        agent.run("go").await.unwrap_err().kind(),
+        io::ErrorKind::PermissionDenied
+    );
+    let totals = spend.today();
+    assert_eq!(
+        (totals.paid_requests, totals.plan_turns, totals.nano_usd),
+        (0, 0, 0)
+    );
+    assert!(replay.bodies().is_empty());
+}
+
+#[tokio::test]
 async fn a_priced_model_is_billed_by_table_and_an_endpoint_by_the_cost_it_reports() {
     let all = providers();
     let day = 20_000;
@@ -496,7 +640,13 @@ async fn a_priced_model_is_billed_by_table_and_an_endpoint_by_the_cost_it_report
         let mut agent = Agent::new(keyed(p, http.clone()), tools).with_spend(spend.clone());
         let outcome = agent.run("go").await.unwrap();
         assert!(matches!(outcome, Outcome::Done { .. }), "{}", p.engine);
-        assert_eq!(spend.today().nano_usd, want, "{}", p.engine);
+        let totals = spend.today();
+        assert_eq!(
+            (totals.paid_requests, totals.plan_turns, totals.nano_usd),
+            (2, 0, want),
+            "{}",
+            p.engine
+        );
     }
 }
 
@@ -923,6 +1073,82 @@ async fn live_keys_call_a_catalogue_tool() {
         assert!(chunks.iter().any(named), "{provider:?} did not call done");
     }
     assert!(tried > 0, "no key found");
+}
+
+fn model_listing_consent() -> ProviderConsent {
+    ProviderConsent {
+        engine: "compatible".into(),
+        model: Some("fixture-model".into()),
+        base_url: Some("http://127.0.0.1:12345/v1".into()),
+    }
+}
+
+#[test]
+fn a_queued_model_listing_never_reads_a_key_after_consent_is_revoked() {
+    let result = super::models_with(
+        &model_listing_consent(),
+        || Ok(None),
+        |_| panic!("read a key after consent was revoked"),
+        |_, _| panic!("called transport without consent"),
+    );
+    assert_eq!(
+        result.unwrap_err().kind(),
+        std::io::ErrorKind::PermissionDenied
+    );
+}
+
+#[test]
+fn a_model_listing_rechecks_consent_after_key_lookup() {
+    let consent = model_listing_consent();
+    let changed_provider = ProviderConsent {
+        engine: "openai".into(),
+        ..consent.clone()
+    };
+    let changed_endpoint = ProviderConsent {
+        base_url: Some("http://127.0.0.1:54321/v1".into()),
+        ..consent.clone()
+    };
+    for changed in [None, Some(changed_provider), Some(changed_endpoint)] {
+        let current = std::cell::RefCell::new(Some(consent.clone()));
+        let result = super::models_with(
+            &consent,
+            || Ok(current.borrow().clone()),
+            |provider| {
+                assert_eq!(provider, Provider::Compatible);
+                current.replace(changed);
+                Key::new("fixture-secret")
+            },
+            |_, _| panic!("called transport for a revoked or changed destination"),
+        );
+        assert_eq!(
+            result.unwrap_err().kind(),
+            std::io::ErrorKind::PermissionDenied
+        );
+    }
+}
+
+#[test]
+fn a_model_change_alone_does_not_cancel_listing_for_the_same_destination() {
+    let consent = model_listing_consent();
+    let updated = ProviderConsent {
+        model: Some("different-model".into()),
+        ..consent.clone()
+    };
+    let models = super::models_with(
+        &consent,
+        || Ok(Some(updated.clone())),
+        |_| Key::new("fixture-secret"),
+        |url, headers| {
+            assert_eq!(url, "http://127.0.0.1:12345/v1/models");
+            assert_eq!(
+                headers,
+                &[("authorization", "Bearer fixture-secret".into())]
+            );
+            Ok(serde_json::json!({"data":[{"id":"model-b"},{"id":"model-a"}]}))
+        },
+    )
+    .unwrap();
+    assert_eq!(models, ["model-a", "model-b"]);
 }
 
 #[test]

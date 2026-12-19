@@ -5,6 +5,10 @@ use crate::{
 };
 use highdive_core::action::{Button, InputEvent, Text};
 use serde_json::json;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream, duplex},
     task::JoinHandle,
@@ -17,6 +21,7 @@ struct Seen {
     turn_input: Value,
     /// The result of each tool call, in order.
     responses: Vec<Value>,
+    interrupted: bool,
 }
 
 /// A scripted app-server: it answers the handshake, then calls the given tools one at a time,
@@ -25,6 +30,7 @@ fn serve(
     rx: DuplexStream,
     mut tx: DuplexStream,
     calls: Vec<(&'static str, Value)>,
+    revoke_after_start: Option<Arc<AtomicBool>>,
 ) -> JoinHandle<Seen> {
     tokio::spawn(async move {
         let mut lines = BufReader::new(rx).lines();
@@ -56,6 +62,9 @@ fn serve(
                 }
                 "turn/start" => {
                     seen.turn_input = msg["params"]["input"].clone();
+                    if let Some(flag) = &revoke_after_start {
+                        flag.store(false, Ordering::SeqCst);
+                    }
                     json!({"turn": {"id": "t1", "items": [], "status": "inProgress"}})
                 }
                 _ => continue,
@@ -70,6 +79,12 @@ fn serve(
                 let answer = loop {
                     let line = lines.next_line().await.unwrap().unwrap();
                     let answer: Value = serde_json::from_str(&line).unwrap();
+                    if answer["method"] == "turn/interrupt" {
+                        assert_eq!(answer["params"], json!({"threadId":"th1","turnId":"t1"}));
+                        send(json!({"id":answer["id"], "result":{}})).await;
+                        seen.interrupted = true;
+                        return seen;
+                    }
                     if answer["id"] == call_id {
                         break answer;
                     }
@@ -103,15 +118,16 @@ struct Run {
 async fn run(calls: Vec<(&'static str, Value)>, rounds: usize, setup: impl FnOnce(&Shared)) -> Run {
     let (client_tx, server_rx) = duplex(1 << 23);
     let (server_tx, client_rx) = duplex(1 << 23);
-    let server = serve(server_rx, server_tx, calls);
+    let server = serve(server_rx, server_tx, calls, None);
     let (tools, desktop): (Tools<Fake>, Shared) = tools(true);
     setup(&desktop);
     let mut host = Host::new(tools).rounds(rounds);
     let spend = Spend::new(Meter::open(None, 0, 0).unwrap());
+    host.spend = Some(spend.clone());
     let mut codex = Codex::attach(client_rx, client_tx, &tool_specs(), INSTRUCTIONS)
         .await
         .unwrap();
-    let outcome = ask(&mut codex, &mut host, "open the settings", Some(&spend))
+    let outcome = ask(&mut codex, &mut host, "open the settings")
         .await
         .unwrap();
     Run {
@@ -119,6 +135,40 @@ async fn run(calls: Vec<(&'static str, Value)>, rounds: usize, setup: impl FnOnc
         seen: server.await.unwrap(),
         desktop,
         spend,
+    }
+}
+
+#[tokio::test]
+async fn revoked_sharing_counts_only_a_turn_the_server_already_accepted() {
+    for start_allowed in [false, true] {
+        let allowed = Arc::new(AtomicBool::new(start_allowed));
+        let (client_tx, server_rx) = duplex(1 << 23);
+        let (server_tx, client_rx) = duplex(1 << 23);
+        let server = serve(
+            server_rx,
+            server_tx,
+            vec![("screenshot", json!({}))],
+            Some(allowed.clone()),
+        );
+        let (tools, _) = tools(true);
+        let mut host = Host::new(tools);
+        host.sharing = Some(Arc::new(move || allowed.load(Ordering::SeqCst)));
+        let spend = Spend::new(Meter::open(None, 0, 0).unwrap());
+        host.spend = Some(spend.clone());
+        let mut codex = Codex::attach(client_rx, client_tx, &tool_specs(), INSTRUCTIONS)
+            .await
+            .unwrap();
+        assert!(matches!(
+            ask(&mut codex, &mut host, "show the settings").await,
+            Err(EngineError::SharingChanged)
+        ));
+        drop(codex);
+        let seen = server.await.unwrap();
+        assert_eq!(seen.turn_input.is_array(), start_allowed);
+        assert_eq!(seen.interrupted, start_allowed);
+        assert!(seen.responses.is_empty(), "the screenshot did not leave");
+        assert_eq!(spend.today().plan_turns, u64::from(start_allowed));
+        assert_eq!(spend.today().nano_usd, 0);
     }
 }
 
@@ -309,13 +359,11 @@ async fn live_codex_denies_send() {
     let request = "Click the center of Send once using pixel coordinates. \
         If approval is denied, do not retry. Call done with success false immediately.";
     let start = Instant::now();
-    let outcome = tokio::time::timeout(
-        Duration::from_secs(90),
-        ask(&mut codex, &mut host, request, None),
-    )
-    .await
-    .expect("Codex turn timed out")
-    .unwrap();
+    let outcome =
+        tokio::time::timeout(Duration::from_secs(90), ask(&mut codex, &mut host, request))
+            .await
+            .expect("Codex turn timed out")
+            .unwrap();
     let total = start.elapsed();
     let first = host.first_call.expect("no catalogue call") - start;
     eprintln!(

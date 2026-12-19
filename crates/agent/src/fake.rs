@@ -1,5 +1,9 @@
 //! A scripted desktop shared by the tool and stream tests.
-use crate::{desktop::Desktop, image::Image, run::Tools};
+use crate::{
+    desktop::{Desktop, View},
+    image::Image,
+    run::Tools,
+};
 use highdive_core::action::{Authorized, Control, Effect, InputEvent, Open};
 use highdive_desktop::{
     capture::filter::Rect as Bounds,
@@ -39,6 +43,8 @@ pub(crate) struct Shared {
     pub elements: Arc<Mutex<Option<Vec<Element>>>>,
     /// The numbers the last frame was asked to draw.
     pub marks: Arc<Mutex<Vec<u32>>>,
+    /// Simulate pixels painted into a marked frame, as the GNOME capture path does.
+    pub paint_marks: Arc<Mutex<bool>>,
     pub appears: Arc<Mutex<Option<Window>>>,
     /// What would have been started; nothing real is launched in tests.
     pub opened: Arc<Mutex<Vec<Open>>>,
@@ -79,6 +85,8 @@ pub(crate) struct Fake {
 }
 
 impl Desktop for Fake {
+    type FrameTarget = ();
+
     async fn clipboard(&mut self, authorized: Authorized) -> io::Result<String> {
         let mut clip = self.shared.clipboard.lock().unwrap();
         match authorized.into_action().effect {
@@ -94,17 +102,35 @@ impl Desktop for Fake {
         self.shared.ocr_calls.lock().unwrap().push(area);
         self.shared.readings.lock().unwrap().pop_front()
     }
-    async fn frame(&mut self, marks: Vec<(u32, Bounds)>) -> io::Result<Image> {
+    async fn capture(
+        &mut self,
+        marks: Vec<(u32, Bounds)>,
+    ) -> io::Result<(View, Self::FrameTarget)> {
         if *self.shared.capture_error.lock().unwrap() {
             return Err(io::Error::other("private title"));
         }
         *self.shared.marks.lock().unwrap() = marks.into_iter().map(|m| m.0).collect();
+        let unmarked = self.peek().await?;
+        let view = if *self.shared.paint_marks.lock().unwrap()
+            && !self.shared.marks.lock().unwrap().is_empty()
         {
-            let mut layout = self.shared.layout.lock().unwrap();
-            layout.replace(vec![window(100.)]);
-            self.shown = Some(layout.generation());
-        }
-        self.peek().await
+            let mut image = unmarked.clone();
+            let badge = image.bgr.len().min(420);
+            image.bgr[..badge].fill(255);
+            View {
+                image,
+                unmarked: Some(unmarked),
+            }
+        } else {
+            unmarked.into()
+        };
+        Ok((view, ()))
+    }
+
+    fn show_frame(&mut self, (): Self::FrameTarget) {
+        let mut layout = self.shared.layout.lock().unwrap();
+        layout.replace(vec![window(100.)]);
+        self.shown = Some(layout.generation());
     }
 
     async fn peek(&mut self) -> io::Result<Image> {

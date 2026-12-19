@@ -14,6 +14,7 @@ use tokio::{
 };
 
 /// Proof that the user agreed to route requests through their Codex (`codex_consent` in config).
+#[derive(Debug, PartialEq, Eq)]
 pub struct Consent {
     codex_path: Option<PathBuf>,
     /// The model the user picked; Codex's own choice when it is empty or no longer offered.
@@ -133,11 +134,11 @@ pub struct Codex<R, W> {
 
 impl Codex<ChildStdout, ChildStdin> {
     pub async fn spawn(
-        consent: Consent,
+        consent: &Consent,
         tools: &[ToolSpec],
         instructions: &str,
     ) -> Result<Self, EngineError> {
-        let codex = Self::launch(&consent).await?;
+        let codex = Self::launch(consent).await?;
         codex
             .start(tools, instructions, consent.model.as_deref())
             .await
@@ -460,11 +461,19 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Codex<R, W> {
         let ours = p["threadId"] == self.thread && (p["turnId"] == turn || p["turn"]["id"] == turn);
         match (method, msg.get("id")) {
             ("item/tool/call", Some(id)) => {
+                if !host.sharing_allowed() {
+                    let _ = timeout(INTERRUPT_WAIT, self.cancel(turn)).await;
+                    return Err(EngineError::SharingChanged);
+                }
                 let result = if ours {
                     self.call_tool(p, host).await
                 } else {
                     json!({"success": false, "contentItems": []})
                 };
+                if !host.sharing_allowed() {
+                    let _ = timeout(INTERRUPT_WAIT, self.cancel(turn)).await;
+                    return Err(EngineError::SharingChanged);
+                }
                 self.send(json!({"id": id, "result": result})).await?;
                 if ours && host.finished() {
                     let _ = timeout(INTERRUPT_WAIT, self.cancel(turn)).await;
@@ -522,6 +531,9 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Engine for Codex<R, W> {
             input.push(json!({"type": "image", "url": frame.data_url()}));
         }
         input.push(json!({"type": "text", "text": request, "text_elements": []}));
+        if !host.sharing_allowed() {
+            return Err(EngineError::SharingChanged);
+        }
         let started = self
             .request(
                 "turn/start",
@@ -532,6 +544,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Engine for Codex<R, W> {
             .as_str()
             .ok_or_else(|| protocol("turn/start returned no turn"))?
             .to_owned();
+        host.turn_started();
         let mut reply = String::new();
         loop {
             let msg = match self.queue.pop_front() {

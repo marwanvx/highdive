@@ -8,7 +8,7 @@ use crate::{
         keyed::{Key, Keyed, Provider},
     },
     portal::{Gnome, PortalDesktop},
-    serve::{Link, Session, worker},
+    serve::{Link, Session, Sharing, worker_with_startup_sharing},
     spend::Spend,
     supervisor::Supervisor,
     x11::X11Desktop,
@@ -19,14 +19,17 @@ use highdive_core::engine::{
     codex::{Codex, Consent},
 };
 use highdive_desktop::{keys, x11::X11};
-use std::{io, time::Duration};
-use tokio::process::{ChildStdin, ChildStdout};
+use std::{io, sync::Arc, time::Duration};
+use tokio::{
+    process::{ChildStdin, ChildStdout},
+    sync::oneshot,
+};
 
 /// Codex, the registry and one desktop.
 pub struct CodexSession<D> {
     codex: Codex<ChildStdout, ChildStdin>,
+    consent: Consent,
     host: Host<D>,
-    spend: Option<Spend>,
 }
 
 impl<D: Desktop> Session for CodexSession<D> {
@@ -40,14 +43,9 @@ impl<D: Desktop> Session for CodexSession<D> {
             .set_glide(highdive_core::pointer_glide().unwrap_or_default());
         self.codex
             .set_speed(highdive_core::speed().unwrap_or_default());
-        ask(
-            &mut self.codex,
-            &mut self.host,
-            request,
-            self.spend.as_ref(),
-        )
-        .await
-        .map_err(io::Error::other)
+        ask(&mut self.codex, &mut self.host, request)
+            .await
+            .map_err(io::Error::other)
     }
 
     fn supervisor(&self) -> Supervisor {
@@ -55,7 +53,11 @@ impl<D: Desktop> Session for CodexSession<D> {
     }
 
     fn current(&self) -> bool {
-        codex_allowed().is_ok()
+        highdive_core::codex_consent().is_ok_and(|current| current.as_ref() == Some(&self.consent))
+    }
+
+    fn sharing(&self) -> Option<Sharing> {
+        self.host.sharing.clone()
     }
 
     async fn interrupted(&mut self) {
@@ -81,6 +83,10 @@ impl<D: Desktop> Session for KeySession<D> {
 
     fn current(&self) -> bool {
         keyed_identity_current(&self.identity, &self.agent.engine)
+    }
+
+    fn sharing(&self) -> Option<Sharing> {
+        self.agent.engine.sharing.clone()
     }
 
     async fn interrupted(&mut self) {
@@ -186,6 +192,15 @@ impl Session for Live {
         }
     }
 
+    fn sharing(&self) -> Option<Sharing> {
+        match self {
+            Self::X11(s) => s.sharing(),
+            Self::Portal(s) => s.sharing(),
+            Self::KeyX11(s) => s.sharing(),
+            Self::KeyPortal(s) => s.sharing(),
+        }
+    }
+
     async fn interrupted(&mut self) {
         match self {
             Self::X11(s) => s.interrupted().await,
@@ -246,7 +261,13 @@ fn keyed_setup(name: &str) -> Result<(Keyed, KeyedIdentity), String> {
             provider.env_key()
         ));
     }
-    let engine = Keyed::new(&consent, key, INSTRUCTIONS).map_err(|e| e.to_string())?;
+    let mut engine = Keyed::new(&consent, key, INSTRUCTIONS).map_err(|e| e.to_string())?;
+    let (engine_name, base_url) = (consent.engine.clone(), consent.base_url.clone());
+    engine.sharing = Some(Arc::new(move || {
+        highdive_core::provider_consent().is_ok_and(|current| {
+            current.is_some_and(|c| c.engine == engine_name && c.base_url == base_url)
+        })
+    }));
     Ok((engine, KeyedIdentity { consent }))
 }
 
@@ -254,10 +275,18 @@ pub fn keyed_engine(name: &str) -> Result<Keyed, String> {
     keyed_setup(name).map(|(engine, _)| engine)
 }
 
-async fn start_keyed(link: Link, name: &str) -> Result<Live, String> {
+async fn start_keyed(
+    link: Link,
+    name: &str,
+    startup: oneshot::Sender<Sharing>,
+    spend: io::Result<Spend>,
+) -> Result<Live, String> {
     let (mut engine, identity) = keyed_setup(name)?;
+    if let Some(sharing) = engine.sharing.clone() {
+        let _ = startup.send(sharing);
+    }
     engine.link = Some(link.clone());
-    let spend = Spend::from_config().map_err(|e| e.to_string())?;
+    let spend = spend.map_err(|e| e.to_string())?;
     if wayland() {
         let tools = link.tools(portal(&link).await?);
         let agent = Agent::new(engine, tools).with_spend(spend);
@@ -275,14 +304,11 @@ pub async fn models() -> Result<Vec<String>, String> {
         let consent = codex_allowed()?;
         return Codex::models(&consent).await.map_err(|e| e.to_string());
     }
-    let provider = Provider::parse(&engine).ok_or_else(|| format!("unknown engine {engine:?}"))?;
-    let base = highdive_core::provider_consent()
+    let consent = highdive_core::provider_consent()
         .map_err(|e| e.to_string())?
         .filter(|c| c.engine == engine)
-        .ok_or_else(|| "Enable sharing for this provider before listing models.".to_owned())?
-        .base_url
-        .unwrap_or_default();
-    tokio::task::spawn_blocking(move || crate::engine::keyed::models(provider, &base))
+        .ok_or_else(|| "Enable sharing for this provider before listing models.".to_owned())?;
+    tokio::task::spawn_blocking(move || crate::engine::keyed::models(&consent))
         .await
         .map_err(|e| e.to_string())?
         .map_err(|e| e.to_string())
@@ -301,26 +327,44 @@ fn codex_allowed() -> Result<Consent, String> {
         .ok_or_else(|| EngineError::NoConsent.to_string())
 }
 
-async fn start(link: Link) -> Result<Live, String> {
+async fn start(
+    link: Link,
+    startup: oneshot::Sender<Sharing>,
+    spend: io::Result<Spend>,
+) -> Result<Live, String> {
     let engine = highdive_core::engine_name().map_err(|e| e.to_string())?;
     if engine != "codex" {
-        return start_keyed(link, &engine).await;
+        return start_keyed(link, &engine, startup, spend).await;
     }
     let consent = codex_allowed()?;
     // Plan turns are only counted, never refused: a damaged spend file must not keep Codex from starting.
-    let spend = Spend::from_config()
+    let spend = spend
         .inspect_err(|e| eprintln!("highdive: usage is not counted: {e}"))
         .ok();
-    let codex = Codex::spawn(consent, &tool_specs(), INSTRUCTIONS)
+    let sharing: Sharing =
+        Arc::new(|| highdive_core::codex_consent().is_ok_and(|current| current.is_some()));
+    let _ = startup.send(sharing.clone());
+    let codex = Codex::spawn(&consent, &tool_specs(), INSTRUCTIONS)
         .await
         .map_err(|e| e.to_string())?;
     if wayland() {
-        let host = Host::new(link.tools(portal(&link).await?));
-        return Ok(Live::Portal(Box::new(CodexSession { codex, host, spend })));
+        let mut host = Host::new(link.tools(portal(&link).await?));
+        host.sharing = Some(sharing);
+        host.spend = spend;
+        return Ok(Live::Portal(Box::new(CodexSession {
+            codex,
+            consent,
+            host,
+        })));
     }
-    let desktop = x11(&link)?;
-    let host = Host::new(link.tools(desktop));
-    Ok(Live::X11(Box::new(CodexSession { codex, host, spend })))
+    let mut host = Host::new(link.tools(x11(&link)?));
+    host.sharing = Some(sharing);
+    host.spend = spend;
+    Ok(Live::X11(Box::new(CodexSession {
+        codex,
+        consent,
+        host,
+    })))
 }
 
 /// Double Escape stops the agent on X11, where the session shows physical keys (Wayland: see `start`).
@@ -339,9 +383,22 @@ fn watch_escape(supervisor: Supervisor) {
     }
 }
 
-/// For `highdive_core::run`: every request runs on the user's Codex and the live desktop.
+fn shared_spend_for_session(shared: &mut Option<Spend>) -> io::Result<Spend> {
+    // A canceled transfer can report usage after its replacement session is already running.
+    if let Some(spend) = shared {
+        return Ok(spend.clone());
+    }
+    let spend = Spend::from_config()?;
+    *shared = Some(spend.clone());
+    Ok(spend)
+}
+
+/// For `highdive_core::run`: requests run on the configured provider and the live desktop.
 pub fn live() -> impl FnOnce(highdive_core::task::Jobs) + Send {
-    let work = worker(start);
+    let mut shared_spend = None;
+    let work = worker_with_startup_sharing(move |link, startup| {
+        start(link, startup, shared_spend_for_session(&mut shared_spend))
+    });
     move |jobs| {
         watch_escape(jobs.supervisor());
         work(jobs)

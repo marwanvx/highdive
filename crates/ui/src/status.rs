@@ -51,6 +51,10 @@ mod ffi {
         fn retry(self: Pin<&mut Status>, text: QString);
 
         #[qsignal]
+        #[cxx_name = "talkTimedOut"]
+        fn talk_timed_out(self: Pin<&mut Status>);
+
+        #[qsignal]
         fn status(self: Pin<&mut Status>, text: QString, state: QString);
 
         /// The subtitle look from config.toml: colour and background as `#rrggbb`, size in pixels.
@@ -256,6 +260,7 @@ impl ffi::Status {
                     VoiceEvent::Idle => status.listening(false),
                     VoiceEvent::Heard { text, done } => status.heard(text.as_str().into(), done),
                     VoiceEvent::Retry { text } => status.retry(text.as_str().into()),
+                    VoiceEvent::TalkTimedOut => status.talk_timed_out(),
                     VoiceEvent::Approval { id, text } => status.approval(id, text.as_str().into()),
                     VoiceEvent::Annotate { shapes, seconds } => {
                         let json = serde_json::to_string(&shapes).unwrap_or_else(|_| "[]".into());

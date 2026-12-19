@@ -174,6 +174,47 @@ async fn known_calls_use_the_executor_and_unknown_ones_never_reach_the_host() {
 }
 
 #[tokio::test]
+async fn revoking_sharing_during_a_codex_tool_does_not_send_its_result() {
+    struct RevokingHost(bool);
+
+    impl ToolHost for RevokingHost {
+        fn sharing_allowed(&self) -> bool {
+            self.0
+        }
+
+        async fn call(&mut self, _: &str, _: Value) -> super::super::ToolOutput {
+            self.0 = false;
+            super::super::ToolOutput {
+                ok: true,
+                text: "fixture data".into(),
+                image: Some(frame()),
+            }
+        }
+    }
+
+    let mut transcript = include_str!("transcripts/tools.jsonl")
+        .lines()
+        .take(3)
+        .collect::<Vec<_>>()
+        .join("\n");
+    transcript.push_str(
+        r#"
+{"in":{"id":6,"method":"turn/interrupt","params":{"threadId":"th1","turnId":"t1"}}}
+{"out":{"id":6,"result":{}}}
+"#,
+    );
+    let (mut codex, server) = session(&transcript).await;
+    assert!(matches!(
+        codex
+            .run("scroll down", Some(&frame()), &mut RevokingHost(true))
+            .await,
+        Err(EngineError::SharingChanged)
+    ));
+    drop(codex);
+    server.await.unwrap();
+}
+
+#[tokio::test]
 async fn plan_usage_reports_the_windows_the_app_server_exposes() {
     let (mut codex, server) = session(include_str!("transcripts/rate_limits.jsonl")).await;
     let usage = codex.plan_usage().await.unwrap();

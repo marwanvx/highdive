@@ -6,10 +6,16 @@
 //! [`crate::stream::run_turn`] while the model is still writing. Only the newest screenshot stays in
 //! the conversation. Nothing is sent until a round starts, and a [`ProviderConsent`] is needed to build one.
 use super::{Chunk, Engine, Input, RawCall, ToolResult};
-use crate::spend::{Billing, Tokens};
 use crate::tools::ToolSpec;
+use crate::{
+    serve::Sharing,
+    spend::{Billing, Spend, Tokens},
+};
 use highdive_core::task::{Phase, TaskEvent};
-use highdive_core::{ProviderConsent, engine::Image as Png};
+use highdive_core::{
+    ProviderConsent,
+    engine::{EngineError, Image as Png},
+};
 use serde_json::Value;
 use std::{
     io,
@@ -26,8 +32,38 @@ mod openai;
 pub use http::{Key, Post, Request, Ureq};
 
 /// The models the provider lists for the saved key, for the user to pick from.
-pub fn models(provider: Provider, base_url: &str) -> io::Result<Vec<String>> {
-    let key = Key::read(provider);
+pub(crate) fn models(consent: &ProviderConsent) -> io::Result<Vec<String>> {
+    let transport = Ureq::new();
+    models_with(
+        consent,
+        highdive_core::provider_consent,
+        Key::read,
+        |url, headers| transport.get_json(url, headers),
+    )
+}
+
+fn models_with(
+    consent: &ProviderConsent,
+    read_consent: impl Fn() -> io::Result<Option<ProviderConsent>>,
+    read_key: impl FnOnce(Provider) -> Option<Key>,
+    get_json: impl FnOnce(&str, &[(&'static str, String)]) -> io::Result<Value>,
+) -> io::Result<Vec<String>> {
+    let provider = Provider::parse(&consent.engine)
+        .ok_or_else(|| io::Error::other(format!("unknown engine {:?}", consent.engine)))?;
+    let check_sharing = || {
+        if read_consent()?.is_some_and(|current| {
+            current.engine == consent.engine && current.base_url == consent.base_url
+        }) {
+            Ok(())
+        } else {
+            Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "Enable sharing for this provider before listing models.",
+            ))
+        }
+    };
+    check_sharing()?;
+    let key = read_key(provider);
     let secret = || {
         key.as_ref()
             .map(|k| k.reveal().to_owned())
@@ -44,7 +80,7 @@ pub fn models(provider: Provider, base_url: &str) -> io::Result<Vec<String>> {
             vec![("authorization", format!("Bearer {}", secret()?))],
         ),
         Provider::Compatible => {
-            let chat = compat::endpoint(base_url)?;
+            let chat = compat::endpoint(consent.base_url.as_deref().unwrap_or_default())?;
             let base = chat.strip_suffix("/chat/completions").unwrap_or(&chat);
             (format!("{base}/models"), bearer(key.as_ref()))
         }
@@ -60,7 +96,9 @@ pub fn models(provider: Provider, base_url: &str) -> io::Result<Vec<String>> {
             vec![("x-goog-api-key", secret()?)],
         ),
     };
-    Ok(model_ids(&Ureq::new().get_json(&url, &headers)?))
+    // Secret Service lookup can block while Settings changes the approved destination.
+    check_sharing()?;
+    Ok(model_ids(&get_json(&url, &headers)?))
 }
 
 /// Ids of a model listing (`data` of OpenAI, Anthropic and compatible endpoints, `models` of
@@ -354,7 +392,7 @@ fn res(r: ToolResult) -> Res {
 fn round(
     state: &mut State,
     meter: &Mutex<Tokens>,
-    http: &dyn Post,
+    post: impl FnOnce(&Request, &mut dyn FnMut(&str) -> io::Result<()>) -> io::Result<()>,
     tools: &[ToolSpec],
     input: Input,
     emit: &mut dyn FnMut(Chunk) -> io::Result<()>,
@@ -366,9 +404,8 @@ fn round(
     state.wire.reset();
     let State { wire, round, .. } = &mut *state;
     let mut usage = *meter.lock().unwrap_or_else(PoisonError::into_inner);
-    progress(Phase::Send);
     let mut first = true;
-    http.post(&request, &mut |data| {
+    post(&request, &mut |data| {
         if first && !data.is_empty() {
             progress(Phase::FirstData);
             first = false;
@@ -398,13 +435,15 @@ fn round(
 }
 
 pub struct Keyed {
-    // Billing during Stop must never wait for the blocking HTTP reader.
+    // For clients that read usage themselves rather than attaching a meter.
     usage: Arc<Mutex<Tokens>>,
     state: Arc<Mutex<State>>,
     http: Arc<dyn Post>,
     pub(crate) link: Option<crate::serve::Link>,
+    pub(crate) sharing: Option<Sharing>,
     initial_view: bool,
     billing: Billing,
+    spend: Option<Spend>,
 }
 
 impl Keyed {
@@ -489,7 +528,9 @@ impl Keyed {
                 round: Round::default(),
             })),
             link: None,
+            sharing: None,
             initial_view,
+            spend: None,
             usage: Arc::default(),
             http,
         })
@@ -514,6 +555,11 @@ impl Engine for Keyed {
 
     fn billing(&self) -> Billing {
         self.billing.clone()
+    }
+
+    fn attach_spend(&mut self, spend: &Spend) -> bool {
+        self.spend = Some(spend.clone());
+        true
     }
 
     fn take_usage(&mut self) -> Tokens {
@@ -566,27 +612,70 @@ impl Engine for Keyed {
     ) -> io::Result<()> {
         let events = self.link.as_ref().and_then(crate::serve::Link::task_sender);
         let meter = self.usage.clone();
-        let (state, http) = (self.state.clone(), self.http.clone());
+        let (state, http, sharing) = (self.state.clone(), self.http.clone(), self.sharing.clone());
+        let account = self
+            .spend
+            .clone()
+            .map(|spend| (spend, self.billing.clone()));
         tokio::task::spawn_blocking(move || {
             let mut state = state.lock().unwrap_or_else(PoisonError::into_inner);
-            // A closed receiver (the task was stopped) ends the read and drops the connection.
-            let mut emit = |chunk| {
-                out.blocking_send(chunk)
-                    .map_err(|_| io::Error::from(io::ErrorKind::BrokenPipe))
+            let round_usage = Mutex::default();
+            let meter = if account.is_some() {
+                &round_usage
+            } else {
+                &*meter
             };
-            round(
+            // After cancellation, drain an already-sent metered request for its final usage
+            // event. Dropping the receiver still prevents any further local effects.
+            let mut emit = |chunk| match out.blocking_send(chunk) {
+                Ok(()) => Ok(()),
+                Err(_) if account.is_some() => Ok(()),
+                Err(_) => Err(io::Error::from(io::ErrorKind::BrokenPipe)),
+            };
+            let progress = |phase| {
+                if !out.is_closed()
+                    && let Some(events) = &events
+                {
+                    let _ = events.send(TaskEvent::Progress { phase });
+                }
+            };
+            let result = round(
                 &mut state,
-                &meter,
-                &*http,
+                meter,
+                |request, data| {
+                    if sharing.is_some_and(|allowed| !allowed()) {
+                        return Err(io::Error::new(
+                            io::ErrorKind::PermissionDenied,
+                            EngineError::SharingChanged,
+                        ));
+                    }
+                    if out.is_closed() {
+                        return Err(io::Error::from(io::ErrorKind::BrokenPipe));
+                    }
+                    progress(Phase::Send);
+                    http.post(request, data)
+                },
                 tools,
                 input,
                 &mut emit,
-                |phase| {
-                    if let Some(events) = &events {
-                        let _ = events.send(TaskEvent::Progress { phase });
-                    }
-                },
-            )
+                progress,
+            );
+            drop(state);
+            let accounted = if let Some((spend, billing)) = account {
+                let used = round_usage
+                    .into_inner()
+                    .unwrap_or_else(PoisonError::into_inner);
+                if used != Tokens::default() || (result.is_ok() && !out.is_closed()) {
+                    spend.record(&billing, used).inspect_err(|e| {
+                        eprintln!("highdive: usage could not be saved: {e}");
+                    })
+                } else {
+                    Ok(())
+                }
+            } else {
+                Ok(())
+            };
+            result.and(accounted)
         })
         .await
         .map_err(io::Error::other)?

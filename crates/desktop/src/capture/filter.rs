@@ -52,6 +52,8 @@ pub struct ModelFrame {
     pub width: u32,
     pub height: u32,
     pub bgr: Vec<u8>,
+    /// The same filtered pixels without accessibility marks, when marks were drawn.
+    pub unmarked_bgr: Option<Vec<u8>>,
 }
 
 mod diagnostics;
@@ -302,6 +304,7 @@ impl Scene {
                 })
             })
             .collect();
+        let mut unmarked_bgr = (!marks.is_empty()).then(|| bgr.clone());
         marks::draw(&mut bgr, width, &marks);
         for rect in self
             .overlays
@@ -318,13 +321,18 @@ impl Scene {
             }
             for row in crop.top.max(mask.top)..crop.bottom.min(mask.bottom) {
                 let start = (row - crop.top) * width + (left - crop.left);
-                bgr[start * 3..(start + right - left) * 3].fill(0);
+                let span = start * 3..(start + right - left) * 3;
+                bgr[span.clone()].fill(0);
+                if let Some(unmarked) = &mut unmarked_bgr {
+                    unmarked[span].fill(0);
+                }
             }
         }
         Ok(ModelFrame {
             width: width as u32,
             height: height as u32,
             bgr,
+            unmarked_bgr,
         })
     }
 }

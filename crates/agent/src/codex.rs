@@ -6,6 +6,7 @@ use crate::{
     desktop::Desktop,
     engine::ToolResult,
     run::{End, Tools},
+    serve::Sharing,
     spend::{Billing, Spend, Tokens},
     supervisor::{State, Supervisor},
     tools::{catalogue, parse},
@@ -50,6 +51,8 @@ pub fn tool_specs() -> Vec<WireSpec> {
 /// Codex's side of the registry. One call is one round trip, so it is also a batch of one.
 pub struct Host<D> {
     tools: Tools<D>,
+    pub(crate) sharing: Option<Sharing>,
+    pub(crate) spend: Option<Spend>,
     rounds: usize,
     used: usize,
     limited: bool,
@@ -61,6 +64,8 @@ impl<D: Desktop> Host<D> {
     pub fn new(tools: Tools<D>) -> Self {
         Self {
             tools,
+            sharing: None,
+            spend: None,
             rounds: DEFAULT_ROUNDS,
             used: 0,
             limited: false,
@@ -122,6 +127,18 @@ impl<D: Desktop> ToolHost for Host<D> {
         self.tools.has_ended()
     }
 
+    fn turn_started(&mut self) {
+        if let Some(spend) = &self.spend
+            && let Err(error) = spend.record(&Billing::Plan, Tokens::default())
+        {
+            eprintln!("highdive: usage is not counted: {error}");
+        }
+    }
+
+    fn sharing_allowed(&self) -> bool {
+        self.sharing.as_ref().is_none_or(|allowed| allowed())
+    }
+
     fn stopped(&self) -> impl Future<Output = ()> {
         let supervisor = self.tools.supervisor();
         async move { supervisor.stopped().await }
@@ -171,16 +188,12 @@ pub async fn ask<R, W, D>(
     codex: &mut Codex<R, W>,
     host: &mut Host<D>,
     request: &str,
-    spend: Option<&Spend>,
 ) -> Result<Outcome, EngineError>
 where
     R: AsyncRead + Unpin,
     W: AsyncWrite + Unpin,
     D: Desktop,
 {
-    if let Some(Err(refusal)) = spend.map(|s| s.admit(&Billing::Plan)) {
-        return Ok(Outcome::Refused(refusal.to_string()));
-    }
     if host.supervisor().state() == State::Stopped {
         return Ok(Outcome::Stopped);
     }
@@ -208,11 +221,6 @@ where
     );
     host.tools.phase(highdive_core::task::Phase::Round);
     let reply = codex.run(&request, captured.as_ref().ok(), host).await?;
-    if let Some(spend) = spend {
-        spend
-            .record(&Billing::Plan, Tokens::default())
-            .map_err(|e| EngineError::Failed(e.to_string()))?;
-    }
     Ok(match host.tools.take_end() {
         Some(End::Done { summary, success }) => Outcome::Done { summary, success },
         Some(End::Asked(question)) => Outcome::Asked(question),

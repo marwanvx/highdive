@@ -609,6 +609,139 @@ async fn consent_withdrawn_after_the_first_task_sends_nothing_for_the_second() {
     );
 }
 
+#[test]
+fn only_a_typed_sharing_error_is_reported_as_a_sharing_refusal() {
+    for kind in [io::ErrorKind::PermissionDenied, io::ErrorKind::Other] {
+        let (outcome, discard) =
+            task_result(Err(io::Error::new(kind, EngineError::SharingChanged)));
+        assert!(discard);
+        assert_eq!(
+            outcome.unwrap(),
+            Outcome::Refused(EngineError::SharingChanged.to_string())
+        );
+    }
+    let permission_error =
+        io::Error::new(io::ErrorKind::PermissionDenied, "provider denied access");
+    let (outcome, _) = task_result(Err(permission_error));
+    assert_eq!(outcome.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+}
+
+#[tokio::test]
+async fn user_stop_still_discards_a_session_if_its_sharing_check_failed() {
+    let task = async { Err(io::Error::other(EngineError::SharingChanged)) };
+    tokio::pin!(task);
+    let (outcome, discard) = wind_down(task.as_mut()).await;
+    assert_eq!(outcome.unwrap(), Outcome::Stopped);
+    assert!(discard, "the revoked provider thread must not be reused");
+}
+
+#[tokio::test]
+async fn revoking_sharing_cancels_pending_session_startup() {
+    use std::sync::atomic::AtomicBool;
+
+    let allowed = Arc::new(AtomicBool::new(true));
+    let current = allowed.clone();
+    let (ready, started) = oneshot::channel();
+    let (closed, mut still_running) = oneshot::channel::<()>();
+    let (_connected, mut cancel) = oneshot::channel();
+    let supervisor = Supervisor::default();
+    let checks = Arc::new(Semaphore::new(1));
+    let start = start_session(
+        |startup| async move {
+            let grant: Sharing = Arc::new(move || current.load(Ordering::SeqCst));
+            assert!(startup.send(grant).is_ok());
+            ready.send(()).unwrap();
+            let start = std::future::pending::<Result<(), String>>().await;
+            drop(closed);
+            start
+        },
+        &mut cancel,
+        &supervisor,
+        &checks,
+    );
+    let revoke = async {
+        started.await.unwrap();
+        allowed.store(false, Ordering::SeqCst);
+    };
+    let (end, ()) = timeout(Duration::from_secs(2), async {
+        tokio::join!(start, revoke)
+    })
+    .await
+    .unwrap();
+    let end = end.unwrap_err();
+    assert_eq!(end.kind, EndKind::Refused);
+    assert!(end.text.contains("Sharing changed"), "{}", end.text);
+    assert!(matches!(
+        still_running.try_recv(),
+        Err(oneshot::error::TryRecvError::Closed)
+    ));
+}
+
+#[tokio::test]
+async fn revoking_sharing_stops_a_silent_session_without_waiting_for_the_provider() {
+    use std::sync::atomic::AtomicBool;
+    use tokio::sync::oneshot;
+
+    struct Revocable {
+        supervisor: Supervisor,
+        grant: Sharing,
+        started: Option<oneshot::Sender<()>>,
+    }
+
+    impl Session for Revocable {
+        async fn ask(&mut self, _: &str) -> io::Result<Outcome> {
+            if let Some(started) = self.started.take() {
+                let _ = started.send(());
+            }
+            std::future::pending().await
+        }
+
+        fn supervisor(&self) -> Supervisor {
+            self.supervisor.clone()
+        }
+
+        fn sharing(&self) -> Option<Sharing> {
+            Some(self.grant.clone())
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let (path, root) = (dir.path().join("control.sock"), dir.path().to_owned());
+    let (signal, started) = oneshot::channel();
+    let mut signal = Some(signal);
+    let allowed = Arc::new(AtomicBool::new(true));
+    let current = allowed.clone();
+    let grant: Sharing = Arc::new(move || current.load(Ordering::SeqCst));
+    let worker = worker(move |link: Link| {
+        let session = Revocable {
+            supervisor: link.supervisor.clone(),
+            grant: grant.clone(),
+            started: signal.take(),
+        };
+        async move { Ok(session) }
+    });
+    std::thread::spawn(move || run_in(&root, worker).unwrap());
+    for _ in 0..200 {
+        if path.exists() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    let asking = tokio::spawn(async move { ask_at(&path, "wait", |_| {}, |_| Some(false)).await });
+    timeout(Duration::from_secs(2), started)
+        .await
+        .unwrap()
+        .unwrap();
+    allowed.store(false, Ordering::SeqCst);
+    let end = timeout(Duration::from_secs(2), asking)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(end.kind, EndKind::Refused);
+    assert!(end.text.contains("Sharing changed"), "{}", end.text);
+}
+
 #[tokio::test]
 async fn a_daemon_that_cannot_start_the_engine_says_why_instead_of_hanging() {
     let (_dir, path, _) = daemon(vec![], true);
