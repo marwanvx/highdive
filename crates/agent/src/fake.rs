@@ -41,6 +41,8 @@ pub(crate) struct Shared {
     pub fixture: Arc<Mutex<Option<Image>>>,
     pub layout: Arc<Mutex<Layout>>,
     pub events: Arc<Mutex<Vec<InputEvent>>>,
+    /// Receiver observed by the fake adapter, independent of what the tool result claims.
+    pub click_windows: Arc<Mutex<Vec<Option<u64>>>>,
     pub approvals: Arc<Mutex<u32>>,
     /// What every input lands on.
     pub context: Arc<Mutex<highdive_core::action::Context>>,
@@ -92,7 +94,7 @@ pub(crate) struct Fake {
 }
 
 impl Desktop for Fake {
-    type FrameTarget = ();
+    type FrameTarget = Option<u64>;
 
     async fn clipboard(&mut self, authorized: Authorized) -> io::Result<String> {
         let mut clip = self.shared.clipboard.lock().unwrap();
@@ -113,6 +115,7 @@ impl Desktop for Fake {
         &mut self,
         marks: Vec<(u32, Bounds)>,
     ) -> io::Result<(View, Self::FrameTarget)> {
+        let window = self.focused_window().await;
         if *self.shared.capture_error.lock().unwrap() {
             return Err(io::Error::other("private title"));
         }
@@ -131,10 +134,18 @@ impl Desktop for Fake {
         } else {
             unmarked.into()
         };
-        Ok((view, ()))
+        Ok((view, window))
     }
 
-    fn show_frame(&mut self, (): Self::FrameTarget) {
+    fn frame_window(target: &Self::FrameTarget) -> Option<u64> {
+        *target
+    }
+
+    fn clear_frame(&mut self) {
+        self.shown = None;
+    }
+
+    fn show_frame(&mut self, _: Self::FrameTarget) {
         let mut layout = self.shared.layout.lock().unwrap();
         layout.replace(vec![window(100.)]);
         self.shown = Some(layout.generation());
@@ -296,6 +307,10 @@ impl Desktop for Fake {
         if !*self.shared.inert.lock().unwrap() {
             let mut screen = self.shared.screen.lock().unwrap();
             *screen = screen.wrapping_add(1);
+        }
+        if matches!(event, InputEvent::Click(_) | InputEvent::DoubleClick(_)) {
+            let receiver = self.focused_window().await;
+            self.shared.click_windows.lock().unwrap().push(receiver);
         }
         let text = matches!(event, InputEvent::Text(_));
         self.shared.events.lock().unwrap().push(event);

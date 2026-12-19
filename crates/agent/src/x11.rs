@@ -22,12 +22,17 @@ use highdive_desktop::{
 };
 use std::io;
 
+pub struct FrameTarget {
+    generation: u64,
+    client: Option<u64>,
+}
+
 pub struct X11Desktop {
     x11: X11,
     /// Where drawings go: the daemon shows them on the bar's Qt overlay.
     overlay: Option<Link>,
-    /// Layout generation of the last frame.
-    shown: Option<u64>,
+    /// Layout generation and native client of the last frame.
+    shown: Option<FrameTarget>,
     values: Values,
 }
 
@@ -49,7 +54,7 @@ impl X11Desktop {
         self
     }
 
-    async fn grab(&mut self) -> io::Result<(u64, Image)> {
+    async fn grab(&mut self, model_target: bool) -> io::Result<(FrameTarget, Image)> {
         let layout = self.x11.layout()?;
         if layout.streams().len() != 1 {
             return Err(io::Error::new(
@@ -124,12 +129,15 @@ impl X11Desktop {
             height: frame.height.into(),
             bgr,
         };
-        Ok((generation, image))
+        let client = model_target
+            .then(|| self.x11.focus_client(scene.window).ok())
+            .flatten();
+        Ok((FrameTarget { generation, client }, image))
     }
 }
 
 impl Desktop for X11Desktop {
-    type FrameTarget = u64;
+    type FrameTarget = FrameTarget;
 
     async fn ocr(&mut self, area: crate::ocr::Area) -> Option<String> {
         use crate::ocr::{self, Area};
@@ -159,8 +167,8 @@ impl Desktop for X11Desktop {
     }
 
     async fn capture(&mut self, _marks: Vec<(u32, Rect)>) -> io::Result<(View, Self::FrameTarget)> {
-        let (generation, image) = self.grab().await?;
-        Ok((image.into(), generation))
+        let (target, image) = self.grab(true).await?;
+        Ok((image.into(), target))
     }
 
     async fn frame(&mut self, marks: Vec<(u32, Rect)>) -> io::Result<View> {
@@ -170,8 +178,24 @@ impl Desktop for X11Desktop {
         Ok(view)
     }
 
-    fn show_frame(&mut self, generation: Self::FrameTarget) {
-        self.shown = Some(generation);
+    async fn peek(&mut self) -> io::Result<Image> {
+        Ok(self.grab(false).await?.1)
+    }
+
+    fn frame_window(target: &Self::FrameTarget) -> Option<u64> {
+        target.client
+    }
+
+    fn clear_frame(&mut self) {
+        self.shown = None;
+    }
+
+    async fn focused_window(&mut self) -> Option<u64> {
+        self.x11.focused_id().ok()
+    }
+
+    fn show_frame(&mut self, target: Self::FrameTarget) {
+        self.shown = Some(target);
     }
 
     async fn field_text(&mut self) -> io::Result<Option<String>> {
@@ -184,10 +208,17 @@ impl Desktop for X11Desktop {
     }
 
     async fn locate(&mut self, x: f64, y: f64) -> io::Result<(f64, f64)> {
-        let generation = self
+        let shown = self
             .shown
+            .as_ref()
             .ok_or_else(|| io::Error::other("take a screenshot first"))?;
-        self.x11.root_point(&ModelPoint::new(generation, 0, x, y))
+        if shown.client.is_some() && self.x11.focused_id().ok() != shown.client {
+            return Err(io::Error::other(
+                "the focused window is not the one in the screenshot: take a new one",
+            ));
+        }
+        self.x11
+            .root_point(&ModelPoint::new(shown.generation, 0, x, y))
     }
 
     async fn context(&mut self, _at: Option<(f64, f64)>) -> Context {
@@ -228,6 +259,7 @@ impl Desktop for X11Desktop {
     }
 
     async fn activate(&mut self, authorized: Authorized) -> io::Result<()> {
+        self.clear_frame();
         self.x11.activate(focus_id(authorized)?)
     }
 

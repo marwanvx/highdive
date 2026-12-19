@@ -399,3 +399,97 @@ async fn metadata_does_not_trigger_a_screenshot() {
     Agent::new(engine, tools).run("go").await.unwrap();
     assert!(seen.lock().unwrap()[1].ends_with("image false"));
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_window_handoff_publishes_one_view_and_never_dispatches_an_old_target() {
+    use highdive_core::action::Context;
+    use highdive_desktop::windows::Window;
+
+    for user_switched in [false, true] {
+        let (tools, shared) = setup().await;
+        *shared.windows.lock().unwrap() = vec![
+            Window {
+                id: 1,
+                app: "Source".into(),
+                title: "Original".into(),
+            },
+            Window {
+                id: 2,
+                app: "Viewer".into(),
+                title: "Intended".into(),
+            },
+            Window {
+                id: 3,
+                app: "Other".into(),
+                title: "Unrelated".into(),
+            },
+        ];
+        let next_focus = shared.context.clone();
+        let mut engine = Rounds::new(vec![
+            vec![
+                call(0, "switch_window", r#"{"app":"Viewer"}"#),
+                call(1, "click", AT),
+            ],
+            vec![call(2, "click", AT)],
+            done(),
+        ]);
+        engine.hook = Some(Box::new(move |round| {
+            if user_switched && round == 2 {
+                *next_focus.lock().unwrap() = Context::focused(3);
+            }
+        }));
+        let seen = engine.seen.clone();
+        let outcome = Agent::new(engine, tools)
+            .run("switch, then click once")
+            .await
+            .unwrap();
+        let calls = seen.lock().unwrap();
+        // The view is on the batch's final carrier, not on the old same-batch target; no extra round.
+        assert_eq!(calls.len(), 3);
+        assert_eq!(calls[1], "results 2 ok 1 image true");
+        if user_switched {
+            assert!(shared.click_windows.lock().unwrap().is_empty());
+            assert_eq!(calls[2], "results 1 ok 0 image false");
+            assert!(matches!(outcome, Outcome::Done { success: false, .. }));
+        } else {
+            assert_eq!(*shared.click_windows.lock().unwrap(), vec![Some(2)]);
+            assert!(matches!(outcome, Outcome::Done { success: true, .. }));
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_refused_window_activation_cannot_supply_a_view_of_the_old_app() {
+    use highdive_desktop::windows::Window;
+    let (tools, shared) = setup().await;
+    *shared.windows.lock().unwrap() = vec![
+        Window {
+            id: 1,
+            app: "Source".into(),
+            title: "Original".into(),
+        },
+        Window {
+            id: 2,
+            app: "Viewer".into(),
+            title: "Intended".into(),
+        },
+    ];
+    *shared.activation_does_not_focus.lock().unwrap() = true;
+    let engine = Rounds::new(vec![
+        vec![call(0, "switch_window", r#"{"app":"Viewer"}"#)],
+        vec![call(1, "click", AT)],
+        done(),
+    ]);
+    let seen = engine.seen.clone();
+    let result = Agent::new(engine, tools)
+        .run("switch, then click once")
+        .await
+        .unwrap();
+    let calls = seen.lock().unwrap();
+    assert_eq!(
+        &calls[1..],
+        &["results 1 ok 0 image false", "results 1 ok 0 image false"]
+    );
+    assert!(shared.click_windows.lock().unwrap().is_empty());
+    assert!(matches!(result, Outcome::Done { success: false, .. }));
+}

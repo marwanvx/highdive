@@ -60,6 +60,18 @@ pub trait Desktop: Send {
             Ok(view)
         }
     }
+    /// Native top-level identity of the exact protected snapshot, not whichever app is active later.
+    fn frame_window(_target: &Self::FrameTarget) -> Option<u64> {
+        None
+    }
+    /// Forget the model's old coordinates before attempting a window transition.
+    fn clear_frame(&mut self) {}
+    /// Don't restore our own UI's last window while a task is bound to an explicit handoff.
+    fn set_focus_handoff(&mut self, _active: bool) {}
+    /// A focus read that never tries to restore an older window.
+    fn focused_window(&mut self) -> impl Future<Output = Option<u64>> + Send {
+        async { self.context(None).await.window.map(|window| window.id) }
+    }
     /// Make future points refer to the frame being returned to the model.
     fn show_frame(&mut self, target: Self::FrameTarget);
     /// Compare pixels without re-aiming points chosen on the last shown frame.
