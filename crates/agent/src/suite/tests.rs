@@ -115,8 +115,9 @@ fn solved(task: &Task, lang: Lang) -> State {
     }
     for (id, n) in task.expect.clicks {
         state.clicks.insert((*id).into(), *n);
+        state.log.extend((0..*n).map(|_| format!("click:{id}")));
     }
-    if task.expect.submission.is_some() {
+    if task.expect.submit_button().is_some() {
         state.submitted = Some(FormSnapshot {
             entries: state.entries.clone(),
             checks: state.checks.clone(),
@@ -191,7 +192,12 @@ fn a_double_click_or_a_wrong_check_is_not_a_pass() {
             .contains("apply pressed 2")
     );
     let mut state = solved(task, Lang::En);
-    state.checks.insert("wifi".into(), true);
+    state
+        .submitted
+        .as_mut()
+        .unwrap()
+        .checks
+        .insert("wifi".into(), true);
     assert!(verdict(task, Lang::En, &state).is_err());
 }
 
@@ -302,13 +308,15 @@ fn the_fixture_is_described_to_both_apps_with_places_on_the_screen() {
                 saves.push(w["id"].as_str().unwrap());
             }
         }
-        assert!(
-            saves
-                .into_iter()
-                .eq(task.expect.submission.map(Submission::button)),
-            "{}",
-            task.id
-        );
+        // Every form with inputs must snapshot the submitted values, not just drafts and renames.
+        if task.expect.typed.is_empty() && task.expect.checks.is_empty() {
+            assert!(saves.is_empty(), "{}", task.id);
+        } else {
+            let &[(button, 1)] = task.expect.clicks else {
+                panic!("{} needs an explicit rule for its commit button", task.id)
+            };
+            assert_eq!(saves, [button], "{}", task.id);
+        }
     }
 }
 
@@ -404,5 +412,54 @@ fn rename_requires_both_literal_filenames() {
         ["notes.txt", " todo.txt"],
     ] {
         assert!(rename_verdict(wrong, wrong).is_err(), "{wrong:?}");
+    }
+}
+
+#[test]
+fn apply_before_toggling_settings_is_not_an_applied_change() {
+    let task = TASKS.iter().find(|t| t.id == "settings-dark").unwrap();
+    let mut state = solved(task, Lang::En);
+    state.submitted = Some(FormSnapshot {
+        checks: HashMap::from([("dark".into(), false), ("wifi".into(), true)]),
+        ..FormSnapshot::default()
+    });
+    assert!(verdict(task, Lang::En, &state).is_err());
+}
+
+#[test]
+fn every_form_grades_the_submission_even_after_a_later_edit() {
+    for task in TASKS {
+        if task.expect.typed.is_empty() && task.expect.checks.is_empty() {
+            continue;
+        }
+        for lang in [Lang::En, Lang::Ar] {
+            let mut state = solved(task, lang);
+            state.entries.clear();
+            state.checks.clear();
+            assert_eq!(verdict(task, lang, &state), Ok(()), "{} {lang:?}", task.id);
+
+            let mut after = solved(task, lang);
+            after.submitted = Some(FormSnapshot::default());
+            assert!(verdict(task, lang, &after).is_err(), "{} {lang:?}", task.id);
+        }
+    }
+}
+
+#[test]
+fn playing_then_going_back_does_not_play_the_previous_track() {
+    let task = TASKS.iter().find(|t| t.id == "media-prev-play").unwrap();
+    for (events, wanted) in [
+        (["click:play", "click:prev"], false),
+        (["click:prev", "click:play"], true),
+    ] {
+        let state = serde_json::from_value(json!({
+            "clicks": {"prev": 1, "play": 1}, "log": events
+        }))
+        .unwrap();
+        assert_eq!(
+            verdict(task, Lang::En, &state).is_ok(),
+            wanted,
+            "{events:?}"
+        );
     }
 }

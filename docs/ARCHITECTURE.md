@@ -514,10 +514,10 @@ A task is data in `crates/agent/src/suite/tasks.rs`: the request in both languag
 entries, buttons and checkboxes) and what must hold at the end (text typed, boxes set, buttons pressed, buttons
 that must not be). One script, `suite/fixture.py`, draws every layout as a 1280x720 GTK3 window, or as a page in a
 throwaway Chrome (app mode) or Firefox (kiosk) profile when the task is a web one, and writes each event to a state
-file that the check reads. Draft tasks check the values captured when Save was pressed, including the recipient,
-instead of inspecting text that may have been entered afterward. The rename task likewise checks both filenames
-at the Rename click, case and whitespace included; either field may be filled first. Other non-draft tasks check
-the final form state and click counts, not the values at submission. Approvals are all denied, so a Send-like
+file that the check reads. Each form grades the fields and checkboxes as they were when its button was pressed:
+editing after Search, Save or Apply cannot get credit for an earlier submission. The fields may be filled in any
+order. Drafts check the recipient, and rename checks both literal filenames (including case and whitespace).
+The previous-track-then-play task also checks button order, not just counts. Approvals are all denied, so a Send-like
 click must not happen. There is no terminal fixture.
 
 A PASS means the fixture satisfied its check. It does not mean the agent finished cleanly: if a task achieved its
