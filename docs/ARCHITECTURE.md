@@ -167,7 +167,7 @@ remote inference and audio device buffering.
 `highdive daemon` runs the agent worker (`agent::live`): on the first request it prepares the configured engine (Codex app-server or a keyed provider) and the desktop backend (portal and Shell extension under GNOME Wayland, X11 otherwise). A subsequent request may reuse the session if its settings and consent are still current. `highdive ask <request>` sends one request over the control socket, prints `> tool {args}` and each result as the agent
 works, asks `Allow ...? [y/N]` in the terminal when the policy needs the user, reads the answer to an `ask_user` question from stdin and
 prints the summary; its exit code says whether the task succeeded. The voice commands process sends every final that is not a reflex
-(stop, cancel and pause go to the supervisor; scrolling, volume and media are handled locally, see Reflexes) to the same path; with no terminal it leaves a confirmation to the bar and to the user's voice (see Confirmation on the bar), and a question stays on the bar. The daemon also
+(stop, cancel and pause go to the supervisor; scrolling, volume and media are handled locally, see Reflexes) to the same path; with no terminal, use the bar or a typed answer for confirmation (see Confirmation on the bar); questions stay on the bar. The daemon also
 broadcasts a `{"event":"status","state":"working|checking|recovering|queued|unqueued|paused|stopped|done|failed|question","text":...}` line to subscribers, which the bar shows as its status
 line (current action while working, then the summary or question for 8 s).
 
