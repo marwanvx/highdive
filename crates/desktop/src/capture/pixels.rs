@@ -172,6 +172,49 @@ mod tests {
     }
 
     #[test]
+    fn tight_frames_ignore_the_unused_tail_and_own_the_returned_pixels() {
+        let mut bytes = [0, 0, 0, 255, 0, 0, 0, 255, 99];
+        assert!(pack(&bytes, 1, 2, 4, Duration::ZERO).unwrap().is_none());
+
+        bytes[5] = 23;
+        let frame = pack(&bytes, 1, 2, 4, Duration::from_millis(7))
+            .unwrap()
+            .unwrap();
+        bytes.fill(0);
+        assert_eq!((frame.width, frame.height), (1, 2));
+        assert_eq!(frame.timestamp, Duration::from_millis(7));
+        assert_eq!(&*frame.pixels, &[0, 0, 0, 255, 0, 23, 0, 255]);
+    }
+
+    /// Run in release mode. Measures only the synchronous packing step, not PipeWire or filtering.
+    #[test]
+    #[ignore = "synthetic packing benchmark"]
+    fn synthetic_pack_timing() {
+        use std::{hint::black_box, time::Instant};
+        for (width, height) in [(1280, 720), (1920, 1080)] {
+            for (padding, black) in [(0, false), (64, false), (0, true)] {
+                let stride = width as usize * 4 + padding;
+                let buffer = vec![if black { 0 } else { 97 }; stride * height as usize];
+                let mut latest = None;
+                let mut samples = Vec::new();
+                for _ in 0..10 {
+                    let start = Instant::now();
+                    for _ in 0..15 {
+                        // Keep the previous frame alive during the next pack, as the stream does.
+                        latest = pack(black_box(&buffer), width, height, stride, Duration::ZERO)
+                            .unwrap();
+                        black_box(&latest);
+                    }
+                    samples.push(start.elapsed() / 15);
+                }
+                black_box(latest);
+                let (_, median, _) = samples[1..].select_nth_unstable(4);
+                println!("{width}x{height} padding={padding} black={black}: {median:?}");
+            }
+        }
+    }
+
+    #[test]
     fn rejects_truncated_and_impossible_layouts() {
         for (w, h, stride) in [
             (0, 1, 4),
