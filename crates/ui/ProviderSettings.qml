@@ -536,7 +536,9 @@ Column {
             width: parent.width
             tone: "danger"
             title: root.modelsErrorTitle
-            text: qsTr("%1\nModel discovery is optional. You can still set a model ID and try a request.").arg(controller.modelsProblem)
+            text: cfg.engine === "codex"
+                ? qsTr("%1\nCodex needs to list an image-capable model before it can start. Check your Codex setup and try again.").arg(controller.modelsProblem)
+                : qsTr("%1\nModel discovery is optional. You can still set a model ID and try a request.").arg(controller.modelsProblem)
         }
 
         Notice {
@@ -544,7 +546,9 @@ Column {
             width: parent.width
             tone: "warning"
             title: qsTr("No models were listed")
-            text: qsTr("The provider returned no matching models, or every model lacked declared image input or tool support. You can still enter a model ID above if you know one works.")
+            text: cfg.engine === "codex"
+                ? qsTr("Codex did not list an image-capable model. Check your Codex setup and try again.")
+                : qsTr("The provider returned no matching models, or every model lacked declared image input or tool support. You can still enter a model ID above if you know one works.")
         }
 
         Column {
