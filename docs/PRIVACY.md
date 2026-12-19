@@ -10,7 +10,15 @@ Stopping sharing blocks new model sends once revocation is observed. It cannot r
 
 ## Retention
 
-Highdive does not define a universal retention period for another service. Check the terms for **your** destination and account: [Codex using a ChatGPT plan](https://developers.openai.com/siwc/token-sharing-open-source), [OpenAI API data controls](https://developers.openai.com/api/docs/guides/your-data), [Claude API retention](https://privacy.claude.com/en/articles/7996866-how-long-do-you-store-my-organization-s-data) or [Gemini API terms](https://ai.google.dev/gemini-api/terms). For a compatible endpoint, check with its operator; “compatible” describes a protocol, not a privacy policy. The OpenAI adapter requests `store: false`; this is not a promise about all provider logs.
+Highdive does not define a universal retention period for another service. Check the terms for **your** destination and account before sharing.
+
+| Destination | What to check |
+|---|---|
+| [ChatGPT plan](https://developers.openai.com/siwc/token-sharing-open-source) via Codex | Check your account and workspace data controls. |
+| [OpenAI API](https://developers.openai.com/api/docs/guides/your-data) | Highdive sets `store=false` in the Responses API request. This does not govern all provider logs; check your project's data controls. |
+| [Claude API](https://privacy.claude.com/en/articles/7996866-how-long-do-you-store-my-organization-s-data) | Check the API retention terms and any agreement for your organization. |
+| [Gemini API](https://ai.google.dev/gemini-api/terms) | Check the data-use terms for your account tier and region. |
+| OpenAI-compatible endpoint | Check the operator's retention policy. “Compatible” describes a protocol, not a privacy policy. |
 
 Warm tasks can retain conversation context. The spending ledger holds daily totals; the timing view uses event names rather than prompts. The terminal `ask` client can show raw tool results, and opt-in benchmark traces can write screenshots to disk. Treat those outputs as sensitive. API keys saved in Settings go to the system Secret Service, not the config file.
 
