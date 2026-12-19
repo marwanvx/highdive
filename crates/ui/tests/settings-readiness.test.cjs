@@ -1,0 +1,83 @@
+// Run with node --test crates/ui/tests/settings-readiness.test.cjs.
+// Exercise the actual QML bindings with synthetic inputs, without a display or a provider.
+const { readFileSync } = require("node:fs")
+const { join } = require("node:path")
+const assert = require("node:assert/strict")
+const { test } = require("node:test")
+
+const source = name => readFileSync(join(__dirname, "..", name + ".qml"), "utf8")
+const settings = source("SettingsPage")
+const provider = source("ProviderSettings")
+const tr = text => ({ toString: () => text, arg: value => text.replace("%1", value) })
+
+function evaluate(source, declaration, context) {
+    const body = source.split("    " + declaration + " {\n")[1]?.split("\n    }")[0]
+    assert.ok(body, declaration)
+    return Function(...Object.keys(context), body)(...Object.values(context))
+}
+
+function setup(engine, modelState, overrides = {}) {
+    const usesKey = engine !== "codex"
+    const context = {
+        config: {
+            engine,
+            base_url: "http://localhost:8080/v1",
+            model: "manual",
+            daily_spend_cap_usd: 100,
+        },
+        usesKey,
+        modelState,
+        sharing: true,
+        keyringKeySaved: true,
+        keyStateKind: "saved",
+        envKey: "OPENAI_API_KEY",
+        environmentKeyInBar: false,
+        providerTitle: engine,
+        qsTr: tr,
+        ...overrides,
+    }
+    return [
+        evaluate(settings, "readonly property bool setupComplete:", context),
+        String(evaluate(settings, "readonly property string nextStep:", context)),
+    ]
+}
+
+test("Codex requires a successful nonempty model list before showing ready", () => {
+    for (const modelState of ["blocked", "idle", "loading", "error", "empty"])
+        assert.equal(setup("codex", modelState)[0], false, modelState)
+    assert.match(setup("codex", "error")[1], /could not list models/i)
+    assert.match(setup("codex", "empty")[1], /image-capable model/i)
+    assert.match(setup("codex", "loading")[1], /checking/i)
+    assert.equal(setup("codex", "ready")[0], true)
+})
+
+test("failed optional discovery does not block a manually configured endpoint", () => {
+    for (const modelState of ["loading", "error", "empty"])
+        assert.equal(setup("compatible", modelState, { keyringKeySaved: false })[0], true)
+    assert.equal(setup("compatible", "error", { sharing: false })[0], false)
+})
+
+test("Settings detecting an environment key is not confirmation for the daemon", () => {
+    const [ready, next] = setup("openai", "ready", {
+        keyringKeySaved: false,
+        keyStateKind: "missing",
+        environmentKeyInBar: true,
+    })
+    assert.equal(ready, false)
+    assert.match(next, /background process/i)
+    const tone = evaluate(provider, "readonly property string authChipTone:", {
+        usesKey: true,
+        controller: { keyStateKind: "missing", environmentKeyInBar: true, keyringKeySaved: false },
+        cfg: { engine: "openai" },
+    })
+    assert.notEqual(tone, "success")
+})
+
+test("changing the Codex executable invalidates the cached list", () => {
+    const config = { engine: "codex", base_url: "", codex_path: "/first/codex" }
+    const context = { config, usesKey: false, keyStateKind: "idle" }
+    const key = () => evaluate(settings, "function currentModelKey()", context)
+    const before = key()
+    config.codex_path = "/second/codex"
+    assert.notEqual(key(), before)
+})

@@ -55,7 +55,7 @@ Column {
             width: parent.width
             glyph: "privacy"
             title: qsTr("Sharing and consent")
-            text: qsTr("New tasks can share requests, screenshots and focused-window details only when Sharing is on for that provider. Press Stop to end an active task. Turning Sharing off cannot recall data already sent. Changing providers or the compatible endpoint clears consent and the saved model.")
+            text: qsTr("Turning Sharing off blocks new provider requests and stops active work when the change is detected. Data already sent cannot be recalled. Changing providers or the compatible endpoint clears consent and the saved model.")
         }
 
         InfoRow {

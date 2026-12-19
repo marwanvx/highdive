@@ -59,8 +59,9 @@ Window {
     readonly property bool compact: width < 780
     readonly property string providerTitle: providerName(config.engine)
     property string envKey: ""
-    property bool environmentKeyAvailable: false
-    readonly property bool apiKeyReady: keyStateKind === "saved" || environmentKeyAvailable
+    // The bar can be started separately from the daemon that sends requests.
+    property bool environmentKeyInBar: false
+    readonly property bool keyringKeySaved: keyStateKind === "saved"
 
     // The engine literal tokens are checked by a source test: every real engine appears once,
     // and the invented "claude" name never does.
@@ -89,16 +90,16 @@ Window {
     // What is true right now, before reading the rest of the page.
     readonly property bool setupComplete: {
         if (config.engine === "compatible" && config.base_url.trim() === "") return false
-        if (usesKey && config.engine !== "compatible" && !apiKeyReady) return false
+        if (usesKey && config.engine !== "compatible" && !keyringKeySaved) return false
         if (!sharing) return false
         if (config.engine === "compatible" && config.model.trim() === "") return false
         if (usesKey && config.daily_spend_cap_usd === 0) return false
-        return true
+        return usesKey || modelState === "ready"
     }
     readonly property string nextStep: {
         if (config.engine === "compatible" && config.base_url.trim() === "")
             return qsTr("Enter your endpoint address under Connection.")
-        if (usesKey && config.engine !== "compatible" && !apiKeyReady) {
+        if (usesKey && config.engine !== "compatible" && !keyringKeySaved && !environmentKeyInBar) {
             if (keyStateKind === "checking" || keyStateKind === "idle")
                 return qsTr("Checking the system keyring for an API key…")
             if (keyStateKind === "unavailable")
@@ -112,8 +113,17 @@ Window {
             return qsTr("Choose or enter a model ID that accepts images and tool calls.")
         if (usesKey && config.daily_spend_cap_usd === 0)
             return qsTr("Set a daily spend cap above $0. Requests are blocked while it is $0.")
-        if (config.engine === "codex")
-            return qsTr("Sharing is on. Close Settings and try a request; Codex must be installed and signed in.")
+        if (!usesKey) {
+            if (modelState === "error")
+                return qsTr("Codex could not list models. Check the error under Model and retry.")
+            if (modelState === "empty")
+                return qsTr("Codex did not list an image-capable model. Check your Codex setup and retry.")
+            if (modelState !== "ready")
+                return qsTr("Checking whether Codex offers an image-capable model…")
+            return qsTr("Codex listed an image-capable model. Try a request to check that it works.")
+        }
+        if (config.engine !== "compatible" && !keyringKeySaved && environmentKeyInBar)
+            return qsTr("%1 is set for Settings. Make sure the Highdive background process also has it before trying a request.").arg(envKey)
         return qsTr("Settings are in place. Try a request to check that the selected model works.")
     }
     readonly property string stepTone: setupComplete ? "success" : "warning"
@@ -203,7 +213,7 @@ Window {
         }
         config = snapshot.config
         envKey = snapshot.environment_key_name
-        environmentKeyAvailable = snapshot.environment_key_available
+        environmentKeyInBar = snapshot.environment_key_available
         tiers = snapshot.tiers
         palette = snapshot.palette
         syncKeyState()
@@ -247,8 +257,9 @@ Window {
     }
 
     function currentModelKey() {
-        return config.engine + "|" + String(config.base_url).trim() + "|"
-            + (usesKey ? keyStateKind : "codex")
+        return usesKey
+            ? JSON.stringify([config.engine, String(config.base_url).trim(), keyStateKind])
+            : JSON.stringify([config.engine, config.codex_path])
     }
 
     function invalidateModels() {
