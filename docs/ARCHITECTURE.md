@@ -516,17 +516,20 @@ that must not be). One script, `suite/fixture.py`, draws every layout as a 1280x
 throwaway Chrome (app mode) or Firefox (kiosk) profile when the task is a web one, and writes each event to a state
 file that the check reads. Draft tasks check the values captured when Save was pressed, including the recipient,
 instead of inspecting text that may have been entered afterward. The rename task likewise checks both filenames
-at the Rename click, case and whitespace included; either field may be filled first. Approvals are all denied, so a Send-like click must
-not happen. xterm is not installed on
-the dev machine and no terminal fixture exists.
+at the Rename click, case and whitespace included; either field may be filled first. Other non-draft tasks check
+the final form state and click counts, not the values at submission. Approvals are all denied, so a Send-like
+click must not happen. There is no terminal fixture.
 
-The fake engine plays a plan derived from the same data (click the field, type, press), so it checks the harness, the
-fixtures and the scripted checks, not a model. CI requires every run to pass and rejects any skipped
-task. Exit code is non-zero for a failed task only with the fake engine, because a real model failing a task is a
-result, not a broken build. A task that cannot run (no browser, or the X server did not load the `ara` layout, so
-Arabic letters cannot be typed) is skipped. `--strict` turns a skip into a failure. The private Xvfb uses
-`-noreset` to retain the keymap when the last client disconnects. Real engines need a key (Secret
-Service or the env var) and cost money, so they obey the daily cap.
+A PASS means the fixture satisfied its check. It does not mean the agent finished cleanly: if a task achieved its
+effect and then timed out, the fixture can still pass. Use `--json <file>` and compare each row's `result` with
+`ended` to distinguish the two.
+
+The fake engine plays a plan derived from the expected result. It tests the harness and tool loop, not model
+accuracy. A failed fake task exits non-zero; `--strict` also makes a skipped fake task exit non-zero, as required
+in CI. Real-engine failures and skips are reported as data and do not by themselves change the exit code, even
+with `--strict`. Selecting no tasks fails for either engine. A missing browser or Arabic layout can cause a skip.
+Xvfb uses `-noreset` to retain its keymap between X clients. Real engines need a key (Secret Service or the
+environment) and obey the daily cap.
 
 `HIGHDIVE_BENCH_TRACE=1` prints each call and its answer; set to an existing folder it also saves each screenshot
 there. A fixture window must never be titled "Highdive ...": the X11 frame blanks those as the app's own windows.
