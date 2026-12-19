@@ -8,7 +8,7 @@ use highdive_core::{
 };
 use highdive_desktop::Desktop;
 use highdive_voice::{Final, Result, TalkFeedback};
-use std::{path::Path, time::Instant};
+use std::{path::Path, sync::Mutex, time::Instant};
 
 /// Per-window element counts; with `list` also role, rectangle and name of every element, to stdout only.
 #[tokio::main(flavor = "current_thread")]
@@ -107,28 +107,45 @@ fn retry(result: &Final) -> Option<String> {
 
 #[derive(Default)]
 struct Feedback {
-    bus: highdive_core::Feedback,
-    timed_out_through: Option<Instant>,
+    bus: Mutex<highdive_core::Feedback>,
+    timed_out_through: Mutex<Option<Instant>>,
 }
 
 impl Feedback {
-    fn capture(&mut self, event: TalkFeedback) {
-        let event = match event {
+    fn capture_event(&self, event: TalkFeedback) -> VoiceEvent {
+        match event {
             TalkFeedback::Push(down) => VoiceEvent::Push { down },
             TalkFeedback::Level(percent) => VoiceEvent::Level { percent },
             TalkFeedback::TimedOut { through } => {
-                self.timed_out_through = Some(through);
+                *self.timed_out_through.lock().unwrap() = Some(through);
                 VoiceEvent::TalkTimedOut
             }
-        };
-        self.bus.send(event);
+        }
     }
 
-    fn partial(&mut self, text: &str, end: Instant) {
-        // A decoder update already in progress can outlive the hold. Never let it
-        // replace the time-limit message or the next hold's caption.
-        if self.timed_out_through.is_none_or(|through| end > through) {
-            self.bus.send(VoiceEvent::Partial {
+    fn send(&self, event: VoiceEvent) {
+        self.bus.lock().unwrap().send(event);
+    }
+
+    fn current(&self, end: Instant) -> bool {
+        self.timed_out_through
+            .lock()
+            .unwrap()
+            .is_none_or(|through| end > through)
+    }
+
+    fn route_partial(&self, end: Instant, route: impl FnOnce()) {
+        // Stop must not wait for the feedback socket, and routing can itself block.
+        if self.current(end) {
+            route();
+        }
+    }
+
+    fn partial(&self, text: &str, end: Instant) {
+        let mut bus = self.bus.lock().unwrap();
+        // Recheck once the socket is available: the hold may have expired during routing.
+        if self.current(end) {
+            bus.send(VoiceEvent::Partial {
                 text: highdive_core::task::clip(text),
             });
         }
@@ -146,9 +163,9 @@ pub fn run(path: Option<&Path>) -> Result<()> {
     // Speech and typed agent requests do not need a second remote desktop session.
     // Only the local scroll reflex uses this connection.
     let mut desktop = None;
-    let voice = std::sync::Arc::new(std::sync::Mutex::new(Feedback::default()));
+    let voice = std::sync::Arc::new(Feedback::default());
     let session = voice.clone();
-    let feedback = move |event| session.lock().unwrap().bus.send(event);
+    let feedback = move |event| session.send(event);
     let partial = voice.clone();
     if hotkey.is_none() {
         let vad = feedback.clone();
@@ -161,8 +178,10 @@ pub fn run(path: Option<&Path>) -> Result<()> {
     let router = Router::new(Socket, hotkey.is_some());
     let early = router.clone();
     engine.on_partial(move |text, end| {
-        early.partial(text, end);
-        partial.lock().unwrap().partial(text, end);
+        partial.route_partial(end, || {
+            early.partial(text, end);
+            partial.partial(text, end);
+        });
     });
     let emit = |result: Final| -> Result<()> {
         // The producer already notified the bar, before any new key events.
@@ -266,7 +285,7 @@ pub fn run(path: Option<&Path>) -> Result<()> {
             // as a task status would close it and discard the first speech events.
             super::type_key(highdive_core::voice_settings()?.type_hotkey);
             let keys = super::talk_keys(hotkey)?;
-            engine.listen_with_feedback(keys, emit, |event| voice.lock().unwrap().capture(event))
+            engine.listen_with_feedback(keys, emit, |event| voice.send(voice.capture_event(event)))
         }
     };
     if let Some(desktop) = desktop {
@@ -284,6 +303,25 @@ mod tests {
     use super::*;
     use highdive_voice::Recognizer;
     use std::time::Duration;
+
+    #[test]
+    fn expired_hold_cannot_route_a_late_partial_even_after_a_new_press() {
+        let voice = Feedback::default();
+        let expiry = Instant::now();
+        let mut routed = Vec::new();
+        voice.route_partial(expiry, || routed.push("before timeout"));
+        assert!(matches!(
+            voice.capture_event(TalkFeedback::TimedOut { through: expiry }),
+            VoiceEvent::TalkTimedOut
+        ));
+        assert!(matches!(
+            voice.capture_event(TalkFeedback::Push(true)),
+            VoiceEvent::Push { down: true }
+        ));
+        voice.route_partial(expiry, || routed.push("expired"));
+        voice.route_partial(expiry + Duration::from_millis(16), || routed.push("fresh"));
+        assert_eq!(routed, ["before timeout", "fresh"]);
+    }
 
     fn heard(text: &str, incomplete: bool) -> Final {
         Final {
