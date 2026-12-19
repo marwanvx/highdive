@@ -12,8 +12,10 @@ use highdive_desktop::{
     windows::Window,
 };
 use std::{
+    collections::VecDeque,
     io,
     sync::{Arc, Mutex},
+    time::Duration,
 };
 
 /// A 640x360 logical window at (100, 50) shown to the model as 1280x720.
@@ -29,6 +31,9 @@ pub(crate) struct Shared {
     pub ocr_calls: Arc<Mutex<Vec<crate::ocr::Area>>>,
     pub readings: Arc<Mutex<std::collections::VecDeque<String>>>,
     pub capture_error: Arc<Mutex<bool>>,
+    /// One delay per scripted observation; an empty queue completes immediately.
+    pub peek_delays: Arc<Mutex<VecDeque<Duration>>>,
+    pub field_delays: Arc<Mutex<VecDeque<Duration>>>,
     /// A static screen: no new frame arrives, so a fresh look times out.
     pub quiet: Arc<Mutex<bool>>,
     /// The overlay draws, then answers with an error (a call that timed out after it took effect).
@@ -134,6 +139,7 @@ impl Desktop for Fake {
     }
 
     async fn peek(&mut self) -> io::Result<Image> {
+        wait_for_sample(&self.shared.peek_delays).await;
         if *self.shared.quiet.lock().unwrap() {
             return Err(highdive_desktop::capture::filter::denied(
                 "acquisition_timeout",
@@ -168,6 +174,7 @@ impl Desktop for Fake {
     }
 
     async fn field_text(&mut self) -> io::Result<Option<String>> {
+        wait_for_sample(&self.shared.field_delays).await;
         Ok(self.shared.field.lock().unwrap().clone())
     }
 
@@ -291,6 +298,13 @@ impl Desktop for Fake {
         self.shared.events.lock().unwrap().push(event);
         self.shared.dispatched.notify_one();
         Ok(())
+    }
+}
+
+async fn wait_for_sample(delays: &Mutex<VecDeque<Duration>>) {
+    let delay = delays.lock().unwrap().pop_front().unwrap_or_default();
+    if !delay.is_zero() {
+        tokio::time::sleep(delay).await;
     }
 }
 
