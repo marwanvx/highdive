@@ -13,13 +13,13 @@ use crate::{
     supervisor::Supervisor,
     x11::X11Desktop,
 };
-use highdive_core::ProviderConsent;
 use highdive_core::engine::{
     EngineError,
     codex::{Codex, Consent},
 };
+use highdive_core::{ProviderConsent, RequestSettings};
 use highdive_desktop::{keys, x11::X11};
-use std::{io, sync::Arc, time::Duration};
+use std::{io, sync::Arc};
 use tokio::{
     process::{ChildStdin, ChildStdout},
     sync::oneshot,
@@ -34,15 +34,11 @@ pub struct CodexSession<D> {
 
 impl<D: Desktop> Session for CodexSession<D> {
     async fn ask(&mut self, request: &str) -> io::Result<Outcome> {
-        // Read per request, so changing config.toml takes effect on the next one; unreadable means on.
-        self.host
-            .set_teach_me(highdive_core::teach_me().unwrap_or(true));
-        self.host
-            .set_approvals(highdive_core::approvals().unwrap_or_default());
-        self.host
-            .set_glide(highdive_core::pointer_glide().unwrap_or_default());
-        self.codex
-            .set_speed(highdive_core::speed().unwrap_or_default());
+        let settings = highdive_core::request_settings().unwrap_or(RequestSettings::SHOW_ONLY);
+        self.host.set_teach_me(settings.teach_me);
+        self.host.set_approvals(settings.approvals);
+        self.host.set_glide(settings.glide);
+        self.codex.set_speed(settings.speed);
         ask(&mut self.codex, &mut self.host, request)
             .await
             .map_err(io::Error::other)
@@ -73,7 +69,7 @@ struct KeySession<D> {
 
 impl<D: Desktop> Session for KeySession<D> {
     async fn ask(&mut self, request: &str) -> io::Result<Outcome> {
-        apply_request_settings(&mut self.agent, RequestSettings::read()?)?;
+        apply_request_settings(&mut self.agent, highdive_core::request_settings()?)?;
         self.agent.run_admitted(request).await
     }
 
@@ -120,25 +116,6 @@ fn keyed_identity_current(identity: &KeyedIdentity, keyed: &Keyed) -> bool {
     };
     let key = Key::read(provider);
     keyed.matches_key(key.as_ref())
-}
-
-#[derive(Clone, Copy)]
-struct RequestSettings {
-    teach_me: bool,
-    approvals: highdive_core::Approvals,
-    glide: Duration,
-    cap_cents: u64,
-}
-
-impl RequestSettings {
-    fn read() -> io::Result<Self> {
-        Ok(Self {
-            teach_me: highdive_core::teach_me().unwrap_or(true),
-            approvals: highdive_core::approvals().unwrap_or_default(),
-            glide: highdive_core::pointer_glide().unwrap_or_default(),
-            cap_cents: highdive_core::daily_spend_cap_cents()?,
-        })
-    }
 }
 
 fn apply_request_settings<E: Engine, D: Desktop>(
@@ -421,6 +398,7 @@ mod tests {
             Arc,
             atomic::{AtomicUsize, Ordering},
         },
+        time::Duration,
     };
 
     struct Script {
@@ -481,6 +459,7 @@ mod tests {
             approvals,
             glide,
             cap_cents,
+            speed: highdive_core::Speed::Faster,
         }
     }
 

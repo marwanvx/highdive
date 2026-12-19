@@ -85,7 +85,7 @@ pub enum Approvals {
 }
 
 pub fn approvals() -> io::Result<Approvals> {
-    Ok(load()?.approvals)
+    Ok(request_settings()?.approvals)
 }
 
 impl Default for Config {
@@ -199,7 +199,7 @@ pub fn codex_consent() -> io::Result<Option<crate::engine::codex::Consent>> {
 
 /// The daily spend cap in US cents; 0 allows no paid request.
 pub fn daily_spend_cap_cents() -> io::Result<u64> {
-    Ok(u64::try_from(load()?.daily_spend_cap_usd).unwrap_or(0))
+    Ok(request_settings()?.cap_cents)
 }
 
 /// How close two Escape presses must be to stop the agent; None when the shortcut is off.
@@ -210,7 +210,7 @@ pub fn double_escape() -> io::Result<Option<std::time::Duration>> {
 
 /// Whether teach-me mode is on: the agent shows what to do instead of doing it.
 pub fn teach_me() -> io::Result<bool> {
-    Ok(load()?.teach_me)
+    Ok(request_settings()?.teach_me)
 }
 
 /// The subtitle style of the bar.
@@ -269,11 +269,7 @@ fn write_values<'a>(
 
 /// How long the pointer takes to reach a target: zero jumps there.
 pub fn pointer_glide() -> io::Result<Duration> {
-    let name = load()?.pointer_speed;
-    Ok(POINTER_SPEEDS
-        .iter()
-        .find(|(n, _)| *n == name)
-        .map_or(Duration::ZERO, |(_, d)| *d))
+    Ok(request_settings()?.glide)
 }
 
 /// The model tier the user chose for the engine.
@@ -296,10 +292,52 @@ impl Speed {
 
 /// The tier setting; unreadable config means the default.
 pub fn speed() -> io::Result<Speed> {
-    Ok(match load()?.speed.as_str() {
-        "smarter" => Speed::Smarter,
-        _ => Speed::Faster,
-    })
+    Ok(request_settings()?.speed)
+}
+
+/// Policy and presentation settings from the same config revision, refreshed at each request.
+/// Consent is deliberately not included: it must be checked again before transmission.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RequestSettings {
+    pub teach_me: bool,
+    pub approvals: Approvals,
+    pub glide: Duration,
+    pub speed: Speed,
+    pub cap_cents: u64,
+}
+
+impl RequestSettings {
+    /// Codex can still show (but not act) when the config cannot be read. Paid sessions must stop.
+    pub const SHOW_ONLY: Self = Self {
+        teach_me: true,
+        approvals: Approvals::Dangerous,
+        glide: Duration::ZERO,
+        speed: Speed::Faster,
+        cap_cents: 0,
+    };
+}
+
+impl Config {
+    fn request_settings(&self) -> RequestSettings {
+        RequestSettings {
+            teach_me: self.teach_me,
+            approvals: self.approvals,
+            glide: POINTER_SPEEDS
+                .iter()
+                .find(|(name, _)| *name == self.pointer_speed)
+                .map_or(Duration::ZERO, |(_, d)| *d),
+            speed: if self.speed == "smarter" {
+                Speed::Smarter
+            } else {
+                Speed::Faster
+            },
+            cap_cents: u64::try_from(self.daily_spend_cap_usd).unwrap_or(0),
+        }
+    }
+}
+
+pub fn request_settings() -> io::Result<RequestSettings> {
+    Ok(load()?.request_settings())
 }
 
 /// Only Codex consumes the speed preference. Keyed engines use the chosen model.
@@ -491,6 +529,45 @@ mod tests {
         let err = diagnostics.write_content(&file, b"second").unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::AlreadyExists);
         assert_eq!(fs::read(file).unwrap(), b"first");
+    }
+
+    #[test]
+    fn request_policy_is_one_snapshot_not_a_live_view() {
+        let home = tempfile::tempdir().unwrap();
+        let read = || load_from(home.path()).map(|c| c.request_settings());
+        let original = read().unwrap();
+        assert!(!original.teach_me);
+        change_settings_in(
+            home.path(),
+            &[
+                ("teach_me".into(), "true".into()),
+                ("approvals".into(), "never".into()),
+                ("pointer_speed".into(), "slow".into()),
+                ("speed".into(), "smarter".into()),
+                ("daily_spend_cap_usd".into(), "42".into()),
+            ],
+        )
+        .unwrap();
+        let changed = read().unwrap();
+        assert_eq!(
+            changed,
+            RequestSettings {
+                teach_me: true,
+                approvals: Approvals::Never,
+                glide: Duration::from_millis(1500),
+                speed: Speed::Smarter,
+                cap_cents: 42
+            }
+        );
+        fs::write(home.path().join("highdive/config.toml"), "not valid toml").unwrap();
+        assert!(read().is_err()); // A keyed request propagates this error.
+        assert_eq!(
+            read().unwrap_or(RequestSettings::SHOW_ONLY),
+            RequestSettings {
+                teach_me: true,
+                ..original
+            }
+        );
     }
 
     #[test]
