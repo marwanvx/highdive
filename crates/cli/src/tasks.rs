@@ -214,3 +214,16 @@ pub fn run_tasks(args: &[OsString]) -> ExitCode {
     }
     ExitCode::SUCCESS
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::ffi::OsStringExt;
+
+    #[test]
+    fn json_output_keeps_the_exact_path_bytes() {
+        let path = OsString::from_vec(b"report-\xff.json".to_vec());
+        let args = [OsString::from("--json"), path.clone()];
+        assert_eq!(parse(&args).unwrap().json, Some(PathBuf::from(path)));
+    }
+}
