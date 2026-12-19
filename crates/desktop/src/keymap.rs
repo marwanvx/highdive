@@ -172,6 +172,13 @@ impl Keymap {
     fn open(
         make: impl FnOnce(&XkbCommon, *mut xkb_context) -> *mut xkb_keymap,
     ) -> io::Result<Self> {
+        Self::open_with_state(make, |lib, map| unsafe { (lib.xkb_state_new)(map) })
+    }
+
+    fn open_with_state(
+        make: impl FnOnce(&XkbCommon, *mut xkb_context) -> *mut xkb_keymap,
+        make_state: impl FnOnce(&XkbCommon, *mut xkb_keymap) -> *mut xkb_state,
+    ) -> io::Result<Self> {
         let lib = xkbcommon_option().ok_or_else(|| unsupported("libxkbcommon is not installed"))?;
         unsafe {
             let ctx = (lib.xkb_context_new)(xkb_context_flags::XKB_CONTEXT_NO_FLAGS);
@@ -183,7 +190,12 @@ impl Keymap {
                 (lib.xkb_context_unref)(ctx);
                 return Err(io::Error::other("cannot compile the keymap"));
             }
-            let state = (lib.xkb_state_new)(map);
+            let state = make_state(lib, map);
+            if state.is_null() {
+                (lib.xkb_keymap_unref)(map);
+                (lib.xkb_context_unref)(ctx);
+                return Err(io::Error::other("cannot create an xkb keyboard state"));
+            }
             let mask = |name: &[u8]| match (lib.xkb_keymap_mod_get_index)(map, name.as_ptr().cast())
             {
                 XKB_MOD_INVALID => 0,
@@ -543,6 +555,29 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    #[test]
+    fn keyboard_state_creation_failure_returns_an_error() {
+        let keymap = Keymap::open_with_state(
+            |lib, ctx| unsafe {
+                let names = xkb_rule_names {
+                    rules: c"evdev".as_ptr(),
+                    model: c"pc105".as_ptr(),
+                    layout: c"us".as_ptr(),
+                    variant: c"".as_ptr(),
+                    options: c"".as_ptr(),
+                };
+                (lib.xkb_keymap_new_from_names)(
+                    ctx,
+                    &names,
+                    xkb_keymap_compile_flags::XKB_KEYMAP_COMPILE_NO_FLAGS,
+                )
+            },
+            |_, _| ptr::null_mut(),
+        );
+        let err = keymap.err().expect("a state was not created");
+        assert_eq!(err.to_string(), "cannot create an xkb keyboard state");
     }
 
     #[test]
