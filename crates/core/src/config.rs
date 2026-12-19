@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     env, fs,
     io::{self, Write},
-    os::unix::fs::OpenOptionsExt,
+    os::unix::fs::{OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -226,32 +226,52 @@ pub fn change_subtitle_style(patch: &StylePatch) -> io::Result<SubtitleStyle> {
 }
 
 fn change_subtitle_style_in(home: &Path, patch: &StylePatch) -> io::Result<SubtitleStyle> {
-    let style = load_from(home)?
-        .subtitles()
-        .patched(patch)
-        .map_err(io::Error::other)?;
-    write_values(
-        home,
-        [
-            ("subtitle_color", style.color.clone().into()),
-            ("subtitle_background", style.background.clone().into()),
-            ("subtitle_size", i64::from(style.size).into()),
-        ],
-    )?;
-    Ok(style)
+    let changes = [
+        patch.color.as_deref().map(|s| ("subtitle_color", s.into())),
+        patch
+            .background
+            .as_deref()
+            .map(|s| ("subtitle_background", s.into())),
+        patch.size.map(|n| ("subtitle_size", i64::from(n).into())),
+    ];
+    Ok(write_values(home, changes.into_iter().flatten())?.subtitles())
 }
 
-/// Set keys in config.toml in place: comments, order and spacing are kept, the result must still be a
-/// valid config (or nothing is written), and the file is replaced whole so a crash never leaves half of it.
+/// Config is edited on the GUI or task thread. Give another save a short chance to finish,
+/// but a suspended writer must not freeze either caller indefinitely.
+fn edit_lock(dir: &Path) -> io::Result<fs::File> {
+    let lock = fs::File::open(dir)?;
+    let until = std::time::Instant::now() + Duration::from_millis(50);
+    loop {
+        match lock.try_lock() {
+            Ok(()) => return Ok(lock),
+            Err(fs::TryLockError::WouldBlock) if std::time::Instant::now() < until => {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            Err(fs::TryLockError::WouldBlock) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::WouldBlock,
+                    "another settings change is in progress; try again",
+                ));
+            }
+            Err(fs::TryLockError::Error(e)) => return Err(e),
+        }
+    }
+}
+
+/// Both the UI and the daemon edit this file. Lock the directory, not the config inode that
+/// each rename replaces. Readers continue to see the last complete revision without waiting.
 fn write_values<'a>(
     home: &Path,
     values: impl IntoIterator<Item = (&'a str, toml_edit::Value)>,
-) -> io::Result<()> {
-    load_from(home)?;
-    let file = home.join("highdive/config.toml");
-    let mut doc: toml_edit::DocumentMut = fs::read_to_string(&file)?
-        .parse()
-        .map_err(io::Error::other)?;
+) -> io::Result<Config> {
+    let dir = home.join("highdive");
+    fs::create_dir_all(&dir)?;
+    let _lock = edit_lock(&dir)?;
+    let file = dir.join("config.toml");
+    let text = config_text(&dir)?;
+    Config::parse(&text)?; // An invalid user file must not be overwritten.
+    let mut doc: toml_edit::DocumentMut = text.parse().map_err(io::Error::other)?;
     for (key, mut value) in values {
         // The decor holds the spacing and the comment at the end of the line.
         if let Some(old) = doc.get(key).and_then(|i| i.as_value()) {
@@ -260,11 +280,13 @@ fn write_values<'a>(
         doc[key] = toml_edit::value(value);
     }
     let text = doc.to_string();
-    Config::parse(&text)?;
-    let tmp = file.with_extension("toml.tmp");
-    fs::write(&tmp, text)?;
-    fs::set_permissions(&tmp, fs::metadata(&file)?.permissions())?;
-    fs::rename(tmp, file)
+    let config = Config::parse(&text)?;
+    let mut tmp = tempfile::NamedTempFile::new_in(&dir)?;
+    tmp.write_all(text.as_bytes())?;
+    tmp.as_file()
+        .set_permissions(fs::metadata(&file)?.permissions())?;
+    tmp.persist(file)?;
+    Ok(config)
 }
 
 /// How long the pointer takes to reach a target: zero jumps there.
@@ -406,7 +428,7 @@ fn change_settings_in(home: &Path, changes: &[(String, String)]) -> io::Result<(
             },
         ));
     }
-    write_values(home, values)
+    write_values(home, values).map(|_| ())
 }
 
 /// What the user agreed to for a key-based engine (`provider_consent = true`).
@@ -474,43 +496,30 @@ pub(crate) fn load() -> io::Result<Config> {
 }
 
 fn load_from(home: &Path) -> io::Result<Config> {
-    let dir = home.join("highdive");
+    Config::parse(&config_text(&home.join("highdive"))?)
+}
+
+fn config_text(dir: &Path) -> io::Result<String> {
     let file = dir.join("config.toml");
     match fs::read_to_string(&file) {
-        Ok(text) => Config::parse(&text),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            // The bar and the settings page read on separate threads: only one of them may
-            // create the first file, and the others must read it once it is complete.
-            static FIRST_LOAD: std::sync::Mutex<()> = std::sync::Mutex::new(());
-            let _guard = FIRST_LOAD.lock().unwrap_or_else(|e| e.into_inner());
-            if let Ok(text) = fs::read_to_string(&file) {
-                return Config::parse(&text);
-            }
-            let defaults = Config::default();
-            let text = toml::to_string(&defaults).map_err(io::Error::other)?;
-            fs::create_dir_all(dir)?;
-            match fs::File::create_new(&file) {
-                Ok(mut file) => {
-                    file.write_all(text.as_bytes())?;
-                    Ok(defaults)
-                }
-                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
-                    // Another process created it between the read and the create; wait for its
-                    // write to finish before parsing.
-                    let mut last = None;
-                    for _ in 0..40 {
-                        match fs::read_to_string(&file).and_then(|t| Config::parse(&t)) {
-                            Ok(config) => return Ok(config),
-                            Err(e) => last = Some(e),
-                        }
-                        std::thread::sleep(Duration::from_millis(5));
-                    }
-                    Err(last.unwrap_or_else(|| io::Error::other("config.toml could not be read")))
-                }
-                Err(e) => Err(e),
-            }
-        }
-        Err(e) => Err(e),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => publish_defaults(dir, &file),
+        result => result,
+    }
+}
+
+// Publish complete defaults only if another reader/writer has not already created the file.
+fn publish_defaults(dir: &Path, file: &Path) -> io::Result<String> {
+    fs::create_dir_all(dir)?;
+    let defaults = toml::to_string(&Config::default()).map_err(io::Error::other)?;
+    // Match File::create_new's usual 0666 filtered through the caller's umask.
+    let mut tmp = tempfile::Builder::new()
+        .permissions(fs::Permissions::from_mode(0o666))
+        .tempfile_in(dir)?;
+    tmp.write_all(defaults.as_bytes())?;
+    match tmp.persist_noclobber(file) {
+        Ok(_) => Ok(defaults),
+        Err(e) if e.error.kind() == io::ErrorKind::AlreadyExists => fs::read_to_string(file),
+        Err(e) => Err(e.error),
     }
 }
 
@@ -609,6 +618,35 @@ mod tests {
         assert!(!load_from(home.path()).unwrap().spoken_replies);
         change_settings_in(home.path(), &[("spoken_replies".into(), "true".into())]).unwrap();
         assert_eq!(load_from(home.path()).unwrap(), Config::default());
+    }
+
+    #[test]
+    fn racing_first_load_keeps_a_config_that_was_just_published() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("config.toml");
+        let saved = "# user's settings\nteach_me = true\n";
+        // A different process published this after our initial NotFound.
+        fs::write(&file, saved).unwrap();
+        assert_eq!(publish_defaults(dir.path(), &file).unwrap(), saved);
+        assert_eq!(fs::read_to_string(file).unwrap(), saved);
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn a_busy_writer_never_blocks_readers_or_overwrites_the_current_file() {
+        let home = tempfile::tempdir().unwrap();
+        let original = load_from(home.path()).unwrap();
+        let lock = edit_lock(&home.path().join("highdive")).unwrap();
+        assert_eq!(load_from(home.path()).unwrap(), original);
+        let change = [("teach_me".into(), "true".into())];
+        assert_eq!(
+            change_settings_in(home.path(), &change).unwrap_err().kind(),
+            io::ErrorKind::WouldBlock
+        );
+        assert_eq!(load_from(home.path()).unwrap(), original);
+        drop(lock);
+        change_settings_in(home.path(), &change).unwrap();
+        assert!(load_from(home.path()).unwrap().teach_me);
     }
 
     #[test]
