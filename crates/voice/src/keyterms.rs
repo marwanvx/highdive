@@ -1,40 +1,9 @@
 use std::{collections::BTreeSet, env, ffi::CString, fs, path::PathBuf};
 
-const EN: &[&str] = &[
-    "scroll",
-    "scroll down",
-    "scroll up",
-    "go up",
-    "go down",
-    "open",
-    "close this tab",
-    "turn the volume up",
-    "turn the volume down",
-    "search for",
-    "click",
-    "send button",
-];
-const AR: &[&str] = &[
-    "انزل لتحت",
-    "لتحت",
-    "الطقس",
-    "اقفل التاب ده",
-    "التاب ده",
-    "افتح",
-    "اضغط على",
-    "علي الصوت",
-    "وطي الصوت",
-    "اطلع لفوق",
-    "مرر لأسفل",
-    "مرر لأعلى",
-    "أغلق علامة التبويب",
-    "ارفع الصوت",
-    "اخفض الصوت",
-    "ابحث عن",
-    "زر الإرسال",
-];
+// Recognition hints only; the decoder's vocabulary never authorizes an action.
+const COMMAND_TERMS: &str = include_str!("keyterms.txt");
 
-fn desktop_names(entry: &str, arabic: bool) -> Vec<&str> {
+fn desktop_names(entry: &str) -> Vec<&str> {
     let mut names = Vec::new();
     let mut main = false;
     let mut app = false;
@@ -56,9 +25,7 @@ fn desktop_names(entry: &str, arabic: bool) -> Vec<&str> {
             continue;
         };
         let name = value.trim();
-        if (key == "Name" || (arabic && key == "Name[ar]") || (!arabic && key == "Name[en]"))
-            // Arabic Tiny has no byte fallback. One foreign character can fail model load.
-            && (!arabic || name.chars().all(|c| matches!(c,'ء'..='غ'|'ف'..='ي'|' ')))
+        if matches!(key, "Name" | "Name[en]")
             && !name.is_empty()
             && name.len() <= 96
             && !name.contains([',', '\\'])
@@ -70,7 +37,7 @@ fn desktop_names(entry: &str, arabic: bool) -> Vec<&str> {
     if app { names } else { Vec::new() }
 }
 
-pub fn collect(arabic: bool) -> Result<CString, std::ffi::NulError> {
+pub fn collect() -> Result<CString, std::ffi::NulError> {
     let home = env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
         .or_else(|| env::var_os("HOME").map(|p| PathBuf::from(p).join(".local/share")));
@@ -94,14 +61,12 @@ pub fn collect(arabic: bool) -> Result<CString, std::ffi::NulError> {
                 continue;
             }
             if let Ok(text) = fs::read_to_string(path) {
-                names.extend(desktop_names(&text, arabic).into_iter().map(str::to_owned));
+                names.extend(desktop_names(&text).into_iter().map(str::to_owned));
             }
         }
     }
-    let builtins = if arabic { AR } else { EN };
-    let terms = builtins
-        .iter()
-        .copied()
+    let terms = COMMAND_TERMS
+        .lines()
         .chain(names.iter().take(256).map(String::as_str))
         .collect::<Vec<_>>();
     CString::new(terms.join(","))
@@ -109,22 +74,18 @@ pub fn collect(arabic: bool) -> Result<CString, std::ffi::NulError> {
 
 #[test]
 fn reads_only_safe_visible_app_names() {
-    let app = "[Desktop Entry]\nType=Application\nName=Editor\nName[ar]=محرر\n";
-    assert_eq!(desktop_names(app, true), ["محرر"]);
+    let app =
+        "[Desktop Entry]\nType=Application\nName=Editor\nName[en]=Café Editor\nName[fr]=Éditeur\n";
     assert_eq!(
-        desktop_names(&format!("{app}[Desktop Action New]\nName=New"), false),
-        ["Editor"]
+        desktop_names(&format!("{app}[Desktop Action New]\nName=New")),
+        ["Editor", "Café Editor"]
     );
     for bad in ["Hidden=true", "NoDisplay=true"] {
-        assert!(desktop_names(&format!("{app}{bad}"), true).is_empty());
+        assert!(desktop_names(&format!("{app}{bad}")).is_empty());
     }
     for bad in ["x,y", "x\0y", ""] {
         assert!(
-            desktop_names(
-                &format!("[Desktop Entry]\nType=Application\nName={bad}"),
-                false
-            )
-            .is_empty()
+            desktop_names(&format!("[Desktop Entry]\nType=Application\nName={bad}")).is_empty()
         );
     }
 }

@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Users can opt in to save approved tool sequences and repeat them locally with fresh checks at each step. Later, not in v1.
+Acceptance criteria for a post-beta feature, not a description of current behavior. The [five tasks](../../tasks.md) cover learning, storing and replaying local workflow templates; none is implemented.
 
 ## ADDED Requirements
 
@@ -18,7 +18,7 @@ A request matching a saved skill SHALL be replayed without a model call only whi
 
 #### Scenario: Repeat request
 - **WHEN** the user repeats "open my GitHub notifications" the next day
-- **THEN** the steps replay without a model request and verify each effect
+- **THEN** while targets still match and each effect is authorized, the steps replay locally and verify each effect; saved templates never carry forward an approval
 
 ### Requirement: Fallback on mismatch
 When a replayed step's target is missing or its check fails, the assistant SHALL pause and require fresh routing and consent before the agent continues.

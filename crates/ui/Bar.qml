@@ -18,12 +18,9 @@ Window {
     }
 
     // How the desktop wants things drawn, from the daemon's status stream.
-    property string language: "auto"
     property real textScale: 1
     property bool highContrast: false
     property bool animations: true
-    readonly property bool rtl: language === "ar"
-        || (language === "auto" && Qt.locale().textDirection === Qt.RightToLeft)
 
     // Where: the monitor the agent last acted on (the first one until it acts), below that monitor's panel.
     property int monitorIndex: 0
@@ -78,7 +75,7 @@ Window {
     property color subtitleBackground: "#161c26"
     property int subtitleSize: 17
 
-    readonly property var en: ({
+    readonly property var words: ({
         planDetails: qsTr("Show or hide the plan"), answer: qsTr("Reply to Highdive…"),
         startMic: qsTr("Start listening"), endMic: qsTr("Turn off microphone"), micStarting: qsTr("Starting mic…"), micOn: qsTr("Mic on"), micError: qsTr("Check voice setup"),
         model: qsTr("Waiting for model…"), capturing: qsTr("Reading screen…"),
@@ -94,48 +91,31 @@ Window {
         retry: qsTr("Please repeat that"),
         talkTimedOut: qsTr("Time limit reached. Release and press again to retry.")
     })
-    readonly property var ar: ({
-        planDetails: "إظهار أو إخفاء الخطة", answer: "أجب المساعد…",
-        startMic: "ابدأ الاستماع", endMic: "أغلق الميكروفون", micStarting: "بدء الميكروفون…", micOn: "الميكروفون يعمل", micError: "راجع إعدادات الصوت",
-        model: "أنتظر النموذج…", capturing: "أقرأ الشاشة…", slowModel: "ما زلت أنتظر النموذج",
-        checking: "أتحقّق من النتيجة…", recovering: "أراجع المشكلة…",
-        planning: "أخطّط", queued: "طلب في الانتظار", send: "إرسال",
-        ask: "اسأل Highdive…", listening: "أستمع", thinking: "أفكّر…",
-        working: "جارٍ العمل", speaking: "أتحدث", paused: "متوقف مؤقتًا",
-        error: "لم ينجح ذلك", done: "تم", waiting: "بانتظارك",
-        allowTitle: "هل تسمح بهذا؟", allow: "السماح", deny: "عدم السماح",
-        carryOn: "تابع", hint: "أو قل «لا»", stop: "إيقاف",
-        type: "كتابة", settings: "الإعدادات", placeholder: "اكتب طلبك…",
-        retry: "أعد ذلك من فضلك",
-        talkTimedOut: "انتهت مهلة التحدث. حرّر مفتاح التحدث واضغط عليه مجددًا للمحاولة."
-    })
-    readonly property var words: rtl ? ar : en
-
     // One short line for a tool call, never the typed text or an address: "open_app {"name":"Discord"}".
     readonly property var steps: ({
-        screenshot: [qsTr("Looking at the screen"), "أنظر إلى الشاشة"],
-        zoom: [qsTr("Looking closer"), "أدقّق النظر"],
-        move: [qsTr("Moving the pointer"), "أحرّك المؤشر"],
-        click: [qsTr("Clicking"), "أنقر"],
-        drag: [qsTr("Dragging"), "أسحب"],
-        type_text: [qsTr("Typing"), "أكتب"],
-        press_keys: [qsTr("Pressing keys"), "أضغط المفاتيح"],
-        scroll: [qsTr("Scrolling"), "أمرّر"],
-        open_app: [qsTr("Opening %1"), "جارٍ فتح %1"],
-        open_url: [qsTr("Opening a page"), "جارٍ فتح صفحة"],
-        open_file: [qsTr("Opening a file"), "جارٍ فتح ملف"],
-        open_folder: [qsTr("Opening a folder"), "جارٍ فتح مجلد"],
-        list_windows: [qsTr("Finding a window"), "أبحث عن نافذة"],
-        elements: [qsTr("Finding controls"), "أبحث عن عناصر التحكم"],
-        switch_window: [qsTr("Switching windows"), "جارٍ تبديل النوافذ"],
-        focus_window: [qsTr("Switching windows"), "جارٍ تبديل النوافذ"],
-        volume: [qsTr("Changing the volume"), "جارٍ تغيير الصوت"],
-        media: [qsTr("Controlling the player"), "أتحكم بالمشغّل"],
-        annotate: [qsTr("Showing you"), "أريك"],
-        wait_for_change: [qsTr("Waiting for the screen"), "بانتظار الشاشة"],
-        read_text: [qsTr("Reading"), "أقرأ"],
-        clipboard_read: [qsTr("Reading the clipboard"), "أقرأ الحافظة"],
-        clipboard_write: [qsTr("Using the clipboard"), "أستخدم الحافظة"]
+        screenshot: qsTr("Looking at the screen"),
+        zoom: qsTr("Looking closer"),
+        move: qsTr("Moving the pointer"),
+        click: qsTr("Clicking"),
+        drag: qsTr("Dragging"),
+        type_text: qsTr("Typing"),
+        press_keys: qsTr("Pressing keys"),
+        scroll: qsTr("Scrolling"),
+        open_app: qsTr("Opening %1"),
+        open_url: qsTr("Opening a page"),
+        open_file: qsTr("Opening a file"),
+        open_folder: qsTr("Opening a folder"),
+        list_windows: qsTr("Finding a window"),
+        elements: qsTr("Finding controls"),
+        switch_window: qsTr("Switching windows"),
+        focus_window: qsTr("Switching windows"),
+        volume: qsTr("Changing the volume"),
+        media: qsTr("Controlling the player"),
+        annotate: qsTr("Showing you"),
+        wait_for_change: qsTr("Waiting for the screen"),
+        read_text: qsTr("Reading"),
+        clipboard_read: qsTr("Reading the clipboard"),
+        clipboard_write: qsTr("Using the clipboard")
     })
 
     function stepLine(call) {
@@ -150,9 +130,8 @@ Window {
             current = args.current
             return words.planning
         }
-        const line = bar.steps[name]
-        if (!Array.isArray(line)) return bar.words.working
-        const text = line[bar.rtl ? 1 : 0]
+        const text = bar.steps[name]
+        if (typeof text !== "string") return bar.words.working
         if (text.indexOf("%1") < 0) return text
         // The name of an app on screen is untrusted and may be in another script: isolate it.
         return typeof args.name === "string" && args.name.length > 0
@@ -162,7 +141,7 @@ Window {
 
     function begin() {
         if (reply && transcript) {
-            // Isolate each side so mixed Arabic and English keep their punctuation.
+            // Isolate each side so user text keeps its own direction and punctuation.
             const start = String.fromCharCode(0x2068)
             const end = String.fromCharCode(0x2069)
             const turn = start + transcript + end + "   ·   " + start + reply + end
@@ -220,7 +199,6 @@ Window {
     Pill {
         id: pill
         phase: bar.shown
-        rtl: bar.rtl
         unit: bar.textScale
         reduced: !bar.animations
         contrast: bar.highContrast
@@ -271,8 +249,6 @@ Window {
         placeholder: bar.phase === "Question" ? bar.words.answer : bar.words.placeholder
         sendLabel: bar.words.send
         reduced: !bar.animations
-        accessibleName: placeholder
-        rtl: bar.rtl
         unit: bar.textScale
         contrast: bar.highContrast
         width: pill.width
@@ -305,8 +281,7 @@ Window {
         onWorkArea: function(x, y, width, height) {
             bar.published = Qt.rect(x, y, width, height)
         }
-        onAppearance: function(language, scale, contrast, animations) {
-            bar.language = language
+        onAppearance: function(scale, contrast, animations) {
             bar.textScale = scale
             bar.highContrast = contrast
             bar.animations = animations

@@ -2,26 +2,26 @@
 
 ## Context
 
-Owner decision 2026-12-16: Jarvis-like, not a browser page. Research: Tauri docs warn WebGL lags on WebKitGTK; Electron always-on-top is a no-op on Wayland; Slint RTL unverified. GNOME has no layer-shell.
+Owner decision 2026-12-16: Jarvis-like, not a browser page. Research: Tauri docs warn WebGL lags on WebKitGTK; Electron always-on-top is a no-op on Wayland. GNOME has no layer-shell.
 
 ## Goals / Non-Goals
 
-**Goals:** QML bar/orb/subtitles, target preview, settings, RTL, GNOME extension, reduced-effects fallback.
+**Goals:** QML bar/orb/subtitles, target preview, settings, GNOME extension, reduced-effects fallback.
 **Non-Goals:** mobile companion; themes marketplace.
 
 ## Decisions
 
-- **Qt Quick 6 via CXX-Qt** (KDAB, stable) for all UI; switch to Qt Bridge for Rust when it leaves tech preview. GPU scene graph, ShaderEffect for the orb, mature RTL.
-- **Accessibility first.** Build keyboard-only workflows with visible focus, configurable shortcuts, screen reader labels and announcements, scalable text, high contrast, reduced motion and visual equivalents for every cue. Localize errors and isolate mixed-direction names and URLs in Arabic confirmations. Defer elaborate orb animation until after beta.
-- **UI supervision.** The separate UI reports liveness and visible sharing state over the control socket. On loss the core pauses input and sharing, invalidates approvals and requires explicit resume. Keep global cancellation independent.
-- **Overlay placement:** LayerShellQt on KDE/wlroots; override-redirect on X11; on GNOME a GJS Shell extension draws the bar and preview from data the core sends over D-Bus, and also serves window geometry for the element map (one extension, two small jobs).
-- **Annotations.** The same overlay that draws the target preview draws `annotate` shapes: the GNOME extension on GNOME, the Qt layer-shell or X11 override-redirect window elsewhere. Input-transparent (empty input region), excluded from capture by the same published rectangles as the bar, positioned from element geometry and cleared when the target window moves or the task ends.
-- **Subtitles, text box, stop.** Subtitles are bar text with a style (colour, background, size) stored in settings and changed by the `set_subtitle_style` tool or the settings page. The text box submits to the same entry point as a final transcript, so typing and talking share one session. The stop button calls the supervisor directly, like the stop hotkey.
-- **Publishing UI rectangles** to the core for frame masking (see screen-capture).
-- **Sound cues** short, local, off-able.
+- **Qt Quick 6 via CXX-Qt** for the current bar, settings and orb. A possible later migration to Qt Bridge for Rust is a design option, not a shipped change. The Linux UI selects the xcb platform. `Orb.qml` uses QML shapes and animations with reduced motion; automatic slow-frame fallback is still a target.
+- **Accessibility first.** Build keyboard-only workflows with visible focus, configurable shortcuts, screen reader labels and announcements, scalable text, high contrast, reduced motion and visual equivalents for every cue. Write clear English errors and isolate user-provided names and URLs in confirmations so surrounding text cannot change their display order. Defer elaborate orb animation until after beta.
+- **UI supervision.** Target: loss of the UI pauses input and sharing, invalidates approvals and requires explicit resume; global cancellation must remain independent. Today the UI follows daemon events and exits on socket loss. That is not a daemon-side liveness interlock (task 1.4).
+- **Overlay placement:** X11 uses Qt; the bar still runs under XWayland on GNOME. The GJS extension supplies geometry, marks and annotations over D-Bus but does not render the bar. Native GNOME bar placement and LayerShellQt on KDE/wlroots are still targets.
+- **Annotations.** GNOME Shell and the Qt X11 overlay draw `annotate` shapes. Intended behavior across all backends: input transparency, exclusion from model frames, and following a target or clearing on move/end. X11 and nested GNOME probes cover parts; the native layer-shell backend and full movement/capture matrix remain open.
+- **Subtitles, text box, stop.** Subtitles are bar text with a style (colour, background, size) stored in settings and changed by the `set_subtitle_style` tool or the settings page. The text box submits ordinary requests via `Request::Say` to the same daemon worker used by voice. Final spoken desktop reflexes are routed separately by the CLI. The button sends a supervisor stop request from a separate thread once Qt delivers the click; use an independently bound `highdive stop` if the UI itself hangs.
+- **Frame masking.** X11 uses window geometry, GNOME uses extension data. Verify real bar exclusion on each supported compositor (task 2.3).
+- **Sound cues (planned):** short local “heard you” and “done” cues, switchable independently from spoken replies.
 
 ## Risks / Trade-offs
 
-- [GNOME extension must be reviewed/updated per GNOME release] → keep it tiny (draw only), CI-test on the current GNOME.
+- The v4 extension declares Shell 50. Review its window geometry, input observation and drawing against each GNOME release before extending that support declaration.
 - [Qt adds ~40-60 MB] → accepted; still far below Electron.
 - Test rendering separately from capture on Intel, NVIDIA proprietary, AMD, hybrid and software paths. Fall back to reduced effects.

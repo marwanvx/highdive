@@ -4,6 +4,8 @@
 
 Gives the agent a precise list of named, clickable elements on screen so it acts on exact targets instead of guessing from pixels.
 
+GNOME geometry and isolated Chrome/GTK element maps have recorded tests. Element ID tools include text reading; the X11 backend does not yet number model frames. Timeline mode reporting and consent-based setup remain outstanding. See the [task ledger](../../tasks.md).
+
 ## ADDED Requirements
 
 ### Requirement: Element map with screen positions

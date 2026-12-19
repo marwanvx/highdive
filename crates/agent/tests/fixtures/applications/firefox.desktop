@@ -1,7 +1,6 @@
 [Desktop Entry]
 Type=Application
 Name=Firefox Web Browser
-Name[ar]=متصفح فايرفوكس
 GenericName=Web Browser
 Keywords=internet;www;browser;web;
 Exec=firefox %u

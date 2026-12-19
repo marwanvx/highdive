@@ -2,7 +2,9 @@
 
 ## Purpose
 
-Turns what the user says in English or Arabic into text requests for the agent on the user's own computer, quickly enough that reflexes feel instant.
+Turns what the user says in English into text requests for the agent on the user's own computer, quickly enough that reflexes feel instant.
+
+This is the acceptance target. The current CLI supports the local turn-based path; live audio and the speaker/device matrix are not shipped evidence. The daemon also accepts a typed affirmative on an open prompt. Pressing the talk key during that prompt can stop the task before it captures any answer; this is not evidence that the intentional spoken approval flow below works. See [task coverage](../../tasks.md).
 
 ## ADDED Requirements
 
@@ -13,12 +15,12 @@ Speech SHALL be transcribed on the user's computer; audio SHALL NOT leave the co
 - **WHEN** the user speaks a request with default settings
 - **THEN** no audio is sent over the network
 
-### Requirement: English and Arabic
-The assistant SHALL recognise requests in English and in Arabic, including Egyptian dialect phrases from the reflex list, and SHALL let the user choose English, Arabic or automatic.
+### Requirement: English transcription
+The assistant SHALL transcribe English requests using the selected local speech model without requiring a language setting.
 
-#### Scenario: Arabic command
-- **WHEN** the user says "افتح يوتيوب"
-- **THEN** the request text is "افتح يوتيوب"
+#### Scenario: English command
+- **WHEN** the user says "open YouTube"
+- **THEN** the final transcript contains that request
 
 ### Requirement: Silence is not sent
 The assistant SHALL NOT start a model request or send anything while only silence or background noise is detected.
@@ -35,7 +37,7 @@ When transcript confidence is low, the assistant SHALL show what it heard and SH
 - **THEN** the bar shows the heard text with a retry hint and no action runs
 
 ### Requirement: Complete intentional speech
-Hands-free SHALL be the default with optional push-to-talk. Playback and background voices SHALL NOT authorize actions, so a spoken yes SHALL NOT allow an action in hands-free: only the Allow button or push-to-talk does. Any dropped frames SHALL invalidate the utterance.
+Hands-free SHALL be the default with optional push-to-talk. Playback and background voices SHALL NOT authorize actions, so a spoken yes SHALL NOT allow an action in hands-free: a spoken affirmative SHALL require intentional push-to-talk, and the Allow button SHALL provide a non-speech approval path. A talk-key press that invokes stop SHALL never count as a spoken approval. Any dropped frames SHALL invalidate the utterance.
 
 #### Scenario: Lost negation
 - **WHEN** a microphone frame drops during “do not send”
@@ -49,11 +51,11 @@ First run SHALL recommend a model from paced measurements while allowing any sup
 - **THEN** reported speech-end latency includes at least 336 ms
 
 ### Requirement: Speaker diversity
-Release evaluation SHALL use held-out speakers across English accents, Egyptian, Levantine, Gulf and MSA Arabic and code-switching.
+Release evaluation SHALL use held-out English speakers with varied accents and speech patterns.
 
 #### Scenario: Noisy microphone
 - **WHEN** the set is run with noise, inexpensive and Bluetooth mics
-- **THEN** published results include recognition accuracy and paced p50/p95 by model, language and hardware
+- **THEN** published results include recognition accuracy and paced p50/p95 by model, recording conditions and hardware
 
 ### Requirement: Listening uses no AI usage
 In turn-based mode, listening, voice activity detection and transcription SHALL run locally and SHALL NOT consume any plan, API or spend-cap usage. Only the final text request that reaches an engine does.

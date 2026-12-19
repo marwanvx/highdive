@@ -34,7 +34,7 @@ fn single_complete_final(heard: &[(Final, Duration)]) -> Option<(&str, Duration)
 }
 
 fn measure(model: &'static str) -> Result<Measured> {
-    let mut engine = Recognizer::with_model("en", model)?;
+    let mut engine = Recognizer::with_model(model)?;
     let mut correct = 0;
     let mut tails = Vec::new();
     // The first decode after loading is cold and says nothing about steady state.
@@ -87,7 +87,7 @@ pub fn run() -> Result<()> {
     }
     let mut results = Vec::new();
     for model in ["tiny", "small", "medium"] {
-        if !Recognizer::has_model(false, model)? {
+        if !Recognizer::has_model(model)? {
             continue;
         }
         println!("measuring {model} at microphone speed...");
@@ -113,7 +113,6 @@ pub fn run() -> Result<()> {
         "Recommended: {} (tail budget {MODEL_TAIL_P90_MS:.0} ms). Set voice_model in the config to use it. Any installed model, or whisper, can be chosen instead.",
         best.model
     );
-    println!("Arabic always uses the Tiny Arabic model.");
     Ok(())
 }
 

@@ -1,28 +1,20 @@
 # Design
 
-## Context
+Highdive currently starts from a source checkout. A checked model download can resume after a network drop; the same claim does **not** apply to application releases. [Tasks](tasks.md) separates the implemented downloader from the unbuilt distribution path.
 
-Owner's internet is slow and drops downloads (observed: pip 6.6/20 MB failure, Electron and Whisper downloads); model files must resume. CPU without AVX2.
+## Artifacts and updates
 
-## Goals / Non-Goals
+Target x86-64 Linux with AVX but no AVX2. Produce an AppImage bundling Qt and the GNOME extension, and a tarball for systems without FUSE. The proposed installer verifies the manifest and artifact before installing. The wizard must ask before enabling the extension. Document the tarball and `--appimage-extract-and-run` fallback for a missing FUSE runtime. Flatpak/Snap and Windows/macOS installers are outside this change.
 
-**Goals:** AppImage + tarball, signed manifests, wizard, resumable downloads, self-update.
-**Non-Goals:** Flatpak/Snap (portal behaviour differs; later), Windows/macOS installers (v2).
+Use minisign-signed artifacts/manifests with an embedded public trust root. Keep the offline root for signed key rotation and revocation. The proposed updater (original design: `self_update`) must ask before download and again before restart. Reject retired keys and stale manifests. Stage verified updates atomically and keep the last verified working build. If the health check fails, restore only that local copy; never lower the saved highest release counter. These are acceptance requirements, not facilities supplied by the checkout launcher.
 
-## Decisions
+## First run and downloads
 
-- **AppImage bundling Qt and the GNOME extension;** the wizard installs/enables the extension with user consent.
-- **minisign signatures** for manifests and artifacts; public key embedded in the binary.
-- **self_update** crate with our signed manifest; ask before download and restart.
-- **Downloads:** HTTP range resume + SHA-256 per file; mirrors list for models.
+- The first run must work in English without an engine account. Guide the user through microphone and screen permissions, allow skipping engines, and leave local reflexes available. Explain each provider's retention and request separate sharing consent. Nothing shared and learning off are release defaults. Match the current activation policy: hands-free is the default mode **when listening is explicitly started**; offer push-to-talk as an alternative. Test start, stop and push-to-talk in the packaged wizard rather than treating either mode as an always-on microphone.
+- Recommend an installed local Codex session if available, or offer BYOK. Direct ChatGPT sign-in without an installed Codex is a separate future integration, not an available fallback. Allow a measured local speech-model recommendation and an explicit override.
+- Model setup saves partial files, resumes using HTTP Range, restarts when the server ignores Range and verifies pinned size and SHA-256 before install. Progress names each file. A selectable mirror list and graphical first-run progress have not been established. See `crates/voice/src/models.rs`.
 
-## Risks / Trade-offs
+## Evidence required for beta
 
-- [AppImage FUSE missing on some distros] → tarball alternative and `--appimage-extract-and-run` hint in doctor.
-- Keep an offline trust root for signed, versioned key rotation and revocation. Reject retired keys and stale manifests. Persist the highest accepted release counter separately from the active build. Stage verified updates atomically and retain the last verified working build. A failed health check restores only that local copy without lowering the counter.
-
-## Beta gates
-
-- Wizard defaults to nothing shared, push-to-talk and learning off. Offer the measured speech model with override. Recommend the user's installed Codex (ChatGPT plan) when found, else Sign in with ChatGPT or BYOK with provider retention and separate sharing consent. Skipping the engine step leaves reflexes working and everything else asks for an engine.
-- Run clean installs on Ubuntu GNOME, Fedora, Debian stable, Arch and Kubuntu. Include GNOME and KDE Wayland and real X11. Cross-check capture and UI independently on Intel, NVIDIA proprietary, AMD, hybrid and software rendering. Publish actual distro, desktop, portal, driver, scale and app backend combinations, failures and gaps.
-- Generate crash summaries locally on request from allowlisted error codes and versions. Strip paths, identifiers, credentials and content. Preview before optional local export. Never send telemetry.
+1. Publish clean install, first run, real scroll and recovery on Ubuntu GNOME, Fedora, Debian stable, Arch and Kubuntu. Include GNOME/KDE Wayland, real X11 and sandboxed apps. Report distro, desktop, portal, driver, scale and app backend; measure capture and UI separately on Intel, NVIDIA proprietary, AMD, hybrid and software paths. Record failures and missing combinations, not just successes.
+2. Offer on-request local crash summaries from allowlisted error codes and versions. Strip personal paths, identifiers, credentials and user content. Support preview, cancel and optional local export without any automatic telemetry.

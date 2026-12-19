@@ -1,15 +1,25 @@
-# Engine data and retention
+# What an engine receives
 
-Speech-to-text and reflexes run on the device. Nothing else is shared until the user picks an engine and consents. A remote task can disclose the final request, filtered focused-window images, element metadata, text read from the screen, clipboard text the user allowed and tool results. The current routes send text, tool results and still images, not microphone audio. Review the destination in [Settings](WORKFLOW.md#start-with-a-controlled-task) before turning on sharing.
+The microphone feeds local English speech recognition. Local reflexes such as “stop” need no model. When you enable sharing, an agent request can send the recognized or typed text, conversation history, tool results, filtered focused-window images, control labels, text read from the screen, and clipboard text if a read is authorized. A window search can return other running apps’ names. The current engines receive **no microphone audio**. Starting voice, sharing with a provider and authorizing a desktop action are separate decisions.
 
-[Live audio is planned, not available](../openspec/ROADMAP.md#later). The proposed OpenAI Realtime and Gemini Live routes require separate consent for microphone streaming, a visible provider indicator and spend accounting. Showing the selected service, account tier, destination and current terms before consent is a requirement for the planned setup wizard.
+## Before sharing
 
-| Service | What to disclose |
+Choose a destination in [Settings](WORKFLOW.md#start-with-a-controlled-task). Codex uses the local signed-in app server; the other routes use the selected provider or compatible endpoint. Model listings contact that destination and also need consent. The Settings UI clears prior consent when switching providers or changing the endpoint address. An explicit asset download (for example, a speech model) contacts its download host separately; desktop actions such as opening a URL can also make network requests.
+
+Stopping sharing blocks new model sends once revocation is observed. It cannot retract a request already sent, undo a desktop action or delete provider logs. An already-sent keyed request can finish reporting usage after a stop. Frames are filtered, not guaranteed free of secrets: native X11 uses geometry, not GNOME’s accessibility-based password masks. Even on GNOME, missing accessibility information or sensitive text in ordinary controls can leave private content visible. Use a disposable window for your first task.
+
+## Retention
+
+Highdive does not define a universal retention period for another service. Check the terms for **your** destination and account before sharing.
+
+| Destination | What to check |
 |---|---|
-| [ChatGPT plan](https://developers.openai.com/siwc/token-sharing-open-source) | Plan and workspace controls apply. The integration guide gives no universal deletion deadline. Show the applicable policy or mark duration unknown. |
-| [OpenAI API](https://developers.openai.com/api/docs/guides/your-data) | Use store=false. Default abuse logs can retain content up to 30 days, longer for legal or safety reasons. Check project data controls. |
-| [Claude API](https://privacy.claude.com/en/articles/7996866-how-long-do-you-store-my-organization-s-data) | Ordinarily deletes inputs and outputs within 30 days. Agreements, retained features, enforcement and legal obligations can change this. |
-| [Gemini API](https://ai.google.dev/gemini-api/terms) | Paid services log requests and replies for a limited safety period. Unpaid use can include human review and product improvement depending on region. Show tier-specific limits or unknown duration. |
-| OpenAI-compatible endpoint | The operator sets retention. Display the host and operator policy, flag unknown terms and require explicit consent. |
+| [ChatGPT plan](https://developers.openai.com/siwc/token-sharing-open-source) via Codex | Check your account and workspace data controls. |
+| [OpenAI API](https://developers.openai.com/api/docs/guides/your-data) | Highdive sets `store=false` in the Responses API request. This does not govern all provider logs; check your project's data controls. |
+| [Claude API](https://privacy.claude.com/en/articles/7996866-how-long-do-you-store-my-organization-s-data) | Check the API retention terms and any agreement for your organization. |
+| [Gemini API](https://ai.google.dev/gemini-api/terms) | Check the data-use terms for your account tier and region. |
+| OpenAI-compatible endpoint | Check the operator's retention policy. “Compatible” describes a protocol, not a privacy policy. |
 
-Stopping sharing prevents new uploads. Deleting local data cannot erase provider logs. Recheck terms per release and when switching endpoints. Keep task context in memory, disable local engine history and never include content or keys in automatic reports. No automatic telemetry.
+Warm tasks can retain conversation context. The spending ledger holds daily totals; the timing view uses event names rather than prompts. The terminal `ask` client can show raw tool results, and opt-in benchmark traces can write screenshots to disk. Treat those outputs as sensitive. API keys saved in Settings go to the system Secret Service, not the config file.
+
+A live-microphone provider and a first-run consent wizard are [planned work](../openspec/ROADMAP.md), not existing privacy controls. For current behavior see the [engine and consent paths](../crates/agent/src/live.rs), [frame filtering](ARCHITECTURE.md#frames-for-models) and [clipboard approval policy](SAFETY.md).

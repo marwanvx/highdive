@@ -67,7 +67,7 @@ async fn recognize(field: Image, dir: &Path) -> Option<String> {
     let mut child = Command::new("tesseract")
         .args(["stdin", "stdout", "--tessdata-dir"])
         .arg(dir)
-        .args(["-l", "eng+ara", "--psm", "6"])
+        .args(["-l", highdive_voice::models::OCR_LANGUAGE, "--psm", "6"])
         .env("OMP_THREAD_LIMIT", "1")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -101,7 +101,6 @@ mod tests {
     }
 
     const EN: &[u8] = include_bytes!("../tests/fixtures/ocr/eng.pgm");
-    const AR: &[u8] = include_bytes!("../tests/fixtures/ocr/ara.pgm");
 
     #[tokio::test]
     async fn a_blank_field_has_no_value() {
@@ -112,7 +111,7 @@ mod tests {
 
     #[test]
     fn only_the_field_reaches_ocr() {
-        let image = fixture(AR);
+        let image = fixture(EN);
         let logical = coords::Rect::new(-100., 10., 150., 30.);
         let window = Rect {
             x: -100,
@@ -144,25 +143,16 @@ mod tests {
 
     #[tokio::test]
     #[ignore = "requires tesseract and highdive setup ocr download"]
-    async fn recognizes_english_and_arabic_fields() {
+    async fn recognizes_english_fields() {
         for (pgm, expected) in [
             (EN, "Hello world"),
-            (AR, "مرحبا بالعالم"),
             (
                 include_bytes!("../tests/fixtures/ocr/time.pgm"),
                 "Meeting at 10:30",
             ),
             (
-                include_bytes!("../tests/fixtures/ocr/settings.pgm"),
-                "الإعدادات",
-            ),
-            (
                 include_bytes!("../tests/fixtures/ocr/search.pgm"),
                 "Search notes",
-            ),
-            (
-                include_bytes!("../tests/fixtures/ocr/morning.pgm"),
-                "صباح الخير",
             ),
         ] {
             for _ in 0..5 {

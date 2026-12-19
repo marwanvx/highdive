@@ -40,19 +40,11 @@ impl Reflex {
     }
 }
 
-/// Lower case, no punctuation, no Arabic vowel marks or tatweel, one alef and one ya.
+/// Normalize only for command matching. The original transcript is forwarded unchanged.
 pub fn normalize(text: &str) -> String {
-    let folded: String = text
-        .chars()
-        .filter_map(|c| match c {
-            '\u{64b}'..='\u{652}' | '\u{640}' | '\u{670}' => None,
-            'أ' | 'إ' | 'آ' => Some('ا'),
-            'ى' => Some('ي'),
-            c if c.is_alphanumeric() || c.is_whitespace() => Some(c),
-            _ => None,
-        })
-        .collect();
-    folded
+    text.chars()
+        .filter(|c| c.is_alphanumeric() || c.is_whitespace())
+        .collect::<String>()
         .to_lowercase()
         .split_whitespace()
         .collect::<Vec<_>>()
@@ -69,18 +61,6 @@ const STOP: &[&str] = &[
     "halt",
     "enough",
     "that is enough",
-    "وقف",
-    "وقف كده",
-    "قف",
-    "توقف",
-    "اوقف",
-    "كفايه",
-    "كفاية",
-    "كفى",
-    "خلاص",
-    "خلاص كده",
-    "بس",
-    "بس كده",
 ];
 const CANCEL: &[&str] = &[
     "cancel",
@@ -89,10 +69,6 @@ const CANCEL: &[&str] = &[
     "never mind",
     "nevermind",
     "forget it",
-    "الغي",
-    "الغيها",
-    "الغي ده",
-    "الغاء",
 ];
 const PAUSE: &[&str] = &[
     "pause",
@@ -101,17 +77,8 @@ const PAUSE: &[&str] = &[
     "hold on",
     "wait a second",
     "wait a minute",
-    "استني",
-    "استنا",
-    "استني شويه",
-    "استني شوية",
-    "لحظه",
-    "لحظة",
-    "انتظر",
-    "ايقاف مؤقت",
 ];
-/// An approval is bound to one action, so only an unmistakable whole-utterance yes allows it. "ok",
-/// "تمام" and "اه" are too easy to say to something else.
+/// An approval is bound to one action, so only an unmistakable whole-utterance yes allows it. A casual "ok" is not enough.
 const YES: &[&str] = &[
     "yes",
     "yeah",
@@ -123,11 +90,6 @@ const YES: &[&str] = &[
     "confirm",
     "go ahead",
     "do it",
-    "ايوه",
-    "ايوة",
-    "نعم",
-    "موافق",
-    "اسمح",
 ];
 const NO: &[&str] = &[
     "no",
@@ -137,38 +99,15 @@ const NO: &[&str] = &[
     "dont",
     "do not",
     "not now",
-    "لا",
-    "لاء",
-    "لا شكرا",
-    "ارفض",
-    "مش موافق",
 ];
-const SCROLL_DOWN: &[&str] = &[
-    "scroll",
-    "scroll down",
-    "go down",
-    "انزل",
-    "انزل تحت",
-    "انزل لتحت",
-    "نزل",
-    "مرر لاسفل",
-];
-const SCROLL_UP: &[&str] = &[
-    "scroll up",
-    "go up",
-    "اطلع",
-    "اطلع فوق",
-    "اطلع لفوق",
-    "مرر لاعلى",
-];
+const SCROLL_DOWN: &[&str] = &["scroll", "scroll down", "go down"];
+const SCROLL_UP: &[&str] = &["scroll up", "go up"];
 const VOLUME_UP: &[&str] = &[
     "volume up",
     "turn the volume up",
     "turn it up",
     "louder",
     "raise the volume",
-    "علي الصوت",
-    "ارفع الصوت",
 ];
 const VOLUME_DOWN: &[&str] = &[
     "volume down",
@@ -176,16 +115,8 @@ const VOLUME_DOWN: &[&str] = &[
     "turn it down",
     "quieter",
     "lower the volume",
-    "وطي الصوت",
-    "اخفض الصوت",
 ];
-const MUTE: &[&str] = &[
-    "mute",
-    "unmute",
-    "mute the sound",
-    "اكتم الصوت",
-    "كتم الصوت",
-];
+const MUTE: &[&str] = &["mute", "unmute", "mute the sound"];
 // A bare "pause" is the agent's pause, always: only a phrase that names the media is a player control.
 const PLAY_PAUSE: &[&str] = &[
     "play",
@@ -194,16 +125,12 @@ const PLAY_PAUSE: &[&str] = &[
     "pause music",
     "pause the music",
     "resume the music",
-    "شغل",
-    "شغل الموسيقى",
-    "وقف الموسيقى",
-    "اوقف الموسيقى",
 ];
 
 /// The reflex a complete transcript is, if any. "she said stop" and "don't stop" are not.
 pub fn reflex(text: &str) -> Option<Reflex> {
     let text = normalize(text);
-    let has = |list: &[&str]| list.iter().any(|p| normalize(p) == text);
+    let has = |list: &[&str]| list.contains(&text.as_str());
     [
         (STOP, Reflex::Stop),
         (CANCEL, Reflex::Cancel),
@@ -223,7 +150,7 @@ pub fn reflex(text: &str) -> Option<Reflex> {
 /// so "yes, send it to everyone" is not a yes.
 pub fn answer(text: &str) -> Option<bool> {
     let text = normalize(text);
-    let has = |list: &[&str]| list.iter().any(|p| normalize(p) == text);
+    let has = |list: &[&str]| list.contains(&text.as_str());
     match (has(YES), has(NO)) {
         (true, _) => Some(true),
         (_, true) => Some(false),
@@ -264,24 +191,14 @@ mod tests {
     }
 
     #[test]
-    fn stop_cancel_and_pause_in_both_languages() {
+    fn stop_cancel_and_pause() {
         for (text, want) in [
             ("Stop.", Reflex::Stop),
             ("  STOP it! ", Reflex::Stop),
             ("“stop”", Reflex::Stop),
-            ("وَقِّف", Reflex::Stop),
-            ("وقف!", Reflex::Stop),
-            ("خلاص.", Reflex::Stop),
-            ("بس", Reflex::Stop),
-            ("كفاية", Reflex::Stop),
             ("Cancel that", Reflex::Cancel),
-            ("الغي", Reflex::Cancel),
-            ("إلغاء", Reflex::Cancel),
             ("Pause", Reflex::Pause),
             ("wait", Reflex::Pause),
-            ("استنى", Reflex::Pause),
-            ("اِستنّى", Reflex::Pause),
-            ("أنتظر", Reflex::Pause),
         ] {
             assert_eq!(reflex(text), Some(want), "{text}");
             assert!(want.is_halt());
@@ -302,10 +219,7 @@ mod tests {
             "pause the video",
             "open youtube",
             "click send",
-            "بس كمل",
-            "خلاص ابعت الايميل",
-            "استنى لما الصفحة تفتح",
-            "مش بس",
+            "stop après",
             "",
             "   ",
         ] {
@@ -314,11 +228,11 @@ mod tests {
     }
 
     #[test]
-    fn yes_and_no_in_both_languages_and_nothing_else() {
-        for text in ["Yes.", "yeah", "Go ahead!", "أيوه", "ايوة", "نعم", "موافق."] {
+    fn yes_and_no_and_nothing_else() {
+        for text in ["Yes.", "yeah", "Go ahead!"] {
             assert_eq!(answer(text), Some(true), "{text}");
         }
-        for text in ["No", "nope.", "Don't", "لا", "لأ", "لاء", "ارفض"] {
+        for text in ["No", "nope.", "Don't"] {
             assert_eq!(answer(text), Some(false), "{text}");
         }
         for text in [
@@ -326,10 +240,8 @@ mod tests {
             "no wait",
             "not yes",
             "maybe",
+            "yes 東京",
             "ok",
-            "تمام",
-            "لا تبعت",
-            "ايوه ابعت لكل الناس",
             "",
         ] {
             assert_eq!(answer(text), None, "{text}");
@@ -346,7 +258,8 @@ mod tests {
         let mut seen = std::collections::HashSet::new();
         for p in STOP.iter().chain(CANCEL).chain(PAUSE).chain(YES).chain(NO) {
             // A phrase in two lists would make the order of the lists matter.
-            assert!(seen.insert(normalize(p)), "{p} is listed twice");
+            assert_eq!(normalize(p), *p);
+            assert!(seen.insert(p), "{p} is listed twice");
         }
         for p in SCROLL_DOWN
             .iter()
@@ -356,28 +269,21 @@ mod tests {
             .chain(MUTE)
             .chain(PLAY_PAUSE)
         {
-            assert!(seen.insert(normalize(p)), "{p} is listed twice");
+            assert_eq!(normalize(p), *p);
+            assert!(seen.insert(p), "{p} is listed twice");
         }
     }
 
     #[test]
-    fn scroll_volume_mute_and_play_pause_in_both_languages() {
+    fn scroll_volume_mute_and_play_pause() {
         for (text, want) in [
             ("Scroll down.", Reflex::Scroll(Scroll::Down)),
-            ("انزل لتحت", Reflex::Scroll(Scroll::Down)),
-            ("اطلع لفوق", Reflex::Scroll(Scroll::Up)),
-            ("مرر لأعلى", Reflex::Scroll(Scroll::Up)),
             ("Turn the volume up", Reflex::VolumeUp),
             ("louder!", Reflex::VolumeUp),
-            ("علي الصوت", Reflex::VolumeUp),
-            ("ارفع الصوت", Reflex::VolumeUp),
             ("turn the volume down.", Reflex::VolumeDown),
-            ("وطي الصوت", Reflex::VolumeDown),
             ("Mute", Reflex::ToggleMute),
-            ("اكتم الصوت", Reflex::ToggleMute),
             ("play the music", Reflex::PlayPause),
             ("Pause the music", Reflex::PlayPause),
-            ("شغل الموسيقى", Reflex::PlayPause),
         ] {
             assert_eq!(reflex(text), Some(want), "{text}");
             assert_eq!(
@@ -397,9 +303,6 @@ mod tests {
             "mute the microphone",
             "play the next song",
             "volume",
-            "انزل لتحت شوية",
-            "علي الصوت قوي",
-            "شغل يوتيوب",
         ] {
             assert_eq!(reflex(text), None, "{text}");
         }

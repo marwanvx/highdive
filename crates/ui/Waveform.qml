@@ -1,7 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 
-// The level of the voice, newest on the right. It is spatial, not reading order, so Arabic does not mirror it.
+// The level of the voice, newest on the right.
 // A quiet room still shows a low ridge, so the bar never looks dead while it listens.
 Item {
     id: wave

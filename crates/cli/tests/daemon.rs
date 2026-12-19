@@ -395,7 +395,7 @@ fn voice_stream_forwards_results_and_ends_on_disconnect_or_bad_frame() {
         writeln!(voice, r#"{{"command":"listen"}}"#).unwrap();
         assert_eq!(next(), r#"{"event":"listening"}"#);
         for done in [true, false] {
-            let frame = format!(r#"{{"event":"heard","text":"<b>مرحبًا</b>\n","done":{done}}}"#);
+            let frame = format!(r#"{{"event":"heard","text":"<b>Zoë 東京</b>\n","done":{done}}}"#);
             writeln!(voice, "{frame}").unwrap();
             assert_eq!(next(), frame);
         }

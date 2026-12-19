@@ -2,37 +2,37 @@
 
 ## 1. Workspace and CI
 
-- [x] 1.1 Create the Rust workspace (core, cli, bench, desktop, voice), license, README stub; verify `cargo build` succeeds
-- [x] 1.2 CI: Ubuntu fmt + clippy -D warnings + tests (required), Windows build; actions pinned by SHA; verify both checks run on a PR
-- [x] 1.3 CI smoke job running the release binary under `qemu-x86_64 -cpu SandyBridge`; verify it passes, and fails for a `target-cpu=haswell` build
-- [x] 1.4 Cache minimal Linux build packages and Cargo output per job. Verify formatting, Clippy, tests and replay budgets on [PR #14](https://github.com/marwanvx/highdive/pull/14).
+- [x] 1.1 Establish a buildable Rust workspace with core, CLI, bench, desktop and voice, licenses and README. `Cargo.toml`, `LICENSE-APACHE`, `LICENSE-MIT` and the workspace build in [CI](../../../.github/workflows/ci.yml) are the evidence. UI and agent crates have since joined it.
+- [x] 1.2 Configure the Ubuntu formatting, Clippy (warnings denied) and test check, and a Windows workspace compile check with actions pinned by commit. [PR #1](https://github.com/marwanvx/highdive/pull/1) introduced the PR checks. Docs-only changes skip native jobs; Windows compilation is not runtime support. Branch protection is a repository setting, not established by the YAML.
+- [x] 1.3 Smoke-test the release-mode CLI on QEMU SandyBridge. [PR #1](https://github.com/marwanvx/highdive/pull/1) recorded the positive run and expected failure of an intentionally Haswell-targeted binary. The regular smoke job runs the compatible build; this is not the packaged native-library gate in 5.3.
+- [x] 1.4 Cache Linux packages and Cargo downloads/build output per job. [PR #14](https://github.com/marwanvx/highdive/pull/14) records cold and warm runs including formatting, Clippy, tests and replay budgets; the current keys and path filters are in CI.
 
 ## 2. Runtime
 
-- [x] 2.1 Single-instance daemon with clean shutdown; verify an integration test that a second start exits with "already running"
-- [x] 2.2 TOML config with defaults and validation; verify unit tests for missing file, defaults written, invalid spend cap message
-- [x] 2.3 Unix-socket control interface with peer-credential check; verify same-user client accepted, other uid refused
-- [x] 2.4 `highdive doctor` with a check registry; verify snapshot tests of passing and failing output
-- [x] 2.5 No content on disk unless diagnostics are on; verify a test asserting no image/audio/transcript files after a request
+- [x] 2.1 Start one daemon per runtime directory and release the lock on shutdown. `crates/cli/tests/daemon.rs::rejects_second_start_and_releases_lock_on_shutdown` checks the second daemon's “already running” error. The desktop launcher separately asks an existing bar to open rather than starting another daemon (`crates/cli/src/main.rs`).
+- [x] 2.2 Load validated TOML defaults, write a missing config, and name the invalid spend cap and range. See `crates/core/src/config.rs::{missing_file_writes_all_defaults,negative_cap_names_field_and_range}`.
+- [x] 2.3 Check Unix-socket peer credentials. `crates/core/src/control.rs::refuses_different_uid` tests the UID comparison; `crates/cli/tests/daemon.rs::same_user_can_query_status_after_stale_socket` exercises a same-user client. No second account is required by these fixtures.
+- [x] 2.4 Report passing and failing runtime checks. `crates/core/src/doctor.rs` checks config, runtime directory and daemon; `crates/cli/tests/daemon.rs::{doctor_passes_with_live_daemon,doctor_reports_all_failures}` checks the output. Whole-product dependency coverage stays open in 5.4.
+- [x] 2.5 Exercise default and explicitly enabled content diagnostics. `crates/core/tests/content.rs::request_content_requires_explicit_opt_in` checks the filesystem after a fixture request with screen, audio and transcript data. It is not a claim about arbitrary third-party retention.
 
 ## 3. Thin end-to-end slice
 
-- [x] 3.1 Portal RemoteDesktop session with persistent token and scroll input. Owner confirmed initial consent and silent restores. Verified three downward wheel events and page movement on GNOME Shell 50.1 Wayland with `python3 crates/desktop/tests/manual/scroll.py` after `cargo build`.
-- [x] 3.1.1 Preserve all three wheel notches on the first scroll in Chrome. Verified 0 → 360 → 0 with `node crates/desktop/tests/manual/chrome.mjs` on native Wayland and XWayland. Checked Electron on both backends, Firefox, GTK4, Qt, VTE and LibreOffice Writer on GNOME 50.1.
-- [x] 3.2 Mic + VAD gate + Moonshine English streaming, final transcript in the pause; verify the 6 English clips transcribe exactly
-- [x] 3.2.1 Move Moonshine to a bounded decoder thread, test stalled decode and overflow, and measure paced English finals against the synchronous baseline
-- [x] 3.3 Route spoken scroll commands to the focused window with `highdive debug voice-commands`. Verified the GNOME Wayland matrix with the pointer over a separate test window. Tiny delivered en0 to GTK4 in approximately 345 ms (PR timeline).
-- [x] 3.4 Minimal status bar showing listening, heard text and outcome. Verified en0 and en1 on GNOME 50.1 Wayland. GTK4 kept focus and scrolled 254.7 px. See docs/status-bar.png.
+- [x] 3.1 Scroll through a remembered GNOME RemoteDesktop session. [PR #2](https://github.com/marwanvx/highdive/pull/2) records actual GTK/Firefox wheel effects, down/up CLI checks and silent restore on GNOME 50.1. The initial permission prompt was accepted by the owner; this was an input check, not combined monitor capture.
+- [x] 3.1.1 Keep the first wheel notch in Chrome. [PR #6](https://github.com/marwanvx/highdive/pull/6) measured 0 → 360 → 0 on native Wayland and XWayland and checked Electron on both, Firefox, GTK4, Qt, VTE and Writer. Reproduce the wheel check with `crates/desktop/tests/manual/chrome.mjs`.
+- [x] 3.2 Connect mic capture, voice activity detection and Moonshine English streaming; finalize in the speech pause. `crates/voice/src/replay.rs::english_commands` uses six English clips when real models are installed. [PR #3](https://github.com/marwanvx/highdive/pull/3) recorded 6/6 exact with Tiny and Medium; a no-model run is not an accuracy result.
+- [x] 3.2.1 Move inference to a bounded decoder thread. `crates/voice/src/replay.rs::live_gate_runs_ahead_of_stalled_decoder` and queue-overflow tests cover slow inference and lost frames. [PR #3](https://github.com/marwanvx/highdive/pull/3) compared paced finals to the synchronous baseline; Medium did not meet the 400 ms latency target.
+- [x] 3.3 Route spoken scroll requests to the focused window via `highdive debug voice-commands`. [PR #8](https://github.com/marwanvx/highdive/pull/8) records GNOME 50.1 app readbacks with the pointer over a separate window, including approximately 345 ms to GTK4 for en0 with Tiny. This is a measured fixture, not a general latency promise.
+- [x] 3.4 Show listening, heard text and outcome without taking focus. [PR #13](https://github.com/marwanvx/highdive/pull/13) records Tiny en0/en1 on GNOME 50.1, including a 254.7 px GTK4 scroll without losing focus. [Historical status bar](../../../docs/status-bar.png).
 
 ## 4. Measurement
 
-- [x] 4.1 Request timeline with per-stage timing and `highdive timing`; verify a test that all stages are present for a replayed request
-- [x] 4.2 `highdive bench` with replay mode (recorded clips + fake desktop), real mode deferred; verify it prints median/p90 per stage and accuracy
-- [x] 4.3 Latency budget file + CI guard (median of 20 replay runs, fail if >20% over); verify by adding an artificial 150 ms delay and seeing the check fail with the stage name
+- [x] 4.1 Keep a content-free per-request timeline and show it in `highdive timing`. `crates/core/src/timeline.rs::replay_records_every_stage_in_order` tests the full stage sequence; `crates/bench/src/lib.rs::replay_records_only_applicable_stages` verifies that real replay output omits stages the request never entered.
+- [x] 4.2 Report replay median/p90 and scores in `highdive bench` with a fake desktop. [PR #7](https://github.com/marwanvx/highdive/pull/7) compared recorded-final and real-model replay. The default replay is **unpaced**; fixture-final checks are not measurements of model transcription accuracy or real app effects.
+- [x] 4.3 Guard model-free replay budgets from `crates/bench/src/budgets.rs` with the median of 20 runs; fail only above budget +20%. [PR #9](https://github.com/marwanvx/highdive/pull/9) deliberately added 150 ms and recorded the named failing stage. `regression_names_stage_above_inclusive_limit` tests the threshold.
 
 ## 5. Release evidence
 
-- [ ] 5.1 Run paced real-model release CI through the live voice action path. Fail on missing models, fixture fallback or unexpected no-action
-- [ ] 5.2 Verify focused navigation with a background decoy under a headless compositor where possible. Record hardware coverage for remaining cases
-- [ ] 5.3 Exercise packaged native dependencies and inference on SandyBridge. Verify an incompatible native build fails
-- [ ] 5.4 Add doctor probes as backends land. Test broken mic, portal, accessibility, models, GPU and engine independently, including intentionally disabled engine
+- [ ] 5.1 Run paced, real-model release CI from the microphone boundary through the live voice action path. Fail for missing models, recorded-final fallback or an unexpected no-action. CI's model-free guard and the separate QEMU transcription do not close this gate.
+- [ ] 5.2 Verify the release voice path navigates the focused view and leaves a background decoy unchanged in a headless compositor where possible; publish hardware evidence for the remaining cases. Historical GNOME readbacks (3.3) and the scripted X11 action suite do not run this entire release path.
+- [ ] 5.3 Exercise the **packaged** native dependencies and English inference on SandyBridge; prove an intentionally incompatible native build fails. CI uses QEMU, a release-mode CLI, distro Tesseract and a separately installed Moonshine library and Tiny model. This is useful positive evidence, not a packaged install or the native-library negative test.
+- [ ] 5.4 Add independently failing microphone, portal, accessibility, model, GPU and engine probes with actionable fixes; exercise intentionally disabled engine separately from failure. `crates/cli/src/main.rs` currently combines core doctor with `crates/desktop/src/doctor.rs` for desktop-session/portal or X11 checks. Engine settings and model readiness elsewhere do not close this doctor requirement.

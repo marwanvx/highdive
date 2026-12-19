@@ -1,29 +1,22 @@
-# Proposal
+# Agent planning and execution
 
 ## Why
 
-Highdive is an AI agent with powerful, safe tools to control the computer. The model is the brain for every request; the code gives it excellent tools and executes them fast and safely. No hard-coded command table decides what the user meant, so "open youtube", "click send" and "tidy my downloads" all take the same path.
+A request such as “open YouTube” should work without adding a phrase-to-command rule for each site or application. Keep immediate controls like Stop local. Route other final requests to the selected, consented engine and give it a bounded set of desktop tools.
 
 ## What Changes
 
-- The agent loop: the agent turns the user's final text into streamed tool calls, runs each through the action-safety executor, checks the result and repeats until `done` or `ask_user`.
-- One tool catalogue (see design): see the screen, element map, pointer, keyboard, scroll, open app/URL/file/folder, window switch, clipboard, volume and media, wait for change, read text, annotate, subtitle style, ask the user, done. Fixed schemas, no shell.
-- Default engine: the user's own Codex through its app-server with shell, MCP and file-write disabled. BYOK engines for OpenAI API, Claude, Gemini and OpenAI-compatible endpoints.
-- Nothing is shared before the request is routed to an enabled engine and the user consents, with a persistent indicator and focused-window filtering.
-- An `annotate` tool and a teach-me mode: the agent draws circles, arrows, highlights and short text on the overlay and shows where to click instead of acting.
-- Time-aware turn-based loop: change-gated fresh frames, timestamps and `wait_for_change`; an optional live mode on OpenAI Realtime or Gemini Live with the user's own key.
-- Pointer speed and a faster or smarter tier per engine.
-- Streamed execution in batches of up to eight, then a fresh frame; post-action verification instead of trusting API results.
-- A task suite of 30 real desktop tasks (English and Arabic) runs against each engine; results drive the recommended model and the advice for key-based engines.
-- Spend meter and daily cap.
+- Use the signed-in Codex app-server or an explicitly configured key-based provider. No shell, inherited tools, silent provider switch or desktop effects outside the shared executor.
+- Use fresh focused-window observations, request-local window handles and verified effects. The bar can show a short plan, the current action, a question or the result. Teach-me shows rather than acts.
+- Separate demonstrated behavior from release goals. The 30-task English harness has a fake-engine run, not an owner comparison of live models. Continuous sharing indication and filtering, global change-gated frames and complete pointer-speed coverage still need work.
+- Keep standalone Sign in with ChatGPT and post-beta realtime audio/video distinct from the shipped turn-based routes. Do not treat streaming tool responses as permission to stream speech.
 
 ## Capabilities
 
 ### New Capabilities
-- `agent-planning`: the agent, its engines and its tool catalogue.
 
-### Modified Capabilities
+- `agent-planning`: routing, engine adapters, fixed tools, turn limits, verification and paid-usage admission.
 
 ## Impact
 
-New crate `crates/agent` (engines, loop, tool registry, action-safety client); tools use desktop-input, screen-capture and voice-input text; `screen-understanding` adds the element-map tools; network access to the selected engine only after consent.
+`crates/agent` owns the loop, adapters, tool parsing and benchmark; core owns action policy and Codex integration. The CLI and overlay present the result. See [design](design.md) for behavior and [tasks](tasks.md) for acceptance evidence, including the owner's remaining checks.

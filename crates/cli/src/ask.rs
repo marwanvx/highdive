@@ -110,6 +110,6 @@ mod tests {
             plain("a\u{1b}[2Jb\nAllow? y\r"),
             "a\\u{1b}[2Jb\\nAllow? y\\r"
         );
-        assert_eq!(plain("نص عادي 1"), "نص عادي 1");
+        assert_eq!(plain("Café 東京 1"), "Café 東京 1");
     }
 }

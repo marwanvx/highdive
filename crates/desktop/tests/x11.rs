@@ -221,13 +221,13 @@ async fn exact_text_and_shortcuts_per_layout() {
     c.set_input_focus(InputFocus::PARENT, win, 0u32).unwrap();
     c.get_input_focus().unwrap().reply().unwrap();
     let mut x = retry(X11::connect);
-    let arabic = "مرحبا بالعالم، كيف حالك؟";
+    let greek = "γεια σου";
     // What the window received, decoded with the layout's own keymap, must be the text.
     let cases = [
         ("fr", "", "Bonjour, ça va ? 12 é è à ù ê ï €", "AZERTY"),
         ("de", "", "Zürich ß @ € Öl yz {} \\", "QWERTZ"),
         ("us", "intl", "it's \"quoted\" ~ ^ é ñ ü ç ê", "dead keys"),
-        ("ara", "", arabic, "Arabic"),
+        ("gr", "", greek, "Greek"),
     ];
     for (layout, variant, expected, name) in cases {
         setxkbmap(layout, variant);
@@ -252,15 +252,15 @@ async fn exact_text_and_shortcuts_per_layout() {
         assert_ne!(got[1].1 & 4, 0, "Control is held");
     }
     // Layout switch: the user's group is restored, and typing follows a group the user picked.
-    setxkbmap("us,ara", "");
-    let both = Keymap::from_names("evdev", "pc105", "us,ara", "", "").unwrap();
-    let mixed = format!("hello {arabic} world");
+    setxkbmap("us,gr", "");
+    let both = Keymap::from_names("evdev", "pc105", "us,gr", "", "").unwrap();
+    let mixed = format!("hello {greek} world");
     x.dispatch(authorize(text(&mixed, false))).await.unwrap();
     assert_eq!(both.decode(&presses(&c)), mixed);
     assert_eq!(locked_group(&c), 0);
     lock_group(&c, 1);
-    x.dispatch(authorize(text("abc ي", false))).await.unwrap();
-    assert_eq!(both.decode(&presses(&c)), "abc ي");
+    x.dispatch(authorize(text("abc δ", false))).await.unwrap();
+    assert_eq!(both.decode(&presses(&c)), "abc δ");
     assert_eq!(locked_group(&c), 1);
     // Text the keymap cannot type is refused, sensitive or not, and nothing reaches the window.
     setxkbmap("fr", "");

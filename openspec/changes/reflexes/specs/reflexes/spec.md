@@ -2,7 +2,9 @@
 
 ## Purpose
 
-A few fixed controls work instantly and offline in English and Arabic without asking the agent.
+A few fixed controls work instantly and offline in English without asking the agent.
+
+Coverage: the voice CLI routes exact local controls without a model. Desktop-action reflexes wait for a complete final transcript. The CLI can halt on an exact partial; this conflicts with the whole-utterance requirement below when the speaker goes on to say more. The 50 ms and 200 ms acceptance budgets still need end-to-end measurements ([tasks](../../tasks.md)).
 
 ## ADDED Requirements
 
@@ -14,10 +16,10 @@ An authorized request that exactly matches a reflex SHALL execute without a remo
 - **THEN** the focused window scrolls down and no model request is made
 
 ### Requirement: Fixed reflex list
-The reflex set SHALL be limited to stop, cancel, pause and optionally scroll up/down, volume up/down/mute and play/pause, each in English and Arabic including common Egyptian variants.
+The reflex set SHALL be limited to stop, cancel, pause and optionally scroll up/down, volume up/down/mute and play/pause, using complete English commands.
 
-#### Scenario: Arabic volume
-- **WHEN** the final transcript is "علي الصوت" and volume reflexes are enabled
+#### Scenario: Volume up
+- **WHEN** the final transcript is "turn the volume up" and volume reflexes are enabled
 - **THEN** the system volume increases by one step
 
 #### Scenario: Not a reflex
@@ -25,7 +27,7 @@ The reflex set SHALL be limited to stop, cancel, pause and optionally scroll up/
 - **THEN** the request goes to the agent and no reflex fires
 
 ### Requirement: Whole-utterance matching
-A reflex SHALL fire only when the full normalised transcript equals a listed phrase.
+A reflex SHALL fire only when the full normalized transcript equals a listed phrase.
 
 #### Scenario: Quoted instruction
 - **WHEN** a speaker says “she said scroll down”

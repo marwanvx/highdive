@@ -2,23 +2,14 @@
 
 ## Why
 
-Building layer by layer (runtime, then capture, then voice, then UI) hides integration problems until late. A thin end-to-end slice first — say "scroll down", the page scrolls on GNOME Wayland in under 400 ms — proves the hardest path on the owner's i7-2600 in week one, and every later milestone widens a path that already works. A measurement harness from day one keeps "fast" honest: users asked clones for real benchmarks (freefall #72, #818) and none publish one.
+Test the risky integration before growing separate layers: speak an English scroll request, recognize it on an i7-2600, route it to the focused GNOME window and observe real movement. Time from the end of speech, not from a convenient later stage.
 
-## What Changes
+## What changes
 
-- Rust workspace with a single-instance daemon, validated config, local control socket and `doctor` covering mic, portal, accessibility, models, GPU and engine.
-- Thin slice: microphone → voice gate → Moonshine English → the first reflex ("scroll down") → GNOME portal scroll, plus a minimal status bar.
-- Per-request timeline (every stage timed) and `highdive bench` that replays recorded audio and screens through the real pipeline and reports latency and accuracy.
-- Ubuntu CI budgets plus release tests with real models, paced voice, desktop effects and native inference on SandyBridge. Windows build only.
+- Build the Rust workspace, single-instance daemon, validated config, local control socket and doctor; deliver microphone → speech gate → Moonshine English → focused scroll, with a non-focus-stealing status bar.
+- Record per-request timing and provide an isolated replay benchmark. Publish the kind of input used: recorded finals, real-model WAV replay or live voice. Simulated actions are not evidence of real desktop movement.
+- Add Ubuntu budget checks and a Windows compile check. Keep stricter release gates for paced real-model voice, verified foreground/decoy effects, complete doctor probes and no-AVX2 packaged inference.
 
-## Capabilities
+## Capabilities and impact
 
-### New Capabilities
-- `agent-runtime`: process lifecycle, configuration, health checks and local control interface.
-- `performance-benchmarks`: measuring and reporting the assistant's speed and accuracy reproducibly.
-
-### Modified Capabilities
-
-## Impact
-
-New repository layout (`crates/core`, `crates/cli`, `crates/bench`), thin first versions of `crates/desktop` and `crates/voice` that later changes extend.
+`agent-runtime` defines lifecycle, config, health and local control. `performance-benchmarks` defines timings and reproducible acceptance. The historical slice and ordinary CI are implemented; [tasks 5.1–5.4](tasks.md#5-release-evidence) list the evidence still needed to release. The [architecture](../../../docs/ARCHITECTURE.md) and [compatibility matrix](../../../docs/COMPATIBILITY.md) distinguish supported use from test fixtures.

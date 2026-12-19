@@ -30,9 +30,7 @@ pub(crate) fn plausible(text: &str, voiced: Duration) -> bool {
     // Replacement characters and stray symbols mean the decoder lost the thread.
     let odd = text
         .chars()
-        .filter(|c| {
-            !(c.is_alphanumeric() || c.is_whitespace() || ".,!?'-\u{60c}\u{61f}".contains(*c))
-        })
+        .filter(|c| !(c.is_alphanumeric() || c.is_whitespace() || ".,!?'-".contains(*c)))
         .count();
     odd * 5 <= text.chars().count()
 }
@@ -46,11 +44,10 @@ mod tests {
     }
 
     #[test]
-    fn ordinary_commands_pass_in_both_languages() {
+    fn ordinary_commands_and_unicode_names_pass() {
         assert!(ok("Scroll down.", 0.7));
         assert!(ok("Search for the weather in Cairo", 2.2));
-        assert!(ok("افتح يوتيوب", 0.9));
-        assert!(ok("انزل لتحت", 0.8));
+        assert!(ok("Open Café Studio", 0.9));
     }
 
     #[test]

@@ -1,26 +1,21 @@
 # Design
 
-## Context
+Capture and input must agree about the focused window, scale and coordinate space. A portal grant, a successful send and a visible change in the intended application are three different observations. [Compatibility](../../../docs/COMPATIBILITY.md) records what has actually run; [tasks](tasks.md) names the missing evidence.
 
-Test each desktop and portal version independently. Window geometry, stream pixels and input can use different units.
+## Backends and permissions
 
-## Goals / Non-Goals
+- `crates/desktop/src/adapters.rs` defines Capture, Input, Tree and Hotkey with independent capabilities. Ability to inject events does not establish visibility of physical input. Timing correlation alone is insufficient for unattended takeover detection.
+- On Wayland, probe RemoteDesktop v2 and available devices before requesting combined ScreenCast and EIS access. Explicit setup requests persistent pointer, keyboard and monitor selection. Restore requires the complete selection; rotate the token after successful Start. Refuse incomplete/revoked grants and offer explicit reauthorization. Never promise silent restore. GNOME and KDE portal diagnostics use a common path; KDE geometry/full control and real combined-session coverage remain distinct gates.
+- On X11, capture with MIT-SHM and send input through XTEST (`x11rb`). The Xvfb job checks both pixels and delivered events. Real window managers, fractional scaling and driver combinations require separate evidence. Sway/Hyprland need a separate input backend; Windows and macOS backends are outside this change.
 
-**Goals:** capture + input on GNOME/KDE Wayland and X11; overlay masking; input provenance reporting.
-**Non-Goals:** wlroots backend (v1.1: needs compositor protocols, not portals); Windows/macOS backends (v2, same adapter traits); element map (see screen-understanding).
+## Filtering and capture
 
-## Decisions
+Restrict model frames to the focused window. Mask Highdive's published overlay rectangles, detectable sensitive fields, notifications and covering windows before sending pixels or deriving marks. Refuse sharing when isolation cannot be established. GNOME supplies geometry from the Shell extension; X11 uses window-manager information. Do not rely on a hypothetical KDE per-window exclusion as a substitute for trusted geometry.
 
-- **Four adapter traits: Capture, Input, Tree, Hotkey,** each with a runtime capability report. No Linux desktop offers the same set.
-- **GNOME/KDE.** Probe RemoteDesktop v2 and available devices before requesting persistence for combined ScreenCast and EIS. Replace the restore token after successful Start. On unavailable persistence, rejection, revocation or changed sources, pause and offer re-authorization. Never assume a silent restore.
-- **X11: XShm capture, XTest input** via `x11rb`.
-- **Overlay masking:** the UI process publishes its window rectangles to the core; the core paints them out before encoding. KDE can additionally use `excludeFromCapture` when available.
-- **Coordinates.** Use global logical desktop units with signed monitor origins. Normalize AT-SPI and XWayland extents from their actual coordinate space. Translate client-local rectangles by client origin exactly once. For each stream subtract its logical origin, apply output rotation and scale by negotiated pixel/logical dimensions per axis, subtract crop offset and apply model resize. Split across monitors. Invert for model clicks, convert to stream-local logical input or X11 root pixels and round only at dispatch. Version transforms with layout, focus, stream, crop and window geometry. Invalidate frames, marks and pending clicks on change or hotplug. Refuse ambiguous mappings.
-- **Capture.** Negotiate DMA-BUF formats and modifiers, retry via shared memory (SHM) on import failure. Check timestamps and expected visual changes for black or frozen streams. Retry and refuse suspect frames. Restrict to the focused window by default. Mask detectable secrets and notifications before encoding or deriving marks. Block sharing when isolation fails.
-- **Provenance.** Report physical event visibility separately from injection. Timing correlation cannot establish source.
-- **Typing.** Separate shortcuts from Unicode text. Resolve active layouts and composition state at dispatch. Text the active layout cannot produce exactly is refused; nothing is ever pasted, so typing never touches the clipboard.
+Use negotiated PipeWire formats/modifiers, invalidate cached frames on import failure and retry with shared memory. Refuse black, stale or suspect frames. A static page is not by itself evidence of a frozen stream; use a controlled visual change to distinguish the two. The measured change-to-pixel latency in task 2.2 is a SHM test, not a GPU matrix.
 
-## Risks / Trade-offs
+## Coordinates and typing
 
-- A static page can be valid. Verify freshness with a controlled visual change in tests.
-- Browser, editor and terminal navigation differs. Check the intended viewport, caret or scrollback movement and unchanged background windows.
+Use signed global logical units. Convert client-local extents exactly once. For each stream, subtract its logical origin, apply rotation, scale each axis to the negotiated buffer, then apply crop and model resize. Invert for input, converting to stream-local logical coordinates or X11 root pixels and rounding only at dispatch. Multiple monitors require stream selection/splitting and unambiguous target identity. Version transforms with layout, focus, stream, crop and window geometry; refuse stale or ambiguous targets. Coordinate fixture coverage does not enable multi-monitor agent sessions.
+
+Resolve shortcuts separately from text; preserve Unicode user data regardless of the product language. Refuse characters the active layout cannot produce exactly; do not paste or touch the clipboard. Dispatch must also account for live IME composition; the current EIS/X11 backends do not detect it. Check navigation by observing viewport, caret or scrollback movement and confirming unrelated views did not move.

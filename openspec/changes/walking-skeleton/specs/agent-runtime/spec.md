@@ -4,14 +4,20 @@
 
 Defines how the assistant runs as a background process, loads its configuration, reports its own health and accepts commands from local clients.
 
+The CLI daemon, same-user socket, config and core/desktop doctor checks exist. A second daemon refuses to start; a normal desktop launch asks the existing bar to open. Full dependency diagnosis and packaged CPU verification remain release requirements. See the [task ledger](../../tasks.md).
+
 ## ADDED Requirements
 
 ### Requirement: Single running instance
 The assistant SHALL run as one background process per user session and SHALL refuse to start a second instance.
 
-#### Scenario: Second start
-- **WHEN** the user starts the assistant while it is already running
-- **THEN** the new process exits with a message saying it is already running and the existing instance is brought to the front
+#### Scenario: Second daemon start
+- **WHEN** the user starts a second daemon for the same session
+- **THEN** it exits with a message saying the daemon is already running
+
+#### Scenario: Desktop launch while running
+- **WHEN** the user opens the normal desktop launcher while the existing bar is running
+- **THEN** the launcher asks the existing bar to open its input page rather than starting a second daemon
 
 ### Requirement: Validated configuration
 The assistant SHALL load settings from one user config file, fill missing values with documented defaults, and reject invalid values with the field name and the allowed range.

@@ -81,7 +81,14 @@ fn ordinary_input_in_an_attended_task_is_reversible() {
             ("ordinary filename", click(), el("list item", "Send.txt")),
             ("view post", click(), el("button", "View post")),
             ("click next", click(), el("push button", "Next")),
-            ("click التالي", click(), el("push button", "التالي")),
+            ("accented name", click(), el("push button", "Café")),
+            ("Unicode filename", click(), el("list item", "東京.txt")),
+            ("Unicode input", text("東京.txt"), el("entry", "Filename")),
+            (
+                "Unicode document name",
+                text("line 1\nline 2"),
+                el("document", "東京.txt"),
+            ),
             (
                 "click inside the message field",
                 click(),
@@ -136,7 +143,7 @@ fn ordinary_input_in_an_attended_task_is_reversible() {
 }
 
 #[test]
-fn committing_clicks_need_confirmation_in_english_and_arabic() {
+fn committing_clicks_need_confirmation() {
     for name in [
         "Send",
         "Post",
@@ -150,28 +157,13 @@ fn committing_clicks_need_confirmation_in_english_and_arabic() {
         "Change account settings",
         "Install",
         "Run script",
-        "تقديم",
-        "استبدال",
-        "تحويل الأموال",
-        "تغيير كلمة المرور",
-        "تثبيت",
+        "取引",
         "Delete",
         "Buy now",
         "Pay",
         "Place order",
         "Confirm order",
         "Checkout",
-        "إرسال",
-        "أرسل",
-        "نشر",
-        "انشر",
-        "حذف",
-        "احذف",
-        "شراء",
-        "اشتر الآن",
-        "دفع",
-        "الدفع",
-        "تأكيد الطلب",
     ] {
         for event in [
             click(),
@@ -191,14 +183,7 @@ fn committing_clicks_need_confirmation_in_english_and_arabic() {
 #[test]
 fn commit_keys_in_message_fields_need_confirmation() {
     let chat = |name: &str| el("entry", name);
-    for name in [
-        "Message",
-        "Write a reply",
-        "Comment",
-        "رسالة",
-        "اكتب رسالة",
-        "تعليق",
-    ] {
+    for name in ["Message", "Write a reply", "Comment"] {
         for keys in [ENTER, CTRL_ENTER, KP_ENTER] {
             assert_eq!(
                 input_risk(&chord(keys), &chat(name)),
@@ -212,7 +197,6 @@ fn commit_keys_in_message_fields_need_confirmation() {
         ("whatsapp", ""),
         ("org.telegram.desktop", "Telegram"),
         ("thunderbird", "Compose: hi"),
-        ("", "محادثة"),
     ] {
         let ctx = in_window(el("entry", "Type here"), app, title, "");
         assert_eq!(
@@ -232,7 +216,6 @@ fn deleting_files_and_discarding_need_confirmation() {
     for (app, event) in [
         ("org.gnome.Nautilus", chord(DELETE)),
         ("dolphin", chord(SHIFT_DELETE)),
-        ("الملفات", chord(DELETE)),
     ] {
         let ctx = in_window(el("list item", "report.pdf"), app, "Home", "");
         assert_eq!(input_risk(&event, &ctx), Irreversible, "{app}");
@@ -241,8 +224,7 @@ fn deleting_files_and_discarding_need_confirmation() {
         "Discard unsaved changes?",
         "Close without saving?",
         "Your changes will be lost.",
-        "تجاهل التغييرات؟",
-        "إغلاق بدون حفظ؟",
+        "保存されていません",
     ] {
         let ctx = in_window(el("push button", "Close"), "gedit", "Warning", dialog);
         for event in [click(), chord(ENTER), chord(SPACE)] {
@@ -282,15 +264,15 @@ fn an_unknown_target_asks_before_enter_or_delete_in_any_app() {
 #[test]
 fn credential_and_payment_fields_are_handed_back() {
     for (role, name) in [
+        ("document", "Security code"),
         ("password text", ""),
         ("entry", "Password"),
-        ("entry", "كلمة المرور"),
         ("entry", "Confirm passcode"),
         ("entry", "PIN"),
         ("entry", "Card number"),
         ("entry", "CVV"),
         ("entry", "Security code"),
-        ("entry", "رقم البطاقة"),
+        ("entry", "番号"),
         ("entry", "IBAN"),
     ] {
         for event in [
@@ -368,9 +350,8 @@ fn launcher_chords_are_forbidden_in_any_window() {
 }
 
 #[test]
-fn folding_makes_one_spelling_list_enough() {
-    assert_eq!(fold("إِرْسَالـ"), "ارسال");
-    assert_eq!(words("الدفع، Pay-now"), ["دفع", "pay", "now"]);
+fn english_risk_words_match_whole_tokens_case_insensitively() {
+    assert!(has_word("Pay-now", COMMIT));
     assert!(has_word("SEND", COMMIT));
     assert!(!has_word("Sending", COMMIT));
 }

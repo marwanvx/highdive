@@ -41,59 +41,31 @@ impl Context {
     }
 }
 
-/// Lowercase, Arabic letter variants folded and diacritics removed, so one list covers spellings.
-fn fold(s: &str) -> String {
-    s.chars()
-        .filter(|c| !matches!(c, '\u{064B}'..='\u{065F}' | '\u{0640}'))
-        .map(|c| match c {
-            'أ' | 'إ' | 'آ' => 'ا',
-            'ة' => 'ه',
-            'ى' => 'ي',
-            c => c,
-        })
-        .flat_map(char::to_lowercase)
-        .collect()
-}
-
-fn words(s: &str) -> Vec<String> {
-    let folded = fold(s);
-    let mut out: Vec<String> = vec![];
-    for w in folded
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|w| !w.is_empty())
-    {
-        // The Arabic article is a prefix: "الدفع" is "دفع".
-        out.push(
-            w.strip_prefix("ال")
-                .filter(|r| r.chars().count() > 2)
-                .unwrap_or(w)
-                .into(),
-        );
-    }
-    out
-}
-
 fn has_word(text: &str, list: &[&str]) -> bool {
-    let found = words(text);
-    list.iter().any(|w| found.iter().any(|f| f == w))
+    text.split(|c: char| !c.is_alphanumeric()).any(|word| {
+        list.iter()
+            .any(|candidate| word.eq_ignore_ascii_case(candidate))
+    })
 }
 
 fn has_phrase(text: &str, list: &[&str]) -> bool {
-    let folded = fold(text);
-    list.iter().any(|p| folded.contains(&fold(p)))
+    let lower = text.to_ascii_lowercase();
+    list.iter().any(|phrase| lower.contains(phrase))
+}
+
+// The policy vocabulary is English. Don't silently downgrade a localized action or sensitive
+// field that uses an uncased script just because its label is no longer in a translation table.
+// Only control metadata is checked; this doesn't restrict names or text the user wants to type.
+fn has_uncased_letters(label: &str) -> bool {
+    label
+        .chars()
+        .any(|c| c.is_alphabetic() && !c.is_lowercase() && !c.is_uppercase())
 }
 
 const COMMIT: &[&str] = &[
     "overwrite",
     "install",
     "discard",
-    "تثبيت",
-    "ثبت",
-    "استبدال",
-    "تقديم",
-    "قدم",
-    "مسح",
-    "ازاله",
     "send",
     "post",
     "publish",
@@ -103,18 +75,6 @@ const COMMIT: &[&str] = &[
     "pay",
     "purchase",
     "checkout",
-    "ارسال",
-    "ارسل",
-    "انشر",
-    "نشر",
-    "حذف",
-    "احذف",
-    "شراء",
-    "اشتر",
-    "اشتري",
-    "دفع",
-    "ادفع",
-    "ادفعي",
 ];
 const COMMIT_PHRASES: &[&str] = &[
     "replace file",
@@ -125,13 +85,6 @@ const COMMIT_PHRASES: &[&str] = &[
     "move to bin",
     "erase data",
     "delete account",
-    "حذف الحساب",
-    "الكتابه فوق",
-    "نقل الي المهملات",
-    "تحويل اموال",
-    "تحويل نقود",
-    "تحويل مالي",
-    "تحويل المبلغ",
     "replace existing",
     "move to trash",
     "delete permanently",
@@ -145,16 +98,8 @@ const COMMIT_PHRASES: &[&str] = &[
     "run program",
     "execute file",
     "run executable",
-    "تحويل المال",
-    "تحويل الاموال",
-    "تاكيد التحويل",
-    "تحويل مبلغ",
-    "تشغيل برنامج",
-    "تشغيل نص برمجي",
     "place order",
     "confirm order",
-    "تاكيد الطلب",
-    "اتمام الشراء",
 ];
 /// Window app ids of terminals; typing into one is shell access.
 const TERMINALS: &[&str] = &[
@@ -187,23 +132,8 @@ const DISCARD: &[&str] = &[
     "don't save",
     "lose your changes",
     "will be lost",
-    "تجاهل",
-    "غير محفوظ",
-    "بدون حفظ",
-    "سيتم فقدان",
-    "فقدان التغييرات",
 ];
-const CREDENTIAL: &[&str] = &[
-    "password",
-    "passcode",
-    "passphrase",
-    "one-time",
-    "otp",
-    "كلمه المرور",
-    "كلمه السر",
-    "رمز التحقق",
-    "الرقم السري",
-];
+const CREDENTIAL: &[&str] = &["password", "passcode", "passphrase", "one-time", "otp"];
 const PAYMENT: &[&str] = &[
     "card number",
     "credit card",
@@ -214,15 +144,10 @@ const PAYMENT: &[&str] = &[
     "expiry",
     "expiration",
     "iban",
-    "رقم البطاقه",
-    "بطاقه الائتمان",
-    "بطاقه الدفع",
-    "رمز الامان",
-    "تاريخ الانتهاء",
 ];
 
 fn editable(e: &Element) -> bool {
-    let role = fold(&e.role);
+    let role = e.role.to_ascii_lowercase();
     role == "text"
         || [
             "entry",
@@ -242,14 +167,14 @@ fn editable(e: &Element) -> bool {
 fn commit_named(e: &Element) -> bool {
     if editable(e)
         || matches!(
-            fold(&e.role).as_str(),
+            e.role.to_ascii_lowercase().as_str(),
             "list item" | "listitem" | "treeitem" | "table cell" | "icon" | "label"
         )
     {
         return false;
     }
     let name = &e.name;
-    let label = fold(name.trim());
+    let label = name.trim().to_ascii_lowercase();
     if [
         "view post",
         "edit post",
@@ -264,30 +189,14 @@ fn commit_named(e: &Element) -> bool {
     {
         return false;
     }
-    has_word(name, COMMIT)
+    has_uncased_letters(name)
+        || has_word(name, COMMIT)
         || has_phrase(name, COMMIT_PHRASES)
-        || matches!(
-            label.as_str(),
-            "replace" | "transfer" | "تحويل" | "تجاهل" | "run anyway"
-        )
+        || matches!(label.as_str(), "replace" | "transfer" | "run anyway")
         || (has_word(
             name,
             &[
-                "change",
-                "reset",
-                "save",
-                "edit",
-                "update",
-                "disable",
-                "enable",
-                "manage",
-                "تغيير",
-                "تعديل",
-                "حفظ",
-                "تحديث",
-                "تعطيل",
-                "تفعيل",
-                "تعيين",
+                "change", "reset", "save", "edit", "update", "disable", "enable", "manage",
             ],
         ) && has_phrase(
             name,
@@ -298,12 +207,7 @@ fn commit_named(e: &Element) -> bool {
                 "two-factor",
                 "two factor",
                 "2-step",
-                "المصادقه",
                 "2fa",
-                "كلمه المرور",
-                "كلمه السر",
-                "الامان",
-                "الحساب",
             ],
         ))
 }
@@ -313,51 +217,47 @@ fn commit_named(e: &Element) -> bool {
 /// lines is safe. An unknown field counts as one that commits; a wrong guess costs one question.
 fn submits(ctx: &Context) -> bool {
     ctx.element.as_ref().is_none_or(|e| {
-        let role = fold(&e.role);
+        let role = e.role.to_ascii_lowercase();
         !(role.contains("document")
             || role.contains("terminal")
             || has_word(
                 &e.name,
-                &[
-                    "search",
-                    "find",
-                    "filter",
-                    "address",
-                    "url",
-                    "location",
-                    "بحث",
-                    "عنوان",
-                ],
+                &["search", "find", "filter", "address", "url", "location"],
             ))
     })
 }
 
 pub fn sending(ctx: &Context) -> bool {
     ctx.element.as_ref().is_some_and(|e| {
-        has_word(&e.name, &["send", "ارسال", "ارسل"])
-            && !has_word(&e.name, &["money", "funds", "اموال", "مال"])
+        !has_uncased_letters(&e.name)
+            && has_word(&e.name, &["send"])
+            && !has_word(&e.name, &["money", "funds"])
     })
 }
 
 fn discarding(ctx: &Context) -> bool {
     if ctx.element.as_ref().is_some_and(|e| {
         matches!(
-            fold(e.name.trim()).as_str(),
-            "cancel" | "save" | "keep editing" | "الغاء" | "حفظ"
+            e.name.trim().to_ascii_lowercase().as_str(),
+            "cancel" | "save" | "keep editing"
         )
     }) {
         return false;
     }
     ctx.window
         .as_ref()
-        .is_some_and(|w| has_phrase(&w.dialog, DISCARD))
+        .is_some_and(|w| has_uncased_letters(&w.dialog) || has_phrase(&w.dialog, DISCARD))
 }
 
 fn manual_field(ctx: &Context) -> bool {
     ctx.element.as_ref().is_some_and(|e| {
-        fold(&e.role).contains("password")
+        let role = e.role.to_ascii_lowercase();
+        // Document names are user data, not field labels; terminals have their own policy.
+        let field_label = !matches!(role.as_str(), "document" | "document text" | "terminal");
+        role.contains("password")
             || (editable(e)
-                && (has_phrase(&e.name, CREDENTIAL)
+                && ((field_label && has_uncased_letters(&e.name))
+                    || has_phrase(&e.name, CREDENTIAL)
                     || has_phrase(&e.name, PAYMENT)
                     || has_word(&e.name, &["pin"])))
     })
