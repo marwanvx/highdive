@@ -1,10 +1,18 @@
 //! Raw, local observations. These frames still require isolation and masking before sharing.
+mod demand;
+#[cfg(test)]
+mod event;
 pub mod filter;
 mod params;
 mod pixels;
+mod probe;
+pub use probe::{CaptureProbe, CaptureProbeCounts};
 
-use crate::adapters::{Adapter, Capabilities, Capture};
 use crate::portal::PortalSession;
+use crate::{
+    adapters::{Adapter, Capabilities, Capture},
+    capture_experiment::CaptureExperiment,
+};
 use pipewire::{
     self as pw,
     spa::{
@@ -39,6 +47,7 @@ pub struct Frame {
 
 pub struct ScreenStream {
     frames: watch::Receiver<Option<Frame>>,
+    demand: Option<Arc<demand::Demand>>,
 }
 
 impl ScreenStream {
@@ -49,22 +58,61 @@ impl ScreenStream {
             .get(index)
             .ok_or(io::ErrorKind::InvalidInput)?;
         let fd = session.pipewire().await.map_err(io::Error::other)?;
-        Self::connect(fd, source.pipe_wire_node_id())
+        let demand = CaptureExperiment::from_env() == CaptureExperiment::Demand
+            && source
+                .source_type()
+                .is_none_or(|kind| kind == ashpd::desktop::screencast::SourceType::MONITOR);
+        Self::connect_mode(fd, source.pipe_wire_node_id(), demand, None)
     }
 
     /// The remote and node must belong to the same ScreenCast grant.
     pub fn connect(remote: OwnedFd, node: u32) -> io::Result<Self> {
+        Self::connect_mode(remote, node, false, None)
+    }
+
+    /// Existing protected capture consumer with counters for a provider-free probe.
+    /// Callers choose and validate their portal source before opening this stream;
+    /// a Demand comparison is supported only with an equivalent monitor grant.
+    pub fn connect_for_probe(
+        remote: OwnedFd,
+        node: u32,
+        mode: CaptureExperiment,
+    ) -> io::Result<(Self, CaptureProbe)> {
+        let on_demand = match mode {
+            CaptureExperiment::Latest => false,
+            CaptureExperiment::Demand => true,
+            _ => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "probe compares latest or demand",
+                ));
+            }
+        };
+        let probe = CaptureProbe::default();
+        let stream = Self::connect_mode(remote, node, on_demand, Some(probe.clone()))?;
+        Ok((stream, probe))
+    }
+
+    fn connect_mode(
+        remote: OwnedFd,
+        node: u32,
+        on_demand: bool,
+        probe: Option<CaptureProbe>,
+    ) -> io::Result<Self> {
         if node == u32::MAX {
             return Err(io::ErrorKind::InvalidInput.into());
         }
         let (tx, frames) = watch::channel(None);
+        let tx = Arc::new(tx);
+        let demand = on_demand.then(|| demand::Demand::new(&tx));
+        let producer_demand = demand.clone();
         std::thread::Builder::new()
             .name("screen-capture".into())
             .spawn(move || {
                 // Dropping the sender invalidates even a recent frame on disconnect.
-                let _ = run(remote, node, tx);
+                let _ = run(remote, node, &tx, producer_demand, probe);
             })?;
-        Ok(Self { frames })
+        Ok(Self { frames, demand })
     }
 
     /// Require a known visual effect when one is expected. Static content alone
@@ -73,6 +121,10 @@ impl ScreenStream {
         &mut self,
         matches: impl Fn(&Frame) -> bool + Send,
     ) -> io::Result<Frame> {
+        let _lease = match &self.demand {
+            Some(demand) => Some(demand.arm(pixels::now()?)?),
+            None => None,
+        };
         tokio::time::timeout(STARTUP * 2 + MAX_AGE, async {
             loop {
                 self.frames
@@ -122,12 +174,30 @@ impl Capture for ScreenStream {
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-fn run(remote: OwnedFd, node: u32, tx: watch::Sender<Option<Frame>>) -> Result<()> {
+fn run(
+    remote: OwnedFd,
+    node: u32,
+    tx: &watch::Sender<Option<Frame>>,
+    demand: Option<Arc<demand::Demand>>,
+    probe: Option<CaptureProbe>,
+) -> Result<()> {
     pw::init();
     let main = pw::main_loop::MainLoopRc::new(None)?;
     let context = pw::context::ContextRc::new(&main, None)?;
     let core = context.connect_fd_rc(remote, None)?;
-    keep_streaming(&tx, RESTART, |dma| listen(&main, &core, node, &tx, dma));
+    keep_streaming(tx, RESTART, |dma| {
+        listen(
+            &main,
+            &core,
+            node,
+            tx,
+            dma,
+            demand.clone(),
+            probe.clone(),
+            #[cfg(test)]
+            None,
+        )
+    });
     Ok(())
 }
 
@@ -164,12 +234,22 @@ fn with_fallback(
     Ok(())
 }
 
+#[cfg_attr(
+    test,
+    allow(
+        clippy::too_many_arguments,
+        reason = "the strict transport observer is test-only"
+    )
+)]
 fn listen(
     main: &pw::main_loop::MainLoopRc,
     core: &pw::core::Core,
     node: u32,
     tx: &watch::Sender<Option<Frame>>,
     allow_dma: bool,
+    demand: Option<Arc<demand::Demand>>,
+    probe: Option<CaptureProbe>,
+    #[cfg(test)] transport: Option<Rc<transport_probe::Probe>>,
 ) -> Result<()> {
     let stream = StreamBox::new(
         core,
@@ -188,6 +268,8 @@ fn listen(
     let output = tx.clone();
     let reset = tx.clone();
     let mut previous = Duration::ZERO;
+    #[cfg(test)]
+    let dma_only = transport.as_ref().is_some_and(|probe| probe.dma_only());
     let _listener = stream
         .add_local_listener_with_user_data(None::<VideoInfoRaw>)
         .param_changed(move |stream, info, id, param| {
@@ -207,24 +289,93 @@ fn listen(
             let Some(mut buf) = stream.dequeue_buffer() else {
                 return;
             };
-            let Some(format) = *format else { return };
-            match pixels::read(&mut buf, format, previous) {
-                Ok(Some(frame)) => {
+            if let Some(probe) = &probe {
+                probe.dequeued();
+            }
+            let Some(format) = *format else {
+                if let Some(probe) = &probe {
+                    probe.invalid();
+                }
+                return;
+            };
+            #[cfg(test)]
+            let transport_sample = transport.as_ref().and_then(|_| {
+                let [plane] = buf.datas_mut() else {
+                    return None;
+                };
+                Some((plane.type_(), Instant::now()))
+            });
+            let ticket = demand.as_deref().and_then(demand::Demand::ticket);
+            let sample = pixels::read(&mut buf, format, previous, |pts| {
+                demand.is_none() || demand::Demand::wants(ticket, pts)
+            });
+            if demand.is_some() {
+                // This arm never transfers a producer lifetime to the protected consumer.
+                drop(buf);
+            }
+            let frame = match sample {
+                Ok(pixels::Sample::Skipped(pts)) => {
+                    if let Some(probe) = &probe {
+                        probe.skipped();
+                    }
+                    alive.set(true);
+                    previous = pts;
+                    return;
+                }
+                Ok(pixels::Sample::Captured(frame)) => {
+                    #[cfg(test)]
+                    if let Some(transport) = &transport
+                        && !transport_sample
+                            .is_some_and(|(kind, start)| transport.record(kind, start.elapsed()))
+                    {
+                        import.set(true);
+                        return;
+                    }
+                    if let Some(probe) = &probe {
+                        probe.owned(frame.pixels.len());
+                    }
                     alive.set(true);
                     previous = frame.timestamp;
-                    output.send_replace(Some(frame));
+                    Some(frame)
                 }
-                Ok(None) => {
+                Ok(pixels::Sample::Invalid) => {
+                    if let Some(probe) = &probe {
+                        probe.invalid();
+                    }
                     alive.set(true);
-                    output.send_replace(None);
+                    None
                 }
-                Err(_) => import.set(true),
+                Err(_) => {
+                    if let Some(probe) = &probe {
+                        probe.import_error();
+                    }
+                    import.set(true);
+                    return;
+                }
+            };
+            if let Some(demand) = &demand {
+                let has_pixels = frame.is_some();
+                if !demand.complete(ticket, frame)
+                    && has_pixels
+                    && let Some(probe) = &probe
+                {
+                    probe.late_discarded();
+                }
+            } else {
+                output.send_replace(frame);
             }
         })
         .register()?;
     let shm = params::format(false)?;
     let dma = params::format(true)?;
+    #[cfg(not(test))]
     let mut offers = vec![params::pod(&shm)?];
+    #[cfg(test)]
+    let mut offers = if dma_only {
+        Vec::new()
+    } else {
+        vec![params::pod(&shm)?]
+    };
     if allow_dma {
         offers.push(params::pod(&dma)?);
     }
@@ -254,6 +405,9 @@ fn listen(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod transport_probe;
 
 #[cfg(test)]
 mod tests {
@@ -342,7 +496,10 @@ mod tests {
             .unwrap()
             .block_on(async {
                 let (tx, frames) = watch::channel(Some(red()));
-                let mut stream = ScreenStream { frames };
+                let mut stream = ScreenStream {
+                    frames,
+                    demand: None,
+                };
                 assert!(stream.capture().await.is_ok());
                 let expected_blue = stream.capture_matching(|frame| frame.pixels[0] == 255);
                 assert!(

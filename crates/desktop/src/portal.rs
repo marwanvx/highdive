@@ -1,10 +1,12 @@
 //! Combined monitor and input grant. No input is dispatched during negotiation.
+mod capture_probe;
 use super::TokenStore;
 use ashpd::desktop::{
     PersistMode, Session,
     remote_desktop::{DeviceType, RemoteDesktop, SelectDevicesOptions},
     screencast::{CursorMode, Screencast, SelectSourcesOptions, SourceType, Stream},
 };
+pub use capture_probe::{CaptureOnly, CaptureProbe, CaptureSource, PROBE_INTERVAL, probe_capture};
 use std::{io, ops::Deref, os::fd::OwnedFd};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -218,6 +220,7 @@ impl Portal for Backend {
 
 impl Backend {
     async fn open(mode: Authorization) -> io::Result<Self> {
+        crate::capture_experiment::CaptureExperiment::selected()?.require_live_desktop()?;
         let store = TokenStore::from_env()?;
         store.prepare()?;
         let remote = RemoteDesktop::new().await.map_err(io::Error::other)?;

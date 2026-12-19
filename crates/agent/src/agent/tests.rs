@@ -493,3 +493,6 @@ async fn a_refused_window_activation_cannot_supply_a_view_of_the_old_app() {
     assert!(shared.click_windows.lock().unwrap().is_empty());
     assert!(matches!(result, Outcome::Done { success: false, .. }));
 }
+
+#[path = "verification_pacing.rs"]
+mod verification_pacing;

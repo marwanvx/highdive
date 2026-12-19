@@ -78,6 +78,15 @@ pub trait Desktop: Send {
     fn peek(&mut self) -> impl Future<Output = io::Result<Image>> + Send {
         async { self.capture(vec![]).await.map(|(view, _)| view.image) }
     }
+    /// Optional source readiness for the developer pacing trial, never evidence of an effect.
+    #[cfg(test)]
+    fn has_verification_hints(&self) -> bool {
+        false
+    }
+    #[cfg(test)]
+    fn next_verification_hint(&mut self) -> impl Future<Output = bool> + Send {
+        async { false }
+    }
     /// The accessibility value of the focused editable field, never a password field. None when
     /// the field exposes no text, so the caller falls back to comparing frames.
     fn field_text(&mut self) -> impl Future<Output = io::Result<Option<String>>> + Send {

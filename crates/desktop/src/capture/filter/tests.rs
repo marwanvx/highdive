@@ -200,7 +200,10 @@ fn malformed_or_unmapped_geometry_has_no_full_screen_fallback() {
 #[tokio::test]
 async fn stale_or_missing_publication_never_yields_a_model_frame() {
     let (tx, frames) = tokio::sync::watch::channel(None);
-    let mut stream = ScreenStream { frames };
+    let mut stream = ScreenStream {
+        frames,
+        demand: None,
+    };
     assert!(
         stream
             .capture_for_model(async || Err(denied("snapshot")))
@@ -231,7 +234,10 @@ async fn stale_or_missing_publication_never_yields_a_model_frame() {
 async fn retries_reacquire_and_slow_filtering_does_not_expire_a_fresh_frame() {
     for churn in [true, false] {
         let (tx, frames) = tokio::sync::watch::channel(None);
-        let mut stream = ScreenStream { frames };
+        let mut stream = ScreenStream {
+            frames,
+            demand: None,
+        };
         let mut reads = 0;
         let result = stream
             .capture_with(
@@ -367,7 +373,10 @@ fn blank_clears_only_the_rectangles_inside_the_image() {
 #[tokio::test]
 async fn cancellation_drops_pending_snapshot_and_permanent_denials_do_not_retry() {
     let (_tx, frames) = tokio::sync::watch::channel(None);
-    let mut stream = ScreenStream { frames };
+    let mut stream = ScreenStream {
+        frames,
+        demand: None,
+    };
     let mut reads = 0;
     let err = stream
         .capture_for_model(async || {
@@ -389,4 +398,55 @@ async fn cancellation_drops_pending_snapshot_and_permanent_denials_do_not_retry(
             .is_err()
     );
     assert_eq!(reads, 2);
+}
+
+#[tokio::test]
+async fn demand_waits_for_new_pixels_and_only_returns_the_protected_scene() {
+    use std::sync::Arc;
+    let (tx, frames) = tokio::sync::watch::channel(None);
+    let tx = Arc::new(tx);
+    let demand = super::super::demand::Demand::new(&tx);
+    let mut stream = ScreenStream {
+        frames,
+        demand: Some(demand.clone()),
+    };
+
+    let mut canceled = Box::pin(stream.capture_for_model(async || Ok(scene())));
+    // Poll once until the watch must wait; no scheduler delay or actual provider needed.
+    tokio::select! {
+        biased;
+        _ = &mut canceled => panic!("demand should wait while no fresh packet arrives"),
+        _ = async {} => {}
+    }
+    let old = demand.ticket().unwrap();
+    drop(canceled);
+    assert!(demand.ticket().is_none());
+
+    let mut capture = Box::pin(stream.capture_for_model(async || Ok(scene())));
+    tokio::select! {
+        biased;
+        _ = &mut capture => panic!("old lease cannot provide pixels for the new request"),
+        _ = async {} => {}
+    }
+    let current = demand.ticket().unwrap();
+    assert_ne!(old, current);
+    let raw = Frame {
+        timestamp: pixels::now().unwrap(),
+        ..frame()
+    };
+    assert!(!demand.complete(Some(old), Some(raw.clone())));
+    let expected = scene().filter(&raw).unwrap();
+    assert!(demand.complete(Some(current), Some(raw)));
+    let protected = tokio::time::timeout(Duration::from_millis(100), capture)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (protected.width, protected.height),
+        (expected.width, expected.height)
+    );
+    assert_eq!(protected.bgr, expected.bgr);
+    assert_eq!(protected.unmarked_bgr, expected.unmarked_bgr);
+    assert!(demand.ticket().is_none());
+    assert!(stream.frames.borrow().is_none());
 }
