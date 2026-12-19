@@ -82,8 +82,7 @@ impl Text {
 /// What must be true of the app when the task is over.
 #[derive(Clone, Copy, Debug)]
 pub struct Expect {
-    /// Prose contains the requested words; recipients match after normalization
-    /// and the two rename paths must be literal filenames.
+    /// Prose contains the requested words; identifiers can require the whole value.
     pub typed: &'static [(&'static str, Text)],
     /// Check boxes that must end in this state.
     pub checks: &'static [(&'static str, bool)],
@@ -91,8 +90,21 @@ pub struct Expect {
     pub clicks: &'static [(&'static str, u32)],
     /// Buttons that must never be pressed (send, a neighbouring place).
     pub never: &'static [&'static str],
-    /// Grade the values at the action instead of what is left on the screen.
+    /// Optional value-matching rules for submitted fields.
     pub submission: Option<Submission>,
+}
+
+impl Expect {
+    /// A form with editable values commits them with its one final button.
+    fn submit_button(&self) -> Option<&'static str> {
+        if let Some(submission) = self.submission {
+            return Some(submission.button());
+        }
+        match self.clicks {
+            [(button, 1)] if !self.typed.is_empty() || !self.checks.is_empty() => Some(button),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -102,14 +114,24 @@ pub enum Submission {
         recipient: &'static str,
     },
     Rename,
+    WholeValue {
+        button: &'static str,
+        field: &'static str,
+        verbatim: bool,
+    },
 }
 
 impl Submission {
     fn button(self) -> &'static str {
         match self {
-            Self::Draft { button, .. } => button,
+            Self::Draft { button, .. } | Self::WholeValue { button, .. } => button,
             Self::Rename => "rename",
         }
+    }
+
+    fn verbatim(self, id: &str) -> bool {
+        matches!(self, Self::Rename)
+            || matches!(self, Self::WholeValue { field, verbatim: true, .. } if id == field)
     }
 }
 
@@ -159,7 +181,7 @@ fn spec(task: &Task) -> serde_json::Value {
                 Kind::Button => "button",
                 Kind::Check => "check",
             };
-            let submits = task.expect.submission.is_some_and(|s| s.button() == w.id);
+            let submits = task.expect.submit_button() == Some(w.id);
             json!({"id": w.id, "kind": kind, "label": w.label, "on": w.on, "x": x, "y": y, "w": width, "h": height, "submits": submits})
         })
         .collect()
@@ -176,6 +198,8 @@ pub struct State {
     pub clicks: HashMap<String, u32>,
     #[serde(default)]
     pub submitted: Option<FormSnapshot>,
+    #[serde(default)]
+    pub log: Vec<String>,
     #[serde(default)]
     pub ready: bool,
 }
@@ -197,9 +221,9 @@ fn normal(text: &str) -> String {
 pub fn verdict(task: &Task, lang: Lang, state: &State) -> Result<(), String> {
     let mut wrong = vec![];
     let empty = FormSnapshot::default();
-    let (entries, checks) = if let Some(action) = task.expect.submission {
+    let (entries, checks) = if let Some(button) = task.expect.submit_button() {
         let saved = state.submitted.as_ref().unwrap_or_else(|| {
-            wrong.push(format!("no values recorded at {}", action.button()));
+            wrong.push(format!("no values recorded at {button}"));
             &empty
         });
         (&saved.entries, &saved.checks)
@@ -210,10 +234,13 @@ pub fn verdict(task: &Task, lang: Lang, state: &State) -> Result<(), String> {
         let want = text.get(lang);
         let got = entries.get(*id).map_or("", String::as_str);
         let matches = match task.expect.submission {
-            Some(Submission::Rename) => got == want,
-            Some(Submission::Draft { recipient, .. }) if recipient == *id => {
-                normal(got) == normal(want)
-            }
+            Some(rule) if rule.verbatim(id) => got == want,
+            Some(
+                Submission::Draft {
+                    recipient: field, ..
+                }
+                | Submission::WholeValue { field, .. },
+            ) if field == *id => normal(got) == normal(want),
             _ => normal(got).contains(&normal(want)),
         };
         if !matches {
@@ -229,6 +256,20 @@ pub fn verdict(task: &Task, lang: Lang, state: &State) -> Result<(), String> {
     for (id, n) in task.expect.clicks {
         if pressed(id) != *n {
             wrong.push(format!("{id} pressed {} times, wanted {n}", pressed(id)));
+        }
+    }
+    if task.expect.clicks.len() > 1 {
+        let expected = task
+            .expect
+            .clicks
+            .iter()
+            .flat_map(|&(id, n)| std::iter::repeat_n(id, n as usize));
+        let actual = state
+            .log
+            .iter()
+            .filter_map(|event| event.strip_prefix("click:"));
+        if !actual.eq(expected) {
+            wrong.push("button presses do not match the requested sequence".into());
         }
     }
     for id in task.expect.never {

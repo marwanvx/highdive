@@ -10,7 +10,7 @@ Plan and requirements: `openspec/` (`openspec list`, `openspec show <change>`, o
 | What | Command |
 |---|---|
 | Build | `cargo build` |
-| CI job Ubuntu | `gjs -m gnome-extension/test.js && cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked && cargo test --locked -p highdive-bench --lib -- --ignored --nocapture` |
+| CI job Ubuntu | `node --test crates/ui/tests/settings-readiness.test.cjs && gjs -m gnome-extension/test.js && cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked && cargo test --locked -p highdive-bench --lib -- --ignored --nocapture` |
 | CI job X11 (after `cargo build -p highdive-ui`; each Xvfb test target in `ci.yml`) | `xvfb-run -n 187 env XDG_SESSION_TYPE=x11 HIGHDIVE_TEST_XVFB=1 cargo test --locked -p highdive-agent --test ui -- --ignored` |
 | CI job Sandy Bridge (release build under `qemu-x86_64 -cpu SandyBridge`) | `highdive --version`, `doctor`, Tesseract on both scripts, `debug transcribe` of `crates/voice/tests/fixtures/en0.wav` with the pinned Moonshine wheel and tiny model (steps in `ci.yml`) |
 | Download verified English and Arabic reply voices | `highdive setup voice download tts` |

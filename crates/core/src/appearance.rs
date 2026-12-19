@@ -115,16 +115,22 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let pid = dir.path().join("pid");
         let mut hung = Command::new("sh");
-        hung.arg("-c").arg(format!(
-            "echo $ > {}; echo partial; exec sleep 30",
-            pid.display()
-        ));
+        hung.args([
+            "-c",
+            r#"echo $$ > "$1"; echo partial; exec sleep 30"#,
+            "fixture",
+        ])
+        .arg(&pid);
         let start = Instant::now();
         assert_eq!(run(hung, Duration::from_millis(500)), "");
         assert!(start.elapsed() < Duration::from_secs(5));
-        let pid = std::fs::read_to_string(&pid).unwrap();
+        let pid: u32 = std::fs::read_to_string(&pid)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
         assert!(
-            !std::path::Path::new("/proc").join(pid.trim()).exists(),
+            !std::path::Path::new("/proc").join(pid.to_string()).exists(),
             "the child is still there"
         );
         let mut quick = Command::new("echo");

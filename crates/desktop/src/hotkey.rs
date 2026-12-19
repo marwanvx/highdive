@@ -202,21 +202,32 @@ fn keep_registered<H: Hotkey + 'static>(
         runtime.block_on(async {
             let outcome = hotkey.register(&shortcut).await;
             let failed = outcome.is_err();
-            let _ = ready.send(outcome);
-            if failed {
+            if ready.send(outcome).is_err() || failed {
                 return;
             }
+            let mut retry = None;
             loop {
                 while let Ok(edge) = hotkey.wait().await {
                     if keys.send(edge == Edge::Pressed).is_err() {
                         return;
                     }
+                    retry = None;
                 }
-                eprintln!("highdive: the shortcut was lost, registering it again");
-                let mut pause = first_pause;
-                while hotkey.register(&shortcut).await.is_err() {
-                    tokio::time::sleep(pause).await;
-                    pause = (pause * 2).min(Duration::from_secs(30));
+                if retry.is_none() {
+                    eprintln!("highdive: the shortcut was lost, registering it again");
+                }
+                // A successful bind can still return a closed signal stream. Only an edge
+                // proves recovery; otherwise retain the backoff across consecutive bindings.
+                loop {
+                    retry = Some(if let Some(delay) = retry {
+                        tokio::time::sleep(delay).await;
+                        (delay * 2).min(Duration::from_secs(30))
+                    } else {
+                        first_pause
+                    });
+                    if hotkey.register(&shortcut).await.is_ok() {
+                        break;
+                    }
                 }
             }
         });
@@ -246,7 +257,10 @@ mod tests {
             }
         }
         async fn wait(&mut self) -> io::Result<Edge> {
-            self.0.pop().ok_or(io::ErrorKind::BrokenPipe.into())
+            match self.0.pop() {
+                Some(edge) => Ok(edge),
+                None => std::future::pending().await,
+            }
         }
     }
 
@@ -314,6 +328,60 @@ mod tests {
         }
         // 1 first + 2 refused + 2 that worked.
         assert_eq!(registers.load(std::sync::atomic::Ordering::SeqCst), 5);
+    }
+
+    #[test]
+    fn successful_binds_without_edges_do_not_spin() {
+        struct NoEdges {
+            binds: mpsc::Sender<std::time::Instant>,
+            attempts: u8,
+            finished: mpsc::Receiver<()>,
+        }
+
+        impl Adapter for NoEdges {
+            fn capabilities(&self) -> Capabilities {
+                Capabilities::default()
+            }
+        }
+
+        impl Hotkey for NoEdges {
+            async fn register(&mut self, _: &str) -> io::Result<()> {
+                self.attempts += 1;
+                self.binds.send(std::time::Instant::now()).unwrap();
+                Ok(())
+            }
+
+            async fn wait(&mut self) -> io::Result<Edge> {
+                if self.attempts < 3 {
+                    Err(io::ErrorKind::BrokenPipe.into())
+                } else {
+                    // Let the worker report one last edge after its receiver is gone.
+                    let _ = self.finished.recv();
+                    Ok(Edge::Released)
+                }
+            }
+        }
+
+        let (binds, times) = mpsc::channel();
+        let (finish, finished) = mpsc::channel();
+        let retry = Duration::from_millis(20);
+        let keys = keep_registered(
+            NoEdges {
+                binds,
+                attempts: 0,
+                finished,
+            },
+            "F9".into(),
+            retry,
+        )
+        .unwrap();
+        let time = || times.recv_timeout(Duration::from_secs(5)).unwrap();
+        let _first = time();
+        let second = time();
+        let third = time();
+        drop(keys);
+        drop(finish);
+        assert!(third.duration_since(second) >= retry);
     }
 
     #[test]

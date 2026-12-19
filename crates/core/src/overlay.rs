@@ -25,7 +25,7 @@ pub enum Shape {
 
 impl Shape {
     fn valid(&self) -> bool {
-        let sane = |v: &[i32]| v.iter().all(|n| n.abs() <= LIMIT);
+        let sane = |v: &[i32]| v.iter().all(|n| (-LIMIT..=LIMIT).contains(n));
         match self {
             Self::Circle { x, y, w, h } | Self::Highlight { x, y, w, h } => {
                 *w > 0 && *h > 0 && sane(&[*x, *y, *w, *h])
@@ -56,6 +56,9 @@ pub fn check(shapes: &[Shape]) -> Result<(), String> {
 /// for a surface bigger than the screen or one past it. A rectangle keeps only its part inside, a
 /// point moves to the nearest edge; refused when a rectangle lies wholly outside.
 pub fn fit(shapes: &mut [Shape], (ax, ay, aw, ah): (i32, i32, i32, i32)) -> Result<(), String> {
+    if aw <= 0 || ah <= 0 {
+        return Err("the screen has no drawable area".into());
+    }
     let (right, bottom) = (ax.saturating_add(aw), ay.saturating_add(ah));
     let (px, py) = (
         |v: &mut i32| *v = (*v).clamp(ax, right),
@@ -117,6 +120,33 @@ mod tests {
         assert!(check(&[text("Click here")]).is_ok());
         for bad in ["", "  ", "line\nbreak", &"x".repeat(MAX_LABEL + 1)] {
             assert!(check(&[text(bad)]).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn coordinates_are_validated_across_the_whole_integer_domain() {
+        let point = |x| Shape::Text {
+            x,
+            y: 0,
+            text: "Here".into(),
+        };
+        for x in [i32::MIN, -LIMIT - 1, LIMIT + 1, i32::MAX] {
+            assert!(check(&[point(x)]).is_err());
+        }
+        for x in [-LIMIT, 0, LIMIT] {
+            assert!(check(&[point(x)]).is_ok());
+        }
+    }
+
+    #[test]
+    fn a_point_cannot_be_fitted_to_an_empty_screen() {
+        let point = Shape::Text {
+            x: 5,
+            y: 6,
+            text: "Here".into(),
+        };
+        for screen in [(0, 0, 0, 10), (0, 0, 10, 0), (0, 0, -1, 10), (0, 0, 10, -1)] {
+            assert!(fit(&mut [point.clone()], screen).is_err());
         }
     }
 

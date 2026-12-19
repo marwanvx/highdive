@@ -164,12 +164,10 @@ remote inference and audio device buffering.
 
 ## Asking the agent
 
-`highdive daemon` runs the agent worker (`agent::live`): on the first request it spawns the user's Codex (consent required, see
-Codex engine) on the live desktop (the portal session and Shell extension under Wayland, X11 otherwise), then keeps both for later
-requests. `highdive ask <request>` sends one request over the control socket, prints `> tool {args}` and each result as the agent
+`highdive daemon` runs the agent worker (`agent::live`): on the first request it prepares the configured engine (Codex app-server or a keyed provider) and the desktop backend (portal and Shell extension under GNOME Wayland, X11 otherwise). A subsequent request may reuse the session if its settings and consent are still current. `highdive ask <request>` sends one request over the control socket, prints `> tool {args}` and each result as the agent
 works, asks `Allow ...? [y/N]` in the terminal when the policy needs the user, reads the answer to an `ask_user` question from stdin and
 prints the summary; its exit code says whether the task succeeded. The voice commands process sends every final that is not a reflex
-(stop, cancel and pause go to the supervisor instead, see Stop controls; scroll is the one local control left) to the same path; with no terminal it leaves a confirmation to the bar and to the user's voice (see Confirmation on the bar), and a question stays on the bar. The daemon also
+(stop, cancel and pause go to the supervisor; scrolling, volume and media are handled locally, see Reflexes) to the same path; with no terminal, use the bar or a typed answer for confirmation (see Confirmation on the bar); questions stay on the bar. The daemon also
 broadcasts a `{"event":"status","state":"working|checking|recovering|queued|unqueued|paused|stopped|done|failed|question","text":...}` line to subscribers, which the bar shows as its status
 line (current action while working, then the summary or question for 8 s).
 
@@ -199,10 +197,13 @@ never repeat in a daemon) and sends `{"event":"approve","text":...,"id":N}` to t
 on in words (`prompt()`: the key chord or click, the element's role and name, the window's app and title; for an open, the resolved app,
 URL, file or folder; typed text is never shown). The daemon registers that one open prompt and broadcasts
 `{"event":"approval","id":N,"text":...}` to the bar, which shows the text on its sheet with "Don't allow" (first) and "Allow" (`Pill.qml`; both ignore clicks for 400 ms after the sheet appears) and sends `{"command":"approve","id":N,"yes":true|false}` on a connection of its own.
-The voice client sends what it hears as `say`, so the daemon (`VoiceBus::route`) alone decides: while a prompt is open a whole-utterance "yes", "yeah", "allow", "go ahead",
-"confirm", "أيوه", "ايوة", "نعم", "موافق" or "no", "nope", "deny", "لا", "لاء", "ارفض" (`commands::answer`; "ok" and "تمام" are not
-answers) is that answer; with no open prompt the same words are an ordinary request, and stop, cancel and pause always stop first. The one exception is in the voice
-client: hands-free (no talk key) drops a spoken yes before it is sent, because any voice the microphone catches would otherwise allow a risky action.
+A typed answer sent with `say` is matched against the open prompt by `VoiceBus::route`. It accepts whole answers such as
+"yes", "allow", "أيوه", "نعم", "no" and "لا"; "ok" and "تمام" are not answers. With no open prompt the same words are ordinary
+requests. Stop, cancel and pause take precedence.
+
+**To approve, click Allow or type yes.** Hands-free listening intentionally ignores spoken affirmative answers. In push-to-talk mode,
+pressing the talk key while a task is waiting for approval stops that task before the recognizer hears an answer. Tests for the voice
+router and daemon answer handling do not establish an end-to-end spoken approval path.
 
 **Text box.** The bar's `Type` button (first of the buttons beside the bar, shown whenever the bar is up) opens `BarInput.qml`, the only bar window that takes the keyboard
 (a frameless managed window with a `TextInput`, up to 1000 characters; Enter or the arrow sends, Escape clears the draft and losing focus hides it; the bar stays up while it is open) and calls `Status.submit`,
@@ -514,10 +515,11 @@ A task is data in `crates/agent/src/suite/tasks.rs`: the request in both languag
 entries, buttons and checkboxes) and what must hold at the end (text typed, boxes set, buttons pressed, buttons
 that must not be). One script, `suite/fixture.py`, draws every layout as a 1280x720 GTK3 window, or as a page in a
 throwaway Chrome (app mode) or Firefox (kiosk) profile when the task is a web one, and writes each event to a state
-file that the check reads. Draft tasks check the values captured when Save was pressed, including the recipient,
-instead of inspecting text that may have been entered afterward. The rename task likewise checks both filenames
-at the Rename click, case and whitespace included; either field may be filled first. Other non-draft tasks check
-the final form state and click counts, not the values at submission. Approvals are all denied, so a Send-like
+file that the check reads. Each form grades the fields and checkboxes as they were when its button was pressed:
+editing after Search, Save or Apply cannot get credit for an earlier submission. The fields may be filled in any
+order. Drafts check the recipient, and rename checks both literal filenames (including case and whitespace).
+The newsletter address and reminder time must match the whole value; the new-note filename must match exactly.
+The previous-track-then-play task also checks button order, not just counts. Approvals are all denied, so a Send-like
 click must not happen. There is no terminal fixture.
 
 A PASS means the fixture satisfied its check. It does not mean the agent finished cleanly: if a task achieved its
@@ -803,7 +805,7 @@ On the i7-2600 with Tesseract 5.5.0, five debug runs per fixture matched all thr
 
 ### Spend
 
-`spend::PRICES` is the per-provider price table (OpenAI, Anthropic, Google; each source URL and the 2026-12-16 reading date are in the comment above it; where a model has a dated or long-prompt tier the dearer rate is used). Money is integer nano-USD per token. Before each round `Agent` asks `Spend::admit`. Metered keyed transfers record their own usage once, including usage that arrives after the task stops. The daemon shares one ledger across sessions; the day's totals (UTC day, `paid_requests`, `plan_turns`, `nano_usd`) persist in `$XDG_STATE_HOME/highdive/spend.json`, and a damaged file is an error rather than a reset to zero. A paid request is refused when the day's spend has reached `daily_spend_cap_usd` (integer cents; 0 allows none), or when the model has no price row. Admission checks recorded usage; it does not reserve pending charges. An OpenAI-compatible endpoint (`engine = "compatible"`, for example OpenRouter) has no rows: it is `Billing::Reported`, billed by the `usage.cost` the endpoint streams for each request (credits = USD), and a cap of 0 sends nothing. A request whose endpoint reports no cost (a subscription such as OpenCode Go, free credits such as NVIDIA NIM, a local model) is counted as a turn, like the plan: no list of endpoints says which are free, and the endpoint's own limits apply. Every compatible request carries a random per-conversation `x-opencode-session` id, which OpenCode Go requires. The refusal text says nothing was sent. Reflexes never pass through `Agent`, so they run at the cap. The ChatGPT plan through Codex is `Billing::Plan`: an acknowledged `turn/start` is counted even if the turn is interrupted, no money is counted, and `Codex::plan_usage` reads the plan's usage windows (`account/rateLimits/read`: percent used, window length, reset time) where the app-server reports them.
+`spend::PRICES` is the per-provider price table (OpenAI, Anthropic, Google; each source URL and the 2026-12-16 reading date are in the comment above it; where a model has a dated or long-prompt tier the dearer rate is used). Money is integer nano-USD per token. Before each round `Agent` asks `Spend::admit`. Metered keyed transfers record their own usage once, including usage that arrives after the task stops. The daemon shares one meter across sessions. Paid benchmark and daemon processes reread settled charges before admission. They update one ledger under a separate writer lock, not a lock held during a provider call. If a write fails, the running process keeps the current day's charge pending and will not admit another paid request that day until it saves. The file is a single UTC-day total, not a history; after rollover, delayed writes from the previous day cannot overwrite the newer day. The day's totals (UTC day, `paid_requests`, `plan_turns`, `nano_usd`) persist in `$XDG_STATE_HOME/highdive/spend.json`, and a damaged file is an error rather than a reset to zero. A paid request is refused when the day's spend has reached `daily_spend_cap_usd` (integer cents; 0 allows none), or when the model has no price row. Admission checks recorded usage; it does not reserve pending charges. An OpenAI-compatible endpoint (`engine = "compatible"`, for example OpenRouter) has no rows: it is `Billing::Reported`, billed by the `usage.cost` the endpoint streams for each request (credits = USD), and a cap of 0 sends nothing. A request whose endpoint reports no cost (a subscription such as OpenCode Go, free credits such as NVIDIA NIM, a local model) is counted as a turn, like the plan: no list of endpoints says which are free, and the endpoint's own limits apply. Every compatible request carries a random per-conversation `x-opencode-session` id, which OpenCode Go requires. The refusal text says nothing was sent. Reflexes never pass through `Agent`, so they run at the cap. The ChatGPT plan through Codex is `Billing::Plan`: an acknowledged `turn/start` is counted even if the turn is interrupted, no money is counted, and `Codex::plan_usage` reads the plan's usage windows (`account/rateLimits/read`: percent used, window length, reset time) where the app-server reports them.
 
 ### Key-based engines
 

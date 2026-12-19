@@ -221,3 +221,26 @@ fn files_that_can_run_code_are_programs() {
     assert!(matches!(file("/bin/sh"), Ok(Open::Program(_))));
     fs::remove_dir_all(&tmp).unwrap();
 }
+
+#[test]
+fn a_local_hidden_entry_does_not_reveal_the_system_copy() {
+    let local = tempfile::tempdir().unwrap();
+    let system = tempfile::tempdir().unwrap();
+    let app = "[Desktop Entry]\nType=Application\nName=Notes\nExec=notes\n";
+    fs::write(system.path().join("notes.desktop"), app).unwrap();
+    let dirs = [local.path().to_owned(), system.path().to_owned()];
+    let duplicate = local.path().join("notes.desktop");
+    fs::create_dir(&duplicate).unwrap();
+    assert_eq!(
+        find(&scan(&dirs), "notes").unwrap().path,
+        system.path().join("notes.desktop")
+    );
+    fs::remove_dir(&duplicate).unwrap();
+    for hidden in [
+        "[Desktop Entry]\nHidden=true\n".to_owned(),
+        format!("{app}NoDisplay=true\n"),
+    ] {
+        fs::write(local.path().join("notes.desktop"), hidden).unwrap();
+        assert!(find(&scan(&dirs), "notes").is_err());
+    }
+}

@@ -111,8 +111,9 @@ fn launch() -> std::io::Result<()> {
 }
 
 fn main() -> ExitCode {
+    let args: Vec<_> = env::args_os().skip(1).collect();
     #[cfg(target_os = "linux")]
-    if env::args_os().len() == 1 {
+    if args.is_empty() {
         return match launch() {
             Ok(()) => ExitCode::SUCCESS,
             Err(err) => {
@@ -121,12 +122,12 @@ fn main() -> ExitCode {
             }
         };
     }
-    if env::args_os().skip(1).eq(["--version"]) {
+    if args.as_slice() == ["--version"] {
         println!("highdive {}", env!("CARGO_PKG_VERSION"));
         return ExitCode::SUCCESS;
     }
     #[cfg(target_os = "linux")]
-    if env::args_os().skip(1).eq(["daemon"]) {
+    if args.as_slice() == ["daemon"] {
         if let Err(err) = highdive_core::run_with_speech(
             highdive_agent::live::live(),
             highdive_voice::speech::reply,
@@ -139,7 +140,7 @@ fn main() -> ExitCode {
     // For a desktop shortcut: the stop hotkey, or the start shortcut pressed again while the agent
     // acts (`highdive stop || <start listening>`). Exit 0: a task was stopped; 1: none was running.
     #[cfg(target_os = "linux")]
-    if env::args_os().skip(1).eq(["stop"]) {
+    if args.as_slice() == ["stop"] {
         return match highdive_core::stop() {
             Ok(true) => {
                 println!("stopped");
@@ -157,15 +158,15 @@ fn main() -> ExitCode {
     }
     // Opens the settings page on the running bar, for a launcher or a shell.
     #[cfg(target_os = "linux")]
-    if env::args_os().skip(1).eq(["settings"]) {
+    if args.as_slice() == ["settings"] {
         return open(highdive_core::Page::Settings);
     }
     #[cfg(target_os = "linux")]
-    if env::args_os().skip(1).eq(["type"]) {
+    if args.as_slice() == ["type"] {
         return open(highdive_core::Page::Text);
     }
     #[cfg(target_os = "linux")]
-    if env::args_os().skip(1).eq(["doctor"]) {
+    if args.as_slice() == ["doctor"] {
         return if highdive_core::doctor() & highdive_desktop::doctor::check() {
             ExitCode::SUCCESS
         } else {
@@ -174,7 +175,7 @@ fn main() -> ExitCode {
     }
     #[cfg(target_os = "linux")]
     for (direction, scroll) in [("down", Scroll::Down), ("up", Scroll::Up)] {
-        if env::args_os().skip(1).eq(["debug", "scroll", direction]) {
+        if args.as_slice() == ["debug", "scroll", direction] {
             if let Err(err) = debug_scroll(scroll) {
                 eprintln!("highdive: scroll: {err}");
                 return ExitCode::FAILURE;
@@ -183,13 +184,12 @@ fn main() -> ExitCode {
         }
     }
     #[cfg(target_os = "linux")]
-    if let [cmd, tasks, rest @ ..] = env::args().skip(1).collect::<Vec<_>>().as_slice()
+    if let [cmd, tasks, rest @ ..] = args.as_slice()
         && cmd == "bench"
         && tasks == "--tasks"
     {
         return tasks::run_tasks(rest);
     }
-    let args: Vec<_> = env::args_os().skip(1).collect();
     #[cfg(target_os = "linux")]
     if let [cmd, words @ ..] = args.as_slice()
         && cmd == "ask"

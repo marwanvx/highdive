@@ -68,10 +68,13 @@ impl Text {
     }
 }
 
-struct Component(Extents);
+struct Component(Extents, Duration);
 #[interface(name = "org.a11y.atspi.Component")]
 impl Component {
-    fn get_extents(&self, coordinates: u32) -> Extents {
+    async fn get_extents(&self, coordinates: u32) -> Extents {
+        if !self.1.is_zero() {
+            tokio::time::sleep(self.1).await;
+        }
         assert_eq!(
             coordinates, WINDOW_COORDS,
             "positions must be window-relative"
@@ -113,12 +116,20 @@ async fn bus(
     nodes: &[(&'static str, Node)],
     collection: Option<Vec<(&'static str, &'static str)>>,
 ) -> Connection {
+    bus_with_bounds_delay(nodes, collection, Duration::ZERO).await
+}
+
+async fn bus_with_bounds_delay(
+    nodes: &[(&'static str, Node)],
+    collection: Option<Vec<(&'static str, &'static str)>>,
+    bounds_delay: Duration,
+) -> Connection {
     let (a, b) = UnixStream::pair().unwrap();
     let mut server = Builder::unix_stream(a).p2p().server(zbus::Guid::generate());
     for (path, n) in nodes {
         server = server
             .serve_at(*path, Accessible(n.clone()))
-            .serve_at(*path, Component(n.extents));
+            .serve_at(*path, Component(n.extents, bounds_delay));
         if let Some(text) = n.text {
             server = server.serve_at(*path, Text(text));
         }
@@ -217,6 +228,24 @@ async fn toolkits_without_collection_are_walked_and_hidden_subtrees_pruned() {
 }
 
 #[tokio::test]
+async fn waiting_for_window_bounds_consumes_the_walk_budget() {
+    let nodes = [
+        window(&["/save"]),
+        ("/save", node(43, "Save", (1, 1, 5, 5))),
+    ];
+    let bus =
+        bus_with_bounds_delay(&nodes, Some(vec![(APP, "/save")]), Duration::from_secs(2)).await;
+    let (elements, complete) = tokio::time::timeout(
+        Duration::from_secs(1),
+        walk(&bus, APP, "/win", Instant::now() + BUDGET),
+    )
+    .await
+    .expect("a slow bounds reply must not hold the map past the deadline")
+    .unwrap();
+    assert!(elements.is_empty() && !complete);
+}
+
+#[tokio::test]
 async fn an_expired_deadline_returns_what_it_has_and_says_so() {
     let nodes = [
         window(&["/save"]),
@@ -260,6 +289,16 @@ async fn the_window_origin_is_added_exactly_once() {
     // A window whose size the window system does not recognise is not positioned by guesswork.
     let wins = [win(APP, (800, 600), (0, 0), true)];
     assert!(map(&bus, &wins, &top(true)).await.is_err());
+}
+
+#[test]
+fn locate_ignores_an_unavailable_screen_position() {
+    let unknown = win("unknown", (400, 300), (i32::MIN, i32::MIN), false);
+    let placed = win("placed", (400, 300), (100, 50), false);
+    assert_eq!(
+        locate(&[unknown, placed], &top(false)).unwrap().app,
+        "placed"
+    );
 }
 
 #[test]

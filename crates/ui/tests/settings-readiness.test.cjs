@@ -81,3 +81,22 @@ test("changing the Codex executable invalidates the cached list", () => {
     config.codex_path = "/second/codex"
     assert.notEqual(key(), before)
 })
+
+test("replacing a saved key discards the previous account's model list", () => {
+    const handler = settings.match(/onKeyState: (function\(request, provider, saved, why\) \{[\s\S]*?\n        \})/)[1]
+    function settle(keyOp, request = "current", why = "") {
+        const page = {
+            activeKeyRequest: "current", config: { engine: "openai" }, keyOp, keyStateKind: "saved",
+            listedFor: "old-account", visible: true, keySettled() {},
+            activeModelRequest: "old-request", invalidateModels() { this.activeModelRequest = "" },
+            syncModels() { this.atSync = [this.listedFor, this.activeModelRequest] },
+        }
+        Function("page", "return (" + handler + ")")(page)(request, "openai", true, why)
+        return page.atSync
+    }
+    assert.deepEqual(settle("save"), ["", ""])
+    assert.deepEqual(settle("remove"), ["", ""])
+    assert.deepEqual(settle("check"), ["old-account", "old-request"])
+    assert.equal(settle("save", "stale"), undefined)
+    assert.deepEqual(settle("save", "current", "service unavailable"), ["old-account", "old-request"])
+})

@@ -7,7 +7,8 @@
 - [x] 1.2a Classify input risk by what it lands on: reversible while attended, confirm only commits (EN + AR), hand back credential and payment fields, block missing focus and classify keys by available context; fixtures for each class and failure proofs
 - [ ] 1.3 Test hostile page text, accessibility labels, redirects and terminal shortcuts. Assert no unintended input, disclosure or destination change
 - [ ] 1.4 Test stale dialogs and hover, swapped recipients, changed attachments, repeated approval and manual credential/payment handoff
-- [x] 1.5 Show an approval request on the bar (the action and what it lands on) with Allow and Deny and a spoken yes or no in English and Arabic; bound to that one action by id, a late, repeated or other-id answer allows nothing, and no answer in 60 s is a no. Verified in the daemon socket tests, the voice router tests and a click test of the bar under Xvfb
+- [x] 1.5 Show the action and its target on the bar with Allow and Deny. The daemon binds one answer to one prompt id and defaults to no after 60 s. The daemon socket, voice router and Xvfb bar tests cover their individual parts. Users can click a button or type an English or Arabic answer.
+- [ ] 1.5a Complete and verify an end-to-end spoken answer path in push-to-talk mode that preserves the start-shortcut Stop behavior. Today pressing that shortcut while an approval is open stops the task. Hands-free affirmative speech must remain ignored.
 
 - [x] 1.6 Audit every tool and effect, document the policy, test ordinary and dangerous targets in English and Arabic.
 - [x] 1.7 Add dangerous and never settings, test the control under Xvfb and prove announcement, timeline, Stop, handoff, teach-me and shell limits.

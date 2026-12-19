@@ -66,6 +66,10 @@ jobs:
             target
           key: ${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', '**/Cargo.toml', '.github/workflows/ci.yml') }}
 
+      - name: Test Settings readiness
+        if: steps.paths.outputs.docs_only != 'true'
+        run: node --test crates/ui/tests/settings-readiness.test.cjs
+
       - name: Test GNOME extension logic
         if: steps.paths.outputs.docs_only != 'true'
         run: gjs -m gnome-extension/test.js

@@ -1,6 +1,8 @@
 # Engine data and retention
 
-Speech-to-text and reflexes run on the device. Nothing else is shared until the user picks an engine and consents. A remote task can disclose the final request, filtered focused-window images, element metadata, text read from the screen, clipboard text the user allowed and tool results. The wizard must show the selected service, account tier, destination and current terms before consent. Audio leaves the device only in live mode (OpenAI Realtime or Gemini Live with the user's own key), which needs separate opt-in, shows the provider while streaming and counts toward spend.
+Speech-to-text and reflexes run on the device. Nothing else is shared until the user picks an engine and consents. A remote task can disclose the final request, filtered focused-window images, element metadata, text read from the screen, clipboard text the user allowed and tool results. The current routes send text, tool results and still images, not microphone audio. Review the destination in [Settings](WORKFLOW.md#start-with-a-controlled-task) before turning on sharing.
+
+[Live audio is planned, not available](../openspec/ROADMAP.md#later). The proposed OpenAI Realtime and Gemini Live routes require separate consent for microphone streaming, a visible provider indicator and spend accounting. Showing the selected service, account tier, destination and current terms before consent is a requirement for the planned setup wizard.
 
 | Service | What to disclose |
 |---|---|
