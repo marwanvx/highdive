@@ -92,7 +92,7 @@ fn rejects_unknown_model() {
     assert!(english_model("other").is_err());
 }
 
-pub(crate) fn paths(arabic: bool, name: &str) -> Result<(PathBuf, PathBuf, u32)> {
+pub(crate) fn paths(name: &str) -> Result<(PathBuf, PathBuf, u32)> {
     let home = PathBuf::from(env::var_os("HOME").ok_or("missing HOME")?);
     let lib = env::var_os("HIGHDIVE_MOONSHINE_LIB")
         .map(PathBuf::from)
@@ -100,22 +100,15 @@ pub(crate) fn paths(arabic: bool, name: &str) -> Result<(PathBuf, PathBuf, u32)>
             home.join(".local/share/highdive/moonshine/moonshine_voice/libmoonshine.so")
         });
     let models = crate::models::root()?;
-    if arabic {
-        return Ok((
-            lib,
-            models.join("tiny-streaming-ar/quantized_26_08_24"),
-            TINY_STREAMING,
-        ));
-    }
     let arch = english_model(name)?;
     let model = models.join(format!("{name}-streaming-en/quantized_26_11_02"));
     Ok((lib, model, arch))
 }
 
 impl Moonshine {
-    pub fn load(arabic: bool, name: &str) -> Result<Self> {
-        let (lib, model, arch) = paths(arabic, name)?;
-        if !crate::models::moonshine_ready(&model, arabic, name)? {
+    pub fn load(name: &str) -> Result<Self> {
+        let (lib, model, arch) = paths(name)?;
+        if !crate::models::moonshine_ready(&model, name)? {
             return Err(format!("missing or incomplete model {}", model.display()).into());
         }
         let path = CString::new(model.to_str().ok_or("invalid model path")?)?;
@@ -147,15 +140,12 @@ impl Moonshine {
             };
             // The default half-second VAD and update windows outlast our pause.
             // Keep streaming the encoder but decode text only for completed lines.
-            let rate = if arabic { c"13.0" } else { c"6.5" };
-            let terms = crate::keyterms::collect(arabic)?;
-            let boost = if arabic { c"6.0" } else { c"2.0" };
-            let window = if arabic { c"0.20" } else { c"0.10" };
+            let terms = crate::keyterms::collect()?;
             let opts = [
                 [c"keyterms".as_ptr(), terms.as_ptr()],
-                [c"keyterm_boost".as_ptr(), boost.as_ptr()],
-                [c"max_tokens_per_second".as_ptr(), rate.as_ptr()],
-                [c"vad_window_duration".as_ptr(), window.as_ptr()],
+                [c"keyterm_boost".as_ptr(), c"2.0".as_ptr()],
+                [c"max_tokens_per_second".as_ptr(), c"6.5".as_ptr()],
+                [c"vad_window_duration".as_ptr(), c"0.10".as_ptr()],
                 [c"transcription_interval".as_ptr(), c"0.12".as_ptr()],
                 [c"decode_incomplete_lines".as_ptr(), c"false".as_ptr()],
             ];

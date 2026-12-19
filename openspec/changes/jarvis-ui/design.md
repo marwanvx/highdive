@@ -2,17 +2,17 @@
 
 ## Context
 
-Owner decision 2026-12-16: Jarvis-like, not a browser page. Research: Tauri docs warn WebGL lags on WebKitGTK; Electron always-on-top is a no-op on Wayland; Slint RTL unverified. GNOME has no layer-shell.
+Owner decision 2026-12-16: Jarvis-like, not a browser page. Research: Tauri docs warn WebGL lags on WebKitGTK; Electron always-on-top is a no-op on Wayland. GNOME has no layer-shell.
 
 ## Goals / Non-Goals
 
-**Goals:** QML bar/orb/subtitles, target preview, settings, RTL, GNOME extension, reduced-effects fallback.
+**Goals:** QML bar/orb/subtitles, target preview, settings, GNOME extension, reduced-effects fallback.
 **Non-Goals:** mobile companion; themes marketplace.
 
 ## Decisions
 
-- **Qt Quick 6 via CXX-Qt** (KDAB, stable) for all UI; switch to Qt Bridge for Rust when it leaves tech preview. GPU scene graph, ShaderEffect for the orb, mature RTL.
-- **Accessibility first.** Build keyboard-only workflows with visible focus, configurable shortcuts, screen reader labels and announcements, scalable text, high contrast, reduced motion and visual equivalents for every cue. Localize errors and isolate mixed-direction names and URLs in Arabic confirmations. Defer elaborate orb animation until after beta.
+- **Qt Quick 6 via CXX-Qt** (KDAB, stable) for all UI; switch to Qt Bridge for Rust when it leaves tech preview. GPU scene graph, ShaderEffect for the orb.
+- **Accessibility first.** Build keyboard-only workflows with visible focus, configurable shortcuts, screen reader labels and announcements, scalable text, high contrast, reduced motion and visual equivalents for every cue. Write clear English errors and isolate user-provided names and URLs in confirmations so surrounding text cannot change their display order. Defer elaborate orb animation until after beta.
 - **UI supervision.** The separate UI reports liveness and visible sharing state over the control socket. On loss the core pauses input and sharing, invalidates approvals and requires explicit resume. Keep global cancellation independent.
 - **Overlay placement:** LayerShellQt on KDE/wlroots; override-redirect on X11; on GNOME a GJS Shell extension draws the bar and preview from data the core sends over D-Bus, and also serves window geometry for the element map (one extension, two small jobs).
 - **Annotations.** The same overlay that draws the target preview draws `annotate` shapes: the GNOME extension on GNOME, the Qt layer-shell or X11 override-redirect window elsewhere. Input-transparent (empty input region), excluded from capture by the same published rectangles as the bar, positioned from element geometry and cleared when the target window moves or the task ends.

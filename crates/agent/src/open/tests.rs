@@ -42,7 +42,7 @@ fn names_ids_keywords_and_other_languages_find_the_app() {
     assert_eq!(name("  Firefox  ").unwrap(), "Firefox Web Browser");
     assert_eq!(name("browser").unwrap(), "Firefox Web Browser");
     assert_eq!(name("calculator").unwrap(), "Calculator");
-    assert_eq!(name("الآلة الحاسبة").unwrap(), "Calculator");
+    assert_eq!(name("Calculatrice").unwrap(), "Calculator");
     assert_eq!(name("notepad").unwrap(), "Text Editor");
     assert_eq!(
         name("text editor").unwrap(),

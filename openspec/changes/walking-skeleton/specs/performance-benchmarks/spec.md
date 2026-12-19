@@ -18,7 +18,7 @@ A bench command SHALL replay a versioned set of recorded audio clips and screen 
 
 #### Scenario: Run bench
 - **WHEN** the user runs the bench command on the reference machine
-- **THEN** it prints per-stage latency and accuracy for English and Arabic sets with the machine description
+- **THEN** it prints per-stage latency and accuracy for the English speech fixtures with the machine description
 
 ### Requirement: Latency budget guard
 Continuous integration SHALL fail a change that makes the reflex path more than 20% slower than its budget on the replay set.

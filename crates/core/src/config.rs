@@ -11,7 +11,13 @@ use std::{
 #[derive(Debug, PartialEq, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct Config {
-    language: String,
+    /// Older config files had a language selector. Read it without exposing or writing it.
+    #[serde(
+        rename = "language",
+        skip_serializing,
+        deserialize_with = "ignore_language"
+    )]
+    legacy_language: (),
     voice_model: String,
     voice_activation: String,
     spoken_replies: bool,
@@ -44,6 +50,10 @@ pub(crate) struct Config {
     subtitle_color: String,
     subtitle_background: String,
     subtitle_size: u32,
+}
+
+fn ignore_language<'de, D: serde::Deserializer<'de>>(d: D) -> Result<(), D::Error> {
+    String::deserialize(d).map(drop)
 }
 
 /// How long the pointer takes to travel to a target, by setting. Instant jumps.
@@ -91,7 +101,7 @@ pub fn approvals() -> io::Result<Approvals> {
 impl Default for Config {
     fn default() -> Self {
         Self {
-            language: "auto".into(),
+            legacy_language: (),
             voice_model: "medium".into(),
             voice_activation: "hands-free".into(),
             spoken_replies: true,
@@ -137,9 +147,6 @@ impl Config {
 
     fn parse(text: &str) -> io::Result<Self> {
         let config: Self = toml::from_str(text).map_err(io::Error::other)?;
-        if !matches!(config.language.as_str(), "en" | "ar" | "auto") {
-            return Err(io::Error::other("language must be en, ar or auto"));
-        }
         if !matches!(
             config.voice_model.as_str(),
             "tiny" | "small" | "medium" | "whisper"
@@ -469,7 +476,6 @@ pub fn engine_name() -> io::Result<String> {
 
 pub struct VoiceSettings {
     pub spoken_replies: bool,
-    pub language: String,
     pub model: String,
     /// The push-to-talk shortcut; `None` means hands-free.
     pub talk_hotkey: Option<String>,
@@ -481,7 +487,6 @@ pub fn voice_settings() -> io::Result<VoiceSettings> {
     let c = load()?;
     Ok(VoiceSettings {
         spoken_replies: c.spoken_replies,
-        language: c.language,
         model: c.voice_model,
         talk_hotkey: (c.voice_activation == "push-to-talk").then_some(c.talk_hotkey),
         type_hotkey: c.type_hotkey,
@@ -700,7 +705,7 @@ mod tests {
     }
 
     #[test]
-    fn partial_file_preserves_overrides() {
+    fn legacy_language_is_ignored_without_rewriting_or_discarding_other_settings() {
         let home = tempfile::tempdir().unwrap();
         fs::create_dir(home.path().join("highdive")).unwrap();
         let file = home.path().join("highdive/config.toml");
@@ -709,12 +714,18 @@ mod tests {
         assert_eq!(
             load_from(home.path()).unwrap(),
             Config {
-                language: "ar".into(),
                 daily_spend_cap_usd: 25,
                 ..Config::default()
             }
         );
         assert_eq!(fs::read_to_string(file).unwrap(), text);
+        assert!(
+            serde_json::to_value(Config::default())
+                .unwrap()
+                .get("language")
+                .is_none()
+        );
+        assert!(change_settings_in(home.path(), &[("language".into(), "en".into())]).is_err());
     }
 
     #[test]
@@ -802,7 +813,7 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         fs::create_dir(home.path().join("highdive")).unwrap();
         let file = home.path().join("highdive/config.toml");
-        fs::write(&file, "language = 'ar'\ndaily_spend_cap_usd = 25").unwrap();
+        fs::write(&file, "daily_spend_cap_usd = 25").unwrap();
         let yellow = StylePatch {
             color: Some("#ffe14d".into()),
             background: Some("#000000".into()),
@@ -812,12 +823,8 @@ mod tests {
         assert_eq!((style.color.as_str(), style.size), ("#ffe14d", 32));
         let loaded = load_from(home.path()).unwrap();
         assert_eq!(
-            (
-                loaded.language.as_str(),
-                loaded.daily_spend_cap_usd,
-                loaded.subtitles()
-            ),
-            ("ar", 25, style.clone())
+            (loaded.daily_spend_cap_usd, loaded.subtitles()),
+            (25, style.clone())
         );
         // Unreadable, out of bounds or not a colour: an error, and the file is exactly as it was.
         let kept = fs::read_to_string(&file).unwrap();
@@ -856,7 +863,7 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         fs::create_dir(home.path().join("highdive")).unwrap();
         let file = home.path().join("highdive/config.toml");
-        let before = "# my setup\nlanguage = 'ar'   # Arabic, always\n\n[ignored]\n";
+        let before = "# my setup\nvoice_model = 'small'   # my preference\n\n[ignored]\n";
         // A table is not a setting: the file is invalid, so nothing may be written over it.
         fs::write(&file, before).unwrap();
         let blue = StylePatch {
@@ -866,7 +873,7 @@ mod tests {
         assert!(change_subtitle_style_in(home.path(), &blue).is_err());
         assert_eq!(fs::read_to_string(&file).unwrap(), before);
 
-        let before = "# my setup\nlanguage = 'ar'   # Arabic, always\n\nsubtitle_size = 20 # big eyes\n# end\n";
+        let before = "# my setup\nvoice_model = 'small'   # my preference\n\nsubtitle_size = 20 # big eyes\n# end\n";
         fs::write(&file, before).unwrap();
         change_subtitle_style_in(
             home.path(),
@@ -879,7 +886,7 @@ mod tests {
         let after = fs::read_to_string(&file).unwrap();
         for kept in [
             "# my setup\n",
-            "language = 'ar'   # Arabic, always\n\n",
+            "voice_model = 'small'   # my preference\n\n",
             "subtitle_size = 30 # big eyes\n",
             "# end\n",
         ] {
@@ -1004,7 +1011,7 @@ mod tests {
     #[test]
     fn rejects_invalid_settings() {
         for text in [
-            "language='fr'",
+            "language=3",
             "voice_model='large'",
             "voice_activation='always'",
             "talk_hotkey=' '",

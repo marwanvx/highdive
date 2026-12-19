@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Turns what the user says in English or Arabic into text requests for the agent on the user's own computer, quickly enough that reflexes feel instant.
+Turns what the user says in English into text requests for the agent on the user's own computer, quickly enough that reflexes feel instant.
 
 ## ADDED Requirements
 
@@ -13,12 +13,12 @@ Speech SHALL be transcribed on the user's computer; audio SHALL NOT leave the co
 - **WHEN** the user speaks a request with default settings
 - **THEN** no audio is sent over the network
 
-### Requirement: English and Arabic
-The assistant SHALL recognise requests in English and in Arabic, including Egyptian dialect phrases from the reflex list, and SHALL let the user choose English, Arabic or automatic.
+### Requirement: English transcription
+The assistant SHALL transcribe English requests using the selected local speech model without requiring a language setting.
 
-#### Scenario: Arabic command
-- **WHEN** the user says "افتح يوتيوب"
-- **THEN** the request text is "افتح يوتيوب"
+#### Scenario: English command
+- **WHEN** the user says "open YouTube"
+- **THEN** the final transcript contains that request
 
 ### Requirement: Silence is not sent
 The assistant SHALL NOT start a model request or send anything while only silence or background noise is detected.
@@ -49,11 +49,11 @@ First run SHALL recommend a model from paced measurements while allowing any sup
 - **THEN** reported speech-end latency includes at least 336 ms
 
 ### Requirement: Speaker diversity
-Release evaluation SHALL use held-out speakers across English accents, Egyptian, Levantine, Gulf and MSA Arabic and code-switching.
+Release evaluation SHALL use held-out English speakers with varied accents and speech patterns.
 
 #### Scenario: Noisy microphone
 - **WHEN** the set is run with noise, inexpensive and Bluetooth mics
-- **THEN** published results include recognition accuracy and paced p50/p95 by model, language and hardware
+- **THEN** published results include recognition accuracy and paced p50/p95 by model, recording conditions and hardware
 
 ### Requirement: Listening uses no AI usage
 In turn-based mode, listening, voice activity detection and transcription SHALL run locally and SHALL NOT consume any plan, API or spend-cap usage. Only the final text request that reaches an engine does.

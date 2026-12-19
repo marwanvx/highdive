@@ -10,14 +10,14 @@ The owner wants it to feel like Jarvis, not a browser page. The interface is als
 - Add animated voice orb states after beta.
 - An on-screen preview that marks the target before each click, and an annotation overlay the agent draws on (circles, arrows, highlights, short text) without clicking.
 - Subtitles whose colour, background and size the user changes by asking, a text box to type or talk in one session and a visible stop button.
-- A settings app with engine (with speed tier and live mode), keys, language, voice, pointer speed, privacy and spend sections, fully right-to-left in Arabic.
+- A settings app with engine (with speed tier and live mode), keys, voice, pointer speed, privacy and spend sections.
 - A small GNOME Shell extension so the bar and preview float above windows on GNOME.
 - Sound cues for "heard you" and "done".
 
 ## Capabilities
 
 ### New Capabilities
-- `assistant-ui`: the bar, target preview, settings and their behaviour in English and Arabic.
+- `assistant-ui`: the bar, target preview, settings and their behaviour in English.
 
 ### Modified Capabilities
 

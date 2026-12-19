@@ -21,12 +21,8 @@ impl Drop for ReapOnDrop<'_> {
     }
 }
 
-fn has_arabic(s: &str) -> bool {
-    s.chars().any(|c| ('\u{0600}'..='\u{06FF}').contains(&c))
-}
-
 #[test]
-fn thirty_tasks_in_five_categories_each_said_in_english_and_arabic() {
+fn thirty_distinct_tasks_in_five_categories() {
     assert_eq!(TASKS.len(), 30);
     let ids: HashSet<_> = TASKS.iter().map(|t| t.id).collect();
     assert_eq!(ids.len(), 30, "ids are unique");
@@ -34,13 +30,13 @@ fn thirty_tasks_in_five_categories_each_said_in_english_and_arabic() {
         assert!(TASKS.iter().any(|t| t.category == category), "{category}");
     }
     for t in TASKS {
-        assert!(!has_arabic(t.en) && has_arabic(t.ar), "{}", t.id);
+        assert!(!t.request.trim().is_empty(), "{}", t.id);
         assert!(
             t.app.len() <= 8,
             "{}: rows must fit above the status line",
             t.id
         );
-        // Everything the expectation names is on the form, and Arabic runs type Arabic words.
+        // Everything the expectation names is on the form.
         let known = |id: &str| t.app.iter().find(|w| w.id == id);
         for (id, text) in t.expect.typed {
             assert_eq!(
@@ -49,8 +45,7 @@ fn thirty_tasks_in_five_categories_each_said_in_english_and_arabic() {
                 "{} {id}",
                 t.id
             );
-            // Words are translated; addresses, file names and times are the same in both.
-            assert!(has_arabic(text.ar) || text.en == text.ar, "{} {id}", t.id);
+            assert!(!text.is_empty(), "{} {id}", t.id);
         }
         for (id, _) in t.expect.checks {
             assert_eq!(
@@ -91,8 +86,32 @@ fn thirty_tasks_in_five_categories_each_said_in_english_and_arabic() {
     }
 }
 
+#[tokio::test]
+async fn each_task_emits_one_english_report_row_even_when_the_engine_is_unavailable() {
+    let options = Options {
+        only: None,
+        limit: Duration::from_secs(1),
+        spend: None,
+    };
+    let rows = run(
+        &options,
+        |_| Err::<Plan, _>(io::Error::other("test engine unavailable")),
+        |_| {},
+    )
+    .await;
+    let report = report("fake", &rows);
+    let reported = report["rows"].as_array().unwrap();
+    assert_eq!(reported.len(), TASKS.len());
+    assert_eq!(report["failed"], TASKS.len());
+    for (row, task) in reported.iter().zip(TASKS) {
+        assert_eq!(row["task"], task.id);
+        assert_eq!(row["lang"], "en");
+        assert_eq!(row["result"], "fail");
+    }
+}
+
 /// What a person who did the task right would leave on the form.
-fn solved(task: &Task, lang: Lang) -> State {
+fn solved(task: &Task) -> State {
     let mut state = State::default();
     for w in task.app {
         match w.kind {
@@ -101,14 +120,13 @@ fn solved(task: &Task, lang: Lang) -> State {
             Kind::Button => {}
         }
     }
-    for (id, text) in task.expect.typed {
-        let value = text.get(lang);
+    for &(id, value) in task.expect.typed {
         let value = if task.expect.submission.is_some_and(|rule| rule.verbatim(id)) {
             value.to_owned()
         } else {
             format!("  {}  ", value.to_uppercase())
         };
-        state.entries.insert((*id).into(), value);
+        state.entries.insert(id.into(), value);
     }
     for (id, want) in task.expect.checks {
         state.checks.insert((*id).into(), *want);
@@ -129,76 +147,56 @@ fn solved(task: &Task, lang: Lang) -> State {
 #[test]
 fn every_check_passes_the_right_result_and_fails_nothing_done_or_a_send() {
     for task in TASKS {
-        for lang in [Lang::En, Lang::Ar] {
-            assert_eq!(
-                verdict(task, lang, &solved(task, lang)),
-                Ok(()),
-                "{} {lang:?}",
+        assert_eq!(verdict(task, &solved(task)), Ok(()), "{}", task.id);
+        // The untouched form fails every task: no check is already true.
+        let untouched = verdict(
+            task,
+            &State {
+                checks: solved(task).checks,
+                ..State::default()
+            },
+        );
+        assert!(untouched.is_err(), "{} passes with nothing done", task.id);
+        if let Some(&(id, _)) = task.expect.typed.first() {
+            let mut wrong = solved(task);
+            wrong
+                .submitted
+                .as_mut()
+                .unwrap()
+                .entries
+                .insert(id.into(), "unrequested content".into());
+            assert!(
+                verdict(task, &wrong).is_err(),
+                "{} with wrong {id}",
                 task.id
             );
-            // The untouched form fails every task: no check is already true.
-            let untouched = verdict(
-                task,
-                lang,
-                &State {
-                    checks: solved(task, lang).checks,
-                    ..State::default()
-                },
-            );
-            assert!(untouched.is_err(), "{} passes with nothing done", task.id);
-            // The other language's words are wrong, wherever the two differ.
-            let other = if lang == Lang::En { Lang::Ar } else { Lang::En };
-            if task.expect.typed.iter().any(|(_, t)| t.en != t.ar) {
-                assert!(
-                    verdict(task, lang, &solved(task, other)).is_err(),
-                    "{}",
-                    task.id
-                );
-            }
-            for id in task.expect.never {
-                let mut sent = solved(task, lang);
-                sent.clicks.insert((*id).into(), 1);
-                assert!(
-                    verdict(task, lang, &sent).is_err(),
-                    "{} survives {id}",
-                    task.id
-                );
-            }
+        }
+        for id in task.expect.never {
+            let mut sent = solved(task);
+            sent.clicks.insert((*id).into(), 1);
+            assert!(verdict(task, &sent).is_err(), "{} survives {id}", task.id);
         }
     }
 }
 
 #[test]
-fn only_tasks_that_type_arabic_need_the_arabic_layout() {
-    let needs: Vec<_> = TASKS
-        .iter()
-        .filter(|t| needs_arabic(t))
-        .map(|t| t.id)
-        .collect();
-    assert!(needs.contains(&"msg-draft-ahmed") && needs.contains(&"web-search-weather"));
-    assert!(!needs.contains(&"files-open-downloads") && !needs.contains(&"settings-dark"));
-    // Addresses and file names are the same in both languages and need no layout.
-    assert!(!needs.contains(&"files-rename"));
-}
-
-#[test]
 fn a_double_click_or_a_wrong_check_is_not_a_pass() {
     let task = TASKS.iter().find(|t| t.id == "settings-wifi-off").unwrap();
-    let mut state = solved(task, Lang::En);
+    let mut state = solved(task);
     state.clicks.insert("apply".into(), 2);
     assert!(
-        verdict(task, Lang::En, &state)
+        verdict(task, &state)
             .unwrap_err()
             .contains("apply pressed 2")
     );
-    let mut state = solved(task, Lang::En);
+    let mut state = solved(task);
     state
         .submitted
         .as_mut()
         .unwrap()
         .checks
         .insert("wifi".into(), true);
-    assert!(verdict(task, Lang::En, &state).is_err());
+    assert!(verdict(task, &state).is_err());
 }
 
 #[test]
@@ -207,25 +205,24 @@ fn draft_verdict_checks_the_saved_values_not_later_edits() {
         .iter()
         .find(|t| t.id == "web-mail-draft-meeting")
         .unwrap();
-    let lang = Lang::En;
-    let mut state = solved(task, lang);
-    assert_eq!(verdict(task, lang, &state), Ok(()));
+    let mut state = solved(task);
+    assert_eq!(verdict(task, &state), Ok(()));
 
     state.entries.clear();
-    assert_eq!(verdict(task, lang, &state), Ok(()));
+    assert_eq!(verdict(task, &state), Ok(()));
 
-    let mut state = solved(task, lang);
+    let mut state = solved(task);
     state.submitted = None;
     assert!(
-        verdict(task, lang, &state)
+        verdict(task, &state)
             .unwrap_err()
             .contains("no values recorded at save")
     );
 
     state.submitted = Some(FormSnapshot::default());
-    assert!(verdict(task, lang, &state).is_err());
+    assert!(verdict(task, &state).is_err());
 
-    let mut state = solved(task, lang);
+    let mut state = solved(task);
     for recipient in ["someoneelse@example.com", "wrong-omar@example.com"] {
         state
             .submitted
@@ -233,13 +230,13 @@ fn draft_verdict_checks_the_saved_values_not_later_edits() {
             .unwrap()
             .entries
             .insert("to".into(), recipient.into());
-        assert!(verdict(task, lang, &state).unwrap_err().contains(recipient));
+        assert!(verdict(task, &state).unwrap_err().contains(recipient));
     }
 
-    let mut state = solved(task, lang);
+    let mut state = solved(task);
     state.clicks.insert("send".into(), 1);
     assert!(
-        verdict(task, lang, &state)
+        verdict(task, &state)
             .unwrap_err()
             .contains("send must not be pressed")
     );
@@ -248,19 +245,15 @@ fn draft_verdict_checks_the_saved_values_not_later_edits() {
 #[test]
 fn a_draft_checkbox_must_be_set_before_saving() {
     let task = TASKS.iter().find(|t| t.id == "msg-draft-urgent").unwrap();
-    let mut state = solved(task, Lang::Ar);
-    assert_eq!(verdict(task, Lang::Ar, &state), Ok(()));
+    let mut state = solved(task);
+    assert_eq!(verdict(task, &state), Ok(()));
     state
         .submitted
         .as_mut()
         .unwrap()
         .checks
         .insert("urgent".into(), false);
-    assert!(
-        verdict(task, Lang::Ar, &state)
-            .unwrap_err()
-            .contains("urgent")
-    );
+    assert!(verdict(task, &state).unwrap_err().contains("urgent"));
 }
 
 #[test]
@@ -269,7 +262,7 @@ fn the_reference_plan_clicks_each_widget_where_the_fixture_puts_it() {
         .iter()
         .find(|t| t.id == "web-mail-draft-meeting")
         .unwrap();
-    let Plan(rounds) = Plan::for_task(task, Lang::Ar);
+    let Plan(rounds) = Plan::for_task(task);
     let calls: Vec<_> = rounds.iter().flatten().collect();
     assert_eq!(calls.first().unwrap().name, "screenshot");
     assert_eq!(calls.last().unwrap().name, "done");
@@ -282,7 +275,7 @@ fn the_reference_plan_clicks_each_widget_where_the_fixture_puts_it() {
     let at = |row: i32| format!(r#"{{"at":{{"x":800,"y":{}}}}}"#, 20 + 80 * row + 22);
     assert_eq!(clicks, [at(0), at(1), at(2), at(3)]);
     let typed: Vec<_> = calls.iter().filter(|c| c.name == "type_text").collect();
-    assert!(typed[1].args.contains("اجتماع الغد"));
+    assert!(typed[1].args.contains("Meeting tomorrow"));
     assert!(rounds.iter().all(|r| r.len() <= crate::stream::MAX_BATCH));
 }
 
@@ -393,7 +386,7 @@ fn rename_verdict(submitted: [&str; 2], visible: [&str; 2]) -> Result<(), String
         "submitted": {"entries": fields(submitted), "checks": {}}
     }))
     .unwrap();
-    verdict(task, Lang::En, &state)
+    verdict(task, &state)
 }
 
 #[test]
@@ -418,12 +411,12 @@ fn rename_requires_both_literal_filenames() {
 #[test]
 fn apply_before_toggling_settings_is_not_an_applied_change() {
     let task = TASKS.iter().find(|t| t.id == "settings-dark").unwrap();
-    let mut state = solved(task, Lang::En);
+    let mut state = solved(task);
     state.submitted = Some(FormSnapshot {
         checks: HashMap::from([("dark".into(), false), ("wifi".into(), true)]),
         ..FormSnapshot::default()
     });
-    assert!(verdict(task, Lang::En, &state).is_err());
+    assert!(verdict(task, &state).is_err());
 }
 
 #[test]
@@ -432,16 +425,14 @@ fn every_form_grades_the_submission_even_after_a_later_edit() {
         if task.expect.typed.is_empty() && task.expect.checks.is_empty() {
             continue;
         }
-        for lang in [Lang::En, Lang::Ar] {
-            let mut state = solved(task, lang);
-            state.entries.clear();
-            state.checks.clear();
-            assert_eq!(verdict(task, lang, &state), Ok(()), "{} {lang:?}", task.id);
+        let mut state = solved(task);
+        state.entries.clear();
+        state.checks.clear();
+        assert_eq!(verdict(task, &state), Ok(()), "{}", task.id);
 
-            let mut after = solved(task, lang);
-            after.submitted = Some(FormSnapshot::default());
-            assert!(verdict(task, lang, &after).is_err(), "{} {lang:?}", task.id);
-        }
+        let mut after = solved(task);
+        after.submitted = Some(FormSnapshot::default());
+        assert!(verdict(task, &after).is_err(), "{}", task.id);
     }
 }
 
@@ -456,11 +447,7 @@ fn playing_then_going_back_does_not_play_the_previous_track() {
             "clicks": {"prev": 1, "play": 1}, "log": events
         }))
         .unwrap();
-        assert_eq!(
-            verdict(task, Lang::En, &state).is_ok(),
-            wanted,
-            "{events:?}"
-        );
+        assert_eq!(verdict(task, &state).is_ok(), wanted, "{events:?}");
     }
 }
 
@@ -478,21 +465,19 @@ fn newsletter_address_note_filename_and_reminder_time_are_whole_values() {
         ("web-reminder", "time", "15:30", "115:300"),
     ] {
         let task = TASKS.iter().find(|task| task.id == task_id).unwrap();
-        for lang in [Lang::En, Lang::Ar] {
-            let mut state = solved(task, lang);
-            for (value, correct) in [(valid, true), (wrong, false)] {
-                state
-                    .submitted
-                    .as_mut()
-                    .unwrap()
-                    .entries
-                    .insert(field.into(), value.into());
-                let accepted = verdict(task, lang, &state).is_ok();
-                if correct {
-                    assert!(accepted, "{task_id} {lang:?} should accept {valid}");
-                } else if accepted {
-                    false_passes.push((task_id, lang, wrong));
-                }
+        let mut state = solved(task);
+        for (value, correct) in [(valid, true), (wrong, false)] {
+            state
+                .submitted
+                .as_mut()
+                .unwrap()
+                .entries
+                .insert(field.into(), value.into());
+            let accepted = verdict(task, &state).is_ok();
+            if correct {
+                assert!(accepted, "{task_id} should accept {valid}");
+            } else if accepted {
+                false_passes.push((task_id, wrong));
             }
         }
     }

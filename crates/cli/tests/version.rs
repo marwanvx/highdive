@@ -40,7 +40,25 @@ fn task_options_preserve_native_paths_but_reject_invalid_text() {
     assert!(paths.status.success(), "{:?}", paths.stderr);
     assert!(!paths.stdout.is_empty());
 
-    let text = list("--lang");
+    let text = list("--only");
     assert_eq!(text.status.code(), Some(2));
-    assert!(String::from_utf8_lossy(&text.stderr).contains("--lang needs UTF-8 text"));
+    assert!(String::from_utf8_lossy(&text.stderr).contains("--only needs UTF-8 text"));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn task_list_is_english_without_a_language_selector() {
+    let cli = env!("CARGO_BIN_EXE_highdive");
+    let query = ["bench", "--tasks", "--list", "--only", "web-mail-draft"];
+    let result = Command::new(cli).args(query).output().unwrap();
+    assert!(result.status.success(), "{:?}", result.stderr);
+    let text = String::from_utf8(result.stdout).unwrap();
+    assert!(text.lines().any(|line| line.starts_with("web-mail-draft")));
+    let unsupported = Command::new(cli)
+        .args(query)
+        .args(["--lang", "both"])
+        .output()
+        .unwrap();
+    assert_eq!(unsupported.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&unsupported.stderr).contains("unknown option"));
 }

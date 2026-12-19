@@ -18,13 +18,10 @@ fn recognizer() -> highdive_voice::Result<(highdive_voice::Recognizer, Option<St
     #[cfg(target_os = "linux")]
     let settings = highdive_core::voice_settings()?;
     #[cfg(target_os = "linux")]
-    let (language, model, hotkey) = (settings.language, settings.model, settings.talk_hotkey);
+    let (model, hotkey) = (settings.model, settings.talk_hotkey);
     #[cfg(not(target_os = "linux"))]
-    let (language, model, hotkey) = (String::from("en"), String::from("medium"), None);
-    Ok((
-        highdive_voice::Recognizer::configured(&language, &model)?,
-        hotkey,
-    ))
+    let (model, hotkey) = (String::from("medium"), None);
+    Ok((highdive_voice::Recognizer::configured(&model)?, hotkey))
 }
 
 /// Bind the push-to-talk key. The desktop may refuse it, so fail before listening.
@@ -300,7 +297,7 @@ fn main() -> ExitCode {
                 ""
             };
             eprintln!(
-                "Usage: highdive --version | bench [replay] | setup ocr download | setup voice [download tiny|medium|ar|tts] | {linux}debug transcribe <wav> | debug listen"
+                "Usage: highdive --version | bench [replay] | setup ocr download | setup voice [download tiny|medium|tts] | {linux}debug transcribe <wav> | debug listen"
             );
             return ExitCode::from(2);
         }

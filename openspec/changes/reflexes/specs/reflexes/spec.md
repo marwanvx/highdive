@@ -2,7 +2,7 @@
 
 ## Purpose
 
-A few fixed controls work instantly and offline in English and Arabic without asking the agent.
+A few fixed controls work instantly and offline in English without asking the agent.
 
 ## ADDED Requirements
 
@@ -14,10 +14,10 @@ An authorized request that exactly matches a reflex SHALL execute without a remo
 - **THEN** the focused window scrolls down and no model request is made
 
 ### Requirement: Fixed reflex list
-The reflex set SHALL be limited to stop, cancel, pause and optionally scroll up/down, volume up/down/mute and play/pause, each in English and Arabic including common Egyptian variants.
+The reflex set SHALL be limited to stop, cancel, pause and optionally scroll up/down, volume up/down/mute and play/pause, using complete English commands.
 
-#### Scenario: Arabic volume
-- **WHEN** the final transcript is "علي الصوت" and volume reflexes are enabled
+#### Scenario: Volume up
+- **WHEN** the final transcript is "turn the volume up" and volume reflexes are enabled
 - **THEN** the system volume increases by one step
 
 #### Scenario: Not a reflex

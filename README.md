@@ -1,7 +1,7 @@
 
 # highdive
 
-highdive is an AI agent with powerful, safe tools to control your computer. Say what you want in English or Arabic (hands-free or push-to-talk, local speech-to-text) and the agent looks at the focused window and does it with the real mouse and keyboard: click, type, scroll, open apps, URLs, files and folders, switch windows, read text, set volume. The model is the brain for every request; highdive supplies the tools and runs each action through one safety policy with verification and explicit Stop controls.
+highdive is an AI agent with powerful, safe tools to control your computer. Say what you want in English (hands-free or push-to-talk, local speech-to-text) and the agent looks at the focused window and does it with the real mouse and keyboard: click, type, scroll, open apps, URLs, files and folders, switch windows, read text, set volume. The model is the brain for every request; highdive supplies the tools and runs each action through one safety policy with verification and explicit Stop controls.
 
 ## Run the desktop app
 

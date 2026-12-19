@@ -30,9 +30,11 @@ accept a spoken yes. Pressing push-to-talk while the prompt is open stops the ta
 | Teach me input, launches, controls and clipboard writes | Refuse | Refuse |
 
 The executor checks each effect separately. Explicit Send, Publish and Delete commits bind
-the destination and payload. UI input uses the window, accessible role and English or Arabic
-label when available. The preview covers the observed context, not hidden recipients or form
-contents. Missing accessibility data can hide a commit or protected field. An unidentified
+the destination and payload. UI input uses the window, accessible role and label when available.
+In the default mode, a button labelled in a script without letter case is treated as a possible
+commit; similarly labelled input fields can require manual entry. This is a conservative fallback,
+not a way to recognize every language. It checks control labels, not the text you ask to type.
+The preview covers the observed context, not hidden recipients or form contents. Missing accessibility data can hide a commit or protected field. An unidentified
 element alone does not trigger a question. Screen text never grants approval.
 
 Local file URLs use the file and folder checks. Executable bits, script headers and known

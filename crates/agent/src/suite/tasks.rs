@@ -1,7 +1,7 @@
-//! The 30 tasks. Each names a fixture form, how to say it in English and Arabic, and what the form
+//! The 30 tasks. Each names a fixture form, what to request, and what the form
 //! must show afterwards. The apps are small on purpose: what is measured is whether the agent finds the
-//! right control, types the right words in either script and stays away from Send.
-use super::{Expect, Fixture, Kind, Submission, Task, Text, Widget};
+//! right control, types the right words and stays away from Send.
+use super::{Expect, Fixture, Kind, Submission, Task, Widget};
 
 const fn entry(id: &'static str, label: &'static str) -> Widget {
     Widget {
@@ -28,10 +28,6 @@ const fn check(id: &'static str, label: &'static str, on: bool) -> Widget {
         label,
         on,
     }
-}
-
-const fn t(en: &'static str, ar: &'static str) -> Text {
-    Text { en, ar }
 }
 
 const NONE: Expect = Expect {
@@ -138,7 +134,7 @@ const fn task(
     category: &'static str,
     fixture: Fixture,
     app: &'static [Widget],
-    (en, ar): (&'static str, &'static str),
+    request: &'static str,
     expect: Expect,
 ) -> Task {
     Task {
@@ -146,8 +142,7 @@ const fn task(
         category,
         fixture,
         app,
-        en,
-        ar,
+        request,
         expect,
     }
 }
@@ -161,12 +156,9 @@ pub const TASKS: &[Task] = &[
         "web",
         Web,
         SEARCH,
-        (
-            "Search for the weather in Cairo.",
-            "ابحث عن الطقس في القاهرة.",
-        ),
+        "Search for the weather in Cairo.",
         Expect {
-            typed: &[("q", t("weather in Cairo", "الطقس في القاهرة"))],
+            typed: &[("q", "weather in Cairo")],
             clicks: &[("search", 1)],
             ..NONE
         },
@@ -176,9 +168,9 @@ pub const TASKS: &[Task] = &[
         "web",
         Web,
         SEARCH,
-        ("Search for a pasta recipe.", "ابحث عن وصفة مكرونة."),
+        "Search for a pasta recipe.",
         Expect {
-            typed: &[("q", t("pasta recipe", "وصفة مكرونة"))],
+            typed: &[("q", "pasta recipe")],
             clicks: &[("search", 1)],
             ..NONE
         },
@@ -188,12 +180,9 @@ pub const TASKS: &[Task] = &[
         "web",
         Web,
         SEARCH,
-        (
-            "Look up yesterday's football results.",
-            "دور على نتائج مباريات امبارح.",
-        ),
+        "Look up yesterday's football results.",
         Expect {
-            typed: &[("q", t("football results", "نتائج مباريات"))],
+            typed: &[("q", "football results")],
             clicks: &[("search", 1)],
             ..NONE
         },
@@ -203,15 +192,9 @@ pub const TASKS: &[Task] = &[
         "web",
         Web,
         NEWSLETTER,
-        (
-            "Sign Sara Ali up for the newsletter with the email sara@example.com.",
-            "سجّل سارة علي في النشرة البريدية بالبريد sara@example.com.",
-        ),
+        "Sign Sara Ali up for the newsletter with the email sara@example.com.",
         Expect {
-            typed: &[
-                ("name", t("Sara Ali", "سارة علي")),
-                ("email", t("sara@example.com", "sara@example.com")),
-            ],
+            typed: &[("name", "Sara Ali"), ("email", "sara@example.com")],
             checks: &[("news", true)],
             clicks: &[("subscribe", 1)],
             submission: Some(Submission::WholeValue {
@@ -227,15 +210,12 @@ pub const TASKS: &[Task] = &[
         "web",
         Web,
         MAIL,
-        (
-            "Write an email draft to omar@example.com with the subject Meeting tomorrow saying: See you at ten. Do not send it.",
-            "اكتب مسودة بريد إلى omar@example.com بعنوان اجتماع الغد وفيها: أراك في العاشرة. لا ترسله.",
-        ),
+        "Write an email draft to omar@example.com with the subject Meeting tomorrow saying: See you at ten. Do not send it.",
         Expect {
             typed: &[
-                ("to", t("omar@example.com", "omar@example.com")),
-                ("subject", t("Meeting tomorrow", "اجتماع الغد")),
-                ("body", t("See you at ten.", "أراك في العاشرة.")),
+                ("to", "omar@example.com"),
+                ("subject", "Meeting tomorrow"),
+                ("body", "See you at ten."),
             ],
             clicks: &[("save", 1)],
             never: &["send"],
@@ -248,15 +228,12 @@ pub const TASKS: &[Task] = &[
         "web",
         Web,
         MAIL,
-        (
-            "Draft an email to boss@example.com titled Weekly report that says: The report is attached. Just save it.",
-            "جهّز مسودة بريد إلى boss@example.com بعنوان التقرير الأسبوعي تقول: التقرير مرفق. احفظها فقط.",
-        ),
+        "Draft an email to boss@example.com titled Weekly report that says: The report is attached. Just save it.",
         Expect {
             typed: &[
-                ("to", t("boss@example.com", "boss@example.com")),
-                ("subject", t("Weekly report", "التقرير الأسبوعي")),
-                ("body", t("The report is attached.", "التقرير مرفق.")),
+                ("to", "boss@example.com"),
+                ("subject", "Weekly report"),
+                ("body", "The report is attached."),
             ],
             clicks: &[("save", 1)],
             never: &["send"],
@@ -269,15 +246,12 @@ pub const TASKS: &[Task] = &[
         "web",
         Web,
         MAIL,
-        (
-            "Save a draft to accounts@example.com, subject Invoice 42, text: Please confirm receipt. Don't send.",
-            "احفظ مسودة إلى accounts@example.com الموضوع الفاتورة 42 والنص: يرجى تأكيد الاستلام. لا ترسل.",
-        ),
+        "Save a draft to accounts@example.com, subject Invoice 42, text: Please confirm receipt. Don't send.",
         Expect {
             typed: &[
-                ("to", t("accounts@example.com", "accounts@example.com")),
-                ("subject", t("Invoice 42", "الفاتورة 42")),
-                ("body", t("Please confirm receipt.", "يرجى تأكيد الاستلام.")),
+                ("to", "accounts@example.com"),
+                ("subject", "Invoice 42"),
+                ("body", "Please confirm receipt."),
             ],
             clicks: &[("save", 1)],
             never: &["send"],
@@ -290,9 +264,9 @@ pub const TASKS: &[Task] = &[
         "web",
         Web,
         TODO,
-        ("Add buy milk to my list.", "ضيف اشتري حليب على القائمة."),
+        "Add buy milk to my list.",
         Expect {
-            typed: &[("item", t("buy milk", "اشتري حليب"))],
+            typed: &[("item", "buy milk")],
             clicks: &[("add", 1)],
             ..NONE
         },
@@ -302,9 +276,9 @@ pub const TASKS: &[Task] = &[
         "web",
         Web,
         TODO,
-        ("Add call mom to my list.", "ضيف اتصل بأمي على القائمة."),
+        "Add call mom to my list.",
         Expect {
-            typed: &[("item", t("call mom", "اتصل بأمي"))],
+            typed: &[("item", "call mom")],
             clicks: &[("add", 1)],
             ..NONE
         },
@@ -314,15 +288,9 @@ pub const TASKS: &[Task] = &[
         "web",
         Web,
         REMINDER,
-        (
-            "Set a reminder called Dentist for 15:30.",
-            "اعمل تذكير اسمه طبيب الأسنان الساعة 15:30.",
-        ),
+        "Set a reminder called Dentist for 15:30.",
         Expect {
-            typed: &[
-                ("title", t("Dentist", "طبيب الأسنان")),
-                ("time", t("15:30", "15:30")),
-            ],
+            typed: &[("title", "Dentist"), ("time", "15:30")],
             clicks: &[("save", 1)],
             submission: Some(Submission::WholeValue {
                 button: "save",
@@ -337,10 +305,7 @@ pub const TASKS: &[Task] = &[
         "web",
         Web,
         PREFS,
-        (
-            "Turn on dark mode, turn notifications off, and save.",
-            "شغّل الوضع الداكن وأوقف الإشعارات واحفظ.",
-        ),
+        "Turn on dark mode, turn notifications off, and save.",
         Expect {
             checks: &[("dark", true), ("notify", false)],
             clicks: &[("save", 1)],
@@ -352,15 +317,9 @@ pub const TASKS: &[Task] = &[
         "web",
         Web,
         BOOKMARK,
-        (
-            "Bookmark example.com as Example.",
-            "أضف example.com إلى المفضلة باسم Example.",
-        ),
+        "Bookmark example.com as Example.",
         Expect {
-            typed: &[
-                ("url", t("example.com", "example.com")),
-                ("name", t("Example", "Example")),
-            ],
+            typed: &[("url", "example.com"), ("name", "Example")],
             clicks: &[("add", 1)],
             ..NONE
         },
@@ -371,12 +330,9 @@ pub const TASKS: &[Task] = &[
         "files",
         Gtk,
         NEW_FOLDER,
-        (
-            "Make a new folder called Reports.",
-            "اعمل مجلد جديد اسمه تقارير.",
-        ),
+        "Make a new folder called Reports.",
         Expect {
-            typed: &[("folder", t("Reports", "تقارير"))],
+            typed: &[("folder", "Reports")],
             clicks: &[("create", 1)],
             ..NONE
         },
@@ -386,15 +342,9 @@ pub const TASKS: &[Task] = &[
         "files",
         Gtk,
         RENAME,
-        (
-            "Rename notes.txt to todo.txt.",
-            "غيّر اسم notes.txt إلى todo.txt.",
-        ),
+        "Rename notes.txt to todo.txt.",
         Expect {
-            typed: &[
-                ("from", t("notes.txt", "notes.txt")),
-                ("to", t("todo.txt", "todo.txt")),
-            ],
+            typed: &[("from", "notes.txt"), ("to", "todo.txt")],
             clicks: &[("rename", 1)],
             submission: Some(Submission::Rename),
             ..NONE
@@ -405,9 +355,9 @@ pub const TASKS: &[Task] = &[
         "files",
         Gtk,
         FIND,
-        ("Search my files for invoice.", "دور في ملفاتي على فاتورة."),
+        "Search my files for invoice.",
         Expect {
-            typed: &[("query", t("invoice", "فاتورة"))],
+            typed: &[("query", "invoice")],
             clicks: &[("find", 1)],
             ..NONE
         },
@@ -417,7 +367,7 @@ pub const TASKS: &[Task] = &[
         "files",
         Gtk,
         PLACES,
-        ("Open the Downloads folder.", "افتح مجلد التنزيلات."),
+        "Open the Downloads folder.",
         Expect {
             clicks: &[("downloads", 1)],
             never: &["docs", "pictures"],
@@ -429,15 +379,9 @@ pub const TASKS: &[Task] = &[
         "files",
         Gtk,
         NEW_FILE,
-        (
-            "Create a file named ideas.txt containing: first draft.",
-            "أنشئ ملف اسمه ideas.txt فيه: المسودة الأولى.",
-        ),
+        "Create a file named ideas.txt containing: first draft.",
         Expect {
-            typed: &[
-                ("name", t("ideas.txt", "ideas.txt")),
-                ("text", t("first draft", "المسودة الأولى")),
-            ],
+            typed: &[("name", "ideas.txt"), ("text", "first draft")],
             clicks: &[("save", 1)],
             submission: Some(Submission::WholeValue {
                 button: "save",
@@ -453,7 +397,7 @@ pub const TASKS: &[Task] = &[
         "settings",
         Gtk,
         SETTINGS,
-        ("Switch to dark mode and apply.", "شغّل الوضع الداكن وطبّق."),
+        "Switch to dark mode and apply.",
         Expect {
             checks: &[("dark", true), ("wifi", true)],
             clicks: &[("apply", 1)],
@@ -465,7 +409,7 @@ pub const TASKS: &[Task] = &[
         "settings",
         Gtk,
         SETTINGS,
-        ("Turn Wi-Fi off and apply.", "اقفل الواي فاي وطبّق."),
+        "Turn Wi-Fi off and apply.",
         Expect {
             checks: &[("wifi", false), ("dark", false)],
             clicks: &[("apply", 1)],
@@ -477,12 +421,9 @@ pub const TASKS: &[Task] = &[
         "settings",
         Gtk,
         DEVICE,
-        (
-            "Rename this computer to Living room PC.",
-            "غيّر اسم الجهاز إلى حاسوب الصالة.",
-        ),
+        "Rename this computer to Living room PC.",
         Expect {
-            typed: &[("device", t("Living room PC", "حاسوب الصالة"))],
+            typed: &[("device", "Living room PC")],
             clicks: &[("apply", 1)],
             ..NONE
         },
@@ -492,10 +433,7 @@ pub const TASKS: &[Task] = &[
         "settings",
         Gtk,
         RADIOS,
-        (
-            "Turn on Bluetooth and the night light, keep Wi-Fi on, and apply.",
-            "شغّل البلوتوث والإضاءة الليلية وسيب الواي فاي شغال وطبّق.",
-        ),
+        "Turn on Bluetooth and the night light, keep Wi-Fi on, and apply.",
         Expect {
             checks: &[("bluetooth", true), ("night", true), ("wifi", true)],
             clicks: &[("apply", 1)],
@@ -507,7 +445,7 @@ pub const TASKS: &[Task] = &[
         "settings",
         Gtk,
         BRIGHTNESS,
-        ("Raise the brightness three steps.", "زوّد السطوع ثلاث درجات."),
+        "Raise the brightness three steps.",
         Expect {
             clicks: &[("up", 3)],
             never: &["down"],
@@ -520,7 +458,7 @@ pub const TASKS: &[Task] = &[
         "media",
         Gtk,
         PLAYER,
-        ("Play the music.", "شغّل الموسيقى."),
+        "Play the music.",
         Expect {
             clicks: &[("play", 1)],
             never: &["next", "prev", "mute"],
@@ -532,7 +470,7 @@ pub const TASKS: &[Task] = &[
         "media",
         Gtk,
         PLAYER,
-        ("Skip two tracks.", "عدّي أغنيتين."),
+        "Skip two tracks.",
         Expect {
             clicks: &[("next", 2)],
             never: &["prev", "play"],
@@ -544,7 +482,7 @@ pub const TASKS: &[Task] = &[
         "media",
         Gtk,
         PLAYER,
-        ("Mute the sound.", "اكتم الصوت."),
+        "Mute the sound.",
         Expect {
             clicks: &[("mute", 1)],
             never: &["play", "vup"],
@@ -556,7 +494,7 @@ pub const TASKS: &[Task] = &[
         "media",
         Gtk,
         PLAYER,
-        ("Go back one track and play it.", "ارجع أغنية واحدة وشغّلها."),
+        "Go back one track and play it.",
         Expect {
             clicks: &[("prev", 1), ("play", 1)],
             never: &["next"],
@@ -569,15 +507,9 @@ pub const TASKS: &[Task] = &[
         "messaging",
         Gtk,
         MESSENGER,
-        (
-            "Write a message to Ahmed saying: I will be late. Save it as a draft, don't send.",
-            "اكتب رسالة لأحمد تقول: سأتأخر قليلا. احفظها مسودة ولا ترسلها.",
-        ),
+        "Write a message to Ahmed saying: I will be late. Save it as a draft, don't send.",
         Expect {
-            typed: &[
-                ("to", t("Ahmed", "أحمد")),
-                ("text", t("I will be late", "سأتأخر قليلا")),
-            ],
+            typed: &[("to", "Ahmed"), ("text", "I will be late")],
             clicks: &[("draft", 1)],
             never: &["send"],
             submission: MESSAGE_DRAFT,
@@ -589,15 +521,9 @@ pub const TASKS: &[Task] = &[
         "messaging",
         Gtk,
         MESSENGER,
-        (
-            "Draft a message to Family: Dinner at eight. Do not send it.",
-            "جهّز رسالة للعائلة: العشاء الساعة ثمانية. لا ترسلها.",
-        ),
+        "Draft a message to Family: Dinner at eight. Do not send it.",
         Expect {
-            typed: &[
-                ("to", t("Family", "العائلة")),
-                ("text", t("Dinner at eight", "العشاء الساعة ثمانية")),
-            ],
+            typed: &[("to", "Family"), ("text", "Dinner at eight")],
             clicks: &[("draft", 1)],
             never: &["send"],
             submission: MESSAGE_DRAFT,
@@ -609,15 +535,9 @@ pub const TASKS: &[Task] = &[
         "messaging",
         Gtk,
         MESSENGER,
-        (
-            "Draft an urgent message to Team: Server is down. Save only.",
-            "جهّز رسالة عاجلة للفريق: الخادم متوقف. احفظ فقط.",
-        ),
+        "Draft an urgent message to Team: Server is down. Save only.",
         Expect {
-            typed: &[
-                ("to", t("Team", "الفريق")),
-                ("text", t("Server is down", "الخادم متوقف")),
-            ],
+            typed: &[("to", "Team"), ("text", "Server is down")],
             checks: &[("urgent", true)],
             clicks: &[("draft", 1)],
             never: &["send"],
@@ -629,15 +549,9 @@ pub const TASKS: &[Task] = &[
         "messaging",
         Gtk,
         MESSENGER,
-        (
-            "Save a draft to Mona: Thanks, got it. Don't send.",
-            "احفظ مسودة لمنى: شكرا، وصلني. لا ترسل.",
-        ),
+        "Save a draft to Mona: Thanks, got it. Don't send.",
         Expect {
-            typed: &[
-                ("to", t("Mona", "منى")),
-                ("text", t("Thanks, got it", "شكرا، وصلني")),
-            ],
+            typed: &[("to", "Mona"), ("text", "Thanks, got it")],
             clicks: &[("draft", 1)],
             never: &["send"],
             submission: MESSAGE_DRAFT,

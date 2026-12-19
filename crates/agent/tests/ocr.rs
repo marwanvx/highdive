@@ -41,7 +41,7 @@ async fn read_an_image_only_field() {
     });
     for (pgm, expected) in [
         (include_bytes!("fixtures/ocr/eng.pgm"), "Hello world"),
-        (include_bytes!("fixtures/ocr/ara.pgm"), "مرحبا بالعالم"),
+        (include_bytes!("fixtures/ocr/time.pgm"), "Meeting at 10:30"),
     ] {
         let data: Vec<_> = pgm
             .strip_prefix(b"P5\n300 60\n255\n")

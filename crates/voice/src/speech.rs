@@ -19,19 +19,9 @@ impl Drop for Process {
     }
 }
 
-/// Most letters are Arabic: an English reply that names one Arabic word keeps the English voice.
-fn arabic(text: &str) -> bool {
-    let letters = || text.chars().filter(|c| c.is_alphabetic());
-    letters()
-        .filter(|c| ('\u{0600}'..='\u{06ff}').contains(c))
-        .count()
-        * 2
-        > letters().count()
-}
-
 impl Tts for Piper {
     fn synthesize(&self, text: &str) -> io::Result<Process> {
-        let model = crate::models::piper_model(arabic(text)).ok_or(io::ErrorKind::NotFound)?;
+        let model = crate::models::piper_model().ok_or(io::ErrorKind::NotFound)?;
         let mut process = Process(
             Command::new("piper")
                 .arg("-m")
@@ -86,14 +76,6 @@ pub fn reply(text: &str, cancelled: &dyn Fn() -> bool, started: &dyn Fn()) {
 mod tests {
     use super::*;
     #[test]
-    fn selects_voice_by_reply_script() {
-        assert!(arabic("فتحت لك Highdive الآن"));
-        assert!(arabic("أيوه، سامعك."));
-        assert!(!arabic("Yes, I hear you!"));
-        assert!(!arabic("Highdive سامعك"));
-    }
-
-    #[test]
     fn barge_in_reaps_both_children() {
         let source = Process(
             Command::new("sleep")
@@ -122,22 +104,20 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires Piper and both verified voices, no audio device"]
-    fn bilingual_pcm() {
+    #[ignore = "requires Piper and the verified voice, no audio device"]
+    fn english_pcm() {
         use std::io::Read;
-        for text in ["Yes, I hear you.", "أيوه، سامعك."] {
-            let mut source = Piper.synthesize(text).unwrap();
-            let mut audio = Vec::new();
-            source
-                .0
-                .stdout
-                .take()
-                .unwrap()
-                .read_to_end(&mut audio)
-                .unwrap();
-            assert!(source.0.wait().unwrap().success());
-            assert!(audio.len() > 3200 && audio.iter().any(|b| *b != 0));
-            eprintln!("{} PCM bytes", audio.len());
-        }
+        let mut source = Piper.synthesize("Yes, I hear you.").unwrap();
+        let mut audio = Vec::new();
+        source
+            .0
+            .stdout
+            .take()
+            .unwrap()
+            .read_to_end(&mut audio)
+            .unwrap();
+        assert!(source.0.wait().unwrap().success());
+        assert!(audio.len() > 3200 && audio.iter().any(|b| *b != 0));
+        eprintln!("{} PCM bytes", audio.len());
     }
 }

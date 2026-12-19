@@ -1,6 +1,6 @@
 # Linux roadmap
 
-Highdive is an AI agent with a safe toolset. The model is the brain for every request; the code gives it excellent tools and runs them fast and safely through one action-safety executor. Each change extends the same text-to-action path.
+Highdive is an AI agent with a safe toolset. The model is the brain for every request; the code gives it excellent tools and runs them fast and safely through one action-safety executor. Each change extends the same text-to-action path. English is the only supported language for the interface, requests, speech recognition, replies and OCR. This does not limit the user's content: preserve Unicode names, filenames and typed text.
 
 | # | Change | Acceptance focus |
 |---|---|---|
@@ -13,7 +13,7 @@ Highdive is an AI agent with a safe toolset. The model is the brain for every re
 | 7 | linux-release | Install, wizard, signed updates and published Linux matrix |
 
 Parallel tracks, built alongside the rows above:
-- voice-input: push-to-talk and local English and Arabic speech-to-text. It feeds final text to the agent.
+- voice-input: local English speech-to-text, hands-free by default or push-to-talk. It feeds final text to the agent.
 - reflexes: the tiny offline set (stop, cancel, pause, and optionally scroll, volume and play/pause). Everything else goes to the agent.
 
 ## Public beta cut line

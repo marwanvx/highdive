@@ -148,8 +148,8 @@ fn machine() {
 
 pub fn run() -> Result<()> {
     machine();
-    let mut engine = Recognizer::installed("en")?
-        .then(|| Recognizer::load("en"))
+    let mut engine = Recognizer::installed()?
+        .then(Recognizer::load)
         .transpose()?;
     println!(
         "English replay (unpaced WAVs, fake desktop, {})",

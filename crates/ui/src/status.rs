@@ -61,11 +61,10 @@ mod ffi {
         #[qsignal]
         fn style(self: Pin<&mut Status>, color: QString, background: QString, size: u32);
 
-        /// The interface language (`en`, `ar` or `auto`) and the desktop's text scale, high contrast and animations.
+        /// The desktop's text scale, high contrast and animations.
         #[qsignal]
         fn appearance(
             self: Pin<&mut Status>,
-            language: QString,
             text_scale: f64,
             high_contrast: bool,
             animations: bool,
@@ -216,7 +215,7 @@ impl ffi::Status {
                     });
                 }
             };
-            // Read again when a reply or a new turn starts, so a changed language or accessibility setting shows
+            // Read again when a reply or a new turn starts, so a changed accessibility setting shows
             // without a restart.
             // On a thread of its own: gsettings is a process, and the event stream must not wait for it.
             let show_appearance = |gui: &cxx_qt::CxxQtThread<ffi::Status>| {
@@ -225,15 +224,8 @@ impl ffi::Status {
                     let (x, y, w, h) = work_area().unwrap_or_default();
                     let _ = gui.queue(move |status| status.work_area(x, y, w, h));
                     let look = highdive_core::appearance::read();
-                    let language = highdive_core::voice_settings()
-                        .map_or_else(|_| "auto".into(), |v| v.language);
                     let _ = gui.queue(move |status| {
-                        status.appearance(
-                            language.as_str().into(),
-                            look.text_scale,
-                            look.high_contrast,
-                            look.animations,
-                        )
+                        status.appearance(look.text_scale, look.high_contrast, look.animations)
                     });
                 });
             };

@@ -1,6 +1,6 @@
 # highdive: guide for contributors and coding agents
 
-highdive is an AI agent with powerful, safe tools to control your computer: say what you want in English or Arabic and the
+highdive is an AI agent with powerful, safe tools to control your computer: say what you want in English and the
 agent looks at the focused window and operates apps, browser and settings with the real mouse and keyboard. The AI is the brain for
 every request; the code gives it excellent tools and runs them fast and safely. Rust core, Qt Quick UI, Linux first.
 
@@ -12,8 +12,8 @@ Plan and requirements: `openspec/` (`openspec list`, `openspec show <change>`, o
 | Build | `cargo build` |
 | CI job Ubuntu | `node --test crates/ui/tests/settings-readiness.test.cjs && gjs -m gnome-extension/test.js && cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked && cargo test --locked -p highdive-bench --lib -- --ignored --nocapture` |
 | CI job X11 (after `cargo build -p highdive-ui`; each Xvfb test target in `ci.yml`) | `xvfb-run -n 187 env XDG_SESSION_TYPE=x11 HIGHDIVE_TEST_XVFB=1 cargo test --locked -p highdive-agent --test ui -- --ignored` |
-| CI job Sandy Bridge (release build under `qemu-x86_64 -cpu SandyBridge`) | `highdive --version`, `doctor`, Tesseract on both scripts, `debug transcribe` of `crates/voice/tests/fixtures/en0.wav` with the pinned Moonshine wheel and tiny model (steps in `ci.yml`) |
-| Download verified English and Arabic reply voices | `highdive setup voice download tts` |
+| CI job Sandy Bridge (release build under `qemu-x86_64 -cpu SandyBridge`) | `highdive --version`, `doctor`, English Tesseract OCR, `debug transcribe` of `crates/voice/tests/fixtures/en0.wav` with the pinned Moonshine wheel and tiny model (steps in `ci.yml`) |
+| Download the verified English reply voice | `highdive setup voice download tts` |
 | OpenSpec | `npx -y @fission-ai/openspec@latest validate --all --strict` |
 
 ## Rules

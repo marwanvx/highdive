@@ -2,15 +2,15 @@
 
 ## Purpose
 
-Gives the user a polished, always-available interface that shows what the assistant hears, plans and does, in English or Arabic.
+Gives the user a polished, always-available interface that shows what the assistant hears, plans and does, in English.
 
 ## ADDED Requirements
 
 ### Requirement: Accessible operation
 Setup, status, settings and confirmations SHALL support keyboard-only use, configurable shortcuts, screen reader labels, scalable text, high contrast, reduced motion, non-audio feedback and mixed-direction text before visual polish.
 
-#### Scenario: Arabic confirmation
-- **WHEN** a keyboard user reviews an English address in Arabic with sound and animation disabled
+#### Scenario: Readable confirmation
+- **WHEN** a keyboard user reviews a recipient with a mixed-direction display name and an email address with sound and animation disabled
 - **THEN** the complete address is readable in order and a screen reader announces the effect and labelled choices
 
 ### Requirement: Floating bar
@@ -33,13 +33,6 @@ Before each click the assistant SHALL mark the target on screen and keep the mar
 #### Scenario: Click preview
 - **WHEN** the assistant is about to click a button
 - **THEN** a highlight appears on that button before the click
-
-### Requirement: Right-to-left Arabic
-When the interface language is Arabic, all layouts SHALL mirror to right-to-left and Arabic text SHALL render with correct shaping.
-
-#### Scenario: Arabic settings
-- **WHEN** the user switches the interface to Arabic
-- **THEN** the settings window mirrors and all labels show in Arabic
 
 ### Requirement: Smooth on old hardware
 Animations SHALL run at 60 fps on the owner's reference machine (i7-2600 with old AMD GPU) or fall back to a simpler style automatically.
@@ -67,7 +60,7 @@ The overlay SHALL render the agent's annotations (circle, arrow, highlight, shor
 - **THEN** the annotation follows the target or is cleared, and never points at empty space
 
 ### Requirement: Subtitles
-The bar SHALL show the assistant's text replies as on-screen subtitles whose colour, background and size the user can change by asking the agent or in settings, with contrast and size limits and right-to-left layout in Arabic.
+The bar SHALL show the assistant's text replies as on-screen subtitles whose colour, background and size the user can change by asking the agent or in settings, with contrast and size limits.
 
 #### Scenario: Ask for a style
 - **WHEN** the user says "make the text bigger and yellow on black"

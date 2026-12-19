@@ -8,11 +8,9 @@ Window {
     property color textColor: "#f5f8ff"
     property color background: "#161c26"
     property color accent: "#46d4c4"
-    property string placeholder: qsTr("Type a request…")
-    property string accessibleName: qsTr("Type a request")
+    required property string placeholder
     property bool reduced: false
-    property string sendLabel: qsTr("Send")
-    property bool rtl: false
+    required property string sendLabel
     property real unit: 1
     property bool contrast: false
     signal submitted(string text)
@@ -44,8 +42,6 @@ Window {
         color: box.background
         border.color: box.contrast ? "#ffffff" : box.accent
         border.width: box.contrast ? 2 : 1
-        LayoutMirroring.enabled: box.rtl
-        LayoutMirroring.childrenInherit: true
 
         BarButton {
             anchors.right: parent.right
@@ -79,7 +75,7 @@ Window {
             selectedTextColor: box.background
             activeFocusOnPress: true
             Accessible.role: Accessible.EditableText
-            Accessible.name: box.accessibleName
+            Accessible.name: box.placeholder
             Keys.onReturnPressed: box.send()
             Keys.onEnterPressed: box.send()
             Keys.onEscapePressed: { field.clear(); box.dismissed() }

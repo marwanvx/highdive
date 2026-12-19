@@ -11,6 +11,6 @@ Highdive is an early Linux project. Run `./run` from the checkout: there is no p
 | Windows | Workspace compile check in CI | The status bar is Linux-only. A successful Windows build does not verify an interactive desktop agent. |
 | macOS | No supported desktop app | Not a target of the desktop test workflow. |
 
-The Sandy Bridge CI job covers a release-mode CLI launch under QEMU without AVX2, OCR fixtures in English and Arabic, and an English speech-file transcription. It does not establish Arabic speech recognition on that CPU, a working hardware microphone, a packaged install, or desktop control. See the [CI workflow](../.github/workflows/ci.yml) for the current checks.
+The Sandy Bridge CI job covers a release-mode CLI launch under QEMU without AVX2, an English OCR fixture, and an English speech-file transcription. It does not establish accuracy across English speakers, a working hardware microphone, a packaged install, or desktop control. See the [CI workflow](../.github/workflows/ci.yml) for the current checks.
 
 Use the square Stop button or `highdive stop` for an active task. Double Escape needs native X11 or the compatible GNOME extension and must be enabled; the start shortcut also depends on setup. Automatic takeover on ordinary typing or pointer movement has not been verified across desktops and is not a substitute for Stop.

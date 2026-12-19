@@ -362,13 +362,13 @@ fn clicks_confirm_only_when_they_commit_and_the_approval_is_bound_to_the_target(
         effect: Effect::Input(InputEvent::Click(Button::Left)),
     };
     let mut task = Executor::new(Target::Pointer, click.effect.clone());
-    for name in ["Next", "التالي"] {
+    for name in ["Next", "Café"] {
         assert!(
             task.execute_in(click.clone(), button(name), |_| ()).is_ok(),
             "{name}"
         );
     }
-    for name in ["Send", "إرسال"] {
+    for name in ["Send", "提交"] {
         let Err(Blocked::Confirm(prompt)) =
             task.execute_in(click.clone(), button(name), |_| panic!("sent unconfirmed"))
         else {
@@ -388,7 +388,7 @@ fn clicks_confirm_only_when_they_commit_and_the_approval_is_bound_to_the_target(
         };
         // Approving the Send click does not approve the same click on another button.
         task.approve(prompt);
-        let other = if name == "Send" { "Delete" } else { "حذف" };
+        let other = "Delete";
         assert!(matches!(
             task.execute_in(click.clone(), button(other), |_| panic!(
                 "approval followed the target"

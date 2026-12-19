@@ -7,9 +7,9 @@ Speech must work across speakers and recording conditions. Missing even one word
 ## What Changes
 
 - Hands-free by default, optional push-to-talk and repeat on incomplete audio.
-- Local EN/AR streaming with a first-run recommendation, free model choice and speaker-independent paced benchmarks.
-- Command keyterms (app names, reflex phrases) to cut dialect and name errors.
-- Optional spoken replies in English and Arabic, on by default when installed.
+- Local English streaming with a first-run recommendation, free model choice and speaker-independent paced benchmarks.
+- Command keyterms (app names, reflex phrases) to help recognition of commands and names.
+- Optional spoken replies in English, on by default when installed.
 
 ## Capabilities
 
@@ -21,4 +21,4 @@ Speech must work across speakers and recording conditions. Missing even one word
 
 ## Impact
 
-Extends `crates/voice` (cpal, earshot VAD, Moonshine C API); model download on first run (~40 MB Arabic tiny, ~260 MB English medium or smaller variant).
+Extends `crates/voice` (cpal, earshot VAD, Moonshine C API); model downloads are explicit; first-run setup recommends an installed model based on paced English replay.

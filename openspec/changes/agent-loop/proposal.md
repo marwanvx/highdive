@@ -14,7 +14,7 @@ Highdive is an AI agent with powerful, safe tools to control the computer. The m
 - Time-aware turn-based loop: change-gated fresh frames, timestamps and `wait_for_change`; an optional live mode on OpenAI Realtime or Gemini Live with the user's own key.
 - Pointer speed and a faster or smarter tier per engine.
 - Streamed execution in batches of up to eight, then a fresh frame; post-action verification instead of trusting API results.
-- A task suite of 30 real desktop tasks (English and Arabic) runs against each engine; results drive the recommended model and the advice for key-based engines.
+- A task suite of 30 desktop tasks with English requests runs against each engine; results drive the recommended model and the advice for key-based engines.
 - Spend meter and daily cap.
 
 ## Capabilities

@@ -14,7 +14,7 @@ modes. Full access emits a `risky` task event and allows time for Stop before re
 Password and card fields are handed back. `stream::run_turn` runs each call as soon as its argument object closes
 (or the model starts the next call), in the order written, while the engine is still sending; one
 failed or refused call skips the rest of the turn, and a dropped connection never runs a half-written
-call. `elements` lists the focused window's controls by number; `click`, `move`, `scroll` and `type_text` accept that number instead of a point and re-read the map first, so an id from before a change is refused until the model lists the elements (or takes a numbered screenshot) again. The element's role and name from the accessibility tree go to the executor as the input's `Context`, so a "Send" or "إرسال" button asks for confirmation and a password or card field is handed back. `open_app`, `open_url`, `open_file` and `open_folder` resolve the model's words first (installed desktop entries by name, id, other-language name or keyword; a lone word with no app becomes `https://word.com`; URLs need a scheme and no spaces; files must exist and be absolute), then the executor classifies the resolved `Effect::Open`: ordinary handlers run directly, local file URLs use file classification, and code or installer targets require approval by default. Only that authorization starts `gio launch` or `xdg-open` with one argument. `switch_window` takes an app or title, picks the most recently used match among the windows the Shell extension (or X11 window manager) lists, and returns app names only when nothing matches. `volume` and `media` resolve to `Effect::Control` and run `wpctl` or an MPRIS call with fixed arguments; the answer is read back (level, mute, play state). `wait_for_change` polls the window every 100 ms, compares the region (at least one pixel in a thousand moved) and sends a frame only when it changed, stamped with seconds waited and seconds into the task. Run the real-input check with
+call. `elements` lists the focused window's controls by number; `click`, `move`, `scroll` and `type_text` accept that number instead of a point and re-read the map first, so an id from before a change is refused until the model lists the elements (or takes a numbered screenshot) again. The element's role and name from the accessibility tree go to the executor as the input's `Context`, so a "Send" button asks for confirmation and a password or card field is handed back. `open_app`, `open_url`, `open_file` and `open_folder` resolve the model's words first (installed desktop entries by name, id, other-language name or keyword; a lone word with no app becomes `https://word.com`; URLs need a scheme and no spaces; files must exist and be absolute), then the executor classifies the resolved `Effect::Open`: ordinary handlers run directly, local file URLs use file classification, and code or installer targets require approval by default. Only that authorization starts `gio launch` or `xdg-open` with one argument. `switch_window` takes an app or title, picks the most recently used match among the windows the Shell extension (or X11 window manager) lists, and returns app names only when nothing matches. `volume` and `media` resolve to `Effect::Control` and run `wpctl` or an MPRIS call with fixed arguments; the answer is read back (level, mute, play state). `wait_for_change` polls the window every 100 ms, compares the region (at least one pixel in a thousand moved) and sends a frame only when it changed, stamped with seconds waited and seconds into the task. Run the real-input check with
 `xvfb-run -a env XDG_SESSION_TYPE=x11 HIGHDIVE_TEST_XVFB=1 cargo test -p highdive-agent --test x11 -- --ignored` (the tests take turns on the one pointer).
 
 ## Dependencies
@@ -53,12 +53,12 @@ call. `elements` lists the focused window's controls by number; `click`, `move`,
 | rustls | 0.23.49 | TLS for ureq with the ring provider, avoiding aws-lc-rs and its C++ build | native-tls, aws-lc-rs |
 | sha2 | 0.11.3 | Check each downloaded model file against its pinned SHA-256 | Hand-written hash |
 | libloading | 0.9.1 | Resolve the local Moonshine C ABI on demand | Link at build time |
-| Tesseract (optional Linux executable) | 5.5.0 tested | Local English and Arabic OCR via stdin, one CPU thread | ocrs is Latin-only. PaddleOCR would need another inference runtime and model conversion. |
-| Piper (piper-tts) | 1.9.2, CPU ONNX Runtime 1.32.0 | Local English and Arabic synthesis in a cancellable child process | eSpeak NG alone |
+| Tesseract (optional Linux executable) | 5.5.0 tested | Local English OCR via stdin, one CPU thread | ocrs; PaddleOCR adds another inference runtime and model conversion. |
+| Piper (piper-tts) | 1.9.2, CPU ONNX Runtime 1.32.0 | Local English synthesis in a cancellable child process | eSpeak NG alone |
 | aplay (alsa-utils) | 1.2.15.2 | Stream raw mono PCM from Piper without a temporary file | PipeWire pw-play |
-| Moonshine Voice | 0.1.6 (ABI 30000) | Local streaming English and Arabic transcription | whisper.cpp |
+| Moonshine Voice | 0.1.6 (ABI 30000) | Local streaming English transcription | whisper.cpp |
 | whisper.cpp (optional) | 1.8.2 | Local whisper-cli using libwhisper, in-memory WAV pipe | Moonshine streaming |
-| Qt Quick / QML | 6.10.2 locally | Render the Linux bar and shape multilingual text | Slint |
+| Qt Quick / QML | 6.10.2 locally | Render the Linux bar and its Unicode text | Slint |
 | cxx-qt | 0.10.0 | Expose Rust signals and queue updates on the GUI thread | Handwritten QObject |
 | cxx-qt-build | 0.10.0 | Compile the bridge and embed the QML module | CMake |
 | cxx-qt-lib | 0.10.0 | Start the GUI application and QML engine | Custom C++ entry point |
@@ -68,9 +68,9 @@ call. `elements` lists the focused window's controls by number; `click`, `move`,
 
 `highdive daemon` creates `$XDG_CONFIG_HOME/highdive/config.toml` on first use
 (fallback `$HOME/.config/highdive/config.toml`). Missing keys use these defaults.
+Older files can keep their `language` entry; it no longer selects a voice, interface or model.
 
 ```toml
-language = "auto" # en, ar or auto
 voice_model = "medium" # tiny, small, medium or whisper
 spoken_replies = true # false keeps replies on screen only
 voice_activation = "hands-free" # or push-to-talk
@@ -144,13 +144,8 @@ either process.
 
 Put `piper` from `piper-tts` and `aplay` on the daemon's PATH. Run
 `highdive setup voice download tts` once. Setup resumes partial downloads and verifies
-the four pinned files under `$XDG_CACHE_HOME/highdive/piper` (default `~/.cache/highdive/piper`).
-The low quality tier uses 16 kHz mono voices, Amy (US English, 63,104,526 bytes) and
-Kareem (Jordanian Arabic, 63,201,294 bytes). The model writes Egyptian Arabic replies.
-Kareem has a Jordanian accent. Moonshine TTS also supports Arabic, but its
-Arabic front end needs a separate transformer bundle. Piper bundles a 4.8 MB
-diacritizer. The bilingual_pcm smoke test on Sandy Bridge produced 43,008 bytes
-of English PCM and 36,864 bytes of Arabic PCM without opening an audio device. The voice worker checks the selected model
+the pinned English voice model and its config under `$XDG_CACHE_HOME/highdive/piper`
+(default `~/.cache/highdive/piper`). Amy is a 16 kHz US English voice. The voice worker checks the model
 and config before use. Missing binaries or assets leave text available. Synthesis uses
 stdin and a pipe to ALSA. Only explicit setup downloads assets. Use headphones for
 hands-free operation because the microphone has no echo cancellation.
@@ -180,10 +175,9 @@ the AT-SPI read-back, `read_text` and the window's own log.
 
 ## Reflexes
 
-`core/src/commands.rs` is the whole list (`reflex()`: lower case, no punctuation, no Arabic vowel marks or tatweel, one alef and one ya, then the full
-transcript must equal a listed phrase): stop, cancel, pause (always; they go to the supervisor, see Stop controls), and scroll up and down, volume up
-and down, mute (one toggle, like the agent's `volume` tool) and play/pause in English, MSA and Egyptian ("انزل لتحت", "علي الصوت", "وطي الصوت", "اكتم
-الصوت", "شغل الموسيقى"). A bare "pause" is always the agent's pause; only a phrase that names the media ("pause the music") is the player's. Scroll, volume and media
+`core/src/commands.rs` defines the exact English phrases that count as reflexes: stop, cancel or pause
+(always; they go to the supervisor), scroll up or down, volume up or down, mute, and play/pause.
+The whole normalised transcript must match, not just a word inside it. A bare "pause" is always the agent's pause; only a phrase that names the media ("pause the music") is the player's. Scroll, volume and media
 run in the voice process through `instant_scroll` and `instant_control` (one executor, scope of that one command),
 and volume and media call `agent::control::volume` and `media`, the functions behind the agent's own tools, so a denial sends nothing and
 no model or network is involved. Quoted, negated or longer sentences ("she said stop", "stop the music", "turn the volume up to fifty") are not
@@ -198,7 +192,7 @@ on in words (`prompt()`: the key chord or click, the element's role and name, th
 URL, file or folder; typed text is never shown). The daemon registers that one open prompt and broadcasts
 `{"event":"approval","id":N,"text":...}` to the bar, which shows the text on its sheet with "Don't allow" (first) and "Allow" (`Pill.qml`; both ignore clicks for 400 ms after the sheet appears) and sends `{"command":"approve","id":N,"yes":true|false}` on a connection of its own.
 A typed answer sent with `say` is matched against the open prompt by `VoiceBus::route`. It accepts whole answers such as
-"yes", "allow", "أيوه", "نعم", "no" and "لا"; "ok" and "تمام" are not answers. With no open prompt the same words are ordinary
+"yes", "allow" and "no"; "ok" is not an answer. With no open prompt the same words are ordinary
 requests. Stop, cancel and pause take precedence.
 
 **To approve, click Allow or type yes.** Hands-free listening intentionally ignores spoken affirmative answers. In push-to-talk mode,
@@ -228,8 +222,8 @@ and a window under a hidden window never shows; closing it hides it, so the app 
 `settings_json` gives every key of config.toml plus the engine's speed tiers and the subtitle palette, and `change_settings` takes `{"key": "value"}` pairs, types each value by the setting it names, checks the whole result
 as a config (unknown keys, wrong types, bad values and unreadable subtitle pairs write nothing) and saves in place with `toml_edit`, so the comments and layout of the user's file survive. A choice is saved the moment it is made. Pills, fields and buttons
 take Tab, Space and Enter, Escape closes the page. The page covers engine (Codex, or OpenAI, Claude, Gemini or an OpenAI-compatible endpoint with a key), speed tier (hidden for an endpoint that serves one model: `tiers`), sharing consent (`codex_consent`),
-pointer speed, push to talk or hands-free, language, speech model, teach-me, the daily cap in dollars (stored as cents), and the subtitle colours (the palette), size and a preview. Not on the page: a tray icon (GNOME has none and Qt's tray
-needs a module the install list does not have) and Arabic text (jarvis-ui 3.2).
+pointer speed, push to talk or hands-free, speech model, teach-me, the daily cap in dollars (stored as cents), and the subtitle colours (the palette), size and a preview. Not on the page: a tray icon (GNOME has none and Qt's tray
+needs a module the install list does not have).
 
 **Keys.** An API key goes to the desktop's Secret Service (GNOME Keyring, KWallet) through `core/src/secret.rs`, one item per provider with the attributes `application=highdive` and `provider=<name>`, and is never written to
 config.toml or logged; asking whether a key exists never reads it, and a locked keyring or a missing service is a message on the page, not a hang (5 s limit). The transport is the "plain" session algorithm: the key crosses the user's own session bus once. No
@@ -252,7 +246,7 @@ Stop works while the agent is planning, waiting for a model or acting, and never
 
 | Route | Path | Where |
 |---|---|---|
-| Spoken stop, cancel, pause | `commands::reflex` matches the whole normalised utterance (English, MSA and Egyptian; the fixed lists are in `core/src/commands.rs`) on the final and on every partial the recognizer shows, then `{"command":"stop"}`; the text never goes to an engine | `cli/src/router.rs`, `Recognizer::on_partial` |
+| Spoken stop, cancel, pause | `commands::reflex` matches the whole normalised utterance (English; `core/src/commands.rs`) on the final and on every partial the recognizer shows, then `{"command":"stop"}`; the text never goes to an engine | `cli/src/router.rs`, `Recognizer::on_partial` |
 | Stop button | The round button of the bar's pill (a keyboard that opens the text box while nothing runs, Stop in the same spot while the agent works) calls `highdive_core::stop()` on a thread of its own | `crates/ui` |
 | Escape twice | `double_escape_ms` (600, 0 = off): XInput2 raw key press events on the root window, so nothing is grabbed and the app still gets both; a press from the XTEST device (our own injection) is ignored, so the agent pressing Escape twice cannot stop itself. On X11 only; GNOME Wayland shows a client no physical key events, so the Shell extension reports each fresh Escape press (below) and the same rule runs on it, minus the agent's own recorded Escapes. Another Wayland desktop, or an extension older than version 3, gets a printed notice and keeps the button, the spoken stop and `highdive stop` | `desktop/src/keys.rs`, `agent/src/live.rs`, `agent/src/portal.rs` |
 | Start shortcut again | The push-to-talk key's edges go through `highdive_core::start_key::start_key` before the recognizer: a press while a task runs is `stop` and is swallowed with its release, otherwise it starts listening as before (no daemon counts as idle). `talk_keys` wraps the receiver of `desktop::hotkey::push_to_talk`. Hands-free has no key; `highdive stop`, bound by the desktop to any shortcut, does the same: exit 0 when a task was stopped, 1 when idle | `core/src/start_key.rs`, `cli/src/main.rs` |
@@ -282,30 +276,14 @@ about 210 ms at best and 400-540 ms on a final; a Medium model decodes too slowl
 
 ## Voice debugging
 
-Linux listen, transcribe and voice-commands read `language` from the daemon config.
-English (`en`) uses the selected English model. Arabic (`ar`) uses
-`~/.cache/moonshine_voice/download.moonshine.ai/model/tiny-streaming-ar/quantized_26_08_24`.
-With both installed, `auto` feeds both models and chooses at finalization.
-A recognized command verb in one language wins. Ambiguous results keep
-the session's last language (initially English). This heuristic can miss
-unfamiliar verbs and free-form speech. With one installed it uses that model.
+Linux listen, transcribe and voice-commands use the configured local English speech model.
+Run `cargo test -p highdive-voice --release english_commands -- --nocapture` with the
+Moonshine library and model installed to compare whole transcripts against the six synthetic
+English commands. A skipped model check is not evidence of recognition quality.
 
-Run `cargo test -p highdive-voice --release bilingual_commands -- --nocapture`
-with both models installed. Google TTS smoke clips on the i7-2600 scored
-6/6 English Medium and 4/6 Arabic Tiny before keyterms. Exact comparisons
-ignore case, ASCII punctuation and Arabic vowel marks including shadda.
-The Egyptian scroll and tab commands are ar0 and ar2. With keyterms,
-manual and auto scored 6/6 in each language. The separate `paced_egyptian_commands`
-test (run with `--ignored --nocapture`) also matched both clips.
-
-Moonshine receives built-in action phrases plus up to 256 distinct app names
-from visible XDG application entries. Arabic Tiny has no byte fallback, so
-only Arabic-script names are used there. The 200 ms internal Arabic VAD
-window keeps the tab phrase together. Arabic boost 6 and English boost 2
-were tuned on these synthetic clips. Strong bias may introduce words on
-other speech. These smoke scores do not estimate speaker-independent
-accuracy. The hints are in memory only and grant no routing privileges.
-
+Moonshine receives common English action phrases and up to 256 visible app names
+from desktop entries. These in-memory hints bias the recognizer; they do not grant
+routing privileges. Clean synthetic clips do not establish accuracy across speakers or microphones.
 
 Linux builds need pkg-config and libasound2-dev. Run in the desktop session
 with its XDG_RUNTIME_DIR for PipeWire. The official moonshine-voice 0.1.6
@@ -317,12 +295,11 @@ library's absolute path inside an extracted wheel. The model directory is
 Set `HIGHDIVE_MOONSHINE_EN=tiny` to use the smaller English model in
 `~/.cache/moonshine_voice/download.moonshine.ai/model/tiny-streaming-en/quantized_26_11_02`.
 Small uses the same layout under `small-streaming-en`. The English environment
-override takes precedence over the configured Moonshine size. All three
-settings use Tiny for Arabic. The models use the eight files from the corresponding Moonshine model directory
+override takes precedence over the configured Moonshine size. The models use the eight files from the corresponding Moonshine model directory
 (adapter, cross_kv, decoder_kv, encoder, frontend.model and frontend.weights
 in ORT format, streaming_config.json and tokenizer.bin).
 The daemon and the recognizer never download anything. `highdive setup voice download
-tiny|medium|ar` fetches the eight files of one model into that cache from
+tiny|medium` fetches the eight files of one model into that cache from
 `https://download.moonshine.ai/model/<dir>/<quantization>/<file>`. Each file goes to
 `<file>.part`, resumes with an HTTP `Range` request after any dropped connection (a
 server that ignores Range restarts the file, never appends at a wrong offset), is
@@ -366,7 +343,7 @@ For optional whisper.cpp, set `voice_model = "whisper"` and supply absolute
 paths in `HIGHDIVE_WHISPER_CLI` and `HIGHDIVE_WHISPER_MODEL`. Use a trusted
 local CLI with its libraries on the loader path. Each command (up to 60 s)
 is sent through stdin as PCM WAV for one final decode, including startup.
-Whisper uses its own language detection in auto mode. Long decodes can
+Whisper decodes in English. Long decodes can
 still overflow the live queue if another command follows immediately.
 
 Earshot forwards gated frames and up to 16 frames of onset history to a
@@ -451,19 +428,14 @@ overhead and does not guarantee a strict zero-overhead deadline. English
 Small was unavailable on the reference machine.
 
 On the i7-2600 with concurrent builds, before adding keyterms, the two
-en0 or ar1 runs per model gave the following wall times. Whisper Base
+en0 runs per model gave the following wall times. Whisper Base
 (single CPU thread) is impractical for live use on this machine.
 
 | Model | Speech end to final | Excess over gate + final call |
 |---|---:|---:|
 | EN Tiny | 837–873 ms | 0.12–0.83 ms |
-| AR Tiny | 880–1052 ms | 0.10–0.12 ms |
 | EN Medium | 2.53–2.60 s | 0.10–1.05 ms |
 | Whisper Base EN | 118–132 s | <0.1 ms |
-
-With keyterms enabled, two more stressed runs per installed Moonshine
-model showed at most 1.99 ms excess (Arabic Tiny). The three Moonshine
-models ran the same en0 or ar1 fixture as above.
 
 ## Request timing
 
@@ -504,14 +476,14 @@ clips from masking a regression in the scroll command.
 
 ## Task suite
 
-`highdive bench --tasks` runs 30 tasks, each in English and Arabic (web 12, files 5, settings 5, media 4,
+`highdive bench --tasks` runs 30 English tasks (web 12, files 5, settings 5, media 4,
 messaging 4), through the real tool layer and agent loop against local fixture apps. It re-runs itself under
 `xvfb-run` and `dbus-run-session` with `WAYLAND_DISPLAY` removed (`HIGHDIVE_BENCH_XVFB=1` marks that it did), so it
 never opens a portal session and never touches the user's windows. Flags: `--engine fake|openai|anthropic|gemini|compatible`
-(default `fake`), `--lang en|ar|both`, `--only <id part>`, `--json <file>`, `--list`, `--strict`. The Codex engine is
+(default `fake`), `--only <id part>`, `--json <file>`, `--list`, `--strict`. The Codex engine is
 not available here (task 1.6).
 
-A task is data in `crates/agent/src/suite/tasks.rs`: the request in both languages, the fixture layout (rows of
+A task is data in `crates/agent/src/suite/tasks.rs`: the request, the fixture layout (rows of
 entries, buttons and checkboxes) and what must hold at the end (text typed, boxes set, buttons pressed, buttons
 that must not be). One script, `suite/fixture.py`, draws every layout as a 1280x720 GTK3 window, or as a page in a
 throwaway Chrome (app mode) or Firefox (kiosk) profile when the task is a web one, and writes each event to a state
@@ -529,7 +501,7 @@ effect and then timed out, the fixture can still pass. Use `--json <file>` and c
 The fake engine plays a plan derived from the expected result. It tests the harness and tool loop, not model
 accuracy. A failed fake task exits non-zero; `--strict` also makes a skipped fake task exit non-zero, as required
 in CI. Real-engine failures and skips are reported as data and do not by themselves change the exit code, even
-with `--strict`. Selecting no tasks fails for either engine. A missing browser or Arabic layout can cause a skip.
+with `--strict`. Selecting no tasks fails for either engine. A missing browser can cause a skip.
 Xvfb uses `-noreset` to retain its keymap between X clients. Real engines need a key (Secret Service or the
 environment) and obey the daily cap.
 
@@ -797,11 +769,13 @@ Click, double click, drag and scroll compare a frame taken after the pointer arr
 
 `read_text` takes an element id or a region of the last screenshot and returns the accessibility text of the smallest text element under the element's or the region's centre (`Values::at`; screen coordinates on X11, window coordinates on Wayland, where clients cannot know their position). A password field under the point is never read and no element behind it stands in. For an empty or missing value the fallback reads only the requested crop. Typing uses the same fallback with bounds from the active window’s focused editable AT-SPI node. Missing bounds leave frame comparison as the last check.
 
-Install the optional `tesseract-ocr` executable and run `highdive setup ocr download` once. The existing resumable downloader verifies the SHA-256 pins for both tessdata_fast files (5,545,144 bytes combined) under `$XDG_CACHE_HOME/highdive/tessdata` or `~/.cache/highdive/tessdata`. Reading stays offline. A new Tesseract process receives only a grayscale PGM crop over stdin with `OMP_THREAD_LIMIT=1`, `-l eng+ara` and `--psm 6`. Single-line mode misread a blank field as “Be”. A crop must fit the focused window and be smaller than the window and frame, with a maximum of 4096 × 256 pixels. A missing engine or failed recognition supplies no value.
+Install the optional `tesseract-ocr` executable and run `highdive setup ocr download` once. The existing resumable downloader verifies the SHA-256 pin for the English tessdata_fast model under `$XDG_CACHE_HOME/highdive/tessdata` or `~/.cache/highdive/tessdata`. Reading stays offline. A new Tesseract process receives only a grayscale PGM crop over stdin with `OMP_THREAD_LIMIT=1`, `-l eng` and `--psm 6`. Single-line mode misread a blank field as “Be”. A crop must fit the focused window and be smaller than the window and frame, with a maximum of 4096 × 256 pixels. A missing engine or failed recognition supplies no value.
 
-The six 300 × 60 fixtures are centered DejaVu Sans renderings (18 pt for eng and ara, 14 pt for the others) from headless Pango. Run the offline recognition benchmark with `cargo test -p highdive-agent --lib recognizes_english_and_arabic_fields -- --ignored --nocapture`. Test the complete image-only read path with `env -u WAYLAND_DISPLAY GDK_BACKEND=x11 HIGHDIVE_TEST_XVFB=1 xvfb-run -a dbus-run-session -- cargo test -p highdive-agent --test ocr -- --ignored`.
-
-On the i7-2600 with Tesseract 5.5.0, five debug runs per fixture matched all three English lines and all three Arabic lines exactly (15/15 each). English median 165 ms, maximum 187 ms. Arabic median 175 ms, maximum 201 ms. This times `ocr::read` with both hashes, conversion, process startup and recognition. It excludes capture, AT-SPI and download. These synthetic crops do not establish accuracy on other fonts, mixed scripts or small text. Both scripts also passed under QEMU with `-cpu SandyBridge`.
+The three English fixtures are local text crops. To exercise real OCR, run
+`cargo test -p highdive-agent --lib recognizes_english_fields -- --ignored --nocapture`
+with Tesseract and the pinned English model installed. Test the complete image-only read path with
+`env -u WAYLAND_DISPLAY GDK_BACKEND=x11 HIGHDIVE_TEST_XVFB=1 xvfb-run -a dbus-run-session -- cargo test -p highdive-agent --test ocr -- --ignored`.
+These synthetic crops do not establish accuracy on other fonts, scripts or small text.
 
 ### Spend
 

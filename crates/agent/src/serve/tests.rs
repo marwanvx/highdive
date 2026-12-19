@@ -877,16 +877,16 @@ async fn double_escape_ends_a_hung_task_within_the_budget_and_one_escape_does_no
 
 #[tokio::test]
 async fn greeting_replies_without_desktop_effects() {
-    let reply = call("done", r#"{"summary":"أيوه، سامعك.","success":true}"#);
+    let reply = call("done", r#"{"summary":"Yes, I hear you.","success":true}"#);
     let (_dir, path, shared) = daemon(vec![vec![reply]], false);
     let mut bar = subscribe(&path).await;
     let start = Instant::now();
-    let (_, end, prompts) = ask(&path, "سامعني؟", false).await;
+    let (_, end, prompts) = ask(&path, "Can you hear me?", false).await;
     eprintln!("fake final transcript to reply text {:?}", start.elapsed());
     let mut line = String::new();
     bar.read_line(&mut line).await.unwrap();
     assert!(
-        matches!(serde_json::from_str(&line).unwrap(), VoiceEvent::Heard{text,done:false} if text=="سامعني؟")
+        matches!(serde_json::from_str(&line).unwrap(), VoiceEvent::Heard{text,done:false} if text=="Can you hear me?")
     );
     line.clear();
     bar.read_line(&mut line).await.unwrap();
@@ -898,7 +898,7 @@ async fn greeting_replies_without_desktop_effects() {
     assert!(
         matches!(serde_json::from_str(&line).unwrap(),VoiceEvent::Status{state,text} if state=="done" && text==end.text)
     );
-    assert_eq!(end.text, "أيوه، سامعك.");
+    assert_eq!(end.text, "Yes, I hear you.");
     assert!(end.success && prompts.is_empty());
     assert!(shared.events.lock().unwrap().is_empty());
 }

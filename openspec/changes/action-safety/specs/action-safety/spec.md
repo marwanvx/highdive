@@ -51,7 +51,7 @@ Settings SHALL offer “Ask before risky actions” and “Full access: never as
 - **THEN** it runs without approval
 
 #### Scenario: Full access Send
-- **WHEN** `approvals = "never"` and the target is Send or إرسال
+- **WHEN** `approvals = "never"` and the target is Send
 - **THEN** the bar announces the action, the timeline records an attempt without content, and it runs without a prompt only if the task remains active and the target still matches
 
 #### Scenario: Hard limits
@@ -66,12 +66,16 @@ In the default mode within an attended task the user requested, pointer, keyboar
 - **THEN** the input runs without a prompt
 
 #### Scenario: Send
-- **WHEN** the agent clicks "إرسال" or presses Enter in a chat field
+- **WHEN** the agent clicks "Send" or presses Enter in a chat field
 - **THEN** the task waits for approval bound to that target
 
 #### Scenario: Commits
-- **WHEN** the input lands on a target whose name or role says send, post, publish, submit, delete, buy, pay or confirm order (English and Arabic), is Enter or Ctrl+Enter in a message field, is Delete or Shift+Delete on files in a file manager, or closes a dialog that asks to discard
+- **WHEN** the input lands on a target whose name or role says send, post, publish, submit, delete, buy, pay or confirm order, is Enter or Ctrl+Enter in a message field, is Delete or Shift+Delete on files in a file manager, or closes a dialog that asks to discard
 - **THEN** the task waits for approval
+
+#### Scenario: Unclassified control label
+- **WHEN** an attended click targets a button whose label the policy treats as a possible commit rather than an ordinary control
+- **THEN** the default approval policy asks about that specific action instead of treating the label as permission
 
 #### Scenario: Password field
 - **WHEN** the next input lands on a password or card number field

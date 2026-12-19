@@ -62,14 +62,7 @@ fn play_as(push_to_talk: bool, script: &[Heard]) -> (Vec<Routed>, Arc<Fake>) {
 
 #[test]
 fn a_spoken_stop_reaches_the_supervisor_and_never_the_agent() {
-    for (text, pause) in [
-        ("stop", false),
-        ("Cancel.", false),
-        ("وقف", false),
-        ("خلاص", false),
-        ("pause", true),
-        ("استنى", true),
-    ] {
+    for (text, pause) in [("stop", false), ("Cancel.", false), ("pause", true)] {
         let (routed, fake) = play(&[Heard::Final(text)]);
         assert_eq!(routed, [Routed::Halted], "{text}");
         assert_eq!(*fake.halts.lock().unwrap(), [pause], "{text}");
@@ -131,7 +124,7 @@ fn only_a_whole_utterance_stops_and_the_rest_goes_to_the_agent() {
 fn volume_and_media_reflexes_are_left_to_the_caller_and_never_asked_of_the_agent() {
     let (routed, fake) = play(&[
         Heard::Final("turn the volume up"),
-        Heard::Final("علي الصوت"),
+        Heard::Final("raise the volume"),
         Heard::Final("mute"),
         Heard::Final("pause the music"),
         Heard::Final("pause"),
@@ -171,7 +164,7 @@ fn scroll_is_left_to_the_caller_and_silence_goes_nowhere() {
 /// of hands-free, where any voice the microphone catches would otherwise allow a risky action.
 #[test]
 fn a_spoken_yes_goes_to_the_daemon_only_with_the_talk_key() {
-    for yes in ["yes", "Yeah.", "أيوه"] {
+    for yes in ["yes", "Yeah.", "Allow it!"] {
         let (routed, fake) = play_as(true, &[Heard::Final(yes)]);
         assert_eq!(routed, [Routed::Agent], "{yes} with the key");
         assert_eq!(*fake.asks.lock().unwrap(), [yes]);

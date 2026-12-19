@@ -4,7 +4,7 @@ use highdive_agent::{
     engine::keyed::{Key, Provider},
     live::keyed_engine,
     spend::Spend,
-    suite::{Lang, Options, Plan, Row, Status, report, run, selected},
+    suite::{Options, Plan, Row, Status, report, run, selected},
 };
 use std::{
     env,
@@ -15,11 +15,10 @@ use std::{
     time::Duration,
 };
 
-const USAGE: &str = "Usage: highdive bench --tasks [--engine fake|openai|anthropic|gemini|compatible] [--lang en|ar|both] [--only <text>] [--json <file>] [--strict] [--list]";
+const USAGE: &str = "Usage: highdive bench --tasks [--engine fake|openai|anthropic|gemini|compatible] [--only <text>] [--json <file>] [--strict] [--list]";
 
 struct Args {
     engine: String,
-    langs: Vec<Lang>,
     only: Option<String>,
     json: Option<PathBuf>,
     strict: bool,
@@ -29,7 +28,6 @@ struct Args {
 fn parse(args: &[OsString]) -> Result<Args, String> {
     let mut out = Args {
         engine: "fake".into(),
-        langs: vec![Lang::En, Lang::Ar],
         only: None,
         json: None,
         strict: false,
@@ -46,14 +44,6 @@ fn parse(args: &[OsString]) -> Result<Args, String> {
         };
         match flag {
             "--engine" => out.engine = text()?.into(),
-            "--lang" => {
-                out.langs = match text()? {
-                    "en" => vec![Lang::En],
-                    "ar" => vec![Lang::Ar],
-                    "both" => vec![Lang::En, Lang::Ar],
-                    other => return Err(format!("--lang is en, ar or both, not {other:?}")),
-                }
-            }
             "--only" => out.only = Some(text()?.into()),
             "--json" => out.json = Some(value()?.into()),
             "--strict" => out.strict = true,
@@ -72,11 +62,10 @@ fn parse(args: &[OsString]) -> Result<Args, String> {
 
 fn list(only: Option<&str>) {
     for t in selected(only) {
-        println!("{:<26} {:<9} {:?} | {}", t.id, t.category, t.en, t.ar);
+        println!("{:<26} {:<9} {}", t.id, t.category, t.request);
     }
 }
 
-/// Keep the keymap across gaps between X clients, including after setxkbmap exits.
 /// Run again on a private X server (1280x720, the size the fixtures are laid out for) and D-Bus session.
 /// A key stays in the environment of that child only.
 fn on_private_display(args: &[OsString], engine: &str) -> ExitCode {
@@ -119,31 +108,16 @@ fn line(row: &Row) {
         Status::Fail(why) => ("FAIL", format!("  {why}; {}", row.ended)),
         Status::Skipped(why) => ("SKIP", format!("  {why}")),
     };
-    println!(
-        "{word} {} {:<26} {:>5.1}s{why}",
-        row.lang.code(),
-        row.task,
-        row.seconds
-    );
+    println!("{word} {:<26} {:>5.1}s{why}", row.task, row.seconds);
 }
 
 fn summary(rows: &[Row]) {
-    for lang in [Lang::En, Lang::Ar] {
-        let of = |s: fn(&Status) -> bool| {
-            rows.iter()
-                .filter(|r| r.lang == lang && s(&r.result))
-                .count()
-        };
-        let total = rows.iter().filter(|r| r.lang == lang).count();
-        if total > 0 {
-            println!(
-                "{}: {} of {total} passed, {} skipped",
-                lang.code(),
-                of(|s| *s == Status::Pass),
-                of(|s| matches!(s, Status::Skipped(_)))
-            );
-        }
-    }
+    let passed = rows.iter().filter(|r| r.result == Status::Pass).count();
+    let skipped = rows
+        .iter()
+        .filter(|r| matches!(r.result, Status::Skipped(_)))
+        .count();
+    println!("{passed} of {} passed, {skipped} skipped", rows.len());
     let seconds: f32 = rows.iter().map(|r| r.seconds).sum();
     println!("{seconds:.0} s in all");
 }
@@ -176,7 +150,6 @@ pub fn run_tasks(args: &[OsString]) -> ExitCode {
         }
     };
     let options = Options {
-        langs: parsed.langs.clone(),
         only: parsed.only.clone(),
         limit: Duration::from_secs(if fake { 60 } else { 300 }),
         spend,
@@ -186,16 +159,12 @@ pub fn run_tasks(args: &[OsString]) -> ExitCode {
         .build()
         .expect("a runtime");
     let rows = if fake {
-        runtime.block_on(run(
-            &options,
-            |task, lang| Ok(Plan::for_task(task, lang)),
-            line,
-        ))
+        runtime.block_on(run(&options, |task| Ok(Plan::for_task(task)), line))
     } else {
         let name = parsed.engine.clone();
         runtime.block_on(run(
             &options,
-            move |_, _| keyed_engine(&name).map_err(io::Error::other),
+            move |_| keyed_engine(&name).map_err(io::Error::other),
             line,
         ))
     };
