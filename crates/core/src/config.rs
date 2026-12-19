@@ -240,7 +240,16 @@ fn change_subtitle_style_in(home: &Path, patch: &StylePatch) -> io::Result<Subti
 /// Config is edited on the GUI or task thread. Give another save a short chance to finish,
 /// but a suspended writer must not freeze either caller indefinitely.
 fn edit_lock(dir: &Path) -> io::Result<fs::File> {
-    let lock = fs::File::open(dir)?;
+    let lock = fs::File::options()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .open(dir.join("config.lock"))?;
+    if !lock.metadata()?.is_file() {
+        return Err(io::Error::other("expected a regular settings lock file"));
+    }
     let until = std::time::Instant::now() + Duration::from_millis(50);
     loop {
         match lock.try_lock() {
@@ -259,8 +268,9 @@ fn edit_lock(dir: &Path) -> io::Result<fs::File> {
     }
 }
 
-/// Both the UI and the daemon edit this file. Lock the directory, not the config inode that
-/// each rename replaces. Readers continue to see the last complete revision without waiting.
+/// Keep the lock file in place across edits. Renaming config.toml changes its inode, and the
+/// daemon may already hold the directory lock if the runtime and config paths are the same.
+/// Readers see complete revisions without taking the writer lock.
 fn write_values<'a>(
     home: &Path,
     values: impl IntoIterator<Item = (&'a str, toml_edit::Value)>,
@@ -630,6 +640,21 @@ mod tests {
         assert_eq!(publish_defaults(dir.path(), &file).unwrap(), saved);
         assert_eq!(fs::read_to_string(file).unwrap(), saved);
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn config_writes_do_not_share_the_daemon_directory_lock() {
+        let home = tempfile::tempdir().unwrap();
+        let dir = home.path().join("highdive");
+        fs::create_dir(&dir).unwrap();
+        let daemon_lock = fs::File::open(&dir).unwrap();
+        daemon_lock.try_lock().unwrap();
+
+        change_settings_in(home.path(), &[("teach_me".into(), "true".into())]).unwrap();
+        assert!(load_from(home.path()).unwrap().teach_me);
+        let lock = dir.join("config.lock").symlink_metadata().unwrap();
+        assert!(lock.is_file());
+        assert_eq!(lock.permissions().mode() & 0o077, 0);
     }
 
     #[test]
