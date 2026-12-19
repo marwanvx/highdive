@@ -982,8 +982,17 @@ fn a_quiet_wait_times_out_without_an_image_and_a_change_returns_a_stamped_frame(
     });
     let r = run(&mut t, "wait_for_change", r#"{"timeout_ms":5000}"#);
     assert!(r.ok && r.image.is_some(), "{}", r.text);
-    assert!(r.text.starts_with("changed after"), "{}", r.text);
-    assert!(!r.text.contains("5."), "returns early: {}", r.text);
+    let elapsed: f64 = r
+        .text
+        .strip_prefix("changed after ")
+        .and_then(|stamp| stamp.split_once(" s, "))
+        .and_then(|(wait, _)| wait.parse().ok())
+        .expect("a changed result reports its wait duration first");
+    assert!(
+        elapsed < 5.0,
+        "returns before the requested five seconds: {}",
+        r.text
+    );
     // The screen stays as it is now: quiet again.
     let r = run(&mut t, "wait_for_change", r#"{"timeout_ms":200}"#);
     assert!(r.image.is_none(), "{}", r.text);
