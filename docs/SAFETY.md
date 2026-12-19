@@ -6,6 +6,9 @@ the approval question. The bar announces each risky attempt for one second befor
 Stop cancels it. The task stream carries the announcement and the in-memory timing history
 records a `risky_action` stage without screen labels or content.
 
+To approve a prompt, click **Allow** or type **yes** in the bar's text box. Hands-free voice does not
+accept a spoken yes. Pressing push-to-talk while the prompt is open stops the task instead.
+
 | Effect and tool | Dangerous | Never |
 |---|---|---|
 | Observe with `screenshot`, `zoom`, `elements`, `read_text`, `wait_for_change` | Run | Run |

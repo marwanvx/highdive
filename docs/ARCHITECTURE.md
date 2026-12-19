@@ -197,10 +197,13 @@ never repeat in a daemon) and sends `{"event":"approve","text":...,"id":N}` to t
 on in words (`prompt()`: the key chord or click, the element's role and name, the window's app and title; for an open, the resolved app,
 URL, file or folder; typed text is never shown). The daemon registers that one open prompt and broadcasts
 `{"event":"approval","id":N,"text":...}` to the bar, which shows the text on its sheet with "Don't allow" (first) and "Allow" (`Pill.qml`; both ignore clicks for 400 ms after the sheet appears) and sends `{"command":"approve","id":N,"yes":true|false}` on a connection of its own.
-The voice client sends what it hears as `say`, so the daemon (`VoiceBus::route`) alone decides: while a prompt is open a whole-utterance "yes", "yeah", "allow", "go ahead",
-"confirm", "أيوه", "ايوة", "نعم", "موافق" or "no", "nope", "deny", "لا", "لاء", "ارفض" (`commands::answer`; "ok" and "تمام" are not
-answers) is that answer; with no open prompt the same words are an ordinary request, and stop, cancel and pause always stop first. The one exception is in the voice
-client: hands-free (no talk key) drops a spoken yes before it is sent, because any voice the microphone catches would otherwise allow a risky action.
+A typed answer sent with `say` is matched against the open prompt by `VoiceBus::route`. It accepts whole answers such as
+"yes", "allow", "أيوه", "نعم", "no" and "لا"; "ok" and "تمام" are not answers. With no open prompt the same words are ordinary
+requests. Stop, cancel and pause take precedence.
+
+**To approve, click Allow or type yes.** Hands-free listening intentionally ignores spoken affirmative answers. In push-to-talk mode,
+pressing the talk key while a task is waiting for approval stops that task before the recognizer hears an answer. Tests for the voice
+router and daemon answer handling do not establish an end-to-end spoken approval path.
 
 **Text box.** The bar's `Type` button (first of the buttons beside the bar, shown whenever the bar is up) opens `BarInput.qml`, the only bar window that takes the keyboard
 (a frameless managed window with a `TextInput`, up to 1000 characters; Enter or the arrow sends, Escape clears the draft and losing focus hides it; the bar stays up while it is open) and calls `Status.submit`,
