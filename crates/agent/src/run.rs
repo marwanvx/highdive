@@ -109,9 +109,6 @@ async fn sample_before<F: Future>(deadline: VerificationTime, sample: F) -> Opti
 }
 
 const CHECK_POLL: Duration = Duration::from_millis(20);
-/// Only the developer event arm widens quiet waits. Preserve stock cadence near the deadline.
-#[cfg(test)]
-const EVENT_FALLBACK: Duration = Duration::from_millis(65);
 /// How long a window manager gets to acknowledge a focus request.
 const FOCUS_VERIFY: Duration = Duration::from_secs(1);
 const LIST_WINDOWS_DEADLINE: Duration = Duration::from_secs(2);
@@ -1124,44 +1121,6 @@ impl<D: Desktop> Tools<D> {
         self.ocr(Area::Focused).await.or(value)
     }
 
-    /// Pace only the quiet initial wait. The event cannot validate an action or be handed
-    /// to the model. Native protection is rerun by the ordinary next sample.
-    #[cfg(test)]
-    async fn wait_initial_hint(&mut self, deadline: VerificationTime) -> bool {
-        let began = VerificationTime::now();
-        let ordinary_tick = (began + CHECK_POLL).min(deadline);
-        let supervisor = self.supervisor();
-        if deadline.saturating_duration_since(began) <= EVENT_FALLBACK + CHECK_POLL {
-            sleep_until(ordinary_tick).await;
-            return supervisor.state() == State::Running;
-        }
-        let pause_check = async {
-            loop {
-                if supervisor.state() != State::Running {
-                    return;
-                }
-                tokio::time::sleep(CHECK_POLL).await;
-            }
-        };
-        let stage = tokio::select! {
-            biased;
-            _ = supervisor.stopped() => return false,
-            _ = pause_check => return false,
-            _ = sleep_until(began + EVENT_FALLBACK) => "verify_hint_fallback",
-            woke = self.desktop.next_verification_hint() => {
-                // Ready/closed streams cannot cause a busy loop or speed up the stock cadence.
-                tokio::select! {
-                    biased;
-                    _ = supervisor.stopped() => return false,
-                    _ = sleep_until(ordinary_tick) => {}
-                }
-                if woke { "verify_hint_ready" } else { "verify_hint_unavailable" }
-            }
-        };
-        highdive_core::capture_stats::record(stage, began.elapsed());
-        supervisor.state() == State::Running
-    }
-
     /// Observe visible changes after dispatch, without changing what model coordinates mean.
     /// A changed frame, even if it settles, isn't proof that the intended outcome happened.
     async fn changed_since(
@@ -1176,8 +1135,6 @@ impl<D: Desktop> Tools<D> {
         self.phase(Phase::Verify);
         let initial_deadline = dispatched + SETTLE;
         let settle_deadline = dispatched + SETTLE_MAX;
-        #[cfg(test)]
-        let hints = self.desktop.has_verification_hints();
         let mut last = None;
         loop {
             if self.supervisor.state() != State::Running {
@@ -1207,15 +1164,6 @@ impl<D: Desktop> Tools<D> {
             } else {
                 initial_deadline
             };
-            #[cfg(test)]
-            if hints && last.is_none() {
-                if !self.wait_initial_hint(deadline).await {
-                    return VisualCheck::Interrupted;
-                }
-            } else {
-                sleep_until((VerificationTime::now() + CHECK_POLL).min(deadline)).await;
-            }
-            #[cfg(not(test))]
             sleep_until((VerificationTime::now() + CHECK_POLL).min(deadline)).await;
             if self.supervisor.state() != State::Running {
                 return VisualCheck::Interrupted;

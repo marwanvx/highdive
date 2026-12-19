@@ -2,7 +2,6 @@
 
 pub mod adapters;
 pub mod capture;
-pub mod capture_experiment;
 pub mod coords;
 pub mod doctor;
 pub mod eis;

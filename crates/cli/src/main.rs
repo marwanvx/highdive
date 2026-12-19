@@ -109,24 +109,6 @@ fn launch() -> std::io::Result<()> {
 
 fn main() -> ExitCode {
     let args: Vec<_> = env::args_os().skip(1).collect();
-    // Probe modes must not submit ordinary requests, even to a daemon that
-    // has a different environment from this process.
-    #[cfg(target_os = "linux")]
-    if args.as_slice() != ["stop"] && args.as_slice() != ["--version"] {
-        use highdive_desktop::capture_experiment::CaptureExperiment;
-        let probe = matches!(args.as_slice(), [debug, cmd, rest @ ..]
-            if debug == "debug" && cmd == "capture-source" && rest.len() <= 1);
-        if let Err(err) = CaptureExperiment::selected().and_then(|mode| {
-            if probe {
-                Ok(())
-            } else {
-                mode.require_live_desktop()
-            }
-        }) {
-            eprintln!("highdive: {err}");
-            return ExitCode::from(2);
-        }
-    }
     #[cfg(target_os = "linux")]
     if args.is_empty() {
         return match launch() {
@@ -285,12 +267,6 @@ fn main() -> ExitCode {
         {
             commands::elements(!rest.is_empty())
         }
-        #[cfg(target_os = "linux")]
-        [debug, cmd, rest @ ..]
-            if debug == "debug" && cmd == "capture-source" && rest.len() <= 1 =>
-        {
-            debug_capture_source(rest.first())
-        }
         [debug, cmd] if debug == "debug" && cmd == "listen" => {
             recognizer().and_then(|(mut engine, hotkey)| {
                 engine.listen(talk_keys(hotkey)?, |r| {
@@ -316,7 +292,7 @@ fn main() -> ExitCode {
         }
         _ => {
             let linux = if cfg!(target_os = "linux") {
-                "daemon | listen | ask <request> | stop | settings | models | type | timing | doctor | setup screen | debug scroll down|up | debug voice-commands [wav] | debug elements [--list] | debug capture-source [frames] | "
+                "daemon | listen | ask <request> | stop | settings | models | type | timing | doctor | setup screen | debug scroll down|up | debug voice-commands [wav] | debug elements [--list] | "
             } else {
                 ""
             };
@@ -362,76 +338,6 @@ async fn debug_scroll(direction: Scroll) -> Result<(), Box<dyn std::error::Error
     let closed = desktop.close().await;
     result?;
     closed?;
-    Ok(())
-}
-
-#[cfg(target_os = "linux")]
-#[tokio::main(flavor = "current_thread")]
-async fn debug_capture_source(count: Option<&std::ffi::OsString>) -> highdive_voice::Result<()> {
-    use highdive_desktop::{
-        capture_experiment::CaptureExperiment,
-        portal::{CaptureSource, PROBE_INTERVAL, probe_capture},
-    };
-    const MODES: &str = "Set HIGHDIVE_EXPERIMENT_CAPTURE=window, =latest, or =demand (the last two compare the monitor).";
-    if env::var_os("HIGHDIVE_EXPERIMENT_CAPTURE").is_none() {
-        return Err(MODES.into());
-    }
-    let mode = CaptureExperiment::selected()?;
-    let (source, label) = match mode {
-        CaptureExperiment::Window => (CaptureSource::Window, "window"),
-        CaptureExperiment::Latest => (CaptureSource::Monitor, "latest"),
-        CaptureExperiment::Demand => (CaptureSource::Monitor, "demand"),
-    };
-    if env::var_os("WAYLAND_DISPLAY").is_none() {
-        return Err("The capture-source probe needs an isolated Wayland session.".into());
-    }
-    let frames = match count {
-        Some(value) => value
-            .to_str()
-            .and_then(|value| value.parse::<usize>().ok())
-            .filter(|value| (1..=120).contains(value))
-            .ok_or("Use 1 to 120 capture samples.")?,
-        None => 30,
-    };
-    eprintln!(
-        "Select the disposable test {} in the desktop chooser. This command reports numbers only; it will not save or upload images.",
-        source.name()
-    );
-    let sample = probe_capture(source, mode, frames).await?;
-    let ms = |value: Option<std::time::Duration>| match value {
-        Some(value) => format!("{:.3}", value.as_secs_f64() * 1000.),
-        None => "unavailable".to_string(),
-    };
-    let tally = sample.producer;
-    println!(
-        "mode={label} source={} buffer={}x{} requested={} frames={} interval_ms={} connect_to_first_ms={} p95_age_ms={} p95_request_wait_ms={} sampled_bgrx_bytes={} elapsed_ms={} process_cpu_ms={} dequeued={} skipped={} invalid={} import_errors={} owned_frames={} owned_bytes={} late_discarded={}",
-        source.name(),
-        sample.dimensions.0,
-        sample.dimensions.1,
-        sample.requested,
-        sample.frames,
-        PROBE_INTERVAL.as_millis(),
-        ms(sample.first_wait),
-        ms(sample.p95_frame_age),
-        ms(sample.p95_request_wait),
-        sample.sampled_bgrx_bytes,
-        ms(Some(sample.elapsed)),
-        ms(Some(sample.process_cpu)),
-        tally.dequeued,
-        tally.skipped,
-        tally.invalid,
-        tally.import_errors,
-        tally.owned_frames,
-        tally.owned_bytes,
-        tally.late_discarded,
-    );
-    if let Some(err) = sample.failure {
-        return Err(format!(
-            "Capture stopped after {} of {} fresh frames: {err}",
-            sample.frames, sample.requested
-        )
-        .into());
-    }
     Ok(())
 }
 

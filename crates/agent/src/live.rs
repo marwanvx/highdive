@@ -18,7 +18,7 @@ use highdive_core::engine::{
     codex::{Codex, Consent},
 };
 use highdive_core::{ProviderConsent, RequestSettings};
-use highdive_desktop::{capture_experiment::CaptureExperiment, keys, x11::X11};
+use highdive_desktop::{keys, x11::X11};
 use std::{io, sync::Arc};
 use tokio::{
     process::{ChildStdin, ChildStdout},
@@ -325,9 +325,6 @@ async fn start(
     startup: oneshot::Sender<Sharing>,
     spend: io::Result<Spend>,
 ) -> Result<Live, String> {
-    CaptureExperiment::selected()
-        .and_then(CaptureExperiment::require_live_desktop)
-        .map_err(|e| e.to_string())?;
     let engine = highdive_core::engine_name().map_err(|e| e.to_string())?;
     if engine != "codex" {
         return start_keyed(link, &engine, startup, spend).await;

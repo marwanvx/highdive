@@ -24,21 +24,14 @@ pub(super) fn now() -> io::Result<Duration> {
     Ok(Duration::new(time.tv_sec as u64, time.tv_nsec as u32))
 }
 
-pub(super) enum Sample {
-    Invalid,
-    Skipped(Duration),
-    Captured(Frame),
-}
-
 pub(super) fn read(
     buf: &mut Buffer<'_>,
     info: VideoInfoRaw,
     previous: Duration,
-    copy_requested: impl FnOnce(Duration) -> bool,
-) -> Result<Sample> {
+) -> Result<Option<Frame>> {
     let Some(header) = buf.find_meta::<MetaHeader>() else {
         record("timestamp_missing", Duration::ZERO);
-        return Ok(Sample::Invalid);
+        return Ok(None);
     };
     let timestamp = Duration::from_nanos(header.pts() as u64);
     let now = now()?;
@@ -47,41 +40,28 @@ pub(super) fn read(
         .intersects(MetaHeaderFlags::CORRUPTED | MetaHeaderFlags::GAP)
     {
         record("stream_corrupt", Duration::ZERO);
-        return Ok(Sample::Invalid);
+        return Ok(None);
     }
     if timestamp <= previous || timestamp > now {
         record("timestamp_invalid", Duration::ZERO);
-        return Ok(Sample::Invalid);
+        return Ok(None);
     }
     if !fresh(timestamp, now) {
         record("timestamp_stale", now - timestamp);
-        return Ok(Sample::Invalid);
+        return Ok(None);
     }
     let [data] = buf.datas_mut() else {
         return Err("expected one plane".into());
     };
     let chunk = data.chunk();
     if chunk.flags().contains(ChunkFlags::CORRUPTED) || chunk.size() == 0 {
-        return Ok(Sample::Invalid);
+        return Ok(None);
     }
     let offset = chunk.offset() as usize;
     let size = chunk.size() as usize;
     let stride = usize::try_from(chunk.stride())?;
     let width = info.size().width;
     let height = info.size().height;
-    let can_dma = info.flags().contains(VideoFlags::MODIFIER) && info.modifier() == 0;
-    if !matches!(data.type_(), DataType::MemFd | DataType::MemPtr)
-        && !(data.type_() == DataType::DmaBuf && can_dma)
-    {
-        return Err("unexpected memory type".into());
-    }
-    if !copy_requested(timestamp) {
-        // Metadata and bounds still validate; mapping/CPU access, black scan and owned copy
-        // are deferred until explicitly requested. Bad import may be discovered on wake.
-        layout(size, width, height, stride)?;
-        record("demand_skip", Duration::ZERO);
-        return Ok(Sample::Skipped(timestamp));
-    }
     let copy = |bytes: &[u8]| {
         let bytes = bytes
             .get(offset..)
@@ -89,33 +69,18 @@ pub(super) fn read(
             .ok_or("short frame")?;
         pack(bytes, width, height, stride, timestamp)
     };
-    let frame = match data.type_() {
+    match data.type_() {
         DataType::MemFd | DataType::MemPtr => copy(data.data().ok_or("unmapped frame")?),
-        DataType::DmaBuf if can_dma => dma_read(
-            data.fd(),
-            data.as_raw().mapoffset,
-            data.as_raw().maxsize,
-            copy,
-        ),
+        DataType::DmaBuf if info.flags().contains(VideoFlags::MODIFIER) && info.modifier() == 0 => {
+            dma_read(
+                data.fd(),
+                data.as_raw().mapoffset,
+                data.as_raw().maxsize,
+                copy,
+            )
+        }
         _ => Err("unexpected memory type".into()),
-    }?;
-    Ok(frame.map_or(Sample::Invalid, Sample::Captured))
-}
-
-fn layout(len: usize, width: u32, height: u32, stride: usize) -> Result<(usize, usize)> {
-    if width == 0 || height == 0 || width > 16384 || height > 16384 {
-        return Err("invalid dimensions".into());
     }
-    let row = width as usize * 4;
-    let rows = height as usize;
-    if stride < row
-        || len < row
-        || (len - row) / stride < rows - 1
-        || row * rows > 256 * 1024 * 1024
-    {
-        return Err("invalid frame layout".into());
-    }
-    Ok((row, rows))
 }
 
 fn pack(
@@ -125,7 +90,18 @@ fn pack(
     stride: usize,
     timestamp: Duration,
 ) -> Result<Option<Frame>> {
-    let (row, rows) = layout(bytes.len(), width, height, stride)?;
+    if width == 0 || height == 0 || width > 16384 || height > 16384 {
+        return Err("invalid dimensions".into());
+    }
+    let row = width as usize * 4;
+    let rows = height as usize;
+    if stride < row
+        || bytes.len() < row
+        || (bytes.len() - row) / stride < rows - 1
+        || row * rows > 256 * 1024 * 1024
+    {
+        return Err("invalid frame layout".into());
+    }
     // Borrow a tight plane until the final owned Arc copy, while the PipeWire buffer is held.
     let mut packed;
     let pixels = if stride == row {
