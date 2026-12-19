@@ -241,8 +241,8 @@ pub async fn walk(
         ),
     };
     complete &= candidates.len() < cap;
-    let bounds: zbus::Result<Extents> = async {
-        Ok(call!(
+    let bounds = async {
+        zbus::Result::<Extents>::Ok(call!(
             bus,
             app,
             window,
@@ -250,8 +250,10 @@ pub async fn walk(
             "GetExtents",
             &(WINDOW_COORDS,)
         ))
-    }
-    .await;
+    };
+    let Ok(bounds) = timeout_at(deadline, bounds).await else {
+        return Ok((Vec::new(), false));
+    };
     let bounds = bounds.map_err(io::Error::other)?;
     let mut pending: FuturesUnordered<_> = candidates
         .iter()
