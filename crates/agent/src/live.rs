@@ -30,7 +30,6 @@ pub struct CodexSession<D> {
     codex: Codex<ChildStdout, ChildStdin>,
     consent: Consent,
     host: Host<D>,
-    spend: Option<Spend>,
 }
 
 impl<D: Desktop> Session for CodexSession<D> {
@@ -44,14 +43,9 @@ impl<D: Desktop> Session for CodexSession<D> {
             .set_glide(highdive_core::pointer_glide().unwrap_or_default());
         self.codex
             .set_speed(highdive_core::speed().unwrap_or_default());
-        ask(
-            &mut self.codex,
-            &mut self.host,
-            request,
-            self.spend.as_ref(),
-        )
-        .await
-        .map_err(io::Error::other)
+        ask(&mut self.codex, &mut self.host, request)
+            .await
+            .map_err(io::Error::other)
     }
 
     fn supervisor(&self) -> Supervisor {
@@ -356,20 +350,20 @@ async fn start(
     if wayland() {
         let mut host = Host::new(link.tools(portal(&link).await?));
         host.sharing = Some(sharing);
+        host.spend = spend;
         return Ok(Live::Portal(Box::new(CodexSession {
             codex,
             consent,
             host,
-            spend,
         })));
     }
     let mut host = Host::new(link.tools(x11(&link)?));
     host.sharing = Some(sharing);
+    host.spend = spend;
     Ok(Live::X11(Box::new(CodexSession {
         codex,
         consent,
         host,
-        spend,
     })))
 }
 

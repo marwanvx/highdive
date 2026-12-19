@@ -52,6 +52,9 @@ pub trait ToolHost {
 
     fn call(&mut self, name: &str, args: Value) -> impl Future<Output = ToolOutput>;
 
+    /// The provider accepted the turn. Accounting must not depend on it finishing.
+    fn turn_started(&mut self) {}
+
     /// Whether this turn may still send the request or any tool result.
     fn sharing_allowed(&self) -> bool {
         true

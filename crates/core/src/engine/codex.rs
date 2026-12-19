@@ -544,6 +544,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Engine for Codex<R, W> {
             .as_str()
             .ok_or_else(|| protocol("turn/start returned no turn"))?
             .to_owned();
+        host.turn_started();
         let mut reply = String::new();
         loop {
             let msg = match self.queue.pop_front() {
