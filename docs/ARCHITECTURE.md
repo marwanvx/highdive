@@ -370,8 +370,8 @@ still overflow the live queue if another command follows immediately.
 
 Earshot forwards gated frames and up to 16 frames of onset history to a
 scoped decoder thread. Live input uses nonblocking sends to a 128-frame queue
-(2.048 s). Offline WAV replay can wait for capacity. Only a clean EOF, a
-complete pause or a key release commits a final.
+(2.048 s). Offline WAV replay can wait for capacity. The normal endpoints
+are a clean EOF, a complete pause or a key release.
 
 The gate does not trust one frame: Earshot's probability is smoothed (weight
 0.4 for the newest frame) and an onset needs three consecutive frames at or
@@ -379,10 +379,10 @@ above the attack threshold (0.5), so a single noisy spike — a click, a door,
 measured up to 0.95 on white noise — never opens an utterance. Holding and
 ending stay on the raw frame threshold (0.5), exactly as before: the 336 ms
 pause is tuned to it, and the smoothing lag must not split a mid-sentence
-pause. No utterance runs longer than 20 s: at the cap it ends and is decoded
-like any other (the confidence rules decide its fate) and listening goes on,
-so background noise that holds the gate open, or a push-to-talk release edge
-that never arrives, costs bounded utterances instead of one endless one.
+pause. The 20 s cap ends a hands-free utterance and the usual confidence
+rules still apply. In push-to-talk, reaching the cap before release cancels
+the utterance and asks the user to repeat. The rest of that hold is ignored
+until release; the next press can start a fresh command.
 
 `Recognizer::on_vad` reports each utterance's onset and end (key release in
 push-to-talk) from the decoding thread. Silence, including a minute of it, produces
@@ -394,8 +394,8 @@ action.
 Hands-free is the default (`voice_activation`); push-to-talk is the choice. The microphone is read all the
 time but frames outside a key hold are discarded before the gate, so playback and
 background speech never open an utterance. One hold is one utterance: a pause
-inside it does not split the command, and release finalizes at once. The key comes
-from the XDG GlobalShortcuts portal (`crates/desktop/src/hotkey.rs`, GNOME 48+
+inside it does not split the command, and release finalizes at once unless
+the cap already canceled the hold. The key comes from the XDG GlobalShortcuts portal (`crates/desktop/src/hotkey.rs`, GNOME 48+
 and KDE), behind the `Hotkey` adapter trait, which reports press and release.
 GNOME 50.1 serves the portal (version 1). A live bind asks the owner for a new
 permission, so tests drive the same code with a fake adapter and nothing binds a

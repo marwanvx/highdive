@@ -35,9 +35,8 @@ const ATTACK: f32 = 0.5;
 const HOLD: f32 = 0.5;
 /// Consecutive attack-level frames that confirm an onset.
 const ATTACK_FRAMES: usize = 3;
-/// No utterance runs longer than this: background noise holds the gate open indefinitely, and a
-/// lost push-to-talk release would too. At the cap the utterance ends and is decoded; the
-/// confidence rules decide what happens to it, and listening goes on.
+/// Bound the effect of sustained noise or a lost push-to-talk release. Hands-free may finalize
+/// at the cap; push-to-talk must not send a command without a release.
 const MAX_UTTERANCE_FRAMES: usize = 1250; // 20 s of 16 ms frames
 
 #[derive(Debug, PartialEq)]
@@ -93,8 +92,8 @@ pub struct Final {
     pub speech_end: Instant,
     /// Empty when `incomplete`: partials are discarded, never shown or routed.
     pub text: String,
-    /// A dropped frame, xrun, queue overflow or microphone switch hit this
-    /// utterance. It may have lost a negation, so the caller asks for a repeat.
+    /// Audio was lost or a push-to-talk hold reached the cap before release.
+    /// The caller asks for a repeat rather than acting on a possibly truncated command.
     pub incomplete: bool,
     /// False when the transcript cannot be trusted to act on (see `confidence`).
     /// The caller shows what was heard and waits for the user to repeat it.
@@ -113,7 +112,7 @@ struct Packet {
     speech_end: Instant,
     frame: Frame,
     quiet: usize,
-    /// Audio before this packet was lost.
+    /// Audio was lost, or this is the cancellation marker for an overlong hold.
     gap: bool,
     /// The gate heard speech in this frame.
     voiced: bool,
@@ -143,6 +142,7 @@ fn produce(
     // Hands-free always listens. Push-to-talk hears only while the key is down,
     // so playback and background speech outside it never start anything.
     let mut held = !push_to_talk;
+    let mut discard_hold = false;
     let mut talking = false;
     let mut gap = false;
     let mut spoken = 0usize;
@@ -170,6 +170,7 @@ fn produce(
                         gate = Gate::default();
                         history.clear();
                         gap = false;
+                        discard_hold = false;
                     } else if talking {
                         talking = false;
                         // Release ends the utterance now instead of after the pause.
@@ -189,7 +190,7 @@ fn produce(
             *time += Duration::from_secs_f64(FRAME_SIZE as f64 / 16000.);
             thread::sleep(time.saturating_duration_since(Instant::now()));
         }
-        if !held {
+        if !held || discard_hold {
             continue;
         }
         let active = if push_to_talk {
@@ -216,15 +217,16 @@ fn produce(
             })?;
             spoken += 1;
             if spoken >= MAX_UTTERANCE_FRAMES {
-                // The cap, not a pause, ends this utterance: noise or a lost release never ran
-                // this long. Listening goes on; whatever comes next is a new utterance.
+                // A timeout is not a key release. Cancel the whole hold instead of treating the
+                // prefix or its remaining speech as a command.
                 send(Packet {
                     speech_end,
                     frame: [0.; FRAME_SIZE],
                     quiet: PAUSE,
-                    gap: std::mem::take(&mut gap),
+                    gap: std::mem::take(&mut gap) || push_to_talk,
                     voiced: false,
                 })?;
+                discard_hold = push_to_talk;
                 gate = Gate::default();
                 history.clear();
                 spoken = 0;
