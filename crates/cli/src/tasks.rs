@@ -7,7 +7,10 @@ use highdive_agent::{
     suite::{Lang, Options, Plan, Row, Status, report, run, selected},
 };
 use std::{
-    env, io,
+    env,
+    ffi::OsString,
+    io,
+    path::PathBuf,
     process::{Command, ExitCode},
     time::Duration,
 };
@@ -18,12 +21,12 @@ struct Args {
     engine: String,
     langs: Vec<Lang>,
     only: Option<String>,
-    json: Option<String>,
+    json: Option<PathBuf>,
     strict: bool,
     list: bool,
 }
 
-fn parse(args: &[String]) -> Result<Args, String> {
+fn parse(args: &[OsString]) -> Result<Args, String> {
     let mut out = Args {
         engine: "fake".into(),
         langs: vec![Lang::En, Lang::Ar],
@@ -34,19 +37,25 @@ fn parse(args: &[String]) -> Result<Args, String> {
     };
     let mut it = args.iter();
     while let Some(flag) = it.next() {
-        let mut value = || it.next().cloned().ok_or(format!("{flag} needs a value"));
-        match flag.as_str() {
-            "--engine" => out.engine = value()?,
+        let flag = flag.to_str().ok_or("option name must be UTF-8")?;
+        let mut value = || it.next().ok_or_else(|| format!("{flag} needs a value"));
+        let mut text = || {
+            value()?
+                .to_str()
+                .ok_or_else(|| format!("{flag} needs UTF-8 text"))
+        };
+        match flag {
+            "--engine" => out.engine = text()?.into(),
             "--lang" => {
-                out.langs = match value()?.as_str() {
+                out.langs = match text()? {
                     "en" => vec![Lang::En],
                     "ar" => vec![Lang::Ar],
                     "both" => vec![Lang::En, Lang::Ar],
                     other => return Err(format!("--lang is en, ar or both, not {other:?}")),
                 }
             }
-            "--only" => out.only = Some(value()?),
-            "--json" => out.json = Some(value()?),
+            "--only" => out.only = Some(text()?.into()),
+            "--json" => out.json = Some(value()?.into()),
             "--strict" => out.strict = true,
             "--list" => out.list = true,
             other => return Err(format!("unknown option {other:?}")),
@@ -70,7 +79,7 @@ fn list(only: Option<&str>) {
 /// Keep the keymap across gaps between X clients, including after setxkbmap exits.
 /// Run again on a private X server (1280x720, the size the fixtures are laid out for) and D-Bus session.
 /// A key stays in the environment of that child only.
-fn on_private_display(args: &[String], engine: &str) -> ExitCode {
+fn on_private_display(args: &[OsString], engine: &str) -> ExitCode {
     let exe = env::current_exe().expect("the path of this program");
     let mut command = Command::new("xvfb-run");
     command
@@ -139,7 +148,7 @@ fn summary(rows: &[Row]) {
     println!("{seconds:.0} s in all");
 }
 
-pub fn run_tasks(args: &[String]) -> ExitCode {
+pub fn run_tasks(args: &[OsString]) -> ExitCode {
     let parsed = match parse(args) {
         Ok(a) => a,
         Err(e) => {
@@ -194,7 +203,7 @@ pub fn run_tasks(args: &[String]) -> ExitCode {
     if let Some(path) = &parsed.json
         && let Err(e) = std::fs::write(path, report(&parsed.engine, &rows).to_string())
     {
-        eprintln!("highdive: cannot write {path}: {e}");
+        eprintln!("highdive: cannot write {}: {e}", path.display());
         return ExitCode::FAILURE;
     }
     let failed = rows.iter().any(|r| matches!(r.result, Status::Fail(_)));
