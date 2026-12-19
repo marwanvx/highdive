@@ -58,7 +58,9 @@ Window {
     readonly property bool modelsLoading: modelState === "loading"
     readonly property bool compact: width < 780
     readonly property string providerTitle: providerName(config.engine)
-    readonly property string envKey: providerEnvKey(config.engine)
+    property string envKey: ""
+    property bool environmentKeyAvailable: false
+    readonly property bool apiKeyReady: keyStateKind === "saved" || environmentKeyAvailable
 
     // The engine literal tokens are checked by a source test: every real engine appears once,
     // and the invented "claude" name never does.
@@ -87,18 +89,16 @@ Window {
     // What is true right now, before reading the rest of the page.
     readonly property bool setupComplete: {
         if (config.engine === "compatible" && config.base_url.trim() === "") return false
-        if (usesKey && config.engine !== "compatible" && keyStateKind !== "saved") return false
+        if (usesKey && config.engine !== "compatible" && !apiKeyReady) return false
         if (!sharing) return false
         if (config.engine === "compatible" && config.model.trim() === "") return false
         if (usesKey && config.daily_spend_cap_usd === 0) return false
-        if (modelState === "loading" || modelState === "error") return false
-        if (modelState === "empty" && config.model.trim() === "") return false
         return true
     }
     readonly property string nextStep: {
         if (config.engine === "compatible" && config.base_url.trim() === "")
             return qsTr("Enter your endpoint address under Connection.")
-        if (usesKey && config.engine !== "compatible") {
+        if (usesKey && config.engine !== "compatible" && !apiKeyReady) {
             if (keyStateKind === "checking" || keyStateKind === "idle")
                 return qsTr("Checking the system keyring for an API key…")
             if (keyStateKind === "unavailable")
@@ -112,20 +112,11 @@ Window {
             return qsTr("Choose or enter a model ID that accepts images and tool calls.")
         if (usesKey && config.daily_spend_cap_usd === 0)
             return qsTr("Set a daily spend cap above $0. Requests are blocked while it is $0.")
-        if (modelState === "loading" || keyStateKind === "checking")
-            return qsTr("Asking %1 which models it offers…").arg(providerTitle)
-        if (modelState === "error")
-            return qsTr("Could not list models. Review the error under Model and try again, or enter a model ID.")
-        if (modelState === "empty") {
-            if (config.model.trim() === "")
-                return qsTr("No models were listed. Enter the model ID your provider expects under Model.")
-            return qsTr("The model ID is set, but the provider listed no matching models. Check its image and tool support before sending.")
-        }
         if (config.engine === "codex")
             return qsTr("Sharing is on. Close Settings and try a request; Codex must be installed and signed in.")
-        return qsTr("All required settings are in place. Close Settings and try a request.")
+        return qsTr("Settings are in place. Try a request to check that the selected model works.")
     }
-    readonly property string stepTone: setupComplete && modelState !== "empty" ? "success" : "warning"
+    readonly property string stepTone: setupComplete ? "success" : "warning"
 
     signal reloaded()
     signal keySettled()
@@ -147,15 +138,6 @@ Window {
             anthropic: "Anthropic",
             gemini: "Google Gemini"
         }[engine] || engine
-    }
-
-    function providerEnvKey(engine) {
-        return {
-            openai: "OPENAI_API_KEY",
-            anthropic: "ANTHROPIC_API_KEY",
-            gemini: "GEMINI_API_KEY",
-            compatible: "HIGHDIVE_COMPATIBLE_API_KEY"
-        }[engine] || ""
     }
 
     // Mirrors the compatible-endpoint rule in the engine: https:// anywhere, or plain http for
@@ -220,6 +202,8 @@ Window {
             return false
         }
         config = snapshot.config
+        envKey = snapshot.environment_key_name
+        environmentKeyAvailable = snapshot.environment_key_available
         tiers = snapshot.tiers
         palette = snapshot.palette
         syncKeyState()

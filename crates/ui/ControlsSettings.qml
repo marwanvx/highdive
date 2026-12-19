@@ -174,8 +174,8 @@ Column {
 
         SwitchRow {
             width: parent.width
-            title: root.doubleEscapeOn ? qsTr("Double Escape stop is on") : qsTr("Double Escape stop is off")
-            hint: qsTr("Press Escape twice quickly to stop the agent. Works on X11, or on GNOME Wayland with the Highdive Shell extension.")
+            title: root.doubleEscapeOn ? qsTr("Double Escape: saved as on") : qsTr("Double Escape: saved as off")
+            hint: qsTr("Press Escape twice quickly to stop the agent. Restart Highdive to apply changes. On GNOME Wayland, reconnecting the desktop session also applies them.")
             checked: root.doubleEscapeOn
             onToggled: root.toggleDoubleEscape()
         }
@@ -183,7 +183,7 @@ Column {
         SettingRow {
             width: parent.width
             title: qsTr("Double Escape interval")
-            hint: qsTr("How close the two Escape presses must be. From 1 to 5000 milliseconds. Turn the switch above off to disable double Escape.")
+            hint: qsTr("Time between presses, from 1 to 5000 milliseconds. The new interval applies after restarting Highdive or reconnecting the GNOME desktop session.")
 
             Row {
                 spacing: 10

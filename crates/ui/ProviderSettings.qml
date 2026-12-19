@@ -16,7 +16,7 @@ Column {
     readonly property bool usesKey: controller.usesKey
     readonly property bool sharing: controller.sharing
     readonly property string providerTitle: controller.providerName(cfg.engine)
-    readonly property string envKey: controller.providerEnvKey(cfg.engine)
+    readonly property string envKey: controller.envKey
     readonly property string modelLabel: cfg.model.trim() !== ""
         ? cfg.model
         : cfg.engine === "compatible" ? qsTr("No model chosen") : qsTr("Provider default")
@@ -24,16 +24,16 @@ Column {
         if (!usesKey) return qsTr("Codex sign-in")
         if (controller.keyStateKind === "checking") return qsTr("Checking keyring…")
         if (controller.keyStateKind === "saved") return qsTr("Key saved")
+        if (controller.environmentKeyAvailable) return qsTr("Environment key available")
         if (controller.keyStateKind === "unavailable") return qsTr("Keyring unavailable")
         if (cfg.engine === "compatible") return qsTr("No key (optional)")
         return qsTr("No key saved")
     }
     readonly property string authChipTone: {
-        if (!usesKey) return "info"
-        if (controller.keyStateKind === "saved") return "success"
+        if (!usesKey || controller.keyStateKind === "checking") return "info"
+        if (controller.apiKeyReady) return "success"
         if (controller.keyStateKind === "unavailable") return "warning"
-        if (cfg.engine === "compatible" && controller.keyStateKind !== "checking") return "neutral"
-        return controller.keyStateKind === "checking" ? "info" : "warning"
+        return cfg.engine === "compatible" ? "neutral" : "warning"
     }
     readonly property string modelChipText: {
         switch (controller.modelState) {
@@ -69,6 +69,7 @@ Column {
         if (!usesKey) return ""
         if (controller.keyStateKind === "checking") return qsTr("Checking the system keyring…")
         if (controller.keyStateKind === "saved") return qsTr("A key is saved in your system keyring.")
+        if (controller.environmentKeyAvailable) return qsTr("%1 is set in this app’s environment.").arg(envKey)
         if (controller.keyStateKind === "unavailable")
             return qsTr("The keyring could not be read. %1 may still work when Highdive runs.").arg(envKey)
         if (cfg.engine === "compatible")
@@ -76,7 +77,7 @@ Column {
         return qsTr("No key is saved in the keyring. %1 may still work when Highdive runs.").arg(envKey)
     }
     readonly property color keyStateColor: {
-        if (controller.keyStateKind === "saved") return "#8ef0d2"
+        if (controller.apiKeyReady) return "#8ef0d2"
         if (controller.keyStateKind === "unavailable") return "#ffc17a"
         return "#97a7bc"
     }
@@ -432,7 +433,7 @@ Column {
     SettingsSection {
         width: parent.width
         title: qsTr("Sharing")
-        hint: qsTr("Consent to send requests, screenshots and focused-window details to the selected provider. Nothing leaves this computer while it is off.")
+        hint: qsTr("Allow new tasks to send requests, screenshots and focused-window details to the selected provider. Turning Sharing off cannot recall data already sent.")
 
         SwitchRow {
             width: parent.width
@@ -440,7 +441,7 @@ Column {
                 ? qsTr("Sharing with %1 is on").arg(root.providerTitle)
                 : qsTr("Share with %1").arg(root.providerTitle)
             hint: root.sharing
-                ? qsTr("Turn this off to stop sending to %1 immediately.").arg(root.providerTitle)
+                ? qsTr("Turn this off to block new tasks from sharing with %1. Press Stop to end an active task.").arg(root.providerTitle)
                 : qsTr("Turn this on only if you agree to send requests and screen context to %1.").arg(root.providerTitle)
             checked: root.sharing
             onToggled: root.toggleSharing()
@@ -535,7 +536,7 @@ Column {
             width: parent.width
             tone: "danger"
             title: root.modelsErrorTitle
-            text: controller.modelsProblem
+            text: qsTr("%1\nModel discovery is optional. You can still set a model ID and try a request.").arg(controller.modelsProblem)
         }
 
         Notice {
