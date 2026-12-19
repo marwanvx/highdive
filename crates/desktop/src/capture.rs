@@ -58,11 +58,7 @@ impl ScreenStream {
             .get(index)
             .ok_or(io::ErrorKind::InvalidInput)?;
         let fd = session.pipewire().await.map_err(io::Error::other)?;
-        let demand = CaptureExperiment::from_env() == CaptureExperiment::Demand
-            && source
-                .source_type()
-                .is_none_or(|kind| kind == ashpd::desktop::screencast::SourceType::MONITOR);
-        Self::connect_mode(fd, source.pipe_wire_node_id(), demand, None)
+        Self::connect(fd, source.pipe_wire_node_id())
     }
 
     /// The remote and node must belong to the same ScreenCast grant.

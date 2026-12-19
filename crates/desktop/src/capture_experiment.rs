@@ -1,4 +1,4 @@
-//! Developer-only A/B modes. The unconfigured release always uses the latest-frame path.
+//! Developer-only capture probes. Ordinary desktop sessions always use the latest frame.
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum CaptureExperiment {
@@ -9,11 +9,6 @@ pub enum CaptureExperiment {
 }
 
 impl CaptureExperiment {
-    /// A worker that already validated the setting may read it without another error path.
-    pub fn from_env() -> Self {
-        Self::selected().unwrap_or_default()
-    }
-
     /// Validate explicit selection before starting a source or touching an existing grant.
     pub fn selected() -> std::io::Result<Self> {
         match std::env::var("HIGHDIVE_EXPERIMENT_CAPTURE") {
@@ -31,13 +26,17 @@ impl CaptureExperiment {
     }
 
     pub fn require_live_desktop(self) -> std::io::Result<()> {
-        if self == Self::Window {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::Unsupported,
-                "the window experiment is capture-only; use debug capture-source",
-            ));
-        }
-        Ok(())
+        let probe = match self {
+            Self::Latest => return Ok(()),
+            Self::Demand => "demand",
+            Self::Window => "window",
+        };
+        Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            format!(
+                "the {probe} experiment is capture-only; use debug capture-source or unset HIGHDIVE_EXPERIMENT_CAPTURE"
+            ),
+        ))
     }
 
     fn parse(value: Option<&str>) -> std::io::Result<Self> {
@@ -70,7 +69,7 @@ mod tests {
         ] {
             let mode = E::parse(value).unwrap();
             assert_eq!(mode, expected);
-            assert_eq!(mode.require_live_desktop().is_err(), mode == E::Window);
+            assert_eq!(mode.require_live_desktop().is_ok(), mode == E::Latest);
         }
         for invalid in ["event", "event,demand", "unknown", " ", ""] {
             assert!(E::parse(Some(invalid)).is_err());

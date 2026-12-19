@@ -325,11 +325,9 @@ async fn start(
     startup: oneshot::Sender<Sharing>,
     spend: io::Result<Spend>,
 ) -> Result<Live, String> {
-    let mode = CaptureExperiment::selected().map_err(|e| e.to_string())?;
-    mode.require_live_desktop().map_err(|e| e.to_string())?;
-    if !wayland() && mode == CaptureExperiment::Demand {
-        return Err("the demand trial requires a native Wayland PipeWire session; unset the experiment for X11".into());
-    }
+    CaptureExperiment::selected()
+        .and_then(CaptureExperiment::require_live_desktop)
+        .map_err(|e| e.to_string())?;
     let engine = highdive_core::engine_name().map_err(|e| e.to_string())?;
     if engine != "codex" {
         return start_keyed(link, &engine, startup, spend).await;

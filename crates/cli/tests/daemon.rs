@@ -67,6 +67,37 @@ fn start(home: &TempDir) -> Daemon {
 }
 
 #[test]
+fn capture_experiments_refuse_normal_desktop_commands() {
+    let home = tempfile::tempdir().unwrap();
+    for mode in ["demand", "window"] {
+        for args in [&["ask", "test"][..], &["setup", "screen"][..]] {
+            let output = cli(&home)
+                .args(args)
+                .env("HIGHDIVE_EXPERIMENT_CAPTURE", mode)
+                .output()
+                .unwrap();
+            let error = String::from_utf8_lossy(&output.stderr);
+            assert_eq!(output.status.code(), Some(2), "{mode} {args:?}: {error}");
+            assert!(error.contains("use debug capture-source"), "{error}");
+        }
+
+        let probe = cli(&home)
+            .args(["debug", "capture-source", "30"])
+            .env("HIGHDIVE_EXPERIMENT_CAPTURE", mode)
+            .output()
+            .unwrap();
+        let error = String::from_utf8_lossy(&probe.stderr);
+        assert_eq!(probe.status.code(), Some(1), "{mode}: {error}");
+        assert!(
+            error.contains("needs an isolated Wayland session"),
+            "{error}"
+        );
+    }
+    assert!(!home.path().join("config/highdive").exists());
+    assert!(!home.path().join("highdive").exists());
+}
+
+#[test]
 fn rejects_second_start_and_releases_lock_on_shutdown() {
     let home = tempfile::tempdir().unwrap();
     for signal in ["-TERM", "-INT"] {

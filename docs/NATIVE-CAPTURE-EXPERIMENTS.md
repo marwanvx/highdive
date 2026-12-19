@@ -16,6 +16,10 @@ Use the same disposable monitor in both ScreenCast dialogs. The grant is tempora
 
 The reader schedules samples 50 ms apart after the first accepted frame. Both arms require a fresh PTS at or after each request and newer than the previous accepted sample. Demand dequeues and returns buffers during idle gaps without making an owned pixel copy. Compare requested/accepted samples, p95 request wait and PTS age, process CPU, and producer counts, including skipped, copied, invalid and late-discarded content. Keep failures; don't substitute the p95 of a good subset. The timed sampling window is at most 12 seconds; the user still controls when to accept or cancel the chooser. Copy bytes are raw owned payload, not memory bandwidth, process memory, or model upload. The independently negotiated monitor sessions can choose different memory types; use the strict diagnostic below before attributing a difference to transport.
 
+### Decision: keep Latest for ordinary use
+
+Three paired GNOME/Wayland monitor runs at 1920×1080 accepted all 30 requests in each arm, with no import errors. Demand copied 48–55% fewer bytes into owned buffers and used 43–45% less capture-process CPU time. In absolute terms it saved 59–65 ms over roughly 1.5 seconds, about half a percentage point of aggregate CPU time normalized across eight logical CPUs. Total elapsed time was nearly unchanged, while p95 request wait rose by 1.7–19.9 ms. This is one machine's capture-only result, not a measure of compositor CPU use or whole-task completion. Latest remains the ordinary runtime; Demand is available only through this probe.
+
 ## An explicitly selected window
 
 ```sh
@@ -29,4 +33,4 @@ Select the disposable fixture window. This requires exactly one portal response 
 - [Strict SHM versus linear DMA-BUF](NATIVE-CAPTURE-TRANSPORT.md) checks actual negotiated buffer kinds. Linear DMA is **CPU import**, not GPU rendering or masking.
 - [Event pacing](EXPERIMENTS-EVENT.md) is offline-only. An observed synthetic regression kept it out of runtime. The selector rejects `event`, unknown and combined values.
 - The capture-only probes do not test protected scene masks, end-to-end input, Stop latency, app postconditions, network transport or subsequent model decisions. Native task-level A/B still needs an isolated fixture and an in-process scripted provider. Running ordinary `highdive ask` on your desktop is not that offline test.
-- Unset `HIGHDIVE_EXPERIMENT_CAPTURE` for the default. Demand running through the ordinary agent is a distinct Wayland-only opt-in; do not run it as part of this provider-free procedure. No separate input grant or config migration is needed for these capture-only commands.
+- Unset `HIGHDIVE_EXPERIMENT_CAPTURE` for ordinary use. The `demand` and `window` selections are limited to `debug capture-source`. No input grant or config migration is needed for these commands.

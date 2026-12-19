@@ -109,26 +109,22 @@ fn launch() -> std::io::Result<()> {
 
 fn main() -> ExitCode {
     let args: Vec<_> = env::args_os().skip(1).collect();
-    // The window mode is capture-only. Do not submit an ordinary request to an
-    // already-running monitor daemon, whose environment can differ from this process's.
+    // Probe modes must not submit ordinary requests, even to a daemon that
+    // has a different environment from this process.
     #[cfg(target_os = "linux")]
     if args.as_slice() != ["stop"] && args.as_slice() != ["--version"] {
         use highdive_desktop::capture_experiment::CaptureExperiment;
-        match CaptureExperiment::selected() {
-            Ok(CaptureExperiment::Window)
-                if !matches!(args.as_slice(), [debug, cmd, rest @ ..]
-                if debug == "debug" && cmd == "capture-source" && rest.len() <= 1) =>
-            {
-                eprintln!(
-                    "highdive: Window capture is a read-only experiment. Use highdive debug capture-source or unset HIGHDIVE_EXPERIMENT_CAPTURE."
-                );
-                return ExitCode::from(2);
+        let probe = matches!(args.as_slice(), [debug, cmd, rest @ ..]
+            if debug == "debug" && cmd == "capture-source" && rest.len() <= 1);
+        if let Err(err) = CaptureExperiment::selected().and_then(|mode| {
+            if probe {
+                Ok(())
+            } else {
+                mode.require_live_desktop()
             }
-            Ok(_) => {}
-            Err(err) => {
-                eprintln!("highdive: {err}");
-                return ExitCode::from(2);
-            }
+        }) {
+            eprintln!("highdive: {err}");
+            return ExitCode::from(2);
         }
     }
     #[cfg(target_os = "linux")]
