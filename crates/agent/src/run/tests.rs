@@ -2210,3 +2210,113 @@ mod covered {
         assert!(events.lock().unwrap().is_empty());
     }
 }
+
+async fn save_from_editor(owner: u64) -> (Tools<Fake>, Shared, ToolResult) {
+    let (mut t, s) = tools(true);
+    t.handoff = Some(FocusHandoff::Confirmed(1));
+    assert!(run_async(&mut t, "screenshot", "{}").await.ok);
+    *s.chooser.lock().unwrap() = Some((owner, 2));
+    *s.focus_after_key.lock().unwrap() = Some(2);
+    let save = run_async(&mut t, "press_keys", r#"{"keys":["ctrl","s"]}"#).await;
+    (t, s, save)
+}
+
+#[tokio::test(start_paused = true)]
+async fn chooser_requires_fresh_frames_on_both_sides_of_save() {
+    let (mut t, s, save) = save_from_editor(1).await;
+    assert!(save.ok);
+    let name = r#"{"text":"new.txt"}"#;
+    assert!(!run_async(&mut t, "type_text", name).await.ok);
+    assert!(run_async(&mut t, "screenshot", "{}").await.ok);
+    assert!(run_async(&mut t, "type_text", name).await.ok);
+    *s.focus_after_key.lock().unwrap() = Some(1);
+    assert!(
+        run_async(&mut t, "press_keys", r#"{"keys":["enter"]}"#)
+            .await
+            .ok
+    );
+    assert!(!run_async(&mut t, "type_text", name).await.ok);
+    assert!(run_async(&mut t, "screenshot", "{}").await.ok);
+    assert_eq!(t.expected_focus(), Ok(Some(1)));
+}
+
+#[tokio::test(start_paused = true)]
+async fn unrelated_chooser_or_lost_request_never_receives_text() {
+    for owner in [1, 3] {
+        let (mut t, s, save) = save_from_editor(owner).await;
+        assert_eq!(save.ok, owner == 1);
+        assert_eq!(run_async(&mut t, "screenshot", "{}").await.ok, owner == 1);
+        *s.chooser.lock().unwrap() = None;
+        assert!(
+            !run_async(&mut t, "type_text", r#"{"text":"private"}"#)
+                .await
+                .ok
+        );
+        assert_eq!(events(&s).len(), 1);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn existing_file_replace_prompt_cannot_receive_a_second_enter() {
+    let (mut t, s, save) = save_from_editor(1).await;
+    assert!(save.ok);
+    assert!(run_async(&mut t, "screenshot", "{}").await.ok);
+    assert!(
+        run_async(&mut t, "type_text", r#"{"text":"existing.txt"}"#)
+            .await
+            .ok
+    );
+    events(&s);
+    // A replacement prompt can live inside the very same native window.
+    let enter = r#"{"keys":["enter"]}"#;
+    assert!(!run_async(&mut t, "press_keys", enter).await.ok);
+    assert!(run_async(&mut t, "screenshot", "{}").await.ok);
+    assert!(!run_async(&mut t, "press_keys", enter).await.ok);
+    assert!(
+        !run_async(&mut t, "press_keys", r#"{"keys":["alt","s"]}"#)
+            .await
+            .ok
+    );
+    assert_eq!(events(&s), vec![InputEvent::Chord(vec![28])]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn lost_chooser_focus_blocks_submission_even_with_a_live_request() {
+    let (mut t, s, save) = save_from_editor(1).await;
+    assert!(save.ok);
+    assert!(run_async(&mut t, "screenshot", "{}").await.ok);
+    *s.context.lock().unwrap() = Context::focused(3);
+    assert!(
+        !run_async(&mut t, "press_keys", r#"{"keys":["enter"]}"#)
+            .await
+            .ok
+    );
+    assert_eq!(events(&s).len(), 1);
+    assert!(t.expected_focus().is_err());
+}
+
+#[tokio::test(start_paused = true)]
+async fn chooser_navigation_needs_current_directory_readback() {
+    let (mut t, s, save) = save_from_editor(1).await;
+    assert!(save.ok);
+    assert!(run_async(&mut t, "screenshot", "{}").await.ok);
+    assert!(
+        run_async(&mut t, "press_keys", r#"{"keys":["ctrl","l"]}"#)
+            .await
+            .ok
+    );
+    *s.field.lock().unwrap() = Some(String::new());
+    assert!(
+        run_async(&mut t, "type_text", r#"{"text":"/tmp/"}"#)
+            .await
+            .ok
+    );
+    *s.field.lock().unwrap() = Some("existing.txt".into());
+    events(&s);
+    assert!(
+        !run_async(&mut t, "press_keys", r#"{"keys":["enter"]}"#)
+            .await
+            .ok
+    );
+    assert!(events(&s).is_empty());
+}
