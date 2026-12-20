@@ -41,6 +41,10 @@ mod ffi {
         #[cxx_name = "listModels"]
         fn list_models(self: Pin<&mut Preferences>, request: QString);
 
+        #[qinvokable]
+        #[cxx_name = "isGnomeWayland"]
+        fn is_gnome_wayland(self: &Preferences) -> bool;
+
         /// A local GNOME check. Does not start the daemon, connect to a provider or open a portal.
         #[qinvokable]
         #[cxx_name = "checkGnomeBridge"]
@@ -150,6 +154,10 @@ impl ffi::Preferences {
 
     fn check_key(self: std::pin::Pin<&mut Self>, provider: ffi::QString, request: ffi::QString) {
         self.keyring(provider, request, |_| Ok(()));
+    }
+
+    fn is_gnome_wayland(&self) -> bool {
+        highdive_core::DesktopSession::current().gnome_wayland()
     }
 
     fn check_gnome_bridge(self: std::pin::Pin<&mut Self>) {

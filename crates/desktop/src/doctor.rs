@@ -10,7 +10,8 @@ use ashpd::desktop::{
     remote_desktop::{DeviceType, RemoteDesktop},
     screencast::{Screencast, SourceType},
 };
-use std::{env, process::Command, time::Duration};
+use highdive_core::DesktopSession;
+use std::{process::Command, time::Duration};
 
 fn token_status(store: &TokenStore) -> Result<String, &'static str> {
     let token = store.load().map_err(|_| "unreadable")?.ok_or("missing")?;
@@ -93,42 +94,11 @@ fn version(binary: &str) -> String {
         .unwrap_or_else(|| "unknown".into())
 }
 
-struct Session {
-    x11: bool,
-    wayland: bool,
-    desktop: String,
-}
-
-impl Session {
-    fn current() -> Self {
-        let session = env::var("XDG_SESSION_TYPE")
-            .unwrap_or_default()
-            .to_ascii_lowercase();
-        let desktop = env::var("XDG_CURRENT_DESKTOP")
-            .or_else(|_| env::var("XDG_SESSION_DESKTOP"))
-            .unwrap_or_default()
-            .to_ascii_lowercase();
-        let wayland = session == "wayland"
-            || (session.is_empty() && env::var_os("WAYLAND_DISPLAY").is_some());
-        let x11 = session == "x11"
-            || (session.is_empty() && !wayland && env::var_os("DISPLAY").is_some());
-        Self {
-            x11,
-            wayland,
-            desktop,
-        }
-    }
-
-    fn has(&self, name: &str) -> bool {
-        self.desktop.split(':').any(|s| s == name)
-    }
-}
-
 /// Local GNOME setup report only: leaves the daemon, provider and portal untouched.
 #[tokio::main(flavor = "current_thread")]
 pub async fn gnome_bridge() -> bool {
-    let session = Session::current();
-    let status = if session.wayland && session.has("gnome") {
+    let session = DesktopSession::current();
+    let status = if session.gnome_wayland() {
         gnome::check().await
     } else {
         gnome::Status::NotApplicable
@@ -140,7 +110,7 @@ pub async fn gnome_bridge() -> bool {
 
 #[tokio::main(flavor = "current_thread")]
 pub async fn check() -> bool {
-    let session = Session::current();
+    let session = DesktopSession::current();
     if session.x11 {
         return match X11::connect() {
             Ok(_) => {
@@ -161,7 +131,7 @@ pub async fn check() -> bool {
         println!("SKIP  No graphical session detected. Run doctor inside the desktop session.");
         return true;
     }
-    if !session.has("gnome") {
+    if !session.gnome_wayland() {
         let name = if session.has("kde") || session.has("plasma") {
             "KDE Plasma"
         } else if session.has("sway") {

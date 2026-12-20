@@ -9,6 +9,10 @@ pub use daemon::{run, run_in, run_with_bar, run_with_speech};
 #[cfg(target_os = "linux")]
 pub mod capture_stats;
 #[cfg(target_os = "linux")]
+mod desktop_session;
+#[cfg(target_os = "linux")]
+pub use desktop_session::DesktopSession;
+#[cfg(target_os = "linux")]
 mod doctor;
 #[cfg(target_os = "linux")]
 pub use config::{

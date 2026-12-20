@@ -102,11 +102,12 @@ Column {
         }
     }
 
+    readonly property bool gnomeWayland: desktopCheck.isGnomeWayland()
     property bool bridgeChecking: false
     property string bridgeReport: ""
 
     function checkBridge() {
-        if (root.bridgeChecking) return
+        if (!root.gnomeWayland || root.bridgeChecking) return
         root.bridgeChecking = true
         root.bridgeReport = ""
         desktopCheck.checkGnomeBridge()
@@ -262,6 +263,7 @@ Column {
 
     SettingsSection {
         width: parent.width
+        visible: root.gnomeWayland
         title: qsTr("GNOME Wayland setup")
         hint: qsTr("Check the Highdive Shell extension without opening your screen, keyboard or a model connection.")
 
