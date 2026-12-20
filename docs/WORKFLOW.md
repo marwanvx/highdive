@@ -32,9 +32,15 @@ A modifying tool may already have acted before a later check fails. A timeout or
 |---|---|
 | No bar | Run `./run` in the desktop session. Qt requires X11 or XWayland. Keep the two binaries together. |
 | No model response | Open Settings. Verify consent, provider login or key, model support and the API cap. Run `./run models` only if you intend to contact that destination. |
-| No screen | Focus an ordinary opaque window. On GNOME Wayland check the Shell extension and screen permission. A focus change, missing geometry or unsupported surface can invalidate the frame. |
+| No screen | Focus an ordinary opaque window. On GNOME Wayland, check **Settings → Controls → Check GNOME extension** or run `./run doctor --gnome-bridge`; see setup below. A focus change, missing geometry or unsupported surface can invalidate the frame even on a working setup. |
 | Voice process exits | Try `./run listen` for terminal diagnostics. This starts real listening if the device and model are available. For typed requests, no voice model is needed. |
 | Unclear action order | Use `./run ask "Describe the focused window without changing anything"` with the daemon running. The terminal prints tool calls and results. These can contain private text. |
+
+### GNOME extension setup
+
+Install or update the [included GNOME extension](ARCHITECTURE.md#gnome-shell-extension), sign out and back in, then enable it in the GNOME Extensions app or run `gnome-extensions enable highdive@marwanvx.github.io`. If the extension is already installed but unregistered, sign out and back in before trying to enable it. If GNOME reports it as incompatible, check the supported GNOME release rather than disabling GNOME's version checks.
+
+The extension check reads only local GNOME status. A compatible advertised version does not prove a task can observe or act, and does not restore the screen/input grant. Use `./run doctor` to check the saved permission separately and `./run setup screen` only when you intend to open the system authorization prompt. KDE and other Wayland portal availability do not replace the GNOME bridge.
 
 ## Limits
 

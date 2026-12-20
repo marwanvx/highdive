@@ -5,7 +5,8 @@ use ashpd::desktop::{
     remote_desktop::{DeviceType, RemoteDesktop, SelectDevicesOptions},
     screencast::{CursorMode, Screencast, SelectSourcesOptions, SourceType, Stream},
 };
-use std::{io, ops::Deref, os::fd::OwnedFd};
+use futures_util::StreamExt;
+use std::{io, ops::Deref, os::fd::OwnedFd, sync::Arc, time::Duration};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Authorization {
@@ -14,7 +15,7 @@ pub enum Authorization {
 }
 
 pub struct PortalSession {
-    backend: Backend,
+    backend: Arc<Backend>,
     pub streams: Vec<Stream>,
     eis: Option<OwnedFd>,
 }
@@ -262,10 +263,25 @@ impl PortalSession {
         {
             Ok(fd) => Ok(Self {
                 streams: std::mem::take(&mut backend.streams),
-                backend,
+                backend: Arc::new(backend),
                 eis: Some(fd),
             }),
             Err(e) => Err(io::Error::other(e)),
+        }
+    }
+
+    /// A live grant can be revoked independently of the window manager. A lost signal stream
+    /// or a subscription that can't be set up is also treated as lost access.
+    pub fn closed(&self) -> impl Future<Output = ()> + Send + use<> {
+        let backend = self.backend.clone();
+        async move {
+            if let Ok(Ok(closed)) =
+                tokio::time::timeout(Duration::from_millis(750), backend.session.receive_closed())
+                    .await
+            {
+                futures_util::pin_mut!(closed);
+                let _ = closed.next().await;
+            }
         }
     }
 
@@ -281,7 +297,10 @@ impl PortalSession {
     }
 
     pub async fn close(self) -> ashpd::Result<()> {
-        self.backend.session.close().await
+        match Arc::try_unwrap(self.backend) {
+            Ok(backend) => backend.session.close().await,
+            Err(backend) => Session::close(&backend.session).await,
+        }
     }
 }
 

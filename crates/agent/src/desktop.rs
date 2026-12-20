@@ -36,6 +36,16 @@ impl View {
 pub trait Desktop: Send {
     type FrameTarget: Send;
 
+    /// Non-mutating readiness check before handing a task or more data to a model.
+    fn ready(&mut self) -> impl Future<Output = io::Result<()>> + Send {
+        async { Ok(()) }
+    }
+
+    /// Refuse new effects immediately after a mandatory backend reports loss.
+    fn check_available(&self) -> io::Result<()> {
+        Ok(())
+    }
+
     fn clipboard(
         &mut self,
         authorized: Authorized,
@@ -64,6 +74,8 @@ pub trait Desktop: Send {
     fn frame_window(_target: &Self::FrameTarget) -> Option<u64> {
         None
     }
+    /// Reset request-scoped backend state, where the backend keeps its own view reference.
+    fn begin_request(&mut self) {}
     /// Forget the model's old coordinates before attempting a window transition.
     fn clear_frame(&mut self) {}
     /// Don't restore our own UI's last window while a task is bound to an explicit handoff.

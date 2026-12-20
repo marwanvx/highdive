@@ -382,6 +382,18 @@ impl<D: Desktop> Tools<D> {
         self.look().await.cloned()
     }
 
+    pub(crate) fn desktop_available(&self) -> io::Result<()> {
+        self.desktop.check_available()
+    }
+
+    pub(crate) async fn desktop_ready(&mut self) -> io::Result<()> {
+        let ready = self.desktop.ready().await;
+        if ready.is_err() {
+            self.invalidate_view();
+        }
+        ready
+    }
+
     pub(crate) fn unresolved(&self) -> Option<&'static str> {
         self.failed_effect
             .then_some("The last action failed. I couldn't confirm the requested result.")
@@ -400,6 +412,7 @@ impl<D: Desktop> Tools<D> {
         self.last = None;
         self.handoff = None;
         self.desktop.set_focus_handoff(false);
+        self.desktop.begin_request();
         self.elements = Elements::default();
         self.pointer = None;
     }
@@ -433,7 +446,11 @@ impl<D: Desktop> Tools<D> {
         if let (Some(f), Some(seen)) = (&mut self.observer, &seen) {
             f(seen, None);
         }
-        let (ok, text, image) = match self.call(call).await {
+        let result = match self.desktop_available() {
+            Ok(()) => self.call(call).await,
+            Err(error) => Err(error.to_string()),
+        };
+        let (ok, text, image) = match result {
             Ok((text, image)) => (true, text, image),
             Err(why) => (false, why, None),
         };
@@ -459,6 +476,16 @@ impl<D: Desktop> Tools<D> {
         effect: Effect,
         context: Context,
     ) -> Result<Authorized, String> {
+        self.desktop.check_available().map_err(|e| e.to_string())?;
+        // These effects don't require fresh compositor geometry on their own. Verify that
+        // the bridge still responds after any approval, without adding probes to pointer glides.
+        let no_scene = matches!(
+            effect,
+            Effect::Open(_)
+                | Effect::ClipboardRead
+                | Effect::ClipboardWrite(_)
+                | Effect::Display(Display::Subtitles(_))
+        ) || matches!(&effect, Effect::Control(c) if !matches!(c, Control::Focus { .. }));
         let action = Action {
             target: target.clone(),
             effect: effect.clone(),
@@ -473,7 +500,7 @@ impl<D: Desktop> Tools<D> {
         if state != State::Running {
             executor.pause();
         }
-        match executor.execute_in(action.clone(), context.clone(), |a| a) {
+        let authorized = match executor.execute_in(action.clone(), context.clone(), |a| a) {
             Ok(a) => Ok(a),
             Err(Blocked::Confirm(preview)) => {
                 if self.approvals == highdive_core::Approvals::Never {
@@ -525,6 +552,7 @@ impl<D: Desktop> Tools<D> {
                 if self.supervisor.state() != State::Running {
                     executor.pause();
                 }
+                self.desktop.check_available().map_err(|e| e.to_string())?;
                 executor.approve(preview);
                 executor
                     .execute_in(action, current, |a| a)
@@ -547,7 +575,15 @@ impl<D: Desktop> Tools<D> {
                 }
                 State::Running => "refused by the safety policy".into(),
             }),
+        }?;
+        if no_scene {
+            self.desktop_ready().await.map_err(|e| e.to_string())?;
+            if self.supervisor.state() != State::Running {
+                return Err("stopped or paused by the user".into());
+            }
         }
+        self.desktop_available().map_err(|e| e.to_string())?;
+        Ok(authorized)
     }
 
     /// Looking is an effect too: one executor, no prompt.

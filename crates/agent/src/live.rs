@@ -7,7 +7,7 @@ use crate::{
         Engine,
         keyed::{Key, Keyed, Provider},
     },
-    portal::{Gnome, PortalDesktop},
+    portal::{DesktopHealth, Gnome, PortalDesktop},
     serve::{Link, Session, Sharing, worker_with_startup_sharing},
     spend::Spend,
     supervisor::Supervisor,
@@ -18,8 +18,8 @@ use highdive_core::engine::{
     codex::{Codex, Consent},
 };
 use highdive_core::{ProviderConsent, RequestSettings};
-use highdive_desktop::{keys, x11::X11};
-use std::{io, sync::Arc};
+use highdive_desktop::{capture::filter::gnome::Shell, keys, x11::X11};
+use std::{io, sync::Arc, time::Duration};
 use tokio::{
     process::{ChildStdin, ChildStdout},
     sync::oneshot,
@@ -136,71 +136,77 @@ async fn interrupt_key_agent<E: Engine, D: Desktop>(agent: &mut Agent<E, D>) {
 
 enum Live {
     X11(Box<CodexSession<X11Desktop>>),
-    Portal(Box<CodexSession<PortalDesktop<Gnome>>>),
+    Portal(Box<CodexSession<PortalDesktop<Gnome>>>, DesktopHealth),
     KeyX11(Box<KeySession<X11Desktop>>),
-    KeyPortal(Box<KeySession<PortalDesktop<Gnome>>>),
+    KeyPortal(Box<KeySession<PortalDesktop<Gnome>>>, DesktopHealth),
 }
 
 impl Session for Live {
     async fn ask(&mut self, request: &str) -> io::Result<Outcome> {
         match self {
             Self::X11(s) => s.ask(request).await,
-            Self::Portal(s) => s.ask(request).await,
+            Self::Portal(s, health) => health.during(s.ask(request)).await,
             Self::KeyX11(s) => s.ask(request).await,
-            Self::KeyPortal(s) => s.ask(request).await,
+            Self::KeyPortal(s, health) => health.during(s.ask(request)).await,
         }
     }
 
     fn supervisor(&self) -> Supervisor {
         match self {
             Self::X11(s) => s.supervisor(),
-            Self::Portal(s) => s.supervisor(),
+            Self::Portal(s, _) => s.supervisor(),
             Self::KeyX11(s) => s.supervisor(),
-            Self::KeyPortal(s) => s.supervisor(),
+            Self::KeyPortal(s, _) => s.supervisor(),
         }
     }
 
     async fn reusable(&self) -> bool {
         match self {
             Self::X11(s) => s.current(),
-            Self::Portal(s) => s.current(),
+            Self::Portal(s, _) => s.current(),
             Self::KeyX11(s) => s.reusable().await,
-            Self::KeyPortal(s) => s.reusable().await,
+            Self::KeyPortal(s, _) => s.reusable().await,
         }
     }
 
     fn sharing(&self) -> Option<Sharing> {
         match self {
             Self::X11(s) => s.sharing(),
-            Self::Portal(s) => s.sharing(),
+            Self::Portal(s, _) => s.sharing(),
             Self::KeyX11(s) => s.sharing(),
-            Self::KeyPortal(s) => s.sharing(),
+            Self::KeyPortal(s, _) => s.sharing(),
         }
     }
 
     async fn interrupted(&mut self) {
         match self {
             Self::X11(s) => s.interrupted().await,
-            Self::Portal(s) => s.interrupted().await,
+            Self::Portal(s, _) => s.interrupted().await,
             Self::KeyX11(s) => s.interrupted().await,
-            Self::KeyPortal(s) => s.interrupted().await,
+            Self::KeyPortal(s, _) => s.interrupted().await,
         }
     }
 }
 
 /// The portal desktop with the double Escape stop; GNOME shows a Wayland client no physical keys,
 /// so the Shell extension reports Escape.
-async fn portal(link: &Link) -> Result<PortalDesktop<Gnome>, String> {
-    let mut desktop = PortalDesktop::start().await.map_err(|e| e.to_string())?;
+async fn portal(link: &Link, shell: Shell) -> Result<PortalDesktop<Gnome>, String> {
+    let mut desktop = PortalDesktop::start(shell)
+        .await
+        .map_err(|e| e.to_string())?;
     if let Ok(Some(window)) = highdive_core::double_escape() {
         let supervisor = link.supervisor.clone();
-        if let Err(e) = desktop
-            .watch_escape(window, move || supervisor.stop())
-            .await
-        {
-            eprintln!("highdive: double Escape stop is unavailable: {e}");
+        let watching = tokio::time::timeout(
+            Duration::from_millis(750),
+            desktop.watch_escape(window, move || supervisor.stop()),
+        )
+        .await
+        .unwrap_or_else(|_| Err(io::ErrorKind::TimedOut.into()));
+        if let Err(error) = watching {
+            eprintln!("highdive: double Escape stop is unavailable: {error}");
         }
     }
+    desktop.check_available().map_err(|e| e.to_string())?;
     Ok(desktop)
 }
 
@@ -276,14 +282,24 @@ async fn start_keyed(
     let (provider, consent) = keyed_config(name)?;
     let sharing = keyed_sharing(&consent);
     let _ = startup.send(sharing.clone());
+    let shell = if wayland() {
+        Some(Shell::connect_ready().await.map_err(|e| e.to_string())?)
+    } else {
+        None
+    };
     let (mut engine, identity) =
         keyed_setup(provider, consent, Key::read_async(provider).await, sharing)?;
     engine.link = Some(link.clone());
     let spend = spend.map_err(|e| e.to_string())?;
-    if wayland() {
-        let tools = link.tools(portal(&link).await?);
-        let agent = Agent::new(engine, tools).with_spend(spend);
-        return Ok(Live::KeyPortal(Box::new(KeySession { agent, identity })));
+    if let Some(shell) = shell {
+        let desktop = portal(&link, shell).await?;
+        let health = desktop.health();
+        engine.desktop_health = Some(health.clone());
+        let agent = Agent::new(engine, link.tools(desktop)).with_spend(spend);
+        return Ok(Live::KeyPortal(
+            Box::new(KeySession { agent, identity }),
+            health,
+        ));
     }
     let tools = link.tools(x11(&link)?);
     let agent = Agent::new(engine, tools).with_spend(spend);
@@ -337,19 +353,34 @@ async fn start(
     let sharing: Sharing =
         Arc::new(|| highdive_core::codex_consent().is_ok_and(|current| current.is_some()));
     let _ = startup.send(sharing.clone());
+    if wayland() {
+        let shell = Shell::connect_ready().await.map_err(|e| e.to_string())?;
+        let mut desktop = portal(&link, shell).await?;
+        let health = desktop.health();
+        let codex = health
+            .during(async {
+                desktop.ready().await?;
+                Codex::spawn(&consent, &tool_specs(), INSTRUCTIONS)
+                    .await
+                    .map_err(io::Error::other)
+            })
+            .await
+            .map_err(|e| e.to_string())?;
+        let mut host = Host::new(link.tools(desktop));
+        host.sharing = Some(sharing);
+        host.spend = spend;
+        return Ok(Live::Portal(
+            Box::new(CodexSession {
+                codex,
+                consent,
+                host,
+            }),
+            health,
+        ));
+    }
     let codex = Codex::spawn(&consent, &tool_specs(), INSTRUCTIONS)
         .await
         .map_err(|e| e.to_string())?;
-    if wayland() {
-        let mut host = Host::new(link.tools(portal(&link).await?));
-        host.sharing = Some(sharing);
-        host.spend = spend;
-        return Ok(Live::Portal(Box::new(CodexSession {
-            codex,
-            consent,
-            host,
-        })));
-    }
     let mut host = Host::new(link.tools(x11(&link)?));
     host.sharing = Some(sharing);
     host.spend = spend;
