@@ -62,7 +62,9 @@ impl Trace {
                 }
                 Phase::Capture => "capture",
                 Phase::Verify => "verify",
+                Phase::OpenUnresolved => "open_unresolved",
                 Phase::LaunchFocus => "launch_focus",
+                Phase::FocusUnconfirmed => "focus_unconfirmed",
                 Phase::Wait => "wait_for_change",
                 Phase::Headers => "headers",
                 Phase::Send => "send",
@@ -682,7 +684,9 @@ impl VoiceBus {
                         Phase::Capture => "capturing",
                         Phase::Verify => "checking",
                         Phase::Wait
+                        | Phase::OpenUnresolved
                         | Phase::LaunchFocus
+                        | Phase::FocusUnconfirmed
                         | Phase::Headers
                         | Phase::Send
                         | Phase::FirstData

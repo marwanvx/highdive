@@ -79,17 +79,17 @@ fn the_first_directory_defining_an_id_wins() {
 }
 
 #[test]
-fn a_site_name_with_no_app_opens_as_a_website() {
-    let youtube = app("youtube", &apps()).unwrap();
-    assert_eq!(youtube, Open::Url("https://youtube.com".into()));
-    assert_eq!(
-        app("News.YCombinator.com", &apps()).unwrap(),
-        Open::Url("https://news.ycombinator.com".into())
-    );
-    // An installed app wins over a site of the same name.
+fn an_installed_app_request_never_resolves_to_a_website() {
     assert!(
         matches!(app("firefox", &apps()).unwrap(), Open::App { name, .. } if name == "Firefox Web Browser")
     );
+    // Neither an uninstalled local name nor a bare domain is permission to open a website.
+    for missing in ["missingeditor", "org.example.MissingEditor", "youtube.com"] {
+        assert_eq!(
+            app(missing, &apps()).unwrap_err(),
+            "no installed app matches"
+        );
+    }
     for junk in [
         "two words",
         "a;rm -rf ~",

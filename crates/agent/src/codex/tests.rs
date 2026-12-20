@@ -18,6 +18,7 @@ use tokio::{
 #[derive(Default)]
 struct Seen {
     dynamic_tools: Vec<String>,
+    base_instructions: String,
     turn_input: Value,
     /// The result of each tool call, in order.
     responses: Vec<Value>,
@@ -52,6 +53,8 @@ fn serve(
                     json!({"data": [{"id": "gpt-vision", "isDefault": true, "hidden": false, "inputModalities": ["text", "image"]}]})
                 }
                 "thread/start" => {
+                    seen.base_instructions =
+                        msg["params"]["baseInstructions"].as_str().unwrap().into();
                     seen.dynamic_tools = msg["params"]["dynamicTools"]
                         .as_array()
                         .unwrap()
@@ -238,6 +241,14 @@ async fn a_request_runs_through_codex_the_registry_the_executor_and_the_desktop_
     // plan turn was counted without money.
     let names: Vec<_> = catalogue().iter().map(|t| t.name.to_owned()).collect();
     assert_eq!(r.seen.dynamic_tools, names);
+    // A window inventory and an installed-app launch are different capabilities. Neither route
+    // should disappear from the model's instructions while its tool remains advertised.
+    for route in ["list_windows", "focus_window", "open_app"] {
+        assert!(
+            r.seen.base_instructions.contains(route),
+            "missing route: {route}"
+        );
+    }
     assert_eq!(r.seen.turn_input[0]["type"], "image");
     assert!(
         r.seen.turn_input[1]["text"]

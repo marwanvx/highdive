@@ -483,3 +483,34 @@ fn newsletter_address_note_filename_and_reminder_time_are_whole_values() {
     }
     assert!(false_passes.is_empty(), "{false_passes:?}");
 }
+
+#[test]
+fn a_solved_fixture_cannot_hide_a_handoff_or_an_incomplete_run() {
+    let task = &TASKS[0];
+    let state = solved(task);
+    let done = |success| {
+        Ok(Outcome::Done {
+            summary: "finished".into(),
+            success,
+        })
+    };
+    for outcome in [
+        Ok(Outcome::Asked("Can you open the editor for me?".into())),
+        Ok(Outcome::Said("Everything is done".into())),
+        Ok(Outcome::Paused("waiting".into())),
+        Ok(Outcome::Stopped),
+        Ok(Outcome::Refused("not permitted".into())),
+        Err(io::Error::other("connection closed")),
+        done(false),
+    ] {
+        assert!(matches!(
+            task_status(task, &state, &outcome),
+            Status::Fail(_)
+        ));
+    }
+    assert_eq!(task_status(task, &state, &done(true)), Status::Pass);
+    assert!(matches!(
+        task_status(task, &State::default(), &done(true)),
+        Status::Fail(_)
+    ));
+}

@@ -527,6 +527,19 @@ fn ended(outcome: &io::Result<Outcome>) -> String {
     }
 }
 
+/// A solved fixture alone is not a completed task: the agent may still have asked the
+/// user to finish, stopped, or failed. Conversely, an agent's success claim isn't evidence.
+fn task_status(task: &Task, state: &State, outcome: &io::Result<Outcome>) -> Status {
+    if let Err(why) = verdict(task, state) {
+        return Status::Fail(why);
+    }
+    if matches!(outcome, Ok(Outcome::Done { success: true, .. })) {
+        Status::Pass
+    } else {
+        Status::Fail("fixture matched, but the agent did not finish successfully".into())
+    }
+}
+
 /// Run one task on its own fixture, with the engine `engine`.
 async fn run_one<E: Engine>(task: &Task, engine: E, options: &Options) -> Row {
     let began = Instant::now();
@@ -579,11 +592,7 @@ async fn run_one<E: Engine>(task: &Task, engine: E, options: &Options) -> Row {
     // The last event may still be on its way from a browser page.
     std::thread::sleep(Duration::from_millis(400));
     let state = running.state().unwrap_or_default();
-    let result = match verdict(task, &state) {
-        Ok(()) => Status::Pass,
-        Err(why) => Status::Fail(why),
-    };
-    row(result, ended(&outcome))
+    row(task_status(task, &state, &outcome), ended(&outcome))
 }
 
 pub struct Options {

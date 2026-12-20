@@ -62,6 +62,12 @@ xvfb-run -n 207 env -u WAYLAND_DISPLAY HIGHDIVE_TEST_XVFB=1 \
 
 The [smoke fixture](../crates/agent/tests/fixtures/provider_smoke.py) starts a loopback HTTP server, uses temporary settings with no provider key, opens a single disposable button, and drives the real launcher, control socket, model adapter and X11 executor. It checks for exactly one activation and verifies that the next request excludes old screenshots. It then tests an out-of-bounds click followed by a false success claim, and Stop during an intentionally stalled stream. The fixture never needs a cloud account or an audio device.
 
+### Cold-start editor check
+
+The model-free `launch_closed_editor_write_and_read_second_line_without_manual_setup` test starts with only a browser window, then checks app launch, confirmed focus, both typed lines, and an exact readback. Missing-app and unconfirmed-focus cases must not send input. This checks execution with a scripted engine, not a live model’s choice of tools.
+
+For a separate native validation, close the editor and use a disposable desktop with only a browser open. With the chosen provider’s sharing enabled, ask Highdive to launch Text Editor, start a blank note, write two distinct lines, and reply with exactly the second line. Verify both lines in the editor and the reply. Opening or focusing the editor by hand does not pass. This uses a live provider; do not use private text or windows.
+
 ## Diagnosing a slow task
 
 Starting Highdive again can reuse its running daemon even after you rebuild. When testing a new build, finish any active work, close the existing bar and its daemon, then run `./run` again. `packaging/highdive-start` is a developer helper for a specific prebuilt cache layout, not an installer or updater. Its `--restart` option only restarts the release build it recognizes behind the user's control socket.
@@ -76,5 +82,7 @@ Run `./run timing` during or after a task from the checkout. If you use the deve
 | tool to tool_ok or tool_error | Local call, including approvals, verification or capture within the call |
 | verify | Comparing screen changes or reading back a typed value |
 | capture | Obtaining a fresh view. After a modifying call this can fall between tool completion and the next round. |
+
+To diagnose an open request, inspect the tool name and the milestones that follow it. `open_unresolved` means Highdive could not resolve the target and did not launch it. `launch_focus` means the OS launch call returned, not that the intended window was found. `focus_unconfirmed` means Highdive could not verify the target window; a following `tool_ok` is not proof of focus. A missing `open_app` is evidence it was not attempted only when the trace covers the matching request from `start` to its end.
 
 Times can overlap. Use the event order and avoid adding overlapping intervals. Codex uses a separate app-server connection, so it only has local milestones and model boundaries. The HTTP transport for keyed providers allows 15 seconds to connect, 60 seconds per read and 120 seconds total per request. These are failure limits. A timeout does not retry the desktop action. Check the current screen before resuming.
