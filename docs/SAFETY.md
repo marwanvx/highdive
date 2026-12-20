@@ -14,7 +14,7 @@ accept a spoken yes. Pressing push-to-talk while the prompt is open stops the ta
 | Observe with `screenshot`, `zoom`, `elements`, `read_text`, `wait_for_change` | Run | Run |
 | Move, ordinary click (including double and right), drag, scroll or scroll reflex | Run | Run |
 | `type_text` in normal fields, ordinary `press_keys`, search and navigation | Run | Run |
-| `open_app` installed app or site, `open_url` normal handler, `open_file` plain document, `open_folder` | Run | Run |
+| `open_app` installed app, `open_url` normal handler, `open_file` plain document, `open_folder` | Run | Run |
 | `switch_window`, `volume`, `media` and corresponding reflexes | Run | Run |
 | `clipboard_read` (even plain text) | Ask | Announce and run |
 | Non-sensitive plain text `clipboard_write` | Run | Run |

@@ -172,38 +172,13 @@ pub fn find<'a>(entries: &'a [Entry], name: &str) -> Result<&'a Entry, String> {
     }
 }
 
-/// A site for a name no app answers: "youtube" is https://youtube.com, "news.ycombinator.com" itself.
-pub fn website(name: &str) -> Option<String> {
-    let host = name.trim().to_lowercase();
-    let label = |l: &str| {
-        !l.is_empty()
-            && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
-            && !l.starts_with('-')
-            && !l.ends_with('-')
-    };
-    let parts: Vec<&str> = host.split('.').collect();
-    if !parts.iter().all(|l| label(l)) {
-        return None;
-    }
-    match parts.as_slice() {
-        [_] => Some(format!("https://{host}.com")),
-        [.., tld] if tld.len() >= 2 && tld.chars().all(|c| c.is_ascii_alphabetic()) => {
-            Some(format!("https://{host}"))
-        }
-        _ => None,
-    }
-}
-
-/// An installed app by name, else a website.
+/// Resolve an installed application only. Opening a website is a separate effect.
 pub fn app(name: &str, entries: &[Entry]) -> Result<Open, String> {
-    match find(entries, name) {
-        Ok(e) => Ok(Open::App {
-            name: e.name.clone(),
-            entry: e.path.to_string_lossy().into_owned(),
-        }),
-        Err(why) if why.starts_with("several") => Err(why),
-        Err(why) => website(name).map(Open::Url).ok_or(why),
-    }
+    let entry = find(entries, name)?;
+    Ok(Open::App {
+        name: entry.name.clone(),
+        entry: entry.path.to_string_lossy().into_owned(),
+    })
 }
 
 const MAX_URL: usize = 2048;

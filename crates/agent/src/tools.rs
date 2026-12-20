@@ -330,7 +330,7 @@ static CATALOGUE: LazyLock<Vec<ToolSpec>> = LazyLock::new(|| {
         ),
         spec(
             "open_app",
-            "Open an installed app by name; a site name opens as a website.",
+            "Launch an installed app by name, even if it has no open window. No match fails; use open_url for a requested website.",
             object(json!({"name": string()}), &["name"]),
         ),
         spec(
@@ -350,7 +350,7 @@ static CATALOGUE: LazyLock<Vec<ToolSpec>> = LazyLock::new(|| {
         ),
         spec(
             "list_windows",
-            "List switchable windows with request-local opaque handles. App IDs are bounded; window titles and system IDs are never returned.",
+            "List open, switchable windows, not installed apps. Handles are request-local. App IDs are bounded; window titles and system IDs are never returned.",
             none(),
         ),
         spec(

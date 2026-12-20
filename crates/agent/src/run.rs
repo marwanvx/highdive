@@ -755,8 +755,9 @@ impl<D: Desktop> Tools<D> {
             );
         }
         let focused = self.focused_window_id().await?;
+        let scope = "Installed apps without open windows are not listed; open_app can launch them.";
         if windows.is_empty() {
-            return Ok(("no switchable windows found".into(), None));
+            return Ok((format!("no switchable windows found. {scope}"), None));
         }
 
         let total = windows.len();
@@ -777,7 +778,7 @@ impl<D: Desktop> Tools<D> {
         } else {
             "switchable windows:".into()
         };
-        Ok((format!("{heading}\n{}", lines.join("\n")), None))
+        Ok((format!("{scope}\n{heading}\n{}", lines.join("\n")), None))
     }
 
     async fn focus_window(
@@ -984,7 +985,7 @@ impl<D: Desktop> Tools<D> {
         &mut self,
         target: Result<Open, String>,
     ) -> Result<(String, Option<Image>), String> {
-        let target = target?;
+        let target = target.inspect_err(|_| self.phase(Phase::OpenUnresolved))?;
         let said = match &target {
             Open::App { name, .. } => format!("opened {name}"),
             Open::Url(t) | Open::File(t) | Open::Program(t) | Open::Folder(t) => {
@@ -1020,6 +1021,7 @@ impl<D: Desktop> Tools<D> {
             self.handoff = Some(FocusHandoff::Confirmed(window.id));
             format!("focused {}", safe_app_id(&window.app))
         } else {
+            self.phase(Phase::FocusUnconfirmed);
             HANDOFF_UNCONFIRMED.into()
         };
         Ok((format!("{said}. {status}"), None))

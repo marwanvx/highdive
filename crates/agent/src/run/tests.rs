@@ -847,7 +847,7 @@ fn opened(s: &Shared) -> Vec<Open> {
 }
 
 #[test]
-fn open_app_starts_the_installed_entry_and_a_site_name_opens_the_website() {
+fn local_launch_never_opens_a_site_and_explicit_urls_still_work() {
     let (mut t, s) = tools(true);
     let r = run(&mut t, "open_app", r#"{"name":"calculator"}"#);
     assert!(
@@ -863,7 +863,7 @@ fn open_app_starts_the_installed_entry_and_a_site_name_opens_the_website() {
         entry.ends_with("applications/org.gnome.Calculator.desktop"),
         "{entry}"
     );
-    let r = run(&mut t, "open_app", r#"{"name":"youtube"}"#);
+    let r = run(&mut t, "open_url", r#"{"url":"https://youtube.com"}"#);
     assert!(r.ok, "{}", r.text);
     assert_eq!(opened(&s), [Open::Url("https://youtube.com".into())]);
     assert_eq!(
@@ -874,6 +874,9 @@ fn open_app_starts_the_installed_entry_and_a_site_name_opens_the_website() {
     // Nothing matches, or too much: nothing starts.
     for name in [
         "no such app!",
+        "missingeditor",
+        "org.example.MissingEditor",
+        "youtube.com",
         "libreoffice",
         "firefox; rm -rf ~",
         "$(reboot)",
@@ -922,7 +925,6 @@ fn only_code_and_installers_ask_before_opening() {
     let folder = format!("{}/tests/fixtures", env!("CARGO_MANIFEST_DIR"));
     let plain = [
         ("open_app", r#"{"name":"calculator"}"#.to_string()),
-        ("open_app", r#"{"name":"youtube"}"#.to_string()),
         ("open_url", r#"{"url":"https://example.com"}"#.to_string()),
         ("open_url", r#"{"url":"http://example.com"}"#.to_string()),
         ("open_url", r#"{"url":"mailto:a@example.com"}"#.to_string()),
@@ -1050,6 +1052,22 @@ fn switch_window_focuses_the_match_and_forgets_the_old_screenshot() {
         parse("switch_window", "{}").is_err(),
         "needs an app or a title"
     );
+}
+
+#[test]
+fn empty_and_populated_window_inventories_do_not_claim_an_app_is_unavailable() {
+    let (mut t, s) = tools(true);
+    for windows in [vec![], vec![win(5, "org.example.Browser", "private title")]] {
+        *s.windows.lock().unwrap() = windows;
+        let listing = run(&mut t, "list_windows", "{}");
+        assert!(
+            listing.ok && listing.text.contains("open_app"),
+            "{}",
+            listing.text
+        );
+        assert!(listing.image.is_none());
+    }
+    assert!(opened(&s).is_empty(), "listing must not launch anything");
 }
 
 #[test]
@@ -1823,6 +1841,25 @@ fn app_and_file_launch_prefer_a_new_matching_window() {
             [Control::Focus { id: 3, .. }]
         ));
     }
+}
+
+#[test]
+fn open_trace_distinguishes_unresolved_target_from_unconfirmed_focus() {
+    let (tools, s) = tools(true);
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut t = tools.with_progress(move |phase| tx.send(phase).unwrap());
+    assert!(!run(&mut t, "open_app", r#"{"name":"not installed here"}"#).ok);
+    assert_eq!(rx.try_iter().collect::<Vec<_>>(), [Phase::OpenUnresolved]);
+    assert!(opened(&s).is_empty());
+
+    s.context.lock().unwrap().window = None;
+    let r = run(&mut t, "open_app", r#"{"name":"calculator"}"#);
+    assert!(r.ok && r.text.contains("target focus unconfirmed"));
+    assert_eq!(opened(&s).len(), 1);
+    assert_eq!(
+        rx.try_iter().collect::<Vec<_>>(),
+        [Phase::LaunchFocus, Phase::FocusUnconfirmed]
+    );
 }
 
 #[test]

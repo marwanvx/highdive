@@ -25,7 +25,7 @@ Translate requests into bounded, verifiable actions with a fixed tool catalogue.
 |---|---|---|
 | Observe | `screenshot`, `zoom`, `elements`, `read_text` | Use the latest focused-window image's pixel coordinates or a current element ID. Zoom crops the last image. Read accessibility values first, then optional English OCR of the cropped field. |
 | Input | `move`, `click`, `drag`, `type_text`, `press_keys`, `scroll` | Click supports left, right and double. Recheck targets. Hand back credential/payment input, never send sensitive text through the clipboard. |
-| Open | `open_app`, `open_url`, `open_file`, `open_folder` | Resolve installed entries or website fallback; classify the resolved target, reject prohibited addresses and never invoke a shell. |
+| Open | `open_app`, `open_url`, `open_file`, `open_folder` | Resolve installed entries for app requests and explicit addresses for URL requests; classify the resolved target, reject prohibited addresses and never invoke a shell. |
 | Windows | `list_windows`, `focus_window`, `switch_window` | Listing gives bounded app labels and opaque handles valid for this request and latest listing. Exact focus rechecks the selected candidate and verifies focus; legacy switch accepts app/title. |
 | Clipboard | `clipboard_read`, `clipboard_write` | Reads require default approval or a full-access announcement; refuse entries advertised as sensitive. Explicit plain-text writes replace clipboard content; sensitive writes are forbidden. Do not persist clipboard contents. |
 | System | `volume`, `media` | Use PipeWire/wpctl and MPRIS rather than simulating an app UI. |
