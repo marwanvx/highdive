@@ -494,8 +494,33 @@ impl<S: SceneSource> Desktop for PortalDesktop<S> {
         });
     }
 
-    async fn field_text(&mut self) -> io::Result<Option<String>> {
-        self.values.focused().await
+    async fn field_text(
+        &mut self,
+        query: highdive_desktop::elements::atspi::FieldQuery<'_>,
+    ) -> io::Result<Option<highdive_desktop::elements::atspi::FieldSample>> {
+        use highdive_desktop::elements::atspi::FieldQuery;
+        if matches!(query, FieldQuery::After(None)) {
+            return self.values.focused(None, query).await;
+        }
+        let id = self.focused_window().await;
+        if let FieldQuery::After(Some(target)) = query
+            && id != Some(target.window())
+        {
+            return Ok(None);
+        }
+        let top = self
+            .scenes
+            .toplevels()
+            .await
+            .ok()
+            .and_then(crate::desktop::field_toplevel);
+        let sample = self.values.focused(id.zip(top), query).await?;
+        if sample.as_ref().is_some_and(|value| value.target.is_some())
+            && self.focused_window().await != id
+        {
+            return Ok(None);
+        }
+        Ok(sample)
     }
 
     async fn text_at(&mut self, (x, y): (f64, f64)) -> io::Result<Option<String>> {

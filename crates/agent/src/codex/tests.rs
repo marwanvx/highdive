@@ -280,7 +280,7 @@ async fn lost_characters_and_shell_calls_never_come_back_as_success() {
         .unwrap();
     assert_eq!(r.seen.responses[0]["success"], false);
     assert!(
-        typed.contains("did not arrive intact") && typed.contains("hlo world"),
+        typed.contains("did not arrive intact") && !typed.contains("hlo world"),
         "{typed}"
     );
     assert_eq!(r.seen.responses[1]["success"], false);

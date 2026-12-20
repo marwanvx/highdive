@@ -1,14 +1,19 @@
 //! Text values over AT-SPI: the focused editable field and the text element under a point.
 //! Password fields are never read, and any failure or a missed deadline is "no text".
 use super::*;
+use std::ops::Range;
 use tokio::time::timeout;
 
 pub(super) const EDITABLE: u32 = 1 << 7;
 pub(super) const FOCUSED: u32 = 1 << 12;
 const PASSWORD_TEXT: u32 = 40;
+const PLAIN_TEXT: [u32; 2] = [61, 79];
+const DEFUNCT_OR_STALE: u32 = (1 << 6) | (1 << 27);
 const TEXT: &str = "org.a11y.atspi.Text";
 /// One lookup, from the first bus call to the answer.
 const READ_BUDGET: Duration = Duration::from_millis(250);
+/// An ambiguity scan is only useful if it can finish within the existing read budget.
+const SCOPED_NODES: usize = 128;
 /// Longer texts are read around the caret, which is where typing lands.
 pub(super) const WHOLE: i32 = 16384;
 
@@ -19,10 +24,67 @@ pub enum Coords {
     Window = 1,
 }
 
+/// Private, in-memory identity of one focused editable object. Never a tool result or log field.
+#[derive(Clone, PartialEq, Eq)]
+pub struct FieldTarget {
+    window: u64,
+    bus_epoch: u64,
+    app: String,
+    accessible_window: String,
+    object: String,
+}
+
+impl FieldTarget {
+    pub fn new(
+        window: u64,
+        bus_epoch: u64,
+        app: String,
+        accessible_window: String,
+        object: String,
+    ) -> Self {
+        Self {
+            window,
+            bus_epoch,
+            app,
+            accessible_window,
+            object,
+        }
+    }
+
+    pub fn window(&self) -> u64 {
+        self.window
+    }
+}
+
+#[derive(Clone, Copy)]
+pub enum FieldQuery<'a> {
+    Before,
+    After(Option<&'a FieldTarget>),
+}
+
+/// The focused value. A target is present only for a complete, scoped native sample; a
+/// validated caret or selection is a byte range only when preparing an edit.
+pub struct FieldSample {
+    pub text: String,
+    pub target: Option<FieldTarget>,
+    pub edit: Option<Range<usize>>,
+}
+
+impl FieldSample {
+    pub fn unscoped(text: String) -> Self {
+        Self {
+            text,
+            target: None,
+            edit: None,
+        }
+    }
+}
+
 /// A bus connection kept between lookups: typing read-back asks several times per action.
 #[derive(Default)]
 pub struct Values {
     bus: Option<Connection>,
+    bus_epoch: u64,
 }
 
 impl Values {
@@ -64,18 +126,75 @@ impl Values {
     async fn bus(&mut self) -> io::Result<Connection> {
         if self.bus.is_none() {
             self.bus = Some(connect().await.map_err(io::Error::other)?);
+            self.bus_epoch = self.bus_epoch.wrapping_add(1);
         }
         Ok(self.bus.clone().expect("just set"))
     }
 
-    /// The text of the focused editable field of the active window. None when there is none, it
-    /// exposes no text or it is a password field.
-    pub async fn focused(&mut self) -> io::Result<Option<String>> {
-        let bus = self.bus().await?;
+    /// Target evidence requires a compositor window bound to the active accessible window.
+    /// Unscoped or partial values may still serve as best-effort readback, never as a proof.
+    pub async fn focused(
+        &mut self,
+        top: Option<(u64, Toplevel)>,
+        query: FieldQuery<'_>,
+    ) -> io::Result<Option<FieldSample>> {
         let found = timeout(READ_BUDGET, async {
-            for win in windows(&bus).await?.iter().filter(|w| w.active) {
-                if let Some(text) = focused_in(&bus, &win.app, &win.path).await? {
-                    return Ok(Some(text));
+            let bus = self.bus().await?;
+            let requested = match query {
+                FieldQuery::After(Some(target)) => Some(target),
+                _ => None,
+            };
+            if let Some(target) = requested
+                && (top.map(|(id, _)| id) != Some(target.window)
+                    || self.bus_epoch != target.bus_epoch)
+            {
+                return Ok(None);
+            }
+            let windows = windows(&bus).await?;
+            let matched = top.and_then(|(id, top)| {
+                let pid = top.pid?;
+                locate(&windows, &top)
+                    .filter(|win| win.active && win.pid == pid && win.app.starts_with(':'))
+                    .map(|win| (id, win))
+            });
+            if requested.is_some() && matched.is_none() {
+                return Ok(None);
+            }
+            for win in windows.iter().filter(|w| w.active) {
+                if let Some((_, matched)) = matched
+                    && !std::ptr::eq(win, matched)
+                {
+                    continue;
+                }
+                let (path, scoped) = if matched.is_some() {
+                    let Some((path, unique)) = scoped_path(&bus, &win.app, &win.path).await else {
+                        continue;
+                    };
+                    (path, unique)
+                } else {
+                    let Some(path) = focused_path(&bus, &win.app, &win.path).await else {
+                        continue;
+                    };
+                    (path, false)
+                };
+                let target = matched.filter(|_| scoped).map(|(id, _)| {
+                    FieldTarget::new(
+                        id,
+                        self.bus_epoch,
+                        win.app.clone(),
+                        win.path.clone(),
+                        path.clone(),
+                    )
+                });
+                if requested.is_some() && requested != target.as_ref() {
+                    return Ok(None);
+                }
+                match read_field(&bus, &win.app, &path, target, query)
+                    .await
+                    .map_err(io::Error::other)?
+                {
+                    Some(sample) => return Ok(Some(sample)),
+                    None => continue,
                 }
             }
             Ok(None)
@@ -113,10 +232,16 @@ async fn showing(
     bus: &Connection,
     app: &str,
     window: &str,
-    mut visit: impl FnMut(&str, u32) -> bool,
-) {
+    limit: usize,
+    mut visit: impl FnMut(&str, u32, usize) -> bool,
+) -> bool {
     let (mut level, mut seen) = (vec![window.to_owned()], 0);
-    while !level.is_empty() && seen < MAX_NODES {
+    let mut complete = true;
+    while !level.is_empty() && seen < limit {
+        if level.len() > limit - seen {
+            level.truncate(limit - seen);
+            complete = false;
+        }
         seen += level.len();
         let nodes = join_all(level.iter().map(|path| async move {
             let (states, children) = tokio::join!(
@@ -146,12 +271,16 @@ async fn showing(
         }))
         .await;
         let mut next = vec![];
-        for (path, states, children) in nodes.into_iter().flatten() {
+        for node in nodes {
+            let Ok((path, states, children)) = node else {
+                complete = false;
+                continue;
+            };
             if states & SHOWING_AND_VISIBLE != SHOWING_AND_VISIBLE {
                 continue;
             }
-            if visit(&path, states) {
-                return;
+            if visit(&path, states, seen) {
+                return false;
             }
             next.extend(
                 children
@@ -162,11 +291,33 @@ async fn showing(
         }
         level = next;
     }
+    complete && level.is_empty()
+}
+
+pub(super) async fn scoped_path(
+    bus: &Connection,
+    app: &str,
+    window: &str,
+) -> Option<(String, bool)> {
+    let mut field = None;
+    let complete = showing(bus, app, window, MAX_NODES, |path, states, seen| {
+        if states & (FOCUSED | EDITABLE) == FOCUSED | EDITABLE {
+            if field.is_some() {
+                return true;
+            }
+            field = Some(path.to_owned());
+        }
+        // For a large tree, keep the ordinary first-field read rather than waiting for an
+        // exhaustive ambiguity check; it will not yield a typed proof.
+        seen >= SCOPED_NODES && field.is_some()
+    })
+    .await;
+    field.map(|path| (path, complete))
 }
 
 async fn focused_path(bus: &Connection, app: &str, window: &str) -> Option<String> {
     let mut field = None;
-    showing(bus, app, window, |path, states| {
+    showing(bus, app, window, MAX_NODES, |path, states, _| {
         let hit = states & FOCUSED != 0 && states & EDITABLE != 0;
         if hit {
             field = Some(path.to_owned());
@@ -177,6 +328,7 @@ async fn focused_path(bus: &Connection, app: &str, window: &str) -> Option<Strin
     field
 }
 
+#[cfg(test)]
 pub(super) async fn focused_in(
     bus: &Connection,
     app: &str,
@@ -184,7 +336,7 @@ pub(super) async fn focused_in(
 ) -> io::Result<Option<String>> {
     match focused_path(bus, app, window).await {
         Some(path) => match read(bus, app, &path).await.map_err(io::Error::other)? {
-            Read::Text(text) => Ok(Some(text)),
+            Read::Text { text, .. } => Ok(Some(text)),
             Read::Secret | Read::NoText => Ok(None),
         },
         None => Ok(None),
@@ -202,7 +354,7 @@ pub(super) async fn text_in(
     // The smallest box without text (an icon over a label) falls through to the next one out.
     for path in &hits {
         match read(bus, app, path).await.map_err(io::Error::other)? {
-            Read::Text(text) => return Ok(Some(text)),
+            Read::Text { text, .. } => return Ok(Some(text)),
             Read::Secret => {
                 return Err(io::Error::new(
                     io::ErrorKind::PermissionDenied,
@@ -216,10 +368,29 @@ pub(super) async fn text_in(
 }
 
 enum Read {
-    Text(String),
+    Text {
+        text: String,
+        complete: bool,
+        role: u32,
+    },
     /// A password field: nothing behind it may stand in for it.
     Secret,
     NoText,
+}
+
+async fn text_property(bus: &Connection, app: &str, path: &str, name: &str) -> zbus::Result<i32> {
+    let value: OwnedVariant = bus
+        .call_method(
+            Some(app),
+            path,
+            Some("org.freedesktop.DBus.Properties"),
+            "Get",
+            &(TEXT, name),
+        )
+        .await?
+        .body()
+        .deserialize()?;
+    i32::try_from(value)
 }
 
 /// The element's text; a password field and an element without the Text interface give none.
@@ -228,37 +399,113 @@ async fn read(bus: &Connection, app: &str, path: &str) -> zbus::Result<Read> {
     if role == PASSWORD_TEXT {
         return Ok(Read::Secret);
     }
-    let property = async |name: &str| -> zbus::Result<i32> {
-        let value: OwnedVariant = bus
-            .call_method(
-                Some(app),
-                path,
-                Some("org.freedesktop.DBus.Properties"),
-                "Get",
-                &(TEXT, name),
-            )
-            .await?
-            .body()
-            .deserialize()?;
-        i32::try_from(value)
-    };
-    let Ok(count) = property("CharacterCount").await else {
+    let Ok(count) = text_property(bus, app, path, "CharacterCount").await else {
         return Ok(Read::NoText);
     };
+    if count < 0 {
+        return Ok(Read::NoText);
+    }
     let (start, end) = if count <= WHOLE {
         (0, count)
     } else {
-        let caret = property("CaretOffset").await.unwrap_or(count);
-        ((caret - WHOLE / 2).max(0), (caret + WHOLE / 2).min(count))
+        let caret = text_property(bus, app, path, "CaretOffset")
+            .await
+            .unwrap_or(count)
+            .clamp(0, count);
+        (
+            (caret - WHOLE / 2).max(0),
+            caret.saturating_add(WHOLE / 2).min(count),
+        )
     };
-    Ok(Read::Text(call!(
-        bus,
-        app,
-        path,
-        "Text",
-        "GetText",
-        &(start, end)
-    )))
+    let text: String = call!(bus, app, path, "Text", "GetText", &(start, end));
+    let complete = count <= WHOLE && text.chars().count() == count as usize;
+    Ok(Read::Text {
+        text,
+        complete,
+        role,
+    })
+}
+
+async fn plain_focused(bus: &Connection, app: &str, path: &str) -> zbus::Result<bool> {
+    let states: Vec<u32> = call!(bus, app, path, "Accessible", "GetState", &());
+    let must = FOCUSED | EDITABLE | SHOWING_AND_VISIBLE;
+    Ok(states
+        .first()
+        .is_some_and(|state| state & must == must && state & DEFUNCT_OR_STALE == 0))
+}
+
+pub(super) async fn read_field(
+    bus: &Connection,
+    app: &str,
+    path: &str,
+    mut target: Option<FieldTarget>,
+    query: FieldQuery<'_>,
+) -> zbus::Result<Option<FieldSample>> {
+    let Read::Text {
+        text,
+        complete,
+        role,
+    } = read(bus, app, path).await?
+    else {
+        return Ok(None);
+    };
+    if !complete || !PLAIN_TEXT.contains(&role) {
+        target = None;
+    }
+    let edit = if target.is_some() && matches!(query, FieldQuery::Before) {
+        read_edit_range(bus, app, path, &text).await.ok().flatten()
+    } else {
+        None
+    };
+    if target.is_some() {
+        let (focused, count) = tokio::join!(
+            plain_focused(bus, app, path),
+            text_property(bus, app, path, "CharacterCount"),
+        );
+        if !focused.unwrap_or(false) {
+            return Ok(None);
+        }
+        if count.ok().and_then(|n| usize::try_from(n).ok()) != Some(text.chars().count()) {
+            target = None;
+        }
+    }
+    if let FieldQuery::After(Some(want)) = query
+        && target.as_ref() != Some(want)
+    {
+        return Ok(None);
+    }
+    Ok(Some(FieldSample { text, target, edit }))
+}
+
+async fn read_edit_range(
+    bus: &Connection,
+    app: &str,
+    path: &str,
+    text: &str,
+) -> zbus::Result<Option<Range<usize>>> {
+    let selections: i32 = call!(bus, app, path, "Text", "GetNSelections", &());
+    let (start, end) = match selections {
+        0 => {
+            let caret = text_property(bus, app, path, "CaretOffset").await?;
+            (caret, caret)
+        }
+        1 => call!(bus, app, path, "Text", "GetSelection", &(0i32,)),
+        _ => return Ok(None),
+    };
+    Ok(edit_range(text, start, end))
+}
+
+fn edit_range(text: &str, start: i32, end: i32) -> Option<Range<usize>> {
+    if start < 0 || end < start {
+        return None;
+    }
+    let byte = |index| {
+        text.char_indices()
+            .map(|(at, _)| at)
+            .chain([text.len()])
+            .nth(index as usize)
+    };
+    Some(byte(start)?..byte(end)?)
 }
 
 pub(super) async fn public_bounds(
@@ -288,7 +535,7 @@ async fn hits(
     (x, y): (i32, i32),
 ) -> Vec<String> {
     let mut paths = vec![];
-    showing(bus, app, window, |path, _| {
+    showing(bus, app, window, MAX_NODES, |path, _, _| {
         paths.push(path.to_owned());
         false
     })
@@ -329,7 +576,7 @@ pub(super) async fn target_in(
         hits(bus, app, window, Coords::Window, point).await
     } else {
         let mut paths = Vec::new();
-        showing(bus, app, window, |path, states| {
+        showing(bus, app, window, MAX_NODES, |path, states, _| {
             if states & FOCUSED != 0 {
                 paths.push(path.to_owned());
             }
@@ -362,4 +609,24 @@ pub(super) async fn target_in(
         }));
     }
     Ok(None)
+}
+
+#[cfg(test)]
+mod range_tests {
+    use super::edit_range;
+
+    #[test]
+    fn character_offsets_select_utf8_boundaries_without_normalizing() {
+        let text = "éa\u{301}🦊Ω";
+        assert_eq!(edit_range(text, 0, 0), Some(0..0));
+        assert_eq!(edit_range(text, 3, 3), Some(5..5));
+        assert_eq!(
+            edit_range(text, 1, 4).map(|range| &text[range]),
+            Some("a\u{301}🦊")
+        );
+        assert_eq!(edit_range(text, 5, 5), Some(text.len()..text.len()));
+        assert_eq!(edit_range(text, 2, 1), None);
+        assert_eq!(edit_range(text, -1, 0), None);
+        assert_eq!(edit_range(text, 6, 6), None);
+    }
 }

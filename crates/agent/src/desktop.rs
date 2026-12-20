@@ -7,7 +7,11 @@ use highdive_core::{
 };
 use highdive_desktop::{
     capture::filter::Rect,
-    elements::{Element, Toplevel, map_window},
+    elements::{
+        Element, Toplevel,
+        atspi::{FieldQuery, FieldSample},
+        map_window,
+    },
     windows::Window,
 };
 use std::io;
@@ -31,6 +35,12 @@ impl View {
     pub(crate) fn ordinary(&self) -> &Image {
         self.unmarked.as_ref().unwrap_or(&self.image)
     }
+}
+
+pub(crate) fn field_toplevel(toplevels: Vec<Toplevel>) -> Option<Toplevel> {
+    let mut focused = toplevels.into_iter().filter(|top| top.focused);
+    let top = focused.next()?;
+    (top.pid.is_some() && focused.next().is_none()).then_some(top)
 }
 
 pub trait Desktop: Send {
@@ -78,9 +88,12 @@ pub trait Desktop: Send {
     fn peek(&mut self) -> impl Future<Output = io::Result<Image>> + Send {
         async { self.capture(vec![]).await.map(|(view, _)| view.image) }
     }
-    /// The accessibility value of the focused editable field, never a password field. None when
-    /// the field exposes no text, so the caller falls back to comparing frames.
-    fn field_text(&mut self) -> impl Future<Output = io::Result<Option<String>>> + Send {
+    /// The accessibility value of the focused editable field, never a password field.
+    /// Unscoped or partial values cannot prove an exact text edit.
+    fn field_text(
+        &mut self,
+        _query: FieldQuery<'_>,
+    ) -> impl Future<Output = io::Result<Option<FieldSample>>> + Send {
         async { Ok(None) }
     }
     /// The accessibility text of the smallest text element at this global logical point. None when
