@@ -163,6 +163,14 @@ fn main() -> ExitCode {
         return open(highdive_core::Page::Text);
     }
     #[cfg(target_os = "linux")]
+    if args.as_slice() == ["doctor", "--gnome-bridge"] {
+        return if highdive_desktop::doctor::gnome_bridge() {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        };
+    }
+    #[cfg(target_os = "linux")]
     if args.as_slice() == ["doctor"] {
         return if highdive_core::doctor() & highdive_desktop::doctor::check() {
             ExitCode::SUCCESS
@@ -292,7 +300,7 @@ fn main() -> ExitCode {
         }
         _ => {
             let linux = if cfg!(target_os = "linux") {
-                "daemon | listen | ask <request> | stop | settings | models | type | timing | doctor | setup screen | debug scroll down|up | debug voice-commands [wav] | debug elements [--list] | "
+                "daemon | listen | ask <request> | stop | settings | models | type | timing | doctor [--gnome-bridge] | setup screen | debug scroll down|up | debug voice-commands [wav] | debug elements [--list] | "
             } else {
                 ""
             };

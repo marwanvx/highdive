@@ -12,7 +12,10 @@ use highdive_desktop::{
     adapters::Input,
     capture::{
         ScreenStream,
-        filter::{Rect as Bounds, Rotation, Scene, Transform, accessibility, gnome::Shell},
+        filter::{
+            Rect as Bounds, Rotation, Scene, Transform, accessibility,
+            gnome::{BridgeError, Shell},
+        },
     },
     coords::{Layout, ModelPoint, Rect, Stream},
     eis::EisInput,
@@ -25,13 +28,20 @@ use highdive_desktop::{
     windows::Window,
 };
 use std::{
-    io,
+    fmt, io,
     sync::{Arc, Mutex},
     time::Duration,
 };
+use tokio::sync::watch;
 
 /// Where the focused window is right now, from the Shell extension, KWin or AT-SPI.
 pub trait SceneSource: Send + Sync + 'static {
+    fn ready(&self) -> impl Future<Output = io::Result<()>> + Send {
+        async { Ok(()) }
+    }
+    fn check_available(&self) -> io::Result<()> {
+        Ok(())
+    }
     fn scene(&self) -> impl Future<Output = io::Result<Scene>> + Send;
     fn focused_id(&self) -> impl Future<Output = io::Result<u64>> + Send;
     /// Like `scene`, plus the masks a model frame needs. The default has none to add.
@@ -68,12 +78,63 @@ pub struct PortalDesktop<S> {
     layout: Layout,
     /// What the last frame showed, so points and input are refused for any other window.
     shown: Option<Shown>,
+    /// Only a window ID, never old model coordinates, for returning our own text box's focus.
+    refocus_window: Option<u64>,
     focus_handoff: bool,
     values: Values,
     /// The granted session must outlive the streams and the input device.
     _session: Option<PortalSession>,
     /// The double Escape watcher: it holds the Shell connection, so it ends with the desktop.
     escape: Option<AbortOnDrop>,
+    health: Option<DesktopHealth>,
+    _watch: Option<AbortOnDrop>,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum DesktopLoss {
+    Bridge(BridgeError),
+    Portal,
+}
+
+impl fmt::Display for DesktopLoss {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Bridge(error) => error.fmt(f),
+            Self::Portal => f.write_str("GNOME ended Highdive's screen and input access. Check the desktop sharing permission, then try a new task."),
+        }
+    }
+}
+
+impl std::error::Error for DesktopLoss {}
+
+#[derive(Clone)]
+pub(crate) struct DesktopHealth(watch::Receiver<Option<DesktopLoss>>);
+
+impl DesktopHealth {
+    pub(crate) fn check(&self) -> io::Result<()> {
+        match *self.0.borrow() {
+            Some(reason) => Err(io::Error::other(reason)),
+            None => Ok(()),
+        }
+    }
+
+    pub(crate) async fn during<T>(
+        &self,
+        task: impl Future<Output = io::Result<T>>,
+    ) -> io::Result<T> {
+        let mut receiver = self.0.clone();
+        let lost = async {
+            match receiver.wait_for(Option::is_some).await {
+                Ok(lost) => lost.expect("the desktop reported loss"),
+                Err(_) => DesktopLoss::Portal,
+            }
+        };
+        tokio::select! {
+            biased;
+            reason = lost => Err(io::Error::other(reason)),
+            result = task => result,
+        }
+    }
 }
 
 struct AbortOnDrop(tokio::task::JoinHandle<()>);
@@ -93,20 +154,25 @@ impl<S: SceneSource> PortalDesktop<S> {
         if self.focus_handoff {
             return;
         }
-        let Some(shown) = self.shown.as_ref() else {
+        let Some(window) = self
+            .shown
+            .as_ref()
+            .map(|shown| shown.window)
+            .or_else(|| self.refocus_window.take())
+        else {
             return;
         };
         let Ok(id) = self.scenes.focused_id().await else {
             return;
         };
-        if id == shown.window {
+        if id == window {
             return;
         }
         let ours = self.scenes.toplevels().await.is_ok_and(|all| {
             all.iter()
                 .any(|t| t.focused && t.pid.is_some_and(highdive_core::is_client))
         });
-        if !ours || self.scenes.activate(shown.window).await.is_err() {
+        if !ours || self.scenes.activate(window).await.is_err() {
             return;
         }
         for _ in 0..20 {
@@ -114,7 +180,7 @@ impl<S: SceneSource> PortalDesktop<S> {
                 .scenes
                 .focused_id()
                 .await
-                .is_ok_and(|f| f == shown.window)
+                .is_ok_and(|focused| focused == window)
             {
                 return;
             }
@@ -129,10 +195,13 @@ impl<S: SceneSource> PortalDesktop<S> {
             input,
             layout: Layout::default(),
             shown: None,
+            refocus_window: None,
             focus_handoff: false,
             values: Values::default(),
             _session: None,
             escape: None,
+            health: None,
+            _watch: None,
         }
     }
 }
@@ -166,6 +235,14 @@ impl<T: Clone> Reconnecting<T> {
 }
 
 impl SceneSource for Gnome {
+    async fn ready(&self) -> io::Result<()> {
+        self.shell.probe().await.map_err(io::Error::other)
+    }
+
+    fn check_available(&self) -> io::Result<()> {
+        self.shell.status().map_err(io::Error::other)
+    }
+
     async fn scene(&self) -> io::Result<Scene> {
         // What the extension draws is never in a model frame: its rectangles are masked like the bar.
         let overlays = self.shell.overlays().await?;
@@ -199,7 +276,10 @@ impl SceneSource for Gnome {
     }
 
     async fn clear_annotations(&self) -> io::Result<()> {
-        self.shell.clear_annotations().await
+        // Cleanup must not keep a stopped task waiting on an unresponsive Shell.
+        tokio::time::timeout(Duration::from_millis(150), self.shell.clear_annotations())
+            .await
+            .unwrap_or_else(|_| Err(io::ErrorKind::TimedOut.into()))
     }
 
     async fn toplevels(&self) -> io::Result<Vec<Toplevel>> {
@@ -220,21 +300,43 @@ impl SceneSource for Gnome {
 }
 
 impl PortalDesktop<Gnome> {
-    /// Restores the one granted session from the saved token; it never asks again.
-    // shortcut: the first monitor only, a window on another monitor cannot be captured; upgrade with the multi-monitor layout.
-    pub async fn start() -> io::Result<Self> {
-        let mut session = PortalSession::open(Authorization::Restore).await?;
-        let stream = session
-            .streams
-            .first()
-            .ok_or_else(|| io::Error::other("the grant has no monitor"))?;
-        let transform = Transform::from_portal(stream, Rotation::Upright)?;
-        let screen = ScreenStream::from_session(&session, 0).await?;
-        let eis = session
-            .take_eis()
-            .ok_or_else(|| io::Error::other("the grant has no input device"))?;
-        let input = EisInput::connect(eis).await?;
-        let shell = Shell::connect().await?;
+    /// Prove the real bridge first, then restore the previously authorized portal session.
+    pub(crate) async fn start(shell: Shell) -> io::Result<Self> {
+        let mut session = tokio::select! {
+            biased;
+            reason = shell.lost() => return Err(io::Error::other(reason)),
+            session = PortalSession::open(Authorization::Restore) => session?,
+        };
+        let closed = session.closed();
+        let bridge_lost = shell.lost();
+        let (signal, receiver) = watch::channel(None);
+        let watching = AbortOnDrop(tokio::spawn(async move {
+            let reason = tokio::select! {
+                biased;
+                error = bridge_lost => DesktopLoss::Bridge(error),
+                () = closed => DesktopLoss::Portal,
+            };
+            signal.send_replace(Some(reason));
+        }));
+        let health = DesktopHealth(receiver);
+        let (transform, screen, input) = health
+            .during(async {
+                // Currently the first granted monitor only; unknown monitors fail the scene check.
+                let stream = session
+                    .streams
+                    .first()
+                    .ok_or_else(|| io::Error::other("the grant has no monitor"))?;
+                let transform = Transform::from_portal(stream, Rotation::Upright)?;
+                let screen = ScreenStream::from_session(&session, 0).await?;
+                let eis = session
+                    .take_eis()
+                    .ok_or_else(|| io::Error::other("the grant has no input device"))?;
+                let input = EisInput::connect(eis).await?;
+                Ok((transform, screen, input))
+            })
+            .await?;
+        shell.status().map_err(io::Error::other)?;
+        health.check()?;
         let mut desktop = Self::new(
             screen,
             Gnome {
@@ -245,7 +347,15 @@ impl PortalDesktop<Gnome> {
             input,
         );
         desktop._session = Some(session);
+        desktop.health = Some(health);
+        desktop._watch = Some(watching);
         Ok(desktop)
+    }
+
+    pub(crate) fn health(&self) -> DesktopHealth {
+        self.health
+            .clone()
+            .expect("started GNOME desktop watches its session")
     }
 }
 
@@ -415,6 +525,20 @@ impl<S: SceneSource> PortalDesktop<S> {
 impl<S: SceneSource> Desktop for PortalDesktop<S> {
     type FrameTarget = FrameTarget;
 
+    async fn ready(&mut self) -> io::Result<()> {
+        self.check_available()?;
+        self.scenes.ready().await?;
+        self.check_available()
+    }
+
+    fn check_available(&self) -> io::Result<()> {
+        self.scenes.check_available()?;
+        if let Some(health) = &self.health {
+            health.check()?;
+        }
+        Ok(())
+    }
+
     async fn ocr(&mut self, area: crate::ocr::Area) -> Option<String> {
         use crate::ocr::{self, Area};
         if !highdive_voice::models::ocr_available() {
@@ -460,12 +584,24 @@ impl<S: SceneSource> Desktop for PortalDesktop<S> {
         self.grab(marks).await
     }
 
+    async fn frame(&mut self, marks: Vec<(u32, Bounds)>) -> io::Result<View> {
+        self.clear_frame();
+        let (view, target) = self.capture(marks).await?;
+        self.show_frame(target);
+        Ok(view)
+    }
+
+    fn begin_request(&mut self) {
+        self.refocus_window = self.shown.take().map(|shown| shown.window);
+    }
+
     fn frame_window(target: &Self::FrameTarget) -> Option<u64> {
         Some(target.window)
     }
 
     fn clear_frame(&mut self) {
         self.shown = None;
+        self.refocus_window = None;
     }
 
     fn set_focus_handoff(&mut self, active: bool) {
@@ -531,7 +667,9 @@ impl<S: SceneSource> Desktop for PortalDesktop<S> {
     }
 
     async fn locate(&mut self, x: f64, y: f64) -> io::Result<(f64, f64)> {
-        self.refocus().await;
+        if self.shown.is_some() {
+            self.refocus().await;
+        }
         let shown = self
             .shown
             .as_ref()
@@ -594,7 +732,8 @@ impl<S: SceneSource> Desktop for PortalDesktop<S> {
     }
 
     async fn activate(&mut self, authorized: Authorized) -> io::Result<()> {
-        self.shown = None;
+        self.check_available()?;
+        self.clear_frame();
         self.scenes.activate(focus_id(authorized)?).await
     }
 
@@ -603,6 +742,7 @@ impl<S: SceneSource> Desktop for PortalDesktop<S> {
     }
 
     async fn dispatch(&mut self, authorized: Authorized) -> io::Result<()> {
+        self.check_available()?;
         self.input.dispatch(authorized).await
     }
 
@@ -657,6 +797,31 @@ mod tests {
             extent: (40., 50.),
             overlays: vec![],
         }
+    }
+
+    #[tokio::test]
+    async fn loss_interrupts_an_idle_model_and_never_polls_a_later_request() {
+        let (signal, receiver) = watch::channel(None);
+        let guard = DesktopHealth(receiver);
+        let entered = std::cell::Cell::new(false);
+        let running = guard.during(async {
+            entered.set(true);
+            std::future::pending::<io::Result<()>>().await
+        });
+        let disconnect = async {
+            tokio::task::yield_now().await;
+            assert!(entered.get());
+            signal.send_replace(Some(DesktopLoss::Bridge(BridgeError::Unavailable)));
+        };
+        let (error, ()) = tokio::join!(
+            tokio::time::timeout(Duration::from_millis(200), running),
+            disconnect
+        );
+        let error = error.unwrap().unwrap_err();
+        assert!(error.to_string().contains("isn't loaded"));
+        let next =
+            guard.during::<()>(async { panic!("a lost session must not admit another request") });
+        assert!(next.await.is_err());
     }
 
     #[tokio::test]

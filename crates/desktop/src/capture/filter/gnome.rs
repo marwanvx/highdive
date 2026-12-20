@@ -4,15 +4,104 @@
 use super::{Rect, Scene, Transform, denied};
 use crate::{elements::Toplevel, windows};
 use futures_util::{Stream, StreamExt};
-use std::io;
-use zbus::Connection;
+use std::{collections::HashMap, fmt, io, time::Duration};
+use tokio::{sync::watch, task::JoinHandle, time::timeout};
+use zbus::{Connection, OwnedVariant, Proxy, proxy::CacheProperties};
 
 pub const BUS_NAME: &str = "io.github.marwanvx.Highdive";
 const SHELL: &str = "org.gnome.Shell";
 /// The first extension version that reports Escape presses.
 const ESCAPE_VERSION: u32 = 3;
-const PATH: &str = "/io/github/marwanvx/Highdive/Windows";
-const IFACE: &str = "io.github.marwanvx.Highdive.Windows1";
+pub(crate) const PATH: &str = "/io/github/marwanvx/Highdive/Windows";
+pub(crate) const IFACE: &str = "io.github.marwanvx.Highdive.Windows1";
+const UUID: &str = "highdive@marwanvx.github.io";
+const BRIDGE_BUDGET: Duration = Duration::from_millis(750);
+/// The bundled bridge ABI, not the extension catalog version or GNOME Shell release.
+pub const MIN_BRIDGE_VERSION: u32 = 4;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BridgeError {
+    Unavailable,
+    Incompatible,
+    Unresponsive,
+    AccessDenied,
+    NameInUse,
+    SessionBus,
+}
+
+impl fmt::Display for BridgeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Unavailable => "The Highdive GNOME bridge isn't loaded. Enable Highdive window geometry in GNOME Extensions. If you just installed or updated it, sign out and back in.",
+            Self::Incompatible => "The Highdive GNOME bridge is incompatible. Use the bridge included with Highdive on a supported GNOME version, then sign out and back in.",
+            Self::Unresponsive => "The Highdive GNOME bridge isn't responding. Check it in GNOME Extensions before trying another task.",
+            Self::AccessDenied => "GNOME denied access to the Highdive bridge. Close any other Highdive instance and check GNOME Extensions.",
+            Self::NameInUse => "Another Highdive instance is using the GNOME bridge. Close it before trying another task.",
+            Self::SessionBus => "Highdive couldn't reach the GNOME session bus. Start Highdive from the desktop session.",
+        })
+    }
+}
+
+impl std::error::Error for BridgeError {}
+
+fn from_bus(e: &zbus::Error) -> BridgeError {
+    let name = match e {
+        zbus::Error::MethodError(name, ..) => Some(name.as_str()),
+        zbus::Error::FDO(error) => match **error {
+            zbus::fdo::Error::UnknownMethod(_)
+            | zbus::fdo::Error::UnknownObject(_)
+            | zbus::fdo::Error::UnknownInterface(_)
+            | zbus::fdo::Error::UnknownProperty(_)
+            | zbus::fdo::Error::ServiceUnknown(_)
+            | zbus::fdo::Error::NameHasNoOwner(_) => return BridgeError::Unavailable,
+            zbus::fdo::Error::AccessDenied(_) => return BridgeError::AccessDenied,
+            _ => None,
+        },
+        zbus::Error::NameTaken => return BridgeError::NameInUse,
+        _ => None,
+    };
+    match name.and_then(|name| name.strip_prefix("org.freedesktop.DBus.Error.")) {
+        Some(
+            "UnknownMethod" | "UnknownObject" | "UnknownInterface" | "UnknownProperty"
+            | "ServiceUnknown" | "NameHasNoOwner",
+        ) => BridgeError::Unavailable,
+        Some("AccessDenied") => BridgeError::AccessDenied,
+        Some("InvalidArgs" | "InvalidSignature") => BridgeError::Incompatible,
+        _ => BridgeError::Unresponsive,
+    }
+}
+
+/// Suppress all future work on this bridge instance after a detected loss, even if it reappears.
+struct Monitor {
+    lost: watch::Sender<Option<BridgeError>>,
+    task: JoinHandle<()>,
+}
+
+impl Drop for Monitor {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+fn latch(sender: &watch::Sender<Option<BridgeError>>, reason: BridgeError) {
+    sender.send_if_modified(|slot| {
+        if slot.is_some() {
+            false
+        } else {
+            *slot = Some(reason);
+            true
+        }
+    });
+}
+
+fn extension_loss(state: f64) -> Option<BridgeError> {
+    match state {
+        1.0 => None, // ACTIVE, not just enabled in settings.
+        3.0 => Some(BridgeError::Unresponsive),
+        4.0 => Some(BridgeError::Incompatible),
+        _ => Some(BridgeError::Unavailable),
+    }
+}
 
 fn unknown_method(e: &zbus::Error) -> bool {
     match e {
@@ -51,18 +140,153 @@ type Reply = (
     Vec<Window>,
 );
 
-pub struct Shell(Connection);
+pub struct Shell(Connection, Option<Monitor>);
 
 impl Shell {
     /// Fails if another process already owns the name: then the extension would answer it, not us.
     pub async fn connect() -> io::Result<Self> {
+        Self::claim().await.map_err(io::Error::other)
+    }
+
+    async fn claim() -> zbus::Result<Self> {
         let bus = zbus::connection::Builder::session()
             .name(BUS_NAME)
             .allow_name_replacements(false)
             .build()
+            .await?;
+        Ok(Self(bus, None))
+    }
+
+    /// Acquire the actual daemon's connection and prove the bridge works before restoring any grant.
+    /// Subscribe first, so disable or Shell replacement during startup also invalidates it.
+    pub async fn connect_ready() -> Result<Self, BridgeError> {
+        timeout(BRIDGE_BUDGET, async {
+            let mut shell = Self::claim().await.map_err(|e| match e {
+                zbus::Error::NameTaken => BridgeError::NameInUse,
+                _ => BridgeError::SessionBus,
+            })?;
+            shell.1 = Some(shell.monitor().await.map_err(|e| from_bus(&e))?);
+            shell.check().await?;
+            Ok(shell)
+        })
+        .await
+        .map_err(|_| BridgeError::Unresponsive)?
+    }
+
+    async fn monitor(&self) -> zbus::Result<Monitor> {
+        // The Shell itself publishes this interface at /org/gnome/Shell, so no other
+        // process can impersonate its signals. This is a loss hint, not a substitute
+        // for testing the live authenticated method.
+        let registry = zbus::proxy::Builder::<Proxy<'_>>::new(&self.0)
+            .destination(SHELL)
+            .path("/org/gnome/Shell")
+            .interface("org.gnome.Shell.Extensions")
+            .cache_properties(CacheProperties::No)
+            .build()
+            .await?;
+        let mut owners = registry.receive_owner_changed().await?;
+        let mut states = registry
+            .receive_signal_with_args("ExtensionStateChanged", &[(0, UUID)])
+            .await?;
+        let (lost, _) = watch::channel(None);
+        let signal = lost.clone();
+        let task = tokio::spawn(async move {
+            let reason = loop {
+                tokio::select! {
+                    biased;
+                    _ = owners.next() => break BridgeError::Unavailable,
+                    state = states.next() => {
+                        let Some(state) = state else { break BridgeError::Unresponsive };
+                        let Ok((uuid, values)) =
+                            state.body().deserialize::<(String, HashMap<String, OwnedVariant>)>()
+                        else { continue };
+                        if uuid != UUID { continue }
+                        if let Some(reason) = values.get("state")
+                            .and_then(|state| f64::try_from(state).ok())
+                            .and_then(extension_loss)
+                        {
+                            break reason;
+                        }
+                    }
+                }
+            };
+            latch(&signal, reason);
+        });
+        Ok(Monitor { lost, task })
+    }
+
+    pub fn status(&self) -> Result<(), BridgeError> {
+        if let Some(reason) = self.1.as_ref().and_then(|m| *m.lost.borrow()) {
+            Err(reason)
+        } else {
+            Ok(())
+        }
+    }
+
+    fn mark_lost(&self, reason: BridgeError) -> BridgeError {
+        if let Some(monitor) = &self.1 {
+            latch(&monitor.lost, reason);
+        }
+        self.status().err().unwrap_or(reason)
+    }
+
+    pub fn lost(&self) -> impl Future<Output = BridgeError> + Send + use<> {
+        let receiver = self.1.as_ref().map(|m| m.lost.subscribe());
+        async move {
+            let Some(mut receiver) = receiver else {
+                return std::future::pending().await;
+            };
+            match receiver.wait_for(Option::is_some).await {
+                Ok(lost) => lost.expect("the bridge reported loss"),
+                Err(_) => BridgeError::Unresponsive,
+            }
+        }
+    }
+
+    /// Real owner-checked method plus ABI check, independent of whether any window is in focus.
+    pub async fn check(&self) -> Result<(), BridgeError> {
+        let result = timeout(BRIDGE_BUDGET, async {
+            self.probe().await?;
+            let bridge = zbus::proxy::Builder::<Proxy<'_>>::new(&self.0)
+                .destination(SHELL)
+                .path(PATH)
+                .interface(IFACE)
+                .cache_properties(CacheProperties::No)
+                .build()
+                .await
+                .map_err(|e| from_bus(&e))?;
+            let version: u32 = bridge.get_property("Version").await.map_err(|e| {
+                match from_bus(&e) {
+                    // An authenticated snapshot replied, but this build doesn't advertise its ABI.
+                    BridgeError::Unavailable => BridgeError::Incompatible,
+                    error => error,
+                }
+            })?;
+            if version < MIN_BRIDGE_VERSION {
+                return Err(BridgeError::Incompatible);
+            }
+            // A filtered model image also depends on knowing the bridge's own overlay rectangles.
+            self.overlay_reply(self.call("Overlays", None).await.map_err(|e| {
+                e.get_ref()
+                    .and_then(|reason| reason.downcast_ref::<BridgeError>())
+                    .copied()
+                    .unwrap_or(BridgeError::Unresponsive)
+            })?)
+            .map_err(|_| BridgeError::Incompatible)?;
+            self.status()
+        })
+        .await
+        .unwrap_or(Err(BridgeError::Unresponsive));
+        result.map_err(|e| self.mark_lost(e))
+    }
+
+    /// Check the same mandatory method used for real scenes, without sending pixels or requiring a
+    /// focused window. A session that lost the bridge doesn't become valid again on a good reply.
+    pub async fn probe(&self) -> Result<(), BridgeError> {
+        self.read_snapshot()
             .await
-            .map_err(io::Error::other)?;
-        Ok(Self(bus))
+            .map(drop)
+            .map_err(|(error, _)| error)
     }
 
     /// A fresh Escape press, each time the extension sees one (see `gnome-extension/`): the one
@@ -92,31 +316,72 @@ impl Shell {
         Ok(signals.map(drop))
     }
 
+    async fn call(&self, name: &str, target: Option<u64>) -> io::Result<zbus::Message> {
+        self.status().map_err(io::Error::other)?;
+        let reply = timeout(BRIDGE_BUDGET, async {
+            match target {
+                Some(id) => {
+                    self.0
+                        .call_method(Some(SHELL), PATH, Some(IFACE), name, &(id,))
+                        .await
+                }
+                None => {
+                    self.0
+                        .call_method(Some(SHELL), PATH, Some(IFACE), name, &())
+                        .await
+                }
+            }
+        })
+        .await;
+        match reply {
+            Ok(Ok(message)) => {
+                self.status().map_err(io::Error::other)?;
+                Ok(message)
+            }
+            Ok(Err(error))
+                if name == "Activate"
+                    && matches!(&error, zbus::Error::MethodError(member, Some(detail), _) if member.as_str() == "org.freedesktop.DBus.Error.Failed" && detail == "no such window") =>
+            {
+                // the extension refused an ID for a window that may have just closed
+                Err(io::Error::other("the window could not be activated"))
+            }
+            Ok(Err(error)) => Err(io::Error::other(self.mark_lost(from_bus(&error)))),
+            Err(_) => Err(io::Error::other(self.mark_lost(BridgeError::Unresponsive))),
+        }
+    }
+
+    async fn read_snapshot(&self) -> Result<Reply, (BridgeError, &'static str)> {
+        self.status().map_err(|e| (e, "snapshot_unavailable"))?;
+        let response = timeout(
+            BRIDGE_BUDGET,
+            self.0
+                .call_method(Some(SHELL), PATH, Some(IFACE), "Snapshot", &()),
+        )
+        .await;
+        let snapshot = match response {
+            Ok(Ok(reply)) => reply
+                .body()
+                .deserialize()
+                .map_err(|_| (BridgeError::Incompatible, "decode")),
+            Ok(Err(e)) => {
+                let reason = from_bus(&e);
+                let code = match &e {
+                    _ if unknown_method(&e) => "snapshot_method",
+                    _ if reason == BridgeError::AccessDenied => "snapshot_denied",
+                    _ if reason == BridgeError::Unavailable => "snapshot_unavailable",
+                    _ => "snapshot",
+                };
+                Err((reason, code))
+            }
+            Err(_) => Err((BridgeError::Unresponsive, "snapshot_timeout")),
+        }
+        .map_err(|(reason, code)| (self.mark_lost(reason), code))?;
+        self.status().map_err(|e| (e, "snapshot_unavailable"))?;
+        Ok(snapshot)
+    }
+
     async fn reply(&self) -> io::Result<Reply> {
-        self.0
-            .call_method(Some("org.gnome.Shell"), PATH, Some(IFACE), "Snapshot", &())
-            .await
-            .map_err(|e| match &e {
-                _ if unknown_method(&e) => denied("snapshot_method"),
-                zbus::Error::MethodError(name, ..)
-                    if name.as_str() == "org.freedesktop.DBus.Error.AccessDenied" =>
-                {
-                    denied("snapshot_denied")
-                }
-                zbus::Error::MethodError(name, ..)
-                    if matches!(
-                        name.as_str(),
-                        "org.freedesktop.DBus.Error.ServiceUnknown"
-                            | "org.freedesktop.DBus.Error.UnknownObject"
-                    ) =>
-                {
-                    denied("snapshot_unavailable")
-                }
-                _ => denied("snapshot"),
-            })?
-            .body()
-            .deserialize()
-            .map_err(|_| denied("decode"))
+        self.read_snapshot().await.map_err(|(_, code)| denied(code))
     }
 
     /// `transform` comes from the portal stream; `overlays` are Highdive's own rectangles.
@@ -161,36 +426,45 @@ impl Shell {
         sent.await.map(drop).map_err(overlay_error)
     }
 
-    /// Where the extension draws right now, as one rectangle per drawing: masked in every frame. An
-    /// extension older than version 4 draws nothing; any other failure is doubt, which blocks sharing.
+    /// Where the v4+ extension draws right now. Missing masks are not an empty mask list.
     pub async fn overlays(&self) -> io::Result<Vec<Rect>> {
-        match self
-            .0
-            .call_method(Some(SHELL), PATH, Some(IFACE), "Overlays", &())
+        let message = if self.1.is_some() {
+            self.call("Overlays", None)
+                .await
+                .map_err(|_| denied("overlay_snapshot"))?
+        } else {
+            // A standalone legacy compatibility check is not a live desktop session.
+            match timeout(
+                BRIDGE_BUDGET,
+                self.0
+                    .call_method(Some(SHELL), PATH, Some(IFACE), "Overlays", &()),
+            )
             .await
-        {
-            Ok(reply) => Ok(reply
-                .body()
-                .deserialize::<Vec<Box4>>()
-                .map_err(|_| denied("overlay_decode"))?
-                .into_iter()
-                .map(rect)
-                .collect()),
-            Err(e) if unknown_method(&e) => Ok(vec![]),
-            Err(_) => Err(denied("overlay_snapshot")),
-        }
+            {
+                Ok(Ok(message)) => message,
+                Ok(Err(e)) if unknown_method(&e) => return Ok(vec![]),
+                _ => return Err(denied("overlay_snapshot")),
+            }
+        };
+        self.overlay_reply(message)
+    }
+
+    fn overlay_reply(&self, message: zbus::Message) -> io::Result<Vec<Rect>> {
+        let rows = message.body().deserialize::<Vec<Box4>>().map_err(|_| {
+            self.mark_lost(BridgeError::Incompatible);
+            denied("overlay_decode")
+        })?;
+        Ok(rows.into_iter().map(rect).collect())
     }
 
     /// Every window of every workspace, most recently used first, for switching.
     pub async fn windows(&self) -> io::Result<Vec<windows::Window>> {
         let rows: Vec<(u64, String, String)> = self
-            .0
-            .call_method(Some("org.gnome.Shell"), PATH, Some(IFACE), "Windows", &())
-            .await
-            .map_err(io::Error::other)?
+            .call("Windows", None)
+            .await?
             .body()
             .deserialize()
-            .map_err(io::Error::other)?;
+            .map_err(|_| io::Error::other(self.mark_lost(BridgeError::Incompatible)))?;
         Ok(rows
             .into_iter()
             .map(|(id, app, title)| windows::Window { id, app, title })
@@ -199,17 +473,7 @@ impl Shell {
 
     /// Raise and focus a window the extension listed; the Shell does the workspace switch.
     pub async fn activate(&self, id: u64) -> io::Result<()> {
-        self.0
-            .call_method(
-                Some("org.gnome.Shell"),
-                PATH,
-                Some(IFACE),
-                "Activate",
-                &(id,),
-            )
-            .await
-            .map(drop)
-            .map_err(io::Error::other)
+        self.call("Activate", Some(id)).await.map(drop)
     }
 
     /// Every visible window, bottom to top, for the element map.
@@ -306,6 +570,10 @@ mod tests {
             self.0.clone()
         }
 
+        fn overlays(&self) -> Vec<Box4> {
+            vec![]
+        }
+
         fn windows(&self) -> Vec<(u64, String, String)> {
             vec![(5, "firefox".into(), "Inbox".into())]
         }
@@ -353,13 +621,107 @@ mod tests {
 
     /// The Shell handle and the fake extension's end of the connection, to emit signals from.
     async fn shell_and_server(reply: Reply, version: u32) -> (Shell, Connection) {
+        peer(PATH, Fake(reply, version)).await
+    }
+
+    async fn peer(
+        path: &str,
+        interface: impl zbus::object_server::Interface,
+    ) -> (Shell, Connection) {
         let (a, b) = UnixStream::pair().unwrap();
         let server = Builder::unix_stream(a)
             .p2p()
             .server(zbus::Guid::generate())
-            .serve_at(PATH, Fake(reply, version));
+            .serve_at(path.to_owned(), interface);
         let (server, client) = tokio::join!(server.build(), Builder::unix_stream(b).p2p().build());
-        (Shell(client.unwrap()), server.unwrap())
+        (Shell(client.unwrap(), None), server.unwrap())
+    }
+
+    #[tokio::test]
+    async fn bridge_readiness_does_not_require_focus_but_requires_the_current_abi() {
+        let (empty, _server) =
+            shell_and_server((1, false, vec![], vec![], vec![]), MIN_BRIDGE_VERSION).await;
+        empty.check().await.unwrap();
+        assert_eq!(
+            empty
+                .snapshot(transform(), vec![])
+                .await
+                .err()
+                .unwrap()
+                .to_string(),
+            "focus_count"
+        );
+        let (old, _server) = shell_and_server(reply(), MIN_BRIDGE_VERSION - 1).await;
+        assert_eq!(old.check().await, Err(BridgeError::Incompatible));
+        let (absent, _server) = peer("/not/loaded", Fake(reply(), MIN_BRIDGE_VERSION)).await;
+        assert_eq!(absent.check().await, Err(BridgeError::Unavailable));
+    }
+
+    struct AuthFailure;
+    #[interface(name = "io.github.marwanvx.Highdive.Windows1")]
+    impl AuthFailure {
+        #[zbus(property)]
+        fn version(&self) -> u32 {
+            MIN_BRIDGE_VERSION
+        }
+        fn snapshot(&self) -> zbus::fdo::Result<Reply> {
+            Err(zbus::fdo::Error::AccessDenied(
+                "there is no trusted owner".into(),
+            ))
+        }
+    }
+
+    struct NoOverlays;
+    #[interface(name = "io.github.marwanvx.Highdive.Windows1")]
+    impl NoOverlays {
+        #[zbus(property)]
+        fn version(&self) -> u32 {
+            MIN_BRIDGE_VERSION
+        }
+        fn snapshot(&self) -> Reply {
+            reply()
+        }
+    }
+
+    #[tokio::test]
+    async fn version_alone_and_a_v4_bridge_without_overlay_masks_are_not_ready() {
+        let (restricted, _server) = peer(PATH, AuthFailure).await;
+        assert_eq!(restricted.check().await, Err(BridgeError::AccessDenied));
+        let (incomplete, _server) = peer(PATH, NoOverlays).await;
+        assert!(incomplete.check().await.is_err());
+    }
+
+    #[tokio::test]
+    async fn an_observed_method_loss_cannot_revive_the_old_bridge() {
+        let (mut shell, server) = shell_and_server(reply(), MIN_BRIDGE_VERSION).await;
+        let (lost, _) = watch::channel(None);
+        shell.1 = Some(Monitor {
+            lost,
+            task: tokio::spawn(std::future::pending()),
+        });
+        shell.check().await.unwrap();
+        server
+            .object_server()
+            .remove::<Fake, _>(PATH)
+            .await
+            .unwrap();
+        let failed = shell.probe().await.unwrap_err();
+        assert_eq!(failed, BridgeError::Unavailable);
+        assert_eq!(shell.lost().await, failed);
+        server
+            .object_server()
+            .at(PATH, Fake(reply(), MIN_BRIDGE_VERSION))
+            .await
+            .unwrap();
+        assert_eq!(shell.probe().await, Err(failed));
+    }
+
+    #[test]
+    fn active_update_notification_is_not_loss_but_disable_is() {
+        assert_eq!(extension_loss(1.), None);
+        assert_eq!(extension_loss(2.), Some(BridgeError::Unavailable));
+        assert_eq!(extension_loss(4.), Some(BridgeError::Incompatible));
+        assert_eq!(extension_loss(99.), Some(BridgeError::Unavailable));
     }
 
     async fn press(server: &Connection) {
@@ -457,7 +819,7 @@ mod tests {
             .serve_at("/elsewhere", Fake(reply(), 3));
         let (server, c) = tokio::join!(server.build(), Builder::unix_stream(b).p2p().build());
         std::mem::forget(server.unwrap());
-        let shell = Shell(c.unwrap());
+        let shell = Shell(c.unwrap(), None);
         assert!(shell.snapshot(transform(), vec![]).await.is_err());
         assert!(shell.focused_id(transform()).await.is_err());
     }
@@ -499,7 +861,7 @@ mod tests {
             .serve_at(PATH, Malformed);
         let (server, c) = tokio::join!(server.build(), Builder::unix_stream(b).p2p().build());
         let _server = server.unwrap();
-        let shell = Shell(c.unwrap());
+        let shell = Shell(c.unwrap(), None);
         assert_eq!(shell.reply().await.unwrap_err().to_string(), "decode");
         assert_eq!(
             shell.overlays().await.unwrap_err().to_string(),
@@ -534,7 +896,7 @@ mod tests {
             .serve_at(PATH, Drawing(calls.clone()));
         let (server, c) = tokio::join!(server.build(), Builder::unix_stream(b).p2p().build());
         let _server = server.unwrap();
-        let shell = Shell(c.unwrap());
+        let shell = Shell(c.unwrap(), None);
         let shape = Shape::Text {
             x: 1,
             y: 2,

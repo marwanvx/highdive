@@ -41,6 +41,19 @@ mod ffi {
         #[cxx_name = "listModels"]
         fn list_models(self: Pin<&mut Preferences>, request: QString);
 
+        #[qinvokable]
+        #[cxx_name = "isGnomeWayland"]
+        fn is_gnome_wayland(self: &Preferences) -> bool;
+
+        /// A local GNOME check. Does not start the daemon, connect to a provider or open a portal.
+        #[qinvokable]
+        #[cxx_name = "checkGnomeBridge"]
+        fn check_gnome_bridge(self: Pin<&mut Preferences>);
+
+        #[qsignal]
+        #[cxx_name = "gnomeBridgeChecked"]
+        fn gnome_bridge_checked(self: Pin<&mut Preferences>, report: QString);
+
         /// One id per line, or why the engine could not list them.
         #[qsignal]
         #[cxx_name = "modelsListed"]
@@ -141,6 +154,32 @@ impl ffi::Preferences {
 
     fn check_key(self: std::pin::Pin<&mut Self>, provider: ffi::QString, request: ffi::QString) {
         self.keyring(provider, request, |_| Ok(()));
+    }
+
+    fn is_gnome_wayland(&self) -> bool {
+        highdive_core::DesktopSession::current().gnome_wayland()
+    }
+
+    fn check_gnome_bridge(self: std::pin::Pin<&mut Self>) {
+        let gui = self.qt_thread();
+        std::thread::spawn(move || {
+            let report = std::env::current_exe()
+                .map(|exe| exe.with_file_name("highdive"))
+                .and_then(|exe| {
+                    std::process::Command::new(exe)
+                        .args(["doctor", "--gnome-bridge"])
+                        .output()
+                })
+                .ok()
+                // Exit 1 can still be a useful diagnostic result. Never echo subprocess stderr.
+                .filter(|out| !out.stdout.is_empty())
+                .map(|out| String::from_utf8_lossy(&out.stdout).trim().into())
+                .unwrap_or_else(|| {
+                    "Could not run the check. Keep highdive and highdive-ui together, then try again."
+                        .to_owned()
+                });
+            let _ = gui.queue(move |prefs| prefs.gnome_bridge_checked(report.as_str().into()));
+        });
     }
 
     /// The listing needs the engine, the keyring and the network, which live in `highdive`, not here.

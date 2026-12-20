@@ -8,6 +8,7 @@
 use super::{Chunk, Engine, Input, RawCall, ToolResult};
 use crate::tools::ToolSpec;
 use crate::{
+    portal::DesktopHealth,
     serve::Sharing,
     spend::{Billing, Spend, Tokens},
 };
@@ -441,6 +442,7 @@ pub struct Keyed {
     http: Arc<dyn Post>,
     pub(crate) link: Option<crate::serve::Link>,
     pub(crate) sharing: Option<Sharing>,
+    pub(crate) desktop_health: Option<DesktopHealth>,
     initial_view: bool,
     billing: Billing,
     spend: Option<Spend>,
@@ -529,6 +531,7 @@ impl Keyed {
             })),
             link: None,
             sharing: None,
+            desktop_health: None,
             initial_view,
             spend: None,
             usage: Arc::default(),
@@ -613,6 +616,7 @@ impl Engine for Keyed {
         let events = self.link.as_ref().and_then(crate::serve::Link::task_sender);
         let meter = self.usage.clone();
         let (state, http, sharing) = (self.state.clone(), self.http.clone(), self.sharing.clone());
+        let desktop_health = self.desktop_health.clone();
         let account = self
             .spend
             .clone()
@@ -651,6 +655,9 @@ impl Engine for Keyed {
                     }
                     if out.is_closed() {
                         return Err(io::Error::from(io::ErrorKind::BrokenPipe));
+                    }
+                    if let Some(health) = &desktop_health {
+                        health.check()?;
                     }
                     progress(Phase::Send);
                     http.post(request, data)

@@ -1,10 +1,17 @@
 //! Passive diagnostics. Only the interactive authorization path may start a session.
-use crate::{TokenStore, x11::X11};
+mod gnome;
+
+use crate::{
+    TokenStore,
+    capture::filter::gnome::{IFACE, MIN_BRIDGE_VERSION, PATH},
+    x11::X11,
+};
 use ashpd::desktop::{
     remote_desktop::{DeviceType, RemoteDesktop},
     screencast::{Screencast, SourceType},
 };
-use std::{env, process::Command, time::Duration};
+use highdive_core::DesktopSession;
+use std::{process::Command, time::Duration};
 
 fn token_status(store: &TokenStore) -> Result<String, &'static str> {
     let token = store.load().map_err(|_| "unreadable")?.ok_or("missing")?;
@@ -87,19 +94,24 @@ fn version(binary: &str) -> String {
         .unwrap_or_else(|| "unknown".into())
 }
 
+/// Local GNOME setup report only: leaves the daemon, provider and portal untouched.
+#[tokio::main(flavor = "current_thread")]
+pub async fn gnome_bridge() -> bool {
+    let session = DesktopSession::current();
+    let status = if session.gnome_wayland() {
+        gnome::check().await
+    } else {
+        gnome::Status::NotApplicable
+    };
+    let (ok, message) = status.report();
+    println!("{message}");
+    ok
+}
+
 #[tokio::main(flavor = "current_thread")]
 pub async fn check() -> bool {
-    let session = env::var("XDG_SESSION_TYPE")
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    let desktop = env::var("XDG_CURRENT_DESKTOP")
-        .or_else(|_| env::var("XDG_SESSION_DESKTOP"))
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    let has = |name: &str| desktop.split(':').any(|s| s == name);
-    let wayland =
-        session == "wayland" || (session.is_empty() && env::var_os("WAYLAND_DISPLAY").is_some());
-    if session == "x11" || (session.is_empty() && !wayland && env::var_os("DISPLAY").is_some()) {
+    let session = DesktopSession::current();
+    if session.x11 {
         return match X11::connect() {
             Ok(_) => {
                 println!(
@@ -115,29 +127,29 @@ pub async fn check() -> bool {
             }
         };
     }
-    if !wayland {
+    if !session.wayland {
         println!("SKIP  No graphical session detected. Run doctor inside the desktop session.");
         return true;
     }
-    let (name, binary) = if has("gnome") {
-        ("GNOME", "gnome-shell")
-    } else if has("kde") || has("plasma") {
-        ("KDE Plasma", "plasmashell")
-    } else {
-        let name = if has("sway") {
+    if !session.gnome_wayland() {
+        let name = if session.has("kde") || session.has("plasma") {
+            "KDE Plasma"
+        } else if session.has("sway") {
             "Sway"
-        } else if has("hyprland") {
+        } else if session.has("hyprland") {
             "Hyprland"
         } else {
-            "Unknown compositor"
+            "unknown compositor"
         };
         println!(
-            "FAIL  Wayland ({name}) capture and input unavailable. Sway and Hyprland support is planned.\n      Use GNOME, KDE Plasma or X11."
+            "FAIL  Wayland ({name}) has no supported Highdive desktop agent backend.\n      Use supported GNOME Wayland or native X11. Local commands are separate."
         );
         return false;
-    };
-    let version = version(binary);
-    println!("PASS  Wayland session, {name} {version}");
+    }
+    let version = version("gnome-shell");
+    println!("PASS  Wayland session, GNOME {version}");
+    let (bridge, message) = gnome::check().await.report();
+    println!("{message}");
     let portal = tokio::time::timeout(Duration::from_secs(3), interfaces())
         .await
         .ok()
@@ -148,7 +160,7 @@ pub async fn check() -> bool {
         );
     } else {
         println!(
-            "FAIL  ScreenCast or RemoteDesktop unavailable\n      Install the {name} portal backend with monitor capture and RemoteDesktop v2, then sign in again."
+            "FAIL  ScreenCast or RemoteDesktop unavailable\n      Install the GNOME portal backend with monitor capture and RemoteDesktop v2, then sign in again."
         );
     }
     match tokio::time::timeout(Duration::from_secs(3), saved_grant())
@@ -165,7 +177,7 @@ pub async fn check() -> bool {
             println!(
                 "PASS  Portal restore token present in the permission store. Final access depends on restore."
             );
-            portal.is_some()
+            bridge && portal.is_some()
         }
         Err(reason) => {
             println!(

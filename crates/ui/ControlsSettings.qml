@@ -1,4 +1,5 @@
 import QtQuick
+import Highdive
 
 // Controls: approvals, teach-me, pointer travel, double Escape and the keyboard shortcut fields.
 Column {
@@ -92,6 +93,26 @@ Column {
     }
 
     Component.onCompleted: syncFields()
+
+    Preferences {
+        id: desktopCheck
+        onGnomeBridgeChecked: function(report) {
+            root.bridgeReport = report
+            root.bridgeChecking = false
+        }
+    }
+
+    readonly property bool gnomeWayland: desktopCheck.isGnomeWayland()
+    property bool bridgeChecking: false
+    property string bridgeReport: ""
+
+    function checkBridge() {
+        if (!root.gnomeWayland || root.bridgeChecking) return
+        root.bridgeChecking = true
+        root.bridgeReport = ""
+        desktopCheck.checkGnomeBridge()
+    }
+
 
     SettingsSection {
         width: parent.width
@@ -237,6 +258,28 @@ Column {
                 invalid: root.stopInvalid
                 onAccepted: root.commitStopHotkey()
             }
+        }
+    }
+
+    SettingsSection {
+        width: parent.width
+        visible: root.gnomeWayland
+        title: qsTr("GNOME Wayland setup")
+        hint: qsTr("Check the Highdive Shell extension without opening your screen, keyboard or a model connection.")
+
+        Notice {
+            width: parent.width
+            visible: root.bridgeChecking || root.bridgeReport !== ""
+            title: qsTr("GNOME extension check")
+            text: root.bridgeChecking ? qsTr("Checking the local GNOME session…") : root.bridgeReport
+        }
+
+        SettingsButton {
+            width: implicitWidth
+            height: implicitHeight
+            label: qsTr("Check GNOME extension")
+            enabled: !root.bridgeChecking
+            onClicked: root.checkBridge()
         }
     }
 }

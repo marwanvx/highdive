@@ -100,3 +100,31 @@ test("replacing a saved key discards the previous account's model list", () => {
     assert.equal(settle("save", "stale"), undefined)
     assert.deepEqual(settle("save", "current", "service unavailable"), ["old-account", "old-request"])
 })
+
+test("GNOME bridge status waits for an explicit check and clears old evidence", () => {
+    const controls = source("ControlsSettings")
+    let requests = 0
+    const context = {
+        root: { gnomeWayland: true, bridgeChecking: false, bridgeReport: "old" },
+        desktopCheck: { checkGnomeBridge() { ++requests } },
+    }
+    assert.doesNotMatch(controls, /Component\.onCompleted:[^\n]*checkBridge/)
+    assert.match(controls, /onClicked: root\.checkBridge\(\)/)
+    evaluate(controls, "function checkBridge()", context)
+    assert.equal(context.root.bridgeChecking, true)
+    assert.equal(context.root.bridgeReport, "")
+    evaluate(controls, "function checkBridge()", context)
+    assert.equal(requests, 1)
+    assert.match(controls, /root\.bridgeReport = report\n\s*root\.bridgeChecking = false/)
+})
+
+test("the GNOME check is outside the X11 tab order and does not run there", () => {
+    const controls = source("ControlsSettings")
+    const context = {
+        root: { gnomeWayland: false, bridgeChecking: false, bridgeReport: "" },
+        desktopCheck: { checkGnomeBridge() { assert.fail("not GNOME Wayland") } },
+    }
+    assert.match(controls, /visible: root\.gnomeWayland\n\s*title: qsTr\("GNOME Wayland setup"\)/)
+    evaluate(controls, "function checkBridge()", context)
+    assert.equal(context.root.bridgeChecking, false)
+})

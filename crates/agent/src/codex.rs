@@ -135,6 +135,13 @@ impl<D: Desktop> ToolHost for Host<D> {
         }
     }
 
+    async fn desktop_ready(&mut self) -> Result<(), EngineError> {
+        self.tools
+            .desktop_ready()
+            .await
+            .map_err(|e| EngineError::DesktopUnavailable(e.to_string()))
+    }
+
     fn sharing_allowed(&self) -> bool {
         self.sharing.as_ref().is_none_or(|allowed| allowed())
     }

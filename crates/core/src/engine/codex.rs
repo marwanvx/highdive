@@ -470,6 +470,10 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Codex<R, W> {
                 } else {
                     json!({"success": false, "contentItems": []})
                 };
+                if let Err(error) = host.desktop_ready().await {
+                    let _ = timeout(INTERRUPT_WAIT, self.cancel(turn)).await;
+                    return Err(error);
+                }
                 if !host.sharing_allowed() {
                     let _ = timeout(INTERRUPT_WAIT, self.cancel(turn)).await;
                     return Err(EngineError::SharingChanged);
@@ -531,6 +535,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Engine for Codex<R, W> {
             input.push(json!({"type": "image", "url": frame.data_url()}));
         }
         input.push(json!({"type": "text", "text": request, "text_elements": []}));
+        host.desktop_ready().await?;
         if !host.sharing_allowed() {
             return Err(EngineError::SharingChanged);
         }

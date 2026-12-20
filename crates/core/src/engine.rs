@@ -55,6 +55,11 @@ pub trait ToolHost {
     /// The provider accepted the turn. Accounting must not depend on it finishing.
     fn turn_started(&mut self) {}
 
+    /// Whether the local desktop can still safely provide a turn or tool result.
+    fn desktop_ready(&mut self) -> impl Future<Output = Result<(), EngineError>> {
+        async { Ok(()) }
+    }
+
     /// Whether this turn may still send the request or any tool result.
     fn sharing_allowed(&self) -> bool {
         true
@@ -83,6 +88,7 @@ pub enum EngineError {
     NoConsent,
     /// Sharing was withdrawn or the destination changed during the task.
     SharingChanged,
+    DesktopUnavailable(String),
     Launch(String),
     NotSignedIn,
     /// The model tried to leave the catalogue (shell, MCP, file write, web); the turn was cancelled.
@@ -100,6 +106,7 @@ impl fmt::Display for EngineError {
             Self::SharingChanged => {
                 f.write_str("Sharing changed in Settings, so the task was stopped.")
             }
+            Self::DesktopUnavailable(reason) => f.write_str(reason),
             Self::Launch(e) => write!(f, "could not start Codex: {e}"),
             Self::NotSignedIn => f.write_str("sign in to Codex with ChatGPT first"),
             Self::Forbidden(what) => write!(f, "Codex tried a tool outside the catalogue: {what}"),

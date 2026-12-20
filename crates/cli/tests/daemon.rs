@@ -294,6 +294,52 @@ SKIP  No graphical session detected. Run doctor inside the desktop session.
 }
 
 #[test]
+fn bridge_only_doctor_does_not_initialize_highdive_or_ask_for_desktop_access() {
+    let home = tempfile::tempdir().unwrap();
+    let output = cli(&home)
+        .args(["doctor", "--gnome-bridge"])
+        .env("XDG_SESSION_TYPE", "wayland")
+        .env("XDG_CURRENT_DESKTOP", "ubuntu:GNOME")
+        .env(
+            "DBUS_SESSION_BUS_ADDRESS",
+            "unix:path=/nonexistent/highdive-test-bus",
+        )
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        String::from_utf8(output.stdout)
+            .unwrap()
+            .contains("Could not verify the Highdive extension")
+    );
+    assert!(output.stderr.is_empty());
+    for dir in [
+        "config/highdive",
+        "state/highdive",
+        "data/highdive",
+        "highdive",
+    ] {
+        assert!(!home.path().join(dir).exists(), "{dir}");
+    }
+}
+
+#[test]
+fn doctor_does_not_report_full_kde_wayland_support() {
+    let home = tempfile::tempdir().unwrap();
+    let output = doctor(&home)
+        .env("XDG_SESSION_TYPE", "wayland")
+        .env("XDG_CURRENT_DESKTOP", "KDE")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        String::from_utf8(output.stdout)
+            .unwrap()
+            .contains("KDE Plasma) has no supported Highdive desktop agent backend")
+    );
+}
+
+#[test]
 fn doctor_rejects_stale_socket() {
     let home = tempfile::tempdir().unwrap();
     std::fs::create_dir(home.path().join("highdive")).unwrap();
@@ -417,7 +463,7 @@ fn voice_stream_forwards_results_and_ends_on_disconnect_or_bad_frame() {
 }
 
 #[test]
-fn doctor_explains_planned_compositors_even_with_xwayland() {
+fn doctor_explains_unsupported_compositors_even_with_xwayland() {
     let home = tempfile::tempdir().unwrap();
     let _daemon = start(&home);
     for desktop in ["Sway", "Hyprland"] {
@@ -430,9 +476,9 @@ fn doctor_explains_planned_compositors_even_with_xwayland() {
         assert_eq!(output.status.code(), Some(1));
         let report = String::from_utf8(output.stdout).unwrap();
         assert!(report.contains(&format!(
-            "Wayland ({desktop}) capture and input unavailable"
+            "Wayland ({desktop}) has no supported Highdive desktop agent backend"
         )));
-        assert!(report.contains("support is planned"));
+        assert!(!report.contains("PASS  X11"));
     }
 }
 
@@ -459,7 +505,7 @@ fn doctor_reports_malformed_token_without_exposing_it() {
     std::fs::write(state.join("remote-desktop.token"), "private-token").unwrap();
     let output = doctor(&home)
         .env("XDG_SESSION_TYPE", "wayland")
-        .env("XDG_CURRENT_DESKTOP", "KDE")
+        .env("XDG_CURRENT_DESKTOP", "GNOME")
         .env(
             "DBUS_SESSION_BUS_ADDRESS",
             "unix:path=/nonexistent/highdive-test",
@@ -468,7 +514,7 @@ fn doctor_reports_malformed_token_without_exposing_it() {
         .output()
         .unwrap();
     let report = String::from_utf8(output.stdout).unwrap();
-    assert!(report.contains("Wayland session, KDE Plasma"));
+    assert!(report.contains("Wayland session, GNOME"));
     assert!(report.contains("FAIL  ScreenCast or RemoteDesktop unavailable"));
     assert!(report.contains("FAIL  Portal restore token malformed"));
     assert!(!report.contains("private-token"));

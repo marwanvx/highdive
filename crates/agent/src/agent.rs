@@ -105,12 +105,18 @@ impl<E: Engine, D: Desktop> Agent<E, D> {
                 }
                 self.engine.set_view(view);
             }
+            let ready = self.tools.desktop_ready().await;
+            if let Some(end) = interruption(self.tools.supervisor().state()) {
+                return Ok(end);
+            }
+            ready?;
             // A failed round was still sent, and the provider billed what it used.
             self.tools.phase(highdive_core::task::Phase::Round);
             let turn = run_batch(&mut self.engine, &mut self.tools, input).await;
             let billed = self.bill(turn.is_err());
             let (mut results, observe) = turn?;
             billed?;
+            self.tools.desktop_available()?;
             if let Some(end) = self.tools.take_end() {
                 self.engine.finish_turn(results);
                 return Ok(match end {
