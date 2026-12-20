@@ -90,6 +90,14 @@ pub trait Desktop: Send {
     fn clear_frame(&mut self) {}
     /// Don't restore our own UI's last window while a task is bound to an explicit handoff.
     fn set_focus_handoff(&mut self, _active: bool) {}
+    /// Can a new request be distinguished from an already open chooser?
+    fn chooser_ready(&mut self, _parent: u64) -> impl Future<Output = bool> + Send {
+        async { false }
+    }
+    /// Native proof that the focused modal is the specified window's file chooser.
+    fn owns_chooser(&mut self, _parent: u64, _dialog: u64) -> impl Future<Output = bool> + Send {
+        async { false }
+    }
     /// A focus read that never tries to restore an older window.
     fn focused_window(&mut self) -> impl Future<Output = Option<u64>> + Send {
         async { self.context(None).await.window.map(|window| window.id) }

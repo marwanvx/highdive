@@ -140,6 +140,8 @@ type Reply = (
     Vec<Window>,
 );
 
+mod chooser;
+
 pub struct Shell(Connection, Option<Monitor>);
 
 impl Shell {

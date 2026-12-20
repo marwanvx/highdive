@@ -37,6 +37,8 @@ use std::{
 };
 use tokio::time::{Instant as VerificationTime, sleep_until, timeout_at};
 
+mod keys;
+
 const UNKNOWN_FOCUS: &str = "focused window unknown or changed since the last screenshot: take a new screenshot before acting again (on GNOME, focus comes from the Highdive extension)";
 
 /// Longest element name shown to the model.
@@ -223,9 +225,22 @@ type Approval = Pin<Box<dyn Future<Output = bool> + Send>>;
 type Observer = Box<dyn FnMut(&str, Option<&ToolResult>) + Send>;
 type StyleStore = Box<dyn FnMut(&StylePatch) -> io::Result<SubtitleStyle> + Send>;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ChooserStep {
+    Name,
+    Location,
+    Directory,
+    Submitted,
+}
+
 enum FocusHandoff {
     Unconfirmed,
     Confirmed(u64),
+    Chooser {
+        parent: u64,
+        dialog: u64,
+        step: ChooserStep,
+    },
 }
 
 pub struct Tools<D> {
@@ -622,6 +637,7 @@ impl<D: Desktop> Tools<D> {
             None => Ok(None),
             Some(FocusHandoff::Unconfirmed) => Err(HANDOFF_UNCONFIRMED.into()),
             Some(FocusHandoff::Confirmed(window)) => Ok(Some(window)),
+            Some(FocusHandoff::Chooser { dialog, .. }) => Ok(Some(dialog)),
         }
     }
 
@@ -661,6 +677,23 @@ impl<D: Desktop> Tools<D> {
             context.element = on;
         }
         let is_text = matches!(event, InputEvent::Text(_));
+        if let Some(FocusHandoff::Chooser { step, .. }) = &mut self.handoff {
+            if let InputEvent::Text(text) = &event {
+                if text.text.chars().any(char::is_control) {
+                    return Err("File chooser input must be a single line.".into());
+                }
+                *step = if *step == ChooserStep::Location
+                    && text.text.starts_with('/')
+                    && text.text.ends_with('/')
+                {
+                    ChooserStep::Directory
+                } else {
+                    ChooserStep::Name
+                };
+            } else if !matches!(event, InputEvent::Chord(_)) {
+                return Err("Use keyboard navigation in the file chooser.".into());
+            }
+        }
         let authorized = self.gate(target, Effect::Input(event), context).await?;
         // Context, approvals and verification can await. Recheck the actual window immediately
         // before dispatch, without reactivating it or minting a substitute target.
@@ -721,7 +754,14 @@ impl<D: Desktop> Tools<D> {
         tokio::select! {
             biased;
             _ = supervisor.stopped() => Err("stopped by the user".into()),
-            focus = self.desktop.focused_window() => Ok(focus),
+            focus = async {
+                let focus = self.desktop.focused_window().await;
+                if let Some(FocusHandoff::Chooser {parent,dialog,..}) = self.handoff
+                    && focus == Some(dialog) && !self.desktop.owns_chooser(parent, dialog).await {
+                    return None;
+                }
+                focus
+            } => Ok(focus),
         }
     }
 
@@ -1106,6 +1146,12 @@ impl<D: Desktop> Tools<D> {
 
     async fn capture(&mut self) -> Result<&Image, String> {
         self.observe().await?;
+        if let Some(FocusHandoff::Chooser { parent, .. }) = self.handoff
+            && self.focused_window_id().await? == Some(parent)
+        {
+            self.begin_handoff();
+            self.handoff = Some(FocusHandoff::Confirmed(parent));
+        }
         let expected = self.expected_focus()?;
         if expected.is_some() && self.focused_window_id().await? != expected {
             self.begin_handoff();
@@ -1594,6 +1640,18 @@ impl<D: Desktop> Tools<D> {
                 | Call::PressKeys { .. }
                 | Call::Scroll { .. }
         ) {
+            if matches!(
+                self.handoff,
+                Some(FocusHandoff::Chooser {
+                    step: ChooserStep::Submitted,
+                    ..
+                })
+            ) {
+                return Err(
+                    "Save was submitted. Do not confirm a replacement. Check the original window."
+                        .into(),
+                );
+            }
             let expected = self.input_focus()?;
             if expected.is_some() && self.focused_window_id().await? != expected {
                 self.begin_handoff();
@@ -1778,23 +1836,7 @@ impl<D: Desktop> Tools<D> {
                     "text input sent{note}; field result not verified (the field's text is not readable)"
                 ))
             }
-            Call::PressKeys { keys } => {
-                let codes = self.chord(&keys)?;
-                let before = self.baseline().await;
-                self.input(Target::Focused, InputEvent::Chord(codes), None)
-                    .await?;
-                // Shortcuts often change nothing visible, so a missing change is a note, not a failure.
-                match self
-                    .changed_since(&before, &[], VerificationTime::now())
-                    .await
-                {
-                    VisualCheck::Changed => said("pressed"),
-                    VisualCheck::Unchanged => said("pressed (no visible change)"),
-                    VisualCheck::Unavailable => said("pressed (not verified: no frame to compare)"),
-                    VisualCheck::TimedOut => Err(VERIFY_TIMEOUT.into()),
-                    VisualCheck::Interrupted => Err(VERIFY_INTERRUPTED.into()),
-                }
-            }
+            Call::PressKeys { keys } => self.press_keys(keys).await,
             Call::Scroll {
                 direction,
                 amount,

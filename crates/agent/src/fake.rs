@@ -30,6 +30,8 @@ pub(crate) type Drawing = (Vec<highdive_core::overlay::Shape>, u32);
 
 #[derive(Clone, Default)]
 pub(crate) struct Shared {
+    pub chooser: Arc<Mutex<Option<(u64, u64)>>>,
+    pub focus_after_key: Arc<Mutex<Option<u64>>>,
     pub clipboard: Arc<Mutex<String>>,
     pub ocr_calls: Arc<Mutex<Vec<crate::ocr::Area>>>,
     pub readings: Arc<Mutex<std::collections::VecDeque<String>>>,
@@ -100,6 +102,13 @@ pub(crate) struct Fake {
 }
 
 impl Desktop for Fake {
+    async fn chooser_ready(&mut self, _: u64) -> bool {
+        self.shared.chooser.lock().unwrap().is_some()
+    }
+
+    async fn owns_chooser(&mut self, parent: u64, dialog: u64) -> bool {
+        *self.shared.chooser.lock().unwrap() == Some((parent, dialog))
+    }
     type FrameTarget = Option<u64>;
 
     async fn clipboard(&mut self, authorized: Authorized) -> io::Result<String> {
@@ -232,6 +241,7 @@ impl Desktop for Fake {
         // evdev: l is 38, a is 30.
         match c {
             'l' => Ok(38),
+            's' => Ok(31),
             'a' => Ok(30),
             _ => Err(io::ErrorKind::Unsupported.into()),
         }
@@ -341,6 +351,11 @@ impl Desktop for Fake {
         if matches!(event, InputEvent::Click(_) | InputEvent::DoubleClick(_)) {
             let receiver = self.focused_window().await;
             self.shared.click_windows.lock().unwrap().push(receiver);
+        }
+        if matches!(event, InputEvent::Chord(_))
+            && let Some(id) = self.shared.focus_after_key.lock().unwrap().take()
+        {
+            *self.shared.context.lock().unwrap() = highdive_core::action::Context::focused(id);
         }
         let text = matches!(event, InputEvent::Text(_));
         self.shared.events.lock().unwrap().push(event);
