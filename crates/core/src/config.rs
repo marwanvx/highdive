@@ -19,6 +19,7 @@ pub(crate) struct Config {
     )]
     legacy_language: (),
     voice_model: String,
+    deepgram_consent: bool,
     voice_activation: String,
     spoken_replies: bool,
     talk_hotkey: String,
@@ -102,7 +103,8 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             legacy_language: (),
-            voice_model: "medium".into(),
+            voice_model: String::new(),
+            deepgram_consent: false,
             voice_activation: "hands-free".into(),
             spoken_replies: true,
             talk_hotkey: "Super+Alt+Space".into(),
@@ -149,10 +151,10 @@ impl Config {
         let config: Self = toml::from_str(text).map_err(io::Error::other)?;
         if !matches!(
             config.voice_model.as_str(),
-            "tiny" | "small" | "medium" | "whisper"
+            "" | "tiny" | "small" | "medium" | "whisper" | "deepgram-flux"
         ) {
             return Err(io::Error::other(
-                "voice_model must be tiny, small, medium or whisper",
+                "choose a supported speech model in Settings → Voice",
             ));
         }
         if !matches!(
@@ -162,6 +164,9 @@ impl Config {
             return Err(io::Error::other(
                 "voice_activation must be push-to-talk or hands-free",
             ));
+        }
+        if config.voice_model == "deepgram-flux" && config.voice_activation != "push-to-talk" {
+            return Err(io::Error::other("Deepgram Flux requires push-to-talk"));
         }
         for (field, value) in [
             ("engine", &config.engine),
@@ -475,6 +480,7 @@ pub fn engine_name() -> io::Result<String> {
 }
 
 pub struct VoiceSettings {
+    pub deepgram_consent: bool,
     pub spoken_replies: bool,
     pub model: String,
     /// The push-to-talk shortcut; `None` means hands-free.
@@ -486,6 +492,7 @@ pub struct VoiceSettings {
 pub fn voice_settings() -> io::Result<VoiceSettings> {
     let c = load()?;
     Ok(VoiceSettings {
+        deepgram_consent: c.deepgram_consent,
         spoken_replies: c.spoken_replies,
         model: c.voice_model,
         talk_hotkey: (c.voice_activation == "push-to-talk").then_some(c.talk_hotkey),
@@ -726,6 +733,37 @@ mod tests {
                 .is_none()
         );
         assert!(change_settings_in(home.path(), &[("language".into(), "en".into())]).is_err());
+    }
+
+    #[test]
+    fn speech_requires_a_choice_and_flux_requires_push_to_talk() {
+        assert!(
+            Config::parse("provider_consent = true")
+                .unwrap()
+                .voice_model
+                .is_empty()
+        );
+        let home = tempfile::tempdir().unwrap();
+        let flux = ("voice_model".into(), "deepgram-flux".into());
+        assert!(change_settings_in(home.path(), std::slice::from_ref(&flux)).is_err());
+        change_settings_in(
+            home.path(),
+            &[flux, ("voice_activation".into(), "push-to-talk".into())],
+        )
+        .unwrap();
+        let saved = load_from(home.path()).unwrap();
+        assert_eq!(saved.voice_model, "deepgram-flux");
+        assert!(!saved.provider_consent);
+        assert!(!saved.deepgram_consent);
+        assert!(
+            change_settings_in(
+                home.path(),
+                &[("voice_activation".into(), "hands-free".into())]
+            )
+            .is_err()
+        );
+        change_settings_in(home.path(), &[("voice_model".into(), "".into())]).unwrap();
+        assert!(load_from(home.path()).unwrap().voice_model.is_empty());
     }
 
     #[test]

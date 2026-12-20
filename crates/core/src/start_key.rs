@@ -20,7 +20,13 @@ pub fn guard(
     let (out, guarded) = channel();
     thread::spawn(move || {
         let mut swallowing = false;
+        let mut held = false;
         for down in edges {
+            // GNOME repeats Activated while held. Never let a repeat undo a swallowed stop.
+            if down == held {
+                continue;
+            }
+            held = down;
             if down {
                 swallowing = stop();
             } else if std::mem::take(&mut swallowing) {
@@ -64,6 +70,13 @@ mod tests {
     #[test]
     fn a_press_with_nothing_running_starts_listening_as_before() {
         assert_eq!(run(&[true, false], &[false]), (vec![true, false], 1));
+    }
+
+    #[test]
+    fn auto_repeat_is_one_hold_even_when_the_first_press_stopped_a_task() {
+        let edges = &[true, true, true, false, false, true, true, false];
+        assert_eq!(run(edges, &[true, false]), (vec![true, false], 2));
+        assert_eq!(run(edges, &[false, true]), (vec![true, false], 2));
     }
 
     #[test]

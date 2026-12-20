@@ -302,6 +302,27 @@ fn talk_timeout_replaces_release_feedback_even_with_a_backlogged_decoder() {
 }
 
 #[test]
+fn push_to_talk_keeps_the_onset_during_a_slow_connection() {
+    let produced = AtomicBool::new(false);
+    let mut first = vec![Input::Key(true)];
+    first.extend(long_utterance(520));
+    let inputs = stalled(first, vec![Input::Key(false)], &produced);
+    let (mut engine, finished) = fake();
+    let mut out = Vec::new();
+    pipeline(inputs, Mode::Live, true, |rx| {
+        wait_for(&produced);
+        engine.decode(rx, false, |f| {
+            out.push(f);
+            Ok(())
+        })
+    })
+    .unwrap();
+    assert_eq!(out.len(), 1);
+    assert!(!out[0].incomplete);
+    assert_eq!(finished.load(Ordering::SeqCst), 1);
+}
+
+#[test]
 fn queue_overflow_tells_the_decoder_frames_were_lost() {
     let produced = AtomicBool::new(false);
     let inputs = stalled(long_utterance(400), quiet(PAUSE + 2), &produced);

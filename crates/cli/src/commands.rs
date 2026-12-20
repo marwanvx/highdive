@@ -153,7 +153,7 @@ impl Feedback {
 }
 
 pub fn run(path: Option<&Path>) -> Result<()> {
-    let (mut engine, hotkey) = super::recognizer()?;
+    let (mut engine, hotkey) = super::recognizer(path.is_none())?;
     // A worker keeps the shared portal connection served while this thread blocks on the shortcut
     // threads' registration; on a current-thread runtime both wait for each other forever.
     let runtime = tokio::runtime::Builder::new_multi_thread()

@@ -531,3 +531,39 @@ fn model_discovery_is_off_before_provider_consent() {
     assert!(!result.status.success());
     assert!(String::from_utf8_lossy(&result.stderr).contains("Enable sharing"));
 }
+
+#[test]
+fn cloud_speech_requires_its_own_permission_and_never_takes_file_input() {
+    let home = tempfile::tempdir().unwrap();
+    let dir = home.path().join("config/highdive");
+    std::fs::create_dir_all(&dir).unwrap();
+    let check = |config: &str, args: &[&str], expected: &str| {
+        std::fs::write(dir.join("config.toml"), config).unwrap();
+        let out = cli(&home)
+            .env(
+                "DBUS_SESSION_BUS_ADDRESS",
+                format!("unix:path={}/missing", home.path().display()),
+            )
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(!out.status.success());
+        assert!(String::from_utf8_lossy(&out.stderr).contains(expected));
+    };
+    check("", &["listen"], "choose a speech model");
+    let flux =
+        "voice_model='deepgram-flux'\nvoice_activation='push-to-talk'\nprovider_consent=true";
+    check(flux, &["listen"], "allow speech sharing");
+    let enabled = format!("{flux}\ndeepgram_consent=true");
+    check(
+        &enabled,
+        &["debug", "transcribe", "missing.wav"],
+        "only accepts live",
+    );
+    check(
+        &enabled,
+        &["debug", "voice-commands", "missing.wav"],
+        "only accepts live",
+    );
+    check(&enabled, &["listen"], "no keyring is reachable");
+}
