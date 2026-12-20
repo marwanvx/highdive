@@ -507,7 +507,7 @@ mod verification_deadline {
         assert!(
             !result.ok
                 && result.text.contains("did not arrive intact")
-                && result.text.contains("hllo"),
+                && !result.text.contains("hllo"),
             "{}",
             result.text
         );
@@ -530,7 +530,7 @@ fn typing_is_read_back_and_dropped_characters_are_never_success() {
     let r = run(&mut t, "type_text", r#"{"text":"hello world"}"#);
     assert!(!r.ok, "{}", r.text);
     assert!(
-        r.text.contains("did not arrive intact") && r.text.contains("hlo world"),
+        r.text.contains("did not arrive intact") && !r.text.contains("hlo world"),
         "{}",
         r.text
     );
@@ -539,9 +539,61 @@ fn typing_is_read_back_and_dropped_characters_are_never_success() {
     *s.lose.lock().unwrap() = vec![];
     *s.field.lock().unwrap() = Some("a".into());
     let r = run(&mut t, "type_text", r#"{"text":"hello world"}"#);
-    assert!(r.ok && r.text.contains("holds the text"), "{}", r.text);
+    assert!(
+        r.ok && r
+            .text
+            .contains("same field shows exactly the expected edit"),
+        "{}",
+        r.text
+    );
     *s.lose.lock().unwrap() = (0..11).collect();
     assert!(!run(&mut t, "type_text", r#"{"text":"hello world"}"#).ok);
+}
+
+#[tokio::test(start_paused = true)]
+async fn typing_does_not_certify_old_matching_text_and_an_unrelated_edit() {
+    let (mut t, s) = tools(true);
+    *s.field.lock().unwrap() = Some("Old Café".into());
+    *s.lose.lock().unwrap() = (0..4).collect();
+    *s.unrelated_edit.lock().unwrap() = Some(" (unrelated)".into());
+    let result = run_async(&mut t, "type_text", r#"{"text":"Café"}"#).await;
+    assert!(
+        !result.ok && result.text.contains("did not arrive intact"),
+        "{}",
+        result.text
+    );
+    assert!(!result.text.contains("Café") && !result.text.contains("unrelated"));
+    assert_eq!(
+        s.field.lock().unwrap().as_deref(),
+        Some("Old Café (unrelated)")
+    );
+    assert_eq!(events(&s).len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn typing_verifies_an_exact_unicode_insert_and_replacement_in_the_same_field() {
+    for (initial, range, typed, expected) in [
+        ("αΩ", 2..2, "🦊", "α🦊Ω"),
+        ("α🦊Ω", 2..6, "e\u{301}", "αe\u{301}Ω"),
+    ] {
+        let (mut t, s) = tools(true);
+        *s.field.lock().unwrap() = Some(initial.into());
+        *s.field_selection.lock().unwrap() = Some(range);
+        *s.inert.lock().unwrap() = true; // No redraw; the independent field oracle still changed.
+        let input = serde_json::json!({ "text": typed }).to_string();
+        let result = run_async(&mut t, "type_text", &input).await;
+        assert!(
+            result.ok
+                && result
+                    .text
+                    .contains("same field shows exactly the expected edit"),
+            "{}",
+            result.text
+        );
+        assert_eq!(s.field.lock().unwrap().as_deref(), Some(expected));
+        assert!(s.ocr_calls.lock().unwrap().is_empty());
+        assert_eq!(events(&s).len(), 1);
+    }
 }
 
 #[tokio::test(start_paused = true)]
@@ -778,7 +830,13 @@ fn typing_into_a_password_or_card_field_is_handed_back() {
     *s.field.lock().unwrap() = Some(String::new());
     run(&mut t, "elements", "");
     let r = run(&mut t, "type_text", r#"{"element":"1","text":"cats"}"#);
-    assert!(r.ok && r.text.contains("holds the text"), "{}", r.text);
+    assert!(
+        r.ok && r
+            .text
+            .contains("same field shows exactly the expected edit"),
+        "{}",
+        r.text
+    );
     assert_eq!(*s.approvals.lock().unwrap(), 0);
     *s.lose.lock().unwrap() = vec![0];
     assert!(!run(&mut t, "type_text", r#"{"element":"1","text":"dogs"}"#).ok);
@@ -1591,7 +1649,7 @@ fn ocr_reads_only_missing_values_and_checks_typing() {
     assert!(run(&mut t, "read_text", region).text.contains("Café"));
     let typed = run(&mut t, "type_text", r#"{"text":"hello world"}"#);
     assert!(
-        typed.ok && typed.text.contains("holds the text"),
+        typed.ok && typed.text.contains("field result not verified"),
         "{}",
         typed.text
     );
@@ -1619,7 +1677,11 @@ fn an_ocr_mismatch_is_not_erased_by_a_later_unreadable_frame() {
         .unwrap()
         .extend(["before".into(), "hllo".into()]);
     let typed = run(&mut t, "type_text", r#"{"text":"hello"}"#);
-    assert!(!typed.ok && typed.text.contains("hllo"), "{}", typed.text);
+    assert!(
+        !typed.ok && typed.text.contains("could not verify") && !typed.text.contains("hllo"),
+        "{}",
+        typed.text
+    );
 }
 
 #[test]

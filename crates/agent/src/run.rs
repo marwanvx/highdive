@@ -21,6 +21,7 @@ use highdive_core::{
     subtitle::{StylePatch, SubtitleStyle, palette},
     task::Phase,
 };
+use highdive_desktop::elements::atspi::{FieldQuery, FieldSample};
 use highdive_desktop::{
     capture::filter::Rect as Bounds,
     elements::{Elements, IdError},
@@ -1113,12 +1114,20 @@ impl<D: Desktop> Tools<D> {
         }
     }
 
-    async fn field_value(&mut self) -> Option<String> {
-        let value = self.desktop.field_text().await.ok().flatten();
-        if value.as_ref().is_some_and(|s| !s.is_empty()) {
+    async fn field_value(&mut self, query: FieldQuery<'_>) -> Option<FieldSample> {
+        self.observe().await.ok()?;
+        let value = self.desktop.field_text(query).await.ok().flatten();
+        if matches!(query, FieldQuery::After(Some(_)))
+            || value
+                .as_ref()
+                .is_some_and(|s| s.target.is_some() || !s.text.is_empty())
+        {
             return value;
         }
-        self.ocr(Area::Focused).await.or(value)
+        self.ocr(Area::Focused)
+            .await
+            .map(FieldSample::unscoped)
+            .or(value)
     }
 
     /// Observe visible changes after dispatch, without changing what model coordinates mean.
@@ -1195,49 +1204,75 @@ impl<D: Desktop> Tools<D> {
         }
     }
 
-    /// Reads the field within the same initial window as image verification. None means no
-    /// text was available promptly; the caller can still compare a frame in the time remaining.
+    /// Check a complete same-field edit when the native caret/selection was known.
+    /// Best-effort readback can still guide the existing tool flow, but cannot confirm an edit.
+    /// A missing value can fall back to frame comparison in the remaining verification window.
     async fn read_back(
         &mut self,
         typed: &str,
-        before: &str,
+        before: Option<&FieldSample>,
         dispatched: VerificationTime,
-    ) -> Option<Result<(), String>> {
+    ) -> Option<Result<bool, String>> {
+        let expected = before.and_then(|sample| {
+            let target = sample.target.as_ref()?;
+            let range = sample.edit.as_ref()?;
+            let prefix = sample.text.get(..range.start)?;
+            let suffix = sample.text.get(range.end..)?;
+            sample.text.get(range.clone())?;
+            Some((target, [prefix, typed, suffix].concat()))
+        });
+        let query = FieldQuery::After(expected.as_ref().map(|(target, _)| *target));
+        let original = before.map_or("", |value| value.text.as_str());
         self.phase(Phase::Verify);
         let end = dispatched + SETTLE;
         let supervisor = self.supervisor();
-        let mut last = None;
+        let mut mismatch = false;
         loop {
-            let after = tokio::select! {
+            let sampled = tokio::select! {
                 biased;
                 _ = supervisor.stopped() => return Some(Err(VERIFY_INTERRUPTED.into())),
-                result = sample_before(end, self.field_value()) => result,
+                result = sample_before(end, self.field_value(query)) => result,
             };
             if supervisor.state() != State::Running {
                 return Some(Err(VERIFY_INTERRUPTED.into()));
             }
-            let lost = !matches!(after, Some(Some(_)));
-            let timed_out = after.is_none();
-            let Some(after) = after.flatten().or(last) else {
+            let timed_out = sampled.is_none();
+            let observed = sampled.flatten();
+            let sampled_lost = observed.is_none();
+            if let Some((target, want)) = &expected {
+                if let Some(value) = observed.filter(|value| value.target.as_ref() == Some(*target))
+                {
+                    if value.text == *want {
+                        return Some(Ok(value.text != original));
+                    }
+                    mismatch = true;
+                } else if !timed_out {
+                    // Focus, scope or native completeness was lost. Don't read another control,
+                    // or let OCR/redraw replace a known exact postcondition.
+                    return Some(Ok(false));
+                }
+            } else if let Some(value) = observed {
+                if value.text.contains(typed) && value.text != original {
+                    return Some(Ok(false));
+                }
+                mismatch = true;
+            } else if !mismatch {
                 return timed_out.then(|| Err(VERIFY_TIMEOUT.into()));
-            };
-            if after.contains(typed) && after != before {
-                return Some(Ok(()));
             }
-            if lost || VerificationTime::now() >= end {
-                let tail: Vec<char> = after.chars().rev().take(80).collect();
-                let shown: String = tail.into_iter().rev().collect();
-                let evidence = if timed_out {
-                    "verification timed out; the last readable value ends with"
+            if timed_out || (mismatch && sampled_lost) || VerificationTime::now() >= end {
+                return Some(Err(if mismatch {
+                    if expected.is_some() {
+                        format!(
+                            "typing did not arrive intact: {} characters were sent, but the field did not match the expected edit. Check it before retrying.",
+                            typed.chars().count(),
+                        )
+                    } else {
+                        "could not verify that typing arrived intact. Check the field before retrying.".into()
+                    }
                 } else {
-                    "the field ends with"
-                };
-                return Some(Err(format!(
-                    "typing did not arrive intact: {} characters were sent, {evidence} {shown:?}. Check the field before retrying.",
-                    typed.chars().count()
-                )));
+                    VERIFY_TIMEOUT.into()
+                }));
             }
-            last = Some(after);
             sleep_until((VerificationTime::now() + CHECK_POLL).min(end)).await;
         }
     }
@@ -1675,7 +1710,7 @@ impl<D: Desktop> Tools<D> {
                 let readable = !sensitive && !text.contains(['\n', '\r', '\t']);
                 let typed = text.clone();
                 let field = if readable {
-                    self.field_value().await
+                    self.field_value(FieldQuery::Before).await
                 } else {
                     None
                 };
@@ -1685,12 +1720,13 @@ impl<D: Desktop> Tools<D> {
                     .await?;
                 let dispatched = VerificationTime::now();
                 if readable
-                    && let Some(read) = self
-                        .read_back(&typed, field.as_deref().unwrap_or_default(), dispatched)
-                        .await
+                    && let Some(read) = self.read_back(&typed, field.as_ref(), dispatched).await
                 {
-                    read?;
-                    return said("typed, and the field holds the text");
+                    return said(if read? {
+                        "text input sent; the same field shows exactly the expected edit (not a save confirmation)"
+                    } else {
+                        "text input sent; field result not verified"
+                    });
                 }
                 let note = self
                     .expect_change(
@@ -1700,7 +1736,9 @@ impl<D: Desktop> Tools<D> {
                         "no visible change after typing: the field may not have focus. Take a screenshot to check.",
                     )
                     .await?;
-                said(&format!("typed{note} (the field's text is not readable)"))
+                said(&format!(
+                    "text input sent{note}; field result not verified (the field's text is not readable)"
+                ))
             }
             Call::PressKeys { keys } => {
                 let codes = self.chord(&keys)?;

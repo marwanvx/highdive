@@ -8,7 +8,10 @@ use highdive_core::action::{Authorized, Control, Effect, InputEvent, Open};
 use highdive_desktop::{
     capture::filter::Rect as Bounds,
     coords::{Layout, ModelPoint, Rect, Stream},
-    elements::Element,
+    elements::{
+        Element,
+        atspi::{FieldQuery, FieldSample, FieldTarget},
+    },
     windows::Window,
 };
 use std::{
@@ -72,8 +75,11 @@ pub(crate) struct Shared {
     /// Shown on screen: input changes it unless `inert`, so verification has something to see.
     pub screen: Arc<Mutex<u8>>,
     pub inert: Arc<Mutex<bool>>,
-    /// An editable field that typing appends to; None means the field exposes no text.
+    /// An editable field; None means it exposes no text.
     pub field: Arc<Mutex<Option<String>>>,
+    pub field_selection: Arc<Mutex<Option<std::ops::Range<usize>>>>,
+    /// An independent edit recorded immediately after the simulated input.
+    pub unrelated_edit: Arc<Mutex<Option<String>>>,
     /// Positions of typed characters the field loses.
     pub lose: Arc<Mutex<Vec<usize>>>,
     /// The app receives text, but the adapter cannot acknowledge it to the caller.
@@ -186,9 +192,23 @@ impl Desktop for Fake {
         })
     }
 
-    async fn field_text(&mut self) -> io::Result<Option<String>> {
+    async fn field_text(&mut self, query: FieldQuery<'_>) -> io::Result<Option<FieldSample>> {
         wait_for_sample(&self.shared.field_delays).await;
-        Ok(self.shared.field.lock().unwrap().clone())
+        let window = self.focused_window().await;
+        let field = self.shared.field.lock().unwrap();
+        Ok(field.as_ref().map(|text| FieldSample {
+            text: text.clone(),
+            target: window
+                .map(|id| FieldTarget::new(id, 1, ":1.1".into(), "/win".into(), "/field".into())),
+            edit: matches!(query, FieldQuery::Before).then(|| {
+                self.shared
+                    .field_selection
+                    .lock()
+                    .unwrap()
+                    .clone()
+                    .unwrap_or(text.len()..text.len())
+            }),
+        }))
     }
 
     async fn text_at(&mut self, at: (f64, f64)) -> io::Result<Option<String>> {
@@ -302,7 +322,17 @@ impl Desktop for Fake {
                 .chars()
                 .enumerate()
                 .filter(|(i, _)| !lose.contains(i));
-            field.extend(kept.map(|(_, c)| c));
+            let kept: String = kept.map(|(_, c)| c).collect();
+            if !kept.is_empty() {
+                if let Some(range) = self.shared.field_selection.lock().unwrap().take() {
+                    field.replace_range(range, &kept);
+                } else {
+                    field.push_str(&kept);
+                }
+            }
+            if let Some(edit) = self.shared.unrelated_edit.lock().unwrap().take() {
+                field.push_str(&edit);
+            }
         }
         if !*self.shared.inert.lock().unwrap() {
             let mut screen = self.shared.screen.lock().unwrap();

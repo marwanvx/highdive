@@ -13,6 +13,7 @@ struct Node {
     extents: Extents,
     children: &'static [&'static str],
     text: Option<&'static str>,
+    selection: Option<(i32, i32)>,
 }
 
 fn node(role: u32, name: &'static str, extents: Extents) -> Node {
@@ -23,6 +24,7 @@ fn node(role: u32, name: &'static str, extents: Extents) -> Node {
         extents,
         children: &[],
         text: None,
+        selection: None,
     }
 }
 
@@ -48,7 +50,7 @@ impl Accessible {
     }
 }
 
-struct Text(&'static str);
+struct Text(&'static str, Option<(i32, i32)>);
 #[interface(name = "org.a11y.atspi.Text")]
 impl Text {
     #[zbus(property)]
@@ -58,6 +60,13 @@ impl Text {
     #[zbus(property)]
     fn caret_offset(&self) -> i32 {
         self.0.chars().count() as i32
+    }
+    fn get_n_selections(&self) -> i32 {
+        i32::from(self.1.is_some())
+    }
+    #[zbus(out_args("start_offset", "end_offset"))]
+    fn get_selection(&self, _selection_num: i32) -> (i32, i32) {
+        self.1.unwrap_or((-1, -1))
     }
     fn get_text(&self, start: i32, end: i32) -> String {
         self.0
@@ -131,7 +140,7 @@ async fn bus_with_bounds_delay(
             .serve_at(*path, Accessible(n.clone()))
             .serve_at(*path, Component(n.extents, bounds_delay));
         if let Some(text) = n.text {
-            server = server.serve_at(*path, Text(text));
+            server = server.serve_at(*path, Text(text, n.selection));
         }
     }
     if let Some(found) = collection {
@@ -156,6 +165,7 @@ fn window(children: &'static [&'static str]) -> (&'static str, Node) {
             extents: (0, 0, 400, 300),
             children,
             text: None,
+            selection: None,
         },
     )
 }
@@ -328,6 +338,7 @@ fn field(text: &'static str, extents: Extents, states: u32) -> Node {
         role: 79,
         states: SHOWN | states,
         text: Some(text),
+        selection: None,
         ..node(79, "", extents)
     }
 }
@@ -414,4 +425,78 @@ async fn a_long_text_is_read_around_the_caret_not_whole() {
     .await;
     let read = value::focused_in(&bus, APP, "/win").await.unwrap().unwrap();
     assert!(read.ends_with("END") && read.len() <= value::WHOLE as usize);
+}
+
+#[tokio::test]
+async fn scoped_native_plaintext_uses_unicode_selection_and_rejects_ambiguous_or_partial_values() {
+    let node = |text| {
+        field(
+            text,
+            (0, 0, 40, 40),
+            SHOWN | value::FOCUSED | value::EDITABLE,
+        )
+    };
+    let id = FieldTarget::new(1, 1, APP.into(), "/win".into(), "/text".into());
+    let mut selected = node("α🦊Ω");
+    selected.selection = Some((1, 2));
+    let peer = bus(&[window(&["/text"]), ("/text", selected)], None).await;
+    let sample = value::read_field(&peer, APP, "/text", Some(id.clone()), FieldQuery::Before)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(sample.edit, Some(2..6));
+    assert!(sample.target.as_ref() == Some(&id));
+    assert_eq!(&sample.text[2..6], "🦊");
+    assert_eq!(
+        value::scoped_path(&peer, APP, "/win").await,
+        Some(("/text".into(), true))
+    );
+
+    let peer = bus(
+        &[
+            window(&["/text", "/other"]),
+            ("/text", node("α")),
+            ("/other", node("Ω")),
+        ],
+        None,
+    )
+    .await;
+    assert_eq!(
+        value::scoped_path(&peer, APP, "/win").await,
+        Some(("/text".into(), false))
+    );
+
+    let peer = bus(&[window(&["/text"]), ("/text", node("α🦊Ω"))], None).await;
+    let at_caret = value::read_field(&peer, APP, "/text", Some(id.clone()), FieldQuery::Before)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(at_caret.edit, Some(8..8));
+    let post = value::read_field(
+        &peer,
+        APP,
+        "/text",
+        Some(id.clone()),
+        FieldQuery::After(Some(&id)),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(post.target.as_ref() == Some(&id) && post.edit.is_none());
+    assert_eq!(post.text, "α🦊Ω");
+
+    let oversized = Box::leak("x".repeat(value::WHOLE as usize + 1).into_boxed_str());
+    let peer = bus(&[window(&["/text"]), ("/text", node(oversized))], None).await;
+    assert!(
+        value::read_field(
+            &peer,
+            APP,
+            "/text",
+            Some(id.clone()),
+            FieldQuery::After(Some(&id))
+        )
+        .await
+        .unwrap()
+        .is_none()
+    );
 }
