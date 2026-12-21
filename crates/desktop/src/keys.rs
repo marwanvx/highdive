@@ -38,6 +38,24 @@ impl EscapeTwice {
         Self { window, last: None }
     }
 
+    fn press_if_on(
+        &mut self,
+        escape: bool,
+        at: Instant,
+        window: &impl Fn() -> Option<Duration>,
+    ) -> bool {
+        // Only Escape needs the setting; other keys must not read it.
+        if !escape {
+            return self.press(false, at);
+        }
+        let Some(window) = window() else {
+            self.last = None;
+            return false;
+        };
+        self.window = window;
+        self.press(true, at)
+    }
+
     /// True on the second press.
     pub fn press(&mut self, escape: bool, at: Instant) -> bool {
         if !escape {
@@ -168,18 +186,19 @@ impl Keys {
 }
 
 /// Calls `stop` for every double press in a stream of Escape presses that something else already
-/// vetted as physical (the GNOME extension); ends with the stream.
+/// vetted as physical (the GNOME extension); ends with the stream. `window` is asked at each press,
+/// so switching the shortcut off or on takes effect at once; `None` is off.
 pub async fn watch_presses(
-    window: Duration,
+    window: impl Fn() -> Option<Duration>,
     presses: impl Stream<Item = ()>,
     injected: Injected,
     mut stop: impl FnMut(),
 ) {
-    let mut detector = EscapeTwice::new(window);
+    let mut detector = EscapeTwice::new(Duration::ZERO);
     let mut presses = std::pin::pin!(presses);
     while presses.next().await.is_some() {
         let now = Instant::now();
-        if !injected.explains(now) && detector.press(true, now) {
+        if !injected.explains(now) && detector.press_if_on(true, now, &window) {
             stop();
         }
     }
@@ -195,15 +214,17 @@ pub fn unavailable() -> Option<&'static str> {
 /// Calls `stop` for every double Escape of a real keyboard, on a thread of its own. The error says
 /// why it cannot be watched; an injected Escape counts only with `count_injected` (tests).
 pub fn watch(
-    window: Duration,
+    window: impl Fn() -> Option<Duration> + Send + 'static,
     count_injected: bool,
     mut stop: impl FnMut() + Send + 'static,
 ) -> io::Result<thread::JoinHandle<()>> {
     let keys = Keys::connect()?;
     Ok(thread::spawn(move || {
-        let mut detector = EscapeTwice::new(window);
+        let mut detector = EscapeTwice::new(Duration::ZERO);
         while let Ok(press) = keys.next() {
-            if (press.physical || count_injected) && detector.press(press.escape, Instant::now()) {
+            if (press.physical || count_injected)
+                && detector.press_if_on(press.escape, Instant::now(), &window)
+            {
                 stop();
             }
         }
@@ -218,18 +239,24 @@ mod tests {
     async fn a_stream_of_presses_stops_on_every_second_one_inside_the_window() {
         let stops = std::cell::Cell::new(0);
         let presses = futures_util::stream::iter([(), (), (), ()]);
-        watch_presses(Duration::from_secs(5), presses, Injected::default(), || {
-            stops.set(stops.get() + 1)
-        })
+        watch_presses(
+            || Some(Duration::from_secs(5)),
+            presses,
+            Injected::default(),
+            || stops.set(stops.get() + 1),
+        )
         .await;
         assert_eq!(stops.get(), 2, "pairs, not a rolling count");
         let slow = futures_util::stream::iter([(), ()]).then(|()| async {
             tokio::time::sleep(Duration::from_millis(40)).await;
         });
         let stops = std::cell::Cell::new(0);
-        watch_presses(Duration::from_millis(10), slow, Injected::default(), || {
-            stops.set(1)
-        })
+        watch_presses(
+            || Some(Duration::from_millis(10)),
+            slow,
+            Injected::default(),
+            || stops.set(1),
+        )
         .await;
         assert_eq!(stops.get(), 0, "too slow");
     }
@@ -242,9 +269,12 @@ mod tests {
         injected.escape(Instant::now());
         injected.escape(Instant::now());
         let presses = futures_util::stream::iter([(), ()]);
-        watch_presses(Duration::from_secs(5), presses, injected.clone(), || {
-            stops.set(stops.get() + 1)
-        })
+        watch_presses(
+            || Some(Duration::from_secs(5)),
+            presses,
+            injected.clone(),
+            || stops.set(stops.get() + 1),
+        )
         .await;
         assert_eq!(
             stops.get(),
@@ -254,7 +284,25 @@ mod tests {
         // One injected, then the user's two real presses: the real pair stops.
         injected.escape(Instant::now());
         let presses = futures_util::stream::iter([(), (), ()]);
-        watch_presses(Duration::from_secs(5), presses, injected, || {
+        watch_presses(
+            || Some(Duration::from_secs(5)),
+            presses,
+            injected,
+            || stops.set(stops.get() + 1),
+        )
+        .await;
+        assert_eq!(stops.get(), 1);
+    }
+
+    #[tokio::test]
+    async fn switching_double_escape_off_and_on_applies_at_the_next_press() {
+        let (on, stops) = (std::cell::Cell::new(false), std::cell::Cell::new(0));
+        let presses = futures_util::stream::iter([false, false, true, true]).then(|now| {
+            on.set(now);
+            async {}
+        });
+        let window = || on.get().then_some(Duration::from_secs(5));
+        watch_presses(window, presses, Injected::default(), || {
             stops.set(stops.get() + 1)
         })
         .await;

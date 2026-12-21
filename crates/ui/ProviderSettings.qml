@@ -1,7 +1,7 @@
 import QtQuick
 
-// Provider: who answers, how Highdive authenticates, what it may share, which model it uses,
-// and how spending is limited. Nothing here claims a connection or capability that was not
+// Provider: who answers, how Highdive authenticates, which model it uses and how spending is
+// limited. Nothing here claims a connection or capability that was not
 // observed: the model list only changes state after the provider really answered.
 Column {
     id: root
@@ -14,7 +14,9 @@ Column {
 
     readonly property var cfg: controller.config
     readonly property bool usesKey: controller.usesKey
-    readonly property bool sharing: controller.sharing
+    readonly property bool chosen: controller.chosen
+    readonly property bool codexPathShown: cfg.engine === "codex"
+        && (cfg.codex_path !== "" || controller.modelsProblem.indexOf("codex not found") >= 0)
     readonly property string providerTitle: controller.providerName(cfg.engine)
     readonly property string envKey: controller.envKey
     readonly property string modelLabel: cfg.model.trim() !== ""
@@ -38,7 +40,7 @@ Column {
     }
     readonly property string modelChipText: {
         switch (controller.modelState) {
-        case "blocked": return qsTr("Sharing off")
+        case "blocked": return qsTr("No provider")
         case "loading": return qsTr("Checking models…")
         case "error": return qsTr("Model list failed")
         case "empty": return qsTr("No models listed")
@@ -57,14 +59,15 @@ Column {
         }
     }
     readonly property string spendingChipText: {
-        if (!usesKey) return qsTr("ChatGPT plan")
-        const cents = cfg.daily_spend_cap_usd
+        if (!usesKey) return qsTr("Plan billing")
+        if (!controller.capped) return qsTr("Runs on this computer")
+        const cents = cfg.daily_spend_cap_cents
         return cents === 0 ? qsTr("Cap $0.00 · blocked")
                            : qsTr("Cap $%1/day").arg((cents / 100).toFixed(2))
     }
     readonly property string spendingChipTone: {
         if (!usesKey) return "info"
-        return cfg.daily_spend_cap_usd === 0 ? "danger" : "neutral"
+        return controller.capped && cfg.daily_spend_cap_cents === 0 ? "danger" : "neutral"
     }
     readonly property string keyStateText: {
         if (!usesKey) return ""
@@ -84,8 +87,8 @@ Column {
         return "#97a7bc"
     }
     readonly property string keyHint: cfg.engine === "compatible"
-        ? qsTr("Optional for a local endpoint, usually required for a hosted one. Kept in your system keyring, never in config.toml. HIGHDIVE_COMPATIBLE_API_KEY also works when Highdive runs without a keyring key.")
-        : qsTr("Kept in your system keyring, never in config.toml. If the keyring has no key, %1 also works when Highdive runs.").arg(envKey)
+        ? qsTr("Optional for a server on this computer. Kept in your system keyring; HIGHDIVE_COMPATIBLE_API_KEY also works.")
+        : qsTr("Kept in your system keyring; %1 also works.").arg(envKey)
     readonly property string modelsActionLabel: {
         if (controller.modelsLoading) return qsTr("Checking models…")
         if (controller.modelState === "error") return qsTr("Retry model list")
@@ -94,8 +97,8 @@ Column {
         return qsTr("Check model list")
     }
     readonly property string modelFieldHint: cfg.engine === "compatible"
-        ? qsTr("Enter the model ID your endpoint expects, then press Enter or leave the field. It must accept images and tool calls.")
-        : qsTr("Leave empty to use the provider's default model for Highdive, or enter another model ID and press Enter. It must accept images and tool calls.")
+        ? qsTr("The ID your endpoint expects. It must accept images and tool calls.")
+        : qsTr("Empty uses the default. Any model that accepts images and tool calls works.")
     readonly property string modelsErrorTitle: {
         const why = (controller.modelsProblem || "").toLowerCase()
         if (why.indexOf("base_url") >= 0 || why.indexOf("https://") >= 0 || why.indexOf("endpoint") >= 0)
@@ -109,12 +112,11 @@ Column {
         return qsTr("Could not load models")
     }
     readonly property string spendingHint: cfg.engine === "compatible"
-        ? qsTr("Must be above $0 before any request is sent, even to an endpoint on this computer. If the endpoint reports a per-request cost, Highdive counts it here; the cap resets at midnight UTC.")
-        : qsTr("Paid requests stop once today's counted cost reaches this cap. $0 blocks every paid request here. A model without a known price is refused before anything is sent. The cap resets at midnight UTC.")
-    readonly property string capStateText: cfg.daily_spend_cap_usd === 0
+        ? qsTr("Counts the cost the endpoint reports for each request. Resets at midnight UTC.")
+        : qsTr("Paid requests stop at this cap; it resets at midnight UTC. A model with no listed price is counted at this provider's highest, so its cost is an estimate.")
+    readonly property string capStateText: cfg.daily_spend_cap_cents === 0
         ? qsTr("$0.00 blocks every request for %1.").arg(providerTitle)
-        : qsTr("Up to $%1 of paid requests per UTC day; requests are blocked once reached.")
-              .arg((cfg.daily_spend_cap_usd / 100).toFixed(2))
+        : qsTr("Up to $%1 per day.").arg((cfg.daily_spend_cap_cents / 100).toFixed(2))
     readonly property var speedOptions: {
         const names = { faster: qsTr("Faster"), smarter: qsTr("Smarter") }
         return controller.tiers.map(function(id) { return { id: id, label: names[id] || id } })
@@ -136,7 +138,7 @@ Column {
         codexField.text = controller.config.codex_path
         baseField.text = controller.config.base_url
         modelField.text = controller.config.model
-        capField.text = (controller.config.daily_spend_cap_usd / 100).toFixed(2)
+        capField.text = (controller.config.daily_spend_cap_cents / 100).toFixed(2)
     }
 
     function commitCodexPath() {
@@ -158,8 +160,8 @@ Column {
             controller.showProblem(qsTr("Enter an https:// address. Plain http is allowed only for localhost, 127.0.0.1 or [::1]."))
             return
         }
-        // A model and consent belong to one destination: changing the address clears both.
-        controller.apply({ base_url: url, provider_consent: "false", model: "" })
+        // A model belongs to one destination: changing the address clears it.
+        controller.apply({ base_url: url, model: "" })
     }
 
     function commitModel() {
@@ -182,17 +184,11 @@ Column {
             controller.showProblem(qsTr("The daily spend cap is too large."))
             return
         }
-        if (cents === controller.config.daily_spend_cap_usd) {
+        if (cents === controller.config.daily_spend_cap_cents) {
             capField.text = (cents / 100).toFixed(2)
             return
         }
-        controller.apply({ daily_spend_cap_usd: String(cents) })
-    }
-
-    function toggleSharing() {
-        const change = {}
-        change[usesKey ? "provider_consent" : "codex_consent"] = sharing ? "false" : "true"
-        controller.apply(change)
+        controller.apply({ daily_spend_cap_cents: String(cents) })
     }
 
     function saveKey() {
@@ -244,7 +240,7 @@ Column {
 
                     Text {
                         width: parent.width
-                        text: root.providerTitle
+                        text: root.chosen ? root.providerTitle : qsTr("Choose a provider")
                         color: "#ffffff"
                         font.pixelSize: 21
                         font.weight: Font.DemiBold
@@ -253,6 +249,7 @@ Column {
                     }
 
                     Text {
+                        visible: root.chosen
                         width: parent.width
                         text: qsTr("Model: %1").arg(root.modelLabel)
                         color: "#a4b6cb"
@@ -264,6 +261,7 @@ Column {
             }
 
             Flow {
+                visible: root.chosen
                 width: parent.width
                 spacing: 7
 
@@ -305,7 +303,7 @@ Column {
     SettingsSection {
         width: parent.width
         title: qsTr("Provider")
-        hint: qsTr("Choose who answers Highdive. Switching providers clears Sharing and the saved model, so nothing is sent to the new provider without fresh consent.")
+        hint: qsTr("Your requests and a screenshot of the focused window go to the provider you pick.")
 
         Flow {
             id: providerFlow
@@ -333,18 +331,16 @@ Column {
     }
 
     SettingsSection {
+        visible: root.usesKey || root.codexPathShown
         width: parent.width
         title: qsTr("Connection")
-        hint: root.usesKey
-              ? qsTr("How Highdive reaches %1. Consent and keys belong only to the selected provider.").arg(root.providerTitle)
-              : qsTr("Highdive runs the local Codex app-server that is already signed in. It never reads or copies your Codex account credentials.")
 
         // Codex
         SettingRow {
-            visible: !root.usesKey
+            visible: root.codexPathShown
             width: parent.width
             title: qsTr("Codex installation")
-            hint: qsTr("Optional path to a codex executable. Leave empty to search PATH and the usual install folders. A path that is not executable fails when a request starts.")
+            hint: qsTr("Where the codex program is. Leave empty to search the usual folders.")
 
             Field {
                 id: codexField
@@ -360,7 +356,7 @@ Column {
             visible: root.cfg.engine === "compatible"
             width: parent.width
             title: qsTr("Endpoint address")
-            hint: qsTr("The base URL of an OpenAI-compatible API, without /chat/completions. Use https://, or http:// only for localhost. Changing it clears Sharing and the model.")
+            hint: qsTr("Without /chat/completions. Use https://, or http:// for this computer.")
 
             Field {
                 id: baseField
@@ -433,27 +429,9 @@ Column {
     }
 
     SettingsSection {
-        width: parent.width
-        title: qsTr("Sharing")
-        hint: qsTr("Allow requests, screenshots and focused-window details to go to the selected provider. Data already sent cannot be recalled.")
-
-        SwitchRow {
-            width: parent.width
-            title: root.sharing
-                ? qsTr("Sharing with %1 is on").arg(root.providerTitle)
-                : qsTr("Share with %1").arg(root.providerTitle)
-            hint: root.sharing
-                ? qsTr("Turning Sharing off blocks new requests to %1 and stops active work when the change is detected. Use Stop to cancel a task directly.").arg(root.providerTitle)
-                : qsTr("Turn this on only if you agree to send requests and screen context to %1.").arg(root.providerTitle)
-            checked: root.sharing
-            onToggled: root.toggleSharing()
-        }
-    }
-
-    SettingsSection {
+        visible: root.chosen
         width: parent.width
         title: qsTr("Model")
-        hint: qsTr("Highdive sends screenshots and calls tools, so the model must accept image input and support tool calling.")
 
         Flow {
             width: parent.width
@@ -474,7 +452,7 @@ Column {
             SettingsButton {
                 label: root.modelsActionLabel
                 glyph: "refresh"
-                enabled: root.sharing && !controller.modelsLoading && controller.keyStateKind !== "checking"
+                enabled: !controller.modelsLoading && controller.keyStateKind !== "checking"
                 onClicked: controller.checkModels()
             }
         }
@@ -504,16 +482,6 @@ Column {
         }
 
         Text {
-            visible: controller.modelState === "blocked"
-            width: parent.width
-            text: qsTr("Turn on Sharing above to check which models %1 offers.").arg(root.providerTitle)
-            color: "#97a7bc"
-            font.pixelSize: 13
-            wrapMode: Text.WordWrap
-            textFormat: Text.PlainText
-        }
-
-        Text {
             visible: controller.modelState === "loading"
             width: parent.width
             text: qsTr("Asking %1 for its models…").arg(root.providerTitle)
@@ -539,8 +507,8 @@ Column {
             tone: "danger"
             title: root.modelsErrorTitle
             text: cfg.engine === "codex"
-                ? qsTr("%1\nCodex needs to list an image-capable model before it can start. Check your Codex setup and try again.").arg(controller.modelsProblem)
-                : qsTr("%1\nModel discovery is optional. You can still set a model ID and try a request.").arg(controller.modelsProblem)
+                ? qsTr("%1\n%2 must list a model before it can start. Check its setup and try again.").arg(controller.modelsProblem).arg(root.providerTitle)
+                : qsTr("%1\nYou can still enter a model ID and try a request.").arg(controller.modelsProblem)
         }
 
         Notice {
@@ -549,8 +517,8 @@ Column {
             tone: "warning"
             title: qsTr("No models were listed")
             text: cfg.engine === "codex"
-                ? qsTr("Codex did not list an image-capable model. Check your Codex setup and try again.")
-                : qsTr("The provider returned no matching models, or every model lacked declared image input or tool support. You can still enter a model ID above if you know one works.")
+                ? qsTr("%1 listed no model that reads images. Check its setup and try again.").arg(root.providerTitle)
+                : qsTr("No listed model reads images and calls tools. You can still enter a model ID above.")
         }
 
         Column {
@@ -660,17 +628,6 @@ Column {
                 textFormat: Text.PlainText
             }
 
-            Text {
-                width: parent.width
-                text: root.cfg.engine === "compatible"
-                    ? qsTr("The endpoint's listing may omit capability details; check that the model accepts images and tool calls. No test request was sent.")
-                    : qsTr("Only models the provider declares for image input and tool calls are included. This is the provider's listing; no test request was sent.")
-                color: "#8697ad"
-                font.pixelSize: 12
-                lineHeight: 1.15
-                wrapMode: Text.WordWrap
-                textFormat: Text.PlainText
-            }
         }
     }
 
@@ -678,7 +635,7 @@ Column {
         visible: controller.tiers.length > 0
         width: parent.width
         title: qsTr("Speed")
-        hint: qsTr("How long Codex thinks before acting. Faster answers sooner; Smarter spends more time on each step.")
+        hint: qsTr("How long %1 thinks before each step.").arg(root.providerTitle)
 
         Choice {
             width: parent.width
@@ -689,7 +646,7 @@ Column {
     }
 
     SettingsSection {
-        visible: root.usesKey
+        visible: root.controller.capped
         width: parent.width
         title: qsTr("Spending limit")
         hint: root.spendingHint
@@ -697,7 +654,7 @@ Column {
         SettingRow {
             width: parent.width
             title: qsTr("Daily spend cap")
-            hint: qsTr("US dollars per UTC day. Stored in cents.")
+            hint: qsTr("US dollars per day.")
 
             Field {
                 id: capField
@@ -711,7 +668,7 @@ Column {
             Text {
                 width: parent.width
                 text: root.capStateText
-                color: root.cfg.daily_spend_cap_usd === 0 ? "#ff8a8a" : "#9fd7ba"
+                color: root.cfg.daily_spend_cap_cents === 0 ? "#ff8a8a" : "#9fd7ba"
                 font.pixelSize: 13
                 wrapMode: Text.WordWrap
                 textFormat: Text.PlainText

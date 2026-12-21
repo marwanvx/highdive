@@ -1,5 +1,12 @@
-use cxx_qt::Threading;
+use cxx_qt::{CxxQtType, Threading};
 use highdive_core::secret;
+use std::{
+    collections::HashMap,
+    io::{BufRead, BufReader, Read},
+    os::unix::process::ExitStatusExt,
+    process::{Child, Command, Stdio},
+    sync::{Arc, Mutex},
+};
 
 #[cxx_qt::bridge]
 mod ffi {
@@ -46,6 +53,25 @@ mod ffi {
         #[qinvokable]
         #[cxx_name = "listVoiceLanguages"]
         fn list_voice_languages(self: Pin<&mut Preferences>, request: QString);
+
+        /// Run `highdive setup <args>` (a JSON array) as a child, reported by `downloadProgress`
+        /// and `downloadFinished` under `id`.
+        #[qinvokable]
+        fn download(self: Pin<&mut Preferences>, id: QString, args: QString);
+
+        /// Stop that download; what arrived stays and is resumed by the next one.
+        #[qinvokable]
+        #[cxx_name = "cancelDownload"]
+        fn cancel_download(self: &Preferences, id: QString);
+
+        #[qsignal]
+        #[cxx_name = "downloadProgress"]
+        fn download_progress(self: Pin<&mut Preferences>, id: QString, done: f64, total: f64);
+
+        /// Empty `problem`: finished or cancelled.
+        #[qsignal]
+        #[cxx_name = "downloadFinished"]
+        fn download_finished(self: Pin<&mut Preferences>, id: QString, problem: QString);
 
         #[qinvokable]
         #[cxx_name = "isGnomeWayland"]
@@ -96,7 +122,52 @@ mod ffi {
 }
 
 #[derive(Default)]
-pub struct PreferencesRust;
+pub struct PreferencesRust {
+    downloads: HashMap<String, Arc<Mutex<Child>>>,
+}
+
+fn setup_child(args: &str) -> std::io::Result<Child> {
+    let args: Vec<String> = serde_json::from_str(args)?;
+    Command::new(std::env::current_exe()?.with_file_name("highdive"))
+        .arg("setup")
+        .args(args)
+        .arg("--json-progress")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+}
+
+/// Pass on the progress lines; then why it failed, or nothing when it finished or was cancelled.
+fn follow(child: &Mutex<Child>, mut progress: impl FnMut(f64, f64)) -> String {
+    let (out, err) = {
+        let mut child = child.lock().unwrap();
+        (child.stdout.take(), child.stderr.take())
+    };
+    for line in out.into_iter().flat_map(|o| BufReader::new(o).lines()) {
+        let Ok(line) = line else { break };
+        let Ok(at) = serde_json::from_str::<serde_json::Value>(&line) else {
+            continue;
+        };
+        if let (Some(done), Some(total)) = (at["done"].as_f64(), at["total"].as_f64()) {
+            progress(done, total);
+        }
+    }
+    let mut why = String::new();
+    if let Some(mut err) = err {
+        let _ = err.read_to_string(&mut why);
+    }
+    match child.lock().unwrap().wait() {
+        // Killed by Cancel.
+        Ok(status) if status.success() || status.signal().is_some() => String::new(),
+        Ok(status) => why
+            .lines()
+            .last()
+            .map(|l| l.trim_start_matches("highdive: ").to_owned())
+            .unwrap_or_else(|| format!("the download failed: {status}")),
+        Err(e) => e.to_string(),
+    }
+}
 
 impl ffi::Preferences {
     fn snapshot(&self) -> ffi::QString {
@@ -170,6 +241,42 @@ impl ffi::Preferences {
 
     fn check_key(self: std::pin::Pin<&mut Self>, provider: ffi::QString, request: ffi::QString) {
         self.keyring(provider, request, |_| Ok(()));
+    }
+
+    fn download(mut self: std::pin::Pin<&mut Self>, id: ffi::QString, args: ffi::QString) {
+        let key = id.to_string();
+        if self.downloads.contains_key(&key) {
+            return;
+        }
+        let child = match setup_child(&args.to_string()) {
+            Ok(child) => Arc::new(Mutex::new(child)),
+            Err(e) => {
+                let why = e.to_string();
+                return self.download_finished(id, why.as_str().into());
+            }
+        };
+        self.as_mut()
+            .rust_mut()
+            .downloads
+            .insert(key.clone(), child.clone());
+        let gui = self.qt_thread();
+        std::thread::spawn(move || {
+            let problem = follow(&child, |done, total| {
+                let id = key.clone();
+                let _ = gui
+                    .queue(move |prefs| prefs.download_progress(id.as_str().into(), done, total));
+            });
+            let _ = gui.queue(move |mut prefs| {
+                prefs.as_mut().rust_mut().downloads.remove(&key);
+                prefs.download_finished(key.as_str().into(), problem.as_str().into())
+            });
+        });
+    }
+
+    fn cancel_download(&self, id: ffi::QString) {
+        if let Some(child) = self.downloads.get(&id.to_string()) {
+            let _ = child.lock().unwrap().kill();
+        }
     }
 
     fn is_gnome_wayland(&self) -> bool {

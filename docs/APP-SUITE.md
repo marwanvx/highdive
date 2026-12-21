@@ -31,7 +31,7 @@ Every task runs alone, in a fresh session that `bench --apps` makes and removes:
 - GTK portals off (`GTK_USE_PORTAL=0`), so a GTK app opens its own file dialog in-process. A GNOME desktop with a portal opens the dialog in another process; that path needs a real session and is not measured here;
 - after the task, every process that still carries the session's marker is killed.
 
-The real engine is Codex through the user's own signed-in CLI. The session config sets `engine = "codex"` and `codex_consent = true` in the temporary HOME only (the flag `--engine codex` is the consent), and passes `CODEX_HOME` so Codex finds its login. Nothing else of the user's is shared.
+The real engine is Codex through the user's own signed-in CLI. The session config sets `engine = "codex"` in the temporary HOME only (the flag `--engine codex` is the consent), and passes `CODEX_HOME` so Codex finds its login. Nothing else of the user's is shared.
 
 ## Limits to know before reading a number
 

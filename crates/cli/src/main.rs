@@ -37,12 +37,9 @@ fn recognizer(live: bool) -> highdive_voice::Result<(highdive_voice::Recognizer,
         if !live || settings.talk_hotkey.is_none() {
             return Err("Deepgram Flux only accepts live push-to-talk speech".into());
         }
-        if !settings.deepgram_consent {
-            return Err("allow speech sharing with Deepgram in Settings → Voice".into());
-        }
         let key = || -> highdive_voice::Result<String> {
             let current = highdive_core::voice_settings()?;
-            if current.model != "deepgram-flux" || !current.deepgram_consent {
+            if current.model != "deepgram-flux" {
                 return Err(highdive_voice::SpeechError::Consent.into());
             }
             highdive_core::secret::find("deepgram")
@@ -56,6 +53,13 @@ fn recognizer(live: bool) -> highdive_voice::Result<(highdive_voice::Recognizer,
         }
         return Ok((
             highdive_voice::Recognizer::deepgram_flux(key)?,
+            settings.talk_hotkey,
+        ));
+    }
+    #[cfg(target_os = "linux")]
+    if settings.model == "whisper" {
+        return Ok((
+            highdive_voice::Recognizer::whisper(&settings.whisper_model, &language)?,
             settings.talk_hotkey,
         ));
     }
@@ -127,11 +131,11 @@ fn launch() -> std::io::Result<()> {
             "Highdive needs an X11 or XWayland display. Use highdive daemon for background operation.",
         ));
     }
-    let setup = if core::engine_name()? == "codex" {
-        core::codex_consent()?.is_none()
-    } else {
-        core::provider_consent()?.is_none() || core::daily_spend_cap_cents()? == 0
-    };
+    // No provider yet, or a paid one that the cap would refuse.
+    let setup = core::engine_name()?.is_empty()
+        || core::provider_consent()?
+            .is_some_and(|chosen| !chosen.base_url.as_deref().is_some_and(core::is_loopback))
+            && core::daily_spend_cap_cents().is_ok_and(|cap| cap == 0);
     let mut bar = Command::new(env::current_exe()?.with_file_name("highdive-ui"));
     if setup {
         bar.arg("--setup");
@@ -309,13 +313,25 @@ fn main() -> ExitCode {
             }
         };
     }
+    // The settings page follows a download through this.
+    let json =
+        args.first().is_some_and(|a| a == "setup") && args.iter().any(|a| a == "--json-progress");
+    let args: Vec<_> = args
+        .into_iter()
+        .filter(|a| !(json && a == "--json-progress"))
+        .collect();
     let result: highdive_voice::Result<()> = match args.as_slice() {
         [cmd, mode, action, rest @ ..]
             if cmd == "setup" && mode == "ocr" && action == "download" && rest.len() <= 1 =>
         {
-            setup::ocr(rest.first().and_then(|l| l.to_str()))
+            setup::ocr(rest.first().and_then(|l| l.to_str()), json)
         }
-        [cmd, mode] if cmd == "setup" && mode == "library" => setup::library(),
+        [cmd, mode] if cmd == "setup" && mode == "library" => setup::library(json),
+        [cmd, mode, action, size]
+            if cmd == "setup" && mode == "whisper" && action == "download" =>
+        {
+            setup::whisper(size.to_str().unwrap_or_default(), json)
+        }
         #[cfg(target_os = "linux")]
         [cmd, mode, action, rest @ ..]
             if cmd == "setup"
@@ -334,6 +350,7 @@ fn main() -> ExitCode {
             setup::download(
                 model.to_str().unwrap_or_default(),
                 rest.first().and_then(|l| l.to_str()),
+                json,
             )
         }
         #[cfg(target_os = "linux")]
@@ -381,7 +398,7 @@ fn main() -> ExitCode {
                 ""
             };
             eprintln!(
-                "Usage: highdive --version | bench [replay] | setup ocr download | setup voice [download tiny|medium|tts] | {linux}debug transcribe <wav> | debug listen"
+                "Usage: highdive --version | bench [replay] | setup ocr download | setup voice [download tiny|medium|tts] | setup whisper download <size> | {linux}debug transcribe <wav> | debug listen"
             );
             return ExitCode::from(2);
         }

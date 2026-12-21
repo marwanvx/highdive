@@ -439,7 +439,7 @@ impl PortalDesktop<Gnome> {
     /// dropped. The error says why it cannot (an older extension, none installed).
     pub async fn watch_escape(
         &mut self,
-        window: std::time::Duration,
+        window: impl Fn() -> Option<std::time::Duration> + Send + 'static,
         stop: impl FnMut() + Send + 'static,
     ) -> io::Result<()> {
         let presses = self.scenes.shell.escapes().await?;

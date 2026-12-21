@@ -15,9 +15,9 @@ Column {
     function selectModel(model) {
         if (model === cfg.voice_model) return
         if (model === "deepgram-flux")
-            controller.apply({ voice_model: model, deepgram_consent: "false", voice_activation: "push-to-talk" })
+            controller.apply({ voice_model: model, voice_activation: "push-to-talk" })
         else
-            controller.apply({ voice_model: model, deepgram_consent: "false" })
+            controller.apply({ voice_model: model })
     }
 
     // What the system has for each language: `highdive setup voice languages --json`.
@@ -43,44 +43,98 @@ Column {
         return options
     }
 
-    // One short sentence per thing the language drives; commands are the setup steps that fetch files.
-    function describeLanguage(row, model) {
-        const lines = []
-        if (model === "deepgram-flux") {
-            lines.push(row.flux ? qsTr("Speech: Deepgram Flux hears English.") : qsTr("Speech: Deepgram Flux hears English only. Choose a local model for this language."))
-        } else if (row.sizes.length === 0) {
-            lines.push(qsTr("Speech: Moonshine publishes no model for %1. Whisper, with a multilingual model you supply, can recognize it.").arg(row.name))
-        } else {
-            const have = row.sizes.filter(s => s.installed).map(s => s.size)
-            const missing = row.sizes.filter(s => !s.installed).map(s => s.size)
-            lines.push(have.length > 0
-                       ? qsTr("Speech: Moonshine %1 installed.").arg(have.join(", "))
-                       : qsTr("Speech: Moonshine models are not downloaded yet."))
-            if (missing.length > 0)
-                lines.push(qsTr("Download with: highdive setup voice download %1 %2").arg(missing[0]).arg(row.code))
+    readonly property var languageRow: languageInfo.languages.find(l => l.code === languageInfo.language)
+    readonly property var whisper: languageInfo.whisper || ({ model: "", sizes: [], program: {}, error: null })
+    readonly property var sizeNames: ({ "tiny": qsTr("Tiny"), "base": qsTr("Base"), "small": qsTr("Small"),
+                                        "medium": qsTr("Medium"), "large-v3-turbo": qsTr("Large v3 Turbo") })
+    readonly property var moonshineSizes: languageRow ? languageRow.sizes.map(s => s.size) : ["tiny", "medium"]
+    readonly property bool moonshine: ["tiny", "small", "medium"].includes(cfg.voice_model)
+    // The size that runs: the chosen one, else the nearest smaller published one.
+    readonly property var usedSize: {
+        if (!languageRow || !moonshine) return undefined
+        const rank = ["tiny", "small", "medium"]
+        const smaller = languageRow.sizes.filter(s => rank.indexOf(s.size) <= rank.indexOf(cfg.voice_model))
+        return smaller.length > 0 ? smaller[smaller.length - 1] : languageRow.sizes[0]
+    }
+    property bool ownWanted: false
+    readonly property bool ownFile: ownWanted || cfg.whisper_model.startsWith("/")
+    readonly property var whisperSize: whisper.sizes.find(s => s.size === cfg.whisper_model)
+
+    function modelOptions() {
+        const options = [{ id: "", label: qsTr("Off") }]
+        for (const size of moonshineSizes)
+            options.push({ id: size, label: qsTr("Moonshine %1").arg(sizeNames[size]) })
+        options.push({ id: "whisper", label: qsTr("Whisper") })
+        options.push({ id: "deepgram-flux", label: qsTr("Deepgram Flux · Cloud") })
+        return options
+    }
+
+    function whisperOptions() {
+        const options = ["tiny", "base", "small", "medium", "large-v3-turbo"]
+            .map(size => ({ id: size, label: sizeNames[size] }))
+        options.push({ id: "own", label: qsTr("Use my own file") })
+        return options
+    }
+
+    function pickWhisper(id) {
+        ownWanted = id === "own"
+        if (!ownWanted && id !== cfg.whisper_model) controller.apply({ whisper_model: id })
+    }
+
+    function commitWhisperPath() {
+        const path = whisperPath.text.trim()
+        if (path === "") return
+        if (!path.startsWith("/")) {
+            controller.showProblem(qsTr("Enter the full path to the model file, starting with /."))
+            return
         }
-        if (row.voice.installed) lines.push(qsTr("Spoken replies: a voice is installed."))
-        else if (row.voice.published) lines.push(qsTr("Spoken replies: download a voice with highdive setup voice download tts %1").arg(row.code))
-        else lines.push(qsTr("Spoken replies: no local voice exists for %1, so replies stay on screen.").arg(row.name))
-        if (row.ocr.installed) lines.push(qsTr("Reading text on screen: installed."))
-        else if (row.ocr.pinned) lines.push(qsTr("Reading text on screen: download data with highdive setup ocr download %1").arg(row.code))
-        else lines.push(qsTr("Reading text on screen: no Tesseract data is pinned for %1; install it with your system packages.").arg(row.name))
-        lines.push(row.reflexes
-                   ? qsTr("Spoken stop, cancel, yes and no work in %1 and in English.").arg(row.name)
-                   : qsTr("Spoken stop, cancel, yes and no work in English only for this language."))
-        return lines
+        if (path === cfg.whisper_model) refreshLanguages()
+        else controller.apply({ whisper_model: path })
+    }
+
+    // Downloads by their command: running, done, total and why one failed.
+    property var jobs: ({})
+
+    function setJob(command, state) {
+        const next = Object.assign({}, jobs)
+        next[command] = state
+        jobs = next
+    }
+
+    function startDownload(command) {
+        const id = JSON.stringify(command)
+        setJob(id, { running: true, done: 0, total: 0 })
+        voiceInfo.download(id, id)
+    }
+
+    function cancelDownload(command) {
+        voiceInfo.cancelDownload(JSON.stringify(command))
     }
 
     function languageNotes() {
         const info = languageInfo
-        const row = info.languages.find(l => l.code === info.language)
+        const row = languageRow
         const notes = []
         if (cfg.voice_language === "") {
             notes.push(info.unserved
                        ? qsTr("Automatic: your system language (%1) has no local speech model, so English is used.").arg(languageName(info.unserved))
                        : qsTr("Automatic: %1, from your system language.").arg(languageName(info.language)))
         }
-        return row ? notes.concat(describeLanguage(row, cfg.voice_model)) : notes
+        if (!row) return notes
+        if (cfg.voice_model === "deepgram-flux" && !row.flux)
+            notes.push(qsTr("Deepgram Flux hears English only. Choose a local model for this language."))
+        else if (row.sizes.length === 0)
+            notes.push(qsTr("Moonshine has no model for %1. Use Whisper.").arg(row.name))
+        else if (usedSize && usedSize.size !== cfg.voice_model)
+            notes.push(qsTr("Moonshine %1 is not published for %2, so %3 is used.")
+                       .arg(sizeNames[cfg.voice_model]).arg(row.name).arg(sizeNames[usedSize.size]))
+        if (!row.voice.published)
+            notes.push(qsTr("No local voice exists for %1, so replies stay on screen.").arg(row.name))
+        if (!row.ocr.installed && !row.ocr.pinned)
+            notes.push(qsTr("To read %1 text on screen, install its Tesseract data with your system packages.").arg(row.name))
+        if (!row.reflexes)
+            notes.push(qsTr("Spoken stop, cancel, yes and no work in English only for this language."))
+        return notes
     }
 
     function keyRequest(action) {
@@ -100,18 +154,9 @@ Column {
 
     readonly property var cfg: controller.config
     readonly property bool pushToTalk: cfg.voice_activation === "push-to-talk"
-    readonly property string voiceModelNote: {
-        switch (cfg.voice_model) {
-        case "tiny": return qsTr("Smallest and fastest local model. A good fit for quieter rooms.")
-        case "small": return qsTr("Small model, between Tiny and Medium.")
-        case "medium": return qsTr("Larger local model: hears harder speech, but takes longer.")
-        case "whisper": return qsTr("Optional local whisper.cpp CLI. Requires its own model and CLI setup.")
-        default: return ""
-        }
-    }
-
     function syncFields() {
         talkField.text = controller.config.talk_hotkey
+        whisperPath.text = cfg.whisper_model.startsWith("/") ? cfg.whisper_model : ""
     }
 
     function commitTalk() {
@@ -147,17 +192,23 @@ Column {
             if (request !== String(root.languageRequest) || report === "") return
             root.languageInfo = JSON.parse(report)
         }
+        onDownloadProgress: function(id, done, total) {
+            root.setJob(id, { running: true, done: done, total: total })
+        }
+        onDownloadFinished: function(id, why) {
+            root.setJob(id, { running: false, problem: why })
+            root.refreshLanguages()
+        }
     }
 
     SettingsSection {
         width: parent.width
         title: qsTr("Recognition")
-        hint: qsTr("Choose the language you speak and how to recognize it. You can always type without a speech model.")
 
         SettingRow {
             width: parent.width
             title: qsTr("Language")
-            hint: qsTr("Drives speech recognition, reading text on screen, spoken controls and the reply voice. Restart the microphone after changing it.")
+            hint: qsTr("For speech, reading text on screen, spoken controls and the reply voice.")
 
             Choice {
                 width: parent.width
@@ -181,53 +232,113 @@ Column {
                     textFormat: Text.PlainText
                 }
             }
+
+            DownloadRow {
+                visible: !!root.languageRow && (root.languageRow.ocr.installed || root.languageRow.ocr.pinned)
+                name: qsTr("Screen text data")
+                installed: !!root.languageRow && root.languageRow.ocr.installed
+                bytes: root.languageRow ? root.languageRow.ocr.bytes : 0
+                command: ["ocr", "download", root.languageInfo.language]
+                jobs: root.jobs
+                onStart: command => root.startDownload(command)
+                onCancel: command => root.cancelDownload(command)
+            }
         }
 
         SettingRow {
             width: parent.width
             title: qsTr("Speech recognition model")
-            hint: qsTr("Moonshine and Whisper run locally. Deepgram Flux requires push-to-talk, an API key and permission to send audio.")
+            hint: qsTr("Moonshine and Whisper run on this computer. With Deepgram, your push-to-talk speech goes to Deepgram, which bills you for it.")
 
             Choice {
                 width: parent.width
                 value: root.cfg.voice_model
-                options: [
-                    { id: "", label: qsTr("Off") },
-                    { id: "tiny", label: qsTr("Moonshine Tiny") },
-                    { id: "small", label: qsTr("Moonshine Small") },
-                    { id: "medium", label: qsTr("Moonshine Medium") },
-                    { id: "whisper", label: qsTr("Whisper") },
-                    { id: "deepgram-flux", label: qsTr("Deepgram Flux 1.5 · Cloud") }
-                ]
+                options: root.modelOptions()
                 onPicked: function(id) { root.selectModel(id) }
             }
 
-            Text {
-                width: parent.width
-                visible: text !== ""
-                text: root.voiceModelNote
-                color: "#8fbfe8"
-                font.pixelSize: 13
-                lineHeight: 1.15
-                wrapMode: Text.WordWrap
-                textFormat: Text.PlainText
+            DownloadRow {
+                visible: !!root.usedSize
+                name: root.usedSize ? qsTr("Moonshine %1").arg(root.sizeNames[root.usedSize.size]) : ""
+                installed: !!root.usedSize && root.usedSize.installed
+                bytes: root.usedSize ? root.usedSize.bytes : 0
+                command: ["voice", "download", root.usedSize ? root.usedSize.size : "", root.languageInfo.language]
+                jobs: root.jobs
+                onStart: command => root.startDownload(command)
+                onCancel: command => root.cancelDownload(command)
             }
         }
-        SwitchRow {
+
+        SettingRow {
             width: parent.width
-            visible: root.flux
-            title: qsTr("Allow speech sharing with Deepgram")
-            hint: qsTr("During push-to-talk, Deepgram receives speech including spoken controls and nearby voices. Charges are separate from the agent spending cap. Turn off the microphone to end an active stream.")
-            checked: root.cfg.deepgram_consent
-            onToggled: root.controller.apply({ deepgram_consent: checked ? "false" : "true" })
+            visible: root.cfg.voice_model === "whisper"
+            title: qsTr("Whisper model")
+            hint: qsTr("Larger models hear better and take longer.")
+
+            Choice {
+                width: parent.width
+                value: root.ownFile ? "own" : root.cfg.whisper_model
+                options: root.whisperOptions()
+                onPicked: function(id) { root.pickWhisper(id) }
+            }
+
+            DownloadRow {
+                visible: !root.ownFile && !!root.whisperSize
+                name: qsTr("Whisper %1").arg(root.sizeNames[root.cfg.whisper_model] || "")
+                installed: !!root.whisperSize && root.whisperSize.installed
+                bytes: root.whisperSize ? root.whisperSize.bytes : 0
+                command: ["whisper", "download", root.cfg.whisper_model]
+                jobs: root.jobs
+                onStart: command => root.startDownload(command)
+                onCancel: command => root.cancelDownload(command)
+            }
+
+            Field {
+                id: whisperPath
+                visible: root.ownFile
+                width: parent.width
+                label: qsTr("Path of your Whisper model file")
+                placeholder: qsTr("/home/you/models/ggml-model.bin")
+                onAccepted: root.commitWhisperPath()
+            }
+
+            Text {
+                visible: root.ownFile && root.cfg.whisper_model.startsWith("/") && root.whisper.model === root.cfg.whisper_model
+                width: parent.width
+                text: root.whisper.error || qsTr("This file can be used.")
+                color: root.whisper.error ? "#ff9a9a" : "#8ef0d2"
+                font.pixelSize: 13
+                wrapMode: Text.Wrap
+                textFormat: Text.PlainText
+            }
+
+            DownloadRow {
+                visible: root.ownFile && root.whisper.program.bytes > 0
+                name: qsTr("whisper.cpp program")
+                bytes: root.whisper.program.bytes || 0
+                command: ["whisper", "download", "program"]
+                jobs: root.jobs
+                onStart: command => root.startDownload(command)
+                onCancel: command => root.cancelDownload(command)
+            }
+
+            Text {
+                visible: !!root.whisper.program.error && !(root.whisper.program.bytes > 0)
+                width: parent.width
+                text: root.whisper.program.error || ""
+                color: "#ffc17a"
+                font.pixelSize: 13
+                wrapMode: Text.Wrap
+                textFormat: Text.PlainText
+            }
         }
         SettingRow {
             width: parent.width
             visible: root.flux
             title: qsTr("Deepgram API key")
             hint: root.keyProblem || (root.activeKeyRequest !== "" ? qsTr("Accessing the system keyring…")
-                  : root.saved ? qsTr("Key saved in the system keyring. Choose Off to disable cloud speech.")
-                  : qsTr("Save a key in the system keyring before starting the microphone."))
+                  : root.saved ? qsTr("Saved in your system keyring.")
+                  : qsTr("Save a key before starting the microphone."))
             Field {
                 id: apiKey
                 width: Math.min(parent.width, 460)
@@ -259,14 +370,13 @@ Column {
     SettingsSection {
         width: parent.width
         title: qsTr("Microphone")
-        hint: qsTr("Restart the microphone after changing voice settings. Spoken replies run locally.")
 
         SettingRow {
             width: parent.width
             title: qsTr("Activation")
             hint: root.pushToTalk
-                  ? qsTr("Hold the shortcut below while you speak. Release it to send the utterance.")
-                  : qsTr("Click the microphone button once to start and again to stop. Keep speaking naturally while it is on.")
+                  ? qsTr("Hold the shortcut while you speak.")
+                  : qsTr("Listens while the microphone button is on.")
 
             Flow {
                 width: parent.width
@@ -294,7 +404,7 @@ Column {
         SettingRow {
             width: parent.width
             title: qsTr("Push-to-talk shortcut")
-            hint: qsTr("A key combination such as Super+Alt+Space. It is stored for push-to-talk and does nothing while Hands-free is selected.")
+            hint: qsTr("Used for push-to-talk.")
 
             Field {
                 id: talkField
@@ -308,9 +418,20 @@ Column {
         SwitchRow {
             width: parent.width
             title: qsTr("Spoken replies")
-            hint: qsTr("Read replies aloud with a local voice. Turn this off to keep replies on screen only.")
+            hint: qsTr("Read replies aloud with a local voice.")
             checked: root.cfg.spoken_replies
             onToggled: root.controller.apply({ spoken_replies: root.cfg.spoken_replies ? "false" : "true" })
+        }
+
+        DownloadRow {
+            visible: !!root.languageRow && root.languageRow.voice.published
+            name: qsTr("Reply voice")
+            installed: !!root.languageRow && root.languageRow.voice.installed
+            bytes: root.languageRow ? root.languageRow.voice.bytes : 0
+            command: ["voice", "download", "tts", root.languageInfo.language]
+            jobs: root.jobs
+            onStart: command => root.startDownload(command)
+            onCancel: command => root.cancelDownload(command)
         }
     }
 

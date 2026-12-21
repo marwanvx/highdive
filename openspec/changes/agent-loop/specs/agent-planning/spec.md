@@ -54,14 +54,14 @@ A clipboard read discloses content and SHALL require a fresh approval by default
 - **THEN** OCR of that field's region supplies the text
 
 ### Requirement: Optional plan access
-The assistant SHALL, with the user's consent, use the user's installed and signed-in Codex through its app-server as the default engine, or Sign in with ChatGPT where available. It SHALL never read or copy credentials and SHALL never give the model shell, MCP or file-write capabilities.
+The assistant SHALL, use the user's installed and signed-in Codex through its app-server when the user chooses it, or Sign in with ChatGPT where available. Choosing a provider is the consent to send to it, and no provider is preselected. It SHALL never read or copy credentials and SHALL never give the model shell, MCP or file-write capabilities.
 
 #### Scenario: Existing CLI login
-- **WHEN** a signed-in Codex user has not yet granted consent
+- **WHEN** a signed-in Codex user has not chosen a provider
 - **THEN** reflexes work and no plan request is made
 
 #### Scenario: Authorized Codex session
-- **WHEN** the user grants Highdive plan access through Codex and makes a request
+- **WHEN** the user chooses Codex and makes a request
 - **THEN** Codex uses its existing login without exposing credentials to Highdive and the model receives only Highdive's catalogue tools
 
 ### Requirement: Pluggable engines
@@ -72,7 +72,7 @@ The user SHALL be able to switch to another engine (OpenAI API, Claude, Gemini, 
 - **THEN** the next request uses Claude without restarting
 
 ### Requirement: Share only after routing
-In turn-based mode the assistant SHALL send context only after a final request is routed to an enabled engine and the user consents. It SHALL show provider retention before consent and a persistent sharing indicator throughout transmission and remote work, and SHALL filter everything to the focused window.
+In turn-based mode the assistant SHALL send context only after a final request is routed to the engine the user chose. It SHALL say on the provider page what is sent, document provider retention, keep a persistent sharing indicator throughout transmission and remote work, and SHALL filter everything to the focused window.
 
 #### Scenario: Reflex final
 - **WHEN** a long partial resolves to a reflex

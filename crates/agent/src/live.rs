@@ -1,12 +1,12 @@
 //! The daemon's real session: the user's Codex on the live desktop (X11, or the portal on Wayland).
 use crate::{
     agent::{Agent, Outcome},
-    codex::{Host, INSTRUCTIONS, ask, tool_specs},
     desktop::Desktop,
     engine::{
         Engine,
         keyed::{Key, Keyed, Provider},
     },
+    host::{Host, INSTRUCTIONS, ask, tool_specs},
     portal::{DesktopHealth, Gnome, PortalDesktop},
     serve::{Link, Session, Sharing, worker_with_startup_sharing},
     spend::Spend,
@@ -14,7 +14,7 @@ use crate::{
     x11::X11Desktop,
 };
 use highdive_core::engine::{
-    EngineError,
+    EngineError, NO_PROVIDER,
     codex::{Codex, Consent},
 };
 use highdive_core::{Backend, ProviderConsent, RequestSettings};
@@ -194,17 +194,15 @@ async fn portal(link: &Link, shell: Shell) -> Result<PortalDesktop<Gnome>, Strin
     let mut desktop = PortalDesktop::start(shell, link.clone())
         .await
         .map_err(|e| e.to_string())?;
-    if let Ok(Some(window)) = highdive_core::double_escape() {
-        let supervisor = link.supervisor.clone();
-        let watching = tokio::time::timeout(
-            highdive_core::budget::scaled(Duration::from_millis(750)),
-            desktop.watch_escape(window, move || supervisor.stop()),
-        )
-        .await
-        .unwrap_or_else(|_| Err(io::ErrorKind::TimedOut.into()));
-        if let Err(error) = watching {
-            eprintln!("highdive: double Escape stop is unavailable: {error}");
-        }
+    let supervisor = link.supervisor.clone();
+    let watching = tokio::time::timeout(
+        highdive_core::budget::scaled(Duration::from_millis(750)),
+        desktop.watch_escape(double_escape, move || supervisor.stop()),
+    )
+    .await
+    .unwrap_or_else(|_| Err(io::ErrorKind::TimedOut.into()));
+    if let Err(error) = watching {
+        eprintln!("highdive: double Escape stop is unavailable: {error}");
     }
     desktop.check_available().map_err(|e| e.to_string())?;
     Ok(desktop)
@@ -224,8 +222,11 @@ fn backend() -> Result<Backend, String> {
         .map_err(|e| e.to_string())
 }
 
-/// The key-based engine of config.toml, once the user agreed to it (`provider_consent`) and a key is stored.
+/// The key-based engine of config.toml.
 fn keyed_config(name: &str) -> Result<(Provider, ProviderConsent), String> {
+    if name.is_empty() {
+        return Err(NO_PROVIDER.into());
+    }
     let provider = Provider::parse(name).ok_or_else(|| {
         format!(
             "engine {name:?} is not available; use codex, openai, anthropic, gemini or compatible in config.toml"
@@ -233,9 +234,7 @@ fn keyed_config(name: &str) -> Result<(Provider, ProviderConsent), String> {
     })?;
     let consent = highdive_core::provider_consent()
         .map_err(|e| e.to_string())?
-        .ok_or_else(|| {
-            format!("set provider_consent = true to let highdive send requests to {name}; nothing is sent before")
-        })?;
+        .ok_or_else(|| NO_PROVIDER.to_owned())?;
     if consent.engine != name {
         return Err(format!(
             "engine changed while starting {name}; try the request again"
@@ -320,20 +319,18 @@ pub async fn models() -> Result<Vec<String>, String> {
     let consent = highdive_core::provider_consent()
         .map_err(|e| e.to_string())?
         .filter(|c| c.engine == engine)
-        .ok_or_else(|| "Enable sharing for this provider before listing models.".to_owned())?;
+        .ok_or_else(|| NO_PROVIDER.to_owned())?;
     tokio::task::spawn_blocking(move || crate::engine::keyed::models(&consent))
         .await
         .map_err(|e| e.to_string())?
         .map_err(|e| e.to_string())
 }
 
-/// The engine and the user's consent as the config says now.
+/// Codex, while it is the engine the config names.
 fn codex_allowed() -> Result<Consent, String> {
     let engine = highdive_core::engine_name().map_err(|e| e.to_string())?;
     if engine != "codex" {
-        return Err(format!(
-            "engine {engine:?} is not available yet; set engine = \"codex\" in config.toml"
-        ));
+        return Err(NO_PROVIDER.into());
     }
     highdive_core::codex_consent()
         .map_err(|e| e.to_string())?
@@ -395,18 +392,18 @@ async fn start(
     })))
 }
 
+/// The Escape window in effect now. An unreadable config keeps the stop on.
+fn double_escape() -> Option<Duration> {
+    highdive_core::double_escape().unwrap_or(Some(Duration::from_millis(600)))
+}
+
 /// Double Escape stops the agent on X11, where the session shows physical keys (Wayland: see `start`).
 /// Says so when it cannot.
 fn watch_escape(supervisor: Supervisor) {
-    let window = match highdive_core::double_escape() {
-        Ok(Some(window)) => window,
-        Ok(None) => return,
-        Err(e) => return eprintln!("highdive: double Escape stop is off: {e}"),
-    };
     if keys::unavailable().is_some() {
         return;
     }
-    if let Err(e) = keys::watch(window, false, move || supervisor.stop()) {
+    if let Err(e) = keys::watch(double_escape, false, move || supervisor.stop()) {
         eprintln!("highdive: double Escape stop is unavailable: {e}");
     }
 }

@@ -4,7 +4,7 @@ The first vertical slice answers a concrete question: can English speech scroll 
 
 ## Runtime
 
-Use a native Rust workspace with Tokio; the Linux CLI and Qt bar are separate executables. The daemon accepts same-user commands on a Unix socket in the private runtime directory; a second daemon cannot take the existing lock. Configuration lives at `$XDG_CONFIG_HOME/highdive/config.toml` (default `~/.config/highdive/config.toml`) with validated defaults. Do not persist user content without explicit diagnostic opt-in.
+Use a native Rust workspace with Tokio; the Linux CLI and Qt bar are separate executables. The daemon accepts same-user commands on a Unix socket in the private runtime directory; a second daemon cannot take the existing lock. Configuration lives at `$XDG_CONFIG_HOME/highdive/config.toml` (default `~/.config/highdive/config.toml`) with validated defaults. Do not persist user content.
 
 Keep monotonic content-free timings in memory (last 100 requests). Report stages a request actually entered; a direct reflex should not report a fictional model-token or screen-capture time. Core doctor currently checks config, runtime directory and daemon; Linux adds desktop/portal or X11 checks. The release doctor must distinguish optional features intentionally disabled from broken microphone, portal, accessibility, models, GPU and engine.
 

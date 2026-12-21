@@ -58,7 +58,7 @@ The table explains dependency choices. [Cargo.lock](../Cargo.lock) pins the Rust
 | Piper (piper-tts) | 1.9.2, CPU ONNX Runtime 1.32.0 | Local synthesis in the voice language in a cancellable child process | eSpeak NG alone |
 | aplay (alsa-utils) | 1.2.15.2 | Stream raw mono PCM from Piper without a temporary file | PipeWire pw-play |
 | Moonshine Voice | 0.1.6 (ABI 30000) | Local streaming transcription in the voice language | whisper.cpp |
-| whisper.cpp (optional) | 1.8.2 | Local whisper-cli using libwhisper, in-memory WAV pipe | Moonshine streaming |
+| whisper.cpp (optional, downloaded on click) | release b5907 | Local whisper-cli, in-memory WAV pipe; the official Ubuntu build picks its CPU code at run time, so it needs no AVX2 | Moonshine streaming; building it from source on the user's computer |
 | Qt Quick / QML | 6.10.2 locally | Render the Linux bar and its Unicode text | Slint |
 | cxx-qt | 0.10.0 | Expose Rust signals and queue updates on the GUI thread | Handwritten QObject |
 | cxx-qt-build | 0.10.0 | Compile the bridge and embed the QML module | CMake |
@@ -72,27 +72,25 @@ The table explains dependency choices. [Cargo.lock](../Cargo.lock) pins the Rust
 Older files can keep their `language` entry; it no longer selects a voice, interface or model.
 
 ```toml
-voice_model = "" # off, or tiny, small, medium, whisper or deepgram-flux
-deepgram_consent = false # separate permission for Deepgram audio
+voice_model = "" # off, or tiny, small, medium, whisper or deepgram-flux (with a key, sends speech to Deepgram)
+whisper_model = "base" # tiny, base, small, medium, large-v3-turbo, or the absolute path of your own ggml file
 spoken_replies = true # false keeps replies on screen only
 voice_activation = "hands-free" # or push-to-talk
 talk_hotkey = "Super+Alt+Space" # non-empty, push-to-talk only
 type_hotkey = "Ctrl+Alt+Return" # non-empty: opens the text box from idle; also `highdive type`
-engine = "codex" # non-empty
-codex_consent = false # true lets highdive drive your signed-in Codex; nothing goes to it before
-provider_consent = false # true lets highdive send requests to the key-based engine in `engine`; nothing goes out before
+engine = "" # none chosen, nothing is sent; codex, openai, anthropic, gemini or compatible
 model = "" # key-based engines: the provider's model id; empty uses highdive's default
 base_url = "" # compatible API root, before /chat/completions; HTTPS (HTTP allowed on loopback)
-codex_path = "" # empty: PATH, ~/.local/bin, ~/.nvm/versions/node/*/bin, /usr/local/bin
-stop_hotkey = "Ctrl+Alt+Esc" # preference; bind highdive stop in the desktop (not registered by the daemon)
-diagnostics = false
+# codex_path = "/path/to/codex" # not written by default; otherwise PATH, ~/.local/bin, ~/.nvm/versions/node/*/bin, /usr/local/bin
 speed = "faster" # faster or smarter: Codex reasoning effort low or high per turn
 approvals = "dangerous" # never skips the confirmation with a stoppable announcement
 pointer_speed = "instant" # instant, fast (200 ms), normal (600 ms) or slow (1.5 s)
 teach_me = false # when on, show instead of taking input actions
-daily_spend_cap_usd = 0 # integer US cents, minimum 0
+daily_spend_cap_cents = 500 # for key-based providers; 0 allows no paid request
 double_escape_ms = 600 # two Escape presses this close stop the agent; 0 turns it off
 ```
+
+The consent keys of earlier versions (`codex_consent`, `provider_consent`, `deepgram_consent`), `daily_spend_cap_usd` (which held cents), `stop_hotkey` and `diagnostics` still parse. An old file that had not agreed to share with its engine reads as `engine = ""` (Flux without consent reads as no speech model). The next write stores that and drops the old keys, keeping comments.
 
 ## Linux control socket
 
@@ -110,8 +108,8 @@ answers an `approve` line with `{"command":"approve","id":N,"yes":true}` (see Co
 also stops the task. Requests run one at a time on the worker's own thread and at most one
 waits behind the running task: a further request is refused at once with an `end` of kind
 `failed` ("the agent is busy"), so noise or a fast talker cannot line up a queue of stale
-commands. Stop and pause do not queue. Startup failures include missing consent for the **selected** engine,
-a missing provider key where required, or an unavailable desktop backend. API tasks also need a positive
+commands. Stop and pause do not queue. Startup failures include no chosen provider,
+a missing provider key where required, or an unavailable desktop backend. API tasks also away from this computer also need a positive
 daily cap. See [engine selection and session checks](../crates/agent/src/live.rs).
 
 ## Linux voice status bar
@@ -232,17 +230,16 @@ Run `highdive settings` or use the bar’s gear to open [SettingsPage.qml](../cr
 
 [Preferences](../crates/ui/src/settings.rs) reads the supported
 settings from the core; `change_settings` validates the edited values before saving them with `toml_edit`.
-Comments and layout survive an edit. Settings covers engine, destination, model, sharing, approvals,
+Comments and layout survive an edit. Settings covers provider, destination, model, approvals,
 Teach me, pointer speed, voice activation and model, spoken replies, API cap (dollars in the UI;
 integer cents in the file), and subtitle styling. The speed selector applies to Codex only.
-Codex consent is separate from the provider API consent. Switching providers or changing an API
-endpoint in Settings clears the previous sharing approval. A file's obsolete language entry does
+Choosing a provider is the consent to send to it, and switching clears the saved model. A file's obsolete language entry does
 not select another interface, speech model or OCR language.
 
 **Keys.** A key saved in Settings goes to the desktop's Secret Service, not `config.toml`.
 [Keyed session setup](../crates/agent/src/live.rs) reads the selected provider's key before a
 task; the documented provider environment variable is a fallback. A compatible endpoint can run
-without a key, but still needs consent, a model ID, a base URL and a positive API cap. The
+without a key, but still needs a model ID and a base URL, and a positive API cap unless it is on this computer. The
 [keyring fixture](../crates/core/src/secret/tests.rs) does not require a user's real credentials.
 
 **Speed tier.** `speed` is Codex's reasoning effort for each turn (`turn/start` carries `effort`: faster is `low`, smarter is `high`), read before every request like `teach_me`, so a change applies to the next task on the same warm thread.
@@ -266,9 +263,9 @@ Stop works while the agent is planning, waiting for a model or acting, and never
 |---|---|---|
 | Spoken stop, cancel, pause | `commands::reflex` matches the whole normalised utterance (English plus the voice language; `core/src/commands.rs`) on the final and on every partial the recognizer shows, then `{"command":"stop"}`; the text never goes to an engine | `cli/src/router.rs`, `Recognizer::on_partial` |
 | Stop button | The square Stop control in [Pill.qml](../crates/ui/Pill.qml) calls the daemon from the UI. The keyboard and microphone buttons are separate. | `crates/ui` |
-| Escape twice | `double_escape_ms` (600, 0 = off): XInput2 raw key press events on the root window, so nothing is grabbed and the app still gets both; a press from the XTEST device (our own injection) is ignored, so the agent pressing Escape twice cannot stop itself. On X11 only; GNOME Wayland shows a client no physical key events, so the Shell extension reports each fresh Escape press (below) and the same rule runs on it, minus the agent's own recorded Escapes. Another Wayland desktop, or an extension older than version 3, gets a printed notice and keeps the button, the spoken stop and `highdive stop` | `desktop/src/keys.rs`, `agent/src/live.rs`, `agent/src/portal.rs` |
+| Escape twice | `double_escape_ms` (600, 0 = off, read at each press so Settings applies at once): XInput2 raw key press events on the root window, so nothing is grabbed and the app still gets both; a press from the XTEST device (our own injection) is ignored, so the agent pressing Escape twice cannot stop itself. On X11 only; GNOME Wayland shows a client no physical key events, so the Shell extension reports each fresh Escape press (below) and the same rule runs on it, minus the agent's own recorded Escapes. Another Wayland desktop, or an extension older than version 3, gets a printed notice and keeps the button, the spoken stop and `highdive stop` | `desktop/src/keys.rs`, `agent/src/live.rs`, `agent/src/portal.rs` |
 | Start shortcut again | The push-to-talk key's edges go through `highdive_core::start_key::start_key` before the recognizer: a press while a task runs is `stop` and is swallowed with its release, otherwise it starts listening as before (no daemon counts as idle). `talk_keys` wraps the receiver of `desktop::hotkey::push_to_talk`. Hands-free has no key; `highdive stop`, bound by the desktop to any shortcut, does the same: exit 0 when a task was stopped, 1 when idle | `core/src/start_key.rs`, `cli/src/main.rs` |
-| Desktop stop shortcut | Bind `highdive stop` in your desktop. The daemon does not automatically register the configured `stop_hotkey`. The listening process uses the GlobalShortcuts portal for the separate talk/type bindings. | [portal shortcuts](../crates/desktop/src/hotkey.rs) |
+| Desktop stop shortcut | Bind `highdive stop` in your desktop. The daemon registers no stop shortcut of its own. The listening process uses the GlobalShortcuts portal for the separate talk/type bindings. | [portal shortcuts](../crates/desktop/src/hotkey.rs) |
 
 A stop belongs to every request queued when it arrives, not only the running one: each request takes `Supervisor::stops()` when the daemon queues it, and
 the worker ends it as stopped without starting it if the count moved (`Supervisor::stop` moves it; a client hanging up uses `stop_current` and moves nothing). The
@@ -296,7 +293,7 @@ about 210 ms at best and 400-540 ms on a final; a Medium model decodes too slowl
 
 On Linux, choose a speech model in Settings → Voice. New installations start with recognition off. Local models require installed assets. The microphone uses the saved choice. File transcription and replay only accept local models.
 
-Deepgram Flux requires push-to-talk, explicit audio permission and the `deepgram` Secret Service key. Each detected utterance opens a new [Flux v1.5](https://developers.deepgram.com/docs/flux/migrate-to-v1-5) connection on the decoder thread. It sends mono 16 kHz linear16 in 80 ms chunks to `wss://api.deepgram.com/v2/listen`. [Manual endpointing](https://developers.deepgram.com/docs/flux/force-end-turn) uses `eot_threshold=1.0`, sets the silence timeout to 30 seconds (beyond the 20-second hold limit) and sends `ForceEndTurn` on release. Only a manual final for the first turn can reach the usual plausibility and routing checks. A timeout, gap or failed stream asks for a repeat. There is no automatic cloud fallback or retry. See [audio sharing](PRIVACY.md) for billing and permissions.
+Deepgram Flux requires push-to-talk and the `deepgram` Secret Service key; choosing it is the permission to send audio. Each detected utterance opens a new [Flux v1.5](https://developers.deepgram.com/docs/flux/migrate-to-v1-5) connection on the decoder thread. It sends mono 16 kHz linear16 in 80 ms chunks to `wss://api.deepgram.com/v2/listen`. [Manual endpointing](https://developers.deepgram.com/docs/flux/force-end-turn) uses `eot_threshold=1.0`, sets the silence timeout to 30 seconds (beyond the 20-second hold limit) and sends `ForceEndTurn` on release. Only a manual final for the first turn can reach the usual plausibility and routing checks. A timeout, gap or failed stream asks for a repeat. There is no automatic cloud fallback or retry. See [audio sharing](PRIVACY.md) for billing and permissions.
 
 Run `cargo test -p highdive-voice --release english_commands -- --nocapture` with the
 Moonshine library and model installed to compare whole transcripts against the six synthetic
@@ -373,9 +370,14 @@ after feeding the last gated frame (21 quiet frames of 16 ms each, or EOF) and i
 stream stop, forced transcription and copying the text. It excludes waiting
 for silence and earlier streaming work.
 
-For optional whisper.cpp, set `voice_model = "whisper"` and supply absolute
-paths in `HIGHDIVE_WHISPER_CLI` and `HIGHDIVE_WHISPER_MODEL`. Use a trusted
-local CLI with its libraries on the loader path. Each command (up to 60 s)
+For whisper.cpp, set `voice_model = "whisper"` and `whisper_model`. Settings downloads
+the pinned ggml sizes (from `ggerganov/whisper.cpp`, SHA-256 checked and resumable), or
+takes your own `.bin` file. The program is found, not configured: `HIGHDIVE_WHISPER_CLI`,
+else the build Highdive installed under `$XDG_DATA_HOME/highdive/whisper/`, else
+`whisper-cli` on `PATH`. When none is found, Download also installs the official
+[b5907 Ubuntu build](https://github.com/ggml-org/whisper.cpp/releases/tag/b5907) (x86-64 or
+arm64; glibc 2.34, GLIBCXX 3.4.29 and `libgomp`), pinned by SHA-256. Other CPUs need their
+own `whisper-cli`. `HIGHDIVE_WHISPER_MODEL` still overrides the model. Each command (up to 60 s)
 is sent through stdin as PCM WAV for one final decode, including startup.
 Whisper decodes in the voice language (`-l <code>`); an English-only model (`.en` in its name) is refused for any other. Long decodes can
 still overflow the live queue if another command follows immediately.
@@ -826,12 +828,12 @@ These synthetic crops do not establish accuracy on other fonts, scripts or small
 
 The [meter and price table](../crates/agent/src/spend.rs) count usage in integer nano-USD.
 For known priced models, the meter uses its checked-in rates, **not a live provider quote**;
-an unknown priced model is refused. Compatible endpoints use the cost reported by the endpoint.
+an unknown model of a paid provider is metered at that provider's highest known rate and reported as an estimate, so the cap still holds. A compatible endpoint on this computer is not capped. Compatible endpoints use the cost reported by the endpoint.
 If no cost is reported, Highdive counts a turn, not a verified free request. Codex plan use
 counts acknowledged turns separately and can display usage windows supplied by the app server.
 
-Paid admissions check **settled** daily usage against `daily_spend_cap_usd` (integer US cents).
-Zero allows no API tasks. Pending requests are not reserved; one or more in-flight requests
+Paid admissions check **settled** daily usage against `daily_spend_cap_cents` (default 500).
+Zero allows no paid API task. Pending requests are not reserved; one or more in-flight requests
 can exceed the cap. Interrupting a task does not cancel a charge already incurred. A metered
 response may drain for late usage, but cannot run another tool. The ledger at
 `$XDG_STATE_HOME/highdive/spend.json` holds totals for the UTC day, not prompts or screenshots.
@@ -847,7 +849,7 @@ built-in model defaults; a compatible route needs an explicit model ID and API r
 messages with tool results and available still images; they do not stream microphone audio.
 OpenAI requests set `store: false`. A plain text response ends as a reply, not a verified success.
 
-The daemon checks the configured destination and consent before starting and again before a
+The daemon checks the chosen provider, model and endpoint before starting and again before a
 new send. A terminated or incomplete stream cannot execute a partially written call.
 The [recorded provider fixtures](../crates/agent/src/engine/keyed/fixtures/) exercise message
 shapes and ordering without a live key. An optional `live_keys` test uses real credentials
@@ -856,7 +858,7 @@ retention and key storage see [Settings](#settings-page) and [privacy](PRIVACY.m
 
 ### Codex engine
 
-`engine::codex` starts `codex app-server --stdio` (JSON-RPC lines) only after `codex_consent = true`. It finds `codex` from `codex_path` or the usual install folders (a GNOME launcher has no shell PATH) and puts that folder first on the child PATH so the npm shim finds node. MCP servers from the user's config cannot be disabled by a thread, so the app-server is started with `--disable` for the risky features (plugins and apps remove the bundled servers) and `-c mcp_servers.NAME.enabled=false` for each server `codex --disable plugins --disable apps mcp list --json` reports as enabled; a name that is not a plain TOML key stops the launch. In the previously recorded CLI 0.178.0 smoke test: without the overrides `thread/start` starts all of them (`mcpServer/startupStatus/updated`), with them none. A blanket `-c mcp_servers={}` does nothing. It never opens Codex's
+`engine::codex` starts `codex app-server --stdio` (JSON-RPC lines) only when `engine = "codex"`. It finds `codex` from `codex_path` or the usual install folders (a GNOME launcher has no shell PATH) and puts that folder first on the child PATH so the npm shim finds node. MCP servers from the user's config cannot be disabled by a thread, so the app-server is started with `--disable` for the risky features (plugins and apps remove the bundled servers) and `-c mcp_servers.NAME.enabled=false` for each server `codex --disable plugins --disable apps mcp list --json` reports as enabled; a name that is not a plain TOML key stops the launch. In the previously recorded CLI 0.178.0 smoke test: without the overrides `thread/start` starts all of them (`mcpServer/startupStatus/updated`), with them none. A blanket `-c mcp_servers={}` does nothing. It never opens Codex's
 credential files; the CLI uses its own ChatGPT login, and `OPENAI_API_KEY` is removed from the child so no API billing
 happens by accident. One ephemeral thread per session (`thread/start`: read-only sandbox, approval `never`, no environments,
 web search off, Codex's shell, image viewer, MCP, apps, plugins, hooks and multi-agent features disabled (see above), only the catalogue as dynamic tools).
@@ -867,11 +869,11 @@ other than a message or catalogue call (command, file change, MCP, web search) i
 Tests replay JSON-RPC transcripts from `crates/core/src/engine/codex/transcripts/`. The live smoke needs the owner's Codex:
 `HIGHDIVE_LIVE_CODEX=1 cargo test -p highdive-core live_model_list -- --ignored`.
 
-`agent::codex` connects it to the registry: `tool_specs()` registers the catalogue (and nothing else) as the thread's dynamic tools, `Host` implements `ToolHost` over `Tools` (schema parse, executor, verification, updated frames where needed, the 40-step limit, `done` and `ask_user`) and `ask()` sends one request with the first frame, counts the plan turn on the server's acknowledgement and returns the same `Outcome` as the key-based loop. Codex makes one call per round trip, so a batch is one call there. The end-to-end test `codex::tests` plays a scripted app-server (handshake, `thread/start`, `turn/start`, tool calls, `turn/completed`) against the fake desktop.
+`agent::host` connects it to the registry: `tool_specs()` registers the catalogue (and nothing else) as the thread's dynamic tools, `Host` implements `ToolHost` over `Tools` (schema parse, executor, verification, updated frames where needed, the 40-step limit, `done` and `ask_user`) and `ask()` sends one request with the first frame, counts the plan turn on the server's acknowledgement and returns the same `Outcome` as the key-based loop. Codex makes one call per round trip, so a batch is one call there. The end-to-end test `host::tests` plays a scripted app-server (handshake, `thread/start`, `turn/start`, tool calls, `turn/completed`) against the fake desktop.
 
 The config example describes the current daemon. Its `codex` string grants no authorization to share anything.
-Both engine families enforce independent Highdive consent. The default
-engine is the user's Codex through its app-server with shell, MCP and file-write disabled. See [provider retention](PRIVACY.md).
+No provider is chosen by default. The Codex
+route uses the user's app-server with shell, MCP and file-write disabled. See [provider retention](PRIVACY.md).
 
 All tools and reflexes must use one policy before desktop input or direct system calls. Release benchmarks must inject paced audio into that same path and verify effects. Recorded finals and simulated wheel events cover isolated regression checks only.
 

@@ -12,9 +12,9 @@ Translate requests into bounded, verifiable actions with a fixed tool catalogue.
 
 ### Engine, consent and data
 
-- **Codex:** drive the user's installed, signed-in app-server after consent. Codex manages its credentials; register Highdive's catalogue rather than native shell, web, MCP or file-write tools. Reuse the restricted thread only while valid. Standalone Sign in with ChatGPT is a different route, not implemented; it needs a client ID, per-host identity and independent authorization.
+- **Codex:** drive the user's installed, signed-in app-server when the user chooses it. Codex manages its credentials; register Highdive's catalogue rather than native shell, web, MCP or file-write tools. Reuse the restricted thread only while valid. Standalone Sign in with ChatGPT is a different route, not implemented; it needs a client ID, per-host identity and independent authorization.
 - **Key-based:** OpenAI API, Claude, Gemini and OpenAI-compatible endpoints use the selected provider, model, key and destination. No silent fallback. Mock request/response fixtures cover streaming, usage and filtered provider payload shapes. Their success does not imply live credentials or provider retention guarantees. See [provider disclosures](../../../docs/PRIVACY.md).
-- **Turn-based sharing:** don't submit a partial utterance or local reflex. Start a remote round only for a final, consented request; recheck current permission. The design requires the provider's retention terms before enabling it, an indicator throughout remote work, focused-window filtering for frames/crops/text/metadata and a fail-closed stop when sharing is withdrawn. The fixtures prove parts, not the whole lifecycle; see [tasks 1.4 and 1.4a](tasks.md).
+- **Turn-based sharing:** don't submit a partial utterance or local reflex. Start a remote round only for a final request to the chosen provider; recheck that the provider, model and endpoint are unchanged. The design requires an indicator throughout remote work, focused-window filtering for frames/crops/text/metadata and a fail-closed stop when the provider changes. The fixtures prove parts, not the whole lifecycle; see [tasks 1.4 and 1.4a](tasks.md).
 - **After beta:** OpenAI Realtime and Gemini Live require separate audio consent, a visible indicator from first transmission, fresh scope/consent on reconnect, local stop and audio billing. Turn-based streaming does not provide this mode.
 
 ### Tool contract
@@ -39,7 +39,7 @@ Translate requests into bounded, verifiable actions with a fixed tool catalogue.
 
 ### Turns, verification and limits
 
-- Parse complete calls as they arrive. For streamed engines, end a batch at eight calls with a fresh observation; Codex delivers tool callbacks individually. Cancel remaining work on a failed step or loss of target. Pause after the configured round limit (40 by default). A new request must still satisfy current consent and supervision.
+- Parse complete calls as they arrive. For streamed engines, end a batch at eight calls with a fresh observation; Codex delivers tool callbacks individually. Cancel remaining work on a failed step or loss of target. Pause after the configured round limit (40 by default). A new request must still go to the current provider under supervision.
 - Verify observable results, not just a backend's return value. Check eligible single-line typing by accessibility value or cropped OCR. If only a visual change is available, report that limitation rather than claiming an exact string. Cosmetic animation and unreadable/protected fields are different cases.
 - `wait_for_change` defaults to 1.5 s and caps at 3 s. Applying change suppression and previous-frame timing to *all* model frames/results is an outstanding requirement, not a property of every screenshot today.
 - The Faster default maps to low Codex effort; Smarter raises the effort. Key-based engines use the explicitly chosen model, not speed tiers. The English 30-task fake-engine harness tests pass/fail reporting; a live comparison is required before calling any model the measured default.

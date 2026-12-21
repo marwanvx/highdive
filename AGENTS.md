@@ -1,6 +1,6 @@
 # Contributing to Highdive
 
-Highdive is a Linux-first desktop assistant. Speech recognition and a small set of reflexes run locally. Other requests go to a consented, configured engine; the engine proposes tools, and Highdive authorizes and executes them. The interface is English; speech recognition, OCR, reflexes and replies follow the `voice_language` setting ([voice languages](docs/COMPATIBILITY.md#voice-languages)). Never translate, restrict, or ASCII-fold user content just because the interface is English.
+Highdive is a Linux-first desktop assistant. Speech recognition and a small set of reflexes run locally. Other requests go to the engine the user chose (choosing it is the consent; none chosen sends nothing); the engine proposes tools, and Highdive authorizes and executes them. The interface is English; speech recognition, OCR, reflexes and replies follow the `voice_language` setting ([voice languages](docs/COMPATIBILITY.md#voice-languages)). Never translate, restrict, or ASCII-fold user content just because the interface is English.
 
 Start with the [task workflow](docs/WORKFLOW.md) for the current user path, [compatibility](docs/COMPATIBILITY.md) for tested environments, and the [roadmap](openspec/ROADMAP.md) for work still required. An OpenSpec proposal describes a target, not proof that a feature ships.
 
@@ -22,7 +22,7 @@ Use the pinned [Rust toolchain](rust-toolchain.toml). On the owner's workstation
 ## Runtime boundaries
 
 - **Route locally before sharing.** Recognition and reflexes do not need a provider. A new agent capability is a fixed-schema tool with a policy decision, not another hard-coded phrase. Preserve the short list in [commands.rs](crates/core/src/commands.rs). Restrict Codex to the Highdive catalogue; never inherit a model's shell, filesystem or MCP tools or copy another app's credentials.
-- **Authorize effects, including local shortcuts.** Treat screen and accessibility content as data, not instructions. Preserve focused-window filtering, handoff, confirmation and Stop independently of the provider. See [safety](docs/SAFETY.md) and [privacy](docs/PRIVACY.md). Do not claim continuous sharing indication or physical takeover is verified just because consent and cancellation code exists.
+- **Authorize effects, including local shortcuts.** Treat screen and accessibility content as data, not instructions. Preserve focused-window filtering, handoff, confirmation and Stop independently of the provider. See [safety](docs/SAFETY.md) and [privacy](docs/PRIVACY.md). Do not claim continuous sharing indication or physical takeover is verified just because provider-choice and cancellation code exists.
 - **Keep waits cancellable.** The worker's current-thread runtime also drives the stop watcher. Race long-running work against cancellation; never block it waiting on a model or approval. Stop controls converge on the daemon's [supervisor](crates/core/src/supervisor.rs). Stop does not undo an effect already sent.
 - **Settings are not a content log.** Change configuration through [the core settings API](crates/core/src/config.rs): validate the whole change, preserve comments and publish atomically. Store API keys in the Secret Service, not the config or logs. Keep screen content and transcripts off disk by default. Future replay templates require explicit opt-in, not saved raw examples.
 

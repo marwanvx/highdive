@@ -318,7 +318,7 @@ async fn a_round_that_fails_is_still_billed_and_one_that_never_finished_is_bille
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn plan_turns_are_counted_never_priced_and_unpriced_models_are_refused() {
+async fn plan_turns_are_counted_never_priced() {
     let engine = Rounds::new(vec![moves(1), done()]);
     let (tools, _) = setup().await;
     let spend = Spend::new(Meter::open(None, 0, 0).unwrap());
@@ -329,25 +329,6 @@ async fn plan_turns_are_counted_never_priced_and_unpriced_models_are_refused() {
     ));
     let day = spend.today();
     assert_eq!((day.plan_turns, day.nano_usd, day.paid_requests), (2, 0, 0));
-
-    let mut engine = Rounds::new(vec![done()]);
-    engine.paid = Some((
-        Billing::Paid {
-            provider: "openai".into(),
-            model: "some-compatible-model".into(),
-        },
-        Tokens::default(),
-    ));
-    let seen = engine.seen.clone();
-    let (tools, _) = setup().await;
-    let spend = Spend::new(Meter::open(None, 10_000, 0).unwrap());
-    let outcome = Agent::new(engine, tools)
-        .with_spend(spend)
-        .run("go")
-        .await
-        .unwrap();
-    assert!(matches!(outcome, Outcome::Refused(m) if m.contains("No price")));
-    assert!(seen.lock().unwrap().is_empty());
 }
 
 #[tokio::test]

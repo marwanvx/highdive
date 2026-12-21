@@ -32,21 +32,38 @@ pub(crate) fn path() -> Result<PathBuf> {
 }
 
 /// Fetch and unpack the wheel for this machine. Returns the library path.
-pub fn download(progress: impl FnMut(&str)) -> Result<PathBuf> {
+pub fn download(progress: &mut models::Progress) -> Result<PathBuf> {
     download_for(env::consts::ARCH, progress)
 }
 
-fn download_for(arch: &str, mut progress: impl FnMut(&str)) -> Result<PathBuf> {
+pub fn installed() -> bool {
+    path().is_ok_and(|p| p.is_file())
+}
+
+/// The bytes of the download for this CPU; 0 when there is none.
+pub fn size() -> u64 {
+    platform(env::consts::ARCH)
+        .and_then(|tag| models::wheel(tag).ok())
+        .map_or(0, |w| w.size)
+}
+
+fn download_for(arch: &str, progress: &mut models::Progress) -> Result<PathBuf> {
     let tag = platform(arch).ok_or_else(|| {
         format!("Moonshine publishes Linux libraries for x86_64 and aarch64 only, not {arch}")
     })?;
     let wheel = models::wheel(tag)?;
     let dir = root()?;
     let file = dir.join(wheel.name);
-    if !models::verified(&file, wheel.sha256, wheel.size) {
-        progress(wheel.name);
-        models::fetch(wheel.url, &file, wheel.sha256, wheel.size)?;
-    }
+    models::fetch_all(
+        vec![models::Item {
+            name: wheel.name.into(),
+            url: wheel.url.into(),
+            dest: file.clone(),
+            sha256: wheel.sha256,
+            size: wheel.size,
+        }],
+        progress,
+    )?;
     unpack(&file, &dir)?;
     // The wheel is only the way in; the library is what runs.
     let _ = fs::remove_file(&file);
@@ -245,7 +262,9 @@ mod tests {
             );
             assert!(w.size > 1_000_000 && w.sha256.len() == 64);
         }
-        let err = download_for("riscv64", |_| {}).unwrap_err().to_string();
+        let err = download_for("riscv64", &mut |_, _, _| {})
+            .unwrap_err()
+            .to_string();
         assert!(err.contains("riscv64") && err.contains("aarch64"), "{err}");
     }
 }

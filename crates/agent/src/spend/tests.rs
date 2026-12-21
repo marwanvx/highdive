@@ -41,7 +41,8 @@ fn requests_stop_at_the_cap_and_the_next_day_starts_empty() {
         refused,
         Refusal::CapReached {
             spent: 300_000_000,
-            cap_cents: 25
+            cap_cents: 25,
+            estimate: false,
         }
     );
     let text = refused.to_string();
@@ -67,14 +68,30 @@ fn a_cap_of_zero_allows_no_paid_request_but_the_plan_still_counts() {
 }
 
 #[test]
-fn a_model_without_a_price_is_refused_even_under_the_cap() {
-    let mut m = Meter::open(None, 10_000, 1).unwrap();
+fn a_model_without_a_price_is_metered_at_the_providers_highest_and_the_cap_stops_it() {
+    let mut m = Meter::open(None, 800, 1).unwrap();
     let unknown = Billing::Paid {
         provider: "openai".into(),
-        model: "my-local-llama".into(),
+        model: "my-new-model".into(),
     };
-    assert!(matches!(m.admit(&unknown, 1), Err(Refusal::NoPrice { .. })));
-    assert!(m.record(&unknown, million_in(), 1).is_err());
+    m.admit(&unknown, 1).unwrap();
+    m.record(&unknown, million_in(), 1).unwrap();
+    // gpt-6.3-astra, the dearest OpenAI row: $8 per million input tokens.
+    assert_eq!(m.today().nano_usd, 8_000_000_000);
+    let refused = m.admit(&unknown, 1).unwrap_err();
+    assert!(matches!(
+        refused,
+        Refusal::CapReached { estimate: true, .. }
+    ));
+    assert!(
+        refused.to_string().contains("an estimated $8.00 of $8.00"),
+        "{refused}"
+    );
+    let nobody = Billing::Paid {
+        provider: "nobody".into(),
+        model: "x".into(),
+    };
+    assert!(matches!(m.admit(&nobody, 1), Err(Refusal::NoPrice { .. })));
 }
 
 #[test]

@@ -248,10 +248,7 @@ fn session(exe: &Path, task: &AppTask, engine: &str) -> Value {
         let codex = codex_home().and_then(|home| {
             let path =
                 on_path("codex").map(|p| format!("codex_path = {:?}\n", p.display().to_string()));
-            let config = format!(
-                "engine = \"codex\"\ncodex_consent = true\n{}",
-                path.unwrap_or_default()
-            );
+            let config = format!("engine = \"codex\"\n{}", path.unwrap_or_default());
             fs::write(
                 base.path().join("home/.config/highdive/config.toml"),
                 config,
