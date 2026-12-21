@@ -113,8 +113,11 @@ impl<E: Engine, D: Desktop> Agent<E, D> {
 
     /// The daemon has already admitted this request. A stop during startup must survive.
     pub(crate) async fn run_admitted(&mut self, request: impl Into<String>) -> io::Result<Outcome> {
-        self.tools.begin_request(self.rounds);
-        let mut input = Input::Request(request.into());
+        let mut request = request.into();
+        if let Some(note) = self.tools.begin_request(self.rounds) {
+            request = format!("{request}\n{note}");
+        }
+        let mut input = Input::Request(request);
         // Reserve a metered final response after the last action.
         for round in 0..=self.rounds {
             if let Some(end) = interruption(self.tools.supervisor().state()) {

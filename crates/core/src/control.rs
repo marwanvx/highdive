@@ -152,7 +152,6 @@ impl Trace {
                     "open_app",
                     "open_url",
                     "open_file",
-                    "create_document",
                     "open_folder",
                     "list_windows",
                     "focus_window",

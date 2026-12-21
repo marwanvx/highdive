@@ -46,14 +46,6 @@ pub trait SceneSource: Send + Sync + 'static {
         async { Ok(None) }
     }
     fn scene(&self) -> impl Future<Output = io::Result<Scene>> + Send;
-    /// Can a new request be distinguished from an already open chooser?
-    fn chooser_ready(&self, _parent: u64) -> impl Future<Output = bool> + Send {
-        async { false }
-    }
-    /// Native proof that the focused modal is the specified window's file chooser.
-    fn owns_chooser(&self, _parent: u64, _dialog: u64) -> impl Future<Output = bool> + Send {
-        async { false }
-    }
     fn focused_id(&self) -> impl Future<Output = io::Result<u64>> + Send;
     /// Like `scene`, plus the masks a model frame needs. The default has none to add.
     fn protected(&self) -> impl Future<Output = io::Result<Scene>> + Send {
@@ -220,7 +212,8 @@ impl<S: SceneSource> PortalDesktop<S> {
 /// GNOME: windows from the Shell extension over the one monitor stream.
 pub struct Gnome {
     shell: Shell,
-    qt: Option<crate::serve::Link>,
+    /// An old bridge cannot hide the native pointer, so the agent cursor is not drawn at all.
+    legacy_cursor: bool,
     _takeover: Option<AbortOnDrop>,
     transform: Transform,
     /// The accessibility bus; none when it cannot be reached.
@@ -292,22 +285,14 @@ impl SceneSource for Gnome {
             (screen.x, screen.y, screen.width, screen.height),
         )
         .map_err(io::Error::other)?;
-        if let Some(link) = &self.qt
-            && matches!(shapes.as_slice(), [Shape::Pointer { .. }])
-        {
-            link.event(highdive_core::task::TaskEvent::Annotate { shapes, seconds });
+        // A second cursor beside the visible native one would mislead the user.
+        if self.legacy_cursor && matches!(shapes.as_slice(), [Shape::Pointer { .. }]) {
             return Ok(());
         }
         self.shell.annotate(&shapes, seconds).await
     }
 
     async fn clear_annotations(&self) -> io::Result<()> {
-        if let Some(link) = &self.qt {
-            link.event(highdive_core::task::TaskEvent::Annotate {
-                shapes: vec![],
-                seconds: 0,
-            });
-        }
         // Cleanup must not keep a stopped task waiting on an unresponsive Shell.
         tokio::time::timeout(Duration::from_millis(150), self.shell.clear_annotations())
             .await
@@ -316,14 +301,6 @@ impl SceneSource for Gnome {
 
     async fn toplevels(&self) -> io::Result<Vec<Toplevel>> {
         self.shell.toplevels().await
-    }
-
-    async fn chooser_ready(&self, parent: u64) -> bool {
-        self.shell.chooser_ready(parent).await
-    }
-
-    async fn owns_chooser(&self, parent: u64, dialog: u64) -> bool {
-        self.shell.owns_chooser(parent, dialog).await
     }
 
     async fn focused_id(&self) -> io::Result<u64> {
@@ -381,12 +358,19 @@ impl PortalDesktop<Gnome> {
             screen,
             Gnome {
                 _takeover: if shell.has_agent_cursor() {
-                    Some(AbortOnDrop(shell.watch_pointer(link.supervisor.clone()).await?))
-                } else {None},
-                qt: (!shell.has_agent_cursor()).then(|| {
-                    eprintln!("highdive: legacy GNOME bridge. Showing CUACursor on XWayland. Native pointer suppression requires extension 6.");
-                    link
-                }),
+                    Some(AbortOnDrop(
+                        shell.watch_pointer(link.supervisor.clone()).await?,
+                    ))
+                } else {
+                    None
+                },
+                legacy_cursor: !shell.has_agent_cursor()
+                    && {
+                        eprintln!(
+                            "highdive: the active GNOME bridge cannot hide the normal pointer, so the agent cursor is off and the normal pointer shows agent moves. Sign out and back in to load extension 6."
+                        );
+                        true
+                    },
                 shell,
                 transform,
                 bus: Reconnecting(Mutex::new(None)),
@@ -653,14 +637,6 @@ impl<S: SceneSource> Desktop for PortalDesktop<S> {
 
     fn set_focus_handoff(&mut self, active: bool) {
         self.focus_handoff = active;
-    }
-
-    async fn chooser_ready(&mut self, parent: u64) -> bool {
-        self.scenes.chooser_ready(parent).await
-    }
-
-    async fn owns_chooser(&mut self, parent: u64, dialog: u64) -> bool {
-        self.scenes.owns_chooser(parent, dialog).await
     }
 
     async fn focused_window(&mut self) -> Option<u64> {

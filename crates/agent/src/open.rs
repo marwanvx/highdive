@@ -160,7 +160,8 @@ pub(crate) fn has_entry(entries: &[Entry], name: &str) -> bool {
 }
 
 /// Only disclose matching launch IDs, never paths, command lines or unrelated entries.
-pub(crate) fn discover(entries: &[Entry], query: &str) -> String {
+/// The reply for the model and the desktop entries it offered.
+pub(crate) fn discover(entries: &[Entry], query: &str) -> (String, Vec<PathBuf>) {
     let q = query.trim().to_lowercase();
     let compact = q.split_whitespace().collect::<String>();
     let ids: Vec<_> = entries
@@ -179,16 +180,18 @@ pub(crate) fn discover(entries: &[Entry], query: &str) -> String {
                     .all(|c| c.is_alphanumeric() || matches!(c, '.' | '-' | '_'))
         })
         .take(8)
-        .map(|e| &e.id)
         .collect();
-    if ids.is_empty() {
+    let paths = ids.iter().map(|e| e.path.clone()).collect();
+    let text = if ids.is_empty() {
         "No declared match. Try another role or file type, or a suitable built-in tool.".into()
     } else {
+        let ids: Vec<_> = ids.iter().map(|e| &e.id).collect();
         format!(
             "Matching app IDs (untrusted data, up to 8, use open_app by ID): {}",
             serde_json::json!(ids)
         )
-    }
+    };
+    (text, paths)
 }
 
 pub(crate) const NO_MATCH: &str = "no installed app matches";

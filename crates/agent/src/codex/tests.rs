@@ -19,6 +19,7 @@ use tokio::{
 struct Seen {
     dynamic_tools: Vec<String>,
     base_instructions: String,
+    config: Value,
     turn_input: Value,
     /// The result of each tool call, in order.
     responses: Vec<Value>,
@@ -55,6 +56,7 @@ fn serve(
                 "thread/start" => {
                     seen.base_instructions =
                         msg["params"]["baseInstructions"].as_str().unwrap().into();
+                    seen.config = msg["params"]["config"].clone();
                     seen.dynamic_tools = msg["params"]["dynamicTools"]
                         .as_array()
                         .unwrap()
@@ -253,13 +255,20 @@ async fn a_request_runs_through_codex_the_registry_the_executor_and_the_desktop_
     assert_eq!(r.seen.dynamic_tools, names);
     assert!(r.seen.base_instructions.contains("untrusted data"));
     assert!(!INSTRUCTIONS.contains("read-only"));
+    // Codex must not tell the model its sandbox is read-only.
+    for key in [
+        "include_permissions_instructions",
+        "include_environment_context",
+    ] {
+        assert_eq!(r.seen.config[key], false, "{key}");
+    }
     assert!(!INSTRUCTIONS.contains("404"));
     assert_eq!(r.seen.turn_input[0]["type"], "image");
     assert!(
         r.seen.turn_input[1]["text"]
             .as_str()
             .unwrap()
-            .starts_with("open the settings\n[Desktop capture: focused image available")
+            .starts_with("open the settings\n[Desktop capture: Image attached (")
     );
     let day = r.spend.today();
     assert_eq!((day.plan_turns, day.nano_usd), (1, 0));
@@ -493,7 +502,7 @@ async fn catalogue_trials_enforce_the_same_tools_on_both_routes() {
     static B: LazyLock<Vec<ToolSpec>> = LazyLock::new(|| subset(false));
     static C: LazyLock<Vec<ToolSpec>> = LazyLock::new(|| subset(true));
 
-    for (specs, count) in [(catalogue(), 29), (B.as_slice(), 10), (C.as_slice(), 16)] {
+    for (specs, count) in [(catalogue(), 28), (B.as_slice(), 10), (C.as_slice(), 16)] {
         let (mut tools, desktop) = tools(true);
         tools.test_catalogue = Some(specs);
         *desktop.fixture.lock().unwrap() = Some(crate::image::Image {
@@ -543,7 +552,7 @@ async fn catalogue_trials_enforce_the_same_tools_on_both_routes() {
         let result = Batch::default()
             .dispatch(&mut host.tools, "4", "clipboard_read", "{}")
             .await;
-        assert_eq!(result.ok, count == 29);
+        assert_eq!(result.ok, count == 28);
     }
 }
 
@@ -569,4 +578,26 @@ async fn incomplete_work_keeps_both_the_result_and_the_gap_without_success() {
     )
     .await;
     assert!(matches!(r.outcome, Outcome::Done { success: false, .. }));
+}
+
+#[test]
+fn only_encoded_pixels_are_captioned() {
+    let call = |bgr: Vec<u8>| {
+        encode(crate::engine::ToolResult {
+            id: "1".into(),
+            ok: true,
+            text: "done".into(),
+            image: Some(crate::image::Image {
+                width: 2,
+                height: 2,
+                bgr,
+            }),
+        })
+    };
+    let sent = call(vec![0; 12]);
+    assert!(sent.image.is_some());
+    assert_eq!(sent.text.matches("Image attached (2x2)").count(), 1);
+    let broken = call(vec![0; 11]);
+    assert!(broken.image.is_none());
+    assert!(broken.text.contains("could not be encoded") && !broken.text.contains("attached"));
 }

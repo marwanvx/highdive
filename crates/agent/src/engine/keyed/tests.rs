@@ -422,7 +422,9 @@ fn provider_specific_requests_follow_the_vendor_formats() {
     assert_eq!(b[1]["model"], "local-model");
     assert_eq!(msgs[2]["tool_calls"][0]["function"]["arguments"], MOVE);
     assert_eq!(msgs[3]["role"], "tool");
-    assert_eq!(msgs[5]["content"][1]["type"], "image_url");
+    // The pixels travel alone; their caption is in the matching tool message.
+    assert_eq!(msgs[5]["content"][0]["type"], "image_url");
+    assert_eq!(b[1].to_string().matches("Image attached (").count(), 1);
 }
 
 #[tokio::test]
@@ -473,13 +475,10 @@ async fn through_the_agent_the_first_action_starts_before_the_second_call_arrive
             "{}: the move ran once",
             p.engine
         );
-        // The second round carries the fresh frame the loop attached to the last result.
-        assert_eq!(
-            http.bodies()[1].to_string().matches(png_marker()).count(),
-            1,
-            "{}",
-            p.engine
-        );
+        // The second round carries the fresh frame the loop attached to the last result, captioned once.
+        let second = http.bodies()[1].to_string();
+        assert_eq!(second.matches(png_marker()).count(), 1, "{}", p.engine);
+        assert_eq!(second.matches("attached (").count(), 1, "{}", p.engine);
     }
 }
 
@@ -941,7 +940,11 @@ async fn nothing_leaves_before_a_request_is_sent_and_then_only_the_allowed_field
         let text = first.to_string();
         // The model has not asked to see anything yet: no frame, and none of the local state.
         assert!(!text.contains(png_marker()), "{}", p.engine);
-        assert!(text.contains("no initial image"), "{}", p.engine);
+        assert!(
+            text.contains("[Desktop capture: none attached"),
+            "{}",
+            p.engine
+        );
         assert!(!text.contains("read-only"), "{}", p.engine);
         for local in ["hunter2", "text on the screen"] {
             assert!(!text.contains(local), "{} leaked {local}", p.engine);
@@ -1201,10 +1204,44 @@ fn compatible_initial_image_is_only_advertised_on_a_request_with_pixels() {
         images(&body, &mut found);
         assert_eq!(found.len(), usize::from(attached));
         assert_eq!(
-            body.to_string().contains("Current focused window ("),
+            body.to_string()
+                .contains("[Desktop capture: Image attached ("),
             attached
         );
         assert!(!body.to_string().contains("read-only"));
+    }
+}
+
+#[tokio::test]
+async fn an_image_caption_lives_only_as_long_as_its_pixels() {
+    for p in providers() {
+        let http = Replay::new([p.rounds[0].into(), p.rounds[1].into(), p.rounds[1].into()]);
+        let mut engine = keyed(&p, http.clone());
+        stream(&mut engine, Input::Request("test".into()))
+            .await
+            .unwrap();
+        let results = vec![result(p.ids[0], None), result(p.ids[1], Some(frame(10)))];
+        stream(&mut engine, Input::Results(results)).await.unwrap();
+        stream(&mut engine, Input::Request("next".into()))
+            .await
+            .unwrap();
+        let bodies: Vec<String> = http.bodies().iter().map(Value::to_string).collect();
+        assert_eq!(bodies.len(), 3, "{}", p.engine);
+        assert!(
+            bodies[0].contains("[Desktop capture: none attached"),
+            "{}",
+            p.engine
+        );
+        assert_eq!(bodies[1].matches(png_marker()).count(), 1, "{}", p.engine);
+        assert_eq!(
+            bodies[1].matches("Image attached (2x2)").count(),
+            1,
+            "{}",
+            p.engine
+        );
+        // The next request drops the old picture and with it every claim that it is attached.
+        assert!(!bodies[2].contains(png_marker()), "{}", p.engine);
+        assert!(!bodies[2].contains("Image attached"), "{}", p.engine);
     }
 }
 

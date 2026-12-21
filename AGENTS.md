@@ -17,7 +17,7 @@ Start with the [task workflow](docs/WORKFLOW.md) for the current user path, [com
 
 The [CI workflow](.github/workflows/ci.yml) is authoritative for packages, flags and job coverage. Ubuntu runs the Rust and script checks; Windows builds the workspace. The X11 job adds isolated desktop, bar and fake-engine tests. The Sandy Bridge job exercises a release-mode CLI plus native English OCR and speech-file transcription under QEMU, **not** a signed AppImage, real microphone or the whole desktop product. On a docs-only PR, the workflow can skip the product checks: do not call the skipped tests a pass.
 
-Use the pinned [Rust toolchain](rust-toolchain.toml). Do not require AVX2 or compile portable releases with `target-cpu=native`. On the owner’s workstation, leave one physical core free during development builds. Keep machine-specific CPU choices out of the portable launcher. Document new dependencies, the reason for them and alternatives in [architecture](docs/ARCHITECTURE.md). Keep commits scoped to one task and use Conventional Commits without AI attribution.
+Use the pinned [Rust toolchain](rust-toolchain.toml). On the owner's workstation the snap `cargo` wrapper fails inside `dbus-run-session` ("cannot track application process"); put `~/.rustup/toolchains/<pinned>/bin` first on `PATH` for test runs. Give each `xvfb-run` suite its own free display number; reusing one right after the previous suite can fail with "Xvfb failed to start". Do not require AVX2 or compile portable releases with `target-cpu=native`. On the owner’s workstation, leave one physical core free during development builds. Keep machine-specific CPU choices out of the portable launcher. Document new dependencies, the reason for them and alternatives in [architecture](docs/ARCHITECTURE.md). Keep commits scoped to one task and use Conventional Commits without AI attribution.
 
 ## Runtime boundaries
 
@@ -39,6 +39,10 @@ Use the pinned [Rust toolchain](rust-toolchain.toml). Do not require AVX2 or com
 3. For Wayland portal negotiation, use a fake portal in automated tests. Normal startup restores the saved pointer, keyboard and screen grant; explicit `highdive setup screen` can request a new one if it was revoked or incomplete. The compositor controls its prompts. Never open a live portal test from a temporary XDG home; live checks require an authorized session, the real token store and `HIGHDIVE_LIVE_PORTAL=1`.
 4. Verify the effect, not just the tool reply. For scroll, click, typing and capture changes, use disposable windows: Chrome and Electron on native Wayland and XWayland, Firefox, GTK4, Qt, a terminal and LibreOffice. Record actual read-back, desktop, backend and gaps. Treat Xvfb, a fake adapter, a real compositor and the full app/GPU matrix as different kinds of evidence.
 5. Keep geometry, overlays and typing on the correct backend: use the Shell extension for GNOME window geometry, [keymap.rs](crates/desktop/src/keymap.rs) for layout-aware text and shortcuts, and never send sensitive input through the clipboard. Mask overlays present when the frame was captured; a newly drawn target marker must not itself invalidate that frame. Test failure as well as success.
+
+## No special cases
+
+Highdive operates any app through the generic tools. Do not add task-, app- or dialog-specific behavior: no tool, state machine, executor branch or prompt line that helps one app, file type or dialog and not others. A change is judged by the multi-app suite pass rate, not by one app working. Safety checks stay at the level of the action (approvals, handback, focus and fresh-frame checks), never at the level of a kind of window.
 
 ## Planning and review
 

@@ -23,6 +23,8 @@ CALLS = [
     ("done", {"success": True, "summary": "Follow-up complete."}),
     ("click", {"at": {"x": 99999, "y": 450}}),
     ("done", {"success": True, "summary": "Incorrect success claim."}),
+    # The first unsupported claim gets one correction; repeating it ends the task unsuccessfully.
+    ("done", {"success": True, "summary": "Repeated incorrect claim."}),
 ]
 images = []
 stalled = threading.Event()
@@ -132,7 +134,7 @@ def exercise(binary, env):
                 client.kill()
                 client.wait()
     assert len(clicks) == 1 and release.is_set()
-    assert len(images) == 10 and images[2] and images[4]
+    assert len(images) == 11 and images[2] and images[4]
     assert not images[1] and not images[6]
     print("PASS — one activation, fresh pictures, clean follow-up, false success blocked, stop")
     root.destroy()
