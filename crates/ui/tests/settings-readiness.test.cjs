@@ -155,3 +155,47 @@ test("speech key results never settle an agent request or refresh its model list
     assert.equal(voice.activeKeyRequest, "")
     assert.equal(page.activeKeyRequest, "key-1")
 })
+
+test("the language page says what each language has and the command for what is missing", () => {
+    const voice = source("VoiceSettings")
+    // qsTr strings with a chainable arg(), as Qt gives them.
+    const qs = text => Object.assign(new String(text), { arg: value => qs(text.replace(/%\d/, value)) })
+    const row = {
+        code: "es", name: "Spanish", native: "Español", flux: false, reflexes: true,
+        sizes: [{ size: "tiny", installed: true }, { size: "small", installed: false }],
+        voice: { published: true, installed: false }, ocr: { id: "spa", pinned: true, installed: false },
+    }
+    const describe = (r, model = "tiny") =>
+        evaluate(voice, "function describeLanguage(row, model)", { row: r, model, qsTr: qs }).map(String)
+    const lines = describe(row)
+    assert.match(lines[0], /Moonshine tiny installed/)
+    assert.equal(lines[1], "Download with: highdive setup voice download small es")
+    assert.match(lines.join("\n"), /highdive setup voice download tts es/)
+    assert.match(lines.join("\n"), /highdive setup ocr download es/)
+    assert.match(lines.join("\n"), /work in Spanish and in English/)
+    // A language Moonshine does not publish says so, and so does a missing voice and missing reflexes.
+    const korean = { ...row, code: "ko", name: "Korean", sizes: [], reflexes: false, voice: { published: false, installed: false }, ocr: { id: "kor", pinned: false, installed: false } }
+    const text = describe(korean).join("\n")
+    assert.match(text, /Moonshine publishes no model for Korean/)
+    assert.match(text, /no local voice exists for Korean, so replies stay on screen/)
+    assert.match(text, /English only for this language/)
+    // Cloud speech is English only, whatever the language.
+    assert.match(describe(korean, "deepgram-flux")[0], /English only/)
+    assert.match(describe({ ...row, code: "en", flux: true }, "deepgram-flux")[0], /hears English\./)
+})
+
+test("automatic language says where it comes from and why English was used instead", () => {
+    const voice = source("VoiceSettings")
+    const qs = text => Object.assign(new String(text), { arg: value => qs(text.replace(/%\d/, value)) })
+    const languages = [{ code: "ko", name: "Korean" }, { code: "en", name: "English", sizes: [], voice: {}, ocr: {}, flux: true }]
+    const notes = (info, language) => {
+        const context = { cfg: { voice_language: language, voice_model: "tiny" }, qsTr: qs, languageInfo: { languages, ...info } }
+        context.languageName = code => languages.find(l => l.code === code)?.name ?? code
+        context.describeLanguage = () => []
+        return evaluate(voice, "function languageNotes()", context).map(String)
+    }
+    assert.deepEqual(notes({ language: "en", unserved: "ko" }, ""), ["Automatic: your system language (Korean) has no local speech model, so English is used."])
+    assert.deepEqual(notes({ language: "en", unserved: null }, ""), ["Automatic: English, from your system language."])
+    // A chosen language needs no explanation of where it came from.
+    assert.deepEqual(notes({ language: "en", unserved: null }, "en"), [])
+})

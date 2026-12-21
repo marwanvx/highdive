@@ -16,7 +16,7 @@ An authorized request that exactly matches a reflex SHALL execute without a remo
 - **THEN** the focused window scrolls down and no model request is made
 
 ### Requirement: Fixed reflex list
-The reflex set SHALL be limited to stop, cancel, pause and optionally scroll up/down, volume up/down/mute and play/pause, using complete English commands.
+The reflex set SHALL be limited to stop, cancel, pause and optionally scroll up/down, volume up/down/mute and play/pause, using complete commands in English and in the voice language.
 
 #### Scenario: Volume up
 - **WHEN** the final transcript is "turn the volume up" and volume reflexes are enabled

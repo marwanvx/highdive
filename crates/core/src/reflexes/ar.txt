@@ -1,0 +1,70 @@
+# Reflex phrases for Arabic, one `kind: phrase` per line. A phrase is the whole utterance, already normalized
+# (lowercase, letters and digits only; see commands::normalize). English is always active as well.
+# Written without a native-speaker review: corrections are welcome. Add only phrases that are unmistakable on their own:
+# a partial transcript that equals a phrase halts the task, so a word that starts ordinary sentences does not belong here.
+stop: توقف
+stop: قف
+stop: كفي
+stop: كفاية
+stop: اوقف
+stop: وقف
+stop: توقف من فضلك
+stop: من فضلك توقف
+cancel: الغاء
+cancel: الغ
+cancel: الغي
+cancel: انس الموضوع
+cancel: انسي
+cancel: انسي ذلك
+cancel: لا يهم
+cancel: خلاص
+pause: ايقاف مؤقت
+pause: توقف مؤقت
+pause: انتظر
+pause: استني
+pause: لحظة
+pause: لحظة من فضلك
+pause: انتظر لحظة
+pause: استني لحظة
+yes: نعم
+yes: ايوه
+yes: موافق
+yes: وافق
+yes: اسمح
+yes: اكد
+yes: نفذ
+no: لا
+no: لا شكرا
+no: ارفض
+no: رفض
+no: ليس الان
+no: مش دلوقتي
+no: لا تفعل
+scroll_down: مرر لاسفل
+scroll_down: مرر للاسفل
+scroll_down: انزل
+scroll_down: انزل لتحت
+scroll_down: اسحب لاسفل
+scroll_down: تمرير لاسفل
+scroll_up: مرر لاعلي
+scroll_up: مرر للاعلي
+scroll_up: اطلع
+scroll_up: اطلع لفوق
+scroll_up: اسحب لاعلي
+volume_up: ارفع الصوت
+volume_up: علي الصوت
+volume_up: زود الصوت
+volume_up: ارفع مستوي الصوت
+volume_down: اخفض الصوت
+volume_down: وطي الصوت
+volume_down: قلل الصوت
+volume_down: اخفض مستوي الصوت
+mute: كتم الصوت
+mute: اكتم
+mute: اكتم الصوت
+mute: صامت
+mute: الغاء كتم الصوت
+play_pause: شغل الموسيقي
+play_pause: شغل موسيقي
+play_pause: ايقاف الموسيقي مؤقتا
+play_pause: اكمل الموسيقي

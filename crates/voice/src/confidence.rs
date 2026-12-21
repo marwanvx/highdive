@@ -6,10 +6,21 @@ use std::{collections::HashMap, time::Duration};
 const MIN_SPEECH: Duration = Duration::from_millis(250);
 /// Letters per second of voiced audio. Fluent speech runs about 8 to 25.
 const RATE: std::ops::RangeInclusive<f32> = 2.0..=40.0;
+/// Characters per second for Chinese and Japanese, where one character is a syllable or a word:
+/// fluent speech runs about 4 to 10.
+const CJK_RATE: std::ops::RangeInclusive<f32> = 1.0..=16.0;
+/// Punctuation a transcript may carry besides the ASCII marks: it is not a lost decoder thread.
+const PUNCTUATION: &str = ".,!?'-“”‘’…、。！，？：；「」『』،؛؟¿¡";
+
+fn cjk(c: char) -> bool {
+    matches!(c, '\u{3040}'..='\u{30ff}' | '\u{3400}'..='\u{9fff}' | '\u{f900}'..='\u{faff}')
+}
 
 pub(crate) fn plausible(text: &str, voiced: Duration) -> bool {
     let letters = text.chars().filter(|c| !c.is_whitespace()).count();
-    if voiced < MIN_SPEECH || !RATE.contains(&(letters as f32 / voiced.as_secs_f32())) {
+    let mostly_cjk = text.chars().filter(|c| cjk(*c)).count() * 2 > letters;
+    let rate = if mostly_cjk { CJK_RATE } else { RATE };
+    if voiced < MIN_SPEECH || !rate.contains(&(letters as f32 / voiced.as_secs_f32())) {
         return false;
     }
     // Decoders loop on noise: "the the the the".
@@ -30,7 +41,7 @@ pub(crate) fn plausible(text: &str, voiced: Duration) -> bool {
     // Replacement characters and stray symbols mean the decoder lost the thread.
     let odd = text
         .chars()
-        .filter(|c| !(c.is_alphanumeric() || c.is_whitespace() || ".,!?'-".contains(*c)))
+        .filter(|c| !(c.is_alphanumeric() || c.is_whitespace() || PUNCTUATION.contains(*c)))
         .count();
     odd * 5 <= text.chars().count()
 }
@@ -48,6 +59,24 @@ mod tests {
         assert!(ok("Scroll down.", 0.7));
         assert!(ok("Search for the weather in Cairo", 2.2));
         assert!(ok("Open Café Studio", 0.9));
+    }
+
+    #[test]
+    fn other_scripts_and_their_punctuation_pass() {
+        assert!(ok("停止。", 0.7));
+        assert!(ok("音楽を再生して。", 1.4));
+        assert!(ok("请打开设置，然后向下滚动。", 3.0));
+        assert!(ok("¿Puedes abrir el navegador?", 1.8));
+        assert!(ok("افتح الإعدادات من فضلك.", 2.0));
+        assert!(ok("Откройте настройки.", 1.5));
+        assert!(
+            !ok(
+                "音楽を再生して。音楽を再生して。音楽を再生して。音楽を再生して。",
+                0.8
+            ),
+            "far too fast"
+        );
+        assert!(!ok("停止", 6.0), "far too slow");
     }
 
     #[test]

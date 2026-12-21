@@ -1,4 +1,5 @@
 import QtQuick
+import Highdive
 
 // Voice: activation, speech providers, spoken replies and the push-to-talk key.
 Column {
@@ -17,6 +18,69 @@ Column {
             controller.apply({ voice_model: model, deepgram_consent: "false", voice_activation: "push-to-talk" })
         else
             controller.apply({ voice_model: model, deepgram_consent: "false" })
+    }
+
+    // What the system has for each language: `highdive setup voice languages --json`.
+    property var languageInfo: ({ languages: [], language: "en", auto: true, unserved: null })
+    property int languageRequest: 0
+
+    function refreshLanguages() {
+        languageRequest += 1
+        voiceInfo.listVoiceLanguages(String(languageRequest))
+    }
+
+    function languageName(code) {
+        const row = languageInfo.languages.find(l => l.code === code)
+        return row ? row.name : code
+    }
+
+    function languageOptions() {
+        const options = [{ id: "", label: qsTr("Automatic") }]
+        for (const row of languageInfo.languages)
+            options.push({ id: row.code, label: row.native })
+        if (languageInfo.languages.length === 0 && cfg.voice_language !== "")
+            options.push({ id: cfg.voice_language, label: cfg.voice_language })
+        return options
+    }
+
+    // One short sentence per thing the language drives; commands are the setup steps that fetch files.
+    function describeLanguage(row, model) {
+        const lines = []
+        if (model === "deepgram-flux") {
+            lines.push(row.flux ? qsTr("Speech: Deepgram Flux hears English.") : qsTr("Speech: Deepgram Flux hears English only. Choose a local model for this language."))
+        } else if (row.sizes.length === 0) {
+            lines.push(qsTr("Speech: Moonshine publishes no model for %1. Whisper, with a multilingual model you supply, can recognize it.").arg(row.name))
+        } else {
+            const have = row.sizes.filter(s => s.installed).map(s => s.size)
+            const missing = row.sizes.filter(s => !s.installed).map(s => s.size)
+            lines.push(have.length > 0
+                       ? qsTr("Speech: Moonshine %1 installed.").arg(have.join(", "))
+                       : qsTr("Speech: Moonshine models are not downloaded yet."))
+            if (missing.length > 0)
+                lines.push(qsTr("Download with: highdive setup voice download %1 %2").arg(missing[0]).arg(row.code))
+        }
+        if (row.voice.installed) lines.push(qsTr("Spoken replies: a voice is installed."))
+        else if (row.voice.published) lines.push(qsTr("Spoken replies: download a voice with highdive setup voice download tts %1").arg(row.code))
+        else lines.push(qsTr("Spoken replies: no local voice exists for %1, so replies stay on screen.").arg(row.name))
+        if (row.ocr.installed) lines.push(qsTr("Reading text on screen: installed."))
+        else if (row.ocr.pinned) lines.push(qsTr("Reading text on screen: download data with highdive setup ocr download %1").arg(row.code))
+        else lines.push(qsTr("Reading text on screen: no Tesseract data is pinned for %1; install it with your system packages.").arg(row.name))
+        lines.push(row.reflexes
+                   ? qsTr("Spoken stop, cancel, yes and no work in %1 and in English.").arg(row.name)
+                   : qsTr("Spoken stop, cancel, yes and no work in English only for this language."))
+        return lines
+    }
+
+    function languageNotes() {
+        const info = languageInfo
+        const row = info.languages.find(l => l.code === info.language)
+        const notes = []
+        if (cfg.voice_language === "") {
+            notes.push(info.unserved
+                       ? qsTr("Automatic: your system language (%1) has no local speech model, so English is used.").arg(languageName(info.unserved))
+                       : qsTr("Automatic: %1, from your system language.").arg(languageName(info.language)))
+        }
+        return row ? notes.concat(describeLanguage(row, cfg.voice_model)) : notes
     }
 
     function keyRequest(action) {
@@ -39,7 +103,7 @@ Column {
     readonly property string voiceModelNote: {
         switch (cfg.voice_model) {
         case "tiny": return qsTr("Smallest and fastest local model. A good fit for quieter rooms.")
-        case "small": return qsTr("Small English model, between Tiny and Medium.")
+        case "small": return qsTr("Small model, between Tiny and Medium.")
         case "medium": return qsTr("Larger local model: hears harder speech, but takes longer.")
         case "whisper": return qsTr("Optional local whisper.cpp CLI. Requires its own model and CLI setup.")
         default: return ""
@@ -66,15 +130,58 @@ Column {
 
     Connections {
         target: root.controller
-        function onReloaded() { root.syncFields() }
+        function onReloaded() {
+            root.syncFields()
+            root.refreshLanguages()
+        }
     }
 
-    Component.onCompleted: syncFields()
+    Component.onCompleted: {
+        syncFields()
+        refreshLanguages()
+    }
+
+    Preferences {
+        id: voiceInfo
+        onVoiceLanguagesListed: function(request, report, why) {
+            if (request !== String(root.languageRequest) || report === "") return
+            root.languageInfo = JSON.parse(report)
+        }
+    }
 
     SettingsSection {
         width: parent.width
         title: qsTr("Recognition")
-        hint: qsTr("Choose how to recognize English speech. You can always type without a speech model.")
+        hint: qsTr("Choose the language you speak and how to recognize it. You can always type without a speech model.")
+
+        SettingRow {
+            width: parent.width
+            title: qsTr("Language")
+            hint: qsTr("Drives speech recognition, reading text on screen, spoken controls and the reply voice. Restart the microphone after changing it.")
+
+            Choice {
+                width: parent.width
+                value: root.cfg.voice_language
+                options: root.languageOptions()
+                onPicked: function(id) {
+                    if (id !== root.cfg.voice_language) root.controller.apply({ voice_language: id })
+                }
+            }
+
+            Repeater {
+                model: root.languageNotes()
+                delegate: Text {
+                    required property string modelData
+                    width: parent.width
+                    text: modelData
+                    color: "#8fbfe8"
+                    font.pixelSize: 13
+                    lineHeight: 1.15
+                    wrapMode: Text.WordWrap
+                    textFormat: Text.PlainText
+                }
+            }
+        }
 
         SettingRow {
             width: parent.width

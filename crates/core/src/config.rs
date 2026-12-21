@@ -19,6 +19,9 @@ pub(crate) struct Config {
     )]
     legacy_language: (),
     voice_model: String,
+    /// The language of speech recognition, OCR, reflex phrases and the reply voice: a code from
+    /// `language::languages`, or empty for the system language (English when nothing local serves it).
+    voice_language: String,
     deepgram_consent: bool,
     voice_activation: String,
     spoken_replies: bool,
@@ -104,6 +107,7 @@ impl Default for Config {
         Self {
             legacy_language: (),
             voice_model: String::new(),
+            voice_language: String::new(),
             deepgram_consent: false,
             voice_activation: "hands-free".into(),
             spoken_replies: true,
@@ -155,6 +159,13 @@ impl Config {
         ) {
             return Err(io::Error::other(
                 "choose a supported speech model in Settings → Voice",
+            ));
+        }
+        if !config.voice_language.is_empty()
+            && crate::language::find(&config.voice_language).is_none()
+        {
+            return Err(io::Error::other(
+                "voice_language must be empty (automatic) or a language listed in Settings → Voice",
             ));
         }
         if !matches!(
@@ -472,6 +483,8 @@ pub struct VoiceSettings {
     pub deepgram_consent: bool,
     pub spoken_replies: bool,
     pub model: String,
+    /// `voice_language` as saved: empty means automatic. See `VoiceSettings::language`.
+    pub language_setting: String,
     /// The push-to-talk shortcut; `None` means hands-free.
     pub talk_hotkey: Option<String>,
     /// The shortcut that opens the text box from idle.
@@ -484,9 +497,25 @@ pub fn voice_settings() -> io::Result<VoiceSettings> {
         deepgram_consent: c.deepgram_consent,
         spoken_replies: c.spoken_replies,
         model: c.voice_model,
+        language_setting: c.voice_language,
         talk_hotkey: (c.voice_activation == "push-to-talk").then_some(c.talk_hotkey),
         type_hotkey: c.type_hotkey,
     })
+}
+
+impl VoiceSettings {
+    /// The language in effect and why: the choice, the system language, or English.
+    pub fn language(&self) -> crate::language::Resolved {
+        crate::language::resolve(&self.language_setting, &self.model)
+    }
+}
+
+/// The reflex phrases for the language in effect. An unreadable config leaves English only.
+pub fn phrases() -> crate::commands::Phrases {
+    voice_settings().map_or_else(
+        |_| crate::commands::Phrases::english(),
+        |s| crate::commands::Phrases::for_language(&s.language().code),
+    )
 }
 
 fn config_home() -> io::Result<PathBuf> {
@@ -581,6 +610,21 @@ mod tests {
         );
         fs::write(home.path().join("highdive/config.toml"), "not valid toml").unwrap();
         assert!(read().is_err());
+    }
+
+    #[test]
+    fn the_voice_language_is_automatic_until_chosen_and_only_a_known_language_is_saved() {
+        let home = tempfile::tempdir().unwrap();
+        let read = || load_from(home.path()).unwrap().voice_language;
+        assert_eq!(read(), "");
+        let save =
+            |v: &str| change_settings_in(home.path(), &[("voice_language".into(), v.into())]);
+        save("es").unwrap();
+        assert_eq!(read(), "es");
+        assert!(save("klingon").is_err() && save("ES").is_err());
+        assert_eq!(read(), "es");
+        save("").unwrap();
+        assert_eq!(read(), "");
     }
 
     #[test]

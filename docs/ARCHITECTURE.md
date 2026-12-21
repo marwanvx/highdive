@@ -52,11 +52,12 @@ The table explains dependency choices. [Cargo.lock](../Cargo.lock) pins the Rust
 | tokio-tungstenite + futures-util | 0.28.0 + 0.3.34 | Stream Flux audio over TLS with Tokio deadlines and read JSON turn events via serde_json | External websocat process with separate key handling |
 | rustls | 0.23.49 | TLS for ureq with the ring provider, avoiding aws-lc-rs and its C++ build | native-tls, aws-lc-rs |
 | sha2 | 0.11.3 | Check each downloaded model file against its pinned SHA-256 | Hand-written hash |
+| flate2 | 1.1.11 (already in the lockfile through other crates) | Unpack the Moonshine library wheel, a zip file, in `setup library` | Shelling out to unzip, bsdtar or python3, which a minimal system may lack |
 | libloading | 0.9.1 | Resolve the local Moonshine C ABI on demand | Link at build time |
-| Tesseract (optional Linux executable) | 5.5.0 tested | Local English OCR via stdin, one CPU thread | ocrs; PaddleOCR adds another inference runtime and model conversion. |
-| Piper (piper-tts) | 1.9.2, CPU ONNX Runtime 1.32.0 | Local English synthesis in a cancellable child process | eSpeak NG alone |
+| Tesseract (optional Linux executable) | 5.5.0 tested | Local OCR via stdin in the voice language and English, one CPU thread | ocrs; PaddleOCR adds another inference runtime and model conversion. |
+| Piper (piper-tts) | 1.9.2, CPU ONNX Runtime 1.32.0 | Local synthesis in the voice language in a cancellable child process | eSpeak NG alone |
 | aplay (alsa-utils) | 1.2.15.2 | Stream raw mono PCM from Piper without a temporary file | PipeWire pw-play |
-| Moonshine Voice | 0.1.6 (ABI 30000) | Local streaming English transcription | whisper.cpp |
+| Moonshine Voice | 0.1.6 (ABI 30000) | Local streaming transcription in the voice language | whisper.cpp |
 | whisper.cpp (optional) | 1.8.2 | Local whisper-cli using libwhisper, in-memory WAV pipe | Moonshine streaming |
 | Qt Quick / QML | 6.10.2 locally | Render the Linux bar and its Unicode text | Slint |
 | cxx-qt | 0.10.0 | Expose Rust signals and queue updates on the GUI thread | Handwritten QObject |
@@ -147,9 +148,12 @@ the current turn. It collapses eight seconds after the reply or playback ends. D
 
 Put `piper` from `piper-tts` and `aplay` on the daemon's PATH. Run
 `highdive setup voice download tts` once. Setup resumes partial downloads and verifies
-the pinned English voice model and its config under `$XDG_CACHE_HOME/highdive/piper`
-(default `~/.cache/highdive/piper`). Amy is a 16 kHz US English voice. The voice worker checks the model
-and config before use. Missing binaries or assets leave text available. Synthesis uses
+the pinned voice model and its config for the voice language under `$XDG_CACHE_HOME/highdive/piper`
+(default `~/.cache/highdive/piper`); `highdive setup voice download tts es` names another language. One voice per
+language is pinned (English: Amy, 16 kHz; the others in `piper.sha256`) and the player takes its sample rate from the
+voice's own config. The voice worker checks the model and config before use. A reply in a script the voice
+cannot read (Arabic letters under an English voice, say) is not spoken, and Latin text under a voice of another script
+is read by the English voice if installed. A language with no Piper voice (Tagalog) stays silent: replies remain on screen. Missing binaries or assets leave text available. Synthesis uses
 stdin and a pipe to ALSA. Only explicit setup downloads assets. Use headphones for
 hands-free operation because the microphone has no echo cancellation.
 
@@ -177,8 +181,13 @@ the AT-SPI read-back, `read_text` and the window's own log. A second test drives
 
 ## Reflexes
 
-`core/src/commands.rs` defines the exact English phrases that count as reflexes: stop, cancel or pause
-(always; they go to the supervisor), scroll up or down, volume up or down, mute, and play/pause.
+`core/src/commands.rs` matches the exact phrases that count as reflexes. They are data files, one per language
+(`core/src/reflexes/<code>.txt`, `kind: phrase` lines, already normalized): English is always active and the
+voice language's own table is added to it. Stop, cancel or pause
+(always; they go to the supervisor), scroll up or down, volume up or down, mute, and play/pause, and yes or no for a prompt.
+The tables for languages other than English were written without a native-speaker review; a word that starts ordinary sentences
+does not belong in one, because a partial transcript that equals a phrase halts the task. Matching folds Arabic diacritics and alef forms.
+The physical Stop button, Escape twice, `highdive stop` and the shortcut work whatever the language.
 The whole normalized transcript must match, not just a word inside it. A bare "pause" is always the agent's pause; only a phrase that names the media ("pause the music") is the player's. Scroll, volume and media
 run in the voice process through `instant_scroll` and `instant_control` (one executor, scope of that one command),
 and volume and media call `agent::control::volume` and `media`, the functions behind the agent's own tools, so a denial sends nothing and
@@ -255,7 +264,7 @@ Stop works while the agent is planning, waiting for a model or acting, and never
 
 | Route | Path | Where |
 |---|---|---|
-| Spoken stop, cancel, pause | `commands::reflex` matches the whole normalised utterance (English; `core/src/commands.rs`) on the final and on every partial the recognizer shows, then `{"command":"stop"}`; the text never goes to an engine | `cli/src/router.rs`, `Recognizer::on_partial` |
+| Spoken stop, cancel, pause | `commands::reflex` matches the whole normalised utterance (English plus the voice language; `core/src/commands.rs`) on the final and on every partial the recognizer shows, then `{"command":"stop"}`; the text never goes to an engine | `cli/src/router.rs`, `Recognizer::on_partial` |
 | Stop button | The square Stop control in [Pill.qml](../crates/ui/Pill.qml) calls the daemon from the UI. The keyboard and microphone buttons are separate. | `crates/ui` |
 | Escape twice | `double_escape_ms` (600, 0 = off): XInput2 raw key press events on the root window, so nothing is grabbed and the app still gets both; a press from the XTEST device (our own injection) is ignored, so the agent pressing Escape twice cannot stop itself. On X11 only; GNOME Wayland shows a client no physical key events, so the Shell extension reports each fresh Escape press (below) and the same rule runs on it, minus the agent's own recorded Escapes. Another Wayland desktop, or an extension older than version 3, gets a printed notice and keeps the button, the spoken stop and `highdive stop` | `desktop/src/keys.rs`, `agent/src/live.rs`, `agent/src/portal.rs` |
 | Start shortcut again | The push-to-talk key's edges go through `highdive_core::start_key::start_key` before the recognizer: a press while a task runs is `stop` and is swallowed with its release, otherwise it starts listening as before (no daemon counts as idle). `talk_keys` wraps the receiver of `desktop::hotkey::push_to_talk`. Hands-free has no key; `highdive stop`, bound by the desktop to any shortcut, does the same: exit 0 when a task was stopped, 1 when idle | `core/src/start_key.rs`, `cli/src/main.rs` |
@@ -293,33 +302,50 @@ Run `cargo test -p highdive-voice --release english_commands -- --nocapture` wit
 Moonshine library and model installed to compare whole transcripts against the six synthetic
 English commands. A skipped model check is not evidence of recognition quality.
 
-Moonshine receives common English action phrases and up to 256 visible app names
-from desktop entries. These in-memory hints bias the recognizer; they do not grant
-routing privileges. Clean synthetic clips do not establish accuracy across speakers or microphones.
+Moonshine receives the common English action phrases (English only: their spelling means nothing to
+another language's tokenizer) and up to 256 visible app names from desktop entries, in English
+or the voice language (`Name` and `Name[xx]`). These in-memory hints bias the recognizer; they do not
+grant routing privileges. Clean synthetic clips do not establish accuracy across speakers or microphones.
+
+**Voice language.** One `voice_language` setting (a code from `core/src/languages.tsv`, empty for automatic)
+drives recognition, OCR, reflex phrases and the reply voice. Automatic means the system locale
+(`LC_ALL`, `LC_MESSAGES`, `LANGUAGE`, `LANG`), or English when the language has no local speech model for
+the chosen `voice_model` (`core/src/language.rs`; Whisper and Off keep any catalog language). The
+availability of each piece per language is in [Voice languages](COMPATIBILITY.md#voice-languages);
+`highdive setup voice languages` prints the same for this machine and Settings → Voice shows it.
+A Moonshine size that is not published for the language gives way to the nearest published one, with
+a note on stderr. A language with no Moonshine model is an error naming the languages that have one.
+`HIGHDIVE_MOONSHINE_EN` overrides the size for English only. Deepgram Flux is English only and refuses
+another language. Moonshine's repeat guard (`max_tokens_per_second`) is 6.5 for Latin scripts and 13 for
+Arabic, Japanese and Chinese, as its documentation advises. The plausibility check counts characters per second
+for Chinese and Japanese, where one character is a syllable or a word.
 
 Linux builds need pkg-config and libasound2-dev. Run in the desktop session
-with its XDG_RUNTIME_DIR for PipeWire. The official moonshine-voice 0.1.6
-manylinux x86_64 wheel includes the C library and ONNX Runtime. Extract
-`moonshine_voice/libmoonshine.so` and `moonshine_voice.libs/*` together under
-`~/.local/share/highdive/moonshine/`, or set `HIGHDIVE_MOONSHINE_LIB` to the trusted
-library's absolute path inside an extracted wheel. The model directory is
-`~/.cache/moonshine_voice/download.moonshine.ai/model/medium-streaming-en/quantized_26_11_02`.
-Set `HIGHDIVE_MOONSHINE_EN=tiny` to use the smaller English model in
-`~/.cache/moonshine_voice/download.moonshine.ai/model/tiny-streaming-en/quantized_26_11_02`.
-Small uses the same layout under `small-streaming-en`. The English environment
-override takes precedence over the configured Moonshine size. The models use the eight files from the corresponding Moonshine model directory
+with its XDG_RUNTIME_DIR for PipeWire. `highdive setup library` installs the Moonshine library: it
+picks the official moonshine-voice 0.1.6 Linux wheel for this CPU (x86-64 for glibc 2.34 or newer,
+aarch64 for glibc 2.31 or newer; Moonshine publishes nothing else), checks its SHA-256 from PyPI's
+listing, and unpacks `moonshine_voice/libmoonshine.so` and `moonshine_voice.libs/*` (with ONNX Runtime)
+under `$XDG_DATA_HOME/highdive/moonshine` (default `~/.local/share/highdive/moonshine`). Set
+`HIGHDIVE_MOONSHINE_LIB` to a trusted library's absolute path to use another build. Models live
+under `$XDG_CACHE_HOME/moonshine_voice/download.moonshine.ai/model/<size>-streaming-<language>/<dated
+directory>` (default `~/.cache`), the layout of Moonshine's own Python package, so a copy fetched by
+it is found. They use the eight files of the corresponding Moonshine model directory
 (adapter, cross_kv, decoder_kv, encoder, frontend.model and frontend.weights
 in ORT format, streaming_config.json and tokenizer.bin).
 The daemon and the recognizer never download anything. `highdive setup voice download
-tiny|medium` fetches the eight files of one model into that cache from
-`https://download.moonshine.ai/model/<dir>/<quantization>/<file>`. Each file goes to
+tiny|small|medium|tts [language]` fetches the files of one model for the language (default: the voice
+language in effect) from `https://download.moonshine.ai/model/<dir>/<quantization>/<file>` (voices
+from huggingface.co/rhasspy/piper-voices). Each file goes to
 `<file>.part`, resumes with an HTTP `Range` request after any dropped connection (a
 server that ignores Range restarts the file, never appends at a wrong offset), is
 read at most to its pinned size, and is renamed into place only if its SHA-256
-matches `crates/voice/src/models.sha256`. A mismatch deletes the partial file. Three
-attempts without progress stop the download. The pins were hashed from the copies
-installed on the reference machine. The [Sandy Bridge CI recipe](../.github/workflows/ci.yml) explicitly downloads Tiny and transcribes an English WAV. That recipe is not a current availability check for every file or for Medium. Small has no pins and
-cannot be downloaded. The resume tests use a local server that cuts the connection
+matches the manifest in `crates/voice/src` (`models.sha256`, `piper.sha256`, `ocr.sha256`,
+`wheels.sha256`). A mismatch deletes the partial file. Three
+attempts without progress stop the download. Each pin is the SHA-256 of the file as the vendor
+publishes it: the size and CRC-32C of every Moonshine file were checked against the vendor's
+`moonshine-model-file-metadata` listing before it was added (Moonshine publishes no SHA-256), Piper's
+come from the Git LFS object ids of the Hugging Face repository, the library wheels' from PyPI, and
+Tesseract's from `tessdata_fast`. None was taken from an installed copy. The [Sandy Bridge CI recipe](../.github/workflows/ci.yml) explicitly downloads Tiny and transcribes an English WAV. That recipe is not a current availability check for every file or for Medium. The resume tests use a local server that cuts the connection
 mid-file. A stalled read times out after 30 s. The English replay test skips if the
 library or model is absent.
 
@@ -351,7 +377,7 @@ For optional whisper.cpp, set `voice_model = "whisper"` and supply absolute
 paths in `HIGHDIVE_WHISPER_CLI` and `HIGHDIVE_WHISPER_MODEL`. Use a trusted
 local CLI with its libraries on the loader path. Each command (up to 60 s)
 is sent through stdin as PCM WAV for one final decode, including startup.
-Whisper decodes in English. Long decodes can
+Whisper decodes in the voice language (`-l <code>`); an English-only model (`.en` in its name) is refused for any other. Long decodes can
 still overflow the live queue if another command follows immediately.
 
 Earshot forwards gated frames and up to 16 frames of onset history to a
@@ -788,7 +814,7 @@ Click, double click, drag and scroll compare a frame taken after the pointer arr
 
 `read_text` takes an element id or a region of the last screenshot and returns the accessibility text of the smallest text element under the element's or the region's centre (`Values::at`; screen coordinates on X11, window coordinates on Wayland, where clients cannot know their position). A password field under the point is never read and no element behind it stands in. For an empty or missing value the fallback reads only the requested crop. Typing uses the same fallback with bounds from the active window’s focused editable AT-SPI node. Missing bounds leave frame comparison as the last check.
 
-Install the optional `tesseract-ocr` executable and run `highdive setup ocr download` once. The existing resumable downloader verifies the SHA-256 pin for the English tessdata_fast model under `$XDG_CACHE_HOME/highdive/tessdata` or `~/.cache/highdive/tessdata`. Reading stays offline. A new Tesseract process receives only a grayscale PGM crop over stdin with `OMP_THREAD_LIMIT=1`, `-l eng` and `--psm 6`. Single-line mode misread a blank field as “Be”. A crop must fit the focused window and be smaller than the window and frame, with a maximum of 4096 × 256 pixels. A missing engine or failed recognition supplies no value.
+Install the optional `tesseract-ocr` executable and run `highdive setup ocr download [language]` once. The existing resumable downloader verifies the SHA-256 pin for the tessdata_fast model of the voice language and English under `$XDG_CACHE_HOME/highdive/tessdata` or `~/.cache/highdive/tessdata`. Reading stays offline. Each read uses the pinned files that verify, and when the user's language is not among them, Tesseract's own installed data (`tesseract --list-langs`, asked once per process with a 2 s limit), so a distro's `tesseract-ocr-ara` package works without a download. A new Tesseract process receives only a grayscale PGM crop over stdin with `OMP_THREAD_LIMIT=1`, `-l <language>+eng` (or `eng`) and `--psm 6`. Single-line mode misread a blank field as “Be”. A crop must fit the focused window and be smaller than the window and frame, with a maximum of 4096 × 256 pixels. A missing engine or failed recognition supplies no value.
 
 The three English fixtures are local text crops. To exercise real OCR, run
 `cargo test -p highdive-agent --lib recognizes_english_fields -- --ignored --nocapture`

@@ -1,0 +1,87 @@
+# Reflex phrases for Portuguese, one `kind: phrase` per line. A phrase is the whole utterance, already normalized
+# (lowercase, letters and digits only; see commands::normalize). English is always active as well.
+# Written without a native-speaker review: corrections are welcome. Add only phrases that are unmistakable on their own:
+# a partial transcript that equals a phrase halts the task, so a word that starts ordinary sentences does not belong here.
+stop: pare
+stop: parar
+stop: chega
+stop: basta
+stop: pare agora
+stop: para agora
+stop: para por favor
+stop: por favor pare
+cancel: cancela
+cancel: cancelar
+cancel: cancele
+cancel: esquece
+cancel: esqueça
+cancel: deixa pra lá
+cancel: deixa para lá
+cancel: deixe pra lá
+pause: pausa
+pause: pausar
+pause: espera
+pause: espere
+pause: aguarda
+pause: aguarde
+pause: um momento
+pause: só um momento
+pause: espera um pouco
+pause: espere um momento
+yes: sim
+yes: claro
+yes: sim por favor
+yes: permitir
+yes: permita
+yes: aprovar
+yes: aprove
+yes: confirmar
+yes: confirme
+yes: pode ir
+yes: faz isso
+no: não
+no: nao
+no: não obrigado
+no: negar
+no: negue
+no: recusar
+no: agora não
+no: não faça
+scroll_down: rolar
+scroll_down: rola
+scroll_down: role
+scroll_down: rolar para baixo
+scroll_down: rola para baixo
+scroll_down: role para baixo
+scroll_down: desça
+scroll_down: desce
+scroll_up: rolar para cima
+scroll_up: rola para cima
+scroll_up: role para cima
+scroll_up: suba
+scroll_up: sobe
+volume_up: aumenta o volume
+volume_up: aumentar o volume
+volume_up: aumente o volume
+volume_up: volume para cima
+volume_up: mais alto
+volume_down: diminui o volume
+volume_down: diminuir o volume
+volume_down: diminua o volume
+volume_down: abaixa o volume
+volume_down: abaixe o volume
+volume_down: volume para baixo
+volume_down: mais baixo
+mute: silenciar
+mute: silencie
+mute: mudo
+mute: tirar do mudo
+mute: ativar o som
+play_pause: toca música
+play_pause: tocar música
+play_pause: toque música
+play_pause: põe música
+play_pause: pausar música
+play_pause: pausar a música
+play_pause: pausa a música
+play_pause: continuar música

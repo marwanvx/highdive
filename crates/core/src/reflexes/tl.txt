@@ -1,0 +1,64 @@
+# Reflex phrases for Tagalog, one `kind: phrase` per line. A phrase is the whole utterance, already normalized
+# (lowercase, letters and digits only; see commands::normalize). English is always active as well.
+# Written without a native-speaker review: corrections are welcome. Add only phrases that are unmistakable on their own:
+# a partial transcript that equals a phrase halts the task, so a word that starts ordinary sentences does not belong here.
+stop: tigil
+stop: itigil
+stop: hinto
+stop: tama na
+stop: huminto
+stop: stop
+stop: tumigil
+cancel: kanselahin
+cancel: cancel
+cancel: kalimutan mo na
+cancel: kalimutan na
+cancel: huwag na
+pause: sandali
+pause: teka
+pause: saglit
+pause: sandali lang
+pause: pause
+pause: hintay
+pause: maghintay
+yes: oo
+yes: opo
+yes: sige
+yes: pahintulutan
+yes: payag
+yes: aprubahan
+yes: kumpirmahin
+yes: gawin mo
+no: hindi
+no: huwag
+no: ayaw
+no: tanggihan
+no: hindi pa
+no: hindi salamat
+no: wag
+scroll_down: scroll pababa
+scroll_down: magscroll pababa
+scroll_down: mag scroll pababa
+scroll_down: pababa
+scroll_down: iscroll pababa
+scroll_up: scroll pataas
+scroll_up: magscroll pataas
+scroll_up: mag scroll pataas
+scroll_up: pataas
+scroll_up: iscroll pataas
+volume_up: lakasan ang volume
+volume_up: lakasan mo
+volume_up: itaas ang volume
+volume_up: palakasin
+volume_down: hinaan ang volume
+volume_down: hinaan mo
+volume_down: ibaba ang volume
+volume_down: hinaan
+mute: imute
+mute: mute
+mute: unmute
+play_pause: magpatugtog ng musika
+play_pause: patugtugin ang musika
+play_pause: pause ang musika
+play_pause: ituloy ang musika
+play_pause: play music

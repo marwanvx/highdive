@@ -1,0 +1,75 @@
+# Reflex phrases for Dutch, one `kind: phrase` per line. A phrase is the whole utterance, already normalized
+# (lowercase, letters and digits only; see commands::normalize). English is always active as well.
+# Written without a native-speaker review: corrections are welcome. Add only phrases that are unmistakable on their own:
+# a partial transcript that equals a phrase halts the task, so a word that starts ordinary sentences does not belong here.
+stop: stop
+stop: stoppen
+stop: hou op
+stop: genoeg
+stop: het is genoeg
+stop: stop alsjeblieft
+stop: alsjeblieft stop
+stop: stop nu
+cancel: annuleer
+cancel: annuleren
+cancel: annuleer dat
+cancel: laat maar
+cancel: vergeet het
+cancel: laat maar zitten
+pause: pauze
+pause: pauzeer
+pause: wacht
+pause: wacht even
+pause: momentje
+pause: een moment
+pause: wacht een seconde
+pause: wacht een momentje
+yes: ja
+yes: jawel
+yes: ja graag
+yes: ja alsjeblieft
+yes: toestaan
+yes: sta toe
+yes: goedkeuren
+yes: keur goed
+yes: bevestig
+yes: bevestigen
+yes: doe het
+no: nee
+no: nee bedankt
+no: niet nu
+no: weiger
+no: weigeren
+no: niet doen
+no: doe het niet
+scroll_down: scroll
+scroll_down: scrol
+scroll_down: scroll naar beneden
+scroll_down: naar beneden
+scroll_down: scrol omlaag
+scroll_down: scroll omlaag
+scroll_up: scroll omhoog
+scroll_up: scroll naar boven
+scroll_up: naar boven
+scroll_up: scrol omhoog
+volume_up: harder
+volume_up: volume omhoog
+volume_up: zet het volume hoger
+volume_up: verhoog het volume
+volume_down: zachter
+volume_down: volume omlaag
+volume_down: zet het volume lager
+volume_down: verlaag het volume
+mute: dempen
+mute: demp
+mute: mute
+mute: dempen opheffen
+mute: geluid uit
+mute: geluid aan
+play_pause: speel muziek
+play_pause: speel muziek af
+play_pause: muziek afspelen
+play_pause: pauzeer de muziek
+play_pause: pauzeer muziek
+play_pause: zet muziek aan
+play_pause: hervat de muziek

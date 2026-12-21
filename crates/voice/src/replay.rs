@@ -208,12 +208,12 @@ fn loaded_finals() {
         let mut tested = 0;
         for model in ["tiny", "small", "medium", "whisper"] {
             if model == "whisper" && std::env::var_os("HIGHDIVE_WHISPER_CLI").is_none()
-                || model != "whisper" && !Recognizer::has_model(model).unwrap()
+                || model != "whisper" && !Recognizer::has_model(model, "en").unwrap()
             {
                 eprintln!("missing {model}");
                 continue;
             }
-            let mut engine = Recognizer::with_model(model).unwrap();
+            let mut engine = Recognizer::with_model(model, "en").unwrap();
             tested += 1;
             for _ in 0..2 {
                 let mut count = 0;

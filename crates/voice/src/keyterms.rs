@@ -3,7 +3,20 @@ use std::{collections::BTreeSet, env, ffi::CString, fs, path::PathBuf};
 // Recognition hints only; the decoder's vocabulary never authorizes an action.
 const COMMAND_TERMS: &str = include_str!("keyterms.txt");
 
-fn desktop_names(entry: &str) -> Vec<&str> {
+/// Whether a desktop entry key such as `Name[pt_BR]` is a name in English or in `language`.
+fn wanted_key(key: &str, language: &str) -> bool {
+    match key.strip_prefix("Name") {
+        Some("") => true,
+        Some(tag) => tag
+            .strip_prefix('[')
+            .and_then(|t| t.strip_suffix(']'))
+            .and_then(|t| t.split(['_', '.', '@']).next())
+            .is_some_and(|l| l == "en" || l == language),
+        None => false,
+    }
+}
+
+fn desktop_names<'a>(entry: &'a str, language: &str) -> Vec<&'a str> {
     let mut names = Vec::new();
     let mut main = false;
     let mut app = false;
@@ -25,7 +38,7 @@ fn desktop_names(entry: &str) -> Vec<&str> {
             continue;
         };
         let name = value.trim();
-        if matches!(key, "Name" | "Name[en]")
+        if wanted_key(key, language)
             && !name.is_empty()
             && name.len() <= 96
             && !name.contains([',', '\\'])
@@ -37,7 +50,9 @@ fn desktop_names(entry: &str) -> Vec<&str> {
     if app { names } else { Vec::new() }
 }
 
-pub fn collect() -> Result<CString, std::ffi::NulError> {
+/// Hints for the recognizer in `language`: the English command words only for English (their
+/// spelling means nothing to another language's tokenizer), and visible app names in English or that language.
+pub fn collect(language: &str) -> Result<CString, std::ffi::NulError> {
     let home = env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
         .or_else(|| env::var_os("HOME").map(|p| PathBuf::from(p).join(".local/share")));
@@ -61,11 +76,16 @@ pub fn collect() -> Result<CString, std::ffi::NulError> {
                 continue;
             }
             if let Ok(text) = fs::read_to_string(path) {
-                names.extend(desktop_names(&text).into_iter().map(str::to_owned));
+                names.extend(
+                    desktop_names(&text, language)
+                        .into_iter()
+                        .map(str::to_owned),
+                );
             }
         }
     }
-    let terms = COMMAND_TERMS
+    let commands = if language == "en" { COMMAND_TERMS } else { "" };
+    let terms = commands
         .lines()
         .chain(names.iter().take(256).map(String::as_str))
         .collect::<Vec<_>>();
@@ -77,15 +97,24 @@ fn reads_only_safe_visible_app_names() {
     let app =
         "[Desktop Entry]\nType=Application\nName=Editor\nName[en]=Café Editor\nName[fr]=Éditeur\n";
     assert_eq!(
-        desktop_names(&format!("{app}[Desktop Action New]\nName=New")),
+        desktop_names(&format!("{app}[Desktop Action New]\nName=New"), "en"),
         ["Editor", "Café Editor"]
     );
+    assert_eq!(
+        desktop_names(&format!("{app}Name[fr_FR]=Éditeur de France\n"), "fr"),
+        ["Editor", "Café Editor", "Éditeur", "Éditeur de France"]
+    );
+    assert_eq!(desktop_names(app, "ar"), ["Editor", "Café Editor"]);
     for bad in ["Hidden=true", "NoDisplay=true"] {
-        assert!(desktop_names(&format!("{app}{bad}")).is_empty());
+        assert!(desktop_names(&format!("{app}{bad}"), "en").is_empty());
     }
     for bad in ["x,y", "x\0y", ""] {
         assert!(
-            desktop_names(&format!("[Desktop Entry]\nType=Application\nName={bad}")).is_empty()
+            desktop_names(
+                &format!("[Desktop Entry]\nType=Application\nName={bad}"),
+                "en"
+            )
+            .is_empty()
         );
     }
 }

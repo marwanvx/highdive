@@ -2,6 +2,7 @@ mod confidence;
 #[cfg(target_os = "linux")]
 mod flux;
 mod keyterms;
+pub mod library;
 mod mic;
 pub mod models;
 mod moonshine;
@@ -470,7 +471,11 @@ type Partial = Box<dyn FnMut(&str, Instant) + Send>;
 
 const BENCHMARK_MODEL: &str = "medium";
 
-fn moonshine_model(default: &str) -> Result<String> {
+/// The model size for `language`. `HIGHDIVE_MOONSHINE_EN` overrides it for English only.
+fn moonshine_model(default: &str, language: &str) -> Result<String> {
+    if language != "en" {
+        return Ok(default.to_owned());
+    }
     match std::env::var("HIGHDIVE_MOONSHINE_EN") {
         Ok(name) => Ok(name),
         Err(std::env::VarError::NotPresent) => Ok(default.to_owned()),
@@ -492,31 +497,38 @@ impl Recognizer {
         self.vad = Some(Box::new(hook));
     }
 
-    /// Reference model for local benchmarks and fixtures only.
+    /// Reference English model for local benchmarks and fixtures only.
     pub fn load() -> Result<Self> {
-        Self::configured(BENCHMARK_MODEL)
+        Self::configured(BENCHMARK_MODEL, "en")
     }
 
-    pub fn configured(model: &str) -> Result<Self> {
+    /// The saved model choice for `language`. A Moonshine size that is not published for the
+    /// language gives way to the nearest one that is (said once on stderr); a language with no
+    /// model at all is an error that names the languages that have one.
+    pub fn configured(model: &str, language: &str) -> Result<Self> {
         if model == "whisper" {
-            return Self::with_model(model);
+            return Self::with_model(model, language);
         }
-        let selected = moonshine_model(model)?;
+        let selected = moonshine_model(model, language)?;
         if selected.is_empty() {
             return Err(
                 "choose a speech model in Settings → Voice before starting the microphone".into(),
             );
         }
-        Self::with_model(&selected)
+        let (size, changed) = models::pick_size(language, &selected)?;
+        if changed {
+            eprintln!("highdive: Moonshine has no {selected} model for '{language}'; using {size}");
+        }
+        Self::with_model(size, language)
     }
 
-    /// Load exactly `name` ("tiny", "small", "medium" or "whisper"), ignoring the
+    /// Load exactly `name` ("tiny", "small", "medium" or "whisper") for `language`, ignoring the
     /// `HIGHDIVE_MOONSHINE_EN` override. Benchmarks must not measure a different model.
-    pub fn with_model(name: &str) -> Result<Self> {
+    pub fn with_model(name: &str, language: &str) -> Result<Self> {
         let engine: Box<dyn Engine> = if name == "whisper" {
-            Box::new(whisper::Whisper::load()?)
+            Box::new(whisper::Whisper::load(language)?)
         } else {
-            Box::new(Moonshine::load(name)?)
+            Box::new(Moonshine::load(name, language)?)
         };
         Ok(Self {
             engine,
@@ -715,13 +727,16 @@ impl Recognizer {
     }
 
     pub fn installed() -> Result<bool> {
-        Self::has_model(&moonshine_model(BENCHMARK_MODEL)?)
+        Self::has_model(&moonshine_model(BENCHMARK_MODEL, "en")?, "en")
     }
 
-    /// Whether the Moonshine library and files for this model are installed.
-    pub fn has_model(name: &str) -> Result<bool> {
-        let (library, model, _) = moonshine::paths(name)?;
-        Ok(models::file_size(&library)? > 0 && models::moonshine_ready(&model, name)?)
+    /// Whether the Moonshine library and files for this size and language are installed.
+    pub fn has_model(name: &str, language: &str) -> Result<bool> {
+        if !models::moonshine_sizes(language).contains(&name) {
+            return Ok(false);
+        }
+        let (library, model, _) = moonshine::paths(name, language)?;
+        Ok(models::file_size(&library)? > 0 && models::moonshine_ready(&model, name, language)?)
     }
 }
 

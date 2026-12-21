@@ -1,5 +1,5 @@
 use crate::{
-    commands::{self, Reflex, reflex},
+    commands::Reflex,
     supervisor::Supervisor,
     task::{Answer, Ended, Job, Phase, TaskEvent, clip},
     timeline::Timeline,
@@ -533,8 +533,9 @@ impl Speech {
             for (id, stops, text) in rx {
                 let cancelled =
                     || current.load(Ordering::SeqCst) != id || supervisor.stops() != stops;
-                if !cancelled() && crate::voice_settings().is_ok_and(|s| s.spoken_replies) {
-                    speak(&text, &cancelled, &|| {
+                let voice = crate::voice_settings().ok().filter(|s| s.spoken_replies);
+                if let Some(voice) = voice.filter(|_| !cancelled()) {
+                    speak(&text, &voice.language().code, &cancelled, &|| {
                         let _ = tx.send(VoiceEvent::Speaking { active: true });
                     });
                     let _ = tx.send(VoiceEvent::Speaking { active: false });
@@ -626,10 +627,11 @@ impl VoiceBus {
         if context.stops.is_some_and(|n| n != self.supervisor.stops()) {
             return Routed::Reply(STALE);
         }
-        if let Some(r) = reflex(text).filter(|r| r.is_halt()) {
+        let phrases = crate::phrases();
+        if let Some(r) = phrases.reflex(text).filter(|r| r.is_halt()) {
             return Routed::Reply(self.halt(r == Reflex::Pause));
         }
-        if let Some(yes) = commands::answer(text)
+        if let Some(yes) = phrases.answer(text)
             && (context.prompt.is_some() || self.prompt.lock().unwrap().is_some())
         {
             return Routed::Reply(if context.prompt.is_some_and(|id| self.answer(id, yes)) {

@@ -34,7 +34,7 @@ fn single_complete_final(heard: &[(Final, Duration)]) -> Option<(&str, Duration)
 }
 
 fn measure(model: &'static str) -> Result<Measured> {
-    let mut engine = Recognizer::with_model(model)?;
+    let mut engine = Recognizer::with_model(model, "en")?;
     let mut correct = 0;
     let mut tails = Vec::new();
     // The first decode after loading is cold and says nothing about steady state.
@@ -74,7 +74,8 @@ fn measure(model: &'static str) -> Result<Measured> {
     })
 }
 
-/// `highdive setup voice`: benchmark every installed English model, then recommend one.
+/// `highdive setup voice`: benchmark every installed English model, then recommend one. The clips
+/// are English, so the figures are a guide to the speed of the same size in another language.
 pub fn run() -> Result<()> {
     machine();
     // Other work slows decoding and would unfairly demote the larger models.
@@ -87,7 +88,7 @@ pub fn run() -> Result<()> {
     }
     let mut results = Vec::new();
     for model in ["tiny", "small", "medium"] {
-        if !Recognizer::has_model(model)? {
+        if !Recognizer::has_model(model, "en")? {
             continue;
         }
         println!("measuring {model} at microphone speed...");

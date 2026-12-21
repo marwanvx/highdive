@@ -1,6 +1,6 @@
 # Highdive
 
-Highdive is a Linux desktop assistant. Type a request or speak English, and it can inspect the focused window and use the mouse and keyboard on your behalf. Highdive handles controls such as “scroll down” and “pause” locally after transcription. Other requests go to the engine you choose, after you enable sharing. The interface, speech recognition, spoken replies and supported OCR model are English; ordinary text and filenames can still contain Unicode.
+Highdive is a Linux desktop assistant. Type a request or speak it, and it can inspect the focused window and use the mouse and keyboard on your behalf. Highdive handles controls such as “scroll down” and “pause” locally after transcription. Other requests go to the engine you choose, after you enable sharing. The interface is English. Speech recognition, reading text on screen, spoken controls and spoken replies follow one `voice_language` setting (the system language by default); [voice languages](docs/COMPATIBILITY.md#voice-languages) lists what exists for each language and where it falls back to English. Ordinary text and filenames can contain any Unicode.
 
 ## Run the desktop app
 
