@@ -1191,7 +1191,7 @@ fn compatible_initial_image_is_only_advertised_on_a_request_with_pixels() {
     let mut chat = compat::Chat::new(
         "local",
         None,
-        crate::codex::INSTRUCTIONS,
+        crate::host::INSTRUCTIONS,
         "http://localhost:9000",
     )
     .unwrap();

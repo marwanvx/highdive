@@ -1,12 +1,12 @@
 //! The daemon's real session: the user's Codex on the live desktop (X11, or the portal on Wayland).
 use crate::{
     agent::{Agent, Outcome},
-    codex::{Host, INSTRUCTIONS, ask, tool_specs},
     desktop::Desktop,
     engine::{
         Engine,
         keyed::{Key, Keyed, Provider},
     },
+    host::{Host, INSTRUCTIONS, ask, tool_specs},
     portal::{DesktopHealth, Gnome, PortalDesktop},
     serve::{Link, Session, Sharing, worker_with_startup_sharing},
     spend::Spend,

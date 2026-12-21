@@ -588,12 +588,12 @@ impl Drive for CodexDrive {
         })?;
         let mut codex = highdive_core::engine::codex::Codex::spawn(
             &consent,
-            &crate::codex::tool_specs(),
-            crate::codex::INSTRUCTIONS,
+            &crate::host::tool_specs(),
+            crate::host::INSTRUCTIONS,
         )
         .await
         .map_err(io::Error::other)?;
-        crate::codex::ask(&mut codex, &mut crate::codex::Host::new(tools), request)
+        crate::host::ask(&mut codex, &mut crate::host::Host::new(tools), request)
             .await
             .map_err(io::Error::other)
     }
