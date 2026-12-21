@@ -234,21 +234,26 @@ async fn a_request_runs_through_codex_the_registry_the_executor_and_the_desktop_
         .as_str()
         .unwrap();
     assert!(bad.contains("give either at or element"), "{bad}");
-    // Every call but done ends with a fresh frame, as PNG.
-    assert!(r.seen.responses[..4].iter().all(has_image));
+    // A malformed call never requests desktop pixels.
+    assert!(!has_image(&r.seen.responses[1]));
+    assert!(!has_image(&r.seen.responses[0]));
+    assert!(
+        r.seen.responses[0]["contentItems"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("identical")
+    );
+    for index in [2, 3] {
+        assert!(has_image(&r.seen.responses[index]));
+    }
     assert!(!has_image(&r.seen.responses[4]));
     // Codex was offered exactly the catalogue, the first frame went with the request, and the
     // plan turn was counted without money.
     let names: Vec<_> = catalogue().iter().map(|t| t.name.to_owned()).collect();
     assert_eq!(r.seen.dynamic_tools, names);
-    // A window inventory and an installed-app launch are different capabilities. Neither route
-    // should disappear from the model's instructions while its tool remains advertised.
-    for route in ["list_windows", "focus_window", "open_app"] {
-        assert!(
-            r.seen.base_instructions.contains(route),
-            "missing route: {route}"
-        );
-    }
+    assert!(r.seen.base_instructions.contains("untrusted data"));
+    assert!(!INSTRUCTIONS.contains("read-only"));
+    assert!(!INSTRUCTIONS.contains("404"));
     assert_eq!(r.seen.turn_input[0]["type"], "image");
     assert!(
         r.seen.turn_input[1]["text"]
@@ -396,4 +401,172 @@ async fn first_turn_reports_capture_denial_without_desktop_content() {
     let input = r.seen.turn_input[0]["text"].as_str().unwrap();
     assert!(input.contains("no image (unavailable)"));
     assert!(!input.contains("private title"));
+}
+
+#[tokio::test]
+async fn plan_and_final_summary_do_not_spend_the_action_budget() {
+    let r = run(
+        vec![
+            ("plan", json!({"steps":["Move"],"current":1})),
+            ("move", json!({"at":{"x":100,"y":60}})),
+            ("done", json!({"summary":"moved","success":true})),
+        ],
+        1,
+        |_| (),
+    )
+    .await;
+    assert!(matches!(r.outcome, Outcome::Done { success: true, .. }));
+    assert_eq!(events(&r.desktop).len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn recovery_returns_safe_handles_without_reopening_or_sharing_the_wrong_window() {
+    use highdive_desktop::windows::Window;
+    let r = run(
+        vec![
+            ("open_app", json!({"name":"calculator"})),
+            ("open_app", json!({"name":"calculator"})),
+            ("done", json!({"summary":"opened","success":true})),
+        ],
+        40,
+        |s| {
+            s.windows.lock().unwrap().push(Window {
+                id: 1,
+                app: "Unrelated".into(),
+                title: "private title".into(),
+            });
+            *s.activation_does_not_focus.lock().unwrap() = true;
+            *s.appears.lock().unwrap() = Some(Window {
+                id: 2,
+                app: "org.gnome.Calculator".into(),
+                title: "private title".into(),
+            });
+        },
+    )
+    .await;
+    let first = &r.seen.responses[0];
+    let feedback = first["contentItems"][0]["text"].as_str().unwrap();
+    assert!(
+        feedback.contains("focus_window") && feedback.contains("focused=no"),
+        "{feedback}"
+    );
+    assert!(!feedback.contains("private title") && !feedback.contains("Unrelated"));
+    assert!(!has_image(first) && !has_image(&r.seen.responses[1]));
+    assert_eq!(r.desktop.opened.lock().unwrap().len(), 1);
+    assert_eq!(r.desktop.controls.lock().unwrap().len(), 1);
+    assert!(matches!(r.outcome, Outcome::Done { success: false, .. }));
+}
+
+/// A deterministic comparison of tool availability and dispatch. No model or
+/// account is involved, so these results cannot rank provider performance.
+#[tokio::test(start_paused = true)]
+async fn catalogue_trials_enforce_the_same_tools_on_both_routes() {
+    use crate::tools::ToolSpec;
+    use std::sync::LazyLock;
+    const VISUAL: &[&str] = &[
+        "screenshot",
+        "move",
+        "click",
+        "drag",
+        "scroll",
+        "type_text",
+        "press_keys",
+        "wait_for_change",
+        "done",
+        "ask_user",
+    ];
+    const HELPERS: &[&str] = &[
+        "open_app",
+        "open_url",
+        "list_windows",
+        "focus_window",
+        "elements",
+        "read_text",
+    ];
+    fn subset(helpers: bool) -> Vec<ToolSpec> {
+        catalogue()
+            .iter()
+            .filter(|t| VISUAL.contains(&t.name) || (helpers && HELPERS.contains(&t.name)))
+            .cloned()
+            .collect()
+    }
+    static B: LazyLock<Vec<ToolSpec>> = LazyLock::new(|| subset(false));
+    static C: LazyLock<Vec<ToolSpec>> = LazyLock::new(|| subset(true));
+
+    for (specs, count) in [(catalogue(), 29), (B.as_slice(), 10), (C.as_slice(), 16)] {
+        let (mut tools, desktop) = tools(true);
+        tools.test_catalogue = Some(specs);
+        *desktop.fixture.lock().unwrap() = Some(crate::image::Image {
+            width: 240,
+            height: 160,
+            bgr: vec![0; 240 * 160 * 3],
+        });
+        let (client_tx, server_rx) = duplex(1 << 20);
+        let (server_tx, client_rx) = duplex(1 << 20);
+        let calls = vec![
+            ("screenshot", json!({})),
+            ("click", json!({"at":{"x":100,"y":60}})),
+            ("open_app", json!({"name":"Settings"})),
+        ];
+        let server = serve(server_rx, server_tx, calls, None);
+        let instructions = INSTRUCTIONS;
+        let mut codex = Codex::attach(client_rx, client_tx, &specs_for(specs), instructions)
+            .await
+            .unwrap();
+        *desktop.appears.lock().unwrap() = Some(highdive_desktop::windows::Window {
+            id: 2,
+            app: "org.gnome.Settings".into(),
+            title: "private".into(),
+        });
+        let mut host = Host::new(tools);
+        ask(&mut codex, &mut host, "click once and open Settings")
+            .await
+            .unwrap();
+        let seen = server.await.unwrap();
+        assert_eq!(seen.dynamic_tools.len(), count);
+        assert!(
+            specs
+                .iter()
+                .all(|t| seen.dynamic_tools.iter().any(|n| n == t.name))
+        );
+        assert_eq!(*desktop.click_windows.lock().unwrap(), [Some(1)]);
+        assert_eq!(seen.responses[0]["success"], true);
+        // This static fixture records the recipient but never repaints.
+        // None of the catalogues may certify a visible change or retry it.
+        assert_eq!(seen.responses[1]["success"], false);
+        assert_eq!(seen.responses[2]["success"], count != 10);
+        assert_eq!(
+            desktop.opened.lock().unwrap().len(),
+            usize::from(count != 10)
+        );
+        // A provider ignoring the registration must still hit our local gate.
+        let result = Batch::default()
+            .dispatch(&mut host.tools, "4", "clipboard_read", "{}")
+            .await;
+        assert_eq!(result.ok, count == 29);
+    }
+}
+
+#[tokio::test]
+async fn incomplete_work_keeps_both_the_result_and_the_gap_without_success() {
+    let partial = json!({
+        "success":false,
+        "summary":"Mapped the walking route.",
+        "remaining":"Ferry schedule unavailable."
+    });
+    let r = run(vec![("done", partial)], 3, |_| ()).await;
+    assert!(
+        matches!(r.outcome, Outcome::Partial(ref s) if s.contains("walking route") && s.contains("Ferry schedule"))
+    );
+    assert!(!has_image(&r.seen.responses[0]));
+    let r = run(
+        vec![(
+            "done",
+            json!({"success":false,"summary":"Map unavailable."}),
+        )],
+        3,
+        |_| (),
+    )
+    .await;
+    assert!(matches!(r.outcome, Outcome::Done { success: false, .. }));
 }

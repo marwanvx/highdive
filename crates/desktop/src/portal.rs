@@ -123,7 +123,7 @@ async fn negotiate(
         .start(Request {
             devices: required(),
             sources: SourceType::MONITOR,
-            cursor: CursorMode::EMBEDDED,
+            cursor: CursorMode::HIDDEN,
             persistence: PersistMode::ExplicitlyRevoked,
             token: token.as_deref(),
         })
@@ -344,7 +344,7 @@ mod tests {
         async fn start(&mut self, request: Request<'_>) -> io::Result<Grant> {
             assert_eq!(request.devices, DeviceType::POINTER | DeviceType::KEYBOARD);
             assert_eq!(request.sources, SourceType::MONITOR);
-            assert_eq!(request.cursor, CursorMode::EMBEDDED);
+            assert_eq!(request.cursor, CursorMode::HIDDEN);
             assert_eq!(request.persistence, PersistMode::ExplicitlyRevoked);
             self.attempts.push(request.token.map(str::to_owned));
             self.grant.take().ok_or_else(denied)

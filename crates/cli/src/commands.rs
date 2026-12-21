@@ -71,9 +71,9 @@ impl Daemon for Socket {
         }
     }
 
-    fn say(&self, text: &str) -> Option<Ended> {
+    fn say(&self, text: &str, context: highdive_core::InputContext) -> Option<Ended> {
         // Nobody answers a prompt from here: the bar's buttons or the user's voice do, and silence is a no.
-        match highdive_core::say(text) {
+        match highdive_core::say_from(text, context) {
             Ok(Said::Ended(end)) => Some(end),
             Ok(Said::Halted(_) | Said::Answered(_)) => None,
             Err(e) if gone(&e) => None,
@@ -86,9 +86,12 @@ impl Daemon for Socket {
 }
 
 /// Run `open` on each press of the type shortcut (the release edge does nothing), on a thread of its own.
-pub fn open_text_on_press(keys: std::sync::mpsc::Receiver<bool>, open: impl Fn() + Send + 'static) {
+pub fn open_text_on_press(
+    keys: std::sync::mpsc::Receiver<Option<bool>>,
+    open: impl Fn() + Send + 'static,
+) {
     std::thread::spawn(move || {
-        for down in keys {
+        for down in keys.into_iter().flatten() {
             if down {
                 open();
             }
@@ -107,11 +110,30 @@ fn retry(result: &Final) -> Option<String> {
 
 #[derive(Default)]
 struct Feedback {
+    turn: Mutex<Option<(Instant, highdive_core::InputContext)>>,
     bus: Mutex<highdive_core::Feedback>,
     timed_out_through: Mutex<Option<Instant>>,
 }
 
 impl Feedback {
+    fn begin(&self) {
+        let start = Instant::now();
+        *self.turn.lock().unwrap() = highdive_core::input_context().ok().map(|ctx| (start, ctx));
+    }
+
+    fn final_context(&self, end: Instant) -> Option<highdive_core::InputContext> {
+        self.validate(end, highdive_core::input_context().ok())
+    }
+
+    fn validate(
+        &self,
+        end: Instant,
+        current: Option<highdive_core::InputContext>,
+    ) -> Option<highdive_core::InputContext> {
+        let (start, ctx) = (*self.turn.lock().unwrap())?;
+        (end >= start && self.current(end) && current == Some(ctx)).then_some(ctx)
+    }
+
     fn capture_event(&self, event: TalkFeedback) -> VoiceEvent {
         match event {
             TalkFeedback::Push(down) => VoiceEvent::Push { down },
@@ -167,14 +189,6 @@ pub fn run(path: Option<&Path>) -> Result<()> {
     let session = voice.clone();
     let feedback = move |event| session.send(event);
     let partial = voice.clone();
-    if hotkey.is_none() {
-        let vad = feedback.clone();
-        engine.on_vad(move |event| {
-            vad(VoiceEvent::Push {
-                down: event == highdive_voice::Event::Onset,
-            })
-        });
-    }
     let router = Router::new(Socket, hotkey.is_some());
     let early = router.clone();
     engine.on_partial(move |text, end| {
@@ -188,6 +202,19 @@ pub fn run(path: Option<&Path>) -> Result<()> {
         if result.talk_timed_out {
             return Ok(());
         }
+        let context = if path.is_some() {
+            Default::default()
+        } else if let Some(ctx) = voice.final_context(result.speech_end) {
+            ctx
+        } else {
+            return Ok(());
+        };
+        if let Some(error) = result.error {
+            feedback(VoiceEvent::SpeechError {
+                message: error.to_string(),
+            });
+            return Ok(());
+        }
         let mut timer = RequestTimer::new(result.speech_end);
         timer.mark(Stage::TranscriptFinal);
         let retry = retry(&result);
@@ -197,7 +224,7 @@ pub fn run(path: Option<&Path>) -> Result<()> {
             Routed::Nothing
         } else {
             reply_timer.mark(Stage::RouteDecision);
-            router.route(&result.text, move |end| {
+            router.route(&result.text, context, move |end| {
                 if !end.text.is_empty() {
                     reply_timer.mark(Stage::FirstReplyText);
                     let _ = highdive_core::publish(reply_timer.finish());
@@ -285,7 +312,12 @@ pub fn run(path: Option<&Path>) -> Result<()> {
             // as a task status would close it and discard the first speech events.
             super::type_key(highdive_core::voice_settings()?.type_hotkey);
             let keys = super::talk_keys(hotkey)?;
-            engine.listen_with_feedback(keys, emit, |event| voice.send(voice.capture_event(event)))
+            engine.listen_with_feedback(keys, emit, |event| {
+                if event == TalkFeedback::Push(true) {
+                    voice.begin();
+                }
+                voice.send(voice.capture_event(event))
+            })
         }
     };
     if let Some(desktop) = desktop {
@@ -303,6 +335,22 @@ mod tests {
     use super::*;
     use highdive_voice::Recognizer;
     use std::time::Duration;
+
+    #[test]
+    fn stopped_or_superseded_voice_input_never_reaches_the_router() {
+        let voice = Feedback::default();
+        let start = Instant::now();
+        let snapshot = |n| highdive_core::InputContext {
+            stops: Some(n),
+            prompt: None,
+        };
+        *voice.turn.lock().unwrap() = Some((start, snapshot(3)));
+        assert!(voice.validate(start, Some(snapshot(4))).is_none());
+        assert!(voice.validate(start, None).is_none());
+        assert!(voice.validate(start, Some(snapshot(3))).is_some());
+        *voice.turn.lock().unwrap() = Some((start + Duration::from_secs(1), snapshot(4)));
+        assert!(voice.validate(start, Some(snapshot(4))).is_none());
+    }
 
     #[test]
     fn expired_hold_cannot_route_a_late_partial_even_after_a_new_press() {
@@ -329,6 +377,7 @@ mod tests {
             text: text.into(),
             incomplete,
             talk_timed_out: false,
+            error: None,
             confident: true,
             latency: Duration::ZERO,
         }
@@ -350,7 +399,7 @@ mod tests {
             let _ = done.send(());
         });
         for edge in [true, false, true, false] {
-            edges.send(edge).unwrap();
+            edges.send(Some(edge)).unwrap();
         }
         // Two presses, two opens; the two releases opened nothing.
         for _ in 0..2 {

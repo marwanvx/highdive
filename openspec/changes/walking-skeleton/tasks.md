@@ -26,7 +26,7 @@
 
 ## 4. Measurement
 
-- [x] 4.1 Keep a content-free per-request timeline and show it in `highdive timing`. `crates/core/src/timeline.rs::replay_records_every_stage_in_order` tests the full stage sequence; `crates/bench/src/lib.rs::replay_records_only_applicable_stages` verifies that real replay output omits stages the request never entered.
+- [x] 4.1 Keep a content-free per-request timeline and show it in `highdive timing`. `crates/core/src/timeline.rs::replay_records_every_stage_in_order` tests the full stage sequence; `crates/bench/src/lib.rs::replay_records_only_applicable_stages` verifies that real replay output omits stages the request never entered. Agent tasks retain up to 1,024 fixed milestones. `control::tests::timing_alone_can_read_a_long_trace_and_never_returns_task_content` verifies the larger timing reply and redaction over a local socket. Agent fixtures distinguish lookup misses, blocked captures and explicit failure reports.
 - [x] 4.2 Report replay median/p90 and scores in `highdive bench` with a fake desktop. [PR #7](https://github.com/marwanvx/highdive/pull/7) compared recorded-final and real-model replay. The default replay is **unpaced**; fixture-final checks are not measurements of model transcription accuracy or real app effects.
 - [x] 4.3 Guard model-free replay budgets from `crates/bench/src/budgets.rs` with the median of 20 runs; fail only above budget +20%. [PR #9](https://github.com/marwanvx/highdive/pull/9) deliberately added 150 ms and recorded the named failing stage. `regression_names_stage_above_inclusive_limit` tests the threshold.
 

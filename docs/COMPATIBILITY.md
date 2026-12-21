@@ -16,3 +16,10 @@ The Sandy Bridge job is configured to start the release CLI under QEMU without A
 On a PR that changes only top-level Markdown, `docs/**` or `openspec/**`, the [workflow’s path check](../.github/workflows/ci.yml) skips the expensive builds/tests. A green documentation-only PR therefore does not mean these platform checks ran. On a code change, the Linux jobs are configured to run workspace tests, model-free replay, GNOME extension logic, isolated X11 fixtures and the strict scripted task suite. None establishes success with a live provider or physical microphone.
 
 Use the square Stop button or `highdive stop` for an active task. Double Escape needs native X11 or the compatible GNOME extension and must be enabled; the start shortcut also depends on setup. Automatic takeover on ordinary typing or pointer movement has not been verified across desktops and is not a substitute for Stop.
+
+
+## Isolated GNOME launch check
+
+On 2026-12-21, an Ubuntu 26.04.1 headless GNOME Shell 50.1 Wayland session used a private bus, temporary home, one 1280×800 virtual monitor and the repository extension. With Settings closed, `gio launch` returned success and D-Bus started the service, but the bridge reported zero candidates for over 16 seconds. GTK activation yielded `org.gnome.Settings`. On a separate Xvfb display Settings exposed the X11 class `gnome-control-center`. No title or executable alias was added.
+
+A launch-only adapter exercised Highdive's `open_app` executor with real launch, listing, activation and focus. Separate bridge reads confirmed one Settings window, the same native ID on reuse, a new Text Editor window, and focus back on the original Settings ID. A second session started with Text Editor closed and repeated the checks in the opposite order. This check used no capture or input portal, provider, or personal session. It cannot establish the cause of an earlier unlabelled launch on a different session.

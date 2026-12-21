@@ -9,6 +9,7 @@ use tokio::sync::{mpsc::UnboundedReceiver, mpsc::UnboundedSender, oneshot};
 #[serde(rename_all = "lowercase")]
 pub enum EndKind {
     Done,
+    Partial,
     /// The agent needs the user: answer with the next request.
     Asked,
     /// The model stopped talking without finishing the task.
@@ -27,15 +28,89 @@ pub struct Ended {
     pub success: bool,
 }
 
+impl Ended {
+    pub fn succeeded(&self) -> bool {
+        match self.kind {
+            EndKind::Done => self.success,
+            EndKind::Said => !self.text.trim().is_empty(),
+            _ => false,
+        }
+    }
+
+    pub fn admission_refused(&self) -> bool {
+        self.kind == EndKind::Failed && self.text == BUSY
+    }
+}
+
+pub(crate) const BUSY: &str = "The agent is busy. One request is already waiting.";
+
 /// Fixed diagnostic milestones. No request, tool arguments or model text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Phase {
     Round,
+    CallbackReceived,
+    CallValidated,
+    DispatchFinished,
+    PngReady,
+    EncodeFailed,
+    ResponseFlushed,
+    FirstInbound,
+    LaunchTimeout,
+    InventoryUnavailable,
+    HandlerUnknown,
+    NoMatchingWindow,
+    AmbiguousWindows,
+    ActivationFailed,
+    ActivationUnconfirmed,
+    FrameMismatch,
+
     Capture,
     Verify,
     OpenUnresolved,
     LaunchFocus,
+    AppEntryFound,
+    AppNoExactMatch,
+    BrowserReuse,
+    BrowserLaunch,
+    FocusConfirmed,
+    FocusRecovered,
+    CaptureOk,
+    FrameUnchanged,
+    CaptureFailed,
+    CaptureTimeout,
+    CaptureStreamClosed,
+    CaptureMaskFailed,
+    CaptureFocusBlocked,
+    FocusChanged,
+    FocusUnknown,
+    FreshFrameRequired,
+    ActionLimit,
+    ApprovalDeclined,
+    PolicyDenied,
+    UserHandoff,
+    VerificationTimeout,
+    VisualChanging,
+    VisualRecovered,
+    VisualUnchanged,
+    VisualUnavailable,
+    EditVerified,
+    EditUnverified,
+    EditMismatch,
+    SuccessBlocked,
+    AgentReportedFailure,
+    UnknownTool,
+    InvalidToolArguments,
+    LaunchAlreadySent,
+    EngineLaunchFailed,
+    SignInRequired,
+    ForbiddenTool,
+    ProtocolError,
+    EngineFailed,
+    DesktopUnavailable,
+    SharingDenied,
+    SessionStartFailed,
+
     FocusUnconfirmed,
     Wait,
     Headers,

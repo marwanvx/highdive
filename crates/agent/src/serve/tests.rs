@@ -119,10 +119,8 @@ fn texts(events: &[TaskEvent]) -> Vec<String> {
 #[tokio::test]
 async fn a_request_runs_through_the_socket_and_every_call_is_reported_and_shown_on_the_bar() {
     let rounds = vec![
-        vec![
-            call("screenshot", "{}"),
-            call("click", r#"{"at":{"x":100,"y":60}}"#),
-        ],
+        vec![call("screenshot", "{}")],
+        vec![call("click", r#"{"at":{"x":100,"y":60}}"#)],
         vec![done()],
     ];
     let (_dir, path, shared) = daemon(rounds, false);
@@ -168,6 +166,7 @@ async fn a_request_runs_through_the_socket_and_every_call_is_reported_and_shown_
             "working",
             "capturing",
             "model",
+            "model", // New round after the first window is shown.
             "working",
             "checking",
             "model",
@@ -907,10 +906,8 @@ async fn greeting_replies_without_desktop_effects() {
 async fn full_access_announces_send_records_the_attempt_and_obeys_stop() {
     for stop in [false, true] {
         let rounds = vec![
-            vec![
-                call("screenshot", "{}"),
-                call("click", r#"{"at":{"x":100,"y":60}}"#),
-            ],
+            vec![call("screenshot", "{}")],
+            vec![call("click", r#"{"at":{"x":100,"y":60}}"#)],
             vec![done()],
         ];
         let (_dir, path, shared) = daemon_mode(rounds, false, highdive_core::Approvals::Never);

@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import Highdive
 
@@ -15,18 +16,26 @@ Window {
     readonly property color stroke: "#ff4d45"
     readonly property real reach: 10
     readonly property real head: 18
-    visible: shapes.length > 0
+    property point tip
+    property bool hasCursor: false
+    visible: shapes.length > 0 || hasCursor
     // What the shapes cover, set with them: the window is no bigger (a transparent window is black without a compositor).
     property rect area: Qt.rect(0, 0, 0, 0)
-    x: area.x
-    y: area.y
-    width: area.width
-    height: area.height
+    // X11 coordinates are root pixels, while Qt positions windows in device-independent units.
+    readonly property real ratio: Screen.devicePixelRatio
+    x: hasCursor ? Math.round((tip.x - 5) / ratio) : area.x
+    y: hasCursor ? Math.round((tip.y - 5) / ratio) : area.y
+    width: hasCursor ? Math.round(28 / ratio) : area.width
+    height: hasCursor ? Math.round(28 / ratio) : area.height
 
     Status {
         Component.onCompleted: subscribe(false)
         onAnnotate: function(json, seconds) {
             overlay.show(json, seconds)
+        }
+        onStatus: function(text, state) {
+            if (["done", "partial", "failed", "paused", "stopped", "question"].includes(state))
+                overlay.hasCursor = false
         }
         onDisconnected: Qt.quit()
     }
@@ -36,7 +45,8 @@ Window {
         var x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9
         for (var i = 0; i < list.length; i++) {
             var s = list[i], b
-            if (s.kind === "circle") b = [s.x - reach, s.y - reach, s.w + 2 * reach, s.h + 2 * reach]
+            if (s.kind === "pointer") b = [s.x - 5, s.y - 5, 28, 28]
+            else if (s.kind === "circle") b = [s.x - reach, s.y - reach, s.w + 2 * reach, s.h + 2 * reach]
             else if (s.kind === "highlight") b = [s.x, s.y, s.w, s.h]
             else if (s.kind === "arrow") b = [Math.min(s.x, s.tx) - head, Math.min(s.y, s.ty) - head,
                                               Math.abs(s.x - s.tx) + 2 * head, Math.abs(s.y - s.ty) + 2 * head]
@@ -49,8 +59,16 @@ Window {
 
     function show(json, seconds) {
         var list = JSON.parse(json)
-        area = cover(list)
-        shapes = list
+        const pointerOnly = list.length === 1 && list[0].kind === "pointer"
+        if (pointerOnly) {
+            if (shapes.length) shapes = []
+            tip = Qt.point(list[0].x, list[0].y)
+            if (list[0].pressed) press.restart()
+        } else {
+            area = cover(list)
+            shapes = list
+        }
+        hasCursor = pointerOnly
         if (list.length > 0 && seconds > 0) {
             clear.interval = seconds * 1000
             clear.restart()
@@ -65,7 +83,30 @@ Window {
 
     Timer {
         id: clear
-        onTriggered: overlay.shapes = []
+        onTriggered: {
+            overlay.shapes = []
+            overlay.hasCursor = false
+        }
+    }
+
+    Image {
+        id: agentCursor
+        anchors.fill: parent
+        visible: overlay.hasCursor
+        sourceSize: Qt.size(56, 56)
+        source: "qrc:/highdive/pointer.png"
+        onStatusChanged: if (status === Image.Error) console.error("CUACursor resource unavailable")
+        transform: Scale {
+            origin.x: agentCursor.width * 5 / 28
+            origin.y: agentCursor.height * 5 / 28
+            yScale: xScale
+            SequentialAnimation on xScale {
+                id: press
+                running: false
+                NumberAnimation { to: 0.82; duration: 65 }
+                NumberAnimation { to: 1; duration: 110 }
+            }
+        }
     }
 
     Item {
@@ -79,19 +120,24 @@ Window {
             delegate: Item {
                 id: item
                 required property var modelData
+                readonly property bool pointer: modelData.kind === "pointer"
                 readonly property bool circle: modelData.kind === "circle"
                 readonly property bool arrow: modelData.kind === "arrow"
-                x: circle ? modelData.x - overlay.reach
+                x: pointer ? modelData.x - 5
+                   : circle ? modelData.x - overlay.reach
                    : arrow ? Math.min(modelData.x, modelData.tx) - overlay.head
                    : modelData.x
-                y: circle ? modelData.y - overlay.reach
+                y: pointer ? modelData.y - 5
+                   : circle ? modelData.y - overlay.reach
                    : arrow ? Math.min(modelData.y, modelData.ty) - overlay.head
                    : modelData.y
-                width: circle ? modelData.w + 2 * overlay.reach
+                width: pointer ? 28
+                      : circle ? modelData.w + 2 * overlay.reach
                      : arrow ? Math.abs(modelData.x - modelData.tx) + 2 * overlay.head
                      : modelData.kind === "text" ? label.implicitWidth + 20
                      : modelData.w
-                height: circle ? modelData.h + 2 * overlay.reach
+                height: pointer ? 28
+                      : circle ? modelData.h + 2 * overlay.reach
                       : arrow ? Math.abs(modelData.y - modelData.ty) + 2 * overlay.head
                       : modelData.kind === "text" ? 42
                       : modelData.h
@@ -116,6 +162,12 @@ Window {
                         textFormat: Text.PlainText
                         text: item.modelData.kind === "text" ? item.modelData.text : ""
                     }
+                }
+
+                Image {
+                    anchors.fill: parent
+                    sourceSize: Qt.size(56, 56)
+                    source: item.pointer ? "qrc:/highdive/pointer.png" : ""
                 }
 
                 Canvas {

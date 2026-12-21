@@ -4,7 +4,7 @@ use crate::{
     desktop::Desktop,
     engine::{Chunk, Engine, Input, ToolResult},
     run::Tools,
-    tools::{Call, catalogue, parse},
+    tools::{Call, Policy, Reject, parse_offered},
 };
 use std::{
     collections::{BTreeMap, HashSet},
@@ -59,13 +59,95 @@ struct Pending {
     complete: bool,
 }
 
+/// One provider response. Codex callbacks use a batch of one. No adapter decides
+/// independently which actions can follow a handoff or when to send pixels.
+#[derive(Default)]
+pub(crate) struct Batch {
+    failed: bool,
+    changed_target: bool,
+    refresh: bool,
+}
+
+impl Batch {
+    pub(crate) async fn dispatch<D: Desktop>(
+        &mut self,
+        tools: &mut Tools<D>,
+        id: &str,
+        name: &str,
+        args: &str,
+    ) -> ToolResult {
+        if self.failed {
+            return ToolResult::skipped(id);
+        }
+        if self.changed_target {
+            return ToolResult::failed(
+                id,
+                "skipped after changing windows. Inspect the new view before continuing.".into(),
+            );
+        }
+        let result = match parse_offered(tools.offered(), name, args) {
+            Ok(call) => {
+                tools.phase(highdive_core::task::Phase::CallValidated);
+                let policy = call.policy();
+                let before = tools.shown_window();
+                // A screenshot is itself an observation, even when denied. Never retry
+                // a denied capture automatically or reuse the pre-action view.
+                let screenshot = matches!(call, Call::Screenshot {});
+                let result = tools.run(id, call).await;
+                if screenshot {
+                    self.refresh = false;
+                } else if policy != Policy::Handoff || result.ok {
+                    self.refresh |= policy.needs_frame();
+                }
+                tools.phase(highdive_core::task::Phase::DispatchFinished);
+                // A new native target has not been seen by the model yet, even if
+                // it arrived via a screenshot or a wait rather than an explicit open.
+                self.changed_target = policy == Policy::Handoff || before != tools.shown_window();
+                result
+            }
+            Err(reject) => {
+                use highdive_core::task::Phase;
+                match &reject {
+                    Reject::UnknownTool(_) => tools.phase(Phase::UnknownTool),
+                    Reject::BadArguments { tool, .. } => tools.invalid_arguments(tool),
+                }
+                ToolResult::failed(id, reject.to_string())
+            }
+        };
+        self.failed = !result.ok || tools.has_ended();
+        result
+    }
+
+    /// Keyed providers send only the last image. A skipped tail cannot
+    /// supersede a fresh observation that itself caused the batch to stop.
+    pub(crate) fn keep_final_observation(&self, results: &mut [ToolResult]) {
+        if self.changed_target
+            && !self.failed
+            && let Some((last, older)) = results.split_last_mut()
+            && last.image.is_none()
+            && let Some(observation) = older.iter_mut().rev().find(|r| r.ok)
+        {
+            last.image = observation.image.take();
+        }
+    }
+
+    pub(crate) async fn feedback<D: Desktop>(self, tools: &mut Tools<D>, last: &mut ToolResult) {
+        if self.refresh
+            && !tools.has_ended()
+            && !tools.limited
+            && tools.supervisor().state() == crate::supervisor::State::Running
+        {
+            tools.show_screen(last).await;
+        }
+    }
+}
+
 #[derive(Default)]
 struct Turn {
     calls: BTreeMap<usize, Pending>,
     /// The next call to run. Calls run in the order written, even if a later one completes first.
     next: usize,
-    failed: bool,
-    changed_target: bool,
+    batch: Batch,
     ids: HashSet<String>,
 }
 
@@ -108,37 +190,16 @@ impl Turn {
 
     async fn run_ready<D: Desktop>(&mut self, tools: &mut Tools<D>, out: &mut Vec<ToolResult>) {
         while let Some(p) = self.calls.get(&self.next).filter(|p| p.complete) {
-            let result = match parse(&p.name, &p.args) {
-                _ if self.next >= MAX_BATCH => ToolResult::failed(
+            let result = if self.next >= MAX_BATCH {
+                ToolResult::failed(
                     &p.id,
                     format!(
-                        "skipped: at most {MAX_BATCH} calls per batch; look at the new screenshot, then send the rest"
+                        "skipped: at most {MAX_BATCH} calls per batch; inspect feedback before continuing"
                     ),
-                ),
-                // After one failure the rest of the turn is stale: the screen may not be what the model assumed.
-                _ if self.failed => ToolResult::skipped(&p.id),
-                _ if self.changed_target => ToolResult::failed(
-                    &p.id,
-                    "skipped after changing windows. Inspect the new view before continuing."
-                        .into(),
-                ),
-                Ok(call) => {
-                    // A streamed batch was prepared against the old window. Even a
-                    // keyboard-only call could now reach an entirely different app.
-                    self.changed_target = matches!(
-                        call,
-                        Call::FocusWindow { .. }
-                            | Call::SwitchWindow { .. }
-                            | Call::OpenApp { .. }
-                            | Call::OpenUrl { .. }
-                            | Call::OpenFolder { .. }
-                            | Call::OpenFile { .. }
-                    );
-                    tools.run(&p.id, call).await
-                }
-                Err(reject) => ToolResult::failed(&p.id, reject.to_string()),
+                )
+            } else {
+                self.batch.dispatch(tools, &p.id, &p.name, &p.args).await
             };
-            self.failed |= !result.ok || tools.has_ended();
             out.push(result);
             self.next += 1;
         }
@@ -166,26 +227,18 @@ pub async fn run_turn<E: Engine, D: Desktop>(
         .map(|(results, _)| results)
 }
 
-/// These calls return their own complete observation or don't need desktop pixels.
-/// In particular, a quiet wait must not immediately start another frame acquisition.
-pub(crate) fn needs_frame(name: &str) -> bool {
-    !matches!(
-        name,
-        "plan" | "list_windows" | "clipboard_read" | "wait_for_change"
-    )
-}
-
-/// The second value says whether the batch needs a fresh desktop observation.
+/// Keep feedback separate until the provider has finished and usage is settled.
 pub(crate) async fn run_batch<E: Engine, D: Desktop>(
     engine: &mut E,
     tools: &mut Tools<D>,
     input: Input,
-) -> io::Result<(Vec<ToolResult>, bool)> {
+) -> io::Result<(Vec<ToolResult>, Batch)> {
     let (tx, mut rx) = mpsc::channel(64);
     let done = tx.clone();
+    let offered = tools.offered();
     // Move the senders in: the consumer only stops once both are dropped.
     let produce = async move {
-        let sent = engine.stream(catalogue(), input, tx).await;
+        let sent = engine.stream(offered, input, tx).await;
         if sent.is_ok() {
             let _ = done.send(Chunk::Done).await;
         }
@@ -201,7 +254,7 @@ pub(crate) async fn run_batch<E: Engine, D: Desktop>(
         if !finished {
             turn.abort(&mut results);
         }
-        Ok::<_, io::Error>((results, turn.calls.values().any(|p| needs_frame(&p.name))))
+        Ok::<_, io::Error>((results, turn.batch))
     };
     let (sent, results) = tokio::join!(produce, consume);
     let results = results?;

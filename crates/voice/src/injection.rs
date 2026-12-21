@@ -305,7 +305,7 @@ fn talk_timeout_replaces_release_feedback_even_with_a_backlogged_decoder() {
 fn push_to_talk_keeps_the_onset_during_a_slow_connection() {
     let produced = AtomicBool::new(false);
     let mut first = vec![Input::Key(true)];
-    first.extend(long_utterance(520));
+    first.extend(long_utterance(900));
     let inputs = stalled(first, vec![Input::Key(false)], &produced);
     let (mut engine, finished) = fake();
     let mut out = Vec::new();
@@ -454,4 +454,84 @@ fn text_too_slow_for_its_audio_is_not_confident_but_is_kept_for_display() {
     let (mut engine, _) = fake();
     let out = finals(&mut engine, utterance(false, false), false);
     assert!(out[0].confident, "a normal command must pass");
+}
+
+#[test]
+fn a_disconnected_hold_never_finalizes_and_the_next_press_is_clean() {
+    for audio in [quiet(5), speech()] {
+        let (mut engine, finished) = fake();
+        let inputs = [
+            vec![Input::Key(true)],
+            audio,
+            vec![Input::Cancel],
+            speech(),
+            utterance(true, false),
+        ]
+        .concat();
+        let out = finals(&mut engine, inputs, true);
+        assert_eq!(finished.load(Ordering::SeqCst), 1);
+        assert_eq!(out.iter().filter(|f| !f.incomplete).count(), 1);
+        assert!(out.last().is_some_and(|f| f.text == "scroll down"));
+    }
+}
+
+#[test]
+fn cloud_partials_are_independent_of_previous_turn_latency() {
+    struct Cloud;
+    struct Stream;
+    impl Engine for Cloud {
+        fn requires_hold(&self) -> bool {
+            true
+        }
+        fn begin(&mut self) -> Result<Box<dyn Utterance + '_>> {
+            Ok(Box::new(Stream))
+        }
+    }
+    impl Utterance for Stream {
+        fn feed(&mut self, _: &[f32]) -> Result<()> {
+            Ok(())
+        }
+        fn update(&mut self) -> Result<String> {
+            Ok("partial".into())
+        }
+        fn finish(self: Box<Self>) -> Result<String> {
+            Ok("final".into())
+        }
+    }
+    let (mut engine, _) = fake();
+    engine.engine = Box::new(Cloud);
+    engine.decode_cost = Some(Duration::from_secs(8));
+    let updates = Arc::new(AtomicUsize::new(0));
+    let count = updates.clone();
+    engine.on_partial(move |_, _| {
+        count.fetch_add(1, Ordering::SeqCst);
+    });
+    engine
+        .run(
+            utterance(true, false).into_iter().map(Ok),
+            Mode::Microphone(&mut |_| {}),
+            true,
+            |_| Ok(()),
+        )
+        .unwrap();
+    assert!(updates.load(Ordering::SeqCst) > 0);
+}
+
+#[test]
+fn speech_errors_preserve_the_category_without_remote_content() {
+    for reason in [
+        SpeechError::Consent,
+        SpeechError::Keyring,
+        SpeechError::MissingKey,
+        SpeechError::Key,
+        SpeechError::Timeout,
+        SpeechError::Network,
+    ] {
+        let mut failure = None;
+        assert!(lost::<()>(Err(reason.into()), &mut failure).is_none());
+        assert_eq!(failure, Some(reason));
+    }
+    let mut failure = None;
+    lost::<()>(Err("private".into()), &mut failure);
+    assert_eq!(failure, Some(SpeechError::Decoder));
 }

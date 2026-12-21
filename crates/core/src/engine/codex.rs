@@ -428,14 +428,18 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Codex<R, W> {
     }
 
     async fn call_tool(&self, p: &Value, host: &mut impl ToolHost) -> Value {
+        use crate::task::Phase;
+        host.progress(Phase::CallbackReceived);
         let name = p["tool"].as_str().unwrap_or_default();
         let reject = |why: String| json!({"success": false, "contentItems": [{"type": "inputText", "text": why}]});
         if p["namespace"].is_string() || !self.tools.iter().any(|t| t == name) {
+            host.progress(Phase::UnknownTool);
             return reject(format!(
                 "Unknown tool {name:?}. Use only the provided tools."
             ));
         }
         if !p["arguments"].is_object() {
+            host.progress(Phase::InvalidToolArguments);
             return reject("Tool arguments must be a JSON object.".into());
         }
         let out = host.call(name, p["arguments"].clone()).await;
@@ -453,6 +457,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Codex<R, W> {
         turn: &str,
         reply: &mut String,
         host: &mut impl ToolHost,
+        first_inbound: &mut bool,
     ) -> Result<Option<String>, EngineError> {
         let Some(method) = msg["method"].as_str() else {
             return Ok(None);
@@ -479,6 +484,10 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Codex<R, W> {
                     return Err(EngineError::SharingChanged);
                 }
                 self.send(json!({"id": id, "result": result})).await?;
+                if ours {
+                    host.progress(crate::task::Phase::ResponseFlushed);
+                    *first_inbound = true;
+                }
                 if ours && host.finished() {
                     let _ = timeout(INTERRUPT_WAIT, self.cancel(turn)).await;
                     return Ok(Some(String::new()));
@@ -550,19 +559,31 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Engine for Codex<R, W> {
             .ok_or_else(|| protocol("turn/start returned no turn"))?
             .to_owned();
         host.turn_started();
+        let mut first_inbound = true;
         let mut reply = String::new();
         loop {
+            // Queued messages may predate the flush. Only mark a fresh read.
             let msg = match self.queue.pop_front() {
                 Some(msg) => msg,
                 None => tokio::select! {
-                    msg = self.read() => msg?,
+                    msg = self.read() => {
+                        let msg = msg?;
+                        if first_inbound {
+                            host.progress(crate::task::Phase::FirstInbound);
+                            first_inbound = false;
+                        }
+                        msg
+                    },
                     () = host.stopped() => {
                         let _ = timeout(INTERRUPT_WAIT, self.cancel(&turn)).await;
                         return Ok(String::new());
                     }
                 },
             };
-            if let Some(done) = self.handle(msg, &turn, &mut reply, host).await? {
+            if let Some(done) = self
+                .handle(msg, &turn, &mut reply, host, &mut first_inbound)
+                .await?
+            {
                 return Ok(done);
             }
         }

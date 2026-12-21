@@ -101,8 +101,15 @@ impl<D: Desktop> Tools<D> {
             .await
         {
             VisualCheck::Changed => said("pressed"),
-            VisualCheck::Unchanged => said("pressed (no visible change)"),
-            VisualCheck::Unavailable => said("pressed (not verified: no frame to compare)"),
+            VisualCheck::Changing => said(&format!("pressed{}", self.changing())),
+            VisualCheck::Unchanged => {
+                self.phase(Phase::VisualUnchanged);
+                said("pressed (no visible change)")
+            }
+            VisualCheck::Unavailable => {
+                self.phase(Phase::VisualUnavailable);
+                said("pressed (not verified: no frame to compare)")
+            }
             VisualCheck::TimedOut => Err(VERIFY_TIMEOUT.into()),
             VisualCheck::Interrupted => Err(VERIFY_INTERRUPTED.into()),
         }

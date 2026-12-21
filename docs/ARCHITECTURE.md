@@ -19,6 +19,7 @@ The table explains dependency choices. [Cargo.lock](../Cargo.lock) pins the Rust
 
 | Dependency | Reference version | Why | Alternative |
 |---|---|---|---|
+| gtk-launch (optional) | 3.24.52 | Activate a D-Bus application by desktop ID with a graphical launch context. The first matching XDG file must be the authorized entry. | `gio launch` with the exact path when GTK is unavailable or the ID cannot be safely resolved |
 | xclip | 0.13 | X11 clipboard text and target formats | native X11 selection owner |
 | wl-clipboard | 2.2.1 | Wayland clipboard text and MIME types | native Wayland data device |
 | highdive-core (workspace) | 0.1.0 | Require a single-use authorization at the desktop boundary | Separate safety crate |
@@ -38,6 +39,8 @@ The table explains dependency choices. [Cargo.lock](../Cargo.lock) pins the Rust
 | futures-util | 0.3.34 | Poll the reis event stream; run the AT-SPI element queries concurrently under one deadline | Manual Stream polling |
 | pipewire | 0.10.1 | Read raw ScreenCast buffers and SPA timestamps | GStreamer pipewiresrc |
 | libc | 0.2.191 | Monotonic time, DMA-BUF mapping and CPU synchronization | rustix |
+| xdg-user-dirs | system | Resolve enabled Downloads and Documents folders for new files | Parse user-dirs.dirs locally |
+| Python 3, python3-gi, python3-cairo, python3-gi-cairo, gir1.2-pango-1.0, poppler-utils | optional for PDF creation | Render Unicode text and tables with Pango/Cairo and check text extraction locally via pdftotext | Qt print support or office automation |
 | PipeWire (Linux) | 1.6.2 locally, ≥0.3.65 | Portal video transport | GStreamer |
 | libclang (build) | 21 locally | Generate SPA and PipeWire bindings | Pre-generated bindings |
 | Xvfb + libX11 (manual test) | 21.1.22 + 1.8.13 | Read a throwaway colour window without a desktop grant | Headless compositor |
@@ -98,7 +101,7 @@ The daemon locks `$XDG_RUNTIME_DIR/highdive/` (0700) and listens on `control.soc
 inside it. Tokio reads Linux SO_PEERCRED before dispatch. Only peers with the
 daemon's effective UID may send requests. Send `{"command":"status"}` followed
 by a newline to receive `{"status":"running"}` followed by a newline.
-Each line must arrive within 30 seconds and fit in 4096 bytes including the newline.
+Each request line must arrive within 30 seconds and fit in 4096 bytes including the newline. Only the timing reply has a larger read limit of 96 KiB.
 
 Starting a task. `{"command":"ask","request":"..."}` hands the request to the agent worker and keeps the
 connection open: the daemon writes `{"event":"call","text":...}` before each tool call,
@@ -238,9 +241,13 @@ without a key, but still needs consent, a model ID, a base URL and a positive AP
 **Speed tier.** `speed` is Codex's reasoning effort for each turn (`turn/start` carries `effort`: faster is `low`, smarter is `high`), read before every request like `teach_me`, so a change applies to the next task on the same warm thread.
 No cross-engine latency or accuracy advantage follows from this setting. The real-engine benchmark is separate from the scripted suite.
 
-**Pointer speed.** `pointer_speed` is how long `move`, `click` and `drag` (its start) take to travel: `Tools::glide_to` sends an eased line of moves every 16 ms, each through the executor like any input, so a stop ends it at the next step and teach-me
-refuses it; the move onto the target follows with its full context and the verification (cursor and window change) runs after, so the result is the same as an instant move. The first move of a daemon, and a move from an unknown spot, jump (nothing reads the cursor).
-A drag still jumps to its end. Previously measured on Xvfb (`... --test x11 -- --ignored pointer_glides`, three runs): a 600 ms glide passed through at least 12 distinct points in a steady line, finished in 0.55 to 1.5 s, and the instant move took one jump in under 150 ms.
+**Pointer speed.** The default is fast. Existing settings take precedence. The first glide reads the desktop position where available. Each eased motion sample passes through the executor. A drag checks the destination before pressing and holds the button across motion samples. Dropping the drag releases it on error or cancellation. The final move checks the destination again.
+
+The daemon draws the bundled CUACursor at the authorized logical point with a five-pixel hotspot. GNOME bridge 6 keeps a non-reactive Shell actor across samples. It inhibits native cursor visibility, tracks the starting position, and restores it on cleanup if the pointer still matches the agent target. Motion from a device with a physical node clears the actor without warping and signals Stop. This is a limited takeover signal. It does not establish physical provenance for all devices. The actor expires after 60 seconds without updates and also clears on owner loss. EIS still moves the compositor seat. There is no independent second input seat.
+
+On X11 and older GNOME bridges the Qt overlay renders the same icon. The older bridge leaves the normal pointer visible. On Wayland, the capture stream requests a hidden native cursor. Protected frames mask the Shell actor or the verified UI window. A drawing already in the frame continues to block input to its hidden pixels.
+
+Previously measured on Xvfb (`... --test x11 -- --ignored pointer_glides`, three runs): a 600 ms glide passed through at least 12 distinct points in a steady line, finished in 0.55 to 1.5 s, and the instant move took one jump in under 150 ms.
 Xvfb UI tests (`crates/agent/tests/ui.rs`): the page by keyboard saves a choice and keeps the comments in the file, refuses a white-on-white subtitle pair with nothing written, saves Bigger, closes on Escape; a missing keyring is shown and the key is nowhere in config.toml.
 
 ## Stop controls
@@ -352,7 +359,11 @@ still overflow the live queue if another command follows immediately.
 
 Earshot forwards gated frames and up to 16 frames of onset history to a
 scoped decoder thread. Hands-free input uses nonblocking sends to a 128-frame queue
-(2.048 s). Push-to-talk buffers up to 640 frames (10.24 s) to accommodate the eight-second Flux connection deadline. GNOME shortcut repeats are filtered before routing. Offline WAV replay can wait for capacity. The normal endpoints
+(2.048 s). Push-to-talk buffers a full 20-second utterance plus onset history and an end marker. This covers keyring lookup and the Flux connection deadline. Flux partials drain buffered text independently of local decoder timing. The shortcut adapter filters repeats and cancels an active hold on session loss. A release checks for dropped audio even if no further callback arrives.
+
+The voice client snapshots the daemon’s Stop generation and prompt ID at the start of input. It checks them before routing the final transcript. The daemon checks the original generation again at admission. Typed answers carry the prompt ID that was visible when the bar opened the input box. A late answer cannot authorize a different prompt.
+
+Offline WAV replay can wait for capacity. The normal endpoints
 are a clean EOF, a complete pause or a key release.
 
 The gate does not trust one frame: Earshot's probability is smoothed (weight
@@ -441,12 +452,12 @@ en0 runs per model gave the following wall times. Whisper Base
 ## Request timing
 
 On Linux, `highdive timing` queries the daemon with `{"command":"timing"}`.
-It prints elapsed milliseconds since speech ended and the increment since
+It prints up to 1,024 fixed milestones for the latest agent task with elapsed milliseconds since dispatch, round number and an omission count if truncated. See [task diagnostics](WORKFLOW.md) for outcome labels. Before the first agent task it prints elapsed milliseconds since speech ended and the increment since
 the preceding recorded stage. Unused stages are omitted. Control requests
 do not count as voice requests. Same-user producers can send
 `{"command":"record","timeline":[["end_of_speech",0],["transcript_final",2500000]]}`.
 The daemon accepts ordered stage names and monotonic nanosecond offsets only,
-retains the latest 100 in memory and returns `{"timeline":null}` before the first.
+retains the latest 100 in memory and returns a null timeline before the first.
 
 ## Replay benchmark
 
@@ -655,7 +666,7 @@ known gap); it is untested on a live Shell.
 The agent's drawings (circle, arrow, highlight, a label of at most 80 characters; at most 4 shapes, global logical pixels,
 `highdive_core::overlay::Shape`) are drawn by whoever owns the desktop's top layer, never by the model's capture path:
 
-- **GNOME**: extension version 4. `Annotate(shapes json, ms)`, `ClearAnnotations()` and `Overlays() -> a(iiii)` (same owner-only trust check). `overlay.js` parses
+- **GNOME** supports annotations from extension version 4. `Annotate(shapes json, ms)`, `ClearAnnotations()` and `Overlays() -> a(iiii)` (same owner-only trust check). `overlay.js` parses
   and validates the JSON (counts, ranges, label length), computes the drawing's bounding box and paints it with cairo into one `St.DrawingArea` sized to that box and added with
   `addChrome(actor, {trackFullscreen: false, affectsStruts: false})`. The actor is non-reactive, so clicks pass through it. It clears itself after the
   lifetime (1 ms to 60 s) and whenever a watched window moves, resizes, minimizes, changes workspace or closes. `Gnome::scene` asks `Overlays` before each snapshot and
@@ -672,7 +683,7 @@ The agent side: the `annotate` tool (`shape` circle, arrow, highlight or text; a
 `seconds` 1 to 60, default 8) becomes `Effect::Display(Display::Annotate)`, reversible and not an input: it passes the executor like every effect (a stopped or paused task is refused, a stale id is
 refused like for a click), then `Desktop::annotate` takes the `Authorized` token. Any later call that acts (pointer, keys, scroll, open, switch, clipboard write, volume, media) takes the drawing down first, looking does not,
 and a stopped, paused or failed task clears it (`Session::interrupted`); a finished task leaves it until its lifetime ends, so a teaching arrow stays readable. **Teach-me mode** (`teach_me = true` in
-config.toml, read before every request, unreadable means on) is enforced by `Executor::teach_me`: only `Observe`, `ClipboardRead` and `Display` effects run, every input, scroll, open, control and commit is denied whatever asked for it, and the tool result tells the model to show instead.
+config.toml, read before every request, an unreadable configuration stops the request) is enforced by `Executor::teach_me`: only `Observe`, `ClipboardRead` and `Display` effects run, every input, scroll, open, control and commit is denied whatever asked for it, and the tool result tells the model to show instead.
 The catalogue still lists every tool in teach-me mode (the model learns from the refusal). `clipboard_write` is refused even with full access.
 
 **Subtitles.** The bar shows the agent's replies (status lines: the call, the question, the `done` summary) in the style kept in config.toml: `subtitle_color` and `subtitle_background`
@@ -757,15 +768,22 @@ controls are local [reflexes](#reflexes), not model requests.
 
 ### Agent loop
 
-The [keyed request loop](../crates/agent/src/agent.rs) executes complete streamed tool calls
-in order (up to eight per batch). A terminal call such as `done` or `ask_user` ends the task.
-A [batch policy](../crates/agent/src/stream.rs) requests a fresh screen when needed; planning,
-window listing, clipboard reads and quiet waits do not on their own force another frame.
-The default limit is 40 model rounds; reaching it pauses. The [Codex route](../crates/agent/src/codex.rs)
-has a separate 40-call limit. The supervisor and per-effect executor can refuse later input;
-a “continue” request after a pause starts a new budget, not permission to repeat an old effect.
+The [shared batch handler](../crates/agent/src/stream.rs) parses calls, dispatches them through the executor and decides when to attach a fresh observation. Codex submits one callback at a time. The [keyed request loop](../crates/agent/src/agent.rs) can stream up to eight calls in order. Each effect still requires separate authorization. Both routes use the same [tool policy](../crates/agent/src/tools.rs), interruption checks and completion rules.
+
+A failed call, terminal reply or window handoff cuts off the rest of a batch. An observation that changes the native window identity also ends the batch, including the first identified window. The model must receive that observation before sending input to the new target. A failed screenshot does not trigger an immediate second capture.
+
+Highdive chooses one launcher before dispatch. For D-Bus activation the ID must be dotted and contain only ASCII letters, digits, underscores and dots. Dashes can denote nested paths outside the flat inventory. The launcher never falls back to a second launch after dispatch.
+
+A launch receipt means the OS accepted the request. After a focus timeout Highdive retains the resolved target, handler and any requested activation ID for this request. A subsequent screenshot or wait first checks the window inventory without activating anything. The first verified frame after a handoff fulfills a wait even on a static screen. A skipped batch tail cannot discard that image. A unique focused match must pass the normal frame and focus checks. A unique unfocused candidate can supply a short-lived handle for explicit selection. Duplicate IDs, ambiguous matches and conflicting focus cannot authorize a capture. An identical launch while pending returns the existing receipt without another OS launch. No task data is written to disk for recovery.
+The default budget covers 40 actions, including observations. Planning and terminal replies do not consume actions. The keyed transport allows one additional billed round for a reply. The Codex transport caps callbacks at twice the action budget plus one to allow a plan update per action and a closing response. A new request resets both limits.
+
+The last displayed frame binds pointer and keyboard input to its native window identity. Failed capture, encoding or transport invalidates that view. After observed focus loss, returning to the same window requires a fresh view. An unconfirmed launch remains unresolved until a verified handoff. The agent tracks failed actions within the request by window and call fingerprint. A successful matching retry can clear that failure. For delayed plain-text edits the agent can recheck the same accessible object and expected value without repeating input. Neither an unrelated action nor a changed screenshot proves that an edit succeeded.
 
 ### Verified actions
+
+After the initial 800 ms change check, the stability check shares a 1.6 second total deadline. A continuing redraw triggers fresh feedback and cuts the batch. A delayed click can recover on the immediate same-window feedback frame without sending another click. Metadata queries do not automatically request another screenshot.
+
+`create_document` binds approval to the destination and content. The renderer receives literal text on stdin. The agent checks staged bytes in the selected directory and publishes with `persist_noclobber` after checking Stop. A corrected layout for the same destination can resolve a render error. The tool exposes no arbitrary command, path, or overwrite mode.
 
 Click, double click, drag and scroll compare a frame taken after the pointer arrived (`Desktop::peek`, which never re-aims the model's points) with frames taken for at most 800 ms after the input (`SETTLE`, polled every 20 ms, returning at the first change; a GTK 3 button took 140 to 450 ms to repaint under Xvfb, so 100 ms gave false failures). Fewer than 12 pixels over a noise of 8 per channel, outside a 48 px box at each drag end, is "no visible change" and the call fails, which cancels the rest of the batch; a shortcut with no visible change is only noted. For an exact `type_text` check, Highdive needs a complete short plain-text value, an unambiguous focused editable AT-SPI object matched to the native window, and a valid caret or a single selection. The same object must expose the full expected value after input. This verifies the field at the time of reading, not an app save. Incomplete or unbound accessibility reads, OCR and frame changes can guide follow-up but do not confirm the edit. Verification messages do not return the field value. Secrets and text with a newline or tab are never read back. An element target is clicked before its field is sampled. The check uses the existing bounded verification window and never repeats input.
 

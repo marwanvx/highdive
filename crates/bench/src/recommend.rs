@@ -172,6 +172,7 @@ mod tests {
             text: text.into(),
             incomplete,
             talk_timed_out: false,
+            error: None,
             confident: !incomplete,
             latency: Duration::ZERO,
         }

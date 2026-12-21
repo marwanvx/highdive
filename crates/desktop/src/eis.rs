@@ -207,22 +207,11 @@ fn target<'a, T: 'a>(mut matches: impl Iterator<Item = &'a T>) -> io::Result<&'a
     Ok(first)
 }
 
-/// Presses only once the destination is resolved, so a refused point sends no button event at all,
-/// and releases even when the move fails.
-fn drag<T>(
-    to: io::Result<T>,
-    mut button: impl FnMut(bool),
-    motion: impl FnOnce(T) -> io::Result<()>,
-) -> io::Result<()> {
-    let to = to?;
-    button(true);
-    let moved = motion(to);
-    button(false);
-    moved
-}
-
 impl Input for EisInput {
-    async fn dispatch(&mut self, authorized: highdive_core::action::Authorized) -> io::Result<()> {
+    async fn dispatch(
+        &mut self,
+        authorized: highdive_core::action::Authorized,
+    ) -> io::Result<Option<crate::adapters::HeldButton>> {
         let highdive_core::action::Effect::Input(event) = authorized.into_action().effect else {
             return Err(io::Error::other("unsupported EIS action"));
         };
@@ -256,16 +245,23 @@ impl Input for EisInput {
             InputEvent::Move { x, y } => motion(pointer(x, y)?, x, y)?,
             InputEvent::Drag { x, y } => {
                 use ei::button::ButtonState::*;
-                let d = find(Cap::Button)?;
-                let buttons = d.interface::<ei::Button>().ok_or_else(disconnected)?;
-                drag(
-                    pointer(x, y),
-                    |down| {
-                        buttons.button(0x110, if down { Press } else { Released });
-                        frame(d);
-                    },
-                    |to| motion(to, x, y),
-                )?;
+                pointer(x, y)?;
+                let d = find(Cap::Button)?.clone();
+                let buttons = d
+                    .interface::<ei::Button>()
+                    .ok_or_else(disconnected)?
+                    .clone();
+                let connection = self.connection.clone();
+                buttons.button(0x110, Press);
+                frame(&d);
+                let held = crate::adapters::HeldButton::new(move || {
+                    buttons.button(0x110, Released);
+                    d.device().frame(connection.serial(), timestamp());
+                    connection.flush()?;
+                    Ok(())
+                });
+                self.connection.flush()?;
+                return Ok(Some(held));
             }
             InputEvent::Click(button) | InputEvent::DoubleClick(button) => {
                 use ei::button::ButtonState::*;
@@ -292,7 +288,7 @@ impl Input for EisInput {
                 let d = find(Cap::Scroll)?;
                 let (x, y) = (wheel(dx)?, wheel(dy)?);
                 if (x, y) == (0, 0) {
-                    return Ok(());
+                    return Ok(None);
                 }
                 let axis = d.interface::<ei::Scroll>().ok_or_else(disconnected)?;
                 axis.scroll_discrete(x, y);
@@ -341,7 +337,7 @@ impl Input for EisInput {
             }
         }
         self.connection.flush()?;
-        Ok(())
+        Ok(None)
     }
 }
 
@@ -363,23 +359,25 @@ mod tests {
     }
 
     #[test]
-    fn a_refused_drag_destination_sends_no_button_event() {
-        let mut events = vec![];
-        let refused = drag::<()>(
-            Err(disconnected()),
-            |down| events.push(down),
-            |()| unreachable!("no motion either"),
-        );
-        assert!(refused.is_err());
-        assert!(events.is_empty(), "pressed before checking: {events:?}");
-        // A failed move still lets go.
-        let failed = drag(
-            Ok(()),
-            |down| events.push(down),
-            |()| Err(io::ErrorKind::InvalidInput.into()),
-        );
-        assert!(failed.is_err());
-        assert_eq!(events, [true, false]);
+    fn cancellation_and_normal_completion_release_exactly_once() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+        let count = Arc::new(AtomicUsize::new(0));
+        for cancel in [true, false] {
+            let shared = count.clone();
+            let held = crate::adapters::HeldButton::new(move || {
+                shared.fetch_add(1, Ordering::Relaxed);
+                Ok(())
+            });
+            if cancel {
+                drop(held)
+            } else {
+                held.release().unwrap()
+            }
+        }
+        assert_eq!(count.load(Ordering::Relaxed), 2);
     }
 
     #[test]

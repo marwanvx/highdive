@@ -32,13 +32,16 @@ fn recognizer(live: bool) -> highdive_voice::Result<(highdive_voice::Recognizer,
         let key = || -> highdive_voice::Result<String> {
             let current = highdive_core::voice_settings()?;
             if current.model != "deepgram-flux" || !current.deepgram_consent {
-                return Err("speech settings changed, restart the microphone".into());
+                return Err(highdive_voice::SpeechError::Consent.into());
             }
-            highdive_core::secret::find("deepgram")?
-                .ok_or_else(|| "save a Deepgram key in Settings → Voice".into())
+            highdive_core::secret::find("deepgram")
+                .map_err(|_| highdive_voice::SpeechError::Keyring)?
+                .ok_or_else(|| highdive_voice::SpeechError::MissingKey.into())
         };
-        if !highdive_core::secret::has("deepgram")? {
-            return Err("save a Deepgram key in Settings → Voice".into());
+        if !highdive_core::secret::has("deepgram")
+            .map_err(|_| highdive_voice::SpeechError::Keyring)?
+        {
+            return Err(highdive_voice::SpeechError::MissingKey.into());
         }
         return Ok((
             highdive_voice::Recognizer::deepgram_flux(key)?,
@@ -58,7 +61,7 @@ fn recognizer(live: bool) -> highdive_voice::Result<(highdive_voice::Recognizer,
 /// Bind the push-to-talk key. The desktop may refuse it, so fail before listening.
 fn talk_keys(
     hotkey: Option<String>,
-) -> highdive_voice::Result<Option<std::sync::mpsc::Receiver<bool>>> {
+) -> highdive_voice::Result<Option<std::sync::mpsc::Receiver<Option<bool>>>> {
     #[cfg(target_os = "linux")]
     if let Some(shortcut) = hotkey {
         return highdive_desktop::hotkey::push_to_talk(
@@ -253,6 +256,13 @@ fn main() -> ExitCode {
         return match commands::run(None) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
+                if let Some(error) = e.downcast_ref::<highdive_voice::SpeechError>() {
+                    highdive_core::Feedback::default().send(
+                        highdive_core::VoiceEvent::SpeechError {
+                            message: error.to_string(),
+                        },
+                    );
+                }
                 eprintln!("highdive: {e}");
                 ExitCode::FAILURE
             }

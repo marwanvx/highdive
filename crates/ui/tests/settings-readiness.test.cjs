@@ -142,3 +142,16 @@ test("speech selection is independent of the agent and Flux selects push-to-talk
     for (const id of ["", "tiny", "small", "medium", "whisper"])
         assert.deepEqual(select(id), { voice_model: id, deepgram_consent: "false" })
 })
+
+test("speech key results never settle an agent request or refresh its model list", () => {
+    const handler = settings.match(/onKeyState: (function\(request, provider, saved, why\) \{[\s\S]*?\n        \})/)[1]
+    const page = { activeKeyRequest: "key-1", config: { engine: "openai" }, keyOp: "save" }
+    const voice = { activeKeyRequest: "key-2", keyOp: "check", keyStateKind: "checking" }
+    const settle = Function("page", "voicePage", "return (" + handler + ")")(page, voice)
+    settle("key-1", "deepgram", true, "")
+    assert.equal(voice.keyStateKind, "checking")
+    settle("key-2", "deepgram", true, "")
+    assert.equal(voice.keyStateKind, "saved")
+    assert.equal(voice.activeKeyRequest, "")
+    assert.equal(page.activeKeyRequest, "key-1")
+})

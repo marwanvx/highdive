@@ -7,10 +7,6 @@ toolchain="${RUSTUP_HOME:-$HOME/.rustup}/toolchains/$version-$(uname -m)-unknown
 if [[ -x "$toolchain/cargo" ]]; then
     export PATH="$toolchain:$PATH"
 fi
-build=(cargo)
-if command -v taskset >/dev/null && taskset -c 0-2,4-6 true 2>/dev/null; then
-    build=(taskset -c 0-2,4-6 cargo)
-fi
-"${build[@]}" build --locked -p highdive-cli -p highdive-ui
-target=$("${build[@]}" metadata --no-deps --format-version 1 --locked | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')
+cargo build --locked -p highdive-cli -p highdive-ui
+target=$(cargo metadata --no-deps --format-version 1 --locked | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')
 exec "$target/debug/highdive" "$@"

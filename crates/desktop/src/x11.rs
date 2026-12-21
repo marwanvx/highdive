@@ -17,7 +17,7 @@ use x11rb::{
 };
 
 pub struct X11 {
-    conn: RustConnection,
+    conn: std::sync::Arc<RustConnection>,
     root: Window,
     layout: Layout,
 }
@@ -27,6 +27,18 @@ pub struct Frame {
     pub height: u16,
     /// Top-down rows, four bytes per pixel, unused fourth byte.
     pub bgrx: Vec<u8>,
+}
+
+/// Query once at the beginning of a glide, without changing focus.
+pub fn pointer_position() -> Option<(f64, f64)> {
+    let (conn, screen) = x11rb::connect(None).ok()?;
+    let pos = conn
+        .query_pointer(conn.setup().roots[screen].root)
+        .ok()?
+        .reply()
+        .ok()?;
+    pos.same_screen
+        .then_some((pos.root_x.into(), pos.root_y.into()))
 }
 
 impl X11 {
@@ -67,7 +79,7 @@ impl X11 {
             ));
         }
         Ok(Self {
-            conn,
+            conn: conn.into(),
             root,
             layout: Layout::default(),
         })
@@ -84,7 +96,7 @@ impl X11 {
     /// One stream per RandR 1.5 monitor, or the whole root when there are none. X11 logical units
     /// are root pixels.
     fn streams(&self) -> io::Result<Vec<Stream>> {
-        let monitors = randr::get_monitors(&self.conn, self.root, true)
+        let monitors = randr::get_monitors(self.conn.as_ref(), self.root, true)
             .ok()
             .and_then(|cookie| cookie.reply().ok())
             .map(|r| r.monitors)
@@ -196,7 +208,7 @@ impl X11 {
     /// Native X11 focus and occlusion at the model boundary.
     pub fn model_scene(&self, generation: u64) -> io::Result<crate::capture::filter::Scene> {
         use crate::capture::filter::x11::{clip_masks, snapshot};
-        let mut scene = snapshot(&self.conn, generation, self.own_windows()?)?;
+        let mut scene = snapshot(self.conn.as_ref(), generation, self.own_windows()?)?;
         clip_masks(scene.focused, &mut scene.overlays);
         clip_masks(scene.focused, &mut scene.occluders);
         Ok(scene)
@@ -204,7 +216,7 @@ impl X11 {
 
     /// Mapped windows, bottom to top, for the element map.
     pub fn toplevels(&self) -> io::Result<Vec<crate::elements::Toplevel>> {
-        crate::capture::filter::x11::toplevels(&self.conn, self.root)
+        crate::capture::filter::x11::toplevels(self.conn.as_ref(), self.root)
     }
 
     fn atom(&self, name: &[u8]) -> io::Result<Atom> {
@@ -356,7 +368,7 @@ impl X11 {
     }
 
     fn send(&self, kind: u8, detail: u8, x: i16, y: i16) -> io::Result<()> {
-        fake(&self.conn, self.root, kind, detail, x, y)
+        fake(self.conn.as_ref(), self.root, kind, detail, x, y)
     }
 
     /// The server's keymap, re-read on every call so layout switches are seen, and the layout
@@ -382,7 +394,7 @@ impl X11 {
             .map(|p| std::str::from_utf8(p).unwrap_or(""));
         let mut next = || parts.next().unwrap_or("");
         let keymap = Keymap::from_names(next(), next(), next(), next(), next())?;
-        let state = xkb::get_state(&self.conn, xkb::ID::USE_CORE_KBD.into())
+        let state = xkb::get_state(self.conn.as_ref(), xkb::ID::USE_CORE_KBD.into())
             .map_err(Error::other)?
             .reply()
             .map_err(Error::other)?;
@@ -428,7 +440,7 @@ impl Capture for X11 {
         let size = (u32::from(width) * u32::from(height))
             .checked_mul(4)
             .ok_or(ErrorKind::InvalidData)?;
-        let c = &self.conn;
+        let c = self.conn.as_ref();
         let seg = c.generate_id().map_err(Error::other)?;
         let region = shm::create_segment(c, seg, size, false)
             .map_err(Error::other)?
@@ -540,7 +552,10 @@ fn coordinate(value: f64, limit: u16) -> io::Result<i16> {
 }
 
 impl Input for X11 {
-    async fn dispatch(&mut self, authorized: highdive_core::action::Authorized) -> io::Result<()> {
+    async fn dispatch(
+        &mut self,
+        authorized: highdive_core::action::Authorized,
+    ) -> io::Result<Option<crate::adapters::HeldButton>> {
         let highdive_core::action::Effect::Input(event) = authorized.into_action().effect else {
             return Err(ErrorKind::InvalidInput.into());
         };
@@ -567,12 +582,14 @@ impl Input for X11 {
             }
             InputEvent::Drag { x, y } => {
                 let g = self.geometry()?;
-                let (x, y) = (coordinate(x, g.width)?, coordinate(y, g.height)?);
+                coordinate(x, g.width)?;
+                coordinate(y, g.height)?;
+                let conn = self.conn.clone();
+                let root = self.root;
                 self.send(BUTTON_PRESS_EVENT, 1, 0, 0)?;
-                // shortcut: one jump, not a glide; apps that need intermediate motion get it from a later speed setting.
-                let moved = self.send(MOTION_NOTIFY_EVENT, 0, x, y);
-                // Release even when the move failed, or the button stays held.
-                moved.and(self.send(BUTTON_RELEASE_EVENT, 1, 0, 0))?;
+                return Ok(Some(crate::adapters::HeldButton::new(move || {
+                    fake(&conn, root, BUTTON_RELEASE_EVENT, 1, 0, 0)
+                })));
             }
             InputEvent::Scroll { dx, dy } => {
                 if dx.unsigned_abs().max(dy.unsigned_abs()) > 120 {
@@ -586,7 +603,7 @@ impl Input for X11 {
             }
             InputEvent::Text(text) => {
                 let (keymap, active) = self.keyboard()?;
-                let (conn, root) = (&self.conn, self.root);
+                let (conn, root) = (self.conn.as_ref(), self.root);
                 type_text(&keymap, active, &text.text, &mut |steps| {
                     inject(conn, root, steps, active.group)
                 })?;
@@ -621,7 +638,7 @@ impl Input for X11 {
                 result?;
             }
         }
-        Ok(())
+        Ok(None)
     }
 }
 

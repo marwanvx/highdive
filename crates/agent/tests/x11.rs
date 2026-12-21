@@ -100,6 +100,7 @@ async fn real_click_type_drag_and_scroll_through_the_executor() {
         );
         std::future::ready(true)
     });
+    tools.set_glide(std::time::Duration::from_millis(180));
     let mut run = async |name: &str, args: &str| {
         let r = tools.run("1", parse(name, args).unwrap()).await;
         // The window never repaints, so verification reports the true outcome for actions that
@@ -159,10 +160,12 @@ async fn real_click_type_drag_and_scroll_through_the_executor() {
     drop(run);
 
     c.get_input_focus().unwrap().reply().unwrap();
+    let mut drag_samples = vec![];
     let mut buttons = vec![];
     let mut keys = vec![];
     while let Some(event) = c.poll_for_event().unwrap() {
         match event {
+            Event::MotionNotify(e) => drag_samples.push((e.event_x, e.event_y)),
             Event::ButtonPress(e) => buttons.push((true, e.detail, (e.event_x, e.event_y))),
             Event::ButtonRelease(e) => buttons.push((false, e.detail, (e.event_x, e.event_y))),
             Event::KeyPress(e) => {
@@ -171,6 +174,12 @@ async fn real_click_type_drag_and_scroll_through_the_executor() {
             _ => {}
         }
     }
+    assert!(
+        drag_samples
+            .iter()
+            .any(|&(x, y)| (21..80).contains(&x) && (21..60).contains(&y)),
+        "missing intermediate held motion {drag_samples:?}"
+    );
     // Window origin is (40, 30): root (100, 60) is window (60, 30).
     assert_eq!(
         buttons,

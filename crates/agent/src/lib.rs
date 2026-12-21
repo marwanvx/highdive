@@ -10,6 +10,8 @@ pub mod codex;
 pub mod control;
 #[cfg(target_os = "linux")]
 pub mod desktop;
+#[cfg(target_os = "linux")]
+mod document;
 pub mod engine;
 #[cfg(all(test, target_os = "linux"))]
 mod fake;

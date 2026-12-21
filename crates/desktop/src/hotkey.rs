@@ -173,12 +173,12 @@ impl Hotkey for PortalHotkey {
     }
 }
 
-/// Register `shortcut` and stream its edges (any key: push to talk, or the one that opens the text box): true while the key goes down, false on release.
+/// Register `shortcut` and stream its edges (any key: push to talk, or the one that opens the text box): Some(true) on press, Some(false) on release, None on loss during a hold.
 /// Fails here, not later, when the desktop refuses the shortcut.
 pub fn push_to_talk<H: Hotkey + 'static>(
     hotkey: H,
     shortcut: String,
-) -> io::Result<mpsc::Receiver<bool>> {
+) -> io::Result<mpsc::Receiver<Option<bool>>> {
     keep_registered(hotkey, shortcut, Duration::from_secs(1))
 }
 
@@ -188,7 +188,7 @@ fn keep_registered<H: Hotkey + 'static>(
     mut hotkey: H,
     shortcut: String,
     first_pause: Duration,
-) -> io::Result<mpsc::Receiver<bool>> {
+) -> io::Result<mpsc::Receiver<Option<bool>>> {
     let (keys, edges) = mpsc::channel();
     let (ready, registered) = mpsc::sync_channel(1);
     thread::spawn(move || {
@@ -216,10 +216,14 @@ fn keep_registered<H: Hotkey + 'static>(
                         continue;
                     }
                     held = down;
-                    if keys.send(down).is_err() {
+                    if keys.send(Some(down)).is_err() {
                         return;
                     }
                     retry = None;
+                }
+                // None cancels the hold. A synthetic release could submit stale audio.
+                if held && keys.send(None).is_err() {
+                    return;
                 }
                 if retry.is_none() {
                     eprintln!("highdive: the shortcut was lost, registering it again");
@@ -282,7 +286,7 @@ mod tests {
         let got: Vec<_> = (0..2)
             .map(|_| keys.recv_timeout(Duration::from_secs(5)).unwrap())
             .collect();
-        assert_eq!(got, [true, false]);
+        assert_eq!(got, [Some(true), Some(false)]);
     }
 
     #[test]
@@ -297,7 +301,7 @@ mod tests {
         events.reverse();
         let keys = push_to_talk(Fake(events, true), "Super+Alt+Space".into()).unwrap();
         for down in [true, false, true, false] {
-            assert_eq!(keys.recv_timeout(Duration::from_secs(2)), Ok(down));
+            assert_eq!(keys.recv_timeout(Duration::from_secs(2)), Ok(Some(down)));
         }
     }
 
@@ -347,8 +351,8 @@ mod tests {
         };
         let keys = keep_registered(flaky, "F9".into(), Duration::from_millis(1)).unwrap();
         // One press per registration: the key keeps working after every loss.
-        for _ in 0..3 {
-            assert_eq!(keys.recv_timeout(Duration::from_secs(5)), Ok(true));
+        for edge in [Some(true), None, Some(true), None, Some(true)] {
+            assert_eq!(keys.recv_timeout(Duration::from_secs(5)), Ok(edge));
         }
         // 1 first + 2 refused + 2 that worked.
         assert_eq!(registers.load(std::sync::atomic::Ordering::SeqCst), 5);

@@ -34,7 +34,7 @@ impl Recognizer {
     /// Push-to-talk when `keys` is given (true = key down), hands-free otherwise.
     pub fn listen(
         &mut self,
-        keys: Option<Receiver<bool>>,
+        keys: Option<Receiver<Option<bool>>>,
         emit: impl FnMut(Final) -> Result<()> + Send,
     ) -> Result<()> {
         self.listen_with_feedback(keys, emit, |_| {})
@@ -42,7 +42,7 @@ impl Recognizer {
 
     pub fn listen_with_feedback(
         &mut self,
-        keys: Option<Receiver<bool>>,
+        keys: Option<Receiver<Option<bool>>>,
         emit: impl FnMut(Final) -> Result<()> + Send,
         mut feedback: impl FnMut(TalkFeedback),
     ) -> Result<()> {
@@ -52,17 +52,20 @@ impl Recognizer {
         let config = device.default_input_config()?;
         let (tx, rx) = sync_channel(64);
         let push_to_talk = keys.is_some();
+        let hiccup = Arc::new(AtomicBool::new(false));
         if let Some(keys) = keys {
+            let lost = hiccup.clone();
             let tx = tx.clone();
             thread::spawn(move || {
                 for down in keys {
-                    if tx.send(Ok(Input::Key(down))).is_err() {
-                        break;
+                    if !queue_key(&tx, &lost, down) {
+                        return;
                     }
                 }
+                let _ = queue_key(&tx, &lost, None);
             });
         }
-        let hiccup = Arc::new(AtomicBool::new(false));
+
         let stream = match config.sample_format() {
             SampleFormat::F32 => capture::<f32>(&device, config, tx, hiccup),
             SampleFormat::I16 => capture::<i16>(&device, config, tx, hiccup),
@@ -82,6 +85,14 @@ impl Recognizer {
     }
 }
 
+fn queue_key(tx: &SyncSender<Item>, lost: &AtomicBool, edge: Option<bool>) -> bool {
+    if edge == Some(false) && lost.swap(false, Ordering::SeqCst) && tx.send(Ok(Input::Gap)).is_err()
+    {
+        return false;
+    }
+    tx.send(Ok(edge.map_or(Input::Cancel, Input::Key))).is_ok()
+}
+
 /// Errors the stream survives.
 fn recoverable(kind: ErrorKind) -> bool {
     matches!(
@@ -97,14 +108,16 @@ fn loses_audio(kind: ErrorKind) -> bool {
 
 /// Queue a frame behind a Gap marker when an earlier one was lost, so the
 /// marker sits exactly where the audio is missing. Never blocks the audio thread.
-fn deliver(tx: &SyncSender<Item>, lost: &mut bool, frame: Frame) {
-    if *lost {
+fn deliver(tx: &SyncSender<Item>, lost: &AtomicBool, frame: Frame) {
+    if lost.load(Ordering::SeqCst) {
         if tx.try_send(Ok(Input::Gap)).is_err() {
             return;
         }
-        *lost = false;
+        lost.store(false, Ordering::SeqCst);
     }
-    *lost = tx.try_send(Ok(Input::Frame(frame))).is_err();
+    if tx.try_send(Ok(Input::Frame(frame))).is_err() {
+        lost.store(true, Ordering::SeqCst);
+    }
 }
 
 fn capture<T: cpal::SizedSample>(
@@ -128,11 +141,9 @@ where
     let mut phase = 0;
     let mut sum = 0.;
     let mut count = 0;
-    let mut lost = false;
     Ok(device.build_input_stream(
         config.into(),
         move |data: &[T], _| {
-            lost |= hiccup.swap(false, Ordering::Relaxed);
             // Average interleaved channels and samples over each 16 kHz interval.
             // Keep fractional phase across callbacks for rates such as 44.1 kHz.
             for samples in data.chunks_exact(channels) {
@@ -148,7 +159,7 @@ where
                     count = 0;
                     index += 1;
                     if index == FRAME_SIZE {
-                        deliver(&tx, &mut lost, frame);
+                        deliver(&tx, &hiccup, frame);
                         index = 0;
                     }
                 }
@@ -176,16 +187,29 @@ fn xrun_and_route_change_are_nonfatal_but_spoil_the_utterance() {
 }
 
 #[test]
+fn release_reports_overflow_without_another_callback() {
+    let (tx, rx) = sync_channel(2);
+    let lost = AtomicBool::new(false);
+    for _ in 0..3 {
+        deliver(&tx, &lost, [0.; FRAME_SIZE]);
+    }
+    rx.try_iter().for_each(drop);
+    assert!(queue_key(&tx, &lost, Some(false)));
+    assert!(matches!(rx.recv(), Ok(Ok(Input::Gap))));
+    assert!(matches!(rx.recv(), Ok(Ok(Input::Key(false)))));
+}
+
+#[test]
 fn dropped_frame_leaves_a_marker_where_audio_is_missing() {
     let (tx, rx) = sync_channel(2);
-    let mut lost = false;
+    let lost = AtomicBool::new(false);
     for n in 1..=3 {
-        deliver(&tx, &mut lost, [n as f32; FRAME_SIZE]);
+        deliver(&tx, &lost, [n as f32; FRAME_SIZE]);
     }
-    assert!(lost);
+    assert!(lost.load(Ordering::SeqCst));
     let mut seen = Vec::new();
     seen.extend(rx.try_iter());
-    deliver(&tx, &mut lost, [4.; FRAME_SIZE]);
+    deliver(&tx, &lost, [4.; FRAME_SIZE]);
     seen.extend(rx.try_iter());
     let shape: Vec<_> = seen
         .iter()

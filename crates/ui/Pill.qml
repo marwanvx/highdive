@@ -146,6 +146,7 @@ Item {
                     : pill.phase === "Speaking" ? pill.labels.speaking
                     : pill.phase === "Paused" ? pill.labels.paused
                     : pill.phase === "Error" ? pill.labels.error
+                    : pill.phase === "Partial" ? pill.labels.partialResult
                     : pill.phase === "Done" ? pill.labels.done
                     : pill.phase === "Question" ? pill.labels.answer
                     : pill.phase === "Waiting" ? pill.labels.waiting

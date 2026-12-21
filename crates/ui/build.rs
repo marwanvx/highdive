@@ -33,6 +33,7 @@ fn main() {
         "AdvancedSettings.qml",
     ]))
     .qt_module("Quick")
+    .qrc("pointer.qrc")
     .files(["src/status.rs", "src/settings.rs"])
     .build();
 }

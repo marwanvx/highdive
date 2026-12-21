@@ -16,13 +16,13 @@ Run `./run` from the checkout. There is no public installer yet. Check the [desk
 
 | Stage | Runtime behavior | Implementation |
 |---|---|---|
-| Route | Local stop and pause bypass the provider. The daemon admits one foreground task plus one waiter. A further request is refused. | [voice router](../crates/cli/src/router.rs), [daemon admission](../crates/core/src/control.rs) |
+| Route | Local stop and pause bypass the provider. The daemon admits one foreground task plus one waiter. The bar reports a refused submission without clearing the active task. | [voice router](../crates/cli/src/router.rs), [daemon admission](../crates/core/src/control.rs) |
 | Prepare | Recheck the engine session, consent and spending rules. Discard old pointer, element, window and image state. | [session selection](../crates/agent/src/live.rs), [worker](../crates/agent/src/serve.rs), [tool state](../crates/agent/src/run.rs) |
 | Observe | Codex attempts a focused frame at the start. API engines normally begin with the request and can ask for a screenshot, window inventory or element map. A compatible-provider initial-frame experiment is opt-in, not the default. | [Codex](../crates/agent/src/codex.rs), [request loop](../crates/agent/src/agent.rs), [keyed engines](../crates/agent/src/engine/keyed.rs) |
-| Plan | The shared instructions request two to six short milestones for complex tasks. The optional plan tool has no desktop effect. | [instructions](../crates/agent/src/codex.rs), [tool catalogue](../crates/agent/src/tools.rs), [bar](../crates/ui/Bar.qml) |
-| Execute | Assemble streamed arguments by call index. Reject duplicate IDs. Execute complete calls in order. A failure, terminal call or window transition prevents further actions from that batch. | [stream reader](../crates/agent/src/stream.rs), [executor gate](../crates/agent/src/run.rs) |
+| Plan | The model can use a plan for multi-stage work. The optional plan tool has no desktop effect. | [instructions](../crates/agent/src/codex.rs), [tool catalogue](../crates/agent/src/tools.rs), [bar](../crates/ui/Bar.qml) |
+| Execute | Assemble streamed arguments by call index. Reject duplicate IDs. Execute complete calls in order. A failure, terminal call or new window identity stops the batch. After the first screenshot of a window, send input in the next round. | [stream reader](../crates/agent/src/stream.rs), [executor gate](../crates/agent/src/run.rs) |
 | Check | Inspect tool results, compare frames or read back text where possible. After actions, the provider normally gets an updated picture. The bar shows checking or recovery without echoing raw results. | [verification](../crates/agent/src/run.rs), [loop](../crates/agent/src/agent.rs), [status](../crates/core/src/control.rs) |
-| Finish | Ask a specific question, return a result or pause at the budget. A failed tracked effect blocks a success claim until another tracked effect succeeds. | [results](../crates/agent/src/run.rs), [keyed budget](../crates/agent/src/agent.rs), [Codex budget](../crates/agent/src/codex.rs) |
+| Finish | Ask a specific question, return a result or pause at the budget. An unresolved failure or an unconfirmed window handoff blocks a success claim. An unrelated successful action cannot clear it. | [results](../crates/agent/src/run.rs), [keyed budget](../crates/agent/src/agent.rs), [Codex budget](../crates/agent/src/codex.rs) |
 
 A modifying tool may already have acted before a later check fails. A timeout or an inconclusive frame is not an instruction to repeat the action. Inspect the target first.
 
@@ -45,11 +45,27 @@ The extension check reads only local GNOME status. A compatible advertised versi
 ## Limits
 
 - The task plan is model-authored and optional. A provider may skip it. The code enforces order and gates. It cannot prove that a valid action matches a person's intent. A changed image can be inconclusive. The failure guard tracks recent modifying calls and does not independently verify every milestone.
-- Batches are limited to eight calls. The default budget is 40 model rounds for keyed engines and 40 tool calls for Codex. A plan call counts toward the applicable batch/call limits; several calls can share one keyed round. Stop cancels queued work. A completed external effect cannot be undone by Stop.
+- Batches are limited to eight calls. Both engine families allow 40 tool actions by default, including observations. Planning and terminal replies are exempt from the action count. A keyed engine can make up to 41 metered rounds to leave room for a closing reply. Codex allows up to 81 callbacks including planning and invalid calls. Stop cancels queued work. A completed external effect cannot be undone by Stop.
 - The API cap checks settled daily use; it does not reserve pending charges or guarantee that the provider bill will stop at precisely the configured amount. Codex plan turns are tracked separately.
 - A warm conversation retains text and tool receipts. Keyed requests discard prior images when beginning another request. Codex maintains its own thread. The remote service's retention is outside this code.
 - Native X11 supports one monitor on this route. Frames keep desktop dimensions and mask unrelated areas. X11 geometry filtering cannot identify every secret in a focused app. Keep sensitive windows and fields out of the task. The GNOME portal and extension have separate capture logic.
 - Local tests exercise scripted decisions and real fixture windows. Live-provider accuracy, hardware microphone quality and the full desktop compatibility matrix require separate evaluation.
+
+## Checking required applications
+
+By default, `find_app` checks one exact desktop name or ID privately. With `by_capability`, it returns up to eight desktop IDs matching a role, category or MIME type. A match means the desktop entry advertises that capability. Launch and focus need separate verification. When the request permits a different app or tool, a verified launch or document creation can resolve a missing app. Other failed actions remain outstanding.
+
+Highdive can create a new PDF, plain text or Markdown document in Downloads or Documents with `create_document`. The user’s sharing and approval settings apply. The model supplies a simple filename and the content. The local renderer supports headings, lists and pipe tables up to six columns. It measures the first paragraph or table header and row with preceding headings, repeats table headers and splits long paragraphs at shaped lines. Highdive checks the staged bytes, checks PDF text extraction and refuses to replace existing entries. Visual inspection requires opening the result. The Codex engine's filesystem restrictions remain in effect.
+
+The agent reuses the latest view for metadata reads. A changing screen interrupts queued pointer actions. After a click times out, only the immediate follow-up frame from the same window and dimensions can confirm a delayed redraw. A redraw alone cannot prove that a file was saved.
+
+A successful file write verifies publication only. The model still needs evidence for the requested content. For a partial result it submits `done` with `success=false`, a summary of completed work and `remaining` describing the gap. A failure after a verified file publication also reports partial completion. Partial results retain a false success flag. A failure without a verified file or a declared partial result stays unsuccessful.
+
+Use `elements` with an optional `query` to narrow accessible names. Use `read_text` with `ocr=true` to inspect visible text in a region when accessibility provides only a short label. Password refusal still takes precedence. Check another permitted source when a requested fact is missing. A fresh Codex screenshot identical to the last full view of the same window reports `frame_unchanged` and omits the duplicate attachment.
+
+## Browser requests
+
+For “my browser”, Highdive can use the default HTTPS handler and focus its existing window. If several matching windows are open and none has focus, specify the intended window. An explicit browser name still selects that application. Opening a URL confirms a launch at most. Check the visible page and its source before using it as evidence, and search again if a link returns a 404.
 
 ## Reproduce the desktop smoke test
 
@@ -72,10 +88,15 @@ For a separate native validation, close the editor and use a disposable desktop 
 
 Starting Highdive again can reuse its running daemon even after you rebuild. When testing a new build, finish any active work, close the existing bar and its daemon, then run `./run` again. `packaging/highdive-start` is a developer helper for a specific prebuilt cache layout, not an installer or updater. Its `--restart` option only restarts the release build it recognizes behind the user's control socket.
 
-Run `./run timing` during or after a task from the checkout. If you use the developer cache launcher, use `highdive-start --timing` instead. The daemon keeps the latest 64 milestones for the current or most recent agent request. Each entry has milliseconds since dispatch, a round number and a fixed event name. The cache launcher also writes those milestones to `$XDG_STATE_HOME/highdive/launcher.log` (normally `~/.local/state/highdive/launcher.log`). Task numbering restarts with each daemon. Speech timing is separate.
+Run `./run timing` during or after a task from the checkout. If you use the developer cache launcher, use `highdive-start --timing` instead. The daemon keeps the latest 1,024 milestones for the current or most recent agent request in memory. The command reports any omitted milestones. Read it before submitting another request or restarting the daemon. Each entry has milliseconds since dispatch, a round number and a fixed event name. The cache launcher also writes those milestones to `$XDG_STATE_HOME/highdive/launcher.log` (normally `~/.local/state/highdive/launcher.log`). Task numbering restarts with each daemon. Speech timing is separate.
 
 | Interval | How to interpret it |
 |---|---|
+| callback_received to call_validated | Codex tool receipt and local schema validation. A rejection can end this interval early. |
+| call_validated to dispatch_finished | Execution and any verification inside the tool. Automatic feedback can follow dispatch. |
+| capture_ok to png_ready | A protected view became available and was then encoded. On HTTP routes this can include waiting for the end of the batch and building the data URL. |
+| png_ready to response_flushed | On Codex this includes building the reply, checking readiness and sharing consent, and flushing the local pipe. |
+| response_flushed to first_inbound | Time until Highdive reads the next app-server message. It can be metadata. Look for the next callback_received to locate an actual tool request. Neither interval measures inference alone. |
 | prepare to send | Building provider input, including picture encoding if present |
 | send to first_data | HTTP setup, upload, network and provider processing up to the first nonempty event. This can include protocol metadata. |
 | first_data to stream_end | Remaining response stream. A validated tool may already be running. |
@@ -83,6 +104,12 @@ Run `./run timing` during or after a task from the checkout. If you use the deve
 | verify | Comparing screen changes or reading back a typed value |
 | capture | Obtaining a fresh view. After a modifying call this can fall between tool completion and the next round. |
 
-To diagnose an open request, inspect the tool name and the milestones that follow it. `open_unresolved` means Highdive could not resolve the target and did not launch it. `launch_focus` means the OS launch call returned, not that the intended window was found. `focus_unconfirmed` means Highdive could not verify the target window; a following `tool_ok` is not proof of focus. A missing `open_app` is evidence it was not attempted only when the trace covers the matching request from `start` to its end.
+To diagnose an open request, inspect the tool name and the milestones that follow it. `open_unresolved` means Highdive could not resolve the target and did not launch it. `launch_focus` means the OS launch call returned, not that the intended window was found. `focus_unconfirmed` means Highdive could not verify the target window; a following `tool_ok` is not proof of focus. After a timeout, `launch_already_sent` means a duplicate launch was suppressed. `focus_recovered` means a later observation located one matching focused window. Look for `capture_ok` to confirm that an image was available. `unknown_tool` and `invalid_tool_arguments` distinguish a missing tool from a rejected invocation without recording arguments. A missing `open_app` is evidence it was not attempted only when the trace covers the matching request from `start` to its end.
+
+A `launch_timeout` marks the verification deadline. The last observation can distinguish `inventory_unavailable`, `handler_unknown`, `no_matching_window`, `ambiguous_windows`, `activation_failed` and `activation_unconfirmed`. A `focus_changed` or `frame_mismatch` blocks the handoff. A failed encoding reports `encode_failed`. The timing trace uses fixed labels throughout.
+
+For a browser request, `browser_reuse` and `browser_launch` identify the attempted route. Check for `focus_confirmed` before assuming either worked. A `find_app` call reports `app_entry_found` or `app_no_exact_match`. A miss only rules out that exact desktop entry. An automatic screenshot has its own outcome, such as `capture_ok`, `capture_focus_blocked` or `capture_timeout`. An `edit_verified` confirms field contents only.
+
+If the task ends in failure, look for `agent_reported_failure` (the agent explicitly called done with success false), `success_blocked` (Highdive still had an unresolved action or focus handoff), or `runtime_failed` (execution failed, sometimes with a preceding engine error category). For rejected arguments, the new trace records the recognized tool name before `invalid_tool_arguments`. The trace excludes tool arguments, page contents, error strings and the agent's reply. Read the bar for the agent's own explanation.
 
 Times can overlap. Use the event order and avoid adding overlapping intervals. Codex uses a separate app-server connection, so it only has local milestones and model boundaries. The HTTP transport for keyed providers allows 15 seconds to connect, 60 seconds per read and 120 seconds total per request. These are failure limits. A timeout does not retry the desktop action. Check the current screen before resuming.

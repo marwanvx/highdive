@@ -21,7 +21,7 @@ Window {
     // Placeholders until the first read, which are the config.toml defaults.
     property var config: ({
         engine: "codex", speed: "faster", codex_consent: false, provider_consent: false,
-        model: "", base_url: "", codex_path: "", pointer_speed: "instant",
+        model: "", base_url: "", codex_path: "", pointer_speed: "fast",
         voice_activation: "hands-free", voice_model: "", deepgram_consent: false,
         talk_hotkey: "Super+Alt+Space", type_hotkey: "Ctrl+Alt+Return",
         stop_hotkey: "Ctrl+Alt+Esc", teach_me: false, approvals: "dangerous",
@@ -233,6 +233,18 @@ Window {
         return reload()
     }
 
+    // Each destination owns its result, both use the same request lifecycle.
+    function requestKey(target, provider, operation, value) {
+        const request = "key-" + (++keySeq)
+        target.activeKeyRequest = request
+        target.keyOp = operation
+        target.keyProblem = ""
+        if (operation === "check") target.keyStateKind = "checking"
+        if (operation === "save") prefs.saveKey(provider, String(value), request)
+        else if (operation === "remove") prefs.forgetKey(provider, request)
+        else prefs.checkKey(provider, request)
+    }
+
     function syncKeyState() {
         if (!usesKey) {
             if (keyCheckedFor !== "" || keyStateKind !== "idle" || keyOp !== "") {
@@ -247,12 +259,7 @@ Window {
         }
         if (keyCheckedFor !== config.engine) {
             keyCheckedFor = config.engine
-            keyProblem = ""
-            keyStateKind = "checking"
-            keyOp = "check"
-            ++keySeq
-            activeKeyRequest = "key-" + keySeq
-            prefs.checkKey(config.engine, activeKeyRequest)
+            requestKey(page, config.engine, "check", "")
         }
     }
 
@@ -319,20 +326,12 @@ Window {
             showKeyProblem(qsTr("Paste an API key first."))
             return
         }
-        ++keySeq
-        activeKeyRequest = "key-" + keySeq
-        keyOp = "save"
-        keyProblem = ""
-        prefs.saveKey(config.engine, String(text), activeKeyRequest)
+        requestKey(page, config.engine, "save", text)
     }
 
     function forgetKey() {
         if (!usesKey) return
-        ++keySeq
-        activeKeyRequest = "key-" + keySeq
-        keyOp = "remove"
-        keyProblem = ""
-        prefs.forgetKey(config.engine, activeKeyRequest)
+        requestKey(page, config.engine, "remove", "")
     }
 
     // A user close hides just this page. A daemon disconnect must let Qt exit.
@@ -367,16 +366,18 @@ Window {
     Preferences {
         id: prefs
         onKeyState: function(request, provider, saved, why) {
-            if (request !== page.activeKeyRequest || provider !== page.config.engine) return
-            // Replacing a saved key may select a different account with the same "saved" state.
-            if (why === "" && (page.keyOp === "save" || page.keyOp === "remove")) {
+            const target = provider === "deepgram" ? voicePage : page
+            if (request !== target.activeKeyRequest || (target === page && provider !== page.config.engine)) return
+            const changed = target.keyOp === "save" || target.keyOp === "remove"
+            target.activeKeyRequest = ""
+            target.keyOp = ""
+            target.keyStateKind = why !== "" ? "unavailable" : saved ? "saved" : "missing"
+            target.keyProblem = why
+            if (target !== page) return
+            if (why === "" && changed) {
                 page.invalidateModels()
                 page.listedFor = ""
             }
-            page.activeKeyRequest = ""
-            page.keyOp = ""
-            page.keyStateKind = why !== "" ? "unavailable" : saved ? "saved" : "missing"
-            page.keyProblem = why
             page.keySettled()
             if (page.visible) page.syncModels()
         }
@@ -729,7 +730,7 @@ Window {
                     }
 
                     VoiceSettings {
-                        preferences: prefs
+                        id: voicePage
                         visible: page.destination === "voice"
                         width: parent.width
                         controller: page

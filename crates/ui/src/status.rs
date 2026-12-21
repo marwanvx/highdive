@@ -31,7 +31,7 @@ mod ffi {
 
         /// The text box: a typed request goes the way a spoken one does, on a thread of its own.
         #[qinvokable]
-        fn submit(self: Pin<&mut Status>, text: QString);
+        fn submit(self: Pin<&mut Status>, text: QString, prompt: u64);
 
         #[qsignal]
         fn listening(self: Pin<&mut Status>, active: bool);
@@ -176,12 +176,23 @@ impl ffi::Status {
         });
     }
 
-    fn submit(self: std::pin::Pin<&mut Self>, text: ffi::QString) {
+    fn submit(self: std::pin::Pin<&mut Self>, text: ffi::QString, prompt: u64) {
         let text = text.to_string();
         let gui = self.qt_thread();
         std::thread::spawn(move || {
             // Normal task outcomes already arrive on the subscription.
-            if highdive_core::say(&text).is_err() {
+            let context = highdive_core::InputContext {
+                prompt: (prompt != 0).then_some(prompt),
+                stops: None,
+            };
+            let result = highdive_core::say_from(&text, context);
+            if let Ok(highdive_core::Said::Ended(end)) = &result
+                && end.admission_refused()
+            {
+                let message = end.text.clone();
+                let _ =
+                    gui.queue(move |status| status.status(message.as_str().into(), "busy".into()));
+            } else if result.is_err() {
                 let _ = gui.queue(|status| {
                     status.status(
                         "Could not reach Highdive. Check the daemon and try again.".into(),
@@ -238,7 +249,7 @@ impl ffi::Status {
                     && (matches!(
                         event,
                         VoiceEvent::Heard { .. } | VoiceEvent::Push { down: true }
-                    ) || matches!(&event, VoiceEvent::Status { state, .. } if matches!(state.as_str(), "done" | "failed" | "stopped")))
+                    ) || matches!(&event, VoiceEvent::Status { state, .. } if matches!(state.as_str(), "done" | "partial" | "failed" | "stopped")))
                 {
                     show_style(&gui);
                     show_appearance(&gui);
@@ -251,6 +262,9 @@ impl ffi::Status {
                     VoiceEvent::Listening => status.listening(true),
                     VoiceEvent::Idle => status.listening(false),
                     VoiceEvent::Heard { text, done } => status.heard(text.as_str().into(), done),
+                    VoiceEvent::SpeechError { message } => {
+                        status.status(message.as_str().into(), "failed".into())
+                    }
                     VoiceEvent::Retry { text } => status.retry(text.as_str().into()),
                     VoiceEvent::TalkTimedOut => status.talk_timed_out(),
                     VoiceEvent::Approval { id, text } => status.approval(id, text.as_str().into()),

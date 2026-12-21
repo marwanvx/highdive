@@ -1,10 +1,10 @@
 //! The tool catalogue: the only calls a model can make. Names and schemas are fixed; there is no
-//! shell, MCP, file-write or free-form command tool, and unknown tools or fields are rejected.
+//! shell, MCP, arbitrary file-write or free-form command tool, and unknown tools or fields are rejected.
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{fmt, sync::LazyLock};
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct ToolSpec {
     pub name: &'static str,
     pub description: &'static str,
@@ -75,6 +75,13 @@ pub enum MediaAction {
     Previous,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "lowercase")]
+pub enum DocumentFolder {
+    Downloads,
+    Documents,
+}
+
 /// A validated call. Pointer tools take a point or an element id from the current map, never both.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(
@@ -92,7 +99,9 @@ pub enum Call {
     Zoom {
         region: Region,
     },
-    Elements {},
+    Elements {
+        query: Option<String>,
+    },
     Move {
         at: Option<Point>,
         element: Option<String>,
@@ -121,11 +130,20 @@ pub enum Call {
         at: Option<Point>,
         element: Option<String>,
     },
+    FindApp {
+        name: String,
+        by_capability: Option<bool>,
+    },
     OpenApp {
         name: String,
     },
     OpenUrl {
         url: String,
+    },
+    CreateDocument {
+        folder: DocumentFolder,
+        filename: String,
+        content: String,
     },
     OpenFile {
         path: String,
@@ -158,6 +176,7 @@ pub enum Call {
         timeout_ms: Option<u32>,
     },
     ReadText {
+        ocr: Option<bool>,
         element: Option<String>,
         region: Option<Region>,
     },
@@ -182,7 +201,71 @@ pub enum Call {
     Done {
         summary: String,
         success: bool,
+        remaining: Option<String>,
     },
+}
+
+/// Scheduling properties only. Actual effects still pass the executor.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Policy {
+    Plan,
+    Metadata,
+    Observe,
+    Move,
+    Input,
+    Handoff,
+    Document,
+    Effect,
+    Finish,
+}
+
+impl Call {
+    pub(crate) fn policy(&self) -> Policy {
+        use Call::*;
+        match self {
+            Plan { .. } => Policy::Plan,
+            FindApp { .. }
+            | ListWindows {}
+            | ClipboardRead {}
+            | WaitForChange { .. }
+            | Elements { .. }
+            | ReadText { .. } => Policy::Metadata,
+            Screenshot {} | Zoom { .. } | Annotate { .. } => Policy::Observe,
+            Move { .. } => Policy::Move,
+            Click { .. } | Drag { .. } | TypeText { .. } | PressKeys { .. } | Scroll { .. } => {
+                Policy::Input
+            }
+            CreateDocument { .. } => Policy::Document,
+            OpenApp { .. }
+            | OpenUrl { .. }
+            | OpenFile { .. }
+            | OpenFolder { .. }
+            | FocusWindow { .. }
+            | SwitchWindow { .. } => Policy::Handoff,
+            ClipboardWrite { .. } | Volume { .. } | Media { .. } | SetSubtitleStyle { .. } => {
+                Policy::Effect
+            }
+            Done { .. } | AskUser { .. } => Policy::Finish,
+        }
+    }
+}
+
+impl Policy {
+    pub(crate) fn needs_frame(self) -> bool {
+        !matches!(
+            self,
+            Self::Plan | Self::Metadata | Self::Document | Self::Finish
+        )
+    }
+    pub(crate) fn effect(self) -> bool {
+        matches!(
+            self,
+            Self::Input | Self::Handoff | Self::Document | Self::Effect
+        )
+    }
+    pub(crate) fn counts(self) -> bool {
+        !matches!(self, Self::Plan | Self::Finish)
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -205,6 +288,7 @@ impl fmt::Display for Reject {
 impl std::error::Error for Reject {}
 
 pub const MAX_TEXT: usize = 4096;
+const MAX_DOCUMENT: usize = 32768;
 pub const MAX_SCROLL: u32 = 20;
 pub const MAX_KEYS: usize = 8;
 pub use highdive_core::overlay::{MAX_LABEL, MAX_SECONDS};
@@ -263,7 +347,7 @@ static CATALOGUE: LazyLock<Vec<ToolSpec>> = LazyLock::new(|| {
     vec![
         spec(
             "plan",
-            "For multi-stage tasks, show 2-6 short user-facing milestones and the current 1-based step. Reissue at milestones or when the route changes. No private data or reasoning.",
+            "Optionally show 2-6 milestones and the current 1-based step for complex work. No private data or reasoning.",
             object(
                 json!({
                     "steps":{"type":"array","minItems":2,"maxItems":6,"items":{"type":"string","maxLength":60}},
@@ -272,25 +356,29 @@ static CATALOGUE: LazyLock<Vec<ToolSpec>> = LazyLock::new(|| {
                 &["steps", "current"],
             ),
         ),
-        spec("screenshot", "Fresh image of the focused window.", none()),
+        spec(
+            "screenshot",
+            "Refresh the focused view. Input and window changes already return a view. For visible loading use wait_for_change.",
+            none(),
+        ),
         spec(
             "zoom",
-            "Enlarged crop of a region of the last screenshot.",
+            "Inspect a region of the last screenshot without number badges or recapturing.",
             object(json!({"region": region()}), &["region"]),
         ),
         spec(
             "elements",
-            "Named elements of the focused window with role and position.",
-            none(),
+            "List controls and links in the focused window. Optionally filter by a substring of the accessible name. A miss does not rule out page text.",
+            object(json!({"query":string()}), &[]),
         ),
         spec(
             "move",
-            "Move the pointer to an element or a point.",
+            "Move to exactly one of element (string ID) or at (point).",
             object(aim(json!({})), &[]),
         ),
         spec(
             "click",
-            "Click an element (preferred) or a point.",
+            "Click exactly one of element (string ID) or at (point).",
             object(
                 aim(json!({"button": {"enum": ["left", "right", "double"]}})),
                 &[],
@@ -329,14 +417,34 @@ static CATALOGUE: LazyLock<Vec<ToolSpec>> = LazyLock::new(|| {
             ),
         ),
         spec(
+            "find_app",
+            "Check an exact app name or ID. For alternatives set by_capability=true and supply a role, keyword or MIME type as name. Declared matches do not prove editing or export support.",
+            object(
+                json!({"name": string(), "by_capability":{"type":"boolean"}}),
+                &["name"],
+            ),
+        ),
+        spec(
             "open_app",
-            "Launch an installed app by name, even if it has no open window. No match fails; use open_url for a requested website.",
+            "Launch an installed app by name. Use 'browser' to reuse the default browser or launch it when closed. Use open_url for a known website.",
             object(json!({"name": string()}), &["name"]),
         ),
         spec(
             "open_url",
-            "Open a URL in a new tab of the default browser and focus it (no need to open a tab first).",
+            "Submit a known URL to the default browser. Verify the resulting window and page. A launch receipt guarantees neither a fresh tab nor a successful page load.",
             object(json!({"url": string()}), &["url"]),
+        ),
+        spec(
+            "create_document",
+            "Create one new .pdf, .txt or .md document locally. No overwrite. For PDF use plain text, # title, ## headings, - lists and Markdown pipe tables (up to 6 columns). No HTML or embedded resources. Use open_file with the returned path to inspect the result.",
+            object(
+                json!({
+                    "folder":{"type":"string","enum":["downloads","documents"]},
+                    "filename":{"type":"string","minLength":1,"maxLength":180},
+                    "content":{"type":"string","minLength":1,"maxLength":MAX_DOCUMENT},
+                }),
+                &["folder", "filename", "content"],
+            ),
         ),
         spec(
             "open_file",
@@ -355,7 +463,7 @@ static CATALOGUE: LazyLock<Vec<ToolSpec>> = LazyLock::new(|| {
         ),
         spec(
             "focus_window",
-            "Focus one exact window from the current request's latest list_windows result. Handles expire when the request ends or windows are listed again.",
+            "Focus an exact window using a handle from the latest window list or launch feedback. Inspect the new view before acting. Handles expire on a new inventory, handoff or request.",
             object(
                 json!({"handle": {"type": "string", "minLength": WINDOW_HANDLE_LEN, "maxLength": WINDOW_HANDLE_LEN}}),
                 &["handle"],
@@ -405,8 +513,11 @@ static CATALOGUE: LazyLock<Vec<ToolSpec>> = LazyLock::new(|| {
         ),
         spec(
             "read_text",
-            "Read the text of an element or region.",
-            object(json!({"element": element(), "region": region()}), &[]),
+            "Read text at one element or the centre of one region. For multiple lines set ocr=true with a region (local English OCR, up to 4096 by 256 pixels).",
+            object(
+                json!({"element": element(), "region": region(), "ocr":{"type":"boolean"}}),
+                &[],
+            ),
         ),
         spec(
             "annotate",
@@ -439,9 +550,9 @@ static CATALOGUE: LazyLock<Vec<ToolSpec>> = LazyLock::new(|| {
         ),
         spec(
             "done",
-            "Reply to the user. For conversation, call this directly without acting.",
+            "Finish with a concise summary. Set success=true only when all requested outcomes are verified. For partial work set success=false, summarize what was achieved and give remaining work and its blocker in remaining. For failure omit remaining.",
             object(
-                json!({"summary": string(), "success": {"type": "boolean"}}),
+                json!({"summary": string(), "success": {"type": "boolean"}, "remaining": string()}),
                 &["summary", "success"],
             ),
         ),
@@ -480,8 +591,62 @@ fn check_region(tool: &str, r: &Region) -> Result<(), Reject> {
     }
 }
 
+pub(crate) fn valid_filename(filename: &str) -> bool {
+    !(filename.len() > 180
+        || filename.trim() != filename
+        || filename.starts_with(['.', '-'])
+        || filename.contains(['/', '\\'])
+        || filename
+            .chars()
+            .any(|c| c.is_control() || matches!(c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}'))
+        || !matches!(filename.rsplit_once('.'),Some((stem, "pdf"|"txt"|"md")) if !stem.trim().is_empty()))
+}
+
 fn check(call: &Call, tool: &str) -> Result<(), Reject> {
     match call {
+        Call::Done {
+            summary,
+            success,
+            remaining,
+        } => {
+            if summary.trim().is_empty() || summary.len() > MAX_TEXT {
+                return Err(bad(tool, "give a concise, nonempty summary"));
+            }
+            if remaining
+                .as_ref()
+                .is_some_and(|s| *success || s.trim().is_empty() || s.len() > MAX_TEXT)
+            {
+                return Err(bad(
+                    tool,
+                    "only partial results take remaining work, with success=false",
+                ));
+            }
+            Ok(())
+        }
+        Call::CreateDocument {
+            filename, content, ..
+        } => {
+            if !valid_filename(filename) {
+                return Err(bad(
+                    tool,
+                    "use a plain filename ending in .pdf, .txt or .md",
+                ));
+            }
+            if content.trim().is_empty()
+                || content.chars().count() > MAX_DOCUMENT
+                || content.contains('\0')
+            {
+                return Err(bad(tool, "document is empty, too long or contains NUL"));
+            }
+            Ok(())
+        }
+        Call::FindApp { name, .. }
+            if name.trim().is_empty()
+                || name.chars().count() > 128
+                || name.chars().any(char::is_control) =>
+        {
+            Err(bad(tool, "give a full application name or ID"))
+        }
         Call::Plan { steps, current } => {
             if !(2..=6).contains(&steps.len())
                 || !(1..=steps.len()).contains(current)
@@ -568,6 +733,14 @@ fn check(call: &Call, tool: &str) -> Result<(), Reject> {
                 _ => Ok(()),
             }
         }
+        Call::SwitchWindow { app, title }
+            if [app, title]
+                .into_iter()
+                .flatten()
+                .any(|s| s.trim().is_empty()) =>
+        {
+            Err(bad(tool, "give a nonblank app or title"))
+        }
         Call::SwitchWindow {
             app: None,
             title: None,
@@ -587,7 +760,15 @@ fn check(call: &Call, tool: &str) -> Result<(), Reject> {
                 _ => Ok(()),
             }
         }
-        Call::ReadText { region, element } => match (region, element) {
+        Call::Elements { query: Some(q) } if q.trim().is_empty() || q.len() > MAX_TEXT => {
+            Err(bad(tool, "give a short search term"))
+        }
+        Call::ReadText {
+            region,
+            element,
+            ocr,
+        } => match (region, element) {
+            (None, _) if *ocr == Some(true) => Err(bad(tool, "OCR needs a region")),
             (Some(r), None) => check_region(tool, r),
             (None, Some(_)) => Ok(()),
             _ => Err(bad(tool, "give either region or element")),
@@ -616,7 +797,11 @@ fn check(call: &Call, tool: &str) -> Result<(), Reject> {
 
 /// Turn one model tool call into a validated [`Call`]. This is the only way to get one.
 pub fn parse(name: &str, args: &str) -> Result<Call, Reject> {
-    if !catalogue().iter().any(|t| t.name == name) {
+    parse_offered(catalogue(), name, args)
+}
+
+pub(crate) fn parse_offered(offered: &[ToolSpec], name: &str, args: &str) -> Result<Call, Reject> {
+    if !offered.iter().any(|t| t.name == name) {
         return Err(Reject::UnknownTool(name.into()));
     }
     let args: Value = if args.trim().is_empty() {
@@ -632,6 +817,9 @@ pub fn parse(name: &str, args: &str) -> Result<Call, Reject> {
 
 /// One line for people: the tool and its arguments, without empty options. Typed secrets are hidden.
 pub fn describe(call: &Call) -> String {
+    if matches!(call, Call::CreateDocument { .. }) {
+        return "create_document".into();
+    }
     if matches!(call, Call::ClipboardWrite { .. }) {
         return "clipboard_write".into();
     }

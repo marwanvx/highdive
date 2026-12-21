@@ -24,6 +24,15 @@ impl Image {
                 == Some(self.bgr.len())
     }
 
+    #[cfg(target_os = "linux")]
+    pub(crate) fn png_url(&self) -> std::io::Result<String> {
+        Ok(highdive_core::engine::Image {
+            mime: "image/png",
+            bytes: self.to_png()?,
+        }
+        .data_url())
+    }
+
     /// The frame as a PNG, which is what the model's image input takes. Fast deflate: a frame is
     /// encoded in every round, and the smallest file is not worth the wait.
     pub fn to_png(&self) -> std::io::Result<Vec<u8>> {
@@ -48,6 +57,9 @@ impl Image {
     pub fn changed(&self, other: &Image, ignore: &[Region]) -> bool {
         if (self.width, self.height) != (other.width, other.height) {
             return true;
+        }
+        if self.bgr == other.bgr {
+            return false;
         }
         let w = self.width as usize;
         let mut differing = 0;

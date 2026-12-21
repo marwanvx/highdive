@@ -120,7 +120,7 @@ impl Default for Config {
             daily_spend_cap_usd: 0,
             double_escape_ms: 600,
             speed: "faster".into(),
-            pointer_speed: "instant".into(),
+            pointer_speed: "fast".into(),
             teach_me: false,
             approvals: Approvals::default(),
             subtitle_color: SubtitleStyle::default().color,
@@ -348,17 +348,6 @@ pub struct RequestSettings {
     pub glide: Duration,
     pub speed: Speed,
     pub cap_cents: u64,
-}
-
-impl RequestSettings {
-    /// Codex can still show (but not act) when the config cannot be read. Paid sessions must stop.
-    pub const SHOW_ONLY: Self = Self {
-        teach_me: true,
-        approvals: Approvals::Dangerous,
-        glide: Duration::ZERO,
-        speed: Speed::Faster,
-        cap_cents: 0,
-    };
 }
 
 impl Config {
@@ -591,14 +580,7 @@ mod tests {
             }
         );
         fs::write(home.path().join("highdive/config.toml"), "not valid toml").unwrap();
-        assert!(read().is_err()); // A keyed request propagates this error.
-        assert_eq!(
-            read().unwrap_or(RequestSettings::SHOW_ONLY),
-            RequestSettings {
-                teach_me: true,
-                ..original
-            }
-        );
+        assert!(read().is_err());
     }
 
     #[test]
@@ -1000,7 +982,7 @@ mod tests {
     #[test]
     fn the_page_snapshot_lists_the_settings_the_engine_tiers_and_the_palette() {
         let page = settings_value(&Config::default(), |_| panic!("Codex has no API key field"));
-        assert_eq!(page["config"]["pointer_speed"], "instant");
+        assert_eq!(page["config"]["pointer_speed"], "fast");
         assert_eq!(page["config"]["speed"], "faster");
         assert_eq!(page["tiers"].as_array().unwrap().len(), 2);
         assert_eq!(page["palette"][1][0], "yellow");

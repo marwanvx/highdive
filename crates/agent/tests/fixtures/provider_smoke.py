@@ -122,7 +122,8 @@ def exercise(binary, env):
             if i == 0:
                 assert early_finish.wait(1), "reader waited for EOF after [DONE]"
                 trace = subprocess.check_output([binary, "timing"], env=env, text=True)
-                for mark in ("send", "first_data", "stream_end", "capture", "verify", "complete"):
+                for mark in ("send", "first_data", "stream_end", "call_validated",
+                             "dispatch_finished", "capture_ok", "png_ready", "verify", "complete"):
                     assert mark in trace, trace
                 assert request not in trace
                 print("PASS — next round before HTTP close and private timing trace")

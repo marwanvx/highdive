@@ -44,11 +44,7 @@ fn approve(what: &str) -> Option<bool> {
 /// Whether the request got what it asked for: a task that finished well, or a reply to a question
 /// (the model answered in words and had nothing to do).
 fn succeeded(end: &Ended) -> bool {
-    match end.kind {
-        EndKind::Done => end.success,
-        EndKind::Said => !end.text.is_empty(),
-        _ => false,
-    }
+    end.succeeded()
 }
 
 /// True when the request was met (see `succeeded`). The agent's questions are answered on stdin.

@@ -142,7 +142,7 @@ type Reply = (
 
 mod chooser;
 
-pub struct Shell(Connection, Option<Monitor>);
+pub struct Shell(Connection, Option<Monitor>, u32);
 
 impl Shell {
     /// Fails if another process already owns the name: then the extension would answer it, not us.
@@ -156,7 +156,7 @@ impl Shell {
             .allow_name_replacements(false)
             .build()
             .await?;
-        Ok(Self(bus, None))
+        Ok(Self(bus, None, 0))
     }
 
     /// Acquire the actual daemon's connection and prove the bridge works before restoring any grant.
@@ -168,7 +168,7 @@ impl Shell {
                 _ => BridgeError::SessionBus,
             })?;
             shell.1 = Some(shell.monitor().await.map_err(|e| from_bus(&e))?);
-            shell.check().await?;
+            shell.2 = shell.checked_version().await?;
             Ok(shell)
         })
         .await
@@ -247,6 +247,14 @@ impl Shell {
 
     /// Real owner-checked method plus ABI check, independent of whether any window is in focus.
     pub async fn check(&self) -> Result<(), BridgeError> {
+        self.checked_version().await.map(drop)
+    }
+
+    pub fn has_agent_cursor(&self) -> bool {
+        self.2 >= 6
+    }
+
+    async fn checked_version(&self) -> Result<u32, BridgeError> {
         let result = timeout(BRIDGE_BUDGET, async {
             self.probe().await?;
             let bridge = zbus::proxy::Builder::<Proxy<'_>>::new(&self.0)
@@ -275,7 +283,8 @@ impl Shell {
                     .unwrap_or(BridgeError::Unresponsive)
             })?)
             .map_err(|_| BridgeError::Incompatible)?;
-            self.status()
+            self.status()?;
+            Ok(version)
         })
         .await
         .unwrap_or(Err(BridgeError::Unresponsive));
@@ -421,6 +430,30 @@ impl Shell {
         sent.await.map(drop).map_err(overlay_error)
     }
 
+    pub async fn pointer_position(&self) -> io::Result<(f64, f64)> {
+        let reply = self.call("PointerPosition", None).await?;
+        let (x, y): (i32, i32) = reply.body().deserialize().map_err(io::Error::other)?;
+        Ok((x.into(), y.into()))
+    }
+
+    pub async fn watch_pointer(
+        &self,
+        supervisor: highdive_core::supervisor::Supervisor,
+    ) -> io::Result<JoinHandle<()>> {
+        let shell = Proxy::new(&self.0, SHELL, PATH, IFACE)
+            .await
+            .map_err(io::Error::other)?;
+        let mut events = shell
+            .receive_signal("PointerTakeover")
+            .await
+            .map_err(io::Error::other)?;
+        Ok(tokio::spawn(async move {
+            while events.next().await.is_some() {
+                supervisor.stop_current();
+            }
+        }))
+    }
+
     pub async fn clear_annotations(&self) -> io::Result<()> {
         let sent = self
             .0
@@ -504,7 +537,11 @@ fn rect((x, y, width, height): Box4) -> Rect {
     }
 }
 
-fn scene(reply: Reply, transform: Transform, overlays: Vec<Rect>) -> io::Result<(Scene, Toplevel)> {
+fn scene(
+    reply: Reply,
+    transform: Transform,
+    mut overlays: Vec<Rect>,
+) -> io::Result<(Scene, Toplevel)> {
     let (generation, overview, banners, monitors, windows) = reply;
     let on_stream = monitors
         .iter()
@@ -523,6 +560,28 @@ fn scene(reply: Reply, transform: Transform, overlays: Vec<Rect>) -> io::Result<
     if overview {
         return Err(denied("overview"));
     }
+    // On older Shell bridges CUACursor is the bar's input-transparent
+    // XWayland window. Mask it like a Shell drawing, never like a popup
+    // that would invalidate the very point we just moved to.
+    let mut occluders = Vec::new();
+    for w in &windows[top + 1..] {
+        let r = rect(w.4);
+        if r.width <= 0 || r.height <= 0 {
+            continue;
+        }
+        if (26..=30).contains(&r.width)
+            && r.width == r.height
+            && highdive_core::is_client(w.1)
+            && std::env::current_exe().is_ok_and(|exe| {
+                std::fs::read_link(format!("/proc/{}/exe", w.1))
+                    .is_ok_and(|ui| ui == exe.with_file_name("highdive-ui"))
+            })
+        {
+            overlays.push(r);
+        } else {
+            occluders.push(r);
+        }
+    }
     Ok((
         Scene {
             generation,
@@ -533,11 +592,7 @@ fn scene(reply: Reply, transform: Transform, overlays: Vec<Rect>) -> io::Result<
             notifications: banners.into_iter().map(rect).collect(),
             passwords: vec![],
             marks: vec![],
-            occluders: windows[top + 1..]
-                .iter()
-                .map(|w| rect(w.4))
-                .filter(|r| r.width > 0 && r.height > 0)
-                .collect(),
+            occluders,
         },
         Toplevel {
             pid: Some(win.1),
@@ -636,7 +691,7 @@ mod tests {
             .server(zbus::Guid::generate())
             .serve_at(path.to_owned(), interface);
         let (server, client) = tokio::join!(server.build(), Builder::unix_stream(b).p2p().build());
-        (Shell(client.unwrap(), None), server.unwrap())
+        (Shell(client.unwrap(), None, 0), server.unwrap())
     }
 
     #[tokio::test]
@@ -821,7 +876,7 @@ mod tests {
             .serve_at("/elsewhere", Fake(reply(), 3));
         let (server, c) = tokio::join!(server.build(), Builder::unix_stream(b).p2p().build());
         std::mem::forget(server.unwrap());
-        let shell = Shell(c.unwrap(), None);
+        let shell = Shell(c.unwrap(), None, 0);
         assert!(shell.snapshot(transform(), vec![]).await.is_err());
         assert!(shell.focused_id(transform()).await.is_err());
     }
@@ -863,7 +918,7 @@ mod tests {
             .serve_at(PATH, Malformed);
         let (server, c) = tokio::join!(server.build(), Builder::unix_stream(b).p2p().build());
         let _server = server.unwrap();
-        let shell = Shell(c.unwrap(), None);
+        let shell = Shell(c.unwrap(), None, 0);
         assert_eq!(shell.reply().await.unwrap_err().to_string(), "decode");
         assert_eq!(
             shell.overlays().await.unwrap_err().to_string(),
@@ -898,7 +953,7 @@ mod tests {
             .serve_at(PATH, Drawing(calls.clone()));
         let (server, c) = tokio::join!(server.build(), Builder::unix_stream(b).p2p().build());
         let _server = server.unwrap();
-        let shell = Shell(c.unwrap(), None);
+        let shell = Shell(c.unwrap(), None, 0);
         let shape = Shape::Text {
             x: 1,
             y: 2,
@@ -931,14 +986,42 @@ mod tests {
     #[ignore = "requires a nested GNOME Shell with the extension"]
     async fn nested_shell_draws_replaces_and_clears() {
         use highdive_core::overlay::Shape;
-        let shell = Shell::connect().await.unwrap();
-        let ring = |x| {
+        let shell = Shell::connect_ready().await.unwrap();
+        assert!(shell.has_agent_cursor());
+        let original = shell.pointer_position().await.unwrap();
+        assert!(original.0 >= 0. && original.1 >= 0.);
+        for x in [80, 100, 110, 125] {
+            shell
+                .annotate(
+                    &[Shape::Pointer {
+                        x,
+                        y: 120,
+                        pressed: x == 125,
+                    }],
+                    2,
+                )
+                .await
+                .unwrap();
+            assert_eq!(
+                shell.overlays().await.unwrap(),
+                [Rect {
+                    x: x - 5,
+                    y: 115,
+                    width: 28,
+                    height: 28
+                }]
+            );
+        }
+        shell.clear_annotations().await.unwrap();
+        assert!(shell.overlays().await.unwrap().is_empty());
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(shell.pointer_position().await.unwrap(), original);
+        let marker = |x| {
             [
-                Shape::Circle {
+                Shape::Pointer {
                     x,
                     y: 200,
-                    w: 28,
-                    h: 28,
+                    pressed: false,
                 },
                 Shape::Text {
                     x: x + 28,
@@ -948,7 +1031,7 @@ mod tests {
             ]
         };
         for x in [100, 140, 180] {
-            shell.annotate(&ring(x), 1).await.unwrap();
+            shell.annotate(&marker(x), 1).await.unwrap();
         }
         assert_eq!(shell.overlays().await.unwrap().len(), 1);
         shell.clear_annotations().await.unwrap();
@@ -968,7 +1051,7 @@ mod tests {
             height: 800,
         };
         assert_eq!(shell.overlays().await.unwrap(), [whole]);
-        shell.annotate(&ring(100), 1).await.unwrap();
+        shell.annotate(&marker(100), 1).await.unwrap();
         tokio::time::sleep(std::time::Duration::from_millis(1300)).await;
         assert!(shell.overlays().await.unwrap().is_empty(), "it expires");
     }
