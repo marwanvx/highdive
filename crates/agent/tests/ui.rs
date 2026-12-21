@@ -645,7 +645,7 @@ fn open_settings(ui: &mut Ui, c: &RustConnection, root: Window) -> Window {
 #[ignore = "opens windows, run only inside a dedicated xvfb-run"]
 fn the_settings_page_saves_choices_by_keyboard_keeps_comments_and_refuses_unreadable_subtitles() {
     let mut ui = Ui::start(
-        "# my setup\ndaily_spend_cap_usd = 5 # keep my cap\nsubtitle_color = '#ffffff'\nsubtitle_background = '#000000'\n",
+        "# my setup\ndaily_spend_cap_cents = 5 # keep my cap\nsubtitle_color = '#ffffff'\nsubtitle_background = '#000000'\n",
     );
     let (c, root, w, h) = connect();
     let page = open_settings(&mut ui, &c, root);
@@ -677,7 +677,8 @@ fn the_settings_page_saves_choices_by_keyboard_keeps_comments_and_refuses_unread
     });
     let saved = ui.config_text();
     assert!(
-        saved.contains("# my setup\n") && saved.contains("daily_spend_cap_usd = 5 # keep my cap\n"),
+        saved.contains("# my setup\n")
+            && saved.contains("daily_spend_cap_cents = 5 # keep my cap\n"),
         "the user's comments and layout stay:\n{saved}"
     );
 
@@ -691,7 +692,7 @@ fn the_settings_page_saves_choices_by_keyboard_keeps_comments_and_refuses_unread
 
     // Remaining Controls fields, then the destination row again: Appearance, Advanced, then the
     // 11 text colours and the white background. White on white is refused, nothing is written.
-    for _ in 0..8 {
+    for _ in 0..6 {
         type_keys(&c, &[TAB]);
     }
     type_keys(&c, &[RETURN]);
@@ -749,7 +750,7 @@ fn the_settings_page_saves_choices_by_keyboard_keeps_comments_and_refuses_unread
     });
     assert!(
         ui.config_text()
-            .contains("daily_spend_cap_usd = 5 # keep my cap\n")
+            .contains("daily_spend_cap_cents = 5 # keep my cap\n")
     );
 
     // Escape closes the page without ending the app.
@@ -797,7 +798,7 @@ fn the_model_id_of_a_key_engine_is_saved_from_its_field_and_a_key_is_not_written
     let mut ui = Ui::start("engine = 'compatible'\n");
     let (c, root, _, _) = connect();
     open_settings(&mut ui, &c, root);
-    // The five destinations, five provider cards, endpoint, key field, Sharing and the model field.
+    // The five destinations, five provider cards, endpoint, key field, model list and model field.
     // Tab out of the model field saves it.
     for _ in 0..14 {
         type_keys(&c, &[TAB]);
@@ -814,8 +815,8 @@ fn the_model_id_of_a_key_engine_is_saved_from_its_field_and_a_key_is_not_written
 
 #[test]
 #[ignore = "opens windows, run only inside a dedicated xvfb-run"]
-fn switching_provider_clears_consent_and_the_saved_model() {
-    let mut ui = Ui::start("engine = 'codex'\ncodex_consent = true\nmodel = 'gpt-x'\n");
+fn switching_provider_needs_no_other_switch_and_clears_the_saved_model() {
+    let mut ui = Ui::start("engine = 'codex'\nmodel = 'gpt-x'\n");
     let (c, root, _, _) = connect();
     open_settings(&mut ui, &c, root);
     // The five destinations and the Codex card, then OpenAI.
@@ -825,11 +826,27 @@ fn switching_provider_clears_consent_and_the_saved_model() {
     type_keys(&c, &[RETURN]);
     until("the provider switch", || {
         let saved = ui.config_text();
-        (saved.contains(r#"engine = "openai""#)
-            && saved.contains(r#"model = """#)
-            && saved.contains("provider_consent = false")
-            && saved.contains("codex_consent = false"))
-        .then_some(())
+        (saved.contains(r#"engine = "openai""#) && saved.contains(r#"model = """#)).then_some(())
+    });
+}
+
+#[test]
+#[ignore = "opens windows, run only inside a dedicated xvfb-run"]
+fn a_new_install_has_no_provider_until_one_is_picked() {
+    let mut ui = Ui::start("");
+    let (c, root, _, _) = connect();
+    open_settings(&mut ui, &c, root);
+    pause(500);
+    assert!(ui.config_text().is_empty(), "opening chooses nothing");
+    // The five destinations, then the second card.
+    for _ in 0..7 {
+        type_keys(&c, &[TAB]);
+    }
+    type_keys(&c, &[RETURN]);
+    until("the picked provider", || {
+        ui.config_text()
+            .contains(r#"engine = "openai""#)
+            .then_some(())
     });
 }
 
@@ -839,7 +856,7 @@ fn the_daily_spend_cap_is_entered_in_dollars_and_saved_in_cents() {
     let mut ui = Ui::start("engine = 'openai'\n");
     let (c, root, _, _) = connect();
     open_settings(&mut ui, &c, root);
-    // Five destinations, five cards, key field, Sharing, model field, then the cap. Tab out saves.
+    // Five destinations, five cards, key field, model list, model field, then the cap. Tab out saves.
     for _ in 0..14 {
         type_keys(&c, &[TAB]);
     }
@@ -849,7 +866,7 @@ fn the_daily_spend_cap_is_entered_in_dollars_and_saved_in_cents() {
     type_keys(&c, &[TAB]);
     until("the cap in cents", || {
         ui.config_text()
-            .contains("daily_spend_cap_usd = 1250")
+            .contains("daily_spend_cap_cents = 1250")
             .then_some(())
     });
 }
@@ -1405,21 +1422,26 @@ fn every_state_of_the_bar_is_drawn_below_the_panel() {
 }
 
 fn bar_with_stub_listener(config: &str) -> (tempfile::TempDir, Ui) {
+    bar_with_stub(
+        config,
+        r#"#!/bin/sh
+[ "$*" = "listen --bar" ] || exit 1
+touch "$XDG_RUNTIME_DIR/started"
+echo >> "$XDG_RUNTIME_DIR/starts"
+cat >/dev/null
+touch "$XDG_RUNTIME_DIR/stopped"
+"#,
+    )
+}
+
+/// The real bar beside a `highdive` that is `script`.
+fn bar_with_stub(config: &str, script: &str) -> (tempfile::TempDir, Ui) {
     use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
     let binary = dir.path().join("highdive-ui");
     std::fs::copy(ui_binary(), &binary).unwrap();
     let listener = dir.path().join("highdive");
-    std::fs::write(
-        &listener,
-        r#"#!/bin/sh
-[ "$*" = "listen --bar" ] || exit 1
-touch "$XDG_RUNTIME_DIR/started"
-cat >/dev/null
-touch "$XDG_RUNTIME_DIR/stopped"
-"#,
-    )
-    .unwrap();
+    std::fs::write(&listener, script).unwrap();
     std::fs::set_permissions(listener, std::fs::Permissions::from_mode(0o700)).unwrap();
     let ui = Ui::start_binary(config, &[], binary);
     (dir, ui)
@@ -1458,6 +1480,153 @@ fn microphone_launch_is_explicit_and_its_private_pipe_closes_on_toggle() {
     assert!(!mark("stopped"));
     toggle();
     until("end listening", || mark("stopped").then_some(()));
+}
+
+#[test]
+#[ignore = "opens a bar with a stub voice process, only inside dedicated xvfb-run"]
+fn the_microphone_restarts_for_a_voice_change_between_utterances_and_for_nothing_else() {
+    let (_dir, mut ui) = bar_with_stub_listener("voice_model = \"medium\"\n");
+    let (c, root, _, _) = connect();
+    let bar = until("the bar", || window(&c, root, "Highdive"));
+    pause(500);
+    let g = geometry(&c, bar);
+    click(&c, root, g.0 + g.2 as i16 - 24, g.1 + 24);
+    let starts = ui._runtime.path().join("starts");
+    let started = move || std::fs::read_to_string(&starts).map_or(0, |s| s.lines().count());
+    until("start listening", || (started() == 1).then_some(()));
+    // The page rereads the file each time it is opened.
+    let saved = |ui: &mut Ui, text: &str| {
+        ui.set_config(text);
+        ui.send(&VoiceEvent::Open {
+            page: Page::Settings,
+        });
+        pause(1500);
+    };
+    saved(&mut ui, "voice_model = \"medium\"\nteach_me = true\n");
+    assert_eq!(started(), 1, "an unrelated setting");
+    ui.send(&VoiceEvent::Push { down: true });
+    saved(
+        &mut ui,
+        "voice_model = \"medium\"\nvoice_language = \"es\"\n",
+    );
+    assert_eq!(started(), 1, "not in the middle of an utterance");
+    ui.send(&VoiceEvent::Push { down: false });
+    until("the restarted listener", || (started() == 2).then_some(()));
+    pause(1000);
+    assert_eq!(started(), 2);
+}
+
+/// A `highdive` for the Voice page: English, Moonshine Tiny not installed, and whatever
+/// `whisper_model` says does not exist.
+const VOICE_STUB: &str = r#"#!/bin/sh
+D="$XDG_RUNTIME_DIR"
+case "$*" in
+"setup voice languages --json")
+    I=false; [ -e "$D/installed" ] && I=true
+    M=$(sed -n 's/^whisper_model = "\(.*\)"$/\1/p' "$XDG_CONFIG_HOME/highdive/config.toml")
+    cat <<EOF
+{"setting":"en","language":"en","auto":false,"unserved":null,
+ "languages":[{"code":"en","name":"English","native":"English","flux":true,"reflexes":true,
+   "sizes":[{"size":"tiny","installed":$I,"bytes":40000000},{"size":"medium","installed":false,"bytes":1}],
+   "voice":{"published":false,"installed":false,"bytes":0},
+   "ocr":{"id":"eng","pinned":true,"installed":true,"bytes":0}}],
+ "whisper":{"model":"$M","sizes":[],"program":{"bytes":0,"error":null},"error":"there is no file at $M"}}
+EOF
+    ;;
+"setup voice download tiny en --json-progress")
+    if [ -e "$D/fail" ]; then echo "highdive: the disk is full" >&2; exit 1; fi
+    echo '{"done":1,"total":4}'
+    if [ -e "$D/finish" ]; then touch "$D/installed"; exit 0; fi
+    echo $$ > "$D/pid"
+    exec sleep 30
+    ;;
+*) exit 1 ;;
+esac
+"#;
+
+/// The Voice page, with keyboard focus on its entry in the sidebar.
+fn open_voice(ui: &mut Ui, c: &RustConnection, root: Window) -> Window {
+    let page = open_settings(ui, c, root);
+    type_keys(c, &[TAB, TAB, RETURN]);
+    pause(750);
+    page
+}
+
+#[test]
+#[ignore = "opens windows with a stub highdive, only inside dedicated xvfb-run"]
+fn a_model_download_starts_on_a_click_cancels_fails_readably_and_ends_installed() {
+    let (_dir, mut ui) = bar_with_stub(
+        "voice_model = \"tiny\"\nvoice_language = \"en\"\n",
+        VOICE_STUB,
+    );
+    let (c, root, w, h) = connect();
+    let page = open_voice(&mut ui, &c, root);
+    let file = |name: &str| ui._runtime.path().join(name);
+    assert!(!file("pid").exists(), "nothing downloads without a click");
+    // Three destinations, two languages and five models, then Download.
+    for _ in 0..11 {
+        type_keys(&c, &[TAB]);
+    }
+    type_keys(&c, &text_keys(" "));
+    let pid = until("the download", || {
+        std::fs::read_to_string(file("pid"))
+            .ok()
+            .filter(|p| p.ends_with('\n'))
+    });
+    let running = PathBuf::from("/proc").join(pid.trim());
+    pause(300);
+    // The same button now cancels.
+    type_keys(&c, &text_keys(" "));
+    until("the cancelled child to end", || {
+        (!running.exists()).then_some(())
+    });
+    let g = geometry(&c, page);
+    let red = |shot: &[u8]| count(shot, w, g, [0xff, 0x9a, 0x9a]);
+    assert_eq!(red(&screen(&c, root, w, h)), 0, "a cancel is not an error");
+    std::fs::write(file("fail"), "").unwrap();
+    pause(500);
+    type_keys(&c, &text_keys(" "));
+    until("why it failed", || {
+        (red(&screen(&c, root, w, h)) > 10).then_some(())
+    });
+    std::fs::remove_file(file("fail")).unwrap();
+    std::fs::write(file("finish"), "").unwrap();
+    // "Installed" rows are green; the screen text data already is one.
+    let green = |shot: &[u8]| count(shot, w, g, [0x8e, 0xf0, 0xd2]);
+    let before = green(&screen(&c, root, w, h));
+    type_keys(&c, &text_keys(" "));
+    until("the installed state", || {
+        (green(&screen(&c, root, w, h)) > before + 10).then_some(())
+    });
+}
+
+#[test]
+#[ignore = "opens windows with a stub highdive, only inside dedicated xvfb-run"]
+fn an_own_whisper_file_is_saved_from_its_path_field_and_checked_at_once() {
+    let (_dir, mut ui) = bar_with_stub(
+        "voice_model = \"whisper\"\nvoice_language = \"en\"\n",
+        VOICE_STUB,
+    );
+    let (c, root, w, h) = connect();
+    let page = open_voice(&mut ui, &c, root);
+    // Three destinations, two languages, five models and five sizes, then "Use my own file".
+    for _ in 0..16 {
+        type_keys(&c, &[TAB]);
+    }
+    type_keys(&c, &text_keys(" "));
+    pause(300);
+    type_keys(&c, &[TAB]);
+    type_keys(&c, &text_keys("/nowhere/mine.bin"));
+    type_keys(&c, &[TAB]);
+    until("the path in config.toml", || {
+        ui.config_text()
+            .contains(r#"whisper_model = "/nowhere/mine.bin""#)
+            .then_some(())
+    });
+    let g = geometry(&c, page);
+    until("why the file cannot be used", || {
+        (count(&screen(&c, root, w, h), w, g, [0xff, 0x9a, 0x9a]) > 30).then_some(())
+    });
 }
 
 #[test]

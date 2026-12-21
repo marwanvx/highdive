@@ -77,7 +77,7 @@ pub trait Engine: Send {
     fn finish_turn(&mut self, _results: Vec<ToolResult>) {}
 
     /// How this engine's requests are paid for. A key-based engine must name its model, or its
-    /// requests are refused for lack of a price.
+    /// requests are metered at an estimated price.
     fn billing(&self) -> Billing {
         Billing::Plan
     }

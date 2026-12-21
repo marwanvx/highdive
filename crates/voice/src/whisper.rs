@@ -105,9 +105,13 @@ pub fn check_model(setting: &str, language: &str) -> Result<()> {
     multilingual(&path, language)
 }
 
-/// Fetch the model of this size, and the official program when none is found.
+/// Fetch the model of this size, and the official program when none is found. The size
+/// `program` fetches only the latter, for someone who brings their own model.
 pub fn download(size: &str, progress: &mut models::Progress) -> Result<usize> {
-    let mut items = vec![models::whisper_item(size)?];
+    let mut items = match size {
+        "program" => vec![],
+        size => vec![models::whisper_item(size)?],
+    };
     let missing = program().is_err();
     let dir = install_dir()?;
     let mut archive = None;
@@ -130,7 +134,7 @@ pub fn download(size: &str, progress: &mut models::Progress) -> Result<usize> {
         let _ = fs::remove_file(archive);
     } else if missing {
         return Err(format!(
-            "the model is downloaded, but whisper.cpp publishes no build for {}: install it so that whisper-cli is on PATH",
+            "whisper.cpp publishes no build for {}: install it so that whisper-cli is on PATH",
             env::consts::ARCH
         )
         .into());

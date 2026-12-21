@@ -219,14 +219,12 @@ Window {
         onMicrophone: {
             const start = !bar.voice
             const config = preferencesWindow.config
-            if (start && (!config.voice_model || (config.voice_model === "deepgram-flux" && !config.deepgram_consent))) {
+            if (start && !config.voice_model) {
                 preferencesWindow.openSettings()
                 preferencesWindow.destination = "voice"
                 return
             }
-            bar.voiceReady = false
-            bar.voice = daemon.microphone(start)
-            bar.voiceFailed = start && !bar.voice
+            bar.microphone(start)
         }
         open: (!bar.typing || bar.inFlight || bar.phase === "Question" || bar.approvalId !== 0) && bar.expanded && (bar.approvalId !== 0 || bar.transcript !== "" || bar.reply !== "")
         samples: bar.samples
@@ -400,6 +398,30 @@ Window {
             bar.reply = bar.words.talkTimedOut
             settle.restart()
         }
+    }
+
+    // What the listener reads once, at its start. A change restarts it, between utterances.
+    readonly property string listenSettings: {
+        const c = preferencesWindow.config
+        return JSON.stringify([c.voice_model, c.voice_language, c.whisper_model, c.voice_activation, c.talk_hotkey, c.type_hotkey])
+    }
+    property string listensWith: ""
+    readonly property bool listenerStale: voice && listensWith !== listenSettings
+        && !inFlight && phase !== "Listening" && phase !== "Thinking"
+    // Later, so that the change that made it stale is complete.
+    onListenerStaleChanged: if (listenerStale) Qt.callLater(restartListener)
+
+    function microphone(on) {
+        voiceReady = false
+        listensWith = listenSettings
+        voice = daemon.microphone(on)
+        voiceFailed = on && !voice
+    }
+
+    function restartListener() {
+        if (!listenerStale) return
+        daemon.microphone(false)
+        microphone(preferencesWindow.config.voice_model !== "")
     }
 
     Timer {

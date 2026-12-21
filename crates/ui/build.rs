@@ -26,6 +26,7 @@ fn main() {
         "SwatchGrid.qml",
         "NavItem.qml",
         "InfoRow.qml",
+        "DownloadRow.qml",
         "ProviderSettings.qml",
         "VoiceSettings.qml",
         "ControlsSettings.qml",

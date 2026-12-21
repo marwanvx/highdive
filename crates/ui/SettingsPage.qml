@@ -20,13 +20,11 @@ Window {
     // The settings as the core reads them, the engine's speed tiers and the subtitle colours.
     // Placeholders until the first read, which are the config.toml defaults.
     property var config: ({
-        engine: "codex", speed: "faster", codex_consent: false, provider_consent: false,
-        model: "", base_url: "", codex_path: "", pointer_speed: "fast",
-        voice_activation: "hands-free", voice_model: "", voice_language: "", deepgram_consent: false,
+        engine: "", speed: "faster", model: "", base_url: "", codex_path: "", pointer_speed: "fast",
+        voice_activation: "hands-free", voice_model: "", voice_language: "", whisper_model: "base",
         talk_hotkey: "Super+Alt+Space", type_hotkey: "Ctrl+Alt+Return",
-        stop_hotkey: "Ctrl+Alt+Esc", teach_me: false, approvals: "dangerous",
-        spoken_replies: true, double_escape_ms: 600, diagnostics: false,
-        daily_spend_cap_usd: 0, subtitle_color: "#f5f8ff",
+        teach_me: false, approvals: "dangerous", spoken_replies: true, double_escape_ms: 600,
+        daily_spend_cap_cents: 500, subtitle_color: "#f5f8ff",
         subtitle_background: "#161c26", subtitle_size: 17
     })
     property var tiers: []
@@ -53,8 +51,13 @@ Window {
     property string modelsProblem: ""
     property string listedFor: ""
 
-    readonly property bool usesKey: config.engine !== "codex"
-    readonly property bool sharing: usesKey ? config.provider_consent : config.codex_consent
+    // Choosing a provider is what allows requests to go to it.
+    readonly property bool chosen: config.engine !== ""
+    readonly property bool usesKey: chosen && config.engine !== "codex"
+    // A server on this computer bills nothing, so the spend cap does not apply to it.
+    readonly property bool localEndpoint: config.engine === "compatible"
+        && /^https?:\/\/(localhost|127(\.\d{1,3}){3}|\[::1\])(:\d*)?([\/?#]|$)/.test(String(config.base_url).trim())
+    readonly property bool capped: usesKey && !localEndpoint
     readonly property bool modelsLoading: modelState === "loading"
     readonly property bool compact: width < 780
     readonly property string providerTitle: providerName(config.engine)
@@ -66,19 +69,19 @@ Window {
     // The engine literal tokens are checked by a source test: every real engine appears once,
     // and the invented "claude" name never does.
     property var providers: [
-        ["codex", qsTr("ChatGPT plan (Codex)"), qsTr("Uses the Codex app-server already signed in on this computer. Billed to your ChatGPT plan; no per-request spend cap.")],
-        ["openai", "OpenAI", qsTr("Your own OpenAI API key. Paid per token from your OpenAI account.")],
-        ["anthropic", "Anthropic", qsTr("Your own Claude API key. Paid per token from your Anthropic account.")],
-        ["gemini", "Google Gemini", qsTr("Your own Gemini API key. Paid per token from your Google AI account.")],
-        ["compatible", qsTr("OpenAI-compatible endpoint"), qsTr("OpenRouter, a local model or another server. Enter its base URL, an optional key and a model ID.")]
+        ["codex", qsTr("ChatGPT plan (Codex)"), qsTr("The Codex already signed in on this computer.")],
+        ["openai", "OpenAI", qsTr("Your OpenAI API key, paid per token.")],
+        ["anthropic", "Anthropic", qsTr("Your Claude API key, paid per token.")],
+        ["gemini", "Google Gemini", qsTr("Your Gemini API key, paid per token.")],
+        ["compatible", qsTr("OpenAI-compatible endpoint"), qsTr("OpenRouter, a local model or another server.")]
     ]
 
     property var destinations: [
-        { id: "provider", label: qsTr("Provider"), glyph: "provider", title: qsTr("Provider & sharing"), description: qsTr("Choose who answers, authenticate, control sharing, and set the model and spending limit.") },
+        { id: "provider", label: qsTr("Provider"), glyph: "provider", title: qsTr("Provider"), description: qsTr("Choose who answers, sign in and pick the model.") },
         { id: "voice", label: qsTr("Voice"), glyph: "mic", title: qsTr("Voice"), description: qsTr("Control how Highdive listens, recognizes speech and reads replies aloud.") },
         { id: "controls", label: qsTr("Controls"), glyph: "controls", title: qsTr("Controls"), description: qsTr("Set approval policy, guidance mode, pointer travel and stop shortcuts.") },
         { id: "appearance", label: qsTr("Appearance"), glyph: "appearance", title: qsTr("Appearance"), description: qsTr("Style on-screen subtitles with a live preview and contrast checks.") },
-        { id: "advanced", label: qsTr("Advanced"), glyph: "advanced", title: qsTr("Advanced"), description: qsTr("Review diagnostics permissions and how settings and secrets are stored.") }
+        { id: "advanced", label: qsTr("Advanced"), glyph: "advanced", title: qsTr("Advanced"), description: qsTr("Where settings and keys are stored.") }
     ]
 
     readonly property var currentDest: {
@@ -89,14 +92,16 @@ Window {
 
     // What is true right now, before reading the rest of the page.
     readonly property bool setupComplete: {
+        if (!chosen) return false
         if (config.engine === "compatible" && config.base_url.trim() === "") return false
         if (usesKey && config.engine !== "compatible" && !keyringKeySaved) return false
-        if (!sharing) return false
         if (config.engine === "compatible" && config.model.trim() === "") return false
-        if (usesKey && config.daily_spend_cap_usd === 0) return false
+        if (capped && config.daily_spend_cap_cents === 0) return false
         return usesKey || modelState === "ready"
     }
     readonly property string nextStep: {
+        if (!chosen)
+            return qsTr("Choose a provider to get started. Nothing is sent until you do.")
         if (config.engine === "compatible" && config.base_url.trim() === "")
             return qsTr("Enter your endpoint address under Connection.")
         if (usesKey && config.engine !== "compatible" && !keyringKeySaved && !environmentKeyInBar) {
@@ -107,20 +112,18 @@ Window {
             if (keyStateKind === "missing")
                 return qsTr("Save an API key in the keyring, or set %1 for Highdive.").arg(envKey)
         }
-        if (!sharing)
-            return qsTr("Turn on Sharing with %1 when you are ready to send requests and screen context.").arg(providerTitle)
         if (config.engine === "compatible" && config.model.trim() === "")
             return qsTr("Choose or enter a model ID that accepts images and tool calls.")
-        if (usesKey && config.daily_spend_cap_usd === 0)
+        if (capped && config.daily_spend_cap_cents === 0)
             return qsTr("Set a daily spend cap above $0. Requests are blocked while it is $0.")
         if (!usesKey) {
             if (modelState === "error")
-                return qsTr("Codex could not list models. Check the error under Model and retry.")
+                return qsTr("%1 could not list models. Check the error under Model and retry.").arg(providerTitle)
             if (modelState === "empty")
-                return qsTr("Codex did not list an image-capable model. Check your Codex setup and retry.")
+                return qsTr("%1 listed no model that reads images. Check its setup and retry.").arg(providerTitle)
             if (modelState !== "ready")
-                return qsTr("Checking whether Codex offers an image-capable model…")
-            return qsTr("Codex listed an image-capable model. Try a request to check that it works.")
+                return qsTr("Checking which models %1 offers…").arg(providerTitle)
+            return qsTr("%1 listed a model. Try a request to check that it works.").arg(providerTitle)
         }
         if (config.engine !== "compatible" && !keyringKeySaved && environmentKeyInBar)
             return qsTr("%1 is set for Settings. Make sure the Highdive background process also has it before trying a request.").arg(envKey)
@@ -133,6 +136,7 @@ Window {
 
     // Who serves the model: the plan, a vendor, or the host of the endpoint address.
     function providerName(engine) {
+        if (engine === "") return qsTr("No provider")
         if (engine === "compatible") {
             let host = String(config.base_url).trim()
                 .replace(/^[a-z][a-z0-9+.-]*:\/\//i, "")
@@ -277,7 +281,7 @@ Window {
     }
 
     function syncModels() {
-        if (!sharing) {
+        if (!chosen) {
             invalidateModels()
             listedFor = ""
             models = []
@@ -309,15 +313,15 @@ Window {
     }
 
     function checkModels() {
-        if (!sharing || modelsLoading) return
+        if (!chosen || modelsLoading) return
         if (usesKey && keyStateKind === "checking") return
         refreshModels(currentModelKey())
     }
 
     function chooseEngine(engine) {
         if (engine === config.engine) return
-        // Consent and the saved model belong to one destination.
-        apply({ engine: engine, model: "", provider_consent: "false", codex_consent: "false" })
+        // The saved model belongs to one destination.
+        apply({ engine: engine, model: "" })
     }
 
     function saveKey(text) {
@@ -546,7 +550,7 @@ Window {
 
                 Text {
                     width: parent.width
-                    text: qsTr("Choose speech recognition in Voice. Agent sharing is a separate choice.")
+                    text: qsTr("Screen content and transcripts are not kept on disk.")
                     color: "#8296ad"
                     font.pixelSize: 11
                     lineHeight: 1.16
@@ -659,7 +663,7 @@ Window {
                     spacing: 12
 
                     Column {
-                        width: parent.width - sharingChip.width - 12
+                        width: parent.width
                         spacing: 4
 
                         Text {
@@ -683,15 +687,6 @@ Window {
                             wrapMode: Text.WordWrap
                             textFormat: Text.PlainText
                         }
-                    }
-
-                    StatusChip {
-                        id: sharingChip
-                        anchors.top: parent.top
-                        text: page.sharing
-                              ? qsTr("Sharing with %1 · on").arg(page.providerTitle)
-                              : qsTr("Sharing off")
-                        tone: page.sharing ? "success" : "neutral"
                     }
                 }
 

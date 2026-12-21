@@ -1,6 +1,6 @@
 import QtQuick
 
-// A short state label: sharing off, key saved, checking, and so on.
+// A short state label: key saved, checking, and so on.
 Rectangle {
     id: chip
     property string text

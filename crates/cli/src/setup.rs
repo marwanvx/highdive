@@ -227,6 +227,7 @@ fn whisper_report(model: &str, language: &str) -> serde_json::Value {
         .iter()
         .map(|size| {
             let here = models::whisper_installed(size);
+            // The program is wanted by every size, so it is part of what a size still needs.
             let fetch = if here { 0 } else { models::whisper_size(size) };
             json!({
                 "size": size,
@@ -236,8 +237,11 @@ fn whisper_report(model: &str, language: &str) -> serde_json::Value {
         })
         .collect();
     let error = whisper::check_model(model, language)
-        .and(program.map(drop))
         .err()
         .map(|e| e.to_string());
-    json!({"model": model, "sizes": sizes, "error": error})
+    let program = json!({
+        "bytes": whisper::program_size(),
+        "error": program.err().map(|e| e.to_string()),
+    });
+    json!({"model": model, "sizes": sizes, "program": program, "error": error})
 }
