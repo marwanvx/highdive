@@ -841,6 +841,7 @@ dependencies = [
  "highdive-desktop",
  "highdive-voice",
  "hound",
+ "serde_json",
  "tempfile",
  "tokio",
 ]

@@ -11,6 +11,7 @@ Start with the [task workflow](docs/WORKFLOW.md) for the current user path, [com
 | Build both desktop binaries | `cargo build --locked -p highdive-cli -p highdive-ui` (`./run --version` also builds both on Linux) |
 | Rust | `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, `cargo test --locked` |
 | Settings and GNOME extension logic | `node --test crates/ui/tests/settings-readiness.test.cjs`; `gjs -m gnome-extension/test.js` |
+| Multi-app task suite | `cargo run --locked -p highdive-cli -- bench --apps --engine fake --strict` in CI; a real Codex run costs plan quota, see [the suite guide](docs/APP-SUITE.md) |
 | Model-free replay | `cargo test --locked -p highdive-bench --lib -- --ignored --nocapture`; budgets in [budgets.rs](crates/bench/src/budgets.rs) |
 | OpenSpec | `openspec list`, `openspec show <change>`, `openspec validate --all --strict` |
 

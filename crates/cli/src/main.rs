@@ -1,4 +1,6 @@
 #[cfg(target_os = "linux")]
+mod apps;
+#[cfg(target_os = "linux")]
 mod ask;
 #[cfg(target_os = "linux")]
 mod commands;
@@ -228,6 +230,13 @@ fn main() -> ExitCode {
         && tasks == "--tasks"
     {
         return tasks::run_tasks(rest);
+    }
+    #[cfg(target_os = "linux")]
+    if let [cmd, apps, rest @ ..] = args.as_slice()
+        && cmd == "bench"
+        && apps == "--apps"
+    {
+        return apps::run_apps(rest);
     }
     #[cfg(target_os = "linux")]
     if let [cmd, words @ ..] = args.as_slice()

@@ -9,7 +9,7 @@
 
 ## 2. Measure
 
-- [ ] 2.1 Build a multi-app task suite (text editor, file manager, browser, office document, settings, calculator, dialogs) runnable in an isolated session with a real engine. It records pass/fail per task and a total pass rate.
+- [x] 2.1 Build a multi-app task suite (text editor, file manager, browser, office document, settings, calculator, dialogs) runnable in an isolated session with a real engine. It records pass/fail per task and a total pass rate. `highdive bench --apps` ([guide](../../../docs/APP-SUITE.md)) runs 22 outcome-checked tasks, each in its own Xvfb, D-Bus and temporary HOME; `crates/agent/src/suite/apps/tests.rs` and the CI X11 job (`--engine fake --strict`) prove the checks and the harness, and `--engine codex` drives the signed-in Codex CLI. Open: three real tasks were run as a smoke check and none passed yet: GTK4 windows are refused by the X11 capture filter (`x11_opacity`) and the office tasks are skipped without LibreOffice. The baseline is 2.2. Dialogs are covered by the Save and rename dialogs of the editor and file tasks, not by a separate dialog task.
 - [ ] 2.2 Record the baseline on the owner's desktop with the Codex engine.
 - [ ] 2.3 Run the same suite with a dedicated computer-use model (key-based) and compare. Choose the default from the results.
 
