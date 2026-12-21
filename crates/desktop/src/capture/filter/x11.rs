@@ -103,7 +103,10 @@ pub fn snapshot(conn: &impl Connection, generation: u64, overlays: Vec<Rect>) ->
                     .map_err(io::Error::other)?
                     .reply()
                     .map_err(io::Error::other)?;
-                if geo.depth == 32 || shape.bounding_shaped || shape.clip_shaped {
+                if (geo.depth == 32 && compositor_runs(conn, tree.root)?)
+                    || shape.bounding_shaped
+                    || shape.clip_shaped
+                {
                     return Err(denied("x11_opacity"));
                 }
                 focused = Some(match focused {
@@ -123,6 +126,31 @@ pub fn snapshot(conn: &impl Connection, generation: u64, overlays: Vec<Rect>) ->
         node = tree.parent;
     }
     Err(denied("x11_depth"))
+}
+
+/// Whether a compositing manager owns `_NET_WM_CM_S<screen>` of `root`'s screen. Only then can the pixels of a
+/// 32-bit window be blended with what is behind it; with none, the server shows its colour channels as they are
+/// and nothing hidden can reach the frame. Any doubt counts as a compositor.
+fn compositor_runs(conn: &impl Connection, root: u32) -> io::Result<bool> {
+    let screen = conn
+        .setup()
+        .roots
+        .iter()
+        .position(|s| s.root == root)
+        .ok_or_else(|| denied("x11_screen"))?;
+    let atom = conn
+        .intern_atom(false, format!("_NET_WM_CM_S{screen}").as_bytes())
+        .map_err(io::Error::other)?
+        .reply()
+        .map_err(io::Error::other)?
+        .atom;
+    let owner = conn
+        .get_selection_owner(atom)
+        .map_err(io::Error::other)?
+        .reply()
+        .map_err(io::Error::other)?
+        .owner;
+    Ok(owner != 0)
 }
 
 /// Mapped top-level windows, bottom to top, for the element map. A reparenting window manager
@@ -276,6 +304,7 @@ mod tests {
 
     struct Desktop {
         _server: Xvfb,
+        display: String,
         conn: RustConnection,
         root: u32,
     }
@@ -307,9 +336,69 @@ mod tests {
             let root = conn.setup().roots[screen].root;
             Self {
                 _server: server,
+                display: format!(":{}", display.trim()),
                 conn,
                 root,
             }
+        }
+
+        /// A mapped window with a 32-bit ARGB visual, as GTK4 and other toolkits create for their toplevels.
+        fn argb_window(&self, r: Rect, color: u32) -> u32 {
+            let screen = &self.conn.setup().roots[0];
+            let visual = screen
+                .allowed_depths
+                .iter()
+                .filter(|d| d.depth == 32)
+                .flat_map(|d| &d.visuals)
+                .find(|v| v.class == xproto::VisualClass::TRUE_COLOR)
+                .expect("the server offers a 32-bit visual")
+                .visual_id;
+            let colormap = self.conn.generate_id().unwrap();
+            self.conn
+                .create_colormap(xproto::ColormapAlloc::NONE, colormap, self.root, visual)
+                .unwrap();
+            let id = self.conn.generate_id().unwrap();
+            let aux = CreateWindowAux::new()
+                .background_pixel(0xff00_0000 | color)
+                .border_pixel(0)
+                .colormap(colormap);
+            self.conn
+                .create_window(
+                    32,
+                    id,
+                    self.root,
+                    r.x as i16,
+                    r.y as i16,
+                    r.width as u16,
+                    r.height as u16,
+                    0,
+                    xproto::WindowClass::INPUT_OUTPUT,
+                    visual,
+                    &aux,
+                )
+                .unwrap();
+            self.conn.map_window(id).unwrap();
+            id
+        }
+
+        /// Make `owner` (or no one) the compositing manager of screen 0.
+        fn set_compositor(&self, owner: u32) {
+            let atom = self
+                .conn
+                .intern_atom(false, b"_NET_WM_CM_S0")
+                .unwrap()
+                .reply()
+                .unwrap()
+                .atom;
+            self.conn.set_selection_owner(owner, atom, 0u32).unwrap();
+            self.conn.sync().unwrap();
+        }
+
+        fn focus(&self, window: u32) {
+            self.conn
+                .set_input_focus(xproto::InputFocus::PARENT, window, 0u32)
+                .unwrap();
+            self.conn.sync().unwrap();
         }
 
         fn window(&self, r: Rect, color: u32, override_redirect: bool) -> u32 {
@@ -536,5 +625,104 @@ mod tests {
             .unwrap();
         desktop.conn.sync().unwrap();
         assert!(snapshot(&desktop.conn, 1, vec![]).is_err(), "no focus");
+    }
+
+    #[test]
+    #[ignore = "requires Xvfb on PATH"]
+    fn a_32_bit_window_is_captured_only_while_no_compositor_owns_the_screen() {
+        let desktop = Desktop::start();
+        let focused = rect(100, 100, 300, 200);
+        let win = desktop.argb_window(focused, RED);
+        desktop.focus(win);
+
+        // No compositing manager: nothing blends the window with what is behind it.
+        let raw = desktop.frame();
+        let scene = snapshot(&desktop.conn, 1, vec![]).unwrap();
+        assert_eq!(scene.focused, focused);
+        let model = scene.filter(&raw).unwrap();
+        assert_eq!((model.width, model.height), (300, 200));
+        assert!(has_colour(&model.bgr, RED));
+
+        // A compositing manager owns the selection: refuse exactly as before.
+        let manager = desktop.window(rect(0, 0, 1, 1), BLUE, true);
+        desktop.set_compositor(manager);
+        let Err(err) = snapshot(&desktop.conn, 2, vec![]) else {
+            panic!("a window behind a compositor was captured");
+        };
+        assert_eq!(crate::capture::filter::reason(&err), "x11_opacity");
+
+        // It exits: the window can be captured again.
+        desktop.set_compositor(0);
+        assert!(snapshot(&desktop.conn, 3, vec![]).is_ok());
+    }
+
+    #[test]
+    #[ignore = "requires Xvfb and python3 with GTK 4 (gir1.2-gtk-4.0)"]
+    fn a_gtk4_window_is_captured_when_no_compositor_runs() {
+        const WINDOW: &str = "import gi\ngi.require_version('Gtk','4.0')\n\
+from gi.repository import Gtk, Gdk, GLib\n\
+css = Gtk.CssProvider()\ncss.load_from_string('window, .background { background: #ff0000; }')\n\
+Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), css, 800)\n\
+w = Gtk.Window()\nw.set_default_size(300, 200)\nw.present()\nGLib.MainLoop().run()\n";
+        let probe = Command::new("python3")
+            .args(["-I", "-c", "import gi; gi.require_version('Gtk','4.0')"])
+            .output();
+        if !probe.is_ok_and(|o| o.status.success()) {
+            assert!(
+                std::env::var_os("CI").is_none(),
+                "CI must install gir1.2-gtk-4.0"
+            );
+            eprintln!("skipped: python3 has no GTK 4");
+            return;
+        }
+        let desktop = Desktop::start();
+        let gtk = Xvfb(
+            Command::new("python3")
+                .args(["-I", "-c", WINDOW])
+                .env("DISPLAY", &desktop.display)
+                .env("GDK_BACKEND", "x11")
+                .env("GSK_RENDERER", "cairo")
+                .env("GTK_A11Y", "none")
+                .env_remove("WAYLAND_DISPLAY")
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap(),
+        );
+        let mut captured = Err("no window".to_owned());
+        for _ in 0..200 {
+            let found = desktop
+                .conn
+                .query_tree(desktop.root)
+                .unwrap()
+                .reply()
+                .unwrap()
+                .children
+                .into_iter()
+                .find(|&w| {
+                    let a = desktop
+                        .conn
+                        .get_window_attributes(w)
+                        .unwrap()
+                        .reply()
+                        .unwrap();
+                    let g = desktop.conn.get_geometry(w).unwrap().reply().unwrap();
+                    a.map_state == xproto::MapState::VIEWABLE && g.depth == 32 && g.width > 100
+                });
+            if let Some(win) = found {
+                desktop.focus(win);
+                let raw = desktop.frame();
+                captured = snapshot(&desktop.conn, 1, vec![])
+                    .and_then(|scene| scene.filter(&raw))
+                    .map(|model| has_colour(&model.bgr, RED))
+                    .map_err(|e| format!("{e}"));
+                if captured == Ok(true) {
+                    break;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        drop(gtk);
+        assert_eq!(captured, Ok(true), "the GTK 4 window reached the model");
     }
 }
