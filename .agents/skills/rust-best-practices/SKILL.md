@@ -55,7 +55,7 @@ Before reviewing, familiarize yourself with Apollo's Rust best practices. Read A
 - Prefer iterators over manual loops; avoid intermediate `.collect()` calls
 
 ### Linting
-Run regularly: `cargo clippy --all-targets --all-features --locked -- -D warnings`
+Run the project's own lint command, as given in its AGENTS.md or CI workflow.
 
 Key lints to watch:
 - `redundant_clone` - unnecessary cloning
