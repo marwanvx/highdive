@@ -586,7 +586,7 @@ The first Codex turn includes image availability, a fixed reason on failure and 
 
 - `Transform::from_portal` maps a stream's logical rectangle and rotation to pixels. Portal
   metadata describes the monitor, never the focused window.
-- On native X11, `X11Desktop::grab` checks `X11::model_scene` before and after the root read. `filter::x11::snapshot` clips to focus ancestors and masks higher siblings, including override-redirect windows. Focused clients with shaped, 32-bit or unmapped ancestors may be refused. Root dimensions preserve pointer coordinates. Only focused pixels are copied to the black canvas. Coverage changes permit two retries with the same focus. The X11 path uses geometry masks and does not apply the GNOME accessibility password masks.
+- On native X11, `X11Desktop::grab` checks `X11::model_scene` before and after the root read. `filter::x11::snapshot` clips to focus ancestors and masks higher siblings, including override-redirect windows. Focused clients with shaped or unmapped ancestors may be refused, and so may 32-bit ones while a compositing manager owns `_NET_WM_CM_S<screen>` (only then can the server blend them with what is behind). With no compositor, a 32-bit window, such as any GTK4 toplevel, is captured. Root dimensions preserve pointer coordinates. Only focused pixels are copied to the black canvas. Coverage changes permit two retries with the same focus. The X11 path uses geometry masks and does not apply the GNOME accessibility password masks.
 - `filter::accessibility::protect` asks AT-SPI for password and notification extents and fails
   on a lost bus, a foreign sender, an unexpected role or a full result page.
 - `filter::gnome::Shell::snapshot` builds the GNOME Wayland `Scene` from our Shell extension

@@ -33,7 +33,7 @@ The real engine is Codex through the user's own signed-in CLI. The session confi
 
 ## Limits to know before reading a number
 
-- GTK4 and libadwaita apps (text editor, file manager, calculator, Settings) create 32-bit ARGB windows on X11, and the X11 capture filter refuses them (`x11_opacity`). With the Codex engine those tasks fail at the first screenshot until the capture path accepts such windows when no compositor runs, or the suite runs on another backend. The first real runs on this machine ended there. Chrome windows are 24-bit and capture fine.
+- GTK4 and libadwaita apps create 32-bit ARGB windows on X11. The X11 capture filter accepts them only while no compositing manager owns `_NET_WM_CM_S<screen>`, which is true in a suite session (it has no compositor); on a desktop with a compositor they are refused (`x11_opacity`).
 - Tasks that ask for an answer (calculator, page title, largest file) can be answered without the app. The numbers are chosen to be hard to guess, but a correct answer is evidence of the answer, not of the app's use.
 - LibreOffice is not installed on the owner's workstation, so the two office tasks are skipped there. Firefox on Ubuntu is a snap and will not start in a private HOME.
 - Chrome starts from a profile that has finished its first run; the terms dialog is not part of the measure.
