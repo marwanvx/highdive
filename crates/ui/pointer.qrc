@@ -1,0 +1,5 @@
+<RCC>
+    <qresource prefix="/highdive">
+        <file alias="pointer.png">../../gnome-extension/pointer.png</file>
+    </qresource>
+</RCC>

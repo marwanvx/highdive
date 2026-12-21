@@ -46,6 +46,10 @@ pub(crate) fn field_toplevel(toplevels: Vec<Toplevel>) -> Option<Toplevel> {
 pub trait Desktop: Send {
     type FrameTarget: Send;
 
+    fn pointer_position(&self) -> impl Future<Output = io::Result<Option<(f64, f64)>>> + Send {
+        async { Ok(None) }
+    }
+
     /// Non-mutating readiness check before handing a task or more data to a model.
     fn ready(&mut self) -> impl Future<Output = io::Result<()>> + Send {
         async { Ok(()) }
@@ -140,7 +144,10 @@ pub trait Desktop: Send {
     /// Controls of the focused window in global logical coordinates, for element ids.
     fn elements(&mut self) -> impl Future<Output = io::Result<Vec<Element>>> + Send;
     /// Only the executor can mint the authorization.
-    fn dispatch(&mut self, authorized: Authorized) -> impl Future<Output = io::Result<()>> + Send;
+    fn dispatch(
+        &mut self,
+        authorized: Authorized,
+    ) -> impl Future<Output = io::Result<Option<highdive_desktop::adapters::HeldButton>>> + Send;
     /// Switchable windows, most recently used first.
     fn windows(&mut self) -> impl Future<Output = io::Result<Vec<Window>>> + Send;
     /// Raise and focus the window an authorized `Control::Focus` names.
@@ -170,6 +177,11 @@ pub trait Desktop: Send {
     fn clear_annotations(&mut self) -> impl Future<Output = io::Result<()>> + Send {
         async { Ok(()) }
     }
+    /// The desktop's HTTPS handler, without opening a page.
+    fn default_browser(&mut self) -> impl Future<Output = Option<String>> + Send {
+        crate::open::default_browser()
+    }
+
     /// Desktop entry handling a URL scheme or file.
     fn handler(
         &mut self,

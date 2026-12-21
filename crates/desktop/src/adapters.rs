@@ -42,11 +42,41 @@ pub trait Hotkey: Adapter {
 
 pub use highdive_core::action::{Button, InputEvent};
 
+/// A drag owns the button until the last move. Dropping a cancelled future
+/// releases it even when the task can no longer authorize new effects.
+pub struct HeldButton(Option<Box<dyn FnOnce() -> io::Result<()> + Send>>);
+
+impl std::fmt::Debug for HeldButton {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("HeldButton")
+    }
+}
+
+impl HeldButton {
+    pub(crate) fn new(release: impl FnOnce() -> io::Result<()> + Send + 'static) -> Self {
+        Self(Some(Box::new(release)))
+    }
+
+    pub fn release(mut self) -> io::Result<()> {
+        self.0.take().expect("held button")()
+    }
+}
+
+impl Drop for HeldButton {
+    fn drop(&mut self) {
+        if let Some(release) = self.0.take()
+            && release().is_err()
+        {
+            eprintln!("highdive: could not release the drag button");
+        }
+    }
+}
+
 pub trait Input: Adapter {
     fn dispatch(
         &mut self,
         authorized: highdive_core::action::Authorized,
-    ) -> impl Future<Output = io::Result<()>> + Send;
+    ) -> impl Future<Output = io::Result<Option<HeldButton>>> + Send;
 }
 
 #[cfg(test)]

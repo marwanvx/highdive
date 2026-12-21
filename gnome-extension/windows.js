@@ -21,6 +21,11 @@ export const XML = `<node><interface name="${IFACE}">
     <arg type="s" direction="in" name="shapes"/>
     <arg type="u" direction="in" name="milliseconds"/>
   </method>
+  <method name="PointerPosition">
+    <arg type="i" direction="out" name="x"/>
+    <arg type="i" direction="out" name="y"/>
+  </method>
+  <signal name="PointerTakeover"/>
   <method name="ClearAnnotations"/>
   <method name="Overlays">
     <arg type="a(iiii)" direction="out" name="rects"/>

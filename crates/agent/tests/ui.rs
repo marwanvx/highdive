@@ -339,13 +339,30 @@ fn annotations_are_drawn_click_through_and_masked_out_of_model_frames() {
         text: "Click here".into(),
     };
     ui.send(&VoiceEvent::Annotate {
-        shapes: vec![circle, label],
+        shapes: vec![
+            circle,
+            label,
+            Shape::Pointer {
+                x: 245,
+                y: 250,
+                pressed: false,
+            },
+        ],
         seconds: 60,
     });
 
     // The ellipse is centred on the rectangle, grown by 6, and the stroke is 4 wide: its right end is at x = 306.
     until("the circle", || {
         near(pixel(&screen(&c, root, w, h), w, 306, 180), RED).then_some(())
+    });
+    until("the pointer outline", || {
+        let shot = screen(&c, root, w, h);
+        // A 2x asset downsampled to logical pixels has an antialiased outline.
+        let outline = (244..265)
+            .flat_map(|x| (249..271).map(move |y| (x, y)))
+            .filter(|&(x, y)| pixel(&shot, w, x, y).iter().all(|&channel| channel > 160))
+            .count();
+        (outline >= 20 && pixel(&shot, w, 250, 255) == [0, 0, 0]).then_some(())
     });
     let whites = {
         let shot = screen(&c, root, w, h);
@@ -407,6 +424,38 @@ fn annotations_are_drawn_click_through_and_masked_out_of_model_frames() {
     until("the overlay to go", || {
         window(&c, root, "Highdive overlay").is_none().then_some(())
     });
+    // The cursor moves its input-transparent window. Terminal status clears it
+    // even if the worker has disconnected before sending an explicit clear.
+    for state in ["done", "partial", "stopped", "failed"] {
+        for x in [220, 340] {
+            ui.send(&VoiceEvent::Annotate {
+                shapes: vec![Shape::Pointer {
+                    x,
+                    y: 280,
+                    pressed: x == 340,
+                }],
+                seconds: 60,
+            });
+            until("the cursor hotspot", || {
+                let w = window(&c, root, "Highdive overlay")?;
+                (geometry(&c, w) == (x as i16 - 5, 275, 28, 28)
+                    && shape::get_rectangles(&c, w, shape::SK::INPUT)
+                        .ok()?
+                        .reply()
+                        .ok()?
+                        .rectangles
+                        .is_empty())
+                .then_some(())
+            });
+        }
+        ui.send(&VoiceEvent::Status {
+            state: state.into(),
+            text: "fixture".into(),
+        });
+        until("terminal status hides the cursor", || {
+            window(&c, root, "Highdive overlay").is_none().then_some(())
+        });
+    }
     let _ = &ui.daemon;
 }
 
@@ -1307,11 +1356,10 @@ fn every_state_of_the_bar_is_drawn_below_the_panel() {
         say(&mut ui, "working", r#"open_app {"name":"Discord"}"#);
         ui.send(&VoiceEvent::Annotate {
             shapes: vec![
-                Shape::Circle {
-                    x: 640 - 14,
-                    y: 330 - 14,
-                    w: 28,
-                    h: 28,
+                Shape::Pointer {
+                    x: 640,
+                    y: 330,
+                    pressed: false,
                 },
                 Shape::Text {
                     x: 668,

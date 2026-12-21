@@ -106,7 +106,7 @@ async fn a_request_clicks_and_types_in_a_gtk_window_through_the_daemon() {
             let x11 = X11::connect().map_err(|e| e.to_string())?;
             Ok(Agent::new(
                 Script(script.into()),
-                link.tools(X11Desktop::new(x11)),
+                link.tools(X11Desktop::new(x11).with_overlay(link.clone())),
             ))
         }
     });
@@ -136,7 +136,7 @@ async fn a_request_clicks_and_types_in_a_gtk_window_through_the_daemon() {
     assert!(
         lines
             .iter()
-            .any(|(_, t)| t.contains("the field holds the text")),
+            .any(|(_, t)| t.contains("the same field shows exactly the expected edit")),
         "typing was read back through AT-SPI: {lines:#?}"
     );
     assert!(

@@ -134,6 +134,10 @@ pub enum Effect {
     Scroll(Scroll),
     /// Start an app or hand a URL, file or folder to its default app. Never a command line.
     Open(Open),
+    CreateDocument {
+        path: std::path::PathBuf,
+        content: Arc<str>,
+    },
     Control(Control),
     Display(Display),
 }
@@ -157,7 +161,7 @@ impl Action {
     pub fn risk_in(&self, context: &Context) -> Risk {
         match &self.effect {
             Effect::ClipboardWrite(text) if text.sensitive => Risk::Forbidden,
-            Effect::ClipboardRead => Risk::Irreversible,
+            Effect::ClipboardRead | Effect::CreateDocument { .. } => Risk::Irreversible,
             Effect::ClipboardWrite(_) | Effect::Observe | Effect::Scroll(_) => Risk::Reversible,
             Effect::Input(event) => risk::input_risk(event, context),
             Effect::Open(open) if open.asks() => Risk::Irreversible,
@@ -270,6 +274,9 @@ impl Executor {
             (Effect::ClipboardWrite(a), Effect::ClipboardWrite(b)) => a == b,
             (Effect::Scroll(a), Effect::Scroll(b)) => a == b,
             (Effect::Open(a), Effect::Open(b)) => a == b,
+            (Effect::CreateDocument { .. }, Effect::CreateDocument { .. }) => {
+                self.intent == action.effect
+            }
             (Effect::Control(a), Effect::Control(b)) => a == b,
             (Effect::Display(a), Effect::Display(b)) => a == b,
             _ => false,

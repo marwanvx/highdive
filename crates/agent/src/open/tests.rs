@@ -24,6 +24,7 @@ fn desktop_entries_are_read_and_unlaunchable_ones_skipped() {
             "libreoffice-calc",
             "libreoffice-writer",
             "org.gnome.Calculator",
+            "org.gnome.Settings",
             "org.gnome.TextEditor",
             "snap-firefox",
             "vscode"
@@ -243,4 +244,18 @@ fn a_local_hidden_entry_does_not_reveal_the_system_copy() {
         fs::write(local.path().join("notes.desktop"), hidden).unwrap();
         assert!(find(&scan(&dirs), "notes").is_err());
     }
+}
+
+#[test]
+fn gtk_activation_respects_the_authorized_desktop_file() {
+    let file = "org.gnome.Settings.desktop";
+    let path = dir().join(file);
+    assert_eq!(gtk_entry(&path, &[dir()]).as_deref(), Some(file));
+    assert!(gtk_entry(&dir().join("org.gnome.Calculator.desktop"), &[dir()]).is_none());
+    assert!(gtk_entry(&path, &[]).is_none());
+    let tmp = tempfile::tempdir().unwrap();
+    let first = tmp.path().to_owned();
+    fs::write(first.join(file), "[Desktop Entry]\nHidden=true").unwrap();
+    assert!(gtk_entry(&path, &[first, dir()]).is_none());
+    assert!(gtk_entry(Path::new("-test.desktop"), &[]).is_none());
 }

@@ -3,3 +3,5 @@ Type=Application
 Name=Text Editor
 Keywords=notepad;
 Exec=gnome-text-editor %U
+MimeType=text/plain;
+Categories=Utility;TextEditor;

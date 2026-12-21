@@ -25,11 +25,16 @@ use tokio::{
 #[derive(Default)]
 struct History(VecDeque<Timeline>, Trace);
 
-/// Keep only fixed names and monotonic milliseconds. The tail fits a 4096-byte control reply.
+// Only the timing response can exceed the normal 4 KiB frame. No task text or arguments.
+const TRACE_LIMIT: usize = 1024;
+const TIMING_BYTES: u64 = 96 * 1024;
+
 #[derive(Default, Serialize, Deserialize)]
 struct Trace {
     task: u64,
     round: u32,
+    #[serde(default)]
+    dropped: usize,
     marks: VecDeque<(u64, u32, String)>,
 }
 
@@ -38,11 +43,13 @@ impl Trace {
         self.task += 1;
         self.round = 0;
         self.marks.clear();
+        self.dropped = 0;
         self.mark("start", Duration::ZERO);
     }
 
     fn mark(&mut self, label: &'static str, elapsed: Duration) {
-        if self.marks.len() >= 64 {
+        if self.marks.len() >= TRACE_LIMIT {
+            self.dropped += 1;
             self.marks.pop_front();
         }
         let ms = elapsed.as_millis() as u64;
@@ -60,7 +67,63 @@ impl Trace {
                     self.round += 1;
                     "prepare"
                 }
+                Phase::CallbackReceived => "callback_received",
+                Phase::CallValidated => "call_validated",
+                Phase::DispatchFinished => "dispatch_finished",
+                Phase::PngReady => "png_ready",
+                Phase::EncodeFailed => "encode_failed",
+                Phase::ResponseFlushed => "response_flushed",
+                Phase::FirstInbound => "first_inbound",
+                Phase::LaunchTimeout => "launch_timeout",
+                Phase::InventoryUnavailable => "inventory_unavailable",
+                Phase::HandlerUnknown => "handler_unknown",
+                Phase::NoMatchingWindow => "no_matching_window",
+                Phase::AmbiguousWindows => "ambiguous_windows",
+                Phase::ActivationFailed => "activation_failed",
+                Phase::ActivationUnconfirmed => "activation_unconfirmed",
+                Phase::FrameMismatch => "frame_mismatch",
                 Phase::Capture => "capture",
+                Phase::AppEntryFound => "app_entry_found",
+                Phase::AppNoExactMatch => "app_no_exact_match",
+                Phase::BrowserReuse => "browser_reuse",
+                Phase::BrowserLaunch => "browser_launch",
+                Phase::FocusConfirmed => "focus_confirmed",
+                Phase::FocusRecovered => "focus_recovered",
+                Phase::FrameUnchanged => "frame_unchanged",
+                Phase::CaptureOk => "capture_ok",
+                Phase::CaptureFailed => "capture_failed",
+                Phase::CaptureTimeout => "capture_timeout",
+                Phase::CaptureStreamClosed => "capture_stream_closed",
+                Phase::CaptureMaskFailed => "capture_mask_failed",
+                Phase::CaptureFocusBlocked => "capture_focus_blocked",
+                Phase::FocusChanged => "focus_changed",
+                Phase::FocusUnknown => "focus_unknown",
+                Phase::FreshFrameRequired => "fresh_frame_required",
+                Phase::ActionLimit => "action_limit",
+                Phase::ApprovalDeclined => "approval_declined",
+                Phase::PolicyDenied => "policy_denied",
+                Phase::UserHandoff => "user_handoff",
+                Phase::VerificationTimeout => "verification_timeout",
+                Phase::VisualChanging => "visual_changing",
+                Phase::VisualRecovered => "visual_recovered",
+                Phase::VisualUnchanged => "visual_unchanged",
+                Phase::VisualUnavailable => "visual_unavailable",
+                Phase::EditVerified => "edit_verified",
+                Phase::EditUnverified => "edit_unverified",
+                Phase::EditMismatch => "edit_mismatch",
+                Phase::SuccessBlocked => "success_blocked",
+                Phase::AgentReportedFailure => "agent_reported_failure",
+                Phase::UnknownTool => "unknown_tool",
+                Phase::InvalidToolArguments => "invalid_tool_arguments",
+                Phase::LaunchAlreadySent => "launch_already_sent",
+                Phase::EngineLaunchFailed => "engine_launch_failed",
+                Phase::SignInRequired => "sign_in_required",
+                Phase::ForbiddenTool => "forbidden_tool",
+                Phase::ProtocolError => "protocol_error",
+                Phase::EngineFailed => "engine_failed",
+                Phase::DesktopUnavailable => "desktop_unavailable",
+                Phase::SharingDenied => "sharing_denied",
+                Phase::SessionStartFailed => "session_start_failed",
                 Phase::Verify => "verify",
                 Phase::OpenUnresolved => "open_unresolved",
                 Phase::LaunchFocus => "launch_focus",
@@ -85,9 +148,11 @@ impl Trace {
                     "type_text",
                     "press_keys",
                     "scroll",
+                    "find_app",
                     "open_app",
                     "open_url",
                     "open_file",
+                    "create_document",
                     "open_folder",
                     "list_windows",
                     "focus_window",
@@ -114,10 +179,14 @@ impl Trace {
             TaskEvent::Approve { .. } => "approval",
             TaskEvent::Annotate { .. } => return,
             TaskEvent::End(e) => match e.kind {
+                crate::task::EndKind::Partial => "partial",
                 crate::task::EndKind::Stopped => "stopped",
                 crate::task::EndKind::Paused => "paused",
                 crate::task::EndKind::Asked => "question",
-                _ if e.success => "complete",
+                crate::task::EndKind::Refused => "refused",
+                crate::task::EndKind::Failed => "runtime_failed",
+                crate::task::EndKind::Said if !e.succeeded() => "empty_reply",
+                _ if e.succeeded() => "complete",
                 _ => "failed",
             },
         };
@@ -137,6 +206,7 @@ impl History {
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "command", rename_all = "lowercase", deny_unknown_fields)]
 enum Request {
+    Context {},
     Subscribe {},
     Listen {},
     Status {},
@@ -163,6 +233,8 @@ enum Request {
     /// halt, yes and no answer the prompt that is open, anything else is a request for the agent
     /// (and streams `TaskEvent` lines like `Ask`).
     Say {
+        #[serde(default, skip_serializing_if = "InputContext::is_empty")]
+        context: InputContext,
         text: String,
     },
     /// Open a window of the bar: the settings page, or the text box from idle (the type shortcut,
@@ -277,6 +349,10 @@ async fn handle(
         let reply = match serde_json::from_slice::<Request>(&line) {
             Ok(Request::Subscribe {}) => return events.forward(reader, writer).await,
             Ok(Request::Listen {}) => return events.receive(reader).await,
+            Ok(Request::Context {}) => {
+                timing = serde_json::to_string(&events.context())? + "\n";
+                &timing
+            }
             Ok(Request::Status {}) => RUNNING,
             Ok(Request::Approve { id, yes }) => {
                 if events.answer(id, yes) {
@@ -289,15 +365,22 @@ async fn handle(
             Ok(Request::Pause {}) => events.halt(true),
             Ok(Request::Ask { request }) => {
                 events
-                    .task(&mut reader, &mut writer, request, &jobs, &history)
+                    .task(&mut reader, &mut writer, request, None, &jobs, &history)
                     .await?;
                 continue;
             }
-            Ok(Request::Say { text }) => match events.route(&text) {
+            Ok(Request::Say { text, context }) => match events.route(&text, context) {
                 Routed::Reply(reply) => reply,
                 Routed::Request => {
                     events
-                        .task(&mut reader, &mut writer, text, &jobs, &history)
+                        .task(
+                            &mut reader,
+                            &mut writer,
+                            text,
+                            context.stops,
+                            &jobs,
+                            &history,
+                        )
                         .await?;
                     continue;
                 }
@@ -346,7 +429,12 @@ async fn exchange(path: &Path, request: Request) -> io::Result<Vec<u8>> {
     let mut line = serde_json::to_vec(&request)?;
     line.push(b'\n');
     stream.write_all(&line).await?;
-    read_line(&mut BufReader::new(stream)).await
+    let mut reader = BufReader::new(stream);
+    if matches!(request, Request::Timing {}) {
+        read_bounded_line(&mut reader, TIMING_BYTES).await
+    } else {
+        read_line(&mut reader).await
+    }
 }
 
 pub(crate) async fn capture_stats(path: &Path) -> io::Result<String> {
@@ -395,7 +483,11 @@ pub enum VoiceEvent {
         text: String,
         done: bool,
     },
-    /// Nothing acted: ask the user to say it again. Empty text means audio was lost.
+    /// Fixed local diagnostic only. Provider error bodies never reach the bar.
+    SpeechError {
+        message: String,
+    },
+    /// Empty text indicates lost audio.
     Retry {
         text: String,
     },
@@ -505,16 +597,43 @@ enum Routed {
     Request,
 }
 
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InputContext {
+    pub prompt: Option<u64>,
+    pub stops: Option<u64>,
+}
+
+impl InputContext {
+    fn is_empty(&self) -> bool {
+        self.stops.is_none() && self.prompt.is_none()
+    }
+}
+
+pub fn input_context() -> io::Result<InputContext> {
+    Ok(serde_json::from_slice(&query(Request::Context {})?)?)
+}
+
 impl VoiceBus {
+    fn context(&self) -> InputContext {
+        InputContext {
+            stops: Some(self.supervisor.stops()),
+            prompt: self.prompt.lock().unwrap().as_ref().map(|(id, _)| *id),
+        }
+    }
+
     /// The same routing the voice client gives an utterance (see `commands`), so typing "stop" is the
     /// reflex and typing "yes" while a prompt is open is the answer, never a request to the model.
-    fn route(&self, text: &str) -> Routed {
+    fn route(&self, text: &str, context: InputContext) -> Routed {
+        if context.stops.is_some_and(|n| n != self.supervisor.stops()) {
+            return Routed::Reply(STALE);
+        }
         if let Some(r) = reflex(text).filter(|r| r.is_halt()) {
             return Routed::Reply(self.halt(r == Reflex::Pause));
         }
-        let open = self.prompt.lock().unwrap().as_ref().map(|(id, _)| *id);
-        if let (Some(yes), Some(id)) = (commands::answer(text), open) {
-            return Routed::Reply(if self.answer(id, yes) {
+        if let Some(yes) = commands::answer(text)
+            && (context.prompt.is_some() || self.prompt.lock().unwrap().is_some())
+        {
+            return Routed::Reply(if context.prompt.is_some_and(|id| self.answer(id, yes)) {
                 ANSWERED
             } else {
                 STALE
@@ -589,18 +708,19 @@ impl VoiceBus {
         reader: &mut (impl AsyncBufReadExt + Unpin),
         writer: &mut (impl AsyncWriteExt + Unpin),
         request: String,
+        started: Option<u64>,
         jobs: &mpsc::UnboundedSender<Job>,
         history: &Mutex<History>,
     ) -> io::Result<()> {
         // One request may wait behind the running task; more are refused with an end of their
         // own, so noise or a fast talker cannot line up a queue of stale commands. Admission is
         // one atomic step, and the reply is written before anything is claimed as heard.
-        let stops = self.supervisor.stops();
+        let stops = started.unwrap_or_else(|| self.supervisor.stops());
         if self.running.fetch_add(1, Ordering::SeqCst) >= MAX_RUNNING {
             self.running.fetch_sub(1, Ordering::SeqCst);
             let busy = TaskEvent::End(Ended {
                 kind: crate::task::EndKind::Failed,
-                text: "the agent is busy: one request is already waiting".into(),
+                text: crate::task::BUSY.into(),
                 success: false,
             });
 
@@ -683,14 +803,7 @@ impl VoiceBus {
                         Phase::Round | Phase::Model => "model",
                         Phase::Capture => "capturing",
                         Phase::Verify => "checking",
-                        Phase::Wait
-                        | Phase::OpenUnresolved
-                        | Phase::LaunchFocus
-                        | Phase::FocusUnconfirmed
-                        | Phase::Headers
-                        | Phase::Send
-                        | Phase::FirstData
-                        | Phase::StreamEnd => continue,
+                        _ => continue,
                     };
                     let _ = self.tx.send(VoiceEvent::Status {
                         state: state.into(),
@@ -736,9 +849,9 @@ impl VoiceBus {
                     _ => {}
                 }
                 self.show(&event);
-                use crate::task::EndKind::{Asked, Done, Said};
+                use crate::task::EndKind::{Asked, Done, Partial, Said};
                 if let TaskEvent::End(e) = &event
-                    && matches!(e.kind, Done | Asked | Said)
+                    && matches!(e.kind, Done | Asked | Partial | Said)
                     && let Some((s, id, stops)) = speech
                 {
                     let _ = s.queue.send((id, stops, clip(&e.text)));
@@ -793,10 +906,12 @@ impl VoiceBus {
             TaskEvent::Call { text } | TaskEvent::Risky { text } => ("working", text.clone()),
             TaskEvent::Progress { .. } | TaskEvent::Result { .. } => return,
             TaskEvent::Approve { text, .. } => ("question", format!("Allow? {text}")),
-            TaskEvent::End(e) => match (e.kind, e.success) {
+            TaskEvent::End(e) => match (e.kind, e.succeeded()) {
                 (Asked, _) => ("question", e.text.clone()),
+                (Partial, _) => ("partial", e.text.clone()),
                 (Done, true) => ("done", e.text.clone()),
-                (Said, _) => ("done", e.text.clone()),
+                (Said, true) => ("done", e.text.clone()),
+                (Said, false) => ("failed", "The model returned an empty reply.".into()),
                 (Paused, _) => ("paused", e.text.clone()),
                 (Stopped, _) => ("stopped", e.text.clone()),
                 _ => ("failed", e.text.clone()),
@@ -833,6 +948,7 @@ impl VoiceBus {
             if !matches!(
                 event,
                 VoiceEvent::Heard { .. }
+                    | VoiceEvent::SpeechError { .. }
                     | VoiceEvent::Retry { .. }
                     | VoiceEvent::TalkTimedOut
                     | VoiceEvent::Push { .. }
@@ -853,8 +969,15 @@ impl VoiceBus {
 }
 
 async fn read_line(reader: &mut (impl AsyncBufReadExt + Unpin)) -> io::Result<Vec<u8>> {
+    read_bounded_line(reader, 4096).await
+}
+
+async fn read_bounded_line(
+    reader: &mut (impl AsyncBufReadExt + Unpin),
+    limit: u64,
+) -> io::Result<Vec<u8>> {
     let mut line = Vec::new();
-    reader.take(4096).read_until(b'\n', &mut line).await?;
+    reader.take(limit).read_until(b'\n', &mut line).await?;
     if !line.ends_with(b"\n") {
         return Err(io::ErrorKind::UnexpectedEof.into());
     }
@@ -1086,9 +1209,26 @@ pub async fn say(text: &str) -> io::Result<Said> {
 }
 
 pub async fn say_at(path: &Path, text: &str) -> io::Result<Said> {
+    say_from_at(path, text, InputContext::default()).await
+}
+
+#[tokio::main(flavor = "current_thread")]
+pub async fn say_from(text: &str, context: InputContext) -> io::Result<Said> {
+    say_from_at(
+        &crate::daemon::runtime_dir()?.join("control.sock"),
+        text,
+        context,
+    )
+    .await
+}
+
+async fn say_from_at(path: &Path, text: &str, context: InputContext) -> io::Result<Said> {
     let mut stream = UnixStream::connect(path).await?;
     check_uid(stream.peer_cred()?.uid())?;
-    let mut line = serde_json::to_vec(&Request::Say { text: text.into() })?;
+    let mut line = serde_json::to_vec(&Request::Say {
+        text: text.into(),
+        context,
+    })?;
     line.push(b'\n');
     if line.len() > 4096 {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "text too long"));
@@ -1122,10 +1262,10 @@ pub fn timing() -> io::Result<()> {
     }
     let reply: Reply = serde_json::from_slice(&query(Request::Timing {})?)?;
     if !reply.trace.marks.is_empty() {
-        println!(
-            "Task {} (latest 64 milestones, times from dispatch)",
-            reply.trace.task
-        );
+        println!("Task {} (times from dispatch)", reply.trace.task);
+        if reply.trace.dropped > 0 {
+            println!("{} earlier milestones omitted", reply.trace.dropped);
+        }
         for (ms, round, label) in reply.trace.marks {
             println!("{ms:>8} ms  round {round:>2}  {label}");
         }
@@ -1228,7 +1368,7 @@ mod tests {
         for _ in 0..2 {
             trace.start();
             assert_eq!(trace.marks.len(), 1);
-            for i in 0..100 {
+            for i in 0..1100 {
                 trace.event(
                     &TaskEvent::Progress {
                         phase: Phase::Round,
@@ -1244,8 +1384,83 @@ mod tests {
             }
         }
         let line = serde_json::to_string(&trace).unwrap();
-        assert_eq!((trace.task, trace.round, trace.marks.len()), (2, 100, 64));
-        assert!(line.len() < 3500 && !line.contains("private"));
+        assert_eq!(
+            (trace.task, trace.round, trace.marks.len()),
+            (2, 1100, TRACE_LIMIT)
+        );
+        assert_eq!(trace.dropped, 2201 - TRACE_LIMIT);
+        assert!(
+            line.len() > 4096 && line.len() < TIMING_BYTES as usize && !line.contains("private")
+        );
+    }
+
+    #[test]
+    fn timing_reply_fits_even_with_full_width_counters_and_long_labels() {
+        let trace = Trace {
+            task: u64::MAX,
+            round: u32::MAX,
+            dropped: usize::MAX,
+            marks: std::iter::repeat_n(
+                (u64::MAX, u32::MAX, "activation_unconfirmed".to_owned()),
+                TRACE_LIMIT,
+            )
+            .collect(),
+        };
+        assert!(serde_json::to_vec(&trace).unwrap().len() + 1 < TIMING_BYTES as usize);
+    }
+
+    #[tokio::test]
+    async fn timing_alone_can_read_a_long_trace_and_never_returns_task_content() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("control.sock");
+        let listener = bind(&path).unwrap();
+        let mut history = History::default();
+        let trace = &mut history.1;
+        trace.start();
+        for _ in 0..100 {
+            for event in [
+                TaskEvent::Call {
+                    text: "find_app private".into(),
+                },
+                TaskEvent::Progress {
+                    phase: Phase::AppNoExactMatch,
+                },
+                TaskEvent::Result {
+                    ok: true,
+                    text: "private".into(),
+                },
+            ] {
+                trace.event(&event, Duration::ZERO);
+            }
+        }
+        trace.event(
+            &TaskEvent::End(Ended {
+                kind: crate::task::EndKind::Failed,
+                text: "private".into(),
+                success: false,
+            }),
+            Duration::ZERO,
+        );
+        let server = async {
+            let (stream, _) = listener.accept().await.unwrap();
+            let _ = handle(
+                stream,
+                Arc::new(Mutex::new(history)),
+                bus(),
+                mpsc::unbounded_channel().0,
+            )
+            .await;
+        };
+        let (_, reply) = tokio::join!(server, exchange(&path, Request::Timing {}));
+        let reply = reply.unwrap();
+        assert!(reply.len() > 4096 && read_line(&mut reply.as_slice()).await.is_err());
+        assert!(!String::from_utf8_lossy(&reply).contains("private"));
+        let data: serde_json::Value = serde_json::from_slice(&reply).unwrap();
+        let marks = data["trace"]["marks"].as_array().unwrap();
+        assert_eq!(marks[0][2], "start");
+        assert_eq!(marks[1][2], "find_app");
+        assert_eq!(marks[2][2], "app_no_exact_match");
+        assert_eq!(marks[301][2], "runtime_failed");
     }
 
     #[test]
@@ -1389,7 +1604,11 @@ mod tests {
         let (client, server) = UnixStream::pair().unwrap();
         let task = tokio::spawn(handle(server, Arc::default(), events.clone(), jobs));
         let (reader, mut writer) = client.into_split();
-        let mut line = serde_json::to_vec(&Request::Say { text: text.into() }).unwrap();
+        let mut line = serde_json::to_vec(&Request::Say {
+            text: text.into(),
+            context: events.context(),
+        })
+        .unwrap();
         line.push(b'\n');
         writer.write_all(&line).await.unwrap();
         std::mem::forget(writer);
@@ -1427,6 +1646,26 @@ mod tests {
             r#"{"event":"open","page":"text"}"#
         );
         assert!(serde_json::from_str::<Request>(r#"{"command":"open","page":"shell"}"#).is_err());
+    }
+
+    #[test]
+    fn delayed_input_cannot_cross_stop_or_replace_an_approval() {
+        let events = bus();
+        let before = events.context();
+        let (answers, mut taken) = mpsc::unbounded_channel();
+        *events.prompt.lock().unwrap() = Some((7, answers.clone()));
+        let first = events.context();
+        *events.prompt.lock().unwrap() = Some((8, answers));
+        for context in [before, first] {
+            assert!(matches!(events.route("yes", context), Routed::Reply(STALE)));
+        }
+        assert!(taken.try_recv().is_err());
+        let next = events.context();
+        events.halt(false);
+        for text in ["open browser", "yes"] {
+            assert!(matches!(events.route(text, next), Routed::Reply(STALE)));
+        }
+        assert!(taken.try_recv().is_err());
     }
 
     #[tokio::test]

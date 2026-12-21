@@ -42,6 +42,9 @@ pub trait SceneSource: Send + Sync + 'static {
     fn check_available(&self) -> io::Result<()> {
         Ok(())
     }
+    fn pointer_position(&self) -> impl Future<Output = io::Result<Option<(f64, f64)>>> + Send {
+        async { Ok(None) }
+    }
     fn scene(&self) -> impl Future<Output = io::Result<Scene>> + Send;
     /// Can a new request be distinguished from an already open chooser?
     fn chooser_ready(&self, _parent: u64) -> impl Future<Output = bool> + Send {
@@ -217,6 +220,8 @@ impl<S: SceneSource> PortalDesktop<S> {
 /// GNOME: windows from the Shell extension over the one monitor stream.
 pub struct Gnome {
     shell: Shell,
+    qt: Option<crate::serve::Link>,
+    _takeover: Option<AbortOnDrop>,
     transform: Transform,
     /// The accessibility bus; none when it cannot be reached.
     bus: Reconnecting<zbus::Connection>,
@@ -251,6 +256,13 @@ impl SceneSource for Gnome {
         self.shell.status().map_err(io::Error::other)
     }
 
+    async fn pointer_position(&self) -> io::Result<Option<(f64, f64)>> {
+        if self.shell.has_agent_cursor() {
+            return self.shell.pointer_position().await.map(Some);
+        }
+        Ok(highdive_desktop::x11::pointer_position())
+    }
+
     async fn scene(&self) -> io::Result<Scene> {
         // What the extension draws is never in a model frame: its rectangles are masked like the bar.
         let overlays = self.shell.overlays().await?;
@@ -280,10 +292,22 @@ impl SceneSource for Gnome {
             (screen.x, screen.y, screen.width, screen.height),
         )
         .map_err(io::Error::other)?;
+        if let Some(link) = &self.qt
+            && matches!(shapes.as_slice(), [Shape::Pointer { .. }])
+        {
+            link.event(highdive_core::task::TaskEvent::Annotate { shapes, seconds });
+            return Ok(());
+        }
         self.shell.annotate(&shapes, seconds).await
     }
 
     async fn clear_annotations(&self) -> io::Result<()> {
+        if let Some(link) = &self.qt {
+            link.event(highdive_core::task::TaskEvent::Annotate {
+                shapes: vec![],
+                seconds: 0,
+            });
+        }
         // Cleanup must not keep a stopped task waiting on an unresponsive Shell.
         tokio::time::timeout(Duration::from_millis(150), self.shell.clear_annotations())
             .await
@@ -317,7 +341,7 @@ impl SceneSource for Gnome {
 
 impl PortalDesktop<Gnome> {
     /// Prove the real bridge first, then restore the previously authorized portal session.
-    pub(crate) async fn start(shell: Shell) -> io::Result<Self> {
+    pub(crate) async fn start(shell: Shell, link: crate::serve::Link) -> io::Result<Self> {
         let mut session = tokio::select! {
             biased;
             reason = shell.lost() => return Err(io::Error::other(reason)),
@@ -356,6 +380,13 @@ impl PortalDesktop<Gnome> {
         let mut desktop = Self::new(
             screen,
             Gnome {
+                _takeover: if shell.has_agent_cursor() {
+                    Some(AbortOnDrop(shell.watch_pointer(link.supervisor.clone()).await?))
+                } else {None},
+                qt: (!shell.has_agent_cursor()).then(|| {
+                    eprintln!("highdive: legacy GNOME bridge. Showing CUACursor on XWayland. Native pointer suppression requires extension 6.");
+                    link
+                }),
                 shell,
                 transform,
                 bus: Reconnecting(Mutex::new(None)),
@@ -765,7 +796,14 @@ impl<S: SceneSource> Desktop for PortalDesktop<S> {
         focused_elements(self.scenes.toplevels().await?).await
     }
 
-    async fn dispatch(&mut self, authorized: Authorized) -> io::Result<()> {
+    async fn pointer_position(&self) -> io::Result<Option<(f64, f64)>> {
+        self.scenes.pointer_position().await
+    }
+
+    async fn dispatch(
+        &mut self,
+        authorized: Authorized,
+    ) -> io::Result<Option<highdive_desktop::adapters::HeldButton>> {
         self.check_available()?;
         self.input.dispatch(authorized).await
     }

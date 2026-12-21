@@ -10,8 +10,7 @@ pub struct Window {
 
 const MAX_SHOWN: usize = 12;
 
-/// The first window whose app and title contain the given text, ignoring case. Windows come most
-/// recently used (or topmost) first, so the first match is the one the user last had in front.
+/// Only select an unambiguous match. Inventory order is not a target identity.
 pub fn pick<'a>(
     windows: &'a [Window],
     app: Option<&str>,
@@ -23,24 +22,35 @@ pub fn pick<'a>(
     if app.is_none() && title.is_none() {
         return Err("give an app or a title".into());
     }
-    windows
+    if [app, title]
+        .into_iter()
+        .flatten()
+        .any(|s| s.trim().is_empty())
+    {
+        return Err("give a nonblank app or title".into());
+    }
+    let mut matches = windows
         .iter()
-        .find(|w| has(&w.app, app) && has(&w.title, title))
-        .ok_or_else(|| {
-            // App names only: titles of windows the user is not working in stay on the device.
-            let mut apps: Vec<&str> = vec![];
-            for w in windows {
-                if !apps.contains(&w.app.as_str()) {
-                    apps.push(&w.app);
-                }
+        .filter(|w| has(&w.app, app) && has(&w.title, title));
+    let first = matches.next();
+    if matches.next().is_some() {
+        return Err("several windows match; use list_windows and focus_window by handle".into());
+    }
+    first.ok_or_else(|| {
+        // App names only: titles of windows the user is not working in stay on the device.
+        let mut apps: Vec<&str> = vec![];
+        for w in windows {
+            if !apps.contains(&w.app.as_str()) {
+                apps.push(&w.app);
             }
-            let apps: Vec<_> = apps
-                .iter()
-                .take(MAX_SHOWN)
-                .map(|a| format!("{a:?}"))
-                .collect();
-            format!("no window matches; open apps: {}", apps.join(", "))
-        })
+        }
+        let apps: Vec<_> = apps
+            .iter()
+            .take(MAX_SHOWN)
+            .map(|a| format!("{a:?}"))
+            .collect();
+        format!("no window matches; open apps: {}", apps.join(", "))
+    })
 }
 
 #[cfg(test)]
@@ -64,9 +74,13 @@ mod tests {
     }
 
     #[test]
-    fn the_most_recent_match_by_app_or_title_wins() {
+    fn only_unique_nonblank_selectors_choose_windows() {
         let w = open();
-        assert_eq!(pick(&w, Some("Firefox"), None).unwrap().id, 1);
+        assert!(pick(&w, Some("Firefox"), None).is_err());
+        assert!(pick(&w, None, Some("  ")).is_err());
+        let mut reversed = open();
+        reversed.reverse();
+        assert!(pick(&reversed, Some("Firefox"), None).is_err());
         assert_eq!(pick(&w, None, Some("inbox")).unwrap().id, 2);
         assert_eq!(pick(&w, Some("firefox"), Some("inbox")).unwrap().id, 2);
         assert_eq!(pick(&w, Some("nautilus"), None).unwrap().id, 3);

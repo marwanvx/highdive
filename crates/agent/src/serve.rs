@@ -11,7 +11,7 @@ use crate::{
 use highdive_core::{
     action::{Effect, Open, Preview},
     engine::EngineError,
-    task::{Answer, EndKind, Ended, Job, Jobs, TaskEvent, clip},
+    task::{Answer, EndKind, Ended, Job, Jobs, Phase, TaskEvent, clip},
 };
 use std::{
     io,
@@ -131,6 +131,22 @@ impl Link {
     }
 
     fn finish(&self, outcome: io::Result<Outcome>) -> Ended {
+        if let Err(error) = &outcome
+            && let Some(error) = error
+                .get_ref()
+                .and_then(|e| e.downcast_ref::<EngineError>())
+        {
+            let phase = match error {
+                EngineError::NoConsent | EngineError::SharingChanged => Phase::SharingDenied,
+                EngineError::DesktopUnavailable(_) => Phase::DesktopUnavailable,
+                EngineError::Launch(_) => Phase::EngineLaunchFailed,
+                EngineError::NotSignedIn => Phase::SignInRequired,
+                EngineError::Forbidden(_) => Phase::ForbiddenTool,
+                EngineError::Protocol(_) => Phase::ProtocolError,
+                EngineError::Failed(_) => Phase::EngineFailed,
+            };
+            self.event(TaskEvent::Progress { phase });
+        }
         *self.active.lock().unwrap() = None;
         let text_attempted = self.text_attempted.swap(false, Ordering::Relaxed);
         let mut end = describe(outcome);
@@ -218,7 +234,9 @@ impl Link {
                     None => TaskEvent::Call { text: clip(call) },
                     Some(r) => TaskEvent::Result {
                         ok: r.ok,
-                        text: if call == "clipboard_read" && r.ok {
+                        text: if call == "create_document" && r.ok {
+                            "created new document".into()
+                        } else if call == "clipboard_read" && r.ok {
                             "read clipboard text".into()
                         } else {
                             clip(&r.text)
@@ -261,6 +279,10 @@ async fn sharing_revoked(sharing: Option<Sharing>, checks: &Arc<Semaphore>) {
 fn prompt(preview: &Preview) -> String {
     let what = match &preview.action().effect {
         Effect::Input(event) => format!("{event:?}"),
+        Effect::CreateDocument { path, .. } => format!(
+            "create a new document at {} (no replacement)",
+            path.display()
+        ),
         Effect::Open(Open::App { name, .. }) => format!("open the app {name}"),
         Effect::Open(Open::Url(url)) => format!("open {url}"),
         Effect::Open(Open::Program(path)) => format!("open the program {path}"),
@@ -295,8 +317,13 @@ fn ended(kind: EndKind, text: impl Into<String>, success: bool) -> Ended {
 fn describe(outcome: io::Result<Outcome>) -> Ended {
     match outcome {
         Ok(Outcome::Done { summary, success }) => ended(EndKind::Done, summary, success),
+        Ok(Outcome::Partial(text)) => ended(EndKind::Partial, text, false),
         Ok(Outcome::Asked(question)) => ended(EndKind::Asked, question, false),
-        Ok(Outcome::Said(text)) => ended(EndKind::Said, text, false),
+        Ok(Outcome::Said(text)) => {
+            let mut reply = ended(EndKind::Said, text, false);
+            reply.success = reply.succeeded();
+            reply
+        }
         Ok(Outcome::Paused(text)) => ended(EndKind::Paused, text, false),
         Ok(Outcome::Stopped) => ended(EndKind::Stopped, "Stopped", false),
         Ok(Outcome::Refused(why)) => ended(EndKind::Refused, why, false),
@@ -449,6 +476,11 @@ async fn serve_with_startup_sharing<S, F>(
         match ready {
             Ok(made) => session = Some(made),
             Err(end) => {
+                if end.kind == EndKind::Failed {
+                    link.event(TaskEvent::Progress {
+                        phase: Phase::SessionStartFailed,
+                    });
+                }
                 let _ = events.send(TaskEvent::End(end));
                 *link.active.lock().unwrap() = None;
                 continue;
@@ -484,7 +516,7 @@ async fn serve_with_startup_sharing<S, F>(
         // A task that did not end by itself leaves nothing drawn behind.
         if !matches!(
             outcome,
-            Ok(Outcome::Done { .. } | Outcome::Asked(_) | Outcome::Said(_))
+            Ok(Outcome::Done { .. } | Outcome::Partial(_) | Outcome::Asked(_) | Outcome::Said(_))
         ) && let Some(live) = session.as_mut()
         {
             live.interrupted().await;

@@ -82,6 +82,7 @@ async fn session(transcript: &str) -> (Fake, JoinHandle<()>) {
 struct Host {
     executor: Executor,
     calls: Vec<String>,
+    phases: Vec<crate::task::Phase>,
 }
 
 impl Host {
@@ -89,11 +90,15 @@ impl Host {
         Self {
             executor: Executor::new(Target::Focused, Effect::Scroll(Scroll::Down)),
             calls: Vec::new(),
+            phases: Vec::new(),
         }
     }
 }
 
 impl ToolHost for Host {
+    fn progress(&mut self, phase: crate::task::Phase) {
+        self.phases.push(phase);
+    }
     async fn call(&mut self, name: &str, args: Value) -> super::super::ToolOutput {
         self.calls.push(name.into());
         let scroll = if args["direction"] == "down" {
@@ -169,6 +174,27 @@ async fn known_calls_use_the_executor_and_unknown_ones_never_reach_the_host() {
         .await
         .unwrap();
     assert_eq!(host.calls, ["scroll", "scroll"]);
+    use crate::task::Phase::*;
+    assert_eq!(
+        host.phases,
+        [
+            FirstInbound,
+            CallbackReceived,
+            ResponseFlushed,
+            FirstInbound,
+            CallbackReceived,
+            ResponseFlushed,
+            FirstInbound,
+            CallbackReceived,
+            UnknownTool,
+            ResponseFlushed,
+            FirstInbound,
+            CallbackReceived,
+            InvalidToolArguments,
+            ResponseFlushed,
+            FirstInbound,
+        ]
+    );
     drop(codex);
     server.await.unwrap();
 }

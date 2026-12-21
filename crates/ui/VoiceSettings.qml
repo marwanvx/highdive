@@ -4,11 +4,11 @@ import QtQuick
 Column {
     id: root
     property var controller
-    required property QtObject preferences
     readonly property bool flux: cfg.voice_model === "deepgram-flux"
-    property int sequence: 0
-    property string pending: ""
-    property bool saved: false
+    property string activeKeyRequest: ""
+    property string keyOp: ""
+    property string keyStateKind: "idle"
+    readonly property bool saved: keyStateKind === "saved"
     property string keyProblem: ""
 
     function selectModel(model) {
@@ -20,27 +20,9 @@ Column {
     }
 
     function keyRequest(action) {
-        if (pending !== "") return
-        keyProblem = ""
-        pending = "speech-" + (++sequence)
-        if (action === "save") {
-            preferences.saveKey("deepgram", apiKey.text, pending)
-            apiKey.text = ""
-        } else if (action === "remove") {
-            preferences.forgetKey("deepgram", pending)
-        } else {
-            preferences.checkKey("deepgram", pending)
-        }
-    }
-
-    Connections {
-        target: root.preferences
-        function onKeyState(request, provider, present, why) {
-            if (provider !== "deepgram" || request !== root.pending) return
-            root.pending = ""
-            root.keyProblem = why
-            root.saved = present
-        }
+        if (activeKeyRequest !== "") return
+        controller.requestKey(root, "deepgram", action, action === "save" ? apiKey.text : "")
+        if (action === "save") apiKey.text = ""
     }
 
     readonly property bool editingKey: visible && controller.visible && flux
@@ -136,7 +118,7 @@ Column {
             width: parent.width
             visible: root.flux
             title: qsTr("Deepgram API key")
-            hint: root.keyProblem || (root.pending !== "" ? qsTr("Accessing the system keyring…")
+            hint: root.keyProblem || (root.activeKeyRequest !== "" ? qsTr("Accessing the system keyring…")
                   : root.saved ? qsTr("Key saved in the system keyring. Choose Off to disable cloud speech.")
                   : qsTr("Save a key in the system keyring before starting the microphone."))
             Field {
@@ -153,12 +135,12 @@ Column {
                 SettingsButton {
                     label: qsTr("Save key")
                     kind: "primary"
-                    enabled: root.pending === "" && apiKey.text.trim() !== ""
+                    enabled: root.activeKeyRequest === "" && apiKey.text.trim() !== ""
                     onClicked: root.keyRequest("save")
                 }
                 SettingsButton {
                     visible: root.saved
-                    enabled: root.pending === ""
+                    enabled: root.activeKeyRequest === ""
                     label: qsTr("Remove key")
                     kind: "danger"
                     onClicked: root.keyRequest("remove")

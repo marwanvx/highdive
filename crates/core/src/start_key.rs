@@ -8,31 +8,26 @@ use std::{
 };
 
 /// For the live hotkey: asks the running daemon, through the control socket's `stop`.
-pub fn start_key(edges: Receiver<bool>) -> Receiver<bool> {
+pub fn start_key(edges: Receiver<Option<bool>>) -> Receiver<Option<bool>> {
     guard(edges, || crate::stop().unwrap_or(false))
 }
 
 /// `stop` returns true when it stopped a running task.
 pub fn guard(
-    edges: Receiver<bool>,
+    edges: Receiver<Option<bool>>,
     mut stop: impl FnMut() -> bool + Send + 'static,
-) -> Receiver<bool> {
+) -> Receiver<Option<bool>> {
     let (out, guarded) = channel();
     thread::spawn(move || {
         let mut swallowing = false;
-        let mut held = false;
-        for down in edges {
-            // GNOME repeats Activated while held. Never let a repeat undo a swallowed stop.
-            if down == held {
-                continue;
-            }
-            held = down;
-            if down {
+        // The adapter normalizes repeats. None is a lost session, never a release.
+        for edge in edges {
+            if edge == Some(true) {
                 swallowing = stop();
             } else if std::mem::take(&mut swallowing) {
                 continue;
             }
-            if !swallowing && out.send(down).is_err() {
+            if !swallowing && out.send(edge).is_err() {
                 break;
             }
         }
@@ -54,9 +49,9 @@ mod tests {
             *count.lock().unwrap() += 1;
             acting.next().unwrap_or(false)
         });
-        edges.iter().for_each(|e| tx.send(*e).unwrap());
+        edges.iter().for_each(|e| tx.send(Some(*e)).unwrap());
         drop(tx);
-        let seen = guarded.iter().collect();
+        let seen = guarded.iter().flatten().collect();
         let asked = *asked.lock().unwrap();
         (seen, asked)
     }
@@ -73,10 +68,15 @@ mod tests {
     }
 
     #[test]
-    fn auto_repeat_is_one_hold_even_when_the_first_press_stopped_a_task() {
-        let edges = &[true, true, true, false, false, true, true, false];
-        assert_eq!(run(edges, &[true, false]), (vec![true, false], 2));
-        assert_eq!(run(edges, &[false, true]), (vec![true, false], 2));
+    fn disconnect_is_forwarded_without_submitting_a_release() {
+        let (tx, rx) = channel();
+        let guarded = guard(rx, || false);
+        let edges = [Some(true), None, Some(true), Some(false)];
+        for edge in edges {
+            tx.send(edge).unwrap();
+        }
+        drop(tx);
+        assert_eq!(guarded.iter().collect::<Vec<_>>(), edges);
     }
 
     #[test]

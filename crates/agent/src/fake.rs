@@ -47,6 +47,7 @@ pub(crate) struct Shared {
     pub layout: Arc<Mutex<Layout>>,
     pub events: Arc<Mutex<Vec<InputEvent>>>,
     /// Receiver observed by the fake adapter, independent of what the tool result claims.
+    pub covered: Arc<Mutex<Option<(f64, f64)>>>,
     pub click_windows: Arc<Mutex<Vec<Option<u64>>>>,
     pub approvals: Arc<Mutex<u32>>,
     /// What every input lands on.
@@ -233,6 +234,12 @@ impl Desktop for Fake {
         Ok(layout.to_logical(&ModelPoint::new(shown, 0, x, y))?)
     }
 
+    async fn input_context(&mut self, at: Option<(f64, f64)>) -> highdive_core::action::Context {
+        if at.is_some() && at == *self.shared.covered.lock().unwrap() {
+            return Default::default();
+        }
+        self.context(at).await
+    }
     async fn context(&mut self, _: Option<(f64, f64)>) -> highdive_core::action::Context {
         self.shared.context.lock().unwrap().clone()
     }
@@ -300,6 +307,10 @@ impl Desktop for Fake {
         Ok(())
     }
 
+    async fn default_browser(&mut self) -> Option<String> {
+        Some("google-chrome.desktop".into())
+    }
+
     async fn handler(&mut self, target: &Open) -> Option<String> {
         match target {
             Open::Url(_) => Some("org.mozilla.firefox.desktop".into()),
@@ -319,7 +330,10 @@ impl Desktop for Fake {
         Ok(())
     }
 
-    async fn dispatch(&mut self, authorized: Authorized) -> io::Result<()> {
+    async fn dispatch(
+        &mut self,
+        authorized: Authorized,
+    ) -> io::Result<Option<highdive_desktop::adapters::HeldButton>> {
         let Effect::Input(event) = authorized.into_action().effect else {
             return Err(io::ErrorKind::InvalidInput.into());
         };
@@ -366,7 +380,7 @@ impl Desktop for Fake {
                 "scripted input acknowledgement lost",
             ));
         }
-        Ok(())
+        Ok(None)
     }
 }
 

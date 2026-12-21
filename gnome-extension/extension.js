@@ -18,6 +18,7 @@ const DEBOUNCE_MS = 30;
 
 export default class HighdiveWindows extends Extension {
     enable() {
+        this._pointer = Cairo.ImageSurface.createFromPNG(this.dir.get_child('pointer.png').get_path());
         this._generation = 1;
         this._ids = [];
         this._windows = new Map();
@@ -40,12 +41,25 @@ export default class HighdiveWindows extends Extension {
         for (const a of global.get_window_actors())
             this._watch(a.meta_window);
         this._drawing = null;
-        this._escape = global.stage.connect('captured-event', (_stage, event) =>
-            captured(event, Clutter, () => this._emit('EscapePressed', null)));
+        this._daemon = Gio.bus_watch_name_on_connection(Gio.DBus.session, TRUSTED_NAME,
+            Gio.BusNameWatcherFlags.NONE, null, () => this._clear());
+        this._escape = global.stage.connect('captured-event', (_stage, event) => {
+            // Physical devices have a device node. EIS virtual devices do not.
+            // Never consume the event or restore over the user's new position.
+            const E = Clutter.EventType;
+            if (this._drawing?.cursor && [E.MOTION, E.BUTTON_PRESS, E.SCROLL].includes(event.type()) &&
+                event.get_source_device()?.get_device_node()) {
+                this._clear(false);
+                this._emit('PointerTakeover', null);
+            }
+            return captured(event, Clutter, () => this._emit('EscapePressed', null));
+        });
     }
 
     disable() {
         this._clear();
+        Gio.bus_unwatch_name(this._daemon);
+        this._pointer = null;
         global.stage.disconnect(this._escape);
         for (const [obj, id] of this._ids)
             obj.disconnect(id);
@@ -63,7 +77,8 @@ export default class HighdiveWindows extends Extension {
             return;
         // A drawing points at pixels of the screen: when a window moves it would point at nothing.
         const moved = () => {
-            this._clear();
+            if (!this._drawing?.cursor)
+                this._clear();
             this._changed();
         };
         const ids = ['position-changed', 'size-changed', 'notify::minimized', 'workspace-changed'].map(s => w.connect(s, moved));
@@ -148,6 +163,11 @@ export default class HighdiveWindows extends Extension {
                 invocation.return_dbus_error('org.freedesktop.DBus.Error.InvalidArgs', String(e));
                 return;
             }
+            if (shapes.length === 1 && shapes[0].kind === 'pointer') {
+                this._moveCursor(shapes[0], milliseconds);
+                invocation.return_value(null);
+                return;
+            }
             this._clear();
             // Text width needs a font; any cairo context has one.
             const probe = new Cairo.Context(new Cairo.ImageSurface(Cairo.Format.A8, 1, 1));
@@ -165,7 +185,7 @@ export default class HighdiveWindows extends Extension {
             const actor = new St.DrawingArea({reactive: false, x, y, width, height});
             actor.connect('repaint', () => {
                 const cr = actor.get_context();
-                paint(cr, shapes, [x, y]);
+                paint(cr, shapes, [x, y], this._pointer);
                 cr.$dispose();
             });
             place(Main.layoutManager, actor);
@@ -176,6 +196,53 @@ export default class HighdiveWindows extends Extension {
             })};
             invocation.return_value(null);
         });
+    }
+
+    // Stage coordinates are logical pixels. Keep one non-reactive actor across
+    // motion samples and balance the compositor's visibility lock exactly once.
+    _moveCursor(point, milliseconds) {
+        const rect = bounds([point]);
+        if (!clip(rect, [global.stage.width, global.stage.height]))
+            throw new Error('outside the screen');
+        if (!this._drawing?.cursor) {
+            this._clear();
+            const actor = new St.DrawingArea({reactive: false, width: rect[2], height: rect[3]});
+            const cursor = global.backend.get_cursor_tracker();
+            const d = {actor, cursor, original: global.get_pointer().slice(0, 2)};
+            actor.connect('repaint', () => {
+                const cr = actor.get_context();
+                paint(cr, [d.point], d.rect, this._pointer);
+                cr.$dispose();
+            });
+            place(Main.layoutManager, actor);
+            cursor.inhibit_cursor_visibility();
+            this._drawing = d;
+        }
+        const d = this._drawing;
+        d.point = point;
+        d.rect = rect;
+        d.actor.set_position(rect[0], rect[1]);
+        d.actor.queue_repaint();
+        if (d.press)
+            GLib.source_remove(d.press);
+        d.press = point.pressed ? GLib.timeout_add(GLib.PRIORITY_DEFAULT, 140, () => {
+            d.press = 0;
+            point.pressed = false;
+            d.actor.queue_repaint();
+            return GLib.SOURCE_REMOVE;
+        }) : 0;
+        if (d.timer)
+            GLib.source_remove(d.timer);
+        d.timer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, lifetime(milliseconds), () => {
+            d.timer = 0;
+            this._clear();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    PointerPositionAsync(_params, invocation) {
+        this._trusted(invocation, () =>
+            invocation.return_value(new GLib.Variant('(ii)', global.get_pointer().slice(0, 2))));
     }
 
     ClearAnnotationsAsync(_params, invocation) {
@@ -189,11 +256,25 @@ export default class HighdiveWindows extends Extension {
         this._trusted(invocation, () => invocation.return_value(new GLib.Variant('(a(iiii))', [this._drawing ? [this._drawing.rect] : []])));
     }
 
-    _clear() {
+    _clear(restore = true) {
         const d = this._drawing;
         if (!d)
             return;
         this._drawing = null;
+        if (d.cursor) {
+            const [x, y] = global.get_pointer();
+            const atTarget = Math.abs(x - d.point.x) <= 1 && Math.abs(y - d.point.y) <= 1;
+            try {
+                if (restore && atTarget)
+                    global.stage.context.get_backend().get_default_seat().warp_pointer(...d.original);
+            } catch (error) {
+                console.error('Highdive could not restore the pointer', error);
+            } finally {
+                d.cursor.uninhibit_cursor_visibility();
+            }
+        }
+        if (d.press)
+            GLib.source_remove(d.press);
         if (d.timer)
             GLib.source_remove(d.timer);
         Main.layoutManager.removeChrome(d.actor);
@@ -212,6 +293,6 @@ export default class HighdiveWindows extends Extension {
     }
 
     get Version() {
-        return 4;
+        return 6;
     }
 }

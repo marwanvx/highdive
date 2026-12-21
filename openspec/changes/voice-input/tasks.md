@@ -17,6 +17,8 @@
 
 - [ ] 2.8 Verify opt-in Deepgram Flux 1.5 with a live key, accented English, pauses, release, cancellation, latency and account usage. The in-memory WebSocket tests in `crates/voice/src/flux.rs` cover framing, manual endpointing, replay refusal and error handling. On 2026-12-20 a temporary synthetic push-to-talk probe against Flux returned one correct final for en0.wav after increasing the connection deadline. GNOME sent repeated Activated events during a hold. Regression tests cover repeats and delayed decoder startup. Live microphone accuracy and usage remain unverified. The agent cap excludes speech and there is no speech spend meter yet.
 
+- [ ] 2.9 Verify physical shortcut loss and Stop during delayed recognition on a live GNOME session. Synthetic tests cover reconnect, release after overflow, delayed input after Stop, changed approval identity and cloud partial updates after a slow final. The microphone and live provider path still need verification.
+
 ## 3. Spoken replies
 
 - [ ] 3.1 Verify the English voice using `crates/voice/src/speech.rs::tests::english_pcm` with Piper and the installed voice. Local synthesis and text-only fallback exist, spoken replies default on, and the test checks for non-empty, non-silent PCM. The prior reference run produced 43,008 bytes of English PCM without a device (recorded in `docs/ARCHITECTURE.md` at `c12b0aa`). The English-only model-selection path and test changed; its opt-in smoke test was not rerun with assets.

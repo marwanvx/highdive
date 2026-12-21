@@ -246,6 +246,7 @@ mod tests {
                 speech_end: std::time::Instant::now(),
                 incomplete: false,
                 talk_timed_out: false,
+                error: None,
                 confident: true,
                 latency: Duration::ZERO,
             },

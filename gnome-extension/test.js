@@ -161,4 +161,10 @@ eq(got('setSourceRGBA').some(c => c.slice(1).join() === FILL.join()), true, 'fil
 
 // The drawing never asks for input: the interface has no input or event method, only draw, clear and where.
 eq(/<method name="Annotate">/.test(XML) && /<method name="Overlays">/.test(XML) && /<method name="ClearAnnotations"\/>/.test(XML), true, 'drawing methods');
+const agentPointer = parse('[{"kind":"pointer","x":100,"y":50}]');
+eq(bounds(agentPointer), [95, 45, 28, 28], 'mask covers the agent pointer');
+const pointerDraw = recorder();
+paint(pointerDraw.cr, agentPointer, [95, 45], 'icon');
+eq(pointerDraw.calls.find(c => c[0] === 'translate'), ['translate', 0, 0], 'pointer tip at target');
+eq(pointerDraw.calls.find(c => c[0] === 'setSourceSurface'), ['setSourceSurface', 'icon', 0, 0], 'uses the bundled pointer');
 print('ok');

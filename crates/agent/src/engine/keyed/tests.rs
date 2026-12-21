@@ -941,6 +941,8 @@ async fn nothing_leaves_before_a_request_is_sent_and_then_only_the_allowed_field
         let text = first.to_string();
         // The model has not asked to see anything yet: no frame, and none of the local state.
         assert!(!text.contains(png_marker()), "{}", p.engine);
+        assert!(text.contains("no initial image"), "{}", p.engine);
+        assert!(!text.contains("read-only"), "{}", p.engine);
         for local in ["hunter2", "text on the screen"] {
             assert!(!text.contains(local), "{} leaked {local}", p.engine);
         }
@@ -970,7 +972,7 @@ async fn every_image_sent_is_the_frame_the_desktop_produced() {
         let mut agent = Agent::new(keyed(&p, http.clone()), tools);
         agent.run("go").await.unwrap();
         let frame = agent.tools.frame().await.unwrap();
-        let png = Png {
+        let png = highdive_core::engine::Image {
             mime: "image/png",
             bytes: frame.to_png().unwrap(),
         }
@@ -1179,4 +1181,45 @@ fn stop_can_bill_while_the_provider_is_still_reading() {
     drop(reading);
     worker.join().unwrap().unwrap();
     assert_eq!(result.unwrap(), Tokens::default());
+}
+
+#[test]
+fn compatible_initial_image_is_only_advertised_on_a_request_with_pixels() {
+    let mut chat = compat::Chat::new(
+        "local",
+        None,
+        crate::codex::INSTRUCTIONS,
+        "http://localhost:9000",
+    )
+    .unwrap();
+    for attached in [false, true, false] {
+        chat.set_view(attached.then(|| frame(10))).unwrap();
+        let body = chat
+            .request(catalogue(), &[Msg::User("observe".into())])
+            .body;
+        let mut found = vec![];
+        images(&body, &mut found);
+        assert_eq!(found.len(), usize::from(attached));
+        assert_eq!(
+            body.to_string().contains("Current focused window ("),
+            attached
+        );
+        assert!(!body.to_string().contains("read-only"));
+    }
+}
+
+#[tokio::test]
+async fn broken_observations_never_start_another_provider_request() {
+    for p in providers() {
+        let http = Replay::new([p.rounds[0].into(), p.rounds[1].into()]);
+        let mut engine = keyed(&p, http.clone());
+        stream(&mut engine, Input::Request("test".into()))
+            .await
+            .unwrap();
+        let mut broken = frame(10);
+        broken.bgr.pop();
+        let results = vec![result(p.ids[0], None), result(p.ids[1], Some(broken))];
+        assert!(stream(&mut engine, Input::Results(results)).await.is_err());
+        assert_eq!(http.sent.lock().unwrap().len(), 1);
+    }
 }

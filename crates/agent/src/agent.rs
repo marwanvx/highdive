@@ -10,7 +10,7 @@ use crate::{
 };
 use std::io;
 
-/// Model round trips per request before the agent pauses.
+/// Maximum ordinary tool calls. A separate round cap permits a final metered response.
 pub const DEFAULT_ROUNDS: usize = 40;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -22,6 +22,7 @@ pub enum Outcome {
     },
     /// The model called `ask_user`: show the question, and send the answer as the next request.
     Asked(String),
+    Partial(String),
     /// The model ended its turn with text and no `done`. Nothing says the task succeeded.
     Said(String),
     /// The round limit or the user's pause; the engine keeps its context and a new request carries on.
@@ -36,6 +37,31 @@ fn interruption(state: State) -> Option<Outcome> {
         State::Stopped => Some(Outcome::Stopped),
         State::Paused => Some(Outcome::Paused("Paused. Say continue.".into())),
         State::Running => None,
+    }
+}
+
+impl<D: Desktop> Tools<D> {
+    /// Explicit outcomes take precedence over transport text on both routes.
+    pub(crate) fn outcome(&mut self) -> Option<Outcome> {
+        match self.take_end() {
+            Some(End::Done { summary, success }) => Some(Outcome::Done { summary, success }),
+            Some(End::Partial(text)) => Some(Outcome::Partial(text)),
+            Some(End::Asked(question)) => Some(Outcome::Asked(question)),
+            None => interruption(self.supervisor().state()),
+        }
+    }
+
+    pub(crate) fn reply(&self, text: String) -> Outcome {
+        match self.unresolved() {
+            Some(reason) => Outcome::Done {
+                summary: reason.into(),
+                success: false,
+            },
+            None if self.acted && !text.trim().is_empty() => {
+                Outcome::Partial(format!("Completion unconfirmed. {text}"))
+            }
+            None => Outcome::Said(text),
+        }
     }
 }
 
@@ -87,9 +113,10 @@ impl<E: Engine, D: Desktop> Agent<E, D> {
 
     /// The daemon has already admitted this request. A stop during startup must survive.
     pub(crate) async fn run_admitted(&mut self, request: impl Into<String>) -> io::Result<Outcome> {
-        self.tools.begin_request();
+        self.tools.begin_request(self.rounds);
         let mut input = Input::Request(request.into());
-        for round in 0..self.rounds {
+        // Reserve a metered final response after the last action.
+        for round in 0..=self.rounds {
             if let Some(end) = interruption(self.tools.supervisor().state()) {
                 return Ok(end);
             }
@@ -103,7 +130,9 @@ impl<E: Engine, D: Desktop> Agent<E, D> {
                 if let Some(end) = interruption(self.tools.supervisor().state()) {
                     return Ok(end);
                 }
-                self.engine.set_view(view);
+                self.engine
+                    .set_view(view)
+                    .inspect_err(|_| self.tools.reject_frame())?;
             }
             let ready = self.tools.desktop_ready().await;
             if let Some(end) = interruption(self.tools.supervisor().state()) {
@@ -114,38 +143,25 @@ impl<E: Engine, D: Desktop> Agent<E, D> {
             self.tools.phase(highdive_core::task::Phase::Round);
             let turn = run_batch(&mut self.engine, &mut self.tools, input).await;
             let billed = self.bill(turn.is_err());
-            let (mut results, observe) = turn?;
+            let (mut results, batch) = turn.inspect_err(|_| self.tools.invalidate_view())?;
             billed?;
             self.tools.desktop_available()?;
-            if let Some(end) = self.tools.take_end() {
-                self.engine.finish_turn(results);
-                return Ok(match end {
-                    End::Done { summary, success } => Outcome::Done { summary, success },
-                    End::Asked(question) => Outcome::Asked(question),
-                });
-            }
-            if let Some(end) = interruption(self.tools.supervisor().state()) {
+            if let Some(end) = self.tools.outcome() {
                 if !results.is_empty() {
                     self.engine.finish_turn(results);
                 }
                 return Ok(end);
             }
+            batch.keep_final_observation(&mut results);
             let Some(last) = results.last_mut() else {
-                if let Some(reason) = self.tools.unresolved() {
-                    return Ok(Outcome::Done {
-                        summary: reason.into(),
-                        success: false,
-                    });
-                }
-                return Ok(Outcome::Said(self.engine.take_text()));
+                self.tools.hide_cursor().await;
+                return Ok(self.tools.reply(self.engine.take_text()));
             };
-            if round + 1 == self.rounds {
+            if self.tools.limited || round == self.rounds {
                 self.engine.finish_turn(results);
                 break;
             }
-            if observe {
-                self.tools.show_screen(last).await;
-            }
+            batch.feedback(&mut self.tools, last).await;
             input = Input::Results(results);
         }
         Ok(Outcome::Paused(format!(

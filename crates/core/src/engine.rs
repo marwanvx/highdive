@@ -45,6 +45,8 @@ pub struct ToolOutput {
 
 /// The registry side. `call` must pass the action-safety executor before any effect.
 pub trait ToolHost {
+    fn progress(&mut self, _phase: crate::task::Phase) {}
+
     /// A validated terminal tool supplied the outcome. No assistant prose is needed.
     fn finished(&self) -> bool {
         false

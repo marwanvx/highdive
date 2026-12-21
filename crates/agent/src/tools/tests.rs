@@ -1,6 +1,6 @@
 use super::*;
 
-const SAMPLES: [(&str, &str); 27] = [
+const SAMPLES: [(&str, &str); 29] = [
     ("plan", r#"{"steps":["Find","Save"],"current":1}"#),
     ("screenshot", "{}"),
     ("zoom", r#"{"region":{"x":0,"y":0,"w":100,"h":50}}"#),
@@ -11,8 +11,13 @@ const SAMPLES: [(&str, &str); 27] = [
     ("type_text", r#"{"text":"hello","sensitive":false}"#),
     ("press_keys", r#"{"keys":["ctrl","l"]}"#),
     ("scroll", r#"{"direction":"down","amount":3}"#),
+    ("find_app", r#"{"name":"LibreOffice Writer"}"#),
     ("open_app", r#"{"name":"firefox"}"#),
     ("open_url", r#"{"url":"https://example.com"}"#),
+    (
+        "create_document",
+        r#"{"folder":"documents","filename":"Agenda.pdf","content":"Meeting"}"#,
+    ),
     ("open_file", r#"{"path":"/tmp/a.txt"}"#),
     ("open_folder", r#"{"path":"/tmp"}"#),
     ("list_windows", "{}"),
@@ -152,4 +157,88 @@ fn progress_is_bounded_plain_text_with_a_real_current_step() {
         assert!(parse("plan", s).is_err(), "{s}");
     }
     assert!(parse("plan", r#"{"steps":["Find","Save"],"current":2}"#).is_ok());
+}
+
+#[test]
+fn catalogue_scheduling_is_explicit() {
+    for (name, args) in SAMPLES {
+        let policy = parse(name, args).unwrap().policy();
+        assert_eq!(
+            policy.counts(),
+            !matches!(name, "plan" | "done" | "ask_user"),
+            "{name}"
+        );
+        assert_eq!(
+            policy.needs_frame(),
+            !matches!(
+                name,
+                "plan"
+                    | "done"
+                    | "ask_user"
+                    | "find_app"
+                    | "create_document"
+                    | "read_text"
+                    | "elements"
+                    | "wait_for_change"
+                    | "clipboard_read"
+                    | "list_windows"
+            ),
+            "{name}"
+        );
+        assert_eq!(
+            policy == Policy::Handoff,
+            matches!(
+                name,
+                "focus_window"
+                    | "switch_window"
+                    | "open_app"
+                    | "open_file"
+                    | "open_folder"
+                    | "open_url"
+            ),
+            "{name}"
+        );
+    }
+    assert!(parse("switch_window", r#"{"app":"  "}"#).is_err());
+}
+
+#[test]
+fn document_arguments_are_bounded_and_private() {
+    let parse_doc = |filename: &str, content: &str| {
+        parse(
+            "create_document",
+            &serde_json::json!({
+                "folder":"documents", "filename":filename,"content":content
+            })
+            .to_string(),
+        )
+    };
+    for name in [
+        "/tmp/a.pdf",
+        "../a.pdf",
+        ".hidden.pdf",
+        "a\\b.md",
+        "a.pdf.desktop",
+        "-a.pdf",
+        "a\u{202e}txt.pdf",
+        "a\n.txt",
+    ] {
+        assert!(parse_doc(name, "text").is_err());
+    }
+    for body in ["   ", "a\0b", &"x".repeat(MAX_DOCUMENT + 1)] {
+        assert!(parse_doc("Agenda.md", body).is_err());
+    }
+    let call = parse_doc("Réunion.pdf", "private text").unwrap();
+    assert_eq!(describe(&call), "create_document");
+}
+
+#[test]
+fn unfinished_work_is_incompatible_with_success() {
+    for args in [
+        r#"{"success":true,"summary":"Ready","remaining":"Check totals"}"#,
+        r#"{"success":false,"summary":"Printed","remaining":" "}"#,
+        r#"{"success":true,"summary":" "}"#,
+    ] {
+        assert!(parse("done", args).is_err());
+    }
 }

@@ -97,7 +97,36 @@ pub enum TalkFeedback {
     TimedOut { through: Instant },
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SpeechError {
+    Consent,
+    Key,
+    Keyring,
+    MissingKey,
+    Network,
+    Timeout,
+    Decoder,
+}
+
+impl std::fmt::Display for SpeechError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Consent => "Speech settings changed. Restart the microphone.",
+            Self::Key => "Deepgram rejected the key. Check Settings → Voice.",
+            Self::MissingKey => "Save a Deepgram key in Settings → Voice.",
+            Self::Keyring => {
+                "Speech unavailable because no keyring is reachable. Check the system keyring."
+            }
+            Self::Network => "Deepgram connection failed. Check your network.",
+            Self::Timeout => "Deepgram timed out. Try again.",
+            Self::Decoder => "Speech recognition failed. Check Settings → Voice.",
+        })
+    }
+}
+impl std::error::Error for SpeechError {}
+
 pub struct Final {
+    pub error: Option<SpeechError>,
     /// Producer clock at the last voiced frame, before the pause and decoder backlog.
     pub speech_end: Instant,
     /// Empty when `incomplete`: partials are discarded, never shown or routed.
@@ -143,6 +172,7 @@ pub(crate) enum Input {
     Gap,
     /// Talk key down (true) or up. Hands-free ignores it.
     Key(bool),
+    Cancel,
 }
 
 fn produce(
@@ -179,6 +209,28 @@ fn produce(
                     gap = true;
                 } else {
                     history.clear();
+                }
+                continue;
+            }
+            Input::Cancel => {
+                if push_to_talk && held {
+                    held = false;
+                    if let Some(feedback) = &mut feedback {
+                        feedback(TalkFeedback::TimedOut {
+                            through: Instant::now(),
+                        });
+                    }
+                    if talking {
+                        send(Packet {
+                            speech_end,
+                            frame: [0.; FRAME_SIZE],
+                            quiet: PAUSE,
+                            gap: true,
+                            talk_timed_out: true,
+                            voiced: false,
+                        })?;
+                    }
+                    talking = false;
                 }
                 continue;
             }
@@ -232,6 +284,13 @@ fn produce(
             }
         }
         let event = gate.push(frame);
+        // Bind hands-free commands to the capture boundary even if decoding is backlogged.
+        if !push_to_talk
+            && let Some(hook) = &mut feedback
+            && let Some(edge) = &event
+        {
+            hook(TalkFeedback::Push(*edge == Event::Onset));
+        }
         let voiced = gate.remaining == PAUSE;
         if voiced {
             speech_end = due.unwrap_or_else(Instant::now);
@@ -305,9 +364,12 @@ fn pipeline(
     decode: impl FnOnce(mpsc::Receiver<Option<Packet>>) -> Result<()> + Send,
 ) -> Result<()> {
     // None flushes EOF. Disconnect alone must never publish a truncated command.
-    // A held request may wait for a cloud connection. Buffer its onset and
-    // the eight-second handshake without changing the hands-free latency budget.
-    let capacity = if push_to_talk { 640 } else { 128 };
+    // Allow one full hold plus onset history while the keyring and connection are pending.
+    let capacity = if push_to_talk {
+        MAX_UTTERANCE_FRAMES + 17
+    } else {
+        128
+    };
     let (tx, rx) = mpsc::sync_channel(capacity);
     thread::scope(|scope| {
         let worker = scope.spawn(move || decode(rx).map_err(|e| e.to_string()));
@@ -373,18 +435,27 @@ trait Utterance {
 }
 
 /// Keep what an engine returned; a failure is said once and marks the utterance lost.
-fn lost<T>(result: Result<T>, incomplete: &mut bool) -> Option<T> {
+fn lost<T>(result: Result<T>, error: &mut Option<SpeechError>) -> Option<T> {
     result
         .map_err(|e| {
-            eprintln!("speech engine failed, utterance dropped: {e}");
-            *incomplete = true;
+            *error = Some(
+                e.downcast_ref::<SpeechError>()
+                    .copied()
+                    .unwrap_or(SpeechError::Decoder),
+            );
         })
         .ok()
 }
 
-fn feed(stream: &mut Option<Box<dyn Utterance + '_>>, frame: &Frame, incomplete: &mut bool) {
-    if let Some(s) = stream {
-        lost(s.feed(frame), incomplete);
+fn feed(
+    stream: &mut Option<Box<dyn Utterance + '_>>,
+    frame: &Frame,
+    error: &mut Option<SpeechError>,
+) {
+    if error.is_none()
+        && let Some(s) = stream
+    {
+        lost(s.feed(frame), error);
     }
 }
 
@@ -488,7 +559,7 @@ impl Recognizer {
 
         while let Some(Some(first)) = packets.next() {
             // A cold model has no safe estimate for a non-interruptible partial.
-            let mut cost = if paced {
+            let mut cost = if paced && !requires_hold {
                 self.decode_cost.unwrap_or(FRAME_TIME * PAUSE as u32)
             } else {
                 Duration::ZERO
@@ -499,11 +570,12 @@ impl Recognizer {
             }
             let mut speech_end = first.speech_end;
             let mut incomplete = first.gap;
+            let mut error = None;
             let mut timed_out = false;
             let mut voiced = FRAME_TIME * u32::from(first.voiced);
             // An engine that fails spoils this utterance only: it ends as lost audio and listening goes on.
-            let mut stream = lost(self.engine.begin(), &mut incomplete);
-            feed(&mut stream, &first.frame, &mut incomplete);
+            let mut stream = lost(self.engine.begin(), &mut error);
+            feed(&mut stream, &first.frame, &mut error);
             let mut count = 1usize;
             loop {
                 match packets.next() {
@@ -524,14 +596,14 @@ impl Recognizer {
                         if quiet == PAUSE {
                             timed_out = talk_timed_out;
                             if !incomplete {
-                                feed(&mut stream, &frame, &mut incomplete);
+                                feed(&mut stream, &frame, &mut error);
                             }
                             break;
                         }
-                        if incomplete {
+                        if incomplete || error.is_some() {
                             continue;
                         }
-                        feed(&mut stream, &frame, &mut incomplete);
+                        feed(&mut stream, &frame, &mut error);
                         count += 1;
                         // Compare against this frame's deadline, not the last voiced frame.
                         let lag = if paced {
@@ -539,11 +611,16 @@ impl Recognizer {
                         } else {
                             Duration::ZERO
                         };
-                        if !incomplete && update_due(count, quiet, lag, cost) {
+                        // Flux updates only drain already-received text. Connection and
+                        // finalization latency are unrelated to the cost of a partial.
+                        let due = if requires_hold {
+                            count.is_multiple_of(16)
+                        } else {
+                            update_due(count, quiet, lag, cost)
+                        };
+                        if error.is_none() && due {
                             let started = Instant::now();
-                            let heard = stream
-                                .as_mut()
-                                .and_then(|s| lost(s.update(), &mut incomplete));
+                            let heard = stream.as_mut().and_then(|s| lost(s.update(), &mut error));
                             if let (Some(partial), Some(text)) =
                                 (&mut self.partial, heard.filter(|t| !t.is_empty()))
                             {
@@ -561,14 +638,15 @@ impl Recognizer {
                 hook(Event::EndOfSpeech);
             }
             let start = Instant::now();
-            let text = if incomplete {
+            let text = if incomplete || error.is_some() {
                 None
             } else {
-                stream.and_then(|s| lost(s.finish(), &mut incomplete))
+                stream.and_then(|s| lost(s.finish(), &mut error))
             };
-            if incomplete {
+            if incomplete || error.is_some() {
                 // Nothing transcribed from a damaged utterance may leave this thread.
                 emit(Final {
+                    error,
                     speech_end,
                     text: String::new(),
                     incomplete: true,
@@ -578,11 +656,12 @@ impl Recognizer {
                 })?;
                 continue;
             }
-            if paced {
+            if paced && !requires_hold {
                 self.decode_cost = Some(peak.max(start.elapsed()));
             }
             if let Some(text) = text.filter(|t| !t.is_empty()) {
                 emit(Final {
+                    error: None,
                     speech_end,
                     confident: confidence::plausible(&text, voiced),
                     text,
@@ -682,6 +761,7 @@ pub fn replay_wav(
     let mut pending = None;
     let mut finish = |speech_end| {
         emit(Final {
+            error: None,
             speech_end,
             text: recorded.into(),
             incomplete: false,

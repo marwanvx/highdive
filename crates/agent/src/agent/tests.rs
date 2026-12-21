@@ -147,7 +147,7 @@ async fn forty_rounds_pause_and_a_new_request_carries_on() {
         agent.run("go").await.unwrap(),
         Outcome::Paused("Paused after 40 steps. Say continue.".into())
     );
-    assert_eq!(seen.lock().unwrap().len(), 40);
+    assert_eq!(seen.lock().unwrap().len(), 41);
     // Say continue: a request with a fresh round budget; the engine keeps the conversation.
     agent.engine.endless = None;
     agent.engine.script.push_back(done());
@@ -155,7 +155,7 @@ async fn forty_rounds_pause_and_a_new_request_carries_on() {
         agent.run("continue").await.unwrap(),
         Outcome::Done { .. }
     ));
-    assert_eq!(seen.lock().unwrap()[40], "request continue");
+    assert_eq!(seen.lock().unwrap()[41], "request continue");
 }
 
 /// The user acts while the model is still writing round 1.
@@ -393,11 +393,17 @@ async fn planning_and_pictures_cannot_erase_a_failed_action() {
 
 #[tokio::test]
 async fn metadata_does_not_trigger_a_screenshot() {
-    let engine = Rounds::new(vec![vec![call(0, "list_windows", "{}")], done()]);
-    let seen = engine.seen.clone();
-    let (tools, _) = setup().await;
-    Agent::new(engine, tools).run("go").await.unwrap();
-    assert!(seen.lock().unwrap()[1].ends_with("image false"));
+    for (name, args) in [
+        ("list_windows", "{}"),
+        ("elements", "{}"),
+        ("read_text", r#"{"region":{"x":0,"y":0,"w":10,"h":10}}"#),
+    ] {
+        let engine = Rounds::new(vec![vec![call(0, name, args)], done()]);
+        let seen = engine.seen.clone();
+        let (tools, _) = setup().await;
+        Agent::new(engine, tools).run("go").await.unwrap();
+        assert!(seen.lock().unwrap()[1].ends_with("image false"), "{name}");
+    }
 }
 
 #[tokio::test(start_paused = true)]
@@ -495,3 +501,102 @@ async fn a_refused_window_activation_cannot_supply_a_view_of_the_old_app() {
 }
 
 mod cold_editor;
+
+#[tokio::test]
+async fn batched_and_sequential_limits_allow_a_terminal_reply() {
+    for script in [vec![moves(2), done()], vec![moves(1), moves(1), done()]] {
+        let (tools, shared) = setup().await;
+        let mut agent = Agent::new(Rounds::new(script), tools).rounds(2);
+        assert!(matches!(
+            agent.run("go").await.unwrap(),
+            Outcome::Done { success: true, .. }
+        ));
+        assert_eq!(events(&shared).len(), 2);
+    }
+    let (tools, shared) = setup().await;
+    let mut agent = Agent::new(Rounds::new(vec![moves(3)]), tools).rounds(2);
+    assert!(matches!(agent.run("go").await.unwrap(), Outcome::Paused(_)));
+    assert_eq!(events(&shared).len(), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn recovery_after_a_late_launch_uses_only_the_intended_window() {
+    use highdive_core::action::Context;
+    use highdive_desktop::windows::Window;
+    for (app, count, expected) in [
+        ("org.gnome.Calculator", 1, true),
+        ("Other", 1, false),
+        ("org.gnome.Calculator", 2, false),
+    ] {
+        let (tools, shared) = setup().await;
+        let fixture = shared.clone();
+        let mut engine = Rounds::new(vec![
+            vec![
+                call(0, "open_app", r#"{"name":"calculator"}"#),
+                call(1, "click", AT),
+            ],
+            vec![call(0, "screenshot", "{}")],
+            vec![call(0, "click", AT)],
+            done(),
+        ]);
+        engine.hook = Some(Box::new(move |round| {
+            if round == 2 {
+                *fixture.windows.lock().unwrap() = (2..2 + count)
+                    .map(|id| Window {
+                        id,
+                        app: app.into(),
+                        title: "private".into(),
+                    })
+                    .collect();
+                *fixture.context.lock().unwrap() = Context::focused(2);
+            }
+        }));
+        let seen = engine.seen.clone();
+        let outcome = Agent::new(engine, tools)
+            .run("open calculator and click once")
+            .await
+            .unwrap();
+        assert_eq!(shared.opened.lock().unwrap().len(), 1);
+        assert!(shared.controls.lock().unwrap().is_empty());
+        assert_eq!(seen.lock().unwrap()[2].ends_with("image true"), expected);
+        assert_eq!(
+            matches!(outcome, Outcome::Done { success: true, .. }),
+            expected
+        );
+        assert_eq!(
+            shared.click_windows.lock().unwrap().as_slice(),
+            if expected { &[Some(2)][..] } else { &[] }
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn recovery_wait_carries_the_new_picture_past_a_skipped_enter() {
+    let (tools, shared) = setup().await;
+    let fixture = shared.clone();
+    let mut engine = Rounds::new(vec![
+        vec![call(0, "open_app", r#"{"name":"Settings"}"#)],
+        vec![
+            call(0, "wait_for_change", r#"{"timeout_ms":500}"#),
+            call(1, "press_keys", r#"{"keys":["enter"]}"#),
+        ],
+        done(),
+    ]);
+    engine.hook = Some(Box::new(move |round| {
+        if round == 2 {
+            *fixture.windows.lock().unwrap() = vec![highdive_desktop::windows::Window {
+                id: 1,
+                app: "org.gnome.Settings".into(),
+                title: "private".into(),
+            }];
+            *fixture.context.lock().unwrap() = highdive_core::action::Context::focused(1);
+        }
+    }));
+    let seen = engine.seen.clone();
+    Agent::new(engine, tools)
+        .run("open Settings")
+        .await
+        .unwrap();
+    assert!(events(&shared).is_empty());
+    assert_eq!(seen.lock().unwrap()[2], "results 2 ok 1 image true");
+}

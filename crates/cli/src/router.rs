@@ -13,7 +13,7 @@ pub trait Daemon: Send + Sync + 'static {
     fn halt(&self, pause: bool);
     /// What was said, routed by the daemon as it routes typed text: a yes or no answers the open
     /// prompt, anything else is a request for the agent. Returns when the task ends.
-    fn say(&self, text: &str) -> Option<Ended>;
+    fn say(&self, text: &str, context: highdive_core::InputContext) -> Option<Ended>;
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -65,10 +65,15 @@ impl<D: Daemon> Router<D> {
     /// A finished utterance.
     #[cfg(test)]
     pub fn heard(&self, text: &str) -> Routed {
-        self.route(text, |_| {})
+        self.route(text, Default::default(), |_| {})
     }
 
-    pub fn route(&self, text: &str, finished: impl FnOnce(&Ended) + Send + 'static) -> Routed {
+    pub fn route(
+        &self,
+        text: &str,
+        context: highdive_core::InputContext,
+        finished: impl FnOnce(&Ended) + Send + 'static,
+    ) -> Routed {
         match reflex(text) {
             Some(r) if r.is_halt() => {
                 self.daemon.halt(r == Reflex::Pause);
@@ -80,7 +85,7 @@ impl<D: Daemon> Router<D> {
             None => {
                 let (daemon, request) = (self.daemon.clone(), text.to_owned());
                 std::thread::spawn(move || {
-                    if let Some(end) = daemon.say(&request) {
+                    if let Some(end) = daemon.say(&request, context) {
                         finished(&end);
                     }
                 });

@@ -1,8 +1,6 @@
 //! The element map: visible interactive controls of one window as (role, name, global rectangle).
 //! Names come from the application and are untrusted data, never instructions.
-use crate::adapters::{Button, InputEvent};
 use crate::capture::filter::Rect;
-use highdive_core::action::Text;
 use std::io;
 
 pub mod atspi;
@@ -113,27 +111,13 @@ impl Elements {
             .ok_or(IdError::Unknown)
     }
 
-    fn centre(&self, id: u32) -> Result<InputEvent, IdError> {
+    /// Resolve geometry only. The executor owns the click and any subsequent typing.
+    pub fn centre(&self, id: u32) -> Result<(f64, f64), IdError> {
         let r = self.resolve(id)?.rect;
-        Ok(InputEvent::Move {
-            x: f64::from(r.x) + f64::from(r.width) / 2.,
-            y: f64::from(r.y) + f64::from(r.height) / 2.,
-        })
-    }
-
-    /// Events for the executor: every one still passes action-safety before it reaches the desktop.
-    pub fn click(&self, id: u32) -> Result<Vec<InputEvent>, IdError> {
-        Ok(vec![self.centre(id)?, InputEvent::Click(Button::Left)])
-    }
-
-    /// Click to focus the element, then type. Password fields are not in the map, so `sensitive` is false here.
-    pub fn type_text(&self, id: u32, text: &str) -> Result<Vec<InputEvent>, IdError> {
-        let mut events = self.click(id)?;
-        events.push(InputEvent::Text(Text {
-            text: text.to_owned(),
-            sensitive: false,
-        }));
-        Ok(events)
+        Ok((
+            f64::from(r.x) + f64::from(r.width) / 2.,
+            f64::from(r.y) + f64::from(r.height) / 2.,
+        ))
     }
 }
 
@@ -164,22 +148,14 @@ mod tests {
     fn click_seven_hits_the_centre_of_element_seven() {
         let mut m = map();
         assert_eq!(
-            m.click(7),
+            m.centre(7),
             Err(IdError::Unknown),
             "never shown to the model"
         );
         let listed = m.list();
         assert_eq!(listed[6].id, 7);
         assert_eq!(listed[6].name, "b6");
-        assert_eq!(
-            m.click(7).unwrap(),
-            [
-                InputEvent::Move { x: 320., y: 25. },
-                InputEvent::Click(Button::Left)
-            ]
-        );
-        let typed = m.type_text(7, "hi").unwrap();
-        assert!(matches!(&typed[2], InputEvent::Text(t) if t.text == "hi" && !t.sensitive));
+        assert_eq!(m.centre(7).unwrap(), (320., 25.));
     }
 
     #[test]
@@ -189,9 +165,9 @@ mod tests {
         m.list();
         m.replace(map().items);
         m.bind(Some(1));
-        assert!(m.click(7).is_ok());
+        assert!(m.centre(7).is_ok());
         m.bind(Some(2));
-        assert_eq!(m.click(7), Err(IdError::Stale));
+        assert_eq!(m.centre(7), Err(IdError::Stale));
     }
 
     #[test]
@@ -199,19 +175,18 @@ mod tests {
         let mut m = map();
         m.list();
         m.replace(map().items);
-        assert!(m.click(7).is_ok(), "an identical refresh keeps ids valid");
+        assert!(m.centre(7).is_ok(), "an identical refresh keeps ids valid");
         // Rotation, hotplug or a moved window: same names, new rectangles.
         m.replace((0..8).map(|i| el(&format!("b{i}"), i * 50 + 3)).collect());
-        assert_eq!(m.click(7), Err(IdError::Stale));
-        assert_eq!(m.type_text(7, "x"), Err(IdError::Stale));
+        assert_eq!(m.centre(7), Err(IdError::Stale));
         // Marking a frame shows the new version the same way listing does.
         assert_eq!(m.marks().len(), 8);
-        assert!(m.click(7).is_ok());
-        assert_eq!(m.click(0), Err(IdError::Unknown));
-        assert_eq!(m.click(9), Err(IdError::Unknown));
+        assert!(m.centre(7).is_ok());
+        assert_eq!(m.centre(0), Err(IdError::Unknown));
+        assert_eq!(m.centre(9), Err(IdError::Unknown));
         m.replace(vec![]);
-        assert_eq!(m.click(1), Err(IdError::Stale));
+        assert_eq!(m.centre(1), Err(IdError::Stale));
         assert!(m.list().is_empty());
-        assert_eq!(m.click(1), Err(IdError::Unknown));
+        assert_eq!(m.centre(1), Err(IdError::Unknown));
     }
 }

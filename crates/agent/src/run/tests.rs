@@ -243,7 +243,7 @@ fn read_text_returns_the_value_under_the_region_centre_and_says_when_there_is_no
     );
     run(&mut t, "screenshot", "{}");
     let r = run(&mut t, "read_text", region);
-    assert!(r.ok && r.text.contains("no text"), "{}", r.text);
+    assert!(!r.ok && r.text.contains("no text"), "{}", r.text);
     *s.under.lock().unwrap() = Some("Total: 42".into());
     let r = run(&mut t, "read_text", region);
     assert!(r.ok && r.text.contains("Total: 42"), "{}", r.text);
@@ -406,10 +406,20 @@ mod verification_deadline {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn settling_a_visible_redraw_uses_the_absolute_four_second_deadline() {
+    async fn a_stalled_poll_preserves_an_earlier_unchanged_sample() {
         let (mut t, s) = click_fixture().await;
-        // The change arrives at 700 ms. The next sample is in flight at 4 s, not allowed
-        // a new four seconds starting from the redraw (nor a new frame-level timeout).
+        *s.inert.lock().unwrap() = true;
+        *s.peek_delays.lock().unwrap() =
+            [Duration::ZERO, Duration::ZERO, Duration::from_secs(2)].into();
+        let r = run_async(&mut t, "click", CLICK).await;
+        assert!(!r.ok && r.text.contains("no visible change"), "{}", r.text);
+        one_click(&s);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_redraw_does_not_turn_into_failure_when_the_next_sample_stalls() {
+        let (mut t, s) = click_fixture().await;
+        // The change arrives at 700 ms. The next sample stalls.
         *s.peek_delays.lock().unwrap() = [
             Duration::ZERO,
             Duration::from_millis(700),
@@ -419,8 +429,9 @@ mod verification_deadline {
 
         let began = Instant::now();
         let result = run_async(&mut t, "click", CLICK).await;
-        assert_eq!(began.elapsed(), Duration::from_secs(4), "{result:#?}");
-        timed_out(&result);
+        assert_eq!(began.elapsed(), SETTLE_MAX, "{result:#?}");
+        assert!(result.ok && result.text.contains("redraw observed"));
+        assert!(t.input_focus().is_err());
         one_click(&s);
     }
 
@@ -851,7 +862,7 @@ fn local_launch_never_opens_a_site_and_explicit_urls_still_work() {
     let (mut t, s) = tools(true);
     let r = run(&mut t, "open_app", r#"{"name":"calculator"}"#);
     assert!(
-        r.ok && r.text.starts_with("opened Calculator."),
+        r.ok && r.text.starts_with("Launch sent for Calculator."),
         "{}",
         r.text
     );
@@ -1154,7 +1165,7 @@ fn focus_window_refuses_old_request_handles_and_duplicate_native_ids() {
     *s.windows.lock().unwrap() = vec![win(314_159, "org.example.Editor", "private-title")];
     let listing = run(&mut t, "list_windows", "{}");
     let handle = listed_handle(&listing, "org.example.Editor");
-    t.begin_request();
+    t.begin_request(crate::agent::DEFAULT_ROUNDS);
     let result = run(&mut t, "focus_window", &focus_args(&handle));
     assert!(
         !result.ok && result.text.contains("stale window handle"),
@@ -1306,7 +1317,11 @@ fn wait_compares_the_unmarked_pixels_under_numbered_screenshot_labels() {
         w: 100.,
         h: 1.,
     };
-    assert_eq!(zoom.image, shot.crop(&region));
+    assert_eq!(
+        zoom.image,
+        frame.crop(&region),
+        "zoom reveals pixels underneath badges"
+    );
 
     run(&mut t, "screenshot", "{}");
     let mut changed = frame;
@@ -1489,20 +1504,19 @@ fn a_drawing_whose_call_failed_is_still_taken_down_by_the_next_action() {
 }
 
 #[test]
-fn a_failed_pointer_marker_is_cleared_on_the_next_action() {
+fn a_failed_cursor_stops_input_and_is_cleared_immediately() {
     let (t, s) = tools(true);
     let mut t = t.with_marker();
     offer(&s, vec![button("Save", 100)]);
     run(&mut t, "elements", "");
     *s.draw_fails.lock().unwrap() = true;
-    assert!(run(&mut t, "click", r#"{"element":"1"}"#).ok);
-    assert!(drawn(&s).is_some());
-    assert!(run(&mut t, "press_keys", r#"{"keys":["ctrl","l"]}"#).ok);
+    assert!(!run(&mut t, "click", r#"{"element":"1"}"#).ok);
+    assert!(events(&s).is_empty());
     assert_eq!(drawn(&s), None);
 }
 
 #[test]
-fn pointer_marker_shows_only_the_ring_without_a_target_name() {
+fn pointer_marker_shows_only_the_icon_without_a_target_name() {
     use highdive_core::overlay::Shape;
     let (t, s) = tools(true);
     let mut t = t.with_marker();
@@ -1512,12 +1526,12 @@ fn pointer_marker_shows_only_the_ring_without_a_target_name() {
     for args in [r#"{"element":"1"}"#, r#"{"at":{"x":100,"y":60}}"#] {
         assert!(run(&mut t, "click", args).ok);
         let (shapes, _) = drawn(&s).expect("a marker");
-        assert!(matches!(shapes.as_slice(), [Shape::Circle { .. }]));
+        assert!(matches!(shapes.as_slice(), [Shape::Pointer { .. }]));
     }
 }
 
 #[test]
-fn the_pointer_marker_names_the_step_and_only_the_daemons_tools_draw_it() {
+fn the_cursor_has_no_private_label_and_disappears_at_completion() {
     use highdive_core::overlay::Shape;
     let (mut bare, s) = tools(true);
     offer(&s, vec![button("Save", 100)]);
@@ -1531,12 +1545,17 @@ fn the_pointer_marker_names_the_step_and_only_the_daemons_tools_draw_it() {
     run(&mut t, "elements", "");
     assert!(run(&mut t, "click", r#"{"element":"1"}"#).ok);
     let (shapes, seconds) = drawn(&s).expect("a marker");
-    assert_eq!(seconds, 1);
-    assert!(matches!(shapes[0], Shape::Circle { w: 28, h: 28, .. }));
-    assert!(matches!(&shapes[1], Shape::Text { text, .. } if text == "Click Save"));
-    // The next action takes the old marker down before it draws its own.
-    assert!(run(&mut t, "click", r#"{"element":"1"}"#).ok);
-    assert!(drawn(&s).is_some());
+    assert_eq!(seconds, overlay::MAX_SECONDS);
+    assert_eq!(
+        shapes,
+        [Shape::Pointer {
+            x: 120,
+            y: 70,
+            pressed: true
+        }]
+    );
+    assert!(run(&mut t, "done", r#"{"summary":"Saved","success":true}"#).ok);
+    assert!(drawn(&s).is_none());
 }
 
 #[test]
@@ -1729,7 +1748,7 @@ fn moves(s: &Shared) -> Vec<(f64, f64)> {
 fn a_slow_pointer_glides_to_the_target_in_the_configured_time_and_instant_jumps() {
     let (mut t, s) = tools(true);
     run(&mut t, "screenshot", "{}");
-    // The first move of a session has no known start: it jumps whatever the speed.
+    // This fake has no native pointer position until the first move.
     t.set_glide(Duration::from_millis(320));
     assert!(run(&mut t, "move", r#"{"at":{"x":0,"y":0}}"#).ok);
     assert_eq!(moves(&s), [(100., 50.)]);
@@ -1775,6 +1794,20 @@ fn a_glide_obeys_the_executor_like_any_other_move() {
     t.set_teach_me(false);
     t.supervisor().stop();
     assert!(!run(&mut t, "move", r#"{"at":{"x":400,"y":200}}"#).ok);
+    assert!(events(&s).is_empty());
+}
+
+#[test]
+fn keyboard_cannot_follow_a_different_known_window() {
+    let (mut t, s) = tools(true);
+    assert!(run(&mut t, "screenshot", "{}").ok);
+    s.context.lock().unwrap().window.as_mut().unwrap().id += 1;
+    for (name, args) in [
+        ("type_text", r#"{"text":"private"}"#),
+        ("press_keys", r#"{"keys":["ctrl","s"]}"#),
+    ] {
+        assert!(!run(&mut t, name, args).ok);
+    }
     assert!(events(&s).is_empty());
 }
 
@@ -1858,7 +1891,46 @@ fn open_trace_distinguishes_unresolved_target_from_unconfirmed_focus() {
     assert_eq!(opened(&s).len(), 1);
     assert_eq!(
         rx.try_iter().collect::<Vec<_>>(),
-        [Phase::LaunchFocus, Phase::FocusUnconfirmed]
+        [
+            Phase::LaunchFocus,
+            Phase::LaunchTimeout,
+            Phase::NoMatchingWindow,
+            Phase::FocusUnconfirmed
+        ]
+    );
+    let mut result = r;
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(t.show_screen(&mut result));
+    assert!(result.ok && result.image.is_none());
+    assert_eq!(
+        rx.try_iter().collect::<Vec<_>>(),
+        [Phase::Capture, Phase::CaptureFocusBlocked]
+    );
+    assert!(!run(&mut t, "done", r#"{"summary":"private","success":true}"#).ok);
+    assert_eq!(
+        rx.try_iter().collect::<Vec<_>>(),
+        [Phase::SuccessBlocked, Phase::FocusUnconfirmed]
+    );
+}
+
+#[test]
+fn lookup_and_agent_reported_failure_have_separate_milestones() {
+    let (tools, _) = tools(true);
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut t = tools.with_progress(move |phase| tx.send(phase).unwrap());
+    assert!(run(&mut t, "find_app", r#"{"name":"LibreOffice Writer"}"#).ok);
+    assert!(run(&mut t, "find_app", r#"{"name":"missing"}"#).ok);
+    assert!(run(&mut t, "done", r#"{"summary":"private","success":false}"#).ok);
+    assert_eq!(
+        rx.try_iter().collect::<Vec<_>>(),
+        [
+            Phase::AppEntryFound,
+            Phase::AppNoExactMatch,
+            Phase::AgentReportedFailure
+        ]
     );
 }
 
@@ -1873,6 +1945,8 @@ fn launch_does_not_claim_focus_when_it_cannot_be_verified() {
         "{}",
         r.text
     );
+    assert!(!run(&mut t, "screenshot", "{}").ok);
+    assert!(!run(&mut t, "done", r#"{"summary":"opened","success":true}"#).ok);
     assert_eq!(opened(&s).len(), 1);
 }
 
@@ -1972,6 +2046,12 @@ mod covered {
         let mut all: Option<(f64, f64, f64, f64)> = None;
         for shape in shapes {
             let r = match *shape {
+                Shape::Pointer { x, y, .. } => (
+                    (x - 5) as f64,
+                    (y - 5) as f64,
+                    (x + 23) as f64,
+                    (y + 23) as f64,
+                ),
                 Shape::Circle { x, y, w, h } | Shape::Highlight { x, y, w, h } => {
                     (x as f64, y as f64, (x + w) as f64, (y + h) as f64)
                 }
@@ -2046,6 +2126,10 @@ mod covered {
             ))
         }
 
+        fn frame_window(target: &Self::FrameTarget) -> Option<u64> {
+            Some(target.0)
+        }
+
         fn show_frame(&mut self, (window_id, overlays): Self::FrameTarget) {
             self.layout.replace(vec![window(window_id as f64 * 100.)]);
             self.shown_window = Some(window_id);
@@ -2089,7 +2173,10 @@ mod covered {
         async fn elements(&mut self) -> io::Result<Vec<highdive_desktop::elements::Element>> {
             Err(io::Error::other("no accessibility bus"))
         }
-        async fn dispatch(&mut self, authorized: Authorized) -> io::Result<()> {
+        async fn dispatch(
+            &mut self,
+            authorized: Authorized,
+        ) -> io::Result<Option<highdive_desktop::adapters::HeldButton>> {
             let highdive_core::action::Effect::Input(event) = authorized.into_action().effect
             else {
                 return Err(io::Error::other("unsupported"));
@@ -2097,7 +2184,7 @@ mod covered {
             self.events.lock().unwrap().push(event);
             let mut screen = self.screen.lock().unwrap();
             *screen = screen.wrapping_add(1);
-            Ok(())
+            Ok(None)
         }
         async fn windows(&mut self) -> io::Result<Vec<Window>> {
             Ok(vec![])
@@ -2164,9 +2251,9 @@ mod covered {
 
     #[test]
     fn the_pointer_marker_does_not_block_the_click_it_points_at() {
-        // The daemon's tools draw a marker ring exactly on every pointer target (`Link::tools`
+        // The daemon's tools draw a pointer icon exactly on every pointer target (`Link::tools`
         // uses `with_marker`), and the Shell extension reports it as an overlay. The click aims
-        // at the ring's own centre, so it must not be refused for being under it.
+        // at the pointer tip, so it must not be refused for being under it.
         let (desktop, events) = Covered::new();
         let mut t = Tools::new(desktop, |_| std::future::ready(true))
             .with_marker()
@@ -2319,4 +2406,580 @@ async fn chooser_navigation_needs_current_directory_readback() {
             .ok
     );
     assert!(events(&s).is_empty());
+}
+
+#[test]
+fn generic_browser_reuses_default_window_without_launching_a_keyword_match() {
+    let (mut t, s) = tools(true);
+    *s.windows.lock().unwrap() = vec![
+        win(1, "Firefox", "Google Chrome"),
+        win(2, "google-chrome", "Private tab"),
+    ];
+    let r = run(&mut t, "open_app", r#"{"name":"browser"}"#);
+    assert!(
+        r.ok && r.text.contains("focused google-chrome"),
+        "{}",
+        r.text
+    );
+    assert!(opened(&s).is_empty());
+    assert!(matches!(
+        &s.controls.lock().unwrap()[..],
+        [Control::Focus { id: 2, .. }]
+    ));
+}
+
+#[test]
+fn generic_browser_refuses_ambiguous_windows_and_uses_exact_entry_when_closed() {
+    let (mut t, s) = tools(true);
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("google-chrome.desktop"),
+        "[Desktop Entry]\nName=Google Chrome\nType=Application\nExec=google-chrome\n",
+    )
+    .unwrap();
+    t.apps.push(dir.path().into());
+    *s.windows.lock().unwrap() = vec![
+        win(1, "Terminal", ""),
+        win(2, "google-chrome", ""),
+        win(3, "google-chrome", ""),
+    ];
+    let request = r#"{"name":"web browser"}"#;
+    assert!(!run(&mut t, "open_app", request).ok);
+    assert!(opened(&s).is_empty());
+    assert!(s.controls.lock().unwrap().is_empty());
+    s.windows.lock().unwrap().truncate(1);
+    *s.appears.lock().unwrap() = Some(win(4, "google-chrome", ""));
+    let r = run(&mut t, "open_app", request);
+    assert!(r.ok, "{}", r.text);
+    assert!(matches!(&opened(&s)[..], [Open::App {name, ..}] if name == "Google Chrome"));
+}
+
+#[test]
+fn find_app_checks_exact_entries_without_launch_or_disclosing_other_apps() {
+    let (mut t, s) = tools(true);
+    for name in ["LibreOffice Writer", "libreoffice-writer"] {
+        let r = run(&mut t, "find_app", &format!(r#"{{"name":"{name}"}}"#));
+        assert!(
+            r.ok && r.text.starts_with("matching desktop entry"),
+            "{}",
+            r.text
+        );
+        assert!(r.image.is_none());
+    }
+    for name in ["writer", "word", "missing"] {
+        let r = run(&mut t, "find_app", &format!(r#"{{"name":"{name}"}}"#));
+        assert!(r.ok && r.text.starts_with("no exact desktop entry"));
+        assert!(!r.text.contains("LibreOffice"));
+    }
+    assert!(parse("find_app", r#"{"name":" "}"#).is_err());
+    assert!(
+        !parse("find_app", r#"{"name":"Writer"}"#)
+            .unwrap()
+            .policy()
+            .needs_frame()
+    );
+    assert!(opened(&s).is_empty() && events(&s).is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn only_matching_readback_settles_a_delayed_edit() {
+    for delayed in [false, true] {
+        let (mut t, s) = tools(true);
+        *s.field.lock().unwrap() = Some("old".into());
+        *s.lose.lock().unwrap() = vec![0];
+        assert!(!run_async(&mut t, "type_text", r#"{"text":"x"}"#).await.ok);
+        assert!(
+            run_async(&mut t, "volume", r#"{"action":"set","level":30}"#)
+                .await
+                .ok
+        );
+        if delayed {
+            *s.field.lock().unwrap() = Some("oldx".into());
+        }
+        let done = run_async(&mut t, "done", r#"{"summary":"edited","success":true}"#).await;
+        assert_eq!(done.ok, delayed);
+        assert_eq!(events(&s).len(), 1);
+    }
+}
+
+#[test]
+fn unrelated_control_cannot_settle_a_failed_click() {
+    let (mut t, _) = tools(true);
+    assert!(!run(&mut t, "click", r#"{"at":{"x":99999,"y":500}}"#).ok);
+    assert!(run(&mut t, "volume", r#"{"action":"set","level":30}"#).ok);
+    assert!(!run(&mut t, "done", r#"{"summary":"clicked","success":true}"#).ok);
+}
+
+#[test]
+fn occlusion_between_move_and_element_click_prevents_typing() {
+    let (mut t, s) = tools(true);
+    offer(&s, vec![button("Name", 200)]);
+    assert!(run(&mut t, "elements", "{}").ok);
+    *s.covered.lock().unwrap() = Some((220., 70.));
+    assert!(!run(&mut t, "type_text", r#"{"text":"private","element":"1"}"#).ok);
+    assert_eq!(events(&s), [InputEvent::Move { x: 220., y: 70. }]);
+}
+
+#[tokio::test]
+async fn app_inventory_is_request_scoped_and_stop_blocks_launch() {
+    let (mut t, s) = tools(true);
+    let args = r#"{"name":"LibreOffice Writer"}"#;
+    assert!(
+        run_async(&mut t, "find_app", args)
+            .await
+            .text
+            .starts_with("matching")
+    );
+    t.apps.clear();
+    assert!(
+        run_async(&mut t, "find_app", args)
+            .await
+            .text
+            .starts_with("matching")
+    );
+    t.begin_request(crate::agent::DEFAULT_ROUNDS);
+    assert!(
+        run_async(&mut t, "find_app", args)
+            .await
+            .text
+            .starts_with("no exact")
+    );
+    t.supervisor.stop();
+    assert!(!run_async(&mut t, "open_app", args).await.ok);
+    assert!(opened(&s).is_empty());
+}
+
+#[test]
+fn stop_during_a_blocked_lookup_discards_its_late_result() {
+    // Occupy the only blocking thread so the directory scan must wait.
+    tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .max_blocking_threads(1)
+        .build()
+        .unwrap()
+        .block_on(async {
+            let (mut t, s) = tools(true);
+            let stop = t.supervisor();
+            let (release, stalled) = std::sync::mpsc::channel::<()>();
+            let blocker =
+                tokio::task::spawn_blocking(move || stalled.recv_timeout(Duration::from_secs(3)));
+            let request = run_async(&mut t, "open_app", r#"{"name":"calculator"}"#);
+            let (result, ()) = tokio::join!(request, async {
+                tokio::task::yield_now().await;
+                stop.stop();
+            });
+            release.send(()).unwrap();
+            blocker.await.unwrap().unwrap();
+            tokio::task::spawn_blocking(|| ()).await.unwrap();
+            assert!(!result.ok && result.text.contains("stopped"));
+            assert!(opened(&s).is_empty() && t.entries.is_none());
+        });
+}
+
+#[tokio::test(start_paused = true)]
+async fn recovery_is_cancellable_and_cannot_follow_a_replacement_window() {
+    for stop in [false, true] {
+        let (mut tools, s) = tools(true);
+        *s.appears.lock().unwrap() = Some(win(2, "org.gnome.Calculator", "private title"));
+        *s.activation_does_not_focus.lock().unwrap() = true;
+        let mut r = run_async(&mut tools, "open_app", r#"{"name":"calculator"}"#).await;
+        assert!(r.ok);
+        *s.windows.lock().unwrap() = vec![win(3, "org.gnome.Calculator", "replacement")];
+        *s.context.lock().unwrap() = highdive_core::action::Context::focused(3);
+        if stop {
+            *s.windows_hang.lock().unwrap() = true;
+            let supervisor = tools.supervisor();
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+                supervisor.stop();
+            });
+        }
+        tokio::time::timeout(Duration::from_millis(100), tools.show_screen(&mut r))
+            .await
+            .unwrap();
+        assert!(r.image.is_none() && !r.text.contains("replacement") && !r.text.contains("wh-"));
+        assert!(tools.unresolved().is_some());
+        assert_eq!(opened(&s).len(), 1);
+        assert_eq!(controls(&s).len(), 1);
+        assert!(events(&s).is_empty());
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn settings_handoff_uses_identity_not_title_or_executable() {
+    for (app, count, reused, reason) in [
+        ("org.gnome.Settings", 1, false, Phase::FocusConfirmed),
+        ("org.gnome.Settings", 1, true, Phase::FocusConfirmed),
+        ("gnome-control-center", 1, true, Phase::NoMatchingWindow),
+        ("org.gnome.Settings", 2, true, Phase::AmbiguousWindows),
+    ] {
+        let (tools, s) = tools(true);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut t = tools.with_progress(move |phase| tx.send(phase).unwrap());
+        if reused {
+            *s.windows.lock().unwrap() =
+                (2..2 + count).map(|id| win(id, app, "Settings")).collect();
+        } else {
+            *s.appears.lock().unwrap() = Some(win(2, app, "private"));
+        }
+        let result = run_async(&mut t, "open_app", r#"{"name":"Settings"}"#).await;
+        assert!(result.ok);
+        assert!(rx.try_iter().any(|phase| phase == reason), "{reason:?}");
+        let verified = reason == Phase::FocusConfirmed;
+        assert_eq!(t.frame().await.is_ok(), verified);
+        assert_eq!(controls(&s).len(), usize::from(verified));
+        assert_eq!(opened(&s).len(), 1);
+        assert!(events(&s).is_empty());
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn recovery_wait_delivers_the_first_late_frame_and_never_steals_focus() {
+    for conflict in [false, true] {
+        let (mut t, s) = tools(true);
+        assert!(
+            run_async(&mut t, "open_app", r#"{"name":"Settings"}"#)
+                .await
+                .ok
+        );
+        let fixture = s.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(150)).await;
+            *fixture.windows.lock().unwrap() = vec![win(2, "org.gnome.Settings", "private")];
+            *fixture.context.lock().unwrap() = Context::focused(if conflict { 3 } else { 2 });
+        });
+        let result = run_async(&mut t, "wait_for_change", r#"{"timeout_ms":500}"#).await;
+        assert_eq!(result.image.is_some(), !conflict, "{}", result.text);
+        let click = run_async(&mut t, "click", r#"{"at":{"x":100,"y":60}}"#).await;
+        assert_eq!(click.ok, !conflict, "{}", click.text);
+        assert_eq!(
+            s.click_windows.lock().unwrap().as_slice(),
+            if conflict { &[][..] } else { &[Some(2)][..] }
+        );
+        assert_eq!(opened(&s).len(), 1);
+        assert!(controls(&s).is_empty());
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn recovery_wait_rejects_bad_frames_and_stop_during_inventory() {
+    for stop in [false, true] {
+        let (mut t, s) = tools(true);
+        assert!(
+            run_async(&mut t, "open_app", r#"{"name":"Settings"}"#)
+                .await
+                .ok
+        );
+        *s.windows.lock().unwrap() = vec![win(2, "org.gnome.Settings", "private")];
+        *s.context.lock().unwrap() = Context::focused(2);
+        if stop {
+            *s.windows_hang.lock().unwrap() = true;
+            let supervisor = t.supervisor();
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+                supervisor.stop();
+            });
+        } else {
+            *s.fixture.lock().unwrap() = Some(Image {
+                width: 3,
+                height: 2,
+                bgr: vec![0; 4],
+            });
+        }
+        let result = tokio::time::timeout(
+            Duration::from_millis(100),
+            run_async(&mut t, "wait_for_change", r#"{"timeout_ms":500}"#),
+        )
+        .await
+        .unwrap();
+        assert!(!result.ok && result.image.is_none());
+        assert!(
+            !run_async(&mut t, "press_keys", r#"{"keys":["enter"]}"#)
+                .await
+                .ok
+        );
+        assert!(events(&s).is_empty() && controls(&s).is_empty());
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn denied_first_view_blocks_keys_until_a_fresh_frame_arrives() {
+    let (mut t, s) = tools(true);
+    *s.capture_error.lock().unwrap() = true;
+    assert!(t.frame().await.is_err());
+    let keys = r#"{"keys":["enter"]}"#;
+    assert!(!run_async(&mut t, "press_keys", keys).await.ok);
+    assert!(events(&s).is_empty());
+    *s.capture_error.lock().unwrap() = false;
+    assert!(t.frame().await.is_ok());
+    assert!(run_async(&mut t, "press_keys", keys).await.ok);
+    assert!(!events(&s).is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn returning_to_an_old_window_does_not_restore_stale_input_authority() {
+    let (mut t, s) = tools(true);
+    t.frame().await.unwrap();
+    let keys = r#"{"keys":["enter"]}"#;
+    for id in [2, 1] {
+        *s.context.lock().unwrap() = Context::focused(id);
+        assert!(!run_async(&mut t, "press_keys", keys).await.ok);
+    }
+    assert!(events(&s).is_empty());
+    t.frame().await.unwrap();
+    assert!(run_async(&mut t, "press_keys", keys).await.ok);
+    assert!(!events(&s).is_empty());
+}
+
+#[test]
+fn capability_search_uses_declared_metadata_without_launching() {
+    let (mut t, s) = tools(true);
+    for term in ["text editor", "notepad", "text/plain", "TextEditor"] {
+        let r = run(
+            &mut t,
+            "find_app",
+            &format!(r#"{{"name":"{term}","by_capability":true}}"#),
+        );
+        assert!(
+            r.ok && r.text.contains("org.gnome.TextEditor"),
+            "{}",
+            r.text
+        );
+        assert!(
+            !r.text.contains("Firefox")
+                && !r.text.contains("Exec")
+                && !r.text.contains("gnome-text-editor")
+        );
+        assert!(r.image.is_none());
+    }
+    assert!(opened(&s).is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn missing_app_needs_a_verified_alternative_and_never_excuses_a_failed_action() {
+    for failed_click in [false, true] {
+        let (mut t, s) = tools(true);
+        if failed_click {
+            assert!(
+                !run_async(&mut t, "click", r#"{"at":{"x":2000,"y":400}}"#)
+                    .await
+                    .ok
+            );
+        }
+        assert!(
+            !run_async(&mut t, "open_app", r#"{"name":"unavailable"}"#)
+                .await
+                .ok
+        );
+        assert!(
+            run_async(
+                &mut t,
+                "find_app",
+                r#"{"name":"text/plain","by_capability":true}"#
+            )
+            .await
+            .ok
+        );
+        assert!(t.unresolved().is_some());
+        *s.appears.lock().unwrap() = Some(win(9, "org.gnome.TextEditor", "untitled"));
+        assert!(
+            run_async(&mut t, "open_app", r#"{"name":"org.gnome.TextEditor"}"#)
+                .await
+                .ok
+        );
+        assert_eq!(t.unresolved().is_some(), failed_click);
+        assert_eq!(opened(&s).len(), 1);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn delayed_click_feedback_requires_the_same_window_and_a_change() {
+    for (window, inert, expected) in [(1, false, true), (2, false, false), (1, true, false)] {
+        let (mut t, s) = tools(true);
+        t.frame().await.unwrap();
+        *s.inert.lock().unwrap() = inert;
+        *s.peek_delays.lock().unwrap() = [Duration::ZERO, Duration::from_secs(2)].into();
+        let mut result = run_async(&mut t, "click", r#"{"at":{"x":100,"y":60}}"#).await;
+        assert!(!result.ok);
+        *s.context.lock().unwrap() = Context::focused(window);
+        t.show_screen(&mut result).await;
+        assert_eq!(result.ok, expected);
+        assert_eq!(t.unresolved().is_none(), expected);
+        assert_eq!(*s.click_windows.lock().unwrap(), [Some(1)]);
+    }
+}
+
+#[tokio::test]
+async fn document_creation_respects_approval_stop_and_existing_entries() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("notes.txt");
+    let (mut denied, s) = tools(false);
+    assert!(
+        denied
+            .create_document(path.clone(), "test".into())
+            .await
+            .is_err()
+    );
+    assert_eq!(*s.approvals.lock().unwrap(), 1);
+    let (mut t, _) = tools(true);
+    t.set_teach_me(true);
+    assert!(
+        t.create_document(path.clone(), "test".into())
+            .await
+            .is_err()
+    );
+    t.set_teach_me(false);
+    assert!(!path.exists());
+    let content = "المحطة\nCafé\n";
+    t.create_document(path.clone(), content.into())
+        .await
+        .unwrap();
+    let incomplete = r#"{"success":false,"summary":"The translation was unavailable."}"#;
+    run_async(&mut t, "done", incomplete).await;
+    assert!(matches!(t.take_end(), Some(End::Partial(s)) if s.contains("translation")));
+    t.begin_request(10);
+    run_async(&mut t, "done", incomplete).await;
+    assert!(matches!(
+        t.take_end(),
+        Some(End::Done { success: false, .. })
+    ));
+    t.begin_request(10);
+    let link = dir.path().join("alias.txt");
+    std::os::unix::fs::symlink(&path, &link).unwrap();
+    for target in [path.clone(), link.clone()] {
+        assert!(
+            t.create_document(target, "replacement".into())
+                .await
+                .is_err()
+        );
+    }
+    assert!(link.is_symlink());
+    assert_eq!(std::fs::read_to_string(path).unwrap(), content);
+    t.supervisor().stop();
+    assert!(
+        t.create_document(dir.path().join("stop.txt"), "stop".into())
+            .await
+            .is_err()
+    );
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+}
+
+#[tokio::test]
+#[ignore = "requires xdg-user-dirs, Python GI/Cairo, Pango and Poppler"]
+async fn document_pdf_round_trip() {
+    // Keep XDG overrides local to this test, even under a parallel test runner.
+    let Ok(root) = std::env::var("HIGHDIVE_PDF_FIXTURE") else {
+        let dir = tempfile::tempdir().unwrap();
+        let downloads = dir.path().join("exports");
+        std::fs::create_dir(&downloads).unwrap();
+        std::fs::write(
+            dir.path().join("user-dirs.dirs"),
+            format!("XDG_DOWNLOAD_DIR=\"{}\"\n", downloads.display()),
+        )
+        .unwrap();
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--ignored",
+                "--exact",
+                "run::tests::document_pdf_round_trip",
+            ])
+            .env("XDG_CONFIG_HOME", dir.path())
+            .env("HIGHDIVE_PDF_FIXTURE", dir.path())
+            .status()
+            .unwrap();
+        assert!(result.success());
+        assert!(downloads.join("Inventory.pdf").is_file());
+        return;
+    };
+    let dir = PathBuf::from(root).join("exports");
+    let path = dir.join("Inventory.pdf");
+    assert_eq!(
+        crate::document::destination(crate::tools::DocumentFolder::Downloads, "Inventory.pdf")
+            .await
+            .unwrap(),
+        path
+    );
+    let (mut t, _) = tools(true);
+    assert!(
+        !run_async(&mut t, "open_app", r#"{"name":"unavailable"}"#)
+            .await
+            .ok
+    );
+    let args = |body: &str| {
+        serde_json::json!({"folder":"downloads","filename":"Inventory.pdf","content":body})
+            .to_string()
+    };
+    assert!(
+        !run_async(
+            &mut t,
+            "create_document",
+            &args("| uneven | table |\n| row |")
+        )
+        .await
+        .ok
+    );
+    assert!(!path.exists());
+    let mut body =
+        String::from("# Café inventory\n## Materials\n| Part | Quantity |\n| --- | --- |\n");
+    for i in 1..=90 {
+        body.push_str(&format!("| Item-{i:03} | {i} |\n"));
+    }
+    let result = run_async(&mut t, "create_document", &args(&body)).await;
+    assert!(result.ok, "{}", result.text);
+    assert!(t.unresolved().is_none());
+    let before = std::fs::read(&path).unwrap();
+    let output = std::process::Command::new("pdftotext")
+        .arg("-layout")
+        .arg(&path)
+        .arg("-")
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.contains("Café inventory") && text.matches("Quantity").count() >= 3);
+    for i in 1..=90 {
+        assert_eq!(text.matches(&format!("Item-{i:03}")).count(), 1);
+    }
+    assert!(
+        !run_async(&mut t, "create_document", &args("replacement"))
+            .await
+            .ok
+    );
+    assert_eq!(std::fs::read(path).unwrap(), before);
+}
+
+#[test]
+fn research_can_find_a_link_and_read_a_block_instead_of_one_control() {
+    let (mut t, s) = tools(true);
+    offer(
+        &s,
+        vec![button("Events", 40), named("link", "Tidal Almanac", 150)],
+    );
+    let list = run(&mut t, "elements", r#"{"query":"almanac"}"#);
+    assert!(list.text.contains("2 link") && !list.text.contains("Events"));
+    assert!(run(&mut t, "screenshot", "{}").ok);
+    *s.under.lock().unwrap() = Some("March".into());
+    s.readings
+        .lock()
+        .unwrap()
+        .push_back("March\nHigh tide 16:40".into());
+    let read = run(
+        &mut t,
+        "read_text",
+        r#"{"ocr":true,"region":{"x":200,"y":50,"w":300,"h":110}}"#,
+    );
+    assert!(read.ok && read.text.contains("16:40"));
+    assert!(events(&s).is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn unique_existing_handler_does_not_consume_the_launch_timeout() {
+    let (mut t, s) = tools(true);
+    *s.windows.lock().unwrap() = vec![win(1, "Firefox", "weather")];
+    let start = VerificationTime::now();
+    let r = run_async(&mut t, "open_url", r#"{"url":"https://example.org/tides"}"#).await;
+    assert!(r.text.contains("focused Firefox"));
+    assert!(start.elapsed() < Duration::from_secs(1));
+    assert!(controls(&s).is_empty());
+    assert_eq!(opened(&s).len(), 1);
 }

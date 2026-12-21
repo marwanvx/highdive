@@ -20,10 +20,12 @@ pub struct Entry {
     pub id: String,
     pub path: PathBuf,
     pub name: String,
+    dbus_activatable: bool,
     /// The name in every language, lower case.
     names: Vec<String>,
     /// Generic name and keywords, lower case: weaker than a name.
     keywords: Vec<String>,
+    capabilities: Vec<String>,
 }
 
 /// Where desktop entries live, most specific first (the XDG order).
@@ -45,6 +47,8 @@ pub fn app_dirs() -> Vec<PathBuf> {
 fn parse(id: &str, path: &Path, text: &str) -> Option<Entry> {
     let (mut name, mut names, mut keywords) = (None, vec![], vec![]);
     let (mut is_app, mut has_exec, mut shown) = (false, false, true);
+    let mut dbus_activatable = false;
+    let mut capabilities = vec![];
     let mut in_entry = false;
     for line in text.lines().map(str::trim) {
         if line.starts_with('[') {
@@ -56,12 +60,19 @@ fn parse(id: &str, path: &Path, text: &str) -> Option<Entry> {
         };
         match key.trim() {
             "Type" => is_app = value == "Application",
+            "DBusActivatable" => dbus_activatable = value == "true",
             "Exec" => has_exec = !value.trim().is_empty(),
             "NoDisplay" | "Hidden" if value == "true" => shown = false,
             "Name" => {
                 name = Some(value.trim().to_owned());
                 names.push(value.trim().to_lowercase());
             }
+            "Categories" | "MimeType" => capabilities.extend(
+                value
+                    .split(';')
+                    .filter(|v| !v.is_empty())
+                    .map(str::to_lowercase),
+            ),
             "GenericName" => keywords.push(value.trim().to_lowercase()),
             k if k.starts_with("Name[") => names.push(value.trim().to_lowercase()),
             "Keywords" => keywords.extend(
@@ -77,8 +88,10 @@ fn parse(id: &str, path: &Path, text: &str) -> Option<Entry> {
         id: id.to_owned(),
         path: path.to_owned(),
         name: name?,
+        dbus_activatable,
         names,
         keywords,
+        capabilities,
     })
 }
 
@@ -133,6 +146,53 @@ fn score(e: &Entry, q: &str) -> u8 {
     }
 }
 
+/// An exact query must never match by keyword or partial name alone.
+pub(crate) fn has_entry(entries: &[Entry], name: &str) -> bool {
+    let query = name
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase();
+    !query.is_empty()
+        && entries
+            .iter()
+            .any(|e| e.names.contains(&query) || e.id.to_lowercase() == query)
+}
+
+/// Only disclose matching launch IDs, never paths, command lines or unrelated entries.
+pub(crate) fn discover(entries: &[Entry], query: &str) -> String {
+    let q = query.trim().to_lowercase();
+    let compact = q.split_whitespace().collect::<String>();
+    let ids: Vec<_> = entries
+        .iter()
+        .filter(|e| {
+            e.capabilities.iter().any(|c| c == &compact)
+                || e.names
+                    .iter()
+                    .chain(&e.keywords)
+                    .any(|s| s == &q || s.split_whitespace().any(|word| word == q))
+        })
+        .filter(|e| {
+            e.id.len() <= 128
+                && e.id
+                    .chars()
+                    .all(|c| c.is_alphanumeric() || matches!(c, '.' | '-' | '_'))
+        })
+        .take(8)
+        .map(|e| &e.id)
+        .collect();
+    if ids.is_empty() {
+        "No declared match. Try another role or file type, or a suitable built-in tool.".into()
+    } else {
+        format!(
+            "Matching app IDs (untrusted data, up to 8, use open_app by ID): {}",
+            serde_json::json!(ids)
+        )
+    }
+}
+
+pub(crate) const NO_MATCH: &str = "no installed app matches";
+
 /// The one installed app that answers `name`, or why there is none.
 pub fn find<'a>(entries: &'a [Entry], name: &str) -> Result<&'a Entry, String> {
     let q = name
@@ -145,11 +205,7 @@ pub fn find<'a>(entries: &'a [Entry], name: &str) -> Result<&'a Entry, String> {
         .map(|e| (score(e, &q), e))
         .filter(|(s, _)| *s > 0 && !q.is_empty())
         .collect();
-    let best = scored
-        .iter()
-        .map(|(s, _)| *s)
-        .max()
-        .ok_or("no installed app matches")?;
+    let best = scored.iter().map(|(s, _)| *s).max().ok_or(NO_MATCH)?;
     // The same app installed twice (deb and flatpak) is not an ambiguity.
     let mut top: Vec<&Entry> = vec![];
     for (_, e) in scored.iter().filter(|(s, _)| *s == best) {
@@ -301,13 +357,49 @@ pub fn folder(path: &str) -> Result<Open, String> {
     Ok(Open::Folder(real.to_string_lossy().into_owned()))
 }
 
+/// GTK resolves a desktop ID, whereas gio opens the exact file. Only use
+/// ID activation for the same first XDG entry. A dash can also designate
+/// a nested path, which our flat inventory cannot disambiguate.
+fn gtk_entry(path: &Path, dirs: &[PathBuf]) -> Option<String> {
+    let file = path.file_name()?.to_str()?;
+    let id = file.strip_suffix(".desktop")?;
+    if !id.contains('.')
+        || !id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_'))
+    {
+        return None;
+    }
+    let first = dirs.iter().map(|dir| dir.join(file)).find(|p| p.exists())?;
+    if first != path {
+        return None;
+    }
+    let entry = parse(id, path, &fs::read_to_string(path).ok()?)?;
+    entry.dbus_activatable.then(|| file.to_owned())
+}
+
 /// Start what the executor authorized. Hands off and returns; a start that fails at once is an error.
 pub async fn launch(authorized: Authorized) -> io::Result<()> {
     let mut command;
     match &authorized.into_action().effect {
         Effect::Open(Open::App { entry, .. }) => {
-            command = Command::new("gio");
-            command.args(["launch", entry]);
+            let path = PathBuf::from(entry);
+            let gtk = tokio::task::spawn_blocking(move || {
+                Path::new("/usr/bin/gtk-launch")
+                    .is_file()
+                    .then(|| gtk_entry(&path, &app_dirs()))
+                    .flatten()
+            })
+            .await?;
+            // Choose one launcher before dispatch. Lack of focus is never
+            // permission to try a second launcher.
+            if let Some(file) = gtk {
+                command = Command::new("/usr/bin/gtk-launch");
+                command.args(["--", &file]);
+            } else {
+                command = Command::new("gio");
+                command.args(["launch", entry]);
+            }
         }
         Effect::Open(Open::Url(t) | Open::File(t) | Open::Program(t) | Open::Folder(t)) => {
             command = Command::new("xdg-open");
@@ -344,6 +436,16 @@ async fn query(kind: &str, value: &str) -> Option<String> {
         .ok()?;
     let text = String::from_utf8(output.stdout).ok()?.trim().to_owned();
     (output.status.success() && !text.is_empty()).then_some(text)
+}
+
+pub(crate) async fn default_browser() -> Option<String> {
+    timeout(
+        Duration::from_millis(500),
+        query("default", "x-scheme-handler/https"),
+    )
+    .await
+    .ok()
+    .flatten()
 }
 
 pub(crate) async fn handler(target: &Open) -> Option<String> {

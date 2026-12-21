@@ -518,6 +518,7 @@ pub struct Row {
 fn ended(outcome: &io::Result<Outcome>) -> String {
     match outcome {
         Ok(Outcome::Done { success, .. }) => format!("done (success: {success})"),
+        Ok(Outcome::Partial(_)) => "partial result".into(),
         Ok(Outcome::Asked(q)) => format!("asked: {q}"),
         Ok(Outcome::Said(_)) => "said something and stopped".into(),
         Ok(Outcome::Paused(p)) => p.clone(),

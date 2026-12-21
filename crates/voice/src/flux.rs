@@ -24,7 +24,8 @@ const URL: &str = concat!(
 );
 const CHUNK: usize = 16000 * 2 * 80 / 1000;
 const WAIT: Duration = Duration::from_secs(5);
-const FAILED: &str = "Deepgram speech connection failed";
+use super::SpeechError;
+const FAILED: SpeechError = SpeechError::Network;
 
 struct Flux {
     runtime: Runtime,
@@ -48,7 +49,7 @@ impl Recognizer {
 
 fn request(key: &str) -> Result<Request<()>> {
     if key.is_empty() || !key.bytes().all(|b| b.is_ascii_graphic()) {
-        return Err("invalid Deepgram key".into());
+        return Err(SpeechError::Key.into());
     }
     let mut request = URL.into_client_request()?;
     let mut token = HeaderValue::from_str(&format!("Token {key}"))?;
@@ -66,8 +67,16 @@ impl Engine for Flux {
         let request = request(&(self.key)()?)?;
         let (socket, _) = self
             .runtime
-            .block_on(async { timeout(Duration::from_secs(8), connect_async(request)).await })?
-            .map_err(|_| "Deepgram could not connect. Check the key and network.")?;
+            .block_on(async { timeout(Duration::from_secs(8), connect_async(request)).await })
+            .map_err(|_| SpeechError::Timeout)?
+            .map_err(|e| match e {
+                tokio_tungstenite::tungstenite::Error::Http(r)
+                    if matches!(r.status().as_u16(), 401 | 403) =>
+                {
+                    SpeechError::Key
+                }
+                _ => SpeechError::Network,
+            })?;
         Ok(Box::new(Turn::new(&self.runtime, socket)))
     }
 }
@@ -136,7 +145,8 @@ impl<'a, S: AsyncRead + AsyncWrite + Unpin> Turn<'a, S> {
                 }
                 Ok(())
             })
-            .await?
+            .await
+            .map_err(|_| SpeechError::Timeout)?
         })
     }
 }
@@ -178,7 +188,8 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Utterance for Turn<'_, S> {
                     }
                 }
             })
-            .await?
+            .await
+            .map_err(|_| SpeechError::Timeout)?
         })
     }
 }

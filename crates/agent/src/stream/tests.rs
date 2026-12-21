@@ -336,3 +336,39 @@ fn text_prepared_before_a_window_switch_never_goes_to_the_new_app() {
     assert!(!results[1].ok && results[1].text.contains("changing windows"));
     assert!(events(&s).is_empty());
 }
+
+#[tokio::test]
+async fn recovery_never_retargets_queued_input_to_an_unseen_window() {
+    let (mut tools, shared) = tools(true);
+    shot(&mut tools).await;
+    *shared.context.lock().unwrap() = highdive_core::action::Context::focused(77);
+    let mut batch = Batch::default();
+    let shot = batch.dispatch(&mut tools, "1", "screenshot", "{}").await;
+    assert!(shot.image.is_some());
+    let keys = batch
+        .dispatch(&mut tools, "2", "press_keys", r#"{"keys":["enter"]}"#)
+        .await;
+    assert!(!keys.ok && events(&shared).is_empty());
+}
+
+#[tokio::test]
+async fn recovery_does_not_repeat_an_explicit_failed_capture() {
+    use highdive_core::task::Phase;
+    let (tools, shared) = tools(true);
+    *shared.capture_error.lock().unwrap() = true;
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut tools = tools.with_progress(move |phase| tx.send(phase).unwrap());
+    let mut batch = Batch::default();
+    let mut result = batch.dispatch(&mut tools, "1", "screenshot", "{}").await;
+    batch.feedback(&mut tools, &mut result).await;
+    assert!(!result.ok && result.image.is_none());
+    assert_eq!(
+        rx.try_iter().collect::<Vec<_>>(),
+        [
+            Phase::CallValidated,
+            Phase::Capture,
+            Phase::CaptureFailed,
+            Phase::DispatchFinished
+        ]
+    );
+}

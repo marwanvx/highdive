@@ -14,7 +14,7 @@ impl Daemon for Arc<Fake> {
         self.halts.lock().unwrap().push(pause);
     }
 
-    fn say(&self, text: &str) -> Option<Ended> {
+    fn say(&self, text: &str, _: highdive_core::InputContext) -> Option<Ended> {
         self.asks.lock().unwrap().push(text.into());
         None
     }

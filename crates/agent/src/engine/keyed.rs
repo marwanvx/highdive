@@ -13,10 +13,7 @@ use crate::{
     spend::{Billing, Spend, Tokens},
 };
 use highdive_core::task::{Phase, TaskEvent};
-use highdive_core::{
-    ProviderConsent,
-    engine::{EngineError, Image as Png},
-};
+use highdive_core::{ProviderConsent, engine::EngineError};
 use serde_json::Value;
 use std::{
     io,
@@ -263,7 +260,9 @@ impl Round {
 
 /// One provider's request and event formats.
 pub(crate) trait Wire: Send {
-    fn set_view(&mut self, _view: Option<crate::image::Image>) {}
+    fn set_view(&mut self, _view: Option<crate::image::Image>) -> io::Result<()> {
+        Ok(())
+    }
 
     /// Compare a fresh setting-service lookup without copying the held key into the session.
     fn matches_key(&self, key: Option<&Key>) -> bool;
@@ -308,7 +307,7 @@ struct State {
 }
 
 impl State {
-    fn begin(&mut self, input: Input) {
+    fn begin(&mut self, input: Input) -> io::Result<()> {
         // A new request may be for a different window. Never replay a previous picture.
         for old in &mut self.history {
             if let Msg::Results(rs) = old {
@@ -332,7 +331,7 @@ impl State {
                             )
                         })
                         .map(res)
-                        .collect::<Vec<_>>();
+                        .collect::<io::Result<Vec<_>>>()?;
                     if !answers.is_empty() {
                         self.history.push(Msg::Results(answers));
                     }
@@ -359,34 +358,22 @@ impl State {
                             .unwrap_or_else(|| ToolResult::failed(id, "no result".into()))
                     })
                     .map(res)
-                    .collect();
+                    .collect::<io::Result<Vec<_>>>()?;
                 self.history.push(Msg::Results(rs));
             }
         }
+        Ok(())
     }
 }
 
-fn res(r: ToolResult) -> Res {
-    let mut text = r.text;
-    let image = r.image.and_then(|image| match image.to_png() {
-        Ok(bytes) => Some(
-            Png {
-                mime: "image/png",
-                bytes,
-            }
-            .data_url(),
-        ),
-        Err(e) => {
-            text.push_str(&format!(" (the screenshot could not be encoded: {e})"));
-            None
-        }
-    });
-    Res {
+fn res(r: ToolResult) -> io::Result<Res> {
+    let image = r.image.map(|image| image.png_url()).transpose()?;
+    Ok(Res {
         id: r.id,
         ok: r.ok,
-        text,
+        text: r.text,
         image,
-    }
+    })
 }
 
 /// Blocking: one HTTP round trip with the conversation so far.
@@ -399,7 +386,14 @@ fn round(
     emit: &mut dyn FnMut(Chunk) -> io::Result<()>,
     progress: impl Fn(Phase),
 ) -> io::Result<()> {
-    state.begin(input);
+    state
+        .begin(input)
+        .inspect_err(|_| progress(Phase::EncodeFailed))?;
+    if let Some(Msg::Results(results)) = state.history.last()
+        && results.iter().any(|r| r.image.is_some())
+    {
+        progress(Phase::PngReady);
+    }
     let request = state.wire.request(tools, &state.history);
     state.round = Round::default();
     state.wire.reset();
@@ -487,6 +481,17 @@ impl Keyed {
             ));
         }
         let missing = || invalid(format!("no API key for {}", provider.engine()));
+        let initial_view = provider == Provider::Compatible
+            && compat::nvidia_qwen(&model, consent.base_url.as_deref().unwrap_or_default())
+            && std::env::var("HIGHDIVE_NVIDIA_QWEN4_INITIAL_FRAME").as_deref() == Ok("1");
+        let instructions = if initial_view {
+            format!("{instructions} Use the current image only if attached.")
+        } else {
+            format!(
+                "{instructions} There is no initial image. Use screenshot or elements when a desktop observation is needed."
+            )
+        };
+        let instructions = instructions.as_str();
         let wire: Box<dyn Wire> = match provider {
             Provider::OpenAi => Box::new(openai::Responses::new(
                 &model,
@@ -510,9 +515,6 @@ impl Keyed {
                 consent.base_url.as_deref().unwrap_or_default(),
             )?),
         };
-        let initial_view = provider == Provider::Compatible
-            && compat::nvidia_qwen(&model, consent.base_url.as_deref().unwrap_or_default())
-            && std::env::var("HIGHDIVE_NVIDIA_QWEN4_INITIAL_FRAME").as_deref() == Ok("1");
         Ok(Self {
             billing: if provider == Provider::Compatible {
                 Billing::Reported {
@@ -548,12 +550,12 @@ impl Engine for Keyed {
     fn wants_view(&self) -> bool {
         self.initial_view
     }
-    fn set_view(&mut self, view: Option<crate::image::Image>) {
+    fn set_view(&mut self, view: Option<crate::image::Image>) -> io::Result<()> {
         self.state
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .wire
-            .set_view(view);
+            .set_view(view)
     }
 
     fn billing(&self) -> Billing {
@@ -574,7 +576,8 @@ impl Engine for Keyed {
         self.state
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .begin(Input::Results(results));
+            .begin(Input::Results(results))
+            .expect("terminal results have no images");
     }
 
     fn take_text(&mut self) -> String {

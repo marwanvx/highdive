@@ -70,7 +70,9 @@ pub trait Engine: Send {
     fn wants_view(&self) -> bool {
         false
     }
-    fn set_view(&mut self, _view: Option<Image>) {}
+    fn set_view(&mut self, _view: Option<Image>) -> io::Result<()> {
+        Ok(())
+    }
 
     /// Close the last tool calls when no further model turn is needed.
     fn finish_turn(&mut self, _results: Vec<ToolResult>) {}

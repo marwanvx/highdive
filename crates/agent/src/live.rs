@@ -34,7 +34,7 @@ pub struct CodexSession<D> {
 
 impl<D: Desktop> Session for CodexSession<D> {
     async fn ask(&mut self, request: &str) -> io::Result<Outcome> {
-        let settings = highdive_core::request_settings().unwrap_or(RequestSettings::SHOW_ONLY);
+        let settings = highdive_core::request_settings()?;
         self.host.set_teach_me(settings.teach_me);
         self.host.set_approvals(settings.approvals);
         self.host.set_glide(settings.glide);
@@ -191,7 +191,7 @@ impl Session for Live {
 /// The portal desktop with the double Escape stop; GNOME shows a Wayland client no physical keys,
 /// so the Shell extension reports Escape.
 async fn portal(link: &Link, shell: Shell) -> Result<PortalDesktop<Gnome>, String> {
-    let mut desktop = PortalDesktop::start(shell)
+    let mut desktop = PortalDesktop::start(shell, link.clone())
         .await
         .map_err(|e| e.to_string())?;
     if let Ok(Some(window)) = highdive_core::double_escape() {
@@ -346,6 +346,7 @@ async fn start(
         return start_keyed(link, &engine, startup, spend).await;
     }
     let consent = codex_allowed()?;
+    let instructions = format!("{INSTRUCTIONS} {}", crate::codex::CODEX_INSTRUCTIONS);
     // Plan turns are only counted, never refused: a damaged spend file must not keep Codex from starting.
     let spend = spend
         .inspect_err(|e| eprintln!("highdive: usage is not counted: {e}"))
@@ -360,7 +361,7 @@ async fn start(
         let codex = health
             .during(async {
                 desktop.ready().await?;
-                Codex::spawn(&consent, &tool_specs(), INSTRUCTIONS)
+                Codex::spawn(&consent, &tool_specs(), &instructions)
                     .await
                     .map_err(io::Error::other)
             })
@@ -378,7 +379,7 @@ async fn start(
             health,
         ));
     }
-    let codex = Codex::spawn(&consent, &tool_specs(), INSTRUCTIONS)
+    let codex = Codex::spawn(&consent, &tool_specs(), &instructions)
         .await
         .map_err(|e| e.to_string())?;
     let mut host = Host::new(link.tools(x11(&link)?));
@@ -618,15 +619,11 @@ mod tests {
         let (tools, shared) = fake::tools(true);
         let (engine, _) = Script::new(
             vec![
-                vec![
-                    call("screenshot", "{}"),
-                    call("move", r#"{"at":{"x":0,"y":0}}"#),
-                ],
+                vec![call("screenshot", "{}")],
+                vec![call("move", r#"{"at":{"x":0,"y":0}}"#)],
                 vec![],
-                vec![
-                    call("screenshot", "{}"),
-                    call("move", r#"{"at":{"x":400,"y":200}}"#),
-                ],
+                vec![call("screenshot", "{}")],
+                vec![call("move", r#"{"at":{"x":400,"y":200}}"#)],
                 vec![],
             ],
             Billing::Plan,

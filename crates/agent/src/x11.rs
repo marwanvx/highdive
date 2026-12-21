@@ -291,7 +291,14 @@ impl Desktop for X11Desktop {
         focused_elements(self.x11.toplevels()?).await
     }
 
-    async fn dispatch(&mut self, authorized: Authorized) -> io::Result<()> {
+    async fn pointer_position(&self) -> io::Result<Option<(f64, f64)>> {
+        Ok(highdive_desktop::x11::pointer_position())
+    }
+
+    async fn dispatch(
+        &mut self,
+        authorized: Authorized,
+    ) -> io::Result<Option<highdive_desktop::adapters::HeldButton>> {
         self.x11.dispatch(authorized).await
     }
 

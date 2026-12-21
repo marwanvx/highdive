@@ -84,7 +84,7 @@ Window {
         planning: qsTr("Planning"), queued: qsTr("1 waiting"), send: qsTr("Send"),
         ask: qsTr("Ask Highdive…"), listening: qsTr("Listening"), thinking: qsTr("Thinking…"),
         working: qsTr("Working"), speaking: qsTr("Speaking"), paused: qsTr("Paused"),
-        error: qsTr("That did not work"), done: qsTr("Done"), waiting: qsTr("Waiting for you"),
+        error: qsTr("That did not work"), done: qsTr("Done"), partialResult: qsTr("Partially complete"), waiting: qsTr("Waiting for you"),
         allowTitle: qsTr("Allow this?"), allow: qsTr("Allow"), deny: qsTr("Don't allow"),
         carryOn: qsTr("Carry on"), hint: qsTr("Or say “no”"), stop: qsTr("Stop"),
         type: qsTr("Type"), settings: qsTr("Settings"), placeholder: qsTr("Type a request…"),
@@ -238,17 +238,22 @@ Window {
         onType: bar.typing = !bar.typing
         onSettings: preferencesWindow.openSettings()
         onStop: {
-            if (bar.voice && bar.phase === "Listening") bar.voice = daemon.microphone(false)
+            if (bar.voice && !bar.inFlight && ["Listening", "Thinking"].includes(bar.phase)) {
+                bar.voice = daemon.microphone(false)
+                bar.reset("Idle")
+            }
             daemon.stop()
         }
         // "Carry on" is the word a spoken one would be: the daemon routes it as any request.
-        onCarryOn: daemon.submit("continue")
+        onCarryOn: daemon.submit("continue", 0)
         onAllow: bar.answer(true)
         onDeny: bar.answer(false)
     }
 
     BarInput {
         visible: bar.typing
+        property double startedPrompt: 0
+        onVisibleChanged: if (visible) startedPrompt = bar.approvalId
         textColor: pill.textColor
         background: pill.surfaceColor
         accent: pill.accent
@@ -262,7 +267,7 @@ Window {
         y: bar.y + bar.height + Math.round(8 * bar.textScale)
         onSubmitted: function(text) {
             bar.typing = false
-            daemon.submit(text)
+            daemon.submit(text, startedPrompt)
         }
         onDismissed: bar.typing = false
     }
@@ -327,6 +332,11 @@ Window {
             }
         }
         onStatus: function(text, state) {
+            if (state === "busy") {
+                bar.reply = text
+                settle.restart()
+                return
+            }
             if (state === "queued" || state === "unqueued") {
                 bar.queued = state === "queued"
                 return
@@ -358,10 +368,10 @@ Window {
                 errorTimer.restart()
                 settle.restart()
             } else {
-                bar.reset(state === "done" ? "Done" : state === "question" ? "Question" : "Idle")
+                bar.reset(state === "partial" ? "Partial" : state === "done" ? "Done" : state === "question" ? "Question" : "Idle")
                 bar.step = ""
                 bar.reply = text
-                if (state === "done") doneTimer.restart()
+                if (state === "done" || state === "partial") doneTimer.restart()
                 settle.restart()
             }
         }
@@ -407,11 +417,11 @@ Window {
     Timer { id: arm; interval: 400; onTriggered: bar.armed = true }
     Timer {
         id: silence
-        interval: 5000
+        interval: preferencesWindow.config.voice_model === "deepgram-flux" ? 30000 : 5000
         onTriggered: if (bar.phase === "Thinking") bar.phase = "Idle"
     }
     // The tick stays two seconds; a task that was paused or went wrong leaves after a while too.
-    Timer { id: doneTimer; interval: 2000; onTriggered: if (bar.phase === "Done") bar.phase = "Idle" }
+    Timer { id: doneTimer; interval: 2000; onTriggered: if (bar.phase === "Done" || bar.phase === "Partial") bar.phase = "Idle" }
     Timer { id: errorTimer; interval: 5000; onTriggered: if (bar.phase === "Error") bar.phase = "Idle" }
     Timer { id: pauseTimer; interval: 60000; onTriggered: if (bar.phase === "Paused") bar.phase = "Idle" }
     // The bar knows no level of the spoken voice, so it moves gently while it speaks.
