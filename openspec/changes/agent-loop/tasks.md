@@ -5,13 +5,13 @@ A checked row is evidence for the test named, not a claim about every provider o
 ## 1. Engines and sharing
 
 - [x] 1.1 Define turn-based engines and fixed tool schemas. `tools/tests.rs` validates a call per catalogue entry; `engine/tests.rs` rejects inherited, unknown and command calls.
-- [x] 1.2 Connect to the signed-in Codex app-server only with consent; disable inherited tools and reuse the restricted thread. `crates/core/src/engine/host/tests.rs` checks the registration and transcript; the fixed catalogue exposes no shell, MCP, web or file-write tools.
+- [x] 1.2 Connect to the signed-in Codex app-server only when it is the chosen provider; disable inherited tools and reuse the restricted thread. `crates/core/src/engine/host/tests.rs` checks the registration and transcript; the fixed catalogue exposes no shell, MCP, web or file-write tools.
 - [x] 1.2b Run one consented **live Codex, fake desktop** image task. [PR #40](https://github.com/marwanvx/highdive/pull/40) records a denied Send and a terminal `done`; this did not operate a real user's desktop.
 - [ ] 1.2a Obtain a Highdive client ID and implement standalone Sign in with ChatGPT/Responses. The Codex adapter isn't this route. Verify per-host identity, separate credentials, denied consent and revocation.
 - [x] 1.3 Implement OpenAI API, Claude, Gemini and OpenAI-compatible adapters. Recorded responses in `engine/keyed/tests.rs` exercise streaming arguments, replayed context, frame handling, truncation and usage. No live-key result is claimed.
 - [ ] 1.3a Complete speed tiers across engines. Codex changes reasoning effort and a single-model compatible endpoint hides the control (`crates/core/src/config.rs`); demonstrate distinct lighter/stronger model selection for Codex and a key-based engine.
 - [x] 1.4 Inspect outbound request shapes. `crates/core/tests/egress.rs` checks allowed network call sites; the router tests exclude partials/reflexes and `engine/keyed/tests.rs` checks no premature POST, allowed fields, exact frame bytes and provider retention documentation. These are source/recording checks, not packet captures of live providers.
-- [ ] 1.4a Verify filtering **after** consent for all shared content, retention disclosure before enabling each provider, and a continuously visible, fail-closed indicator. Settings already exposes the provider and sharing state; daemon and keyed-engine tests exercise consent withdrawal. These don't establish coverage throughout remote work.
+- [ ] 1.4a Verify filtering of all shared content, retention disclosure for each provider, and a continuously visible, fail-closed indicator. Settings says what goes to the chosen provider; daemon and keyed-engine tests exercise a provider change mid-task. These don't establish coverage throughout remote work.
 - [x] 1.5 Run the scripted 30-task English harness under Xvfb with a fake engine ([PR #43](https://github.com/marwanvx/highdive/pull/43)). `suite/tests.rs` also checks the English report rows. This validates the harness, not model success or speed.
 - [ ] 1.6 On the owner's machine, publish comparative results for eligible ChatGPT models and available key-based engines, flag missing keys, and select the default from those results. No such comparison is recorded; current config defaults to Faster.
 
@@ -44,7 +44,7 @@ A checked row is evidence for the test named, not a claim about every provider o
 
 ## 5. Spend
 
-- [x] 5.1 Account for priced usage and deny new paid rounds at the daily cap without disabling local reflexes. `spend/tests.rs` covers price calculation, rollover and settled usage shared between processes. This is admission against known charges, not a reservation for in-flight work.
+- [x] 5.1 Account for priced usage and deny new paid rounds at the daily cap without disabling local reflexes. `spend/tests.rs` covers price calculation, rollover and settled usage shared between processes. This is admission against known charges (an unknown model at the provider's highest known price, as an estimate), not a reservation for in-flight work.
 
 ## 5b. End-to-end routing
 

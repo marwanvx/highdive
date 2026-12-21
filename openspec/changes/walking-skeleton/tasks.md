@@ -13,7 +13,7 @@
 - [x] 2.2 Load validated TOML defaults, write a missing config, and name the invalid spend cap and range. See `crates/core/src/config.rs::{missing_file_writes_all_defaults,negative_cap_names_field_and_range}`.
 - [x] 2.3 Check Unix-socket peer credentials. `crates/core/src/control.rs::refuses_different_uid` tests the UID comparison; `crates/cli/tests/daemon.rs::same_user_can_query_status_after_stale_socket` exercises a same-user client. No second account is required by these fixtures.
 - [x] 2.4 Report passing and failing runtime checks. `crates/core/src/doctor.rs` checks config, runtime directory and daemon; `crates/cli/tests/daemon.rs::{doctor_passes_with_live_daemon,doctor_reports_all_failures}` checks the output. Whole-product dependency coverage stays open in 5.4.
-- [x] 2.5 Exercise default and explicitly enabled content diagnostics. `crates/core/tests/content.rs::request_content_requires_explicit_opt_in` checks the filesystem after a fixture request with screen, audio and transcript data. It is not a claim about arbitrary third-party retention.
+- [x] 2.5 Write no screen, audio or transcript content by default. The unused content diagnostics switch was removed; `crates/core/tests/egress.rs` covers the network boundary. It is not a claim about arbitrary third-party retention.
 
 ## 3. Thin end-to-end slice
 

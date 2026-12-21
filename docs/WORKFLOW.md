@@ -4,7 +4,7 @@ For an agent task, the model chooses which tools to request. Stop, pause and sup
 
 ## Start with a controlled task
 
-Run `./run` from the checkout. There is no public installer yet. Check the [desktop requirements and limits](COMPATIBILITY.md), including the Shell extension and display permissions on GNOME Wayland. The first launch opens Settings if consent is missing or the API spending cap is zero. No microphone starts automatically. Pick a provider you trust and enable Sharing only for that destination. Changing providers or endpoint addresses in the UI clears the previous approval to share. A Codex session uses the local signed-in app server. Key-based providers use the system secret service or an environment key. An OpenAI-compatible endpoint also needs a model ID and a base URL. Start with the [default approval policy](SAFETY.md). A compatible endpoint can run without a key but not without consent and a positive API cap.
+Run `./run` from the checkout. There is no public installer yet. Check the [desktop requirements and limits](COMPATIBILITY.md), including the Shell extension and display permissions on GNOME Wayland. The first launch opens Settings at Provider, with none chosen; it also opens when a paid API has a zero spending cap. No microphone starts automatically. Pick a provider you trust: choosing it is the permission to send it your requests and focused-window screenshots. A Codex session uses the local signed-in app server. Key-based providers use the system secret service or an environment key. An OpenAI-compatible endpoint also needs a model ID and a base URL. Start with the [default approval policy](SAFETY.md). A compatible endpoint on this computer can run without a key and is not capped.
 
 1. Open a disposable editor window. Make a request with a concrete target and end condition, such as “Type hello in this blank document and tell me whether the field contains hello. Leave the file unsaved.”
 2. The keyboard button opens an editor below the bar. Enter and the arrow send. Escape clears a draft. Changing focus hides the editor and keeps the draft. Click the mic once and wait for “Mic on” before speaking. This means the input stream started. In hands-free mode it stays on between requests until you click the mic again. Push to talk also requires holding your configured shortcut. If voice setup fails, check the terminal where you ran `./run`.
@@ -17,7 +17,7 @@ Run `./run` from the checkout. There is no public installer yet. Check the [desk
 | Stage | Runtime behavior | Implementation |
 |---|---|---|
 | Route | Local stop and pause bypass the provider. The daemon admits one foreground task plus one waiter. The bar reports a refused submission without clearing the active task. | [voice router](../crates/cli/src/router.rs), [daemon admission](../crates/core/src/control.rs) |
-| Prepare | Recheck the engine session, consent and spending rules. Discard old pointer, element, window and image state. | [session selection](../crates/agent/src/live.rs), [worker](../crates/agent/src/serve.rs), [tool state](../crates/agent/src/run.rs) |
+| Prepare | Recheck the engine session, the chosen provider and spending rules. Discard old pointer, element, window and image state. | [session selection](../crates/agent/src/live.rs), [worker](../crates/agent/src/serve.rs), [tool state](../crates/agent/src/run.rs) |
 | Observe | Codex attempts a focused frame at the start. API engines normally begin with the request and can ask for a screenshot, window inventory or element map. A compatible-provider initial-frame experiment is opt-in, not the default. | [Codex](../crates/agent/src/host.rs), [request loop](../crates/agent/src/agent.rs), [keyed engines](../crates/agent/src/engine/keyed.rs) |
 | Plan | The model can use a plan for multi-stage work. The optional plan tool has no desktop effect. | [instructions](../crates/agent/src/host.rs), [tool catalogue](../crates/agent/src/tools.rs), [bar](../crates/ui/Bar.qml) |
 | Execute | Assemble streamed arguments by call index. Reject duplicate IDs. Execute complete calls in order. A failure, terminal call or new window identity stops the batch. After the first screenshot of a window, send input in the next round. | [stream reader](../crates/agent/src/stream.rs), [executor gate](../crates/agent/src/run.rs) |
@@ -31,7 +31,7 @@ A modifying tool may already have acted before a later check fails. A timeout or
 | Symptom | Check |
 |---|---|
 | No bar | Run `./run` in the desktop session. Qt requires X11 or XWayland. Keep the two binaries together. |
-| No model response | Open Settings. Verify consent, provider login or key, model support and the API cap. Run `./run models` only if you intend to contact that destination. |
+| No model response | Open Settings. Verify the chosen provider, its login or key, model support and the API cap. Run `./run models` only if you intend to contact that destination. |
 | No screen | Focus an ordinary opaque window. On GNOME Wayland, check **Settings → Controls → Check GNOME extension** or run `./run doctor --gnome-bridge`; see setup below. A focus change, missing geometry or unsupported surface can invalidate the frame even on a working setup. |
 | Voice process exits | Try `./run listen` for terminal diagnostics. This starts real listening if the device and model are available. For typed requests, no voice model is needed. |
 | Unclear action order | Use `./run ask "Describe the focused window without changing anything"` with the daemon running. The terminal prints tool calls and results. These can contain private text. |
@@ -93,7 +93,7 @@ Run `./run timing` during or after a task from the checkout. If you use the deve
 | callback_received to call_validated | Codex tool receipt and local schema validation. A rejection can end this interval early. |
 | call_validated to dispatch_finished | Execution and any verification inside the tool. Automatic feedback can follow dispatch. |
 | capture_ok to png_ready | A protected view became available and was then encoded. On HTTP routes this can include waiting for the end of the batch and building the data URL. |
-| png_ready to response_flushed | On Codex this includes building the reply, checking readiness and sharing consent, and flushing the local pipe. |
+| png_ready to response_flushed | On Codex this includes building the reply, checking readiness and the chosen provider, and flushing the local pipe. |
 | response_flushed to first_inbound | Time until Highdive reads the next app-server message. It can be metadata. Look for the next callback_received to locate an actual tool request. Neither interval measures inference alone. |
 | prepare to send | Building provider input, including picture encoding if present |
 | send to first_data | HTTP setup, upload, network and provider processing up to the first nonempty event. This can include protocol metadata. |

@@ -91,6 +91,6 @@ code or installer suffixes classify program files. Known package and Steam run/i
 links are risky. Other handlers can have app-specific effects Highdive cannot infer.
 
 Clipboard helpers check advertised formats for sensitivity markers. Unmarked secrets cannot
-be identified reliably. An authorized read can send clipboard text to the requesting model. Keeping the clipboard out of bar status lines does not control the provider’s retention or any traces you choose to save. In Teach me mode, reads still follow the approval policy and writes are refused. Sharing consent and Stop are independent of the approval setting. Stop cannot undo an effect already dispatched.
+be identified reliably. An authorized read can send clipboard text to the requesting model. Keeping the clipboard out of bar status lines does not control the provider’s retention or any traces you choose to save. In Teach me mode, reads still follow the approval policy and writes are refused. The choice of provider and Stop are independent of the approval setting. Stop cannot undo an effect already dispatched.
 
 See the [effect classification](../crates/core/src/action.rs), [contextual input rules](../crates/core/src/risk.rs) and [tool-path tests](../crates/agent/src/run/tests.rs).

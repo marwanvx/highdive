@@ -52,7 +52,7 @@ Release builds SHALL run on x86-64 CPUs that support AVX but not AVX2.
 - **THEN** it starts and passes doctor without an illegal-instruction crash
 
 ### Requirement: No content logs by default
-The assistant SHALL NOT write screen images, audio or transcripts to disk unless the user turns on diagnostic logging.
+The assistant SHALL NOT write screen images, audio or transcripts to disk.
 
 #### Scenario: Default run
 - **WHEN** the assistant runs with default settings and handles a voice request
