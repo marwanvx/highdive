@@ -39,6 +39,10 @@ Use the pinned [Rust toolchain](rust-toolchain.toml). On the owner's workstation
 4. Verify the effect, not just the tool reply. For scroll, click, typing and capture changes, use disposable windows: Chrome and Electron on native Wayland and XWayland, Firefox, GTK4, Qt, a terminal and LibreOffice. Record actual read-back, desktop, backend and gaps. Treat Xvfb, a fake adapter, a real compositor and the full app/GPU matrix as different kinds of evidence.
 5. Keep geometry, overlays and typing on the correct backend: use the Shell extension for GNOME window geometry, [keymap.rs](crates/desktop/src/keymap.rs) for layout-aware text and shortcuts, and never send sensitive input through the clipboard. Mask overlays present when the frame was captured; a newly drawn target marker must not itself invalidate that frame. Test failure as well as success.
 
+## No special cases
+
+Highdive operates any app through the generic tools. Do not add task-, app- or dialog-specific behavior: no tool, state machine, executor branch or prompt line that helps one app, file type or dialog and not others. A change is judged by the multi-app suite pass rate, not by one app working. Safety checks stay at the level of the action (approvals, handback, focus and fresh-frame checks), never at the level of a kind of window.
+
 ## Planning and review
 
 Use the [OpenSpec guide](.agents/skills/openspec/SKILL.md) for plans; [Rust](.agents/skills/rust-best-practices/SKILL.md), [async Rust](.agents/skills/rust-async-patterns/SKILL.md), [Rust tests](.agents/skills/rust-testing/SKILL.md), [QML](.agents/skills/qt-qml/SKILL.md) and [QML review](.agents/skills/qt-qml-review/SKILL.md) cover their respective work.
