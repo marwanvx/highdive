@@ -4,6 +4,10 @@ Highdive runs from a source checkout. Linux support today is narrower than the b
 
 The tables below give the order of work and link to the actual checklists. A change can have working code while its acceptance tests or platform evidence are still open. Use `openspec list` for counts; consult each task for the evidence behind a checkmark. The proposals and delta specs are contracts, not a list of verified releases.
 
+## Direction
+
+Highdive is a general computer agent: it must operate any app through generic tools, with no task-, app- or dialog-specific code. Progress is the pass rate of a multi-app suite. See [general agent](changes/general-agent/tasks.md); it comes before further work below.
+
 ## Beta path
 
 | Order | Change | What must be established |
