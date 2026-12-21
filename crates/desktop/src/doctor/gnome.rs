@@ -59,12 +59,13 @@ impl Status {
                 "Run this check inside your active GNOME desktop session. If Highdive is enabled, try signing out and back in.",
             ),
             Self::Advertised(version) => {
-                return (
-                    true,
-                    format!(
-                        "INFO  Highdive GNOME bridge advertises compatible version {version}.\n      The active bridge and desktop permission are checked separately; no screen or input was opened."
-                    ),
+                let mut message = format!(
+                    "INFO  Highdive GNOME bridge advertises compatible version {version}.\n      The active bridge and desktop permission are checked separately; no screen or input was opened."
                 );
+                if *version < crate::capture::filter::gnome::AGENT_CURSOR_VERSION {
+                    message.push_str("\n      This bridge cannot hide the normal pointer, so the agent cursor is off. Sign out and back in to load the included extension.");
+                }
+                return (true, message);
             }
         };
         let mut message = format!("{label}  {title}");
@@ -212,5 +213,9 @@ mod tests {
         assert!(detail.contains("checked separately"));
         assert!(detail.contains("no screen or input was opened"));
         assert!(!detail.contains("PASS"));
+        assert!(detail.contains("agent cursor is off"));
+        let current = crate::capture::filter::gnome::AGENT_CURSOR_VERSION;
+        let (_, detail) = version_status(Some(current)).report();
+        assert!(!detail.contains("agent cursor is off"));
     }
 }

@@ -26,6 +26,12 @@ pub struct ToolResult {
     pub image: Option<Image>,
 }
 
+/// Added only by the adapter that actually sends the pixels, so it never outlives them.
+#[cfg(target_os = "linux")]
+pub(crate) fn image_caption(width: u32, height: u32) -> String {
+    format!("Image attached ({width}x{height}).")
+}
+
 impl ToolResult {
     pub fn failed(id: &str, text: String) -> Self {
         Self {
@@ -34,13 +40,6 @@ impl ToolResult {
             text,
             image: None,
         }
-    }
-
-    pub fn skipped(id: &str) -> Self {
-        Self::failed(
-            id,
-            "skipped: an earlier call in this turn failed or ended the task".into(),
-        )
     }
 }
 

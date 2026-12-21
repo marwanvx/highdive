@@ -333,7 +333,12 @@ fn text_prepared_before_a_window_switch_never_goes_to_the_new_app() {
     ]);
     let results = drive(&mut engine, &mut t).unwrap();
     assert!(results[0].ok);
-    assert!(!results[1].ok && results[1].text.contains("changing windows"));
+    assert!(
+        !results[1].ok
+            && results[1]
+                .text
+                .contains("switch_window changed the window first")
+    );
     assert!(events(&s).is_empty());
 }
 

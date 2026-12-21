@@ -1909,7 +1909,21 @@ fn open_trace_distinguishes_unresolved_target_from_unconfirmed_focus() {
         rx.try_iter().collect::<Vec<_>>(),
         [Phase::Capture, Phase::CaptureFocusBlocked]
     );
+    // The first premature success is a correction; the second ends the task.
+    let first = run(&mut t, "done", r#"{"summary":"private","success":true}"#);
+    assert!(
+        !first.ok
+            && first
+                .text
+                .starts_with("Not finished: target focus unconfirmed")
+    );
+    assert!(!t.has_ended());
+    assert_eq!(rx.try_iter().collect::<Vec<_>>(), [Phase::SuccessBlocked]);
     assert!(!run(&mut t, "done", r#"{"summary":"private","success":true}"#).ok);
+    assert!(matches!(
+        t.take_end(),
+        Some(End::Done { success: false, .. })
+    ));
     assert_eq!(
         rx.try_iter().collect::<Vec<_>>(),
         [Phase::SuccessBlocked, Phase::FocusUnconfirmed]
@@ -2298,80 +2312,70 @@ mod covered {
     }
 }
 
-async fn save_from_editor(owner: u64) -> (Tools<Fake>, Shared, ToolResult) {
+/// Our own input in window 1 made window 2 appear and take focus.
+async fn opens_a_window() -> (Tools<Fake>, Shared) {
     let (mut t, s) = tools(true);
     t.handoff = Some(FocusHandoff::Confirmed(1));
     assert!(run_async(&mut t, "screenshot", "{}").await.ok);
-    *s.chooser.lock().unwrap() = Some((owner, 2));
     *s.focus_after_key.lock().unwrap() = Some(2);
-    let save = run_async(&mut t, "press_keys", r#"{"keys":["ctrl","s"]}"#).await;
-    (t, s, save)
+    assert!(
+        run_async(&mut t, "press_keys", r#"{"keys":["ctrl","s"]}"#)
+            .await
+            .ok
+    );
+    (t, s)
 }
 
 #[tokio::test(start_paused = true)]
-async fn chooser_requires_fresh_frames_on_both_sides_of_save() {
-    let (mut t, s, save) = save_from_editor(1).await;
-    assert!(save.ok);
-    let name = r#"{"text":"new.txt"}"#;
-    assert!(!run_async(&mut t, "type_text", name).await.ok);
+async fn a_window_opened_by_our_input_needs_a_fresh_frame_and_so_does_the_one_we_return_to() {
+    let (mut t, s) = opens_a_window().await;
+    let text = r#"{"text":"new.txt"}"#;
+    assert!(!run_async(&mut t, "type_text", text).await.ok);
+    assert!(events(&s).len() == 1);
     assert!(run_async(&mut t, "screenshot", "{}").await.ok);
-    assert!(run_async(&mut t, "type_text", name).await.ok);
+    assert_eq!(t.expected_focus(), Ok(Some(2)));
+    assert!(run_async(&mut t, "type_text", text).await.ok);
     *s.focus_after_key.lock().unwrap() = Some(1);
     assert!(
         run_async(&mut t, "press_keys", r#"{"keys":["enter"]}"#)
             .await
             .ok
     );
-    assert!(!run_async(&mut t, "type_text", name).await.ok);
+    events(&s);
+    assert!(!run_async(&mut t, "type_text", text).await.ok);
+    assert!(events(&s).is_empty());
     assert!(run_async(&mut t, "screenshot", "{}").await.ok);
     assert_eq!(t.expected_focus(), Ok(Some(1)));
+    assert!(run_async(&mut t, "type_text", text).await.ok);
 }
 
 #[tokio::test(start_paused = true)]
-async fn unrelated_chooser_or_lost_request_never_receives_text() {
-    for owner in [1, 3] {
-        let (mut t, s, save) = save_from_editor(owner).await;
-        assert_eq!(save.ok, owner == 1);
-        assert_eq!(run_async(&mut t, "screenshot", "{}").await.ok, owner == 1);
-        *s.chooser.lock().unwrap() = None;
-        assert!(
-            !run_async(&mut t, "type_text", r#"{"text":"private"}"#)
-                .await
-                .ok
-        );
-        assert_eq!(events(&s).len(), 1);
-    }
+async fn a_window_that_takes_focus_without_our_input_is_never_adopted() {
+    let (mut t, s) = tools(true);
+    t.handoff = Some(FocusHandoff::Confirmed(1));
+    assert!(run_async(&mut t, "screenshot", "{}").await.ok);
+    *s.context.lock().unwrap() = Context::focused(2);
+    let text = r#"{"text":"private"}"#;
+    assert!(!run_async(&mut t, "type_text", text).await.ok);
+    assert!(!run_async(&mut t, "screenshot", "{}").await.ok);
+    assert!(events(&s).is_empty());
+    assert!(t.expected_focus().is_err());
+    // Input long ago does not make a later focus change its result.
+    let (mut t, s) = tools(true);
+    t.handoff = Some(FocusHandoff::Confirmed(1));
+    assert!(run_async(&mut t, "screenshot", "{}").await.ok);
+    assert!(run_async(&mut t, "type_text", r#"{"text":"a"}"#).await.ok);
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    *s.context.lock().unwrap() = Context::focused(2);
+    assert!(!run_async(&mut t, "screenshot", "{}").await.ok);
+    assert!(t.expected_focus().is_err());
 }
 
 #[tokio::test(start_paused = true)]
-async fn existing_file_replace_prompt_cannot_receive_a_second_enter() {
-    let (mut t, s, save) = save_from_editor(1).await;
-    assert!(save.ok);
+async fn focus_moving_to_an_unrelated_window_after_adoption_blocks_input() {
+    let (mut t, s) = opens_a_window().await;
     assert!(run_async(&mut t, "screenshot", "{}").await.ok);
-    assert!(
-        run_async(&mut t, "type_text", r#"{"text":"existing.txt"}"#)
-            .await
-            .ok
-    );
-    events(&s);
-    // A replacement prompt can live inside the very same native window.
-    let enter = r#"{"keys":["enter"]}"#;
-    assert!(!run_async(&mut t, "press_keys", enter).await.ok);
-    assert!(run_async(&mut t, "screenshot", "{}").await.ok);
-    assert!(!run_async(&mut t, "press_keys", enter).await.ok);
-    assert!(
-        !run_async(&mut t, "press_keys", r#"{"keys":["alt","s"]}"#)
-            .await
-            .ok
-    );
-    assert_eq!(events(&s), vec![InputEvent::Chord(vec![28])]);
-}
-
-#[tokio::test(start_paused = true)]
-async fn lost_chooser_focus_blocks_submission_even_with_a_live_request() {
-    let (mut t, s, save) = save_from_editor(1).await;
-    assert!(save.ok);
-    assert!(run_async(&mut t, "screenshot", "{}").await.ok);
+    // Neither the new window nor the one behind it: no frame, no input.
     *s.context.lock().unwrap() = Context::focused(3);
     assert!(
         !run_async(&mut t, "press_keys", r#"{"keys":["enter"]}"#)
@@ -2380,32 +2384,6 @@ async fn lost_chooser_focus_blocks_submission_even_with_a_live_request() {
     );
     assert_eq!(events(&s).len(), 1);
     assert!(t.expected_focus().is_err());
-}
-
-#[tokio::test(start_paused = true)]
-async fn chooser_navigation_needs_current_directory_readback() {
-    let (mut t, s, save) = save_from_editor(1).await;
-    assert!(save.ok);
-    assert!(run_async(&mut t, "screenshot", "{}").await.ok);
-    assert!(
-        run_async(&mut t, "press_keys", r#"{"keys":["ctrl","l"]}"#)
-            .await
-            .ok
-    );
-    *s.field.lock().unwrap() = Some(String::new());
-    assert!(
-        run_async(&mut t, "type_text", r#"{"text":"/tmp/"}"#)
-            .await
-            .ok
-    );
-    *s.field.lock().unwrap() = Some("existing.txt".into());
-    events(&s);
-    assert!(
-        !run_async(&mut t, "press_keys", r#"{"keys":["enter"]}"#)
-            .await
-            .ok
-    );
-    assert!(events(&s).is_empty());
 }
 
 #[test]
@@ -2781,6 +2759,14 @@ async fn missing_app_needs_a_verified_alternative_and_never_excuses_a_failed_act
             .ok
         );
         assert!(t.unresolved().is_some());
+        // A verified launch the capability search did not offer is not an alternative.
+        *s.appears.lock().unwrap() = Some(win(8, "org.gnome.Calculator", "unrelated"));
+        assert!(
+            run_async(&mut t, "open_app", r#"{"name":"calculator"}"#)
+                .await
+                .ok
+        );
+        assert!(t.unresolved().is_some());
         *s.appears.lock().unwrap() = Some(win(9, "org.gnome.TextEditor", "untitled"));
         assert!(
             run_async(&mut t, "open_app", r#"{"name":"org.gnome.TextEditor"}"#)
@@ -2788,7 +2774,7 @@ async fn missing_app_needs_a_verified_alternative_and_never_excuses_a_failed_act
                 .ok
         );
         assert_eq!(t.unresolved().is_some(), failed_click);
-        assert_eq!(opened(&s).len(), 1);
+        assert_eq!(opened(&s).len(), 2);
     }
 }
 
@@ -2807,145 +2793,6 @@ async fn delayed_click_feedback_requires_the_same_window_and_a_change() {
         assert_eq!(t.unresolved().is_none(), expected);
         assert_eq!(*s.click_windows.lock().unwrap(), [Some(1)]);
     }
-}
-
-#[tokio::test]
-async fn document_creation_respects_approval_stop_and_existing_entries() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("notes.txt");
-    let (mut denied, s) = tools(false);
-    assert!(
-        denied
-            .create_document(path.clone(), "test".into())
-            .await
-            .is_err()
-    );
-    assert_eq!(*s.approvals.lock().unwrap(), 1);
-    let (mut t, _) = tools(true);
-    t.set_teach_me(true);
-    assert!(
-        t.create_document(path.clone(), "test".into())
-            .await
-            .is_err()
-    );
-    t.set_teach_me(false);
-    assert!(!path.exists());
-    let content = "المحطة\nCafé\n";
-    t.create_document(path.clone(), content.into())
-        .await
-        .unwrap();
-    let incomplete = r#"{"success":false,"summary":"The translation was unavailable."}"#;
-    run_async(&mut t, "done", incomplete).await;
-    assert!(matches!(t.take_end(), Some(End::Partial(s)) if s.contains("translation")));
-    t.begin_request(10);
-    run_async(&mut t, "done", incomplete).await;
-    assert!(matches!(
-        t.take_end(),
-        Some(End::Done { success: false, .. })
-    ));
-    t.begin_request(10);
-    let link = dir.path().join("alias.txt");
-    std::os::unix::fs::symlink(&path, &link).unwrap();
-    for target in [path.clone(), link.clone()] {
-        assert!(
-            t.create_document(target, "replacement".into())
-                .await
-                .is_err()
-        );
-    }
-    assert!(link.is_symlink());
-    assert_eq!(std::fs::read_to_string(path).unwrap(), content);
-    t.supervisor().stop();
-    assert!(
-        t.create_document(dir.path().join("stop.txt"), "stop".into())
-            .await
-            .is_err()
-    );
-    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
-}
-
-#[tokio::test]
-#[ignore = "requires xdg-user-dirs, Python GI/Cairo, Pango and Poppler"]
-async fn document_pdf_round_trip() {
-    // Keep XDG overrides local to this test, even under a parallel test runner.
-    let Ok(root) = std::env::var("HIGHDIVE_PDF_FIXTURE") else {
-        let dir = tempfile::tempdir().unwrap();
-        let downloads = dir.path().join("exports");
-        std::fs::create_dir(&downloads).unwrap();
-        std::fs::write(
-            dir.path().join("user-dirs.dirs"),
-            format!("XDG_DOWNLOAD_DIR=\"{}\"\n", downloads.display()),
-        )
-        .unwrap();
-        let result = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--ignored",
-                "--exact",
-                "run::tests::document_pdf_round_trip",
-            ])
-            .env("XDG_CONFIG_HOME", dir.path())
-            .env("HIGHDIVE_PDF_FIXTURE", dir.path())
-            .status()
-            .unwrap();
-        assert!(result.success());
-        assert!(downloads.join("Inventory.pdf").is_file());
-        return;
-    };
-    let dir = PathBuf::from(root).join("exports");
-    let path = dir.join("Inventory.pdf");
-    assert_eq!(
-        crate::document::destination(crate::tools::DocumentFolder::Downloads, "Inventory.pdf")
-            .await
-            .unwrap(),
-        path
-    );
-    let (mut t, _) = tools(true);
-    assert!(
-        !run_async(&mut t, "open_app", r#"{"name":"unavailable"}"#)
-            .await
-            .ok
-    );
-    let args = |body: &str| {
-        serde_json::json!({"folder":"downloads","filename":"Inventory.pdf","content":body})
-            .to_string()
-    };
-    assert!(
-        !run_async(
-            &mut t,
-            "create_document",
-            &args("| uneven | table |\n| row |")
-        )
-        .await
-        .ok
-    );
-    assert!(!path.exists());
-    let mut body =
-        String::from("# Café inventory\n## Materials\n| Part | Quantity |\n| --- | --- |\n");
-    for i in 1..=90 {
-        body.push_str(&format!("| Item-{i:03} | {i} |\n"));
-    }
-    let result = run_async(&mut t, "create_document", &args(&body)).await;
-    assert!(result.ok, "{}", result.text);
-    assert!(t.unresolved().is_none());
-    let before = std::fs::read(&path).unwrap();
-    let output = std::process::Command::new("pdftotext")
-        .arg("-layout")
-        .arg(&path)
-        .arg("-")
-        .output()
-        .unwrap();
-    assert!(output.status.success());
-    let text = String::from_utf8(output.stdout).unwrap();
-    assert!(text.contains("Café inventory") && text.matches("Quantity").count() >= 3);
-    for i in 1..=90 {
-        assert_eq!(text.matches(&format!("Item-{i:03}")).count(), 1);
-    }
-    assert!(
-        !run_async(&mut t, "create_document", &args("replacement"))
-            .await
-            .ok
-    );
-    assert_eq!(std::fs::read(path).unwrap(), before);
 }
 
 #[test]
@@ -2982,4 +2829,51 @@ async fn unique_existing_handler_does_not_consume_the_launch_timeout() {
     assert!(start.elapsed() < Duration::from_secs(1));
     assert!(controls(&s).is_empty());
     assert_eq!(opened(&s).len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_request_that_acted_without_finishing_leaves_a_note_for_the_next() {
+    let (mut t, _) = tools(true);
+    assert!(t.begin_request(10).is_none());
+    t.frame().await.unwrap();
+    assert!(
+        run_async(&mut t, "click", r#"{"at":{"x":100,"y":60}}"#)
+            .await
+            .ok
+    );
+    let note = t
+        .begin_request(10)
+        .expect("unfinished actions are reported");
+    assert!(note.contains("may have taken effect") && note.contains("Verify before repeating"));
+    assert!(t.begin_request(10).is_none(), "the note is given once");
+    t.frame().await.unwrap();
+    assert!(
+        run_async(&mut t, "click", r#"{"at":{"x":100,"y":60}}"#)
+            .await
+            .ok
+    );
+    assert!(
+        run_async(&mut t, "done", r#"{"summary":"clicked","success":true}"#)
+            .await
+            .ok
+    );
+    assert!(t.take_end().is_some());
+    assert!(
+        t.begin_request(10).is_none(),
+        "a finished request needs no note"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_unchanged_screenshot_is_resent_and_marked_when_old_pixels_are_gone() {
+    let (mut t, _) = tools(true);
+    let first = run_async(&mut t, "screenshot", "{}").await;
+    assert!(first.ok && first.image.is_some());
+    let again = run_async(&mut t, "screenshot", "{}").await;
+    assert!(again.ok && again.image.is_some(), "{}", again.text);
+    assert!(
+        again.text.contains("unchanged since the last one"),
+        "{}",
+        again.text
+    );
 }

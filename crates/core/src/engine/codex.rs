@@ -48,9 +48,10 @@ fn sees(m: &Value) -> bool {
             .is_none_or(|a| a.iter().any(|i| i == "image"))
 }
 
-/// Codex features that run commands, edit files, reach MCP servers or browse.
+/// Codex features that run commands, read files, reach MCP servers or browse.
 const DISABLED_FEATURES: &[&str] = &[
     "shell_tool",
+    "view_image",
     "unified_exec",
     "apps",
     "plugins",
@@ -393,6 +394,10 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Codex<R, W> {
         mut config: Value,
     ) -> Result<Value, EngineError> {
         config["web_search"] = json!("disabled");
+        // Codex would tell the model its sandbox is read-only, which it reads as a limit on
+        // Highdive's tools. The sandbox stays on; only the model-visible text is dropped.
+        config["include_permissions_instructions"] = json!(false);
+        config["include_environment_context"] = json!(false);
         let dynamic: Vec<Value> = tools
             .iter()
             .map(|t| json!({"type": "function", "name": t.name, "description": t.description, "inputSchema": t.input_schema}))

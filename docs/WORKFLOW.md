@@ -53,13 +53,11 @@ The extension check reads only local GNOME status. A compatible advertised versi
 
 ## Checking required applications
 
-By default, `find_app` checks one exact desktop name or ID privately. With `by_capability`, it returns up to eight desktop IDs matching a role, category or MIME type. A match means the desktop entry advertises that capability. Launch and focus need separate verification. When the request permits a different app or tool, a verified launch or document creation can resolve a missing app. Other failed actions remain outstanding.
-
-Highdive can create a new PDF, plain text or Markdown document in Downloads or Documents with `create_document`. The user’s sharing and approval settings apply. The model supplies a simple filename and the content. The local renderer supports headings, lists and pipe tables up to six columns. It measures the first paragraph or table header and row with preceding headings, repeats table headers and splits long paragraphs at shaped lines. Highdive checks the staged bytes, checks PDF text extraction and refuses to replace existing entries. Visual inspection requires opening the result. The Codex engine's filesystem restrictions remain in effect.
+By default, `find_app` checks one exact desktop name or ID privately. With `by_capability`, it returns up to eight desktop IDs matching a role, category or MIME type. A match means the desktop entry advertises that capability. Launch and focus need separate verification. When the request permits a different app or tool, a verified launch can resolve a missing app. Other failed actions remain outstanding.
 
 The agent reuses the latest view for metadata reads. A changing screen interrupts queued pointer actions. After a click times out, only the immediate follow-up frame from the same window and dimensions can confirm a delayed redraw. A redraw alone cannot prove that a file was saved.
 
-A successful file write verifies publication only. The model still needs evidence for the requested content. For a partial result it submits `done` with `success=false`, a summary of completed work and `remaining` describing the gap. A failure after a verified file publication also reports partial completion. Partial results retain a false success flag. A failure without a verified file or a declared partial result stays unsuccessful.
+For a partial result it submits `done` with `success=false`, a summary of completed work and `remaining` describing the gap. Partial results retain a false success flag. A failure without a declared partial result stays unsuccessful.
 
 Use `elements` with an optional `query` to narrow accessible names. Use `read_text` with `ocr=true` to inspect visible text in a region when accessibility provides only a short label. Password refusal still takes precedence. Check another permitted source when a requested fact is missing. A fresh Codex screenshot identical to the last full view of the same window reports `frame_unchanged` and omits the duplicate attachment.
 

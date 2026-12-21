@@ -1,6 +1,6 @@
 use super::*;
 
-const SAMPLES: [(&str, &str); 29] = [
+const SAMPLES: [(&str, &str); 28] = [
     ("plan", r#"{"steps":["Find","Save"],"current":1}"#),
     ("screenshot", "{}"),
     ("zoom", r#"{"region":{"x":0,"y":0,"w":100,"h":50}}"#),
@@ -14,10 +14,6 @@ const SAMPLES: [(&str, &str); 29] = [
     ("find_app", r#"{"name":"LibreOffice Writer"}"#),
     ("open_app", r#"{"name":"firefox"}"#),
     ("open_url", r#"{"url":"https://example.com"}"#),
-    (
-        "create_document",
-        r#"{"folder":"documents","filename":"Agenda.pdf","content":"Meeting"}"#,
-    ),
     ("open_file", r#"{"path":"/tmp/a.txt"}"#),
     ("open_folder", r#"{"path":"/tmp"}"#),
     ("list_windows", "{}"),
@@ -176,12 +172,14 @@ fn catalogue_scheduling_is_explicit() {
                     | "done"
                     | "ask_user"
                     | "find_app"
-                    | "create_document"
                     | "read_text"
                     | "elements"
                     | "wait_for_change"
                     | "clipboard_read"
                     | "list_windows"
+                    | "clipboard_write"
+                    | "volume"
+                    | "set_subtitle_style"
             ),
             "{name}"
         );
@@ -200,36 +198,6 @@ fn catalogue_scheduling_is_explicit() {
         );
     }
     assert!(parse("switch_window", r#"{"app":"  "}"#).is_err());
-}
-
-#[test]
-fn document_arguments_are_bounded_and_private() {
-    let parse_doc = |filename: &str, content: &str| {
-        parse(
-            "create_document",
-            &serde_json::json!({
-                "folder":"documents", "filename":filename,"content":content
-            })
-            .to_string(),
-        )
-    };
-    for name in [
-        "/tmp/a.pdf",
-        "../a.pdf",
-        ".hidden.pdf",
-        "a\\b.md",
-        "a.pdf.desktop",
-        "-a.pdf",
-        "a\u{202e}txt.pdf",
-        "a\n.txt",
-    ] {
-        assert!(parse_doc(name, "text").is_err());
-    }
-    for body in ["   ", "a\0b", &"x".repeat(MAX_DOCUMENT + 1)] {
-        assert!(parse_doc("Agenda.md", body).is_err());
-    }
-    let call = parse_doc("Réunion.pdf", "private text").unwrap();
-    assert_eq!(describe(&call), "create_document");
 }
 
 #[test]

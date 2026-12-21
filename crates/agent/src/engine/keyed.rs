@@ -196,6 +196,8 @@ pub(crate) struct Res {
     pub ok: bool,
     pub text: String,
     pub image: Option<String>,
+    /// Drop the transient caption together with its pixels on the next round.
+    receipt_len: usize,
 }
 
 pub(crate) struct Model {
@@ -264,6 +266,11 @@ pub(crate) trait Wire: Send {
         Ok(())
     }
 
+    /// Whether the next request carries an initial picture.
+    fn has_view(&self) -> bool {
+        false
+    }
+
     /// Compare a fresh setting-service lookup without copying the held key into the session.
     fn matches_key(&self, key: Option<&Key>) -> bool;
     /// Forget what the last round left behind.
@@ -311,7 +318,10 @@ impl State {
         // A new request may be for a different window. Never replay a previous picture.
         for old in &mut self.history {
             if let Msg::Results(rs) = old {
-                rs.iter_mut().for_each(|r| r.image = None);
+                for r in rs {
+                    r.image = None;
+                    r.text.truncate(r.receipt_len);
+                }
             }
         }
         match input {
@@ -336,6 +346,14 @@ impl State {
                         self.history.push(Msg::Results(answers));
                     }
                 }
+                // Anchored to this request, so it stays true in later rounds.
+                let text = if self.wire.has_view() {
+                    text
+                } else {
+                    format!(
+                        "{text}\n[Desktop capture: none attached. Use screenshot or elements to observe.]"
+                    )
+                };
                 self.history.push(Msg::User(text));
             }
             Input::Results(mut results) => {
@@ -367,12 +385,22 @@ impl State {
 }
 
 fn res(r: ToolResult) -> io::Result<Res> {
-    let image = r.image.map(|image| image.png_url()).transpose()?;
+    let mut text = r.text;
+    let receipt_len = text.len();
+    let image = if let Some(image) = r.image {
+        let url = image.png_url()?;
+        text.push(' ');
+        text.push_str(&crate::engine::image_caption(image.width, image.height));
+        Some(url)
+    } else {
+        None
+    };
     Ok(Res {
         id: r.id,
         ok: r.ok,
-        text: r.text,
+        text,
         image,
+        receipt_len,
     })
 }
 
@@ -484,14 +512,6 @@ impl Keyed {
         let initial_view = provider == Provider::Compatible
             && compat::nvidia_qwen(&model, consent.base_url.as_deref().unwrap_or_default())
             && std::env::var("HIGHDIVE_NVIDIA_QWEN4_INITIAL_FRAME").as_deref() == Ok("1");
-        let instructions = if initial_view {
-            format!("{instructions} Use the current image only if attached.")
-        } else {
-            format!(
-                "{instructions} There is no initial image. Use screenshot or elements when a desktop observation is needed."
-            )
-        };
-        let instructions = instructions.as_str();
         let wire: Box<dyn Wire> = match provider {
             Provider::OpenAi => Box::new(openai::Responses::new(
                 &model,

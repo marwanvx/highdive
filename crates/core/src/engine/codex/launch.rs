@@ -218,7 +218,7 @@ mod tests {
         );
         let args = app_server_args(&mcp_off_args(listing).unwrap());
         assert_eq!(&args[..2], ["app-server", "--stdio"]);
-        for feature in ["shell_tool", "plugins", "apps"] {
+        for feature in ["shell_tool", "view_image", "plugins", "apps"] {
             assert!(
                 args.windows(2).any(|w| w == ["--disable", feature]),
                 "{feature}"
