@@ -18,8 +18,9 @@ const UUID: &str = "highdive@marwanvx.github.io";
 const BRIDGE_BUDGET: Duration = Duration::from_millis(750);
 /// The bundled bridge ABI, not the extension catalog version or GNOME Shell release.
 pub const MIN_BRIDGE_VERSION: u32 = 4;
-/// The first bridge that draws the agent cursor and hides the native pointer.
-pub const AGENT_CURSOR_VERSION: u32 = 6;
+/// The first bridge that puts the owner's pointer back after the agent used it and reports the
+/// owner's own motion during that time. Bridge 6 hid the native pointer instead; it is never used.
+pub const POINTER_RESTORE_VERSION: u32 = 7;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BridgeError {
@@ -250,8 +251,9 @@ impl Shell {
         self.checked_version().await.map(drop)
     }
 
-    pub fn has_agent_cursor(&self) -> bool {
-        self.2 >= AGENT_CURSOR_VERSION
+    /// Whether the bridge can restore the owner's pointer and report physical takeover.
+    pub fn restores_pointer(&self) -> bool {
+        self.2 >= POINTER_RESTORE_VERSION
     }
 
     async fn checked_version(&self) -> Result<u32, BridgeError> {
@@ -430,6 +432,25 @@ impl Shell {
         sent.await.map(drop).map_err(overlay_error)
     }
 
+    /// The agent's input moves the one seat pointer to (x, y). The first call of a use notes where
+    /// the owner's pointer was, and from then on the owner's own motion is a takeover. Needs bridge 7.
+    pub async fn pointer_at(&self, x: i32, y: i32) -> io::Result<()> {
+        let body = (x, y);
+        let sent = self
+            .0
+            .call_method(Some(SHELL), PATH, Some(IFACE), "PointerAt", &body);
+        sent.await.map(drop).map_err(overlay_error)
+    }
+
+    /// The agent is done with the pointer: put it back where the owner left it, when it is still
+    /// where the agent left it, and stop watching for takeover.
+    pub async fn release_pointer(&self) -> io::Result<()> {
+        let sent = self
+            .0
+            .call_method(Some(SHELL), PATH, Some(IFACE), "PointerRelease", &());
+        sent.await.map(drop).map_err(overlay_error)
+    }
+
     pub async fn pointer_position(&self) -> io::Result<(f64, f64)> {
         let reply = self.call("PointerPosition", None).await?;
         let (x, y): (i32, i32) = reply.body().deserialize().map_err(io::Error::other)?;
@@ -560,7 +581,7 @@ fn scene(
     if overview {
         return Err(denied("overview"));
     }
-    // On older Shell bridges CUACursor is the bar's input-transparent
+    // On older Shell bridges the agent's pointer image is the bar's input-transparent
     // XWayland window. Mask it like a Shell drawing, never like a popup
     // that would invalidate the very point we just moved to.
     let mut occluders = Vec::new();
@@ -937,6 +958,14 @@ mod tests {
             self.0.lock().unwrap().push("clear".into());
         }
 
+        fn pointer_at(&self, x: i32, y: i32) {
+            self.0.lock().unwrap().push(format!("at {x} {y}"));
+        }
+
+        fn pointer_release(&self) {
+            self.0.lock().unwrap().push("release".into());
+        }
+
         fn overlays(&self) -> Vec<Box4> {
             vec![(5, 6, 7, 8)]
         }
@@ -961,11 +990,15 @@ mod tests {
         };
         shell.annotate(&[shape], 8).await.unwrap();
         shell.clear_annotations().await.unwrap();
+        shell.pointer_at(30, 40).await.unwrap();
+        shell.release_pointer().await.unwrap();
         assert_eq!(
             *calls.lock().unwrap(),
             [
                 r#"8000 [{"kind":"text","x":1,"y":2,"text":"Click here"}]"#,
-                "clear"
+                "clear",
+                "at 30 40",
+                "release"
             ]
         );
         assert_eq!(shell.overlays().await.unwrap(), [rect((5, 6, 7, 8))]);
@@ -978,53 +1011,38 @@ mod tests {
         let err = shell.clear_annotations().await.unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::Unsupported);
         assert!(err.to_string().contains("log out and in"), "{err}");
+        // Below bridge 7 the pointer is not tracked, and nothing may call for it.
+        assert!(!shell.restores_pointer());
+        let err = shell.pointer_at(1, 2).await.unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::Unsupported);
     }
 
     /// A Shell that refuses the drawing (Shell 50 refused the chrome options we passed) leaves
     /// actors nothing takes down: three markers in a row must be one, and gone after a second.
     #[tokio::test]
     #[ignore = "requires a nested GNOME Shell with the extension"]
-    async fn nested_shell_draws_replaces_and_clears() {
+    async fn nested_shell_draws_replaces_clears_and_restores_the_pointer() {
         use highdive_core::overlay::Shape;
         let shell = Shell::connect_ready().await.unwrap();
-        assert!(shell.has_agent_cursor());
+        assert!(shell.restores_pointer());
         let original = shell.pointer_position().await.unwrap();
         assert!(original.0 >= 0. && original.1 >= 0.);
-        for x in [80, 100, 110, 125] {
-            shell
-                .annotate(
-                    &[Shape::Pointer {
-                        x,
-                        y: 120,
-                        pressed: x == 125,
-                    }],
-                    2,
-                )
-                .await
-                .unwrap();
-            assert_eq!(
-                shell.overlays().await.unwrap(),
-                [Rect {
-                    x: x - 5,
-                    y: 115,
-                    width: 28,
-                    height: 28
-                }]
-            );
-        }
-        shell.clear_annotations().await.unwrap();
+        // A pointer use draws nothing, and releasing it puts the owner's pointer back.
+        shell.pointer_at(80, 120).await.unwrap();
         assert!(shell.overlays().await.unwrap().is_empty());
+        shell.release_pointer().await.unwrap();
         tokio::time::sleep(Duration::from_millis(100)).await;
         assert_eq!(shell.pointer_position().await.unwrap(), original);
         let marker = |x| {
             [
-                Shape::Pointer {
+                Shape::Circle {
                     x,
                     y: 200,
-                    pressed: false,
+                    w: 40,
+                    h: 20,
                 },
                 Shape::Text {
-                    x: x + 28,
+                    x: x + 48,
                     y: 214,
                     text: "Click Send".into(),
                 },

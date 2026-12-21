@@ -1,7 +1,11 @@
 use super::*;
 use crate::{fake::*, tools::parse};
 use highdive_core::action::{Button, Control, Open, Text};
-use highdive_desktop::{capture::filter::Rect, elements::Element, windows::Window};
+use highdive_desktop::{
+    capture::filter::Rect,
+    elements::{Element, Operability},
+    windows::Window,
+};
 
 fn run(tools: &mut Tools<Fake>, name: &str, args: &str) -> ToolResult {
     let call = parse(name, args).unwrap();
@@ -644,6 +648,7 @@ fn button(name: &str, x: i32) -> Element {
             width: 40,
             height: 20,
         },
+        handle: None,
     }
 }
 
@@ -771,7 +776,24 @@ fn named(role: &'static str, name: &str, x: i32) -> Element {
             width: 40,
             height: 20,
         },
+        handle: None,
     }
+}
+
+/// An element the fake desktop can operate through accessibility, the same object as its focused field.
+fn reachable(role: &'static str, name: &str, x: i32) -> Element {
+    Element {
+        handle: Some(highdive_desktop::elements::Handle::new(":1.1", "/field")),
+        ..named(role, name, x)
+    }
+}
+
+fn operable(s: &Shared, activate: bool, edit: bool) {
+    *s.operable.lock().unwrap() = Operability { activate, edit };
+}
+
+fn operated(s: &Shared) -> Vec<InputEvent> {
+    std::mem::take(&mut *s.operated.lock().unwrap())
 }
 
 #[test]
@@ -1504,58 +1526,350 @@ fn a_drawing_whose_call_failed_is_still_taken_down_by_the_next_action() {
 }
 
 #[test]
-fn a_failed_cursor_stops_input_and_is_cleared_immediately() {
-    let (t, s) = tools(true);
-    let mut t = t.with_marker();
-    offer(&s, vec![button("Save", 100)]);
-    run(&mut t, "elements", "");
-    *s.draw_fails.lock().unwrap() = true;
-    assert!(!run(&mut t, "click", r#"{"element":"1"}"#).ok);
-    assert!(events(&s).is_empty());
-    assert_eq!(drawn(&s), None);
-}
-
-#[test]
-fn pointer_marker_shows_only_the_icon_without_a_target_name() {
+fn only_an_accessibility_action_is_marked_and_the_marker_is_a_ring_not_a_pointer() {
     use highdive_core::overlay::Shape;
     let (t, s) = tools(true);
     let mut t = t.with_marker();
-    offer(&s, vec![button("   ", 100)]);
+    offer(&s, vec![reachable("button", "   ", 100)]);
     run(&mut t, "screenshot", "{}");
     run(&mut t, "elements", "");
-    for args in [r#"{"element":"1"}"#, r#"{"at":{"x":100,"y":60}}"#] {
-        assert!(run(&mut t, "click", args).ok);
-        let (shapes, _) = drawn(&s).expect("a marker");
-        assert!(matches!(shapes.as_slice(), [Shape::Pointer { .. }]));
-    }
-}
-
-#[test]
-fn the_cursor_has_no_private_label_and_disappears_at_completion() {
-    use highdive_core::overlay::Shape;
-    let (mut bare, s) = tools(true);
-    offer(&s, vec![button("Save", 100)]);
-    run(&mut bare, "elements", "");
-    assert!(run(&mut bare, "click", r#"{"element":"1"}"#).ok);
-    assert_eq!(drawn(&s), None, "bare tools draw nothing by themselves");
-
-    let (t, s) = tools(true);
-    let mut t = t.with_marker();
-    offer(&s, vec![button("Save", 100)]);
-    run(&mut t, "elements", "");
+    // A pointer action, by point or because the element offers nothing else: the owner's native
+    // pointer shows it, and nothing is drawn.
+    assert!(run(&mut t, "click", r#"{"at":{"x":100,"y":60}}"#).ok);
     assert!(run(&mut t, "click", r#"{"element":"1"}"#).ok);
-    let (shapes, seconds) = drawn(&s).expect("a marker");
+    assert_eq!(
+        drawn(&s),
+        None,
+        "no agent cursor, no marker for pointer input"
+    );
+    assert_eq!(operated(&s), []);
+
+    operable(&s, true, false);
+    assert!(run(&mut t, "click", r#"{"element":"1"}"#).ok);
+    assert_eq!(operated(&s), [InputEvent::Click(Button::Left)]);
+    let (shapes, seconds) = drawn(&s).expect("a ring at the element");
     assert_eq!(seconds, overlay::MAX_SECONDS);
     assert_eq!(
         shapes,
-        [Shape::Pointer {
-            x: 120,
-            y: 70,
-            pressed: true
-        }]
+        [Shape::Circle {
+            x: 100,
+            y: 60,
+            w: 40,
+            h: 20
+        }],
+        "the element's rectangle only: never its name"
     );
+}
+
+#[test]
+fn the_ring_comes_down_at_the_next_action_and_at_completion_and_never_blocks_the_action() {
+    let (t, s) = tools(true);
+    let mut t = t.with_marker();
+    operable(&s, true, false);
+    offer(&s, vec![reachable("button", "Save", 100)]);
+    run(&mut t, "elements", "");
+    // A ring that cannot be shown is only cosmetic.
+    *s.draw_fails.lock().unwrap() = true;
+    assert!(run(&mut t, "click", r#"{"element":"1"}"#).ok);
+    assert_eq!(operated(&s).len(), 1);
+    *s.draw_fails.lock().unwrap() = false;
+    assert!(run(&mut t, "click", r#"{"element":"1"}"#).ok);
+    assert!(drawn(&s).is_some());
+    assert!(run(&mut t, "press_keys", r#"{"keys":["ctrl","l"]}"#).ok);
+    assert_eq!(drawn(&s), None, "the next action takes it down");
+    assert!(run(&mut t, "click", r#"{"element":"1"}"#).ok);
+    assert!(drawn(&s).is_some());
     assert!(run(&mut t, "done", r#"{"summary":"Saved","success":true}"#).ok);
     assert!(drawn(&s).is_none());
+    let (mut bare, s) = tools(true);
+    operable(&s, true, false);
+    offer(&s, vec![reachable("button", "Save", 100)]);
+    run(&mut bare, "elements", "");
+    assert!(run(&mut bare, "click", r#"{"element":"1"}"#).ok);
+    assert_eq!(drawn(&s), None, "bare tools draw nothing by themselves");
+}
+
+#[test]
+fn an_element_click_goes_through_accessibility_without_touching_the_pointer() {
+    let (mut t, s) = tools(true);
+    operable(&s, true, false);
+    offer(&s, vec![reachable("button", "Save", 100)]);
+    run(&mut t, "elements", "");
+    let r = run(&mut t, "click", r#"{"element":"1"}"#);
+    assert!(r.ok && r.text.starts_with("clicked"), "{}", r.text);
+    assert_eq!(operated(&s), [InputEvent::Click(Button::Left)]);
+    assert!(events(&s).is_empty(), "no pointer event of any kind");
+    assert_eq!(
+        *s.pointer_released.lock().unwrap(),
+        0,
+        "no pointer was used"
+    );
+    assert_eq!(*s.approvals.lock().unwrap(), 0);
+
+    // The same post-action verification: a click that changes nothing is reported as such.
+    *s.inert.lock().unwrap() = true;
+    let r = run(&mut t, "click", r#"{"element":"1"}"#);
+    assert!(!r.ok && r.text.contains("no visible change"), "{}", r.text);
+}
+
+#[test]
+fn an_accessibility_click_asks_hands_back_and_checks_focus_like_any_other_input() {
+    // Send: the trusted prompt, refused or approved, whatever way the click is delivered.
+    for approve in [false, true] {
+        let (mut t, s) = tools(approve);
+        operable(&s, true, false);
+        offer(&s, vec![reachable("button", "Send message", 100)]);
+        run(&mut t, "elements", "");
+        let r = run(&mut t, "click", r#"{"element":"1"}"#);
+        assert_eq!(*s.approvals.lock().unwrap(), 1);
+        assert_eq!(r.ok, approve, "{}", r.text);
+        assert_eq!(operated(&s).len(), usize::from(approve));
+        assert!(events(&s).is_empty());
+    }
+    // Credentials and payments are for the user.
+    for (role, name) in [("textbox", "Password"), ("textbox", "Card number")] {
+        let (mut t, s) = tools(true);
+        operable(&s, false, true);
+        offer(&s, vec![reachable(role, name, 100)]);
+        run(&mut t, "elements", "");
+        let r = run(&mut t, "type_text", r#"{"element":"1","text":"hunter2"}"#);
+        assert!(!r.ok && r.text.contains("for the user to do"), "{}", r.text);
+        assert!(operated(&s).is_empty() && events(&s).is_empty());
+    }
+    // The window must still be the one the map was read from.
+    let (mut t, s) = tools(true);
+    operable(&s, true, false);
+    offer(&s, vec![reachable("button", "Save", 100)]);
+    run(&mut t, "screenshot", "{}");
+    run(&mut t, "elements", "");
+    *s.context.lock().unwrap() = highdive_core::action::Context::focused(2);
+    let r = run(&mut t, "click", r#"{"element":"1"}"#);
+    assert!(!r.ok, "{}", r.text);
+    assert!(operated(&s).is_empty() && events(&s).is_empty());
+    // An element that changed since the map is refused by the backend and nothing else happens.
+    let (mut t, s) = tools(true);
+    operable(&s, true, false);
+    offer(&s, vec![reachable("button", "Save", 100)]);
+    run(&mut t, "elements", "");
+    *s.operate_error.lock().unwrap() = Some("the element changed since the map: look again".into());
+    let r = run(&mut t, "click", r#"{"element":"1"}"#);
+    assert!(
+        !r.ok && r.text.contains("changed since the map"),
+        "{}",
+        r.text
+    );
+    assert!(events(&s).is_empty());
+    // A map that moved on makes the id itself stale before anything is sent.
+    offer(&s, vec![reachable("button", "Other", 300)]);
+    let r = run(&mut t, "click", r#"{"element":"1"}"#);
+    assert!(!r.ok && r.text.contains("elements again"), "{}", r.text);
+}
+
+#[test]
+fn only_a_plain_left_click_on_an_element_that_can_be_pressed_skips_the_pointer() {
+    let (mut t, s) = tools(true);
+    offer(&s, vec![reachable("button", "Save", 100)]);
+    run(&mut t, "screenshot", "{}");
+    run(&mut t, "elements", "");
+    // Nothing to press: the pointer does it, as before.
+    assert!(run(&mut t, "click", r#"{"element":"1"}"#).ok);
+    assert_eq!(events(&s).len(), 2);
+    operable(&s, true, false);
+    // A point, a right or a double click, a drag and the wheel need the pointer even then.
+    assert!(run(&mut t, "click", r#"{"at":{"x":100,"y":60}}"#).ok);
+    assert!(run(&mut t, "click", r#"{"element":"1","button":"right"}"#).ok);
+    assert!(run(&mut t, "click", r#"{"element":"1","button":"double"}"#).ok);
+    assert!(run(&mut t, "scroll", r#"{"element":"1","direction":"down"}"#).ok);
+    assert!(
+        run(
+            &mut t,
+            "drag",
+            r#"{"from":{"x":1,"y":1},"to":{"x":50,"y":50}}"#
+        )
+        .ok
+    );
+    assert!(operated(&s).is_empty());
+    let kinds: Vec<_> = events(&s)
+        .into_iter()
+        .filter(|e| !matches!(e, InputEvent::Move { .. }))
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            InputEvent::Click(Button::Left),
+            InputEvent::Click(Button::Right),
+            InputEvent::DoubleClick(Button::Left),
+            InputEvent::Scroll { dx: 0, dy: 3 },
+            InputEvent::Drag { x: 125., y: 75. },
+        ]
+    );
+}
+
+#[test]
+fn text_is_set_through_accessibility_and_read_back_from_the_same_field() {
+    let (mut t, s) = tools(false);
+    operable(&s, false, true);
+    offer(&s, vec![reachable("textbox", "Search", 100)]);
+    *s.field.lock().unwrap() = Some("cat".into());
+    run(&mut t, "elements", "");
+    let r = run(&mut t, "type_text", r#"{"element":"1","text":"s"}"#);
+    assert!(
+        r.ok && r
+            .text
+            .contains("same field shows exactly the expected edit"),
+        "{}",
+        r.text
+    );
+    assert_eq!(*s.field.lock().unwrap(), Some("cats".into()));
+    assert_eq!(
+        operated(&s),
+        [
+            InputEvent::Click(Button::Left),
+            InputEvent::Text(Text {
+                text: "s".into(),
+                sensitive: false
+            })
+        ],
+        "focus, then the text"
+    );
+    assert!(events(&s).is_empty(), "no pointer event of any kind");
+    assert_eq!(*s.approvals.lock().unwrap(), 0);
+
+    // A lost character is caught by the same read-back.
+    *s.lose.lock().unwrap() = vec![0];
+    assert!(!run(&mut t, "type_text", r#"{"element":"1","text":"dogs"}"#).ok);
+
+    // A field whose focus cannot be proven is not trusted with the text: the pointer and keys do it.
+    let (mut t, s) = tools(false);
+    operable(&s, false, true);
+    offer(
+        &s,
+        vec![Element {
+            handle: Some(highdive_desktop::elements::Handle::new(
+                ":1.1",
+                "/elsewhere",
+            )),
+            ..named("textbox", "Search", 100)
+        }],
+    );
+    *s.field.lock().unwrap() = Some(String::new());
+    run(&mut t, "elements", "");
+    let r = run(&mut t, "type_text", r#"{"element":"1","text":"cats"}"#);
+    assert!(r.ok, "{}", r.text);
+    assert!(
+        events(&s).iter().any(|e| matches!(e, InputEvent::Text(_))),
+        "typed with keys"
+    );
+    assert!(
+        !operated(&s)
+            .iter()
+            .any(|e| matches!(e, InputEvent::Text(_)))
+    );
+
+    // Secrets are typed the usual way: never read back, never handed to a second channel.
+    let (mut t, s) = tools(true);
+    operable(&s, false, true);
+    offer(&s, vec![reachable("textbox", "Notes", 100)]);
+    *s.field.lock().unwrap() = Some(String::new());
+    run(&mut t, "elements", "");
+    let r = run(
+        &mut t,
+        "type_text",
+        r#"{"element":"1","text":"x","sensitive":true}"#,
+    );
+    assert!(r.ok, "{}", r.text);
+    assert!(operated(&s).is_empty());
+}
+
+#[test]
+fn pointer_actions_give_the_owners_pointer_back_and_a_hover_waits_for_the_next_action() {
+    let (mut t, s) = tools(true);
+    run(&mut t, "screenshot", "{}");
+    let released = || *s.pointer_released.lock().unwrap();
+    assert!(run(&mut t, "move", r#"{"at":{"x":100,"y":60}}"#).ok);
+    assert!(*s.pointer_session.lock().unwrap(), "in use");
+    assert_eq!(
+        released(),
+        0,
+        "a hover is not over until the agent acts again"
+    );
+    assert!(run(&mut t, "click", r#"{"at":{"x":100,"y":60}}"#).ok);
+    assert_eq!((released(), *s.pointer_session.lock().unwrap()), (1, false));
+    assert!(run(&mut t, "scroll", r#"{"direction":"down"}"#).ok);
+    assert_eq!(released(), 2);
+    assert!(
+        run(
+            &mut t,
+            "drag",
+            r#"{"from":{"x":1,"y":1},"to":{"x":50,"y":50}}"#
+        )
+        .ok
+    );
+    assert_eq!(released(), 3);
+    // Typing into an element the pointer had to click gives it back before the text goes in.
+    offer(&s, vec![named("textbox", "Search", 100)]);
+    run(&mut t, "elements", "");
+    assert!(run(&mut t, "type_text", r#"{"element":"1","text":"x"}"#).ok);
+    assert_eq!(released(), 4);
+    // Finishing gives back a hover that was left.
+    assert!(run(&mut t, "move", r#"{"at":{"x":100,"y":60}}"#).ok);
+    assert!(*s.pointer_session.lock().unwrap());
+    assert!(run(&mut t, "done", r#"{"summary":"ok","success":true}"#).ok);
+    assert!(!*s.pointer_session.lock().unwrap(), "done gives it back");
+}
+
+#[test]
+fn a_refused_pointer_action_gives_the_pointer_back_too() {
+    let (mut t, s) = tools(false);
+    run(&mut t, "screenshot", "{}");
+    assert!(run(&mut t, "move", r#"{"at":{"x":100,"y":60}}"#).ok);
+    *s.context.lock().unwrap() = context("push button", "Send");
+    let r = run(&mut t, "click", r#"{"at":{"x":100,"y":60}}"#);
+    assert!(!r.ok && r.text.contains("did not approve"), "{}", r.text);
+    assert!(!*s.pointer_session.lock().unwrap());
+}
+
+#[test]
+fn the_owner_moving_his_mouse_stops_pointer_actions_but_not_accessibility_actions() {
+    // Through accessibility the agent never uses the owner's pointer, so his mouse is his own.
+    let (mut t, s) = tools(true);
+    operable(&s, true, true);
+    *s.owner_moves_during.lock().unwrap() = Some(true);
+    *s.field.lock().unwrap() = Some(String::new());
+    offer(
+        &s,
+        vec![
+            reachable("button", "Save", 100),
+            reachable("textbox", "Search", 200),
+        ],
+    );
+    run(&mut t, "elements", "");
+    assert!(run(&mut t, "click", r#"{"element":"1"}"#).ok);
+    assert!(run(&mut t, "type_text", r#"{"element":"2","text":"x"}"#).ok);
+    assert_eq!(t.supervisor().state(), State::Running, "the task goes on");
+    assert_eq!(operated(&s).len(), 3);
+
+    // While the agent drives the one seat pointer, the same motion is a takeover and stops it.
+    let (mut t, s) = tools(true);
+    run(&mut t, "screenshot", "{}");
+    *s.owner_moves_during.lock().unwrap() = Some(false);
+    run(&mut t, "click", r#"{"at":{"x":100,"y":60}}"#);
+    assert_eq!(t.supervisor().state(), State::Stopped);
+}
+
+#[test]
+fn an_element_with_nothing_to_press_is_never_pressed_through_a_stale_answer() {
+    // The capability is read for this very action, not remembered from an earlier one.
+    let (mut t, s) = tools(true);
+    offer(&s, vec![reachable("button", "Save", 100)]);
+    run(&mut t, "screenshot", "{}");
+    run(&mut t, "elements", "");
+    operable(&s, true, false);
+    assert!(run(&mut t, "click", r#"{"element":"1"}"#).ok);
+    operable(&s, false, false);
+    assert!(run(&mut t, "click", r#"{"element":"1"}"#).ok);
+    assert_eq!(operated(&s).len(), 1);
+    assert_eq!(events(&s).len(), 2, "the second one used the pointer");
 }
 
 #[test]
@@ -2041,6 +2355,8 @@ mod covered {
         at_frame: Option<Vec<Shape>>,
         /// The Shell refuses to take drawings down (a clear that timed out after taking effect).
         stubborn: bool,
+        /// The window's controls, for element ids.
+        items: Vec<highdive_desktop::elements::Element>,
         events: Arc<Mutex<Vec<InputEvent>>>,
         screen: Arc<Mutex<u8>>,
     }
@@ -2060,12 +2376,6 @@ mod covered {
         let mut all: Option<(f64, f64, f64, f64)> = None;
         for shape in shapes {
             let r = match *shape {
-                Shape::Pointer { x, y, .. } => (
-                    (x - 5) as f64,
-                    (y - 5) as f64,
-                    (x + 23) as f64,
-                    (y + 23) as f64,
-                ),
                 Shape::Circle { x, y, w, h } | Shape::Highlight { x, y, w, h } => {
                     (x as f64, y as f64, (x + w) as f64, (y + h) as f64)
                 }
@@ -2102,6 +2412,7 @@ mod covered {
                     up: None,
                     at_frame: None,
                     stubborn: false,
+                    items: vec![],
                     events: events.clone(),
                     screen: Arc::new(Mutex::new(0)),
                 },
@@ -2185,7 +2496,33 @@ mod covered {
             }
         }
         async fn elements(&mut self) -> io::Result<Vec<highdive_desktop::elements::Element>> {
-            Err(io::Error::other("no accessibility bus"))
+            if self.items.is_empty() {
+                return Err(io::Error::other("no accessibility bus"));
+            }
+            Ok(self.items.clone())
+        }
+        async fn operability(
+            &mut self,
+            _: &highdive_desktop::elements::Element,
+        ) -> highdive_desktop::elements::Operability {
+            highdive_desktop::elements::Operability {
+                activate: true,
+                edit: false,
+            }
+        }
+        async fn operate(
+            &mut self,
+            authorized: Authorized,
+            _: &highdive_desktop::elements::Element,
+        ) -> io::Result<()> {
+            let highdive_core::action::Effect::Input(event) = authorized.into_action().effect
+            else {
+                return Err(io::Error::other("unsupported"));
+            };
+            self.events.lock().unwrap().push(event);
+            let mut screen = self.screen.lock().unwrap();
+            *screen = screen.wrapping_add(1);
+            Ok(())
         }
         async fn dispatch(
             &mut self,
@@ -2264,10 +2601,39 @@ mod covered {
     }
 
     #[test]
-    fn the_pointer_marker_does_not_block_the_click_it_points_at() {
-        // The daemon's tools draw a pointer icon exactly on every pointer target (`Link::tools`
-        // uses `with_marker`), and the Shell extension reports it as an overlay. The click aims
-        // at the pointer tip, so it must not be refused for being under it.
+    fn the_ring_does_not_block_the_element_it_rings() {
+        // The daemon's tools ring every element they operate through accessibility (`Link::tools`
+        // uses `with_marker`), and the Shell extension reports the ring as an overlay. The action
+        // aims at the element's centre, so it must not be refused for being under the ring.
+        let (mut desktop, events) = Covered::new();
+        desktop.items = vec![Element {
+            role: "button",
+            name: "Save".into(),
+            rect: highdive_desktop::capture::filter::Rect {
+                x: 140,
+                y: 70,
+                width: 20,
+                height: 20,
+            },
+            handle: Some(highdive_desktop::elements::Handle::new(":1.1", "/save")),
+        }];
+        let mut t = Tools::new(desktop, |_| std::future::ready(true))
+            .with_marker()
+            .with_style_store(|_| Ok(highdive_core::subtitle::SubtitleStyle::default()));
+        assert!(run_on(&mut t, "screenshot", "{}").ok);
+        assert!(run_on(&mut t, "elements", "{}").ok);
+        let r = run_on(&mut t, "click", r#"{"element":"1"}"#);
+        assert!(r.ok, "{}", r.text);
+        assert!(t.desktop.up.is_some(), "the ring is up");
+        assert_eq!(
+            *events.lock().unwrap(),
+            [InputEvent::Click(Button::Left)],
+            "an accessibility click: no pointer move"
+        );
+    }
+
+    #[test]
+    fn a_pointer_click_is_never_marked() {
         let (desktop, events) = Covered::new();
         let mut t = Tools::new(desktop, |_| std::future::ready(true))
             .with_marker()
@@ -2275,6 +2641,7 @@ mod covered {
         assert!(run_on(&mut t, "screenshot", "{}").ok);
         let r = run_on(&mut t, "click", r#"{"at":{"x":100,"y":60}}"#);
         assert!(r.ok, "{}", r.text);
+        assert!(t.desktop.up.is_none(), "no agent cursor");
         assert_eq!(
             *events.lock().unwrap(),
             [

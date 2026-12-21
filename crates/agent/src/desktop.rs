@@ -2,13 +2,13 @@
 //! only ever sees points of the last image it was given.
 use crate::image::Image;
 use highdive_core::{
-    action::{Authorized, Context, Control, Display, Effect},
+    action::{Action, Authorized, Context, Control, Display, Effect, Target},
     overlay::Shape,
 };
 use highdive_desktop::{
     capture::filter::Rect,
     elements::{
-        Element, Toplevel,
+        Element, Operability, Toplevel,
         atspi::{FieldQuery, FieldSample},
         map_window,
     },
@@ -135,6 +135,25 @@ pub trait Desktop: Send {
     fn key_code(&mut self, c: char) -> io::Result<u32>;
     /// Controls of the focused window in global logical coordinates, for element ids.
     fn elements(&mut self) -> impl Future<Output = io::Result<Vec<Element>>> + Send;
+    /// How an element of the map can be operated without moving the pointer, read from what it
+    /// exposes now (accessibility on Linux; another backend answers the same way). The default is
+    /// nothing, so every input to the element goes through the pointer.
+    fn operability(&mut self, _element: &Element) -> impl Future<Output = Operability> + Send {
+        async { Operability::default() }
+    }
+    /// Perform an authorized left click or text insert on the element through what
+    /// `operability` reported, never the pointer. Refuses an element that is no longer what the map showed.
+    fn operate(
+        &mut self,
+        _authorized: Authorized,
+        _element: &Element,
+    ) -> impl Future<Output = io::Result<()>> + Send {
+        async { Err(io::ErrorKind::Unsupported.into()) }
+    }
+    /// The agent is done using the pointer: give it back to the owner where the backend can.
+    fn release_pointer(&mut self) -> impl Future<Output = ()> + Send {
+        async {}
+    }
     /// Only the executor can mint the authorization.
     fn dispatch(
         &mut self,
@@ -191,6 +210,21 @@ pub trait Desktop: Send {
 pub fn drawing(authorized: Authorized) -> io::Result<(Vec<Shape>, u32)> {
     match authorized.into_action().effect {
         Effect::Display(Display::Annotate { shapes, seconds }) => Ok((shapes, seconds)),
+        _ => Err(io::ErrorKind::InvalidInput.into()),
+    }
+}
+
+/// An authorized element input, performed through the element's accessibility interfaces.
+pub async fn operation(
+    values: &mut highdive_desktop::elements::atspi::Values,
+    authorized: Authorized,
+    element: &Element,
+) -> io::Result<()> {
+    match authorized.into_action() {
+        Action {
+            target: Target::Element,
+            effect: Effect::Input(event),
+        } => values.operate(element, &event).await,
         _ => Err(io::ErrorKind::InvalidInput.into()),
     }
 }

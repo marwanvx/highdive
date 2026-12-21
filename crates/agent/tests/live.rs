@@ -145,3 +145,85 @@ async fn a_request_clicks_and_types_in_a_gtk_window_through_the_daemon() {
     );
     assert_eq!(std::fs::read_to_string(&log).unwrap(), "clicked hello\n");
 }
+
+#[tokio::test]
+#[ignore = "injects input, run only inside a dedicated xvfb-run and dbus-run-session"]
+async fn a_button_and_a_field_are_operated_through_accessibility_without_moving_the_pointer() {
+    use highdive_agent::{run::Tools, tools::parse};
+    use x11rb::{connection::Connection, protocol::xproto::ConnectionExt};
+    assert_eq!(std::env::var("HIGHDIVE_TEST_XVFB").as_deref(), Ok("1"));
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("clicks.log");
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/window.py");
+    let mut gtk = Command::new("python3")
+        .arg("-I")
+        .arg(&fixture)
+        .arg(&log)
+        .env("GDK_BACKEND", "x11")
+        .env_remove("WAYLAND_DISPLAY")
+        .spawn()
+        .unwrap();
+    let ready = dir.path().join("clicks.log.ready");
+    wait_for("the GTK window", || {
+        std::fs::read_to_string(&ready).is_ok_and(|id| !id.is_empty())
+    });
+    let xid: u32 = std::fs::read_to_string(&ready).unwrap().parse().unwrap();
+    let (c, screen) = x11rb::connect(None).unwrap();
+    c.set_input_focus(x11rb::protocol::xproto::InputFocus::PARENT, xid, 0u32)
+        .unwrap()
+        .check()
+        .unwrap();
+    // The owner's pointer, somewhere that is neither on the button nor on the entry.
+    let root = c.setup().roots[screen].root;
+    c.warp_pointer(x11rb::NONE, root, 0, 0, 0, 0, 700, 500)
+        .unwrap()
+        .check()
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    let parked = highdive_desktop::x11::pointer_position().unwrap();
+    assert_eq!(parked, (700., 500.));
+
+    let mut tools = Tools::new(X11Desktop::new(X11::connect().unwrap()), |_| {
+        std::future::ready(true)
+    });
+    let mut run = async |name: &str, args: &str| tools.run("1", parse(name, args).unwrap()).await;
+    assert!(run("screenshot", "{}").await.ok);
+    let map = run("elements", "").await;
+    assert!(map.ok, "{}", map.text);
+    let id = |role: &str| {
+        map.text
+            .lines()
+            .find(|l| l.contains(role))
+            .and_then(|l| {
+                l.trim()
+                    .split(|c: char| !c.is_ascii_digit())
+                    .find(|s| !s.is_empty())
+            })
+            .unwrap_or_else(|| panic!("no {role} in {}", map.text))
+            .to_owned()
+    };
+    let (entry, button) = (id("textbox"), id("Greet"));
+    let typed = run(
+        "type_text",
+        &format!(r#"{{"element":"{entry}","text":"hello"}}"#),
+    )
+    .await;
+    assert!(
+        typed.ok
+            && typed
+                .text
+                .contains("the same field shows exactly the expected edit"),
+        "{}",
+        typed.text
+    );
+    let clicked = run("click", &format!(r#"{{"element":"{button}"}}"#)).await;
+    assert!(clicked.ok, "{}", clicked.text);
+    let _ = gtk.kill();
+    let _ = gtk.wait();
+    assert_eq!(std::fs::read_to_string(&log).unwrap(), "clicked hello\n");
+    assert_eq!(
+        highdive_desktop::x11::pointer_position().unwrap(),
+        parked,
+        "the owner's pointer never moved"
+    );
+}

@@ -22,6 +22,40 @@ pub struct Element {
     pub name: String,
     /// Global logical coordinates, the space of `Scene` and `InputEvent::Move`.
     pub rect: Rect,
+    /// Where the backend can reach the object without a pointer; none when it cannot.
+    pub handle: Option<Handle>,
+}
+
+/// The backend's private identity of one accessible object. Callers only pass it back.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Handle {
+    pub(crate) app: String,
+    pub(crate) object: String,
+}
+
+/// How an element can be operated without moving the pointer, read from what it exposes now.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Operability {
+    /// A click-like default action (press, activate, toggle, select, follow).
+    pub activate: bool,
+    /// Editable text that can take focus: a click focuses it and text is inserted at its caret.
+    pub edit: bool,
+}
+
+impl Handle {
+    /// For a backend, or a test that stands in for one: the identity of an accessible object.
+    pub fn new(app: impl Into<String>, object: impl Into<String>) -> Self {
+        Self {
+            app: app.into(),
+            object: object.into(),
+        }
+    }
+}
+
+impl Operability {
+    pub fn any(self) -> bool {
+        self.activate || self.edit
+    }
 }
 
 /// Elements of `top`, at most [`atspi::MAX_ELEMENTS`], and whether the walk finished inside its time box.
@@ -135,6 +169,7 @@ mod tests {
                 width: 40,
                 height: 10,
             },
+            handle: None,
         }
     }
 

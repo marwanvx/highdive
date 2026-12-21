@@ -4,12 +4,12 @@ use crate::{
     image::Image,
     run::Tools,
 };
-use highdive_core::action::{Authorized, Control, Effect, InputEvent, Open};
+use highdive_core::action::{Authorized, Control, Effect, InputEvent, Open, Target};
 use highdive_desktop::{
     capture::filter::Rect as Bounds,
     coords::{Layout, ModelPoint, Rect, Stream},
     elements::{
-        Element,
+        Element, Operability,
         atspi::{FieldQuery, FieldSample, FieldTarget},
     },
     windows::Window,
@@ -94,6 +94,36 @@ pub(crate) struct Shared {
     /// The subtitle style kept in place of the user's config.toml, and how many times it was written.
     pub style: Arc<Mutex<highdive_core::subtitle::SubtitleStyle>>,
     pub styled: Arc<Mutex<u32>>,
+    /// What every element with a handle can be operated with (nothing: all input goes through the pointer).
+    pub operable: Arc<Mutex<Operability>>,
+    /// Inputs delivered through accessibility, which never touch the pointer.
+    pub operated: Arc<Mutex<Vec<InputEvent>>>,
+    /// The bridge's model of one use of the seat pointer: opened by the agent's first move, closed by a release.
+    pub pointer_session: Arc<Mutex<bool>>,
+    pub pointer_released: Arc<Mutex<u32>>,
+    /// The owner moves his own mouse during the next input of this kind (false: pointer events).
+    pub owner_moves_during: Arc<Mutex<Option<bool>>>,
+    pub supervisor: Arc<Mutex<Option<highdive_core::supervisor::Supervisor>>>,
+    /// An accessibility action the element refuses (it changed since the map).
+    pub operate_error: Arc<Mutex<Option<String>>>,
+}
+
+impl Shared {
+    /// The owner's own mouse motion. Like the Shell extension, the task only hears of it while
+    /// the agent is using the one seat pointer.
+    pub fn physical_motion(&self) {
+        if *self.pointer_session.lock().unwrap()
+            && let Some(supervisor) = &*self.supervisor.lock().unwrap()
+        {
+            supervisor.stop_current();
+        }
+    }
+
+    fn owner_moves(&self, through_accessibility: bool) {
+        if *self.owner_moves_during.lock().unwrap() == Some(through_accessibility) {
+            self.physical_motion();
+        }
+    }
 }
 
 pub(crate) struct Fake {
@@ -322,15 +352,78 @@ impl Desktop for Fake {
         Ok(())
     }
 
+    async fn operability(&mut self, element: &Element) -> Operability {
+        if element.handle.is_some() {
+            *self.shared.operable.lock().unwrap()
+        } else {
+            Operability::default()
+        }
+    }
+
+    async fn operate(&mut self, authorized: Authorized, _: &Element) -> io::Result<()> {
+        let action = authorized.into_action();
+        assert!(action.target == Target::Element, "only element inputs");
+        let Effect::Input(event) = action.effect else {
+            return Err(io::ErrorKind::InvalidInput.into());
+        };
+        self.shared.owner_moves(true);
+        if let Some(why) = self.shared.operate_error.lock().unwrap().clone() {
+            return Err(io::Error::other(why));
+        }
+        self.change(&event);
+        self.shared.operated.lock().unwrap().push(event);
+        self.shared.dispatched.notify_one();
+        Ok(())
+    }
+
+    async fn release_pointer(&mut self) {
+        *self.shared.pointer_session.lock().unwrap() = false;
+        *self.shared.pointer_released.lock().unwrap() += 1;
+    }
+
     async fn dispatch(
         &mut self,
         authorized: Authorized,
     ) -> io::Result<Option<highdive_desktop::adapters::HeldButton>> {
-        let Effect::Input(event) = authorized.into_action().effect else {
+        let action = authorized.into_action();
+        assert!(
+            action.target != Target::Element,
+            "an element input must not reach the pointer path"
+        );
+        let Effect::Input(event) = action.effect else {
             return Err(io::ErrorKind::InvalidInput.into());
         };
-        if let (InputEvent::Text(t), Some(field)) =
-            (&event, &mut *self.shared.field.lock().unwrap())
+        self.shared.owner_moves(false);
+        if matches!(event, InputEvent::Move { .. }) {
+            *self.shared.pointer_session.lock().unwrap() = true;
+        }
+        self.change(&event);
+        if matches!(event, InputEvent::Click(_) | InputEvent::DoubleClick(_)) {
+            let receiver = self.focused_window().await;
+            self.shared.click_windows.lock().unwrap().push(receiver);
+        }
+        if matches!(event, InputEvent::Chord(_))
+            && let Some(id) = self.shared.focus_after_key.lock().unwrap().take()
+        {
+            *self.shared.context.lock().unwrap() = highdive_core::action::Context::focused(id);
+        }
+        let text = matches!(event, InputEvent::Text(_));
+        self.shared.events.lock().unwrap().push(event);
+        self.shared.dispatched.notify_one();
+        if text && *self.shared.lose_text_ack.lock().unwrap() {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "scripted input acknowledgement lost",
+            ));
+        }
+        Ok(None)
+    }
+}
+
+impl Fake {
+    /// What input does to the field and the screen, whichever way it arrived.
+    fn change(&self, event: &InputEvent) {
+        if let (InputEvent::Text(t), Some(field)) = (event, &mut *self.shared.field.lock().unwrap())
         {
             let lose = self.shared.lose.lock().unwrap();
             let kept = t
@@ -354,25 +447,6 @@ impl Desktop for Fake {
             let mut screen = self.shared.screen.lock().unwrap();
             *screen = screen.wrapping_add(1);
         }
-        if matches!(event, InputEvent::Click(_) | InputEvent::DoubleClick(_)) {
-            let receiver = self.focused_window().await;
-            self.shared.click_windows.lock().unwrap().push(receiver);
-        }
-        if matches!(event, InputEvent::Chord(_))
-            && let Some(id) = self.shared.focus_after_key.lock().unwrap().take()
-        {
-            *self.shared.context.lock().unwrap() = highdive_core::action::Context::focused(id);
-        }
-        let text = matches!(event, InputEvent::Text(_));
-        self.shared.events.lock().unwrap().push(event);
-        self.shared.dispatched.notify_one();
-        if text && *self.shared.lose_text_ack.lock().unwrap() {
-            return Err(io::Error::new(
-                io::ErrorKind::TimedOut,
-                "scripted input acknowledgement lost",
-            ));
-        }
-        Ok(None)
     }
 }
 
@@ -403,6 +477,7 @@ pub(crate) fn tools(approve: bool) -> (Tools<Fake>, Shared) {
         std::future::ready(approve)
     })
     .with_app_dirs(vec![fixtures]);
+    *shared.supervisor.lock().unwrap() = Some(tools.supervisor());
     let (kept, written) = (shared.style.clone(), shared.styled.clone());
     let tools = tools.with_style_store(move |patch| {
         let mut style = kept.lock().unwrap();
