@@ -364,7 +364,8 @@ mod verification_deadline {
     }
 
     fn timed_out(result: &ToolResult) {
-        assert!(!result.ok, "{}", result.text);
+        assert!(result.ok, "{}", result.text);
+        assert!(result.text.starts_with("unverified: "), "{}", result.text);
         assert!(
             result.text.contains("verification timed out"),
             "{}",
@@ -2224,24 +2225,18 @@ fn open_trace_distinguishes_unresolved_target_from_unconfirmed_focus() {
         rx.try_iter().collect::<Vec<_>>(),
         [Phase::Capture, Phase::CaptureFocusBlocked]
     );
-    // The first premature success is a correction; the second ends the task.
-    let first = run(&mut t, "done", r#"{"summary":"private","success":true}"#);
+    // An unconfirmed focus never refuses a finished task: done stands with a note.
+    assert!(run(&mut t, "done", r#"{"summary":"private","success":true}"#).ok);
+    let Some(End::Done { summary, success }) = t.take_end() else {
+        panic!("done must end the task");
+    };
     assert!(
-        !first.ok
-            && first
-                .text
-                .starts_with("Not finished: target focus unconfirmed")
+        success && summary.starts_with("private (unverified: "),
+        "{summary}"
     );
-    assert!(!t.has_ended());
-    assert_eq!(rx.try_iter().collect::<Vec<_>>(), [Phase::SuccessBlocked]);
-    assert!(!run(&mut t, "done", r#"{"summary":"private","success":true}"#).ok);
-    assert!(matches!(
-        t.take_end(),
-        Some(End::Done { success: false, .. })
-    ));
     assert_eq!(
         rx.try_iter().collect::<Vec<_>>(),
-        [Phase::SuccessBlocked, Phase::FocusUnconfirmed]
+        [Phase::SuccessUnverified]
     );
 }
 
@@ -2275,7 +2270,18 @@ fn launch_does_not_claim_focus_when_it_cannot_be_verified() {
         r.text
     );
     assert!(!run(&mut t, "screenshot", "{}").ok);
-    assert!(!run(&mut t, "done", r#"{"summary":"opened","success":true}"#).ok);
+    assert!(run(&mut t, "done", r#"{"summary":"opened","success":true}"#).ok);
+    let Some(End::Done {
+        summary,
+        success: true,
+    }) = t.take_end()
+    else {
+        panic!("done must be accepted");
+    };
+    assert!(
+        summary.contains("(unverified: the target window's focus was not confirmed)"),
+        "{summary}"
+    );
     assert_eq!(opened(&s).len(), 1);
 }
 
@@ -2843,17 +2849,86 @@ async fn only_matching_readback_settles_a_delayed_edit() {
             *s.field.lock().unwrap() = Some("oldx".into());
         }
         let done = run_async(&mut t, "done", r#"{"summary":"edited","success":true}"#).await;
-        assert_eq!(done.ok, delayed);
+        // An unconfirmed edit never refuses done; only a matching read-back clears the note.
+        assert!(done.ok);
+        let Some(End::Done {
+            summary,
+            success: true,
+        }) = t.take_end()
+        else {
+            panic!("done must be accepted");
+        };
+        assert_eq!(summary.contains("unverified"), !delayed, "{summary}");
         assert_eq!(events(&s).len(), 1);
     }
 }
 
 #[test]
-fn unrelated_control_cannot_settle_a_failed_click() {
+fn unrelated_control_cannot_settle_a_failed_click_but_done_stands() {
     let (mut t, _) = tools(true);
     assert!(!run(&mut t, "click", r#"{"at":{"x":99999,"y":500}}"#).ok);
     assert!(run(&mut t, "volume", r#"{"action":"set","level":30}"#).ok);
-    assert!(!run(&mut t, "done", r#"{"summary":"clicked","success":true}"#).ok);
+    assert!(t.unverified().is_some());
+    assert!(run(&mut t, "done", r#"{"summary":"clicked","success":true}"#).ok);
+    assert!(matches!(
+        t.take_end(),
+        Some(End::Done { summary, success: true }) if summary.contains("(unverified: 1 action(s)")
+    ));
+}
+
+#[test]
+fn a_failed_read_back_never_refuses_done() {
+    let (mut t, s) = tools(true);
+    assert!(run(&mut t, "screenshot", "{}").ok);
+    assert!(run(&mut t, "click", r#"{"at":{"x":100,"y":60}}"#).ok);
+    // No OCR text is on offer, so the answer cannot be read back.
+    let read = run(
+        &mut t,
+        "read_text",
+        r#"{"ocr":true,"region":{"x":0,"y":0,"w":50,"h":20}}"#,
+    );
+    assert!(!read.ok, "{}", read.text);
+    assert!(t.unverified().is_none(), "a read is not an effect");
+    assert!(
+        run(
+            &mut t,
+            "done",
+            r#"{"summary":"The answer is 42","success":true}"#
+        )
+        .ok
+    );
+    assert!(matches!(
+        t.take_end(),
+        Some(End::Done { summary, success: true }) if summary == "The answer is 42"
+    ));
+    assert_eq!(events(&s).len(), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_timed_out_check_leaves_the_action_standing_and_done_accepted() {
+    let (mut t, s) = tools(true);
+    assert!(run_async(&mut t, "screenshot", "{}").await.ok);
+    *s.peek_delays.lock().unwrap() = [Duration::ZERO, Duration::from_secs(2)].into();
+    let click = run_async(&mut t, "click", r#"{"at":{"x":100,"y":60}}"#).await;
+    assert!(
+        click.ok && click.text.starts_with("unverified: "),
+        "{}",
+        click.text
+    );
+    let done = run_async(&mut t, "done", r#"{"summary":"clicked","success":true}"#).await;
+    assert!(done.ok);
+    let Some(End::Done {
+        summary,
+        success: true,
+    }) = t.take_end()
+    else {
+        panic!("done must be accepted");
+    };
+    assert_eq!(
+        summary,
+        "clicked (unverified: 1 action(s) failed or were not confirmed)"
+    );
+    assert_eq!(events(&s).len(), 2, "no input was repeated");
 }
 
 #[test]
@@ -2944,7 +3019,7 @@ async fn recovery_is_cancellable_and_cannot_follow_a_replacement_window() {
             .await
             .unwrap();
         assert!(r.image.is_none() && !r.text.contains("replacement") && !r.text.contains("wh-"));
-        assert!(tools.unresolved().is_some());
+        assert!(tools.unverified().is_some());
         assert_eq!(opened(&s).len(), 1);
         assert_eq!(controls(&s).len(), 1);
         assert!(events(&s).is_empty());
@@ -3126,7 +3201,7 @@ async fn missing_app_needs_a_verified_alternative_and_never_excuses_a_failed_act
             .await
             .ok
         );
-        assert!(t.unresolved().is_some());
+        assert!(t.unverified().is_some());
         // A verified launch the capability search did not offer is not an alternative.
         *s.appears.lock().unwrap() = Some(win(8, "org.gnome.Calculator", "unrelated"));
         assert!(
@@ -3134,14 +3209,14 @@ async fn missing_app_needs_a_verified_alternative_and_never_excuses_a_failed_act
                 .await
                 .ok
         );
-        assert!(t.unresolved().is_some());
+        assert!(t.unverified().is_some());
         *s.appears.lock().unwrap() = Some(win(9, "org.gnome.TextEditor", "untitled"));
         assert!(
             run_async(&mut t, "open_app", r#"{"name":"org.gnome.TextEditor"}"#)
                 .await
                 .ok
         );
-        assert_eq!(t.unresolved().is_some(), failed_click);
+        assert_eq!(t.unverified().is_some(), failed_click);
         assert_eq!(opened(&s).len(), 2);
     }
 }
@@ -3154,11 +3229,11 @@ async fn delayed_click_feedback_requires_the_same_window_and_a_change() {
         *s.inert.lock().unwrap() = inert;
         *s.peek_delays.lock().unwrap() = [Duration::ZERO, Duration::from_secs(2)].into();
         let mut result = run_async(&mut t, "click", r#"{"at":{"x":100,"y":60}}"#).await;
-        assert!(!result.ok);
+        assert!(result.ok && result.text.starts_with("unverified: "));
         *s.context.lock().unwrap() = Context::focused(window);
         t.show_screen(&mut result).await;
-        assert_eq!(result.ok, expected);
-        assert_eq!(t.unresolved().is_none(), expected);
+        assert_eq!(result.text.contains("delayed visual change"), expected);
+        assert_eq!(t.unverified().is_none(), expected);
         assert_eq!(*s.click_windows.lock().unwrap(), [Some(1)]);
     }
 }
