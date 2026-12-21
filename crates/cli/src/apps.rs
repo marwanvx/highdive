@@ -118,6 +118,27 @@ fn codex_home() -> Result<PathBuf, String> {
     home.ok_or_else(|| "no Codex home: sign in with `codex login` first".into())
 }
 
+/// `bwrap` options that put an empty folder over the user's home, except Codex's login folder (writable)
+/// and the tree its program is installed in and this program (read-only).
+fn hide_home(exe: &Path) -> Result<Vec<OsString>, String> {
+    let real = PathBuf::from(env::var_os("HOME").ok_or("HOME is not set")?);
+    let mut keep = vec![("--bind", codex_home()?), ("--ro-bind", exe.to_path_buf())];
+    if let Some(top) = on_path("codex")
+        .and_then(|c| c.strip_prefix(&real).ok().map(Path::to_path_buf))
+        .and_then(|rel| rel.components().next().map(|c| real.join(c)))
+    {
+        keep.push(("--ro-bind", top));
+    }
+    let mut args: Vec<OsString> = ["--bind", "/", "/", "--dev-bind", "/dev", "/dev", "--tmpfs"]
+        .map(Into::into)
+        .into();
+    args.push(real.into());
+    for (how, path) in keep {
+        args.extend([how.into(), path.clone().into(), path.into()]);
+    }
+    Ok(args)
+}
+
 fn failed(task: &AppTask, why: impl Into<String>) -> Value {
     json!({"task": task.id, "category": task.category, "lang": "en", "result": "fail",
         "detail": why.into(), "ended": "", "seconds": 0.0})
@@ -170,16 +191,19 @@ fn session(exe: &Path, task: &AppTask, engine: &str) -> Value {
     if let Err(e) = prepared {
         return failed(task, format!("cannot prepare the session: {e}"));
     }
-    let mut command = Command::new("xvfb-run");
+    // A real engine could reach the owner's own files by an absolute path, so their home is hidden from the
+    // session; only what Codex itself needs from it stays.
+    // Chrome's own sandbox cannot start inside bubblewrap, so browser tasks go without that cover and rely on
+    // the home folder the request names.
+    let hide = (engine != "fake" && task.category != "web").then(|| hide_home(exe));
+    let mut command = Command::new(if hide.is_some() { "bwrap" } else { "xvfb-run" });
+    match hide {
+        Some(Ok(args)) => drop(command.args(args).arg("xvfb-run")),
+        Some(Err(e)) => return failed(task, e),
+        None => {}
+    }
     command
-        .args([
-            "-a",
-            "-s",
-            "-noreset -screen 0 1280x720x24",
-            "dbus-run-session",
-            "--",
-            "env",
-        ])
+        .args(["-a", "-s", "-noreset -screen 0 1280x720x24", "env"])
         // What would reach the user's desktop, session, keyring or agents.
         .args([
             "-u",
@@ -240,7 +264,10 @@ fn session(exe: &Path, task: &AppTask, engine: &str) -> Value {
             Err(e) => return failed(task, e),
         };
     }
+    // The bus starts after the environment is set: services it activates (apps are often D-Bus activated)
+    // inherit it, not the user's own HOME, Wayland display or runtime folder.
     command
+        .args(["dbus-run-session", "--"])
         .arg(exe)
         .args([
             "bench", "--apps", "--one", task.id, "--engine", engine, "--result",
@@ -255,7 +282,9 @@ fn session(exe: &Path, task: &AppTask, engine: &str) -> Value {
     let row = (|| {
         use std::os::unix::process::CommandExt;
         let mut child = command.process_group(0).spawn().map_err(|e| {
-            format!("cannot start xvfb-run ({e}); install xvfb, xauth and x11-xkb-utils")
+            format!(
+                "cannot start the session ({e}); install xvfb, xauth, x11-xkb-utils and bubblewrap"
+            )
         })?;
         let until = Instant::now() + limit(engine) + Duration::from_secs(180);
         let status = loop {

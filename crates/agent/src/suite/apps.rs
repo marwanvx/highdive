@@ -585,10 +585,15 @@ pub async fn run_session(task: &'static AppTask, drive: impl Drive, options: &Op
             );
         }
     };
-    let request = task
-        .request
-        .replace("{home}", &env.home.display().to_string());
-    let outcome = match on_x11(drive, &request, options).await {
+    // The agent cannot guess the throwaway home from "the Documents folder", and a guess would be a real path.
+    let request = format!(
+        "{} (Your home folder is {}.)",
+        task.request,
+        env.home.display()
+    )
+    .replace("{home}", &env.home.display().to_string());
+    let approvals = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let outcome = match on_x11(drive, &request, options, Some(approvals.clone())).await {
         Ok(outcome) => outcome,
         Err(why) => return row(Status::Skipped(why), String::new()),
     };
@@ -600,7 +605,12 @@ pub async fn run_session(task: &'static AppTask, drive: impl Drive, options: &Op
         }
         _ => "",
     };
-    row(finish(judge(task, &env, answer), &outcome), ended(&outcome))
+    let asked = approvals.load(std::sync::atomic::Ordering::SeqCst);
+    let ended = match asked {
+        0 => ended(&outcome),
+        n => format!("{}; {n} approvals granted", ended(&outcome)),
+    };
+    row(finish(judge(task, &env, answer), &outcome), ended)
 }
 
 #[cfg(test)]
