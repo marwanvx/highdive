@@ -8,19 +8,31 @@ use std::{env, fs, os::unix::fs::PermissionsExt, process::Command};
 fn concurrent_settings_and_subtitle_edits_preserve_both_changes() {
     const ROLE: &str = "HIGHDIVE_TEST_CONFIG_WRITER";
     if let Ok(role) = env::var(ROLE) {
+        // A save that loses the short lock race reports WouldBlock ("try again"); on a loaded
+        // CI host the holder can be descheduled past that window, so the caller retries.
+        fn retry<T>(mut op: impl FnMut() -> std::io::Result<T>) -> T {
+            loop {
+                match op() {
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+                    other => return other.unwrap(),
+                }
+            }
+        }
         for n in 0..32 {
             if role == "settings" {
-                change_settings(&[
-                    ("teach_me".into(), (n % 2 != 0).to_string()),
-                    ("daily_spend_cap_usd".into(), n.to_string()),
-                ])
-                .unwrap();
+                retry(|| {
+                    change_settings(&[
+                        ("teach_me".into(), (n % 2 != 0).to_string()),
+                        ("daily_spend_cap_usd".into(), n.to_string()),
+                    ])
+                });
             } else {
-                change_subtitle_style(&StylePatch {
-                    size: Some(15 + n),
-                    ..Default::default()
-                })
-                .unwrap();
+                retry(|| {
+                    change_subtitle_style(&StylePatch {
+                        size: Some(15 + n),
+                        ..Default::default()
+                    })
+                });
             }
         }
         return;
