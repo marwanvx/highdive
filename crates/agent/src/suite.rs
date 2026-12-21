@@ -573,7 +573,7 @@ impl<E: Engine> Drive for E {
     }
 }
 
-/// The user's signed-in Codex, as config.toml consents to it, with the same instructions the daemon gives it.
+/// The user's signed-in Codex, as config.toml consents to it, with the instructions the daemon gives it.
 pub struct CodexDrive;
 
 impl Drive for CodexDrive {
@@ -586,15 +586,10 @@ impl Drive for CodexDrive {
         let consent = highdive_core::codex_consent()?.ok_or_else(|| {
             io::Error::other("set engine = \"codex\" and codex_consent = true in config.toml")
         })?;
-        let instructions = format!(
-            "{} {}",
-            crate::codex::INSTRUCTIONS,
-            crate::codex::CODEX_INSTRUCTIONS
-        );
         let mut codex = highdive_core::engine::codex::Codex::spawn(
             &consent,
             &crate::codex::tool_specs(),
-            &instructions,
+            crate::codex::INSTRUCTIONS,
         )
         .await
         .map_err(io::Error::other)?;
