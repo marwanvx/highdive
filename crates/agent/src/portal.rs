@@ -1,11 +1,11 @@
 //! The Wayland desktop: PipeWire frames cropped to the focused window, and EIS input. Needs the
 //! one granted portal session; nothing here opens a session of its own.
 use crate::{
-    desktop::{Desktop, View, drawing, focus_id, focused_elements},
+    desktop::{Desktop, View, drawing, focus_id, focused_elements, operation},
     image::Image,
 };
 use highdive_core::{
-    action::{Authorized, Context},
+    action::{Authorized, Context, Effect, InputEvent},
     overlay::{self, Shape},
 };
 use highdive_desktop::{
@@ -20,7 +20,7 @@ use highdive_desktop::{
     coords::{Layout, ModelPoint, Rect, Stream},
     eis::EisInput,
     elements::{
-        Element, Toplevel,
+        Element, Operability, Toplevel,
         atspi::{self, Coords, Values},
     },
     keys,
@@ -70,6 +70,15 @@ pub trait SceneSource: Send + Sync + 'static {
         }
     }
     fn clear_annotations(&self) -> impl Future<Output = io::Result<()>> + Send {
+        async { Ok(()) }
+    }
+    /// The agent's input is about to move the pointer to this point. A source that can put the
+    /// owner's pointer back notes where it was and watches for the owner's own motion.
+    fn pointer_at(&self, _x: f64, _y: f64) -> impl Future<Output = io::Result<()>> + Send {
+        async { Ok(()) }
+    }
+    /// The agent is done with the pointer.
+    fn release_pointer(&self) -> impl Future<Output = io::Result<()>> + Send {
         async { Ok(()) }
     }
 }
@@ -212,8 +221,6 @@ impl<S: SceneSource> PortalDesktop<S> {
 /// GNOME: windows from the Shell extension over the one monitor stream.
 pub struct Gnome {
     shell: Shell,
-    /// An old bridge cannot hide the native pointer, so the agent cursor is not drawn at all.
-    legacy_cursor: bool,
     _takeover: Option<AbortOnDrop>,
     transform: Transform,
     /// The accessibility bus; none when it cannot be reached.
@@ -250,7 +257,7 @@ impl SceneSource for Gnome {
     }
 
     async fn pointer_position(&self) -> io::Result<Option<(f64, f64)>> {
-        if self.shell.has_agent_cursor() {
+        if self.shell.restores_pointer() {
             return self.shell.pointer_position().await.map(Some);
         }
         Ok(highdive_desktop::x11::pointer_position())
@@ -285,16 +292,32 @@ impl SceneSource for Gnome {
             (screen.x, screen.y, screen.width, screen.height),
         )
         .map_err(io::Error::other)?;
-        // A second cursor beside the visible native one would mislead the user.
-        if self.legacy_cursor && matches!(shapes.as_slice(), [Shape::Pointer { .. }]) {
-            return Ok(());
-        }
         self.shell.annotate(&shapes, seconds).await
     }
 
     async fn clear_annotations(&self) -> io::Result<()> {
         // Cleanup must not keep a stopped task waiting on an unresponsive Shell.
         tokio::time::timeout(Duration::from_millis(150), self.shell.clear_annotations())
+            .await
+            .unwrap_or_else(|_| Err(io::ErrorKind::TimedOut.into()))
+    }
+
+    async fn pointer_at(&self, x: f64, y: f64) -> io::Result<()> {
+        // An older bridge cannot track the pointer: the input still goes, untracked.
+        if !self.shell.restores_pointer() {
+            return Ok(());
+        }
+        self.shell
+            .pointer_at(x.round() as i32, y.round() as i32)
+            .await
+    }
+
+    async fn release_pointer(&self) -> io::Result<()> {
+        if !self.shell.restores_pointer() {
+            return Ok(());
+        }
+        // Cleanup must not keep a stopped task waiting on an unresponsive Shell.
+        tokio::time::timeout(Duration::from_millis(150), self.shell.release_pointer())
             .await
             .unwrap_or_else(|_| Err(io::ErrorKind::TimedOut.into()))
     }
@@ -357,20 +380,16 @@ impl PortalDesktop<Gnome> {
         let mut desktop = Self::new(
             screen,
             Gnome {
-                _takeover: if shell.has_agent_cursor() {
+                _takeover: if shell.restores_pointer() {
                     Some(AbortOnDrop(
                         shell.watch_pointer(link.supervisor.clone()).await?,
                     ))
                 } else {
+                    eprintln!(
+                        "highdive: the active GNOME bridge cannot put your pointer back after pointer actions or report your own mouse movement during them. Sign out and back in to load extension 7."
+                    );
                     None
                 },
-                legacy_cursor: !shell.has_agent_cursor()
-                    && {
-                        eprintln!(
-                            "highdive: the active GNOME bridge cannot hide the normal pointer, so the agent cursor is off and the normal pointer shows agent moves. Sign out and back in to load extension 6."
-                        );
-                        true
-                    },
                 shell,
                 transform,
                 bus: Reconnecting(Mutex::new(None)),
@@ -776,11 +795,29 @@ impl<S: SceneSource> Desktop for PortalDesktop<S> {
         self.scenes.pointer_position().await
     }
 
+    async fn operability(&mut self, element: &Element) -> Operability {
+        self.values.operability(element).await
+    }
+
+    async fn operate(&mut self, authorized: Authorized, element: &Element) -> io::Result<()> {
+        self.check_available()?;
+        operation(&mut self.values, authorized, element).await
+    }
+
+    async fn release_pointer(&mut self) {
+        // Nothing the owner needs back if the bridge is gone.
+        let _ = self.scenes.release_pointer().await;
+    }
+
     async fn dispatch(
         &mut self,
         authorized: Authorized,
     ) -> io::Result<Option<highdive_desktop::adapters::HeldButton>> {
         self.check_available()?;
+        // The seat has one pointer, the owner's: tell the bridge first, so it knows where he left it.
+        if let Effect::Input(InputEvent::Move { x, y }) = authorized.action().effect {
+            self.scenes.pointer_at(x, y).await?;
+        }
         self.input.dispatch(authorized).await
     }
 
@@ -935,7 +972,7 @@ mod tests {
 
     #[test]
     fn a_drawing_made_after_the_frame_does_not_hide_its_own_target() {
-        // The pointer marker is drawn on the target after the frame was taken: the input goes
+        // A marker drawn on the target after the frame was taken: the input goes
         // through it to the pixels the model saw.
         let ring = R {
             x: 10,

@@ -1,6 +1,6 @@
 // Run: gjs -m gnome-extension/test.js
 import {FILL, MAX_LABEL, MAX_MS, STROKE, bounds, clip, lifetime, paint, parse, place} from './overlay.js';
-import {XML, captured, find, isTrusted, listing, snapshot} from './windows.js';
+import {XML, atTarget, captured, find, isTrusted, listing, physicalPointer, snapshot} from './windows.js';
 
 const eq = (a, b, what) => {
     if (JSON.stringify(a) !== JSON.stringify(b))
@@ -161,10 +161,23 @@ eq(got('setSourceRGBA').some(c => c.slice(1).join() === FILL.join()), true, 'fil
 
 // The drawing never asks for input: the interface has no input or event method, only draw, clear and where.
 eq(/<method name="Annotate">/.test(XML) && /<method name="Overlays">/.test(XML) && /<method name="ClearAnnotations"\/>/.test(XML), true, 'drawing methods');
-const agentPointer = parse('[{"kind":"pointer","x":100,"y":50}]');
-eq(bounds(agentPointer), [95, 45, 28, 28], 'mask covers the agent pointer');
-const pointerDraw = recorder();
-paint(pointerDraw.cr, agentPointer, [95, 45], 'icon');
-eq(pointerDraw.calls.find(c => c[0] === 'translate'), ['translate', 0, 0], 'pointer tip at target');
-eq(pointerDraw.calls.find(c => c[0] === 'setSourceSurface'), ['setSourceSurface', 'icon', 0, 0], 'uses the bundled pointer');
+// The owner's pointer is never drawn over or hidden: there is no pointer shape, only the two calls that
+// note where the agent used it and put it back, and no input method.
+let drewPointer = true;
+try { parse('[{"kind":"pointer","x":100,"y":50}]'); } catch { drewPointer = false; }
+eq(drewPointer, false, 'no agent cursor shape');
+eq(/<method name="PointerAt">/.test(XML) && /<method name="PointerRelease"\/>/.test(XML), true, 'pointer use methods');
+eq(/<signal name="PointerTakeover"\/>/.test(XML), true, 'takeover signal');
+eq(/inhibit/.test(XML), false, 'nothing hides the native pointer');
+
+// Takeover is physical input only: EIS devices have no device node. Restoring is only for a pointer left where it was put.
+const E = {MOTION: 1, BUTTON_PRESS: 2, SCROLL: 3, KEY_PRESS: 4};
+const ev = (type, node) => ({type: () => type, get_source_device: () => (node === undefined ? null : {get_device_node: () => node})});
+eq(physicalPointer(ev(E.MOTION, '/dev/input/event3'), E), true, 'a real mouse is a takeover');
+eq(physicalPointer(ev(E.BUTTON_PRESS, '/dev/input/event3'), E), true, 'a real button too');
+eq(physicalPointer(ev(E.SCROLL, '/dev/input/event3'), E), true, 'and the wheel');
+eq(physicalPointer(ev(E.MOTION, null), E), false, 'the agent\'s virtual device is not');
+eq(physicalPointer(ev(E.MOTION), E), false, 'no source device is not');
+eq(physicalPointer(ev(E.KEY_PRESS, '/dev/input/event0'), E), false, 'keys are not the pointer');
+eq([atTarget([100, 50], [100, 50]), atTarget([101, 49], [100, 50]), atTarget([103, 50], [100, 50])], [true, true, false], 'put back only when still where the agent left it');
 print('ok');

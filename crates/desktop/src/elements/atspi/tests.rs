@@ -209,7 +209,11 @@ async fn collection_results_are_rechecked_for_state_size_role_and_owner() {
         [Element {
             role: "button",
             name: "Savenow".into(),
-            rect: rect(10, 20, 30, 40)
+            rect: rect(10, 20, 30, 40),
+            handle: Some(Handle {
+                app: APP.into(),
+                object: "/ok".into()
+            }),
         }]
     );
 }

@@ -9,7 +9,7 @@ pub(super) const FOCUSED: u32 = 1 << 12;
 const PASSWORD_TEXT: u32 = 40;
 const PLAIN_TEXT: [u32; 2] = [61, 79];
 const DEFUNCT_OR_STALE: u32 = (1 << 6) | (1 << 27);
-const TEXT: &str = "org.a11y.atspi.Text";
+pub(super) const TEXT: &str = "org.a11y.atspi.Text";
 /// One lookup, from the first bus call to the answer.
 const READ_BUDGET: Duration = Duration::from_millis(250);
 /// An ambiguity scan is only useful if it can finish within the existing read budget.
@@ -54,6 +54,11 @@ impl FieldTarget {
     pub fn window(&self) -> u64 {
         self.window
     }
+
+    /// Whether this is the very object the element map handed out.
+    pub fn is(&self, handle: &super::Handle) -> bool {
+        self.app == handle.app && self.object == handle.object
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -88,6 +93,15 @@ pub struct Values {
 }
 
 impl Values {
+    /// Reads and acts over this connection instead of the session's accessibility bus.
+    #[cfg(test)]
+    pub(super) fn over(bus: Connection) -> Self {
+        Self {
+            bus: Some(bus),
+            bus_epoch: 1,
+        }
+    }
+
     /// Role and label only. Never fetch the value to classify an action.
     pub async fn target(
         &mut self,
@@ -123,7 +137,7 @@ impl Values {
         .ok()?
     }
 
-    async fn bus(&mut self) -> io::Result<Connection> {
+    pub(super) async fn bus(&mut self) -> io::Result<Connection> {
         if self.bus.is_none() {
             self.bus = Some(connect().await.map_err(io::Error::other)?);
             self.bus_epoch = self.bus_epoch.wrapping_add(1);
@@ -219,7 +233,7 @@ impl Values {
     }
 
     /// A failed lookup may mean the accessibility bus restarted: reconnect next time.
-    fn settle<T>(&mut self, result: io::Result<T>) -> io::Result<T> {
+    pub(super) fn settle<T>(&mut self, result: io::Result<T>) -> io::Result<T> {
         if result.is_err() {
             self.bus = None;
         }
@@ -378,7 +392,12 @@ enum Read {
     NoText,
 }
 
-async fn text_property(bus: &Connection, app: &str, path: &str, name: &str) -> zbus::Result<i32> {
+pub(super) async fn text_property(
+    bus: &Connection,
+    app: &str,
+    path: &str,
+    name: &str,
+) -> zbus::Result<i32> {
     let value: OwnedVariant = bus
         .call_method(
             Some(app),

@@ -62,8 +62,8 @@ impl Status {
                 let mut message = format!(
                     "INFO  Highdive GNOME bridge advertises compatible version {version}.\n      The active bridge and desktop permission are checked separately; no screen or input was opened."
                 );
-                if *version < crate::capture::filter::gnome::AGENT_CURSOR_VERSION {
-                    message.push_str("\n      This bridge cannot hide the normal pointer, so the agent cursor is off. Sign out and back in to load the included extension.");
+                if *version < crate::capture::filter::gnome::POINTER_RESTORE_VERSION {
+                    message.push_str("\n      This bridge cannot put your pointer back after the agent used it or report your own mouse movement during pointer actions. Sign out and back in to load the included extension.");
                 }
                 return (true, message);
             }
@@ -213,9 +213,9 @@ mod tests {
         assert!(detail.contains("checked separately"));
         assert!(detail.contains("no screen or input was opened"));
         assert!(!detail.contains("PASS"));
-        assert!(detail.contains("agent cursor is off"));
-        let current = crate::capture::filter::gnome::AGENT_CURSOR_VERSION;
+        assert!(detail.contains("cannot put your pointer back"));
+        let current = crate::capture::filter::gnome::POINTER_RESTORE_VERSION;
         let (_, detail) = version_status(Some(current)).report();
-        assert!(!detail.contains("agent cursor is off"));
+        assert!(!detail.contains("cannot put your pointer back"));
     }
 }

@@ -8,7 +8,12 @@ use std::sync::Arc;
 pub enum Target {
     Focused,
     Pointer,
-    Window { app: String, id: u64 },
+    /// An element of the window's map, operated through accessibility. The pointer never moves.
+    Element,
+    Window {
+        app: String,
+        id: u64,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -188,6 +193,11 @@ impl Authorized {
     pub fn into_action(self) -> Action {
         self.0
     }
+
+    /// What was authorized, for an adapter that needs to look before it consumes it.
+    pub fn action(&self) -> &Action {
+        &self.0
+    }
 }
 
 pub struct Preview(Arc<Request>);
@@ -261,7 +271,9 @@ impl Executor {
         }
         match (&self.intent, &action.effect) {
             (Effect::Input(a), Effect::Input(b)) if a == b => match a {
-                InputEvent::Chord(_) | InputEvent::Text(_) => self.target == Target::Focused,
+                InputEvent::Chord(_) => self.target == Target::Focused,
+                InputEvent::Text(_) => matches!(self.target, Target::Focused | Target::Element),
+                InputEvent::Click(_) => matches!(self.target, Target::Pointer | Target::Element),
                 _ => self.target == Target::Pointer,
             },
             (Effect::Observe, Effect::Observe) | (Effect::ClipboardRead, Effect::ClipboardRead) => {

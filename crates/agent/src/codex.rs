@@ -244,7 +244,7 @@ where
         .run(&request, view.as_ref(), host)
         .await
         .inspect_err(|_| host.tools.invalidate_view())?;
-    host.tools.hide_cursor().await;
+    host.tools.release_marks().await;
     if let Some(outcome) = host.tools.outcome() {
         return Ok(outcome);
     }

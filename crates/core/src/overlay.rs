@@ -13,13 +13,6 @@ const LIMIT: i32 = 100_000;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Shape {
-    /// An action marker with its tip at the target.
-    Pointer {
-        x: i32,
-        y: i32,
-        #[serde(default)]
-        pressed: bool,
-    },
     /// An ellipse around the rectangle.
     Circle { x: i32, y: i32, w: i32, h: i32 },
     /// A translucent fill over the rectangle.
@@ -34,7 +27,6 @@ impl Shape {
     fn valid(&self) -> bool {
         let sane = |v: &[i32]| v.iter().all(|n| (-LIMIT..=LIMIT).contains(n));
         match self {
-            Self::Pointer { x, y, .. } => sane(&[*x, *y]),
             Self::Circle { x, y, w, h } | Self::Highlight { x, y, w, h } => {
                 *w > 0 && *h > 0 && sane(&[*x, *y, *w, *h])
             }
@@ -91,7 +83,7 @@ pub fn fit(shapes: &mut [Shape], (ax, ay, aw, ah): (i32, i32, i32, i32)) -> Resu
                 px(tx);
                 py(ty);
             }
-            Shape::Pointer { x, y, .. } | Shape::Text { x, y, .. } => {
+            Shape::Text { x, y, .. } => {
                 px(x);
                 py(y);
             }

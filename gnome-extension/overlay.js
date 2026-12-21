@@ -23,7 +23,6 @@ export function parse(json) {
         throw new Error(`1 to ${MAX_SHAPES} shapes`);
     for (const s of shapes) {
         const ok = {
-            pointer: () => int(s.x) && int(s.y) && (s.pressed === undefined || typeof s.pressed === 'boolean'),
             circle: () => ['x', 'y', 'w', 'h'].every(k => int(s[k])) && s.w > 0 && s.h > 0,
             highlight: () => ['x', 'y', 'w', 'h'].every(k => int(s[k])) && s.w > 0 && s.h > 0,
             arrow: () => ['x', 'y', 'tx', 'ty'].every(k => int(s[k])),
@@ -47,9 +46,7 @@ export function bounds(shapes, measure) {
     };
     const reach = GROW + LINE;
     for (const s of shapes) {
-        if (s.kind === 'pointer')
-            add(s.x - 5, s.y - 5, 28, 28);
-        else if (s.kind === 'circle')
+        if (s.kind === 'circle')
             add(s.x - reach, s.y - reach, s.w + 2 * reach, s.h + 2 * reach);
         else if (s.kind === 'highlight')
             add(s.x, s.y, s.w, s.h);
@@ -84,25 +81,12 @@ export function place(layoutManager, actor) {
 }
 
 /** Draw into a cairo context whose origin is the top-left corner `origin` of the global desktop. */
-export function paint(cr, shapes, [ox, oy], icon) {
+export function paint(cr, shapes, [ox, oy]) {
     cr.setLineWidth(LINE);
     cr.setLineCap(1); // ROUND
     for (const s of shapes) {
         const [x, y] = [s.x - ox, s.y - oy];
-        if (s.kind === 'pointer') {
-            cr.save();
-            if (s.pressed) {
-                cr.translate(x, y);
-                cr.scale(0.82, 0.82);
-                cr.translate(-5, -5);
-            } else {
-                cr.translate(x - 5, y - 5);
-            }
-            cr.scale(0.5, 0.5);
-            cr.setSourceSurface(icon, 0, 0);
-            cr.paint();
-            cr.restore();
-        } else if (s.kind === 'circle') {
+        if (s.kind === 'circle') {
             cr.save();
             cr.translate(x + s.w / 2, y + s.h / 2);
             cr.scale(s.w / 2 + GROW, s.h / 2 + GROW);

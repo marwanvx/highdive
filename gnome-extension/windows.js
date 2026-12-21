@@ -21,6 +21,11 @@ export const XML = `<node><interface name="${IFACE}">
     <arg type="s" direction="in" name="shapes"/>
     <arg type="u" direction="in" name="milliseconds"/>
   </method>
+  <method name="PointerAt">
+    <arg type="i" direction="in" name="x"/>
+    <arg type="i" direction="in" name="y"/>
+  </method>
+  <method name="PointerRelease"/>
   <method name="PointerPosition">
     <arg type="i" direction="out" name="x"/>
     <arg type="i" direction="out" name="y"/>
@@ -47,6 +52,16 @@ export function captured(event, C, report) {
         report();
     return C.EVENT_PROPAGATE;
 }
+
+/** Whether the pointer is still where the agent left it (within a pixel): only then is it the owner's to put back. */
+export const atTarget = ([x, y], [tx, ty]) => Math.abs(x - tx) <= 1 && Math.abs(y - ty) <= 1;
+
+/**
+ * Motion, a button or the wheel from a physical device. EIS virtual devices have no device node, so
+ * the agent's own input never counts. `E` holds the Clutter event types, so this runs without the Shell.
+ */
+export const physicalPointer = (event, E) => [E.MOTION, E.BUTTON_PRESS, E.SCROLL].includes(event.type()) &&
+    !!event.get_source_device()?.get_device_node();
 
 /** Only the process that owns TRUSTED_NAME right now may call. */
 export const isTrusted = (sender, owner) => !!sender && sender === owner;

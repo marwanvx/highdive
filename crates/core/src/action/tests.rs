@@ -555,3 +555,79 @@ fn drawing_is_a_reversible_non_input_effect_and_teach_me_refuses_every_act() {
             .is_ok()
     );
 }
+
+#[test]
+fn an_element_input_is_judged_like_the_pointer_input_and_is_scoped_to_clicks_and_text() {
+    let click = Effect::Input(InputEvent::Click(Button::Left));
+    let text = Effect::Input(InputEvent::Text(Text {
+        text: "hello".into(),
+        sensitive: false,
+    }));
+    let at = |target: Target, effect: &Effect| Action {
+        target,
+        effect: effect.clone(),
+    };
+    let named = |role: &str, name: &str| Context {
+        element: Some(Element {
+            role: role.into(),
+            name: name.into(),
+        }),
+        ..Context::focused(1)
+    };
+    // The classification follows the effect and what it lands on, never the way it is delivered.
+    for (effect, context) in [
+        (&click, button("Send")),
+        (&click, button("Save")),
+        (&text, named("password text", "Password")),
+        (&text, named("textbox", "Search")),
+    ] {
+        let by = [Target::Pointer, Target::Focused, Target::Element]
+            .map(|target| at(target, effect).risk_in(&context));
+        assert!(by.iter().all(|risk| *risk == by[0]), "{by:?}");
+    }
+    // Send asks for approval, and the approval is bound to what it lands on.
+    let mut executor = Executor::new(Target::Element, click.clone());
+    let Err(Blocked::Confirm(ask)) =
+        executor.execute_in(at(Target::Element, &click), button("Send"), |_| ())
+    else {
+        panic!("Send must ask")
+    };
+    executor.approve(ask);
+    assert!(
+        executor
+            .execute_in(at(Target::Element, &click), button("Send"), |_| ())
+            .is_ok()
+    );
+    // A password field is handed back, however the text would have arrived.
+    let mut executor = Executor::new(Target::Element, text.clone());
+    assert!(matches!(
+        executor.execute_in(
+            at(Target::Element, &text),
+            named("password text", "Password"),
+            |_| panic!("handed back")
+        ),
+        Err(Blocked::HandBack)
+    ));
+    // Scope: a click or text may go to an element; nothing that needs the pointer or the keys may.
+    let ok = |effect: Effect| {
+        Executor::new(Target::Element, effect.clone())
+            .execute_in(at(Target::Element, &effect), button("Save"), |_| ())
+            .is_ok()
+    };
+    assert!(ok(click.clone()) && ok(text.clone()));
+    for needs_more in [
+        InputEvent::DoubleClick(Button::Left),
+        InputEvent::Move { x: 1., y: 1. },
+        InputEvent::Scroll { dx: 0, dy: 1 },
+        InputEvent::Drag { x: 1., y: 1. },
+        InputEvent::Chord(vec![28]),
+    ] {
+        assert!(!ok(Effect::Input(needs_more.clone())), "{needs_more:?}");
+    }
+    // An element scope never authorizes the pointer's.
+    let mut executor = Executor::new(Target::Element, click.clone());
+    assert!(matches!(
+        executor.execute_in(at(Target::Pointer, &click), button("Save"), |_| ()),
+        Err(Blocked::Deny)
+    ));
+}

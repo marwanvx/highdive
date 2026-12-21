@@ -4,7 +4,7 @@
 //! round trip; toolkits without it (GTK4, Qt) get a breadth-first walk. Both stop at [`BUDGET`] and
 //! keep what arrived. Positions are always asked in window coordinates: GTK4 and Wayland clients cannot
 //! know screen positions, so the window-system origin is added once, after checking window sizes agree.
-use super::{Element, Toplevel};
+use super::{Element, Handle, Toplevel};
 use crate::capture::filter::Rect;
 use futures_util::{StreamExt, future::join_all, stream::FuturesUnordered};
 use std::{collections::HashMap, io, time::Duration};
@@ -66,6 +66,7 @@ macro_rules! call {
     };
 }
 
+mod act;
 mod value;
 pub use value::{Coords, FieldQuery, FieldSample, FieldTarget, Values};
 
@@ -384,6 +385,14 @@ async fn breadth_first(
     found
 }
 
+/// The name as the map shows it: no control characters, cut short.
+fn clean(name: &str) -> String {
+    name.chars()
+        .filter(|c| !c.is_control())
+        .take(NAME_CHARS)
+        .collect()
+}
+
 async fn accessible_name(bus: &Connection, app: &str, path: &str) -> zbus::Result<String> {
     let name: OwnedVariant = bus
         .call_method(
@@ -439,17 +448,17 @@ async fn describe(
     }
     Ok(Some(Element {
         role,
-        name: name
-            .chars()
-            .filter(|c| !c.is_control())
-            .take(NAME_CHARS)
-            .collect(),
+        name: clean(&name),
         rect: Rect {
             x,
             y,
             width,
             height,
         },
+        handle: Some(Handle {
+            app: app.to_owned(),
+            object: path.to_owned(),
+        }),
     }))
 }
 

@@ -157,7 +157,7 @@ impl<E: Engine, D: Desktop> Agent<E, D> {
             }
             batch.keep_final_observation(&mut results);
             let Some(last) = results.last_mut() else {
-                self.tools.hide_cursor().await;
+                self.tools.release_marks().await;
                 return Ok(self.tools.reply(self.engine.take_text()));
             };
             if self.tools.limited || round == self.rounds {

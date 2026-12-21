@@ -24,7 +24,7 @@ use highdive_core::{
 use highdive_desktop::elements::atspi::{FieldQuery, FieldSample};
 use highdive_desktop::{
     capture::filter::Rect as Bounds,
-    elements::{Elements, IdError},
+    elements::{Element, Elements, IdError},
     windows::Window,
 };
 use std::{
@@ -256,6 +256,13 @@ impl Launch {
     }
 }
 
+/// An element that can be operated without the pointer, and where it is for the policy's checks.
+struct Reach {
+    item: Element,
+    on: RiskElement,
+    spot: (f64, f64),
+}
+
 enum FocusHandoff {
     Pending(Launch),
     Unconfirmed,
@@ -316,9 +323,13 @@ pub struct Tools<D> {
     announce: Box<dyn FnMut(&Preview) + Send>,
     /// Something of ours is on the overlay, to take down at the next action.
     drawn: bool,
-    /// Mark where the pointer is going on the overlay, so the user sees where the agent acts.
+    /// Ring the element an accessibility action operates, so the user sees where the agent acts.
+    /// The owner's pointer is never drawn over, hidden or replaced.
     marker: bool,
-    cursor_visible: bool,
+    /// Our ring is on the overlay, to take down at the next action.
+    ring: bool,
+    /// Where the element being operated without the pointer is, for the checks around its approval.
+    aim: Option<(f64, f64)>,
     /// How long a pointer move takes to travel (config `pointer_speed`); zero jumps.
     glide: Duration,
     /// Where the last move left the pointer, the start of the next glide.
@@ -368,7 +379,8 @@ impl<D: Desktop> Tools<D> {
             announce: Box::new(|_| {}),
             drawn: false,
             marker: false,
-            cursor_visible: false,
+            ring: false,
+            aim: None,
             glide: Duration::ZERO,
             pointer: None,
         }
@@ -406,7 +418,8 @@ impl<D: Desktop> Tools<D> {
         self
     }
 
-    /// Display CUACursor for every authorized motion sample and interaction.
+    /// Ring the element of every input done through accessibility, so the owner sees where the agent
+    /// acts. Pointer input draws nothing: the owner's own pointer shows it.
     pub fn with_marker(mut self) -> Self {
         self.marker = true;
         self
@@ -424,7 +437,7 @@ impl<D: Desktop> Tools<D> {
 
     /// Take the drawing down: when the agent acts, or the task is stopped or paused. Always allowed.
     pub async fn clear_overlay(&mut self) {
-        self.hide_cursor().await;
+        self.release_marks().await;
         if std::mem::take(&mut self.drawn) {
             let _ = self.desktop.clear_annotations().await;
         }
@@ -639,7 +652,7 @@ impl<D: Desktop> Tools<D> {
             Err(error) => Err(error.to_string()),
         };
         if result.is_err() {
-            self.hide_cursor().await;
+            self.release_pointer().await;
         }
         let (ok, text, image) = match result {
             Ok((text, image)) => (true, text, image),
@@ -732,9 +745,11 @@ impl<D: Desktop> Tools<D> {
                 // The approval dialog may itself have taken focus.
                 let mut current = context;
                 if matches!(action.effect, Effect::Input(_)) {
-                    let at = (action.target == Target::Pointer)
-                        .then_some(self.pointer)
-                        .flatten();
+                    let at = match action.target {
+                        Target::Pointer => self.pointer,
+                        Target::Element => self.aim,
+                        _ => None,
+                    };
                     let fresh = self.desktop.input_context(at).await;
                     current = fresh;
                     // A named control may only be available in the element map. Recheck
@@ -933,6 +948,31 @@ impl<D: Desktop> Tools<D> {
         at: Option<(f64, f64)>,
         on: Option<RiskElement>,
     ) -> Result<Option<highdive_desktop::adapters::HeldButton>, String> {
+        self.input_with(target, event, at, on, None).await
+    }
+
+    /// An input to an element of the map through what it exposes, never the pointer. The same
+    /// context, policy, approval and window checks as any input; only the delivery differs.
+    async fn input_via(&mut self, reach: &Reach, event: InputEvent) -> Result<(), String> {
+        self.input_with(
+            Target::Element,
+            event,
+            Some(reach.spot),
+            Some(reach.on.clone()),
+            Some(&reach.item),
+        )
+        .await
+        .map(drop)
+    }
+
+    async fn input_with(
+        &mut self,
+        target: Target,
+        event: InputEvent,
+        at: Option<(f64, f64)>,
+        on: Option<RiskElement>,
+        via: Option<&Element>,
+    ) -> Result<Option<highdive_desktop::adapters::HeldButton>, String> {
         let expected = self.input_focus()?;
         let mut context = if matches!(
             event,
@@ -951,20 +991,10 @@ impl<D: Desktop> Tools<D> {
             context.element = on;
         }
         let is_text = matches!(event, InputEvent::Text(_));
-        let cursor = match event {
-            InputEvent::Move { x, y } => Some(((x, y), false)),
-            InputEvent::Drag { .. }
-            | InputEvent::Click(_)
-            | InputEvent::DoubleClick(_)
-            | InputEvent::Scroll { .. } => self.pointer.map(|p| (p, true)),
-            _ => None,
-        };
-        let authorized = self.gate(target, Effect::Input(event), context).await?;
-        if self.marker
-            && let Some((spot, pressed)) = cursor
-        {
-            self.mark(spot, pressed).await?;
-        }
+        self.aim = via.and(at);
+        let authorized = self.gate(target, Effect::Input(event), context).await;
+        self.aim = None;
+        let authorized = authorized?;
         // Context, approvals and verification can await. Recheck the actual window immediately
         // before dispatch, without reactivating it or minting a substitute target.
         let current = self.focused_window_id().await?;
@@ -975,7 +1005,14 @@ impl<D: Desktop> Tools<D> {
         if is_text && let Some(report) = &self.text_dispatch {
             report();
         }
-        let sent = self.desktop.dispatch(authorized).await;
+        let sent = match via {
+            Some(element) => self
+                .desktop
+                .operate(authorized, element)
+                .await
+                .map(|()| None),
+            None => self.desktop.dispatch(authorized).await,
+        };
         self.input_at = Some(VerificationTime::now());
         sent.map_err(|e| e.to_string())
     }
@@ -1929,13 +1966,30 @@ impl<D: Desktop> Tools<D> {
         Ok((spot, on))
     }
 
-    /// Publish only the authorized position, never a control name. A renderer
-    /// error must reach the caller before any pointer input is dispatched.
-    async fn mark(&mut self, (x, y): (f64, f64), pressed: bool) -> Result<(), String> {
-        let shapes = vec![Shape::Pointer {
-            x: x.round() as i32,
-            y: y.round() as i32,
-            pressed,
+    /// Where an element can be operated without the pointer, when it can: what it exposes now
+    /// decides, never what app it belongs to. `edit` asks for text entry, otherwise a click.
+    /// None sends the input through the pointer as before.
+    async fn reach(&mut self, element: &str, edit: bool) -> Result<Option<Reach>, String> {
+        let id = self.element_id(element).await?;
+        let on = self.lands_on(id)?;
+        let spot = self.elements.centre(id).map_err(Self::id_error)?;
+        let item = self.elements.resolve(id).map_err(Self::id_error)?.clone();
+        let how = self.desktop.operability(&item).await;
+        Ok((if edit { how.edit } else { how.any() }).then_some(Reach { item, on, spot }))
+    }
+
+    /// Ring the element about to be operated. Only a drawing: the native pointer is untouched and
+    /// a ring that cannot be shown never blocks the action.
+    async fn mark(&mut self, element: &Element) -> Result<(), String> {
+        if !self.marker {
+            return Ok(());
+        }
+        let r = element.rect;
+        let shapes = vec![Shape::Circle {
+            x: r.x,
+            y: r.y,
+            w: r.width,
+            h: r.height,
         }];
         overlay::check(&shapes)?;
         let effect = Effect::Display(Display::Annotate {
@@ -1945,17 +1999,21 @@ impl<D: Desktop> Tools<D> {
         let authorized = self
             .gate(Target::Focused, effect, Context::default())
             .await?;
-        self.cursor_visible = true;
-        self.desktop.annotate(authorized).await.map_err(|_| {
-            "The agent cursor could not be displayed. Check the Highdive overlay.".to_string()
-        })
+        self.ring = true;
+        let _ = self.desktop.annotate(authorized).await;
+        Ok(())
     }
 
-    pub(crate) async fn hide_cursor(&mut self) {
-        if std::mem::take(&mut self.cursor_visible)
-            && self.desktop.clear_annotations().await.is_err()
-        {
-            eprintln!("highdive: could not clear the agent cursor");
+    /// Give the owner's pointer back after the agent used it.
+    pub(crate) async fn release_pointer(&mut self) {
+        self.desktop.release_pointer().await;
+    }
+
+    /// The pointer goes back, and our ring comes down.
+    pub(crate) async fn release_marks(&mut self) {
+        self.release_pointer().await;
+        if std::mem::take(&mut self.ring) && self.desktop.clear_annotations().await.is_err() {
+            eprintln!("highdive: could not clear the agent marker");
         }
     }
 
@@ -2121,13 +2179,15 @@ impl<D: Desktop> Tools<D> {
             }
         }
         let said = |text: &str| Ok((text.to_string(), None));
-        if self.drawn && (policy.effect() || policy == Policy::Move) {
-            self.clear_overlay().await;
+        if (self.drawn || self.ring) && (policy.effect() || policy == Policy::Move) {
+            self.ring = false;
+            self.drawn = false;
+            let _ = self.desktop.clear_annotations().await;
         }
         if matches!(policy, Policy::Finish | Policy::Handoff)
             || matches!(call, Call::Annotate { .. })
         {
-            self.hide_cursor().await;
+            self.release_marks().await;
         }
         match call {
             Call::SetSubtitleStyle {
@@ -2214,21 +2274,36 @@ impl<D: Desktop> Tools<D> {
                 element,
                 button,
             } => {
-                let (spot, on) = self.move_to(at, element).await?;
                 let kind = button.unwrap_or_default();
-                let b = if kind == ClickKind::Right {
-                    Button::Right
-                } else {
-                    Button::Left
+                // Accessibility first: a plain click on an element that exposes a way to press it.
+                let reach = match &element {
+                    Some(element) if kind == ClickKind::Left && at.is_none() => {
+                        self.reach(element, false).await?
+                    }
+                    _ => None,
                 };
-                let event = if kind == ClickKind::Double {
-                    InputEvent::DoubleClick(b)
+                let before;
+                if let Some(reach) = &reach {
+                    self.mark(&reach.item).await?;
+                    before = self.baseline().await;
+                    self.input_via(reach, InputEvent::Click(Button::Left))
+                        .await?;
                 } else {
-                    InputEvent::Click(b)
-                };
-                let before = self.baseline().await;
-                self.input_on(Target::Pointer, event, Some(spot), on)
-                    .await?;
+                    let (spot, on) = self.move_to(at, element).await?;
+                    let b = if kind == ClickKind::Right {
+                        Button::Right
+                    } else {
+                        Button::Left
+                    };
+                    let event = if kind == ClickKind::Double {
+                        InputEvent::DoubleClick(b)
+                    } else {
+                        InputEvent::Click(b)
+                    };
+                    before = self.baseline().await;
+                    self.input_on(Target::Pointer, event, Some(spot), on)
+                        .await?;
+                }
                 let note = self
                     .expect_change(
                         &before,
@@ -2237,6 +2312,9 @@ impl<D: Desktop> Tools<D> {
                         "no visible change after the click: inspect the current view before deciding whether it missed.",
                     )
                     .await;
+                if reach.is_none() {
+                    self.release_pointer().await;
+                }
                 if matches!(&note, Err(why) if why == VERIFY_TIMEOUT)
                     && let (Some(window), Some(hash), Some(before)) =
                         (self.shown_window, effect_hash, before)
@@ -2282,8 +2360,9 @@ impl<D: Desktop> Tools<D> {
                         VerificationTime::now(),
                         "no visible change confirmed after the drag. Check before repeating.",
                     )
-                    .await?;
-                said(&format!("dragged{note}"))
+                    .await;
+                self.release_pointer().await;
+                said(&format!("dragged{}", note?))
             }
             Call::TypeText {
                 text,
@@ -2291,30 +2370,58 @@ impl<D: Desktop> Tools<D> {
                 element,
             } => {
                 let sensitive = sensitive.unwrap_or(false);
-                let mut on = None;
-                if let Some(element) = element {
-                    let (spot, lands) = self.move_to(None, Some(element)).await?;
-                    self.input_on(
-                        Target::Pointer,
-                        InputEvent::Click(Button::Left),
-                        Some(spot),
-                        lands.clone(),
-                    )
-                    .await?;
-                    on = lands;
-                }
                 // Secrets are never read back, and a newline or tab moves focus or submits instead of landing in the value.
                 let readable = !sensitive && !text.contains(['\n', '\r', '\t']);
+                let mut on = None;
+                let mut aimed = None;
+                let mut field = None;
+                if let Some(element) = element {
+                    // Accessibility first: focus the field and put the text in at its caret, but
+                    // only when the focused field is proven to be this very element, so the
+                    // edit can be read back from it. Anything less is typed the usual way.
+                    if readable && let Some(reach) = self.reach(&element, true).await? {
+                        self.mark(&reach.item).await?;
+                        self.input_via(&reach, InputEvent::Click(Button::Left))
+                            .await?;
+                        field = self.field_value(FieldQuery::Before).await;
+                        let focused = field
+                            .as_ref()
+                            .and_then(|sample| sample.target.as_ref())
+                            .zip(reach.item.handle.as_ref())
+                            .is_some_and(|(target, handle)| target.is(handle));
+                        if focused {
+                            on = Some(reach.on.clone());
+                            aimed = Some(reach);
+                        } else {
+                            field = None;
+                        }
+                    }
+                    if aimed.is_none() {
+                        let (spot, lands) = self.move_to(None, Some(element)).await?;
+                        self.input_on(
+                            Target::Pointer,
+                            InputEvent::Click(Button::Left),
+                            Some(spot),
+                            lands.clone(),
+                        )
+                        .await?;
+                        self.release_pointer().await;
+                        on = lands;
+                    }
+                }
                 let typed = text.clone();
-                let field = if readable {
-                    self.field_value(FieldQuery::Before).await
-                } else {
-                    None
-                };
+                if field.is_none() && readable {
+                    field = self.field_value(FieldQuery::Before).await;
+                }
                 let before = self.baseline().await;
                 let text = Text { text, sensitive };
-                self.input_on(Target::Focused, InputEvent::Text(text), None, on)
-                    .await?;
+                match &aimed {
+                    Some(reach) => self.input_via(reach, InputEvent::Text(text)).await?,
+                    None => {
+                        self.input_on(Target::Focused, InputEvent::Text(text), None, on)
+                            .await?;
+                    }
+                }
                 let dispatched = VerificationTime::now();
                 if readable
                     && let Some(read) = self.read_back(&typed, field.as_ref(), dispatched).await
@@ -2380,8 +2487,9 @@ impl<D: Desktop> Tools<D> {
                         VerificationTime::now(),
                         "no visible change after scrolling: the page may already be at its end.",
                     )
-                    .await?;
-                said(&format!("scrolled{note}"))
+                    .await;
+                self.release_pointer().await;
+                said(&format!("scrolled{}", note?))
             }
             Call::Elements { query } => {
                 self.observe().await?;
