@@ -8,7 +8,7 @@ Highdive is an early Linux project. Run `./run` from the checkout: there is no p
 | Linux, GNOME 50 Wayland | Desktop agent with the included [Highdive Shell extension](ARCHITECTURE.md#gnome-shell-extension), a saved combined screen/input portal grant, and XWayland for the bar | The live path uses one monitor. CI tests the extension logic with fixtures, not a complete live compositor session. [Selected GNOME 50.1 tests](ARCHITECTURE.md#linux-desktop-adapters) are documented separately. |
 | Linux, KDE Plasma Wayland | Portal and shortcut checks can be available | The full agent still needs GNOME window geometry on Wayland. A valid desktop portal or a passing portal check from `highdive doctor` does not establish full KDE desktop control. |
 | Other Wayland desktops | No supported full agent backend | Sway and Hyprland are not supported. |
-| Windows | Workspace compile check in CI | The status bar is Linux-only. A successful Windows build does not verify an interactive desktop agent. |
+| Windows | Not built or tested yet | Planned after Linux. CI stopped compiling it until that work starts. |
 | macOS | No supported desktop app | Not a target of the desktop test workflow. |
 
 The Sandy Bridge job is configured to start the release CLI under QEMU without AVX2, run Tesseract on an English fixture and transcribe one WAV with Tiny English. This is not a physical-machine test: it does not establish speaker accuracy, a working microphone, a packaged install or desktop control. See the [CI workflow](../.github/workflows/ci.yml) for the current checks.

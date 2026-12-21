@@ -93,16 +93,6 @@ jobs:
         timeout-minutes: 2
         run: cargo test --locked -p highdive-bench --lib -- --ignored --nocapture
 
-  windows:
-    name: Windows
-    needs: ubuntu
-    if: needs.ubuntu.outputs.docs_only != 'true'
-    runs-on: windows-latest
-    steps:
-      - *checkout
-      - *cargo-cache
-      - run: cargo build --locked --workspace
-
   smoke:
     name: Sandy Bridge
     needs: ubuntu
