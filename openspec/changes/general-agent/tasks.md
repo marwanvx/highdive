@@ -15,4 +15,4 @@
 
 ## 3. Rule
 
-- [ ] 3.1 Add the no-special-case rule to AGENTS.md so every future change is judged by the suite pass rate.
+- [x] 3.1 Add the no-special-case rule to AGENTS.md so every future change is judged by the suite pass rate. Added as "No special cases". The suite itself (2.1) does not exist yet, so no pass rate is recorded.
