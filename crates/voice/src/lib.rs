@@ -1,4 +1,6 @@
 mod confidence;
+#[cfg(target_os = "linux")]
+mod flux;
 mod keyterms;
 mod mic;
 pub mod models;
@@ -303,7 +305,10 @@ fn pipeline(
     decode: impl FnOnce(mpsc::Receiver<Option<Packet>>) -> Result<()> + Send,
 ) -> Result<()> {
     // None flushes EOF. Disconnect alone must never publish a truncated command.
-    let (tx, rx) = mpsc::sync_channel(128);
+    // A held request may wait for a cloud connection. Buffer its onset and
+    // the eight-second handshake without changing the hands-free latency budget.
+    let capacity = if push_to_talk { 640 } else { 128 };
+    let (tx, rx) = mpsc::sync_channel(capacity);
     thread::scope(|scope| {
         let worker = scope.spawn(move || decode(rx).map_err(|e| e.to_string()));
         let overflowed = std::cell::Cell::new(false);
@@ -354,6 +359,9 @@ fn deliver(
 }
 
 trait Engine: Send {
+    fn requires_hold(&self) -> bool {
+        false
+    }
     fn begin(&mut self) -> Result<Box<dyn Utterance + '_>>;
 }
 
@@ -389,7 +397,7 @@ fn update_due(count: usize, quiet: usize, lag: Duration, cost: Duration) -> bool
 
 type Partial = Box<dyn FnMut(&str, Instant) + Send>;
 
-const DEFAULT_MODEL: &str = "medium";
+const BENCHMARK_MODEL: &str = "medium";
 
 fn moonshine_model(default: &str) -> Result<String> {
     match std::env::var("HIGHDIVE_MOONSHINE_EN") {
@@ -413,15 +421,22 @@ impl Recognizer {
         self.vad = Some(Box::new(hook));
     }
 
+    /// Reference model for local benchmarks and fixtures only.
     pub fn load() -> Result<Self> {
-        Self::configured(DEFAULT_MODEL)
+        Self::configured(BENCHMARK_MODEL)
     }
 
     pub fn configured(model: &str) -> Result<Self> {
         if model == "whisper" {
             return Self::with_model(model);
         }
-        Self::with_model(&moonshine_model(model)?)
+        let selected = moonshine_model(model)?;
+        if selected.is_empty() {
+            return Err(
+                "choose a speech model in Settings → Voice before starting the microphone".into(),
+            );
+        }
+        Self::with_model(&selected)
     }
 
     /// Load exactly `name` ("tiny", "small", "medium" or "whisper"), ignoring the
@@ -453,6 +468,9 @@ impl Recognizer {
         push_to_talk: bool,
         emit: impl FnMut(Final) -> Result<()> + Send,
     ) -> Result<()> {
+        if self.engine.requires_hold() && !(push_to_talk && matches!(mode, Mode::Microphone(_))) {
+            return Err("cloud speech requires a live push-to-talk microphone".into());
+        }
         let paced = !matches!(mode, Mode::Offline);
         pipeline(inputs, mode, push_to_talk, |rx| {
             self.decode(rx, paced, emit)
@@ -465,6 +483,7 @@ impl Recognizer {
         paced: bool,
         mut emit: impl FnMut(Final) -> Result<()>,
     ) -> Result<()> {
+        let requires_hold = self.engine.requires_hold();
         let mut packets = rx.into_iter();
 
         while let Some(Some(first)) = packets.next() {
@@ -489,6 +508,7 @@ impl Recognizer {
             loop {
                 match packets.next() {
                     None => return Ok(()),
+                    Some(None) if requires_hold => return Ok(()),
                     Some(None) => break,
                     Some(Some(Packet {
                         frame,
@@ -616,7 +636,7 @@ impl Recognizer {
     }
 
     pub fn installed() -> Result<bool> {
-        Self::has_model(&moonshine_model(DEFAULT_MODEL)?)
+        Self::has_model(&moonshine_model(BENCHMARK_MODEL)?)
     }
 
     /// Whether the Moonshine library and files for this model are installed.

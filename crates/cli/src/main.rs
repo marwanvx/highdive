@@ -14,13 +14,44 @@ use highdive_core::{
 use std::{env, process::ExitCode};
 
 /// The engine and the push-to-talk shortcut from the config (`None`: hands-free).
-fn recognizer() -> highdive_voice::Result<(highdive_voice::Recognizer, Option<String>)> {
+fn recognizer(live: bool) -> highdive_voice::Result<(highdive_voice::Recognizer, Option<String>)> {
     #[cfg(target_os = "linux")]
     let settings = highdive_core::voice_settings()?;
     #[cfg(target_os = "linux")]
+    if live && settings.model.is_empty() {
+        return Err("choose a speech model in Settings → Voice".into());
+    }
+    #[cfg(target_os = "linux")]
+    if settings.model == "deepgram-flux" {
+        if !live || settings.talk_hotkey.is_none() {
+            return Err("Deepgram Flux only accepts live push-to-talk speech".into());
+        }
+        if !settings.deepgram_consent {
+            return Err("allow speech sharing with Deepgram in Settings → Voice".into());
+        }
+        let key = || -> highdive_voice::Result<String> {
+            let current = highdive_core::voice_settings()?;
+            if current.model != "deepgram-flux" || !current.deepgram_consent {
+                return Err("speech settings changed, restart the microphone".into());
+            }
+            highdive_core::secret::find("deepgram")?
+                .ok_or_else(|| "save a Deepgram key in Settings → Voice".into())
+        };
+        if !highdive_core::secret::has("deepgram")? {
+            return Err("save a Deepgram key in Settings → Voice".into());
+        }
+        return Ok((
+            highdive_voice::Recognizer::deepgram_flux(key)?,
+            settings.talk_hotkey,
+        ));
+    }
+    #[cfg(target_os = "linux")]
     let (model, hotkey) = (settings.model, settings.talk_hotkey);
     #[cfg(not(target_os = "linux"))]
-    let (model, hotkey) = (String::from("medium"), None);
+    let (model, hotkey) = {
+        let _ = live;
+        (String::new(), None)
+    };
     Ok((highdive_voice::Recognizer::configured(&model)?, hotkey))
 }
 
@@ -37,7 +68,7 @@ fn talk_keys(
         // The start key pressed while the agent acts is a stop and never starts listening.
         .map(|keys| Some(highdive_core::start_key::start_key(keys)))
         .map_err(|err| {
-            format!("push-to-talk key unavailable ({err}); set voice_activation = \"hands-free\"")
+            format!("push-to-talk key unavailable ({err}); check the shortcut in Settings → Voice")
                 .into()
         });
     }
@@ -276,7 +307,7 @@ fn main() -> ExitCode {
             commands::elements(!rest.is_empty())
         }
         [debug, cmd] if debug == "debug" && cmd == "listen" => {
-            recognizer().and_then(|(mut engine, hotkey)| {
+            recognizer(true).and_then(|(mut engine, hotkey)| {
                 engine.listen(talk_keys(hotkey)?, |r| {
                     if r.talk_timed_out {
                         println!("(time limit reached, release and press again to retry)");
@@ -289,15 +320,14 @@ fn main() -> ExitCode {
                 })
             })
         }
-        [debug, cmd, path] if debug == "debug" && cmd == "transcribe" => {
-            recognizer().and_then(|(mut engine, _)| {
+        [debug, cmd, path] if debug == "debug" && cmd == "transcribe" => recognizer(false)
+            .and_then(|(mut engine, _)| {
                 for result in engine.transcribe(path.as_ref())? {
                     println!("{}", result.text);
                     eprintln!("final decode {:.2?}", result.latency);
                 }
                 Ok(())
-            })
-        }
+            }),
         _ => {
             let linux = if cfg!(target_os = "linux") {
                 "daemon | listen | ask <request> | stop | settings | models | type | timing | doctor [--gnome-bridge] | setup screen | debug scroll down|up | debug voice-commands [wav] | debug elements [--list] | "

@@ -207,8 +207,16 @@ fn keep_registered<H: Hotkey + 'static>(
             }
             let mut retry = None;
             loop {
+                // GNOME auto-repeats Activated while a shortcut is held. Forward one
+                // press per hold for both shortcuts, resetting on a new portal session.
+                let mut held = false;
                 while let Ok(edge) = hotkey.wait().await {
-                    if keys.send(edge == Edge::Pressed).is_err() {
+                    let down = edge == Edge::Pressed;
+                    if down == held {
+                        continue;
+                    }
+                    held = down;
+                    if keys.send(down).is_err() {
                         return;
                     }
                     retry = None;
@@ -275,6 +283,22 @@ mod tests {
             .map(|_| keys.recv_timeout(Duration::from_secs(5)).unwrap())
             .collect();
         assert_eq!(got, [true, false]);
+    }
+
+    #[test]
+    fn auto_repeat_yields_one_press_and_release_per_hold() {
+        let mut events = vec![Edge::Pressed; 300];
+        events.extend([
+            Edge::Released,
+            Edge::Released,
+            Edge::Pressed,
+            Edge::Released,
+        ]);
+        events.reverse();
+        let keys = push_to_talk(Fake(events, true), "Super+Alt+Space".into()).unwrap();
+        for down in [true, false, true, false] {
+            assert_eq!(keys.recv_timeout(Duration::from_secs(2)), Ok(down));
+        }
     }
 
     /// Registers fine, then loses the session after one edge, `lost` times.

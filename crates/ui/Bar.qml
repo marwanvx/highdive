@@ -218,6 +218,12 @@ Window {
         voiceFailed: bar.voiceFailed
         onMicrophone: {
             const start = !bar.voice
+            const config = preferencesWindow.config
+            if (start && (!config.voice_model || (config.voice_model === "deepgram-flux" && !config.deepgram_consent))) {
+                preferencesWindow.openSettings()
+                preferencesWindow.destination = "voice"
+                return
+            }
             bar.voiceReady = false
             bar.voice = daemon.microphone(start)
             bar.voiceFailed = start && !bar.voice

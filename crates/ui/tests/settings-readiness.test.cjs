@@ -128,3 +128,17 @@ test("the GNOME check is outside the X11 tab order and does not run there", () =
     evaluate(controls, "function checkBridge()", context)
     assert.equal(context.root.bridgeChecking, false)
 })
+
+test("speech selection is independent of the agent and Flux selects push-to-talk atomically", () => {
+    const voice = source("VoiceSettings")
+    const select = model => {
+        let changes
+        evaluate(voice, "function selectModel(model)", {
+            model, cfg: { voice_model: "previous" }, controller: { apply: value => { changes = value } },
+        })
+        return changes
+    }
+    assert.deepEqual(select("deepgram-flux"), { voice_model: "deepgram-flux", deepgram_consent: "false", voice_activation: "push-to-talk" })
+    for (const id of ["", "tiny", "small", "medium", "whisper"])
+        assert.deepEqual(select(id), { voice_model: id, deepgram_consent: "false" })
+})

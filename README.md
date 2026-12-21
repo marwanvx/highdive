@@ -1,6 +1,6 @@
 # Highdive
 
-Highdive is a Linux desktop assistant. Type a request or speak English, and it can inspect the focused window and use the mouse and keyboard on your behalf. Short spoken controls such as “scroll down” and “pause” run locally. Other requests go to the engine you choose, after you enable sharing. The interface, speech recognition, spoken replies and supported OCR model are English; ordinary text and filenames can still contain Unicode.
+Highdive is a Linux desktop assistant. Type a request or speak English, and it can inspect the focused window and use the mouse and keyboard on your behalf. Highdive handles controls such as “scroll down” and “pause” locally after transcription. Other requests go to the engine you choose, after you enable sharing. The interface, speech recognition, spoken replies and supported OCR model are English; ordinary text and filenames can still contain Unicode.
 
 ## Run the desktop app
 
@@ -17,6 +17,7 @@ From a Linux checkout, run `./run` to build and start the CLI and Qt bar. There 
 
 - The agent can inspect, click, type, scroll, switch windows, open apps and files, read text and adjust media. Teach-me mode can point out a control instead of clicking it. A tool result describes what Highdive observed; it is not proof that the overall goal was achieved.
 - By default, actions recognized as risky and clipboard reads ask for approval. Stop prevents further work; it cannot undo an action already taken. Ordinary mouse or keyboard input is not a reliable takeover mechanism. See [approval rules and their limits](docs/SAFETY.md).
-- Current engines receive text, tool results and still images, not microphone audio. Window results may include other app names. Read [what an engine receives](docs/PRIVACY.md) before using private material. Streaming microphone audio to a live provider is **planned, not implemented**.
+- Speech recognition starts off. In **Settings → Voice**, choose a local Moonshine size or Whisper, or select **Deepgram Flux 1.5** for cloud push-to-talk. Save a Deepgram key in the system keyring and enable speech sharing separately. Restart the microphone, hold the configured shortcut to speak and release to submit.
+- Deepgram can charge for audio independently of the agent spending cap, including spoken controls. Agent engines receive text, tool results and still images. Window results may include other app names. Read [what each service receives](docs/PRIVACY.md) before using private material.
 
 [Task walkthrough and troubleshooting](docs/WORKFLOW.md) · [Architecture](docs/ARCHITECTURE.md) · [Release plan and outstanding work](openspec/ROADMAP.md)

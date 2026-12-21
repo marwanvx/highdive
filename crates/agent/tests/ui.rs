@@ -1404,9 +1404,7 @@ fn every_state_of_the_bar_is_drawn_below_the_panel() {
     );
 }
 
-#[test]
-#[ignore = "opens a bar with a stub voice process, only inside dedicated xvfb-run"]
-fn microphone_launch_is_explicit_and_its_private_pipe_closes_on_toggle() {
+fn bar_with_stub_listener(config: &str) -> (tempfile::TempDir, Ui) {
     use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
     let binary = dir.path().join("highdive-ui");
@@ -1423,7 +1421,30 @@ touch "$XDG_RUNTIME_DIR/stopped"
     )
     .unwrap();
     std::fs::set_permissions(listener, std::fs::Permissions::from_mode(0o700)).unwrap();
-    let ui = Ui::start_binary("", &[], binary);
+    let ui = Ui::start_binary(config, &[], binary);
+    (dir, ui)
+}
+
+#[test]
+#[ignore = "opens a bar with a stub voice process, only inside dedicated xvfb-run"]
+fn microphone_without_a_model_opens_settings_without_starting_a_listener() {
+    let (_dir, ui) = bar_with_stub_listener("");
+    let (c, root, _, _) = connect();
+    let bar = until("the bar", || window(&c, root, "Highdive"));
+    pause(500);
+    let g = geometry(&c, bar);
+    click(&c, root, g.0 + g.2 as i16 - 24, g.1 + 24);
+    until("the voice setup to open", || {
+        window(&c, root, "Highdive settings")
+    });
+    assert!(!ui._runtime.path().join("started").exists());
+    assert!(ui.config_text().is_empty());
+}
+
+#[test]
+#[ignore = "opens a bar with a stub voice process, only inside dedicated xvfb-run"]
+fn microphone_launch_is_explicit_and_its_private_pipe_closes_on_toggle() {
+    let (_dir, ui) = bar_with_stub_listener("voice_model = \"medium\"\n");
     let (c, root, _, _) = connect();
     let bar = until("the bar", || window(&c, root, "Highdive"));
     pause(500);

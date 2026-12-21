@@ -1,6 +1,6 @@
 # Highdive task workflow
 
-For an agent task, the model chooses which tools to request. Local stop, pause and supported spoken reflexes do not call a model. Highdive owns their order, permission checks, execution and feedback. The desktop never accepts an arbitrary command line from the model. The microphone feeds local speech recognition. The current model routes consume text, tool results and still images.
+For an agent task, the model chooses which tools to request. Stop, pause and supported reflexes run locally after transcription. Highdive owns their order, permission checks, execution and feedback. The desktop never accepts an arbitrary command line from the model. Choose local recognition or opt into Deepgram push-to-talk in Settings → Voice. The current model routes consume text, tool results and still images.
 
 ## Start with a controlled task
 

@@ -1,6 +1,6 @@
-//! Where a byte can leave the machine. Reflexes, speech-to-text, input and capture must have no way
+//! Where a byte can leave the machine. Reflexes, local speech-to-text, input and capture must have no way
 //! to reach the network at all, so the places that can are a short list, and each is inspected by
-//! its own tests: model downloads (a GET of public files, nothing of the user's) and the key-based
+//! its own tests: model downloads (a GET of public files, nothing of the user's) plus opt-in Flux audio and the key-based
 //! engines (the payload tests in `crates/agent/src/engine/keyed`). The Codex route is a child process.
 use std::{
     fs,
@@ -9,6 +9,7 @@ use std::{
 
 /// Source that opens an internet connection or names an HTTP client.
 const NETWORK: &[&str] = &[
+    "tungstenite",
     "TcpStream",
     "TcpListener",
     "UdpSocket",
@@ -26,6 +27,7 @@ const NETWORK: &[&str] = &[
 /// Paths (from the workspace root) that may.
 const ALLOWED: &[&str] = &[
     "crates/voice/src/models.rs",
+    "crates/voice/src/flux.rs",
     "crates/voice/Cargo.toml",
     "crates/agent/src/engine/keyed/http.rs",
     "crates/agent/Cargo.toml",
@@ -57,7 +59,7 @@ fn files(dir: &Path, found: &mut Vec<PathBuf>) {
 }
 
 #[test]
-fn only_the_model_download_and_the_key_based_engines_can_reach_the_internet() {
+fn only_reviewed_network_paths_can_reach_the_internet() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut found = vec![];
     for krate in fs::read_dir(root.join("crates")).unwrap() {
@@ -91,6 +93,7 @@ fn only_the_model_download_and_the_key_based_engines_can_reach_the_internet() {
 
 #[test]
 fn the_check_flags_a_connection_it_has_not_been_told_about() {
+    assert!(reaches_network("tokio_tungstenite::connect_async").contains(&"tungstenite"));
     assert!(reaches_network("use std::net::TcpStream;").contains(&"TcpStream"));
     assert!(reaches_network("tokio::net::UnixStream::connect(path)").is_empty());
     assert!(reaches_network("ureq = \"3\"").contains(&"ureq"));

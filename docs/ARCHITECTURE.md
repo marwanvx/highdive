@@ -4,7 +4,7 @@ The Linux launcher starts the daemon and a separate Qt Quick status bar. The sev
 [workspace crates](../Cargo.toml) divide responsibility: `cli` owns the launcher, typed and voice entry points;
 `core` owns configuration, the control protocol, authorization and supervision; `agent` owns
 providers, the tool catalogue, verification and the task loop; `desktop` owns capture and input
-adapters; `voice` owns local speech recognition and synthesis; `ui` draws the bar and Settings;
+adapters; `voice` owns speech recognition and local synthesis; `ui` draws the bar and Settings;
 `bench` measures replay. Local reflexes do not require the model.
 
 Follow a [task from request to receipt](WORKFLOW.md#who-decides-what), then see [action authorization](#action-authorization)
@@ -48,6 +48,7 @@ The table explains dependency choices. [Cargo.lock](../Cargo.lock) pins the Rust
 | earshot | 2.0.0 | Detect speech boundaries on 16 kHz frames | WebRTC VAD |
 | hound | 3.5.1 | Read PCM WAV fixtures | wav_io |
 | ureq | 3.6.0 | Blocking HTTPS download of model files with Range resume (no gzip, so offsets stay byte-exact); the key-based engines' streamed requests (read on a blocking thread, no second HTTP stack) | reqwest, curl subprocess |
+| tokio-tungstenite + futures-util | 0.28.0 + 0.3.34 | Stream Flux audio over TLS with Tokio deadlines and read JSON turn events via serde_json | External websocat process with separate key handling |
 | rustls | 0.23.49 | TLS for ureq with the ring provider, avoiding aws-lc-rs and its C++ build | native-tls, aws-lc-rs |
 | sha2 | 0.11.3 | Check each downloaded model file against its pinned SHA-256 | Hand-written hash |
 | libloading | 0.9.1 | Resolve the local Moonshine C ABI on demand | Link at build time |
@@ -69,7 +70,8 @@ The table explains dependency choices. [Cargo.lock](../Cargo.lock) pins the Rust
 Older files can keep their `language` entry; it no longer selects a voice, interface or model.
 
 ```toml
-voice_model = "medium" # tiny, small, medium or whisper
+voice_model = "" # off, or tiny, small, medium, whisper or deepgram-flux
+deepgram_consent = false # separate permission for Deepgram audio
 spoken_replies = true # false keeps replies on screen only
 voice_activation = "hands-free" # or push-to-talk
 talk_hotkey = "Super+Alt+Space" # non-empty, push-to-talk only
@@ -278,7 +280,11 @@ about 210 ms at best and 400-540 ms on a final; a Medium model decodes too slowl
 
 ## Voice debugging
 
-Linux listen, transcribe and voice-commands use the configured local English speech model.
+On Linux, choose a speech model in Settings → Voice. New installations start with recognition off. Local models require installed assets. The microphone uses the saved choice. File transcription and replay only accept local models.
+
+Deepgram Flux requires push-to-talk, explicit audio permission and the `deepgram` Secret Service key. Each detected utterance opens a new [Flux v1.5](https://developers.deepgram.com/docs/flux/migrate-to-v1-5) connection on the decoder thread. It sends mono 16 kHz linear16 in 80 ms chunks to `wss://api.deepgram.com/v2/listen`. [Manual endpointing](https://developers.deepgram.com/docs/flux/force-end-turn) uses `eot_threshold=1.0`, sets the silence timeout to 30 seconds (beyond the 20-second hold limit) and sends `ForceEndTurn` on release. Only a manual final for the first turn can reach the usual plausibility and routing checks. A timeout, gap or failed stream asks for a repeat. There is no automatic cloud fallback or retry. See [audio sharing](PRIVACY.md) for billing and permissions.
+
+
 Run `cargo test -p highdive-voice --release english_commands -- --nocapture` with the
 Moonshine library and model installed to compare whole transcripts against the six synthetic
 English commands. A skipped model check is not evidence of recognition quality.
@@ -345,8 +351,8 @@ Whisper decodes in English. Long decodes can
 still overflow the live queue if another command follows immediately.
 
 Earshot forwards gated frames and up to 16 frames of onset history to a
-scoped decoder thread. Live input uses nonblocking sends to a 128-frame queue
-(2.048 s). Offline WAV replay can wait for capacity. The normal endpoints
+scoped decoder thread. Hands-free input uses nonblocking sends to a 128-frame queue
+(2.048 s). Push-to-talk buffers up to 640 frames (10.24 s) to accommodate the eight-second Flux connection deadline. GNOME shortcut repeats are filtered before routing. Offline WAV replay can wait for capacity. The normal endpoints
 are a clean EOF, a complete pause or a key release.
 
 The gate does not trust one frame: Earshot's probability is smoothed (weight

@@ -22,7 +22,7 @@ Window {
     property var config: ({
         engine: "codex", speed: "faster", codex_consent: false, provider_consent: false,
         model: "", base_url: "", codex_path: "", pointer_speed: "instant",
-        voice_activation: "hands-free", voice_model: "medium",
+        voice_activation: "hands-free", voice_model: "", deepgram_consent: false,
         talk_hotkey: "Super+Alt+Space", type_hotkey: "Ctrl+Alt+Return",
         stop_hotkey: "Ctrl+Alt+Esc", teach_me: false, approvals: "dangerous",
         spoken_replies: true, double_escape_ms: 600, diagnostics: false,
@@ -545,7 +545,7 @@ Window {
 
                 Text {
                     width: parent.width
-                    text: qsTr("Speech and reflexes stay local. Sharing is off until you allow it.")
+                    text: qsTr("Choose speech recognition in Voice. Agent sharing is a separate choice.")
                     color: "#8296ad"
                     font.pixelSize: 11
                     lineHeight: 1.16
@@ -729,6 +729,7 @@ Window {
                     }
 
                     VoiceSettings {
+                        preferences: prefs
                         visible: page.destination === "voice"
                         width: parent.width
                         controller: page

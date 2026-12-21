@@ -62,7 +62,7 @@ Column {
             width: parent.width
             glyph: "controls"
             title: qsTr("Local features")
-            text: qsTr("Speech recognition, spoken replies, pointer control, Stop, double Escape and other reflexes run locally and do not need provider sharing. Teach-me mode refuses desktop actions.")
+            text: qsTr("Deepgram receives push-to-talk audio when selected. Local speech models, spoken replies, pointer control, Stop, double Escape and other reflexes run locally and do not need provider sharing. Teach-me mode refuses desktop actions.")
         }
     }
 }

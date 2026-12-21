@@ -1,6 +1,12 @@
 # What an engine receives
 
-The microphone feeds local English speech recognition. Local reflexes such as “stop” need no model. When you enable sharing, an agent request can send the recognized or typed text, conversation history, tool results, filtered focused-window images, control labels, text read from the screen, and clipboard text if a read is authorized. A window search can return other running apps’ names. The current engines receive **no microphone audio**. Starting voice, sharing with a provider and authorizing a desktop action are separate decisions.
+Speech recognition starts off on new installs. Saved choices, including Medium written by previous versions, are preserved. Moonshine and Whisper transcribe locally.
+
+**Cloud speech** requires selecting Deepgram Flux, allowing speech sharing, saving a Deepgram key in the desktop keyring and starting push-to-talk. After local speech detection, Highdive streams audio from the hold to Deepgram, including a short lead-in, pauses, background voices and spoken controls. Deepgram can charge even when no agent request follows. The agent spending cap does not cover speech. Highdive opts out of [Deepgram’s Model Improvement Program](https://developers.deepgram.com/trust-security/your-data) for each stream. Deepgram processes the audio and transcript and keeps usage metadata. Check your Deepgram account for usage and charges. WAV replay cannot use Flux.
+
+Turn the microphone off to end an active stream. New holds check permission and read the key again. To switch, choose Off or a local model and restart the microphone. To delete the saved key, use Remove key under Flux before switching.
+
+**Agent sharing** is independent. When you enable it, an agent request can send the recognized or typed text, conversation history, tool results, filtered focused-window images, control labels, text read from the screen, and clipboard text if a read is authorized. A window search can return other running apps’ names. The agent engines receive **no microphone audio**. Starting voice, sharing with a provider and authorizing a desktop action are separate decisions.
 
 ## Before sharing
 
