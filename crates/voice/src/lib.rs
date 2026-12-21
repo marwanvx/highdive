@@ -8,7 +8,7 @@ pub mod models;
 mod moonshine;
 #[cfg(target_os = "linux")]
 pub mod speech;
-mod whisper;
+pub mod whisper;
 use earshot::{Detector, FRAME_SIZE};
 use moonshine::Moonshine;
 #[cfg(test)]
@@ -522,20 +522,31 @@ impl Recognizer {
         Self::with_model(size, language)
     }
 
-    /// Load exactly `name` ("tiny", "small", "medium" or "whisper") for `language`, ignoring the
-    /// `HIGHDIVE_MOONSHINE_EN` override. Benchmarks must not measure a different model.
-    pub fn with_model(name: &str, language: &str) -> Result<Self> {
-        let engine: Box<dyn Engine> = if name == "whisper" {
-            Box::new(whisper::Whisper::load(language)?)
-        } else {
-            Box::new(Moonshine::load(name, language)?)
-        };
-        Ok(Self {
+    /// Whisper with the user's `whisper_model`: a size setup downloads or the path of their own file.
+    pub fn whisper(model: &str, language: &str) -> Result<Self> {
+        Ok(Self::around(Box::new(whisper::Whisper::load(
+            model, language,
+        )?)))
+    }
+
+    fn around(engine: Box<dyn Engine>) -> Self {
+        Self {
             engine,
             vad: None,
             decode_cost: None,
             partial: None,
-        })
+        }
+    }
+
+    /// Load exactly `name` ("tiny", "small", "medium" or "whisper") for `language`, ignoring the
+    /// `HIGHDIVE_MOONSHINE_EN` override. Benchmarks must not measure a different model.
+    pub fn with_model(name: &str, language: &str) -> Result<Self> {
+        let engine: Box<dyn Engine> = if name == "whisper" {
+            Box::new(whisper::Whisper::load("base", language)?)
+        } else {
+            Box::new(Moonshine::load(name, language)?)
+        };
+        Ok(Self::around(engine))
     }
 
     /// Hear the text of an utterance before it ends, with the time its last voiced frame was heard.

@@ -57,6 +57,13 @@ fn recognizer(live: bool) -> highdive_voice::Result<(highdive_voice::Recognizer,
         ));
     }
     #[cfg(target_os = "linux")]
+    if settings.model == "whisper" {
+        return Ok((
+            highdive_voice::Recognizer::whisper(&settings.whisper_model, &language)?,
+            settings.talk_hotkey,
+        ));
+    }
+    #[cfg(target_os = "linux")]
     let (model, hotkey) = (settings.model, settings.talk_hotkey);
     #[cfg(not(target_os = "linux"))]
     let (model, hotkey, language) = {
@@ -306,13 +313,25 @@ fn main() -> ExitCode {
             }
         };
     }
+    // The settings page follows a download through this.
+    let json =
+        args.first().is_some_and(|a| a == "setup") && args.iter().any(|a| a == "--json-progress");
+    let args: Vec<_> = args
+        .into_iter()
+        .filter(|a| !(json && a == "--json-progress"))
+        .collect();
     let result: highdive_voice::Result<()> = match args.as_slice() {
         [cmd, mode, action, rest @ ..]
             if cmd == "setup" && mode == "ocr" && action == "download" && rest.len() <= 1 =>
         {
-            setup::ocr(rest.first().and_then(|l| l.to_str()))
+            setup::ocr(rest.first().and_then(|l| l.to_str()), json)
         }
-        [cmd, mode] if cmd == "setup" && mode == "library" => setup::library(),
+        [cmd, mode] if cmd == "setup" && mode == "library" => setup::library(json),
+        [cmd, mode, action, size]
+            if cmd == "setup" && mode == "whisper" && action == "download" =>
+        {
+            setup::whisper(size.to_str().unwrap_or_default(), json)
+        }
         #[cfg(target_os = "linux")]
         [cmd, mode, action, rest @ ..]
             if cmd == "setup"
@@ -331,6 +350,7 @@ fn main() -> ExitCode {
             setup::download(
                 model.to_str().unwrap_or_default(),
                 rest.first().and_then(|l| l.to_str()),
+                json,
             )
         }
         #[cfg(target_os = "linux")]
@@ -378,7 +398,7 @@ fn main() -> ExitCode {
                 ""
             };
             eprintln!(
-                "Usage: highdive --version | bench [replay] | setup ocr download | setup voice [download tiny|medium|tts] | {linux}debug transcribe <wav> | debug listen"
+                "Usage: highdive --version | bench [replay] | setup ocr download | setup voice [download tiny|medium|tts] | setup whisper download <size> | {linux}debug transcribe <wav> | debug listen"
             );
             return ExitCode::from(2);
         }

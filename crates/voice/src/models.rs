@@ -2,7 +2,7 @@
 //!
 //! Every file comes from the data manifests next to this module (`sha256 size path`): Moonshine
 //! speech models (`models.sha256`), Piper voices (`piper.sha256`), Tesseract data (`ocr.sha256`)
-//! and the Moonshine library wheels (`wheels.sha256`). A hash is pinned per published file; the
+//! the Moonshine library wheels (`wheels.sha256`) and Whisper models (`whisper.sha256`). A hash is pinned per published file; the
 //! vendors' own size and CRC-32C listings were checked against each one when it was added.
 //! Everything lives under the XDG cache and data directories.
 use crate::Result;
@@ -24,6 +24,9 @@ const MOONSHINE: &str = include_str!("models.sha256");
 const PIPER: &str = include_str!("piper.sha256");
 const OCR: &str = include_str!("ocr.sha256");
 const WHEELS: &str = include_str!("wheels.sha256");
+const WHISPER: &str = include_str!("whisper.sha256");
+const WHISPER_BASE: &str =
+    "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1";
 /// Moonshine's streaming sizes, smallest first.
 const SIZES: [&str; 3] = ["tiny", "small", "medium"];
 
@@ -54,6 +57,33 @@ struct Entry<'a> {
 }
 
 /// The lines of a manifest whose path starts with `prefix`.
+/// Hears the file name, the bytes done and the bytes of everything being fetched.
+pub type Progress<'a> = dyn FnMut(&str, u64, u64) + 'a;
+
+/// One pinned file and where it goes.
+pub(crate) struct Item {
+    pub name: String,
+    pub url: String,
+    pub dest: PathBuf,
+    pub sha256: &'static str,
+    pub size: u64,
+}
+
+/// Fetch what is missing or fails its checksum, one file at a time. Returns how many.
+pub(crate) fn fetch_all(mut items: Vec<Item>, progress: &mut Progress) -> Result<usize> {
+    items.retain(|i| !verified(&i.dest, i.sha256, i.size));
+    let total = items.iter().map(|i| i.size).sum();
+    let mut done = 0;
+    for i in &items {
+        progress(&i.name, done, total);
+        fetch(&i.url, &i.dest, i.sha256, i.size, &mut |have| {
+            progress(&i.name, done + have, total)
+        })?;
+        done += i.size;
+    }
+    Ok(items.len())
+}
+
 fn manifest(text: &'static str, prefix: &str) -> Result<Vec<Entry<'static>>> {
     text.lines()
         .filter(|l| !l.starts_with('#') && !l.is_empty())
@@ -97,24 +127,32 @@ pub fn ocr_pinned() -> Vec<&'static str> {
 
 /// Fetch the files for these Tesseract identifiers that are missing or fail their checksum.
 /// Only setup can initiate a network request. Inference stays offline.
-pub fn download_ocr(ids: &[&str], mut progress: impl FnMut(&str)) -> Result<usize> {
+pub fn download_ocr(ids: &[&str], progress: &mut Progress) -> Result<usize> {
     let dir = ocr_dir()?;
-    let mut fetched = 0;
-    for id in ids {
-        let e = ocr_entry(id).ok_or_else(|| {
-            format!(
-                "no pinned Tesseract data for {id}; available: {}",
-                ocr_pinned().join(", ")
-            )
-        })?;
-        let path = dir.join(e.path);
-        if !verified(&path, e.sha256, e.size) {
-            progress(e.path);
-            fetch(&format!("{OCR_BASE}/{}", e.path), &path, e.sha256, e.size)?;
-            fetched += 1;
-        }
-    }
-    Ok(fetched)
+    let items = ids
+        .iter()
+        .map(|id| {
+            let e = ocr_entry(id).ok_or_else(|| {
+                format!(
+                    "no pinned Tesseract data for {id}; available: {}",
+                    ocr_pinned().join(", ")
+                )
+            })?;
+            Ok(Item {
+                name: e.path.into(),
+                url: format!("{OCR_BASE}/{}", e.path),
+                dest: dir.join(e.path),
+                sha256: e.sha256,
+                size: e.size,
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    fetch_all(items, progress)
+}
+
+/// The bytes of the pinned data for one language; 0 when there is none.
+pub fn ocr_size(id: &str) -> u64 {
+    ocr_entry(id).map_or(0, |e| e.size)
 }
 
 /// Check before taking an extra frame on installations without OCR: any language counts.
@@ -272,7 +310,7 @@ pub fn pick_size(language: &str, wanted: &str) -> Result<(&'static str, bool)> {
         .map(|s| (*s, *s != wanted))
         .ok_or_else(|| {
             format!(
-                "Moonshine publishes no streaming model for '{language}' (it has {}). Choose another language, or Whisper with HIGHDIVE_WHISPER_CLI and HIGHDIVE_WHISPER_MODEL set.",
+                "Moonshine publishes no streaming model for '{language}' (it has {}). Choose another language, or Whisper in Settings → Voice.",
                 moonshine_languages().join(", ")
             )
             .into()
@@ -352,30 +390,79 @@ pub(super) fn file_size(path: &Path) -> io::Result<u64> {
 }
 
 /// Fetch every file of `model` (tiny, small, medium or tts) for `language` that is missing or
-/// fails its checksum, one at a time. Returns how many were downloaded; `progress` hears each
-/// file before it starts.
-pub fn download(model: &str, language: &str, mut progress: impl FnMut(&str)) -> Result<usize> {
+/// fails its checksum. Returns how many were downloaded.
+pub fn download(model: &str, language: &str, progress: &mut Progress) -> Result<usize> {
     let (root, base) = if model == "tts" {
         (piper_dir()?, PIPER_BASE)
     } else {
         (root()?, BASE)
     };
-    let mut fetched = 0;
-    for entry in entries(model, language)? {
-        let dest = root.join(entry.path);
-        if verified(&dest, entry.sha256, entry.size) {
-            continue;
-        }
-        progress(entry.path);
-        fetch(
-            &format!("{base}/{}", entry.path),
-            &dest,
-            entry.sha256,
-            entry.size,
-        )?;
-        fetched += 1;
+    let items = entries(model, language)?
+        .into_iter()
+        .map(|e| Item {
+            name: e.path.into(),
+            url: format!("{base}/{}", e.path),
+            dest: root.join(e.path),
+            sha256: e.sha256,
+            size: e.size,
+        })
+        .collect();
+    fetch_all(items, progress)
+}
+
+/// The bytes of one model or voice; 0 when none is published.
+pub fn size(model: &str, language: &str) -> u64 {
+    entries(model, language).map_or(0, |e| e.iter().map(|e| e.size).sum())
+}
+
+// Whisper models
+
+fn whisper_entry(size: &str) -> Result<Entry<'static>> {
+    // The files are quantized: ggml-<size>-q5_<n>.bin.
+    let prefix = format!("ggml-{size}-q5_");
+    manifest(WHISPER, &prefix)?
+        .into_iter()
+        .next()
+        .ok_or_else(|| {
+            format!(
+                "unknown Whisper size {size}; choose tiny, base, small, medium or large-v3-turbo"
+            )
+            .into()
+        })
+}
+
+fn whisper_dir() -> Result<PathBuf> {
+    Ok(cache_home()?.join("highdive/whisper"))
+}
+
+/// The model file `whisper_model` names: the user's own path, or a size Highdive downloads.
+pub(crate) fn whisper_path(model: &str) -> Result<PathBuf> {
+    if Path::new(model).is_absolute() {
+        return Ok(model.into());
     }
-    Ok(fetched)
+    Ok(whisper_dir()?.join(whisper_entry(model)?.path))
+}
+
+pub fn whisper_size(size: &str) -> u64 {
+    whisper_entry(size).map_or(0, |e| e.size)
+}
+
+pub fn whisper_installed(size: &str) -> bool {
+    whisper_entry(size)
+        .ok()
+        .zip(whisper_dir().ok())
+        .is_some_and(|(e, dir)| len(&dir.join(e.path)) == e.size)
+}
+
+pub(crate) fn whisper_item(size: &str) -> Result<Item> {
+    let e = whisper_entry(size)?;
+    Ok(Item {
+        name: e.path.into(),
+        url: format!("{WHISPER_BASE}/{}", e.path),
+        dest: whisper_dir()?.join(e.path),
+        sha256: e.sha256,
+        size: e.size,
+    })
 }
 
 // Piper voices
@@ -492,7 +579,13 @@ fn agent() -> ureq::Agent {
 
 /// Download `url` to `dest` through `dest.part`, resuming with a Range request after
 /// any dropped connection, and move it into place only when the SHA-256 matches.
-pub(crate) fn fetch(url: &str, dest: &Path, sha256: &str, size: u64) -> Result<()> {
+pub(crate) fn fetch(
+    url: &str,
+    dest: &Path,
+    sha256: &str,
+    size: u64,
+    on: &mut dyn FnMut(u64),
+) -> Result<()> {
     fs::create_dir_all(dest.parent().ok_or("model path has no directory")?)?;
     let mut part = dest.as_os_str().to_owned();
     part.push(".part");
@@ -505,7 +598,7 @@ pub(crate) fn fetch(url: &str, dest: &Path, sha256: &str, size: u64) -> Result<(
             fs::remove_file(&part)?;
             continue;
         }
-        if let Err(err) = pull(&agent, url, &part, have, size) {
+        if let Err(err) = pull(&agent, url, &part, have, size, on) {
             last = err.to_string();
         }
         if len(&part) > have {
@@ -526,7 +619,14 @@ pub(crate) fn fetch(url: &str, dest: &Path, sha256: &str, size: u64) -> Result<(
 }
 
 /// One request, from byte `have` on. Whatever arrives before an error stays on disk.
-fn pull(agent: &ureq::Agent, url: &str, part: &Path, have: u64, size: u64) -> Result<()> {
+fn pull(
+    agent: &ureq::Agent,
+    url: &str,
+    part: &Path,
+    have: u64,
+    size: u64,
+    on: &mut dyn FnMut(u64),
+) -> Result<()> {
     let mut request = agent.get(url).header("Accept-Encoding", "identity");
     if have > 0 {
         request = request.header("Range", format!("bytes={have}-"));
@@ -542,10 +642,19 @@ fn pull(agent: &ureq::Agent, url: &str, part: &Path, have: u64, size: u64) -> Re
         options.write(true).truncate(true);
     }
     let mut out = options.open(part)?;
-    let wanted = size - if resume { have } else { 0 };
+    let mut at = if resume { have } else { 0 };
     // Bounded: a hostile server cannot make us write past the pinned size.
-    io::copy(&mut response.body_mut().as_reader().take(wanted), &mut out)?;
-    Ok(())
+    let mut body = response.body_mut().as_reader().take(size - at);
+    let mut chunk = vec![0; 1 << 16];
+    loop {
+        let n = body.read(&mut chunk)?;
+        if n == 0 {
+            return Ok(());
+        }
+        io::Write::write_all(&mut out, &chunk[..n])?;
+        at += n as u64;
+        on(at);
+    }
 }
 
 #[cfg(test)]
@@ -628,7 +737,7 @@ mod tests {
         let (url, ranges) = serve(data.clone(), 240_000, true);
         let dir = tempfile::tempdir().unwrap();
         let dest = dir.path().join("model.bin");
-        fetch(&url, &dest, &sha(&data), data.len() as u64).unwrap();
+        fetch(&url, &dest, &sha(&data), data.len() as u64, &mut |_| {}).unwrap();
         assert_eq!(fs::read(&dest).unwrap(), data);
         assert!(!dir.path().join("model.bin.part").exists());
         let ranges = ranges.lock().unwrap();
@@ -647,12 +756,35 @@ mod tests {
     }
 
     #[test]
+    fn progress_runs_across_the_missing_files_as_one_download() {
+        let data = body();
+        let size = data.len() as u64;
+        let sha256: &'static str = sha(&data).leak();
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("have"), &data).unwrap();
+        let items = ["have", "a", "b"]
+            .map(|name| Item {
+                name: name.into(),
+                url: serve(data.clone(), data.len(), true).0,
+                dest: dir.path().join(name),
+                sha256,
+                size,
+            })
+            .into();
+        let mut seen = vec![];
+        let n = fetch_all(items, &mut |_, done, total| seen.push((done, total))).unwrap();
+        assert_eq!(n, 2);
+        assert!(seen.iter().all(|(_, total)| *total == 2 * size), "{seen:?}");
+        assert!(seen.is_sorted() && seen.last() == Some(&(2 * size, 2 * size)));
+    }
+
+    #[test]
     fn server_without_range_support_restarts_cleanly() {
         let data = body();
         let (url, ranges) = serve(data.clone(), 100_000, false);
         let dir = tempfile::tempdir().unwrap();
         let dest = dir.path().join("model.bin");
-        fetch(&url, &dest, &sha(&data), data.len() as u64).unwrap();
+        fetch(&url, &dest, &sha(&data), data.len() as u64, &mut |_| {}).unwrap();
         assert_eq!(fs::read(&dest).unwrap(), data);
         assert_eq!(ranges.lock().unwrap().len(), 2);
     }
@@ -663,7 +795,7 @@ mod tests {
         let (url, _) = serve(data.clone(), usize::MAX, true);
         let dir = tempfile::tempdir().unwrap();
         let dest = dir.path().join("model.bin");
-        let err = fetch(&url, &dest, &sha(b"other"), data.len() as u64).unwrap_err();
+        let err = fetch(&url, &dest, &sha(b"other"), data.len() as u64, &mut |_| {}).unwrap_err();
         assert!(err.to_string().contains("checksum mismatch"));
         assert!(!dest.exists() && !dir.path().join("model.bin.part").exists());
     }
@@ -675,7 +807,7 @@ mod tests {
             format!("http://{}/x", listener.local_addr().unwrap())
         };
         let dir = tempfile::tempdir().unwrap();
-        let err = fetch(&url, &dir.path().join("m"), &sha(b""), 10).unwrap_err();
+        let err = fetch(&url, &dir.path().join("m"), &sha(b""), 10, &mut |_| {}).unwrap_err();
         assert!(err.to_string().contains("stalled"));
     }
 
