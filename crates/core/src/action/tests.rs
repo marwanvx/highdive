@@ -332,6 +332,7 @@ fn typed_text_needs_focus_scope_and_never_prints() {
         element: Some(Element {
             role: "password text".into(),
             name: "Password".into(),
+            ..Default::default()
         }),
         ..Context::focused(1)
     };
@@ -350,6 +351,7 @@ fn button(name: &str) -> Context {
         element: Some(Element {
             role: "push button".into(),
             name: name.into(),
+            ..Default::default()
         }),
         ..Context::focused(1)
     }
@@ -571,6 +573,7 @@ fn an_element_input_is_judged_like_the_pointer_input_and_is_scoped_to_clicks_and
         element: Some(Element {
             role: role.into(),
             name: name.into(),
+            ..Default::default()
         }),
         ..Context::focused(1)
     };

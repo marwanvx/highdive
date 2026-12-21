@@ -23,3 +23,7 @@ Use the square Stop button or `highdive stop` for an active task. Double Escape 
 On 2026-12-21, an Ubuntu 26.04.1 headless GNOME Shell 50.1 Wayland session used a private bus, temporary home, one 1280×800 virtual monitor and the repository extension. With Settings closed, `gio launch` returned success and D-Bus started the service, but the bridge reported zero candidates for over 16 seconds. GTK activation yielded `org.gnome.Settings`. On a separate Xvfb display Settings exposed the X11 class `gnome-control-center`. No title or executable alias was added.
 
 A launch-only adapter exercised Highdive's `open_app` executor with real launch, listing, activation and focus. Separate bridge reads confirmed one Settings window, the same native ID on reuse, a new Text Editor window, and focus back on the original Settings ID. A second session started with Text Editor closed and repeated the checks in the opposite order. This check used no capture or input portal, provider, or personal session. It cannot establish the cause of an earlier unlabelled launch on a different session.
+
+## Interface languages
+
+The approval policy recognises risky controls in English, French, German, Spanish, Portuguese, Italian, Russian, Turkish, Chinese, Japanese, Hindi and Arabic, plus structure the toolkit exposes in any language. In any other language it asks more instead of less. Speech recognition, reflexes and OCR are separate and have their own language limits. See [what is detected](SAFETY.md#what-is-detected-and-in-which-language).

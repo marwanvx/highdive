@@ -1,6 +1,6 @@
 //! Task-scoped authorization. Only trusted user intent establishes scope.
 //! Screen observations and planner output may propose actions but never approve them.
-pub use crate::risk::{Context, Element, Window};
+pub use crate::risk::{Context, Element, Structure, Window};
 use crate::{commands::Scroll, risk};
 use std::sync::Arc;
 

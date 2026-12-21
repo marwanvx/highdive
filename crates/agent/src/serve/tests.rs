@@ -59,6 +59,7 @@ fn daemon_mode(
         shared.context.lock().unwrap().element = Some(highdive_core::action::Element {
             role: "button".into(),
             name: "Submit".into(),
+            ..Default::default()
         });
     }
     let (path, root) = (dir.path().join("control.sock"), dir.path().to_owned());
@@ -486,6 +487,7 @@ fn prompting(
             element: Some(highdive_core::action::Element {
                 role: "button".into(),
                 name: "Submit".into(),
+                ..Default::default()
             }),
             ..highdive_core::action::Context::focused(1)
         },
@@ -914,6 +916,7 @@ async fn full_access_announces_send_records_the_attempt_and_obeys_stop() {
         shared.context.lock().unwrap().element = Some(highdive_core::action::Element {
             role: "button".into(),
             name: "Send".into(),
+            ..Default::default()
         });
         let mut bar = subscribe(&path).await;
         let client = tokio::spawn({

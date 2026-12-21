@@ -93,6 +93,7 @@ async fn launch_closed_editor_write_and_read_second_line_without_manual_setup() 
                 fixture.context.lock().unwrap().element = Some(Element {
                     role: "document text".into(),
                     name: "Untitled".into(),
+                    ..Default::default()
                 });
             }
             if r.id == "c3" && r.ok {

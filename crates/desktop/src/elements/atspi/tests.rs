@@ -14,6 +14,9 @@ struct Node {
     children: &'static [&'static str],
     text: Option<&'static str>,
     selection: Option<(i32, i32)>,
+    locale: &'static str,
+    default: bool,
+    destructive: bool,
 }
 
 fn node(role: u32, name: &'static str, extents: Extents) -> Node {
@@ -25,6 +28,9 @@ fn node(role: u32, name: &'static str, extents: Extents) -> Node {
         children: &[],
         text: None,
         selection: None,
+        locale: "",
+        default: false,
+        destructive: false,
     }
 }
 
@@ -39,7 +45,20 @@ impl Accessible {
         self.0.role
     }
     fn get_state(&self) -> Vec<u32> {
-        vec![self.0.states, 0]
+        vec![self.0.states, u32::from(self.0.default) << 7]
+    }
+    fn get_locale(&self) -> zbus::fdo::Result<String> {
+        match self.0.locale {
+            "" => Err(zbus::fdo::Error::UnknownMethod("old toolkit".into())),
+            locale => Ok(locale.into()),
+        }
+    }
+    fn get_attributes(&self) -> HashMap<String, String> {
+        self.0
+            .destructive
+            .then(|| ("class".to_owned(), "destructive-action".to_owned()))
+            .into_iter()
+            .collect()
     }
     fn get_children(&self) -> Objects {
         self.0
@@ -166,6 +185,9 @@ fn window(children: &'static [&'static str]) -> (&'static str, Node) {
             children,
             text: None,
             selection: None,
+            locale: "",
+            default: false,
+            destructive: false,
         },
     )
 }
@@ -386,6 +408,47 @@ async fn the_focused_editable_field_is_read_and_a_password_field_never_is() {
     assert_eq!(value::public_bounds(&bus, APP, "/pw").await.unwrap(), None);
     let empty = self::bus(&[window(&[])], None).await;
     assert_eq!(value::focused_in(&empty, APP, "/win").await.unwrap(), None);
+}
+
+#[tokio::test]
+async fn a_control_reports_its_language_and_the_dialog_structure_without_its_label() {
+    let mut dialog = node(16, "", (0, 0, 400, 300));
+    dialog.children = &["/entry", "/ok"];
+    let mut ok = node(43, "Continuer", (10, 10, 60, 20));
+    (ok.locale, ok.default, ok.destructive) = ("fr_FR.UTF-8", true, true);
+    let nodes = [
+        window(&["/dlg"]),
+        ("/dlg", dialog),
+        ("/entry", field("", (10, 40, 100, 20), value::EDITABLE)),
+        ("/ok", ok),
+    ];
+    let bus = bus(&nodes, None).await;
+    let hit = value::target_in(&bus, APP, "/win", Some((20, 15)))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (hit.role.as_str(), hit.name.as_str()),
+        ("button", "Continuer")
+    );
+    assert_eq!(hit.locale, "fr_FR.UTF-8");
+    let s = hit.structure;
+    assert!(s.default && s.destructive && s.in_dialog && s.dialog_input && !s.alert);
+
+    // A toolkit without GetLocale, GetAttributes or a dialog reads as unset, not as an error; an
+    // alert window is found through the focused control.
+    let mut alert = window(&["/ok"]);
+    alert.1.role = 2;
+    let mut ok = node(43, "Weiter", (10, 10, 60, 20));
+    ok.states |= value::FOCUSED;
+    let bus = self::bus(&[alert, ("/ok", ok)], None).await;
+    let hit = value::target_in(&bus, APP, "/win", None)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(hit.locale, "");
+    let s = hit.structure;
+    assert!(s.alert && s.in_dialog && !s.default && !s.destructive && !s.dialog_input);
 }
 
 #[tokio::test]

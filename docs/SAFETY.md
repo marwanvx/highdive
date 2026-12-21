@@ -32,11 +32,59 @@ accept a spoken yes. Pressing push-to-talk while the prompt is open stops the ta
 
 The executor checks each effect separately. Explicit Send, Publish and Delete commits bind
 the destination and payload. UI input uses the window, accessible role and label when available.
-In the default mode, a button labelled in a script without letter case is treated as a possible
-commit; similarly labelled input fields can require manual entry. This is a conservative fallback,
-not a way to recognize every language. It checks control labels, not the text you ask to type.
-The preview covers the observed context, not hidden recipients or form contents. Missing accessibility data can hide a commit or protected field. An unidentified
+It checks control labels, not the text you ask to type. The preview covers the observed context, not hidden recipients or form contents. Missing accessibility data can hide a commit or protected field. An unidentified
 element alone does not trigger a question. Screen text never grants approval.
+
+## What is detected, and in which language
+
+A click, Enter or Space on a control is judged by three kinds of evidence, strongest first. None of
+them needs the app, the dialog or the task to be known.
+
+1. **Structure the toolkit exposes, in any language.** From AT-SPI, for the control under the
+   pointer or the focused one: a role of "password text" (handed back); the *default* state of a
+   button; a *destructive* hint if the toolkit publishes one in the object's attributes; and the
+   dialog around it (role dialog, alert or file chooser, found from the window and from the objects
+   under the point). A button of an **alert**, a **destructive** button, and the **default button of
+   a dialog that has editable fields** (a form submit) ask, unless the label is a recognised
+   dismissal (cancel, close, no, later, back). Enter and Space on such a button ask the same way.
+2. **Words, by language.** English words are in [risk.rs](../crates/core/src/risk.rs). Other
+   languages are data in [words.toml](../crates/core/src/risk/words.toml): French, German, Spanish,
+   Portuguese, Italian, Russian, Turkish, Chinese, Japanese, Hindi and Arabic, each with send, post,
+   submit, delete, overwrite, buy, pay, confirm, transfer, install, run and discard words, the
+   words of password and payment-card fields, search and address fields (which stay free on Enter),
+   and cancel and dismiss labels. Adding a language is a new section in that file, with no Rust
+   change. Commit words of **every** shipped language are checked whatever the detected locale,
+   because a page can be in another language than the desktop and an extra match costs one
+   question. Only the words that *relax* the policy (search fields, a cancel in a discard dialog,
+   a dismissal) apply to the detected languages alone.
+3. **Detected locale.** The control's own locale from AT-SPI `GetLocale`, plus the session's
+   (`LANGUAGE`, `LC_ALL`, `LC_MESSAGES`, `LANG`). If any detected language has no table (Dutch,
+   Korean, Polish...), or a label contains letters outside ASCII that no table recognises, no word
+   is trusted: any default button, and any button inside a dialog or alert, asks. This asks more
+   than it needs to, on purpose.
+
+Scripts without letter case (Arabic, Hebrew, CJK, Thai, Devanagari) keep their older conservative
+rule: every labelled button is treated as a possible commit and every labelled entry field is
+handed back, so the tables do not narrow that. They are used to recognise a send for the
+announcement and a password, payment or discard text.
+
+### Limits
+
+- Word tables are a seed, not a dictionary: inflected forms, abbreviations and app-specific
+  wordings are missed. A commit button whose language has a table but whose label is not in it, in
+  a window that is not a dialog, an alert or a default button, is treated as an ordinary control.
+- Structure depends on what the app exposes. Flatpak or Snap confinement, Chromium and Electron
+  without accessibility enabled, canvas-drawn UIs and games expose little or nothing. Then only
+  the focus and window checks, Enter in unknown fields and the words apply. Toolkits that do not
+  implement `GetLocale` report no locale, and the session's locale is used.
+- The element map the agent shows the model (`elements`) carries role and label only. The
+  structure and locale come from the accessibility lookup made at the moment of the input; when
+  that lookup misses and the map supplies the control, only the words apply.
+- A destructive hint is read only if the toolkit publishes one. Many do not.
+- Password and card fields in a plain entry whose label is in a language without a table are not
+  recognised by label; a field that the toolkit marks as a password is.
+- A terminal is recognised by its AT-SPI role, and without it by the window's app id from a short
+  list, so an unlisted terminal that exposes no role is not.
 
 Local file URLs use the file and folder checks. Executable bits, script headers and known
 code or installer suffixes classify program files. Known package and Steam run/install
