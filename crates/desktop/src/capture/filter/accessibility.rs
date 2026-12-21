@@ -37,16 +37,23 @@ impl Coordinates {
 
 /// Masks for the focused window `top`: its visible password fields and notifications.
 /// An application that exposes no accessibility tree, a window that cannot be matched or a scan
-/// that does not finish shows no field we know of, so nothing is masked (counted as
-/// `mask_unknown`). A field that is found and cannot be masked blocks the frame.
+/// that does not finish (after one longer retry; the next tool result then says "unverified")
+/// shows no field we know of, so nothing is masked (counted as `mask_unknown`). A field that is
+/// found and cannot be masked blocks the frame.
 pub async fn protect(scene: &mut Scene, bus: &Connection, top: &Toplevel) -> io::Result<()> {
-    let found = match atspi::windows(bus).await {
-        Ok(windows) => atspi::find(&windows, top).map(|(app, path, (client_x, client_y))| {
+    // One hung application must not hold the frame: after a retry the scan counts as unfinished.
+    let found = match highdive_core::budget::retried(BUDGET, || atspi::windows(bus)).await {
+        Some(Ok(windows)) => atspi::find(&windows, top).map(|(app, path, (client_x, client_y))| {
             (app.to_owned(), path.to_owned(), client_x, client_y)
         }),
-        // A registry that does not answer is a dead bus, not an app without a tree: say so, so the
-        // caller connects again, and share nothing meanwhile.
-        Err(_) => return Err(denied("mask_bus")),
+        // A registry that answers with an error is a dead bus, not an app without a tree: say so,
+        // so the caller connects again, and share nothing meanwhile.
+        Some(Err(_)) => return Err(denied("mask_bus")),
+        None => {
+            record("mask_unknown", Duration::ZERO);
+            highdive_core::capture_stats::unverified("the password-field scan");
+            return Ok(());
+        }
     };
     let Some((app, path, client_x, client_y)) = found else {
         record("mask_unknown", Duration::ZERO);
@@ -58,6 +65,7 @@ pub async fn protect(scene: &mut Scene, bus: &Connection, top: &Toplevel) -> io:
         Err(e) if reason(&e) == "mask_collection" => walk(scene, bus, &app, &path, space).await,
         Err(e) if reason(&e) == "mask_timeout" => {
             record("mask_unknown", Duration::ZERO);
+            highdive_core::capture_stats::unverified("the password-field scan");
             Ok(())
         }
         other => other,
@@ -73,9 +81,16 @@ pub async fn add_masks(
     window: &str,
     space: Coordinates,
 ) -> io::Result<()> {
-    tokio::time::timeout(BUDGET, query(scene, bus, app, window, space))
-        .await
-        .map_err(|_| denied("mask_timeout"))?
+    // A slow machine or a huge page gets one longer try before the scan counts as unfinished; a
+    // repeated scan only adds the same masks again.
+    use highdive_core::budget::{ceiling, scaled};
+    let first = tokio::time::timeout(scaled(BUDGET), query(scene, bus, app, window, space)).await;
+    match first {
+        Ok(done) => done,
+        Err(_) => tokio::time::timeout(ceiling(BUDGET), query(scene, bus, app, window, space))
+            .await
+            .map_err(|_| denied("mask_timeout"))?,
+    }
 }
 
 async fn query(
@@ -182,13 +197,14 @@ async fn walk(
     window: &str,
     space: Coordinates,
 ) -> io::Result<()> {
-    let deadline = tokio::time::Instant::now() + BUDGET;
+    let deadline = tokio::time::Instant::now() + highdive_core::budget::scaled(BUDGET);
     let (mut level, mut seen) = (vec![window.to_owned()], 0);
     while !level.is_empty() {
         seen += level.len();
         let step = futures_util::future::join_all(level.iter().map(|p| atspi::node(bus, app, p)));
         let Ok(nodes) = tokio::time::timeout_at(deadline, step).await else {
             record("mask_unknown", Duration::ZERO);
+            highdive_core::capture_stats::unverified("the password-field scan");
             return Ok(());
         };
         let mut next = vec![];

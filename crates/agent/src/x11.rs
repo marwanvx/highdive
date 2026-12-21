@@ -12,7 +12,7 @@ use highdive_core::{
 use highdive_desktop::{
     adapters::{Capture, Input},
     capture::filter::{Rect, blank},
-    coords::ModelPoint,
+    coords::{self, Stream},
     elements::{
         Element, Operability,
         atspi::{Coords, Values},
@@ -25,6 +25,8 @@ use std::io;
 pub struct FrameTarget {
     generation: u64,
     client: Option<u64>,
+    /// The monitors the window was on, in root pixels: model points map back through it.
+    stream: Stream,
 }
 
 pub struct X11Desktop {
@@ -55,15 +57,12 @@ impl X11Desktop {
     }
 
     async fn grab(&mut self, model_target: bool) -> io::Result<(FrameTarget, Image)> {
-        let layout = self.x11.layout()?;
-        if layout.streams().len() != 1 {
-            return Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                "X11 frames need exactly one monitor",
-            ));
-        }
-        let (generation, buffer) = (layout.generation(), layout.streams()[0].buffer);
+        let generation = self.x11.layout()?.generation();
         let mut scene = self.x11.model_scene(generation)?;
+        // The monitors the focused window touches are the frame: their box is where model points land.
+        let f = scene.focused;
+        let area = coords::Rect::new(f.x.into(), f.y.into(), f.width.into(), f.height.into());
+        let stream = self.x11.layout()?.root_region(area)?;
         let mut retries = 2;
         let frame = loop {
             let frame = self.x11.capture().await?;
@@ -83,30 +82,39 @@ impl X11Desktop {
                 return Err(io::Error::other("focus changed while retrying the frame"));
             }
         };
-        // The root may have been resized between the layout read and the capture.
+        // The root may have been resized or a monitor moved between the layout read and the capture.
+        let (origin, size) = (
+            (stream.logical.x as i32, stream.logical.y as i32),
+            stream.buffer,
+        );
         if self.x11.layout()?.generation() != generation
-            || (u32::from(frame.width), u32::from(frame.height)) != buffer
+            || i64::from(origin.0) + i64::from(size.0) > i64::from(frame.width)
+            || i64::from(origin.1) + i64::from(size.1) > i64::from(frame.height)
         {
             return Err(io::Error::other(
                 "the screen layout changed while capturing",
             ));
         }
-        // A black canvas preserves root coordinates for input. Copy only the focused
-        // area, so unrelated pixels never enter the candidate model image.
-        let width = usize::from(frame.width);
-        let height = usize::from(frame.height);
+        // A black canvas the size of the monitors the window touches keeps their pixel positions
+        // for input. Copy only the focused area, so unrelated pixels never enter the candidate
+        // model image.
+        let (width, height) = (size.0 as usize, size.1 as usize);
         let mut bgr = vec![0; width * height * 3];
         let f = scene.focused;
-        let clamp_x = |x: i32| x.clamp(0, i32::from(frame.width)) as usize;
-        let clamp_y = |y: i32| y.clamp(0, i32::from(frame.height)) as usize;
+        let clamp_x = |x: i32| (x - origin.0).clamp(0, size.0 as i32) as usize;
+        let clamp_y = |y: i32| (y - origin.1).clamp(0, size.1 as i32) as usize;
         let (left, right) = (clamp_x(f.x), clamp_x(f.x.saturating_add(f.width)));
         let (top, bottom) = (clamp_y(f.y), clamp_y(f.y.saturating_add(f.height)));
         if left >= right || top >= bottom {
             return Err(io::Error::other("empty focused window"));
         }
+        let stride = usize::from(frame.width);
         for y in top..bottom {
+            let from = (y + origin.1 as usize) * stride + origin.0 as usize;
             let (start, end) = (y * width + left, y * width + right);
-            let pixels = frame.bgrx[start * 4..end * 4].as_chunks::<4>().0;
+            let pixels = frame.bgrx[(from + left) * 4..(from + right) * 4]
+                .as_chunks::<4>()
+                .0;
             for (dst, src) in bgr[start * 3..end * 3]
                 .as_chunks_mut::<3>()
                 .0
@@ -116,23 +124,41 @@ impl X11Desktop {
                 dst.copy_from_slice(&src[..3]);
             }
         }
+        // Masks are in root pixels; the canvas starts at the box.
+        let moved = |masks: Vec<Rect>| -> Vec<Rect> {
+            masks
+                .into_iter()
+                .map(|m| Rect {
+                    x: m.x.saturating_sub(origin.0),
+                    y: m.y.saturating_sub(origin.1),
+                    ..m
+                })
+                .collect()
+        };
         for masks in [
             scene.overlays,
             scene.occluders,
             scene.notifications,
             scene.passwords,
         ] {
-            blank(&mut bgr, width, &masks);
+            blank(&mut bgr, width, &moved(masks));
         }
         let image = Image {
-            width: frame.width.into(),
-            height: frame.height.into(),
+            width: size.0,
+            height: size.1,
             bgr,
         };
         let client = model_target
             .then(|| self.x11.focus_client(scene.window).ok())
             .flatten();
-        Ok((FrameTarget { generation, client }, image))
+        Ok((
+            FrameTarget {
+                generation,
+                client,
+                stream,
+            },
+            image,
+        ))
     }
 }
 
@@ -155,9 +181,8 @@ impl Desktop for X11Desktop {
             Area::Focused => Area::Element(self.values.field_bounds(&top).await?),
             other => other,
         };
-        let image = self.peek().await.ok()?;
-        let logical =
-            highdive_desktop::coords::Rect::new(0., 0., image.width.into(), image.height.into());
+        let (target, image) = self.grab(false).await.ok()?;
+        let logical = target.stream.logical;
         if !self.x11.toplevels().ok()?.contains(&top) {
             return None;
         }
@@ -241,8 +266,13 @@ impl Desktop for X11Desktop {
                 "the focused window is not the one in the screenshot: take a new one",
             ));
         }
-        self.x11
-            .root_point(&ModelPoint::new(shown.generation, 0, x, y))
+        // A moved or unplugged monitor invalidates the point; root pixels are the logical unit.
+        if self.x11.layout()?.generation() != shown.generation {
+            return Err(io::Error::other(
+                "the screen layout changed: take a new screenshot",
+            ));
+        }
+        Ok(shown.stream.to_logical(x, y)?)
     }
 
     async fn context(&mut self, _at: Option<(f64, f64)>) -> Context {

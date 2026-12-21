@@ -63,6 +63,12 @@ export const atTarget = ([x, y], [tx, ty]) => Math.abs(x - tx) <= 1 && Math.abs(
 export const physicalPointer = (event, E) => [E.MOTION, E.BUTTON_PRESS, E.SCROLL].includes(event.type()) &&
     !!event.get_source_device()?.get_device_node();
 
+/**
+ * The one seat. `stage.context` exists from Shell 47; Shell 45 and 46 reach the same backend through
+ * `Clutter.get_default_backend()`. `C` is the Clutter module, so this runs without the Shell.
+ */
+export const seat = (stage, C) => (stage.context?.get_backend() ?? C.get_default_backend()).get_default_seat();
+
 /** Only the process that owns TRUSTED_NAME right now may call. */
 export const isTrusted = (sender, owner) => !!sender && sender === owner;
 
@@ -74,6 +80,20 @@ export const listing = display => display.get_tab_list(0 /* Meta.TabList.NORMAL 
 export const find = (display, id) => display.get_tab_list(0, null).find(w => w.get_id() === id) ?? null;
 
 const rect = r => [r.x, r.y, r.width, r.height];
+
+/**
+ * The rectangle AT-SPI window coordinates are relative to: the frame, less the server-drawn border
+ * of an X11 window. Shell 47 added `get_client_content_rect`; Shell 45 and 46 get the same answer
+ * from `frame_rect_to_client_rect`, but only where mutter 47 would subtract a border (it would
+ * enlarge a client-decorated window by its shadow).
+ */
+export function clientRect(w) {
+    if (w.get_client_content_rect)
+        return rect(w.get_client_content_rect());
+    const frame = w.get_frame_rect();
+    const framed = w.get_client_type() === 1 /* Meta.WindowClientType.X11 */ && !w.is_client_decorated();
+    return rect(framed ? w.frame_rect_to_client_rect(frame) : frame);
+}
 
 /**
  * Windows are bottom to top, visible ones only (other workspaces and minimized
@@ -88,7 +108,7 @@ export function snapshot({display, actors, overview, banner, generation}) {
         w.get_id(),
         w.get_pid(),
         rect(w.get_frame_rect()),
-        rect(w.get_client_content_rect()),
+        clientRect(w),
         rect(w.get_buffer_rect()),
         w.get_monitor(),
         w === focus,

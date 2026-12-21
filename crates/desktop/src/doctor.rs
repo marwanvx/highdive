@@ -10,7 +10,7 @@ use ashpd::desktop::{
     remote_desktop::{DeviceType, RemoteDesktop},
     screencast::{Screencast, SourceType},
 };
-use highdive_core::DesktopSession;
+use highdive_core::{Backend, DesktopSession, budget};
 use std::{process::Command, time::Duration};
 
 fn token_status(store: &TokenStore) -> Result<String, &'static str> {
@@ -111,46 +111,42 @@ pub async fn gnome_bridge() -> bool {
 #[tokio::main(flavor = "current_thread")]
 pub async fn check() -> bool {
     let session = DesktopSession::current();
-    if session.x11 {
-        return match X11::connect() {
-            Ok(_) => {
-                println!(
-                    "PASS  X11 session, MIT-SHM capture and XTEST pointer, scroll and keyboard input"
-                );
-                true
-            }
-            Err(_) => {
-                println!(
-                    "FAIL  X11 capture or input unavailable\n      Check DISPLAY and Xauthority on a local 24-bit X server with MIT-SHM 1.2 and XTEST."
-                );
-                false
-            }
-        };
-    }
-    if !session.wayland {
-        println!("SKIP  No graphical session detected. Run doctor inside the desktop session.");
-        return true;
-    }
-    if !session.gnome_wayland() {
-        let name = if session.has("kde") || session.has("plasma") {
-            "KDE Plasma"
-        } else if session.has("sway") {
-            "Sway"
-        } else if session.has("hyprland") {
-            "Hyprland"
-        } else {
-            "unknown compositor"
-        };
-        println!(
-            "FAIL  Wayland ({name}) has no supported Highdive desktop agent backend.\n      Use supported GNOME Wayland or native X11. Local commands are separate."
-        );
-        return false;
+    match session.backend() {
+        Ok(Backend::X11) => {
+            return match X11::connect() {
+                Ok(_) => {
+                    println!(
+                        "PASS  X11 session, MIT-SHM capture and XTEST pointer, scroll and keyboard input"
+                    );
+                    true
+                }
+                Err(_) => {
+                    println!(
+                        "FAIL  X11 capture or input unavailable\n      Check DISPLAY and Xauthority on a local 24-bit X server with MIT-SHM 1.2 and XTEST."
+                    );
+                    false
+                }
+            };
+        }
+        Err(_) if !session.wayland => {
+            println!("SKIP  No graphical session detected. Run doctor inside the desktop session.");
+            return true;
+        }
+        Err(reason) => {
+            println!("FAIL  {reason}\n      Local commands are separate.");
+            return false;
+        }
+        Ok(Backend::GnomeWayland) => {}
     }
     let version = version("gnome-shell");
+    if let Some(unsupported) = gnome::unsupported_shell(&version) {
+        println!("{unsupported}");
+        return false;
+    }
     println!("PASS  Wayland session, GNOME {version}");
     let (bridge, message) = gnome::check().await.report();
     println!("{message}");
-    let portal = tokio::time::timeout(Duration::from_secs(3), interfaces())
+    let portal = tokio::time::timeout(budget::scaled(Duration::from_secs(3)), interfaces())
         .await
         .ok()
         .flatten();
@@ -163,7 +159,7 @@ pub async fn check() -> bool {
             "FAIL  ScreenCast or RemoteDesktop unavailable\n      Install the GNOME portal backend with monitor capture and RemoteDesktop v2, then sign in again."
         );
     }
-    match tokio::time::timeout(Duration::from_secs(3), saved_grant())
+    match tokio::time::timeout(budget::scaled(Duration::from_secs(3)), saved_grant())
         .await
         .unwrap_or(Err("unverifiable"))
     {

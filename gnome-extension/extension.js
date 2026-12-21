@@ -15,7 +15,7 @@ import Cairo from 'gi://cairo';
 import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {bounds, clip, lifetime, paint, parse, place, MAX_MS} from './overlay.js';
-import {IFACE, PATH, TRUSTED_NAME, XML, atTarget, captured, find, isTrusted, listing, physicalPointer, snapshot} from './windows.js';
+import {IFACE, PATH, TRUSTED_NAME, XML, atTarget, captured, find, isTrusted, listing, physicalPointer, seat, snapshot} from './windows.js';
 
 const DEBOUNCE_MS = 30;
 
@@ -257,7 +257,7 @@ export default class HighdiveWindows extends Extension {
         if (!restore || !atTarget(global.get_pointer(), p.point))
             return;
         try {
-            global.stage.context.get_backend().get_default_seat().warp_pointer(...p.original);
+            seat(global.stage, Clutter).warp_pointer(...p.original);
         } catch (error) {
             console.error('Highdive could not restore the pointer', error);
         }
