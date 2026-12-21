@@ -104,6 +104,7 @@ fn context(role: &str, name: &str) -> highdive_core::action::Context {
         element: Some(highdive_core::action::Element {
             role: role.into(),
             name: name.into(),
+            ..Default::default()
         }),
         ..highdive_core::action::Context::focused(1)
     }

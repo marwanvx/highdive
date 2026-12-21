@@ -206,6 +206,7 @@ fn a_failed_call_cancels_the_rest_of_the_turn() {
         element: Some(highdive_core::action::Element {
             role: "push button".into(),
             name: "Send".into(),
+            ..Default::default()
         }),
         ..highdive_core::action::Context::focused(1)
     };

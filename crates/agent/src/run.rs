@@ -771,6 +771,7 @@ impl<D: Desktop> Tools<D> {
                             .map(|e| RiskElement {
                                 role: e.role.into(),
                                 name: e.name,
+                                ..Default::default()
                             });
                     }
                 }
@@ -1928,6 +1929,7 @@ impl<D: Desktop> Tools<D> {
         Ok(RiskElement {
             role: e.role.into(),
             name: e.name.clone(),
+            ..Default::default()
         })
     }
 
