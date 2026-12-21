@@ -20,7 +20,7 @@ use tokio_tungstenite::{
 // Keep the server silence timeout beyond Highdive's 20 s maximum hold.
 const URL: &str = concat!(
     "wss://api.deepgram.com/v2/listen?model=flux-general-en-v1.5",
-    "&encoding=linear16&sample_rate=16000&eot_threshold=1.0&eot_timeout_ms=30000"
+    "&encoding=linear16&sample_rate=16000&eot_threshold=1.0&eot_timeout_ms=30000&mip_opt_out=true"
 );
 const CHUNK: usize = 16000 * 2 * 80 / 1000;
 const WAIT: Duration = Duration::from_secs(5);
@@ -198,6 +198,7 @@ mod tests {
         assert!(query.contains("model=flux-general-en-v1.5"));
         assert!(query.contains("eot_threshold=1.0"));
         assert!(query.contains("eot_timeout_ms=30000"));
+        assert!(query.split('&').any(|part| part == "mip_opt_out=true"));
         assert_eq!(req.headers()["authorization"], "Token dummy-credential");
         assert!(!format!("{req:?}").contains("dummy-credential"));
         assert!(request("invalid\r\nheader").is_err());
