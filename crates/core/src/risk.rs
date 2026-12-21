@@ -363,6 +363,12 @@ fn key_risk(k: Key, ctx: &Context, langs: &Langs) -> Risk {
     if hit { Irreversible } else { Reversible }
 }
 
+/// Escape, Tab and cursor keys type nothing into a secret field, so they never hand back.
+/// Evdev: Esc 1, Tab 15, Home 102, Up 103, PgUp 104, Left 105, Right 106, End 107, Down 108, PgDn 109.
+fn navigation(codes: &[u32]) -> bool {
+    matches!(codes.split_last(), Some((1 | 15 | 102..=109, mods)) if mods.iter().all(|m| matches!(m, 42 | 54)))
+}
+
 /// Alt+F2 (run a command) and Alt+Space (window menu, launcher on some desktops), evdev codes.
 fn launcher(codes: &[u32]) -> bool {
     matches!(codes.split_last(), Some((60 | 57, mods)) if mods.iter().any(|m| matches!(m, 56 | 100)))
@@ -371,7 +377,10 @@ fn launcher(codes: &[u32]) -> bool {
 pub fn input_risk(event: &InputEvent, ctx: &Context) -> Risk {
     use InputEvent::*;
     let langs = Langs::of(ctx.element.as_ref().map_or("", |e| e.locale.as_str()));
-    if matches!(event, Click(_) | DoubleClick(_) | Text(_) | Chord(_)) && manual_field(ctx) {
+    if matches!(event, Click(_) | DoubleClick(_) | Text(_) | Chord(_))
+        && !matches!(event, Chord(codes) if navigation(codes))
+        && manual_field(ctx)
+    {
         return Risk::Manual;
     }
     let terminal = ctx
