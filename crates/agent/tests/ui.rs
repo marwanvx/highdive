@@ -1434,7 +1434,9 @@ fn microphone_without_a_model_opens_settings_without_starting_a_listener() {
     pause(500);
     let g = geometry(&c, bar);
     click(&c, root, g.0 + g.2 as i16 - 24, g.1 + 24);
-    until("the voice setup to open", || window(&c, root, "Highdive settings"));
+    until("the voice setup to open", || {
+        window(&c, root, "Highdive settings")
+    });
     assert!(!ui._runtime.path().join("started").exists());
     assert!(ui.config_text().is_empty());
 }
