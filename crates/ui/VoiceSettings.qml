@@ -1,4 +1,5 @@
 import QtQuick
+import Highdive
 
 // Voice: activation, speech providers, spoken replies and the push-to-talk key.
 Column {
