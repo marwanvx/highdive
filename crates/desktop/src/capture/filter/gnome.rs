@@ -15,7 +15,15 @@ const ESCAPE_VERSION: u32 = 3;
 pub(crate) const PATH: &str = "/io/github/marwanvx/Highdive/Windows";
 pub(crate) const IFACE: &str = "io.github.marwanvx.Highdive.Windows1";
 const UUID: &str = "highdive@marwanvx.github.io";
+/// Base limit of one bridge call; see `bounded`.
 const BRIDGE_BUDGET: Duration = Duration::from_millis(750);
+
+/// Read-only bridge work (a snapshot, a property, a window list, an activation that can be repeated)
+/// within the scaled limit, then once more within the ceiling before the bridge counts as lost: a
+/// slow or busy machine must not lose its bridge to one late reply.
+async fn bounded<T, F: Future<Output = T>>(work: impl FnMut() -> F) -> Option<T> {
+    highdive_core::budget::retried(BRIDGE_BUDGET, work).await
+}
 /// The bundled bridge ABI, not the extension catalog version or GNOME Shell release.
 pub const MIN_BRIDGE_VERSION: u32 = 4;
 /// The first bridge that puts the owner's pointer back after the agent used it and reports the
@@ -163,7 +171,10 @@ impl Shell {
     /// Acquire the actual daemon's connection and prove the bridge works before restoring any grant.
     /// Subscribe first, so disable or Shell replacement during startup also invalidates it.
     pub async fn connect_ready() -> Result<Self, BridgeError> {
-        timeout(BRIDGE_BUDGET, async {
+        // Outside the inner check's scaled limit and its retry.
+        let outer = highdive_core::budget::ceiling(BRIDGE_BUDGET)
+            + highdive_core::budget::scaled(BRIDGE_BUDGET);
+        timeout(outer, async {
             let mut shell = Self::claim().await.map_err(|e| match e {
                 zbus::Error::NameTaken => BridgeError::NameInUse,
                 _ => BridgeError::SessionBus,
@@ -257,7 +268,7 @@ impl Shell {
     }
 
     async fn checked_version(&self) -> Result<u32, BridgeError> {
-        let result = timeout(BRIDGE_BUDGET, async {
+        let result = bounded(|| async {
             self.probe().await?;
             let bridge = zbus::proxy::Builder::<Proxy<'_>>::new(&self.0)
                 .destination(SHELL)
@@ -331,7 +342,7 @@ impl Shell {
 
     async fn call(&self, name: &str, target: Option<u64>) -> io::Result<zbus::Message> {
         self.status().map_err(io::Error::other)?;
-        let reply = timeout(BRIDGE_BUDGET, async {
+        let reply = bounded(|| async {
             match target {
                 Some(id) => {
                     self.0
@@ -347,36 +358,36 @@ impl Shell {
         })
         .await;
         match reply {
-            Ok(Ok(message)) => {
+            Some(Ok(message)) => {
                 self.status().map_err(io::Error::other)?;
                 Ok(message)
             }
-            Ok(Err(error))
+            Some(Err(error))
                 if name == "Activate"
                     && matches!(&error, zbus::Error::MethodError(member, Some(detail), _) if member.as_str() == "org.freedesktop.DBus.Error.Failed" && detail == "no such window") =>
             {
                 // the extension refused an ID for a window that may have just closed
                 Err(io::Error::other("the window could not be activated"))
             }
-            Ok(Err(error)) => Err(io::Error::other(self.mark_lost(from_bus(&error)))),
-            Err(_) => Err(io::Error::other(self.mark_lost(BridgeError::Unresponsive))),
+            Some(Err(error)) => Err(io::Error::other(self.mark_lost(from_bus(&error)))),
+            None => Err(io::Error::other(self.mark_lost(BridgeError::Unresponsive))),
         }
     }
 
     async fn read_snapshot(&self) -> Result<Reply, (BridgeError, &'static str)> {
         self.status().map_err(|e| (e, "snapshot_unavailable"))?;
-        let response = timeout(
-            BRIDGE_BUDGET,
+        let response = bounded(|| async {
             self.0
-                .call_method(Some(SHELL), PATH, Some(IFACE), "Snapshot", &()),
-        )
+                .call_method(Some(SHELL), PATH, Some(IFACE), "Snapshot", &())
+                .await
+        })
         .await;
         let snapshot = match response {
-            Ok(Ok(reply)) => reply
+            Some(Ok(reply)) => reply
                 .body()
                 .deserialize()
                 .map_err(|_| (BridgeError::Incompatible, "decode")),
-            Ok(Err(e)) => {
+            Some(Err(e)) => {
                 let reason = from_bus(&e);
                 let code = match &e {
                     _ if unknown_method(&e) => "snapshot_method",
@@ -386,7 +397,7 @@ impl Shell {
                 };
                 Err((reason, code))
             }
-            Err(_) => Err((BridgeError::Unresponsive, "snapshot_timeout")),
+            None => Err((BridgeError::Unresponsive, "snapshot_timeout")),
         }
         .map_err(|(reason, code)| (self.mark_lost(reason), code))?;
         self.status().map_err(|e| (e, "snapshot_unavailable"))?;
@@ -397,9 +408,14 @@ impl Shell {
         self.read_snapshot().await.map_err(|(_, code)| denied(code))
     }
 
-    /// `transform` comes from the portal stream; `overlays` are Highdive's own rectangles.
-    pub async fn snapshot(&self, transform: Transform, overlays: Vec<Rect>) -> io::Result<Scene> {
-        self.focused(transform, overlays)
+    /// `transforms` are the granted portal streams, one per monitor; the focused window's monitor picks
+    /// its own. `overlays` are Highdive's own rectangles.
+    pub async fn snapshot(
+        &self,
+        transforms: &[Transform],
+        overlays: Vec<Rect>,
+    ) -> io::Result<Scene> {
+        self.focused(transforms, overlays)
             .await
             .map(|(scene, _)| scene)
     }
@@ -407,15 +423,15 @@ impl Shell {
     /// The scene and the window system's record of its focused window, for the accessibility masks.
     pub async fn focused(
         &self,
-        transform: Transform,
+        transforms: &[Transform],
         overlays: Vec<Rect>,
     ) -> io::Result<(Scene, Toplevel)> {
-        scene(self.reply().await?, transform, overlays)
+        scene(self.reply().await?, transforms, overlays)
     }
 
     /// Apply the same isolation checks to input as to a frame.
-    pub async fn focused_id(&self, transform: Transform) -> io::Result<u64> {
-        scene(self.reply().await?, transform, vec![]).map(|(scene, _)| scene.window)
+    pub async fn focused_id(&self, transforms: &[Transform]) -> io::Result<u64> {
+        scene(self.reply().await?, transforms, vec![]).map(|(scene, _)| scene.window)
     }
 
     /// Draw the shapes above all windows for `seconds`, replacing an earlier drawing. Needs extension version 4.
@@ -490,15 +506,15 @@ impl Shell {
                 .map_err(|_| denied("overlay_snapshot"))?
         } else {
             // A standalone legacy compatibility check is not a live desktop session.
-            match timeout(
-                BRIDGE_BUDGET,
+            match bounded(|| async {
                 self.0
-                    .call_method(Some(SHELL), PATH, Some(IFACE), "Overlays", &()),
-            )
+                    .call_method(Some(SHELL), PATH, Some(IFACE), "Overlays", &())
+                    .await
+            })
             .await
             {
-                Ok(Ok(message)) => message,
-                Ok(Err(e)) if unknown_method(&e) => return Ok(vec![]),
+                Some(Ok(message)) => message,
+                Some(Err(e)) if unknown_method(&e) => return Ok(vec![]),
                 _ => return Err(denied("overlay_snapshot")),
             }
         };
@@ -560,21 +576,25 @@ fn rect((x, y, width, height): Box4) -> Rect {
 
 fn scene(
     reply: Reply,
-    transform: Transform,
+    transforms: &[Transform],
     mut overlays: Vec<Rect>,
 ) -> io::Result<(Scene, Toplevel)> {
     let (generation, overview, banners, monitors, windows) = reply;
-    let on_stream = monitors
-        .iter()
-        .any(|&(x, y, w, h, _)| rect((x, y, w, h)) == transform.logical);
     let mut focused = windows.iter().enumerate().filter(|(_, w)| w.6);
     let (Some((top, win)), None) = (focused.next(), focused.next()) else {
         return Err(denied("focus_count"));
     };
-    // Translucent windows would show what lies below them; per-pixel alpha is not reported.
-    if !on_stream {
+    // The stream of the monitor the Shell puts this window on. A monitor with no granted stream, or
+    // two granted streams for one monitor, shows nothing: the frame would be another monitor's.
+    let monitor = usize::try_from(win.5)
+        .ok()
+        .and_then(|i| monitors.get(i))
+        .map(|&(x, y, w, h, _)| rect((x, y, w, h)));
+    let mut on = transforms.iter().filter(|t| Some(t.logical) == monitor);
+    let (Some(&transform), None) = (on.next(), on.next()) else {
         return Err(denied("monitor"));
-    }
+    };
+    // Translucent windows would show what lies below them; per-pixel alpha is not reported.
     if win.7 != u8::MAX {
         return Err(denied("opacity"));
     }
@@ -722,7 +742,7 @@ mod tests {
         empty.check().await.unwrap();
         assert_eq!(
             empty
-                .snapshot(transform(), vec![])
+                .snapshot(&[transform()], vec![])
                 .await
                 .err()
                 .unwrap()
@@ -733,6 +753,53 @@ mod tests {
         assert_eq!(old.check().await, Err(BridgeError::Incompatible));
         let (absent, _server) = peer("/not/loaded", Fake(reply(), MIN_BRIDGE_VERSION)).await;
         assert_eq!(absent.check().await, Err(BridgeError::Unavailable));
+    }
+
+    /// Two granted monitors side by side, the second rotated to portrait and half the scale.
+    fn two_monitors() -> (Reply, Vec<Transform>) {
+        let (left, right): (Box4, Box4) = ((0, 0, 1920, 1080), (1920, 0, 540, 960));
+        let mut on_right = win(2, (2000, 100, 300, 400), true, 255);
+        on_right.5 = 1;
+        let reply = (
+            3,
+            false,
+            vec![],
+            vec![(0, 0, 1920, 1080, 1.0), (1920, 0, 540, 960, 2.0)],
+            vec![win(1, (10, 10, 200, 200), false, 255), on_right],
+        );
+        let transform = |logical, rotation| Transform {
+            logical: rect(logical),
+            rotation,
+        };
+        (
+            reply,
+            vec![
+                transform(left, Rotation::Upright),
+                transform(right, Rotation::Clockwise),
+            ],
+        )
+    }
+
+    #[tokio::test]
+    async fn the_focused_windows_monitor_picks_its_own_stream_and_rotation() {
+        let (reply, transforms) = two_monitors();
+        let shell = client(reply.clone()).await;
+        let scene = shell.snapshot(&transforms, vec![]).await.unwrap();
+        assert_eq!(scene.transform, transforms[1], "the portrait monitor");
+        assert_eq!(scene.focused, rect((2000, 100, 300, 400)));
+        // Focus moves to the first monitor: the other stream is used.
+        let mut moved = reply.clone();
+        moved.4[0].6 = true;
+        moved.4[1].6 = false;
+        let shell = client(moved).await;
+        let scene = shell.snapshot(&transforms, vec![]).await.unwrap();
+        assert_eq!(scene.transform, transforms[0]);
+        // A monitor nobody granted, or granted twice, gives no frame.
+        let shell = client(reply).await;
+        for streams in [&transforms[..1], &[transforms[1], transforms[1]][..], &[]] {
+            let error = shell.snapshot(streams, vec![]).await.err().unwrap();
+            assert_eq!(error.to_string(), "monitor");
+        }
     }
 
     struct AuthFailure;
@@ -832,7 +899,7 @@ mod tests {
         let overlay = rect((1, 2, 3, 4));
         let scene = client(reply())
             .await
-            .snapshot(transform(), vec![overlay])
+            .snapshot(&[transform()], vec![overlay])
             .await
             .unwrap();
         assert_eq!(scene.generation, 7);
@@ -880,14 +947,14 @@ mod tests {
             let shell = client(r).await;
             assert_eq!(
                 shell
-                    .snapshot(transform(), vec![])
+                    .snapshot(&[transform()], vec![])
                     .await
                     .err()
                     .unwrap()
                     .to_string(),
                 code
             );
-            assert!(shell.focused_id(transform()).await.is_err());
+            assert!(shell.focused_id(&[transform()]).await.is_err());
         }
         // The extension is not installed or denied us: nothing answers at that path.
         let (a, b) = UnixStream::pair().unwrap();
@@ -898,14 +965,14 @@ mod tests {
         let (server, c) = tokio::join!(server.build(), Builder::unix_stream(b).p2p().build());
         std::mem::forget(server.unwrap());
         let shell = Shell(c.unwrap(), None, 0);
-        assert!(shell.snapshot(transform(), vec![]).await.is_err());
-        assert!(shell.focused_id(transform()).await.is_err());
+        assert!(shell.snapshot(&[transform()], vec![]).await.is_err());
+        assert!(shell.focused_id(&[transform()]).await.is_err());
     }
 
     #[tokio::test]
     async fn windows_are_listed_and_only_a_listed_one_activates() {
         let shell = client(reply()).await;
-        assert_eq!(shell.focused_id(transform()).await.unwrap(), 2);
+        assert_eq!(shell.focused_id(&[transform()]).await.unwrap(), 2);
         let listed = shell.windows().await.unwrap();
         assert_eq!(
             listed,
@@ -1079,7 +1146,7 @@ mod tests {
     #[ignore = "requires a nested GNOME Shell with the extension"]
     async fn nested_shell_reports_the_known_window() {
         let shell = Shell::connect().await.unwrap();
-        let scene = shell.snapshot(transform(), vec![]).await.unwrap();
+        let scene = shell.snapshot(&[transform()], vec![]).await.unwrap();
         println!("{:?} {:?}", scene.focused, scene.notifications);
         assert_eq!((scene.focused.width, scene.focused.height), (400, 300));
     }

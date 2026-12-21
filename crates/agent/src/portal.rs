@@ -13,7 +13,7 @@ use highdive_desktop::{
     capture::{
         ScreenStream,
         filter::{
-            Rect as Bounds, Rotation, Scene, Transform, accessibility,
+            Rect as Bounds, Rotation, Scene, Transform, accessibility, denied,
             gnome::{BridgeError, Shell},
         },
     },
@@ -83,8 +83,16 @@ pub trait SceneSource: Send + Sync + 'static {
     }
 }
 
+/// One granted monitor stream. It is bound to PipeWire when a window on that monitor is first
+/// framed, so a monitor nobody works on costs no capture; `logical` is its place on the desktop
+/// (none for a source that has a single stream and says nothing of monitors).
+struct Output {
+    logical: Option<Bounds>,
+    stream: Option<ScreenStream>,
+}
+
 pub struct PortalDesktop<S> {
-    screen: ScreenStream,
+    outputs: Vec<Output>,
     scenes: Arc<S>,
     input: EisInput,
     layout: Layout,
@@ -200,9 +208,9 @@ impl<S: SceneSource> PortalDesktop<S> {
         }
     }
 
-    pub fn new(screen: ScreenStream, scenes: S, input: EisInput) -> Self {
+    fn new(outputs: Vec<Output>, scenes: S, input: EisInput) -> Self {
         Self {
-            screen,
+            outputs,
             scenes: Arc::new(scenes),
             input,
             layout: Layout::default(),
@@ -218,11 +226,12 @@ impl<S: SceneSource> PortalDesktop<S> {
     }
 }
 
-/// GNOME: windows from the Shell extension over the one monitor stream.
+/// GNOME: windows from the Shell extension over the granted monitor streams.
 pub struct Gnome {
     shell: Shell,
     _takeover: Option<AbortOnDrop>,
-    transform: Transform,
+    /// One per granted monitor; the focused window's monitor picks its own.
+    transforms: Vec<Transform>,
     /// The accessibility bus; none when it cannot be reached.
     bus: Reconnecting<zbus::Connection>,
 }
@@ -266,12 +275,12 @@ impl SceneSource for Gnome {
     async fn scene(&self) -> io::Result<Scene> {
         // What the extension draws is never in a model frame: its rectangles are masked like the bar.
         let overlays = self.shell.overlays().await?;
-        self.shell.snapshot(self.transform, overlays).await
+        self.shell.snapshot(&self.transforms, overlays).await
     }
 
     async fn protected(&self) -> io::Result<Scene> {
         let overlays = self.shell.overlays().await?;
-        let (mut scene, top) = self.shell.focused(self.transform, overlays).await?;
+        let (mut scene, top) = self.shell.focused(&self.transforms, overlays).await?;
         match self.bus.get(atspi::connect).await {
             Some(bus) => {
                 let masked = accessibility::protect(&mut scene, &bus, &top).await;
@@ -286,12 +295,14 @@ impl SceneSource for Gnome {
     }
 
     async fn annotate(&self, mut shapes: Vec<Shape>, seconds: u32) -> io::Result<()> {
-        let screen = self.transform.logical;
-        overlay::fit(
-            &mut shapes,
-            (screen.x, screen.y, screen.width, screen.height),
-        )
-        .map_err(io::Error::other)?;
+        // The union of the granted monitors is the screen a drawing may cover.
+        let (mut left, mut top, mut right, mut bottom) = (i32::MAX, i32::MAX, i32::MIN, i32::MIN);
+        for m in self.transforms.iter().map(|t| t.logical) {
+            (left, top) = (left.min(m.x), top.min(m.y));
+            (right, bottom) = (right.max(m.x + m.width), bottom.max(m.y + m.height));
+        }
+        overlay::fit(&mut shapes, (left, top, right - left, bottom - top))
+            .map_err(io::Error::other)?;
         self.shell.annotate(&shapes, seconds).await
     }
 
@@ -327,7 +338,7 @@ impl SceneSource for Gnome {
     }
 
     async fn focused_id(&self) -> io::Result<u64> {
-        self.shell.focused_id(self.transform).await
+        self.shell.focused_id(&self.transforms).await
     }
 
     async fn windows(&self) -> io::Result<Vec<Window>> {
@@ -359,26 +370,40 @@ impl PortalDesktop<Gnome> {
             signal.send_replace(Some(reason));
         }));
         let health = DesktopHealth(receiver);
-        let (transform, screen, input) = health
+        let (transforms, screen, input) = health
             .during(async {
-                // Currently the first granted monitor only; unknown monitors fail the scene check.
-                let stream = session
+                // Every granted monitor; the first is bound now to prove the grant works, the others
+                // when a window on them is framed. A monitor with no grant fails the scene check.
+                // Buffers are the logical monitor as the user sees it; `Scene::filter_fitting` refuses
+                // any that arrive turned.
+                let transforms = session
                     .streams
-                    .first()
-                    .ok_or_else(|| io::Error::other("the grant has no monitor"))?;
-                let transform = Transform::from_portal(stream, Rotation::Upright)?;
+                    .iter()
+                    .map(|s| Transform::from_portal(s, Rotation::Upright))
+                    .collect::<io::Result<Vec<_>>>()?;
+                if transforms.is_empty() {
+                    return Err(io::Error::other("the grant has no monitor"));
+                }
                 let screen = ScreenStream::from_session(&session, 0).await?;
                 let eis = session
                     .take_eis()
                     .ok_or_else(|| io::Error::other("the grant has no input device"))?;
                 let input = EisInput::connect(eis).await?;
-                Ok((transform, screen, input))
+                Ok((transforms, screen, input))
             })
             .await?;
         shell.status().map_err(io::Error::other)?;
         health.check()?;
+        let mut outputs: Vec<Output> = transforms
+            .iter()
+            .map(|t| Output {
+                logical: Some(t.logical),
+                stream: None,
+            })
+            .collect();
+        outputs[0].stream = Some(screen);
         let mut desktop = Self::new(
-            screen,
+            outputs,
             Gnome {
                 _takeover: if shell.restores_pointer() {
                     Some(AbortOnDrop(
@@ -391,7 +416,7 @@ impl PortalDesktop<Gnome> {
                     None
                 },
                 shell,
-                transform,
+                transforms,
                 bus: Reconnecting(Mutex::new(None)),
             },
             input,
@@ -500,27 +525,48 @@ impl Shown {
     }
 }
 
-/// The focused window as a stream of its own, so model pixels map to logical points by the shared transform.
-fn window(scene: &Scene, size: (u32, u32)) -> io::Result<Stream> {
-    // shortcut: rotated displays are refused, the transform for a rotated crop is untested.
-    if scene.transform.rotation != Rotation::Upright {
-        return Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "rotated displays are not supported yet",
+/// The focused window as a stream of its own, so model pixels map to logical points by the shared
+/// transform: the part of it on the monitor (the only part the frame holds), turned the way the
+/// monitor's buffer is.
+fn window(transform: Transform, focused: Bounds, size: (u32, u32)) -> io::Result<Stream> {
+    use highdive_desktop::coords::Rotation as Turn;
+    let m = transform.logical;
+    let (left, top) = (focused.x.max(m.x), focused.y.max(m.y));
+    let right = focused
+        .x
+        .saturating_add(focused.width)
+        .min(m.x.saturating_add(m.width));
+    let bottom = focused
+        .y
+        .saturating_add(focused.height)
+        .min(m.y.saturating_add(m.height));
+    if right <= left || bottom <= top {
+        return Err(io::Error::other(
+            "the focused window is not on this monitor",
         ));
     }
-    let f = scene.focused;
     let logical = Rect::new(
-        f64::from(f.x),
-        f64::from(f.y),
-        f64::from(f.width),
-        f64::from(f.height),
+        left.into(),
+        top.into(),
+        f64::from(right) - f64::from(left),
+        f64::from(bottom) - f64::from(top),
     );
-    Ok(Stream::new(logical, size)?)
+    let rotation = match transform.rotation {
+        Rotation::Upright => Turn::None,
+        Rotation::Clockwise => Turn::Cw90,
+        Rotation::Half => Turn::Cw180,
+        Rotation::CounterClockwise => Turn::Cw270,
+    };
+    Ok(Stream {
+        rotation,
+        ..Stream::new(logical, size)?
+    })
 }
 
 pub struct FrameTarget {
     stream: Stream,
+    /// The whole focused window, which may reach past the monitor the stream covers.
+    extent: (f64, f64),
     window: u64,
     overlays: Vec<Bounds>,
 }
@@ -532,15 +578,36 @@ impl<S: SceneSource> PortalDesktop<S> {
         // Owned handles only: a closure borrowing self would not satisfy the Send future of the trait.
         let seen = Arc::new(Mutex::new(None));
         let (scenes, record) = (self.scenes.clone(), seen.clone());
-        let model = self
-            .screen
+        // The monitor of the focused window decides which stream the frame comes from; the frame
+        // itself checks again that the window is still on it.
+        let monitor = self.scenes.scene().await?.transform.logical;
+        let index = self
+            .outputs
+            .iter()
+            .position(|o| o.logical.is_none_or(|l| l == monitor))
+            .ok_or_else(|| denied("monitor"))?;
+        if self.outputs[index].stream.is_none() {
+            let session = self
+                ._session
+                .as_ref()
+                .ok_or_else(|| io::Error::other("no screen stream for this monitor"))?;
+            self.outputs[index].stream = Some(ScreenStream::from_session(session, index).await?);
+        }
+        let output = &mut self.outputs[index];
+        let wanted = output.logical;
+        let screen = output.stream.as_mut().expect("bound above");
+        let model = screen
             .capture_for_model(move || {
                 let (scenes, record, marks) = (scenes.clone(), record.clone(), marks.clone());
                 async move {
                     let mut scene = scenes.protected().await?;
+                    if wanted.is_some_and(|w| w != scene.transform.logical) {
+                        return Err(denied("changed_monitor"));
+                    }
                     scene.marks = marks;
                     *record.lock().unwrap() = Some((
-                        window(&scene, (1, 1))?.logical,
+                        scene.transform,
+                        scene.focused,
                         scene.window,
                         scene.overlays.clone(),
                     ));
@@ -549,11 +616,12 @@ impl<S: SceneSource> PortalDesktop<S> {
             })
             .await?;
         let size = (model.width, model.height);
-        let (logical, id, overlays) = seen
+        let (transform, focused, id, overlays) = seen
             .lock()
             .unwrap()
             .take()
             .ok_or_else(|| io::Error::other("no scene"))?;
+        let stream = window(transform, focused, size)?;
         let image = |bgr| Image {
             width: size.0,
             height: size.1,
@@ -564,7 +632,8 @@ impl<S: SceneSource> PortalDesktop<S> {
             unmarked: model.unmarked_bgr.map(image),
         };
         let target = FrameTarget {
-            stream: Stream::new(logical, size)?,
+            extent: (f64::from(focused.width), f64::from(focused.height)),
+            stream,
             window: id,
             overlays,
         };
@@ -609,6 +678,10 @@ impl<S: SceneSource> Desktop for PortalDesktop<S> {
         let (view, target) = self.grab(vec![]).await.ok()?;
         let image = view.image;
         let logical = target.stream.logical;
+        // Cropping a turned buffer by the window's upright rectangle would read the wrong pixels.
+        if target.stream.rotation != highdive_desktop::coords::Rotation::None {
+            return None;
+        }
         if logical
             != Rect::new(
                 top.frame.x.into(),
@@ -666,6 +739,7 @@ impl<S: SceneSource> Desktop for PortalDesktop<S> {
         &mut self,
         FrameTarget {
             stream,
+            extent,
             window,
             overlays,
         }: Self::FrameTarget,
@@ -675,7 +749,7 @@ impl<S: SceneSource> Desktop for PortalDesktop<S> {
             generation: self.layout.generation(),
             size: stream.model,
             window,
-            extent: (stream.logical.w, stream.logical.h),
+            extent,
             overlays,
         });
     }
@@ -726,7 +800,8 @@ impl<S: SceneSource> Desktop for PortalDesktop<S> {
             .ok_or_else(|| io::Error::other("take a screenshot first"))?;
         let scene = self.scenes.scene().await?;
         shown.check(&scene)?;
-        self.layout.replace(vec![window(&scene, shown.size)?]);
+        self.layout
+            .replace(vec![window(scene.transform, scene.focused, shown.size)?]);
         let (x, y) = self
             .layout
             .to_logical(&ModelPoint::new(shown.generation, 0, x, y))?;
@@ -920,6 +995,61 @@ mod tests {
             .get(async || Err::<u32, _>(io::Error::other("no bus")))
             .await;
         assert_eq!(refused, None);
+    }
+
+    #[test]
+    fn a_window_is_the_part_on_its_monitor_turned_like_the_monitors_buffer() {
+        // The right monitor of a pair, portrait; the window sticks out 20 units over the seam.
+        let monitor = R {
+            x: 1920,
+            y: 0,
+            width: 540,
+            height: 960,
+        };
+        let focused = R {
+            x: 1900,
+            y: 100,
+            width: 300,
+            height: 400,
+        };
+        for rotation in [
+            Rotation::Upright,
+            Rotation::Clockwise,
+            Rotation::Half,
+            Rotation::CounterClockwise,
+        ] {
+            let transform = Transform {
+                logical: monitor,
+                rotation,
+            };
+            let buffer = match rotation {
+                Rotation::Clockwise | Rotation::CounterClockwise => (400, 280),
+                _ => (280, 400),
+            };
+            let stream = window(transform, focused, buffer).unwrap();
+            assert_eq!(stream.logical, Rect::new(1920., 100., 280., 400.));
+            let mut layout = Layout::default();
+            layout.replace(vec![stream]);
+            for (x, y) in [(1920.5, 100.5), (2000., 200.), (2199., 499.)] {
+                let at = layout.to_model(x, y).unwrap();
+                let (rx, ry) = layout.to_logical(&at).unwrap();
+                assert!(
+                    (rx - x).abs() < 1e-9 && (ry - y).abs() < 1e-9,
+                    "{rotation:?}"
+                );
+            }
+            assert!(
+                layout.to_model(1910., 200.).is_err(),
+                "the part off the monitor was never in the frame"
+            );
+            let elsewhere = R {
+                x: 0,
+                y: 0,
+                width: 100,
+                height: 100,
+            };
+            assert!(window(transform, elsewhere, (1, 1)).is_err());
+        }
     }
 
     #[test]

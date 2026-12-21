@@ -210,7 +210,13 @@ pub async fn map(
     let win =
         locate(windows, top).ok_or_else(|| io::Error::other("no accessible window matches"))?;
     let (dx, dy) = origin(top, win.size).ok_or_else(|| io::Error::other("window size differs"))?;
-    let (mut elements, complete) = walk(bus, &win.app, &win.path, Instant::now() + BUDGET).await?;
+    let (mut elements, complete) = walk(
+        bus,
+        &win.app,
+        &win.path,
+        Instant::now() + highdive_core::budget::scaled(BUDGET),
+    )
+    .await?;
     for e in &mut elements {
         e.rect.x = e
             .rect

@@ -178,6 +178,42 @@ fn fractional_crop_rounds_in_masks_round_out_after_rotation() {
 }
 
 #[test]
+fn a_buffer_rotated_differently_from_the_transform_is_refused_not_cropped_wrong() {
+    // Landscape logical 6x4 (the scene's monitor is 6x4 at scale 1).
+    let mut s = scene();
+    s.passwords.clear();
+    let landscape = frame();
+    let portrait = Frame {
+        width: 4,
+        height: 6,
+        ..frame()
+    };
+    let at_rounding = Frame {
+        width: 600,
+        height: 399,
+        pixels: [0, 0, 0, 255].repeat(600 * 399).into(),
+        timestamp: Duration::ZERO,
+    };
+    assert!(s.filter_fitting(&landscape).is_ok());
+    assert_eq!(
+        reason(&s.filter_fitting(&portrait).err().unwrap()),
+        "stream_rotation"
+    );
+    assert!(
+        s.transform.fits(at_rounding.width, at_rounding.height),
+        "a rounded pixel"
+    );
+    // The same monitor shown rotated a quarter turn has a portrait buffer, and only then.
+    for rotation in [Rotation::Clockwise, Rotation::CounterClockwise] {
+        s.transform.rotation = rotation;
+        assert!(s.transform.fits(4, 6));
+        assert!(!s.transform.fits(6, 4));
+    }
+    s.transform.rotation = Rotation::Half;
+    assert!(s.transform.fits(6, 4) && !s.transform.fits(4, 6));
+}
+
+#[test]
 fn malformed_or_unmapped_geometry_has_no_full_screen_fallback() {
     let mut s = scene();
     s.overlays.push(rect(0, 0, -1, 1));
@@ -208,7 +244,9 @@ async fn stale_or_missing_publication_never_yields_a_model_frame() {
             .is_err()
     );
     let stale = Frame {
-        timestamp: pixels::now().unwrap().saturating_sub(super::super::MAX_AGE),
+        timestamp: pixels::now()
+            .unwrap()
+            .saturating_sub(super::super::max_age()),
         ..frame()
     };
     tx.send_replace(Some(stale));

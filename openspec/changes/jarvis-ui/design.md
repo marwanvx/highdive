@@ -22,6 +22,6 @@ Owner decision 2026-12-16: Jarvis-like, not a browser page. Research: Tauri docs
 
 ## Risks / Trade-offs
 
-- The v4 extension declares Shell 50. Review its window geometry, input observation and drawing against each GNOME release before extending that support declaration.
+- The extension declares Shell 45 to 50. Its window geometry, input observation and drawing were reviewed against the sources of each release ([evidence](../../../docs/COMPATIBILITY.md#gnome-shell-versions)); only 50.1 has run in a headless Shell. Extend the range only after the same review.
 - [Qt adds ~40-60 MB] → accepted; still far below Electron.
 - Test rendering separately from capture on Intel, NVIDIA proprietary, AMD, hybrid and software paths. Fall back to reduced effects.
