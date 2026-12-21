@@ -335,7 +335,7 @@ fn doctor_does_not_report_full_kde_wayland_support() {
     assert!(
         String::from_utf8(output.stdout)
             .unwrap()
-            .contains("KDE Plasma) has no supported Highdive desktop agent backend")
+            .contains("Highdive cannot drive KDE Plasma on Wayland yet")
     );
 }
 
@@ -475,9 +475,7 @@ fn doctor_explains_unsupported_compositors_even_with_xwayland() {
             .unwrap();
         assert_eq!(output.status.code(), Some(1));
         let report = String::from_utf8(output.stdout).unwrap();
-        assert!(report.contains(&format!(
-            "Wayland ({desktop}) has no supported Highdive desktop agent backend"
-        )));
+        assert!(report.contains(&format!("Highdive cannot drive {desktop} on Wayland yet")));
         assert!(!report.contains("PASS  X11"));
     }
 }

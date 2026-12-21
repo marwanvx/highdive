@@ -1,6 +1,6 @@
 // Run: gjs -m gnome-extension/test.js
 import {FILL, MAX_LABEL, MAX_MS, STROKE, bounds, clip, lifetime, paint, parse, place} from './overlay.js';
-import {XML, atTarget, captured, find, isTrusted, listing, physicalPointer, snapshot} from './windows.js';
+import {XML, atTarget, captured, clientRect, find, isTrusted, listing, physicalPointer, seat, snapshot} from './windows.js';
 
 const eq = (a, b, what) => {
     if (JSON.stringify(a) !== JSON.stringify(b))
@@ -33,6 +33,20 @@ eq(monitors, [[0, 0, 1920, 1080, 1], [1920, 0, 1280, 800, 2]], 'monitors');
 eq(windows.map(w => w[0]), [3, 1, 2], 'bottom to top, hidden window dropped');
 eq(windows.map(w => w[6]), [false, false, true], 'focus');
 eq(windows[1], [1, 101, [10, 20, 300, 200], [11, 50, 298, 169], [-10, 0, 340, 240], 0, false, 255, 0], 'rects');
+
+// Shell 45 and 46 have no get_client_content_rect: the same rectangle as mutter 47 gives.
+const old = (frame, {x11 = false, decorated = false} = {}) => ({
+    get_frame_rect: () => frame, get_client_type: () => (x11 ? 1 : 0), is_client_decorated: () => decorated,
+    frame_rect_to_client_rect: f => r(f.x + 1, f.y + 30, f.width - 2, f.height - 31),
+});
+eq(clientRect(old(r(10, 20, 300, 200))), [10, 20, 300, 200], 'wayland window: the frame');
+eq(clientRect(old(r(10, 20, 300, 200), {x11: true})), [11, 50, 298, 169], 'X11 window with a server frame');
+eq(clientRect(old(r(10, 20, 300, 200), {x11: true, decorated: true})), [10, 20, 300, 200], 'X11 client-decorated window: its shadow never counts');
+eq(clientRect(win(1, r(10, 20, 300, 200))), [11, 50, 298, 169], 'Shell 47 and later answer for themselves');
+// One seat on every Shell.
+const backend = {get_default_seat: () => 'seat'};
+eq(seat({context: {get_backend: () => backend}}, {}), 'seat', 'Shell 47 and later');
+eq(seat({}, {get_default_backend: () => backend}), 'seat', 'Shell 45 and 46');
 
 // Switching: Alt+Tab order across workspaces, and an id the Shell did not list is not found.
 const named = (id, cls, title) => ({get_id: () => id, get_wm_class: () => cls, get_title: () => title});

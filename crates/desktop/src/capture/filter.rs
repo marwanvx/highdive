@@ -67,7 +67,7 @@ impl ScreenStream {
         &mut self,
         snapshot: impl AsyncFnMut() -> io::Result<Scene>,
     ) -> io::Result<ModelFrame> {
-        self.capture_with(snapshot, Scene::filter).await
+        self.capture_with(snapshot, Scene::filter_fitting).await
     }
 
     async fn capture_with(
@@ -75,7 +75,7 @@ impl ScreenStream {
         mut snapshot: impl AsyncFnMut() -> io::Result<Scene>,
         filter: fn(&Scene, &Frame) -> io::Result<ModelFrame>,
     ) -> io::Result<ModelFrame> {
-        let deadline = Instant::now() + super::STARTUP * 2 + super::MAX_AGE;
+        let deadline = Instant::now() + super::startup() * 2 + super::max_age();
         for attempt in 1..=3 {
             let result = async {
                 let before = timed("before", deadline, "before_timeout", snapshot()).await?;
@@ -219,6 +219,23 @@ impl Transform {
         })
     }
 
+    /// Whether a buffer of this size can be the monitor shown this way: a quarter turn swaps its
+    /// sides. A compositor that hands over a buffer rotated differently from what the transform says
+    /// would crop the wrong pixels, so such a frame is refused (the aspect of a square monitor
+    /// cannot tell, and the transform decides alone).
+    pub fn fits(self, width: u32, height: u32) -> bool {
+        let (w, h) = match self.rotation {
+            Rotation::Upright | Rotation::Half => (width, height),
+            Rotation::Clockwise | Rotation::CounterClockwise => (height, width),
+        };
+        let (sx, sy) = (
+            f64::from(w) / f64::from(self.logical.width.max(1)),
+            f64::from(h) / f64::from(self.logical.height.max(1)),
+        );
+        // Fractional scales round each side to a pixel; a whole percent is far above that.
+        w > 0 && h > 0 && (sx - sy).abs() <= 0.01 * sx.max(sy)
+    }
+
     fn project(self, rect: Rect, frame: &Frame, outward: bool) -> io::Result<Bounds> {
         let s = self.logical;
         if [rect.width, rect.height, s.width, s.height]
@@ -265,6 +282,14 @@ impl Transform {
 }
 
 impl Scene {
+    /// `filter`, after proving the buffer is the monitor the transform describes.
+    fn filter_fitting(&self, frame: &Frame) -> io::Result<ModelFrame> {
+        if !self.transform.fits(frame.width, frame.height) {
+            return Err(denied("stream_rotation"));
+        }
+        self.filter(frame)
+    }
+
     fn filter(&self, frame: &Frame) -> io::Result<ModelFrame> {
         let stride = frame.width as usize;
         if stride

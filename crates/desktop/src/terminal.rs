@@ -1,5 +1,5 @@
 use std::{collections::HashMap, time::Duration};
-use tokio::{task::JoinSet, time::timeout};
+use tokio::task::JoinSet;
 use zbus::{Connection, OwnedObjectPath};
 
 const ACCESSIBLE: &str = "org.a11y.atspi.Accessible";
@@ -8,10 +8,13 @@ type Objects = Vec<(String, OwnedObjectPath)>;
 
 // Only a positive AT-SPI match may turn a page key into a selection shortcut.
 pub async fn focused() -> bool {
-    matches!(
-        timeout(Duration::from_millis(35), query()).await,
-        Ok(Ok(true))
-    )
+    match highdive_core::budget::retried(Duration::from_millis(35), query).await {
+        Some(answer) => matches!(answer, Ok(true)),
+        None => {
+            highdive_core::capture_stats::unverified("the terminal check");
+            false
+        }
+    }
 }
 
 async fn children(bus: &Connection, name: &str) -> zbus::Result<Objects> {

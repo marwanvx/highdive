@@ -169,7 +169,7 @@ prints the summary; its exit code reports the terminal outcome, not independent 
 broadcasts a `{"event":"status","state":"working|checking|recovering|queued|unqueued|paused|stopped|done|failed|question","text":...}` line to subscribers, which the bar shows as its status
 line (current action while working, then the summary or question for 8 s).
 
-The portal path uses one monitor and needs a user-granted GNOME session. Component fixtures and the historical [portal checks](#linux-desktop-adapters) do not establish a full agent run on every supported compositor. Check the X11 route with
+The portal path binds the granted monitors (the focused window's monitor picks the stream) and needs a user-granted GNOME session; see [Monitors and rotation](COMPATIBILITY.md#monitors-and-rotation). Component fixtures and the historical [portal checks](#linux-desktop-adapters) do not establish a full agent run on every supported compositor. Check the X11 route with
 `cargo test -p highdive-agent --test live --no-run` and then, with the printed test binary,
 `xvfb-run -n 187 dbus-run-session -- env -u WAYLAND_DISPLAY XDG_SESSION_TYPE=x11 HIGHDIVE_TEST_XVFB=1 <binary> --ignored --nocapture --test-threads=1` (both tests use one window title, so they must not overlap):
 a scripted engine behind a real daemon socket clicks and types into a GTK 3 window (`tests/fixtures/window.py`) and the test checks
@@ -636,7 +636,7 @@ privacy masks (a mark never survives over a masked area) and never on the raw fr
 
 ### GNOME Shell extension
 
-`gnome-extension/` (GJS, GNOME 50) serves `io.github.marwanvx.Highdive.Windows1` at
+`gnome-extension/` (GJS, GNOME 45 to 50, see [the evidence](COMPATIBILITY.md#gnome-shell-versions)) serves `io.github.marwanvx.Highdive.Windows1` at
 `/io/github/marwanvx/Highdive/Windows` on `org.gnome.Shell`. `Snapshot()` returns the generation, overview
 state, notification banners, monitors (rect and scale) and visible windows bottom to top, each with id,
 pid, frame rect, client content rect, buffer rect, monitor, focus, opacity and window type. Rects are

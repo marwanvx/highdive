@@ -11,7 +11,7 @@ pub mod capture_stats;
 #[cfg(target_os = "linux")]
 mod desktop_session;
 #[cfg(target_os = "linux")]
-pub use desktop_session::DesktopSession;
+pub use desktop_session::{Backend, BackendUnavailable, DesktopSession};
 #[cfg(target_os = "linux")]
 mod doctor;
 #[cfg(target_os = "linux")]
@@ -33,6 +33,8 @@ pub use control::{
 };
 pub mod action;
 pub mod appearance;
+#[cfg(target_os = "linux")]
+pub mod budget;
 pub mod commands;
 pub mod overlay;
 pub mod risk;

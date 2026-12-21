@@ -23,9 +23,18 @@ use std::{
 };
 use tokio::sync::watch;
 
+// Base limits, stretched for slow machines by `highdive_core::budget` (never shortened).
 const MAX_AGE: Duration = Duration::from_millis(100);
 const STARTUP: Duration = Duration::from_secs(2);
 const RESTART: Duration = Duration::from_millis(500);
+
+fn max_age() -> Duration {
+    highdive_core::budget::scaled(MAX_AGE)
+}
+
+fn startup() -> Duration {
+    highdive_core::budget::scaled(STARTUP)
+}
 
 #[derive(Clone)]
 pub struct Frame {
@@ -73,7 +82,7 @@ impl ScreenStream {
         &mut self,
         matches: impl Fn(&Frame) -> bool + Send,
     ) -> io::Result<Frame> {
-        tokio::time::timeout(STARTUP * 2 + MAX_AGE, async {
+        tokio::time::timeout(startup() * 2 + max_age(), async {
             loop {
                 self.frames
                     .has_changed()
@@ -98,7 +107,7 @@ impl ScreenStream {
 }
 
 fn fresh(pts: Duration, now: Duration) -> bool {
-    now.checked_sub(pts).is_some_and(|age| age < MAX_AGE)
+    now.checked_sub(pts).is_some_and(|age| age < max_age())
 }
 
 impl Adapter for ScreenStream {
@@ -150,7 +159,7 @@ fn keep_streaming(
 /// An all-black frame is a stream that is alive (a locked screen, a screen being switched on), so
 /// only silence ends the wait for the first frame.
 fn silent(elapsed: Duration, heard: bool) -> bool {
-    !heard && elapsed >= STARTUP
+    !heard && elapsed >= startup()
 }
 
 fn with_fallback(
@@ -284,7 +293,7 @@ mod tests {
     fn refuses_future_and_exactly_100_ms_old_frames() {
         let now = Duration::from_secs(2);
         assert!(fresh(now - Duration::from_millis(99), now));
-        assert!(!fresh(now - MAX_AGE, now));
+        assert!(!fresh(now - max_age(), now));
         assert!(!fresh(now + Duration::from_nanos(1), now));
     }
 
@@ -311,9 +320,12 @@ mod tests {
 
     #[test]
     fn black_frames_keep_the_stream_waiting_only_silence_gives_up() {
-        assert!(!silent(STARTUP * 2, true), "black frames are a live stream");
-        assert!(!silent(STARTUP / 2, false));
-        assert!(silent(STARTUP, false));
+        assert!(
+            !silent(startup() * 2, true),
+            "black frames are a live stream"
+        );
+        assert!(!silent(startup() / 2, false));
+        assert!(silent(startup(), false));
     }
 
     #[test]

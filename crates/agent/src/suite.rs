@@ -604,13 +604,20 @@ async fn on_x11(
     drive: impl Drive,
     request: &str,
     options: &Options,
+    approvals: Option<std::sync::Arc<std::sync::atomic::AtomicUsize>>,
 ) -> Result<io::Result<Outcome>, String> {
     let desktop = match X11::connect() {
         Ok(x11) => X11Desktop::new(x11),
         Err(e) => return Err(format!("no X server: {e}")),
     };
-    // Nothing is approved: a commit-like click (Send) is refused, which is what the drafts must survive.
-    let tools = Tools::new(desktop, |_| std::future::ready(false));
+    // The form suite approves nothing: a commit-like click (Send) is refused, which is what the drafts must
+    // survive. The app suite runs in a throwaway session and answers yes like an attentive user, counting the asks.
+    let tools = Tools::new(desktop, move |_| {
+        let granted = approvals.as_ref().inspect(|n| {
+            n.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        });
+        std::future::ready(granted.is_some())
+    });
     // HIGHDIVE_BENCH_TRACE=1 shows every call and what it answered, to see where a run went wrong; set
     // to an existing folder it also saves each screenshot there (an explicit diagnostic).
     let tools = match std::env::var_os("HIGHDIVE_BENCH_TRACE") {
@@ -653,7 +660,7 @@ async fn run_one(task: &Task, engine: impl Drive, options: &Options) -> Row {
         Ok(r) => r,
         Err(e) => return row(Status::Skipped(e.to_string()), String::new()),
     };
-    let outcome = match on_x11(engine, task.request, options).await {
+    let outcome = match on_x11(engine, task.request, options, None).await {
         Ok(o) => o,
         Err(why) => return row(Status::Skipped(why), String::new()),
     };

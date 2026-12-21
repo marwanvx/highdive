@@ -39,7 +39,7 @@ use tokio::time::{Instant as VerificationTime, sleep_until, timeout_at};
 
 mod keys;
 
-const UNKNOWN_FOCUS: &str = "focused window unknown or changed since the last screenshot: take a new screenshot before acting again (on GNOME, focus comes from the Highdive extension)";
+const UNKNOWN_FOCUS: &str = "focused window unknown or changed since the last screenshot: take a new screenshot before acting again (on GNOME Wayland, focus comes from the Highdive extension)";
 
 /// Longest element name shown to the model.
 const MAX_NAME: usize = 80;
@@ -658,7 +658,7 @@ impl<D: Desktop> Tools<D> {
             self.release_pointer().await;
         }
         let mut unconfirmed = false;
-        let (ok, text, image) = match result {
+        let (ok, mut text, image) = match result {
             Ok((text, image)) => (true, text, image),
             // The input was sent; failing to see its effect is a note, not a failed action.
             Err(why) if why == VERIFY_TIMEOUT => {
@@ -677,6 +677,10 @@ impl<D: Desktop> Tools<D> {
                 (false, why, None)
             }
         };
+        // A safety check that ran out of time did not stop the work: the result says it was skipped.
+        if let Some(note) = highdive_core::capture_stats::take_unverified() {
+            text = format!("{text} ({note})");
+        }
         // An unavailable application never received an effect. Only a verified
         // alternative can resolve this obstacle. Other failures remain independent.
         if app && !ok && text == open::NO_MATCH {

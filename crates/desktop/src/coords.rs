@@ -255,6 +255,34 @@ impl Layout {
         self.stream(p)?.to_logical(p.x, p.y)
     }
 
+    /// For desktops whose logical unit is a screen pixel (X11): the bounding box of every monitor
+    /// `window` touches, as one unrotated stream with a buffer pixel per unit. A window on one
+    /// monitor gives that monitor; one across two gives both and the gap between them. Nothing
+    /// outside the window is ever copied into it, so the box only decides where points land.
+    pub fn root_region(&self, window: Rect) -> Result<Stream, CoordError> {
+        let touched = self.streams.iter().map(|s| s.logical).filter(|m| {
+            m.x < window.x + window.w
+                && window.x < m.x + m.w
+                && m.y < window.y + window.h
+                && window.y < m.y + m.h
+        });
+        let (mut left, mut top, mut right, mut bottom) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+        let mut any = false;
+        for m in touched {
+            any = true;
+            (left, top) = (left.min(m.x), top.min(m.y));
+            (right, bottom) = (right.max(m.x + m.w), bottom.max(m.y + m.h));
+        }
+        if !any {
+            return Err(CoordError::Outside);
+        }
+        let (w, h) = (right - left, bottom - top);
+        if w.fract() != 0. || h.fract() != 0. {
+            return Err(CoordError::Degenerate);
+        }
+        Stream::new(Rect::new(left, top, w, h), (w as u32, h as u32))
+    }
+
     /// X11 root pixels, rounded by the dispatcher.
     pub fn to_root(&self, p: &ModelPoint) -> Result<(f64, f64), CoordError> {
         let s = self.stream(p)?;
@@ -402,5 +430,71 @@ mod tests {
             Err(CoordError::Stale),
             "replugging does not revive it"
         );
+    }
+
+    fn dual() -> Layout {
+        let left = Stream::new(Rect::new(0., 0., 1920., 1080.), (1920, 1080)).unwrap();
+        let right = Stream::new(Rect::new(1920., 120., 1280., 1024.), (1280, 1024)).unwrap();
+        Layout::new(vec![left, right])
+    }
+
+    #[test]
+    fn a_window_gets_the_monitors_it_touches_and_points_land_in_root_pixels() {
+        let layout = dual();
+        let right = layout
+            .root_region(Rect::new(2000., 300., 400., 300.))
+            .unwrap();
+        assert_eq!(right.logical, Rect::new(1920., 120., 1280., 1024.));
+        assert_eq!(right.buffer, (1280, 1024));
+        assert_eq!(right.to_logical(80., 180.).unwrap(), (2000., 300.));
+        // A window across the seam gets both monitors, and the strip above the shorter one.
+        let both = layout
+            .root_region(Rect::new(1800., 500., 400., 100.))
+            .unwrap();
+        assert_eq!(both.logical, Rect::new(0., 0., 3200., 1144.));
+        assert_eq!(both.to_logical(1900., 520.).unwrap(), (1900., 520.));
+        let only_left = layout.root_region(Rect::new(10., 10., 100., 100.)).unwrap();
+        assert_eq!(only_left.logical, Rect::new(0., 0., 1920., 1080.));
+        // Off every monitor, or touching one only by an edge, is refused.
+        for off in [
+            Rect::new(5000., 0., 10., 10.),
+            Rect::new(-50., 0., 50., 10.),
+            Rect::new(1920., 0., 50., 120.),
+        ] {
+            assert_eq!(layout.root_region(off), Err(CoordError::Outside), "{off:?}");
+        }
+    }
+
+    #[test]
+    fn a_window_clipped_to_a_rotated_monitor_maps_back_to_the_same_points() {
+        // A portrait monitor right of a landscape one; the stream buffer arrives rotated by each step.
+        for rotation in [
+            Rotation::None,
+            Rotation::Cw90,
+            Rotation::Cw180,
+            Rotation::Cw270,
+        ] {
+            let portrait = Rect::new(1920., 0., 1080., 1920.);
+            // The window's pixels as the filter crops them: buffer size follows the rotation.
+            let window = Rect::new(2000., 100., 400., 300.);
+            let buffer = match rotation {
+                Rotation::Cw90 | Rotation::Cw270 => (300, 400),
+                _ => (400, 300),
+            };
+            let stream = Stream {
+                rotation,
+                ..Stream::new(window, buffer).unwrap()
+            };
+            let layout = Layout::new(vec![stream]);
+            assert!(portrait.contains(window.x, window.y));
+            for (x, y) in [(2000.5, 100.5), (2200., 250.), (2399., 399.)] {
+                let click = layout.to_model(x, y).unwrap();
+                let (rx, ry) = layout.to_logical(&click).unwrap();
+                assert!(
+                    (rx - x).abs() < 1e-9 && (ry - y).abs() < 1e-9,
+                    "{rotation:?}"
+                );
+            }
+        }
     }
 }

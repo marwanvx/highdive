@@ -26,6 +26,8 @@ Every task runs alone, in a fresh session that `bench --apps` makes and removes:
 - GSettings in a key file inside that HOME, so a Settings task changes nothing on the user's desktop and the check reads the same file the app wrote;
 - no Wayland display, session manager, keyring or ssh agent of the user, and the default XDG data directories only;
 - a bare window manager inside the harness (`crates/agent/src/suite/wm.rs`), because Xvfb has none and the X11 backend lists, focuses and raises windows through EWMH;
+- for a real engine, the user's own home folder is hidden under an empty one with bubblewrap (`bwrap`), keeping only Codex's login folder and the tree Codex and this program run from, so an absolute path the model remembers cannot reach the user's files. Chrome's own sandbox cannot start inside bubblewrap, so browser tasks run without this cover. Every request ends with "(Your home folder is ...)" so the model does not guess;
+- the environment is set before the D-Bus session starts, so services the bus activates (many apps are D-Bus activated) inherit the session's HOME, X display and runtime folder, never the user's;
 - GTK portals off (`GTK_USE_PORTAL=0`), so a GTK app opens its own file dialog in-process. A GNOME desktop with a portal opens the dialog in another process; that path needs a real session and is not measured here;
 - after the task, every process that still carries the session's marker is killed.
 
@@ -37,7 +39,7 @@ The real engine is Codex through the user's own signed-in CLI. The session confi
 - Tasks that ask for an answer (calculator, page title, largest file) can be answered without the app. The numbers are chosen to be hard to guess, but a correct answer is evidence of the answer, not of the app's use.
 - LibreOffice is not installed on the owner's workstation, so the two office tasks are skipped there. Firefox on Ubuntu is a snap and will not start in a private HOME.
 - Chrome starts from a profile that has finished its first run; the terms dialog is not part of the measure.
-- An approval request is refused, as in the 30-task suite. Tasks avoid deletion and other actions that ask.
+- Approval requests are granted, like an attentive user in a throwaway session, and counted in the row ("2 approvals granted"). The 30-task form suite still refuses them. Tasks avoid deletion and similar actions.
 - The fake engine writes the expected outcome directly. It proves the session, the fixtures, the checks and the scoring, not any app.
 
 ## Add a task

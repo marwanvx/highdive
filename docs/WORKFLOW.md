@@ -48,7 +48,7 @@ The extension check reads only local GNOME status. A compatible advertised versi
 - Batches are limited to eight calls. Both engine families allow 40 tool actions by default, including observations. Planning and terminal replies are exempt from the action count. A keyed engine can make up to 41 metered rounds to leave room for a closing reply. Codex allows up to 81 callbacks including planning and invalid calls. Stop cancels queued work. A completed external effect cannot be undone by Stop.
 - The API cap checks settled daily use; it does not reserve pending charges or guarantee that the provider bill will stop at precisely the configured amount. Codex plan turns are tracked separately.
 - A warm conversation retains text and tool receipts. Keyed requests discard prior images when beginning another request. Codex maintains its own thread. The remote service's retention is outside this code.
-- Native X11 supports one monitor on this route. Frames keep desktop dimensions and mask unrelated areas. X11 geometry filtering cannot identify every secret in a focused app. Keep sensitive windows and fields out of the task. The GNOME portal and extension have separate capture logic.
+- Native X11 frames cover the monitors the focused window touches, in desktop pixels, and mask unrelated areas. X11 geometry filtering cannot identify every secret in a focused app. Keep sensitive windows and fields out of the task. The GNOME portal and extension have separate capture logic.
 - Local tests exercise scripted decisions and real fixture windows. Live-provider accuracy, hardware microphone quality and the full desktop compatibility matrix require separate evaluation.
 
 ## Checking required applications

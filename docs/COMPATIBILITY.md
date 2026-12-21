@@ -4,10 +4,13 @@ Highdive is an early Linux project. Run `./run` from the checkout: there is no p
 
 | Environment | What is available | What is verified or limited |
 |---|---|---|
-| Linux, native X11 | Desktop agent through MIT-SHM capture and XTEST input | CI tests real X11 input, capture and the Qt bar against isolated Xvfb fixtures, not the full application or hardware matrix. This route supports one monitor. |
-| Linux, GNOME 50 Wayland | Desktop agent with the included [Highdive Shell extension](ARCHITECTURE.md#gnome-shell-extension), a saved combined screen/input portal grant, and XWayland for the bar | The live path uses one monitor. CI tests the extension logic with fixtures, not a complete live compositor session. [Selected GNOME 50.1 tests](ARCHITECTURE.md#linux-desktop-adapters) are documented separately. |
-| Linux, KDE Plasma Wayland | Portal and shortcut checks can be available | The full agent still needs GNOME window geometry on Wayland. A valid desktop portal or a passing portal check from `highdive doctor` does not establish full KDE desktop control. |
-| Other Wayland desktops | No supported full agent backend | Sway and Hyprland are not supported. |
+| Linux, native X11 | Desktop agent through MIT-SHM capture and XTEST input | CI tests real X11 input, capture and the Qt bar against isolated Xvfb fixtures, not the full application or hardware matrix. With several monitors, a frame covers the monitors the focused window touches (the strip between them is black) and clicks map back to root pixels; this is tested with fake layouts of two monitors, not on a real second screen. |
+| Linux, GNOME 45 to 50 Wayland | Desktop agent with the included [Highdive Shell extension](ARCHITECTURE.md#gnome-shell-extension), a saved combined screen/input portal grant, and XWayland for the bar | The extension declares Shell 45 to 50 on the evidence in [GNOME Shell versions](#gnome-shell-versions). Only 50.1 has run in a headless Shell; 45 to 49 are source-checked, not run. Every granted monitor is bound when a window on it is framed; the focused window's monitor chooses the stream. A buffer whose shape does not match its monitor (a rotated stream) is refused, not cropped. CI tests the extension logic with fixtures, not a complete live compositor session. [Selected GNOME 50.1 tests](ARCHITECTURE.md#linux-desktop-adapters) are documented separately. |
+| Linux, KDE Plasma Wayland | Portal and shortcut checks can be available | **Genuine gap.** Wayland gives apps no window positions or focus; GNOME has the Highdive extension for that and KDE would need a KWin script or D-Bus service that does the same. The agent refuses to start and says so, and `highdive doctor` fails with the same text. A valid desktop portal does not establish KDE desktop control. |
+| Sway, Hyprland, River, labwc, Wayfire, niri | No supported full agent backend | **Genuine gap.** These need a window-position source built on `wlr-foreign-toplevel` (with the positions it does not carry). The agent refuses to start and names the compositor. |
+| Other Wayland desktops (COSMIC and others) | No supported full agent backend | **Genuine gap**, same refusal. A Wayland session that names no desktop is tried as GNOME and fails with the bridge's own message if it is not. |
+
+The backend is chosen from the session type (`XDG_SESSION_TYPE`, then `WAYLAND_DISPLAY`, then `DISPLAY`) and `XDG_CURRENT_DESKTOP`, in one place (`DesktopSession::backend`) shared by the agent, `highdive doctor` and Settings, not from `WAYLAND_DISPLAY` alone: an X11 session with XWayland variables left over takes the X11 backend.
 | Windows | Not built or tested yet | Planned after Linux. CI stopped compiling it until that work starts. |
 | macOS | No supported desktop app | Not a target of the desktop test workflow. |
 
@@ -17,6 +20,23 @@ On a PR that changes only top-level Markdown, `docs/**` or `openspec/**`, the [w
 
 Use the square Stop button or `highdive stop` for an active task. Double Escape needs native X11 or the compatible GNOME extension and must be enabled; the start shortcut also depends on setup. Automatic takeover on ordinary typing or pointer movement has not been verified across desktops and is not a substitute for Stop.
 
+
+## GNOME Shell versions
+
+`metadata.json` lists Shell 45, 46, 47, 48, 49 and 50. The extension is ESM, which Shell 45 introduced. Every Shell and mutter API it calls was looked up in the `gnome-45` to `gnome-50` branches of the GNOME sources (headers, `window.c`, `display.c`, `shell-global.c`, `messageTray.js`, `layout.js`, `overview.js`, `main.js`):
+
+- present in all six: the display's monitor, focus, stacking and tab-list getters; `restacked`, `workareas-changed`, `in-fullscreen-changed` and `window-created`; the window's frame and buffer rectangles, monitor, type, pid, class and its position, size, workspace and unmanaged signals; the monitor manager's `monitors-changed`; the `FLAG_REPEATED` and `FLAG_SYNTHETIC` event flags, `get_source_device`, `get_device_node` and `Clutter.Seat.warp_pointer`; the Shell's `get_pointer`, `get_window_actors`, `backend`, `workspace_manager`, the message tray banner, `addChrome` with `trackFullscreen` and `affectsStruts`, and the overview's `showing`, `hiding` and `hidden`;
+- **absent in 45 and 46, handled:** `Meta.Window.get_client_content_rect` (added in 47: the frame, less the border of a server-decorated X11 window) is computed from `frame_rect_to_client_rect` by the same rule, and `stage.context` (47) gives way to `Clutter.get_default_backend()` for the pointer restore. Both have tests with fake windows in `gnome-extension/test.js`.
+
+Not established: no Shell older than 50.1 has been started (the headless recipe in [ARCHITECTURE.md](ARCHITECTURE.md#gnome-shell-extension) needs a container per release, which CI does not run yet), so behaviour of the GJS bindings, rendering and focus on 45 to 49 is expected from the sources, not observed. `highdive doctor` fails a Shell outside 45 to 50 with that range. Shell 51 and later are not declared until someone checks them the same way.
+
+## Monitors and rotation
+
+X11: RandR monitors give one stream each; a window's frame is the box of the monitors it touches, in root pixels. Wayland: the portal grant lists one stream per monitor; the Shell extension reports which monitor the focused window is on, and a monitor with no granted stream, or two streams for one monitor, gives no frame. A window that reaches past its monitor shows only the part on it, and points on the rest are refused. Rotated and portrait monitors: the coordinate math covers all four quarter turns (tests with fake rotated layouts), and mutter is expected to deliver the monitor as the user sees it, so a rotated monitor needs no turn. A buffer whose shape contradicts the monitor's (for instance a portrait buffer for a landscape rectangle) is refused with `stream_rotation`, because cropping it would read the wrong pixels. No physical second or rotated monitor has been tested.
+
+## Time limits
+
+The limits on accessibility scans, bridge calls, the terminal check, frame freshness and the doctor probes are base values multiplied by a factor from 1 to 4 that a short CPU probe measures at first use (`HIGHDIVE_TIME_FACTOR` overrides it). A limit that fires is retried once at the ceiling. If it fires again, a check that only adds safety (the password-field scan, the terminal check) is skipped and the next tool result says "unverified: ... did not finish in time"; the work is not refused for being slow. A found private field, a changed focus, no frame or no window geometry still refuse. A retry that succeeds raises the factor. The agent loop's settle and focus-verify limits (`run.rs`) are separate work.
 
 ## Isolated GNOME launch check
 

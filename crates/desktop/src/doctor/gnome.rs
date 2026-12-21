@@ -77,6 +77,23 @@ impl Status {
     }
 }
 
+/// The GNOME Shell majors the bundled extension declares in `metadata.json`, each checked against
+/// the mutter and Shell sources of that release (docs/COMPATIBILITY.md). GNOME refuses to enable an
+/// extension for any other version.
+const SHELL_MAJORS: std::ops::RangeInclusive<u32> = 45..=50;
+
+/// The failure line for a running Shell outside [`SHELL_MAJORS`]; none when it is inside or unknown.
+pub(super) fn unsupported_shell(version: &str) -> Option<String> {
+    let major: u32 = version.split('.').next()?.parse().ok()?;
+    (!SHELL_MAJORS.contains(&major)).then(|| {
+        format!(
+            "FAIL  GNOME Shell {version} is outside {}-{}, the versions Highdive's extension declares.\n      GNOME will not enable it; use a supported GNOME or an X11 session.",
+            SHELL_MAJORS.start(),
+            SHELL_MAJORS.end()
+        )
+    })
+}
+
 fn metadata_installed() -> bool {
     let user = env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
@@ -171,16 +188,37 @@ pub(super) async fn check() -> Status {
             .and_then(u32::try_from);
         Ok(version_status(version.ok()))
     };
-    tokio::time::timeout(std::time::Duration::from_secs(2), probe)
-        .await
-        .ok()
-        .and_then(Result::ok)
-        .unwrap_or(Status::Unavailable)
+    tokio::time::timeout(
+        highdive_core::budget::scaled(std::time::Duration::from_secs(2)),
+        probe,
+    )
+    .await
+    .ok()
+    .and_then(Result::ok)
+    .unwrap_or(Status::Unavailable)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_declared_range_is_the_one_the_extension_ships() {
+        let metadata = include_str!("../../../../gnome-extension/metadata.json");
+        let declared: Vec<u32> = metadata
+            .split("\"shell-version\"")
+            .nth(1)
+            .and_then(|rest| rest.split(']').next())
+            .unwrap()
+            .split('"')
+            .filter_map(|v| v.parse().ok())
+            .collect();
+        assert_eq!(declared, SHELL_MAJORS.collect::<Vec<_>>());
+        assert!(unsupported_shell("50.1").is_none() && unsupported_shell("45.rc").is_none());
+        assert!(unsupported_shell("44.9").unwrap().contains("45-50"));
+        assert!(unsupported_shell("51.0").is_some());
+        assert!(unsupported_shell("unknown").is_none());
+    }
 
     #[test]
     fn public_extension_states_do_not_certify_the_bridge() {
