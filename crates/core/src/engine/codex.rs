@@ -330,9 +330,17 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Codex<R, W> {
         .await?;
         self.send(json!({"method": "initialized", "params": {}}))
             .await?;
-        let account = self
+        // A cold Codex can time out its first account lookup ("workspace routing discovery"); ask once more.
+        let account = match self
             .request("account/read", json!({"refreshToken": false}))
-            .await?;
+            .await
+        {
+            Ok(a) => a,
+            Err(_) => {
+                self.request("account/read", json!({"refreshToken": false}))
+                    .await?
+            }
+        };
         if account["account"]["type"] != "chatgpt" {
             return Err(EngineError::NotSignedIn);
         }

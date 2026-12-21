@@ -286,6 +286,13 @@ fn credential_and_payment_fields_are_handed_back() {
             assert_eq!(input_risk(&event, &el(role, name)), Manual, "{role} {name}");
         }
     }
+    // Leaving or moving past a secret field types nothing into it.
+    for codes in [&[1u32][..], &[15], &[42, 15], &[108]] {
+        assert_eq!(
+            input_risk(&chord(codes), &el("password text", "")),
+            Reversible
+        );
+    }
     // Looking is fine; it is touching the field that is handed back.
     assert_eq!(
         input_risk(
