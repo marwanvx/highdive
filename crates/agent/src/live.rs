@@ -346,7 +346,6 @@ async fn start(
         return start_keyed(link, &engine, startup, spend).await;
     }
     let consent = codex_allowed()?;
-    let instructions = format!("{INSTRUCTIONS} {}", crate::codex::CODEX_INSTRUCTIONS);
     // Plan turns are only counted, never refused: a damaged spend file must not keep Codex from starting.
     let spend = spend
         .inspect_err(|e| eprintln!("highdive: usage is not counted: {e}"))
@@ -361,7 +360,7 @@ async fn start(
         let codex = health
             .during(async {
                 desktop.ready().await?;
-                Codex::spawn(&consent, &tool_specs(), &instructions)
+                Codex::spawn(&consent, &tool_specs(), INSTRUCTIONS)
                     .await
                     .map_err(io::Error::other)
             })
@@ -379,7 +378,7 @@ async fn start(
             health,
         ));
     }
-    let codex = Codex::spawn(&consent, &tool_specs(), &instructions)
+    let codex = Codex::spawn(&consent, &tool_specs(), INSTRUCTIONS)
         .await
         .map_err(|e| e.to_string())?;
     let mut host = Host::new(link.tools(x11(&link)?));

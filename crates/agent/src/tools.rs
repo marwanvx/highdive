@@ -75,13 +75,6 @@ pub enum MediaAction {
     Previous,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, Hash)]
-#[serde(rename_all = "lowercase")]
-pub enum DocumentFolder {
-    Downloads,
-    Documents,
-}
-
 /// A validated call. Pointer tools take a point or an element id from the current map, never both.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(
@@ -139,11 +132,6 @@ pub enum Call {
     },
     OpenUrl {
         url: String,
-    },
-    CreateDocument {
-        folder: DocumentFolder,
-        filename: String,
-        content: String,
     },
     OpenFile {
         path: String,
@@ -214,7 +202,6 @@ pub(crate) enum Policy {
     Move,
     Input,
     Handoff,
-    Document,
     Effect,
     /// An effect with nothing visible to check.
     Control,
@@ -237,7 +224,6 @@ impl Call {
             Click { .. } | Drag { .. } | TypeText { .. } | PressKeys { .. } | Scroll { .. } => {
                 Policy::Input
             }
-            CreateDocument { .. } => Policy::Document,
             OpenApp { .. }
             | OpenUrl { .. }
             | OpenFile { .. }
@@ -256,13 +242,13 @@ impl Policy {
     pub(crate) fn needs_frame(self) -> bool {
         !matches!(
             self,
-            Self::Plan | Self::Metadata | Self::Document | Self::Control | Self::Finish
+            Self::Plan | Self::Metadata | Self::Control | Self::Finish
         )
     }
     pub(crate) fn effect(self) -> bool {
         matches!(
             self,
-            Self::Input | Self::Handoff | Self::Document | Self::Effect | Self::Control
+            Self::Input | Self::Handoff | Self::Effect | Self::Control
         )
     }
     pub(crate) fn counts(self) -> bool {
@@ -290,7 +276,6 @@ impl fmt::Display for Reject {
 impl std::error::Error for Reject {}
 
 pub const MAX_TEXT: usize = 4096;
-const MAX_DOCUMENT: usize = 32768;
 pub const MAX_SCROLL: u32 = 20;
 pub const MAX_KEYS: usize = 8;
 pub use highdive_core::overlay::{MAX_LABEL, MAX_SECONDS};
@@ -437,18 +422,6 @@ static CATALOGUE: LazyLock<Vec<ToolSpec>> = LazyLock::new(|| {
             object(json!({"url": string()}), &["url"]),
         ),
         spec(
-            "create_document",
-            "Create one new .pdf, .txt or .md document locally. No overwrite. For PDF use plain text, # title, ## headings, - lists and Markdown pipe tables (up to 6 columns). No HTML or embedded resources. Use open_file with the returned path to inspect the result.",
-            object(
-                json!({
-                    "folder":{"type":"string","enum":["downloads","documents"]},
-                    "filename":{"type":"string","minLength":1,"maxLength":180},
-                    "content":{"type":"string","minLength":1,"maxLength":MAX_DOCUMENT},
-                }),
-                &["folder", "filename", "content"],
-            ),
-        ),
-        spec(
             "open_file",
             "Open a file with its default app.",
             object(json!({"path": string()}), &["path"]),
@@ -593,17 +566,6 @@ fn check_region(tool: &str, r: &Region) -> Result<(), Reject> {
     }
 }
 
-pub(crate) fn valid_filename(filename: &str) -> bool {
-    !(filename.len() > 180
-        || filename.trim() != filename
-        || filename.starts_with(['.', '-'])
-        || filename.contains(['/', '\\'])
-        || filename
-            .chars()
-            .any(|c| c.is_control() || matches!(c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}'))
-        || !matches!(filename.rsplit_once('.'),Some((stem, "pdf"|"txt"|"md")) if !stem.trim().is_empty()))
-}
-
 fn check(call: &Call, tool: &str) -> Result<(), Reject> {
     match call {
         Call::Done {
@@ -622,23 +584,6 @@ fn check(call: &Call, tool: &str) -> Result<(), Reject> {
                     tool,
                     "only partial results take remaining work, with success=false",
                 ));
-            }
-            Ok(())
-        }
-        Call::CreateDocument {
-            filename, content, ..
-        } => {
-            if !valid_filename(filename) {
-                return Err(bad(
-                    tool,
-                    "use a plain filename ending in .pdf, .txt or .md",
-                ));
-            }
-            if content.trim().is_empty()
-                || content.chars().count() > MAX_DOCUMENT
-                || content.contains('\0')
-            {
-                return Err(bad(tool, "document is empty, too long or contains NUL"));
             }
             Ok(())
         }
@@ -819,9 +764,6 @@ pub(crate) fn parse_offered(offered: &[ToolSpec], name: &str, args: &str) -> Res
 
 /// One line for people: the tool and its arguments, without empty options. Typed secrets are hidden.
 pub fn describe(call: &Call) -> String {
-    if matches!(call, Call::CreateDocument { .. }) {
-        return "create_document".into();
-    }
     if matches!(call, Call::ClipboardWrite { .. }) {
         return "clipboard_write".into();
     }

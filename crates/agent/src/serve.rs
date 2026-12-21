@@ -234,9 +234,7 @@ impl Link {
                     None => TaskEvent::Call { text: clip(call) },
                     Some(r) => TaskEvent::Result {
                         ok: r.ok,
-                        text: if call == "create_document" && r.ok {
-                            "created new document".into()
-                        } else if call == "clipboard_read" && r.ok {
+                        text: if call == "clipboard_read" && r.ok {
                             "read clipboard text".into()
                         } else {
                             clip(&r.text)
@@ -279,10 +277,6 @@ async fn sharing_revoked(sharing: Option<Sharing>, checks: &Arc<Semaphore>) {
 fn prompt(preview: &Preview) -> String {
     let what = match &preview.action().effect {
         Effect::Input(event) => format!("{event:?}"),
-        Effect::CreateDocument { path, .. } => format!(
-            "create a new document at {} (no replacement)",
-            path.display()
-        ),
         Effect::Open(Open::App { name, .. }) => format!("open the app {name}"),
         Effect::Open(Open::Url(url)) => format!("open {url}"),
         Effect::Open(Open::Program(path)) => format!("open the program {path}"),

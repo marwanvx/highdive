@@ -114,6 +114,8 @@ async fn sample_before<F: Future>(deadline: VerificationTime, sample: F) -> Opti
 const CHECK_POLL: Duration = Duration::from_millis(20);
 /// How long a window manager gets to acknowledge a focus request.
 const FOCUS_VERIFY: Duration = Duration::from_secs(1);
+/// How long after the agent's own input a newly focused window can still be its result.
+const OPENED_BY_INPUT: Duration = Duration::from_secs(3);
 const LIST_WINDOWS_DEADLINE: Duration = Duration::from_secs(2);
 const FOCUS_WINDOW_DEADLINE: Duration = Duration::from_secs(3);
 const MAX_WINDOW_INVENTORY: usize = 64;
@@ -204,14 +206,6 @@ type Approval = Pin<Box<dyn Future<Output = bool> + Send>>;
 type Observer = Box<dyn FnMut(&str, Option<&ToolResult>) + Send>;
 type StyleStore = Box<dyn FnMut(&StylePatch) -> io::Result<SubtitleStyle> + Send>;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum ChooserStep {
-    Name,
-    Location,
-    Directory,
-    Submitted,
-}
-
 /// Only a timeout can leave a launch eligible for passive recovery. No window
 /// titles, frame pixels or input authority are kept in this record.
 struct Launch {
@@ -266,11 +260,6 @@ enum FocusHandoff {
     Pending(Launch),
     Unconfirmed,
     Confirmed(u64),
-    Chooser {
-        parent: u64,
-        dialog: u64,
-        step: ChooserStep,
-    },
 }
 
 pub struct Tools<D> {
@@ -287,8 +276,6 @@ pub struct Tools<D> {
     /// A recoverable premature success gets one correction; the second claim ends the task.
     success_rejected: bool,
     pub(crate) acted: bool,
-    /// Set only after atomic publication. A receipt proves a file exists, never that its contents meet the request.
-    published: bool,
     pub(crate) thread_keeps_images: bool,
     late_click: Option<(String, u64, u64, Image)>,
     failures: HashSet<(Option<u64>, u64)>,
@@ -303,6 +290,11 @@ pub struct Tools<D> {
     shown_window: Option<u64>,
     /// A dispatched window transition constrains the next view and input for this request.
     handoff: Option<FocusHandoff>,
+    /// Windows the agent's own input moved away from, innermost last. Focus returning to one
+    /// of them needs a fresh frame like any other new target.
+    behind: Vec<u64>,
+    /// When the agent last sent input; only a window that takes focus soon after is adopted.
+    input_at: Option<VerificationTime>,
     /// Ids the model may use; a changed map invalidates them until it is shown again.
     elements: Elements,
     /// Opaque handles returned by the latest window inventory in this request.
@@ -349,7 +341,6 @@ impl<D: Desktop> Tools<D> {
             closed: false,
             success_rejected: false,
             acted: false,
-            published: false,
             thread_keeps_images: false,
             late_click: None,
             failures: HashSet::new(),
@@ -359,6 +350,8 @@ impl<D: Desktop> Tools<D> {
             approve: Box::new(move |preview| Box::pin(approve(preview))),
             last: None,
             frame_required: false,
+            behind: Vec::new(),
+            input_at: None,
             shown_window: None,
             handoff: None,
             elements: Elements::default(),
@@ -516,7 +509,6 @@ impl<D: Desktop> Tools<D> {
         self.entries = None;
         self.ended = None;
         self.acted = false;
-        self.published = false;
         self.failures.clear();
         self.missing_app = false;
         self.success_rejected = false;
@@ -529,6 +521,8 @@ impl<D: Desktop> Tools<D> {
         self.frame_required = false;
         self.shown_window = None;
         self.handoff = None;
+        self.behind.clear();
+        self.input_at = None;
         self.desktop.set_focus_handoff(false);
         self.desktop.begin_request();
         self.elements = Elements::default();
@@ -621,14 +615,6 @@ impl<D: Desktop> Tools<D> {
         let effect = call.policy().effect().then(|| {
             use std::hash::{Hash, Hasher};
             let mut hash = std::collections::hash_map::DefaultHasher::new();
-            // A corrected layout for the same destination can resolve a render error.
-            if let Call::CreateDocument {
-                folder, filename, ..
-            } = &call
-            {
-                ("create_document", *folder, filename).hash(&mut hash);
-                return (None, hash.finish());
-            }
             serde_json::to_vec(&call)
                 .unwrap_or_default()
                 .hash(&mut hash);
@@ -705,7 +691,6 @@ impl<D: Desktop> Tools<D> {
         let no_scene = matches!(
             effect,
             Effect::Open(_)
-                | Effect::CreateDocument { .. }
                 | Effect::ClipboardRead
                 | Effect::ClipboardWrite(_)
                 | Effect::Display(Display::Subtitles(_))
@@ -864,7 +849,35 @@ impl<D: Desktop> Tools<D> {
         self.invalidate_view();
         self.desktop.set_focus_handoff(true);
         self.window_handles.clear();
+        self.behind.clear();
+        self.input_at = None;
         self.handoff = Some(FocusHandoff::Unconfirmed);
+    }
+
+    /// The one rule for a window the agent did not pick. Focus that moves to another window
+    /// right after the agent's own input, or back to the window that input left, makes it the
+    /// target, but only through a fresh frame of it. Nothing depends on what kind of window it is.
+    fn follow_focus(&mut self, from: u64, now: Option<u64>) -> bool {
+        let Some(now) = now.filter(|&w| w != from) else {
+            return false;
+        };
+        let returning = self.behind.last() == Some(&now);
+        let opened = self
+            .input_at
+            .is_some_and(|at| VerificationTime::now() < at + OPENED_BY_INPUT);
+        if !returning && !opened {
+            return false;
+        }
+        let mut behind = std::mem::take(&mut self.behind);
+        if returning {
+            behind.pop();
+        } else {
+            behind.push(from);
+        }
+        self.begin_handoff();
+        self.behind = behind;
+        self.handoff = Some(FocusHandoff::Confirmed(now));
+        true
     }
 
     fn expected_focus(&self) -> Result<Option<u64>, String> {
@@ -874,7 +887,6 @@ impl<D: Desktop> Tools<D> {
                 Err(HANDOFF_UNCONFIRMED.into())
             }
             Some(FocusHandoff::Confirmed(window)) => Ok(Some(window)),
-            Some(FocusHandoff::Chooser { dialog, .. }) => Ok(Some(dialog)),
         }
     }
 
@@ -899,8 +911,11 @@ impl<D: Desktop> Tools<D> {
         expected: Option<u64>,
         current: Option<u64>,
     ) -> Result<(), String> {
-        if expected.is_none() || expected == current {
+        let Some(want) = expected.filter(|&w| Some(w) != current) else {
             return Ok(());
+        };
+        if self.follow_focus(want, current) {
+            return Err(HANDOFF_NEEDS_FRAME.into());
         }
         if self.handoff.is_some() {
             self.begin_handoff();
@@ -936,23 +951,6 @@ impl<D: Desktop> Tools<D> {
             context.element = on;
         }
         let is_text = matches!(event, InputEvent::Text(_));
-        if let Some(FocusHandoff::Chooser { step, .. }) = &mut self.handoff {
-            if let InputEvent::Text(text) = &event {
-                if text.text.chars().any(char::is_control) {
-                    return Err("File chooser input must be a single line.".into());
-                }
-                *step = if *step == ChooserStep::Location
-                    && text.text.starts_with('/')
-                    && text.text.ends_with('/')
-                {
-                    ChooserStep::Directory
-                } else {
-                    ChooserStep::Name
-                };
-            } else if !matches!(event, InputEvent::Chord(_)) {
-                return Err("Use keyboard navigation in the file chooser.".into());
-            }
-        }
         let cursor = match event {
             InputEvent::Move { x, y } => Some(((x, y), false)),
             InputEvent::Drag { .. }
@@ -977,10 +975,9 @@ impl<D: Desktop> Tools<D> {
         if is_text && let Some(report) = &self.text_dispatch {
             report();
         }
-        self.desktop
-            .dispatch(authorized)
-            .await
-            .map_err(|e| e.to_string())
+        let sent = self.desktop.dispatch(authorized).await;
+        self.input_at = Some(VerificationTime::now());
+        sent.map_err(|e| e.to_string())
     }
 
     /// Volume and media controls, through the executor like every effect.
@@ -1029,14 +1026,7 @@ impl<D: Desktop> Tools<D> {
         tokio::select! {
             biased;
             _ = supervisor.stopped() => Err("stopped by the user".into()),
-            focus = async {
-                let focus = self.desktop.focused_window().await;
-                if let Some(FocusHandoff::Chooser {parent,dialog,..}) = self.handoff
-                    && focus == Some(dialog) && !self.desktop.owns_chooser(parent, dialog).await {
-                    return None;
-                }
-                focus
-            } => Ok(focus),
+            focus = self.desktop.focused_window() => Ok(focus),
         }
     }
 
@@ -1321,29 +1311,6 @@ impl<D: Desktop> Tools<D> {
         }
     }
 
-    async fn create_document(
-        &mut self,
-        path: PathBuf,
-        content: String,
-    ) -> Result<(String, Option<Image>), String> {
-        let effect = Effect::CreateDocument {
-            path,
-            content: content.into(),
-        };
-        let authorized = self
-            .gate(Target::Focused, effect, Context::default())
-            .await?;
-        let stop = self.supervisor();
-        let receipt = tokio::select! {
-            biased;
-            _=stop.stopped()=>return Err("stopped".into()),
-            result=crate::document::save(authorized,stop.clone())=>result?,
-        };
-        self.missing_app = false;
-        self.published = true;
-        Ok((receipt, None))
-    }
-
     async fn entries(&mut self) -> Result<&[open::Entry], String> {
         if self.entries.is_none() {
             let dirs = self.apps.clone();
@@ -1598,21 +1565,17 @@ impl<D: Desktop> Tools<D> {
 
     async fn prepare_capture(&mut self) -> Result<(), String> {
         self.observe().await?;
-        if let Some(FocusHandoff::Chooser { parent, .. }) = self.handoff
-            && self.focused_window_id().await? == Some(parent)
-        {
-            self.begin_handoff();
-            self.handoff = Some(FocusHandoff::Confirmed(parent));
-        }
         if matches!(self.handoff, Some(FocusHandoff::Pending(_))) {
             tokio::time::timeout(LIST_WINDOWS_DEADLINE, self.reconcile_launch())
                 .await
                 .map_err(|_| HANDOFF_UNCONFIRMED)??;
         }
-        let expected = self.expected_focus()?;
-        if expected.is_some() && self.focused_window_id().await? != expected {
-            self.begin_handoff();
-            return Err(HANDOFF_CHANGED.into());
+        if let Some(want) = self.expected_focus()? {
+            let now = self.focused_window_id().await?;
+            if now != Some(want) && !self.follow_focus(want, now) {
+                self.begin_handoff();
+                return Err(HANDOFF_CHANGED.into());
+            }
         }
         Ok(())
     }
@@ -2151,18 +2114,6 @@ impl<D: Desktop> Tools<D> {
     ) -> Result<(String, Option<Image>), String> {
         let policy = call.policy();
         if matches!(policy, Policy::Move | Policy::Input) {
-            if matches!(
-                self.handoff,
-                Some(FocusHandoff::Chooser {
-                    step: ChooserStep::Submitted,
-                    ..
-                })
-            ) {
-                return Err(
-                    "Save was submitted. Do not confirm a replacement. Check the original window."
-                        .into(),
-                );
-            }
             let expected = self.input_focus()?;
             if expected.is_some() {
                 let current = self.focused_window_id().await?;
@@ -2525,19 +2476,6 @@ impl<D: Desktop> Tools<D> {
                     )
                 }
             }
-            Call::CreateDocument {
-                folder,
-                filename,
-                content,
-            } => {
-                let stop = self.supervisor();
-                let path = tokio::select! {
-                    biased;
-                    _=stop.stopped()=>return Err("stopped".into()),
-                    result=crate::document::destination(folder, &filename)=>result?,
-                };
-                self.create_document(path, content).await
-            }
             Call::OpenApp { name } => {
                 if matches!(
                     name.trim().to_ascii_lowercase().as_str(),
@@ -2605,12 +2543,6 @@ impl<D: Desktop> Tools<D> {
                 }
                 if !success {
                     self.phase(Phase::AgentReportedFailure);
-                    if self.published {
-                        self.ended = Some(End::Partial(format!(
-                            "A file was created. Task incomplete. {summary}"
-                        )));
-                        return said("partial result");
-                    }
                 }
                 self.ended = Some(End::Done { summary, success });
                 said("done")
