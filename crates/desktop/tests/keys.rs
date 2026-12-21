@@ -111,14 +111,18 @@ fn double_escape_stops_in_time_one_does_not_and_the_app_gets_every_press() {
     );
     let flag = stopped.clone();
     // Injected presses count here only because the test has no physical keyboard.
-    watch(Duration::from_millis(600), true, move || {
-        flag.store(true, Ordering::SeqCst)
-    })
+    watch(
+        || Some(Duration::from_millis(600)),
+        true,
+        move || flag.store(true, Ordering::SeqCst),
+    )
     .unwrap();
     let flag = ours.clone();
-    watch(Duration::from_millis(600), false, move || {
-        flag.store(true, Ordering::SeqCst)
-    })
+    watch(
+        || Some(Duration::from_millis(600)),
+        false,
+        move || flag.store(true, Ordering::SeqCst),
+    )
     .unwrap();
     thread::sleep(Duration::from_millis(200));
 

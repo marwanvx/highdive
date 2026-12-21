@@ -194,17 +194,15 @@ async fn portal(link: &Link, shell: Shell) -> Result<PortalDesktop<Gnome>, Strin
     let mut desktop = PortalDesktop::start(shell, link.clone())
         .await
         .map_err(|e| e.to_string())?;
-    if let Ok(Some(window)) = highdive_core::double_escape() {
-        let supervisor = link.supervisor.clone();
-        let watching = tokio::time::timeout(
-            highdive_core::budget::scaled(Duration::from_millis(750)),
-            desktop.watch_escape(window, move || supervisor.stop()),
-        )
-        .await
-        .unwrap_or_else(|_| Err(io::ErrorKind::TimedOut.into()));
-        if let Err(error) = watching {
-            eprintln!("highdive: double Escape stop is unavailable: {error}");
-        }
+    let supervisor = link.supervisor.clone();
+    let watching = tokio::time::timeout(
+        highdive_core::budget::scaled(Duration::from_millis(750)),
+        desktop.watch_escape(double_escape, move || supervisor.stop()),
+    )
+    .await
+    .unwrap_or_else(|_| Err(io::ErrorKind::TimedOut.into()));
+    if let Err(error) = watching {
+        eprintln!("highdive: double Escape stop is unavailable: {error}");
     }
     desktop.check_available().map_err(|e| e.to_string())?;
     Ok(desktop)
@@ -394,18 +392,18 @@ async fn start(
     })))
 }
 
+/// The Escape window in effect now. An unreadable config keeps the stop on.
+fn double_escape() -> Option<Duration> {
+    highdive_core::double_escape().unwrap_or(Some(Duration::from_millis(600)))
+}
+
 /// Double Escape stops the agent on X11, where the session shows physical keys (Wayland: see `start`).
 /// Says so when it cannot.
 fn watch_escape(supervisor: Supervisor) {
-    let window = match highdive_core::double_escape() {
-        Ok(Some(window)) => window,
-        Ok(None) => return,
-        Err(e) => return eprintln!("highdive: double Escape stop is off: {e}"),
-    };
     if keys::unavailable().is_some() {
         return;
     }
-    if let Err(e) = keys::watch(window, false, move || supervisor.stop()) {
+    if let Err(e) = keys::watch(double_escape, false, move || supervisor.stop()) {
         eprintln!("highdive: double Escape stop is unavailable: {e}");
     }
 }

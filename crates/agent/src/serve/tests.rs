@@ -850,8 +850,12 @@ async fn double_escape_ends_a_hung_task_within_the_budget_and_one_escape_does_no
     let escape = highdive_desktop::keys::Keys::connect().unwrap().escape as u8;
     // Injected presses count only because this server has no physical keyboard to type on.
     let stopper = supervisor.clone();
-    highdive_desktop::keys::watch(Duration::from_millis(600), true, move || stopper.stop())
-        .unwrap();
+    highdive_desktop::keys::watch(
+        || Some(Duration::from_millis(600)),
+        true,
+        move || stopper.stop(),
+    )
+    .unwrap();
     tokio::time::sleep(Duration::from_millis(200)).await;
     let tap = || {
         for kind in [
