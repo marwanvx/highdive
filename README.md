@@ -16,7 +16,7 @@ From a Linux checkout, run `./run` to build and start the CLI and Qt bar. There 
 ## What to expect
 
 - The agent can inspect, click, type, scroll, switch windows, open apps and files, read text and adjust media. Teach-me mode can point out a control instead of clicking it. A tool result describes what Highdive observed; it is not proof that the overall goal was achieved.
-- By default, actions recognized as risky and clipboard reads ask for approval. Stop prevents further work; it cannot undo an action already taken. Ordinary mouse or keyboard input is not a reliable takeover mechanism. See [approval rules and their limits](docs/SAFETY.md).
+- By default, actions recognized as risky and clipboard reads ask for approval. Stop prevents further work; it cannot undo an action already taken. Ordinary mouse or keyboard input is not a reliable takeover mechanism. Risky actions are recognised from the control's structure and from word tables for 12 languages, and an unsupported language asks more instead of less. See [approval rules and their limits](docs/SAFETY.md).
 - Speech recognition starts off. In **Settings → Voice**, choose a local Moonshine size or Whisper, or select **Deepgram Flux 1.5** for cloud push-to-talk. Save a Deepgram key in the system keyring and enable speech sharing separately. Restart the microphone, hold the configured shortcut to speak and release to submit.
 - Deepgram can charge for audio independently of the agent spending cap, including spoken controls. Agent engines receive text, tool results and still images. Window results may include other app names. Read [what each service receives](docs/PRIVACY.md) before using private material.
 

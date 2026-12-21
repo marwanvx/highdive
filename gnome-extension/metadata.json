@@ -3,6 +3,11 @@
   "name": "Highdive window geometry",
   "description": "Serves window rectangles, focus and stacking to the Highdive daemon over D-Bus, focuses a window it asks for and draws its annotations above all windows. Nobody else may call it.",
   "shell-version": [
+    "45",
+    "46",
+    "47",
+    "48",
+    "49",
     "50"
   ],
   "version": 7,

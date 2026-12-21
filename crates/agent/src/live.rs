@@ -17,7 +17,7 @@ use highdive_core::engine::{
     EngineError,
     codex::{Codex, Consent},
 };
-use highdive_core::{ProviderConsent, RequestSettings};
+use highdive_core::{Backend, ProviderConsent, RequestSettings};
 use highdive_desktop::{capture::filter::gnome::Shell, keys, x11::X11};
 use std::{io, sync::Arc, time::Duration};
 use tokio::{
@@ -197,7 +197,7 @@ async fn portal(link: &Link, shell: Shell) -> Result<PortalDesktop<Gnome>, Strin
     if let Ok(Some(window)) = highdive_core::double_escape() {
         let supervisor = link.supervisor.clone();
         let watching = tokio::time::timeout(
-            Duration::from_millis(750),
+            highdive_core::budget::scaled(Duration::from_millis(750)),
             desktop.watch_escape(window, move || supervisor.stop()),
         )
         .await
@@ -215,9 +215,13 @@ fn x11(link: &Link) -> Result<X11Desktop, String> {
     Ok(X11Desktop::new(x11).with_overlay(link.clone()))
 }
 
-/// Wayland sessions also have an XWayland DISPLAY, so ask for Wayland first.
-fn wayland() -> bool {
-    std::env::var_os("WAYLAND_DISPLAY").is_some()
+/// The backend for this session, from the session detector (not from `WAYLAND_DISPLAY`, which
+/// XWayland and stale variables set on X11 too); a session nothing can drive is refused here, naming
+/// what is missing, before any engine starts.
+fn backend() -> Result<Backend, String> {
+    highdive_core::DesktopSession::current()
+        .backend()
+        .map_err(|e| e.to_string())
 }
 
 /// The key-based engine of config.toml, once the user agreed to it (`provider_consent`) and a key is stored.
@@ -282,7 +286,7 @@ async fn start_keyed(
     let (provider, consent) = keyed_config(name)?;
     let sharing = keyed_sharing(&consent);
     let _ = startup.send(sharing.clone());
-    let shell = if wayland() {
+    let shell = if backend()? == Backend::GnomeWayland {
         Some(Shell::connect_ready().await.map_err(|e| e.to_string())?)
     } else {
         None
@@ -353,7 +357,7 @@ async fn start(
     let sharing: Sharing =
         Arc::new(|| highdive_core::codex_consent().is_ok_and(|current| current.is_some()));
     let _ = startup.send(sharing.clone());
-    if wayland() {
+    if backend()? == Backend::GnomeWayland {
         let shell = Shell::connect_ready().await.map_err(|e| e.to_string())?;
         let mut desktop = portal(&link, shell).await?;
         let health = desktop.health();

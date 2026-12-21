@@ -39,7 +39,7 @@ use tokio::time::{Instant as VerificationTime, sleep_until, timeout_at};
 
 mod keys;
 
-const UNKNOWN_FOCUS: &str = "focused window unknown or changed since the last screenshot: take a new screenshot before acting again (on GNOME, focus comes from the Highdive extension)";
+const UNKNOWN_FOCUS: &str = "focused window unknown or changed since the last screenshot: take a new screenshot before acting again (on GNOME Wayland, focus comes from the Highdive extension)";
 
 /// Longest element name shown to the model.
 const MAX_NAME: usize = 80;
@@ -280,8 +280,6 @@ pub struct Tools<D> {
     alternatives: Vec<PathBuf>,
     /// The previous request ended with done or ask_user.
     closed: bool,
-    /// A recoverable premature success gets one correction; the second claim ends the task.
-    success_rejected: bool,
     pub(crate) acted: bool,
     pub(crate) thread_keeps_images: bool,
     late_click: Option<(String, u64, u64, Image)>,
@@ -350,7 +348,6 @@ impl<D: Desktop> Tools<D> {
             missing_app: false,
             alternatives: vec![],
             closed: false,
-            success_rejected: false,
             acted: false,
             thread_keeps_images: false,
             late_click: None,
@@ -486,18 +483,25 @@ impl<D: Desktop> Tools<D> {
         ready
     }
 
-    pub(crate) fn unresolved(&self) -> Option<&'static str> {
-        let reason = if self.expected_focus().is_err() {
-            HANDOFF_UNCONFIRMED
-        } else if self.missing_app {
-            "The requested app was unavailable and no alternative from find_app by_capability was verified."
-        } else if !self.failures.is_empty() || self.pending_edit.is_some() {
-            "An action failed. I couldn't confirm the requested result."
-        } else {
+    /// What this request could not confirm. It never refuses a result: the actions stand and
+    /// the note travels with the summary.
+    pub(crate) fn unverified(&self) -> Option<String> {
+        let mut why = Vec::new();
+        if self.expected_focus().is_err() {
+            why.push("the target window's focus was not confirmed".to_owned());
+        }
+        if self.missing_app {
+            why.push("the requested app was unavailable and no alternative from find_app by_capability was verified".into());
+        }
+        let open = self.failures.len() + usize::from(self.pending_edit.is_some());
+        if open > 0 {
+            why.push(format!("{open} action(s) failed or were not confirmed"));
+        }
+        if why.is_empty() {
             return None;
-        };
-        self.phase(Phase::SuccessBlocked);
-        Some(reason)
+        }
+        self.phase(Phase::SuccessUnverified);
+        Some(format!("unverified: {}", why.join("; ")))
     }
 
     pub fn has_ended(&self) -> bool {
@@ -524,7 +528,6 @@ impl<D: Desktop> Tools<D> {
         self.acted = false;
         self.failures.clear();
         self.missing_app = false;
-        self.success_rejected = false;
         self.late_click = None;
         self.pending_edit = None;
         self.remaining = limit;
@@ -654,26 +657,36 @@ impl<D: Desktop> Tools<D> {
         if result.is_err() {
             self.release_pointer().await;
         }
-        let (ok, text, image) = match result {
+        let mut unconfirmed = false;
+        let (ok, mut text, image) = match result {
             Ok((text, image)) => (true, text, image),
+            // The input was sent; failing to see its effect is a note, not a failed action.
+            Err(why) if why == VERIFY_TIMEOUT => {
+                self.phase(Phase::VerificationTimeout);
+                unconfirmed = true;
+                (true, format!("unverified: {why}"), None)
+            }
             Err(why) => {
                 match why.as_str() {
                     UNKNOWN_FOCUS => self.phase(Phase::FocusUnknown),
                     HANDOFF_CHANGED => self.phase(Phase::FocusChanged),
                     HANDOFF_NEEDS_FRAME => self.phase(Phase::FreshFrameRequired),
                     HANDOFF_UNCONFIRMED => self.phase(Phase::FocusUnconfirmed),
-                    VERIFY_TIMEOUT => self.phase(Phase::VerificationTimeout),
                     _ => {}
                 }
                 (false, why, None)
             }
         };
+        // A safety check that ran out of time did not stop the work: the result says it was skipped.
+        if let Some(note) = highdive_core::capture_stats::take_unverified() {
+            text = format!("{text} ({note})");
+        }
         // An unavailable application never received an effect. Only a verified
         // alternative can resolve this obstacle. Other failures remain independent.
         if app && !ok && text == open::NO_MATCH {
             self.missing_app = true;
         } else if let Some(key) = effect {
-            if ok {
+            if ok && !unconfirmed {
                 self.failures.remove(&key);
             } else if !typed || awaiting_edit || self.pending_edit.is_none() {
                 self.failures.insert(key);
@@ -771,6 +784,7 @@ impl<D: Desktop> Tools<D> {
                             .map(|e| RiskElement {
                                 role: e.role.into(),
                                 name: e.name,
+                                ..Default::default()
                             });
                     }
                 }
@@ -1928,6 +1942,7 @@ impl<D: Desktop> Tools<D> {
         Ok(RiskElement {
             role: e.role.into(),
             name: e.name.clone(),
+            ..Default::default()
         })
     }
 
@@ -2633,18 +2648,10 @@ impl<D: Desktop> Tools<D> {
                 success,
                 remaining,
             } => {
-                if success && let Some(reason) = self.unresolved() {
-                    if !std::mem::replace(&mut self.success_rejected, true) {
-                        return Err(format!(
-                            "Not finished: {reason} Resolve it without repeating effects, or call done with success=false and remaining."
-                        ));
-                    }
-                    self.ended = Some(End::Done {
-                        summary: reason.into(),
-                        success: false,
-                    });
-                    return Err(reason.into());
-                }
+                let summary = match success.then(|| self.unverified()).flatten() {
+                    Some(note) => format!("{summary} ({note})"),
+                    None => summary,
+                };
                 if let Some(gap) = remaining {
                     self.ended = Some(End::Partial(format!("{summary} Remaining work: {gap}")));
                     return said("partial result");

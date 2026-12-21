@@ -97,7 +97,7 @@ pub enum Phase {
     EditVerified,
     EditUnverified,
     EditMismatch,
-    SuccessBlocked,
+    SuccessUnverified,
     AgentReportedFailure,
     UnknownTool,
     InvalidToolArguments,

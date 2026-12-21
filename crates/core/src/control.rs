@@ -111,7 +111,7 @@ impl Trace {
                 Phase::EditVerified => "edit_verified",
                 Phase::EditUnverified => "edit_unverified",
                 Phase::EditMismatch => "edit_mismatch",
-                Phase::SuccessBlocked => "success_blocked",
+                Phase::SuccessUnverified => "success_unverified",
                 Phase::AgentReportedFailure => "agent_reported_failure",
                 Phase::UnknownTool => "unknown_tool",
                 Phase::InvalidToolArguments => "invalid_tool_arguments",

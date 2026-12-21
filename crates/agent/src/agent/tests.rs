@@ -385,13 +385,20 @@ async fn progress_alone_never_shares_a_picture_but_an_action_still_does() {
 }
 
 #[tokio::test]
-async fn planning_and_pictures_cannot_erase_a_failed_action() {
+async fn planning_and_pictures_keep_a_failed_action_in_the_unverified_note() {
     let bad = vec![call(0, "click", r#"{"at":{"x":99999,"y":500}}"#)];
     let plan = vec![call(0, "plan", r#"{"steps":["Try","Check"],"current":2}"#)];
     let engine = Rounds::new(vec![bad, plan, vec![call(0, "screenshot", "{}")], done()]);
     let (tools, shared) = setup().await;
     let end = Agent::new(engine, tools).run("go").await.unwrap();
-    assert!(matches!(end, Outcome::Done { success: false, .. }));
+    // The failed click stands as a note; it does not turn the model's done into a failure.
+    let Outcome::Done { summary, success } = end else {
+        panic!("{end:?}");
+    };
+    assert!(
+        success && summary.contains("(unverified: 1 action(s) failed"),
+        "{summary}"
+    );
     assert!(events(&shared).is_empty());
 }
 
@@ -454,15 +461,16 @@ async fn a_window_handoff_publishes_one_view_and_never_dispatches_an_old_target(
             .await
             .unwrap();
         let calls = seen.lock().unwrap();
-        // The view is on the batch's final carrier, not on the old same-batch target. Only the
-        // corrective answer to a premature success adds a round.
-        assert_eq!(calls.len(), if user_switched { 4 } else { 3 });
+        // The view is on the batch's final carrier, not on the old same-batch target.
+        assert_eq!(calls.len(), 3);
         assert_eq!(calls[1], "results 2 ok 1 image true");
         if user_switched {
             assert!(shared.click_windows.lock().unwrap().is_empty());
             assert_eq!(calls[2], "results 1 ok 0 image false");
-            assert_eq!(calls[3], "results 1 ok 0 image false");
-            assert!(matches!(outcome, Outcome::Done { success: false, .. }));
+            assert!(
+                matches!(&outcome, Outcome::Done { summary, success: true } if summary.contains("unverified")),
+                "{outcome:?}"
+            );
         } else {
             assert_eq!(*shared.click_windows.lock().unwrap(), vec![Some(2)]);
             assert!(matches!(outcome, Outcome::Done { success: true, .. }));
@@ -500,14 +508,13 @@ async fn a_refused_window_activation_cannot_supply_a_view_of_the_old_app() {
     let calls = seen.lock().unwrap();
     assert_eq!(
         &calls[1..],
-        &[
-            "results 1 ok 0 image false",
-            "results 1 ok 0 image false",
-            "results 1 ok 0 image false"
-        ]
+        &["results 1 ok 0 image false", "results 1 ok 0 image false"]
     );
     assert!(shared.click_windows.lock().unwrap().is_empty());
-    assert!(matches!(result, Outcome::Done { success: false, .. }));
+    assert!(
+        matches!(&result, Outcome::Done { summary, success: true } if summary.contains("unverified")),
+        "{result:?}"
+    );
 }
 
 mod cold_editor;
@@ -569,9 +576,11 @@ async fn recovery_after_a_late_launch_uses_only_the_intended_window() {
         assert_eq!(shared.opened.lock().unwrap().len(), 1);
         assert!(shared.controls.lock().unwrap().is_empty());
         assert_eq!(seen.lock().unwrap()[2].ends_with("image true"), expected);
-        assert_eq!(
-            matches!(outcome, Outcome::Done { success: true, .. }),
-            expected
+        // A refused click is a note on a done that stands, never a refused done.
+        assert!(
+            matches!(&outcome, Outcome::Done { summary, success: true }
+                if summary.contains("unverified") != expected),
+            "{outcome:?}"
         );
         assert_eq!(
             shared.click_windows.lock().unwrap().as_slice(),
@@ -612,26 +621,25 @@ async fn recovery_wait_carries_the_new_picture_past_a_skipped_enter() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn scenario_an_unverified_drag_gets_one_correction_and_never_ends_as_success() {
+async fn scenario_an_unverified_drag_ends_as_success_with_a_note() {
     let (tools, shared) = setup().await;
     *shared.inert.lock().unwrap() = true;
     let drag = r#"{"from":{"x":100,"y":60},"to":{"x":200,"y":60}}"#;
-    let engine = Rounds::new(vec![vec![call(0, "drag", drag)], done(), done()]);
+    let engine = Rounds::new(vec![vec![call(0, "drag", drag)], done()]);
     let seen = engine.seen.clone();
     let outcome = Agent::new(engine, tools)
         .run("move the calendar item to Friday")
         .await
         .unwrap();
     assert!(
-        matches!(outcome, Outcome::Done { success: false, .. }),
+        matches!(&outcome, Outcome::Done { summary, success: true } if summary.contains("(unverified: ")),
         "{outcome:?}"
     );
     assert!(!events(&shared).is_empty(), "the drag was sent once");
     let seen = seen.lock().unwrap();
-    // The drag failed, the first success claim was answered with a correction, the second ended it.
-    assert_eq!(seen.len(), 3, "{seen:?}");
+    // The drag failed, the done is accepted at once: no correction round.
+    assert_eq!(seen.len(), 2, "{seen:?}");
     assert!(seen[1].starts_with("results 1 ok 0"), "{seen:?}");
-    assert!(seen[2].starts_with("results 1 ok 0"), "{seen:?}");
 }
 
 #[tokio::test(start_paused = true)]

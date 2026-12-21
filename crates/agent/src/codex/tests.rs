@@ -309,8 +309,12 @@ async fn lost_characters_and_shell_calls_never_come_back_as_success() {
         "{typed}"
     );
     assert_eq!(r.seen.responses[1]["success"], false);
-    // A generic text reply cannot override the failed typing receipt.
-    assert!(matches!(r.outcome, Outcome::Done { success: false, .. }));
+    // A text reply never turns the failed typing receipt into a clean success.
+    assert!(
+        matches!(&r.outcome, Outcome::Partial(t) if t.contains("(unverified: ")),
+        "{:?}",
+        r.outcome
+    );
     assert_eq!(
         events(&r.desktop).len(),
         1,
@@ -344,6 +348,7 @@ fn setup_send(desktop: &Shared) {
     desktop.context.lock().unwrap().element = Some(highdive_core::action::Element {
         role: "push button".into(),
         name: "Send".into(),
+        ..Default::default()
     });
 }
 
@@ -463,7 +468,11 @@ async fn recovery_returns_safe_handles_without_reopening_or_sharing_the_wrong_wi
     assert!(!has_image(first) && !has_image(&r.seen.responses[1]));
     assert_eq!(r.desktop.opened.lock().unwrap().len(), 1);
     assert_eq!(r.desktop.controls.lock().unwrap().len(), 1);
-    assert!(matches!(r.outcome, Outcome::Done { success: false, .. }));
+    assert!(
+        !matches!(&r.outcome, Outcome::Done { success: true, summary } if !summary.contains("unverified")),
+        "{:?}",
+        r.outcome
+    );
 }
 
 /// A deterministic comparison of tool availability and dispatch. No model or

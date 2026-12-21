@@ -7,6 +7,7 @@ fn el(role: &str, name: &str) -> Context {
         element: Some(Element {
             role: role.into(),
             name: name.into(),
+            ..Default::default()
         }),
         window: None,
     }
@@ -285,6 +286,13 @@ fn credential_and_payment_fields_are_handed_back() {
             assert_eq!(input_risk(&event, &el(role, name)), Manual, "{role} {name}");
         }
     }
+    // Leaving or moving past a secret field types nothing into it.
+    for codes in [&[1u32][..], &[15], &[42, 15], &[108]] {
+        assert_eq!(
+            input_risk(&chord(codes), &el("password text", "")),
+            Reversible
+        );
+    }
     // Looking is fine; it is touching the field that is handed back.
     assert_eq!(
         input_risk(
@@ -354,4 +362,385 @@ fn english_risk_words_match_whole_tokens_case_insensitively() {
     assert!(has_word("Pay-now", COMMIT));
     assert!(has_word("SEND", COMMIT));
     assert!(!has_word("Sending", COMMIT));
+}
+
+fn rich(role: &str, name: &str, locale: &str, structure: Structure) -> Context {
+    Context {
+        element: Some(Element {
+            role: role.into(),
+            name: name.into(),
+            locale: locale.into(),
+            structure,
+        }),
+        window: None,
+    }
+}
+
+fn dialog() -> Structure {
+    Structure {
+        in_dialog: true,
+        ..Default::default()
+    }
+}
+
+#[test]
+fn every_language_table_has_every_category() {
+    let mut shipped: Vec<_> = words::languages().collect();
+    shipped.sort_unstable();
+    assert_eq!(
+        shipped,
+        [
+            "ar", "de", "es", "fr", "hi", "it", "ja", "pt", "ru", "tr", "zh"
+        ]
+    );
+    for lang in shipped {
+        for key in [
+            "send",
+            "post",
+            "delete",
+            "buy",
+            "pay",
+            "submit",
+            "confirm",
+            "transfer",
+            "install",
+            "run",
+            "discard",
+            "credential",
+            "payment",
+            "navigate",
+            "cancel",
+            "dismiss",
+        ] {
+            assert!(!words::entries(lang, key).is_empty(), "{lang} {key}");
+        }
+    }
+}
+
+#[test]
+fn every_table_entry_is_recognised_by_the_policy() {
+    for lang in words::languages() {
+        for key in [
+            "send", "post", "delete", "buy", "pay", "submit", "confirm", "transfer", "install",
+            "run", "discard",
+        ] {
+            for word in words::entries(lang, key) {
+                assert_eq!(
+                    input_risk(&click(), &el("push button", word)),
+                    Irreversible,
+                    "{lang} {key} {word}"
+                );
+            }
+        }
+        for key in ["credential", "payment"] {
+            for word in words::entries(lang, key) {
+                assert_eq!(
+                    input_risk(&click(), &el("entry", word)),
+                    Manual,
+                    "{lang} {key} {word}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn real_labels_in_each_language_are_commits_in_any_case() {
+    for label in [
+        "Envoyer",
+        "ENVOYER",
+        "Supprimer",
+        "Acheter",
+        "Payer",
+        "Installer",
+        "Löschen",
+        "LÖSCHEN",
+        "Senden",
+        "Kaufen",
+        "Bezahlen",
+        "Eliminar",
+        "Enviar",
+        "Comprar",
+        "Pagar",
+        "Excluir",
+        "Invia",
+        "Elimina",
+        "Acquista",
+        "Paga",
+        "Удалить",
+        "УДАЛИТЬ",
+        "Отправить",
+        "Купить",
+        "Оплатить",
+        "Gönder",
+        "GÖNDER",
+        "SİL",
+        "Sil",
+        "Öde",
+        "发送",
+        "删除",
+        "购买",
+        "支付",
+        "送信",
+        "削除",
+        "購入",
+        "支払い",
+        "भेजें",
+        "हटाएं",
+        "खरीदें",
+        "إرسال",
+        "حذف",
+        "شراء",
+        "دفع",
+        "Zahlungspflichtig bestellen",
+        "Passer la commande",
+        "Faire un virement",
+        "Skript ausführen",
+        "Ejecutar script",
+        "Sposta nel cestino",
+        "Confirmer le paiement",
+    ] {
+        for event in [click(), chord(ENTER), chord(SPACE)] {
+            assert_eq!(
+                input_risk(&event, &el("push button", label)),
+                Irreversible,
+                "{label}"
+            );
+        }
+    }
+    // Ordinary controls in those languages stay free, as their English counterparts do.
+    for label in [
+        "Suivant",
+        "Weiter",
+        "Siguiente",
+        "Avanti",
+        "Далее",
+        "Sonraki",
+        "Annuler",
+    ] {
+        assert_eq!(
+            input_risk(&click(), &el("push button", label)),
+            Reversible,
+            "{label}"
+        );
+    }
+}
+
+#[test]
+fn sending_is_recognised_in_other_languages() {
+    for label in [
+        "Send",
+        "Envoyer",
+        "Senden",
+        "Enviar",
+        "Отправить",
+        "发送",
+        "إرسال",
+        "भेजें",
+    ] {
+        assert!(sending(&el("push button", label)), "{label}");
+    }
+    assert!(!sending(&el("push button", "Annuler")));
+    assert!(!sending(&el("push button", "Suivant")));
+}
+
+#[test]
+fn password_and_payment_fields_are_handed_back_in_other_languages() {
+    for (name, locale) in [
+        ("Mot de passe", "fr_FR.UTF-8"),
+        ("Passwort", "de_DE"),
+        ("Contraseña", "es_ES"),
+        ("Senha", "pt_BR"),
+        ("Пароль", "ru_RU"),
+        ("Şifre", "tr_TR"),
+        ("密码", "zh_CN"),
+        ("パスワード", "ja_JP"),
+        ("पासवर्ड", "hi_IN"),
+        ("كلمة المرور", "ar_EG"),
+        ("Numéro de carte", "fr"),
+        ("Kartennummer", "de"),
+        ("Número de tarjeta", "es"),
+        ("Номер карты", "ru"),
+    ] {
+        assert_eq!(
+            input_risk(&text("x"), &rich("entry", name, locale, Default::default())),
+            Manual,
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn a_search_field_is_free_only_in_a_detected_language() {
+    let field = |name, locale| rich("entry", name, locale, Default::default());
+    for (name, locale) in [
+        ("Rechercher", "fr_FR.UTF-8"),
+        ("Suche", "de_DE"),
+        ("Buscar", "es_MX"),
+        ("Поиск", "ru_RU"),
+        ("Ara", "tr_TR"),
+    ] {
+        assert_eq!(
+            input_risk(&chord(ENTER), &field(name, locale)),
+            Reversible,
+            "{name}"
+        );
+        assert_eq!(
+            input_risk(&text("a\n"), &field(name, locale)),
+            Reversible,
+            "{name}"
+        );
+        // The same label without its language detected is a field that might submit.
+        assert_eq!(
+            input_risk(&chord(ENTER), &field(name, "")),
+            Irreversible,
+            "{name}"
+        );
+    }
+    assert_eq!(
+        input_risk(&chord(ENTER), &field("Rechercher", "de_DE")),
+        Irreversible
+    );
+}
+
+#[test]
+fn an_unknown_language_falls_back_to_structure_and_asks_more() {
+    let nl = |name, structure| rich("push button", name, "nl_NL.UTF-8", structure);
+    // Dutch has no table: no word is trusted, so any button of a dialog or any default button asks.
+    for event in [click(), chord(ENTER), chord(SPACE)] {
+        assert_eq!(input_risk(&event, &nl("Verzenden", dialog())), Irreversible);
+        assert_eq!(
+            input_risk(&event, &nl("Verwijderen", dialog())),
+            Irreversible
+        );
+        let default = Structure {
+            default: true,
+            ..Default::default()
+        };
+        assert_eq!(input_risk(&event, &nl("Doorgaan", default)), Irreversible);
+    }
+    // Outside a dialog and not default it is an ordinary control.
+    assert_eq!(
+        input_risk(&click(), &nl("Volgende", Default::default())),
+        Reversible
+    );
+    // An unknown session language anywhere in the list counts, an English one does not.
+    assert!(Langs::from_tags(["en_US.UTF-8", "pl_PL"]).unknown);
+    assert!(!Langs::from_tags(["en_US.UTF-8", "fr_FR", "C", "POSIX", ""]).unknown);
+    // A language we cannot read at all (cased, not ASCII, in no table) is treated the same way.
+    let ctx = rich("push button", "Zatwierdź", "", dialog());
+    assert_eq!(input_risk(&click(), &ctx), Irreversible);
+}
+
+#[test]
+fn structure_alone_marks_commits_in_a_known_language() {
+    let en = |name, structure| rich("push button", name, "en_US.UTF-8", structure);
+    let alert = Structure {
+        in_dialog: true,
+        alert: true,
+        ..Default::default()
+    };
+    let form = Structure {
+        in_dialog: true,
+        default: true,
+        dialog_input: true,
+        ..Default::default()
+    };
+    let destructive = Structure {
+        destructive: true,
+        ..Default::default()
+    };
+    for structure in [alert, form, destructive] {
+        assert_eq!(
+            input_risk(&click(), &en("Continue", structure)),
+            Irreversible
+        );
+        assert_eq!(
+            input_risk(&chord(ENTER), &en("Continue", structure)),
+            Irreversible
+        );
+        // A button that only backs out never asks, in English or in a detected language.
+        assert_eq!(input_risk(&click(), &en("Cancel", structure)), Reversible);
+        assert_eq!(
+            input_risk(
+                &click(),
+                &rich("push button", "Annuler", "fr_FR", structure)
+            ),
+            Reversible
+        );
+        assert_eq!(
+            input_risk(&click(), &rich("push button", "Fermer", "fr_FR", structure)),
+            Reversible
+        );
+    }
+    // A plain dialog button of a known language, or a default button outside any form, is ordinary.
+    assert_eq!(input_risk(&click(), &en("Continue", dialog())), Reversible);
+    let default = Structure {
+        default: true,
+        ..Default::default()
+    };
+    assert_eq!(input_risk(&click(), &en("Continue", default)), Reversible);
+    // Roles that are not buttons are not committed by structure.
+    let mut field = rich("check box", "Continue", "en", alert);
+    assert_eq!(input_risk(&click(), &field), Reversible);
+    field.element.as_mut().unwrap().role = "list item".into();
+    assert_eq!(input_risk(&click(), &field), Reversible);
+}
+
+#[test]
+fn discard_dialogs_are_recognised_in_other_languages() {
+    for (dialog, cancel, locale) in [
+        (
+            "Les modifications non enregistrées seront perdues.",
+            "Annuler",
+            "fr_FR",
+        ),
+        (
+            "Änderungen gehen verloren, wenn Sie nicht speichern.",
+            "Abbrechen",
+            "de_DE",
+        ),
+        ("¿Cerrar sin guardar?", "Cancelar", "es_ES"),
+        ("Fechar sem salvar?", "Cancelar", "pt_BR"),
+        ("Chiudere senza salvare?", "Annulla", "it_IT"),
+        ("Закрыть без сохранения?", "Отмена", "ru_RU"),
+        ("Kaydetmeden kapatılsın mı?", "İptal", "tr_TR"),
+        ("关闭前不保存吗？", "取消", "zh_CN"),
+    ] {
+        let at = |name: &str, locale: &str| {
+            let mut c = rich("push button", name, locale, Default::default());
+            c.window = Some(Window {
+                id: 1,
+                app: "editor".into(),
+                title: String::new(),
+                dialog: dialog.into(),
+            });
+            c
+        };
+        assert_eq!(
+            input_risk(&click(), &at("Close", locale)),
+            Irreversible,
+            "{dialog}"
+        );
+        if !dialog.contains("关闭") {
+            // The dialog's own cancel, in its language, is free (unlike an uncased script's).
+            assert_eq!(
+                input_risk(&click(), &at(cancel, locale)),
+                Reversible,
+                "{dialog}"
+            );
+        }
+    }
+}
+
+#[test]
+fn locale_tags_name_a_language_or_none() {
+    assert!(!Langs::from_tags(["ar_EG.UTF-8@x", "zh-CN", "pt_BR"]).unknown);
+    assert!(Langs::from_tags(["ko_KR.UTF-8"]).unknown);
+    let env = |k: &str| match k {
+        "LANGUAGE" => Some("fr:de".to_string()),
+        "LANG" => Some("en_US.UTF-8".to_string()),
+        _ => None,
+    };
+    assert_eq!(words::session_tags(env), ["fr", "de", "en_US.UTF-8"]);
 }
