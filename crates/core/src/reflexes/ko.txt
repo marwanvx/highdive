@@ -1,0 +1,62 @@
+# Reflex phrases for Korean, one `kind: phrase` per line. A phrase is the whole utterance, already normalized
+# (lowercase, letters and digits only; see commands::normalize). English is always active as well.
+# Written without a native-speaker review: corrections are welcome. Add only phrases that are unmistakable on their own:
+# a partial transcript that equals a phrase halts the task, so a word that starts ordinary sentences does not belong here.
+stop: 멈춰
+stop: 정지
+stop: 그만
+stop: 그만해
+stop: 중지
+stop: 스톱
+cancel: 취소
+cancel: 취소해
+cancel: 취소해줘
+cancel: 됐어
+cancel: 잊어버려
+pause: 일시정지
+pause: 잠깐
+pause: 잠깐만
+pause: 기다려
+pause: 기다려줘
+pause: 잠시만
+yes: 네
+yes: 예
+yes: 응
+yes: 허용
+yes: 허락
+yes: 승인
+yes: 확인
+yes: 해줘
+yes: 진행해
+no: 아니요
+no: 아니
+no: 싫어
+no: 거부
+no: 지금은 아니야
+no: 하지마
+scroll_down: 아래로 스크롤
+scroll_down: 아래로 스크롤해
+scroll_down: 스크롤 내려
+scroll_down: 아래로
+scroll_down: 내려줘
+scroll_up: 위로 스크롤
+scroll_up: 위로 스크롤해
+scroll_up: 스크롤 올려
+scroll_up: 위로
+scroll_up: 올려줘
+volume_up: 볼륨 올려
+volume_up: 볼륨 높여
+volume_up: 소리 키워
+volume_up: 소리 높여
+volume_down: 볼륨 내려
+volume_down: 볼륨 낮춰
+volume_down: 소리 줄여
+volume_down: 소리 낮춰
+mute: 음소거
+mute: 음소거해
+mute: 음소거 해제
+play_pause: 음악 재생
+play_pause: 음악 틀어
+play_pause: 음악 틀어줘
+play_pause: 음악 일시정지
+play_pause: 음악 재생해줘

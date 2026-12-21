@@ -1,0 +1,72 @@
+# Reflex phrases for Italian, one `kind: phrase` per line. A phrase is the whole utterance, already normalized
+# (lowercase, letters and digits only; see commands::normalize). English is always active as well.
+# Written without a native-speaker review: corrections are welcome. Add only phrases that are unmistakable on their own:
+# a partial transcript that equals a phrase halts the task, so a word that starts ordinary sentences does not belong here.
+stop: stop
+stop: fermati
+stop: basta
+stop: smettila
+stop: ferma
+stop: fermo
+stop: fermati ora
+stop: basta così
+cancel: annulla
+cancel: annulla tutto
+cancel: annulla questo
+cancel: lascia stare
+cancel: lascia perdere
+cancel: dimentica
+cancel: non importa
+pause: pausa
+pause: metti in pausa
+pause: aspetta
+pause: attendi
+pause: un attimo
+pause: un momento
+pause: aspetta un attimo
+pause: aspetta un momento
+yes: sì
+yes: si
+yes: certo
+yes: sì grazie
+yes: consenti
+yes: consentire
+yes: approva
+yes: conferma
+yes: vai
+yes: fallo
+yes: procedi
+no: no
+no: no grazie
+no: nega
+no: rifiuta
+no: non ora
+no: non farlo
+no: negato
+scroll_down: scorri
+scroll_down: scorri giù
+scroll_down: scorri in basso
+scroll_down: vai giù
+scroll_down: scendi
+scroll_up: scorri su
+scroll_up: scorri in alto
+scroll_up: vai su
+scroll_up: sali
+volume_up: alza il volume
+volume_up: volume su
+volume_up: più forte
+volume_up: aumenta il volume
+volume_down: abbassa il volume
+volume_down: volume giù
+volume_down: più piano
+volume_down: diminuisci il volume
+mute: muto
+mute: silenzio
+mute: disattiva laudio
+mute: riattiva laudio
+play_pause: metti la musica
+play_pause: riproduci musica
+play_pause: riproduci la musica
+play_pause: pausa musica
+play_pause: metti in pausa la musica
+play_pause: riprendi la musica

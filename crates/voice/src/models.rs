@@ -1,8 +1,15 @@
-//! Pinned Moonshine and Tesseract model files: resumable download with a SHA-256 check.
+//! Pinned model files: resumable download with a SHA-256 check, per language.
+//!
+//! Every file comes from the data manifests next to this module (`sha256 size path`): Moonshine
+//! speech models (`models.sha256`), Piper voices (`piper.sha256`), Tesseract data (`ocr.sha256`)
+//! and the Moonshine library wheels (`wheels.sha256`). A hash is pinned per published file; the
+//! vendors' own size and CRC-32C listings were checked against each one when it was added.
+//! Everything lives under the XDG cache and data directories.
 use crate::Result;
 use sha2::{Digest, Sha256};
 use std::{
     env,
+    ffi::OsString,
     fs::{self, File, OpenOptions},
     io::{self, Read},
     path::{Path, PathBuf},
@@ -11,57 +18,33 @@ use std::{
 };
 
 const BASE: &str = "https://download.moonshine.ai/model";
-/// `sha256 size model-dir/quantization/file`, hashed from the copies that pass the
-/// benchmark on the reference machine. Nothing here was fetched from the server.
-const MANIFEST: &str = include_str!("models.sha256");
-/// Tesseract's language identifier; use the same ID for recognition and setup.
-pub const OCR_LANGUAGE: &str = "eng";
-const OCR_SIZE: u64 = 4113088;
-const OCR_HASH: &str = "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2";
+const PIPER_BASE: &str = "https://huggingface.co/rhasspy/piper-voices/resolve/main";
+const OCR_BASE: &str = "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main";
+const MOONSHINE: &str = include_str!("models.sha256");
+const PIPER: &str = include_str!("piper.sha256");
+const OCR: &str = include_str!("ocr.sha256");
+const WHEELS: &str = include_str!("wheels.sha256");
+/// Moonshine's streaming sizes, smallest first.
+const SIZES: [&str; 3] = ["tiny", "small", "medium"];
 
-fn ocr_file(dir: &Path) -> PathBuf {
-    dir.join(OCR_LANGUAGE).with_extension("traineddata")
+fn xdg(var: &str, under_home: &str) -> Result<PathBuf> {
+    xdg_from(env::var_os(var), env::var_os("HOME"), under_home)
+        .ok_or_else(|| format!("set {var} or HOME to an absolute path").into())
 }
 
-fn ocr_dir() -> Result<PathBuf> {
-    let cache = env::var_os("XDG_CACHE_HOME")
-        .map(PathBuf::from)
-        .or_else(|| env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))
-        .ok_or("missing cache directory")?;
-    Ok(cache.join("highdive/tessdata"))
+/// An XDG base directory: the variable when it is an absolute path, else `under_home`.
+fn xdg_from(var: Option<OsString>, home: Option<OsString>, under_home: &str) -> Option<PathBuf> {
+    let absolute = |p: OsString| Some(PathBuf::from(p)).filter(|p| p.is_absolute());
+    var.and_then(absolute)
+        .or_else(|| home.and_then(absolute).map(|h| h.join(under_home)))
 }
 
-/// Only setup can initiate a network request. Inference stays offline.
-pub fn download_ocr() -> Result<()> {
-    let dir = ocr_dir()?;
-    let path = ocr_file(&dir);
-    if !verified(&path, OCR_HASH, OCR_SIZE) {
-        fetch(
-            &format!(
-                "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main/{OCR_LANGUAGE}.traineddata"
-            ),
-            &path,
-            OCR_HASH,
-            OCR_SIZE,
-        )?;
-    }
-    Ok(())
+pub(crate) fn cache_home() -> Result<PathBuf> {
+    xdg("XDG_CACHE_HOME", ".cache")
 }
 
-/// Check before taking an extra frame on installations without OCR.
-pub fn ocr_available() -> bool {
-    ocr_dir().is_ok_and(|dir| len(&ocr_file(&dir)) == OCR_SIZE)
-}
-
-/// Recheck the pin before letting the OCR engine load the file.
-pub fn installed_ocr() -> Option<PathBuf> {
-    let dir = ocr_dir().ok()?;
-    verified(&ocr_file(&dir), OCR_HASH, OCR_SIZE).then_some(dir)
-}
-
-pub(crate) fn root() -> Result<PathBuf> {
-    let home = PathBuf::from(env::var_os("HOME").ok_or("missing HOME")?);
-    Ok(home.join(".cache/moonshine_voice/download.moonshine.ai/model"))
+pub(crate) fn data_home() -> Result<PathBuf> {
+    xdg("XDG_DATA_HOME", ".local/share")
 }
 
 struct Entry<'a> {
@@ -70,51 +53,281 @@ struct Entry<'a> {
     path: &'a str,
 }
 
-/// Small has no pinned checksums yet, so it cannot be downloaded.
-fn entries(model: &str) -> Result<Vec<Entry<'static>>> {
-    let dir = match model {
-        "tts" => "",
-        "tiny" => "tiny-streaming-en/",
-        "medium" => "medium-streaming-en/",
+/// The lines of a manifest whose path starts with `prefix`.
+fn manifest(text: &'static str, prefix: &str) -> Result<Vec<Entry<'static>>> {
+    text.lines()
+        .filter(|l| !l.starts_with('#') && !l.is_empty())
+        .map(|line| {
+            let mut fields = line.split(' ');
+            let (Some(sha256), Some(size), Some(path)) =
+                (fields.next(), fields.next(), fields.next())
+            else {
+                return Err("malformed model manifest".into());
+            };
+            Ok(Entry {
+                sha256,
+                size: size.parse()?,
+                path,
+            })
+        })
+        .filter(|e| e.as_ref().map_or(true, |e| e.path.starts_with(prefix)))
+        .collect()
+}
+
+// Tesseract data
+
+/// `$XDG_CACHE_HOME/highdive/tessdata`, where `highdive setup ocr download` puts verified files.
+fn ocr_dir() -> Result<PathBuf> {
+    Ok(cache_home()?.join("highdive/tessdata"))
+}
+
+fn ocr_entry(id: &str) -> Option<Entry<'static>> {
+    let name = format!("{id}.traineddata");
+    manifest(OCR, "").ok()?.into_iter().find(|e| e.path == name)
+}
+
+/// Tesseract identifiers with a pinned download, such as `eng` or `ara`.
+pub fn ocr_pinned() -> Vec<&'static str> {
+    manifest(OCR, "")
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|e| e.path.strip_suffix(".traineddata"))
+        .collect()
+}
+
+/// Fetch the files for these Tesseract identifiers that are missing or fail their checksum.
+/// Only setup can initiate a network request. Inference stays offline.
+pub fn download_ocr(ids: &[&str], mut progress: impl FnMut(&str)) -> Result<usize> {
+    let dir = ocr_dir()?;
+    let mut fetched = 0;
+    for id in ids {
+        let e = ocr_entry(id).ok_or_else(|| {
+            format!(
+                "no pinned Tesseract data for {id}; available: {}",
+                ocr_pinned().join(", ")
+            )
+        })?;
+        let path = dir.join(e.path);
+        if !verified(&path, e.sha256, e.size) {
+            progress(e.path);
+            fetch(&format!("{OCR_BASE}/{}", e.path), &path, e.sha256, e.size)?;
+            fetched += 1;
+        }
+    }
+    Ok(fetched)
+}
+
+/// Check before taking an extra frame on installations without OCR: any language counts.
+pub fn ocr_available() -> bool {
+    ocr_dir().is_ok_and(|dir| {
+        ocr_pinned()
+            .into_iter()
+            .any(|id| ocr_entry(id).is_some_and(|e| len(&dir.join(e.path)) == e.size))
+    })
+}
+
+pub fn ocr_installed(id: &str) -> bool {
+    ocr_dir().is_ok_and(|dir| ocr_entry(id).is_some_and(|e| len(&dir.join(e.path)) == e.size))
+}
+
+/// Whether Tesseract can read this language here, from verified pinned data or its own.
+pub fn ocr_ready(id: &str) -> bool {
+    ocr_plan(id).is_some_and(|p| p.languages.split('+').any(|l| l == id))
+}
+
+/// How to run Tesseract for one language.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Ocr {
+    /// `--tessdata-dir`; None is Tesseract's own installed data.
+    pub dir: Option<PathBuf>,
+    /// The `-l` value, such as `ara+eng`: the language first, English second.
+    pub languages: String,
+}
+
+/// The languages Tesseract itself has installed (`tesseract --list-langs`), asked once.
+fn system_ocr() -> &'static [String] {
+    static LANGS: OnceLock<Vec<String>> = OnceLock::new();
+    LANGS.get_or_init(|| {
+        let mut child = match std::process::Command::new("tesseract")
+            .arg("--list-langs")
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(_) => return Vec::new(),
+        };
+        // A probe never hangs OCR: bounded like every other external probe.
+        let until = std::time::Instant::now() + Duration::from_secs(2);
+        while child.try_wait().ok().flatten().is_none() {
+            if std::time::Instant::now() > until {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Vec::new();
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let mut text = String::new();
+        let _ = child
+            .stdout
+            .take()
+            .map(|mut out| out.read_to_string(&mut text));
+        parse_langs(&text)
+    })
+}
+
+fn parse_langs(listing: &str) -> Vec<String> {
+    // The first line is a heading, "List of available languages in "/path" (n):".
+    listing
+        .lines()
+        .skip(1)
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && *l != "osd")
+        .map(str::to_owned)
+        .collect()
+}
+
+/// What Tesseract can read for `id` (the user's language) beside English: verified pinned files
+/// first, then the system's own data, whichever has the user's language. Recheck the pin before
+/// letting the OCR engine load a file.
+pub fn ocr_plan(id: &str) -> Option<Ocr> {
+    plan(id, ocr_dir().ok().as_deref(), system_ocr())
+}
+
+fn plan(id: &str, dir: Option<&Path>, system: &[String]) -> Option<Ocr> {
+    let wanted: Vec<&str> = if id == "eng" {
+        vec!["eng"]
+    } else {
+        vec![id, "eng"]
+    };
+    let pinned: Vec<&str> = dir
+        .map(|dir| {
+            wanted
+                .iter()
+                .copied()
+                .filter(|id| {
+                    ocr_entry(id).is_some_and(|e| verified(&dir.join(e.path), e.sha256, e.size))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let own: Vec<&str> = wanted
+        .iter()
+        .copied()
+        .filter(|id| system.iter().any(|s| s == id))
+        .collect();
+    let (list, dir) =
+        if pinned.first() == Some(&id) || (own.first() != Some(&id) && !pinned.is_empty()) {
+            (pinned, dir.map(Path::to_path_buf))
+        } else {
+            (own, None)
+        };
+    (!list.is_empty()).then(|| Ocr {
+        dir,
+        languages: list.join("+"),
+    })
+}
+
+// Moonshine speech models
+
+/// Moonshine's cache layout, shared with its own Python package.
+pub(crate) fn root() -> Result<PathBuf> {
+    Ok(cache_home()?.join("moonshine_voice/download.moonshine.ai/model"))
+}
+
+/// The sizes Moonshine publishes a streaming model of for this language, smallest first.
+pub fn moonshine_sizes(language: &str) -> Vec<&'static str> {
+    SIZES
+        .into_iter()
+        .filter(|size| {
+            manifest(MOONSHINE, &format!("{size}-streaming-{language}/"))
+                .is_ok_and(|e| !e.is_empty())
+        })
+        .collect()
+}
+
+/// Languages with at least one pinned Moonshine model, sorted.
+pub fn moonshine_languages() -> Vec<&'static str> {
+    let mut all: Vec<&str> = manifest(MOONSHINE, "")
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|e| e.path.split_once("-streaming-")?.1.split('/').next())
+        .collect();
+    all.sort_unstable();
+    all.dedup();
+    all
+}
+
+/// The size to load for `language`: the one asked for, else the nearest published one (smaller
+/// first, so a slow machine is not given more than it asked for). The bool says it was not the one asked for.
+pub fn pick_size(language: &str, wanted: &str) -> Result<(&'static str, bool)> {
+    let have = moonshine_sizes(language);
+    let rank = |s: &str| SIZES.iter().position(|x| *x == s);
+    let want = rank(wanted)
+        .ok_or_else(|| format!("unknown speech model {wanted}; choose tiny, small or medium"))?;
+    have.iter()
+        .rev()
+        .find(|s| rank(s) <= Some(want))
+        .or(have.first())
+        .map(|s| (*s, *s != wanted))
+        .ok_or_else(|| {
+            format!(
+                "Moonshine publishes no streaming model for '{language}' (it has {}). Choose another language, or Whisper with HIGHDIVE_WHISPER_CLI and HIGHDIVE_WHISPER_MODEL set.",
+                moonshine_languages().join(", ")
+            )
+            .into()
+        })
+}
+
+/// `<root>/<size>-streaming-<language>/<dated directory>` for a pinned model.
+pub(crate) fn moonshine_dir(size: &str, language: &str) -> Result<PathBuf> {
+    let prefix = format!("{size}-streaming-{language}/");
+    let first = manifest(MOONSHINE, &prefix)?
+        .into_iter()
+        .next()
+        .ok_or_else(|| format!("no pinned {size} model for '{language}'"))?;
+    let (dir, _) = first
+        .path
+        .rsplit_once('/')
+        .ok_or("invalid model manifest path")?;
+    Ok(root()?.join(dir))
+}
+
+fn entries(model: &str, language: &str) -> Result<Vec<Entry<'static>>> {
+    let found = match model {
+        "tts" => manifest(PIPER, &format!("{language}/"))?,
+        "tiny" | "small" | "medium" => {
+            manifest(MOONSHINE, &format!("{model}-streaming-{language}/"))?
+        }
         _ => {
-            return Err(
-                format!("no pinned checksums for {model}; choose tiny, medium or tts").into(),
-            );
+            return Err(format!(
+                "no pinned checksums for {model}; choose tiny, small, medium or tts"
+            )
+            .into());
         }
     };
-    (if model == "tts" {
-        include_str!("piper.sha256")
-    } else {
-        MANIFEST
-    })
-    .lines()
-    .filter(|line| line.split(' ').nth(2).is_some_and(|p| p.starts_with(dir)))
-    .map(|line| {
-        let mut fields = line.split(' ');
-        let (Some(sha256), Some(size), Some(path)) = (fields.next(), fields.next(), fields.next())
-        else {
-            return Err("malformed model manifest".into());
-        };
-        Ok(Entry {
-            sha256,
-            size: size.parse()?,
-            path,
-        })
-    })
-    .collect()
+    if found.is_empty() {
+        return Err(if model == "tts" {
+            format!("no pinned Piper voice for '{language}'")
+        } else {
+            format!(
+                "no {model} model for '{language}'; Moonshine publishes: {}",
+                moonshine_sizes(language).join(", ")
+            )
+        }
+        .into());
+    }
+    Ok(found)
 }
 
 /// Setup creates the directory before the first download. Only finished components count.
-/// Small is installed manually: it uses the same filenames as Tiny but has no size pins.
-pub(super) fn moonshine_ready(dir: &Path, model: &str) -> Result<bool> {
-    let manual = model == "small";
-    for entry in entries(if manual { "tiny" } else { model })? {
+pub(super) fn moonshine_ready(dir: &Path, model: &str, language: &str) -> Result<bool> {
+    for entry in entries(model, language)? {
         let (_, filename) = entry
             .path
             .rsplit_once('/')
             .ok_or("invalid model manifest path")?;
-        let size = file_size(&dir.join(filename))?;
-        if size == 0 || (!manual && size != entry.size) {
+        if file_size(&dir.join(filename))? != entry.size {
             return Ok(false);
         }
     }
@@ -138,19 +351,17 @@ pub(super) fn file_size(path: &Path) -> io::Result<u64> {
     }
 }
 
-/// Fetch every file of `model` that is missing or fails its checksum, one at a time.
-/// Returns how many were downloaded; `progress` hears each file before it starts.
-pub fn download(model: &str, mut progress: impl FnMut(&str)) -> Result<usize> {
+/// Fetch every file of `model` (tiny, small, medium or tts) for `language` that is missing or
+/// fails its checksum, one at a time. Returns how many were downloaded; `progress` hears each
+/// file before it starts.
+pub fn download(model: &str, language: &str, mut progress: impl FnMut(&str)) -> Result<usize> {
     let (root, base) = if model == "tts" {
-        (
-            piper_dir()?,
-            "https://huggingface.co/rhasspy/piper-voices/resolve/main",
-        )
+        (piper_dir()?, PIPER_BASE)
     } else {
         (root()?, BASE)
     };
     let mut fetched = 0;
-    for entry in entries(model)? {
+    for entry in entries(model, language)? {
         let dest = root.join(entry.path);
         if verified(&dest, entry.sha256, entry.size) {
             continue;
@@ -167,19 +378,36 @@ pub fn download(model: &str, mut progress: impl FnMut(&str)) -> Result<usize> {
     Ok(fetched)
 }
 
+// Piper voices
+
 fn piper_dir() -> Result<PathBuf> {
-    Ok(ocr_dir()?.with_file_name("piper"))
+    Ok(cache_home()?.join("highdive/piper"))
 }
 
-/// Hash the reply voice on first use; subsequent replies only recheck component lengths.
-pub(crate) fn piper_model() -> Option<PathBuf> {
-    static CHECKED: OnceLock<()> = OnceLock::new();
-    let model = installed(
-        &piper_dir().ok()?,
-        entries("tts").ok()?,
-        CHECKED.get().is_some(),
-    )?;
-    let _ = CHECKED.set(());
+/// Languages with a pinned Piper voice, sorted.
+pub fn tts_languages() -> Vec<&'static str> {
+    let mut all: Vec<&str> = manifest(PIPER, "")
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|e| e.path.split('/').next())
+        .collect();
+    all.sort_unstable();
+    all.dedup();
+    all
+}
+
+pub fn tts_installed(language: &str) -> bool {
+    piper_dir().is_ok_and(|dir| {
+        entries("tts", language).is_ok_and(|e| e.iter().all(|e| len(&dir.join(e.path)) == e.size))
+    })
+}
+
+/// The installed voice for a language, hashed on first use and only remeasured afterwards.
+pub(crate) fn piper_model(language: &str) -> Option<PathBuf> {
+    static CHECKED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    let trusted = CHECKED.lock().ok()?.iter().any(|l| l == language);
+    let model = installed(&piper_dir().ok()?, entries("tts", language).ok()?, trusted)?;
+    CHECKED.lock().ok()?.push(language.to_owned());
     Some(model)
 }
 
@@ -200,6 +428,27 @@ fn installed(dir: &Path, entries: Vec<Entry>, trusted: bool) -> Option<PathBuf> 
         }
     }
     model
+}
+
+pub(crate) struct Wheel {
+    pub name: &'static str,
+    pub url: &'static str,
+    pub sha256: &'static str,
+    pub size: u64,
+}
+
+/// The pinned moonshine-voice wheel with this platform tag.
+pub(crate) fn wheel(tag: &str) -> Result<Wheel> {
+    let e = manifest(WHEELS, "")?
+        .into_iter()
+        .find(|e| e.path.ends_with(&format!("{tag}.whl")))
+        .ok_or_else(|| format!("no pinned Moonshine library for {tag}"))?;
+    Ok(Wheel {
+        name: e.path.rsplit('/').next().unwrap_or(e.path),
+        url: e.path,
+        sha256: e.sha256,
+        size: e.size,
+    })
 }
 
 fn len(path: &Path) -> u64 {
@@ -223,7 +472,7 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn verified(path: &Path, sha256: &str, size: u64) -> bool {
+pub(crate) fn verified(path: &Path, sha256: &str, size: u64) -> bool {
     len(path) == size && digest(path).is_ok_and(|d| d == sha256)
 }
 
@@ -243,7 +492,7 @@ fn agent() -> ureq::Agent {
 
 /// Download `url` to `dest` through `dest.part`, resuming with a Range request after
 /// any dropped connection, and move it into place only when the SHA-256 matches.
-fn fetch(url: &str, dest: &Path, sha256: &str, size: u64) -> Result<()> {
+pub(crate) fn fetch(url: &str, dest: &Path, sha256: &str, size: u64) -> Result<()> {
     fs::create_dir_all(dest.parent().ok_or("model path has no directory")?)?;
     let mut part = dest.as_os_str().to_owned();
     part.push(".part");
@@ -432,10 +681,10 @@ mod tests {
 
     #[test]
     fn moonshine_readiness_requires_all_finished_components_of_the_selected_model() {
-        for name in ["tiny", "medium"] {
+        for (name, language) in [("tiny", "en"), ("medium", "en"), ("tiny", "ar")] {
             let dir = tempfile::tempdir().unwrap();
-            let ready = || moonshine_ready(dir.path(), name).unwrap();
-            let mut files = entries(name).unwrap().into_iter().map(|entry| {
+            let ready = || moonshine_ready(dir.path(), name, language).unwrap();
+            let mut files = entries(name, language).unwrap().into_iter().map(|entry| {
                 (
                     dir.path().join(Path::new(entry.path).file_name().unwrap()),
                     entry.size,
@@ -455,26 +704,6 @@ mod tests {
             File::create(&first).unwrap().set_len(size - 1).unwrap();
             assert!(!ready(), "truncated component");
         }
-    }
-
-    #[test]
-    fn manual_small_checks_component_names_without_applying_tiny_size_pins() {
-        let dir = tempfile::tempdir().unwrap();
-        let ready = || moonshine_ready(dir.path(), "small").unwrap();
-        for entry in entries("tiny").unwrap() {
-            fs::write(
-                dir.path().join(Path::new(entry.path).file_name().unwrap()),
-                b"fixture",
-            )
-            .unwrap();
-        }
-        assert!(ready());
-        let component = dir.path().join("tokenizer.bin");
-        fs::write(&component, []).unwrap();
-        assert!(!ready());
-        fs::remove_file(&component).unwrap();
-        fs::create_dir(component).unwrap();
-        assert!(!ready(), "a directory is not a model component");
     }
 
     #[test]
@@ -504,32 +733,147 @@ mod tests {
     }
 
     #[test]
-    fn manifest_lists_whole_models_and_refuses_unpinned_ones() {
-        for (model, files) in [("tiny", 8), ("medium", 8), ("tts", 2)] {
-            let entries = entries(model).unwrap();
-            assert_eq!(entries.len(), files, "{model}");
-            for e in entries {
-                assert!(e.sha256.len() == 64 && e.sha256.bytes().all(|b| b.is_ascii_hexdigit()));
-                assert!(e.size > 0 && !e.path.contains(".."));
+    fn every_manifest_line_is_a_whole_pinned_file() {
+        for (text, what) in [
+            (MOONSHINE, "moonshine"),
+            (PIPER, "piper"),
+            (OCR, "ocr"),
+            (WHEELS, "wheels"),
+        ] {
+            let all = manifest(text, "").unwrap();
+            assert!(!all.is_empty(), "{what}");
+            let mut seen = std::collections::HashSet::new();
+            for e in all {
+                assert!(
+                    e.sha256.len() == 64
+                        && e.sha256
+                            .bytes()
+                            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')),
+                    "{}",
+                    e.path
+                );
+                assert!(e.size > 0 && !e.path.contains("..") && !e.path.starts_with('/'));
+                assert!(seen.insert(e.path), "{} is pinned twice", e.path);
             }
         }
-        assert!(entries("small").is_err());
-        assert!(entries("ar").is_err(), "retired model must not download");
+    }
+
+    #[test]
+    fn each_model_is_pinned_whole_and_an_unpublished_one_is_refused_with_what_exists() {
+        for (model, language, files) in [
+            ("tiny", "en", 8),
+            ("medium", "en", 8),
+            ("tiny", "es", 8),
+            ("tiny", "ja", 8),
+            ("tts", "en", 2),
+            ("tts", "es", 2),
+        ] {
+            assert_eq!(
+                entries(model, language).unwrap().len(),
+                files,
+                "{model} {language}"
+            );
+        }
+        // Moonshine publishes no Korean streaming model, and Medium only exists for English.
+        let err = entries("tiny", "ko").err().unwrap().to_string();
+        assert!(err.contains("no tiny model for 'ko'"), "{err}");
+        assert!(entries("medium", "es").is_err());
+        // Small is published for English, German, Spanish and Japanese but not pinned yet (docs/COMPATIBILITY.md).
+        assert_eq!(pick_size("es", "small").unwrap(), ("tiny", true));
+        assert!(entries("huge", "en").is_err());
+        assert!(entries("tts", "xx").is_err());
         assert!(
-            entries("tts")
+            entries("tts", "en")
                 .unwrap()
                 .iter()
                 .all(|e| e.path.starts_with("en/"))
         );
+        // Every language's files sit in one dated directory.
+        for language in moonshine_languages() {
+            for size in moonshine_sizes(language) {
+                let dirs: std::collections::HashSet<_> = entries(size, language)
+                    .unwrap()
+                    .iter()
+                    .map(|e| e.path.rsplit_once('/').unwrap().0)
+                    .collect();
+                assert_eq!(dirs.len(), 1, "{size} {language}");
+            }
+        }
     }
 
+    #[test]
+    fn a_size_that_is_not_published_falls_back_to_the_nearest_smaller_one() {
+        assert_eq!(pick_size("en", "medium").unwrap(), ("medium", false));
+        assert_eq!(pick_size("ar", "medium").unwrap(), ("tiny", true));
+        assert_eq!(pick_size("ar", "tiny").unwrap(), ("tiny", false));
+        assert!(
+            pick_size("ko", "tiny")
+                .unwrap_err()
+                .to_string()
+                .contains("no streaming model for 'ko'")
+        );
+        assert!(pick_size("en", "huge").is_err());
+        // Languages with a model are the ones the catalog in highdive-core says (see crates/cli/tests/languages.rs).
+        assert!(moonshine_languages().contains(&"en") && !moonshine_languages().contains(&"fr"));
+    }
+
+    #[test]
+    fn caches_follow_xdg_and_ignore_relative_paths() {
+        let os = |s: &str| Some(OsString::from(s));
+        assert_eq!(
+            xdg_from(os("/xdg/cache"), os("/home/u"), ".cache"),
+            Some("/xdg/cache".into())
+        );
+        assert_eq!(
+            xdg_from(os("relative"), os("/home/u"), ".cache"),
+            Some("/home/u/.cache".into())
+        );
+        assert_eq!(
+            xdg_from(None, os("/home/u"), ".local/share"),
+            Some("/home/u/.local/share".into())
+        );
+        assert_eq!(xdg_from(None, os("home"), ".cache"), None);
+        assert_eq!(xdg_from(None, None, ".cache"), None);
+    }
+
+    #[test]
+    fn ocr_uses_the_users_language_first_then_english() {
+        let dir = tempfile::tempdir().unwrap();
+        let system = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        // Nothing installed anywhere.
+        assert_eq!(plan("ara", Some(dir.path()), &[]), None);
+        // Tesseract's own data: both languages, user's first.
+        let own = plan("ara", Some(dir.path()), &system(&["eng", "ara", "osd"])).unwrap();
+        assert_eq!((own.dir, own.languages.as_str()), (None, "ara+eng"));
+        // Only English there: English alone is better than nothing.
+        assert_eq!(
+            plan("ara", Some(dir.path()), &system(&["eng"]))
+                .unwrap()
+                .languages,
+            "eng"
+        );
+        // A verified pinned file wins when it has the user's language.
+        let e = ocr_entry("fra").unwrap();
+        fs::write(dir.path().join(e.path), b"fake").unwrap();
+        assert_eq!(
+            plan("fra", Some(dir.path()), &system(&["eng"]))
+                .unwrap()
+                .languages,
+            "eng",
+            "a file that fails its pin is not used"
+        );
+        assert_eq!(
+            parse_langs("List of available languages in \"/x\" (3):\neng\nara\nosd\n"),
+            ["eng", "ara"]
+        );
+    }
     #[test]
     #[ignore = "hashes 300 MB of installed models; slow in a debug build"]
     fn installed_files_match_their_pins() {
         // Skips models that are not installed on this machine.
         let root = root().unwrap();
         for model in ["tiny", "medium"] {
-            for e in entries(model).unwrap() {
+            for e in entries(model, "en").unwrap() {
                 let path = root.join(e.path);
                 if path.exists() {
                     assert!(verified(&path, e.sha256, e.size), "{}", e.path);

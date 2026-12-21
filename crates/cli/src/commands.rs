@@ -189,7 +189,7 @@ pub fn run(path: Option<&Path>) -> Result<()> {
     let session = voice.clone();
     let feedback = move |event| session.send(event);
     let partial = voice.clone();
-    let router = Router::new(Socket, hotkey.is_some());
+    let router = Router::with_phrases(Socket, hotkey.is_some(), highdive_core::phrases());
     let early = router.clone();
     engine.on_partial(move |text, end| {
         partial.route_partial(end, || {
@@ -457,7 +457,7 @@ mod tests {
 
     #[test]
     fn garbled_clip_through_the_real_model_runs_nothing() {
-        if !Recognizer::has_model("tiny").unwrap() {
+        if !Recognizer::has_model("tiny", "en").unwrap() {
             eprintln!("skipping garbled clip: Moonshine tiny is not installed");
             return;
         }
@@ -465,7 +465,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("garbled.wav");
         std::fs::write(&path, wav).unwrap();
-        let mut engine = Recognizer::with_model("tiny").unwrap();
+        let mut engine = Recognizer::with_model("tiny", "en").unwrap();
         for result in engine.transcribe(&path).unwrap() {
             eprintln!(
                 "garbled clip heard {:?} confident={}",

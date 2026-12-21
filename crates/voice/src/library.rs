@@ -1,0 +1,251 @@
+//! The Moonshine library (`libmoonshine.so` and its ONNX Runtime) comes from the vendor's Linux
+//! wheel for this CPU. A wheel is a zip file: setup verifies its pinned SHA-256 and unpacks the two
+//! directories Moonshine loads from, under `$XDG_DATA_HOME/highdive/moonshine`.
+use crate::{Result, models};
+use std::{
+    env,
+    fs::{self, File},
+    io::{Read, Seek, SeekFrom, Write},
+    path::{Path, PathBuf},
+};
+
+/// The wheel's platform tag for a CPU architecture (`std::env::consts::ARCH`). The aarch64 build for
+/// glibc 2.31 also runs on newer systems; x86-64 is published for glibc 2.34 and later only.
+fn platform(arch: &str) -> Option<&'static str> {
+    match arch {
+        "x86_64" => Some("manylinux_2_34_x86_64"),
+        "aarch64" => Some("manylinux_2_31_aarch64"),
+        _ => None,
+    }
+}
+
+fn root() -> Result<PathBuf> {
+    Ok(models::data_home()?.join("highdive/moonshine"))
+}
+
+/// `HIGHDIVE_MOONSHINE_LIB` (an absolute path to a trusted library), else the one setup installed.
+pub(crate) fn path() -> Result<PathBuf> {
+    match env::var_os("HIGHDIVE_MOONSHINE_LIB") {
+        Some(lib) => Ok(PathBuf::from(lib)),
+        None => Ok(root()?.join("moonshine_voice/libmoonshine.so")),
+    }
+}
+
+/// Fetch and unpack the wheel for this machine. Returns the library path.
+pub fn download(progress: impl FnMut(&str)) -> Result<PathBuf> {
+    download_for(env::consts::ARCH, progress)
+}
+
+fn download_for(arch: &str, mut progress: impl FnMut(&str)) -> Result<PathBuf> {
+    let tag = platform(arch).ok_or_else(|| {
+        format!("Moonshine publishes Linux libraries for x86_64 and aarch64 only, not {arch}")
+    })?;
+    let wheel = models::wheel(tag)?;
+    let dir = root()?;
+    let file = dir.join(wheel.name);
+    if !models::verified(&file, wheel.sha256, wheel.size) {
+        progress(wheel.name);
+        models::fetch(wheel.url, &file, wheel.sha256, wheel.size)?;
+    }
+    unpack(&file, &dir)?;
+    // The wheel is only the way in; the library is what runs.
+    let _ = fs::remove_file(&file);
+    Ok(dir.join("moonshine_voice/libmoonshine.so"))
+}
+
+fn wanted(name: &str) -> bool {
+    (name == "moonshine_voice/libmoonshine.so" || name.starts_with("moonshine_voice.libs/"))
+        && !name.ends_with('/')
+        && !name.contains("..")
+        && !name.contains('\\')
+}
+
+fn le16(b: &[u8], at: usize) -> usize {
+    usize::from(u16::from_le_bytes([b[at], b[at + 1]]))
+}
+
+fn le32(b: &[u8], at: usize) -> u64 {
+    u64::from(u32::from_le_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]]))
+}
+
+/// Extract the wanted members of a zip file (stored or deflated, no zip64) under `dest`.
+fn unpack(zip: &Path, dest: &Path) -> Result<usize> {
+    let mut f = File::open(zip)?;
+    let total = f.metadata()?.len();
+    let tail = total.min(66_000);
+    f.seek(SeekFrom::Start(total - tail))?;
+    let mut end = vec![0; tail as usize];
+    f.read_exact(&mut end)?;
+    let at = end
+        .windows(4)
+        .rposition(|w| w == b"PK\x05\x06")
+        .ok_or("the wheel is not a zip file")?;
+    let (count, size, offset) = (
+        le16(&end, at + 10),
+        le32(&end, at + 12),
+        le32(&end, at + 16),
+    );
+    let mut dir = vec![0; size as usize];
+    f.seek(SeekFrom::Start(offset))?;
+    f.read_exact(&mut dir)?;
+    let (mut pos, mut written) = (0, 0);
+    for _ in 0..count {
+        if dir
+            .get(pos..pos + 46)
+            .is_none_or(|h| &h[..4] != b"PK\x01\x02")
+        {
+            return Err("damaged zip directory".into());
+        }
+        let (method, packed, unpacked) = (
+            le16(&dir, pos + 10),
+            le32(&dir, pos + 20),
+            le32(&dir, pos + 24),
+        );
+        let (name_len, extra, comment) = (
+            le16(&dir, pos + 28),
+            le16(&dir, pos + 30),
+            le16(&dir, pos + 32),
+        );
+        let local = le32(&dir, pos + 42);
+        let name = String::from_utf8_lossy(&dir[pos + 46..pos + 46 + name_len]).into_owned();
+        pos += 46 + name_len + extra + comment;
+        if !wanted(&name) {
+            continue;
+        }
+        let mut head = [0; 30];
+        f.seek(SeekFrom::Start(local))?;
+        f.read_exact(&mut head)?;
+        f.seek(SeekFrom::Current(
+            (le16(&head, 26) + le16(&head, 28)) as i64,
+        ))?;
+        let mut data = Vec::new();
+        (&mut f).take(packed).read_to_end(&mut data)?;
+        let bytes = match method {
+            0 => data,
+            8 => {
+                let mut out = Vec::with_capacity(unpacked as usize);
+                // Bounded: a damaged member cannot expand past its declared size.
+                flate2::read::DeflateDecoder::new(&data[..])
+                    .take(unpacked + 1)
+                    .read_to_end(&mut out)?;
+                out
+            }
+            other => return Err(format!("{name}: unsupported zip method {other}").into()),
+        };
+        if bytes.len() as u64 != unpacked {
+            return Err(format!("{name}: size differs from the zip directory").into());
+        }
+        let target = dest.join(&name);
+        fs::create_dir_all(target.parent().ok_or("member without a directory")?)?;
+        let mut part = target.clone().into_os_string();
+        part.push(".part");
+        File::create(&part)?.write_all(&bytes)?;
+        fs::rename(part, target)?;
+        written += 1;
+    }
+    if written == 0 {
+        return Err("the wheel has no Moonshine library".into());
+    }
+    Ok(written)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A zip with one stored and one deflated member, plus one the unpacker must ignore.
+    fn zip(members: &[(&str, &[u8], bool)]) -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut dir = Vec::new();
+        for (name, data, deflate) in members {
+            let packed = if *deflate {
+                let mut enc =
+                    flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::fast());
+                enc.write_all(data).unwrap();
+                enc.finish().unwrap()
+            } else {
+                data.to_vec()
+            };
+            let offset = out.len() as u32;
+            let method: u16 = if *deflate { 8 } else { 0 };
+            let mut local = b"PK\x03\x04".to_vec();
+            local.extend([20, 0, 0, 0]);
+            local.extend(method.to_le_bytes());
+            local.extend([0; 8]);
+            local.extend((packed.len() as u32).to_le_bytes());
+            local.extend((data.len() as u32).to_le_bytes());
+            local.extend((name.len() as u16).to_le_bytes());
+            local.extend([0, 0]);
+            out.extend(&local);
+            out.extend(name.as_bytes());
+            out.extend(&packed);
+            let mut entry = b"PK\x01\x02".to_vec();
+            entry.extend([20, 0, 20, 0, 0, 0]);
+            entry.extend(method.to_le_bytes());
+            entry.extend([0; 8]);
+            entry.extend((packed.len() as u32).to_le_bytes());
+            entry.extend((data.len() as u32).to_le_bytes());
+            entry.extend((name.len() as u16).to_le_bytes());
+            entry.extend([0; 12]);
+            entry.extend(offset.to_le_bytes());
+            entry.extend(name.as_bytes());
+            dir.extend(entry);
+        }
+        let start = out.len() as u32;
+        out.extend(&dir);
+        out.extend(b"PK\x05\x06\0\0\0\0");
+        out.extend((members.len() as u16).to_le_bytes());
+        out.extend((members.len() as u16).to_le_bytes());
+        out.extend((dir.len() as u32).to_le_bytes());
+        out.extend(start.to_le_bytes());
+        out.extend([0, 0]);
+        out
+    }
+
+    #[test]
+    fn a_wheel_yields_the_library_and_its_runtime_and_nothing_else() {
+        let big: Vec<u8> = (0..50_000u32).map(|i| (i % 251) as u8).collect();
+        let wheel = zip(&[
+            ("moonshine_voice/__init__.py", b"print()", true),
+            ("moonshine_voice/libmoonshine.so", &big, true),
+            (
+                "moonshine_voice.libs/libonnxruntime.so.1",
+                b"runtime",
+                false,
+            ),
+            ("moonshine_voice.libs/../escape", b"no", false),
+            ("moonshine_voice.libs/", b"", false),
+        ]);
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("w.whl");
+        fs::write(&file, wheel).unwrap();
+        assert_eq!(unpack(&file, dir.path()).unwrap(), 2);
+        assert_eq!(
+            fs::read(dir.path().join("moonshine_voice/libmoonshine.so")).unwrap(),
+            big
+        );
+        assert_eq!(
+            fs::read(dir.path().join("moonshine_voice.libs/libonnxruntime.so.1")).unwrap(),
+            b"runtime"
+        );
+        assert!(!dir.path().join("moonshine_voice/__init__.py").exists());
+        assert!(!dir.path().join("moonshine_voice.libs/../escape").exists());
+        fs::write(&file, b"not a zip at all").unwrap();
+        assert!(unpack(&file, dir.path()).is_err());
+    }
+
+    #[test]
+    fn every_supported_cpu_has_a_pinned_wheel_and_others_get_a_clear_refusal() {
+        for arch in ["x86_64", "aarch64"] {
+            let tag = platform(arch).unwrap();
+            let w = models::wheel(tag).unwrap();
+            assert!(
+                w.url.starts_with("https://files.pythonhosted.org/")
+                    && w.name.ends_with(&format!("{tag}.whl"))
+            );
+            assert!(w.size > 1_000_000 && w.sha256.len() == 64);
+        }
+        let err = download_for("riscv64", |_| {}).unwrap_err().to_string();
+        assert!(err.contains("riscv64") && err.contains("aarch64"), "{err}");
+    }
+}

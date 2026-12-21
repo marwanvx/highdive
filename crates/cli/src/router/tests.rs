@@ -1,6 +1,6 @@
 //! A scripted voice stream against a fake daemon.
 use super::*;
-use highdive_core::commands::Scroll;
+use highdive_core::commands::{Phrases, Scroll, reflex};
 use std::{sync::Mutex, time::Duration};
 
 #[derive(Default)]
@@ -183,4 +183,19 @@ fn a_spoken_no_and_stop_still_work_hands_free() {
     assert_eq!(routed, [Routed::Agent, Routed::Halted]);
     assert_eq!(*fake.asks.lock().unwrap(), ["no"]);
     assert_eq!(*fake.halts.lock().unwrap(), [false]);
+}
+
+#[test]
+fn a_stop_in_the_voice_language_halts_and_english_still_does() {
+    let fake = Arc::new(Fake::default());
+    let router = Router::with_phrases(fake.clone(), true, Phrases::for_language("es"));
+    router.partial("detente", Instant::now());
+    assert_eq!(router.heard("¡Detente!"), Routed::Halted);
+    assert_eq!(router.heard("stop"), Routed::Halted);
+    assert_eq!(*fake.halts.lock().unwrap(), [false, false, false]);
+    // A sentence that merely starts with a stop word is a request, in either language.
+    assert_eq!(router.heard("para abrir el navegador"), Routed::Agent);
+    // Without the language, its words are an ordinary request.
+    let english = Router::new(fake.clone(), true);
+    assert_eq!(english.heard("detente"), Routed::Agent);
 }

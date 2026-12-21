@@ -6,6 +6,7 @@ mod ask;
 mod commands;
 #[cfg(target_os = "linux")]
 mod router;
+mod setup;
 #[cfg(target_os = "linux")]
 mod tasks;
 #[cfg(target_os = "linux")]
@@ -24,7 +25,15 @@ fn recognizer(live: bool) -> highdive_voice::Result<(highdive_voice::Recognizer,
         return Err("choose a speech model in Settings → Voice".into());
     }
     #[cfg(target_os = "linux")]
+    let language = settings.language().code;
+    #[cfg(target_os = "linux")]
     if settings.model == "deepgram-flux" {
+        if language != "en" {
+            return Err(format!(
+                "Deepgram Flux listens in English only, but the voice language is '{language}'. Choose another speech model in Settings → Voice, or set the language to English."
+            )
+            .into());
+        }
         if !live || settings.talk_hotkey.is_none() {
             return Err("Deepgram Flux only accepts live push-to-talk speech".into());
         }
@@ -53,11 +62,14 @@ fn recognizer(live: bool) -> highdive_voice::Result<(highdive_voice::Recognizer,
     #[cfg(target_os = "linux")]
     let (model, hotkey) = (settings.model, settings.talk_hotkey);
     #[cfg(not(target_os = "linux"))]
-    let (model, hotkey) = {
+    let (model, hotkey, language) = {
         let _ = live;
-        (String::new(), None)
+        (String::new(), None, "en")
     };
-    Ok((highdive_voice::Recognizer::configured(&model)?, hotkey))
+    Ok((
+        highdive_voice::Recognizer::configured(&model, &language)?,
+        hotkey,
+    ))
 }
 
 /// Bind the push-to-talk key. The desktop may refuse it, so fail before listening.
@@ -298,16 +310,31 @@ fn main() -> ExitCode {
         };
     }
     let result: highdive_voice::Result<()> = match args.as_slice() {
-        [cmd, mode, action] if cmd == "setup" && mode == "ocr" && action == "download" => {
-            highdive_voice::models::download_ocr()
+        [cmd, mode, action, rest @ ..]
+            if cmd == "setup" && mode == "ocr" && action == "download" && rest.len() <= 1 =>
+        {
+            setup::ocr(rest.first().and_then(|l| l.to_str()))
+        }
+        [cmd, mode] if cmd == "setup" && mode == "library" => setup::library(),
+        #[cfg(target_os = "linux")]
+        [cmd, mode, action, rest @ ..]
+            if cmd == "setup"
+                && mode == "voice"
+                && action == "languages"
+                && (rest.is_empty() || rest == ["--json"]) =>
+        {
+            setup::languages(!rest.is_empty())
         }
         [cmd] if cmd == "bench" => highdive_bench::run(),
         [cmd, mode] if cmd == "bench" && mode == "replay" => highdive_bench::run(),
         [cmd, mode] if cmd == "setup" && mode == "voice" => highdive_bench::recommend::run(),
-        [cmd, mode, action, model] if cmd == "setup" && mode == "voice" && action == "download" => {
-            let name = model.to_str().unwrap_or_default();
-            highdive_voice::models::download(name, |file| eprintln!("downloading {file}"))
-                .map(|n| println!("{n} file(s) downloaded and checked against their SHA-256"))
+        [cmd, mode, action, model, rest @ ..]
+            if cmd == "setup" && mode == "voice" && action == "download" && rest.len() <= 1 =>
+        {
+            setup::download(
+                model.to_str().unwrap_or_default(),
+                rest.first().and_then(|l| l.to_str()),
+            )
         }
         #[cfg(target_os = "linux")]
         [cmd, mode] if cmd == "setup" && mode == "screen" => setup_screen(),

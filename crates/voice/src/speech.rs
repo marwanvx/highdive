@@ -6,7 +6,7 @@ use std::{
 };
 
 trait Tts {
-    fn synthesize(&self, text: &str) -> io::Result<Process>;
+    fn synthesize(&self, text: &str, language: &str) -> io::Result<(Process, u32)>;
 }
 
 struct Piper;
@@ -19,9 +19,18 @@ impl Drop for Process {
     }
 }
 
+/// The voice's own sample rate, from the `audio.sample_rate` of its `.onnx.json`.
+fn sample_rate(model: &std::path::Path) -> Option<u32> {
+    let mut config = model.as_os_str().to_owned();
+    config.push(".json");
+    let json: serde_json::Value = serde_json::from_slice(&std::fs::read(config).ok()?).ok()?;
+    u32::try_from(json["audio"]["sample_rate"].as_u64()?).ok()
+}
+
 impl Tts for Piper {
-    fn synthesize(&self, text: &str) -> io::Result<Process> {
-        let model = crate::models::piper_model().ok_or(io::ErrorKind::NotFound)?;
+    fn synthesize(&self, text: &str, language: &str) -> io::Result<(Process, u32)> {
+        let model = crate::models::piper_model(language).ok_or(io::ErrorKind::NotFound)?;
+        let rate = sample_rate(&model).ok_or(io::ErrorKind::InvalidData)?;
         let mut process = Process(
             Command::new("piper")
                 .arg("-m")
@@ -38,7 +47,7 @@ impl Tts for Piper {
             .take()
             .ok_or(io::ErrorKind::BrokenPipe)?
             .write_all(text.as_bytes())?;
-        Ok(process)
+        Ok((process, rate))
     }
 }
 
@@ -61,13 +70,88 @@ fn play(
     Ok(())
 }
 
-pub fn reply(text: &str, cancelled: &dyn Fn() -> bool, started: &dyn Fn()) {
+/// The writing system a voice reads and a text is in: a Latin voice reading Arabic letters, or the
+/// reverse, produces silence or noise, which is worse than staying quiet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Script {
+    Latin,
+    Cyrillic,
+    Arabic,
+    Devanagari,
+    Cjk,
+    Hangul,
+}
+
+fn script_of(c: char) -> Option<Script> {
+    match c {
+        'a'..='z' | 'A'..='Z' | '\u{c0}'..='\u{24f}' | '\u{1e00}'..='\u{1eff}' => {
+            Some(Script::Latin)
+        }
+        '\u{400}'..='\u{52f}' => Some(Script::Cyrillic),
+        '\u{600}'..='\u{6ff}' | '\u{750}'..='\u{77f}' => Some(Script::Arabic),
+        '\u{900}'..='\u{97f}' => Some(Script::Devanagari),
+        '\u{3040}'..='\u{30ff}' | '\u{3400}'..='\u{9fff}' => Some(Script::Cjk),
+        '\u{ac00}'..='\u{d7af}' | '\u{1100}'..='\u{11ff}' => Some(Script::Hangul),
+        _ => None,
+    }
+}
+
+/// The script most of the letters of `text` are in.
+fn dominant(text: &str) -> Option<Script> {
+    let mut count = [0usize; 6];
+    for s in text.chars().filter_map(script_of) {
+        count[s as usize] += 1;
+    }
+    let all = [
+        Script::Latin,
+        Script::Cyrillic,
+        Script::Arabic,
+        Script::Devanagari,
+        Script::Cjk,
+        Script::Hangul,
+    ];
+    all.into_iter()
+        .zip(count)
+        .max_by_key(|(_, n)| *n)
+        .filter(|(_, n)| *n > 0)
+        .map(|(s, _)| s)
+}
+
+fn script_for(language: &str) -> Script {
+    match language {
+        "ru" | "uk" => Script::Cyrillic,
+        "ar" => Script::Arabic,
+        "hi" => Script::Devanagari,
+        "ja" | "zh" => Script::Cjk,
+        "ko" => Script::Hangul,
+        _ => Script::Latin,
+    }
+}
+
+/// The voice that can read `text`: the language's own when the text is in its script, English for
+/// Latin text under a voice of another script, else none.
+fn voice_language<'a>(text: &str, language: &'a str) -> Option<&'a str> {
+    match dominant(text) {
+        None => Some(language),
+        Some(s) if s == script_for(language) => Some(language),
+        Some(Script::Latin) => Some("en"),
+        Some(_) => None,
+    }
+}
+
+/// Say `text` with the voice installed for `language`; quiet when there is none, or when the text
+/// is in a script that voice cannot read.
+pub fn reply(text: &str, language: &str, cancelled: &dyn Fn() -> bool, started: &dyn Fn()) {
     if text.trim().is_empty() {
         return;
     }
-    if let Ok(source) = Piper.synthesize(text) {
+    let Some(language) = voice_language(text, language) else {
+        return;
+    };
+    if let Ok((source, rate)) = Piper.synthesize(text, language) {
         let mut player = Command::new("aplay");
-        player.args(["-q", "-t", "raw", "-f", "S16_LE", "-r", "16000", "-c", "1"]);
+        player.args(["-q", "-t", "raw", "-f", "S16_LE", "-r"]);
+        player.arg(rate.to_string()).args(["-c", "1"]);
         let _ = play(source, player, cancelled, started);
     }
 }
@@ -104,10 +188,50 @@ mod tests {
     }
 
     #[test]
+    fn a_voice_only_reads_its_own_script() {
+        for (text, language, want) in [
+            ("Yes, I hear you.", "en", Some("en")),
+            ("Sí, te escucho.", "es", Some("es")),
+            ("Ja, ich höre dich.", "de", Some("de")),
+            ("نعم، أسمعك", "ar", Some("ar")),
+            ("はい、聞こえます", "ja", Some("ja")),
+            ("12345", "ar", Some("ar")),
+            // Latin text under a voice of another script is read by the English voice.
+            ("Done. Opened the file.", "ar", Some("en")),
+            ("Done.", "ja", Some("en")),
+            // Text a voice cannot read stays silent rather than being read as noise.
+            ("نعم، أسمعك", "en", None),
+            ("はい", "es", None),
+            ("Готово", "ar", None),
+        ] {
+            assert_eq!(
+                voice_language(text, language),
+                want,
+                "{text} under {language}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_rate_comes_from_the_voice_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let model = dir.path().join("v.onnx");
+        assert_eq!(sample_rate(&model), None);
+        std::fs::write(
+            dir.path().join("v.onnx.json"),
+            r#"{"audio":{"sample_rate":22050}}"#,
+        )
+        .unwrap();
+        assert_eq!(sample_rate(&model), Some(22050));
+        std::fs::write(dir.path().join("v.onnx.json"), "{").unwrap();
+        assert_eq!(sample_rate(&model), None);
+    }
+
+    #[test]
     #[ignore = "requires Piper and the verified voice, no audio device"]
     fn english_pcm() {
         use std::io::Read;
-        let mut source = Piper.synthesize("Yes, I hear you.").unwrap();
+        let (mut source, rate) = Piper.synthesize("Yes, I hear you.", "en").unwrap();
         let mut audio = Vec::new();
         source
             .0
@@ -118,6 +242,6 @@ mod tests {
             .unwrap();
         assert!(source.0.wait().unwrap().success());
         assert!(audio.len() > 3200 && audio.iter().any(|b| *b != 0));
-        eprintln!("{} PCM bytes", audio.len());
+        eprintln!("{} PCM bytes at {rate} Hz", audio.len());
     }
 }

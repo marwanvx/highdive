@@ -1,0 +1,69 @@
+# Reflex phrases for Ukrainian, one `kind: phrase` per line. A phrase is the whole utterance, already normalized
+# (lowercase, letters and digits only; see commands::normalize). English is always active as well.
+# Written without a native-speaker review: corrections are welcome. Add only phrases that are unmistakable on their own:
+# a partial transcript that equals a phrase halts the task, so a word that starts ordinary sentences does not belong here.
+stop: стоп
+stop: стій
+stop: зупинись
+stop: зупини
+stop: годі
+stop: досить
+stop: припини
+cancel: скасуй
+cancel: скасувати
+cancel: відміни
+cancel: відмінити
+cancel: забудь
+cancel: неважливо
+pause: пауза
+pause: зачекай
+pause: зачекайте
+pause: почекай
+pause: хвилинку
+pause: секунду
+pause: зажди
+pause: постав на паузу
+yes: так
+yes: ага
+yes: звісно
+yes: звичайно
+yes: дозволити
+yes: дозволь
+yes: схвалюю
+yes: підтверджую
+yes: підтвердити
+yes: давай
+yes: роби
+no: ні
+no: не треба
+no: не зараз
+no: відмовити
+no: заборони
+no: ні дякую
+no: не роби
+scroll_down: прокрути
+scroll_down: прокрутити
+scroll_down: прокрути вниз
+scroll_down: гортай вниз
+scroll_down: вниз
+scroll_down: прогорни вниз
+scroll_up: прокрути вгору
+scroll_up: гортай вгору
+scroll_up: вгору
+scroll_up: прогорни вгору
+volume_up: гучніше
+volume_up: зроби гучніше
+volume_up: збільш гучність
+volume_up: додай гучність
+volume_down: тихіше
+volume_down: зроби тихіше
+volume_down: зменш гучність
+volume_down: зменши гучність
+mute: без звуку
+mute: вимкни звук
+mute: увімкни звук
+play_pause: увімкни музику
+play_pause: грай музику
+play_pause: відтвори музику
+play_pause: постав музику на паузу
+play_pause: продовж музику

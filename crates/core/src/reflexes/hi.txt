@@ -1,0 +1,53 @@
+# Reflex phrases for Hindi, one `kind: phrase` per line. A phrase is the whole utterance, already normalized
+# (lowercase, letters and digits only; see commands::normalize). English is always active as well.
+# Written without a native-speaker review: corrections are welcome. Add only phrases that are unmistakable on their own:
+# a partial transcript that equals a phrase halts the task, so a word that starts ordinary sentences does not belong here.
+stop: रुको
+stop: रुकिए
+stop: बंद करो
+stop: बस करो
+stop: रोको
+cancel: रदद करो
+cancel: कैंसिल
+cancel: कैंसिल करो
+cancel: छोडो
+cancel: जाने दो
+pause: पॉज
+pause: ठहरो
+pause: एक मिनट
+pause: एक सेकंड
+pause: थोडा रुको
+yes: हाँ
+yes: हां
+yes: जी हाँ
+yes: अनुमति दो
+yes: मंजूर
+yes: पुषटि करो
+yes: कर दो
+no: नहीं
+no: ना
+no: नहीं धनयवाद
+no: असवीकार
+no: अभी नहीं
+no: मत करो
+scroll_down: नीचे सकरॉल करो
+scroll_down: नीचे जाओ
+scroll_down: सकरॉल करो
+scroll_down: नीचे सकरॉल
+scroll_up: ऊपर सकरॉल करो
+scroll_up: ऊपर जाओ
+scroll_up: ऊपर सकरॉल
+volume_up: आवाज बढाओ
+volume_up: वॉलयूम बढाओ
+volume_up: आवाज तेज करो
+volume_up: तेज करो
+volume_down: आवाज कम करो
+volume_down: वॉलयूम कम करो
+volume_down: आवाज धीमी करो
+volume_down: धीमा करो
+mute: मयूट
+mute: मयूट करो
+mute: अनमयूट
+play_pause: संगीत चलाओ
+play_pause: गाना चलाओ
+play_pause: मयूजिक चलाओ

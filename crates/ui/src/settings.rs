@@ -41,6 +41,12 @@ mod ffi {
         #[cxx_name = "listModels"]
         fn list_models(self: Pin<&mut Preferences>, request: QString);
 
+        /// What each language has locally and what is installed, asked of `highdive setup voice languages`;
+        /// answered by `voiceLanguagesListed`.
+        #[qinvokable]
+        #[cxx_name = "listVoiceLanguages"]
+        fn list_voice_languages(self: Pin<&mut Preferences>, request: QString);
+
         #[qinvokable]
         #[cxx_name = "isGnomeWayland"]
         fn is_gnome_wayland(self: &Preferences) -> bool;
@@ -61,6 +67,16 @@ mod ffi {
             self: Pin<&mut Preferences>,
             request: QString,
             ids: QString,
+            problem: QString,
+        );
+
+        /// The report as JSON (see `setup voice languages --json`), or why there is none.
+        #[qsignal]
+        #[cxx_name = "voiceLanguagesListed"]
+        fn voice_languages_listed(
+            self: Pin<&mut Preferences>,
+            request: QString,
+            report: QString,
             problem: QString,
         );
 
@@ -179,6 +195,39 @@ impl ffi::Preferences {
                         .to_owned()
                 });
             let _ = gui.queue(move |prefs| prefs.gnome_bridge_checked(report.as_str().into()));
+        });
+    }
+
+    /// Model files and what is installed are known to `highdive`, which owns the voice crate.
+    fn list_voice_languages(self: std::pin::Pin<&mut Self>, request: ffi::QString) {
+        let gui = self.qt_thread();
+        let request = request.to_string();
+        std::thread::spawn(move || {
+            let run = std::env::current_exe()
+                .map(|exe| exe.with_file_name("highdive"))
+                .and_then(|exe| {
+                    std::process::Command::new(exe)
+                        .args(["setup", "voice", "languages", "--json"])
+                        .output()
+                });
+            let (report, problem) = match run {
+                Ok(out) if out.status.success() => (
+                    String::from_utf8_lossy(&out.stdout).into_owned(),
+                    String::new(),
+                ),
+                Ok(out) => (
+                    String::new(),
+                    String::from_utf8_lossy(&out.stderr).trim().to_owned(),
+                ),
+                Err(e) => (String::new(), e.to_string()),
+            };
+            let _ = gui.queue(move |prefs| {
+                prefs.voice_languages_listed(
+                    request.as_str().into(),
+                    report.as_str().into(),
+                    problem.as_str().into(),
+                )
+            });
         });
     }
 

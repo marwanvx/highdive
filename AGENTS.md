@@ -1,6 +1,6 @@
 # Contributing to Highdive
 
-Highdive is a Linux-first desktop assistant. Speech recognition and a small set of reflexes run locally. Other requests go to a consented, configured engine; the engine proposes tools, and Highdive authorizes and executes them. The product language is English. Never translate, restrict, or ASCII-fold user content just because the interface is English.
+Highdive is a Linux-first desktop assistant. Speech recognition and a small set of reflexes run locally. Other requests go to a consented, configured engine; the engine proposes tools, and Highdive authorizes and executes them. The interface is English; speech recognition, OCR, reflexes and replies follow the `voice_language` setting ([voice languages](docs/COMPATIBILITY.md#voice-languages)). Never translate, restrict, or ASCII-fold user content just because the interface is English.
 
 Start with the [task workflow](docs/WORKFLOW.md) for the current user path, [compatibility](docs/COMPATIBILITY.md) for tested environments, and the [roadmap](openspec/ROADMAP.md) for work still required. An OpenSpec proposal describes a target, not proof that a feature ships.
 

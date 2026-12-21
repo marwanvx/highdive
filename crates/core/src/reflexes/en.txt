@@ -1,0 +1,64 @@
+# Reflex phrases for English, one `kind: phrase` per line. A phrase is the whole utterance, already normalized
+# (lowercase, letters and digits only; see commands::normalize). English is always active as well.
+stop: stop
+stop: stop it
+stop: stop that
+stop: stop now
+stop: stop please
+stop: please stop
+stop: halt
+stop: enough
+stop: that is enough
+cancel: cancel
+cancel: cancel that
+cancel: cancel it
+cancel: never mind
+cancel: nevermind
+cancel: forget it
+pause: pause
+pause: pause it
+pause: wait
+pause: hold on
+pause: wait a second
+pause: wait a minute
+yes: yes
+yes: yeah
+yes: yep
+yes: yes please
+yes: allow
+yes: allow it
+yes: approve
+yes: confirm
+yes: go ahead
+yes: do it
+no: no
+no: nope
+no: no thanks
+no: deny
+no: dont
+no: do not
+no: not now
+scroll_down: scroll
+scroll_down: scroll down
+scroll_down: go down
+scroll_up: scroll up
+scroll_up: go up
+volume_up: volume up
+volume_up: turn the volume up
+volume_up: turn it up
+volume_up: louder
+volume_up: raise the volume
+volume_down: volume down
+volume_down: turn the volume down
+volume_down: turn it down
+volume_down: quieter
+volume_down: lower the volume
+mute: mute
+mute: unmute
+mute: mute the sound
+play_pause: play
+play_pause: play music
+play_pause: play the music
+play_pause: pause music
+play_pause: pause the music
+play_pause: resume the music

@@ -1,0 +1,20 @@
+# code<TAB>English name<TAB>native name<TAB>Tesseract id<TAB>Moonshine streaming model published (y/n)
+# Moonshine column: docs/models/available-models.md of github.com/moonshine-ai/moonshine. Kept equal to the
+# pinned manifest in crates/voice by crates/cli/tests/languages.rs.
+en	English	English	eng	y
+ar	Arabic	العربية	ara	y
+de	German	Deutsch	deu	y
+es	Spanish	Español	spa	y
+fr	French	Français	fra	n
+hi	Hindi	हिन्दी	hin	n
+it	Italian	Italiano	ita	n
+ja	Japanese	日本語	jpn	y
+ko	Korean	한국어	kor	n
+nl	Dutch	Nederlands	nld	n
+pt	Portuguese	Português	por	n
+ru	Russian	Русский	rus	n
+tl	Tagalog	Tagalog	fil	y
+tr	Turkish	Türkçe	tur	n
+uk	Ukrainian	Українська	ukr	n
+vi	Vietnamese	Tiếng Việt	vie	y
+zh	Chinese	中文	chi_sim	y

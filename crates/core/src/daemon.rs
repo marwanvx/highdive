@@ -27,7 +27,8 @@ pub fn run(worker: impl FnOnce(Jobs) + Send + 'static) -> io::Result<()> {
     start(&runtime_dir()?, worker, None, None)
 }
 
-pub type Speak = fn(&str, &dyn Fn() -> bool, &dyn Fn());
+/// Say a reply in the language in effect (a catalog code): text, language, cancelled, started.
+pub type Speak = fn(&str, &str, &dyn Fn() -> bool, &dyn Fn());
 
 pub fn run_with_speech(worker: impl FnOnce(Jobs) + Send + 'static, speak: Speak) -> io::Result<()> {
     start(&runtime_dir()?, worker, Some(speak), None)

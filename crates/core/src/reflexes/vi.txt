@@ -1,0 +1,59 @@
+# Reflex phrases for Vietnamese, one `kind: phrase` per line. A phrase is the whole utterance, already normalized
+# (lowercase, letters and digits only; see commands::normalize). English is always active as well.
+# Written without a native-speaker review: corrections are welcome. Add only phrases that are unmistakable on their own:
+# a partial transcript that equals a phrase halts the task, so a word that starts ordinary sentences does not belong here.
+stop: dừng
+stop: dừng lại
+stop: ngừng
+stop: dừng lại đi
+stop: đủ rồi
+cancel: hủy
+cancel: hủy bỏ
+cancel: huỷ
+cancel: bỏ qua
+cancel: thôi không cần
+cancel: quên đi
+pause: tạm dừng
+pause: chờ
+pause: đợi
+pause: đợi chút
+pause: chờ một chút
+pause: đợi một chút
+yes: có
+yes: vâng
+yes: đúng
+yes: ừ
+yes: đồng ý
+yes: cho phép
+yes: xác nhận
+yes: làm đi
+no: không
+no: không phải
+no: từ chối
+no: không cho phép
+no: chưa
+no: không làm
+no: lúc khác
+scroll_down: cuộn xuống
+scroll_down: kéo xuống
+scroll_down: lăn xuống
+scroll_down: xuống
+scroll_up: cuộn lên
+scroll_up: kéo lên
+scroll_up: lên
+volume_up: tăng âm lượng
+volume_up: to lên
+volume_up: tăng volume
+volume_up: bật to lên
+volume_up: mở to lên
+volume_down: giảm âm lượng
+volume_down: nhỏ xuống
+volume_down: giảm volume
+volume_down: nhỏ lại
+mute: tắt tiếng
+mute: im lặng
+mute: bật tiếng
+play_pause: phát nhạc
+play_pause: mở nhạc
+play_pause: tạm dừng nhạc
+play_pause: tiếp tục phát nhạc

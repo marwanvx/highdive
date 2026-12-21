@@ -2,7 +2,7 @@
 //! device, and go straight to the daemon's supervisor: never to an engine, and not only after the
 //! final, because a partial that already reads "stop" is a few hundred milliseconds earlier.
 use highdive_core::{
-    commands::{Reflex, answer, reflex},
+    commands::{Phrases, Reflex},
     task::Ended,
 };
 use std::{sync::Arc, time::Instant};
@@ -32,6 +32,8 @@ pub struct Router<D> {
     /// Whether a key is held while the user talks. Hands-free hears whatever the microphone catches,
     /// so there a spoken yes never allows anything: the Allow button or the talk key does.
     push_to_talk: bool,
+    /// English and the voice language's own reflex phrases.
+    phrases: Arc<Phrases>,
 }
 
 impl<D> Clone for Router<D> {
@@ -39,21 +41,28 @@ impl<D> Clone for Router<D> {
         Self {
             daemon: self.daemon.clone(),
             push_to_talk: self.push_to_talk,
+            phrases: self.phrases.clone(),
         }
     }
 }
 
 impl<D: Daemon> Router<D> {
+    #[cfg(test)]
     pub fn new(daemon: D, push_to_talk: bool) -> Self {
+        Self::with_phrases(daemon, push_to_talk, Phrases::english())
+    }
+
+    pub fn with_phrases(daemon: D, push_to_talk: bool, phrases: Phrases) -> Self {
         Self {
             daemon: Arc::new(daemon),
             push_to_talk,
+            phrases: Arc::new(phrases),
         }
     }
 
     /// Text of an utterance that is still going. Only a stop reflex acts on it.
     pub fn partial(&self, text: &str, speech_end: Instant) {
-        if let Some(r) = reflex(text).filter(|r| r.is_halt()) {
+        if let Some(r) = self.phrases.reflex(text).filter(|r| r.is_halt()) {
             self.daemon.halt(r == Reflex::Pause);
             eprintln!(
                 "{r:?} from a partial, {:.0?} after the end of speech",
@@ -74,12 +83,14 @@ impl<D: Daemon> Router<D> {
         context: highdive_core::InputContext,
         finished: impl FnOnce(&Ended) + Send + 'static,
     ) -> Routed {
-        match reflex(text) {
+        match self.phrases.reflex(text) {
             Some(r) if r.is_halt() => {
                 self.daemon.halt(r == Reflex::Pause);
                 Routed::Halted
             }
-            None if !self.push_to_talk && answer(text) == Some(true) => Routed::Nothing,
+            None if !self.push_to_talk && self.phrases.answer(text) == Some(true) => {
+                Routed::Nothing
+            }
             Some(r) => Routed::Reflex(r),
             None if text.trim().is_empty() => Routed::Nothing,
             None => {

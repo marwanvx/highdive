@@ -1,7 +1,6 @@
 use crate::Result;
 use libloading::Library;
 use std::{
-    env,
     ffi::{CStr, CString, c_char, c_void},
     path::PathBuf,
     ptr,
@@ -71,45 +70,60 @@ pub(crate) struct Stream<'a> {
     stopped: bool,
 }
 
-fn english_model(name: &str) -> Result<u32> {
-    match name {
+fn architecture(size: &str) -> Result<u32> {
+    match size {
         "medium" => Ok(MEDIUM_STREAMING),
         "tiny" => Ok(TINY_STREAMING),
         "small" => Ok(SMALL_STREAMING),
-        _ => Err("English model must be tiny, small or medium".into()),
+        _ => Err("model must be tiny, small or medium".into()),
     }
 }
 
 #[test]
 fn selects_streaming_architecture() {
-    assert_eq!(english_model("tiny").unwrap(), 3);
-    assert_eq!(english_model("small").unwrap(), 4);
-    assert_eq!(english_model("medium").unwrap(), 5);
+    assert_eq!(architecture("tiny").unwrap(), 3);
+    assert_eq!(architecture("small").unwrap(), 4);
+    assert_eq!(architecture("medium").unwrap(), 5);
 }
 
 #[test]
 fn rejects_unknown_model() {
-    assert!(english_model("other").is_err());
+    assert!(architecture("other").is_err());
 }
 
-pub(crate) fn paths(name: &str) -> Result<(PathBuf, PathBuf, u32)> {
-    let home = PathBuf::from(env::var_os("HOME").ok_or("missing HOME")?);
-    let lib = env::var_os("HIGHDIVE_MOONSHINE_LIB")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            home.join(".local/share/highdive/moonshine/moonshine_voice/libmoonshine.so")
-        });
-    let models = crate::models::root()?;
-    let arch = english_model(name)?;
-    let model = models.join(format!("{name}-streaming-en/quantized_26_11_02"));
-    Ok((lib, model, arch))
+/// Scripts whose tokens run far faster per second than Latin ones: Moonshine's repeat guard needs
+/// a higher ceiling or it cuts valid speech off (its documentation sets 13 for them).
+fn dense_tokens(language: &str) -> bool {
+    matches!(language, "ar" | "ja" | "zh" | "ko" | "hi" | "ru" | "uk")
+}
+
+#[test]
+fn only_non_latin_scripts_get_the_higher_token_rate() {
+    for l in ["ar", "ja", "zh"] {
+        assert!(dense_tokens(l), "{l}");
+    }
+    for l in ["en", "es", "de", "vi", "tl"] {
+        assert!(!dense_tokens(l), "{l}");
+    }
+}
+
+pub(crate) fn paths(size: &str, language: &str) -> Result<(PathBuf, PathBuf, u32)> {
+    Ok((
+        crate::library::path()?,
+        crate::models::moonshine_dir(size, language)?,
+        architecture(size)?,
+    ))
 }
 
 impl Moonshine {
-    pub fn load(name: &str) -> Result<Self> {
-        let (lib, model, arch) = paths(name)?;
-        if !crate::models::moonshine_ready(&model, name)? {
-            return Err(format!("missing or incomplete model {}", model.display()).into());
+    pub fn load(size: &str, language: &str) -> Result<Self> {
+        let (lib, model, arch) = paths(size, language)?;
+        if !crate::models::moonshine_ready(&model, size, language)? {
+            return Err(format!(
+                "missing or incomplete model {}; run: highdive setup voice download {size} {language}",
+                model.display()
+            )
+            .into());
         }
         let path = CString::new(model.to_str().ok_or("invalid model path")?)?;
         // Resolve all symbols before allocating handles. Api owns the library
@@ -140,11 +154,16 @@ impl Moonshine {
             };
             // The default half-second VAD and update windows outlast our pause.
             // Keep streaming the encoder but decode text only for completed lines.
-            let terms = crate::keyterms::collect()?;
+            let terms = crate::keyterms::collect(language)?;
+            let tokens = if dense_tokens(language) {
+                c"13.0"
+            } else {
+                c"6.5"
+            };
             let opts = [
                 [c"keyterms".as_ptr(), terms.as_ptr()],
                 [c"keyterm_boost".as_ptr(), c"2.0".as_ptr()],
-                [c"max_tokens_per_second".as_ptr(), c"6.5".as_ptr()],
+                [c"max_tokens_per_second".as_ptr(), tokens.as_ptr()],
                 [c"vad_window_duration".as_ptr(), c"0.10".as_ptr()],
                 [c"transcription_interval".as_ptr(), c"0.12".as_ptr()],
                 [c"decode_incomplete_lines".as_ptr(), c"false".as_ptr()],

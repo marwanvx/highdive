@@ -898,6 +898,7 @@ version = "0.1.0"
 dependencies = [
  "cpal",
  "earshot",
+ "flate2",
  "futures-util",
  "hound",
  "libloading 0.9.1",

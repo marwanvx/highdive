@@ -22,7 +22,7 @@ Window {
     property var config: ({
         engine: "codex", speed: "faster", codex_consent: false, provider_consent: false,
         model: "", base_url: "", codex_path: "", pointer_speed: "fast",
-        voice_activation: "hands-free", voice_model: "", deepgram_consent: false,
+        voice_activation: "hands-free", voice_model: "", voice_language: "", deepgram_consent: false,
         talk_hotkey: "Super+Alt+Space", type_hotkey: "Ctrl+Alt+Return",
         stop_hotkey: "Ctrl+Alt+Esc", teach_me: false, approvals: "dangerous",
         spoken_replies: true, double_escape_ms: 600, diagnostics: false,

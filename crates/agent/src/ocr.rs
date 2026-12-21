@@ -1,7 +1,8 @@
 //! Single-line OCR. Only a bounded, in-memory crop crosses the process boundary.
 use crate::{image::Image, tools::Region};
 use highdive_desktop::{capture::filter::Rect, coords};
-use std::{path::Path, process::Stdio, time::Duration};
+use highdive_voice::models::Ocr;
+use std::{process::Stdio, time::Duration};
 use tokio::{io::AsyncWriteExt, process::Command, time::timeout};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -55,19 +56,29 @@ pub(crate) async fn read(field: Image) -> Option<String> {
     {
         return None;
     }
-    let dir = tokio::task::spawn_blocking(highdive_voice::models::installed_ocr)
-        .await
-        .ok()??;
-    timeout(Duration::from_secs(3), recognize(field, &dir))
+    // The user's language beside English: pinned data first, Tesseract's own as a fallback.
+    let plan = tokio::task::spawn_blocking(|| {
+        let id = highdive_core::voice_settings()
+            .ok()
+            .and_then(|s| highdive_core::language::find(&s.language().code))
+            .map_or("eng", |l| l.tesseract);
+        highdive_voice::models::ocr_plan(id)
+    })
+    .await
+    .ok()??;
+    timeout(Duration::from_secs(3), recognize(field, plan))
         .await
         .ok()?
 }
 
-async fn recognize(field: Image, dir: &Path) -> Option<String> {
-    let mut child = Command::new("tesseract")
-        .args(["stdin", "stdout", "--tessdata-dir"])
-        .arg(dir)
-        .args(["-l", highdive_voice::models::OCR_LANGUAGE, "--psm", "6"])
+async fn recognize(field: Image, plan: Ocr) -> Option<String> {
+    let mut command = Command::new("tesseract");
+    command.args(["stdin", "stdout"]);
+    if let Some(dir) = &plan.dir {
+        command.arg("--tessdata-dir").arg(dir);
+    }
+    let mut child = command
+        .args(["-l", &plan.languages, "--psm", "6"])
         .env("OMP_THREAD_LIMIT", "1")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

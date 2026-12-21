@@ -9,21 +9,41 @@ use std::{
 pub(super) struct Whisper {
     cli: PathBuf,
     model: PathBuf,
+    /// Whisper's language code, which is the catalog's.
+    language: String,
 }
 
 impl Whisper {
-    pub fn load() -> Result<Self> {
+    pub fn load(language: &str) -> Result<Self> {
         let path = |key: &str| -> Result<PathBuf> {
             env::var_os(key)
                 .map(PathBuf::from)
                 .filter(|p| p.is_absolute() && p.is_file())
                 .ok_or_else(|| format!("set {key} to an absolute file path").into())
         };
+        let model = path("HIGHDIVE_WHISPER_MODEL")?;
+        multilingual(&model, language)?;
         Ok(Self {
             cli: path("HIGHDIVE_WHISPER_CLI")?,
-            model: path("HIGHDIVE_WHISPER_MODEL")?,
+            model,
+            language: language.to_owned(),
         })
     }
+}
+
+/// whisper.cpp names its English-only models "ggml-base.en.bin" and cannot decode anything else.
+fn multilingual(model: &std::path::Path, language: &str) -> Result<()> {
+    if language != "en"
+        && model
+            .file_name()
+            .is_some_and(|n| n.to_string_lossy().contains(".en."))
+    {
+        return Err(format!(
+            "HIGHDIVE_WHISPER_MODEL is an English-only Whisper model; use a multilingual one (without .en in its name) for '{language}'"
+        )
+        .into());
+    }
+    Ok(())
 }
 
 struct Recording<'a> {
@@ -71,9 +91,9 @@ impl Utterance for Recording<'_> {
         let mut child = Command::new(&self.engine.cli)
             .arg("-m")
             .arg(&self.engine.model)
+            .args(["-l", &self.engine.language])
             .args([
-                "-l", "en", "-t", "1", "-bs", "1", "-bo", "1", "-np", "-nt", "-otxt", "-of", "-",
-                "-f", "-",
+                "-t", "1", "-bs", "1", "-bo", "1", "-np", "-nt", "-otxt", "-of", "-", "-f", "-",
             ])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -95,7 +115,7 @@ impl Utterance for Recording<'_> {
 
 #[cfg(all(test, unix))]
 #[test]
-fn whisper_receives_an_english_request_and_preserves_unicode_in_the_transcript() {
+fn whisper_receives_the_chosen_language_and_preserves_unicode_in_the_transcript() {
     use std::{fs, os::unix::fs::PermissionsExt};
 
     let dir = tempfile::tempdir().unwrap();
@@ -104,7 +124,7 @@ fn whisper_receives_an_english_request_and_preserves_unicode_in_the_transcript()
         &cli,
         r#"#!/bin/sh
 while [ "$#" -gt 0 ] && [ "$1" != -l ]; do shift; done
-[ "$1" = -l ] && [ "$2" = en ] || exit 1
+[ "$1" = -l ] && [ "$2" = es ] || exit 1
 [ "$(head -c 4)" = RIFF ] || exit 1
 cat >/dev/null
 printf '%s\n' 'Open Café Studio'
@@ -115,8 +135,24 @@ printf '%s\n' 'Open Café Studio'
     let mut whisper = Whisper {
         cli,
         model: dir.path().join("test-model"),
+        language: "es".into(),
     };
     let mut stream = whisper.begin().unwrap();
     stream.feed(&[0.0; 256]).unwrap();
     assert_eq!(stream.finish().unwrap(), "Open Café Studio");
+}
+
+#[test]
+fn an_english_only_model_is_refused_for_another_language_before_any_audio_is_decoded() {
+    use std::path::Path;
+    assert!(multilingual(Path::new("/m/ggml-base.en.bin"), "en").is_ok());
+    let err = multilingual(Path::new("/m/ggml-base.en.bin"), "es")
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("English-only") && err.contains("'es'"),
+        "{err}"
+    );
+    assert!(multilingual(Path::new("/m/ggml-base.bin"), "es").is_ok());
+    assert!(multilingual(Path::new("/m/ggml-large-v3.bin"), "ar").is_ok());
 }

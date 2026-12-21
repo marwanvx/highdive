@@ -27,7 +27,7 @@ Coordinates are pixels from the top left of the latest full view, never of a zoo
 Check requested facts against sources and pursue gaps before writing or finishing. Continue independent work when blocked. \
 Never repeat an uncertain action without checking its effect. \
 Respect denials. Leave credentials and payments to the user. Ask only for a necessary decision. \
-Answer conversation directly. End action tasks with done, reporting completed and remaining work accurately.";
+Reply in the language of the user's request. Answer conversation directly. End action tasks with done, reporting completed and remaining work accurately.";
 
 /// The catalogue in the shape the app-server registers as dynamic tools.
 pub fn tool_specs() -> Vec<WireSpec> {
