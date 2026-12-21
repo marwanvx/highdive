@@ -1,0 +1,45 @@
+# Multi-app task suite
+
+`highdive bench --apps` measures whether the agent can operate ordinary desktop apps. It has 22 tasks: a text editor, a file manager, a calculator, a browser, Settings and an office suite. Each task is a plain request ("rename old-name.txt to report-2026.txt") and a check of the real outcome: a file with the right text, a file moved or gone, a setting, or the answer the agent reported. The check never looks at which tools were used, so any engine, and any way of working, is scored the same. It is the measure behind the [general agent](../openspec/changes/general-agent/proposal.md) direction: a change is judged by the pass rate, not by one app.
+
+## Run it
+
+Build first (`cargo build --locked -p highdive-cli`; on the owner's machine run cargo under `taskset -c 0-2,4-6`), then from the checkout:
+
+```sh
+target/debug/highdive bench --apps --engine fake --strict      # proves the harness; no app, no model
+target/debug/highdive bench --apps --engine codex              # the full suite on the signed-in Codex CLI
+target/debug/highdive bench --apps --engine codex --only calc  # a few tasks (substring of the id)
+target/debug/highdive bench --apps --list
+```
+
+Output is one line per task (PASS, FAIL or SKIP with a short reason), then the total pass rate, the skipped count and the wall time. The same data is written as JSON to `target/bench-apps.json` (`--json <file>` changes the path; `target/` is not committed). The pass rate counts tasks that ran. A task is skipped, not failed, when the program it needs is not installed (the table says which). `HIGHDIVE_BENCH_TRACE=1` prints every tool call and result; set to an existing folder it also saves each screenshot there.
+
+**A real run costs ChatGPT plan quota**: every task is a full Codex conversation with screenshots, and the real engine runs up to 5 minutes per task. Try `--only` on one or two tasks first. The fake engine costs nothing and is what CI runs (`--engine fake --strict`).
+
+## What a session is
+
+Every task runs alone, in a fresh session that `bench --apps` makes and removes:
+
+- its own Xvfb display (`xvfb-run -a` picks a free number, so worktrees never share one), 1280x720, and its own D-Bus session;
+- a temporary HOME with fresh XDG config, data, cache, state and runtime folders, and the task's fixture files (Documents, Downloads, Desktop, ...);
+- GSettings in a key file inside that HOME, so a Settings task changes nothing on the user's desktop and the check reads the same file the app wrote;
+- no Wayland display, session manager, keyring or ssh agent of the user, and the default XDG data directories only;
+- a bare window manager inside the harness (`crates/agent/src/suite/wm.rs`), because Xvfb has none and the X11 backend lists, focuses and raises windows through EWMH;
+- GTK portals off (`GTK_USE_PORTAL=0`), so a GTK app opens its own file dialog in-process. A GNOME desktop with a portal opens the dialog in another process; that path needs a real session and is not measured here;
+- after the task, every process that still carries the session's marker is killed.
+
+The real engine is Codex through the user's own signed-in CLI. The session config sets `engine = "codex"` and `codex_consent = true` in the temporary HOME only (the flag `--engine codex` is the consent), and passes `CODEX_HOME` so Codex finds its login. Nothing else of the user's is shared.
+
+## Limits to know before reading a number
+
+- GTK4 and libadwaita apps (text editor, file manager, calculator, Settings) create 32-bit ARGB windows on X11, and the X11 capture filter refuses them (`x11_opacity`). With the Codex engine those tasks fail at the first screenshot until the capture path accepts such windows when no compositor runs, or the suite runs on another backend. The first real runs on this machine ended there. Chrome windows are 24-bit and capture fine.
+- Tasks that ask for an answer (calculator, page title, largest file) can be answered without the app. The numbers are chosen to be hard to guess, but a correct answer is evidence of the answer, not of the app's use.
+- LibreOffice is not installed on the owner's workstation, so the two office tasks are skipped there. Firefox on Ubuntu is a snap and will not start in a private HOME.
+- Chrome starts from a profile that has finished its first run; the terms dialog is not part of the measure.
+- An approval request is refused, as in the 30-task suite. Tasks avoid deletion and other actions that ask.
+- The fake engine writes the expected outcome directly. It proves the session, the fixtures, the checks and the scoring, not any app.
+
+## Add a task
+
+Add an `AppTask` to `APP_TASKS` in `crates/agent/src/suite/apps.rs`: the files the session starts with, the request, and the `Want`s that must hold afterwards. A unit test requires that doing nothing fails every task and that the reference solution passes it. Do not name an app's menus, buttons or dialogs in the request, and do not add code for one app: the request is what a person would say.

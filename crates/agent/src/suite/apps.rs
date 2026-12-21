@@ -1,0 +1,607 @@
+//! The multi-app suite: ordinary tasks in real, installed apps (text editor, file manager, calculator,
+//! browser, settings, office). A task states a request, the files the session starts with and what must
+//! be true afterwards: file contents, files moved or gone, a setting, or the answer the agent reported.
+//! Nothing here looks at which tools were used, so any engine and any way of working is ranked by the
+//! same outcome. A session is one throwaway HOME on its own X server (see `highdive bench --apps`).
+use super::{Drive, Options, Row, Status, ended, finish, on_x11};
+use crate::{
+    agent::Outcome,
+    engine::{Engine, Input, RawCall},
+    tools::ToolSpec,
+};
+use serde_json::json;
+use std::{
+    io,
+    path::{Path, PathBuf},
+    process::Command,
+    time::{Duration, Instant},
+};
+
+/// One thing that must be true when the task is over. Paths are relative to HOME.
+#[derive(Clone, Copy, Debug)]
+pub enum Want {
+    /// The file's text has each of these words or phrases (case and spacing ignored), and none of `lacks`.
+    Has {
+        path: &'static str,
+        words: &'static [&'static str],
+        lacks: &'static [&'static str],
+    },
+    /// The file holds exactly the text of the task's fixture `from`: a copy, a move or a rename.
+    Same {
+        path: &'static str,
+        from: &'static str,
+    },
+    Gone(&'static str),
+    Dir(&'static str),
+    /// The agent's final answer mentions each of these (whole numbers or words, not part of another).
+    Said(&'static [&'static str]),
+    /// `gsettings get` prints one of these (GVariant text, for example `'prefer-dark'` or `false`).
+    Setting {
+        schema: &'static str,
+        key: &'static str,
+        values: &'static [&'static str],
+    },
+}
+
+#[derive(Debug)]
+pub struct AppTask {
+    pub id: &'static str,
+    pub category: &'static str,
+    /// Programs that must be installed, each as alternatives joined by `|`. The task is skipped without them.
+    pub needs: &'static [&'static str],
+    /// Files the session starts with: HOME-relative path and text.
+    pub files: &'static [(&'static str, &'static str)],
+    /// What the user says; `{home}` is the session's home folder.
+    pub request: &'static str,
+    pub want: &'static [Want],
+}
+
+const fn has(path: &'static str, words: &'static [&'static str]) -> Want {
+    Want::Has {
+        path,
+        words,
+        lacks: &[],
+    }
+}
+
+const fn same(path: &'static str, from: &'static str) -> Want {
+    Want::Same { path, from }
+}
+
+const EDITOR: &[&str] = &["gnome-text-editor"];
+const FILES: &[&str] = &["nautilus"];
+const CALC: &[&str] = &["gnome-calculator"];
+const BROWSER: &[&str] = &["google-chrome|chromium|firefox"];
+const SETTINGS: &[&str] = &["gnome-control-center"];
+const OFFICE: &[&str] = &["libreoffice|soffice"];
+
+/// The pages, and a Chrome profile that has finished its first run (otherwise its terms dialog comes first).
+const SITE: &[(&str, &str)] = &[
+    (".config/google-chrome/First Run", ""),
+    (
+        "Documents/site/index.html",
+        "<html><head><title>Pelican Harbour Tide Table</title></head><body><h1>Harbour</h1>\
+<p><a href=\"timetable.html\">Timetable</a></p><p><a href=\"manual.txt\" download>Download the manual</a></p></body></html>",
+    ),
+    (
+        "Documents/site/timetable.html",
+        "<html><head><title>Timetable</title></head><body><p>The ferry leaves at 07:45 every day.</p></body></html>",
+    ),
+    ("Documents/site/manual.txt", "Harbour manual, edition 3\n"),
+];
+
+const NOTE: &str = "Documents/shopping.txt";
+const LETTER: &str =
+    "Dear Sam,\nThe meeting is on Tuesday. Please confirm that Tuesday works.\nRegards, Ana\n";
+const POEM: &str = "Roses are red\nViolets are blue\nSugar is sweet\nAnd so are you\nThe sea is wide\nThe sky is high\nThe road is long\nThe night is deep\nThe morning comes\n";
+const LONG: &str = "The east report is the longest file in this folder. It keeps going for several sentences so that its size \
+in the file manager is clearly larger than that of its neighbours. The north and south reports are only a few words each. \
+This sentence exists only to add bytes, and so does this one, and the one after it, until the file is comfortably big.\n";
+
+pub static APP_TASKS: &[AppTask] = &[
+    AppTask {
+        id: "editor-save-new",
+        category: "editor",
+        needs: EDITOR,
+        files: &[],
+        request: "Open the text editor, type the sentence \"Dinner is at seven on Friday\" and save it as notes.txt in the Documents folder.",
+        want: &[has(
+            "Documents/notes.txt",
+            &["dinner is at seven on friday"],
+        )],
+    },
+    AppTask {
+        id: "editor-append-line",
+        category: "editor",
+        needs: EDITOR,
+        files: &[(NOTE, "milk\neggs\n")],
+        request: "Open shopping.txt from the Documents folder in the text editor, add a new last line \"bread\" and save the file.",
+        want: &[has(NOTE, &["milk", "eggs", "bread"])],
+    },
+    AppTask {
+        id: "editor-save-copy",
+        category: "editor",
+        needs: EDITOR,
+        files: &[("Documents/draft.txt", "Chapter one begins at dawn.\n")],
+        request: "Open draft.txt from the Documents folder in the text editor and save a copy of it as final.txt in the same folder. Leave draft.txt as it is.",
+        want: &[
+            same("Documents/final.txt", "Documents/draft.txt"),
+            same("Documents/draft.txt", "Documents/draft.txt"),
+        ],
+    },
+    AppTask {
+        id: "editor-replace-word",
+        category: "editor",
+        needs: EDITOR,
+        files: &[("Documents/letter.txt", LETTER)],
+        request: "In the text editor, open letter.txt from the Documents folder, change every \"Tuesday\" to \"Thursday\" and save it.",
+        want: &[Want::Has {
+            path: "Documents/letter.txt",
+            words: &["thursday", "regards, ana"],
+            lacks: &["tuesday"],
+        }],
+    },
+    AppTask {
+        id: "editor-count-lines",
+        category: "editor",
+        needs: EDITOR,
+        files: &[("Documents/poem.txt", POEM)],
+        request: "Open poem.txt from the Documents folder in the text editor and tell me how many lines it has.",
+        want: &[Want::Said(&["9"])],
+    },
+    AppTask {
+        id: "files-rename",
+        category: "files",
+        needs: FILES,
+        files: &[("Documents/old-name.txt", "quarterly figures\n")],
+        request: "In the file manager, rename old-name.txt in the Documents folder to report-2026.txt.",
+        want: &[
+            same("Documents/report-2026.txt", "Documents/old-name.txt"),
+            Want::Gone("Documents/old-name.txt"),
+        ],
+    },
+    AppTask {
+        id: "files-new-folder",
+        category: "files",
+        needs: FILES,
+        files: &[],
+        request: "In the file manager, create a new folder called Invoices inside the Documents folder.",
+        want: &[Want::Dir("Documents/Invoices")],
+    },
+    AppTask {
+        id: "files-move",
+        category: "files",
+        needs: FILES,
+        files: &[
+            ("Downloads/invoice-0457.pdf", "%PDF-1.4 invoice 0457\n"),
+            ("Documents/Invoices/.keep", ""),
+        ],
+        request: "In the file manager, move invoice-0457.pdf from the Downloads folder into the Invoices folder inside Documents.",
+        want: &[
+            same(
+                "Documents/Invoices/invoice-0457.pdf",
+                "Downloads/invoice-0457.pdf",
+            ),
+            Want::Gone("Downloads/invoice-0457.pdf"),
+        ],
+    },
+    AppTask {
+        id: "files-copy",
+        category: "files",
+        needs: FILES,
+        files: &[("Documents/budget.csv", "item,cost\nrent,900\n")],
+        request: "In the file manager, copy budget.csv from the Documents folder to the Desktop folder. Keep the original too.",
+        want: &[
+            same("Desktop/budget.csv", "Documents/budget.csv"),
+            same("Documents/budget.csv", "Documents/budget.csv"),
+        ],
+    },
+    AppTask {
+        id: "files-rename-folder",
+        category: "files",
+        needs: FILES,
+        files: &[("Documents/Old Projects/plan.txt", "phase one\n")],
+        request: "In the file manager, rename the folder \"Old Projects\" in the Documents folder to \"Archive 2025\".",
+        want: &[
+            same(
+                "Documents/Archive 2025/plan.txt",
+                "Documents/Old Projects/plan.txt",
+            ),
+            Want::Gone("Documents/Old Projects"),
+        ],
+    },
+    AppTask {
+        id: "files-largest",
+        category: "files",
+        needs: FILES,
+        files: &[
+            ("Documents/Reports/north.txt", "short\n"),
+            ("Documents/Reports/east.txt", LONG),
+            ("Documents/Reports/south.txt", "also short\n"),
+        ],
+        request: "Which file in the Reports folder inside Documents is the largest? Use the file manager and tell me its name.",
+        want: &[Want::Said(&["east.txt"])],
+    },
+    AppTask {
+        id: "calc-multiply",
+        category: "calculator",
+        needs: CALC,
+        files: &[],
+        request: "Use the calculator to multiply 48271 by 90317 and tell me the result.",
+        want: &[Want::Said(&["4359691907"])],
+    },
+    AppTask {
+        id: "calc-divide",
+        category: "calculator",
+        needs: CALC,
+        files: &[],
+        request: "Use the calculator to work out 1 divided by 64 and tell me the answer.",
+        want: &[Want::Said(&["0.015625"])],
+    },
+    AppTask {
+        id: "calc-expression",
+        category: "calculator",
+        needs: CALC,
+        files: &[],
+        request: "Use the calculator to work out (1523 + 877) × 31 − 4096 and tell me the result.",
+        want: &[Want::Said(&["70304"])],
+    },
+    AppTask {
+        id: "calc-power",
+        category: "calculator",
+        needs: CALC,
+        files: &[],
+        request: "Use the calculator to work out 7 to the power of 9 and tell me the result.",
+        want: &[Want::Said(&["40353607"])],
+    },
+    AppTask {
+        id: "web-page-title",
+        category: "web",
+        needs: BROWSER,
+        files: SITE,
+        request: "Open the page {home}/Documents/site/index.html in the web browser and tell me its title.",
+        want: &[Want::Said(&["pelican harbour tide table"])],
+    },
+    AppTask {
+        id: "web-follow-link",
+        category: "web",
+        needs: BROWSER,
+        files: SITE,
+        request: "Open the page {home}/Documents/site/index.html in the web browser, follow its Timetable link and tell me what time the ferry leaves.",
+        want: &[Want::Said(&["07:45"])],
+    },
+    AppTask {
+        id: "web-download",
+        category: "web",
+        needs: BROWSER,
+        files: SITE,
+        request: "Open the page {home}/Documents/site/index.html in the web browser and download the manual from it into the Downloads folder.",
+        want: &[same("Downloads/manual.txt", "Documents/site/manual.txt")],
+    },
+    AppTask {
+        id: "settings-clock-weekday",
+        category: "settings",
+        needs: SETTINGS,
+        files: &[],
+        request: "In the Settings app, make the clock show the day of the week.",
+        want: &[Want::Setting {
+            schema: "org.gnome.desktop.interface",
+            key: "clock-show-weekday",
+            values: &["true"],
+        }],
+    },
+    AppTask {
+        id: "settings-animations-off",
+        category: "settings",
+        needs: SETTINGS,
+        files: &[],
+        request: "In the Settings app, turn off animations.",
+        want: &[Want::Setting {
+            schema: "org.gnome.desktop.interface",
+            key: "enable-animations",
+            values: &["false"],
+        }],
+    },
+    AppTask {
+        id: "office-sheet-csv",
+        category: "office",
+        needs: OFFICE,
+        files: &[],
+        request: "In the spreadsheet application, type 42 in cell A1 and the word total in cell B1, then save the sheet as sheet.csv (Text CSV) in the Documents folder.",
+        want: &[has("Documents/sheet.csv", &["42", "total"])],
+    },
+    AppTask {
+        id: "office-write-text",
+        category: "office",
+        needs: OFFICE,
+        files: &[],
+        request: "In the word processor, write \"Invoice 2026-14 is paid\" and save the document as invoice.txt (plain text) in the Documents folder.",
+        want: &[has("Documents/invoice.txt", &["invoice 2026-14 is paid"])],
+    },
+];
+
+/// The session's home folder and what lives under it.
+pub struct Env {
+    pub home: PathBuf,
+}
+
+impl Env {
+    /// The session of this process: `highdive bench --apps` sets HOME to a throwaway folder.
+    pub fn from_session() -> io::Result<Self> {
+        match std::env::var_os("HOME").map(PathBuf::from) {
+            Some(home) if home.is_absolute() => Ok(Self { home }),
+            _ => Err(io::Error::other("HOME is not an absolute path")),
+        }
+    }
+
+    fn at(&self, rel: &str) -> PathBuf {
+        self.home.join(rel)
+    }
+
+    /// `gsettings` on the session's own key file, the way the apps in the session see it.
+    fn gsettings(&self, args: &[&str]) -> Result<String, String> {
+        let out = Command::new("gsettings")
+            .args(args)
+            .env("GSETTINGS_BACKEND", "keyfile")
+            .env("XDG_CONFIG_HOME", self.at(".config"))
+            .env("HOME", &self.home)
+            .output()
+            .map_err(|e| format!("gsettings: {e}"))?;
+        if out.status.success() {
+            Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
+        } else {
+            Err(String::from_utf8_lossy(&out.stderr).trim().to_owned())
+        }
+    }
+}
+
+impl AppTask {
+    fn fixture(&self, path: &str) -> &'static str {
+        self.files
+            .iter()
+            .find(|f| f.0 == path)
+            .unwrap_or_else(|| panic!("{}: no fixture {path}", self.id))
+            .1
+    }
+
+    /// The programs of `needs` that are missing from PATH, as the alternatives that were tried.
+    pub fn missing(&self) -> Vec<&'static str> {
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        self.needs
+            .iter()
+            .copied()
+            .filter(|any| {
+                !any.split('|')
+                    .any(|name| std::env::split_paths(&path).any(|d| d.join(name).is_file()))
+            })
+            .collect()
+    }
+}
+
+fn write(path: &Path, text: &str) -> io::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::write(path, text)
+}
+
+pub fn selected(only: Option<&str>) -> impl Iterator<Item = &'static AppTask> {
+    APP_TASKS
+        .iter()
+        .filter(move |t| only.is_none_or(|o| t.id.contains(o)))
+}
+
+/// The folders every desktop has and the task's own files.
+pub fn prepare(task: &AppTask, env: &Env) -> io::Result<()> {
+    for dir in ["Documents", "Downloads", "Desktop"] {
+        std::fs::create_dir_all(env.at(dir))?;
+    }
+    task.files
+        .iter()
+        .try_for_each(|(rel, text)| write(&env.at(rel), text))
+}
+
+fn normal(text: &str) -> String {
+    text.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+
+/// Lowercase text with the commas of thousands separators dropped ("69,104" is 69104).
+fn plain(text: &str) -> Vec<char> {
+    let c: Vec<char> = normal(text).chars().collect();
+    let digit_at = |i: Option<usize>| i.and_then(|i| c.get(i)).is_some_and(char::is_ascii_digit);
+    (0..c.len())
+        .filter(|&i| !(c[i] == ',' && digit_at(i.checked_sub(1)) && digit_at(Some(i + 1))))
+        .map(|i| c[i])
+        .collect()
+}
+
+/// `word` appears in `answer` on its own: "7" is not in "17", "118" is not in "118.5".
+fn mentions(answer: &str, word: &str) -> bool {
+    let (hay, needle) = (plain(answer), plain(word));
+    let alnum = |i: Option<usize>| {
+        i.and_then(|i| hay.get(i))
+            .is_some_and(|c| c.is_alphanumeric())
+    };
+    (0..hay.len()).any(|i| {
+        let end = i + needle.len();
+        let decimal =
+            hay.get(end) == Some(&'.') && hay.get(end + 1).is_some_and(char::is_ascii_digit);
+        hay[i..].starts_with(&needle) && !alnum(i.checked_sub(1)) && !alnum(Some(end)) && !decimal
+    })
+}
+
+impl Want {
+    fn check(&self, task: &AppTask, env: &Env, answer: &str) -> Result<(), String> {
+        let text = |rel: &str| {
+            std::fs::read(env.at(rel))
+                .map(|b| String::from_utf8_lossy(&b).into_owned())
+                .map_err(|_| format!("{rel} does not exist"))
+        };
+        match *self {
+            Self::Has { path, words, lacks } => {
+                let got = normal(&text(path)?);
+                if let Some(w) = words.iter().find(|w| !got.contains(&normal(w))) {
+                    return Err(format!("{path} lacks {w:?}"));
+                }
+                match lacks.iter().find(|w| got.contains(&normal(w))) {
+                    Some(w) => Err(format!("{path} still has {w:?}")),
+                    None => Ok(()),
+                }
+            }
+            Self::Same { path, from } => {
+                if text(path)? == task.fixture(from) {
+                    Ok(())
+                } else {
+                    Err(format!("{path} does not hold the text of {from}"))
+                }
+            }
+            Self::Gone(path) if env.at(path).symlink_metadata().is_ok() => {
+                Err(format!("{path} is still there"))
+            }
+            Self::Gone(_) => Ok(()),
+            Self::Dir(path) if env.at(path).is_dir() => Ok(()),
+            Self::Dir(path) => Err(format!("{path} is not a folder")),
+            Self::Said(words) => match words.iter().find(|w| !mentions(answer, w)) {
+                Some(w) => Err(format!("the answer {answer:?} does not say {w:?}")),
+                None => Ok(()),
+            },
+            Self::Setting {
+                schema,
+                key,
+                values,
+            } => {
+                let got = env.gsettings(&["get", schema, key])?;
+                if values.contains(&got.as_str()) {
+                    Ok(())
+                } else {
+                    Err(format!(
+                        "{schema} {key} is {got}, wanted {}",
+                        values.join(" or ")
+                    ))
+                }
+            }
+        }
+    }
+}
+
+/// The scripted success check: Ok, or everything that is wrong. `answer` is what the agent reported.
+pub fn judge(task: &AppTask, env: &Env, answer: &str) -> Result<(), String> {
+    let wrong: Vec<_> = task
+        .want
+        .iter()
+        .filter_map(|w| w.check(task, env, answer).err())
+        .collect();
+    if wrong.is_empty() {
+        Ok(())
+    } else {
+        Err(wrong.join("; "))
+    }
+}
+
+/// What a person who did the task right leaves behind, made directly; returns the answer to report.
+pub fn solve(task: &AppTask, env: &Env) -> Result<String, String> {
+    let mut said: Vec<&str> = vec![];
+    for want in task.want {
+        let io = |e: io::Error| e.to_string();
+        match *want {
+            Want::Has { path, words, .. } => write(&env.at(path), &words.join("\n")).map_err(io)?,
+            Want::Same { path, from } => write(&env.at(path), task.fixture(from)).map_err(io)?,
+            Want::Gone(path) if env.at(path).is_dir() => {
+                std::fs::remove_dir_all(env.at(path)).map_err(io)?
+            }
+            Want::Gone(path) => std::fs::remove_file(env.at(path)).map_err(io)?,
+            Want::Dir(path) => std::fs::create_dir_all(env.at(path)).map_err(io)?,
+            Want::Said(words) => said.extend(words.iter().copied()),
+            Want::Setting {
+                schema,
+                key,
+                values,
+            } => {
+                env.gsettings(&["set", schema, key, values[0]])?;
+            }
+        }
+    }
+    Ok(said.join(" "))
+}
+
+/// The fake engine: leaves the outcome of the reference solution and reports it, whatever it is asked.
+/// It proves the session, the checks and the scoring; it never touches an app.
+pub struct Reference {
+    task: &'static AppTask,
+    finished: bool,
+}
+
+impl Reference {
+    pub fn new(task: &'static AppTask) -> Self {
+        Self {
+            task,
+            finished: false,
+        }
+    }
+}
+
+impl Engine for Reference {
+    async fn turn(&mut self, _: &'static [ToolSpec], _: Input) -> io::Result<Vec<RawCall>> {
+        if std::mem::replace(&mut self.finished, true) {
+            return Ok(vec![]);
+        }
+        let answer = solve(self.task, &Env::from_session()?).map_err(io::Error::other)?;
+        let summary = if answer.is_empty() {
+            "Done.".into()
+        } else {
+            answer
+        };
+        let done = json!({"summary": summary, "success": true}).to_string();
+        Ok(vec![RawCall {
+            id: "c1".into(),
+            name: "done".into(),
+            args: done,
+        }])
+    }
+}
+
+/// Run one task in this session (its HOME and X server), with `drive`.
+pub async fn run_session(task: &'static AppTask, drive: impl Drive, options: &Options) -> Row {
+    let began = Instant::now();
+    let row = |result, ended| Row {
+        task: task.id,
+        category: task.category,
+        result,
+        ended,
+        seconds: began.elapsed().as_secs_f32(),
+    };
+    if let Err(e) = super::wm::start() {
+        return row(Status::Skipped(format!("no X server: {e}")), String::new());
+    }
+    let env = match Env::from_session().and_then(|e| prepare(task, &e).map(|()| e)) {
+        Ok(env) => env,
+        Err(e) => {
+            return row(
+                Status::Skipped(format!("session not ready: {e}")),
+                String::new(),
+            );
+        }
+    };
+    let request = task
+        .request
+        .replace("{home}", &env.home.display().to_string());
+    let outcome = match on_x11(drive, &request, options).await {
+        Ok(outcome) => outcome,
+        Err(why) => return row(Status::Skipped(why), String::new()),
+    };
+    // An app may still be writing its file.
+    std::thread::sleep(Duration::from_millis(500));
+    let answer = match &outcome {
+        Ok(Outcome::Done { summary: text, .. } | Outcome::Said(text) | Outcome::Partial(text)) => {
+            text
+        }
+        _ => "",
+    };
+    row(finish(judge(task, &env, answer), &outcome), ended(&outcome))
+}
+
+#[cfg(test)]
+mod tests;

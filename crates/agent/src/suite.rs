@@ -23,7 +23,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub mod apps;
 mod tasks;
+mod wm;
 pub use tasks::TASKS;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -531,7 +533,11 @@ fn ended(outcome: &io::Result<Outcome>) -> String {
 /// A solved fixture alone is not a completed task: the agent may still have asked the
 /// user to finish, stopped, or failed. Conversely, an agent's success claim isn't evidence.
 fn task_status(task: &Task, state: &State, outcome: &io::Result<Outcome>) -> Status {
-    if let Err(why) = verdict(task, state) {
+    finish(verdict(task, state), outcome)
+}
+
+fn finish(checked: Result<(), String>, outcome: &io::Result<Outcome>) -> Status {
+    if let Err(why) = checked {
         return Status::Fail(why);
     }
     if matches!(outcome, Ok(Outcome::Done { success: true, .. })) {
@@ -541,23 +547,72 @@ fn task_status(task: &Task, state: &State, outcome: &io::Result<Outcome>) -> Sta
     }
 }
 
-/// Run one task on its own fixture, with the engine `engine`.
-async fn run_one<E: Engine>(task: &Task, engine: E, options: &Options) -> Row {
-    let began = Instant::now();
-    let row = |result, ended| Row {
-        task: task.id,
-        category: task.category,
-        result,
-        ended,
-        seconds: began.elapsed().as_secs_f32(),
-    };
-    let running = match start(task) {
-        Ok(r) => r,
-        Err(e) => return row(Status::Skipped(e.to_string()), String::new()),
-    };
+/// What answers one request on a task's tools: any [`Engine`] through the agent loop, or Codex
+/// on its warm thread (`CodexDrive`).
+pub trait Drive {
+    fn drive(
+        self,
+        tools: Tools<X11Desktop>,
+        request: &str,
+        spend: Option<crate::spend::Spend>,
+    ) -> impl Future<Output = io::Result<Outcome>>;
+}
+
+impl<E: Engine> Drive for E {
+    async fn drive(
+        self,
+        tools: Tools<X11Desktop>,
+        request: &str,
+        spend: Option<crate::spend::Spend>,
+    ) -> io::Result<Outcome> {
+        let mut agent = Agent::new(self, tools);
+        if let Some(spend) = spend {
+            agent = agent.with_spend(spend);
+        }
+        agent.run(request).await
+    }
+}
+
+/// The user's signed-in Codex, as config.toml consents to it, with the same instructions the daemon gives it.
+pub struct CodexDrive;
+
+impl Drive for CodexDrive {
+    async fn drive(
+        self,
+        tools: Tools<X11Desktop>,
+        request: &str,
+        _: Option<crate::spend::Spend>,
+    ) -> io::Result<Outcome> {
+        let consent = highdive_core::codex_consent()?.ok_or_else(|| {
+            io::Error::other("set engine = \"codex\" and codex_consent = true in config.toml")
+        })?;
+        let instructions = format!(
+            "{} {}",
+            crate::codex::INSTRUCTIONS,
+            crate::codex::CODEX_INSTRUCTIONS
+        );
+        let mut codex = highdive_core::engine::codex::Codex::spawn(
+            &consent,
+            &crate::codex::tool_specs(),
+            &instructions,
+        )
+        .await
+        .map_err(io::Error::other)?;
+        crate::codex::ask(&mut codex, &mut crate::codex::Host::new(tools), request)
+            .await
+            .map_err(io::Error::other)
+    }
+}
+
+/// Run `request` on this session's X server with `drive`, within the time limit. Err: no X server.
+async fn on_x11(
+    drive: impl Drive,
+    request: &str,
+    options: &Options,
+) -> Result<io::Result<Outcome>, String> {
     let desktop = match X11::connect() {
         Ok(x11) => X11Desktop::new(x11),
-        Err(e) => return row(Status::Skipped(format!("no X server: {e}")), String::new()),
+        Err(e) => return Err(format!("no X server: {e}")),
     };
     // Nothing is approved: a commit-like click (Send) is refused, which is what the drafts must survive.
     let tools = Tools::new(desktop, |_| std::future::ready(false));
@@ -582,13 +637,30 @@ async fn run_one<E: Engine>(task: &Task, engine: E, options: &Options) -> Row {
             })
         }
     };
-    let mut agent = Agent::new(engine, tools);
-    if let Some(spend) = &options.spend {
-        agent = agent.with_spend(spend.clone());
-    }
-    let outcome = match tokio::time::timeout(options.limit, agent.run(task.request)).await {
+    let run = drive.drive(tools, request, options.spend.clone());
+    Ok(match tokio::time::timeout(options.limit, run).await {
         Ok(o) => o,
         Err(_) => Err(io::Error::new(io::ErrorKind::TimedOut, "ran out of time")),
+    })
+}
+
+/// Run one task on its own fixture, with the engine `engine`.
+async fn run_one(task: &Task, engine: impl Drive, options: &Options) -> Row {
+    let began = Instant::now();
+    let row = |result, ended| Row {
+        task: task.id,
+        category: task.category,
+        result,
+        ended,
+        seconds: began.elapsed().as_secs_f32(),
+    };
+    let running = match start(task) {
+        Ok(r) => r,
+        Err(e) => return row(Status::Skipped(e.to_string()), String::new()),
+    };
+    let outcome = match on_x11(engine, task.request, options).await {
+        Ok(o) => o,
+        Err(why) => return row(Status::Skipped(why), String::new()),
     };
     // The last event may still be on its way from a browser page.
     std::thread::sleep(Duration::from_millis(400));
@@ -611,7 +683,7 @@ pub fn selected(only: Option<&str>) -> impl Iterator<Item = &'static Task> {
 }
 
 /// Every selected task, each with a fresh engine from `make`.
-pub async fn run<E: Engine>(
+pub async fn run<E: Drive>(
     options: &Options,
     mut make: impl FnMut(&Task) -> io::Result<E>,
     mut seen: impl FnMut(&Row),
