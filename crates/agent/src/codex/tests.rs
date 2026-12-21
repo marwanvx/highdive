@@ -344,6 +344,7 @@ fn setup_send(desktop: &Shared) {
     desktop.context.lock().unwrap().element = Some(highdive_core::action::Element {
         role: "push button".into(),
         name: "Send".into(),
+        ..Default::default()
     });
 }
 

@@ -7,6 +7,10 @@ use tokio::time::timeout;
 pub(super) const EDITABLE: u32 = 1 << 7;
 pub(super) const FOCUSED: u32 = 1 << 12;
 const PASSWORD_TEXT: u32 = 40;
+const ALERT: u32 = 2;
+const FILE_CHOOSER: u32 = 19;
+/// Second state word: ATSPI_STATE_IS_DEFAULT (39).
+const IS_DEFAULT: u32 = 1 << 7;
 const PLAIN_TEXT: [u32; 2] = [61, 79];
 const DEFUNCT_OR_STALE: u32 = (1 << 6) | (1 << 27);
 pub(super) const TEXT: &str = "org.a11y.atspi.Text";
@@ -622,12 +626,74 @@ pub(super) async fn target_in(
                 .await
                 .unwrap_or_default()
         };
+        let (locale, structure) = language_free(bus, app, &path, window, at).await;
         return Ok(Some(highdive_core::action::Element {
             role: role.into(),
             name,
+            locale,
+            structure,
         }));
     }
     Ok(None)
+}
+
+/// What the policy can judge without knowing the label's language: the control's own locale, the
+/// default-button state, a destructive hint, and the dialog it sits in (the window itself, or a
+/// dialog under the point). Each probe is best effort: a toolkit that lacks one reads as unset.
+async fn language_free(
+    bus: &Connection,
+    app: &str,
+    path: &str,
+    window: &str,
+    at: Option<(i32, i32)>,
+) -> (String, highdive_core::action::Structure) {
+    let (locale, states, attributes) = tokio::join!(
+        async { zbus::Result::Ok(call!(bus, app, path, "Accessible", "GetLocale", &())) },
+        async { zbus::Result::Ok(call!(bus, app, path, "Accessible", "GetState", &())) },
+        async { zbus::Result::Ok(call!(bus, app, path, "Accessible", "GetAttributes", &())) },
+    );
+    let locale: String = locale.unwrap_or_default();
+    let states: Vec<u32> = states.unwrap_or_default();
+    let attributes: HashMap<String, String> = attributes.unwrap_or_default();
+    let mut scope = vec![window.to_owned()];
+    if let Some(point) = at {
+        scope.extend(hits(bus, app, window, Coords::Window, point).await);
+    }
+    let mut container = None;
+    for ancestor in scope.iter().take(32) {
+        let role: zbus::Result<u32> = async {
+            zbus::Result::Ok(call!(
+                bus,
+                app,
+                ancestor.as_str(),
+                "Accessible",
+                "GetRole",
+                &()
+            ))
+        }
+        .await;
+        if let Ok(role @ (DIALOG | ALERT | FILE_CHOOSER)) = role {
+            container = Some((ancestor, role == ALERT));
+            break;
+        }
+    }
+    let mut structure = highdive_core::action::Structure {
+        default: states.get(1).is_some_and(|s| s & IS_DEFAULT != 0),
+        destructive: attributes
+            .iter()
+            .any(|(k, v)| format!("{k} {v}").to_lowercase().contains("destructive")),
+        ..Default::default()
+    };
+    if let Some((dialog, alert)) = container {
+        structure.in_dialog = true;
+        structure.alert = alert;
+        showing(bus, app, dialog, SCOPED_NODES, |_, states, _| {
+            structure.dialog_input |= states & EDITABLE != 0;
+            structure.dialog_input
+        })
+        .await;
+    }
+    (locale, structure)
 }
 
 #[cfg(test)]

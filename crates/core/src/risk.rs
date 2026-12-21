@@ -3,6 +3,25 @@
 //! lands on, and credential or payment fields are handed back to the user. What an input lands on
 //! is trusted metadata from the accessibility tree or window manager, never page text the model read.
 use crate::action::{InputEvent, Risk};
+use words::Langs;
+
+mod words;
+
+/// What the toolkit says about a control besides its label, so the policy can act without
+/// knowing the language. Every flag is best effort: a toolkit that exposes nothing reads as false.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Structure {
+    /// The toolkit marks it the default (primary) action of its window.
+    pub default: bool,
+    /// The toolkit hints that it is destructive (a style class or attribute).
+    pub destructive: bool,
+    /// It sits inside a dialog, alert or file chooser.
+    pub in_dialog: bool,
+    /// That container is an alert (a question the app wants answered).
+    pub alert: bool,
+    /// That container has editable fields: its buttons submit a form.
+    pub dialog_input: bool,
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Element {
@@ -10,6 +29,10 @@ pub struct Element {
     pub role: String,
     /// Accessible name or label.
     pub name: String,
+    /// The language the toolkit reports for it (AT-SPI GetLocale, a POSIX or BCP 47 tag); empty
+    /// when unknown. The session's locale is read as well.
+    pub locale: String,
+    pub structure: Structure,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -53,9 +76,10 @@ fn has_phrase(text: &str, list: &[&str]) -> bool {
     list.iter().any(|phrase| lower.contains(phrase))
 }
 
-// The policy vocabulary is English. Don't silently downgrade a localized action or sensitive
-// field that uses an uncased script just because its label is no longer in a translation table.
-// Only control metadata is checked; this doesn't restrict names or text the user wants to type.
+// English words live here and are always checked; other languages are data (risk/words.toml).
+// Don't silently downgrade a localized action or sensitive field that uses an uncased script just
+// because its label is not in a table. Only control metadata is checked; this doesn't restrict
+// names or text the user wants to type.
 fn has_uncased_letters(label: &str) -> bool {
     label
         .chars()
@@ -164,7 +188,34 @@ fn editable(e: &Element) -> bool {
         .any(|r| role.contains(r))
 }
 
-fn commit_named(e: &Element) -> bool {
+/// Labels of buttons that only back out; the structural rules do not apply to them.
+const DISMISS: &[&str] = &[
+    "cancel", "close", "no", "not now", "later", "back", "dismiss",
+];
+
+/// Language-free: what the control is and where it sits. A button of an alert, a destructive one,
+/// or the default button of a dialog with editable fields (a form submit) commits. When the
+/// language is not covered by a table, or the label is not plain ASCII, no word can be trusted, so
+/// any default button or button inside a dialog commits. A recognised dismissal never does.
+fn structural(e: &Element, langs: &Langs) -> bool {
+    let role = e.role.to_ascii_lowercase();
+    let s = &e.structure;
+    let button = role.contains("button")
+        && !["radio", "toggle", "check"]
+            .iter()
+            .any(|r| role.contains(r));
+    let label = e.name.trim().to_lowercase();
+    if !button || DISMISS.contains(&label.as_str()) || langs.dismisses(&e.name) {
+        return false;
+    }
+    let untrusted = langs.unknown || e.name.chars().any(|c| c.is_alphabetic() && !c.is_ascii());
+    s.destructive
+        || s.alert
+        || (s.default && s.dialog_input)
+        || (untrusted && (s.in_dialog || s.default))
+}
+
+fn commit_named(e: &Element, langs: &Langs) -> bool {
     if editable(e)
         || matches!(
             e.role.to_ascii_lowercase().as_str(),
@@ -191,6 +242,8 @@ fn commit_named(e: &Element) -> bool {
     }
     has_uncased_letters(name)
         || has_word(name, COMMIT)
+        || words::commit(name)
+        || structural(e, langs)
         || has_phrase(name, COMMIT_PHRASES)
         || matches!(label.as_str(), "replace" | "transfer" | "run anyway")
         || (has_word(
@@ -215,11 +268,12 @@ fn commit_named(e: &Element) -> bool {
 /// Enter in a field commits what was typed in it (a chat message, a comment, a form), whatever
 /// the app: only a field that navigates (search, address, filter) or a document that takes new
 /// lines is safe. An unknown field counts as one that commits; a wrong guess costs one question.
-fn submits(ctx: &Context) -> bool {
+fn submits(ctx: &Context, langs: &Langs) -> bool {
     ctx.element.as_ref().is_none_or(|e| {
         let role = e.role.to_ascii_lowercase();
         !(role.contains("document")
             || role.contains("terminal")
+            || langs.navigates(&e.name)
             || has_word(
                 &e.name,
                 &["search", "find", "filter", "address", "url", "location"],
@@ -229,24 +283,31 @@ fn submits(ctx: &Context) -> bool {
 
 pub fn sending(ctx: &Context) -> bool {
     ctx.element.as_ref().is_some_and(|e| {
-        !has_uncased_letters(&e.name)
+        (!has_uncased_letters(&e.name)
             && has_word(&e.name, &["send"])
-            && !has_word(&e.name, &["money", "funds"])
+            && !has_word(&e.name, &["money", "funds"]))
+            || (words::sends(&e.name) && !words::transfers(&e.name))
     })
 }
 
-fn discarding(ctx: &Context) -> bool {
-    if ctx.element.as_ref().is_some_and(|e| {
-        matches!(
-            e.name.trim().to_ascii_lowercase().as_str(),
-            "cancel" | "save" | "keep editing"
-        )
-    }) {
+fn discarding(ctx: &Context, langs: &Langs) -> bool {
+    let name = ctx.element.as_ref().map_or("", |e| e.name.as_str());
+    if matches!(
+        name.trim().to_ascii_lowercase().as_str(),
+        "cancel" | "save" | "keep editing"
+    ) {
         return false;
     }
-    ctx.window
-        .as_ref()
-        .is_some_and(|w| has_uncased_letters(&w.dialog) || has_phrase(&w.dialog, DISCARD))
+    ctx.window.as_ref().is_some_and(|w| {
+        // A cancel in the dialog's own language stays free, except in a script the policy always
+        // distrusts: there the dialog text alone already makes every button a question.
+        if !has_uncased_letters(&w.dialog) && langs.cancels(name) {
+            return false;
+        }
+        has_uncased_letters(&w.dialog)
+            || has_phrase(&w.dialog, DISCARD)
+            || words::contains(&w.dialog, "discard")
+    })
 }
 
 fn manual_field(ctx: &Context) -> bool {
@@ -259,6 +320,8 @@ fn manual_field(ctx: &Context) -> bool {
                 && ((field_label && has_uncased_letters(&e.name))
                     || has_phrase(&e.name, CREDENTIAL)
                     || has_phrase(&e.name, PAYMENT)
+                    || words::contains(&e.name, "credential")
+                    || words::contains(&e.name, "payment")
                     || has_word(&e.name, &["pin"])))
     })
 }
@@ -285,15 +348,15 @@ fn key(codes: &[u32]) -> Option<Key> {
     }
 }
 
-fn key_risk(k: Key, ctx: &Context) -> Risk {
+fn key_risk(k: Key, ctx: &Context, langs: &Langs) -> Risk {
     use Risk::*;
-    if discarding(ctx) && k != Key::Delete {
+    if discarding(ctx, langs) && k != Key::Delete {
         return Irreversible;
     }
     let element = ctx.element.as_ref();
     let hit = match k {
-        Key::Enter | Key::CtrlEnter if element.is_none_or(editable) => submits(ctx),
-        Key::Enter | Key::CtrlEnter | Key::Space => element.is_some_and(commit_named),
+        Key::Enter | Key::CtrlEnter if element.is_none_or(editable) => submits(ctx, langs),
+        Key::Enter | Key::CtrlEnter | Key::Space => element.is_some_and(|e| commit_named(e, langs)),
         // Outside a text field Delete removes the selection: a file, a mail, a message, a slide.
         Key::Delete => !element.is_some_and(editable),
     };
@@ -307,6 +370,7 @@ fn launcher(codes: &[u32]) -> bool {
 
 pub fn input_risk(event: &InputEvent, ctx: &Context) -> Risk {
     use InputEvent::*;
+    let langs = Langs::of(ctx.element.as_ref().map_or("", |e| e.locale.as_str()));
     if matches!(event, Click(_) | DoubleClick(_) | Text(_) | Chord(_)) && manual_field(ctx) {
         return Risk::Manual;
     }
@@ -328,15 +392,20 @@ pub fn input_risk(event: &InputEvent, ctx: &Context) -> Risk {
     match event {
         Move { .. } | Scroll { .. } | Drag { .. } => Risk::Reversible,
         Click(_) | DoubleClick(_) => {
-            if discarding(ctx) || ctx.element.as_ref().is_some_and(commit_named) {
+            if discarding(ctx, &langs)
+                || ctx
+                    .element
+                    .as_ref()
+                    .is_some_and(|e| commit_named(e, &langs))
+            {
                 Risk::Irreversible
             } else {
                 Risk::Reversible
             }
         }
-        Text(t) if t.text.contains(['\n', '\r']) => key_risk(Key::Enter, ctx),
+        Text(t) if t.text.contains(['\n', '\r']) => key_risk(Key::Enter, ctx, &langs),
         Text(_) => Risk::Reversible,
-        Chord(codes) => key(codes).map_or(Risk::Reversible, |k| key_risk(k, ctx)),
+        Chord(codes) => key(codes).map_or(Risk::Reversible, |k| key_risk(k, ctx, &langs)),
     }
 }
 
