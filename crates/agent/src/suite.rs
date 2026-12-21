@@ -583,9 +583,8 @@ impl Drive for CodexDrive {
         request: &str,
         _: Option<crate::spend::Spend>,
     ) -> io::Result<Outcome> {
-        let consent = highdive_core::codex_consent()?.ok_or_else(|| {
-            io::Error::other("set engine = \"codex\" and codex_consent = true in config.toml")
-        })?;
+        let consent = highdive_core::codex_consent()?
+            .ok_or_else(|| io::Error::other("set engine = \"codex\" in config.toml"))?;
         let mut codex = highdive_core::engine::codex::Codex::spawn(
             &consent,
             &crate::host::tool_specs(),

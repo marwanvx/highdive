@@ -79,10 +79,9 @@ def isolated_env(home, port):
         env[f"XDG_{key}_HOME"] = str(home / key)
     (home / "CONFIG/highdive/config.toml").write_text(f"""
 engine = "compatible"
-provider_consent = true
 model = "script"
 base_url = "http://127.0.0.1:{port}/v1"
-daily_spend_cap_usd = 100
+daily_spend_cap_cents = 100
 spoken_replies = false
 """)
     return env

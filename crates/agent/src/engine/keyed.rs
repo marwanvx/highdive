@@ -471,7 +471,7 @@ pub struct Keyed {
 }
 
 impl Keyed {
-    /// The user agreed to this provider (`provider_consent`); the key comes from [`Key::read`].
+    /// The user chose this provider; the key comes from [`Key::read`].
     pub fn new(
         consent: &ProviderConsent,
         key: Option<Key>,
@@ -536,7 +536,15 @@ impl Keyed {
             )?),
         };
         Ok(Self {
-            billing: if provider == Provider::Compatible {
+            billing: if provider == Provider::Compatible
+                && consent
+                    .base_url
+                    .as_deref()
+                    .is_some_and(highdive_core::is_loopback)
+            {
+                // Nothing is billed by a server on this computer, so the cap does not apply.
+                Billing::Plan
+            } else if provider == Provider::Compatible {
                 Billing::Reported {
                     model: model.clone(),
                 }

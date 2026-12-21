@@ -8,39 +8,135 @@ use std::{
     time::Duration,
 };
 
+/// The Whisper sizes Highdive can download; `whisper_model` is one of these or a path to a ggml file.
+pub const WHISPER_SIZES: [&str; 5] = ["tiny", "base", "small", "medium", "large-v3-turbo"];
+
+/// Keys only older releases wrote. Any of them marks a file whose consent switches still count.
+const LEGACY: [&str; 7] = [
+    "language",
+    "codex_consent",
+    "provider_consent",
+    "deepgram_consent",
+    "daily_spend_cap_usd",
+    "stop_hotkey",
+    "diagnostics",
+];
+
+/// Bring an older file to today's keys, in memory on every read and on disk at the next save.
+/// The provider is now the consent, so one the user never agreed to share with becomes unchosen.
+fn migrate(doc: &mut toml_edit::DocumentMut) {
+    if !LEGACY.iter().any(|key| doc.contains_key(key)) {
+        return;
+    }
+    let agreed = |key: &str| doc.get(key).and_then(|i| i.as_bool()) == Some(true);
+    // Older releases defaulted to Codex.
+    let engine = match doc.get("engine") {
+        None => Some("codex"),
+        Some(item) => item.as_str(),
+    };
+    let engine = engine.map(|engine| {
+        let key = if engine == "codex" {
+            "codex_consent"
+        } else {
+            "provider_consent"
+        };
+        if agreed(key) { engine } else { "" }.to_owned()
+    });
+    let drop_flux = doc.get("voice_model").and_then(|i| i.as_str()) == Some("deepgram-flux")
+        && !agreed("deepgram_consent");
+    if let Some(engine) = engine {
+        set(doc, "engine", engine.into());
+    }
+    if drop_flux {
+        set(doc, "voice_model", "".into());
+    }
+    if !doc.contains_key("daily_spend_cap_cents")
+        && let Some(cap) = doc.get("daily_spend_cap_usd").and_then(|i| i.as_value())
+    {
+        // It always held cents.
+        let cap = cap.clone();
+        rename(doc, "daily_spend_cap_usd", "daily_spend_cap_cents", cap);
+    }
+    for key in LEGACY {
+        remove(doc, key);
+    }
+}
+
+/// Set a value, keeping the spacing and the comment at the end of its line.
+fn set(doc: &mut toml_edit::DocumentMut, key: &str, mut value: toml_edit::Value) {
+    if let Some(old) = doc.get(key).and_then(|i| i.as_value()) {
+        *value.decor_mut() = old.decor().clone();
+    }
+    doc[key] = toml_edit::value(value);
+}
+
+/// Put `new` where the old key was, with its comments.
+fn rename(doc: &mut toml_edit::DocumentMut, old: &str, new: &str, value: toml_edit::Value) {
+    let keys: Vec<String> = doc.iter().map(|(k, _)| k.to_owned()).collect();
+    for name in keys {
+        let Some((key, item)) = doc.remove_entry(&name) else {
+            continue;
+        };
+        if name == old {
+            let renamed = toml_edit::Key::new(new).with_leaf_decor(key.leaf_decor().clone());
+            doc.insert_formatted(&renamed, toml_edit::value(value.clone()));
+        } else {
+            doc.insert_formatted(&key, item);
+        }
+    }
+}
+
+/// Drop a key; the comment lines above it stay with the next key.
+fn remove(doc: &mut toml_edit::DocumentMut, name: &str) {
+    let keys: Vec<String> = doc.iter().map(|(k, _)| k.to_owned()).collect();
+    let next = keys.iter().skip_while(|k| *k != name).nth(1);
+    let prefix = |decor: &toml_edit::Decor| {
+        decor
+            .prefix()
+            .and_then(|p| p.as_str())
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let Some((key, _)) = doc.remove_entry(name) else {
+        return;
+    };
+    let comment = prefix(key.leaf_decor());
+    if !comment.contains('#') {
+        return;
+    }
+    if let Some(mut next) = next.and_then(|next| doc.key_mut(next)) {
+        let joined = comment + &prefix(next.leaf_decor());
+        next.leaf_decor_mut().set_prefix(joined);
+        return;
+    }
+    let joined = comment + doc.trailing().as_str().unwrap_or_default();
+    doc.set_trailing(joined);
+}
+
 #[derive(Debug, PartialEq, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct Config {
-    /// Older config files had a language selector. Read it without exposing or writing it.
-    #[serde(
-        rename = "language",
-        skip_serializing,
-        deserialize_with = "ignore_language"
-    )]
-    legacy_language: (),
     voice_model: String,
     /// The language of speech recognition, OCR, reflex phrases and the reply voice: a code from
     /// `language::languages`, or empty for the system language (English when nothing local serves it).
     voice_language: String,
-    deepgram_consent: bool,
+    /// A size from [`WHISPER_SIZES`] or the absolute path of the user's own ggml model.
+    whisper_model: String,
     voice_activation: String,
     spoken_replies: bool,
     talk_hotkey: String,
     /// Opens the text box from idle (also `highdive type`).
     type_hotkey: String,
+    /// Where requests go. Empty: not chosen, and nothing is sent. Choosing one is the consent.
     engine: String,
-    codex_consent: bool,
-    /// true lets highdive send requests to the key-based engine named in `engine`; nothing goes out before.
-    provider_consent: bool,
     /// The provider's model id; empty uses highdive's default for the engine.
     model: String,
     /// Only for engine "compatible": the endpoint's address, up to but not including /chat/completions.
     base_url: String,
     /// Empty means look for codex on PATH and the usual install folders.
+    #[serde(skip_serializing_if = "String::is_empty")]
     codex_path: String,
-    stop_hotkey: String,
-    diagnostics: bool,
-    daily_spend_cap_usd: i64,
+    daily_spend_cap_cents: i64,
     /// Two Escape presses this close together stop the agent; 0 turns the shortcut off.
     double_escape_ms: u64,
     /// Which model tier the engine uses: faster or smarter.
@@ -56,10 +152,6 @@ pub(crate) struct Config {
     subtitle_size: u32,
 }
 
-fn ignore_language<'de, D: serde::Deserializer<'de>>(d: D) -> Result<(), D::Error> {
-    String::deserialize(d).map(drop)
-}
-
 /// How long the pointer takes to travel to a target, by setting. Instant jumps.
 pub const POINTER_SPEEDS: [(&str, Duration); 4] = [
     ("instant", Duration::ZERO),
@@ -67,28 +159,6 @@ pub const POINTER_SPEEDS: [(&str, Duration); 4] = [
     ("normal", Duration::from_millis(600)),
     ("slow", Duration::from_millis(1500)),
 ];
-
-/// The only disk writer for screenshots, audio and transcripts.
-pub struct Diagnostics(bool);
-
-impl Diagnostics {
-    pub fn load() -> io::Result<Self> {
-        Ok(Self(load()?.diagnostics))
-    }
-
-    /// The caller supplies a fresh path in an existing private directory.
-    pub fn write_content(&self, path: &Path, content: &[u8]) -> io::Result<()> {
-        if !self.0 {
-            return Ok(());
-        }
-        fs::File::options()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(path)?
-            .write_all(content)
-    }
-}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -105,23 +175,18 @@ pub fn approvals() -> io::Result<Approvals> {
 impl Default for Config {
     fn default() -> Self {
         Self {
-            legacy_language: (),
             voice_model: String::new(),
             voice_language: String::new(),
-            deepgram_consent: false,
+            whisper_model: "base".into(),
             voice_activation: "hands-free".into(),
             spoken_replies: true,
             talk_hotkey: "Super+Alt+Space".into(),
             type_hotkey: "Ctrl+Alt+Return".into(),
-            engine: "codex".into(),
-            codex_consent: false,
-            provider_consent: false,
+            engine: String::new(),
             model: String::new(),
             base_url: String::new(),
             codex_path: String::new(),
-            stop_hotkey: "Ctrl+Alt+Esc".into(),
-            diagnostics: false,
-            daily_spend_cap_usd: 0,
+            daily_spend_cap_cents: 500,
             double_escape_ms: 600,
             speed: "faster".into(),
             pointer_speed: "fast".into(),
@@ -144,7 +209,7 @@ impl Config {
     }
 
     fn codex_consent(self) -> Option<crate::engine::codex::Consent> {
-        (self.engine == "codex" && self.codex_consent).then(|| {
+        (self.engine == "codex").then(|| {
             let path = Some(PathBuf::from(self.codex_path)).filter(|p| !p.as_os_str().is_empty());
             let model = Some(self.model).filter(|m| !m.trim().is_empty());
             crate::engine::codex::Consent::granted(path, model)
@@ -152,7 +217,16 @@ impl Config {
     }
 
     fn parse(text: &str) -> io::Result<Self> {
-        let config: Self = toml::from_str(text).map_err(io::Error::other)?;
+        let mut doc: toml_edit::DocumentMut = text.parse().map_err(io::Error::other)?;
+        migrate(&mut doc);
+        let config: Self = toml::from_str(&doc.to_string()).map_err(io::Error::other)?;
+        if !WHISPER_SIZES.contains(&config.whisper_model.as_str())
+            && !Path::new(&config.whisper_model).is_absolute()
+        {
+            return Err(io::Error::other(
+                "whisper_model must be tiny, base, small, medium, large-v3-turbo or an absolute path",
+            ));
+        }
         if !matches!(
             config.voice_model.as_str(),
             "" | "tiny" | "small" | "medium" | "whisper" | "deepgram-flux"
@@ -180,10 +254,8 @@ impl Config {
             return Err(io::Error::other("Deepgram Flux requires push-to-talk"));
         }
         for (field, value) in [
-            ("engine", &config.engine),
             ("talk_hotkey", &config.talk_hotkey),
             ("type_hotkey", &config.type_hotkey),
-            ("stop_hotkey", &config.stop_hotkey),
         ] {
             if value.trim().is_empty() {
                 return Err(io::Error::other(format!(
@@ -191,9 +263,9 @@ impl Config {
                 )));
             }
         }
-        if config.daily_spend_cap_usd < 0 {
+        if config.daily_spend_cap_cents < 0 {
             return Err(io::Error::other(
-                "daily_spend_cap_usd must be >= 0 (integer cents)",
+                "daily_spend_cap_cents must be >= 0 (integer cents)",
             ));
         }
         if !matches!(config.speed.as_str(), "faster" | "smarter") {
@@ -215,7 +287,7 @@ impl Config {
     }
 }
 
-/// Some only when Codex is selected and the user agreed to share with it.
+/// Some only when Codex is the chosen engine.
 pub fn codex_consent() -> io::Result<Option<crate::engine::codex::Consent>> {
     Ok(load()?.codex_consent())
 }
@@ -223,6 +295,30 @@ pub fn codex_consent() -> io::Result<Option<crate::engine::codex::Consent>> {
 /// The daily spend cap in US cents; 0 allows no paid request.
 pub fn daily_spend_cap_cents() -> io::Result<u64> {
     Ok(request_settings()?.cap_cents)
+}
+
+/// True for an endpoint on this computer: nothing is billed there, so no cap applies.
+pub fn is_loopback(url: &str) -> bool {
+    let url = url.trim();
+    let Some(rest) = url
+        .strip_prefix("http://")
+        .or_else(|| url.strip_prefix("https://"))
+    else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    if authority.contains(['@', '\\']) {
+        return false;
+    }
+    let host = match authority.strip_prefix('[') {
+        Some(v6) => v6.split(']').next(),
+        None => authority.split(':').next(),
+    }
+    .unwrap_or_default();
+    host == "localhost"
+        || host
+            .parse::<core::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback())
 }
 
 /// How close two Escape presses must be to stop the agent; None when the shortcut is off.
@@ -305,12 +401,9 @@ fn write_values<'a>(
     let text = config_text(&dir)?;
     Config::parse(&text)?; // An invalid user file must not be overwritten.
     let mut doc: toml_edit::DocumentMut = text.parse().map_err(io::Error::other)?;
-    for (key, mut value) in values {
-        // The decor holds the spacing and the comment at the end of the line.
-        if let Some(old) = doc.get(key).and_then(|i| i.as_value()) {
-            *value.decor_mut() = old.decor().clone();
-        }
-        doc[key] = toml_edit::value(value);
+    migrate(&mut doc);
+    for (key, value) in values {
+        set(&mut doc, key, value);
     }
     let text = doc.to_string();
     let config = Config::parse(&text)?;
@@ -375,7 +468,7 @@ impl Config {
             } else {
                 Speed::Faster
             },
-            cap_cents: u64::try_from(self.daily_spend_cap_usd).unwrap_or(0),
+            cap_cents: u64::try_from(self.daily_spend_cap_cents).unwrap_or(0),
         }
     }
 }
@@ -411,8 +504,10 @@ fn settings_value(
         "compatible" => "HIGHDIVE_COMPATIBLE_API_KEY",
         _ => "",
     };
+    let mut shown = serde_json::json!(config);
+    shown["codex_path"] = config.codex_path.clone().into();
     serde_json::json!({
-        "config": config,
+        "config": shown,
         "tiers": tiers(&config.engine),
         "palette": crate::subtitle::PALETTE,
         "environment_key_name": env_key,
@@ -428,7 +523,8 @@ pub fn change_settings(changes: &[(String, String)]) -> io::Result<()> {
 }
 
 fn change_settings_in(home: &Path, changes: &[(String, String)]) -> io::Result<()> {
-    let known = toml::Table::try_from(Config::default()).map_err(io::Error::other)?;
+    let mut known = toml::Table::try_from(Config::default()).map_err(io::Error::other)?;
+    known.insert("codex_path".into(), String::new().into());
     let mut values = vec![];
     for (key, raw) in changes {
         let current = known
@@ -453,7 +549,7 @@ fn change_settings_in(home: &Path, changes: &[(String, String)]) -> io::Result<(
     write_values(home, values).map(|_| ())
 }
 
-/// What the user agreed to for a key-based engine (`provider_consent = true`).
+/// The chosen key-based engine: where requests go, which the user agreed to by choosing it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProviderConsent {
     /// openai, anthropic, gemini or compatible.
@@ -462,12 +558,12 @@ pub struct ProviderConsent {
     pub base_url: Option<String>,
 }
 
-/// Some only after the user set `provider_consent = true`; no request body leaves for a key-based
-/// engine before that. Says nothing about the engine itself: an unknown name fails where it is built.
+/// Some only when an engine other than Codex is chosen. Says nothing about the engine itself: an unknown name fails where it is built.
 pub fn provider_consent() -> io::Result<Option<ProviderConsent>> {
     let c = load()?;
     let some = |s: String| Some(s).filter(|s| !s.trim().is_empty());
-    Ok(c.provider_consent.then(|| ProviderConsent {
+    let keyed = !matches!(c.engine.as_str(), "" | "codex");
+    Ok(keyed.then(|| ProviderConsent {
         engine: c.engine,
         model: some(c.model),
         base_url: some(c.base_url),
@@ -480,9 +576,10 @@ pub fn engine_name() -> io::Result<String> {
 }
 
 pub struct VoiceSettings {
-    pub deepgram_consent: bool,
     pub spoken_replies: bool,
     pub model: String,
+    /// A Whisper size or the path of the user's own model.
+    pub whisper_model: String,
     /// `voice_language` as saved: empty means automatic. See `VoiceSettings::language`.
     pub language_setting: String,
     /// The push-to-talk shortcut; `None` means hands-free.
@@ -494,7 +591,7 @@ pub struct VoiceSettings {
 pub fn voice_settings() -> io::Result<VoiceSettings> {
     let c = load()?;
     Ok(VoiceSettings {
-        deepgram_consent: c.deepgram_consent,
+        whisper_model: c.whisper_model,
         spoken_replies: c.spoken_replies,
         model: c.voice_model,
         language_setting: c.voice_language,
@@ -568,19 +665,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn diagnostic_files_are_private_and_never_overwritten() {
-        use std::os::unix::fs::PermissionsExt;
-        let home = tempfile::tempdir().unwrap();
-        let file = home.path().join("transcript.txt");
-        let diagnostics = Diagnostics(true);
-        diagnostics.write_content(&file, b"first").unwrap();
-        assert_eq!(file.metadata().unwrap().permissions().mode() & 0o077, 0);
-        let err = diagnostics.write_content(&file, b"second").unwrap_err();
-        assert_eq!(err.kind(), io::ErrorKind::AlreadyExists);
-        assert_eq!(fs::read(file).unwrap(), b"first");
-    }
-
-    #[test]
     fn request_policy_is_one_snapshot_not_a_live_view() {
         let home = tempfile::tempdir().unwrap();
         let read = || load_from(home.path()).map(|c| c.request_settings());
@@ -593,7 +677,7 @@ mod tests {
                 ("approvals".into(), "never".into()),
                 ("pointer_speed".into(), "slow".into()),
                 ("speed".into(), "smarter".into()),
-                ("daily_spend_cap_usd".into(), "42".into()),
+                ("daily_spend_cap_cents".into(), "42".into()),
             ],
         )
         .unwrap();
@@ -737,38 +821,133 @@ mod tests {
         );
     }
 
+    fn legacy(text: &str) -> (String, String) {
+        let c = Config::parse(text).unwrap();
+        (c.engine, c.voice_model)
+    }
+
     #[test]
-    fn legacy_language_is_ignored_without_rewriting_or_discarding_other_settings() {
+    fn a_new_install_has_no_provider_so_nothing_can_be_sent() {
+        let home = tempfile::tempdir().unwrap();
+        let c = load_from(home.path()).unwrap();
+        assert_eq!(c.engine, "");
+        assert_eq!(c.daily_spend_cap_cents, 500);
+        assert!(c.codex_consent().is_none());
+        let text = fs::read_to_string(home.path().join("highdive/config.toml")).unwrap();
+        assert!(!text.contains("codex_path"), "{text}");
+        assert!(
+            LEGACY.iter().all(|k| !text.contains(&format!("\n{k} ="))),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn an_older_file_never_starts_sending_without_the_old_agreement() {
+        let flux = "voice_model = 'deepgram-flux'\nvoice_activation = 'push-to-talk'\n";
+        for (text, engine) in [
+            // Never agreed, in every shape an older file can take.
+            ("engine = 'codex'\ncodex_consent = false", ""),
+            ("engine = 'openai'\nprovider_consent = false", ""),
+            ("engine = 'openai'\ncodex_consent = true", ""),
+            ("engine = 'codex'\nprovider_consent = true", ""),
+            ("engine = 'codex'\ndiagnostics = false", ""),
+            ("engine = 'gemini'\ndaily_spend_cap_usd = 5", ""),
+            ("daily_spend_cap_usd = 5", ""),
+            ("language = 'en'", ""),
+            // Agreed.
+            ("engine = 'codex'\ncodex_consent = true", "codex"),
+            ("codex_consent = true", "codex"),
+            ("engine = 'anthropic'\nprovider_consent = true", "anthropic"),
+            // No legacy key: today's format, where choosing the provider is the consent.
+            ("engine = 'openai'", "openai"),
+            ("", ""),
+        ] {
+            assert_eq!(legacy(text).0, engine, "{text}");
+        }
+        assert_eq!(legacy(&format!("{flux}deepgram_consent = false")).1, "");
+        assert_eq!(legacy(&format!("{flux}stop_hotkey = 'x'")).1, "");
+        assert_eq!(
+            legacy(&format!("{flux}deepgram_consent = true")).1,
+            "deepgram-flux"
+        );
+        assert_eq!(legacy(flux).1, "deepgram-flux");
+    }
+
+    #[test]
+    fn a_save_drops_old_keys_and_keeps_their_meaning_and_the_comments() {
         let home = tempfile::tempdir().unwrap();
         fs::create_dir(home.path().join("highdive")).unwrap();
         let file = home.path().join("highdive/config.toml");
-        let text = "language = 'ar'\ndaily_spend_cap_usd = 25";
+        let text = "# my setup\nlanguage = 'ar'\nengine = 'openai' # mine\n# said no\nprovider_consent = false\ndaily_spend_cap_usd = 0 # nothing paid\nstop_hotkey = 'F1'\ndiagnostics = true\ncodex_consent = false\ndeepgram_consent = false\n";
         fs::write(&file, text).unwrap();
+        assert_eq!(load_from(home.path()).unwrap().daily_spend_cap_cents, 0);
         assert_eq!(
-            load_from(home.path()).unwrap(),
-            Config {
-                daily_spend_cap_usd: 25,
-                ..Config::default()
-            }
+            fs::read_to_string(&file).unwrap(),
+            text,
+            "reading writes nothing"
         );
-        assert_eq!(fs::read_to_string(file).unwrap(), text);
-        assert!(
-            serde_json::to_value(Config::default())
-                .unwrap()
-                .get("language")
-                .is_none()
-        );
+
+        change_settings_in(home.path(), &[("teach_me".into(), "true".into())]).unwrap();
+        let saved = fs::read_to_string(&file).unwrap();
+        for kept in [
+            "# my setup\n",
+            "# said no\n",
+            "engine = \"\" # mine\n",
+            "daily_spend_cap_cents = 0 # nothing paid\n",
+        ] {
+            assert!(saved.contains(kept), "{kept:?} missing from\n{saved}");
+        }
+        let table: toml::Table = saved.parse().unwrap();
+        assert!(LEGACY.iter().all(|k| !table.contains_key(*k)), "{saved}");
+        let c = load_from(home.path()).unwrap();
+        assert_eq!((c.engine.as_str(), c.daily_spend_cap_cents), ("", 0));
         assert!(change_settings_in(home.path(), &[("language".into(), "en".into())]).is_err());
     }
 
     #[test]
+    fn whisper_model_is_a_known_size_or_an_absolute_path() {
+        for good in WHISPER_SIZES
+            .iter()
+            .copied()
+            .chain(["/models/ggml-mine.bin"])
+        {
+            assert!(
+                Config::parse(&format!("whisper_model = '{good}'")).is_ok(),
+                "{good}"
+            );
+        }
+        for bad in ["", "huge", "models/ggml.bin"] {
+            assert!(
+                Config::parse(&format!("whisper_model = '{bad}'")).is_err(),
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn only_this_computer_is_loopback() {
+        for yes in [
+            "http://localhost:11434/v1",
+            "https://127.0.0.1/v1",
+            "http://[::1]:8080",
+        ] {
+            assert!(is_loopback(yes), "{yes}");
+        }
+        for no in [
+            "https://api.example.com/v1",
+            "http://localhost.evil.com",
+            "http://localhost@evil.com",
+            "http://127.0.0.1.evil.com",
+            "localhost:11434",
+            "",
+        ] {
+            assert!(!is_loopback(no), "{no}");
+        }
+    }
+
+    #[test]
     fn speech_requires_a_choice_and_flux_requires_push_to_talk() {
-        assert!(
-            Config::parse("provider_consent = true")
-                .unwrap()
-                .voice_model
-                .is_empty()
-        );
+        assert!(Config::parse("").unwrap().voice_model.is_empty());
         let home = tempfile::tempdir().unwrap();
         let flux = ("voice_model".into(), "deepgram-flux".into());
         assert!(change_settings_in(home.path(), std::slice::from_ref(&flux)).is_err());
@@ -779,8 +958,6 @@ mod tests {
         .unwrap();
         let saved = load_from(home.path()).unwrap();
         assert_eq!(saved.voice_model, "deepgram-flux");
-        assert!(!saved.provider_consent);
-        assert!(!saved.deepgram_consent);
         assert!(
             change_settings_in(
                 home.path(),
@@ -804,16 +981,9 @@ mod tests {
     }
 
     #[test]
-    fn codex_stays_off_until_the_user_consents() {
-        let home = tempfile::tempdir().unwrap();
-        assert!(!load_from(home.path()).unwrap().codex_consent);
-        assert!(Config::parse("codex_consent = true").unwrap().codex_consent);
-    }
-
-    #[test]
     fn codex_session_identity_tracks_model_and_executable_but_not_speed() {
         let identity = |extra: &str| {
-            Config::parse(&format!("codex_consent = true\n{extra}"))
+            Config::parse(&format!("engine = 'codex'\n{extra}"))
                 .unwrap()
                 .codex_consent()
         };
@@ -831,7 +1001,8 @@ mod tests {
             original,
             identity("model = 'first'\ncodex_path = '/opt/two/codex'")
         );
-        assert_eq!(identity("engine = 'compatible'"), None);
+        let other = Config::parse("engine = 'compatible'").unwrap();
+        assert_eq!(other.codex_consent(), None);
     }
 
     #[test]
@@ -843,7 +1014,6 @@ mod tests {
                 ("engine".into(), "compatible".into()),
                 ("base_url".into(), "https://openrouter.ai/api/v1".into()),
                 ("model".into(), "google/gemini-2.5-flash".into()),
-                ("provider_consent".into(), "true".into()),
             ],
         )
         .unwrap();
@@ -856,20 +1026,8 @@ mod tests {
                 "google/gemini-2.5-flash"
             )
         );
-        assert!(c.provider_consent);
         let page: serde_json::Value = serde_json::to_value(&c).unwrap();
         assert_eq!(page["base_url"], "https://openrouter.ai/api/v1");
-    }
-
-    #[test]
-    fn a_key_based_engine_stays_off_until_the_user_consents() {
-        let c = Config::parse("engine = 'openai'\nmodel = 'gpt-x'").unwrap();
-        assert!(!c.provider_consent);
-        let c = Config::parse(
-            "provider_consent = true\nengine = 'compatible'\nbase_url = 'https://h/v1'",
-        )
-        .unwrap();
-        assert!(c.provider_consent && c.model.is_empty());
     }
 
     #[test]
@@ -877,7 +1035,7 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         fs::create_dir(home.path().join("highdive")).unwrap();
         let file = home.path().join("highdive/config.toml");
-        fs::write(&file, "daily_spend_cap_usd = 25").unwrap();
+        fs::write(&file, "daily_spend_cap_cents = 25").unwrap();
         let yellow = StylePatch {
             color: Some("#ffe14d".into()),
             background: Some("#000000".into()),
@@ -887,7 +1045,7 @@ mod tests {
         assert_eq!((style.color.as_str(), style.size), ("#ffe14d", 32));
         let loaded = load_from(home.path()).unwrap();
         assert_eq!(
-            (loaded.daily_spend_cap_usd, loaded.subtitles()),
+            (loaded.daily_spend_cap_cents, loaded.subtitles()),
             (25, style.clone())
         );
         // Unreadable, out of bounds or not a colour: an error, and the file is exactly as it was.
@@ -976,7 +1134,7 @@ mod tests {
         set(&[
             ("pointer_speed", "slow"),
             ("teach_me", "true"),
-            ("daily_spend_cap_usd", "250"),
+            ("daily_spend_cap_cents", "250"),
             ("speed", "smarter"),
             ("engine", "claude"),
         ])
@@ -991,7 +1149,7 @@ mod tests {
             (
                 c.pointer_speed.as_str(),
                 c.teach_me,
-                c.daily_spend_cap_usd,
+                c.daily_spend_cap_cents,
                 c.speed.as_str(),
                 c.engine.as_str()
             ),
@@ -1001,7 +1159,7 @@ mod tests {
         for bad in [
             vec![("pointer_speed", "ludicrous")],
             vec![("teach_me", "maybe")],
-            vec![("daily_spend_cap_usd", "2.5")],
+            vec![("daily_spend_cap_cents", "2.5")],
             vec![("speed", "smarter"), ("nonsense", "1")],
             vec![("speed", "smarter"), ("voice_model", "huge")],
             vec![
@@ -1025,10 +1183,13 @@ mod tests {
 
     #[test]
     fn the_page_snapshot_lists_the_settings_the_engine_tiers_and_the_palette() {
-        let page = settings_value(&Config::default(), |_| panic!("Codex has no API key field"));
+        let page = settings_value(&Config::default(), |_| {
+            panic!("no engine, no API key field")
+        });
         assert_eq!(page["config"]["pointer_speed"], "fast");
         assert_eq!(page["config"]["speed"], "faster");
-        assert_eq!(page["tiers"].as_array().unwrap().len(), 2);
+        assert_eq!(page["config"]["codex_path"], "");
+        assert!(page["tiers"].as_array().unwrap().is_empty());
         assert_eq!(page["palette"][1][0], "yellow");
         assert_eq!(page["environment_key_available"], false);
     }
@@ -1066,29 +1227,24 @@ mod tests {
 
     #[test]
     fn negative_cap_names_field_and_range() {
-        let err = Config::parse("daily_spend_cap_usd = -1")
+        let err = Config::parse("daily_spend_cap_cents = -1")
             .unwrap_err()
             .to_string();
-        assert!(err.contains("daily_spend_cap_usd") && err.contains(">= 0"));
+        assert!(err.contains("daily_spend_cap_cents") && err.contains(">= 0"));
     }
 
     #[test]
     fn rejects_invalid_settings() {
         for text in [
-            "language=3",
             "voice_model='large'",
             "voice_activation='always'",
             "talk_hotkey=' '",
             "type_hotkey=''",
-            "engine=' '",
-            "stop_hotkey=''",
-            "diagnostics=1",
             "spoken_replies=1",
-            "codex_consent='yes'",
-            "provider_consent='yes'",
             "model=1",
             "codex_path=1",
             "daily_spend_cap_usd=1.5",
+            "daily_spend_cap_cents=1.5",
             "typo=true",
             "double_escape_ms=-1",
             "double_escape_ms=9000",

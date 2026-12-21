@@ -14,7 +14,7 @@ use crate::{
     x11::X11Desktop,
 };
 use highdive_core::engine::{
-    EngineError,
+    EngineError, NO_PROVIDER,
     codex::{Codex, Consent},
 };
 use highdive_core::{Backend, ProviderConsent, RequestSettings};
@@ -224,8 +224,11 @@ fn backend() -> Result<Backend, String> {
         .map_err(|e| e.to_string())
 }
 
-/// The key-based engine of config.toml, once the user agreed to it (`provider_consent`) and a key is stored.
+/// The key-based engine of config.toml.
 fn keyed_config(name: &str) -> Result<(Provider, ProviderConsent), String> {
+    if name.is_empty() {
+        return Err(NO_PROVIDER.into());
+    }
     let provider = Provider::parse(name).ok_or_else(|| {
         format!(
             "engine {name:?} is not available; use codex, openai, anthropic, gemini or compatible in config.toml"
@@ -233,9 +236,7 @@ fn keyed_config(name: &str) -> Result<(Provider, ProviderConsent), String> {
     })?;
     let consent = highdive_core::provider_consent()
         .map_err(|e| e.to_string())?
-        .ok_or_else(|| {
-            format!("set provider_consent = true to let highdive send requests to {name}; nothing is sent before")
-        })?;
+        .ok_or_else(|| NO_PROVIDER.to_owned())?;
     if consent.engine != name {
         return Err(format!(
             "engine changed while starting {name}; try the request again"
@@ -320,20 +321,18 @@ pub async fn models() -> Result<Vec<String>, String> {
     let consent = highdive_core::provider_consent()
         .map_err(|e| e.to_string())?
         .filter(|c| c.engine == engine)
-        .ok_or_else(|| "Enable sharing for this provider before listing models.".to_owned())?;
+        .ok_or_else(|| NO_PROVIDER.to_owned())?;
     tokio::task::spawn_blocking(move || crate::engine::keyed::models(&consent))
         .await
         .map_err(|e| e.to_string())?
         .map_err(|e| e.to_string())
 }
 
-/// The engine and the user's consent as the config says now.
+/// Codex, while it is the engine the config names.
 fn codex_allowed() -> Result<Consent, String> {
     let engine = highdive_core::engine_name().map_err(|e| e.to_string())?;
     if engine != "codex" {
-        return Err(format!(
-            "engine {engine:?} is not available yet; set engine = \"codex\" in config.toml"
-        ));
+        return Err(NO_PROVIDER.into());
     }
     highdive_core::codex_consent()
         .map_err(|e| e.to_string())?

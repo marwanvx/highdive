@@ -69,7 +69,7 @@ fn daemon_mode(
         async move {
             let fake = fake.ok_or("one session per daemon")?;
             if broken {
-                return Err("set codex_consent = true to let highdive use your Codex".to_string());
+                return Err(highdive_core::engine::NO_PROVIDER.to_string());
             }
             let mut tools = link.tools(fake);
             tools.set_approvals(mode);
@@ -538,7 +538,7 @@ async fn a_stop_from_a_task_on_the_same_runtime_ends_a_pending_approval() {
     within_budget(started.elapsed());
 }
 
-/// A session whose config can be switched off, like `codex_consent` in config.toml.
+/// A session whose config can be switched off, like the chosen engine in config.toml.
 struct Switched {
     allowed: Arc<std::sync::atomic::AtomicBool>,
     asked: Arc<AtomicUsize>,
@@ -574,7 +574,7 @@ async fn consent_withdrawn_after_the_first_task_sends_nothing_for_the_second() {
         let (flag, count, supervisor) = (flag.clone(), count.clone(), link.supervisor.clone());
         async move {
             if !flag.load(Ordering::SeqCst) {
-                return Err("set codex_consent = true to let highdive use your Codex".to_string());
+                return Err(highdive_core::engine::NO_PROVIDER.to_string());
             }
             Ok(Switched {
                 allowed: flag,
@@ -595,7 +595,7 @@ async fn consent_withdrawn_after_the_first_task_sends_nothing_for_the_second() {
     allowed.store(false, Ordering::SeqCst);
     let (_, end, _) = ask(&path, "hi again", true).await;
     assert_eq!(end.kind, EndKind::Failed);
-    assert!(end.text.contains("codex_consent"), "{}", end.text);
+    assert!(end.text.contains("Choose a provider"), "{}", end.text);
     assert_eq!(
         asked.load(Ordering::SeqCst),
         1,
@@ -739,7 +739,7 @@ async fn revoking_sharing_cancels_pending_session_startup() {
         panic!("revoked startup admitted a session")
     };
     assert_eq!(end.kind, EndKind::Refused);
-    assert!(end.text.contains("Sharing changed"), "{}", end.text);
+    assert!(end.text.contains("provider changed"), "{}", end.text);
     assert!(matches!(
         still_running.try_recv(),
         Err(oneshot::error::TryRecvError::Closed)
@@ -808,7 +808,7 @@ async fn revoking_sharing_stops_a_silent_session_without_waiting_for_the_provide
         .unwrap()
         .unwrap();
     assert_eq!(end.kind, EndKind::Refused);
-    assert!(end.text.contains("Sharing changed"), "{}", end.text);
+    assert!(end.text.contains("provider changed"), "{}", end.text);
 }
 
 #[tokio::test]
@@ -816,7 +816,7 @@ async fn a_daemon_that_cannot_start_the_engine_says_why_instead_of_hanging() {
     let (_dir, path, _) = daemon(vec![], true);
     let (events, end, _) = ask(&path, "anything", true).await;
     assert_eq!(texts(&events), ["end Failed"]);
-    assert!(end.text.contains("codex_consent"), "{}", end.text);
+    assert!(end.text.contains("Choose a provider"), "{}", end.text);
     assert!(!end.success);
 }
 

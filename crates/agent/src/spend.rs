@@ -2,7 +2,7 @@
 //!
 //! Money is counted in nano-USD (10^-9 USD) per token, which is the table's USD per million
 //! tokens times 1000, so every price below is a whole number and cost is integer arithmetic.
-//! The cap is the config's `daily_spend_cap_usd`, in cents. The day is a UTC day.
+//! The cap is the config's `daily_spend_cap_cents`. The day is a UTC day.
 //! shortcut: the day rolls over at UTC midnight, not local midnight; a timezone database is
 //! not worth a dependency until someone asks.
 use serde::{Deserialize, Serialize};
@@ -41,8 +41,8 @@ const fn p(provider: &'static str, model: &'static str, i: u64, c: u64, o: u64) 
 /// - Anthropic: <https://platform.claude.com/docs/en/about-claude/pricing>
 /// - Google: <https://ai.google.dev/gemini-api/docs/pricing> (now <https://aistudio.google.com/docs/pricing>)
 ///
-/// A model that is not listed has no price, and a priced request to it is refused: the cap cannot
-/// be enforced on a cost nobody knows. An OpenAI-compatible endpoint has no rows here: it is billed
+/// A model that is not listed is metered at its provider's highest listed rates (see [`price`]), so
+/// any model works and the cap still holds; its cost is an estimate. An OpenAI-compatible endpoint has no rows here: it is billed
 /// by the cost it reports for each request ([`Billing::Reported`]).
 pub const PRICES: &[ModelPrice] = &[
     // $8 in, $0.40 cached, $40 out per million tokens.
@@ -66,10 +66,20 @@ pub const PRICES: &[ModelPrice] = &[
     p("google", "gemini-3.5-flash-lite", 300, 30, 2_500),
 ];
 
-pub fn price(provider: &str, model: &str) -> Option<&'static ModelPrice> {
-    PRICES
-        .iter()
-        .find(|p| p.provider == provider && p.model == model)
+/// The listed rates of the model, else the highest listed rate of each token kind for its
+/// provider, marked as an estimate. None only for a provider with no rows.
+pub fn price(provider: &str, model: &str) -> Option<(ModelPrice, bool)> {
+    let rows = || PRICES.iter().filter(|p| p.provider == provider);
+    if let Some(listed) = rows().find(|p| p.model == model) {
+        return Some((*listed, false));
+    }
+    let highest = rows().copied().reduce(|a, b| ModelPrice {
+        input: a.input.max(b.input),
+        cached_input: a.cached_input.max(b.cached_input),
+        output: a.output.max(b.output),
+        ..a
+    })?;
+    Some((highest, true))
 }
 
 /// Billed tokens of one request. `input` excludes `cached_input`: adapters for providers that
@@ -86,7 +96,8 @@ pub struct Tokens {
 /// How an engine's requests are paid for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Billing {
-    /// The user's ChatGPT plan through Codex: no money moves, so requests are counted, never priced.
+    /// The user's ChatGPT plan through Codex, or a server on this computer: no money moves, so
+    /// requests are counted, never priced.
     Plan,
     Paid {
         provider: String,
@@ -103,9 +114,17 @@ pub enum Billing {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Refusal {
-    CapReached { spent: u64, cap_cents: u64 },
+    CapReached {
+        spent: u64,
+        cap_cents: u64,
+        /// The model has no listed price, so what was spent is an upper estimate.
+        estimate: bool,
+    },
     LedgerUnavailable,
-    NoPrice { provider: String, model: String },
+    NoPrice {
+        provider: String,
+        model: String,
+    },
 }
 
 fn usd(nano: u64) -> String {
@@ -119,9 +138,14 @@ impl fmt::Display for Refusal {
             Self::LedgerUnavailable => {
                 f.write_str("Daily spend totals could not be read or saved. Nothing was sent.")
             }
-            Self::CapReached { spent, cap_cents } => write!(
+            Self::CapReached {
+                spent,
+                cap_cents,
+                estimate,
+            } => write!(
                 f,
-                "Daily spend cap reached ({} of {}). Nothing was sent. Raise daily_spend_cap_usd in the config, or wait for tomorrow (UTC); stop, pause and the other reflexes still work.",
+                "Daily spend cap reached ({}{} of {}). Nothing was sent. Raise the cap in Settings → Provider, or wait for tomorrow (UTC); stop, pause and the other reflexes still work.",
+                if *estimate { "an estimated " } else { "" },
                 usd(*spent),
                 usd(cap_cents.saturating_mul(NANO_PER_CENT))
             ),
@@ -242,6 +266,8 @@ impl Meter {
             return Err(Refusal::CapReached {
                 spent: self.today.nano_usd,
                 cap_cents: self.cap_cents,
+                estimate: matches!(billing, Billing::Paid { provider, model }
+                    if price(provider, model).is_some_and(|(_, estimate)| estimate)),
             });
         }
         Ok(())
@@ -264,7 +290,7 @@ impl Meter {
                 None => delta.plan_turns = 1,
             },
             Billing::Paid { provider, model } => {
-                let price = price(provider, model)
+                let (price, _) = price(provider, model)
                     .ok_or_else(|| io::Error::other("usage for a model without a price"))?;
                 delta.nano_usd = used
                     .input

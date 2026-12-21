@@ -84,9 +84,12 @@ pub trait Engine {
     ) -> impl Future<Output = Result<String, EngineError>>;
 }
 
+/// What every surface says while no provider is chosen.
+pub const NO_PROVIDER: &str = "Choose a provider in Settings → Provider. Nothing was sent.";
+
 #[derive(Debug)]
 pub enum EngineError {
-    /// The engine route is off until the user agrees in the config.
+    /// No provider is chosen, so nothing may be sent.
     NoConsent,
     /// Sharing was withdrawn or the destination changed during the task.
     SharingChanged,
@@ -102,11 +105,9 @@ pub enum EngineError {
 impl fmt::Display for EngineError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::NoConsent => {
-                f.write_str("set codex_consent = true to let highdive use your Codex")
-            }
+            Self::NoConsent => f.write_str(NO_PROVIDER),
             Self::SharingChanged => {
-                f.write_str("Sharing changed in Settings, so the task was stopped.")
+                f.write_str("The provider changed in Settings, so the task was stopped.")
             }
             Self::DesktopUnavailable(reason) => f.write_str(reason),
             Self::Launch(e) => write!(f, "could not start Codex: {e}"),

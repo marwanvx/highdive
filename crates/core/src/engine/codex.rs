@@ -13,7 +13,7 @@ use tokio::{
     time::timeout,
 };
 
-/// Proof that the user agreed to route requests through their Codex (`codex_consent` in config).
+/// Proof that the user chose Codex, which is their agreement to route requests through it.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Consent {
     codex_path: Option<PathBuf>,

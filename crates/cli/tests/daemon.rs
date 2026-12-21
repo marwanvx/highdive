@@ -274,7 +274,7 @@ fn doctor_reports_all_failures() {
     let home = tempfile::tempdir().unwrap();
     let dir = home.path().join("config/highdive");
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("config.toml"), "daily_spend_cap_usd = -1").unwrap();
+    std::fs::write(dir.join("config.toml"), "daily_spend_cap_cents = -1").unwrap();
     let output = doctor(&home)
         .env_remove("XDG_RUNTIME_DIR")
         .output()
@@ -282,7 +282,7 @@ fn doctor_reports_all_failures() {
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
-        "FAIL  Config valid: daily_spend_cap_usd must be >= 0 (integer cents)
+        "FAIL  Config valid: daily_spend_cap_cents must be >= 0 (integer cents)
       Correct the setting in highdive/config.toml under XDG_CONFIG_HOME (default ~/.config).
 FAIL  Runtime directory writable: XDG_RUNTIME_DIR must be an absolute path
       Set XDG_RUNTIME_DIR to an absolute, private directory you can write to.
@@ -519,19 +519,19 @@ fn doctor_reports_malformed_token_without_exposing_it() {
 }
 
 #[test]
-fn model_discovery_is_off_before_provider_consent() {
+fn model_discovery_is_off_without_a_chosen_provider() {
     let home = tempfile::tempdir().unwrap();
     let mut cmd = cli(&home);
     let dir = home.path().join("config/highdive");
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("config.toml"), "engine = 'openai'\n").unwrap();
+    std::fs::write(dir.join("config.toml"), "").unwrap();
     let result = cmd.arg("models").output().unwrap();
     assert!(!result.status.success());
-    assert!(String::from_utf8_lossy(&result.stderr).contains("Enable sharing"));
+    assert!(String::from_utf8_lossy(&result.stderr).contains("Choose a provider"));
 }
 
 #[test]
-fn cloud_speech_requires_its_own_permission_and_never_takes_file_input() {
+fn cloud_speech_needs_a_key_and_never_takes_file_input() {
     let home = tempfile::tempdir().unwrap();
     let dir = home.path().join("config/highdive");
     std::fs::create_dir_all(&dir).unwrap();
@@ -549,10 +549,14 @@ fn cloud_speech_requires_its_own_permission_and_never_takes_file_input() {
         assert!(String::from_utf8_lossy(&out.stderr).contains(expected));
     };
     check("", &["listen"], "choose a speech model");
-    let flux =
-        "voice_model='deepgram-flux'\nvoice_activation='push-to-talk'\nprovider_consent=true";
-    check(flux, &["listen"], "allow speech sharing");
-    let enabled = format!("{flux}\ndeepgram_consent=true");
+    // An older file that never allowed speech sharing has no speech model any more.
+    let flux = "voice_model='deepgram-flux'\nvoice_activation='push-to-talk'";
+    check(
+        &format!("{flux}\ndeepgram_consent=false"),
+        &["listen"],
+        "choose a speech model",
+    );
+    let enabled = flux.to_owned();
     check(
         &enabled,
         &["debug", "transcribe", "missing.wav"],

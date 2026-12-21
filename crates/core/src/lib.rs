@@ -16,10 +16,11 @@ pub use desktop_session::{Backend, BackendUnavailable, DesktopSession};
 mod doctor;
 #[cfg(target_os = "linux")]
 pub use config::{
-    Approvals, Diagnostics, POINTER_SPEEDS, ProviderConsent, RequestSettings, Speed, VoiceSettings,
-    approvals, change_settings, change_subtitle_style, codex_consent, daily_spend_cap_cents,
-    double_escape, engine_name, phrases, pointer_glide, provider_consent, request_settings,
-    settings_json, speed, subtitle_style, teach_me, tiers, voice_settings,
+    Approvals, POINTER_SPEEDS, ProviderConsent, RequestSettings, Speed, VoiceSettings,
+    WHISPER_SIZES, approvals, change_settings, change_subtitle_style, codex_consent,
+    daily_spend_cap_cents, double_escape, engine_name, is_loopback, phrases, pointer_glide,
+    provider_consent, request_settings, settings_json, speed, subtitle_style, teach_me, tiers,
+    voice_settings,
 };
 #[cfg(target_os = "linux")]
 pub use doctor::doctor;
