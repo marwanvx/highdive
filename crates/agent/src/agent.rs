@@ -52,15 +52,15 @@ impl<D: Desktop> Tools<D> {
     }
 
     pub(crate) fn reply(&self, text: String) -> Outcome {
-        match self.unresolved() {
-            Some(reason) => Outcome::Done {
-                summary: reason.into(),
-                success: false,
-            },
-            None if self.acted && !text.trim().is_empty() => {
-                Outcome::Partial(format!("Completion unconfirmed. {text}"))
-            }
-            None => Outcome::Said(text),
+        let text = match self.unverified() {
+            Some(note) if text.trim().is_empty() => note,
+            Some(note) => format!("{} ({note})", text.trim()),
+            None => text,
+        };
+        if self.acted && !text.trim().is_empty() {
+            Outcome::Partial(format!("Completion unconfirmed. {text}"))
+        } else {
+            Outcome::Said(text)
         }
     }
 }

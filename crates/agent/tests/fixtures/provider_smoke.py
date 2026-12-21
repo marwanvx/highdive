@@ -23,8 +23,7 @@ CALLS = [
     ("done", {"success": True, "summary": "Follow-up complete."}),
     ("click", {"at": {"x": 99999, "y": 450}}),
     ("done", {"success": True, "summary": "Incorrect success claim."}),
-    # The first unsupported claim gets one correction; repeating it ends the task unsuccessfully.
-    ("done", {"success": True, "summary": "Repeated incorrect claim."}),
+    # The claim is accepted; the failed click rides along as an "unverified:" note.
 ]
 images = []
 stalled = threading.Event()
@@ -120,7 +119,7 @@ def exercise(binary, env):
                     print(f"Stop during stalled request took {time.monotonic() - start:.3f} s")
                     release.set()
                     break
-            assert client.returncode == (0 if i <= 1 else 1)
+            assert client.returncode == (0 if i <= 2 else 1)
             if i == 0:
                 assert early_finish.wait(1), "reader waited for EOF after [DONE]"
                 trace = subprocess.check_output([binary, "timing"], env=env, text=True)
@@ -134,9 +133,9 @@ def exercise(binary, env):
                 client.kill()
                 client.wait()
     assert len(clicks) == 1 and release.is_set()
-    assert len(images) == 11 and images[2] and images[4]
+    assert len(images) == 10 and images[2] and images[4]
     assert not images[1] and not images[6]
-    print("PASS — one activation, fresh pictures, clean follow-up, false success blocked, stop")
+    print("PASS — one activation, fresh pictures, clean follow-up, failed click noted as unverified, stop")
     root.destroy()
 
 
