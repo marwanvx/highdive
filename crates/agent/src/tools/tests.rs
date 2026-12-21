@@ -182,6 +182,9 @@ fn catalogue_scheduling_is_explicit() {
                     | "wait_for_change"
                     | "clipboard_read"
                     | "list_windows"
+                    | "clipboard_write"
+                    | "volume"
+                    | "set_subtitle_style"
             ),
             "{name}"
         );

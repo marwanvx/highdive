@@ -155,7 +155,11 @@ async fn forty_rounds_pause_and_a_new_request_carries_on() {
         agent.run("continue").await.unwrap(),
         Outcome::Done { .. }
     ));
-    assert_eq!(seen.lock().unwrap()[41], "request continue");
+    // The step-limit pause ended without done, so the model is told its actions may have run.
+    assert!(
+        seen.lock().unwrap()[41]
+            .starts_with("request continue\n[Previous request ended before done.")
+    );
 }
 
 /// The user acts while the model is still writing round 1.
@@ -450,12 +454,14 @@ async fn a_window_handoff_publishes_one_view_and_never_dispatches_an_old_target(
             .await
             .unwrap();
         let calls = seen.lock().unwrap();
-        // The view is on the batch's final carrier, not on the old same-batch target; no extra round.
-        assert_eq!(calls.len(), 3);
+        // The view is on the batch's final carrier, not on the old same-batch target. Only the
+        // corrective answer to a premature success adds a round.
+        assert_eq!(calls.len(), if user_switched { 4 } else { 3 });
         assert_eq!(calls[1], "results 2 ok 1 image true");
         if user_switched {
             assert!(shared.click_windows.lock().unwrap().is_empty());
             assert_eq!(calls[2], "results 1 ok 0 image false");
+            assert_eq!(calls[3], "results 1 ok 0 image false");
             assert!(matches!(outcome, Outcome::Done { success: false, .. }));
         } else {
             assert_eq!(*shared.click_windows.lock().unwrap(), vec![Some(2)]);
@@ -494,7 +500,11 @@ async fn a_refused_window_activation_cannot_supply_a_view_of_the_old_app() {
     let calls = seen.lock().unwrap();
     assert_eq!(
         &calls[1..],
-        &["results 1 ok 0 image false", "results 1 ok 0 image false"]
+        &[
+            "results 1 ok 0 image false",
+            "results 1 ok 0 image false",
+            "results 1 ok 0 image false"
+        ]
     );
     assert!(shared.click_windows.lock().unwrap().is_empty());
     assert!(matches!(result, Outcome::Done { success: false, .. }));
@@ -599,4 +609,42 @@ async fn recovery_wait_carries_the_new_picture_past_a_skipped_enter() {
         .unwrap();
     assert!(events(&shared).is_empty());
     assert_eq!(seen.lock().unwrap()[2], "results 2 ok 1 image true");
+}
+
+#[tokio::test(start_paused = true)]
+async fn scenario_an_unverified_drag_gets_one_correction_and_never_ends_as_success() {
+    let (tools, shared) = setup().await;
+    *shared.inert.lock().unwrap() = true;
+    let drag = r#"{"from":{"x":100,"y":60},"to":{"x":200,"y":60}}"#;
+    let engine = Rounds::new(vec![vec![call(0, "drag", drag)], done(), done()]);
+    let seen = engine.seen.clone();
+    let outcome = Agent::new(engine, tools)
+        .run("move the calendar item to Friday")
+        .await
+        .unwrap();
+    assert!(
+        matches!(outcome, Outcome::Done { success: false, .. }),
+        "{outcome:?}"
+    );
+    assert!(!events(&shared).is_empty(), "the drag was sent once");
+    let seen = seen.lock().unwrap();
+    // The drag failed, the first success claim was answered with a correction, the second ended it.
+    assert_eq!(seen.len(), 3, "{seen:?}");
+    assert!(seen[1].starts_with("results 1 ok 0"), "{seen:?}");
+    assert!(seen[2].starts_with("results 1 ok 0"), "{seen:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn scenario_partial_work_reports_what_remains() {
+    let (tools, _) = setup().await;
+    let partial = r#"{"summary":"Compared two timetables","success":false,"remaining":"The third source was unreachable"}"#;
+    let engine = Rounds::new(vec![vec![call(0, "done", partial)]]);
+    let outcome = Agent::new(engine, tools)
+        .run("compare three timetables")
+        .await
+        .unwrap();
+    assert!(
+        matches!(&outcome, Outcome::Partial(text) if text.contains("third source was unreachable")),
+        "{outcome:?}"
+    );
 }

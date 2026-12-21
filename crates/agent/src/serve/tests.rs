@@ -1011,10 +1011,12 @@ mod interrupted_text {
             sender: mpsc::Sender<Chunk>,
         ) -> io::Result<()> {
             self.0.calls.fetch_add(1, Ordering::Relaxed);
-            let Input::Request(scenario) = input else {
+            let Input::Request(request) = input else {
                 panic!("unexpected extra provider call")
             };
-            match scenario.as_str() {
+            // A note about an earlier unfinished request may follow the scenario name.
+            let scenario = request.lines().next().unwrap_or_default();
+            match scenario {
                 "partial" => emit(&sender, 0, "type_text", r#"{"text":"Café"#).await,
                 "observe" => {
                     emit(&sender, 0, "list_windows", "{}").await;

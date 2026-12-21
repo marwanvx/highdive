@@ -216,6 +216,8 @@ pub(crate) enum Policy {
     Handoff,
     Document,
     Effect,
+    /// An effect with nothing visible to check.
+    Control,
     Finish,
 }
 
@@ -242,9 +244,9 @@ impl Call {
             | OpenFolder { .. }
             | FocusWindow { .. }
             | SwitchWindow { .. } => Policy::Handoff,
-            ClipboardWrite { .. } | Volume { .. } | Media { .. } | SetSubtitleStyle { .. } => {
-                Policy::Effect
-            }
+            // Nothing the model needs to see changes: the clipboard, sound and the bar are not captured.
+            ClipboardWrite { .. } | Volume { .. } | SetSubtitleStyle { .. } => Policy::Control,
+            Media { .. } => Policy::Effect,
             Done { .. } | AskUser { .. } => Policy::Finish,
         }
     }
@@ -254,13 +256,13 @@ impl Policy {
     pub(crate) fn needs_frame(self) -> bool {
         !matches!(
             self,
-            Self::Plan | Self::Metadata | Self::Document | Self::Finish
+            Self::Plan | Self::Metadata | Self::Document | Self::Control | Self::Finish
         )
     }
     pub(crate) fn effect(self) -> bool {
         matches!(
             self,
-            Self::Input | Self::Handoff | Self::Document | Self::Effect
+            Self::Input | Self::Handoff | Self::Document | Self::Effect | Self::Control
         )
     }
     pub(crate) fn counts(self) -> bool {
@@ -347,7 +349,7 @@ static CATALOGUE: LazyLock<Vec<ToolSpec>> = LazyLock::new(|| {
     vec![
         spec(
             "plan",
-            "Optionally show 2-6 milestones and the current 1-based step for complex work. No private data or reasoning.",
+            "Only for long work with distinct milestones: show 2-6 and the current 1-based step. Skip it for simple tasks. No private data or reasoning.",
             object(
                 json!({
                     "steps":{"type":"array","minItems":2,"maxItems":6,"items":{"type":"string","maxLength":60}},
@@ -358,12 +360,12 @@ static CATALOGUE: LazyLock<Vec<ToolSpec>> = LazyLock::new(|| {
         ),
         spec(
             "screenshot",
-            "Refresh the focused view. Input and window changes already return a view. For visible loading use wait_for_change.",
+            "Take a fresh full view of the focused window. Input and window changes already return one. For visible loading use wait_for_change.",
             none(),
         ),
         spec(
             "zoom",
-            "Inspect a region of the last screenshot without number badges or recapturing.",
+            "Inspect a region of the last full view without number badges or recapturing. Coordinates stay those of the full view.",
             object(json!({"region": region()}), &["region"]),
         ),
         spec(
@@ -373,12 +375,12 @@ static CATALOGUE: LazyLock<Vec<ToolSpec>> = LazyLock::new(|| {
         ),
         spec(
             "move",
-            "Move to exactly one of element (string ID) or at (point).",
+            "Move to element (string ID) or at (point), not both.",
             object(aim(json!({})), &[]),
         ),
         spec(
             "click",
-            "Click exactly one of element (string ID) or at (point).",
+            "Click element (string ID) or at (point), not both.",
             object(
                 aim(json!({"button": {"enum": ["left", "right", "double"]}})),
                 &[],
@@ -391,7 +393,7 @@ static CATALOGUE: LazyLock<Vec<ToolSpec>> = LazyLock::new(|| {
         ),
         spec(
             "type_text",
-            "Type text into the focused field, or into an element (it is clicked first). Set sensitive for passwords and secrets.",
+            "Type into the focused field, or into an element (it is clicked first). Leave credential entry to the user. Set sensitive for other private text.",
             object(
                 json!({"text": string(), "sensitive": {"type": "boolean"}, "element": element()}),
                 &["text"],
@@ -399,7 +401,7 @@ static CATALOGUE: LazyLock<Vec<ToolSpec>> = LazyLock::new(|| {
         ),
         spec(
             "press_keys",
-            "Press a key chord such as [\"ctrl\", \"l\"], in order, released in reverse.",
+            "Press one shortcut or key chord such as [\"ctrl\", \"l\"], in order, released in reverse. Use type_text for text.",
             object(
                 json!({"keys": {"type": "array", "items": string(), "minItems": 1, "maxItems": MAX_KEYS}}),
                 &["keys"],
@@ -513,7 +515,7 @@ static CATALOGUE: LazyLock<Vec<ToolSpec>> = LazyLock::new(|| {
         ),
         spec(
             "read_text",
-            "Read text at one element or the centre of one region. For multiple lines set ocr=true with a region (local English OCR, up to 4096 by 256 pixels).",
+            "Read text at element or at the centre of region, not both. For multiple lines set ocr=true with a region (local English OCR, up to 4096 by 256 pixels).",
             object(
                 json!({"element": element(), "region": region(), "ocr":{"type":"boolean"}}),
                 &[],
@@ -545,7 +547,7 @@ static CATALOGUE: LazyLock<Vec<ToolSpec>> = LazyLock::new(|| {
         ),
         spec(
             "ask_user",
-            "Ask the user to clarify or confirm.",
+            "Ask for a decision only the user can make. Highdive asks for action approvals itself.",
             object(json!({"question": string()}), &["question"]),
         ),
         spec(

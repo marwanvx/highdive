@@ -117,7 +117,7 @@ pub(crate) async fn save(authorized: Authorized, stop: Supervisor) -> Result<Str
             _ => "Could not publish the new document without replacement.",
         })?;
     Ok(format!(
-        "Created and verified file bytes at {}. For a visual check use open_file and inspect the pages.",
+        "Created {}. File bytes verified; content and appearance are unchecked. To inspect, use open_file.",
         path.display()
     ))
 }

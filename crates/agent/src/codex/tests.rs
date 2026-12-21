@@ -259,7 +259,7 @@ async fn a_request_runs_through_codex_the_registry_the_executor_and_the_desktop_
         r.seen.turn_input[1]["text"]
             .as_str()
             .unwrap()
-            .starts_with("open the settings\n[Desktop capture: focused image available")
+            .starts_with("open the settings\n[Desktop capture: Image attached (")
     );
     let day = r.spend.today();
     assert_eq!((day.plan_turns, day.nano_usd), (1, 0));
@@ -569,4 +569,26 @@ async fn incomplete_work_keeps_both_the_result_and_the_gap_without_success() {
     )
     .await;
     assert!(matches!(r.outcome, Outcome::Done { success: false, .. }));
+}
+
+#[test]
+fn only_encoded_pixels_are_captioned() {
+    let call = |bgr: Vec<u8>| {
+        encode(crate::engine::ToolResult {
+            id: "1".into(),
+            ok: true,
+            text: "done".into(),
+            image: Some(crate::image::Image {
+                width: 2,
+                height: 2,
+                bgr,
+            }),
+        })
+    };
+    let sent = call(vec![0; 12]);
+    assert!(sent.image.is_some());
+    assert_eq!(sent.text.matches("Image attached (2x2)").count(), 1);
+    let broken = call(vec![0; 11]);
+    assert!(broken.image.is_none());
+    assert!(broken.text.contains("could not be encoded") && !broken.text.contains("attached"));
 }

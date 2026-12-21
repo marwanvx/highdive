@@ -1909,7 +1909,21 @@ fn open_trace_distinguishes_unresolved_target_from_unconfirmed_focus() {
         rx.try_iter().collect::<Vec<_>>(),
         [Phase::Capture, Phase::CaptureFocusBlocked]
     );
+    // The first premature success is a correction; the second ends the task.
+    let first = run(&mut t, "done", r#"{"summary":"private","success":true}"#);
+    assert!(
+        !first.ok
+            && first
+                .text
+                .starts_with("Not finished: target focus unconfirmed")
+    );
+    assert!(!t.has_ended());
+    assert_eq!(rx.try_iter().collect::<Vec<_>>(), [Phase::SuccessBlocked]);
     assert!(!run(&mut t, "done", r#"{"summary":"private","success":true}"#).ok);
+    assert!(matches!(
+        t.take_end(),
+        Some(End::Done { success: false, .. })
+    ));
     assert_eq!(
         rx.try_iter().collect::<Vec<_>>(),
         [Phase::SuccessBlocked, Phase::FocusUnconfirmed]
@@ -2781,6 +2795,14 @@ async fn missing_app_needs_a_verified_alternative_and_never_excuses_a_failed_act
             .ok
         );
         assert!(t.unresolved().is_some());
+        // A verified launch the capability search did not offer is not an alternative.
+        *s.appears.lock().unwrap() = Some(win(8, "org.gnome.Calculator", "unrelated"));
+        assert!(
+            run_async(&mut t, "open_app", r#"{"name":"calculator"}"#)
+                .await
+                .ok
+        );
+        assert!(t.unresolved().is_some());
         *s.appears.lock().unwrap() = Some(win(9, "org.gnome.TextEditor", "untitled"));
         assert!(
             run_async(&mut t, "open_app", r#"{"name":"org.gnome.TextEditor"}"#)
@@ -2788,7 +2810,7 @@ async fn missing_app_needs_a_verified_alternative_and_never_excuses_a_failed_act
                 .ok
         );
         assert_eq!(t.unresolved().is_some(), failed_click);
-        assert_eq!(opened(&s).len(), 1);
+        assert_eq!(opened(&s).len(), 2);
     }
 }
 
@@ -2982,4 +3004,51 @@ async fn unique_existing_handler_does_not_consume_the_launch_timeout() {
     assert!(start.elapsed() < Duration::from_secs(1));
     assert!(controls(&s).is_empty());
     assert_eq!(opened(&s).len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_request_that_acted_without_finishing_leaves_a_note_for_the_next() {
+    let (mut t, _) = tools(true);
+    assert!(t.begin_request(10).is_none());
+    t.frame().await.unwrap();
+    assert!(
+        run_async(&mut t, "click", r#"{"at":{"x":100,"y":60}}"#)
+            .await
+            .ok
+    );
+    let note = t
+        .begin_request(10)
+        .expect("unfinished actions are reported");
+    assert!(note.contains("may have taken effect") && note.contains("Verify before repeating"));
+    assert!(t.begin_request(10).is_none(), "the note is given once");
+    t.frame().await.unwrap();
+    assert!(
+        run_async(&mut t, "click", r#"{"at":{"x":100,"y":60}}"#)
+            .await
+            .ok
+    );
+    assert!(
+        run_async(&mut t, "done", r#"{"summary":"clicked","success":true}"#)
+            .await
+            .ok
+    );
+    assert!(t.take_end().is_some());
+    assert!(
+        t.begin_request(10).is_none(),
+        "a finished request needs no note"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_unchanged_screenshot_is_resent_and_marked_when_old_pixels_are_gone() {
+    let (mut t, _) = tools(true);
+    let first = run_async(&mut t, "screenshot", "{}").await;
+    assert!(first.ok && first.image.is_some());
+    let again = run_async(&mut t, "screenshot", "{}").await;
+    assert!(again.ok && again.image.is_some(), "{}", again.text);
+    assert!(
+        again.text.contains("unchanged since the last one"),
+        "{}",
+        again.text
+    );
 }

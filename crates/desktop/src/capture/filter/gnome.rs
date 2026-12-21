@@ -18,6 +18,8 @@ const UUID: &str = "highdive@marwanvx.github.io";
 const BRIDGE_BUDGET: Duration = Duration::from_millis(750);
 /// The bundled bridge ABI, not the extension catalog version or GNOME Shell release.
 pub const MIN_BRIDGE_VERSION: u32 = 4;
+/// The first bridge that draws the agent cursor and hides the native pointer.
+pub const AGENT_CURSOR_VERSION: u32 = 6;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BridgeError {
@@ -251,7 +253,7 @@ impl Shell {
     }
 
     pub fn has_agent_cursor(&self) -> bool {
-        self.2 >= 6
+        self.2 >= AGENT_CURSOR_VERSION
     }
 
     async fn checked_version(&self) -> Result<u32, BridgeError> {

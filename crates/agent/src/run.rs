@@ -280,6 +280,12 @@ pub struct Tools<D> {
     supervisor: Supervisor,
     ended: Option<End>,
     missing_app: bool,
+    /// Desktop entries a capability search offered; only these resolve a missing app.
+    alternatives: Vec<PathBuf>,
+    /// The previous request ended with done or ask_user.
+    closed: bool,
+    /// A recoverable premature success gets one correction; the second claim ends the task.
+    success_rejected: bool,
     pub(crate) acted: bool,
     /// Set only after atomic publication. A receipt proves a file exists, never that its contents meet the request.
     published: bool,
@@ -339,6 +345,9 @@ impl<D: Desktop> Tools<D> {
             supervisor: Supervisor::default(),
             ended: None,
             missing_app: false,
+            alternatives: vec![],
+            closed: false,
+            success_rejected: false,
             acted: false,
             published: false,
             thread_keeps_images: false,
@@ -475,7 +484,7 @@ impl<D: Desktop> Tools<D> {
         let reason = if self.expected_focus().is_err() {
             HANDOFF_UNCONFIRMED
         } else if self.missing_app {
-            "The requested app was unavailable and no alternative was verified."
+            "The requested app was unavailable and no alternative from find_app by_capability was verified."
         } else if !self.failures.is_empty() || self.pending_edit.is_some() {
             "An action failed. I couldn't confirm the requested result."
         } else {
@@ -490,7 +499,19 @@ impl<D: Desktop> Tools<D> {
     }
 
     /// Begin a fresh user request. Handles are deliberately not reusable across turns.
-    pub(crate) fn begin_request(&mut self, limit: usize) {
+    /// Returns a note for the model when the previous request acted but never finished.
+    pub(crate) fn begin_request(&mut self, limit: usize) -> Option<String> {
+        let unconfirmed = self.failures.len() + usize::from(self.pending_edit.is_some());
+        let resume = (self.acted && !self.closed).then(|| {
+            let count = if unconfirmed > 0 {
+                format!(" {unconfirmed} of them failed or are unconfirmed.")
+            } else {
+                String::new()
+            };
+            format!("[Previous request ended before done. Its actions may have taken effect.{count} Verify before repeating.]")
+        });
+        self.closed = false;
+        self.alternatives.clear();
         self.window_handles.clear();
         self.entries = None;
         self.ended = None;
@@ -498,6 +519,7 @@ impl<D: Desktop> Tools<D> {
         self.published = false;
         self.failures.clear();
         self.missing_app = false;
+        self.success_rejected = false;
         self.late_click = None;
         self.pending_edit = None;
         self.remaining = limit;
@@ -511,11 +533,20 @@ impl<D: Desktop> Tools<D> {
         self.desktop.begin_request();
         self.elements = Elements::default();
         self.pointer = None;
+        resume
+    }
+
+    /// Only a launch of an app that a capability search offered can stand in for a missing one.
+    fn is_alternative(&self, target: &Open) -> bool {
+        matches!(target, Open::App { entry, .. }
+            if self.alternatives.iter().any(|a| a.as_os_str() == entry.as_str()))
     }
 
     /// Set by `done` or `ask_user`; reading it clears it.
     pub fn take_end(&mut self) -> Option<End> {
-        self.ended.take()
+        let end = self.ended.take();
+        self.closed |= end.is_some();
+        end
     }
 
     /// What the model sees at the end of a batch: a frame, unless the result already carries one.
@@ -527,10 +558,6 @@ impl<D: Desktop> Tools<D> {
         let late_click = self.late_click.take();
         match self.look().await {
             Ok(image) => {
-                result.text.push_str(&format!(
-                    " Updated view attached ({}x{}).",
-                    image.width, image.height
-                ));
                 result.image = Some(image.clone());
                 // Only immediate protected feedback for this very dispatch can
                 // supply delayed visual evidence. Never retry a click to verify it.
@@ -543,13 +570,19 @@ impl<D: Desktop> Tools<D> {
                     && self.failures.remove(&(self.shown_window, hash))
                 {
                     self.phase(Phase::VisualRecovered);
-                    result.text = "Click dispatched. A delayed visual change is now visible. Inspect the attached view before proceeding.".into();
+                    result.text =
+                        "Click dispatched. A delayed visual change is now visible.".into();
                     result.ok = true;
                 }
                 if pending {
-                    result
-                        .text
-                        .push_str(" Focus now verified on the late window. Use the attached view.");
+                    // The launch receipt said focus was unconfirmed; never leave both claims.
+                    if let Some(receipt) = result.text.strip_suffix(HANDOFF_UNCONFIRMED) {
+                        result.text = format!("{receipt}focus now verified on the late window.");
+                    } else {
+                        result
+                            .text
+                            .push_str(" Focus now verified on the late window.");
+                    }
                 }
             }
             Err(why) => {
@@ -1416,7 +1449,7 @@ impl<D: Desktop> Tools<D> {
             result = self.desktop.launch(authorized) => result.map_err(|e| e.to_string())?,
         }
         self.phase(Phase::LaunchFocus);
-        let launching_app = matches!(target, Open::App { .. });
+        let alternative = self.is_alternative(&target);
         let mut launch = Launch {
             target,
             handler: None,
@@ -1441,7 +1474,7 @@ impl<D: Desktop> Tools<D> {
         };
         let status = if let Some(window) = selected {
             self.handoff = Some(FocusHandoff::Confirmed(window.id));
-            if launching_app {
+            if alternative {
                 self.missing_app = false;
             }
             self.phase(Phase::FocusConfirmed);
@@ -1517,7 +1550,7 @@ impl<D: Desktop> Tools<D> {
         if let Some(window) = &candidate
             && focus == Some(window.id)
         {
-            if matches!(launch.target, Open::App { .. }) {
+            if self.is_alternative(&launch.target) {
                 self.missing_app = false;
             }
             self.handoff = Some(FocusHandoff::Confirmed(window.id));
@@ -2195,11 +2228,21 @@ impl<D: Desktop> Tools<D> {
                         "Fresh capture identical to the last full view. Use that view. If information is missing, inspect a region or navigate to another source.",
                     );
                 }
-                let text = format!(
-                    "{}x{} image of the focused window; x and y count pixels from its top left",
-                    image.width, image.height
-                );
-                Ok((text, Some(image.clone())))
+                // A keyed engine dropped the earlier pixels, so it gets them again, marked unchanged.
+                if window.is_some()
+                    && window == self.shown_window
+                    && previous.as_ref().is_some_and(|p| &p.image == image)
+                {
+                    self.phase(Phase::FrameUnchanged);
+                    return Ok((
+                        "Fresh full view, unchanged since the last one. If information is missing, inspect a region or navigate to another source.".into(),
+                        Some(image.clone()),
+                    ));
+                }
+                Ok((
+                    "Fresh full view of the focused window.".into(),
+                    Some(image.clone()),
+                ))
             }
             Call::Zoom { region } => {
                 self.observe().await?;
@@ -2208,11 +2251,8 @@ impl<D: Desktop> Tools<D> {
                     .ordinary()
                     .crop(&region)
                     .ok_or("the region is outside the screenshot")?;
-                let text = format!(
-                    "{}x{} crop; keep using x and y of the full screenshot for clicks",
-                    crop.width, crop.height
-                );
-                Ok((text, Some(crop)))
+                let text = "Crop of the last full view. Keep using full-view coordinates.";
+                Ok((text.into(), Some(crop)))
             }
             Call::Move { at, element } => {
                 self.move_to(at, element).await?;
@@ -2289,7 +2329,7 @@ impl<D: Desktop> Tools<D> {
                         &before,
                         &[near(from), near(to)],
                         VerificationTime::now(),
-                        "no visible change after the drag: it may have missed. Take a screenshot to check.",
+                        "no visible change confirmed after the drag. Check before repeating.",
                     )
                     .await?;
                 said(&format!("dragged{note}"))
@@ -2341,7 +2381,7 @@ impl<D: Desktop> Tools<D> {
                         &before,
                         &[],
                         dispatched,
-                        "no visible change after typing: the field may not have focus. Take a screenshot to check.",
+                        "no visible change confirmed after typing: the field may not have focus. Check before repeating.",
                     )
                     .await?;
                 self.phase(Phase::EditUnverified);
@@ -2459,7 +2499,7 @@ impl<D: Desktop> Tools<D> {
                 };
                 let shown: String = text.chars().take(MAX_TEXT).collect();
                 let tail = if shown.len() < text.len() {
-                    " (truncated)"
+                    " (truncated: read a smaller region for the rest)"
                 } else {
                     ""
                 };
@@ -2471,7 +2511,9 @@ impl<D: Desktop> Tools<D> {
             } => {
                 self.observe().await?;
                 if by_capability.unwrap_or(false) {
-                    return Ok((open::discover(self.entries().await?, &name), None));
+                    let (text, found) = open::discover(self.entries().await?, &name);
+                    self.alternatives.extend(found);
+                    return Ok((text, None));
                 }
                 if open::has_entry(self.entries().await?, &name) {
                     self.phase(Phase::AppEntryFound);
@@ -2479,7 +2521,7 @@ impl<D: Desktop> Tools<D> {
                 } else {
                     self.phase(Phase::AppNoExactMatch);
                     said(
-                        "no exact desktop entry found. If optional, search by_capability for the role or use an available tool.",
+                        "no exact desktop entry found. If alternatives are allowed, search by_capability. A required app stays required.",
                     )
                 }
             }
@@ -2546,6 +2588,11 @@ impl<D: Desktop> Tools<D> {
                 remaining,
             } => {
                 if success && let Some(reason) = self.unresolved() {
+                    if !std::mem::replace(&mut self.success_rejected, true) {
+                        return Err(format!(
+                            "Not finished: {reason} Resolve it without repeating effects, or call done with success=false and remaining."
+                        ));
+                    }
                     self.ended = Some(End::Done {
                         summary: reason.into(),
                         success: false,

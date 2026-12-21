@@ -83,16 +83,14 @@ impl<D: Desktop> Tools<D> {
         }
         if navigating {
             self.invalidate_view();
-            return said(
-                "Directory navigation sent. Check the destination in a new screenshot before saving.",
-            );
+            return said("Directory navigation sent. Check the destination before saving.");
         }
         if watch_save
             && let Some(FocusHandoff::Confirmed(parent)) = self.handoff
             && self.follow_save(parent).await?
         {
             return said(
-                "Verified the Save chooser. Check a fresh screenshot. Select the filename with Ctrl+A and type a new name. To navigate, use Ctrl+L, type an absolute directory ending in / and press Enter. Verify the destination before Alt+S. Never replace an existing file.",
+                "Save dialog verified. No file saved yet. Name: Ctrl+A, then type. Folder: Ctrl+L, an absolute path ending in /, Enter. Check both before Alt+S. Never replace a file.",
             );
         }
         // Shortcuts often change nothing visible, so a missing change is a note, not a failure.

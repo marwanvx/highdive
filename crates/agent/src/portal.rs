@@ -220,7 +220,8 @@ impl<S: SceneSource> PortalDesktop<S> {
 /// GNOME: windows from the Shell extension over the one monitor stream.
 pub struct Gnome {
     shell: Shell,
-    qt: Option<crate::serve::Link>,
+    /// An old bridge cannot hide the native pointer, so the agent cursor is not drawn at all.
+    legacy_cursor: bool,
     _takeover: Option<AbortOnDrop>,
     transform: Transform,
     /// The accessibility bus; none when it cannot be reached.
@@ -292,22 +293,14 @@ impl SceneSource for Gnome {
             (screen.x, screen.y, screen.width, screen.height),
         )
         .map_err(io::Error::other)?;
-        if let Some(link) = &self.qt
-            && matches!(shapes.as_slice(), [Shape::Pointer { .. }])
-        {
-            link.event(highdive_core::task::TaskEvent::Annotate { shapes, seconds });
+        // A second cursor beside the visible native one would mislead the user.
+        if self.legacy_cursor && matches!(shapes.as_slice(), [Shape::Pointer { .. }]) {
             return Ok(());
         }
         self.shell.annotate(&shapes, seconds).await
     }
 
     async fn clear_annotations(&self) -> io::Result<()> {
-        if let Some(link) = &self.qt {
-            link.event(highdive_core::task::TaskEvent::Annotate {
-                shapes: vec![],
-                seconds: 0,
-            });
-        }
         // Cleanup must not keep a stopped task waiting on an unresponsive Shell.
         tokio::time::timeout(Duration::from_millis(150), self.shell.clear_annotations())
             .await
@@ -381,12 +374,19 @@ impl PortalDesktop<Gnome> {
             screen,
             Gnome {
                 _takeover: if shell.has_agent_cursor() {
-                    Some(AbortOnDrop(shell.watch_pointer(link.supervisor.clone()).await?))
-                } else {None},
-                qt: (!shell.has_agent_cursor()).then(|| {
-                    eprintln!("highdive: legacy GNOME bridge. Showing CUACursor on XWayland. Native pointer suppression requires extension 6.");
-                    link
-                }),
+                    Some(AbortOnDrop(
+                        shell.watch_pointer(link.supervisor.clone()).await?,
+                    ))
+                } else {
+                    None
+                },
+                legacy_cursor: !shell.has_agent_cursor()
+                    && {
+                        eprintln!(
+                            "highdive: the active GNOME bridge cannot hide the normal pointer, so the agent cursor is off and the normal pointer shows agent moves. Sign out and back in to load extension 6."
+                        );
+                        true
+                    },
                 shell,
                 transform,
                 bus: Reconnecting(Mutex::new(None)),

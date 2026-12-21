@@ -63,8 +63,10 @@ struct Pending {
 /// independently which actions can follow a handoff or when to send pixels.
 #[derive(Default)]
 pub(crate) struct Batch {
-    failed: bool,
-    changed_target: bool,
+    /// The call that failed or ended the task; everything after it is skipped.
+    failed: Option<String>,
+    /// The call that changed the window; queued calls never retarget to it.
+    changed_target: Option<String>,
     refresh: bool,
 }
 
@@ -76,13 +78,20 @@ impl Batch {
         name: &str,
         args: &str,
     ) -> ToolResult {
-        if self.failed {
-            return ToolResult::skipped(id);
-        }
-        if self.changed_target {
+        if let Some(by) = &self.failed {
             return ToolResult::failed(
                 id,
-                "skipped after changing windows. Inspect the new view before continuing.".into(),
+                format!(
+                    "skipped: {by} failed or ended the task first. Calls before it ran and were not undone."
+                ),
+            );
+        }
+        if let Some(by) = &self.changed_target {
+            return ToolResult::failed(
+                id,
+                format!(
+                    "skipped: {by} changed the window first. Check the new target before continuing."
+                ),
             );
         }
         let result = match parse_offered(tools.offered(), name, args) {
@@ -102,7 +111,8 @@ impl Batch {
                 tools.phase(highdive_core::task::Phase::DispatchFinished);
                 // A new native target has not been seen by the model yet, even if
                 // it arrived via a screenshot or a wait rather than an explicit open.
-                self.changed_target = policy == Policy::Handoff || before != tools.shown_window();
+                self.changed_target = (policy == Policy::Handoff || before != tools.shown_window())
+                    .then(|| name.to_owned());
                 result
             }
             Err(reject) => {
@@ -114,15 +124,15 @@ impl Batch {
                 ToolResult::failed(id, reject.to_string())
             }
         };
-        self.failed = !result.ok || tools.has_ended();
+        self.failed = (!result.ok || tools.has_ended()).then(|| name.to_owned());
         result
     }
 
     /// Keyed providers send only the last image. A skipped tail cannot
     /// supersede a fresh observation that itself caused the batch to stop.
     pub(crate) fn keep_final_observation(&self, results: &mut [ToolResult]) {
-        if self.changed_target
-            && !self.failed
+        if self.changed_target.is_some()
+            && self.failed.is_none()
             && let Some((last, older)) = results.split_last_mut()
             && last.image.is_none()
             && let Some(observation) = older.iter_mut().rev().find(|r| r.ok)
