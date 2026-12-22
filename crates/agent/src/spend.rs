@@ -82,12 +82,14 @@ pub fn price(provider: &str, model: &str) -> Option<(ModelPrice, bool)> {
     Some((highest, true))
 }
 
-/// Billed tokens of one request. `input` excludes `cached_input`: adapters for providers that
-/// report both together subtract before they get here.
+/// Billed tokens of one request. `input` excludes `cached_input` and `cache_written`: adapters for
+/// providers that report them together subtract before they get here.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Tokens {
     pub input: u64,
     pub cached_input: u64,
+    /// Input the provider stored in its cache, billed above the input rate (Anthropic).
+    pub cache_written: u64,
     pub output: u64,
     /// What the endpoint itself charged, in nano-USD (OpenRouter's `usage.cost`), when it says.
     pub reported_nano_usd: Option<u64>,
@@ -296,6 +298,11 @@ impl Meter {
                     .input
                     .saturating_mul(price.input)
                     .saturating_add(used.cached_input.saturating_mul(price.cached_input))
+                    // A 5-minute cache write costs 1.25 times the input rate on every Claude model.
+                    .saturating_add(
+                        used.cache_written
+                            .saturating_mul(price.input + price.input / 4),
+                    )
                     .saturating_add(used.output.saturating_mul(price.output));
                 delta.paid_requests = 1;
             }
