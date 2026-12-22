@@ -179,12 +179,13 @@ pub(super) async fn command(
 ) -> Result<(Command, Option<TempPath>), EngineError> {
     let home = env::var_os("HOME").map(PathBuf::from);
     let codex = find_codex(configured, env::var_os("PATH").as_deref(), home.as_deref())?;
-    let mcp_off = mcp_off_args(&list_mcp(&codex).await?)?;
+    let (servers, catalog) = tokio::join!(list_mcp(&codex), catalog(&codex));
+    let mcp_off = mcp_off_args(&servers?)?;
     let mut cmd = base(&codex);
     cmd.args(app_server_args(&mcp_off))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped());
-    Ok((cmd, catalog(&codex).await))
+    Ok((cmd, catalog))
 }
 
 #[cfg(test)]
