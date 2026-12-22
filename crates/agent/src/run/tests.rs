@@ -3556,3 +3556,27 @@ fn a_mouse_answer_neither_stops_the_task_nor_redirects_the_click() {
         "aimed again after the answer"
     );
 }
+
+#[tokio::test]
+async fn reading_elements_follows_the_dialog_our_own_input_opened() {
+    for opened_by_us in [true, false] {
+        let (mut t, s) = tools(true);
+        t.handoff = Some(FocusHandoff::Confirmed(1));
+        assert!(t.run("1", parse("screenshot", "{}").unwrap()).await.ok);
+        if opened_by_us {
+            t.input_at = Some(VerificationTime::now());
+        }
+        *s.context.lock().unwrap() = highdive_core::action::Context::focused(2);
+        assert_eq!(
+            t.refresh().await,
+            Err(if opened_by_us {
+                HANDOFF_NEEDS_FRAME
+            } else {
+                HANDOFF_CHANGED
+            }
+            .into())
+        );
+        let next = t.run("1", parse("screenshot", "{}").unwrap()).await;
+        assert_eq!(next.ok, opened_by_us, "{}", next.text);
+    }
+}

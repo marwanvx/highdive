@@ -2166,17 +2166,15 @@ impl<D: Desktop> Tools<D> {
                 .window
                 .map(|window| window.id)
         };
-        if expected.is_some() && window != expected {
-            self.begin_handoff();
-            return Err(HANDOFF_CHANGED.into());
-        }
+        // A dialog our own input opened is followed like after a click; others are refused.
+        self.check_input_window(expected, window)?;
         let items = Box::pin(self.desktop.elements()).await.map_err(|e| {
             self.elements = Elements::default();
             format!("no element map: {e}; use x and y from the screenshot")
         })?;
-        if expected.is_some() && self.focused_window_id().await? != expected {
-            self.begin_handoff();
-            return Err(HANDOFF_CHANGED.into());
+        if expected.is_some() {
+            let current = self.focused_window_id().await?;
+            self.check_input_window(expected, current)?;
         }
         self.elements.replace(items);
         self.elements.bind(window);
