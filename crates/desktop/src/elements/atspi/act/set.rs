@@ -311,7 +311,12 @@ pub(super) async fn selectable(
     element: &Element,
     exposed: &Exposed,
 ) -> bool {
-    if !SELECTABLE_ROLES.contains(&element.role) || !exposed.live() {
+    // In a web page selecting runs the page's click handler, covered or not.
+    if !SELECTABLE_ROLES.contains(&element.role)
+        || !exposed.live()
+        || !exposed.reachable
+        || exposed.web
+    {
         return false;
     }
     let at = At {
@@ -324,7 +329,11 @@ pub(super) async fn selectable(
 
 /// Only a combo box that selects for itself: a popup list's own selection does not change the box.
 pub(super) fn choosable(element: &Element, exposed: &Exposed) -> bool {
-    element.role == "combobox" && exposed.selection && exposed.live() && exposed.enabled()
+    element.role == "combobox"
+        && exposed.selection
+        && exposed.live()
+        && exposed.reachable
+        && exposed.enabled()
 }
 
 async fn is_selected(at: &At<'_>) -> Look {
@@ -597,7 +606,11 @@ impl Values {
                 ElementOp::SelectText(range) if how.select_text => {
                     select_text(&at, *range, p).await
                 }
-                ElementOp::Select if SELECTABLE_ROLES.contains(&element.role) => {
+                ElementOp::Select
+                    if exposed.reachable
+                        && !exposed.web
+                        && SELECTABLE_ROLES.contains(&element.role) =>
+                {
                     select(&at, p).await
                 }
                 ElementOp::Choose(item) if choosable(element, &exposed) => {
