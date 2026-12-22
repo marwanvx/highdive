@@ -1496,3 +1496,32 @@ fn a_note_stays_in_every_later_request_while_its_picture_does_not() {
         assert!(!fresh.to_string().contains(FACT), "{}", p.engine);
     }
 }
+
+#[test]
+fn a_long_task_is_still_there_for_the_request_that_follows_it() {
+    let engine = keyed(&providers()[0], Replay::new([]));
+    let mut state = engine.state.lock().unwrap();
+    let step = |state: &mut State, n: usize| {
+        let id = format!("c{n}");
+        state.history.push(Msg::Model(Model {
+            text: String::new(),
+            calls: vec![RawCall {
+                id: id.clone(),
+                name: "click".into(),
+                args: "{}".into(),
+            }],
+            raw: vec![],
+        }));
+        state
+            .begin(Input::Results(vec![result(&id, None)]))
+            .unwrap();
+    };
+    state.begin(Input::Request("older task".into())).unwrap();
+    step(&mut state, 0);
+    state.begin(Input::Request("long task".into())).unwrap();
+    (1..=MAX_HISTORY).for_each(|n| step(&mut state, n));
+    state.begin(Input::Request("continue".into())).unwrap();
+    // The long task is whole, only what came before it is gone.
+    assert_eq!(state.history.len(), 2 * MAX_HISTORY + 2);
+    assert!(matches!(&state.history[0], Msg::User(text, _) if text.starts_with("long task")));
+}
