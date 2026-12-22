@@ -1007,6 +1007,8 @@ fn only_code_and_installers_ask_before_opening() {
     let (mut t, s) = tools(true);
     *s.windows.lock().unwrap() = vec![win(2, "firefox", "")];
     for (tool, args) in &asked {
+        // Two of them are the same file; within one request the second would not start again.
+        t.begin_request(10);
         assert!(run(&mut t, tool, args).ok, "{tool} {args}");
     }
     assert_eq!(opened(&s).len(), asked.len());
@@ -3027,11 +3029,13 @@ async fn recovery_is_cancellable_and_cannot_follow_a_replacement_window() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn settings_handoff_uses_identity_not_title_or_executable() {
+async fn settings_handoff_uses_the_desktop_entry_not_the_title() {
     for (app, count, reused, reason) in [
         ("org.gnome.Settings", 1, false, Phase::FocusConfirmed),
         ("org.gnome.Settings", 1, true, Phase::FocusConfirmed),
-        ("gnome-control-center", 1, true, Phase::NoMatchingWindow),
+        // The program the entry runs is the class its window carries on X11.
+        ("gnome-control-center", 1, true, Phase::FocusConfirmed),
+        ("gnome-terminal", 1, true, Phase::NoMatchingWindow),
         ("org.gnome.Settings", 2, true, Phase::AmbiguousWindows),
     ] {
         let (tools, s) = tools(true);
@@ -3319,4 +3323,137 @@ async fn an_unchanged_screenshot_is_resent_and_marked_when_old_pixels_are_gone()
         "{}",
         again.text
     );
+}
+
+/// An app whose window class matches nothing in its desktop entry.
+fn odd(id: u64) -> Window {
+    win(id, "x-odd-class", "")
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_only_new_focused_window_is_the_launched_one_and_no_other_is() {
+    // Nothing but the launch made it, so no name has to agree.
+    let (mut t, s) = tools(true);
+    *s.windows.lock().unwrap() = vec![win(1, "firefox", "")];
+    *s.appears.lock().unwrap() = Some(odd(2));
+    let app = s.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        *app.context.lock().unwrap() = Context::focused(2);
+    });
+    let r = run_async(&mut t, "open_app", r#"{"name":"calculator"}"#).await;
+    assert!(r.text.contains("focused x-odd-class"), "{}", r.text);
+
+    // The user switching to a window that was already there is never taken for it.
+    let (mut t, s) = tools(true);
+    *s.windows.lock().unwrap() = vec![win(1, "firefox", ""), win(3, "x-odd-class", "")];
+    let user = s.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        *user.context.lock().unwrap() = Context::focused(3);
+    });
+    let r = run_async(&mut t, "open_app", r#"{"name":"calculator"}"#).await;
+    assert!(r.text.contains("unconfirmed"), "{}", r.text);
+    assert!(t.frame().await.is_err() && controls(&s).is_empty());
+
+    // Two new windows: neither is guessed, and both are offered in the same result.
+    let (mut t, s) = tools(true);
+    *s.windows.lock().unwrap() = vec![win(1, "firefox", "")];
+    let apps = s.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        apps.windows.lock().unwrap().extend([odd(2), odd(3)]);
+        *apps.context.lock().unwrap() = Context::focused(2);
+    });
+    let r = run_async(&mut t, "open_app", r#"{"name":"calculator"}"#).await;
+    assert!(r.text.contains("unconfirmed"), "{}", r.text);
+    assert_eq!(r.text.matches("x-odd-class").count(), 2, "{}", r.text);
+    assert_eq!(r.text.matches("wh-").count(), 2, "{}", r.text);
+}
+
+fn flat(patch: Option<(u32, u32)>) -> Image {
+    let (width, height) = (1280u32, 720u32);
+    let bgr = (0..height)
+        .flat_map(|y| {
+            (0..width).flat_map(move |x| {
+                let dialog =
+                    patch.is_some_and(|(px, py)| x.abs_diff(px) < 100 && y.abs_diff(py) < 100);
+                [if dialog { 200 } else { 30 }; 3]
+            })
+        })
+        .collect();
+    Image { width, height, bgr }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_dialog_that_opens_late_is_not_clicked_by_the_next_step() {
+    let steps: Vec<serde_json::Map<String, serde_json::Value>> = serde_json::from_str(
+        r#"[{"tool":"click","at":{"x":50,"y":50}},{"tool":"click","at":{"x":700,"y":300}}]"#,
+    )
+    .unwrap();
+    for dialog in [false, true] {
+        let (mut t, s) = tools(true);
+        *s.fixture.lock().unwrap() = Some(flat(None));
+        t.frame().await.unwrap();
+        let app = s.clone();
+        tokio::spawn(async move {
+            while app.click_windows.lock().unwrap().is_empty() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            // Well after the short settle between steps.
+            tokio::time::sleep(Duration::from_millis(350)).await;
+            if dialog {
+                *app.fixture.lock().unwrap() = Some(flat(Some((700, 300))));
+            }
+        });
+        let r = t.group("1", &steps).await;
+        let clicks = s.click_windows.lock().unwrap().len();
+        assert_eq!(clicks, if dialog { 1 } else { 2 }, "{}", r.text);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_screenshot_of_a_still_window_waits_briefly_for_a_change() {
+    let (mut t, s) = tools(true);
+    t.thread_keeps_images = true;
+    *s.fixture.lock().unwrap() = Some(flat(None));
+    assert!(run_async(&mut t, "screenshot", "{}").await.image.is_some());
+    let app = s.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        *app.fixture.lock().unwrap() = Some(flat(Some((700, 300))));
+    });
+    assert!(run_async(&mut t, "screenshot", "{}").await.image.is_some());
+    let started = VerificationTime::now();
+    let r = run_async(&mut t, "screenshot", "{}").await;
+    assert!(
+        r.image.is_none() && r.text.contains("identical"),
+        "{}",
+        r.text
+    );
+    assert!(started.elapsed() <= Duration::from_millis(1100));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_field_reported_late_is_in_the_approval_and_does_not_refuse_it() {
+    let (desktop, s) = crate::fake::desktop();
+    let field = highdive_core::action::Element {
+        role: "textbox".into(),
+        name: "Folder Name".into(),
+        ..Default::default()
+    };
+    // However fast the answer, the field has been reported by the time it is read again.
+    let (answered, late) = (s.clone(), field.clone());
+    let mut t = Tools::new(desktop, move |_| {
+        answered.context.lock().unwrap().element = Some(late.clone());
+        std::future::ready(true)
+    });
+    t.frame().await.unwrap();
+    let app = s.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        app.context.lock().unwrap().element = Some(field);
+    });
+    let r = run_async(&mut t, "press_keys", r#"{"keys":["Return"]}"#).await;
+    assert!(r.ok, "{}", r.text);
 }
