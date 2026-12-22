@@ -130,8 +130,9 @@ fn model_ids(listing: &Value) -> Vec<String> {
     ids
 }
 
-/// Older rounds are dropped when a new request would start past this many messages.
-// shortcut: a hard cut, not a summary; a daemon that lives for days would need compaction.
+/// Past this many messages, a new request drops the older ones, keeping at least this many.
+// shortcut: a cut at a request, not a summary, so one very long task is kept whole; compaction if that overflows
+// a model's context.
 const MAX_HISTORY: usize = 160;
 
 /// Width, height and data URL of a picture.
@@ -237,6 +238,8 @@ pub(crate) struct Round {
     pub text: String,
     pub raw: Vec<Value>,
     pub done: bool,
+    /// The reply was cut off; reported once the usage that follows has been read.
+    pub cut: Option<io::Error>,
     /// The token counts the provider sent.
     pub counts: Reply,
 }
@@ -346,8 +349,13 @@ impl State {
         }
         match input {
             Input::Request(text) => {
-                if self.history.len() > MAX_HISTORY {
-                    self.history.clear();
+                // The new one may be "continue" or an answer, so the task before it stays whole.
+                let spare = self.history.len().saturating_sub(MAX_HISTORY);
+                if let Some(start) = self.history[..spare]
+                    .iter()
+                    .rposition(|m| matches!(m, Msg::User(..)))
+                {
+                    self.history.drain(..start);
                 }
                 // Cancellation can leave open calls with no receipts. Their effects are unknown.
                 if let Some(Msg::Model(m)) = self.history.last() {
@@ -492,6 +500,9 @@ fn round(
     };
     answered(&request, post, &mut data)?;
     progress(Phase::StreamEnd);
+    if let Some(cut) = state.round.cut.take() {
+        return Err(cut);
+    }
     if !state.round.done {
         // A cut connection must not look like a finished turn, or half a call could run.
         return Err(io::Error::new(

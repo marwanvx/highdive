@@ -1496,3 +1496,127 @@ fn a_note_stays_in_every_later_request_while_its_picture_does_not() {
         assert!(!fresh.to_string().contains(FACT), "{}", p.engine);
     }
 }
+
+#[test]
+fn a_long_task_is_still_there_for_the_request_that_follows_it() {
+    let engine = keyed(&providers()[0], Replay::new([]));
+    let mut state = engine.state.lock().unwrap();
+    let step = |state: &mut State, n: usize| {
+        let id = format!("c{n}");
+        state.history.push(Msg::Model(Model {
+            text: String::new(),
+            calls: vec![RawCall {
+                id: id.clone(),
+                name: "click".into(),
+                args: "{}".into(),
+            }],
+            raw: vec![],
+        }));
+        state
+            .begin(Input::Results(vec![result(&id, None)]))
+            .unwrap();
+    };
+    state.begin(Input::Request("older task".into())).unwrap();
+    step(&mut state, 0);
+    state.begin(Input::Request("long task".into())).unwrap();
+    (1..=MAX_HISTORY).for_each(|n| step(&mut state, n));
+    state.begin(Input::Request("continue".into())).unwrap();
+    // The long task is whole, only what came before it is gone.
+    assert_eq!(state.history.len(), 2 * MAX_HISTORY + 2);
+    assert!(matches!(&state.history[0], Msg::User(text, _) if text.starts_with("long task")));
+    // Nor does a second short answer push it out.
+    step(&mut state, 0);
+    state.begin(Input::Request("the red one".into())).unwrap();
+    assert!(matches!(&state.history[0], Msg::User(text, _) if text.starts_with("long task")));
+}
+
+#[tokio::test]
+async fn a_reply_that_ends_early_is_still_billed_and_still_an_error() {
+    let cases: [(usize, &str, &str); 5] = [
+        (
+            2,
+            r#"data: {"candidates":[{"content":{"parts":[{"text":"half"}]},"finishReason":"MAX_TOKENS"}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":3,"thoughtsTokenCount":4}}"#,
+            "MAX_TOKENS",
+        ),
+        (
+            2,
+            r#"data: {"promptFeedback":{"blockReason":"SAFETY"},"usageMetadata":{"promptTokenCount":10,"thoughtsTokenCount":7}}"#,
+            "SAFETY",
+        ),
+        (
+            0,
+            r#"data: {"type":"response.incomplete","response":{"incomplete_details":{"reason":"max_output_tokens"},"usage":{"input_tokens":10,"output_tokens":7}}}"#,
+            "max_output_tokens",
+        ),
+        (
+            0,
+            r#"data: {"type":"response.failed","response":{"error":{"message":"boom"},"usage":{"input_tokens":10,"output_tokens":7}}}"#,
+            "boom",
+        ),
+        // The usage of a compatible endpoint follows the chunk that says the reply was cut.
+        (
+            3,
+            r#"data: {"choices":[{"delta":{"content":"half"},"finish_reason":"length"}]}
+data: {"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":7}}
+data: [DONE]"#,
+            "length",
+        ),
+    ];
+    for (provider, reply, why) in cases {
+        let p = &providers()[provider];
+        let mut engine = keyed(p, Replay::new([reply.into()]));
+        let e = stream(&mut engine, Input::Request("go".into()))
+            .await
+            .expect_err(why);
+        assert!(e.to_string().contains(why), "{e}");
+        let usage = *engine.usage.lock().unwrap();
+        assert_eq!((usage.input, usage.output), (10, 7), "{why}");
+    }
+    // Cut, and then the stream just ends: still the cut, never a finished reply.
+    let mut engine = keyed(
+        &providers()[3],
+        Replay::new([r#"data: {"choices":[{"delta":{},"finish_reason":"length"}]}"#.into()]),
+    );
+    let e = stream(&mut engine, Input::Request("go".into()))
+        .await
+        .expect_err("cut");
+    assert!(e.to_string().contains("length"), "{e}");
+}
+
+#[tokio::test]
+async fn compatible_calls_are_told_apart_by_their_index_or_id_not_by_position() {
+    let p = &providers()[3];
+    let piece = |call: Value| {
+        format!(
+            "data: {}\n",
+            serde_json::json!({"choices": [{"delta": {"tool_calls": [call]}}]})
+        )
+    };
+    let named = |id: &str, args: &str| serde_json::json!({"id": id, "function": {"name": "move", "arguments": args}});
+    let more = |args: &str| serde_json::json!({"function": {"arguments": args}});
+    let at = |mut call: Value, index: u64| {
+        call["index"] = index.into();
+        call
+    };
+    for pieces in [
+        // Numbering that does not start at zero.
+        vec![
+            at(named("a", "{"), 1),
+            at(more("}"), 1),
+            at(named("b", "["), 2),
+            at(more("]"), 2),
+        ],
+        // No numbering at all.
+        vec![named("a", "{"), more("}"), named("b", "["), more("]")],
+    ] {
+        let reply = pieces.into_iter().map(piece).collect::<String>() + "data: [DONE]\n";
+        let chunks = stream(
+            &mut keyed(p, Replay::new([reply])),
+            Input::Request("go".into()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(args(&chunks)[..2], ["{}", "[]"]);
+        assert!(chunks.contains(&start(1, "b", "move")));
+    }
+}
