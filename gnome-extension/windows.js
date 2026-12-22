@@ -96,6 +96,15 @@ export function clientRect(w) {
 }
 
 /**
+ * Whether the Shell draws something of its own over the windows: the overview, a popup menu (panel
+ * menus, the notification list, window menus) or a modal dialog (polkit, keyring). The daemon
+ * refuses such a frame.
+ */
+export function covered(overview, actionMode, ActionMode) {
+    return overview || (actionMode & (ActionMode.POPUP | ActionMode.SYSTEM_MODAL)) !== 0;
+}
+
+/**
  * Windows are bottom to top, visible ones only (other workspaces and minimized
  * windows are hidden actors). Rectangles are global logical pixels. `client`
  * is the content inside decorations, `buffer` the surface including shadows.
