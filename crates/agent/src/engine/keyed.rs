@@ -218,7 +218,8 @@ pub(crate) struct Res {
 pub(crate) struct Model {
     pub text: String,
     pub calls: Vec<RawCall>,
-    /// Provider-shaped items to send back untouched (OpenAI reasoning items, Gemini signed parts).
+    /// Provider-shaped items to send back untouched (OpenAI reasoning items, Gemini signed
+    /// parts, the thinking of a compatible endpoint).
     pub raw: Vec<Value>,
 }
 

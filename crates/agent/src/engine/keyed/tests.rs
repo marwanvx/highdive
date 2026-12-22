@@ -1373,6 +1373,47 @@ async fn an_image_caption_lives_only_as_long_as_its_pixels() {
 }
 
 #[tokio::test]
+async fn a_compatible_model_gets_its_own_thinking_back_in_every_later_request() {
+    let p = providers().pop().unwrap();
+    for field in ["reasoning_content", "reasoning"] {
+        let thought = |a: &str, b: &str| {
+            let piece =
+                |t| serde_json::json!({"choices": [{"delta": {"content": null, (field): t}}]});
+            format!("data: {}\n\ndata: {}\n\n", piece(a), piece(b))
+        };
+        let http = Replay::new([
+            thought("Shop A asks 90,", " B next.") + p.rounds[0],
+            thought("Shop B", " asks 80.") + p.rounds[1],
+            p.rounds[1].into(),
+        ]);
+        let mut engine = keyed(&p, http.clone());
+        stream(&mut engine, Input::Request("compare".into()))
+            .await
+            .unwrap();
+        let results = vec![result(p.ids[0], None), result(p.ids[1], Some(frame(10)))];
+        let chunks = stream(&mut engine, Input::Results(results)).await.unwrap();
+        let next = vec![result(chunks_id(&chunks), Some(frame(200)))];
+        stream(&mut engine, Input::Results(next)).await.unwrap();
+        let bodies = http.bodies();
+        let kept = |body: &Value| -> Vec<String> {
+            body["messages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|m| m[field].as_str().map(str::to_owned))
+                .collect()
+        };
+        assert!(kept(&bodies[0]).is_empty(), "{field}");
+        assert_eq!(kept(&bodies[1]), ["Shop A asks 90, B next."], "{field}");
+        assert_eq!(
+            kept(&bodies[2]),
+            ["Shop A asks 90, B next.", "Shop B asks 80."],
+            "{field}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn broken_observations_never_start_another_provider_request() {
     for p in providers() {
         let http = Replay::new([p.rounds[0].into(), p.rounds[1].into()]);
