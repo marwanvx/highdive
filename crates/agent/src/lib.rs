@@ -14,6 +14,7 @@ pub mod engine;
 mod fake;
 #[cfg(target_os = "linux")]
 pub mod host;
+#[cfg(target_os = "linux")]
 pub mod image;
 #[cfg(target_os = "linux")]
 pub mod live;

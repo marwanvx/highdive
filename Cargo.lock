@@ -869,6 +869,7 @@ dependencies = [
  "highdive-core",
  "libc",
  "pipewire",
+ "png",
  "reis",
  "rustix",
  "serde",
