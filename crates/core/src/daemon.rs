@@ -21,6 +21,10 @@ pub(crate) fn runtime_dir() -> io::Result<PathBuf> {
     Ok(dir)
 }
 
+/// Unoptimized builds put about a megabyte of async frames on this thread, past the 2 MiB default.
+/// Stack pages are only backed once used, so the spare room costs nothing.
+pub const WORKER_STACK: usize = 16 << 20;
+
 /// Runs the daemon in `$XDG_RUNTIME_DIR/highdive`. `worker` runs on its own thread and takes the
 /// agent tasks that arrive on the control socket.
 pub fn run(worker: impl FnOnce(Jobs) + Send + 'static) -> io::Result<()> {
@@ -94,6 +98,7 @@ async fn start(
     };
     std::thread::Builder::new()
         .name("highdive-agent".into())
+        .stack_size(WORKER_STACK)
         .spawn(move || worker(jobs_for_worker))?;
     eprintln!("highdive ready");
     let result = tokio::select! {

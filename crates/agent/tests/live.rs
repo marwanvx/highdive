@@ -19,8 +19,39 @@ use std::{collections::VecDeque, io, path::Path, process::Command, time::Duratio
 
 struct Script(VecDeque<Vec<RawCall>>);
 
+/// Bytes this thread's stack has ever needed: stack pages are only backed once touched.
+fn stack_used() -> usize {
+    let here = 0u8;
+    let here = std::hint::black_box(&here) as *const u8 as usize;
+    let smaps = std::fs::read_to_string("/proc/self/smaps").unwrap();
+    let mut inside = false;
+    for line in smaps.lines() {
+        let range = line
+            .split_once(' ')
+            .and_then(|(range, _)| range.split_once('-'));
+        if let Some((Ok(from), Ok(to))) = range.map(|(from, to)| {
+            (
+                usize::from_str_radix(from, 16),
+                usize::from_str_radix(to, 16),
+            )
+        }) {
+            inside = (from..to).contains(&here);
+        } else if inside && let Some(kb) = line.strip_prefix("Rss:") {
+            return kb.trim().trim_end_matches(" kB").parse::<usize>().unwrap() * 1024;
+        }
+    }
+    panic!("the current stack is not in /proc/self/smaps");
+}
+
 impl Engine for Script {
     async fn turn(&mut self, _: &'static [ToolSpec], _: Input) -> io::Result<Vec<RawCall>> {
+        let used = stack_used();
+        println!("stack used: {used}");
+        // A stack overflow aborts the daemon; fail while there is still plenty of room.
+        assert!(
+            used < highdive_core::WORKER_STACK / 8,
+            "the worker needs {used} bytes of stack"
+        );
         let mut batch = self.0.pop_front().unwrap_or_default();
         for (index, call) in batch.iter_mut().enumerate() {
             call.id = format!("fixture-{index}");
@@ -95,6 +126,7 @@ async fn a_request_clicks_and_types_in_a_gtk_window_through_the_daemon() {
             call("click", r#"{"at":{"x":180,"y":65}}"#),
             call("type_text", r#"{"text":"hello"}"#),
             call("read_text", r#"{"region":{"x":170,"y":55,"w":20,"h":20}}"#),
+            call("press_keys", r#"{"keys":["shift"]}"#),
             call("click", r#"{"at":{"x":120,"y":130}}"#),
         ],
         vec![call("done", r#"{"summary":"greeted","success":true}"#)],
