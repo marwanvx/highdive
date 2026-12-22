@@ -43,7 +43,11 @@ int main(int argc, char **argv) {
     list->setMaximumHeight(120);
     named(list, "List");
 
-    QObject::connect(name, &QLineEdit::textChanged, [](const QString &t) { say("Name", t); });
+    QObject::connect(name, &QLineEdit::textChanged, [](const QString &t) {
+        say("Name", t);
+        // Units past a NUL would not print.
+        say("NameLength", QString::number(t.size()));
+    });
     QObject::connect(readonly, &QLineEdit::textChanged, [](const QString &t) { say("Readonly", t); });
     QObject::connect(secret, &QLineEdit::textChanged, [] { say("Secret", "written"); });
     QObject::connect(volume, &QSlider::valueChanged, [](int v) { say("Volume", QString::number(v)); });

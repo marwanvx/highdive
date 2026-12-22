@@ -352,6 +352,8 @@ async fn qt() {
     let mut app = start(Command::new(binary), dir).await;
     let got = exercise(&mut app, ("item 1", "Row 1"), ("listitem", "item 45")).await;
     insert(&mut app).await;
+    let units = MIXED.encode_utf16().count().to_string();
+    assert_eq!(app.seen("NameLength").await, Some(units));
     let [yes, no] = ["confirmed", "not sent"];
     // As GTK4: the combo box popup has its own selection, which does not change the box.
     assert_eq!(got, [yes, yes, yes, yes, yes, no, yes, yes, no]);

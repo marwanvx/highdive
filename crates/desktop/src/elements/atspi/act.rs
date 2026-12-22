@@ -234,6 +234,24 @@ async fn focus(bus: &Connection, app: &str, path: &str) -> io::Result<()> {
         .ok_or_else(|| io::Error::other("the element would not take focus"))
 }
 
+async fn is_qt(bus: &Connection, app: &str) -> bool {
+    let name = async {
+        let value: zbus::OwnedVariant = bus
+            .call_method(
+                Some(app),
+                "/org/a11y/atspi/accessible/root",
+                Some("org.freedesktop.DBus.Properties"),
+                "Get",
+                &("org.a11y.atspi.Application", "ToolkitName"),
+            )
+            .await?
+            .body()
+            .deserialize()?;
+        String::try_from(value)
+    };
+    name.await.is_ok_and(|name| name == "Qt")
+}
+
 /// Insert at the caret, after removing the selection the way typing over it would.
 async fn insert(bus: &Connection, app: &str, path: &str, text: &str) -> io::Result<()> {
     let at = async {
@@ -256,8 +274,14 @@ async fn insert(bus: &Connection, app: &str, path: &str, text: &str) -> io::Resu
     .await
     .map_err(io::Error::other)?
     .ok_or_else(|| io::Error::other("the selection could not be replaced"))?;
-    // GTK3 counts this in bytes, and cuts non-English text short when given characters.
-    let length = i32::try_from(text.len()).map_err(io::Error::other)?;
+    // GTK3 counts this in bytes, and cuts non-English text short when given characters. Qt resizes
+    // its UTF-16 string to it, so bytes would add junk units after non-English text.
+    let units = if !text.is_ascii() && is_qt(bus, app).await {
+        text.encode_utf16().count()
+    } else {
+        text.len()
+    };
+    let length = i32::try_from(units).map_err(io::Error::other)?;
     let done: bool = async {
         zbus::Result::Ok(call!(
             bus,
