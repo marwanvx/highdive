@@ -12,10 +12,11 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import Cairo from 'gi://cairo';
+import Shell from 'gi://Shell';
 import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {bounds, clip, lifetime, paint, parse, place, MAX_MS} from './overlay.js';
-import {IFACE, PATH, TRUSTED_NAME, XML, atTarget, captured, find, isTrusted, listing, physicalPointer, seat, snapshot} from './windows.js';
+import {IFACE, PATH, TRUSTED_NAME, XML, atTarget, captured, covered, find, isTrusted, listing, physicalPointer, seat, snapshot} from './windows.js';
 
 const DEBOUNCE_MS = 30;
 
@@ -121,23 +122,18 @@ export default class HighdiveWindows extends Extension {
     }
 
     SnapshotAsync(_params, invocation) {
-        const sender = invocation.get_sender();
-        this._owner().then(owner => {
-            if (!isTrusted(sender, owner)) {
-                invocation.return_dbus_error('org.freedesktop.DBus.Error.AccessDenied', `only the owner of ${TRUSTED_NAME} may call`);
-                return;
-            }
+        this._trusted(invocation, () => {
             const banner = Main.messageTray._banner && Main.messageTray._bannerBin;
             const [x, y, width, height] = banner?.visible ? (e => [e.get_x(), e.get_y(), e.get_width(), e.get_height()])(banner.get_transformed_extents()) : [0, 0, 0, 0];
             const result = snapshot({
                 display: global.display,
                 actors: global.get_window_actors(),
-                overview: Main.overview.visible,
+                overview: covered(Main.overview.visible, Main.actionMode, Shell.ActionMode),
                 banner: width > 0 ? {x: Math.floor(x), y: Math.floor(y), width: Math.ceil(width), height: Math.ceil(height)} : null,
                 generation: this._generation,
             });
             invocation.return_value(new GLib.Variant('(tba(iiii)a(iiiid)a(tu(iiii)(iiii)(iiii)ibyu))', result));
-        }).catch(e => invocation.return_dbus_error('org.freedesktop.DBus.Error.Failed', String(e)));
+        });
     }
 
     WindowsAsync(_params, invocation) {

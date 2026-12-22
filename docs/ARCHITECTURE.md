@@ -634,7 +634,7 @@ The first Codex turn includes image availability, a fixed reason on failure and 
   on a lost bus, a foreign sender, an unexpected role or a full result page.
 - `filter::gnome::Shell::snapshot` builds the GNOME Wayland `Scene` from our Shell extension
   (`gnome-extension/`): the focused window's frame rect, the buffer rects of windows stacked above it
-  and the notification banner. It fails on an open overview, a translucent or missing/ambiguous focus,
+  and the notification banner. It fails on an open overview, Shell popup menu or modal dialog, a translucent or missing/ambiguous focus,
   or a portal monitor the Shell does not report. Per-pixel alpha is not reported, so a translucent
   terminal can still show what is behind it.
 
@@ -680,8 +680,7 @@ privacy masks (a mark never survives over a masked area) and never on the raw fr
 ### GNOME Shell extension
 
 `gnome-extension/` (GJS, GNOME 45 to 50, see [the evidence](COMPATIBILITY.md#gnome-shell-versions)) serves `io.github.marwanvx.Highdive.Windows1` at
-`/io/github/marwanvx/Highdive/Windows` on `org.gnome.Shell`. `Snapshot()` returns the generation, overview
-state, notification banners, monitors (rect and scale) and visible windows bottom to top, each with id,
+`/io/github/marwanvx/Highdive/Windows` on `org.gnome.Shell`. `Snapshot()` returns the generation, whether the Shell covers the windows (overview, popup menu or modal dialog), notification banners, monitors (rect and scale) and visible windows bottom to top, each with id,
 pid, frame rect, client content rect, buffer rect, monitor, focus, opacity and window type. Rects are
 global logical pixels. `Changed(generation)` fires after layout, focus, stacking or monitor changes.
 `Snapshot()` is geometry-only. A separate `Windows()` call returns (id, app class, title) to the local Highdive caller for window discovery and switching. Tool output can disclose app names to the model.

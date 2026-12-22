@@ -142,7 +142,7 @@ const OVERLAY_VERSION: u32 = 4;
 type Box4 = (i32, i32, i32, i32);
 /// id, pid, frame, client content, buffer, monitor, focused, opacity, window type.
 type Window = (u64, u32, Box4, Box4, Box4, i32, bool, u8, u32);
-/// generation, overview open, notification banners, monitors (x, y, w, h, scale), windows bottom to top.
+/// generation, overview, Shell popup or modal dialog open, notification banners, monitors (x, y, w, h, scale), windows bottom to top.
 type Reply = (
     u64,
     bool,
