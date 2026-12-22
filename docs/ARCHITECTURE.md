@@ -831,7 +831,7 @@ These synthetic crops do not establish accuracy on other fonts, scripts or small
 
 The [meter and price table](../crates/agent/src/spend.rs) count usage in integer nano-USD.
 For known priced models, the meter uses its checked-in rates, **not a live provider quote**;
-an unknown model of a paid provider is metered at that provider's highest known rate and reported as an estimate, so the cap still holds. A compatible endpoint on this computer is not capped. Compatible endpoints use the cost reported by the endpoint.
+an unknown model of a paid provider is metered at that provider's highest known rate and reported as an estimate, so the cap still holds. Claude requests are marked for Anthropic's 5-minute prompt cache (tools and instructions, and the conversation up to the newest tool call); cache writes are metered at 1.25 times the input rate. A compatible endpoint on this computer is not capped. Compatible endpoints use the cost reported by the endpoint.
 If no cost is reported, Highdive counts a turn, not a verified free request. Codex plan use
 counts acknowledged turns separately and can display usage windows supplied by the app server.
 

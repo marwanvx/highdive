@@ -270,6 +270,7 @@ async fn every_provider_streams_its_calls_and_replays_the_conversation() {
             Tokens {
                 input: 200,
                 cached_input: 1000,
+                cache_written: 0,
                 output: 80,
                 // OpenRouter's cost in credits (1 credit = 1 USD), as nano-USD.
                 reported_nano_usd: (name == "compatible").then_some(2_100_000),
@@ -396,12 +397,34 @@ async fn each_request_starts_with_the_one_before_it() {
                 b.to_string()
             };
             assert_eq!(rest(&pair[0]), rest(&pair[1]), "{name}");
-            let [old, new] = [&pair[0], &pair[1]].map(|b| b[list].as_array().unwrap());
-            let same = old
-                .iter()
-                .zip(new)
-                .take_while(|(a, b)| a.to_string() == b.to_string())
-                .count();
+            // A cache marker moves forward between requests; it is not part of what is cached.
+            let [old, new] = [&pair[0], &pair[1]].map(|b| {
+                let mut list = b[list].as_array().unwrap().clone();
+                for block in list
+                    .iter_mut()
+                    .filter_map(|m| m["content"].as_array_mut())
+                    .flatten()
+                {
+                    block.as_object_mut().unwrap().remove("cache_control");
+                }
+                list
+            });
+            if name == "anthropic" {
+                // Cached: tools and system, then everything up to the newest call, all of which
+                // the next request sends again unchanged.
+                let cache = serde_json::json!({"type": "ephemeral"});
+                assert_eq!(pair[0]["system"][0]["cache_control"], cache);
+                let marks = pair[0][list].to_string().matches("cache_control").count();
+                if let Some(at) = old.iter().rposition(|m| m["role"] == "assistant") {
+                    let mut blocks = pair[0][list][at]["content"].as_array().unwrap().iter();
+                    assert_eq!(blocks.next_back().unwrap()["cache_control"], cache);
+                    assert_eq!(marks, 1, "request {}", n + 1);
+                    assert_eq!(old[..=at], new[..=at], "request {}", n + 2);
+                } else {
+                    assert_eq!(marks, 0, "request {}", n + 1);
+                }
+            }
+            let same = old.iter().zip(&new).take_while(|(a, b)| a == b).count();
             let picture = old
                 .iter()
                 .position(|m| m.to_string().contains(png_marker()))

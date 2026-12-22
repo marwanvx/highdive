@@ -84,6 +84,16 @@ impl Wire for Messages {
                 }
             }
         }
+        // Cache up to the newest call: the next request sends it unchanged, while the result
+        // after it loses its picture. The system breakpoint covers the tools too.
+        let cache = json!({"type": "ephemeral"});
+        if let Some(block) = messages
+            .iter_mut()
+            .rfind(|m| m["role"] == "assistant")
+            .and_then(|m| m["content"].as_array_mut()?.last_mut())
+        {
+            block["cache_control"] = cache.clone();
+        }
         let tools: Vec<Value> = tools
             .iter()
             .map(
@@ -99,7 +109,7 @@ impl Wire for Messages {
             body: json!({
                 "model": self.model,
                 "max_tokens": MAX_TOKENS,
-                "system": self.instructions,
+                "system": [{"type": "text", "text": self.instructions, "cache_control": cache}],
                 "messages": messages,
                 "tools": tools,
                 "stream": true,
@@ -121,10 +131,10 @@ impl Wire for Messages {
             "message_start" => {
                 let u = &v["message"]["usage"];
                 let cached = get(&u["cache_read_input_tokens"]);
-                // Cache writes are billed above the input rate; the price table has no row for them.
-                usage.input += get(&u["input_tokens"]) + get(&u["cache_creation_input_tokens"]);
-                usage.cached_input += cached;
                 let written = get(&u["cache_creation_input_tokens"]);
+                usage.input += get(&u["input_tokens"]);
+                usage.cache_written += written;
+                usage.cached_input += cached;
                 round.counts.input = u["input_tokens"].as_u64().map(|n| n + written + cached);
                 round.counts.cached = u["cache_read_input_tokens"].as_u64();
             }

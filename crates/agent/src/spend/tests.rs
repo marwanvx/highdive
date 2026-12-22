@@ -29,6 +29,27 @@ fn cost_is_exact_in_every_token_kind() {
 }
 
 #[test]
+fn a_cache_write_costs_a_quarter_more_than_input() {
+    let used = Tokens {
+        cache_written: 1_000_000,
+        ..Tokens::default()
+    };
+    // Sonnet 5.5 is $2 in, so $2.50 written; an unlisted model takes the highest rate ($10).
+    for (model, cost) in [
+        ("claude-sonnet-5-5", 2_500_000_000),
+        ("claude-new", 12_500_000_000),
+    ] {
+        let billing = Billing::Paid {
+            provider: "anthropic".into(),
+            model: model.into(),
+        };
+        let mut m = Meter::open(None, 1_000, 1).unwrap();
+        m.record(&billing, used, 1).unwrap();
+        assert_eq!(m.today().nano_usd, cost, "{model}");
+    }
+}
+
+#[test]
 fn requests_stop_at_the_cap_and_the_next_day_starts_empty() {
     // 25 cents; each million input tokens on luna is 10 cents.
     let mut m = Meter::open(None, 25, 7).unwrap();
