@@ -578,3 +578,68 @@ async fn scoped_native_plaintext_uses_unicode_selection_and_rejects_ambiguous_or
         .is_none()
     );
 }
+
+/// A registry with two applications; the second never answers for its windows.
+struct Apps;
+#[interface(name = "org.a11y.atspi.Accessible")]
+impl Apps {
+    fn get_role(&self) -> u32 {
+        FRAME
+    }
+    fn get_state(&self) -> Vec<u32> {
+        vec![SHOWN, 0]
+    }
+    async fn get_children(
+        &self,
+        #[zbus(header)] header: zbus::message::Header<'_>,
+    ) -> Vec<(String, OwnedObjectPath)> {
+        let children = |apps: &[&str], path: &str| {
+            apps.iter()
+                .map(|a| (a.to_string(), OwnedObjectPath::try_from(path).unwrap()))
+                .collect()
+        };
+        match header.destination().map(ToString::to_string).as_deref() {
+            Some(REGISTRY) => children(&[APP, ":1.8"], ROOT),
+            Some(APP) => children(&[APP], "/win"),
+            _ => std::future::pending().await,
+        }
+    }
+}
+
+struct Daemon;
+#[interface(name = "org.freedesktop.DBus")]
+impl Daemon {
+    #[zbus(name = "GetConnectionUnixProcessID")]
+    fn pid(&self, name: &str) -> u32 {
+        if name == APP { 7 } else { 8 }
+    }
+}
+
+struct AnyExtents;
+#[interface(name = "org.a11y.atspi.Component")]
+impl AnyExtents {
+    fn get_extents(&self, _coordinates: u32) -> Extents {
+        (0, 0, 400, 300)
+    }
+}
+
+#[tokio::test]
+async fn a_hung_application_hides_only_itself() {
+    let (a, b) = UnixStream::pair().unwrap();
+    let server = Builder::unix_stream(a)
+        .p2p()
+        .server(zbus::Guid::generate())
+        .serve_at(ROOT, Apps)
+        .serve_at("/win", Apps)
+        .serve_at("/win", AnyExtents)
+        .serve_at("/org/freedesktop/DBus", Daemon);
+    let (_server, bus) = tokio::join!(server.build(), Builder::unix_stream(b).p2p().build());
+    let bus = bus.unwrap();
+    let limit = Duration::from_secs(1);
+    let (found, silent) = tokio::time::timeout(Duration::from_secs(10), listed(&bus, limit))
+        .await
+        .expect("one hung application must not hold the list")
+        .unwrap();
+    assert_eq!(found.iter().map(|w| w.pid).collect::<Vec<_>>(), [7]);
+    assert_eq!(silent, [8]);
+}

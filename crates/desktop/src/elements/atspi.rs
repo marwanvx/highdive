@@ -99,31 +99,49 @@ pub struct Win {
     active: bool,
 }
 
+/// How long one application may take to list its windows, well inside every caller's budget.
+pub(crate) const APP_BUDGET: Duration = Duration::from_millis(200);
+
 pub async fn windows(bus: &Connection) -> io::Result<Vec<Win>> {
+    let limit = highdive_core::budget::scaled(APP_BUDGET);
+    Ok(listed(bus, limit).await?.0)
+}
+
+/// The windows, and the processes of the applications that did not answer in `limit`.
+pub(crate) async fn listed(bus: &Connection, limit: Duration) -> io::Result<(Vec<Win>, Vec<u32>)> {
     let apps: zbus::Result<Objects> =
         async { Ok(call!(bus, REGISTRY, ROOT, "Accessible", "GetChildren", &())) }.await;
     let apps = apps.map_err(io::Error::other)?;
-    let per_app = join_all(apps.iter().map(|(app, _)| app_windows(bus, app))).await;
-    // One app that answers badly must not hide the others.
-    Ok(per_app
-        .into_iter()
-        .filter_map(Result::ok)
-        .flatten()
-        .collect())
+    let per_app = join_all(apps.iter().map(|(app, _)| async move {
+        // The bus daemon answers this, so a hung application is still known by its process.
+        let pid: u32 = bus
+            .call_method(
+                Some("org.freedesktop.DBus"),
+                "/org/freedesktop/DBus",
+                Some("org.freedesktop.DBus"),
+                "GetConnectionUnixProcessID",
+                &(app.as_str(),),
+            )
+            .await?
+            .body()
+            .deserialize()?;
+        let wins = tokio::time::timeout(limit, app_windows(bus, app, pid)).await;
+        zbus::Result::Ok((pid, wins))
+    }))
+    .await;
+    // One app that answers badly or not at all must not hide the others.
+    let (mut windows, mut silent) = (vec![], vec![]);
+    for (pid, wins) in per_app.into_iter().filter_map(Result::ok) {
+        match wins {
+            Ok(Ok(wins)) => windows.extend(wins),
+            Ok(Err(_)) => {}
+            Err(_) => silent.push(pid),
+        }
+    }
+    Ok((windows, silent))
 }
 
-async fn app_windows(bus: &Connection, app: &str) -> zbus::Result<Vec<Win>> {
-    let pid: u32 = bus
-        .call_method(
-            Some("org.freedesktop.DBus"),
-            "/org/freedesktop/DBus",
-            Some("org.freedesktop.DBus"),
-            "GetConnectionUnixProcessID",
-            &(app,),
-        )
-        .await?
-        .body()
-        .deserialize()?;
+async fn app_windows(bus: &Connection, app: &str, pid: u32) -> zbus::Result<Vec<Win>> {
     let children: Objects = call!(bus, app, ROOT, "Accessible", "GetChildren", &());
     let found = join_all(
         children

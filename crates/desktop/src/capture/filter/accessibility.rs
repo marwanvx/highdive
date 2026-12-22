@@ -42,10 +42,21 @@ impl Coordinates {
 /// found and cannot be masked blocks the frame.
 pub async fn protect(scene: &mut Scene, bus: &Connection, top: &Toplevel) -> io::Result<()> {
     // One hung application must not hold the frame: after a retry the scan counts as unfinished.
-    let found = match highdive_core::budget::retried(BUDGET, || atspi::windows(bus)).await {
-        Some(Ok(windows)) => atspi::find(&windows, top).map(|(app, path, (client_x, client_y))| {
-            (app.to_owned(), path.to_owned(), client_x, client_y)
-        }),
+    let found = match highdive_core::budget::retried(BUDGET, || async {
+        atspi::listed(bus, highdive_core::budget::scaled(atspi::APP_BUDGET)).await
+    })
+    .await
+    {
+        Some(Ok((windows, silent))) => {
+            let found = atspi::find(&windows, top).map(|(app, path, (client_x, client_y))| {
+                (app.to_owned(), path.to_owned(), client_x, client_y)
+            });
+            // A silent application that may be the focused one is not a window without a field.
+            if found.is_none() && silent.iter().any(|&p| top.pid.is_none_or(|f| f == p)) {
+                highdive_core::capture_stats::unverified("the password-field scan");
+            }
+            found
+        }
         // A registry that answers with an error is a dead bus, not an app without a tree: say so,
         // so the caller connects again, and share nothing meanwhile.
         Some(Err(_)) => return Err(denied("mask_bus")),
@@ -220,6 +231,7 @@ async fn walk(
         }
         if seen + next.len() > MAX_NODES {
             record("mask_unknown", Duration::ZERO);
+            highdive_core::capture_stats::unverified("the password-field scan");
             return Ok(());
         }
         level = next;
@@ -366,6 +378,57 @@ mod fake_bus {
         assert_eq!(reason(&err), "mask_bus");
     }
 
+    /// A registry whose one application never lists its windows.
+    struct Silent;
+    #[interface(name = "org.a11y.atspi.Accessible")]
+    impl Silent {
+        async fn get_children(
+            &self,
+            #[zbus(header)] header: zbus::message::Header<'_>,
+        ) -> Vec<(String, OwnedObjectPath)> {
+            if header.destination().is_some_and(|d| d.as_str() == APP) {
+                std::future::pending::<()>().await;
+            }
+            let root = OwnedObjectPath::try_from("/org/a11y/atspi/accessible/root").unwrap();
+            vec![(APP.to_owned(), root)]
+        }
+    }
+
+    struct Daemon;
+    #[interface(name = "org.freedesktop.DBus")]
+    impl Daemon {
+        #[zbus(name = "GetConnectionUnixProcessID")]
+        fn pid(&self, _name: &str) -> u32 {
+            1
+        }
+    }
+
+    #[tokio::test]
+    async fn a_hung_focused_application_leaves_the_scan_unverified() {
+        let (a, b) = UnixStream::pair().unwrap();
+        let server = Builder::unix_stream(a)
+            .p2p()
+            .server(zbus::Guid::generate())
+            .serve_at("/org/a11y/atspi/accessible/root", Silent)
+            .serve_at("/org/freedesktop/DBus", Daemon);
+        let (_server, client) = tokio::join!(server.build(), Builder::unix_stream(b).p2p().build());
+        let r = Rect {
+            x: 0,
+            y: 0,
+            width: 10,
+            height: 10,
+        };
+        let top = Toplevel {
+            pid: Some(1),
+            frame: r,
+            client: r,
+            focused: true,
+        };
+        highdive_core::capture_stats::take_unverified();
+        protect(&mut empty(), &client.unwrap(), &top).await.unwrap();
+        assert!(highdive_core::capture_stats::take_unverified().is_some());
+    }
+
     #[tokio::test]
     async fn password_and_notification_extents_become_masks() {
         let bus = bus(
@@ -418,11 +481,15 @@ mod fake_bus {
     }
 
     async fn tree(extents: Extent) -> Connection {
+        tree_of(vec!["/pw"], extents).await
+    }
+
+    async fn tree_of(children: Vec<&'static str>, extents: Extent) -> Connection {
         let (a, b) = UnixStream::pair().unwrap();
         let server = Builder::unix_stream(a)
             .p2p()
             .server(zbus::Guid::generate())
-            .serve_at(WINDOW, Node(23, vec!["/pw"]))
+            .serve_at(WINDOW, Node(23, children))
             .serve_at("/pw", Node(PASSWORD_TEXT, vec![]))
             .serve_at("/pw", Extents(extents));
         let (server, client) = tokio::join!(server.build(), Builder::unix_stream(b).p2p().build());
@@ -442,6 +509,11 @@ mod fake_bus {
         );
         walk(&mut scene, &bus, APP, WINDOW, WIN).await.unwrap();
         assert_eq!(scene.passwords.len(), 1);
+        // More nodes than the walk reads: the frame goes on, and says the scan is unfinished.
+        highdive_core::capture_stats::take_unverified();
+        let huge = tree_of(vec!["/pw"; MAX_NODES + 1], (5, 6, 7, 8)).await;
+        walk(&mut empty(), &huge, APP, WINDOW, WIN).await.unwrap();
+        assert!(highdive_core::capture_stats::take_unverified().is_some());
         // The field is found but its extent is unusable: the frame is refused, not shared unmasked.
         let mut scene = empty();
         let bus = tree((i32::MIN, 0, 1, 1)).await;
