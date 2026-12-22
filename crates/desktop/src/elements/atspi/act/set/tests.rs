@@ -570,14 +570,13 @@ fn the_future_can_cross_threads() {
 #[tokio::test]
 async fn a_covered_or_disabled_element_is_left_to_the_pointer() {
     type Spoil = fn(&mut State);
-    let cases: [(&str, Spoil); 5] = [
+    let cases: [(&str, Spoil); 4] = [
         ("under a dialog", |s| s.hit = "/i1"),
         ("no hit answer", |s| s.hit = "/org/a11y/atspi/null"),
         ("under a later sibling", |s| s.sibling = true),
         ("in a disabled container", |s| {
             s.around = Some((39, SHOWING_AND_VISIBLE))
         }),
-        ("in a web page", |s| s.around = Some((95, ON))),
     ];
     for (what, spoil) in cases {
         for (s, role, op) in [
@@ -598,4 +597,37 @@ async fn a_covered_or_disabled_element_is_left_to_the_pointer() {
     let f = field(Toolkit::Works);
     f.lock().unwrap().sibling = true;
     assert!(values(&f).await.operability(&element("textbox")).await.edit);
+}
+
+#[tokio::test]
+async fn a_web_page_keeps_values_and_gives_up_click_like_actions() {
+    // Covers are not looked for there: the hit test answers something else.
+    let web = |s: &Shared| {
+        let mut s = s.lock().unwrap();
+        s.around = Some((95, ON));
+        s.hit = "/i1";
+    };
+    let s = slider(Toolkit::Works);
+    web(&s);
+    let (done, _) = run(&s, "slider", ElementOp::Number(5.)).await;
+    assert_eq!(shape(&done).0, "confirmed");
+    let button = state(43, ON, &["Component", "Action"], Toolkit::Works);
+    web(&button);
+    assert!(
+        !values(&button)
+            .await
+            .operability(&element("button"))
+            .await
+            .activate
+    );
+    let s = tab(Toolkit::Works);
+    web(&s);
+    assert!(!values(&s).await.operability(&element("tab")).await.select);
+    let (done, log) = run(&s, "tab", ElementOp::Select).await;
+    assert_eq!((shape(&done).0, log.len()), ("not sent", 0));
+    // A disabled page is still left alone.
+    let s = slider(Toolkit::Works);
+    s.lock().unwrap().around = Some((95, SHOWING_AND_VISIBLE));
+    let (done, log) = run(&s, "slider", ElementOp::Number(5.)).await;
+    assert_eq!((shape(&done).0, log.len()), ("not sent", 0));
 }

@@ -49,8 +49,10 @@ struct Exposed {
     /// Index of the click-like action, if there is one.
     click: Option<i32>,
     editable_text: bool,
-    /// Enabled up to its window and not covered: see `cover`. Set by `check`.
+    /// Enabled up to its window and, outside a web page, not covered: see `cover`. Set by `check`.
     reachable: bool,
+    /// Inside a web page, where nothing is operated by a click-like action.
+    web: bool,
 }
 
 async fn exposed(bus: &Connection, app: &str, path: &str) -> zbus::Result<Exposed> {
@@ -77,6 +79,7 @@ async fn exposed(bus: &Connection, app: &str, path: &str) -> zbus::Result<Expose
         click: click.and_then(|i| i32::try_from(i).ok()),
         editable_text: has(EDITABLE_TEXT) && has(TEXT) && has(COMPONENT),
         reachable: false,
+        web: false,
     })
 }
 
@@ -99,8 +102,9 @@ impl Exposed {
     }
 
     fn clickable(&self) -> Option<i32> {
-        self.click
-            .filter(|_| self.live() && self.reachable && self.states & (ENABLED | SENSITIVE) != 0)
+        self.click.filter(|_| {
+            self.live() && self.reachable && !self.web && self.states & (ENABLED | SENSITIVE) != 0
+        })
     }
 
     fn operability(&self) -> Operability {
@@ -151,7 +155,11 @@ async fn check(
         ));
     }
     // Scrolling something into view changes nothing, and it may well be out of reach.
-    exposed.reachable = !scrolled_away && cover::reachable(bus, app, path).await;
+    if !scrolled_away {
+        let reach = cover::reach(bus, app, path).await;
+        exposed.reachable = !matches!(reach, cover::Reach::No);
+        exposed.web = matches!(reach, cover::Reach::Web);
+    }
     Ok(exposed)
 }
 

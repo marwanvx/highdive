@@ -386,9 +386,9 @@ async fn chrome() {
     )
     .await;
     let [yes, no] = ["confirmed", "not sent"];
-    // No EditableText (select all and type instead). Numbers, choosing and selecting are not sent
-    // in a web page: nothing there says reliably whether something covers the element.
-    assert_eq!(got, [no, yes, yes, no, no, no, no, no, yes]);
+    // No EditableText (select all and type instead), no selecting through a closed combo box, and
+    // tabs and list items go to the pointer: selecting one reaches it under a cover.
+    assert_eq!(got, [no, yes, yes, yes, yes, no, no, no, yes]);
 }
 
 /// A person could not operate what is under a dialog, popover, overlay or disabled parent, so

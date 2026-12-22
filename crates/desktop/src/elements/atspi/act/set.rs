@@ -311,7 +311,12 @@ pub(super) async fn selectable(
     element: &Element,
     exposed: &Exposed,
 ) -> bool {
-    if !SELECTABLE_ROLES.contains(&element.role) || !exposed.live() || !exposed.reachable {
+    // In a web page selecting runs the page's click handler, covered or not.
+    if !SELECTABLE_ROLES.contains(&element.role)
+        || !exposed.live()
+        || !exposed.reachable
+        || exposed.web
+    {
         return false;
     }
     let at = At {
@@ -602,7 +607,9 @@ impl Values {
                     select_text(&at, *range, p).await
                 }
                 ElementOp::Select
-                    if exposed.reachable && SELECTABLE_ROLES.contains(&element.role) =>
+                    if exposed.reachable
+                        && !exposed.web
+                        && SELECTABLE_ROLES.contains(&element.role) =>
                 {
                     select(&at, p).await
                 }

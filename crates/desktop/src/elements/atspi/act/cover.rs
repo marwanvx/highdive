@@ -5,12 +5,13 @@ use super::*;
 use zbus::OwnedObjectPath;
 
 /// Roles of a web page's root. A browser answers hit tests from a copy of the page that lags while
-/// the page is busy, and a guess cannot be told from a real answer.
+/// the page is busy, and a guess cannot be told from a real answer, so covers are not looked for.
 const WEB_DOCUMENT: [u32; 2] = [82, 95];
 const APPLICATION: u32 = 75;
 const MODAL: u32 = 1 << 16;
 const NULL: &str = "/org/a11y/atspi/null";
-const MAX_DEPTH: usize = 40;
+/// Web pages nest deeply.
+const MAX_DEPTH: usize = 200;
 const MAX_SIBLINGS: usize = 500;
 
 type Object = (String, OwnedObjectPath);
@@ -52,9 +53,24 @@ async fn parent(bus: &Connection, app: &str, path: &str) -> zbus::Result<Option<
     Ok((owner == app && parent.as_str() != NULL).then(|| parent.to_string()))
 }
 
-/// The element and everything around it up to its window, all enabled and none a web page.
-async fn chain(bus: &Connection, app: &str, path: &str) -> zbus::Result<Option<Vec<String>>> {
+/// How far accessibility may be used on an element.
+pub(super) enum Reach {
+    /// Disabled, covered or unsure: the pointer's job.
+    No,
+    /// Enabled, in a web page: values yes, anything that runs like a click no.
+    Web,
+    Yes,
+}
+
+/// The element and everything around it up to its window, and whether that includes a web page.
+/// None when any of them is disabled.
+async fn chain(
+    bus: &Connection,
+    app: &str,
+    path: &str,
+) -> zbus::Result<Option<(Vec<String>, bool)>> {
     let mut chain: Vec<String> = vec![];
+    let mut web = false;
     let mut at = Some(path.to_owned());
     while let Some(here) = at {
         if chain.len() == MAX_DEPTH {
@@ -70,13 +86,14 @@ async fn chain(bus: &Connection, app: &str, path: &str) -> zbus::Result<Option<V
         if role == APPLICATION {
             break;
         }
-        if WEB_DOCUMENT.contains(&role) || states? & (ENABLED | SENSITIVE) == 0 {
+        if states? & (ENABLED | SENSITIVE) == 0 {
             return Ok(None);
         }
+        web |= WEB_DOCUMENT.contains(&role);
         at = up?;
         chain.push(here);
     }
-    Ok((!chain.is_empty()).then_some(chain))
+    Ok((!chain.is_empty()).then_some((chain, web)))
 }
 
 /// The deepest object the window reports at the point is the element or something inside it.
@@ -156,11 +173,14 @@ async fn under_a_sibling(
         .try_fold(false, |any, level| Ok(any | level?))
 }
 
-pub(super) async fn reachable(bus: &Connection, app: &str, path: &str) -> bool {
-    let found: zbus::Result<bool> = async {
-        let Some(chain) = chain(bus, app, path).await? else {
-            return Ok(false);
+pub(super) async fn reach(bus: &Connection, app: &str, path: &str) -> Reach {
+    let found: zbus::Result<Reach> = async {
+        let Some((chain, web)) = chain(bus, app, path).await? else {
+            return Ok(Reach::No);
         };
+        if web {
+            return Ok(Reach::Web);
+        }
         let (left, top, width, height) = extents(bus, app, path).await?;
         let centre = (
             left.saturating_add(width / 2),
@@ -171,8 +191,12 @@ pub(super) async fn reachable(bus: &Connection, app: &str, path: &str) -> bool {
             hit(bus, app, path, window, centre),
             under_a_sibling(bus, app, &chain, centre)
         );
-        Ok(hit? && !under?)
+        Ok(if hit? && !under? {
+            Reach::Yes
+        } else {
+            Reach::No
+        })
     }
     .await;
-    found.unwrap_or(false)
+    found.unwrap_or(Reach::No)
 }
