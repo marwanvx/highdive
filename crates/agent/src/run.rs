@@ -846,6 +846,9 @@ impl<D: Desktop> Tools<D> {
                     self.waited.fetch_add(1000, Ordering::SeqCst);
                 } else {
                     self.asked = true;
+                    // The answer may be clicked: hand the pointer back first, or the user's own
+                    // mouse reads as a takeover.
+                    self.release_pointer().await;
                     let since = Instant::now();
                     let yes = (self.approve)(&preview).await;
                     self.waited
@@ -1157,9 +1160,27 @@ impl<D: Desktop> Tools<D> {
             InputEvent::Text(_) | InputEvent::Element(ElementOp::Replace(_))
         );
         self.aim = at.filter(|_| on_element);
+        // A click, drag or scroll lands where the pointer is, and answering may have moved it.
+        let pointed = target == Target::Pointer && !matches!(event, InputEvent::Move { .. });
+        let earlier = std::mem::take(&mut self.asked);
         let authorized = self.gate(target, Effect::Input(event), context).await;
+        let answered = self.asked;
+        self.asked |= earlier;
         self.aim = None;
         let authorized = authorized?;
+        if answered
+            && pointed
+            && let Some((x, y)) = self.pointer
+        {
+            let again = InputEvent::Move { x, y };
+            let again =
+                Box::pin(self.authorize_input(Target::Pointer, again, Some((x, y)), None, false))
+                    .await?;
+            self.desktop
+                .dispatch(again)
+                .await
+                .map_err(|e| e.to_string())?;
+        }
         // Context, approvals and verification can await. Recheck the actual window immediately
         // before dispatch, without reactivating it or minting a substitute target.
         let current = self.focused_window_id().await?;

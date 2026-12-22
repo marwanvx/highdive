@@ -3534,3 +3534,25 @@ fn notes_are_bounded_per_request_and_never_shown() {
     );
     assert!(parse("note", &long).is_err());
 }
+
+#[test]
+fn a_mouse_answer_neither_stops_the_task_nor_redirects_the_click() {
+    let (desktop, s) = crate::fake::desktop();
+    let owner = s.clone();
+    // The owner reaches for the mouse to answer.
+    let mut t = Tools::new(desktop, move |_| {
+        owner.physical_motion();
+        std::future::ready(true)
+    });
+    *s.supervisor.lock().unwrap() = Some(t.supervisor());
+    run(&mut t, "screenshot", "{}");
+    *s.context.lock().unwrap() = context("push button", "Send");
+    let r = run(&mut t, "click", r#"{"at":{"x":1,"y":1}}"#);
+    assert!(r.ok, "{}", r.text);
+    let spot = InputEvent::Move { x: 100.5, y: 50.5 };
+    assert_eq!(
+        events(&s),
+        [spot.clone(), spot, InputEvent::Click(Button::Left)],
+        "aimed again after the answer"
+    );
+}
