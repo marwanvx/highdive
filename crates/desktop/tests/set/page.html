@@ -1,0 +1,29 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>set-web</title>
+<!-- Throwaway page for tests/set.rs: every change the page itself sees goes into the title. -->
+<input aria-label="Name" value="old">
+<input aria-label="Readonly" value="fixed" readonly>
+<input aria-label="Secret" type="password"><br>
+<input type="range" aria-label="Volume" min="0" max="100" value="0">
+<input type="number" aria-label="Count" min="1" max="10" value="1">
+<select aria-label="Color"><option>Red<option>Green<option>Blue</select>
+<select aria-label="Fruits" size="3"><option>Apple<option>Banana<option>Cherry</select>
+<div role="tablist" aria-label="Tabs">
+  <button role="tab" aria-selected="true">First</button>
+  <button role="tab" aria-selected="false">Second</button>
+</div>
+<div style="height:2000px"></div>
+<button>far button</button>
+<script>
+const log = [];
+const say = (what) => { log.push(what); document.title = log.join(";"); };
+for (const e of document.querySelectorAll("input,select"))
+  for (const kind of ["input", "change"])
+    e.addEventListener(kind, () => say(e.getAttribute("aria-label") + " " + e.value));
+for (const tab of document.querySelectorAll("[role=tab]"))
+  tab.addEventListener("click", () => {
+    for (const other of tab.parentNode.children) other.setAttribute("aria-selected", other === tab);
+    say("Tab 1");
+  });
+</script>

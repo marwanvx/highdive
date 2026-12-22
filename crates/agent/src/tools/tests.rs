@@ -1,6 +1,6 @@
 use super::*;
 
-const SAMPLES: [(&str, &str); 29] = [
+const SAMPLES: [(&str, &str); 30] = [
     ("plan", r#"{"steps":["Find","Save"],"current":1}"#),
     ("screenshot", "{}"),
     ("zoom", r#"{"region":{"x":0,"y":0,"w":100,"h":50}}"#),
@@ -9,6 +9,7 @@ const SAMPLES: [(&str, &str); 29] = [
     ("click", r#"{"element":"3","button":"right"}"#),
     ("drag", r#"{"from":{"x":1,"y":2},"to":{"x":30,"y":40}}"#),
     ("type_text", r#"{"text":"hello","sensitive":false}"#),
+    ("set_value", r#"{"element":"1","number":3}"#),
     ("press_keys", r#"{"keys":["ctrl","l"]}"#),
     ("scroll", r#"{"direction":"down","amount":3}"#),
     ("find_app", r#"{"name":"LibreOffice Writer"}"#),

@@ -608,6 +608,8 @@ impl Input for X11 {
                     inject(conn, root, steps, active.group)
                 })?;
             }
+            // Accessibility's job (`Values::set`), never injected input.
+            InputEvent::Element(_) => return Err(ErrorKind::Unsupported.into()),
             InputEvent::Chord(keys) => {
                 let setup = self.conn.setup();
                 let mut codes = Vec::new();

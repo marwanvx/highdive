@@ -342,6 +342,48 @@ fn every_common_terminal_is_shell_access() {
 }
 
 #[test]
+fn setting_an_element_is_judged_like_typing_or_clicking_it() {
+    use crate::action::ElementOp;
+    let on = |op| InputEvent::Element(op);
+    let word = |t: &str| Text {
+        text: t.into(),
+        sensitive: false,
+    };
+    check(
+        &[
+            ("number", on(ElementOp::Number(3.)), el("slider", "Volume")),
+            ("reveal", on(ElementOp::Reveal), el("button", "Delete")),
+            ("select", on(ElementOp::Select), el("tab", "General")),
+        ],
+        Risk::Reversible,
+    );
+    check(
+        &[(
+            "choose",
+            on(ElementOp::Choose(word("Delete"))),
+            el("combo box", "Action"),
+        )],
+        Risk::Irreversible,
+    );
+    check(
+        &[(
+            "secret",
+            on(ElementOp::Replace(word("x"))),
+            el("entry", "Password"),
+        )],
+        Risk::Manual,
+    );
+    check(
+        &[(
+            "shell",
+            on(ElementOp::Replace(word("ls"))),
+            el("terminal", ""),
+        )],
+        Risk::Forbidden,
+    );
+}
+
+#[test]
 fn launcher_chords_are_forbidden_in_any_window() {
     const ALT_F2: &[u32] = &[56, 60];
     const RIGHT_ALT_SPACE: &[u32] = &[100, 57];

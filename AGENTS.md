@@ -28,7 +28,7 @@ Use the pinned [Rust toolchain](rust-toolchain.toml). On the owner's workstation
 
 ## Testing a desktop change
 
-1. Isolate the session. Use fresh, existing `XDG_CONFIG_HOME`, `XDG_STATE_HOME` and `XDG_DATA_HOME` for ordinary tests and a fake keyring or private bus. Never point fixtures at the owner's keyring, live windows or model credentials.
+1. Isolate the session. Use fresh, existing `XDG_CONFIG_HOME`, `XDG_STATE_HOME` and `XDG_DATA_HOME` for ordinary tests and a fake keyring or private bus. Never point fixtures at the owner's keyring, live windows or model credentials. Start a private `dbus-run-session` from `env -i` with those directories: services it activates inherit the outer environment and can reach the real keyring and runtime directory.
 2. Give GUI tests a dedicated Xvfb display; concurrent worktrees must not share a number. For example, if 187 is free, after building both binaries:
 
    ```sh

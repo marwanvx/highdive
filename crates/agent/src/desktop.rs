@@ -2,13 +2,13 @@
 //! only ever sees points of the last image it was given.
 use crate::image::Image;
 use highdive_core::{
-    action::{Action, Authorized, Context, Control, Display, Effect, Target},
+    action::{Action, Authorized, Context, Control, Display, Effect, InputEvent, Target},
     overlay::Shape,
 };
 use highdive_desktop::{
     capture::filter::Rect,
     elements::{
-        Element, Operability, Toplevel,
+        Element, Operability, Outcome, Toplevel,
         atspi::{FieldQuery, FieldSample},
         map_window,
     },
@@ -150,6 +150,15 @@ pub trait Desktop: Send {
     ) -> impl Future<Output = io::Result<()>> + Send {
         async { Err(io::ErrorKind::Unsupported.into()) }
     }
+    /// Perform an authorized [`ElementOp`](highdive_core::action::ElementOp) and say what reading
+    /// the element back shows.
+    fn set(
+        &mut self,
+        _authorized: Authorized,
+        _element: &Element,
+    ) -> impl Future<Output = Outcome> + Send {
+        async { Outcome::NotSent(io::ErrorKind::Unsupported.into()) }
+    }
     /// The agent is done using the pointer: give it back to the owner where the backend can.
     fn release_pointer(&mut self) -> impl Future<Output = ()> + Send {
         async {}
@@ -226,6 +235,21 @@ pub async fn operation(
             effect: Effect::Input(event),
         } => values.operate(element, &event).await,
         _ => Err(io::ErrorKind::InvalidInput.into()),
+    }
+}
+
+/// An authorized [`ElementOp`](highdive_core::action::ElementOp) through the same interfaces.
+pub async fn set_value(
+    values: &mut highdive_desktop::elements::atspi::Values,
+    authorized: Authorized,
+    element: &Element,
+) -> Outcome {
+    match authorized.into_action() {
+        Action {
+            target: Target::Element,
+            effect: Effect::Input(InputEvent::Element(op)),
+        } => values.set(element, &op).await,
+        _ => Outcome::NotSent(io::ErrorKind::InvalidInput.into()),
     }
 }
 

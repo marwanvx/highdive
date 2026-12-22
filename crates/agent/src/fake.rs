@@ -9,7 +9,7 @@ use highdive_desktop::{
     capture::filter::Rect as Bounds,
     coords::{Layout, ModelPoint, Rect, Stream},
     elements::{
-        Element, Operability,
+        Element, Operability, Outcome,
         atspi::{FieldQuery, FieldSample, FieldTarget},
     },
     windows::Window,
@@ -96,6 +96,10 @@ pub(crate) struct Shared {
     pub styled: Arc<Mutex<u32>>,
     /// What every element with a handle can be operated with (nothing: all input goes through the pointer).
     pub operable: Arc<Mutex<Operability>>,
+    /// What the next element operations answer; once empty, each is confirmed.
+    pub outcomes: Arc<Mutex<VecDeque<Outcome>>>,
+    /// Element operations, in order.
+    pub sets: Arc<Mutex<Vec<highdive_core::action::ElementOp>>>,
     /// Inputs delivered through accessibility, which never touch the pointer.
     pub operated: Arc<Mutex<Vec<InputEvent>>>,
     /// The bridge's model of one use of the seat pointer: opened by the agent's first move, closed by a release.
@@ -358,6 +362,29 @@ impl Desktop for Fake {
         } else {
             Operability::default()
         }
+    }
+
+    async fn set(&mut self, authorized: Authorized, _: &Element) -> Outcome {
+        use highdive_core::action::ElementOp;
+        let action = authorized.into_action();
+        assert!(action.target == Target::Element, "only element inputs");
+        let Effect::Input(InputEvent::Element(op)) = action.effect else {
+            panic!("only element operations");
+        };
+        self.shared.sets.lock().unwrap().push(op.clone());
+        let outcome = self.shared.outcomes.lock().unwrap().pop_front();
+        let outcome = outcome.unwrap_or(Outcome::Confirmed(None));
+        if matches!(outcome, Outcome::Confirmed(_)) {
+            let mut field = self.shared.field.lock().unwrap();
+            match (&op, field.as_mut()) {
+                (ElementOp::Replace(t), Some(field)) => field.clone_from(&t.text),
+                (ElementOp::SelectText(None), Some(field)) => {
+                    *self.shared.field_selection.lock().unwrap() = Some(0..field.len());
+                }
+                _ => {}
+            }
+        }
+        outcome
     }
 
     async fn operate(&mut self, authorized: Authorized, _: &Element) -> io::Result<()> {

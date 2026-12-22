@@ -388,7 +388,7 @@ pub(super) async fn text_in(
     Ok(None)
 }
 
-enum Read {
+pub(super) enum Read {
     Text {
         text: String,
         complete: bool,
@@ -420,7 +420,7 @@ pub(super) async fn text_property(
 }
 
 /// The element's text; a password field and an element without the Text interface give none.
-async fn read(bus: &Connection, app: &str, path: &str) -> zbus::Result<Read> {
+pub(super) async fn read(bus: &Connection, app: &str, path: &str) -> zbus::Result<Read> {
     let role: u32 = call!(bus, app, path, "Accessible", "GetRole", &());
     if role == PASSWORD_TEXT {
         return Ok(Read::Secret);

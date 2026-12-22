@@ -59,6 +59,8 @@ The agent reuses the latest view for metadata reads. A changing screen interrupt
 
 For a partial result it submits `done` with `success=false`, a summary of completed work and `remaining` describing the gap. Partial results retain a false success flag. A failure without a declared partial result stays unsuccessful.
 
+To fill a form in fewer calls, the agent can replace a field's whole content with `type_text` and `replace`, and set a slider, spin box or (where the toolkit allows) combo box with `set_value`. A result it cannot read back is reported, not retried.
+
 Use `elements` with an optional `query` to narrow accessible names. Use `read_text` with `ocr=true` to inspect visible text in a region when accessibility provides only a short label. Password refusal still takes precedence. Check another permitted source when a requested fact is missing. A fresh Codex screenshot identical to the last full view of the same window reports `frame_unchanged` and omits the duplicate attachment.
 
 ## Browser requests

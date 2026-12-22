@@ -1,7 +1,7 @@
 //! The Wayland desktop: PipeWire frames cropped to the focused window, and EIS input. Needs the
 //! one granted portal session; nothing here opens a session of its own.
 use crate::{
-    desktop::{Desktop, View, drawing, focus_id, focused_elements, operation},
+    desktop::{Desktop, View, drawing, focus_id, focused_elements, operation, set_value},
     image::Image,
 };
 use highdive_core::{
@@ -20,7 +20,7 @@ use highdive_desktop::{
     coords::{Layout, ModelPoint, Rect, Stream},
     eis::EisInput,
     elements::{
-        Element, Operability, Toplevel,
+        Element, Operability, Outcome, Toplevel,
         atspi::{self, Coords, Values},
     },
     keys,
@@ -872,6 +872,13 @@ impl<S: SceneSource> Desktop for PortalDesktop<S> {
 
     async fn operability(&mut self, element: &Element) -> Operability {
         self.values.operability(element).await
+    }
+
+    async fn set(&mut self, authorized: Authorized, element: &Element) -> Outcome {
+        if let Err(why) = self.check_available() {
+            return Outcome::NotSent(why);
+        }
+        set_value(&mut self.values, authorized, element).await
     }
 
     async fn operate(&mut self, authorized: Authorized, element: &Element) -> io::Result<()> {

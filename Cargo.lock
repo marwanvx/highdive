@@ -871,6 +871,7 @@ dependencies = [
  "pipewire",
  "reis",
  "rustix",
+ "serde",
  "serde_json",
  "tempfile",
  "tokio",

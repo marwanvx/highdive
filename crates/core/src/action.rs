@@ -46,6 +46,39 @@ pub enum InputEvent {
     },
     /// Unicode text for the focused field, resolved against the active layout at dispatch.
     Text(Text),
+    /// Set a result on one mapped element through accessibility; never the pointer or keyboard.
+    Element(ElementOp),
+}
+
+/// What to do to an element in one step.
+#[derive(Clone, PartialEq)]
+pub enum ElementOp {
+    /// Replace the whole value of an editable text field.
+    Replace(Text),
+    /// The value of a slider or spin button.
+    Number(f64),
+    /// Select these characters of a text, or all of it.
+    SelectText(Option<(u32, u32)>),
+    /// Make a list item, tab or tree item the selected one.
+    Select,
+    /// Select the item with this name in a combo box, without opening it.
+    Choose(Text),
+    /// Scroll the element into view.
+    Reveal,
+}
+
+// A value is typed content: shape only, like `Text`.
+impl std::fmt::Debug for ElementOp {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Replace(t) => write!(f, "Replace({t:?})"),
+            Self::Number(_) => f.write_str("Number"),
+            Self::SelectText(range) => write!(f, "SelectText({range:?})"),
+            Self::Select => f.write_str("Select"),
+            Self::Choose(t) => write!(f, "Choose({t:?})"),
+            Self::Reveal => f.write_str("Reveal"),
+        }
+    }
 }
 
 #[derive(Clone, PartialEq)]
@@ -274,6 +307,7 @@ impl Executor {
                 InputEvent::Chord(_) => self.target == Target::Focused,
                 InputEvent::Text(_) => matches!(self.target, Target::Focused | Target::Element),
                 InputEvent::Click(_) => matches!(self.target, Target::Pointer | Target::Element),
+                InputEvent::Element(_) => self.target == Target::Element,
                 _ => self.target == Target::Pointer,
             },
             (Effect::Observe, Effect::Observe) | (Effect::ClipboardRead, Effect::ClipboardRead) => {

@@ -14,6 +14,12 @@ const ENABLED: u32 = 1 << 8;
 const SENSITIVE: u32 = 1 << 24;
 const EDITABLE: u32 = 1 << 7;
 const DEFUNCT_OR_STALE: u32 = (1 << 6) | (1 << 27);
+const VISIBLE: u32 = 1 << 30;
+/// Second state word: ATSPI_STATE_READ_ONLY (43). Some toolkits keep EDITABLE on such a field and
+/// write into it when asked.
+const READ_ONLY: u32 = 1 << 11;
+const VALUE: &str = "org.a11y.atspi.Value";
+const SELECTION: &str = "org.a11y.atspi.Selection";
 /// Names toolkits give the action a click triggers. Anything else (a context menu, a release half
 /// of a press) is not a click, and the element is left to the pointer.
 const CLICK_LIKE: [&str; 11] = [
@@ -35,6 +41,11 @@ const ACT_BUDGET: Duration = Duration::from_millis(500);
 /// What an object exposes, read in one go.
 struct Exposed {
     states: u32,
+    read_only: bool,
+    text: bool,
+    component: bool,
+    value: bool,
+    selection: bool,
     /// Index of the click-like action, if there is one.
     click: Option<i32>,
     editable_text: bool,
@@ -56,6 +67,11 @@ async fn exposed(bus: &Connection, app: &str, path: &str) -> zbus::Result<Expose
     };
     Ok(Exposed {
         states: states.first().copied().unwrap_or(0),
+        read_only: states.get(1).is_some_and(|s| s & READ_ONLY != 0),
+        text: has(TEXT),
+        component: has(COMPONENT),
+        value: has(VALUE),
+        selection: has(SELECTION),
         click: click.and_then(|i| i32::try_from(i).ok()),
         editable_text: has(EDITABLE_TEXT) && has(TEXT) && has(COMPONENT),
     })
@@ -68,7 +84,11 @@ impl Exposed {
     }
 
     fn editable(&self) -> bool {
-        self.live() && self.editable_text && self.states & EDITABLE != 0
+        self.live() && self.editable_text && self.states & EDITABLE != 0 && !self.read_only
+    }
+
+    fn enabled(&self) -> bool {
+        self.states & (ENABLED | SENSITIVE) != 0 && !self.read_only
     }
 
     fn clickable(&self) -> Option<i32> {
@@ -80,12 +100,25 @@ impl Exposed {
         Operability {
             activate: self.clickable().is_some(),
             edit: self.editable(),
+            replace: self.editable(),
+            number: self.live() && self.value && self.enabled(),
+            select_text: self.live() && self.text,
+            reveal: self.component,
+            // These two depend on the role and the parent: see `set`.
+            select: false,
+            choose: false,
         }
     }
 }
 
 /// The element must still be what the map showed: a stale id never reaches a different object.
-async fn check(bus: &Connection, handle: &Handle, element: &Element) -> io::Result<Exposed> {
+/// `scrolled_away` allows one that is no longer on screen, to bring it back.
+async fn check(
+    bus: &Connection,
+    handle: &Handle,
+    element: &Element,
+    scrolled_away: bool,
+) -> io::Result<Exposed> {
     let (app, path) = (handle.app.as_str(), handle.object.as_str());
     let (exposed, name, role) = tokio::join!(
         exposed(bus, app, path),
@@ -100,7 +133,12 @@ async fn check(bus: &Connection, handle: &Handle, element: &Element) -> io::Resu
     let same_role = INTERACTIVE
         .iter()
         .any(|(r, label)| *r == role && *label == element.role);
-    if !exposed.live() || !same_role || clean(&name) != element.name {
+    let there = if scrolled_away {
+        exposed.states & VISIBLE != 0 && exposed.states & DEFUNCT_OR_STALE == 0
+    } else {
+        exposed.live()
+    };
+    if !there || !same_role || clean(&name) != element.name {
         return Err(io::Error::other(
             "the element changed since the map: look again",
         ));
@@ -117,11 +155,14 @@ impl Values {
         };
         let found = timeout(ACT_BUDGET, async {
             let bus = self.bus().await?;
-            check(&bus, handle, element).await
+            let exposed = check(&bus, handle, element, false).await?;
+            let mut how = exposed.operability();
+            how.select = set::selectable(&bus, handle, element, &exposed).await;
+            how.choose = set::choosable(element, &exposed);
+            Ok(how)
         })
         .await;
         self.settle(found.unwrap_or_else(|_| Err(io::ErrorKind::TimedOut.into())))
-            .map(|e| e.operability())
             .unwrap_or_default()
     }
 
@@ -135,7 +176,7 @@ impl Values {
             .ok_or_else(|| io::Error::from(io::ErrorKind::Unsupported))?;
         let done = timeout(ACT_BUDGET, async {
             let bus = self.bus().await?;
-            let exposed = check(&bus, handle, element).await?;
+            let exposed = check(&bus, handle, element, false).await?;
             let (app, path) = (handle.app.as_str(), handle.object.as_str());
             match event {
                 InputEvent::Click(Button::Left) if exposed.editable() => {
@@ -163,6 +204,8 @@ impl Values {
         self.settle(done.unwrap_or_else(|_| Err(io::ErrorKind::TimedOut.into())))
     }
 }
+
+mod set;
 
 async fn focus(bus: &Connection, app: &str, path: &str) -> io::Result<()> {
     let done: bool =
@@ -195,7 +238,8 @@ async fn insert(bus: &Connection, app: &str, path: &str, text: &str) -> io::Resu
     .await
     .map_err(io::Error::other)?
     .ok_or_else(|| io::Error::other("the selection could not be replaced"))?;
-    let length = i32::try_from(text.chars().count()).map_err(io::Error::other)?;
+    // GTK3 counts this in bytes, and cuts non-English text short when given characters.
+    let length = i32::try_from(text.len()).map_err(io::Error::other)?;
     let done: bool = async {
         zbus::Result::Ok(call!(
             bus,
@@ -312,7 +356,7 @@ mod tests {
     impl Editable {
         fn insert_text(&self, position: i32, text: String, length: i32) -> bool {
             let mut o = self.0.lock().unwrap();
-            assert_eq!(length as usize, text.chars().count());
+            assert_eq!(length as usize, text.len());
             let at = o
                 .text
                 .char_indices()

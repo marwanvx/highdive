@@ -15,7 +15,7 @@ use crate::{
 use highdive_core::{
     action::{
         Action, Authorized, Blocked, Button, Context, Control, Display, Effect,
-        Element as RiskElement, Executor, InputEvent, Open, Preview, Target, Text,
+        Element as RiskElement, ElementOp, Executor, InputEvent, Open, Preview, Target, Text,
     },
     overlay::{self, Shape},
     subtitle::{StylePatch, SubtitleStyle, palette},
@@ -24,7 +24,7 @@ use highdive_core::{
 use highdive_desktop::elements::atspi::{FieldQuery, FieldSample};
 use highdive_desktop::{
     capture::filter::Rect as Bounds,
-    elements::{Element, Elements, IdError},
+    elements::{Element, Elements, IdError, Operability, Outcome},
     windows::Window,
 };
 use std::{
@@ -40,6 +40,7 @@ use tokio::time::{Instant as VerificationTime, sleep_until, timeout_at};
 mod group;
 mod keys;
 mod progress;
+mod set;
 
 const UNKNOWN_FOCUS: &str = "focused window unknown or changed since the last screenshot: take a new screenshot before acting again (on GNOME Wayland, focus comes from the Highdive extension)";
 
@@ -267,6 +268,7 @@ struct Reach {
     item: Element,
     on: RiskElement,
     spot: (f64, f64),
+    how: Operability,
 }
 
 enum FocusHandoff {
@@ -1023,6 +1025,30 @@ impl<D: Desktop> Tools<D> {
         on: Option<RiskElement>,
         via: Option<&Element>,
     ) -> Result<Option<highdive_desktop::adapters::HeldButton>, String> {
+        let authorized = self
+            .authorize_input(target, event, at, on, via.is_some())
+            .await?;
+        let sent = match via {
+            Some(element) => self
+                .desktop
+                .operate(authorized, element)
+                .await
+                .map(|()| None),
+            None => self.desktop.dispatch(authorized).await,
+        };
+        self.input_at = Some(VerificationTime::now());
+        sent.map_err(|e| e.to_string())
+    }
+
+    /// Every check an input passes before it is sent, whichever way it then travels.
+    async fn authorize_input(
+        &mut self,
+        target: Target,
+        event: InputEvent,
+        at: Option<(f64, f64)>,
+        on: Option<RiskElement>,
+        on_element: bool,
+    ) -> Result<Authorized, String> {
         let expected = self.input_focus()?;
         let mut context = if matches!(
             event,
@@ -1030,6 +1056,7 @@ impl<D: Desktop> Tools<D> {
                 | InputEvent::DoubleClick(_)
                 | InputEvent::Chord(_)
                 | InputEvent::Text(_)
+                | InputEvent::Element(_)
         ) {
             self.desktop.input_context(at).await
         } else {
@@ -1040,8 +1067,11 @@ impl<D: Desktop> Tools<D> {
         if context.element.is_none() {
             context.element = on;
         }
-        let is_text = matches!(event, InputEvent::Text(_));
-        self.aim = via.and(at);
+        let is_text = matches!(
+            event,
+            InputEvent::Text(_) | InputEvent::Element(ElementOp::Replace(_))
+        );
+        self.aim = at.filter(|_| on_element);
         let authorized = self.gate(target, Effect::Input(event), context).await;
         self.aim = None;
         let authorized = authorized?;
@@ -1055,16 +1085,7 @@ impl<D: Desktop> Tools<D> {
         if is_text && let Some(report) = &self.text_dispatch {
             report();
         }
-        let sent = match via {
-            Some(element) => self
-                .desktop
-                .operate(authorized, element)
-                .await
-                .map(|()| None),
-            None => self.desktop.dispatch(authorized).await,
-        };
-        self.input_at = Some(VerificationTime::now());
-        sent.map_err(|e| e.to_string())
+        Ok(authorized)
     }
 
     /// Volume and media controls, through the executor like every effect.
@@ -2031,16 +2052,20 @@ impl<D: Desktop> Tools<D> {
         Ok((spot, on))
     }
 
-    /// Where an element can be operated without the pointer, when it can: what it exposes now
-    /// decides, never what app it belongs to. `edit` asks for text entry, otherwise a click.
-    /// None sends the input through the pointer as before.
-    async fn reach(&mut self, element: &str, edit: bool) -> Result<Option<Reach>, String> {
+    /// The element the model named, and how it can be operated without the pointer: what it
+    /// exposes now decides, never what app it belongs to.
+    async fn reach(&mut self, element: &str) -> Result<Reach, String> {
         let id = self.element_id(element).await?;
         let on = self.lands_on(id)?;
         let spot = self.elements.centre(id).map_err(Self::id_error)?;
         let item = self.elements.resolve(id).map_err(Self::id_error)?.clone();
         let how = self.desktop.operability(&item).await;
-        Ok((if edit { how.edit } else { how.any() }).then_some(Reach { item, on, spot }))
+        Ok(Reach {
+            item,
+            on,
+            spot,
+            how,
+        })
     }
 
     /// Ring the element about to be operated. Only a drawing: the native pointer is untouched and
@@ -2330,10 +2355,20 @@ impl<D: Desktop> Tools<D> {
                 // Accessibility first: a plain click on an element that exposes a way to press it.
                 let reach = match &element {
                     Some(element) if kind == ClickKind::Left && at.is_none() => {
-                        self.reach(element, false).await?
+                        Some(self.reach(element).await?)
                     }
                     _ => None,
                 };
+                // A list item, tab or tree item with no click action of its own is selected and
+                // read back; one that has an action may do more than select, so it gets that.
+                if let Some(reach) = &reach
+                    && reach.how.select
+                    && !reach.how.any()
+                    && let Some(done) = self.select(reach).await?
+                {
+                    return said(&done);
+                }
+                let reach = reach.filter(|reach| reach.how.any());
                 let before;
                 if let Some(reach) = &reach {
                     self.mark(&reach.item).await?;
@@ -2420,6 +2455,7 @@ impl<D: Desktop> Tools<D> {
                 text,
                 sensitive,
                 element,
+                replace,
             } => {
                 let sensitive = sensitive.unwrap_or(false);
                 // Secrets are never read back, and a newline or tab moves focus or submits instead of landing in the value.
@@ -2427,11 +2463,24 @@ impl<D: Desktop> Tools<D> {
                 let mut on = None;
                 let mut aimed = None;
                 let mut field = None;
+                // The element whose whole content the text is to become, when typing has to.
+                let mut whole = None;
+                if replace == Some(true)
+                    && let Some(element) = &element
+                {
+                    match self.replace(element, &text, sensitive).await? {
+                        set::Replaced::Done(done) => return said(&done),
+                        set::Replaced::TypeOver(reach) => whole = Some(reach),
+                    }
+                }
                 if let Some(element) = element {
                     // Accessibility first: focus the field and put the text in at its caret, but
                     // only when the focused field is proven to be this very element, so the
                     // edit can be read back from it. Anything less is typed the usual way.
-                    if readable && let Some(reach) = self.reach(&element, true).await? {
+                    if readable
+                        && let Some(reach) =
+                            Some(self.reach(&element).await?).filter(|r| r.how.edit)
+                    {
                         self.mark(&reach.item).await?;
                         self.input_via(&reach, InputEvent::Click(Button::Left))
                             .await?;
@@ -2460,6 +2509,11 @@ impl<D: Desktop> Tools<D> {
                         self.release_pointer().await;
                         on = lands;
                     }
+                }
+                if let Some(reach) = &whole {
+                    // Read again below: the selection is what the read-back expects replaced.
+                    field = None;
+                    self.select_all(reach, sensitive).await?;
                 }
                 let typed = text.clone();
                 let readable = readable && !self.quiet;
@@ -2504,6 +2558,11 @@ impl<D: Desktop> Tools<D> {
                 ))
             }
             Call::PressKeys { keys } => self.press_keys(keys).await,
+            Call::SetValue {
+                element,
+                number,
+                item,
+            } => said(&self.set_value(&element, number, item).await?),
             Call::Scroll {
                 direction,
                 amount,

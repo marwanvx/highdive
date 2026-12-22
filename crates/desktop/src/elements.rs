@@ -40,6 +40,25 @@ pub struct Operability {
     pub activate: bool,
     /// Editable text that can take focus: a click focuses it and text is inserted at its caret.
     pub edit: bool,
+    // What `Values::set` can do, from what the object offers. A toolkit may still ignore a
+    // request, which the outcome then reports.
+    pub replace: bool,
+    pub number: bool,
+    pub select_text: bool,
+    pub select: bool,
+    pub choose: bool,
+    pub reveal: bool,
+}
+
+/// What became of a `Values::set`. The string is what the element reads afterwards.
+#[derive(Debug)]
+pub enum Outcome {
+    /// Nothing reached the element, or it refused: another way of doing this cannot do it twice.
+    NotSent(io::Error),
+    /// Sent, but reading back does not show it: look before trying anything else.
+    Unknown(Option<String>),
+    /// Reading back shows the wanted result.
+    Confirmed(Option<String>),
 }
 
 impl Handle {
@@ -53,6 +72,7 @@ impl Handle {
 }
 
 impl Operability {
+    /// Whether a click or typing can operate it.
     pub fn any(self) -> bool {
         self.activate || self.edit
     }

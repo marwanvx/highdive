@@ -318,6 +318,8 @@ impl Input for EisInput {
                     Ok(())
                 })?;
             }
+            // Accessibility's job (`Values::set`), never injected input.
+            InputEvent::Element(_) => return Err(io::ErrorKind::Unsupported.into()),
             InputEvent::Chord(keys) => {
                 use ei::keyboard::KeyState::*;
                 validate_chord(&keys)?;

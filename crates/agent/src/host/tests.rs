@@ -511,7 +511,7 @@ async fn catalogue_trials_enforce_the_same_tools_on_both_routes() {
     static B: LazyLock<Vec<ToolSpec>> = LazyLock::new(|| subset(false));
     static C: LazyLock<Vec<ToolSpec>> = LazyLock::new(|| subset(true));
 
-    for (specs, count) in [(catalogue(), 29), (B.as_slice(), 10), (C.as_slice(), 16)] {
+    for (specs, count) in [(catalogue(), 30), (B.as_slice(), 10), (C.as_slice(), 16)] {
         let (mut tools, desktop) = tools(true);
         tools.test_catalogue = Some(specs);
         *desktop.fixture.lock().unwrap() = Some(crate::image::Image {
@@ -561,7 +561,7 @@ async fn catalogue_trials_enforce_the_same_tools_on_both_routes() {
         let result = Batch::default()
             .dispatch(&mut host.tools, "4", "clipboard_read", "{}")
             .await;
-        assert_eq!(result.ok, count == 29);
+        assert_eq!(result.ok, count == 30);
     }
 }
 

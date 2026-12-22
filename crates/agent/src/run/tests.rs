@@ -791,8 +791,14 @@ fn reachable(role: &'static str, name: &str, x: i32) -> Element {
 }
 
 fn operable(s: &Shared, activate: bool, edit: bool) {
-    *s.operable.lock().unwrap() = Operability { activate, edit };
+    *s.operable.lock().unwrap() = Operability {
+        activate,
+        edit,
+        ..Default::default()
+    };
 }
+
+mod set;
 
 fn operated(s: &Shared) -> Vec<InputEvent> {
     std::mem::take(&mut *s.operated.lock().unwrap())
@@ -2514,7 +2520,7 @@ mod covered {
         ) -> highdive_desktop::elements::Operability {
             highdive_desktop::elements::Operability {
                 activate: true,
-                edit: false,
+                ..Default::default()
             }
         }
         async fn operate(
