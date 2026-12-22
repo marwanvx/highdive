@@ -1,7 +1,7 @@
 //! Native X11 keeps root coordinates, but only visible focused-window pixels leave the desktop.
 use crate::serve::Link;
 use crate::{
-    desktop::{Desktop, View, drawing, focus_id, focused_elements, operation, set_value},
+    desktop::{Desktop, View, covered, drawing, focus_id, focused_elements, operation, set_value},
     image::Image,
 };
 use highdive_core::{
@@ -25,6 +25,9 @@ use std::io;
 pub struct FrameTarget {
     generation: u64,
     client: Option<u64>,
+    /// Where the window was, and Highdive's own windows that were masked in the frame.
+    focused: Rect,
+    overlays: Vec<Rect>,
     /// The monitors the window was on, in root pixels: model points map back through it.
     stream: Stream,
 }
@@ -128,6 +131,7 @@ impl X11Desktop {
                 })
                 .collect()
         };
+        let overlays = scene.overlays.clone();
         for masks in [
             scene.overlays,
             scene.occluders,
@@ -148,10 +152,41 @@ impl X11Desktop {
             FrameTarget {
                 generation,
                 client,
+                focused: f,
+                overlays,
                 stream,
             },
             image,
         ))
+    }
+}
+
+impl X11Desktop {
+    /// Refuse a point once the window moved, or something that is not its own has come over it.
+    fn reachable(&mut self, x: f64, y: f64) -> io::Result<()> {
+        let generation = self.x11.layout()?.generation();
+        let mut scene = self.x11.model_scene(generation)?;
+        if self
+            .shown
+            .as_ref()
+            .is_some_and(|s| s.focused != scene.focused)
+        {
+            return Err(io::Error::other(
+                "the window moved since the screenshot: take a new one",
+            ));
+        }
+        // Our windows are among the siblings above too; only those the frame showed count.
+        let popups = self.x11.popups(scene.focused)?;
+        scene
+            .occluders
+            .retain(|r| !scene.overlays.contains(r) && !popups.contains(r));
+        let seen = self.shown.as_ref().map_or(&[][..], |s| &s.overlays);
+        if covered(&scene, seen, x, y) {
+            return Err(io::Error::other(
+                "another window or a notification is over that point: take a new screenshot",
+            ));
+        }
+        Ok(())
     }
 }
 
@@ -265,10 +300,18 @@ impl Desktop for X11Desktop {
                 "the screen layout changed: take a new screenshot",
             ));
         }
-        Ok(shown.stream.to_logical(x, y)?)
+        let (x, y) = shown.stream.to_logical(x, y)?;
+        self.reachable(x, y)?;
+        Ok((x, y))
     }
 
-    async fn context(&mut self, _at: Option<(f64, f64)>) -> Context {
+    async fn context(&mut self, at: Option<(f64, f64)>) -> Context {
+        // Also for element ids, which never pass through `locate`.
+        if let Some((x, y)) = at
+            && self.reachable(x, y).is_err()
+        {
+            return Context::default();
+        }
         self.x11
             .focused_id()
             .map(Context::focused)

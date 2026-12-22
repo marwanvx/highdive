@@ -301,3 +301,85 @@ async fn the_pointer_glides_for_the_configured_time_and_instant_jumps_with_the_s
     );
     assert_eq!(said_instant, said_slow, "the same result either way");
 }
+
+#[tokio::test]
+#[ignore = "injects input, run only inside a dedicated xvfb-run"]
+async fn a_point_is_refused_once_its_window_moved_or_another_covers_it() {
+    use highdive_agent::desktop::Desktop;
+    let _server = SERVER.lock().await;
+    assert_eq!(std::env::var("HIGHDIVE_TEST_XVFB").as_deref(), Ok("1"));
+    let (c, screen) = retry(|| x11rb::connect(None));
+    let root = c.setup().roots[screen].root;
+    let pid = c
+        .intern_atom(false, b"_NET_WM_PID")
+        .unwrap()
+        .reply()
+        .unwrap()
+        .atom;
+    let window = |at: (i16, i16), popup: bool, owner: u32| {
+        let id = c.generate_id().unwrap();
+        c.create_window(
+            0,
+            id,
+            root,
+            at.0,
+            at.1,
+            100,
+            80,
+            0,
+            WindowClass::INPUT_OUTPUT,
+            0,
+            &CreateWindowAux::new().override_redirect(u32::from(popup)),
+        )
+        .unwrap();
+        c.change_property(
+            PropMode::REPLACE,
+            id,
+            pid,
+            AtomEnum::CARDINAL,
+            32,
+            1,
+            &owner.to_ne_bytes(),
+        )
+        .unwrap();
+        c.map_window(id).unwrap().check().unwrap();
+        id
+    };
+    let target = window((40, 30), false, 1000);
+    c.set_input_focus(InputFocus::PARENT, target, 0u32)
+        .unwrap()
+        .check()
+        .unwrap();
+    let mut desktop = X11Desktop::new(retry(X11::connect));
+    desktop.frame(vec![]).await.unwrap();
+    let point = (100., 60.);
+    let mut reaches = async || {
+        let located = desktop.locate(point.0, point.1).await.map(drop);
+        // Element ids never pass through `locate`.
+        let context = desktop.context(Some(point)).await;
+        assert_eq!(located.is_ok(), context.window.is_some(), "{located:?}");
+        located.map_err(|e| e.to_string())
+    };
+    assert_eq!(reaches().await, Ok(()));
+
+    let other = window((90, 50), false, 2000);
+    let why = reaches().await.unwrap_err();
+    assert!(why.contains("over that point"), "{why}");
+    c.destroy_window(other).unwrap().check().unwrap();
+
+    // The application's own menu is part of it.
+    let menu = window((90, 50), true, 1000);
+    assert_eq!(reaches().await, Ok(()));
+    c.destroy_window(menu).unwrap().check().unwrap();
+    let banner = window((90, 50), true, 2000);
+    assert!(reaches().await.is_err(), "another program's banner");
+    c.destroy_window(banner).unwrap().check().unwrap();
+
+    c.configure_window(target, &ConfigureWindowAux::new().x(60))
+        .unwrap()
+        .check()
+        .unwrap();
+    let why = reaches().await.unwrap_err();
+    assert!(why.contains("moved"), "{why}");
+    c.destroy_window(target).unwrap().check().unwrap();
+}

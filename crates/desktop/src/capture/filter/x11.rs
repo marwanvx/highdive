@@ -153,6 +153,73 @@ fn compositor_runs(conn: &impl Connection, root: u32) -> io::Result<bool> {
     Ok(owner != 0)
 }
 
+/// The focused application's own menus and drop-downs: override-redirect root windows with the
+/// focused window's `_NET_WM_PID`, as root pixels. They never take the input focus, so a click in
+/// one is a click in that application.
+pub fn popups(conn: &impl Connection, root: u32) -> io::Result<Vec<Rect>> {
+    let pid_atom = conn
+        .intern_atom(false, b"_NET_WM_PID")
+        .map_err(io::Error::other)?
+        .reply()
+        .map_err(io::Error::other)?
+        .atom;
+    let pid_of = |id: u32| -> Option<u32> {
+        conn.get_property(false, id, pid_atom, AtomEnum::CARDINAL, 0, 1)
+            .ok()?
+            .reply()
+            .ok()?
+            .value32()?
+            .next()
+    };
+    let mut node = conn
+        .get_input_focus()
+        .map_err(io::Error::other)?
+        .reply()
+        .map_err(io::Error::other)?
+        .focus;
+    let mut pid = None;
+    while pid.is_none() && node > 1 && node != root {
+        pid = pid_of(node);
+        node = conn
+            .query_tree(node)
+            .map_err(io::Error::other)?
+            .reply()
+            .map_err(io::Error::other)?
+            .parent;
+    }
+    let Some(pid) = pid else { return Ok(vec![]) };
+    let mut found = Vec::new();
+    for id in conn
+        .query_tree(root)
+        .map_err(io::Error::other)?
+        .reply()
+        .map_err(io::Error::other)?
+        .children
+    {
+        // A window that closes while being looked at is simply not a popup.
+        let (Ok(attrs), Ok(geo)) = (conn.get_window_attributes(id), conn.get_geometry(id)) else {
+            continue;
+        };
+        let (Ok(attrs), Ok(geo)) = (attrs.reply(), geo.reply()) else {
+            continue;
+        };
+        if !attrs.override_redirect
+            || attrs.map_state != MapState::VIEWABLE
+            || pid_of(id) != Some(pid)
+        {
+            continue;
+        }
+        let b = i32::from(geo.border_width);
+        found.push(Rect {
+            x: i32::from(geo.x),
+            y: i32::from(geo.y),
+            width: i32::from(geo.width) + 2 * b,
+            height: i32::from(geo.height) + 2 * b,
+        });
+    }
+    Ok(found)
+}
+
 /// Mapped top-level windows, bottom to top, for the element map. A reparenting window manager
 /// puts the client (the one with `_NET_WM_PID`) one level below the frame it manages.
 pub fn toplevels(conn: &impl Connection, root: u32) -> io::Result<Vec<Toplevel>> {
