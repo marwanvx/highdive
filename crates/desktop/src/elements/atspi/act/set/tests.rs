@@ -35,6 +35,11 @@ struct State {
     value: f64,
     selected: usize,
     top: i32,
+    /// What the window's hit test answers, the role and states around the element, and a sibling
+    /// drawn after it.
+    hit: &'static str,
+    around: Option<(u32, u32)>,
+    sibling: bool,
     log: Vec<String>,
 }
 
@@ -70,19 +75,26 @@ impl Accessible {
     }
     #[zbus(property)]
     fn parent(&self) -> (String, OwnedObjectPath) {
-        let up = if self.1 == "/o" { "/p" } else { "/w" };
+        let up = match self.1 {
+            "/o" => "/p",
+            "/p" => "/w",
+            _ => "/org/a11y/atspi/null",
+        };
         (APP.into(), OwnedObjectPath::try_from(up).unwrap())
     }
     fn get_role(&self) -> u32 {
         match self.1 {
             "/o" => self.0.lock().unwrap().role,
             "/w" => FRAME,
-            _ => 39,
+            _ => self.0.lock().unwrap().around.map_or(39, |(role, _)| role),
         }
     }
     fn get_state(&self) -> Vec<u32> {
         let s = self.0.lock().unwrap();
         let mut states = s.states;
+        if let (false, Some((_, around))) = (self.1 == "/o", s.around) {
+            states[0] = around;
+        }
         if s.selected == 1 {
             states[0] |= SELECTED;
         }
@@ -104,6 +116,7 @@ impl Accessible {
         let of = |p: &str| (APP.to_owned(), OwnedObjectPath::try_from(p).unwrap());
         match self.1 {
             "/o" => vec![of("/i0"), of("/i1")],
+            "/p" if self.0.lock().unwrap().sibling => vec![of("/o"), of("/i0")],
             _ => vec![],
         }
     }
@@ -112,6 +125,13 @@ impl Accessible {
 struct Component(Shared, &'static str);
 #[interface(name = "org.a11y.atspi.Component")]
 impl Component {
+    fn get_accessible_at_point(&self, _x: i32, _y: i32, _coords: u32) -> (String, OwnedObjectPath) {
+        let at = match self.1 {
+            "/w" => self.0.lock().unwrap().hit,
+            _ => "/org/a11y/atspi/null",
+        };
+        (APP.into(), OwnedObjectPath::try_from(at).unwrap())
+    }
     fn get_extents(&self, _coords: u32) -> Extents {
         match self.1 {
             "/o" => (10, self.0.lock().unwrap().top, 50, 10),
@@ -272,6 +292,9 @@ fn state(role: u32, states: u32, interfaces: &[&'static str], how: Toolkit) -> S
         value: 1.,
         selected: 0,
         top: 500,
+        hit: "/o",
+        around: None,
+        sibling: false,
         log: vec![],
     }))
 }
@@ -542,4 +565,37 @@ fn the_future_can_cross_threads() {
     fn send(_: impl Send) {}
     let (mut v, e) = (Values::default(), element("tab"));
     send(v.set(&e, &ElementOp::Select));
+}
+
+#[tokio::test]
+async fn a_covered_or_disabled_element_is_left_to_the_pointer() {
+    type Spoil = fn(&mut State);
+    let cases: [(&str, Spoil); 5] = [
+        ("under a dialog", |s| s.hit = "/i1"),
+        ("no hit answer", |s| s.hit = "/org/a11y/atspi/null"),
+        ("under a later sibling", |s| s.sibling = true),
+        ("in a disabled container", |s| {
+            s.around = Some((39, SHOWING_AND_VISIBLE))
+        }),
+        ("in a web page", |s| s.around = Some((95, ON))),
+    ];
+    for (what, spoil) in cases {
+        for (s, role, op) in [
+            (field(Toolkit::Works), "textbox", replace_with("new")),
+            (slider(Toolkit::Works), "slider", ElementOp::Number(5.)),
+            (tab(Toolkit::Works), "tab", ElementOp::Select),
+        ] {
+            spoil(&mut s.lock().unwrap());
+            s.lock().unwrap().top = 40;
+            let how = values(&s).await.operability(&element(role)).await;
+            assert!(!how.edit && !how.number && !how.select, "{what}: {how:?}");
+            let (done, log) = run(&s, role, op).await;
+            assert_eq!(shape(&done).0, "not sent", "{what}");
+            assert!(log.is_empty(), "{what}: {log:?}");
+        }
+    }
+    // A sibling that lies elsewhere is in nobody's way (its box ends at y 100, the field is at 500).
+    let f = field(Toolkit::Works);
+    f.lock().unwrap().sibling = true;
+    assert!(values(&f).await.operability(&element("textbox")).await.edit);
 }

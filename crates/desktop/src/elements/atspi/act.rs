@@ -49,6 +49,8 @@ struct Exposed {
     /// Index of the click-like action, if there is one.
     click: Option<i32>,
     editable_text: bool,
+    /// Enabled up to its window and not covered: see `cover`. Set by `check`.
+    reachable: bool,
 }
 
 async fn exposed(bus: &Connection, app: &str, path: &str) -> zbus::Result<Exposed> {
@@ -74,6 +76,7 @@ async fn exposed(bus: &Connection, app: &str, path: &str) -> zbus::Result<Expose
         selection: has(SELECTION),
         click: click.and_then(|i| i32::try_from(i).ok()),
         editable_text: has(EDITABLE_TEXT) && has(TEXT) && has(COMPONENT),
+        reachable: false,
     })
 }
 
@@ -84,7 +87,11 @@ impl Exposed {
     }
 
     fn editable(&self) -> bool {
-        self.live() && self.editable_text && self.states & EDITABLE != 0 && !self.read_only
+        self.live()
+            && self.reachable
+            && self.editable_text
+            && self.states & EDITABLE != 0
+            && !self.read_only
     }
 
     fn enabled(&self) -> bool {
@@ -93,7 +100,7 @@ impl Exposed {
 
     fn clickable(&self) -> Option<i32> {
         self.click
-            .filter(|_| self.live() && self.states & (ENABLED | SENSITIVE) != 0)
+            .filter(|_| self.live() && self.reachable && self.states & (ENABLED | SENSITIVE) != 0)
     }
 
     fn operability(&self) -> Operability {
@@ -101,7 +108,7 @@ impl Exposed {
             activate: self.clickable().is_some(),
             edit: self.editable(),
             replace: self.editable(),
-            number: self.live() && self.value && self.enabled(),
+            number: self.live() && self.reachable && self.value && self.enabled(),
             select_text: self.live() && self.text,
             reveal: self.component,
             // These two depend on the role and the parent: see `set`.
@@ -125,7 +132,7 @@ async fn check(
         accessible_name(bus, app, path),
         async { zbus::Result::Ok(call!(bus, app, path, "Accessible", "GetRole", &())) },
     );
-    let (exposed, name, role): (Exposed, String, u32) = (
+    let (mut exposed, name, role): (Exposed, String, u32) = (
         exposed.map_err(io::Error::other)?,
         name.map_err(io::Error::other)?,
         role.map_err(io::Error::other)?,
@@ -143,6 +150,8 @@ async fn check(
             "the element changed since the map: look again",
         ));
     }
+    // Scrolling something into view changes nothing, and it may well be out of reach.
+    exposed.reachable = !scrolled_away && cover::reachable(bus, app, path).await;
     Ok(exposed)
 }
 
@@ -205,6 +214,7 @@ impl Values {
     }
 }
 
+mod cover;
 mod set;
 
 async fn focus(bus: &Connection, app: &str, path: &str) -> io::Result<()> {
@@ -299,6 +309,11 @@ mod tests {
         fn get_state(&self) -> Vec<u32> {
             vec![self.0.lock().unwrap().states, 0]
         }
+        #[zbus(property)]
+        fn parent(&self) -> (String, zbus::OwnedObjectPath) {
+            let none = zbus::OwnedObjectPath::try_from("/org/a11y/atspi/null").unwrap();
+            (APP.into(), none)
+        }
         fn get_interfaces(&self) -> Vec<String> {
             let o = self.0.lock().unwrap();
             o.interfaces
@@ -328,6 +343,17 @@ mod tests {
     struct Component(Shared);
     #[interface(name = "org.a11y.atspi.Component")]
     impl Component {
+        fn get_extents(&self, _coords: u32) -> (i32, i32, i32, i32) {
+            (0, 0, 10, 10)
+        }
+        fn get_accessible_at_point(
+            &self,
+            _x: i32,
+            _y: i32,
+            _coords: u32,
+        ) -> (String, zbus::OwnedObjectPath) {
+            (APP.into(), zbus::OwnedObjectPath::try_from("/o").unwrap())
+        }
         fn grab_focus(&self) -> bool {
             let mut o = self.0.lock().unwrap();
             o.log.push("grab_focus".into());

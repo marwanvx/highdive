@@ -386,6 +386,64 @@ async fn chrome() {
     )
     .await;
     let [yes, no] = ["confirmed", "not sent"];
-    // No EditableText (select all and type instead) and no selecting through a closed combo box.
-    assert_eq!(got, [no, yes, yes, yes, yes, no, yes, yes, yes]);
+    // No EditableText (select all and type instead). Numbers, choosing and selecting are not sent
+    // in a web page: nothing there says reliably whether something covers the element.
+    assert_eq!(got, [no, yes, yes, no, no, no, no, no, yes]);
+}
+
+/// A person could not operate what is under a dialog, popover, overlay or disabled parent, so
+/// neither may the accessibility interfaces: the pointer is left to do what a person would.
+#[tokio::test]
+#[ignore = "opens windows, run only inside a dedicated xvfb-run and dbus-run-session"]
+async fn covered() {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/set/cover.py");
+    for (toolkit, scene) in [
+        ("gtk3", "base"),
+        ("gtk3", "overlay"),
+        ("gtk3", "popover"),
+        ("gtk3", "disabled"),
+        ("gtk4", "base"),
+        ("gtk4", "overlay"),
+        ("gtk4", "dialog"),
+        ("gtk4", "disabled"),
+    ] {
+        let mut command = Command::new("/usr/bin/python3");
+        command.arg(&fixture).args([toolkit, scene]);
+        let mut app = start(command, tempfile::tempdir().unwrap()).await;
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        for (role, label) in [
+            ("button", "Under"),
+            ("textbox", "Name"),
+            ("spinbutton", "Count"),
+        ] {
+            let element = app.element(role, label, 0);
+            let started = Instant::now();
+            let how = app.values.operability(&element).await;
+            println!(
+                "{toolkit} {scene:8} {label:5} {:6.1} ms",
+                started.elapsed().as_secs_f64() * 1e3
+            );
+            let offered = how.activate || how.edit || how.number;
+            assert_eq!(
+                offered,
+                scene == "base",
+                "{toolkit} {scene} {label}: {how:?}"
+            );
+            if scene != "base" {
+                let click = InputEvent::Click(highdive_core::action::Button::Left);
+                assert!(app.values.operate(&element, &click).await.is_err());
+                let typed = InputEvent::Text(text("zz"));
+                assert!(app.values.operate(&element, &typed).await.is_err());
+                let k = app.set("number", element, ElementOp::Number(5.)).await;
+                assert_eq!(k, "not sent");
+            }
+        }
+        for key in ["Under", "Name", "Count"] {
+            assert_eq!(
+                app.seen(key).await,
+                None,
+                "{toolkit} {scene}: {key} changed"
+            );
+        }
+    }
 }
