@@ -10,7 +10,7 @@ use crate::{
 use highdive_core::action::InputEvent;
 use std::{
     collections::VecDeque,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::atomic::{AtomicBool, AtomicU32, Ordering, Ordering::SeqCst},
     time::{Duration, Instant},
 };
 
@@ -938,10 +938,10 @@ async fn nothing_leaves_before_a_request_is_sent_and_then_only_the_allowed_field
         fields.sort_unstable();
         assert_eq!(fields, allowed_fields(p.engine), "{}", p.engine);
         let text = first.to_string();
-        // The model has not asked to see anything yet: no frame, and none of the local state.
-        assert!(!text.contains(png_marker()), "{}", p.engine);
+        // The first request carries one view of the desktop, and none of the local state.
+        assert_eq!(text.matches(png_marker()).count(), 1, "{}", p.engine);
         assert!(
-            text.contains("[Desktop capture: none attached"),
+            text.contains("[Desktop capture: Image attached"),
             "{}",
             p.engine
         );
@@ -973,18 +973,16 @@ async fn every_image_sent_is_the_frame_the_desktop_produced() {
         let (tools, _) = local_tools().await;
         let http = Replay::new([p.rounds[0].into(), p.rounds[1].into()]);
         let mut agent = Agent::new(keyed(&p, http.clone()), tools);
+        let url = |frame: crate::image::Image| frame.png_url().unwrap();
+        let first = url(agent.tools.frame().await.unwrap());
         agent.run("go").await.unwrap();
-        let frame = agent.tools.frame().await.unwrap();
-        let png = highdive_core::engine::Image {
-            mime: "image/png",
-            bytes: frame.to_png().unwrap(),
-        }
-        .data_url();
+        let after = url(agent.tools.frame().await.unwrap());
         let mut sent = vec![];
         http.bodies().iter().for_each(|b| images(b, &mut sent));
         assert!(!sent.is_empty(), "{}: the loop attaches a frame", p.engine);
         assert!(
-            sent.iter().all(|s| s == base64(&png)),
+            sent.iter()
+                .all(|s| s == base64(&first) || s == base64(&after)),
             "{}: not the desktop's frame",
             p.engine
         );
@@ -1188,7 +1186,7 @@ fn stop_can_bill_while_the_provider_is_still_reading() {
 
 #[test]
 fn compatible_initial_image_is_only_advertised_on_a_request_with_pixels() {
-    let mut chat = compat::Chat::new(
+    let chat = compat::Chat::new(
         "local",
         None,
         crate::host::INSTRUCTIONS,
@@ -1196,9 +1194,9 @@ fn compatible_initial_image_is_only_advertised_on_a_request_with_pixels() {
     )
     .unwrap();
     for attached in [false, true, false] {
-        chat.set_view(attached.then(|| frame(10))).unwrap();
+        let view = attached.then(|| (2, 2, frame(10).png_url().unwrap()));
         let body = chat
-            .request(catalogue(), &[Msg::User("observe".into())])
+            .request(catalogue(), &[Msg::User("observe".into(), view)])
             .body;
         let mut found = vec![];
         images(&body, &mut found);
@@ -1209,6 +1207,41 @@ fn compatible_initial_image_is_only_advertised_on_a_request_with_pixels() {
             attached
         );
         assert!(!body.to_string().contains("read-only"));
+    }
+}
+
+/// Times out without a byte, as often as asked, then plays the recording.
+struct Silent(AtomicU32, Arc<Replay>);
+
+impl Post for Silent {
+    fn post(&self, r: &Request, data: &mut dyn FnMut(&str) -> io::Result<()>) -> io::Result<()> {
+        if self
+            .0
+            .try_update(SeqCst, SeqCst, |n| n.checked_sub(1))
+            .is_ok()
+        {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        self.1.post(r, data)
+    }
+}
+
+#[tokio::test]
+async fn a_silent_provider_is_asked_once_more_and_then_given_up_on() {
+    let p = &providers()[0];
+    for (silences, answered) in [(1, true), (2, false)] {
+        let http = Arc::new(Silent(
+            AtomicU32::new(silences),
+            Replay::new([p.rounds[0].into()]),
+        ));
+        let sent = stream(&mut keyed(p, http), Input::Request("go".into())).await;
+        match sent {
+            Ok(chunks) => assert!(answered && !chunks.is_empty()),
+            Err(e) => assert!(
+                !answered && e.to_string().contains("did not answer, twice"),
+                "{e}"
+            ),
+        }
     }
 }
 

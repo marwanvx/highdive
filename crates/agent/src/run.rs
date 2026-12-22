@@ -37,7 +37,9 @@ use std::{
 };
 use tokio::time::{Instant as VerificationTime, sleep_until, timeout_at};
 
+mod group;
 mod keys;
+mod progress;
 
 const UNKNOWN_FOCUS: &str = "focused window unknown or changed since the last screenshot: take a new screenshot before acting again (on GNOME Wayland, focus comes from the Highdive extension)";
 
@@ -85,6 +87,10 @@ const SETTLE: Duration = Duration::from_millis(800);
 /// One additional sampling interval for stability. An ongoing animation
 /// should trigger observation, never a repeated click.
 const SETTLE_MAX: Duration = Duration::from_millis(1600);
+
+/// Between the steps of a group only the next step's footing matters, not proof of this one.
+const STEP_SETTLE: Duration = Duration::from_millis(150);
+const STEP_SETTLE_MAX: Duration = Duration::from_millis(600);
 
 const VERIFY_TIMEOUT: &str =
     "action sent, but verification timed out. Check the current state before repeating it.";
@@ -287,6 +293,13 @@ pub struct Tools<D> {
     pending_edit: Option<(highdive_desktop::elements::atspi::FieldTarget, String)>,
     remaining: usize,
     pub(crate) limited: bool,
+    pub(crate) watch: progress::Progress,
+    /// Nothing changed for too many model turns: the task pauses.
+    pub(crate) stuck: bool,
+    /// A step of a group that is not its last: settle briefly, check the result after the group.
+    quiet: bool,
+    /// The user was asked about the current step.
+    asked: bool,
     /// The trusted prompt. Told what is about to happen, answers whether the user agrees.
     approve: Box<dyn FnMut(&Preview) -> Approval + Send>,
     last: Option<View>,
@@ -355,6 +368,10 @@ impl<D: Desktop> Tools<D> {
             pending_edit: None,
             remaining: crate::agent::DEFAULT_ROUNDS,
             limited: false,
+            watch: Default::default(),
+            stuck: false,
+            quiet: false,
+            asked: false,
             approve: Box::new(move |preview| Box::pin(approve(preview))),
             last: None,
             frame_required: false,
@@ -468,7 +485,9 @@ impl<D: Desktop> Tools<D> {
 
     /// A fresh frame of the focused window, if looking is allowed right now.
     pub async fn frame(&mut self) -> Result<Image, String> {
-        self.look().await.cloned()
+        let image = self.look().await?.clone();
+        self.watch.saw(self.shown_window, &image);
+        Ok(image)
     }
 
     pub(crate) fn desktop_available(&self) -> io::Result<()> {
@@ -532,6 +551,9 @@ impl<D: Desktop> Tools<D> {
         self.pending_edit = None;
         self.remaining = limit;
         self.limited = false;
+        self.watch = Default::default();
+        self.stuck = false;
+        self.quiet = false;
         self.started = Instant::now();
         self.last = None;
         self.frame_required = false;
@@ -568,7 +590,12 @@ impl<D: Desktop> Tools<D> {
         let late_click = self.late_click.take();
         match self.look().await {
             Ok(image) => {
-                result.image = Some(image.clone());
+                let image = image.clone();
+                // A persistent thread already holds an identical view; others get it again.
+                let same = !self.watch.saw(self.shown_window, &image)
+                    && self.thread_keeps_images
+                    && !pending;
+                result.image = (!same).then_some(image);
                 // Only immediate protected feedback for this very dispatch can
                 // supply delayed visual evidence. Never retry a click to verify it.
                 if let Some((id, window, hash, before)) = late_click
@@ -593,6 +620,12 @@ impl<D: Desktop> Tools<D> {
                             .text
                             .push_str(" Focus now verified on the late window.");
                     }
+                }
+                if same {
+                    self.phase(Phase::FrameUnchanged);
+                    result
+                        .text
+                        .push_str(" Screen unchanged since the last view.");
                 }
             }
             Err(why) => {
@@ -744,16 +777,19 @@ impl<D: Desktop> Tools<D> {
                         _ = self.supervisor.stopped() => return Err("stopped by the user".into()),
                         _ = tokio::time::sleep(Duration::from_secs(1)) => {}
                     }
-                } else if !(self.approve)(&preview).await {
-                    self.phase(Phase::ApprovalDeclined);
-                    // A refusal ends this request locally, even if the model would retry.
-                    if self.supervisor.state() == State::Running {
-                        self.ended = Some(End::Done {
-                            success: false,
-                            summary: "Action not approved. I stopped here.".into(),
-                        });
+                } else {
+                    self.asked = true;
+                    if !(self.approve)(&preview).await {
+                        self.phase(Phase::ApprovalDeclined);
+                        // A refusal ends this request locally, even if the model would retry.
+                        if self.supervisor.state() == State::Running {
+                            self.ended = Some(End::Done {
+                                success: false,
+                                summary: "Action not approved. I stopped here.".into(),
+                            });
+                        }
+                        return Err("the user did not approve this action".into());
                     }
-                    return Err("the user did not approve this action".into());
                 }
                 // The approval dialog may itself have taken focus.
                 let mut current = context;
@@ -847,9 +883,9 @@ impl<D: Desktop> Tools<D> {
     }
 
     /// Record only a name already matched against the offered catalogue.
-    pub(crate) fn invalid_arguments(&mut self, name: &str) {
+    pub(crate) fn invalid_arguments(&mut self, name: &str, why: &str) {
         if let Some(observer) = &mut self.observer {
-            observer(name, None);
+            observer(name, Some(&ToolResult::failed("", why.into())));
         }
         self.phase(Phase::InvalidToolArguments);
     }
@@ -1354,6 +1390,7 @@ impl<D: Desktop> Tools<D> {
                 self.desktop.show_frame(target);
                 let image = view.image.clone();
                 self.last = Some(view);
+                self.watch.saw(self.shown_window, &image);
                 return Ok((format!("changed {}", stamp(self)), Some(image)));
             }
             if start.elapsed() >= limit {
@@ -1710,8 +1747,13 @@ impl<D: Desktop> Tools<D> {
             return VisualCheck::Unavailable;
         };
         self.phase(Phase::Verify);
-        let initial_deadline = dispatched + SETTLE;
-        let settle_deadline = dispatched + SETTLE_MAX;
+        let (initial, max) = if self.quiet {
+            (STEP_SETTLE, STEP_SETTLE_MAX)
+        } else {
+            (SETTLE, SETTLE_MAX)
+        };
+        let initial_deadline = dispatched + initial;
+        let settle_deadline = dispatched + max;
         let mut sampled = false;
         let mut last = None;
         loop {
@@ -1761,6 +1803,10 @@ impl<D: Desktop> Tools<D> {
     }
 
     fn changing(&mut self) -> &'static str {
+        // Inside a group the next step checks its own target, and the group ends with a new view.
+        if self.quiet {
+            return "";
+        }
         self.phase(Phase::VisualChanging);
         self.invalidate_view();
         " (redraw observed, still settling. Inspect the new view before continuing. Do not repeat the input.)"
@@ -1774,7 +1820,11 @@ impl<D: Desktop> Tools<D> {
         dispatched: VerificationTime,
         no_change: &str,
     ) -> Result<&'static str, String> {
-        match self.changed_since(before, ignore, dispatched).await {
+        let check = self.changed_since(before, ignore, dispatched).await;
+        if self.quiet && !matches!(check, VisualCheck::Interrupted) {
+            return Ok("");
+        }
+        match check {
             VisualCheck::Changed => Ok(""),
             VisualCheck::Changing => Ok(self.changing()),
             VisualCheck::Unchanged => {
@@ -2240,34 +2290,21 @@ impl<D: Desktop> Tools<D> {
             Call::Screenshot {} => {
                 // A fresh capture still checks focus and updates geometry. Only a
                 // persistent image thread can omit a byte-identical attachment.
-                let previous = self.last.take();
-                let window = self.shown_window;
                 self.look().await?;
-                let image = &self.last.as_ref().ok_or(UNKNOWN_FOCUS)?.image;
-                if self.thread_keeps_images
-                    && window.is_some()
-                    && window == self.shown_window
-                    && previous.as_ref().is_some_and(|p| &p.image == image)
-                {
-                    self.phase(Phase::FrameUnchanged);
+                let image = self.last.as_ref().ok_or(UNKNOWN_FOCUS)?.image.clone();
+                if self.watch.saw(self.shown_window, &image) {
+                    return Ok(("Fresh full view of the focused window.".into(), Some(image)));
+                }
+                self.phase(Phase::FrameUnchanged);
+                if self.thread_keeps_images {
                     return said(
                         "Fresh capture identical to the last full view. Use that view. If information is missing, inspect a region or navigate to another source.",
                     );
                 }
                 // A keyed engine dropped the earlier pixels, so it gets them again, marked unchanged.
-                if window.is_some()
-                    && window == self.shown_window
-                    && previous.as_ref().is_some_and(|p| &p.image == image)
-                {
-                    self.phase(Phase::FrameUnchanged);
-                    return Ok((
-                        "Fresh full view, unchanged since the last one. If information is missing, inspect a region or navigate to another source.".into(),
-                        Some(image.clone()),
-                    ));
-                }
                 Ok((
-                    "Fresh full view of the focused window.".into(),
-                    Some(image.clone()),
+                    "Fresh full view, unchanged since the last one. If information is missing, inspect a region or navigate to another source.".into(),
+                    Some(image),
                 ))
             }
             Call::Zoom { region } => {
@@ -2425,6 +2462,7 @@ impl<D: Desktop> Tools<D> {
                     }
                 }
                 let typed = text.clone();
+                let readable = readable && !self.quiet;
                 if field.is_none() && readable {
                     field = self.field_value(FieldQuery::Before).await;
                 }
@@ -2457,6 +2495,9 @@ impl<D: Desktop> Tools<D> {
                         "no visible change confirmed after typing: the field may not have focus. Check before repeating.",
                     )
                     .await?;
+                if self.quiet {
+                    return said("text input sent");
+                }
                 self.phase(Phase::EditUnverified);
                 said(&format!(
                     "text input sent{note}; field result not verified (the field's text is not readable)"
@@ -2662,6 +2703,8 @@ impl<D: Desktop> Tools<D> {
                 self.ended = Some(End::Done { summary, success });
                 said("done")
             }
+            // The batch runs a group step by step; it is never an effect of its own.
+            Call::Act { .. } => Err("steps run one at a time".into()),
             Call::AskUser { question } => {
                 self.ended = Some(End::Asked(question));
                 said("waiting for the user's answer")

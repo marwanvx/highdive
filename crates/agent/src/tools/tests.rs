@@ -1,6 +1,6 @@
 use super::*;
 
-const SAMPLES: [(&str, &str); 28] = [
+const SAMPLES: [(&str, &str); 29] = [
     ("plan", r#"{"steps":["Find","Save"],"current":1}"#),
     ("screenshot", "{}"),
     ("zoom", r#"{"region":{"x":0,"y":0,"w":100,"h":50}}"#),
@@ -32,6 +32,10 @@ const SAMPLES: [(&str, &str); 28] = [
     (
         "set_subtitle_style",
         r#"{"color":"yellow","background":"black","size":32}"#,
+    ),
+    (
+        "act",
+        r#"{"steps":[{"tool":"click","at":{"x":1,"y":2}},{"tool":"type_text","text":"hi"},{"tool":"press_keys","keys":["enter"]}]}"#,
     ),
     ("ask_user", r#"{"question":"Which one?"}"#),
     ("done", r#"{"summary":"opened","success":true}"#),
@@ -79,7 +83,18 @@ fn malformed_arguments_are_rejected() {
         ("click", r#"{"at":{"x":1,"y":1},"button":"middle"}"#),
         ("move", r#"{"at":{"x":1}}"#),
         ("scroll", r#"{"direction":"down","amount":0}"#),
-        ("scroll", r#"{"direction":"down","amount":21}"#),
+        ("act", r#"{"steps":[]}"#),
+        ("act", r#"{"steps":[{"keys":["a"]}]}"#),
+        (
+            "act",
+            r#"{"steps":[{"tool":"done","summary":"x","success":true}]}"#,
+        ),
+        ("act", r#"{"steps":[{"tool":"ask_user","question":"x"}]}"#),
+        ("act", r#"{"steps":[{"tool":"act","steps":[]}]}"#),
+        (
+            "act",
+            r#"{"steps":[{"tool":"press_keys","keys":["a"]},{"tool":"click"}]}"#,
+        ),
         ("scroll", r#"{"direction":"sideways"}"#),
         ("type_text", r#"{"text":""}"#),
         ("press_keys", r#"{"keys":[]}"#),
@@ -141,6 +156,24 @@ fn malformed_arguments_are_rejected() {
 }
 
 #[test]
+fn forms_with_one_meaning_are_accepted() {
+    for args in [
+        r#"{"direction":"down","amount":500}"#,
+        r#"{"direction":"Down","amount":3.0,"at":null,"element":""}"#,
+        r#"{"direction":"down","amount":"3","x":10,"y":20}"#,
+        r#"{"direction":"down","at":{"x":1,"y":2},"element":4}"#,
+    ] {
+        parse("scroll", args).unwrap_or_else(|e| panic!("{args}: {e}"));
+    }
+    // A flat step carries the unused fields of other tools as nulls.
+    parse(
+        "act",
+        r#"{"steps":[{"tool":"press_keys","keys":["enter"],"at":null,"element":""}]}"#,
+    )
+    .unwrap();
+}
+
+#[test]
 fn progress_is_bounded_plain_text_with_a_real_current_step() {
     for s in [
         r#"{"steps":[],"current":1}"#,
@@ -171,6 +204,8 @@ fn catalogue_scheduling_is_explicit() {
                 "plan"
                     | "done"
                     | "ask_user"
+                    // The batch always looks after a group; the tool itself is not an effect.
+                    | "act"
                     | "find_app"
                     | "read_text"
                     | "elements"

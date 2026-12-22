@@ -30,7 +30,8 @@ A checked row is evidence for the test named, not a claim about every provider o
 ## 3. Loop
 
 - [x] 3.1 Dispatch each complete streamed call without waiting for later calls. Fake/recorded-engine tests in `stream/` and `engine/keyed/tests.rs` witness execution before a later call arrives.
-- [x] 3.2 Bound streamed batches at eight; return a fresh batch observation and support `ask_user`, `done` and the shared default 40-action limit with room for a terminal reply. `agent/tests.rs` covers the batch cut, terminal calls and a subsequent request after the pause. Codex supplies one tool callback at a time.
+- [x] 3.2 Bound streamed batches at eight; return a fresh batch observation and support `ask_user` and `done`. `agent/tests.rs` covers the batch cut, terminal calls and a subsequent request after a pause.
+- [x] 3.2b Run grouped actions (`act`, up to 20 steps) with one view at the end, and pause on lack of progress instead of a 40-action count (ceiling 200). `agent/tests/grouped.rs` covers order, early stops, approvals, private fields, Stop, stale positions and the stuck pause; `host/tests.rs` the Codex route and unchanged views; codex and keyed tests the silent-model retry. Live pass rates are in the pull request.
 - [ ] 3.2a Complete change-gated delivery and elapsed stamps for **all** frames/tool results. `run.rs::wait` and its quiet/change tests already suppress unchanged wait images and measure elapsed time (default 1.5 s, capped at 3 s). Codex now skips byte-identical explicit screenshot attachments after a fresh same-window capture. Keyed engines discard previous pictures and still need the attachment. Previous-frame timing and the specified 5 s early-return case remain open.
 - [x] 3.3 Verify post-action changes and detect dropped characters. `run/tests.rs` verifies eligible single-line field read-back and the reported mismatch. Password/card fields are handed back; a visual change is not proof of the exact text.
 

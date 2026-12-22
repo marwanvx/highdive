@@ -186,6 +186,10 @@ pub enum Call {
     AskUser {
         question: String,
     },
+    /// Several actions in one reply. Each step is an ordinary call, checked like one.
+    Act {
+        steps: Vec<serde_json::Map<String, Value>>,
+    },
     Done {
         summary: String,
         success: bool,
@@ -218,7 +222,9 @@ impl Call {
             | ClipboardRead {}
             | WaitForChange { .. }
             | Elements { .. }
-            | ReadText { .. } => Policy::Metadata,
+            | ReadText { .. }
+            // The group itself has no effect; its steps have their own policies.
+            | Act { .. } => Policy::Metadata,
             Screenshot {} | Zoom { .. } | Annotate { .. } => Policy::Observe,
             Move { .. } => Policy::Move,
             Click { .. } | Drag { .. } | TypeText { .. } | PressKeys { .. } | Scroll { .. } => {
@@ -275,6 +281,25 @@ impl fmt::Display for Reject {
 
 impl std::error::Error for Reject {}
 
+/// The tool that runs several others in order.
+pub(crate) const GROUP: &str = "act";
+pub const MAX_STEPS: usize = 20;
+/// What a group may hold: actions on the desktop. Looking, planning and ending take their own reply.
+const STEPS: [&str; 13] = [
+    "click",
+    "move",
+    "drag",
+    "type_text",
+    "press_keys",
+    "scroll",
+    "wait_for_change",
+    "open_app",
+    "open_url",
+    "open_file",
+    "open_folder",
+    "focus_window",
+    "switch_window",
+];
 pub const MAX_TEXT: usize = 4096;
 pub const MAX_SCROLL: u32 = 20;
 pub const MAX_KEYS: usize = 8;
@@ -322,6 +347,31 @@ fn spec(name: &'static str, description: &'static str, schema: Value) -> ToolSpe
 }
 
 static CATALOGUE: LazyLock<Vec<ToolSpec>> = LazyLock::new(|| {
+    let mut specs = base_catalogue();
+    // One flat, closed step object: the tool's name plus any argument of an allowed tool.
+    let mut step = serde_json::Map::from_iter([("tool".to_owned(), json!({"enum": STEPS}))]);
+    for tool in specs.iter().filter(|t| STEPS.contains(&t.name)) {
+        step.extend(
+            tool.schema["properties"]
+                .as_object()
+                .cloned()
+                .unwrap_or_default(),
+        );
+    }
+    let group = spec(
+        GROUP,
+        "Run several actions in order in one reply; you see the screen once, after the last. Each step is {\"tool\": name, ...that tool's arguments}. Group the steps you are sure of; stop the group where the next step depends on what appears. A step that fails or needs approval ends the group, and steps with coordinates or element numbers are skipped once the view has changed.",
+        object(
+            json!({"steps": {"type": "array", "minItems": 1, "maxItems": MAX_STEPS, "items": object(Value::Object(step), &["tool"])}}),
+            &["steps"],
+        ),
+    );
+    let at = specs.len() - 2;
+    specs.insert(at, group);
+    specs
+});
+
+fn base_catalogue() -> Vec<ToolSpec> {
     let none = || object(json!({}), &[]);
     let aim = |extra: Value| {
         let mut props = json!({"at": point(), "element": element()});
@@ -532,7 +582,7 @@ static CATALOGUE: LazyLock<Vec<ToolSpec>> = LazyLock::new(|| {
             ),
         ),
     ]
-});
+}
 
 /// The tools offered to every engine: nothing else is registered.
 pub fn catalogue() -> &'static [ToolSpec] {
@@ -566,8 +616,68 @@ fn check_region(tool: &str, r: &Region) -> Result<(), Reject> {
     }
 }
 
+/// One step of a group as the call it stands for.
+pub(crate) fn step(
+    offered: &[ToolSpec],
+    step: &serde_json::Map<String, Value>,
+) -> Result<(&'static str, Call), Reject> {
+    let mut args = step.clone();
+    let tool = args.remove("tool");
+    let name = tool
+        .as_ref()
+        .and_then(Value::as_str)
+        .and_then(|t| STEPS.into_iter().find(|s| *s == t))
+        .ok_or_else(|| bad(GROUP, format!("each step needs \"tool\", one of {STEPS:?}")))?;
+    let call = parse_offered(offered, name, &Value::Object(args).to_string())?;
+    Ok((name, call))
+}
+
+/// Forms models write that mean only one thing: unused fields left empty, and for a scroll an
+/// amount as a float, text or too large, a capitalized direction, bare x and y, or both aims.
+fn tidy(name: &str, args: &mut Value) {
+    let Some(map) = args.as_object_mut() else {
+        return;
+    };
+    map.retain(|key, v| !(v.is_null() || key == "element" && v == ""));
+    if name != "scroll" {
+        return;
+    }
+    if let (Some(x), Some(y)) = (map.get("x").cloned(), map.get("y").cloned()) {
+        map.remove("x");
+        map.remove("y");
+        map.insert("at".into(), json!({"x": x, "y": y}));
+    }
+    if map.contains_key("element") {
+        map.remove("at");
+        if let Some(n) = map["element"].as_u64() {
+            map["element"] = json!(n.to_string());
+        }
+    }
+    if let Some(amount) = map.get_mut("amount") {
+        let number = amount
+            .as_f64()
+            .or_else(|| amount.as_str().and_then(|s| s.trim().parse().ok()));
+        if let Some(n) = number.filter(|n| *n >= 1.) {
+            *amount = json!(n.min(f64::from(MAX_SCROLL)).round() as u32);
+        }
+    }
+    if let Some(Value::String(direction)) = map.get_mut("direction") {
+        direction.make_ascii_lowercase();
+    }
+}
+
 fn check(call: &Call, tool: &str) -> Result<(), Reject> {
     match call {
+        Call::Act { steps } => {
+            if !(1..=MAX_STEPS).contains(&steps.len()) {
+                return Err(bad(tool, format!("1 to {MAX_STEPS} steps")));
+            }
+            // All of them first, so a group with a bad step runs nothing.
+            for (i, s) in steps.iter().enumerate() {
+                step(catalogue(), s).map_err(|e| bad(tool, format!("step {}: {e}", i + 1)))?;
+            }
+            Ok(())
+        }
         Call::Done {
             summary,
             success,
@@ -751,11 +861,12 @@ pub(crate) fn parse_offered(offered: &[ToolSpec], name: &str, args: &str) -> Res
     if !offered.iter().any(|t| t.name == name) {
         return Err(Reject::UnknownTool(name.into()));
     }
-    let args: Value = if args.trim().is_empty() {
+    let mut args: Value = if args.trim().is_empty() {
         json!({})
     } else {
         serde_json::from_str(args).map_err(|e| bad(name, e.to_string()))?
     };
+    tidy(name, &mut args);
     let call: Call = serde_json::from_value(json!({"name": name, "args": args}))
         .map_err(|e| bad(name, e.to_string()))?;
     check(&call, name)?;
@@ -766,6 +877,10 @@ pub(crate) fn parse_offered(offered: &[ToolSpec], name: &str, args: &str) -> Res
 pub fn describe(call: &Call) -> String {
     if matches!(call, Call::ClipboardWrite { .. }) {
         return "clipboard_write".into();
+    }
+    // A step may hold private text; each one is described when it runs.
+    if let Call::Act { steps } = call {
+        return format!("act ({} steps)", steps.len());
     }
     let mut call = call.clone();
     if let Call::TypeText {

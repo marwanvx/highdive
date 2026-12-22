@@ -10,8 +10,12 @@ use crate::{
 };
 use std::io;
 
-/// Maximum ordinary tool calls. A separate round cap permits a final metered response.
-pub const DEFAULT_ROUNDS: usize = 40;
+/// A safety ceiling on actions and on model turns, far above ordinary work: what normally ends a
+/// task that goes nowhere is the progress check. A separate round permits a final metered response.
+pub const DEFAULT_ROUNDS: usize = 200;
+
+pub(crate) const STUCK: &str =
+    "Paused: the last steps changed nothing on screen and found nothing new. Say continue.";
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Outcome {
@@ -165,6 +169,10 @@ impl<E: Engine, D: Desktop> Agent<E, D> {
                 break;
             }
             batch.feedback(&mut self.tools, last).await;
+            if self.tools.stuck {
+                self.engine.finish_turn(results);
+                return Ok(Outcome::Paused(STUCK.into()));
+            }
             input = Input::Results(results);
         }
         Ok(Outcome::Paused(format!(

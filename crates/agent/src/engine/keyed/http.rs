@@ -85,6 +85,9 @@ pub trait Post: Send + Sync {
     ) -> io::Result<()>;
 }
 
+/// A provider that sends nothing at all for this long is not coming back.
+pub(super) const NO_ANSWER: Duration = Duration::from_secs(90);
+
 pub struct Ureq(ureq::Agent);
 
 impl Ureq {
@@ -96,8 +99,8 @@ impl Ureq {
             ureq::Agent::config_builder()
                 .timeout_connect(Some(Duration::from_secs(15)))
                 // Keepalives must not renew a stalled round indefinitely.
-                .timeout_global(Some(Duration::from_secs(120)))
-                .timeout_per_read(Some(Duration::from_secs(60)))
+                .timeout_global(Some(highdive_core::budget::scaled(NO_ANSWER * 2)))
+                .timeout_per_read(Some(highdive_core::budget::scaled(NO_ANSWER)))
                 .http_status_as_error(false)
                 .build(),
         ))
@@ -160,7 +163,10 @@ impl Post for Ureq {
         }
         let mut response = builder
             .send(request.body.to_string())
-            .map_err(io::Error::other)?;
+            .map_err(|e| match e {
+                ureq::Error::Timeout(_) => io::ErrorKind::TimedOut.into(),
+                e => io::Error::other(e),
+            })?;
         let status = response.status().as_u16();
         if !(200..300).contains(&status) {
             let body = response.body_mut().read_to_string().unwrap_or_default();

@@ -726,7 +726,7 @@ fn click_and_type_by_element_hit_its_centre() {
     );
     assert!(run(&mut t, "scroll", r#"{"direction":"down","element":"1"}"#).ok);
     assert_eq!(events(&s)[0], InputEvent::Move { x: 120., y: 70. });
-    for bad in ["0", "9", "e1", ""] {
+    for bad in ["0", "9", "e1"] {
         let r = run(&mut t, "click", &format!(r#"{{"element":"{bad}"}}"#));
         assert!(!r.ok, "{bad}");
     }

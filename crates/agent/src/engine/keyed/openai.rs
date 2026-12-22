@@ -1,5 +1,5 @@
 //! OpenAI Responses API: function tools, image input, streamed events, stateless (store: false).
-use super::{Key, Msg, Request, Round, Wire, event_json, failure};
+use super::{Key, Msg, Request, Round, Wire, event_json, failure, request_text};
 use crate::{engine::Chunk, spend::Tokens, tools::ToolSpec};
 use serde_json::{Value, json};
 use std::{
@@ -45,10 +45,14 @@ impl Wire for Responses {
         let mut input = vec![];
         for msg in history {
             match msg {
-                Msg::User(text) => input.push(json!({
-                    "role": "user",
-                    "content": [{"type": "input_text", "text": text}],
-                })),
+                Msg::User(text, view) => {
+                    let mut content =
+                        vec![json!({"type": "input_text", "text": request_text(text, view)})];
+                    if let Some((.., url)) = view {
+                        content.push(json!({"type": "input_image", "image_url": url}));
+                    }
+                    input.push(json!({"role": "user", "content": content}));
+                }
                 Msg::Model(m) => input.extend(m.raw.iter().cloned()),
                 Msg::Results(results) => {
                     for r in results {

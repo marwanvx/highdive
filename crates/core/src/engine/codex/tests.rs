@@ -364,6 +364,26 @@ async fn stop_ends_a_turn_the_model_never_answers_and_the_thread_stays_usable() 
     server.await.unwrap();
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_silent_model_is_asked_once_more_and_then_given_up_on() {
+    struct Plain;
+    impl ToolHost for Plain {
+        async fn call(&mut self, _: &str, _: Value) -> super::super::ToolOutput {
+            unreachable!()
+        }
+    }
+    let (mut codex, server) = session(include_str!("transcripts/silent_turn.jsonl")).await;
+    let reply = codex.run("scroll down", None, &mut Plain).await;
+    assert_eq!(reply.unwrap(), "two", "the second try answered");
+    let error = codex
+        .run("scroll down", None, &mut Plain)
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("did not answer"), "{error}");
+    drop(codex);
+    server.await.unwrap();
+}
+
 #[tokio::test]
 async fn signed_out_codex_sends_nothing_further() {
     let signed_out = HANDSHAKE

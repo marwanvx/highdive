@@ -169,21 +169,14 @@ impl Values {
                 return Ok(None);
             }
             let windows = windows(&bus).await?;
-            let matched = top.and_then(|(id, top)| {
-                let pid = top.pid?;
-                locate(&windows, &top)
-                    .filter(|win| win.active && win.pid == pid && win.app.starts_with(':'))
-                    .map(|win| (id, win))
-            });
+            let matched = top.and_then(|(id, top)| Some((id, focused_window(&windows, &top)?)));
             if requested.is_some() && matched.is_none() {
                 return Ok(None);
             }
-            for win in windows.iter().filter(|w| w.active) {
-                if let Some((_, matched)) = matched
-                    && !std::ptr::eq(win, matched)
-                {
-                    continue;
-                }
+            for win in windows.iter().filter(|w| match matched {
+                Some((_, matched)) => std::ptr::eq(*w, matched),
+                None => w.active,
+            }) {
                 let (path, scoped) = if matched.is_some() {
                     let Some((path, unique)) = scoped_path(&bus, &win.app, &win.path).await else {
                         continue;
@@ -243,6 +236,16 @@ impl Values {
         }
         result
     }
+}
+
+/// The accessible window of the toplevel the window system says has focus. A toolkit that never
+/// reports ACTIVE (Chrome under some window managers) still matches, unless another of its windows
+/// claims it.
+pub(super) fn focused_window<'a>(windows: &'a [Win], top: &Toplevel) -> Option<&'a Win> {
+    let pid = top.pid?;
+    locate(windows, top)
+        .filter(|win| win.pid == pid && win.app.starts_with(':'))
+        .filter(|win| win.active || !windows.iter().any(|w| w.pid == pid && w.active))
 }
 
 /// Showing nodes of a window, level by level, with their state word.

@@ -1,0 +1,150 @@
+//! Several actions from one reply, run in order with one view at the end. Each step is an ordinary
+//! call through [`Tools::run`]: the same parsing, policy, approvals, focus and Stop checks.
+use super::*;
+use crate::tools::step;
+
+/// A step changed more of the view than this: a new page, dialog or scroll position.
+const NAVIGATED: f64 = 0.2;
+
+/// Positions and element numbers belong to the view the model saw.
+fn aims(call: &Call) -> bool {
+    match call {
+        Call::Click { .. } | Call::Move { .. } | Call::Drag { .. } => true,
+        Call::Scroll { at, element, .. } => at.is_some() || element.is_some(),
+        Call::TypeText { element, .. } => element.is_some(),
+        _ => false,
+    }
+}
+
+impl<D: Desktop> Tools<D> {
+    pub(crate) async fn group(
+        &mut self,
+        id: &str,
+        steps: &[serde_json::Map<String, serde_json::Value>],
+    ) -> ToolResult {
+        let offered = self.offered();
+        let steps: Vec<_> = match steps.iter().map(|s| step(offered, s)).collect() {
+            Ok(steps) => steps,
+            Err(reject) => return ToolResult::failed(id, reject.to_string()),
+        };
+        let total = steps.len();
+        // The view the model saw, to tell when its positions stop applying.
+        let seen = if steps.iter().skip(1).any(|(_, c)| aims(c)) {
+            self.baseline().await
+        } else {
+            None
+        };
+        let mut stale = false;
+        let mut lines = Vec::with_capacity(total);
+        let mut stopped = None;
+        for (i, (name, call)) in steps.iter().enumerate() {
+            let n = i + 1;
+            // The worker's single thread also runs the stop watcher; give it its turn.
+            tokio::task::yield_now().await;
+            if self.supervisor.state() != State::Running {
+                stopped = Some(format!(
+                    "Stopped before step {n}: stopped or paused by the user."
+                ));
+                break;
+            }
+            if stale && aims(call) {
+                stopped = Some(format!(
+                    "Step {n} {name} skipped: an earlier step changed the view, so its position no longer applies. Look before aiming again."
+                ));
+                break;
+            }
+            let last = n == total;
+            let handoff = call.policy() == Policy::Handoff;
+            let scrolls = matches!(call, Call::Scroll { .. });
+            self.quiet = !last;
+            self.asked = false;
+            let result = self.run(id, call.clone()).await;
+            self.quiet = false;
+            lines.push(format!("{n} {name}: {}", result.text));
+            if !result.ok || self.has_ended() || self.limited {
+                stopped = Some(format!("Stopped at step {n} {name}."));
+                break;
+            }
+            if last {
+                break;
+            }
+            if self.asked {
+                stopped = Some(format!(
+                    "Stopped after step {n} {name}: it needed the user's approval, so look before going on."
+                ));
+                break;
+            }
+            match self
+                .between_steps(
+                    handoff,
+                    seen.as_ref(),
+                    steps[n..].iter().any(|(_, c)| aims(c)),
+                )
+                .await
+            {
+                Ok(changed) => stale |= changed || scrolls,
+                Err(why) => {
+                    stopped = Some(format!("Stopped after step {n} {name}: {why}."));
+                    break;
+                }
+            }
+        }
+        let ran = lines.len();
+        let ok = stopped.is_none();
+        let mut text = format!("Ran {ran} of {total} steps. {}", lines.join("; "));
+        if let Some(why) = stopped {
+            self.release_pointer().await;
+            text.push_str(&format!(" {why}"));
+            if ran < total {
+                let skipped: Vec<_> = steps
+                    .iter()
+                    .enumerate()
+                    .skip(ran)
+                    .map(|(i, (name, _))| format!("{} {name}", i + 1))
+                    .collect();
+                text.push_str(&format!(" Not run: {}.", skipped.join(", ")));
+            }
+            text.push_str(" Steps that ran were not undone; do not repeat them blindly.");
+        }
+        ToolResult {
+            id: id.into(),
+            ok,
+            text,
+            image: None,
+        }
+    }
+
+    /// Only what the next step needs: the right window has focus, and whether the view moved
+    /// on from the one the model saw.
+    async fn between_steps(
+        &mut self,
+        handoff: bool,
+        seen: Option<&Image>,
+        aimed_later: bool,
+    ) -> Result<bool, String> {
+        if handoff {
+            self.look().await?;
+            return Ok(true);
+        }
+        if let Some(want) = self.expected_focus()?.or(self.shown_window) {
+            let now = self.focused_window_id().await?;
+            if now != Some(want) {
+                // A window the step itself opened or closed; anything else ends the group.
+                if !self.follow_focus(want, now) {
+                    self.invalidate_view();
+                    return Err("the target window changed".into());
+                }
+                self.look().await?;
+                return Ok(true);
+            }
+        }
+        // Only a later position depends on how much of the view moved.
+        if !aimed_later {
+            return Ok(false);
+        }
+        Ok(match (seen, self.baseline().await) {
+            (Some(seen), Some(now)) => seen.share_changed(&now) > NAVIGATED,
+            _ => true,
+        })
+    }
+}
