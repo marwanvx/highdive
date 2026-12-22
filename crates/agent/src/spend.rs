@@ -53,11 +53,21 @@ pub const PRICES: &[ModelPrice] = &[
     p("openai", "gpt-6.1-terra", 1_000, 50, 5_000),
     // $0.10, $0.01, $0.50.
     p("openai", "gpt-6-luna", 100, 10, 500),
-    // The Claude ids follow the pattern of the Sonnet 5.5 id (claude-sonnet-5-5); the page lists names only.
-    // $2, $0.10, $10.
-    p("anthropic", "claude-sonnet-5-5", 2_000, 100, 10_000),
-    // $4, $0.20, $20.
+    // Claude, read again on 2026-12-22. Ids carry no date from the 4.6 generation on; older models
+    // are left out and metered as unlisted.
+    p("anthropic", "claude-fable-5-2", 8_000, 200, 40_000),
+    p("anthropic", "claude-fable-5-1", 10_000, 250, 50_000),
+    p("anthropic", "claude-fable-5", 10_000, 1_000, 50_000),
+    p("anthropic", "claude-opus-5-6", 4_000, 200, 20_000),
     p("anthropic", "claude-opus-5-5", 4_000, 200, 20_000),
+    p("anthropic", "claude-opus-5", 5_000, 500, 25_000),
+    p("anthropic", "claude-opus-4-8", 5_000, 500, 25_000),
+    p("anthropic", "claude-opus-4-7", 5_000, 500, 25_000),
+    p("anthropic", "claude-opus-4-6", 5_000, 500, 25_000),
+    p("anthropic", "claude-sonnet-5-6", 2_000, 100, 10_000),
+    p("anthropic", "claude-sonnet-5-5", 2_000, 100, 10_000),
+    p("anthropic", "claude-sonnet-5", 2_000, 200, 10_000),
+    p("anthropic", "claude-sonnet-4-6", 3_000, 300, 15_000),
     // Prompts over 100K tokens: $0.50, $0.05, $2.50 (up to 100K it is $0.10, $0.01, $0.50).
     p("anthropic", "claude-haiku-5-5", 500, 50, 2_500),
     // From 2027-01-01: $1.50, $0.15, $7.50 (until 2026-12-31 it is $0.75, $0.075, $3.75).

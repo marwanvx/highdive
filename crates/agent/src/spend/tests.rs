@@ -34,10 +34,10 @@ fn a_cache_write_costs_a_quarter_more_than_input() {
         cache_written: 1_000_000,
         ..Tokens::default()
     };
-    // Sonnet 5.5 is $2 in, so $2.50 written; an unlisted model takes the highest rate ($4).
+    // Sonnet 5.5 is $2 in, so $2.50 written; an unlisted model takes the highest rate ($10).
     for (model, cost) in [
         ("claude-sonnet-5-5", 2_500_000_000),
-        ("claude-new", 5_000_000_000),
+        ("claude-new", 12_500_000_000),
     ] {
         let billing = Billing::Paid {
             provider: "anthropic".into(),
