@@ -415,7 +415,7 @@ async fn read_only_private_stale_and_unsupported_elements_are_never_written() {
     }
     let secret = field(Toolkit::Works);
     secret.lock().unwrap().role = 40;
-    let (done, log) = run(&secret, "textbox", ElementOp::SelectText(None)).await;
+    let (done, log) = run(&secret, "textbox", ElementOp::SelectText).await;
     assert_eq!((shape(&done).0, log.len()), ("not sent", 0));
     // No handle: the keyboard's job.
     let mut bare = element("textbox");
@@ -454,32 +454,13 @@ async fn text_is_selected_in_the_toolkits_own_offsets() {
             s.text = MIXED.into();
             s.utf16 = utf16;
         }
-        let (done, log) = run(&f, "textbox", ElementOp::SelectText(None)).await;
+        let (done, log) = run(&f, "textbox", ElementOp::SelectText).await;
         assert_eq!(shape(&done).0, "confirmed");
         assert_eq!(log, [format!("add_selection 0 {end}")]);
-        // The last two characters: a space and one outside the basic plane.
-        let (done, log) = run(&f, "textbox", ElementOp::SelectText(Some((7, 9)))).await;
-        assert_eq!(shape(&done).0, "confirmed");
-        assert_eq!(log, [format!("set_selection 7 {end}")]);
     }
-    let f = field(Toolkit::Works);
-    for wrong in [(0, 4), (2, 2), (3, 1)] {
-        let (done, log) = run(&f, "textbox", ElementOp::SelectText(Some(wrong))).await;
-        assert_eq!((shape(&done).0, log.len()), ("not sent", 0), "{wrong:?}");
-    }
-    let (done, _) = run(
-        &field(Toolkit::Refuses),
-        "textbox",
-        ElementOp::SelectText(None),
-    )
-    .await;
+    let (done, _) = run(&field(Toolkit::Refuses), "textbox", ElementOp::SelectText).await;
     assert_eq!(shape(&done).0, "not sent");
-    let (done, _) = run(
-        &field(Toolkit::Lies),
-        "textbox",
-        ElementOp::SelectText(None),
-    )
-    .await;
+    let (done, _) = run(&field(Toolkit::Lies), "textbox", ElementOp::SelectText).await;
     assert_eq!(shape(&done).0, "unknown");
 }
 

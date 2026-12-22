@@ -25,15 +25,11 @@ pub(crate) fn runtime_dir() -> io::Result<PathBuf> {
 /// Stack pages are only backed once used, so the spare room costs nothing.
 pub const WORKER_STACK: usize = 16 << 20;
 
-/// Runs the daemon in `$XDG_RUNTIME_DIR/highdive`. `worker` runs on its own thread and takes the
-/// agent tasks that arrive on the control socket.
-pub fn run(worker: impl FnOnce(Jobs) + Send + 'static) -> io::Result<()> {
-    start(&runtime_dir()?, worker, None, None)
-}
-
 /// Say a reply in the language in effect (a catalog code): text, language, cancelled, started.
 pub type Speak = fn(&str, &str, &dyn Fn() -> bool, &dyn Fn());
 
+/// Runs the daemon in `$XDG_RUNTIME_DIR/highdive`. `worker` runs on its own thread and takes the
+/// agent tasks that arrive on the control socket.
 pub fn run_with_speech(worker: impl FnOnce(Jobs) + Send + 'static, speak: Speak) -> io::Result<()> {
     start(&runtime_dir()?, worker, Some(speak), None)
 }

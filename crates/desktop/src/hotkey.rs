@@ -1,7 +1,7 @@
 //! Global push-to-talk key through the XDG GlobalShortcuts portal (GNOME 48+ and KDE).
 //! Tests drive the same code with a fake adapter: a live bind asks the owner for a new
 //! permission, so it is never run automatically.
-use crate::adapters::{Adapter, Capabilities, Edge, Hotkey};
+use crate::adapters::{Edge, Hotkey};
 use ashpd::desktop::{
     Session,
     global_shortcuts::{Activated, Deactivated, GlobalShortcuts, NewShortcut},
@@ -56,15 +56,6 @@ impl PortalHotkey {
 impl Default for PortalHotkey {
     fn default() -> Self {
         Self::new()
-    }
-}
-
-impl Adapter for PortalHotkey {
-    fn capabilities(&self) -> Capabilities {
-        Capabilities {
-            hotkey: self.bound.is_some(),
-            ..Default::default()
-        }
     }
 }
 
@@ -255,11 +246,6 @@ mod tests {
     use super::*;
 
     struct Fake(Vec<Edge>, bool);
-    impl Adapter for Fake {
-        fn capabilities(&self) -> Capabilities {
-            Capabilities::default()
-        }
-    }
     impl Hotkey for Fake {
         async fn register(&mut self, _: &str) -> io::Result<()> {
             if self.1 {
@@ -312,11 +298,6 @@ mod tests {
         fail_registers: u32,
         pending: Vec<Edge>,
     }
-    impl Adapter for Flaky {
-        fn capabilities(&self) -> Capabilities {
-            Capabilities::default()
-        }
-    }
     impl Hotkey for Flaky {
         async fn register(&mut self, _: &str) -> io::Result<()> {
             use std::sync::atomic::Ordering::SeqCst;
@@ -364,12 +345,6 @@ mod tests {
             binds: mpsc::Sender<std::time::Instant>,
             attempts: u8,
             finished: mpsc::Receiver<()>,
-        }
-
-        impl Adapter for NoEdges {
-            fn capabilities(&self) -> Capabilities {
-                Capabilities::default()
-            }
         }
 
         impl Hotkey for NoEdges {

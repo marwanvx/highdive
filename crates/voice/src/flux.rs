@@ -40,7 +40,6 @@ impl Recognizer {
                 runtime: Builder::new_current_thread().enable_all().build()?,
                 key: Box::new(key),
             }),
-            vad: None,
             decode_cost: None,
             partial: None,
         })

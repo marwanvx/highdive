@@ -128,7 +128,7 @@ fn replace_that_cannot_be_set_selects_all_and_types() {
         }
         let r = run(&mut t, "type_text", args);
         assert!(r.ok, "{}", r.text);
-        assert_eq!(sets(&s).last(), Some(&ElementOp::SelectText(None)));
+        assert_eq!(sets(&s).last(), Some(&ElementOp::SelectText));
         assert_eq!(*s.field.lock().unwrap(), Some("new".into()), "{args}");
     }
 }

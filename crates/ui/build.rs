@@ -11,7 +11,6 @@ fn main() {
         "BarInput.qml",
         "Overlay.qml",
         "SettingsPage.qml",
-        "Group.qml",
         "SettingRow.qml",
         "Choice.qml",
         "ChoiceCard.qml",

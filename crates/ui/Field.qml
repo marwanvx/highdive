@@ -9,7 +9,6 @@ Rectangle {
     property string prefix
     property bool secret: false
     property bool invalid: false
-    readonly property bool editing: input.activeFocus
     signal accepted
 
     implicitWidth: 300

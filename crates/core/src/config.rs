@@ -168,10 +168,6 @@ pub enum Approvals {
     Never,
 }
 
-pub fn approvals() -> io::Result<Approvals> {
-    Ok(request_settings()?.approvals)
-}
-
 impl Default for Config {
     fn default() -> Self {
         Self {
@@ -327,11 +323,6 @@ pub fn double_escape() -> io::Result<Option<std::time::Duration>> {
     Ok((ms > 0).then(|| std::time::Duration::from_millis(ms)))
 }
 
-/// Whether teach-me mode is on: the agent shows what to do instead of doing it.
-pub fn teach_me() -> io::Result<bool> {
-    Ok(request_settings()?.teach_me)
-}
-
 /// The subtitle style of the bar.
 pub fn subtitle_style() -> io::Result<SubtitleStyle> {
     Ok(load()?.subtitles())
@@ -415,11 +406,6 @@ fn write_values<'a>(
     Ok(config)
 }
 
-/// How long the pointer takes to reach a target: zero jumps there.
-pub fn pointer_glide() -> io::Result<Duration> {
-    Ok(request_settings()?.glide)
-}
-
 /// The model tier the user chose for the engine.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Speed {
@@ -436,11 +422,6 @@ impl Speed {
             Self::Smarter => "high",
         }
     }
-}
-
-/// The tier setting; unreadable config means the default.
-pub fn speed() -> io::Result<Speed> {
-    Ok(request_settings()?.speed)
 }
 
 /// Policy and presentation settings from the same config revision, refreshed at each request.

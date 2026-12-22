@@ -378,3 +378,74 @@ async fn recovery_does_not_repeat_an_explicit_failed_capture() {
         ]
     );
 }
+
+#[test]
+fn the_engine_is_offered_the_catalogue_and_nothing_outside_it_runs() {
+    struct One(Option<(&'static str, &'static str)>);
+    impl Engine for One {
+        async fn turn(
+            &mut self,
+            offered: &'static [ToolSpec],
+            _: Input,
+        ) -> io::Result<Vec<RawCall>> {
+            let names: Vec<_> = offered.iter().map(|t| t.name).collect();
+            assert_eq!(
+                names,
+                crate::tools::catalogue()
+                    .iter()
+                    .map(|t| t.name)
+                    .collect::<Vec<_>>()
+            );
+            for banned in [
+                "bash",
+                "shell",
+                "exec",
+                "run_command",
+                "apply_patch",
+                "web_search",
+            ] {
+                assert!(!names.contains(&banned));
+            }
+            assert!(!names.iter().any(|n| n.starts_with("mcp")));
+            Ok(self
+                .0
+                .take()
+                .map(|(name, args)| RawCall {
+                    id: "1".into(),
+                    name: name.into(),
+                    args: args.into(),
+                })
+                .into_iter()
+                .collect())
+        }
+    }
+    // One per turn: a failed call would cancel the ones after it for that reason alone.
+    for call in [
+        ("shell", r#"{"command":"rm -rf ~"}"#),
+        ("bash", r#"{"cmd":"ls"}"#),
+        ("mcp__fs__read_file", r#"{"path":"/etc/passwd"}"#),
+        ("apply_patch", "{}"),
+        ("web_search", r#"{"q":"x"}"#),
+        ("click_all_the_things", "{}"),
+        ("open_app", r#"{"name":"term","command":"rm -rf ~"}"#),
+        ("type_text", r#"{"text":"ls","shell":true}"#),
+    ] {
+        let (mut tools, shared) = tools(true);
+        let results = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap()
+            .block_on(async {
+                shot(&mut tools).await;
+                run_turn(
+                    &mut One(Some(call)),
+                    &mut tools,
+                    Input::Request("go".into()),
+                )
+                .await
+            })
+            .unwrap();
+        assert!(results.len() == 1 && !results[0].ok, "{} ran", call.0);
+        assert!(events(&shared).is_empty(), "{}", call.0);
+    }
+}

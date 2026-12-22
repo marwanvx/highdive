@@ -1,7 +1,7 @@
 //! Local X11 root pixels and Linux evdev keycodes. Dispatch only through the executor.
 use crate::{
-    adapters::{Adapter, Button, Capabilities, Capture, Input, InputEvent},
-    coords::{Layout, ModelPoint, Rect, Stream},
+    adapters::{Button, Capture, Input, InputEvent},
+    coords::{Layout, Rect, Stream},
     keymap::{Active, Keymap, Step},
     text::type_text,
 };
@@ -373,11 +373,6 @@ impl X11 {
         self.conn.flush().map_err(Error::other)
     }
 
-    /// Root pixels for a model click, refused when the layout changed since the click was made.
-    pub fn root_point(&mut self, point: &ModelPoint) -> io::Result<(f64, f64)> {
-        Ok(self.layout()?.to_root(point)?)
-    }
-
     fn send(&self, kind: u8, detail: u8, x: i16, y: i16) -> io::Result<()> {
         fake(self.conn.as_ref(), self.root, kind, detail, x, y)
     }
@@ -428,19 +423,6 @@ impl X11 {
     fn click(&self, button: u8) -> io::Result<()> {
         self.send(BUTTON_PRESS_EVENT, button, 0, 0)?;
         self.send(BUTTON_RELEASE_EVENT, button, 0, 0)
-    }
-}
-
-impl Adapter for X11 {
-    fn capabilities(&self) -> Capabilities {
-        Capabilities {
-            capture: true,
-            pointer: true,
-            buttons: true,
-            keyboard: true,
-            scroll: true,
-            ..Default::default()
-        }
     }
 }
 
