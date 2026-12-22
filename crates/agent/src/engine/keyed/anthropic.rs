@@ -5,8 +5,9 @@ use serde_json::{Value, json};
 use std::{collections::HashMap, io};
 
 const URL: &str = "https://api.anthropic.com/v1/messages";
-/// A tool call is a few hundred tokens; this bounds a runaway answer.
-const MAX_TOKENS: u32 = 4096;
+/// Thinking counts against it too. Every model in the price table allows 128k and the older ones
+/// still served at least 32k; this bounds a runaway answer.
+const MAX_TOKENS: u32 = 32_000;
 
 pub(super) struct Messages {
     model: String,
