@@ -112,17 +112,10 @@ impl X11Desktop {
         for y in top..bottom {
             let from = (y + origin.1 as usize) * stride + origin.0 as usize;
             let (start, end) = (y * width + left, y * width + right);
-            let pixels = frame.bgrx[(from + left) * 4..(from + right) * 4]
-                .as_chunks::<4>()
-                .0;
-            for (dst, src) in bgr[start * 3..end * 3]
-                .as_chunks_mut::<3>()
-                .0
-                .iter_mut()
-                .zip(pixels)
-            {
-                dst.copy_from_slice(&src[..3]);
-            }
+            highdive_desktop::capture::bgrx_to_bgr(
+                &frame.bgrx[(from + left) * 4..(from + right) * 4],
+                &mut bgr[start * 3..end * 3],
+            );
         }
         // Masks are in root pixels; the canvas starts at the box.
         let moved = |masks: Vec<Rect>| -> Vec<Rect> {

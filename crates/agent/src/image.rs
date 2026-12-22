@@ -1,4 +1,5 @@
 use crate::tools::Region;
+use highdive_desktop::capture::{bgr_to_png, differing};
 
 /// What the model sees: packed BGR rows, no padding, nothing but the focused window.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -33,24 +34,9 @@ impl Image {
         .data_url())
     }
 
-    /// The frame as a PNG, which is what the model's image input takes. Fast deflate: a frame is
-    /// encoded in every round, and the smallest file is not worth the wait.
+    /// The frame as a PNG, which is what the model's image input takes.
     pub fn to_png(&self) -> std::io::Result<Vec<u8>> {
-        let mut rgb = self.bgr.clone();
-        for pixel in rgb.as_chunks_mut::<3>().0 {
-            pixel.swap(0, 2);
-        }
-        let mut bytes = Vec::new();
-        let mut encoder = png::Encoder::new(&mut bytes, self.width, self.height);
-        encoder.set_color(png::ColorType::Rgb);
-        encoder.set_depth(png::BitDepth::Eight);
-        encoder.set_compression(png::Compression::Fastest);
-        let mut writer = encoder.write_header().map_err(std::io::Error::other)?;
-        writer
-            .write_image_data(&rgb)
-            .map_err(std::io::Error::other)?;
-        writer.finish().map_err(std::io::Error::other)?;
-        Ok(bytes)
+        bgr_to_png(self.width, self.height, &self.bgr)
     }
 
     /// One flat colour: nothing has been drawn.
@@ -64,13 +50,8 @@ impl Image {
         if (self.width, self.height) != (other.width, other.height) {
             return 1.;
         }
-        let (a, b) = (self.bgr.as_chunks::<3>().0, other.bgr.as_chunks::<3>().0);
-        let moved = a
-            .iter()
-            .zip(b)
-            .filter(|(a, b)| a.iter().zip(*b).any(|(p, q)| p.abs_diff(*q) > NOISE))
-            .count();
-        moved as f64 / a.len().max(1) as f64
+        let moved = differing(&self.bgr, &other.bgr, NOISE, 1, &[], usize::MAX);
+        moved as f64 / (self.bgr.len() / 3).max(1) as f64
     }
 
     /// Whether the frames differ visibly outside the ignored boxes. A different size always counts.
@@ -81,29 +62,12 @@ impl Image {
         if self.bgr == other.bgr {
             return false;
         }
-        let w = self.width as usize;
-        let mut differing = 0;
-        for (i, (a, b)) in self
-            .bgr
-            .as_chunks::<3>()
-            .0
+        let boxes: Vec<_> = ignore
             .iter()
-            .zip(other.bgr.as_chunks::<3>().0)
-            .enumerate()
-        {
-            if !a.iter().zip(b).any(|(p, q)| p.abs_diff(*q) > NOISE) {
-                continue;
-            }
-            let (x, y) = ((i % w) as f64, (i / w) as f64);
-            let hidden = |r: &Region| x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
-            if !ignore.iter().any(hidden) {
-                differing += 1;
-                if differing >= MIN_PIXELS {
-                    return true;
-                }
-            }
-        }
-        false
+            .map(|r| [r.x, r.y, r.x + r.w, r.y + r.h])
+            .collect();
+        let width = self.width as usize;
+        differing(&self.bgr, &other.bgr, NOISE, width, &boxes, MIN_PIXELS) >= MIN_PIXELS
     }
 
     /// The part of the image inside the region, rounded outwards. None when it misses the image.
