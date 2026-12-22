@@ -93,6 +93,11 @@ impl<D: Desktop> Tools<D> {
         if !reach.how.select_text {
             return Err("nothing typed: this element's whole content cannot be selected for replacing. Select it yourself and type without replace.".into());
         }
+        if self.moved_late().await {
+            return Err(
+                "nothing typed: an earlier step changed the view. Look before typing.".into(),
+            );
+        }
         Ok(Replaced::TypeOver(reach))
     }
 

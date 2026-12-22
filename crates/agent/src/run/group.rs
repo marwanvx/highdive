@@ -6,6 +6,27 @@ use crate::tools::step;
 /// A step changed more of the view than this: a new page, dialog or scroll position.
 const NAVIGATED: f64 = 0.2;
 
+/// Half the side of the box around an aimed point that must still look as it did.
+const AIM: f64 = 24.;
+
+/// Whether most of what is around any point this step aims at has been replaced.
+fn covered(call: &Call, seen: &Image, now: &Image) -> bool {
+    let points = match call {
+        Call::Click { at, .. } | Call::Move { at, .. } | Call::Scroll { at, .. } => [*at, None],
+        Call::Drag { from, to } => [Some(*from), Some(*to)],
+        _ => [None, None],
+    };
+    points.into_iter().flatten().any(|p| {
+        let area = Region {
+            x: p.x - AIM,
+            y: p.y - AIM,
+            w: 2. * AIM,
+            h: 2. * AIM,
+        };
+        matches!((seen.crop(&area), now.crop(&area)), (Some(a), Some(b)) if a.share_changed(&b) > 0.5)
+    })
+}
+
 /// Positions and element numbers belong to the view the model saw.
 fn aims(call: &Call) -> bool {
     match call {
@@ -46,6 +67,39 @@ impl<D: Desktop> Tools<D> {
                     "Stopped before step {n}: stopped or paused by the user."
                 ));
                 break;
+            }
+            // An earlier input may open a dialog well after its own short settle. Only a step
+            // that aims afterwards waits for that.
+            self.late = None;
+            if aims(call)
+                && !stale
+                && i > 0
+                && let Some(seen) = &seen
+            {
+                // Setting through accessibility acts on the very element or not at all, so it
+                // cannot land on a late dialog. A replace that has to type instead waits there.
+                if matches!(
+                    call,
+                    Call::SetValue { .. }
+                        | Call::TypeText {
+                            replace: Some(true),
+                            element: Some(_),
+                            ..
+                        }
+                ) {
+                    self.late = Some(seen.clone());
+                } else {
+                    let now = self.settled().await;
+                    stale = now.is_none_or(|now| {
+                        seen.share_changed(&now) > NAVIGATED || covered(call, seen, &now)
+                    });
+                    if self.supervisor.state() != State::Running {
+                        stopped = Some(format!(
+                            "Stopped before step {n}: stopped or paused by the user."
+                        ));
+                        break;
+                    }
+                }
             }
             if stale && aims(call) {
                 stopped = Some(format!(
@@ -112,6 +166,27 @@ impl<D: Desktop> Tools<D> {
             text,
             image: None,
         }
+    }
+
+    /// The view once an earlier input has had time to open something late.
+    async fn settled(&mut self) -> Option<Image> {
+        if let Some(at) = self.input_at {
+            tokio::select! {
+                biased;
+                _ = self.supervisor.stopped() => {}
+                _ = sleep_until(at + LATE) => {}
+            }
+        }
+        self.baseline().await
+    }
+
+    /// Before a replace that was not waited for falls back to the keyboard or pointer.
+    pub(super) async fn moved_late(&mut self) -> bool {
+        let Some(seen) = self.late.take() else {
+            return false;
+        };
+        let now = self.settled().await;
+        now.is_none_or(|now| seen.share_changed(&now) > NAVIGATED)
     }
 
     /// Only what the next step needs: the right window has focus, and whether the view moved

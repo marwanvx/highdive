@@ -77,6 +77,8 @@ const HARMLESS_ITEMS: &[&str] = &[
 
 #[cfg(any(test, feature = "live-codex-test"))]
 const PREFERRED_MODEL: &str = "gpt-6-luna";
+/// Thread config key that offers our tools to the model directly, not only inside code mode.
+const DIRECT_TOOLS: &str = "features.code_mode.direct_only_tool_namespaces";
 
 fn offers_low_vision(models: &[Value], id: &str) -> bool {
     models.iter().any(|m| {
@@ -409,27 +411,39 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Codex<R, W> {
         // Highdive's tools. The sandbox stays on; only the model-visible text is dropped.
         config["include_permissions_instructions"] = json!(false);
         config["include_environment_context"] = json!(false);
+        // Models listed as code-mode-only would get our tools only inside a script runner, where a
+        // screenshot is a string of base64 the model has to decode and show itself. Offer the tools
+        // (they are in the default `functions` namespace) directly, so pictures arrive as pictures.
+        config[DIRECT_TOOLS] = json!(["functions"]);
         let dynamic: Vec<Value> = tools
             .iter()
             .map(|t| json!({"type": "function", "name": t.name, "description": t.description, "inputSchema": t.input_schema}))
             .collect();
-        let started = self
-            .request(
-                "thread/start",
-                json!({
-                    "model": model,
-                    "modelProvider": "openai",
-                    "ephemeral": true,
-                    "cwd": std::env::temp_dir(),
-                    "sandbox": "read-only",
-                    "approvalPolicy": "never",
-                    "environments": [],
-                    "config": config,
-                    "baseInstructions": instructions,
-                    "dynamicTools": dynamic,
-                }),
-            )
-            .await?;
+        let mut params = json!({
+            "model": model,
+            "modelProvider": "openai",
+            "ephemeral": true,
+            "cwd": std::env::temp_dir(),
+            "sandbox": "read-only",
+            "approvalPolicy": "never",
+            "environments": [],
+            "config": config,
+            "baseInstructions": instructions,
+            "dynamicTools": dynamic,
+        });
+        let started = match self.request("thread/start", params.clone()).await {
+            // Another CLI version may know `code_mode` only as an on/off switch, or reject keys it
+            // does not know. Worse pictures are better than no task at all.
+            Err(EngineError::Protocol(why))
+                if why.contains("code_mode") || why.contains("expected a boolean") =>
+            {
+                if let Some(config) = params["config"].as_object_mut() {
+                    config.remove(DIRECT_TOOLS);
+                }
+                self.request("thread/start", params).await?
+            }
+            started => started?,
+        };
         self.thread = started["thread"]["id"]
             .as_str()
             .ok_or_else(|| protocol("thread/start returned no thread"))?

@@ -16,7 +16,8 @@ fn subset(want: &Value, got: &Value) -> bool {
     match (want, got) {
         (Value::Object(w), Value::Object(g)) => w
             .iter()
-            .all(|(k, v)| g.get(k).is_some_and(|x| subset(v, x))),
+            // A wanted null means the key must not be sent.
+            .all(|(k, v)| g.get(k).map_or(v.is_null(), |x| subset(v, x))),
         (Value::Array(w), Value::Array(g)) => {
             w.len() == g.len() && w.iter().zip(g).all(|(a, b)| subset(a, b))
         }
@@ -263,6 +264,31 @@ async fn plan_usage_reports_the_windows_the_app_server_exposes() {
     // A plan that reports nothing is an empty answer, not an error.
     let none = codex.plan_usage().await.unwrap();
     assert_eq!((none.plan, none.windows.len()), (None, 0));
+    drop(codex);
+    server.await.unwrap();
+}
+
+#[tokio::test]
+async fn a_cli_that_rejects_the_direct_tools_setting_gets_a_thread_without_it() {
+    // The handshake recording ends with its own thread/start, which this one replaces.
+    let before: Vec<_> = HANDSHAKE.lines().take(7).collect();
+    let rejected = concat!(
+        r#"{"in":{"id":4,"method":"thread/start","params":{"config":{"features.code_mode.direct_only_tool_namespaces":["functions"]}}}}"#,
+        "\n",
+        r#"{"out":{"id":4,"error":{"code":-32600,"message":"invalid type: map, expected a boolean in `features.code_mode`"}}}"#,
+        "\n",
+        r#"{"in":{"id":5,"method":"thread/start","params":{"sandbox":"read-only","config":{"web_search":"disabled","features.code_mode.direct_only_tool_namespaces":null}}}}"#,
+        "\n",
+        r#"{"out":{"id":5,"result":{"thread":{"id":"th2"}}}}"#,
+        "\n",
+    );
+    let (mut codex, server) = fake_server(format!("{}\n{rejected}", before.join("\n")));
+    let models = codex.handshake().await.unwrap();
+    codex
+        .open_thread(&models, &tools(), "You operate a computer.", None)
+        .await
+        .unwrap();
+    assert_eq!(codex.thread, "th2");
     drop(codex);
     server.await.unwrap();
 }
