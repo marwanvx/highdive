@@ -850,6 +850,8 @@ Gemini streaming content and OpenAI-compatible chat completions. Native API rout
 built-in model defaults; a compatible route needs an explicit model ID and API root
 (HTTPS except on loopback). The adapters translate one internal conversation into provider
 messages with tool results and available still images; they do not stream microphone audio.
+The OpenAI and Gemini adapters return the model's reasoning items with its earlier turns; a
+compatible route returns `reasoning_content` or `reasoning` under the name it arrived with.
 OpenAI requests set `store: false`. A plain text response ends as a reply, not a verified success.
 
 The daemon checks the chosen provider, model and endpoint before starting and again before a

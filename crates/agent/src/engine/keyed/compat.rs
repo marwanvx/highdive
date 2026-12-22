@@ -91,6 +91,12 @@ impl Wire for Chat {
                             .map(|c| json!({"id": c.id, "type": "function", "function": {"name": c.name, "arguments": c.args}}))
                             .collect();
                     }
+                    if let (Some(message), Some(kept)) = (
+                        message.as_object_mut(),
+                        m.raw.first().and_then(Value::as_object),
+                    ) {
+                        message.extend(kept.clone());
+                    }
                     messages.push(message);
                 }
                 Msg::Results(results) => {
@@ -158,6 +164,19 @@ impl Wire for Chat {
         let delta = &choice["delta"];
         if let Some(text) = delta["content"].as_str() {
             round.text.push_str(text);
+        }
+        // Models that think between calls need that thinking back, or they forget why they acted and
+        // what they saw in dropped pictures. It returns under the name this endpoint gave it.
+        if let Some((name, text)) = ["reasoning_content", "reasoning"]
+            .iter()
+            .find_map(|name| Some((*name, delta[*name].as_str()?)))
+        {
+            if round.raw.is_empty() {
+                round.raw.push(json!({(name): ""}));
+            }
+            if let Some(Value::String(kept)) = round.raw[0].get_mut(name) {
+                kept.push_str(text);
+            }
         }
         for call in delta["tool_calls"].as_array().into_iter().flatten() {
             let at = call["index"].as_u64().unwrap_or_default() as usize;
