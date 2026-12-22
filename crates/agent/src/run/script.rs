@@ -210,7 +210,8 @@ impl<D: Desktop> Tools<D> {
         ran: &mut Ran,
         shared: &Shared,
     ) -> Result<String, String> {
-        if matches!(name, "script" | "act" | "done" | "ask_user") {
+        // A script's calls are not in the conversation, so a note taken there would be lost.
+        if matches!(name, "script" | "act" | "done" | "ask_user" | "note") {
             return Err(format!("a script cannot call {name}"));
         }
         let call = parse_offered(self.offered(), name, &args.to_string())

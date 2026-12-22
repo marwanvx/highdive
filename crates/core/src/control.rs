@@ -141,6 +141,7 @@ impl Trace {
                 // A fixed vocabulary prevents model-controlled names or arguments entering diagnostics.
                 const SAFE: &[&str] = &[
                     "plan",
+                    "note",
                     "screenshot",
                     "zoom",
                     "elements",
@@ -842,7 +843,7 @@ impl VoiceBus {
                     TaskEvent::Call { text } => {
                         review = !matches!(
                             text.split_whitespace().next(),
-                            Some("done" | "ask_user" | "plan")
+                            Some("done" | "ask_user" | "plan" | "note")
                         );
                     }
                     TaskEvent::Result { ok, .. } if std::mem::take(&mut review) => {

@@ -93,6 +93,7 @@ Window {
     })
     // One short line for a tool call, never the typed text or an address: "open_app {"name":"Discord"}".
     readonly property var steps: ({
+        note: qsTr("Taking a note"),
         screenshot: qsTr("Looking at the screen"),
         zoom: qsTr("Looking closer"),
         move: qsTr("Moving the pointer"),

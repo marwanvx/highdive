@@ -89,6 +89,12 @@ pub enum Call {
         steps: Vec<String>,
         current: usize,
     },
+    /// A found fact, kept only as this call's arguments in the engine's conversation.
+    Note {
+        name: String,
+        value: String,
+        source: String,
+    },
     Screenshot {},
     Zoom {
         region: Region,
@@ -229,7 +235,8 @@ impl Call {
     pub(crate) fn policy(&self) -> Policy {
         use Call::*;
         match self {
-            Plan { .. } => Policy::Plan,
+            // Like a plan: nothing on the desktop, no frame and no action budget.
+            Plan { .. } | Note { .. } => Policy::Plan,
             FindApp { .. }
             | ListWindows {}
             | ClipboardRead {}
@@ -301,9 +308,13 @@ impl std::error::Error for Reject {}
 /// The tool that runs several others in order.
 pub(crate) const GROUP: &str = "act";
 pub const MAX_STEPS: usize = 20;
+/// Only stops a runaway: a comparison can need several facts for each of many items.
+pub const MAX_NOTES: usize = 50;
 pub const MAX_SCRIPT: usize = 16_384;
-/// What a group may hold: actions on the desktop. Looking, planning and ending take their own reply.
-const STEPS: [&str; 14] = [
+/// What a group may hold: actions on the desktop and notes. Looking, planning and ending take their
+/// own reply.
+const STEPS: [&str; 15] = [
+    "note",
     "click",
     "move",
     "drag",
@@ -410,6 +421,14 @@ fn base_catalogue() -> Vec<ToolSpec> {
                     "current":{"type":"integer","minimum":1,"maximum":6}
                 }),
                 &["steps", "current"],
+            ),
+        ),
+        spec(
+            "note",
+            "Keep a fact you found. Put it before your next action in the same reply or act.",
+            object(
+                json!({"name": string(), "value": string(), "source": string()}),
+                &["name", "value", "source"],
             ),
         ),
         spec(
@@ -736,6 +755,16 @@ fn check(call: &Call, tool: &str) -> Result<(), Reject> {
         Call::Script { code } if code.trim().is_empty() || code.len() > MAX_SCRIPT => {
             Err(bad(tool, "give a script of at most 16384 bytes"))
         }
+        Call::Note {
+            name,
+            value,
+            source,
+        } if [name, value, source]
+            .iter()
+            .any(|s| s.trim().is_empty() || s.len() > MAX_TEXT) =>
+        {
+            Err(bad(tool, "give a short name, value and source"))
+        }
         Call::FindApp { name, .. }
             if name.trim().is_empty()
                 || name.chars().count() > 128
@@ -935,9 +964,12 @@ pub fn describe(call: &Call) -> String {
     if let Call::Act { steps } = call {
         return format!("act ({} steps)", steps.len());
     }
-    // Code may hold private text.
+    // Code and notes may hold private text.
     if matches!(call, Call::Script { .. }) {
         return "script".into();
+    }
+    if matches!(call, Call::Note { .. }) {
+        return "note".into();
     }
     let mut call = call.clone();
     if let Call::TypeText {

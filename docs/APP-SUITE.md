@@ -53,6 +53,7 @@ The real engine is Codex through the user's own signed-in CLI. The session confi
 - LibreOffice is not installed on the owner's workstation, so the two office tasks are skipped there. Firefox on Ubuntu is a snap and will not start in a private HOME.
 - Chrome starts from a profile that has finished its first run; the terms dialog is not part of the measure.
 - Approval requests are granted, like an attentive user in a throwaway session, and counted in the row ("2 approvals granted"). The 30-task form suite still refuses them. Tasks avoid deletion and similar actions.
+- `browser-collect-facts` shows one fact per local page and checks that all of them reach one file. It does not check that the model used `note`.
 - The fake engine writes the expected outcome directly, except for the two many-file tasks, which it does with a `script` call so the tool runs on real files. It proves the session, the fixtures, the checks and the scoring, not any app.
 
 ## Add a task

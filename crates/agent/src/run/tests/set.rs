@@ -317,3 +317,20 @@ async fn only_a_step_that_may_use_the_keyboard_or_pointer_waits_for_a_late_dialo
         assert!(sent(&s).is_empty() && operated(&s).is_empty(), "{}", r.text);
     }
 }
+
+#[test]
+fn a_note_is_a_step_beside_a_real_action() {
+    let (mut t, s) = tools(true);
+    run(&mut t, "screenshot", "");
+    let r = act(
+        &mut t,
+        r#"{"steps":[{"tool":"note","name":"price","value":"Kestrel-4471","source":"page 1"},{"tool":"press_keys","keys":["tab"]}]}"#,
+    );
+    assert!(r.ok, "{}", r.text);
+    assert!(
+        r.text.starts_with("Ran 2 of 2 steps. 1 note: noted"),
+        "{}",
+        r.text
+    );
+    assert!(!r.text.contains("Kestrel") && !sent(&s).is_empty());
+}

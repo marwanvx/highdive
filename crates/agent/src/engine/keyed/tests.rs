@@ -1428,3 +1428,71 @@ async fn broken_observations_never_start_another_provider_request() {
         assert_eq!(http.sent.lock().unwrap().len(), 1);
     }
 }
+
+#[test]
+fn a_note_stays_in_every_later_request_while_its_picture_does_not() {
+    const FACT: &str = "Kestrel-4471";
+    for p in providers() {
+        let mut engine = keyed(&p, Replay::new([]));
+        engine.set_view(Some(frame(0))).unwrap();
+        let mut state = engine.state.lock().unwrap();
+        state.begin(Input::Request("compare them".into())).unwrap();
+        // Round n asks for a click, round 2 notes what it saw first; each result has a new picture.
+        for n in 1..10u8 {
+            let mut calls = vec![RawCall {
+                id: format!("c{n}"),
+                name: "click".into(),
+                args: r#"{"at":{"x":1,"y":1}}"#.into(),
+            }];
+            if n == 2 {
+                calls.insert(
+                    0,
+                    RawCall {
+                        id: "n".into(),
+                        name: "note".into(),
+                        args: format!(r#"{{"name":"price","value":"{FACT}","source":"page 1"}}"#),
+                    },
+                );
+            }
+            let results = calls
+                .iter()
+                .map(|c| result(&c.id, (c.name == "click").then(|| frame(n))))
+                .collect();
+            // OpenAI and Gemini replay what they sent; the others are rebuilt from the calls.
+            let raw = calls
+                .iter()
+                .filter_map(|c| match p.engine {
+                    "openai" => Some(serde_json::json!({
+                        "type": "function_call", "call_id": c.id, "name": c.name, "arguments": c.args
+                    })),
+                    "gemini" => Some(serde_json::json!({"functionCall": {
+                        "id": c.id, "name": c.name,
+                        "args": serde_json::from_str::<Value>(&c.args).unwrap()
+                    }})),
+                    _ => None,
+                })
+                .collect();
+            state.history.push(Msg::Model(Model {
+                text: String::new(),
+                calls,
+                raw,
+            }));
+            state.begin(Input::Results(results)).unwrap();
+        }
+        let body = state
+            .wire
+            .request(catalogue(), &state.history)
+            .body
+            .to_string();
+        let pixels = |n| base64(&frame(n).png_url().unwrap()).to_owned();
+        assert_eq!(body.matches(FACT).count(), 1, "{}", p.engine);
+        assert!(body.contains(&pixels(9)), "{}", p.engine);
+        assert!((0..9).all(|n| !body.contains(&pixels(n))), "{}", p.engine);
+
+        // Nothing of it is anywhere but in that conversation.
+        let other = keyed(&p, Replay::new([]));
+        let other = other.state.lock().unwrap();
+        let fresh = other.wire.request(catalogue(), &other.history).body;
+        assert!(!fresh.to_string().contains(FACT), "{}", p.engine);
+    }
+}

@@ -3503,3 +3503,34 @@ async fn a_window_that_holds_still_while_loading_is_waited_for() {
     assert!(started.elapsed() >= Duration::from_millis(900));
     assert!(started.elapsed() < Duration::from_millis(1200));
 }
+
+const NOTE: &str = r#"{"name":"price","value":"Kestrel-4471","source":"page 1"}"#;
+
+#[test]
+fn notes_are_bounded_per_request_and_never_shown() {
+    let (t, _) = tools(true);
+    let seen = Arc::new(std::sync::Mutex::new(String::new()));
+    let heard = seen.clone();
+    let mut t = t.with_observer(move |call, result| {
+        let mut seen = heard.lock().unwrap();
+        seen.push_str(call);
+        seen.push_str(result.map_or("", |r| &r.text));
+    });
+    t.begin_request(1);
+    for _ in 0..MAX_NOTES {
+        let r = run(&mut t, "note", NOTE);
+        assert!(r.ok && r.text.contains("no longer visible"), "{}", r.text);
+    }
+    assert!(!run(&mut t, "note", NOTE).ok);
+    // Notes cost nothing of the action budget, and a new request has room again.
+    assert!(!t.limited);
+    t.begin_request(1);
+    t.thread_keeps_images = true;
+    assert_eq!(run(&mut t, "note", NOTE).text, "noted");
+    assert!(!seen.lock().unwrap().contains("Kestrel"));
+    let long = format!(
+        r#"{{"name":"a","value":"{}","source":"b"}}"#,
+        "x".repeat(MAX_TEXT + 1)
+    );
+    assert!(parse("note", &long).is_err());
+}
