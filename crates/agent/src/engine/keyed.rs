@@ -133,6 +133,20 @@ fn model_ids(listing: &Value) -> Vec<String> {
 // shortcut: a hard cut, not a summary; a daemon that lives for days would need compaction.
 const MAX_HISTORY: usize = 160;
 
+/// Width, height and data URL of a picture.
+pub(crate) type View = (u32, u32, String);
+
+/// The request as it goes out: its picture is named only while it is attached.
+pub(crate) fn request_text(text: &str, view: &Option<View>) -> String {
+    match view {
+        Some((width, height, _)) => format!(
+            "{text}\n[Desktop capture: {}]",
+            crate::engine::image_caption(*width, *height)
+        ),
+        None => text.to_owned(),
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Provider {
     OpenAi,
@@ -208,7 +222,8 @@ pub(crate) struct Model {
 }
 
 pub(crate) enum Msg {
-    User(String),
+    /// A request, with the view of the desktop it was made on until a newer one replaces it.
+    User(String, Option<View>),
     Results(Vec<Res>),
     Model(Model),
 }
@@ -262,15 +277,6 @@ impl Round {
 
 /// One provider's request and event formats.
 pub(crate) trait Wire: Send {
-    fn set_view(&mut self, _view: Option<crate::image::Image>) -> io::Result<()> {
-        Ok(())
-    }
-
-    /// Whether the next request carries an initial picture.
-    fn has_view(&self) -> bool {
-        false
-    }
-
     /// Compare a fresh setting-service lookup without copying the held key into the session.
     fn matches_key(&self, key: Option<&Key>) -> bool;
     /// Forget what the last round left behind.
@@ -311,17 +317,25 @@ struct State {
     wire: Box<dyn Wire>,
     history: Vec<Msg>,
     round: Round,
+    /// The picture that goes with the next request.
+    view: Option<View>,
 }
 
 impl State {
     fn begin(&mut self, input: Input) -> io::Result<()> {
         // A new request may be for a different window. Never replay a previous picture.
+        let newer = !matches!(&input, Input::Results(rs) if rs.iter().all(|r| r.image.is_none()));
         for old in &mut self.history {
-            if let Msg::Results(rs) = old {
-                for r in rs {
-                    r.image = None;
-                    r.text.truncate(r.receipt_len);
+            match old {
+                Msg::Results(rs) => {
+                    for r in rs {
+                        r.image = None;
+                        r.text.truncate(r.receipt_len);
+                    }
                 }
+                // The request keeps its view until a newer one arrives.
+                Msg::User(_, view) if newer => *view = None,
+                _ => {}
             }
         }
         match input {
@@ -347,14 +361,15 @@ impl State {
                     }
                 }
                 // Anchored to this request, so it stays true in later rounds.
-                let text = if self.wire.has_view() {
+                let view = self.view.take();
+                let text = if view.is_some() {
                     text
                 } else {
                     format!(
                         "{text}\n[Desktop capture: none attached. Use screenshot or elements to observe.]"
                     )
                 };
-                self.history.push(Msg::User(text));
+                self.history.push(Msg::User(text, view));
             }
             Input::Results(mut results) => {
                 // Earlier pictures in a batch can predate an effect. Only the final observation is current.
@@ -404,11 +419,39 @@ fn res(r: ToolResult) -> io::Result<Res> {
     })
 }
 
+/// Send, and once more if the provider stayed silent. After any data a repeat could run a call
+/// twice, so only an answer that never began is asked for again.
+fn answered(
+    request: &Request,
+    mut post: impl FnMut(&Request, &mut dyn FnMut(&str) -> io::Result<()>) -> io::Result<()>,
+    data: &mut dyn FnMut(&str) -> io::Result<()>,
+) -> io::Result<()> {
+    let mut heard = false;
+    for last in [false, true] {
+        let sent = post(request, &mut |chunk| {
+            heard = true;
+            data(chunk)
+        });
+        match sent {
+            Err(e) if e.kind() == io::ErrorKind::TimedOut && !heard => {
+                if last {
+                    return Err(io::Error::new(
+                        io::ErrorKind::TimedOut,
+                        "the provider did not answer, twice. Try again, or say continue.",
+                    ));
+                }
+            }
+            sent => return sent,
+        }
+    }
+    unreachable!()
+}
+
 /// Blocking: one HTTP round trip with the conversation so far.
 fn round(
     state: &mut State,
     meter: &Mutex<Tokens>,
-    post: impl FnOnce(&Request, &mut dyn FnMut(&str) -> io::Result<()>) -> io::Result<()>,
+    post: impl FnMut(&Request, &mut dyn FnMut(&str) -> io::Result<()>) -> io::Result<()>,
     tools: &[ToolSpec],
     input: Input,
     emit: &mut dyn FnMut(Chunk) -> io::Result<()>,
@@ -428,7 +471,7 @@ fn round(
     let State { wire, round, .. } = &mut *state;
     let mut usage = *meter.lock().unwrap_or_else(PoisonError::into_inner);
     let mut first = true;
-    post(&request, &mut |data| {
+    let mut data = |data: &str| {
         if first && !data.is_empty() {
             progress(Phase::FirstData);
             first = false;
@@ -439,7 +482,8 @@ fn round(
             *meter.lock().unwrap_or_else(PoisonError::into_inner) = usage;
         }
         result
-    })?;
+    };
+    answered(&request, post, &mut data)?;
     progress(Phase::StreamEnd);
     if !state.round.done {
         // A cut connection must not look like a finished turn, or half a call could run.
@@ -465,7 +509,6 @@ pub struct Keyed {
     pub(crate) link: Option<crate::serve::Link>,
     pub(crate) sharing: Option<Sharing>,
     pub(crate) desktop_health: Option<DesktopHealth>,
-    initial_view: bool,
     billing: Billing,
     spend: Option<Spend>,
 }
@@ -509,9 +552,6 @@ impl Keyed {
             ));
         }
         let missing = || invalid(format!("no API key for {}", provider.engine()));
-        let initial_view = provider == Provider::Compatible
-            && compat::nvidia_qwen(&model, consent.base_url.as_deref().unwrap_or_default())
-            && std::env::var("HIGHDIVE_NVIDIA_QWEN4_INITIAL_FRAME").as_deref() == Ok("1");
         let wire: Box<dyn Wire> = match provider {
             Provider::OpenAi => Box::new(openai::Responses::new(
                 &model,
@@ -558,11 +598,11 @@ impl Keyed {
                 wire,
                 history: vec![],
                 round: Round::default(),
+                view: None,
             })),
             link: None,
             sharing: None,
             desktop_health: None,
-            initial_view,
             spend: None,
             usage: Arc::default(),
             http,
@@ -576,14 +616,17 @@ impl Keyed {
 
 impl Engine for Keyed {
     fn wants_view(&self) -> bool {
-        self.initial_view
+        true
     }
     fn set_view(&mut self, view: Option<crate::image::Image>) -> io::Result<()> {
+        let view = view
+            .map(|image| image.png_url().map(|url| (image.width, image.height, url)))
+            .transpose()?;
         self.state
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .wire
-            .set_view(view)
+            .view = view;
+        Ok(())
     }
 
     fn billing(&self) -> Billing {
@@ -678,7 +721,7 @@ impl Engine for Keyed {
                 &mut state,
                 meter,
                 |request, data| {
-                    if sharing.is_some_and(|allowed| !allowed()) {
+                    if sharing.as_ref().is_some_and(|allowed| !allowed()) {
                         return Err(io::Error::new(
                             io::ErrorKind::PermissionDenied,
                             EngineError::SharingChanged,

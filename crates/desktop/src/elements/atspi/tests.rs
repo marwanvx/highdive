@@ -328,6 +328,17 @@ async fn the_window_origin_is_added_exactly_once() {
 }
 
 #[test]
+fn the_focused_window_is_read_back_even_if_its_toolkit_never_says_active() {
+    let silent = [win(":1.5", (400, 300), (100, 50), false)];
+    assert!(value::focused_window(&silent, &top(true)).is_some());
+    let other = [
+        win(":1.5", (400, 300), (100, 50), false),
+        win(":1.6", (900, 700), (0, 0), true),
+    ];
+    assert!(value::focused_window(&other, &top(true)).is_none());
+}
+
+#[test]
 fn locate_ignores_an_unavailable_screen_position() {
     let unknown = win("unknown", (400, 300), (i32::MIN, i32::MIN), false);
     let placed = win("placed", (400, 300), (100, 50), false);

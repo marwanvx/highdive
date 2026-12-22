@@ -103,12 +103,31 @@ After each state-changing action the assistant SHALL check the screen for the ex
 - **WHEN** typing "hello world" leaves "hlo world" in the field
 - **THEN** the assistant reports the mismatch and retries once or asks, and never reports success
 
-### Requirement: Bounded rounds
-A request SHALL stop after a configurable number of model rounds (default 40) and say it paused and how to continue.
+### Requirement: Limited by progress
+A request SHALL continue while the screen, the focused window or the results change, and SHALL pause, keeping its context, after a run of model turns that change nothing or repeat the same action with no effect. A high ceiling on actions and model turns and the spend cap SHALL still apply. A model that stays silent SHALL be asked once more, then the request SHALL end with a clear message.
 
 #### Scenario: Long task
-- **WHEN** a task reaches the round limit
-- **THEN** the assistant pauses with "Paused after 40 steps. Say continue." and keeps its context
+- **WHEN** a task needs more than 40 actions and each turn changes something
+- **THEN** it runs on without pausing
+
+#### Scenario: Stuck task
+- **WHEN** the same action is repeated with no effect
+- **THEN** the assistant pauses, says nothing changed and how to continue, and a "continue" request carries on
+
+### Requirement: Grouped actions
+The model SHALL be able to send up to 20 ordered actions in one call, each passing the same checks as a single call, and SHALL receive one view after the last step that ran. The group SHALL end early at a failure, approval prompt, unexpected window, private field or Stop, release held input and report what ran and what did not.
+
+#### Scenario: A step fails
+- **WHEN** the second of three steps fails
+- **THEN** the third does not run and the result names what ran, what failed and what was skipped
+
+#### Scenario: The view moved
+- **WHEN** an earlier step changes the view and a later step is aimed by position or element number
+- **THEN** that step does not run
+
+#### Scenario: Unchanged view
+- **WHEN** the view after a group is identical to the last one a persistent thread holds
+- **THEN** no picture is sent and the result says the screen is unchanged
 
 ### Requirement: Spend control
 The assistant SHALL show usage cost for the current day and SHALL stop making paid requests when the user's daily cap is reached.

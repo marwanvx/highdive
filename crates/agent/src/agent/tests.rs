@@ -137,7 +137,7 @@ async fn done_and_ask_user_end_the_task_and_cancel_the_rest_of_the_batch() {
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn forty_rounds_pause_and_a_new_request_carries_on() {
+async fn work_that_changes_the_screen_runs_on_to_the_ceiling_and_continue_carries_on() {
     let mut engine = Rounds::new(vec![]);
     engine.endless = Some(moves(1));
     let seen = engine.seen.clone();
@@ -145,19 +145,19 @@ async fn forty_rounds_pause_and_a_new_request_carries_on() {
     let mut agent = Agent::new(engine, tools);
     assert_eq!(
         agent.run("go").await.unwrap(),
-        Outcome::Paused("Paused after 40 steps. Say continue.".into())
+        Outcome::Paused("Paused after 200 steps. Say continue.".into())
     );
-    assert_eq!(seen.lock().unwrap().len(), 41);
-    // Say continue: a request with a fresh round budget; the engine keeps the conversation.
+    assert_eq!(seen.lock().unwrap().len(), 201);
+    // Say continue: a request with a fresh budget; the engine keeps the conversation.
     agent.engine.endless = None;
     agent.engine.script.push_back(done());
     assert!(matches!(
         agent.run("continue").await.unwrap(),
         Outcome::Done { .. }
     ));
-    // The step-limit pause ended without done, so the model is told its actions may have run.
+    // The pause ended without done, so the model is told its actions may have run.
     assert!(
-        seen.lock().unwrap()[41]
+        seen.lock().unwrap()[201]
             .starts_with("request continue\n[Previous request ended before done.")
     );
 }
@@ -499,6 +499,7 @@ async fn a_refused_window_activation_cannot_supply_a_view_of_the_old_app() {
 }
 
 mod cold_editor;
+mod grouped;
 
 #[tokio::test]
 async fn batched_and_sequential_limits_allow_a_terminal_reply() {

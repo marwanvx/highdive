@@ -1,5 +1,5 @@
 //! Anthropic Messages API: tool use, image input, streamed events.
-use super::{Key, Msg, Request, Round, Wire, base64, event_json, failure};
+use super::{Key, Msg, Request, Round, Wire, base64, event_json, failure, request_text};
 use crate::{engine::Chunk, spend::Tokens, tools::ToolSpec};
 use serde_json::{Value, json};
 use std::{collections::HashMap, io};
@@ -44,7 +44,16 @@ impl Wire for Messages {
         let mut messages = vec![];
         for msg in history {
             match msg {
-                Msg::User(text) => messages.push(json!({"role": "user", "content": text})),
+                Msg::User(text, view) => {
+                    let mut content = json!(request_text(text, view));
+                    if let Some((.., url)) = view {
+                        content = json!([
+                            {"type": "text", "text": content},
+                            {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": base64(url)}},
+                        ]);
+                    }
+                    messages.push(json!({"role": "user", "content": content}));
+                }
                 Msg::Model(m) => {
                     let mut content = vec![];
                     if !m.text.is_empty() {

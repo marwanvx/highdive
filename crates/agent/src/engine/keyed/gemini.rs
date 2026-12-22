@@ -1,5 +1,5 @@
 //! Gemini generateContent: function calling, image input (also inside function responses), SSE.
-use super::{Key, Msg, Request, Round, Wire, base64, event_json, failure};
+use super::{Key, Msg, Request, Round, Wire, base64, event_json, failure, request_text};
 use crate::{engine::Chunk, spend::Tokens, tools::ToolSpec};
 use serde_json::{Value, json};
 use std::io;
@@ -36,8 +36,14 @@ impl Wire for Generate {
         let mut asked: &[crate::engine::RawCall] = &[];
         for msg in history {
             match msg {
-                Msg::User(text) => {
-                    contents.push(json!({"role": "user", "parts": [{"text": text}]}))
+                Msg::User(text, view) => {
+                    let mut parts = vec![json!({"text": request_text(text, view)})];
+                    if let Some((.., url)) = view {
+                        parts.push(
+                            json!({"inlineData": {"mimeType": "image/png", "data": base64(url)}}),
+                        );
+                    }
+                    contents.push(json!({"role": "user", "parts": parts}))
                 }
                 Msg::Model(m) => {
                     asked = &m.calls;

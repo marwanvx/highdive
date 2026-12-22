@@ -511,7 +511,7 @@ async fn catalogue_trials_enforce_the_same_tools_on_both_routes() {
     static B: LazyLock<Vec<ToolSpec>> = LazyLock::new(|| subset(false));
     static C: LazyLock<Vec<ToolSpec>> = LazyLock::new(|| subset(true));
 
-    for (specs, count) in [(catalogue(), 28), (B.as_slice(), 10), (C.as_slice(), 16)] {
+    for (specs, count) in [(catalogue(), 29), (B.as_slice(), 10), (C.as_slice(), 16)] {
         let (mut tools, desktop) = tools(true);
         tools.test_catalogue = Some(specs);
         *desktop.fixture.lock().unwrap() = Some(crate::image::Image {
@@ -561,7 +561,7 @@ async fn catalogue_trials_enforce_the_same_tools_on_both_routes() {
         let result = Batch::default()
             .dispatch(&mut host.tools, "4", "clipboard_read", "{}")
             .await;
-        assert_eq!(result.ok, count == 28);
+        assert_eq!(result.ok, count == 29);
     }
 }
 
@@ -587,6 +587,28 @@ async fn incomplete_work_keeps_both_the_result_and_the_gap_without_success() {
     )
     .await;
     assert!(matches!(r.outcome, Outcome::Done { success: false, .. }));
+}
+
+#[tokio::test]
+async fn codex_runs_a_group_and_an_unchanged_view_is_not_sent_again() {
+    let steps = json!({"steps":[
+        {"tool":"click","at":{"x":100,"y":60}},
+        {"tool":"press_keys","keys":["a"]},
+    ]});
+    let r = run(vec![("act", steps)], 40, |s| {
+        *s.inert.lock().unwrap() = true
+    })
+    .await;
+    let text = r.seen.responses[0]["contentItems"][0]["text"]
+        .as_str()
+        .unwrap();
+    assert!(text.starts_with("Ran 2 of 2 steps."), "{text}");
+    assert!(
+        text.ends_with("Screen unchanged since the last view."),
+        "{text}"
+    );
+    assert!(!has_image(&r.seen.responses[0]));
+    assert_eq!(events(&r.desktop).len(), 3, "move, click, key");
 }
 
 #[test]

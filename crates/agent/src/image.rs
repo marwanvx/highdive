@@ -53,6 +53,20 @@ impl Image {
         Ok(bytes)
     }
 
+    /// The share of pixels that differ visibly, 1 for a different size.
+    pub(crate) fn share_changed(&self, other: &Image) -> f64 {
+        if (self.width, self.height) != (other.width, other.height) {
+            return 1.;
+        }
+        let (a, b) = (self.bgr.as_chunks::<3>().0, other.bgr.as_chunks::<3>().0);
+        let moved = a
+            .iter()
+            .zip(b)
+            .filter(|(a, b)| a.iter().zip(*b).any(|(p, q)| p.abs_diff(*q) > NOISE))
+            .count();
+        moved as f64 / a.len().max(1) as f64
+    }
+
     /// Whether the frames differ visibly outside the ignored boxes. A different size always counts.
     pub fn changed(&self, other: &Image, ignore: &[Region]) -> bool {
         if (self.width, self.height) != (other.width, other.height) {

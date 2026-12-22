@@ -68,6 +68,10 @@ pub(crate) struct Batch {
     /// The call that changed the window; queued calls never retarget to it.
     changed_target: Option<String>,
     refresh: bool,
+    /// What this turn asked for and what came back, to tell progress from going in circles.
+    calls: String,
+    said: Vec<String>,
+    acted: bool,
 }
 
 impl Batch {
@@ -94,10 +98,22 @@ impl Batch {
                 ),
             );
         }
+        self.calls.extend([name, args]);
         let result = match parse_offered(tools.offered(), name, args) {
+            Ok(Call::Act { steps }) => {
+                tools.phase(highdive_core::task::Phase::CallValidated);
+                let before = tools.shown_window();
+                let result = tools.group(id, &steps).await;
+                tools.phase(highdive_core::task::Phase::DispatchFinished);
+                self.refresh = true;
+                self.acted = true;
+                self.changed_target = (before != tools.shown_window()).then(|| name.to_owned());
+                result
+            }
             Ok(call) => {
                 tools.phase(highdive_core::task::Phase::CallValidated);
                 let policy = call.policy();
+                self.acted |= policy.effect() || policy == Policy::Move;
                 let before = tools.shown_window();
                 // A screenshot is itself an observation, even when denied. Never retry
                 // a denied capture automatically or reuse the pre-action view.
@@ -119,11 +135,21 @@ impl Batch {
                 use highdive_core::task::Phase;
                 match &reject {
                     Reject::UnknownTool(_) => tools.phase(Phase::UnknownTool),
-                    Reject::BadArguments { tool, .. } => tools.invalid_arguments(tool),
+                    Reject::BadArguments { tool, why } => tools.invalid_arguments(tool, why),
                 }
                 ToolResult::failed(id, reject.to_string())
             }
         };
+        // Times and handles in a result are not news.
+        if result.ok {
+            self.said.push(
+                result
+                    .text
+                    .chars()
+                    .filter(|c| !c.is_ascii_digit())
+                    .collect(),
+            );
+        }
         self.failed = (!result.ok || tools.has_ended()).then(|| name.to_owned());
         result
     }
@@ -142,12 +168,19 @@ impl Batch {
     }
 
     pub(crate) async fn feedback<D: Desktop>(self, tools: &mut Tools<D>, last: &mut ToolResult) {
-        if self.refresh
-            && !tools.has_ended()
-            && !tools.limited
-            && tools.supervisor().state() == crate::supervisor::State::Running
+        if tools.has_ended()
+            || tools.limited
+            || tools.supervisor().state() != crate::supervisor::State::Running
         {
+            return;
+        }
+        if self.refresh {
             tools.show_screen(last).await;
+        }
+        let said: Vec<_> = self.said.iter().map(String::as_str).collect();
+        if tools.watch.turn(&self.calls, &said, self.acted) {
+            tools.phase(highdive_core::task::Phase::ActionLimit);
+            tools.stuck = true;
         }
     }
 }

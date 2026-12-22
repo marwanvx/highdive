@@ -93,6 +93,9 @@ fn offers_low_vision(models: &[Value], id: &str) -> bool {
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// A model that sends nothing at all for this long, between tool calls, is not coming back.
+const NO_ANSWER: Duration = Duration::from_secs(90);
+
 /// How long a stopped turn gets to acknowledge its interrupt before it is left behind. Whatever
 /// the turn still sends is ignored: it is no longer the current turn.
 const INTERRUPT_WAIT: Duration = Duration::from_millis(100);
@@ -557,47 +560,68 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Engine for Codex<R, W> {
             input.push(json!({"type": "image", "url": frame.data_url()}));
         }
         input.push(json!({"type": "text", "text": request, "text_elements": []}));
-        host.desktop_ready().await?;
-        if !host.sharing_allowed() {
-            return Err(EngineError::SharingChanged);
-        }
-        let started = self
-            .request(
-                "turn/start",
-                json!({"threadId": self.thread, "input": input, "effort": self.speed.effort()}),
-            )
-            .await?;
-        let turn = started["turn"]["id"]
-            .as_str()
-            .ok_or_else(|| protocol("turn/start returned no turn"))?
-            .to_owned();
-        host.turn_started();
-        let mut first_inbound = true;
-        let mut reply = String::new();
-        loop {
-            // Queued messages may predate the flush. Only mark a fresh read.
-            let msg = match self.queue.pop_front() {
-                Some(msg) => msg,
-                None => tokio::select! {
-                    msg = self.read() => {
-                        let msg = msg?;
-                        if first_inbound {
-                            host.progress(crate::task::Phase::FirstInbound);
-                            first_inbound = false;
+        let mut retried = false;
+        let mut called = false;
+        'turn: loop {
+            host.desktop_ready().await?;
+            if !host.sharing_allowed() {
+                return Err(EngineError::SharingChanged);
+            }
+            let started = self
+                .request(
+                    "turn/start",
+                    json!({"threadId": self.thread, "input": input, "effort": self.speed.effort()}),
+                )
+                .await?;
+            let turn = started["turn"]["id"]
+                .as_str()
+                .ok_or_else(|| protocol("turn/start returned no turn"))?
+                .to_owned();
+            host.turn_started();
+            let mut first_inbound = true;
+            let mut reply = String::new();
+            loop {
+                // Queued messages may predate the flush. Only mark a fresh read.
+                let msg = match self.queue.pop_front() {
+                    Some(msg) => msg,
+                    None => tokio::select! {
+                        msg = self.read() => {
+                            let msg = msg?;
+                            if first_inbound {
+                                host.progress(crate::task::Phase::FirstInbound);
+                                first_inbound = false;
+                            }
+                            msg
+                        },
+                        () = host.stopped() => {
+                            let _ = timeout(INTERRUPT_WAIT, self.cancel(&turn)).await;
+                            return Ok(String::new());
                         }
-                        msg
+                        // Every message restarts the wait; a running tool is not waited on here.
+                        () = tokio::time::sleep(crate::budget::scaled(NO_ANSWER)) => {
+                            let _ = timeout(INTERRUPT_WAIT, self.cancel(&turn)).await;
+                            if retried {
+                                return Err(EngineError::Failed(format!(
+                                    "the model did not answer for {} seconds, twice. Try again, or say continue.",
+                                    crate::budget::scaled(NO_ANSWER).as_secs()
+                                )));
+                            }
+                            retried = true;
+                            // The thread keeps what ran, so it must not be asked to start over.
+                            if called {
+                                input = vec![json!({"type": "text", "text": "[No answer arrived. Continue from the current state; do not repeat actions that ran.]", "text_elements": []})];
+                            }
+                            continue 'turn;
+                        }
                     },
-                    () = host.stopped() => {
-                        let _ = timeout(INTERRUPT_WAIT, self.cancel(&turn)).await;
-                        return Ok(String::new());
-                    }
-                },
-            };
-            if let Some(done) = self
-                .handle(msg, &turn, &mut reply, host, &mut first_inbound)
-                .await?
-            {
-                return Ok(done);
+                };
+                called |= msg["method"] == "item/tool/call";
+                if let Some(done) = self
+                    .handle(msg, &turn, &mut reply, host, &mut first_inbound)
+                    .await?
+                {
+                    return Ok(done);
+                }
             }
         }
     }

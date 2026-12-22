@@ -2,7 +2,7 @@
 //! through [`Host`], which gives every call the same treatment as any other engine: parse against
 //! the fixed schemas, the executor, verification, the step limit and fresh frames after desktop actions.
 use crate::{
-    agent::{DEFAULT_ROUNDS, Outcome},
+    agent::{DEFAULT_ROUNDS, Outcome, STUCK},
     desktop::Desktop,
     engine::ToolResult,
     run::Tools,
@@ -27,6 +27,7 @@ Coordinates are pixels from the top left of the latest full view, never of a zoo
 Check requested facts against sources and pursue gaps before writing or finishing. Continue independent work when blocked. \
 Never repeat an uncertain action without checking its effect. \
 Respect denials. Leave credentials and payments to the user. Ask only for a necessary decision. \
+Put the actions you are already sure of into one act call, such as typing a whole form or a known shortcut sequence; look again when the next step depends on what appears. \
 Reply in the language of the user's request. Answer conversation directly. End action tasks with done, reporting completed and remaining work accurately.";
 
 /// The catalogue in the shape the app-server registers as dynamic tools.
@@ -128,7 +129,7 @@ impl<D: Desktop> ToolHost for Host<D> {
     }
 
     fn finished(&self) -> bool {
-        self.tools.has_ended()
+        self.tools.has_ended() || self.tools.stuck
     }
 
     fn turn_started(&mut self) {
@@ -247,6 +248,9 @@ where
     host.tools.release_marks().await;
     if let Some(outcome) = host.tools.outcome() {
         return Ok(outcome);
+    }
+    if host.tools.stuck {
+        return Ok(Outcome::Paused(STUCK.into()));
     }
     if host.tools.limited {
         return Ok(Outcome::Paused(format!(

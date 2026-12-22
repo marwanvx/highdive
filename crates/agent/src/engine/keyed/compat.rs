@@ -1,5 +1,5 @@
 //! OpenAI-compatible chat completions at a base URL (Ollama, vLLM, OpenRouter, OpenCode Go, NVIDIA NIM, ...).
-use super::{Key, Msg, Request, Round, Wire, event_json, failure, invalid};
+use super::{Key, Msg, Request, Round, Wire, event_json, failure, invalid, request_text};
 use crate::{engine::Chunk, spend::Tokens, tools::ToolSpec};
 use serde_json::{Value, json};
 use std::io;
@@ -12,7 +12,6 @@ pub(super) struct Chat {
     /// A stable id per conversation, which routers use to keep one conversation on one cache
     /// (OpenCode Go refuses requests without it). Random, so it says nothing about the user.
     session: String,
-    view: Option<(u32, u32, String)>,
     direct: bool,
 }
 
@@ -42,7 +41,6 @@ impl Chat {
     pub fn new(model: &str, key: Option<Key>, instructions: &str, base: &str) -> io::Result<Self> {
         Ok(Self {
             model: model.into(),
-            view: None,
             direct: nvidia_qwen(model, base),
             key,
             instructions: instructions.into(),
@@ -67,27 +65,22 @@ impl Wire for Chat {
         }
     }
 
-    fn set_view(&mut self, view: Option<crate::image::Image>) -> io::Result<()> {
-        self.view = None;
-        if let Some(image) = view {
-            self.view = Some((image.width, image.height, image.png_url()?));
-        }
-        Ok(())
-    }
-
-    fn has_view(&self) -> bool {
-        self.view.is_some()
-    }
-
-    fn reset(&mut self) {
-        self.view = None;
-    }
+    fn reset(&mut self) {}
 
     fn request(&self, tools: &[ToolSpec], history: &[Msg]) -> Request {
         let mut messages = vec![json!({"role": "system", "content": self.instructions})];
         for msg in history {
             match msg {
-                Msg::User(text) => messages.push(json!({"role": "user", "content": text})),
+                Msg::User(text, view) => {
+                    let mut content = json!(request_text(text, view));
+                    if let Some((.., url)) = view {
+                        content = json!([
+                            {"type": "text", "text": content},
+                            {"type": "image_url", "image_url": {"url": url}},
+                        ]);
+                    }
+                    messages.push(json!({"role": "user", "content": content}));
+                }
                 Msg::Model(m) => {
                     let mut message = json!({"role": "assistant", "content": (!m.text.is_empty()).then_some(&m.text)});
                     if !m.calls.is_empty() {
@@ -117,17 +110,6 @@ impl Wire for Chat {
                     }
                 }
             }
-        }
-        // Attach only to this request. The history keeps the text, never this picture.
-        if let (Some((width, height, url)), Some(Msg::User(text)), Some(last)) =
-            (&self.view, history.last(), messages.last_mut())
-        {
-            let view = crate::engine::image_caption(*width, *height);
-            let caption = format!("{text}\n[Desktop capture: {view}]");
-            last["content"] = json!([
-                {"type":"text","text":caption},
-                {"type":"image_url","image_url":{"url":url}}
-            ]);
         }
         let tools: Vec<Value> = tools
             .iter()
