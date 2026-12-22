@@ -7,6 +7,7 @@ use highdive_agent::suite::{
     apps::{AppTask, Reference, run_session, selected},
     report,
 };
+use highdive_core::Speed;
 use serde_json::{Value, json};
 use std::{
     env,
@@ -17,7 +18,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const USAGE: &str = "Usage: highdive bench --apps [--engine fake|codex] [--only <text>] [--json <file>] [--strict] [--list]";
+const USAGE: &str = "Usage: highdive bench --apps [--engine fake|codex] [--speed faster|smarter] [--only <id>] [--repeat <n>] [--json <file>] [--strict] [--list]";
 
 struct Args {
     engine: String,
@@ -25,6 +26,10 @@ struct Args {
     json: PathBuf,
     strict: bool,
     list: bool,
+    /// Codex's thinking level for this run.
+    speed: Speed,
+    /// How many times each task runs.
+    repeat: u32,
     /// Internal: run this one task in the session around this process, and write its row to the file.
     one: Option<(String, PathBuf)>,
 }
@@ -36,9 +41,11 @@ fn parse(args: &[OsString]) -> Result<Args, String> {
         json: "target/bench-apps.json".into(),
         strict: false,
         list: false,
+        speed: Speed::default(),
+        repeat: 1,
         one: None,
     };
-    let (mut id, mut result) = (None, None);
+    let (mut id, mut result, mut speed) = (None, None, None);
     let mut it = args.iter();
     while let Some(flag) = it.next() {
         let flag = flag.to_str().ok_or("option name must be UTF-8")?;
@@ -51,6 +58,20 @@ fn parse(args: &[OsString]) -> Result<Args, String> {
             "--result" => result = Some(PathBuf::from(value()?)),
             "--strict" => out.strict = true,
             "--list" => out.list = true,
+            "--speed" => {
+                speed = Some(match value()?.to_str() {
+                    Some("faster") => Speed::Faster,
+                    Some("smarter") => Speed::Smarter,
+                    _ => return Err("--speed is faster or smarter".into()),
+                });
+            }
+            "--repeat" => {
+                out.repeat = value()?
+                    .to_str()
+                    .and_then(|v| v.parse().ok())
+                    .filter(|n| *n > 0)
+                    .ok_or("--repeat needs a count of 1 or more")?;
+            }
             other => return Err(format!("unknown option {other:?}")),
         }
     }
@@ -58,6 +79,10 @@ fn parse(args: &[OsString]) -> Result<Args, String> {
     if !matches!(out.engine.as_str(), "fake" | "codex") {
         return Err(format!("--engine {:?} is not fake or codex", out.engine));
     }
+    if speed.is_some() && out.engine != "codex" {
+        return Err("--speed is Codex's thinking level: add --engine codex".into());
+    }
+    out.speed = speed.unwrap_or_default();
     Ok(out)
 }
 
@@ -66,7 +91,7 @@ fn limit(engine: &str) -> Duration {
 }
 
 /// The task, inside its session. Refuses to run anywhere but the private X server of `run`.
-fn one(engine: &str, id: &str, result: &Path) -> ExitCode {
+fn one(engine: &str, speed: Speed, id: &str, result: &Path) -> ExitCode {
     let Some(task) = selected(Some(id)).find(|t| t.id == id) else {
         eprintln!("highdive: no task {id}");
         return ExitCode::from(2);
@@ -91,7 +116,7 @@ fn one(engine: &str, id: &str, result: &Path) -> ExitCode {
         if engine == "fake" {
             run_session(task, Reference::new(task), &options).await
         } else {
-            run_session(task, CodexDrive, &options).await
+            run_session(task, CodexDrive(speed), &options).await
         }
     });
     match fs::write(result, report(engine, &[row]).to_string()) {
@@ -172,7 +197,7 @@ fn reap(marker: &str) {
 }
 
 /// One task in a fresh session on its own Xvfb display; its row.
-fn session(exe: &Path, task: &AppTask, engine: &str) -> Value {
+fn session(exe: &Path, task: &AppTask, engine: &str, speed: Speed) -> Value {
     let base = match tempfile::Builder::new().prefix("hd-apps-").tempdir() {
         Ok(b) => b,
         Err(e) => return failed(task, format!("no session folder: {e}")),
@@ -270,6 +295,12 @@ fn session(exe: &Path, task: &AppTask, engine: &str) -> Value {
             "bench", "--apps", "--one", task.id, "--engine", engine, "--result",
         ])
         .arg(&result)
+        .args(
+            (engine == "codex")
+                .then_some(["--speed", name(speed)])
+                .into_iter()
+                .flatten(),
+        )
         .stdin(Stdio::null())
         .stdout(Stdio::null());
     // HIGHDIVE_BENCH_TRACE=1 shows every call; the apps' own messages stay quiet otherwise.
@@ -309,6 +340,81 @@ fn session(exe: &Path, task: &AppTask, engine: &str) -> Value {
     row
 }
 
+fn name(speed: Speed) -> &'static str {
+    match speed {
+        Speed::Faster => "faster",
+        Speed::Smarter => "smarter",
+    }
+}
+
+/// A count as the reader wants it; unknown is "?", never zero.
+fn short(n: f64) -> String {
+    if n >= 10_000. {
+        format!("{:.0}k", n / 1000.)
+    } else {
+        format!("{n:.0}")
+    }
+}
+
+/// The columns of the report: heading, key in a row, and how a value reads.
+type Column = (&'static str, &'static str, fn(f64) -> String);
+
+const COLUMNS: [Column; 6] = [
+    ("time", "seconds", |v| format!("{v:.1}s")),
+    ("replies", "replies", |v| format!("{v:.0}")),
+    ("actions/reply", "actions_per_reply", |v| format!("{v:.1}")),
+    ("in", "input_tokens", short),
+    ("cached", "cached_share", |v| format!("{:.0}%", v * 100.)),
+    ("out", "output_tokens", short),
+];
+
+/// `cached 61%  in 52k` and so on: what a run cost.
+fn costs(row: &Value) -> String {
+    let mut text = COLUMNS[1..]
+        .iter()
+        .map(|(heading, key, show)| {
+            let value = row[key].as_f64().map_or("?".into(), show);
+            format!("  {heading} {value}")
+        })
+        .collect::<String>();
+    if let Some(n) = row["replies_without_usage"].as_u64().filter(|n| *n > 0)
+        && row["input_tokens"].is_u64()
+    {
+        text.push_str(&format!("  ({n} replies without tokens)"));
+    }
+    text
+}
+
+/// The median and range of each column over one task's runs, over the runs that know the value.
+fn summary(task: &str, runs: &[Value]) -> (String, Value) {
+    let mut text = format!("{task:<24} {} runs", runs.len());
+    let mut json = json!({"task": task, "runs": runs.len(),
+        "passed": runs.iter().filter(|r| r["result"] == "pass").count()});
+    for (heading, key, show) in COLUMNS {
+        let mut values: Vec<f64> = runs.iter().filter_map(|r| r[key].as_f64()).collect();
+        values.sort_by(f64::total_cmp);
+        let (Some(&low), Some(&high)) = (values.first(), values.last()) else {
+            text.push_str(&format!("  {heading} ?"));
+            json[key] = Value::Null;
+            continue;
+        };
+        let mid = values.len() / 2;
+        let median = if values.len() % 2 == 1 {
+            values[mid]
+        } else {
+            (values[mid - 1] + values[mid]) / 2.
+        };
+        text.push_str(&format!(
+            "  {heading} {} ({}-{})",
+            show(median),
+            show(low),
+            show(high)
+        ));
+        json[key] = json!({"median": median, "min": low, "max": high, "runs": values.len()});
+    }
+    (text, json)
+}
+
 fn line(row: &Value) {
     let text = |k: &str| row[k].as_str().unwrap_or_default().to_owned();
     let word = match row["result"].as_str() {
@@ -325,10 +431,11 @@ fn line(row: &Value) {
         _ => String::new(),
     };
     println!(
-        "{word} {:<24} {:<10} {:>6.1}s{why}{ended}",
+        "{word} {:<24} {:<10} {:>6.1}s{}{why}{ended}",
         text("task"),
         text("category"),
-        row["seconds"].as_f64().unwrap_or_default()
+        row["seconds"].as_f64().unwrap_or_default(),
+        costs(row)
     );
 }
 
@@ -341,7 +448,7 @@ pub fn run_apps(args: &[OsString]) -> ExitCode {
         }
     };
     if let Some((id, result)) = &parsed.one {
-        return one(&parsed.engine, id, result);
+        return one(&parsed.engine, parsed.speed, id, result);
     }
     if parsed.list {
         for t in selected(parsed.only.as_deref()) {
@@ -352,17 +459,35 @@ pub fn run_apps(args: &[OsString]) -> ExitCode {
     let exe = env::current_exe().expect("the path of this program");
     let (began, fake) = (Instant::now(), parsed.engine == "fake");
     println!("RESULT TASK                     CATEGORY   TIME");
-    let mut rows = vec![];
+    let (mut rows, mut tasks) = (vec![], vec![]);
     for task in selected(parsed.only.as_deref()) {
         // The fake engine never opens an app, so it needs none; a real one cannot run a task without its app.
         let missing = task.missing();
-        let row = if !fake && !missing.is_empty() {
-            skipped(task, format!("not installed: {}", missing.join(", ")))
-        } else {
-            session(&exe, task, &parsed.engine)
-        };
-        line(&row);
-        rows.push(row);
+        let first = rows.len();
+        for run in 1..=parsed.repeat {
+            let mut row = if !fake && !missing.is_empty() {
+                skipped(task, format!("not installed: {}", missing.join(", ")))
+            } else {
+                session(&exe, task, &parsed.engine, parsed.speed)
+            };
+            row["run"] = json!(run);
+            line(&row);
+            let skip = row["result"] == "skipped";
+            rows.push(row);
+            if skip {
+                break;
+            }
+        }
+        if parsed.repeat > 1 {
+            tasks.push(summary(task.id, &rows[first..]));
+        }
+    }
+    if rows.is_empty() {
+        eprintln!("highdive: no task has that id; see bench --apps --list");
+    }
+    if !tasks.is_empty() {
+        println!("Median (range) per task:");
+        tasks.iter().for_each(|(text, _)| println!("{text}"));
     }
     let count = |what: &str| rows.iter().filter(|r| r["result"] == what).count();
     let (passed, failed, skipped) = (count("pass"), count("fail"), count("skipped"));
@@ -374,7 +499,9 @@ pub fn run_apps(args: &[OsString]) -> ExitCode {
         rate.map_or("no task ran".into(), |r| format!("{:.0}%", r * 100.))
     );
     let summary = json!({"engine": parsed.engine, "passed": passed, "failed": failed, "skipped": skipped,
-        "ran": ran, "pass_rate": rate, "wall_seconds": wall, "rows": rows});
+        "ran": ran, "pass_rate": rate, "wall_seconds": wall, "rows": rows,
+        "speed": (!fake).then(|| name(parsed.speed)),
+        "tasks": tasks.into_iter().map(|(_, task)| task).collect::<Vec<_>>()});
     if let Some(dir) = parsed.json.parent().filter(|d| !d.as_os_str().is_empty()) {
         let _ = fs::create_dir_all(dir);
     }
@@ -393,6 +520,33 @@ pub fn run_apps(args: &[OsString]) -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn repeated_runs_show_the_median_and_range_and_unknown_stays_unknown() {
+        let run = |seconds: f64, tokens: Value| json!({"result": "pass", "seconds": seconds, "input_tokens": tokens});
+        let runs = [
+            run(3., json!(100)),
+            run(1., Value::Null),
+            run(10., json!(300)),
+        ];
+        let (text, json) = summary("t", &runs);
+        assert!(text.contains("time 3.0s (1.0s-10.0s)"), "{text}");
+        assert!(
+            text.contains("in 200 (100-300)") && text.contains("cached ?"),
+            "{text}"
+        );
+        assert_eq!(json["input_tokens"]["runs"], 2);
+        assert!(json["cached_share"].is_null());
+    }
+
+    #[test]
+    fn speed_is_only_for_codex_and_repeat_is_at_least_one() {
+        let args = |a: &[&str]| a.iter().map(OsString::from).collect::<Vec<_>>();
+        let smart = parse(&args(&["--engine", "codex", "--speed", "smarter"])).unwrap();
+        assert_eq!(smart.speed, Speed::Smarter);
+        assert!(parse(&args(&["--speed", "smarter"])).is_err());
+        assert!(parse(&args(&["--repeat", "0"])).is_err());
+    }
 
     #[test]
     fn engines_are_fake_or_codex_and_one_needs_both_halves() {

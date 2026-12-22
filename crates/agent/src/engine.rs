@@ -3,6 +3,7 @@
 use crate::image::Image;
 use crate::spend::{Billing, Spend, Tokens};
 use crate::tools::{Call, Reject, ToolSpec, catalogue, parse};
+use highdive_core::task::Reply;
 use std::io;
 use tokio::sync::mpsc::Sender;
 
@@ -90,6 +91,11 @@ pub trait Engine: Send {
     /// Billed tokens of the rounds since the last call.
     fn take_usage(&mut self) -> Tokens {
         Tokens::default()
+    }
+
+    /// Times and tokens of the last finished reply; unknown where the engine does not say.
+    fn take_reply(&mut self) -> Reply {
+        Reply::default()
     }
 
     /// What the model said in its last round, for a turn that ended on text with no call.

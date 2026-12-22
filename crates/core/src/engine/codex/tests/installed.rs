@@ -53,7 +53,7 @@ async fn provider(
         let item = replies.pop().unwrap_or_else(|| {
             json!({"type": "message", "role": "assistant", "id": "m", "content": [{"type": "output_text", "text": "ok"}]})
         });
-        let usage = json!({"input_tokens": 1, "output_tokens": 1, "total_tokens": 2});
+        let usage = json!({"input_tokens": 9, "input_tokens_details": {"cached_tokens": 4}, "output_tokens": 3, "output_tokens_details": {"reasoning_tokens": 2}, "total_tokens": 12});
         let events = [
             json!({"type": "response.created", "response": {"id": "r"}}),
             json!({"type": "response.output_item.done", "item": item}),
@@ -80,6 +80,10 @@ impl ToolHost for Pictured {
             image.bytes = PNG.to_vec();
         }
         out
+    }
+
+    fn progress(&mut self, phase: crate::task::Phase) {
+        self.0.progress(phase);
     }
 }
 
@@ -203,6 +207,26 @@ async fn installed_codex_offers_only_our_tools_and_its_own_change_nothing() {
             !target.exists(),
             "plain list {plain}: a built-in tool wrote"
         );
+        // Every reply is counted, with the numbers the provider sent.
+        let counted = |p: &crate::task::Phase| matches!(p, crate::task::Phase::Reply(r) if (r.input, r.cached, r.output, r.thinking) == (Some(9), Some(4), Some(3), Some(2)));
+        assert_eq!(
+            host.0.phases.iter().filter(|p| counted(p)).count(),
+            asked.len()
+        );
+        // Each request starts with the whole of the one before, so the provider can cache it.
+        for pair in asked.windows(2) {
+            let [mut before, mut after] = [pair[0].clone(), pair[1].clone()];
+            let [old, new] = [&mut before, &mut after].map(|r| r["input"].take());
+            assert!(
+                new.as_array().unwrap().starts_with(old.as_array().unwrap()),
+                "an earlier item changed"
+            );
+            // Per-turn ids, not part of the prompt.
+            for r in [&mut before, &mut after] {
+                r.as_object_mut().unwrap().remove("client_metadata");
+            }
+            assert_eq!(before, after, "something other than the input changed");
+        }
         let outputs: Vec<&Value> = asked.last().unwrap()["input"]
             .as_array()
             .unwrap()

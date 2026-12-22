@@ -5,8 +5,14 @@
 //! for is refused and cancels the turn. MCP servers from the user's config are switched off
 //! on the app-server itself (a thread cannot), and the refusal below is the second layer.
 use super::{Engine, EngineError, Image, ToolHost, ToolSpec};
+use crate::task::{Phase, Reply};
 use serde_json::{Value, json};
-use std::{collections::VecDeque, fmt::Display, path::PathBuf, time::Duration};
+use std::{
+    collections::VecDeque,
+    fmt::Display,
+    path::PathBuf,
+    time::{Duration, Instant},
+};
 use tokio::{
     io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader, Lines},
     process::{Child, ChildStdin, ChildStdout},
@@ -114,6 +120,46 @@ const INTERRUPT_WAIT: Duration = Duration::from_millis(100);
 
 fn protocol(e: impl Display) -> EngineError {
     EngineError::Protocol(e.to_string())
+}
+
+/// Times and counts the replies inside one turn: the CLI reports tokens after each reply's calls.
+struct Meter {
+    /// When the request that the next reply answers went out.
+    sent: Instant,
+    reply: Reply,
+    /// Something of a reply arrived that has not been reported.
+    open: bool,
+}
+
+impl Meter {
+    fn see(&mut self, msg: &Value, host: &mut impl ToolHost) {
+        let method = msg["method"].as_str().unwrap_or_default();
+        let p = &msg["params"];
+        if method == "thread/tokenUsage/updated" {
+            let last = &p["tokenUsage"]["last"];
+            self.reply.input = last["inputTokens"].as_u64();
+            self.reply.cached = last["cachedInputTokens"].as_u64();
+            self.reply.output = last["outputTokens"].as_u64();
+            self.reply.thinking = last["reasoningOutputTokens"].as_u64();
+            self.open = true;
+            self.report(host);
+        } else if method.starts_with("item/") && p["item"]["type"] != "userMessage" {
+            let ms = self.sent.elapsed().as_millis() as u64;
+            self.open = true;
+            self.reply.first_ms.get_or_insert(ms);
+            // A later call of the same reply is only asked for once the earlier one has run.
+            if method == "item/tool/call" || p["item"]["type"] == "agentMessage" {
+                self.reply.end_ms.get_or_insert(ms);
+            }
+        }
+    }
+
+    /// shortcut: a CLI that sends no token counts gets one record per turn, not per reply.
+    fn report(&mut self, host: &mut impl ToolHost) {
+        if std::mem::take(&mut self.open) {
+            host.progress(Phase::Reply(std::mem::take(&mut self.reply)));
+        }
+    }
 }
 
 /// One rate-limit window of the ChatGPT plan, as `account/rateLimits/read` reports it.
@@ -473,13 +519,28 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Codex<R, W> {
         Ok(started)
     }
 
+    async fn count(
+        &mut self,
+        turn: &str,
+        host: &mut impl ToolHost,
+        meter: &mut Meter,
+    ) -> Result<(), EngineError> {
+        loop {
+            let msg = self.read().await?;
+            if msg["method"] == "thread/tokenUsage/updated" && msg["params"]["turnId"] == turn {
+                meter.see(&msg, host);
+                return Ok(());
+            }
+            self.queue.push_back(msg);
+        }
+    }
+
     async fn cancel(&mut self, turn: &str) {
         let params = json!({"threadId": self.thread, "turnId": turn});
         let _ = self.request("turn/interrupt", params).await;
     }
 
     async fn call_tool(&self, p: &Value, host: &mut impl ToolHost) -> Value {
-        use crate::task::Phase;
         host.progress(Phase::CallbackReceived);
         let name = p["tool"].as_str().unwrap_or_default();
         let reject = |why: String| json!({"success": false, "contentItems": [{"type": "inputText", "text": why}]});
@@ -509,12 +570,16 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Codex<R, W> {
         reply: &mut String,
         host: &mut impl ToolHost,
         first_inbound: &mut bool,
+        meter: &mut Meter,
     ) -> Result<Option<String>, EngineError> {
         let Some(method) = msg["method"].as_str() else {
             return Ok(None);
         };
         let p = &msg["params"];
         let ours = p["threadId"] == self.thread && (p["turnId"] == turn || p["turn"]["id"] == turn);
+        if ours {
+            meter.see(&msg, host);
+        }
         match (method, msg.get("id")) {
             ("item/tool/call", Some(id)) => {
                 if !host.sharing_allowed() {
@@ -536,10 +601,13 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Codex<R, W> {
                 }
                 self.send(json!({"id": id, "result": result})).await?;
                 if ours {
-                    host.progress(crate::task::Phase::ResponseFlushed);
+                    meter.sent = Instant::now();
+                    host.progress(Phase::ResponseFlushed);
                     *first_inbound = true;
                 }
                 if ours && host.finished() {
+                    // The last reply's token count is on its way; take it before interrupting.
+                    let _ = timeout(INTERRUPT_WAIT, self.count(turn, host, meter)).await;
                     let _ = timeout(INTERRUPT_WAIT, self.cancel(turn)).await;
                     return Ok(Some(String::new()));
                 }
@@ -602,6 +670,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Engine for Codex<R, W> {
             if !host.sharing_allowed() {
                 return Err(EngineError::SharingChanged);
             }
+            let sent = Instant::now();
             let started = self
                 .request(
                     "turn/start",
@@ -615,6 +684,11 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Engine for Codex<R, W> {
             host.turn_started();
             let mut first_inbound = true;
             let mut reply = String::new();
+            let mut meter = Meter {
+                sent,
+                reply: Reply::default(),
+                open: false,
+            };
             loop {
                 // Queued messages may predate the flush. Only mark a fresh read.
                 let msg = match self.queue.pop_front() {
@@ -652,9 +726,10 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Engine for Codex<R, W> {
                 };
                 called |= msg["method"] == "item/tool/call";
                 if let Some(done) = self
-                    .handle(msg, &turn, &mut reply, host, &mut first_inbound)
+                    .handle(msg, &turn, &mut reply, host, &mut first_inbound, &mut meter)
                     .await?
                 {
+                    meter.report(host);
                     return Ok(done);
                 }
             }

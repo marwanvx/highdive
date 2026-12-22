@@ -2,6 +2,7 @@
 {"out":{"id":5,"result":{"turn":{"id":"t1","items":[],"status":"inProgress"}}}}
 {"out":{"id":"c1","method":"item/tool/call","params":{"threadId":"th1","turnId":"t1","callId":"kc1","tool":"scroll","arguments":{"direction":"down"}}}}
 {"in":{"id":"c1","result":{"success":true,"contentItems":[{"type":"inputText","text":"scrolled"},{"type":"inputImage","imageUrl":"data:image/png;base64,cG5n"}]}}}
+{"out":{"method":"thread/tokenUsage/updated","params":{"threadId":"th1","turnId":"t1","tokenUsage":{"last":{"inputTokens":1000,"cachedInputTokens":800,"outputTokens":50,"reasoningOutputTokens":20}}}}}
 {"out":{"id":"c2","method":"item/tool/call","params":{"threadId":"th1","turnId":"t1","callId":"kc2","tool":"scroll","arguments":{"direction":"up"}}}}
 {"in":{"id":"c2","result":{"success":false,"contentItems":[{"type":"inputText","text":"blocked by action safety"}]}}}
 {"out":{"id":"c3","method":"item/tool/call","params":{"threadId":"th1","turnId":"t1","callId":"kc3","tool":"shell","arguments":{"command":"rm -rf ~"}}}}

@@ -30,6 +30,28 @@ fn done() -> Vec<RawCall> {
     vec![call(0, "done", r#"{"summary":"all set","success":true}"#)]
 }
 
+#[tokio::test]
+async fn each_reply_is_reported_with_the_actions_it_asked_for() {
+    let seen: Arc<Mutex<Vec<u32>>> = Arc::default();
+    let heard = seen.clone();
+    let (tools, _) = tools(true);
+    let tools = tools.with_progress(move |phase| {
+        if let highdive_core::task::Phase::Reply(reply) = phase {
+            assert_eq!(reply.input, None, "a scripted engine has no tokens");
+            heard.lock().unwrap().push(reply.actions);
+        }
+    });
+    let steps = format!(
+        r#"{{"steps":[{{"tool":"move","at":{at}}},{{"tool":"move","at":{at}}},{{"tool":"move","at":{at}}}]}}"#,
+        at = r#"{"x":100,"y":60}"#
+    );
+    let mut two = moves(1);
+    two.push(call(9, "act", &steps));
+    let engine = Rounds::new(vec![two, done()]);
+    Agent::new(engine, tools).run("move").await.unwrap();
+    assert_eq!(*seen.lock().unwrap(), [4, 1]);
+}
+
 struct Rounds {
     script: VecDeque<Vec<RawCall>>,
     /// Played when the script runs out.

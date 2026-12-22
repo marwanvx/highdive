@@ -477,6 +477,7 @@ en0 runs per model gave the following wall times. Whisper Base
 ## Request timing
 
 On Linux, `highdive timing` queries the daemon with `{"command":"timing"}`.
+Each model reply adds one line of numbers (milliseconds, input, cached, output and thinking tokens, actions; `?` where the engine does not say), never its content.
 It prints up to 1,024 fixed milestones for the latest agent task with elapsed milliseconds since dispatch, round number and an omission count if truncated. See [task diagnostics](WORKFLOW.md) for outcome labels. Before the first agent task it prints elapsed milliseconds since speech ended and the increment since
 the preceding recorded stage. Unused stages are omitted. Control requests
 do not count as voice requests. Same-user producers can send

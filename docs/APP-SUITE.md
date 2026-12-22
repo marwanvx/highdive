@@ -9,13 +9,26 @@ Build first (`cargo build --locked -p highdive-cli`; on the owner's machine run 
 ```sh
 target/debug/highdive bench --apps --engine fake --strict      # proves the harness; no app, no model
 target/debug/highdive bench --apps --engine codex              # the full suite on the signed-in Codex CLI
-target/debug/highdive bench --apps --engine codex --only calc  # a few tasks (substring of the id)
+target/debug/highdive bench --apps --engine codex --only calc-power  # one task, by its exact id
 target/debug/highdive bench --apps --list
 ```
 
-Output is one line per task (PASS, FAIL or SKIP with a short reason), then the total pass rate, the skipped count and the wall time. The same data is written as JSON to `target/bench-apps.json` (`--json <file>` changes the path; `target/` is not committed). The pass rate counts tasks that ran. A task is skipped, not failed, when the program it needs is not installed (the table says which). `HIGHDIVE_BENCH_TRACE=1` prints every tool call and result; set to an existing folder it also saves each screenshot there.
+Output is one line per task (PASS, FAIL or SKIP with a short reason, and what its replies cost), then the total pass rate, the skipped count and the wall time. The same data is written as JSON to `target/bench-apps.json` (`--json <file>` changes the path; `target/` is not committed). The pass rate counts tasks that ran. A task is skipped, not failed, when the program it needs is not installed (the table says which). `HIGHDIVE_BENCH_TRACE=1` prints every tool call and result; set to an existing folder it also saves each screenshot there.
 
 **A real run costs ChatGPT plan quota**: every task is a full Codex conversation with screenshots, and the real engine runs up to 5 minutes per task. Try `--only` on one or two tasks first. The fake engine costs nothing and is what CI runs (`--engine fake --strict`).
+
+## What each reply cost
+
+Each line shows the model replies, actions per reply (tool calls, an `act` call counted as its steps), input tokens, the share of them the provider served from its cache, and output tokens. The JSON has the same totals per row and, under `per_reply`, each reply's milliseconds to first output and to the end and its input, cached, output and thinking tokens. For Codex the end is the reply's first tool call or finished message: it reports tokens only after the calls have run. A number the engine did not give is `?` (null), never zero; the fake engine gives no tokens.
+
+`--repeat <n>` runs each task n times and adds the median and range per task (`tasks` in the JSON). `--speed faster|smarter` picks Codex's thinking level (low or high; default faster). To compare them, each command below is 3 real runs:
+
+```sh
+target/debug/highdive bench --apps --engine codex --only editor-replace-word --repeat 3 --speed faster --json target/faster.json
+target/debug/highdive bench --apps --engine codex --only editor-replace-word --repeat 3 --speed smarter --json target/smarter.json
+```
+
+The live app records the same numbers in its timing log: `highdive timing` prints one `reply ...` line per model reply.
 
 ## What a session is
 

@@ -27,7 +27,7 @@ struct History(VecDeque<Timeline>, Trace);
 
 // Only the timing response can exceed the normal 4 KiB frame. No task text or arguments.
 const TRACE_LIMIT: usize = 1024;
-const TIMING_BYTES: u64 = 96 * 1024;
+const TIMING_BYTES: u64 = 256 * 1024;
 
 #[derive(Default, Serialize, Deserialize)]
 struct Trace {
@@ -47,7 +47,8 @@ impl Trace {
         self.mark("start", Duration::ZERO);
     }
 
-    fn mark(&mut self, label: &'static str, elapsed: Duration) {
+    fn mark(&mut self, label: impl Into<String>, elapsed: Duration) {
+        let label = label.into();
         if self.marks.len() >= TRACE_LIMIT {
             self.dropped += 1;
             self.marks.pop_front();
@@ -57,7 +58,7 @@ impl Trace {
             "task={} round={} elapsed_ms={ms} phase={label}",
             self.task, self.round
         );
-        self.marks.push_back((ms, self.round, label.into()));
+        self.marks.push_back((ms, self.round, label));
     }
 
     fn event(&mut self, event: &TaskEvent, elapsed: Duration) {
@@ -134,6 +135,7 @@ impl Trace {
                 Phase::FirstData => "first_data",
                 Phase::StreamEnd => "stream_end",
                 Phase::Model => "model",
+                Phase::Reply(reply) => return self.mark(reply.to_string(), elapsed),
             },
             TaskEvent::Call { text } => {
                 // A fixed vocabulary prevents model-controlled names or arguments entering diagnostics.
@@ -1398,15 +1400,22 @@ mod tests {
 
     #[test]
     fn timing_reply_fits_even_with_full_width_counters_and_long_labels() {
+        let most = Some(u64::MAX);
+        let longest = crate::task::Reply {
+            first_ms: most,
+            end_ms: most,
+            input: most,
+            cached: most,
+            output: most,
+            thinking: most,
+            actions: u32::MAX,
+        };
         let trace = Trace {
             task: u64::MAX,
             round: u32::MAX,
             dropped: usize::MAX,
-            marks: std::iter::repeat_n(
-                (u64::MAX, u32::MAX, "activation_unconfirmed".to_owned()),
-                TRACE_LIMIT,
-            )
-            .collect(),
+            marks: std::iter::repeat_n((u64::MAX, u32::MAX, longest.to_string()), TRACE_LIMIT)
+                .collect(),
         };
         assert!(serde_json::to_vec(&trace).unwrap().len() + 1 < TIMING_BYTES as usize);
     }

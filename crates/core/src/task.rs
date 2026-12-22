@@ -44,6 +44,44 @@ impl Ended {
 
 pub(crate) const BUSY: &str = "The agent is busy. One request is already waiting.";
 
+/// What one model reply cost: numbers only. `None` is unknown, never zero.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reply {
+    /// From sending the request to the first output.
+    pub first_ms: Option<u64>,
+    /// From sending the request to the end of the reply (Codex: to its first call or message).
+    pub end_ms: Option<u64>,
+    /// All input tokens, cached ones included.
+    pub input: Option<u64>,
+    pub cached: Option<u64>,
+    /// All output tokens, thinking included.
+    pub output: Option<u64>,
+    pub thinking: Option<u64>,
+    /// Tool calls in the reply, an `act` call counted as its steps.
+    pub actions: u32,
+}
+
+/// The line `highdive timing` shows.
+impl std::fmt::Display for Reply {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("reply")?;
+        for (name, value) in [
+            ("first_ms", self.first_ms),
+            ("end_ms", self.end_ms),
+            ("input", self.input),
+            ("cached", self.cached),
+            ("output", self.output),
+            ("thinking", self.thinking),
+        ] {
+            match value {
+                Some(n) => write!(f, " {name}={n}")?,
+                None => write!(f, " {name}=?")?,
+            }
+        }
+        write!(f, " actions={}", self.actions)
+    }
+}
+
 /// Fixed diagnostic milestones. No request, tool arguments or model text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -118,6 +156,8 @@ pub enum Phase {
     FirstData,
     StreamEnd,
     Model,
+    /// One model reply is over.
+    Reply(Reply),
 }
 
 /// One line of a running task.
