@@ -1,6 +1,6 @@
 #![cfg(target_os = "linux")]
 use highdive_desktop::{
-    adapters::{Adapter, Button, Capture, Input, InputEvent::*},
+    adapters::{Button, Capture, Input, InputEvent::*},
     x11::X11,
 };
 use x11rb::{
@@ -59,7 +59,6 @@ async fn window_events_and_pixels() {
         .check()
         .unwrap();
     let mut x = retry(X11::connect);
-    assert!(!x.capabilities().physical_input);
     for event in [
         Move { x: -1., y: 0. },
         Move { x: 0., y: 65535. },
@@ -414,16 +413,16 @@ async fn monitors_and_hotplug() {
     assert_eq!(x.layout().unwrap().generation(), 1);
     let click = x.layout().unwrap().to_model(700., 10.).unwrap();
     assert_eq!((click.x, click.y), (60., 10.));
-    assert_eq!(x.root_point(&click).unwrap(), (700., 10.));
+    assert_eq!(x.layout().unwrap().to_logical(&click).unwrap(), (700., 10.));
     // Unplug the right monitor and plug a different one in: the old click must not land.
     randr::delete_monitor(&c, root, right)
         .unwrap()
         .check()
         .unwrap();
     monitor("right", 700, 500, &[]);
-    assert!(x.root_point(&click).is_err());
+    assert!(x.layout().unwrap().to_logical(&click).is_err());
     let again = x.layout().unwrap().to_model(700., 10.).unwrap();
-    assert_eq!(x.root_point(&again).unwrap(), (700., 10.));
+    assert_eq!(x.layout().unwrap().to_logical(&again).unwrap(), (700., 10.));
     for name in ["right", "left"] {
         let atom = c
             .intern_atom(true, name.as_bytes())

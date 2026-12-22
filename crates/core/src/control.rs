@@ -23,7 +23,7 @@ use tokio::{
 };
 
 #[derive(Default)]
-struct History(VecDeque<Timeline>, Trace);
+struct History(Option<Timeline>, Trace);
 
 // Only the timing response can exceed the normal 4 KiB frame. No task text or arguments.
 const TRACE_LIMIT: usize = 1024;
@@ -200,10 +200,7 @@ impl Trace {
 
 impl History {
     fn record(&mut self, timeline: Timeline) {
-        if self.0.len() == 100 {
-            self.0.pop_front();
-        }
-        self.0.push_back(timeline);
+        self.0 = Some(timeline);
     }
 }
 
@@ -397,7 +394,7 @@ async fn handle(
             Ok(Request::Timing {}) => {
                 let history = history.lock().unwrap();
                 timing = serde_json::to_string(
-                    &serde_json::json!({"timeline": history.0.back(), "trace":history.1}),
+                    &serde_json::json!({"timeline": history.0, "trace":history.1}),
                 )? + "\n";
                 &timing
             }
@@ -1208,12 +1205,6 @@ pub enum Said {
 }
 
 /// Type a request into the running daemon, as the bar's text box does.
-#[tokio::main(flavor = "current_thread")]
-pub async fn say(text: &str) -> io::Result<Said> {
-    let path = crate::daemon::runtime_dir()?.join("control.sock");
-    say_at(&path, text).await
-}
-
 pub async fn say_at(path: &Path, text: &str) -> io::Result<Said> {
     say_from_at(path, text, InputContext::default()).await
 }
@@ -1474,15 +1465,6 @@ mod tests {
         assert_eq!(marks[1][2], "find_app");
         assert_eq!(marks[2][2], "app_no_exact_match");
         assert_eq!(marks[301][2], "runtime_failed");
-    }
-
-    #[test]
-    fn retains_only_latest_hundred() {
-        let mut history = History::default();
-        for _ in 0..101 {
-            history.record(crate::timeline::RequestTimer::new(std::time::Instant::now()).finish());
-        }
-        assert_eq!(history.0.len(), 100);
     }
 
     #[test]

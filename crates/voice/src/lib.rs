@@ -485,18 +485,11 @@ fn moonshine_model(default: &str, language: &str) -> Result<String> {
 
 pub struct Recognizer {
     engine: Box<dyn Engine>,
-    vad: Option<Box<dyn FnMut(Event) + Send>>,
     decode_cost: Option<Duration>,
     partial: Option<Partial>,
 }
 
 impl Recognizer {
-    /// Report speech onset and end for every utterance on the decoding thread, in order.
-    /// Push-to-talk ends an utterance at key release. Silence never fires.
-    pub fn on_vad(&mut self, hook: impl FnMut(Event) + Send + 'static) {
-        self.vad = Some(Box::new(hook));
-    }
-
     /// Reference English model for local benchmarks and fixtures only.
     pub fn load() -> Result<Self> {
         Self::configured(BENCHMARK_MODEL, "en")
@@ -506,9 +499,6 @@ impl Recognizer {
     /// language gives way to the nearest one that is (said once on stderr); a language with no
     /// model at all is an error that names the languages that have one.
     pub fn configured(model: &str, language: &str) -> Result<Self> {
-        if model == "whisper" {
-            return Self::with_model(model, language);
-        }
         let selected = moonshine_model(model, language)?;
         if selected.is_empty() {
             return Err(
@@ -532,21 +522,15 @@ impl Recognizer {
     fn around(engine: Box<dyn Engine>) -> Self {
         Self {
             engine,
-            vad: None,
             decode_cost: None,
             partial: None,
         }
     }
 
-    /// Load exactly `name` ("tiny", "small", "medium" or "whisper") for `language`, ignoring the
+    /// Load exactly the Moonshine size `name` for `language`, ignoring the
     /// `HIGHDIVE_MOONSHINE_EN` override. Benchmarks must not measure a different model.
     pub fn with_model(name: &str, language: &str) -> Result<Self> {
-        let engine: Box<dyn Engine> = if name == "whisper" {
-            Box::new(whisper::Whisper::load("base", language)?)
-        } else {
-            Box::new(Moonshine::load(name, language)?)
-        };
-        Ok(Self::around(engine))
+        Ok(Self::around(Box::new(Moonshine::load(name, language)?)))
     }
 
     /// Hear the text of an utterance before it ends, with the time its last voiced frame was heard.
@@ -588,9 +572,6 @@ impl Recognizer {
                 Duration::ZERO
             };
             let mut peak = Duration::ZERO;
-            if let Some(hook) = &mut self.vad {
-                hook(Event::Onset);
-            }
             let mut speech_end = first.speech_end;
             let mut incomplete = first.gap;
             let mut error = None;
@@ -656,9 +637,6 @@ impl Recognizer {
                         }
                     }
                 }
-            }
-            if let Some(hook) = &mut self.vad {
-                hook(Event::EndOfSpeech);
             }
             let start = Instant::now();
             let text = if incomplete || error.is_some() {
@@ -876,7 +854,6 @@ mod tests {
         for stage in ["begin", "feed", "update", "finish"] {
             let mut engine = Recognizer {
                 engine: Box::new(Flaky { stage, began: 0 }),
-                vad: None,
                 decode_cost: None,
                 partial: None,
             };

@@ -107,9 +107,7 @@ impl<D: Desktop> Tools<D> {
         reach: &Reach,
         sensitive: bool,
     ) -> Result<(), String> {
-        let outcome = self
-            .operate_value(reach, ElementOp::SelectText(None))
-            .await?;
+        let outcome = self.operate_value(reach, ElementOp::SelectText).await?;
         if !matches!(outcome, Outcome::Confirmed(_)) {
             return Err("nothing typed: selecting the whole content could not be confirmed. Look, select it yourself and type without replace.".into());
         }

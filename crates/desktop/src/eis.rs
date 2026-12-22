@@ -1,5 +1,5 @@
 use crate::{
-    adapters::{Adapter, Button, Capabilities, Input, InputEvent},
+    adapters::{Button, Input, InputEvent},
     keymap::{Active, Keymap, Step},
     keys::Injected,
     text::type_text,
@@ -153,23 +153,6 @@ fn keymap_text(device: &Device) -> io::Result<Vec<u8>> {
         text.pop();
     }
     Ok(text)
-}
-
-impl Adapter for EisInput {
-    fn capabilities(&self) -> Capabilities {
-        if self.devices.has_changed().is_err() {
-            return Capabilities::default();
-        }
-        let list = self.devices.borrow();
-        let has = |cap| list.iter().any(|d| d.has_capability(cap));
-        Capabilities {
-            pointer: has(Cap::PointerAbsolute),
-            buttons: has(Cap::Button),
-            scroll: has(Cap::Scroll),
-            keyboard: has(Cap::Keyboard),
-            ..Default::default()
-        }
-    }
 }
 
 /// The evdev code of Escape, the key of the double Escape stop.

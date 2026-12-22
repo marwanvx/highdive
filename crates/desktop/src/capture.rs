@@ -3,7 +3,7 @@ pub mod filter;
 mod params;
 mod pixels;
 
-use crate::adapters::{Adapter, Capabilities, Capture};
+use crate::adapters::Capture;
 use crate::portal::PortalSession;
 use pipewire::{
     self as pw,
@@ -167,18 +167,6 @@ impl ScreenStream {
 
 fn fresh(pts: Duration, now: Duration) -> bool {
     now.checked_sub(pts).is_some_and(|age| age < max_age())
-}
-
-impl Adapter for ScreenStream {
-    fn capabilities(&self) -> Capabilities {
-        Capabilities {
-            capture: self.frames.has_changed().is_ok()
-                && self.frames.borrow().as_ref().is_some_and(|frame| {
-                    pixels::now().is_ok_and(|now| fresh(frame.timestamp, now))
-                }),
-            ..Default::default()
-        }
-    }
 }
 
 impl Capture for ScreenStream {
@@ -423,7 +411,6 @@ mod tests {
                 );
                 tx.send_replace(Some(red()));
                 drop(tx);
-                assert!(!stream.capabilities().capture);
                 assert_eq!(
                     stream.capture().await.err().unwrap().kind(),
                     io::ErrorKind::BrokenPipe

@@ -3,7 +3,7 @@
 ## 1. Audio and VAD
 
 - [ ] 1.1 Verify hands-free and push-to-talk with playback/background speech; inject a drop, xrun, overflow and microphone switch during negation and verify a retry, zero dispatched actions and recovery. Partially covered: `crates/voice/src/injection.rs` exercises a synthetic gap, queue overflow, recovery and the held-key gate; `mic.rs` classifies device errors. No end-to-end acoustic or device-change run with a lost negation is recorded. Hands-free has no echo cancellation.
-- [x] 1.2 Expose onset/end via `Recognizer::on_vad`. In `crates/voice/src/injection.rs`, `recorded_speech_is_bracketed_by_onset_and_end` uses WAV fixtures and `a_minute_of_silence_makes_no_request` covers digital silence and quiet noise. Neither establishes rejection of loud background audio.
+- [x] 1.2 Detect onset/end. In `crates/voice/src/injection.rs`, `each_recorded_clip_ends_as_one_utterance` uses WAV fixtures and `a_minute_of_silence_makes_no_request` covers digital silence and quiet noise. Neither establishes rejection of loud background audio.
 
 ## 2. Speech-to-text
 

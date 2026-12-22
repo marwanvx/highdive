@@ -418,7 +418,7 @@ fn shared_spend_for_session(shared: &mut Option<Spend>) -> io::Result<Spend> {
     Ok(spend)
 }
 
-/// For `highdive_core::run`: requests run on the configured provider and the live desktop.
+/// For `highdive_core::run_with_bar`: requests run on the configured provider and the live desktop.
 pub fn live() -> impl FnOnce(highdive_core::task::Jobs) + Send {
     let mut shared_spend = None;
     let work = worker_with_startup_sharing(move |link, startup| {

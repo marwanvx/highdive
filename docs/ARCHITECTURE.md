@@ -404,9 +404,8 @@ rules still apply. In push-to-talk, reaching the cap before release cancels
 the utterance and prompts the user to release and press again. The rest of
 that hold and its release are ignored; the next press starts a fresh hold.
 
-`Recognizer::on_vad` reports each utterance's onset and end (key release in
-push-to-talk) from the decoding thread. Silence, including a minute of it, produces
-no event and no request; the repo ships six English speech fixtures plus synthetic gate/noise tests.
+An utterance starts at speech onset and ends after a pause (key release in
+push-to-talk). Silence, including a minute of it, starts none and sends no request; the repo ships six English speech fixtures plus synthetic gate/noise tests.
 Loud sustained noise can still open the gate — Earshot has no noise guarantee —
 but it is bounded by the cap and filtered by the confidence rules before any
 action.
@@ -485,7 +484,7 @@ the preceding recorded stage. Unused stages are omitted. Control requests
 do not count as voice requests. Same-user producers can send
 `{"command":"record","timeline":[["end_of_speech",0],["transcript_final",2500000]]}`.
 The daemon accepts ordered stage names and monotonic nanosecond offsets only,
-retains the latest 100 in memory and returns a null timeline before the first.
+keeps the latest one in memory and returns a null timeline before the first.
 
 ## Replay benchmark
 

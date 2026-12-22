@@ -187,24 +187,6 @@ async fn number(at: &At<'_>, wanted: f64, progress: &mut Progress) -> io::Result
     }))
 }
 
-/// Where character `n` is in the toolkit's offsets: it counts characters, or UTF-16 units.
-fn offset(text: &str, count: i32, n: u32) -> io::Result<i32> {
-    let n = n as usize;
-    if n > text.chars().count() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "past the end of the text",
-        ));
-    }
-    let utf16 = usize::try_from(count).is_ok_and(|c| c != text.chars().count());
-    let units = if utf16 {
-        text.chars().take(n).map(char::len_utf16).sum()
-    } else {
-        n
-    };
-    i32::try_from(units).map_err(io::Error::other)
-}
-
 async fn has_selection(at: &At<'_>, wanted: (i32, i32)) -> Look {
     let found: zbus::Result<bool> = async {
         let n: i32 = call!(at.bus, at.app, at.path, "Text", "GetNSelections", &());
@@ -218,22 +200,11 @@ async fn has_selection(at: &At<'_>, wanted: (i32, i32)) -> Look {
     Ok((found.map_err(io::Error::other)?, None))
 }
 
-async fn select_text(
-    at: &At<'_>,
-    range: Option<(u32, u32)>,
-    progress: &mut Progress,
-) -> io::Result<bool> {
-    let text = text_of(at).await?;
+async fn select_text(at: &At<'_>, progress: &mut Progress) -> io::Result<bool> {
     let count = text_property(at.bus, at.app, at.path, "CharacterCount")
         .await
         .map_err(io::Error::other)?;
-    let (start, end) = match range {
-        None => (0, count),
-        Some((start, end)) if start < end => {
-            (offset(&text, count, start)?, offset(&text, count, end)?)
-        }
-        Some(_) => return Err(io::ErrorKind::InvalidInput.into()),
-    };
+    let (start, end) = (0, count);
     // Nothing to select in an empty text.
     if start == end {
         return Ok(true);
@@ -603,9 +574,7 @@ impl Values {
             match op {
                 ElementOp::Replace(text) if how.replace => replace(&at, &text.text, p).await,
                 ElementOp::Number(value) if how.number => number(&at, *value, p).await,
-                ElementOp::SelectText(range) if how.select_text => {
-                    select_text(&at, *range, p).await
-                }
+                ElementOp::SelectText if how.select_text => select_text(&at, p).await,
                 ElementOp::Select
                     if exposed.reachable
                         && !exposed.web

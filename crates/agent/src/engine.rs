@@ -2,7 +2,7 @@
 //! registry, so tools it brings along itself (shell, MCP, file-write) never reach execution.
 use crate::image::Image;
 use crate::spend::{Billing, Spend, Tokens};
-use crate::tools::{Call, Reject, ToolSpec, catalogue, parse};
+use crate::tools::ToolSpec;
 use highdive_core::task::Reply;
 use std::io;
 use tokio::sync::mpsc::Sender;
@@ -139,24 +139,3 @@ pub trait Engine: Send {
         }
     }
 }
-
-#[derive(Debug, PartialEq)]
-pub struct Parsed {
-    pub id: String,
-    pub call: Result<Call, Reject>,
-}
-
-/// Run one round and validate every call. A rejected call is returned, never executed.
-pub async fn turn(engine: &mut impl Engine, input: Input) -> io::Result<Vec<Parsed>> {
-    let calls = engine.turn(catalogue(), input).await?;
-    Ok(calls
-        .into_iter()
-        .map(|c| Parsed {
-            call: parse(&c.name, &c.args),
-            id: c.id,
-        })
-        .collect())
-}
-
-#[cfg(test)]
-mod tests;

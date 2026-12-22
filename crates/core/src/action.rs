@@ -57,8 +57,8 @@ pub enum ElementOp {
     Replace(Text),
     /// The value of a slider or spin button.
     Number(f64),
-    /// Select these characters of a text, or all of it.
-    SelectText(Option<(u32, u32)>),
+    /// Select all of a text.
+    SelectText,
     /// Make a list item, tab or tree item the selected one.
     Select,
     /// Select the item with this name in a combo box, without opening it.
@@ -73,7 +73,7 @@ impl std::fmt::Debug for ElementOp {
         match self {
             Self::Replace(t) => write!(f, "Replace({t:?})"),
             Self::Number(_) => f.write_str("Number"),
-            Self::SelectText(range) => write!(f, "SelectText({range:?})"),
+            Self::SelectText => f.write_str("SelectText"),
             Self::Select => f.write_str("Select"),
             Self::Choose(t) => write!(f, "Choose({t:?})"),
             Self::Reveal => f.write_str("Reveal"),

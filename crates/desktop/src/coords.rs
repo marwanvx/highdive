@@ -1,8 +1,7 @@
 //! Per-stream logical <-> pixel transform. Pure math: round only at dispatch.
 //!
 //! Chain (inverse in reverse): subtract the monitor's signed logical origin, scale each axis by
-//! display pixels / logical size, rotate into the stream buffer, subtract the crop offset and
-//! resize for the model. A point on no stream, outside the crop, on overlapping streams or from an
+//! display pixels / logical size, rotate into the stream buffer, resize for the model. A point on no stream, on overlapping streams or from an
 //! older layout is refused rather than guessed.
 use std::io;
 
@@ -43,7 +42,7 @@ pub enum Rotation {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CoordError {
-    /// Not on any stream, or outside the crop.
+    /// Not on any stream.
     Outside,
     /// More than one stream claims the point.
     Ambiguous,
@@ -65,44 +64,25 @@ pub struct Stream {
     pub rotation: Rotation,
     /// Negotiated buffer size in pixels.
     pub buffer: (u32, u32),
-    /// Region of the buffer the model sees, in buffer pixels.
-    pub crop: Rect,
-    /// Size of the image the model sees after resizing the crop.
+    /// Size of the image the model sees after resizing the buffer.
     pub model: (u32, u32),
-    /// Top-left of the displayed image in X11 root pixels.
-    pub root_origin: (f64, f64),
 }
 
 impl Stream {
-    /// Whole-buffer view with no rotation, crop or resize.
+    /// View with no rotation or resize.
     pub fn new(logical: Rect, buffer: (u32, u32)) -> Result<Self, CoordError> {
         Self {
             logical,
             rotation: Rotation::None,
             buffer,
-            crop: Rect::new(0., 0., f64::from(buffer.0), f64::from(buffer.1)),
             model: buffer,
-            root_origin: (logical.x, logical.y),
         }
         .validated()
     }
 
     pub fn validated(self) -> Result<Self, CoordError> {
         let (bw, bh) = (f64::from(self.buffer.0), f64::from(self.buffer.1));
-        let c = self.crop;
-        if self.logical.valid()
-            && c.valid()
-            && bw > 0.
-            && bh > 0.
-            && c.x >= 0.
-            && c.y >= 0.
-            && c.x + c.w <= bw
-            && c.y + c.h <= bh
-            && self.model.0 > 0
-            && self.model.1 > 0
-            && self.root_origin.0.is_finite()
-            && self.root_origin.1.is_finite()
-        {
+        if self.logical.valid() && bw > 0. && bh > 0. && self.model.0 > 0 && self.model.1 > 0 {
             Ok(self)
         } else {
             Err(CoordError::Degenerate)
@@ -128,11 +108,6 @@ impl Stream {
         Ok(((x - l.x) * dw / l.w, (y - l.y) * dh / l.h))
     }
 
-    pub fn to_root(self, x: f64, y: f64) -> Result<(f64, f64), CoordError> {
-        let (dx, dy) = self.to_display(x, y)?;
-        Ok((dx + self.root_origin.0, dy + self.root_origin.1))
-    }
-
     pub fn to_model(self, x: f64, y: f64) -> Result<(f64, f64), CoordError> {
         let (dx, dy) = self.to_display(x, y)?;
         let (dw, dh) = self.display();
@@ -142,24 +117,25 @@ impl Stream {
             Rotation::Cw180 => (dw - dx, dh - dy),
             Rotation::Cw270 => (dy, dw - dx),
         };
-        let c = self.crop;
-        if !c.contains(bx, by) {
+        // A rotation puts one logical edge just past the buffer.
+        let (bw, bh) = (f64::from(self.buffer.0), f64::from(self.buffer.1));
+        if !Rect::new(0., 0., bw, bh).contains(bx, by) {
             return Err(CoordError::Outside);
         }
         Ok((
-            (bx - c.x) * f64::from(self.model.0) / c.w,
-            (by - c.y) * f64::from(self.model.1) / c.h,
+            bx * f64::from(self.model.0) / bw,
+            by * f64::from(self.model.1) / bh,
         ))
     }
 
     pub fn to_logical(self, mx: f64, my: f64) -> Result<(f64, f64), CoordError> {
-        let (m, c) = (self.model, self.crop);
+        let m = self.model;
         if !(0. ..f64::from(m.0)).contains(&mx) || !(0. ..f64::from(m.1)).contains(&my) {
             return Err(CoordError::Outside);
         }
         let (bx, by) = (
-            mx * c.w / f64::from(m.0) + c.x,
-            my * c.h / f64::from(m.1) + c.y,
+            mx * f64::from(self.buffer.0) / f64::from(m.0),
+            my * f64::from(self.buffer.1) / f64::from(m.1),
         );
         let (dw, dh) = self.display();
         let (dx, dy) = match self.rotation {
@@ -217,7 +193,7 @@ impl Layout {
         self.generation
     }
 
-    /// Hotplug, rotation, scale, crop or focus change. Invalidates every outstanding point.
+    /// Hotplug, rotation, scale or focus change. Invalidates every outstanding point.
     pub fn replace(&mut self, streams: Vec<Stream>) {
         if streams != self.streams {
             self.streams = streams;
@@ -282,13 +258,6 @@ impl Layout {
         }
         Stream::new(Rect::new(left, top, w, h), (w as u32, h as u32))
     }
-
-    /// X11 root pixels, rounded by the dispatcher.
-    pub fn to_root(&self, p: &ModelPoint) -> Result<(f64, f64), CoordError> {
-        let s = self.stream(p)?;
-        let (x, y) = s.to_logical(p.x, p.y)?;
-        s.to_root(x, y)
-    }
 }
 
 #[cfg(test)]
@@ -352,28 +321,17 @@ mod tests {
                 Rotation::Cw270,
             ),
         ];
-        // Crop with a model resize (1920x1080 buffer, crop 600x400 shown as 900x600).
-        let mut cropped = stream(
+        // A model image smaller than the buffer.
+        let mut resized = stream(
             Rect::new(-1920., 0., 1920., 1080.),
             (1920, 1080),
             Rotation::None,
         );
-        cropped.crop = Rect::new(100., 50., 600., 400.);
-        cropped.model = (900, 600);
-        cases.push(cropped);
-        // XWayland: root pixels sit at a pixel origin unrelated to the logical origin.
-        let mut xwl = stream(
-            Rect::new(1280., 0., 1280., 720.),
-            (1920, 1080),
-            Rotation::None,
-        );
-        xwl.root_origin = (1920., 0.);
-        cases.push(xwl);
+        resized.model = (900, 600);
+        cases.push(resized);
         for s in &cases {
             assert!(worst_round_trip(s) <= 3., "{s:?}");
         }
-        assert_eq!(xwl.to_root(1280., 0.).unwrap(), (1920., 0.));
-        assert_eq!(xwl.to_root(1920., 360.).unwrap(), (2880., 540.));
     }
 
     #[test]
@@ -386,14 +344,13 @@ mod tests {
 
     #[test]
     fn refuses_what_it_cannot_map() {
-        let mut s = stream(Rect::new(0., 0., 100., 100.), (100, 100), Rotation::None);
-        s.crop = Rect::new(10., 10., 50., 50.);
-        assert_eq!(s.to_model(5., 5.), Err(CoordError::Outside));
+        let s = stream(Rect::new(0., 0., 100., 100.), (100, 100), Rotation::None);
+        assert_eq!(s.to_model(-5., 5.), Err(CoordError::Outside));
         assert_eq!(s.to_model(100., 5.), Err(CoordError::Outside));
         assert_eq!(s.to_logical(-1., 0.), Err(CoordError::Outside));
         assert_eq!(s.to_model(f64::NAN, 5.), Err(CoordError::Outside));
         let mut bad = s;
-        bad.crop = Rect::new(60., 0., 50., 50.);
+        bad.model = (0, 100);
         assert_eq!(bad.validated(), Err(CoordError::Degenerate));
         assert_eq!(
             Stream::new(Rect::new(0., 0., 0., 10.), (10, 10)),
@@ -416,14 +373,13 @@ mod tests {
         assert_eq!(layout.to_logical(&click).unwrap(), (150., 20.));
         layout.replace(vec![a, b]);
         assert_eq!(
-            layout.to_root(&click).unwrap(),
+            layout.to_logical(&click).unwrap(),
             (150., 20.),
             "unchanged layout keeps clicks valid"
         );
         // The second monitor is unplugged and the first replaced at the same index.
         layout.replace(vec![b]);
         assert_eq!(layout.to_logical(&click), Err(CoordError::Stale));
-        assert_eq!(layout.to_root(&click), Err(CoordError::Stale));
         layout.replace(vec![a, b]);
         assert_eq!(
             layout.to_logical(&click),
@@ -439,7 +395,7 @@ mod tests {
     }
 
     #[test]
-    fn a_window_gets_the_monitors_it_touches_and_points_land_in_root_pixels() {
+    fn a_window_gets_the_monitors_it_touches_and_points_land_in_screen_pixels() {
         let layout = dual();
         let right = layout
             .root_region(Rect::new(2000., 300., 400., 300.))
@@ -475,7 +431,7 @@ mod tests {
             Rotation::Cw270,
         ] {
             let portrait = Rect::new(1920., 0., 1080., 1920.);
-            // The window's pixels as the filter crops them: buffer size follows the rotation.
+            // The window's pixels as the filter cuts them: buffer size follows the rotation.
             let window = Rect::new(2000., 100., 400., 300.);
             let buffer = match rotation {
                 Rotation::Cw90 | Rotation::Cw270 => (300, 400),

@@ -378,7 +378,7 @@ impl Desktop for Fake {
             let mut field = self.shared.field.lock().unwrap();
             match (&op, field.as_mut()) {
                 (ElementOp::Replace(t), Some(field)) => field.clone_from(&t.text),
-                (ElementOp::SelectText(None), Some(field)) => {
+                (ElementOp::SelectText, Some(field)) => {
                     *self.shared.field_selection.lock().unwrap() = Some(0..field.len());
                 }
                 _ => {}

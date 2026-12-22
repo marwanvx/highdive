@@ -222,12 +222,10 @@ async fn exercise(
         assert_eq!(app.seen("Name").await.as_deref(), Some(MIXED));
     }
     got.push(k);
-    for (what, range) in [("select all text", None), ("select range", Some((1, 3)))] {
-        got.push(
-            app.set(what, field.clone(), ElementOp::SelectText(range))
-                .await,
-        );
-    }
+    got.push(
+        app.set("select all text", field.clone(), ElementOp::SelectText)
+            .await,
+    );
     let locked = app.element("textbox", "Readonly", 0);
     let k = app
         .set("replace read-only", locked, ElementOp::Replace(text("x")))
@@ -316,7 +314,7 @@ async fn gtk3() {
     let got = exercise(&mut app, ("", "Row 1"), ("button", "item 45")).await;
     insert(&mut app).await;
     let yes = "confirmed";
-    assert_eq!(got, [yes, yes, yes, yes, yes, yes, yes, yes, yes]);
+    assert_eq!(got, [yes, yes, yes, yes, yes, yes, yes, yes]);
 }
 
 #[tokio::test]
@@ -327,7 +325,7 @@ async fn gtk4() {
     insert(&mut app).await;
     let [yes, no] = ["confirmed", "not sent"];
     // No combo box selection, and neither ScrollTo nor a focus that scrolls.
-    assert_eq!(got, [yes, yes, yes, yes, yes, no, yes, yes, no]);
+    assert_eq!(got, [yes, yes, yes, yes, no, yes, yes, no]);
 }
 
 #[tokio::test]
@@ -354,7 +352,7 @@ async fn qt() {
     insert(&mut app).await;
     let [yes, no] = ["confirmed", "not sent"];
     // As GTK4: the combo box popup has its own selection, which does not change the box.
-    assert_eq!(got, [yes, yes, yes, yes, yes, no, yes, yes, no]);
+    assert_eq!(got, [yes, yes, yes, yes, no, yes, yes, no]);
 }
 
 #[tokio::test]
@@ -388,7 +386,7 @@ async fn chrome() {
     let [yes, no] = ["confirmed", "not sent"];
     // No EditableText (select all and type instead), no selecting through a closed combo box, and
     // tabs and list items go to the pointer: selecting one reaches it under a cover.
-    assert_eq!(got, [no, yes, yes, yes, yes, no, no, no, yes]);
+    assert_eq!(got, [no, yes, yes, yes, no, no, no, yes]);
 }
 
 /// A person could not operate what is under a dialog, popover, overlay or disabled parent, so

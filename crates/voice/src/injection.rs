@@ -33,7 +33,6 @@ fn fake() -> (Recognizer, Arc<AtomicUsize>) {
     let finished = Arc::new(AtomicUsize::new(0));
     let engine = Recognizer {
         engine: Box::new(Fake(finished.clone())),
-        vad: None,
         decode_cost: None,
         partial: None,
     };
@@ -370,19 +369,11 @@ const CLIPS: [&[u8]; 6] = [
     include_bytes!("../tests/fixtures/en5.wav"),
 ];
 
-fn with_vad(engine: &mut Recognizer) -> Arc<std::sync::Mutex<Vec<Event>>> {
-    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
-    let sink = seen.clone();
-    engine.on_vad(move |event| sink.lock().unwrap().push(event));
-    seen
-}
-
 #[test]
-fn recorded_speech_is_bracketed_by_onset_and_end() {
+fn each_recorded_clip_ends_as_one_utterance() {
     for (i, wav) in CLIPS.iter().enumerate() {
         for push_to_talk in [false, true] {
             let (mut engine, _) = fake();
-            let seen = with_vad(&mut engine);
             let mut inputs: Vec<_> = wav_frames(*wav).unwrap().map(Result::unwrap).collect();
             if push_to_talk {
                 inputs.insert(0, Input::Key(true));
@@ -392,11 +383,6 @@ fn recorded_speech_is_bracketed_by_onset_and_end() {
             }
             let out = finals(&mut engine, inputs, push_to_talk);
             assert_eq!(out.len(), 1, "clip {i} push_to_talk={push_to_talk}");
-            assert_eq!(
-                *seen.lock().unwrap(),
-                [Event::Onset, Event::EndOfSpeech],
-                "clip {i} push_to_talk={push_to_talk}"
-            );
         }
     }
 }
@@ -420,10 +406,7 @@ fn a_minute_of_silence_makes_no_request() {
                 inputs.push(Input::Key(false));
             }
             let (mut engine, finished) = fake();
-            let seen = with_vad(&mut engine);
             assert!(finals(&mut engine, inputs, push_to_talk).is_empty());
-            // No onset means no packet ever reached the decoder.
-            assert!(seen.lock().unwrap().is_empty());
             assert_eq!(finished.load(Ordering::SeqCst), 0);
         }
     }

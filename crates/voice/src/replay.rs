@@ -213,7 +213,12 @@ fn loaded_finals() {
                 eprintln!("missing {model}");
                 continue;
             }
-            let mut engine = Recognizer::with_model(model, "en").unwrap();
+            let mut engine = if model == "whisper" {
+                Recognizer::whisper("base", "en")
+            } else {
+                Recognizer::with_model(model, "en")
+            }
+            .unwrap();
             tested += 1;
             for _ in 0..2 {
                 let mut count = 0;
@@ -274,7 +279,6 @@ fn overdue_audio_reaches_one_final_without_partial_work() {
     }
     let mut engine = Recognizer {
         engine: Box::new(Mock(0)),
-        vad: None,
         decode_cost: Some(std::time::Duration::ZERO),
         partial: None,
     };
@@ -324,7 +328,6 @@ fn partial_text_reaches_the_listener_before_the_final() {
     let log = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let mut engine = Recognizer {
         engine: Box::new(Mock),
-        vad: None,
         decode_cost: None,
         partial: None,
     };

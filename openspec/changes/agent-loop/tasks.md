@@ -4,7 +4,7 @@ A checked row is evidence for the test named, not a claim about every provider o
 
 ## 1. Engines and sharing
 
-- [x] 1.1 Define turn-based engines and fixed tool schemas. `tools/tests.rs` validates a call per catalogue entry; `engine/tests.rs` rejects inherited, unknown and command calls.
+- [x] 1.1 Define turn-based engines and fixed tool schemas. `tools/tests.rs` validates a call per catalogue entry; `stream/tests.rs` rejects inherited, unknown and command calls.
 - [x] 1.2 Connect to the signed-in Codex app-server only when it is the chosen provider; disable inherited tools and reuse the restricted thread. `crates/core/src/engine/host/tests.rs` checks the registration and transcript; the fixed catalogue exposes no shell, MCP, web or file-write tools.
 - [x] 1.2b Run one consented **live Codex, fake desktop** image task. [PR #40](https://github.com/marwanvx/highdive/pull/40) records a denied Send and a terminal `done`; this did not operate a real user's desktop.
 - [ ] 1.2a Obtain a Highdive client ID and implement standalone Sign in with ChatGPT/Responses. The Codex adapter isn't this route. Verify per-host identity, separate credentials, denied consent and revocation.
