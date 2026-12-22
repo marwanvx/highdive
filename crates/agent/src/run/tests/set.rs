@@ -275,3 +275,45 @@ fn a_stale_element_is_not_operated_alone_or_in_a_group() {
     assert!(!r.ok && r.text.contains("set_value skipped"), "{}", r.text);
     assert!(sets(&s).is_empty());
 }
+
+#[tokio::test(start_paused = true)]
+async fn only_a_step_that_may_use_the_keyboard_or_pointer_waits_for_a_late_dialog() {
+    let screen = |v| Image {
+        width: 1280,
+        height: 720,
+        bgr: vec![v; 1280 * 720 * 3],
+    };
+    let set = r#"{"tool":"set_value","element":"1","number":3}"#;
+    let replace = r#"{"tool":"type_text","element":"1","text":"new","replace":true}"#;
+    for (second, sent_directly) in [(set, true), (replace, false)] {
+        let (mut t, s) = tools(false);
+        *s.operable.lock().unwrap() = Operability {
+            number: true,
+            ..replaceable()
+        };
+        offer(&s, vec![reachable("textbox", "Name", 100)]);
+        assert!(run_async(&mut t, "elements", "{}").await.ok);
+        *s.fixture.lock().unwrap() = Some(screen(30));
+        t.frame().await.unwrap();
+        // The replace is refused by the element, so it would have to type instead.
+        if !sent_directly {
+            s.outcomes.lock().unwrap().extend([
+                Outcome::Confirmed(None),
+                Outcome::NotSent(io::ErrorKind::Unsupported.into()),
+            ]);
+        }
+        let app = s.clone();
+        tokio::spawn(async move {
+            while app.sets.lock().unwrap().is_empty() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            tokio::time::sleep(Duration::from_millis(350)).await;
+            *app.fixture.lock().unwrap() = Some(screen(200));
+        });
+        let steps: Vec<serde_json::Map<String, serde_json::Value>> =
+            serde_json::from_str(&format!("[{set},{second}]")).unwrap();
+        let r = t.group("1", &steps).await;
+        assert_eq!(r.ok, sent_directly, "{}", r.text);
+        assert!(sent(&s).is_empty() && operated(&s).is_empty(), "{}", r.text);
+    }
+}

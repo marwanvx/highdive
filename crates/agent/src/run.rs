@@ -53,7 +53,7 @@ const DEFAULT_WAIT: Duration = Duration::from_millis(1500);
 const MAX_WAIT: Duration = Duration::from_secs(3);
 const LAUNCH_FOCUS: Duration = Duration::from_secs(3);
 /// How long a launched window gets to draw its first picture.
-const PAINT: Duration = Duration::from_secs(2);
+const PAINT: Duration = Duration::from_secs(3);
 /// How long a screenshot waits for a change before answering that there is none.
 const UNCHANGED_WAIT: Duration = Duration::from_secs(1);
 /// How long after an input a window can still be catching up: its accessibility tree, or a
@@ -357,6 +357,8 @@ pub struct Tools<D> {
     behind: Vec<u64>,
     /// When the agent last sent input; only a window that takes focus soon after is adopted.
     input_at: Option<VerificationTime>,
+    /// The view a group's replace must still show if it has to type after all.
+    late: Option<Image>,
     /// Ids the model may use; a changed map invalidates them until it is shown again.
     elements: Elements,
     /// Opaque handles returned by the latest window inventory in this request.
@@ -421,6 +423,7 @@ impl<D: Desktop> Tools<D> {
             frame_required: false,
             behind: Vec::new(),
             input_at: None,
+            late: None,
             shown_window: None,
             handoff: None,
             elements: Elements::default(),
@@ -1659,17 +1662,24 @@ impl<D: Desktop> Tools<D> {
     /// something and holds still, so the launch result carries a view the model can act on.
     async fn await_paint(&mut self) {
         let deadline = VerificationTime::now() + PAINT;
-        let mut last: Option<Image> = None;
+        let mut last: Option<(Image, VerificationTime)> = None;
         while self.supervisor.state() == State::Running {
             let Some(Some(now)) = sample_before(deadline, self.baseline()).await else {
                 return;
             };
-            if !now.has_tight_rows()
-                || !now.is_blank() && last.as_ref().is_some_and(|l| !l.changed(&now, &[]))
-            {
+            if !now.has_tight_rows() {
                 return;
             }
-            last = Some(now);
+            // Still means not one pixel moved for a while: a window that says it is loading can
+            // hold still for a moment before its content arrives.
+            match &last {
+                Some((image, since)) if image.bgr == now.bgr => {
+                    if !now.is_blank() && since.elapsed() >= LATE {
+                        return;
+                    }
+                }
+                _ => last = Some((now, VerificationTime::now())),
+            }
             sleep_until((VerificationTime::now() + POLL).min(deadline)).await;
         }
     }

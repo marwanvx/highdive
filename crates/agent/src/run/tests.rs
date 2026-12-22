@@ -3463,3 +3463,19 @@ async fn a_field_reported_late_is_in_the_approval_and_does_not_refuse_it() {
     let r = run_async(&mut t, "press_keys", r#"{"keys":["Return"]}"#).await;
     assert!(r.ok, "{}", r.text);
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_window_that_holds_still_while_loading_is_waited_for() {
+    let (mut t, s) = tools(true);
+    *s.fixture.lock().unwrap() = Some(flat(Some((100, 100))));
+    t.frame().await.unwrap();
+    let app = s.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        *app.fixture.lock().unwrap() = Some(flat(Some((700, 300))));
+    });
+    let started = VerificationTime::now();
+    t.await_paint().await;
+    assert!(started.elapsed() >= Duration::from_millis(900));
+    assert!(started.elapsed() < Duration::from_millis(1200));
+}
