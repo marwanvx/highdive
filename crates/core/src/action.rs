@@ -150,6 +150,25 @@ pub enum Control {
     Previous,
 }
 
+/// What the `script` tool is about to do with files, in one call. Paths are resolved (symlinks and
+/// `..`), so an approval covers exactly these.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Files {
+    /// "read", "create", "move" and the like, for the prompt.
+    pub verb: &'static str,
+    /// Every item of the call, those that made it risky first.
+    pub paths: Vec<String>,
+    pub writes: bool,
+    /// How many existing files are overwritten or moved to the trash.
+    pub destroys: usize,
+    /// A name starting with a dot: keys, tokens and autostart files live there.
+    pub hidden: bool,
+    /// Writes something that can run code: the rule for programs.
+    pub program: bool,
+    /// Highdive's own settings or state: a script could change its own approvals.
+    pub protected: bool,
+}
+
 /// What the agent shows on the overlay: no input is sent and taking it down undoes it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Display {
@@ -174,6 +193,7 @@ pub enum Effect {
     Open(Open),
     Control(Control),
     Display(Display),
+    Files(Files),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -200,6 +220,9 @@ impl Action {
             Effect::Input(event) => risk::input_risk(event, context),
             Effect::Open(open) if open.asks() => Risk::Irreversible,
             Effect::Open(_) => Risk::Reversible,
+            Effect::Files(f) if f.writes && f.protected => Risk::Forbidden,
+            Effect::Files(f) if f.destroys > 0 || f.hidden || f.program => Risk::Irreversible,
+            Effect::Files(_) => Risk::Reversible,
             Effect::Control(_) | Effect::Display(_) => Risk::Reversible,
         }
     }
@@ -318,6 +341,7 @@ impl Executor {
             (Effect::Open(a), Effect::Open(b)) => a == b,
             (Effect::Control(a), Effect::Control(b)) => a == b,
             (Effect::Display(a), Effect::Display(b)) => a == b,
+            (Effect::Files(a), Effect::Files(b)) => a == b,
             _ => false,
         }
     }
@@ -346,7 +370,10 @@ impl Executor {
         if self.teach_me
             && !matches!(
                 action.effect,
-                Effect::Observe | Effect::ClipboardRead | Effect::Display(_)
+                Effect::Observe
+                    | Effect::ClipboardRead
+                    | Effect::Display(_)
+                    | Effect::Files(Files { writes: false, .. })
             )
         {
             return Err(Blocked::Deny);

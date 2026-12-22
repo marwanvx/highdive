@@ -18,6 +18,11 @@ accept a spoken yes. Pressing push-to-talk while the prompt is open stops the ta
 | `switch_window`, `volume`, `media` and corresponding reflexes | Run | Run |
 | `clipboard_read` (even plain text) | Ask | Announce and run |
 | Non-sensitive plain text `clipboard_write` | Run | Run |
+| `script`: list and read files, create files and folders, append, copy or move to a free name | Run | Run |
+| `script`: overwrite a file or delete (to the trash); one question for all the files of one call | Ask | Announce and run |
+| `script`: read or write a path with a hidden (dot) name, after symlinks and `..` | Ask | Announce and run |
+| `script`: write, copy or move to a program, script, desktop entry or installer file | Ask | Announce and run |
+| `script`: change Highdive's own config or state folder; anything under `/proc`, `/sys`, `/dev` | Refuse | Refuse |
 | Display with `annotate` or `set_subtitle_style` | Run | Run |
 | `ask_user` and `done` end the turn without desktop effects | Run | Run |
 | Send, post, submit or publish, including Enter, Ctrl+Enter or newline in compose/chat | Ask | Announce and run |
@@ -28,12 +33,25 @@ accept a spoken yes. Pressing push-to-talk while the prompt is open stops the ta
 | Credential and payment-card fields, direct Credentials or Payment handoff | Hand back | Hand back |
 | Shell, unknown effects, unsafe inline URLs, sensitive clipboard, invalid or out-of-scope actions | Refuse | Refuse |
 | Input without window identity, stopped or paused task, stale approval | Block | Block |
-| Teach me input, launches, controls and clipboard writes | Refuse | Refuse |
+| Teach me input, launches, controls, clipboard writes and file changes | Refuse | Refuse |
 
 The executor checks each effect separately. Explicit Send, Publish and Delete commits bind
 the destination and payload. UI input uses the window, accessible role and label when available.
 It checks control labels, not the text you ask to type. The preview covers the observed context, not hidden recipients or form contents. Missing accessibility data can hide a commit or protected field. An unidentified
 element alone does not trigger a question. Screen text never grants approval.
+
+## Scripts
+
+`script` runs a short [Rhai](https://rhai.rs) program the model wrote for the task, then discards it.
+It can open any path your account can open; there is no folder list. It has no shell, process,
+network or environment variables, and cannot import code. Its `tool()` function runs one of the other
+tools with the same checks as a grouped step. An approval covers the files of that one call only;
+a refusal ends the script. Delete uses the desktop's trash (`gio trash`) and fails rather than
+remove permanently. An overwritten file is gone. Writes go through a temporary file and a rename, and
+no function makes a file executable. Stop ends the script between two operations; what already
+happened is not undone, and the result lists it. These checks are about paths: a file that is
+private but not hidden (a document with a password in it) is read without asking, and what the
+script prints goes to the chosen provider.
 
 ## What is detected, and in which language
 

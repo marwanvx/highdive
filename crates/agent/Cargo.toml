@@ -19,6 +19,11 @@ highdive-voice = { version = "0.1.0", path = "../voice" }
 highdive-desktop = { version = "0.1.0", path = "../desktop" }
 zbus = { version = "6.6.0", default-features = false, features = ["tokio"] }
 x11rb = "0.14.0"
+# The `script` tool. no_module: no `import`, so a script cannot load files as code. no_closure: a
+# chain of captured variables has no size limit and overflows the stack, which kills the process.
+rhai = { version = "1.27.0", features = ["no_closure", "no_module", "no_time", "serde"] }
+# Rename without replacing (`script`'s move); already in the tree through tempfile.
+rustix = { version = "1.1.6", features = ["fs"] }
 
 [dev-dependencies]
 png = "0.18.1"

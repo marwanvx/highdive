@@ -320,7 +320,7 @@ fn existing(path: &str) -> Result<(PathBuf, fs::Metadata), String> {
     Ok((real, meta))
 }
 
-const CODE_EXTENSIONS: &[&str] = &[
+pub(crate) const CODE_EXTENSIONS: &[&str] = &[
     "sh",
     "bash",
     "zsh",
@@ -346,7 +346,7 @@ const CODE_EXTENSIONS: &[&str] = &[
 
 /// A file that can run code when its default app or the system opens it: executable bit,
 /// script or installer extension, desktop entry, or a `#!` first line.
-fn runs_code(real: &Path, meta: &fs::Metadata) -> bool {
+pub(crate) fn runs_code(real: &Path, meta: &fs::Metadata) -> bool {
     let mut head = [0u8; 2];
     meta.permissions().mode() & 0o111 != 0
         || real

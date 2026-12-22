@@ -18,7 +18,7 @@ jobs:
     env:
       # Match build dependency and test debug settings so Cargo can reuse the Qt bridge.
       CARGO_PROFILE_DEV_DEBUG: 0
-      PACKAGES: libasound2-dev libpipewire-0.3-dev libclang-dev qt6-base-dev qt6-declarative-dev libxkbcommon0 xkb-data gjs
+      PACKAGES: libasound2-dev libpipewire-0.3-dev libclang-dev qt6-base-dev qt6-declarative-dev libxkbcommon0 xkb-data gjs libglib2.0-bin
     outputs:
       docs_only: ${{ steps.paths.outputs.docs_only }}
     steps:

@@ -29,7 +29,7 @@ The table explains dependency choices. [Cargo.lock](../Cargo.lock) pins the Rust
 | serde | 1.0.230 | Derive typed config defaults and serialization | Manual table conversion |
 | toml | 1.2.3 | Read the settings file and write its first version | toml_edit |
 | toml_edit | 0.25.21 | Change settings in place: the user's comments, order and spacing in config.toml survive a save (already in the lock through proc-macro-crate) | toml (rewrites the whole file, drops comments) |
-| rustix | 1.1.6 | Peer UID checks and monotonic EIS timestamps | nix |
+| rustix | 1.1.6 | Peer UID checks, monotonic EIS timestamps and the no-replace rename of `script`'s move | nix |
 | x11rb | 0.14.0 | Local X11 MIT-SHM frame capture, the work area (panel and dock excluded) for the status bar, XTEST input, RandR monitors, XKB layout group and focus, stacking and shape reads for the frame filter, XInput2 raw key events for the double Escape stop | libX11 with Xext and Xtst |
 | xkbcommon-dl | 0.4.2 | Load libxkbcommon at run time to turn text and shortcut characters into keys, modifiers, layout groups and dead-key sequences for any keymap | xkbcommon (needs dev headers to build) |
 | png | 0.18.1 | Encode model frames as PNG for Codex's image input, fast deflate | image (many codecs we do not need) |
@@ -51,6 +51,8 @@ The table explains dependency choices. [Cargo.lock](../Cargo.lock) pins the Rust
 | ureq | 3.6.0 | Blocking HTTPS download of model files with Range resume (no gzip, so offsets stay byte-exact); the key-based engines' streamed requests (read on a blocking thread, no second HTTP stack) | reqwest, curl subprocess |
 | tokio-tungstenite + futures-util | 0.28.0 + 0.3.34 | Stream Flux audio over TLS with Tokio deadlines and read JSON turn events via serde_json | External websocat process with separate key handling |
 | rustls | 0.23.49 | TLS for ureq with the ring provider, avoiding aws-lc-rs and its C++ build | native-tls, aws-lc-rs |
+| rhai | 1.27.0 (MIT OR Apache-2.0; features `no_module`, `no_closure`, `no_time`, `serde`; its `smartstring` dependency is MPL-2.0+, used unmodified) | Interpreter of the `script` tool: pure Rust, no file, process or network access unless registered, with operation and size limits | Lua (mlua) needs C and a library set to strip; rquickjs or boa are larger; a shell or Python gives the whole system; WASM needs a compiler for what the model writes |
+| `gio trash` (libglib2.0-bin) | 2.88 | `script` deletes into the desktop's trash, or fails | the `trash` crate (marked unmaintained) |
 | sha2 | 0.11.3 | Check each downloaded model file against its pinned SHA-256 | Hand-written hash |
 | flate2 | 1.1.11 (already in the lockfile through other crates) | Unpack the Moonshine library wheel, a zip file, in `setup library` | Shelling out to unzip, bsdtar or python3, which a minimal system may lack |
 | libloading | 0.9.1 | Resolve the local Moonshine C ABI on demand | Link at build time |
@@ -545,6 +547,18 @@ environment) and obey the daily cap.
 
 `HIGHDIVE_BENCH_TRACE=1` prints each call and its answer; set to an existing folder it also saves each screenshot
 there. A fixture window must never be titled "Highdive ...": the X11 frame blanks those as the app's own windows.
+
+## Scripts
+
+[`run/script.rs`](../crates/agent/src/run/script.rs) runs Rhai on its own thread. The thread does the
+file work itself and sends the worker only what needs it: each permission check (the same
+`gate` as every effect, so approvals, Teach me and Stop apply) and each `tool()` call (the same
+path as a grouped step). The worker never blocks, so Stop is seen inside an endless loop. Limits:
+10 million operations, 60 s not counting approval prompts, 32 call levels, 4 MiB strings, 100,000
+array items, 8,000 bytes of output. The thread reserves a 256 MiB stack because Rhai walks nested
+values by recursion; only the pages used are backed. Closures cannot capture variables: a chain
+of captures is not size-limited and overflows any stack. Moving across disks is not offered
+(copy, then delete).
 
 ## Action authorization
 

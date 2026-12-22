@@ -116,7 +116,8 @@ Window {
         wait_for_change: qsTr("Waiting for the screen"),
         read_text: qsTr("Reading"),
         clipboard_read: qsTr("Reading the clipboard"),
-        clipboard_write: qsTr("Using the clipboard")
+        clipboard_write: qsTr("Using the clipboard"),
+        script: qsTr("Running a script")
     })
 
     function stepLine(call) {

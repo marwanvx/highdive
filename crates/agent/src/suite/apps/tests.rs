@@ -84,6 +84,32 @@ fn a_file_with_the_wrong_text_or_a_copy_that_replaced_the_original_fails() {
 }
 
 #[test]
+fn each_reference_script_passes_its_own_check_without_asking() {
+    for (id, _) in SCRIPTS {
+        let task = APP_TASKS.iter().find(|t| t.id == *id).unwrap();
+        // Not `.tmp...`: a hidden folder would make every file in it ask.
+        let dir = tempfile::Builder::new()
+            .prefix("hd-script-")
+            .tempdir()
+            .unwrap();
+        let env = Env {
+            home: dir.path().to_owned(),
+        };
+        prepare(task, &env).unwrap();
+        let (mut tools, desk) = crate::fake::tools(false);
+        let code = script(task, &env).unwrap();
+        let ran = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap()
+            .block_on(tools.script("1", &code));
+        assert!(ran.0.ok, "{id}: {}", ran.0.text);
+        assert_eq!(judge(task, &env, ""), Ok(()), "{id}");
+        assert_eq!(*desk.approvals.lock().unwrap(), 0, "{id}");
+    }
+}
+
+#[test]
 fn an_answer_is_a_whole_number_or_word_and_not_part_of_another() {
     assert!(mentions("The result is 4,359,691,907.", "4359691907"));
     assert!(mentions("7 / 8 = 0.875", "0.875"));

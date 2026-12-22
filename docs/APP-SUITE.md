@@ -1,6 +1,6 @@
 # Multi-app task suite
 
-`highdive bench --apps` measures whether the agent can operate ordinary desktop apps. It has 22 tasks: a text editor, a file manager, a calculator, a browser, Settings and an office suite. Each task is a plain request ("rename old-name.txt to report-2026.txt") and a check of the real outcome: a file with the right text, a file moved or gone, a setting, or the answer the agent reported. The check never looks at which tools were used, so any engine, and any way of working, is scored the same. It is the measure behind the [general agent](../openspec/changes/general-agent/proposal.md) direction: a change is judged by the pass rate, not by one app.
+`highdive bench --apps` measures whether the agent can operate ordinary desktop apps. It has 24 tasks: a text editor, a file manager, a calculator, a browser, Settings, an office suite, and two jobs over many files (renaming by a pattern, totalling a column) that need no app. Each task is a plain request ("rename old-name.txt to report-2026.txt") and a check of the real outcome: a file with the right text, a file moved or gone, a setting, or the answer the agent reported. The check never looks at which tools were used, so any engine, and any way of working, is scored the same. It is the measure behind the [general agent](../openspec/changes/general-agent/proposal.md) direction: a change is judged by the pass rate, not by one app.
 
 ## Run it
 
@@ -53,7 +53,7 @@ The real engine is Codex through the user's own signed-in CLI. The session confi
 - LibreOffice is not installed on the owner's workstation, so the two office tasks are skipped there. Firefox on Ubuntu is a snap and will not start in a private HOME.
 - Chrome starts from a profile that has finished its first run; the terms dialog is not part of the measure.
 - Approval requests are granted, like an attentive user in a throwaway session, and counted in the row ("2 approvals granted"). The 30-task form suite still refuses them. Tasks avoid deletion and similar actions.
-- The fake engine writes the expected outcome directly. It proves the session, the fixtures, the checks and the scoring, not any app.
+- The fake engine writes the expected outcome directly, except for the two many-file tasks, which it does with a `script` call so the tool runs on real files. It proves the session, the fixtures, the checks and the scoring, not any app.
 
 ## Add a task
 

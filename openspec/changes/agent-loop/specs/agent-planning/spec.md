@@ -18,7 +18,7 @@ Every final request that is not a reflex SHALL go to the agent, with no local ph
 - **THEN** nothing is sent anywhere and the assistant explains how to enable an engine
 
 ### Requirement: Tool catalogue
-The agent SHALL be given exactly these tool groups with fixed schemas: see (screenshot, zoom, elements), pointer (move, click with left/right/double options, drag), keyboard (type text, key chords), scroll, open (app, URL, file, folder), window list, exact focus, window switch, clipboard read and write, volume and media, wait for change, read text, display (annotate, set subtitle style), display a short plan, ask the user and done. No tool SHALL accept free-form shell input.
+The agent SHALL be given exactly these tool groups with fixed schemas: see (screenshot, zoom, elements), pointer (move, click left/right/double, drag), keyboard (type text, key chords), scroll, open (app, URL, file, folder), window list, exact focus, window switch, clipboard read and write, volume and media, wait for change, read text, display (annotate, set subtitle style), display a short plan, a script, ask the user and done. No tool SHALL accept free-form shell input.
 
 #### Scenario: Unknown or shell call
 - **WHEN** the engine calls a tool outside the catalogue or passes a command line
@@ -54,7 +54,7 @@ A clipboard read discloses content and SHALL require a fresh approval by default
 - **THEN** OCR of that field's region supplies the text
 
 ### Requirement: Optional plan access
-The assistant SHALL, use the user's installed and signed-in Codex through its app-server when the user chooses it, or Sign in with ChatGPT where available. Choosing a provider is the consent to send to it, and no provider is preselected. It SHALL never read or copy credentials and SHALL never give the model shell, MCP or file-write capabilities.
+The assistant SHALL, use the user's installed and signed-in Codex through its app-server when the user chooses it, or Sign in with ChatGPT where available. Choosing a provider is the consent to send to it, and no provider is preselected. It SHALL never read or copy credentials and SHALL never give the model its own shell, MCP or file-write capabilities.
 
 #### Scenario: Existing CLI login
 - **WHEN** a signed-in Codex user has not chosen a provider
