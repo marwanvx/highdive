@@ -238,6 +238,8 @@ pub(crate) struct Round {
     pub text: String,
     pub raw: Vec<Value>,
     pub done: bool,
+    /// The reply was cut off; reported once the usage that follows has been read.
+    pub cut: Option<io::Error>,
     /// The token counts the provider sent.
     pub counts: Reply,
 }
@@ -499,6 +501,9 @@ fn round(
     };
     answered(&request, post, &mut data)?;
     progress(Phase::StreamEnd);
+    if let Some(cut) = state.round.cut.take() {
+        return Err(cut);
+    }
     if !state.round.done {
         // A cut connection must not look like a finished turn, or half a call could run.
         return Err(io::Error::new(

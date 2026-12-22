@@ -1525,3 +1525,56 @@ fn a_long_task_is_still_there_for_the_request_that_follows_it() {
     assert_eq!(state.history.len(), 2 * MAX_HISTORY + 2);
     assert!(matches!(&state.history[0], Msg::User(text, _) if text.starts_with("long task")));
 }
+
+#[tokio::test]
+async fn a_reply_that_ends_early_is_still_billed_and_still_an_error() {
+    let cases: [(usize, &str, &str); 5] = [
+        (
+            2,
+            r#"data: {"candidates":[{"content":{"parts":[{"text":"half"}]},"finishReason":"MAX_TOKENS"}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":3,"thoughtsTokenCount":4}}"#,
+            "MAX_TOKENS",
+        ),
+        (
+            2,
+            r#"data: {"promptFeedback":{"blockReason":"SAFETY"},"usageMetadata":{"promptTokenCount":10,"thoughtsTokenCount":7}}"#,
+            "SAFETY",
+        ),
+        (
+            0,
+            r#"data: {"type":"response.incomplete","response":{"incomplete_details":{"reason":"max_output_tokens"},"usage":{"input_tokens":10,"output_tokens":7}}}"#,
+            "max_output_tokens",
+        ),
+        (
+            0,
+            r#"data: {"type":"response.failed","response":{"error":{"message":"boom"},"usage":{"input_tokens":10,"output_tokens":7}}}"#,
+            "boom",
+        ),
+        // The usage of a compatible endpoint follows the chunk that says the reply was cut.
+        (
+            3,
+            r#"data: {"choices":[{"delta":{"content":"half"},"finish_reason":"length"}]}
+data: {"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":7}}
+data: [DONE]"#,
+            "length",
+        ),
+    ];
+    for (provider, reply, why) in cases {
+        let p = &providers()[provider];
+        let mut engine = keyed(p, Replay::new([reply.into()]));
+        let e = stream(&mut engine, Input::Request("go".into()))
+            .await
+            .expect_err(why);
+        assert!(e.to_string().contains(why), "{e}");
+        let usage = *engine.usage.lock().unwrap();
+        assert_eq!((usage.input, usage.output), (10, 7), "{why}");
+    }
+    // Cut, and then the stream just ends: still the cut, never a finished reply.
+    let mut engine = keyed(
+        &providers()[3],
+        Replay::new([r#"data: {"choices":[{"delta":{},"finish_reason":"length"}]}"#.into()]),
+    );
+    let e = stream(&mut engine, Input::Request("go".into()))
+        .await
+        .expect_err("cut");
+    assert!(e.to_string().contains("length"), "{e}");
+}

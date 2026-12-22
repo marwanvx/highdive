@@ -103,9 +103,6 @@ impl Wire for Generate {
         if v.get("error").is_some() {
             return Err(failure(&v));
         }
-        if let Some(why) = v["promptFeedback"]["blockReason"].as_str() {
-            return Err(io::Error::other(format!("the prompt was blocked ({why})")));
-        }
         let get = |x: &Value| x.as_u64().unwrap_or_default();
         let candidate = &v["candidates"][0];
         for part in candidate["content"]["parts"]
@@ -127,13 +124,9 @@ impl Wire for Generate {
                 round.args(index, &call["args"].to_string(), emit)?;
             }
         }
-        if let Some(reason) = candidate["finishReason"].as_str() {
-            if !matches!(reason, "STOP" | "FINISH_REASON_UNSPECIFIED") {
-                return Err(io::Error::other(format!(
-                    "the response ended early ({reason})"
-                )));
-            }
-            round.done = true;
+        let blocked = v["promptFeedback"]["blockReason"].as_str();
+        let finished = candidate["finishReason"].as_str();
+        if blocked.is_some() || finished.is_some() {
             // Usage is cumulative within a response and the last chunk holds the total.
             let u = &v["usageMetadata"];
             let cached = get(&u["cachedContentTokenCount"]);
@@ -150,6 +143,18 @@ impl Wire for Generate {
                 thinking,
                 ..Reply::default()
             };
+        }
+        // A reply that ended early was still billed, so this follows the count.
+        if let Some(why) = blocked {
+            return Err(io::Error::other(format!("the prompt was blocked ({why})")));
+        }
+        if let Some(reason) = finished {
+            if !matches!(reason, "STOP" | "FINISH_REASON_UNSPECIFIED") {
+                return Err(io::Error::other(format!(
+                    "the response ended early ({reason})"
+                )));
+            }
+            round.done = true;
         }
         Ok(())
     }

@@ -129,7 +129,7 @@ impl Wire for Responses {
             "response.output_text.delta" => {
                 round.text.push_str(v["delta"].as_str().unwrap_or_default())
             }
-            "response.completed" => {
+            end @ ("response.completed" | "response.incomplete" | "response.failed") => {
                 let u = &v["response"]["usage"];
                 let get = |x: &Value| x.as_u64().unwrap_or_default();
                 round.counts = Reply {
@@ -143,17 +143,20 @@ impl Wire for Responses {
                 usage.input += get(&u["input_tokens"]).saturating_sub(cached);
                 usage.cached_input += cached;
                 usage.output += get(&u["output_tokens"]);
-                round.done = true;
+                // A reply that ended early was still billed, so this follows the count.
+                match end {
+                    "response.failed" => return Err(failure(&v["response"])),
+                    "response.incomplete" => {
+                        let why = v["response"]["incomplete_details"]["reason"]
+                            .as_str()
+                            .unwrap_or("unknown");
+                        return Err(io::Error::other(format!(
+                            "the response was cut off ({why})"
+                        )));
+                    }
+                    _ => round.done = true,
+                }
             }
-            "response.incomplete" => {
-                let why = v["response"]["incomplete_details"]["reason"]
-                    .as_str()
-                    .unwrap_or("unknown");
-                return Err(io::Error::other(format!(
-                    "the response was cut off ({why})"
-                )));
-            }
-            "response.failed" => return Err(failure(&v["response"])),
             "error" => return Err(failure(&v)),
             _ => {}
         }

@@ -193,7 +193,9 @@ impl Wire for Chat {
             }
         }
         match choice["finish_reason"].as_str() {
-            Some("length") => return Err(io::Error::other("the response was cut off (length)")),
+            Some("length") => {
+                round.cut = Some(io::Error::other("the response was cut off (length)"));
+            }
             Some(_) => round.done = true,
             None => {}
         }
