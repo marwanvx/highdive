@@ -143,6 +143,8 @@ impl<D: Desktop> Tools<D> {
                 }
             }
         }
+        // The late-change note replaces a single click's text; it would erase this report.
+        self.late_click = None;
         let ran = lines.len();
         let ok = stopped.is_none();
         let mut text = format!("Ran {ran} of {total} steps. {}", lines.join("; "));

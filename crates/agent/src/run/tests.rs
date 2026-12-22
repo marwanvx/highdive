@@ -640,6 +640,30 @@ async fn secrets_and_unreadable_fields_are_not_read_back() {
     assert!(!r.ok && r.text.contains("no visible change"), "{}", r.text);
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_click_that_paints_late_is_settled_by_the_view_sent_with_it() {
+    let (mut t, s) = tools(true);
+    t.frame().await.unwrap();
+    *s.inert.lock().unwrap() = true;
+    let mut result = run_async(&mut t, "click", r#"{"at":{"x":100,"y":60}}"#).await;
+    assert!(!result.ok && result.text.starts_with("no visible change"));
+    *s.tint.lock().unwrap() = 120;
+    t.show_screen(&mut result).await;
+    assert!(result.ok, "{}", result.text);
+    assert!(t.unverified().is_none());
+    // A group keeps its own report of what ran.
+    let steps: Vec<serde_json::Map<String, serde_json::Value>> =
+        serde_json::from_str(r#"[{"tool":"click","at":{"x":100,"y":60}}]"#).unwrap();
+    let mut result = t.group("1", &steps).await;
+    *s.tint.lock().unwrap() = 200;
+    t.show_screen(&mut result).await;
+    assert!(
+        result.text.starts_with("Ran 1 of 1 steps."),
+        "{}",
+        result.text
+    );
+}
+
 fn button(name: &str, x: i32) -> Element {
     Element {
         role: "button",
