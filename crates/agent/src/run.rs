@@ -870,14 +870,14 @@ impl<D: Desktop> Tools<D> {
                         Target::Element => self.aim,
                         _ => None,
                     };
-                    let fresh = self.desktop.input_context(at).await;
+                    let fresh = Box::pin(self.desktop.input_context(at)).await;
                     current = fresh;
                     // A named control may only be available in the element map. Recheck
                     // its identity at the pointer instead of reusing a vanished label.
                     if current.element.is_none()
                         && let Some((x, y)) = at
                     {
-                        let items = self.desktop.elements().await.unwrap_or_default();
+                        let items = Box::pin(self.desktop.elements()).await.unwrap_or_default();
                         current.element = items
                             .into_iter()
                             .filter(|e| {
@@ -1127,7 +1127,7 @@ impl<D: Desktop> Tools<D> {
                 | InputEvent::Text(_)
                 | InputEvent::Element(_)
         ) {
-            self.desktop.input_context(at).await
+            Box::pin(self.desktop.input_context(at)).await
         } else {
             self.desktop.context(at).await
         };
@@ -1148,7 +1148,7 @@ impl<D: Desktop> Tools<D> {
                 _ = self.supervisor.stopped() => return Err("stopped by the user".into()),
                 _ = tokio::time::sleep(LATE) => {}
             }
-            context = self.desktop.input_context(at).await;
+            context = Box::pin(self.desktop.input_context(at)).await;
             let observed = context.window.as_ref().map(|window| window.id);
             self.check_input_window(expected, observed)?;
         }
@@ -2149,7 +2149,7 @@ impl<D: Desktop> Tools<D> {
             self.begin_handoff();
             return Err(HANDOFF_CHANGED.into());
         }
-        let items = self.desktop.elements().await.map_err(|e| {
+        let items = Box::pin(self.desktop.elements()).await.map_err(|e| {
             self.elements = Elements::default();
             format!("no element map: {e}; use x and y from the screenshot")
         })?;
