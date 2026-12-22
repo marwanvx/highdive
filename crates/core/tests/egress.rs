@@ -31,6 +31,8 @@ const ALLOWED: &[&str] = &[
     "crates/voice/Cargo.toml",
     "crates/agent/src/engine/keyed/http.rs",
     "crates/agent/Cargo.toml",
+    // An ignored test: a stand-in model provider that listens on 127.0.0.1 only.
+    "crates/core/src/engine/codex/tests/installed.rs",
 ];
 
 fn reaches_network(text: &str) -> Vec<&'static str> {
