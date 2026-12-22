@@ -2552,18 +2552,15 @@ impl<D: Desktop> Tools<D> {
                     self.input_on(Target::Pointer, event, Some(spot), on)
                         .await?;
                 }
+                const NO_CHANGE: &str = "no visible change after the click: inspect the current view before deciding whether it missed.";
                 let note = self
-                    .expect_change(
-                        &before,
-                        &[],
-                        VerificationTime::now(),
-                        "no visible change after the click: inspect the current view before deciding whether it missed.",
-                    )
+                    .expect_change(&before, &[], VerificationTime::now(), NO_CHANGE)
                     .await;
                 if reach.is_none() {
                     self.release_pointer().await;
                 }
-                if matches!(&note, Err(why) if why == VERIFY_TIMEOUT)
+                // A busy app can paint late: the view sent with this result may still show it.
+                if matches!(&note, Err(why) if why == VERIFY_TIMEOUT || why == NO_CHANGE)
                     && let (Some(window), Some(hash), Some(before)) =
                         (self.shown_window, effect_hash, before)
                 {
