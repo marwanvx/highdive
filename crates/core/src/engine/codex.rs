@@ -79,6 +79,16 @@ const HARMLESS_ITEMS: &[&str] = &[
 const PREFERRED_MODEL: &str = "gpt-6-luna";
 /// Thread config key that offers our tools to the model directly, not only inside code mode.
 const DIRECT_TOOLS: &str = "features.code_mode.direct_only_tool_namespaces";
+/// Thread config keys that take away Codex's goal, sleep, question and sub-agent tools. Like
+/// DIRECT_TOOLS and CATALOG, another CLI version may not take them, so none is required.
+const TOOLS_OFF: [&str; 4] = [
+    "features.goals",
+    "features.sleep_tool",
+    "tools.experimental_request_user_input.enabled",
+    "agents.enabled",
+];
+/// Thread config key that replaces Codex's model list, here by one without its built-in tools.
+const CATALOG: &str = "model_catalog_json";
 
 fn offers_low_vision(models: &[Value], id: &str) -> bool {
     models.iter().any(|m| {
@@ -135,6 +145,8 @@ pub struct Codex<R, W> {
     trace: Option<std::time::Instant>,
     /// The model tier of the next turns: Codex's reasoning effort.
     speed: crate::Speed,
+    /// The model list launch::catalog wrote, kept while its threads may read it.
+    catalog: Option<tempfile::TempPath>,
     _child: Option<Child>,
 }
 
@@ -196,14 +208,16 @@ impl Codex<ChildStdout, ChildStdin> {
     }
 
     async fn launch(consent: &Consent) -> Result<Self, EngineError> {
-        let mut child = launch::command(consent.codex_path.as_deref())
-            .await?
+        let (mut command, catalog) = launch::command(consent.codex_path.as_deref()).await?;
+        let mut child = command
             .spawn()
             .map_err(|e| EngineError::Launch(e.to_string()))?;
         let (Some(tx), Some(rx)) = (child.stdin.take(), child.stdout.take()) else {
             return Err(EngineError::Launch("no stdio".into()));
         };
-        Ok(Self::connect(rx, tx, Some(child)))
+        let mut codex = Self::connect(rx, tx, Some(child));
+        codex.catalog = catalog;
+        Ok(codex)
     }
 }
 
@@ -245,6 +259,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Codex<R, W> {
             #[cfg(feature = "live-codex-test")]
             trace: None,
             speed: crate::Speed::default(),
+            catalog: None,
             _child: child,
         }
     }
@@ -415,6 +430,12 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Codex<R, W> {
         // screenshot is a string of base64 the model has to decode and show itself. Offer the tools
         // (they are in the default `functions` namespace) directly, so pictures arrive as pictures.
         config[DIRECT_TOOLS] = json!(["functions"]);
+        for key in TOOLS_OFF {
+            config[key] = json!(false);
+        }
+        if let Some(catalog) = &self.catalog {
+            config[CATALOG] = json!(catalog.to_path_buf());
+        }
         let dynamic: Vec<Value> = tools
             .iter()
             .map(|t| json!({"type": "function", "name": t.name, "description": t.description, "inputSchema": t.input_schema}))
@@ -432,13 +453,13 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Codex<R, W> {
             "dynamicTools": dynamic,
         });
         let started = match self.request("thread/start", params.clone()).await {
-            // Another CLI version may know `code_mode` only as an on/off switch, or reject keys it
-            // does not know. Worse pictures are better than no task at all.
-            Err(EngineError::Protocol(why))
-                if why.contains("code_mode") || why.contains("expected a boolean") =>
-            {
+            // Another CLI version may reject any of these (code_mode as an on/off switch, say).
+            // Worse pictures and unused extra tools are better than no task at all.
+            Err(EngineError::Protocol(_)) => {
                 if let Some(config) = params["config"].as_object_mut() {
-                    config.remove(DIRECT_TOOLS);
+                    for key in TOOLS_OFF.into_iter().chain([DIRECT_TOOLS, CATALOG]) {
+                        config.remove(key);
+                    }
                 }
                 self.request("thread/start", params).await?
             }

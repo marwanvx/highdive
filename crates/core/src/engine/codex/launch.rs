@@ -1,15 +1,17 @@
 //! Finding and starting `codex app-server` with everything that runs code switched off.
 use super::{DISABLED_FEATURES, EngineError};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{
     env,
     ffi::{OsStr, OsString},
     fs,
+    io::Write,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     process::Stdio,
     time::Duration,
 };
+use tempfile::{NamedTempFile, TempPath};
 use tokio::{process::Command, time::timeout};
 
 fn launch(e: impl std::fmt::Display) -> EngineError {
@@ -123,6 +125,45 @@ async fn list_mcp(codex: &Path) -> Result<String, EngineError> {
     String::from_utf8(out.stdout).map_err(launch)
 }
 
+/// Codex's model list with what gives a model built-in tools taken out: the script runner,
+/// apply_patch, MCP resources, sub-agents, the clock and tool search.
+pub(super) fn plain_catalog(listing: &[u8]) -> Option<Vec<u8>> {
+    let mut catalog: Value = serde_json::from_slice(listing).ok()?;
+    let models = catalog["models"].as_array_mut().filter(|m| !m.is_empty())?;
+    for model in models {
+        let model = model.as_object_mut()?;
+        for key in ["apply_patch_tool_type", "tool_mode", "multi_agent_version"] {
+            model.remove(key);
+        }
+        model.insert("experimental_supported_tools".into(), json!([]));
+        model.insert("supports_search_tool".into(), json!(false));
+    }
+    serde_json::to_vec(&catalog).ok()
+}
+
+/// plain_catalog of what this CLI lists, in a private file. None, on a CLI without the command
+/// or on any failure, starts Codex with its own list and therefore its own tools.
+async fn catalog(codex: &Path) -> Option<TempPath> {
+    let mut cmd = base(codex);
+    cmd.args([
+        "--disable",
+        "plugins",
+        "--disable",
+        "apps",
+        "debug",
+        "models",
+    ])
+    .stdin(Stdio::null());
+    let out = timeout(Duration::from_secs(10), cmd.output())
+        .await
+        .ok()?
+        .ok()?;
+    let plain = plain_catalog(&out.stdout).filter(|_| out.status.success())?;
+    let mut file = NamedTempFile::new().ok()?;
+    file.write_all(&plain).ok()?;
+    Some(file.into_temp_path())
+}
+
 pub(super) fn app_server_args(mcp_off: &[String]) -> Vec<String> {
     let mut args = vec!["app-server".to_owned(), "--stdio".into()];
     for feature in DISABLED_FEATURES {
@@ -132,15 +173,19 @@ pub(super) fn app_server_args(mcp_off: &[String]) -> Vec<String> {
     args
 }
 
-pub(super) async fn command(configured: Option<&Path>) -> Result<Command, EngineError> {
+/// The app-server command, and the model list its threads should use.
+pub(super) async fn command(
+    configured: Option<&Path>,
+) -> Result<(Command, Option<TempPath>), EngineError> {
     let home = env::var_os("HOME").map(PathBuf::from);
     let codex = find_codex(configured, env::var_os("PATH").as_deref(), home.as_deref())?;
-    let mcp_off = mcp_off_args(&list_mcp(&codex).await?)?;
+    let (servers, catalog) = tokio::join!(list_mcp(&codex), catalog(&codex));
+    let mcp_off = mcp_off_args(&servers?)?;
     let mut cmd = base(&codex);
     cmd.args(app_server_args(&mcp_off))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped());
-    Ok(cmd)
+    Ok((cmd, catalog))
 }
 
 #[cfg(test)]
@@ -239,6 +284,19 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_model_list_loses_what_adds_built_in_tools() {
+        let listing = br#"{"models":[{"slug":"m","tool_mode":"code_mode_only","apply_patch_tool_type":"freeform","multi_agent_version":"v2","experimental_supported_tools":["clock"],"supports_search_tool":true,"input_modalities":["text","image"]}]}"#;
+        let plain: Value = serde_json::from_slice(&plain_catalog(listing).unwrap()).unwrap();
+        assert_eq!(
+            plain,
+            json!({"models": [{"slug": "m", "experimental_supported_tools": [], "supports_search_tool": false, "input_modalities": ["text", "image"]}]})
+        );
+        for bad in ["", "{}", r#"{"models":[]}"#, r#"{"models":["m"]}"#] {
+            assert!(plain_catalog(bad.as_bytes()).is_none(), "{bad}");
+        }
+    }
+
     #[tokio::test]
     async fn launch_lists_servers_with_plugins_off_and_passes_them_on() {
         let dir = tempfile::tempdir().unwrap();
@@ -247,7 +305,8 @@ mod tests {
             "codex",
             r#"case "$*" in "--disable plugins --disable apps mcp list --json") echo '[{"name":"context7","enabled":true}]';; *) exit 1;; esac"#,
         );
-        let cmd = command(Some(&fake)).await.unwrap();
+        let (cmd, catalog) = command(Some(&fake)).await.unwrap();
+        assert!(catalog.is_none(), "a CLI without debug models still starts");
         let args: Vec<_> = cmd
             .as_std()
             .get_args()
