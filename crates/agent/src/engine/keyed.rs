@@ -12,12 +12,13 @@ use crate::{
     serve::Sharing,
     spend::{Billing, Spend, Tokens},
 };
-use highdive_core::task::{Phase, TaskEvent};
+use highdive_core::task::{Phase, Reply, TaskEvent};
 use highdive_core::{ProviderConsent, engine::EngineError};
 use serde_json::Value;
 use std::{
     io,
     sync::{Arc, Mutex, PoisonError},
+    time::Instant,
 };
 use tokio::sync::mpsc;
 
@@ -235,6 +236,8 @@ pub(crate) struct Round {
     pub text: String,
     pub raw: Vec<Value>,
     pub done: bool,
+    /// The token counts the provider sent.
+    pub counts: Reply,
 }
 
 impl Round {
@@ -319,6 +322,8 @@ struct State {
     round: Round,
     /// The picture that goes with the next request.
     view: Option<View>,
+    /// Numbers of the last finished reply.
+    reply: Reply,
 }
 
 impl State {
@@ -470,11 +475,12 @@ fn round(
     state.wire.reset();
     let State { wire, round, .. } = &mut *state;
     let mut usage = *meter.lock().unwrap_or_else(PoisonError::into_inner);
-    let mut first = true;
+    let sent = Instant::now();
+    let mut first_ms = None;
     let mut data = |data: &str| {
-        if first && !data.is_empty() {
+        if first_ms.is_none() && !data.is_empty() {
             progress(Phase::FirstData);
-            first = false;
+            first_ms = Some(sent.elapsed().as_millis() as u64);
         }
         let before = usage;
         let result = wire.event(data, round, &mut usage, emit);
@@ -493,6 +499,11 @@ fn round(
         ));
     }
     let r = std::mem::take(&mut state.round);
+    state.reply = Reply {
+        first_ms,
+        end_ms: Some(sent.elapsed().as_millis() as u64),
+        ..r.counts
+    };
     state.history.push(Msg::Model(Model {
         text: r.text,
         calls: r.calls,
@@ -599,6 +610,7 @@ impl Keyed {
                 history: vec![],
                 round: Round::default(),
                 view: None,
+                reply: Reply::default(),
             })),
             link: None,
             sharing: None,
@@ -640,6 +652,11 @@ impl Engine for Keyed {
 
     fn take_usage(&mut self) -> Tokens {
         std::mem::take(&mut *self.usage.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    fn take_reply(&mut self) -> Reply {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        std::mem::take(&mut state.reply)
     }
 
     fn finish_turn(&mut self, mut results: Vec<ToolResult>) {

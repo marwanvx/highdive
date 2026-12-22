@@ -12,6 +12,10 @@ use crate::{
     tools::ToolSpec,
     x11::X11Desktop,
 };
+use highdive_core::{
+    Speed,
+    task::{Phase, Reply},
+};
 use highdive_desktop::x11::X11;
 use serde::Deserialize;
 use serde_json::json;
@@ -20,6 +24,7 @@ use std::{
     io,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
@@ -515,6 +520,8 @@ pub struct Row {
     /// How the agent's run ended.
     pub ended: String,
     pub seconds: f32,
+    /// One entry for each model reply, in order.
+    pub replies: Vec<Reply>,
 }
 
 fn ended(outcome: &io::Result<Outcome>) -> String {
@@ -574,7 +581,7 @@ impl<E: Engine> Drive for E {
 }
 
 /// The user's signed-in Codex, as config.toml consents to it, with the instructions the daemon gives it.
-pub struct CodexDrive;
+pub struct CodexDrive(pub Speed);
 
 impl Drive for CodexDrive {
     async fn drive(
@@ -592,11 +599,15 @@ impl Drive for CodexDrive {
         )
         .await
         .map_err(io::Error::other)?;
+        codex.set_speed(self.0);
         crate::host::ask(&mut codex, &mut crate::host::Host::new(tools), request)
             .await
             .map_err(io::Error::other)
     }
 }
+
+/// Collects the numbers of each model reply as the task runs.
+type Replies = Arc<Mutex<Vec<Reply>>>;
 
 /// Run `request` on this session's X server with `drive`, within the time limit. Err: no X server.
 async fn on_x11(
@@ -604,6 +615,7 @@ async fn on_x11(
     request: &str,
     options: &Options,
     approvals: Option<std::sync::Arc<std::sync::atomic::AtomicUsize>>,
+    replies: &Replies,
 ) -> Result<io::Result<Outcome>, String> {
     let desktop = match X11::connect() {
         Ok(x11) => X11Desktop::new(x11),
@@ -616,6 +628,12 @@ async fn on_x11(
             n.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         });
         std::future::ready(granted.is_some())
+    });
+    let heard = replies.clone();
+    let tools = tools.with_progress(move |phase| {
+        if let Phase::Reply(reply) = phase {
+            heard.lock().unwrap().push(reply);
+        }
     });
     // HIGHDIVE_BENCH_TRACE=1 shows every call and what it answered, to see where a run went wrong; set
     // to an existing folder it also saves each screenshot there (an explicit diagnostic).
@@ -648,18 +666,20 @@ async fn on_x11(
 /// Run one task on its own fixture, with the engine `engine`.
 async fn run_one(task: &Task, engine: impl Drive, options: &Options) -> Row {
     let began = Instant::now();
+    let replies = Replies::default();
     let row = |result, ended| Row {
         task: task.id,
         category: task.category,
         result,
         ended,
         seconds: began.elapsed().as_secs_f32(),
+        replies: std::mem::take(&mut *replies.lock().unwrap()),
     };
     let running = match start(task) {
         Ok(r) => r,
         Err(e) => return row(Status::Skipped(e.to_string()), String::new()),
     };
-    let outcome = match on_x11(engine, task.request, options, None).await {
+    let outcome = match on_x11(engine, task.request, options, None, &replies).await {
         Ok(o) => o,
         Err(why) => return row(Status::Skipped(why), String::new()),
     };
@@ -699,12 +719,39 @@ pub async fn run<E: Drive>(
                 result: Status::Fail(format!("no engine: {e}")),
                 ended: String::new(),
                 seconds: 0.,
+                replies: vec![],
             },
         };
         seen(&row);
         rows.push(row);
     }
     rows
+}
+
+/// What a task's replies cost. A count the engine never gave is null; replies without one are named.
+fn cost(replies: &[Reply]) -> serde_json::Map<String, serde_json::Value> {
+    let sum = |of: fn(&Reply) -> Option<u64>| replies.iter().filter_map(of).reduce(|a, b| a + b);
+    let actions: u32 = replies.iter().map(|r| r.actions).sum();
+    // The share is taken over the replies that report both.
+    let (cached, input) = replies
+        .iter()
+        .filter_map(|r| r.cached.zip(r.input))
+        .fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
+    let serde_json::Value::Object(map) = json!({
+        "replies": replies.len(),
+        "actions": actions,
+        "actions_per_reply": (!replies.is_empty()).then(|| f64::from(actions) / replies.len() as f64),
+        "input_tokens": sum(|r| r.input),
+        "cached_tokens": sum(|r| r.cached),
+        "output_tokens": sum(|r| r.output),
+        "thinking_tokens": sum(|r| r.thinking),
+        "cached_share": (input > 0).then(|| cached as f64 / input as f64),
+        "replies_without_usage": replies.iter().filter(|r| r.input.is_none()).count(),
+        "per_reply": replies,
+    }) else {
+        unreachable!("an object literal")
+    };
+    map
 }
 
 /// The results as JSON, for recording and ranking engines.
@@ -717,8 +764,12 @@ pub fn report(engine: &str, rows: &[Row]) -> serde_json::Value {
                 Status::Fail(why) => ("fail", why.as_str()),
                 Status::Skipped(why) => ("skipped", why.as_str()),
             };
-            json!({"task": r.task, "category": r.category, "lang": "en", "result": result,
-                "detail": detail, "ended": r.ended, "seconds": r.seconds})
+            let mut row = json!({"task": r.task, "category": r.category, "lang": "en", "result": result,
+                "detail": detail, "ended": r.ended, "seconds": r.seconds});
+            row.as_object_mut()
+                .expect("an object")
+                .extend(cost(&r.replies));
+            row
         })
         .collect();
     let count = |what| rows.iter().filter(|r| r["result"] == what).count();

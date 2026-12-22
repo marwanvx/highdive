@@ -1,6 +1,7 @@
 //! OpenAI Responses API: function tools, image input, streamed events, stateless (store: false).
 use super::{Key, Msg, Request, Round, Wire, event_json, failure, request_text};
 use crate::{engine::Chunk, spend::Tokens, tools::ToolSpec};
+use highdive_core::task::Reply;
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
@@ -131,6 +132,13 @@ impl Wire for Responses {
             "response.completed" => {
                 let u = &v["response"]["usage"];
                 let get = |x: &Value| x.as_u64().unwrap_or_default();
+                round.counts = Reply {
+                    input: u["input_tokens"].as_u64(),
+                    cached: u["input_tokens_details"]["cached_tokens"].as_u64(),
+                    output: u["output_tokens"].as_u64(),
+                    thinking: u["output_tokens_details"]["reasoning_tokens"].as_u64(),
+                    ..Reply::default()
+                };
                 let cached = get(&u["input_tokens_details"]["cached_tokens"]);
                 usage.input += get(&u["input_tokens"]).saturating_sub(cached);
                 usage.cached_input += cached;

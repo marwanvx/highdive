@@ -72,6 +72,19 @@ pub(crate) struct Batch {
     calls: String,
     said: Vec<String>,
     acted: bool,
+    /// Tool calls the model wrote, a grouped one counted as its steps.
+    pub(crate) actions: u32,
+}
+
+/// How many actions one call asks for.
+fn actions(name: &str, args: &str) -> u32 {
+    if name != crate::tools::GROUP {
+        return 1;
+    }
+    serde_json::from_str::<serde_json::Value>(args)
+        .ok()
+        .and_then(|v| v["steps"].as_array().map(|s| s.len() as u32))
+        .unwrap_or(1)
 }
 
 impl Batch {
@@ -82,6 +95,7 @@ impl Batch {
         name: &str,
         args: &str,
     ) -> ToolResult {
+        self.actions += actions(name, args);
         if let Some(by) = &self.failed {
             return ToolResult::failed(
                 id,

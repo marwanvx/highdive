@@ -3,7 +3,7 @@
 //! be true afterwards: file contents, files moved or gone, a setting, or the answer the agent reported.
 //! Nothing here looks at which tools were used, so any engine and any way of working is ranked by the
 //! same outcome. A session is one throwaway HOME on its own X server (see `highdive bench --apps`).
-use super::{Drive, Options, Row, Status, ended, finish, on_x11};
+use super::{Drive, Options, Replies, Row, Status, ended, finish, on_x11};
 use crate::{
     agent::Outcome,
     engine::{Engine, Input, RawCall},
@@ -385,10 +385,11 @@ fn write(path: &Path, text: &str) -> io::Result<()> {
     std::fs::write(path, text)
 }
 
+/// Every task, or the one with exactly this id: a real run costs quota, so nothing is matched loosely.
 pub fn selected(only: Option<&str>) -> impl Iterator<Item = &'static AppTask> {
     APP_TASKS
         .iter()
-        .filter(move |t| only.is_none_or(|o| t.id.contains(o)))
+        .filter(move |t| only.is_none_or(|o| t.id == o))
 }
 
 /// The folders every desktop has and the task's own files.
@@ -566,12 +567,14 @@ impl Engine for Reference {
 /// Run one task in this session (its HOME and X server), with `drive`.
 pub async fn run_session(task: &'static AppTask, drive: impl Drive, options: &Options) -> Row {
     let began = Instant::now();
+    let replies = Replies::default();
     let row = |result, ended| Row {
         task: task.id,
         category: task.category,
         result,
         ended,
         seconds: began.elapsed().as_secs_f32(),
+        replies: std::mem::take(&mut *replies.lock().unwrap()),
     };
     if let Err(e) = super::wm::start() {
         return row(Status::Skipped(format!("no X server: {e}")), String::new());
@@ -593,7 +596,7 @@ pub async fn run_session(task: &'static AppTask, drive: impl Drive, options: &Op
     )
     .replace("{home}", &env.home.display().to_string());
     let approvals = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let outcome = match on_x11(drive, &request, options, Some(approvals.clone())).await {
+    let outcome = match on_x11(drive, &request, options, Some(approvals.clone()), &replies).await {
         Ok(outcome) => outcome,
         Err(why) => return row(Status::Skipped(why), String::new()),
     };

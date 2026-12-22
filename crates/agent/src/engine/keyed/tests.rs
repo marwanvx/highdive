@@ -248,6 +248,23 @@ async fn every_provider_streams_its_calls_and_replays_the_conversation() {
             .count();
         assert!(pieces >= 1, "{name}");
         assert_eq!(args(&chunks), [MOVE, "{}"], "{name}");
+        let reply = engine.take_reply();
+        assert_eq!(
+            (reply.input, reply.cached, reply.output, reply.thinking),
+            (
+                Some(1200),
+                Some(1000),
+                Some(80),
+                (name == "gemini").then_some(10)
+            ),
+            "{name}"
+        );
+        assert!(reply.first_ms.is_some() && reply.end_ms.is_some(), "{name}");
+        assert_eq!(
+            engine.take_reply(),
+            Default::default(),
+            "{name}: taken once"
+        );
         assert_eq!(
             engine.take_usage(),
             Tokens {
@@ -343,6 +360,60 @@ async fn every_provider_streams_its_calls_and_replays_the_conversation() {
             fourth.matches(&last).count() >= 2,
             "{name}: {last} unanswered"
         );
+    }
+}
+
+/// A provider's prompt cache serves the part of a request that is byte for byte the start of the
+/// one before. Only the newest picture is sent, so that part has to reach as far as the message
+/// that held the previous one.
+#[tokio::test]
+async fn each_request_starts_with_the_one_before_it() {
+    for p in providers() {
+        let name = p.engine;
+        let rounds = [p.rounds[0], p.rounds[1], p.rounds[1], p.rounds[1]];
+        let http = Replay::new(rounds.map(String::from));
+        let mut engine = keyed(&p, http.clone());
+        engine.set_view(Some(frame(1))).unwrap();
+        stream(&mut engine, Input::Request("open youtube".into()))
+            .await
+            .unwrap();
+        let mut ids = p.ids.map(str::to_owned).to_vec();
+        for blue in [2, 3, 4] {
+            let results = ids.iter().map(|id| result(id, Some(frame(blue)))).collect();
+            let chunks = stream(&mut engine, Input::Results(results)).await.unwrap();
+            ids = vec![chunks_id(&chunks).to_owned()];
+        }
+        let bodies = http.bodies();
+        let list = ["input", "messages", "contents"]
+            .into_iter()
+            .find(|k| bodies[0][k].is_array())
+            .unwrap();
+        for (n, pair) in bodies.windows(2).enumerate() {
+            // Tools, instructions and settings never change.
+            let rest = |b: &Value| {
+                let mut b = b.clone();
+                b.as_object_mut().unwrap().remove(list);
+                b.to_string()
+            };
+            assert_eq!(rest(&pair[0]), rest(&pair[1]), "{name}");
+            let [old, new] = [&pair[0], &pair[1]].map(|b| b[list].as_array().unwrap());
+            let same = old
+                .iter()
+                .zip(new)
+                .take_while(|(a, b)| a.to_string() == b.to_string())
+                .count();
+            let picture = old
+                .iter()
+                .position(|m| m.to_string().contains(png_marker()))
+                .unwrap();
+            // The first change is where the old picture was taken out (or, for a chat tool
+            // message, the line naming it): nothing earlier is rewritten.
+            assert!(
+                same + usize::from(name == "compatible") * 2 >= picture,
+                "{name}, request {}: first change at {same}, picture at {picture}",
+                n + 2
+            );
+        }
     }
 }
 

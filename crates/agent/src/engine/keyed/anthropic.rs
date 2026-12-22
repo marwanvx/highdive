@@ -124,6 +124,9 @@ impl Wire for Messages {
                 // Cache writes are billed above the input rate; the price table has no row for them.
                 usage.input += get(&u["input_tokens"]) + get(&u["cache_creation_input_tokens"]);
                 usage.cached_input += cached;
+                let written = get(&u["cache_creation_input_tokens"]);
+                round.counts.input = u["input_tokens"].as_u64().map(|n| n + written + cached);
+                round.counts.cached = u["cache_read_input_tokens"].as_u64();
             }
             "content_block_start" if v["content_block"]["type"] == "tool_use" => {
                 let b = &v["content_block"];
@@ -163,6 +166,7 @@ impl Wire for Messages {
             "message_delta" => {
                 // Cumulative for the message, sent once at its end.
                 usage.output += get(&v["usage"]["output_tokens"]);
+                round.counts.output = v["usage"]["output_tokens"].as_u64();
                 if v["delta"]["stop_reason"] == "max_tokens" {
                     return Err(io::Error::other("the response was cut off (max_tokens)"));
                 }

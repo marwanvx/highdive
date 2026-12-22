@@ -8,6 +8,7 @@ use crate::{
     stream::run_batch,
     supervisor::State,
 };
+use highdive_core::task::{Phase, Reply};
 use std::io;
 
 /// A safety ceiling on actions and on model turns, far above ordinary work: what normally ends a
@@ -147,10 +148,14 @@ impl<E: Engine, D: Desktop> Agent<E, D> {
             }
             ready?;
             // A failed round was still sent, and the provider billed what it used.
-            self.tools.phase(highdive_core::task::Phase::Round);
+            self.tools.phase(Phase::Round);
             let turn = run_batch(&mut self.engine, &mut self.tools, input).await;
             let billed = self.bill(turn.is_err());
             let (mut results, batch) = turn.inspect_err(|_| self.tools.invalidate_view())?;
+            self.tools.phase(Phase::Reply(Reply {
+                actions: batch.actions,
+                ..self.engine.take_reply()
+            }));
             billed?;
             self.tools.desktop_available()?;
             if let Some(end) = self.tools.outcome() {

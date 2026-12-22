@@ -1,6 +1,7 @@
 //! OpenAI-compatible chat completions at a base URL (Ollama, vLLM, OpenRouter, OpenCode Go, NVIDIA NIM, ...).
 use super::{Key, Msg, Request, Round, Wire, event_json, failure, invalid, request_text};
 use crate::{engine::Chunk, spend::Tokens, tools::ToolSpec};
+use highdive_core::task::Reply;
 use serde_json::{Value, json};
 use std::io;
 
@@ -179,6 +180,13 @@ impl Wire for Chat {
         }
         if v["usage"].is_object() {
             let u = &v["usage"];
+            round.counts = Reply {
+                input: u["prompt_tokens"].as_u64(),
+                cached: u["prompt_tokens_details"]["cached_tokens"].as_u64(),
+                output: u["completion_tokens"].as_u64(),
+                thinking: u["completion_tokens_details"]["reasoning_tokens"].as_u64(),
+                ..Reply::default()
+            };
             let cached = get(&u["prompt_tokens_details"]["cached_tokens"]);
             usage.input += get(&u["prompt_tokens"]).saturating_sub(cached);
             usage.cached_input += cached;

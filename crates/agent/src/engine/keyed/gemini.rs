@@ -1,6 +1,7 @@
 //! Gemini generateContent: function calling, image input (also inside function responses), SSE.
 use super::{Key, Msg, Request, Round, Wire, base64, event_json, failure, request_text};
 use crate::{engine::Chunk, spend::Tokens, tools::ToolSpec};
+use highdive_core::task::Reply;
 use serde_json::{Value, json};
 use std::io;
 
@@ -139,6 +140,16 @@ impl Wire for Generate {
             usage.input += get(&u["promptTokenCount"]).saturating_sub(cached);
             usage.cached_input += cached;
             usage.output += get(&u["candidatesTokenCount"]) + get(&u["thoughtsTokenCount"]);
+            let thinking = u["thoughtsTokenCount"].as_u64();
+            round.counts = Reply {
+                input: u["promptTokenCount"].as_u64(),
+                cached: u["cachedContentTokenCount"].as_u64(),
+                output: u["candidatesTokenCount"]
+                    .as_u64()
+                    .map(|n| n + thinking.unwrap_or(0)),
+                thinking,
+                ..Reply::default()
+            };
         }
         Ok(())
     }

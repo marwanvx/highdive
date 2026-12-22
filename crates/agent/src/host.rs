@@ -53,6 +53,8 @@ pub struct Host<D> {
     pub(crate) spend: Option<Spend>,
     rounds: usize,
     used: usize,
+    /// Actions of the reply that is being answered.
+    actions: u32,
     #[cfg(test)]
     first_call: Option<std::time::Instant>,
 }
@@ -66,6 +68,7 @@ impl<D: Desktop> Host<D> {
             spend: None,
             rounds: DEFAULT_ROUNDS,
             used: 0,
+            actions: 0,
             #[cfg(test)]
             first_call: None,
         }
@@ -124,7 +127,11 @@ fn encode(result: ToolResult) -> ToolOutput {
 }
 
 impl<D: Desktop> ToolHost for Host<D> {
-    fn progress(&mut self, phase: highdive_core::task::Phase) {
+    fn progress(&mut self, mut phase: highdive_core::task::Phase) {
+        // Only this side knows what the reply's calls asked for.
+        if let highdive_core::task::Phase::Reply(reply) = &mut phase {
+            reply.actions = std::mem::take(&mut self.actions);
+        }
         self.tools.phase(phase);
     }
 
@@ -175,6 +182,7 @@ impl<D: Desktop> ToolHost for Host<D> {
         let mut result = batch
             .dispatch(&mut self.tools, "", name, &args.to_string())
             .await;
+        self.actions += batch.actions;
         batch.feedback(&mut self.tools, &mut result).await;
         let with_image = result.image.is_some();
         let encoded = encode(result);
@@ -210,6 +218,7 @@ where
         None => request.to_owned(),
     };
     host.used = 0;
+    host.actions = 0;
     let captured = host.tools.frame().await.and_then(|image| {
         let caption = crate::engine::image_caption(image.width, image.height);
         image

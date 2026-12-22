@@ -178,8 +178,27 @@ async fn known_calls_use_the_executor_and_unknown_ones_never_reach_the_host() {
         .unwrap();
     assert_eq!(host.calls, ["scroll", "scroll"]);
     use crate::task::Phase::*;
+    let (replies, phases): (Vec<_>, Vec<_>) = std::mem::take(&mut host.phases)
+        .into_iter()
+        .partition(|p| matches!(p, Reply(_)));
+    let tokens = |p: &crate::task::Phase| match p {
+        Reply(r) => (r.input, r.cached, r.output, r.thinking),
+        _ => unreachable!(),
+    };
+    // The first reply reported its tokens; the rest of the turn never did, so they stay unknown.
     assert_eq!(
-        host.phases,
+        replies.iter().map(tokens).collect::<Vec<_>>(),
+        [
+            (Some(1000), Some(800), Some(50), Some(20)),
+            (None, None, None, None)
+        ]
+    );
+    assert!(
+        matches!(replies[0], Reply(r) if r.first_ms.is_some() && r.end_ms.is_some()),
+        "{replies:?}"
+    );
+    assert_eq!(
+        phases,
         [
             FirstInbound,
             CallbackReceived,
@@ -198,6 +217,40 @@ async fn known_calls_use_the_executor_and_unknown_ones_never_reach_the_host() {
             FirstInbound,
         ]
     );
+    drop(codex);
+    server.await.unwrap();
+}
+
+#[tokio::test]
+async fn the_last_reply_is_counted_before_the_finished_turn_is_interrupted() {
+    struct Finishing(Host);
+    impl ToolHost for Finishing {
+        fn progress(&mut self, phase: crate::task::Phase) {
+            self.0.progress(phase);
+        }
+        fn finished(&self) -> bool {
+            !self.0.calls.is_empty()
+        }
+        async fn call(&mut self, name: &str, args: Value) -> super::super::ToolOutput {
+            self.0.call(name, args).await
+        }
+    }
+    let lines = [
+        json!({"in": {"id": 5, "method": "turn/start"}}),
+        json!({"out": {"id": 5, "result": {"turn": {"id": "t1"}}}}),
+        json!({"out": {"id": "c1", "method": "item/tool/call", "params": {"threadId": "th1", "turnId": "t1", "tool": "scroll", "arguments": {"direction": "down"}}}}),
+        json!({"in": {"id": "c1"}}),
+        json!({"out": {"method": "thread/tokenUsage/updated", "params": {"threadId": "th1", "turnId": "t1", "tokenUsage": {"last": {"inputTokens": 7}}}}}),
+        json!({"in": {"id": 6, "method": "turn/interrupt"}}),
+        json!({"out": {"id": 6, "result": {}}}),
+    ];
+    let (mut codex, server) = session(&lines.map(|l| l.to_string()).join("\n")).await;
+    let mut host = Finishing(Host::new());
+    codex.run("scroll down", None, &mut host).await.unwrap();
+    let counted = host.0.phases.iter().any(
+        |p| matches!(p, crate::task::Phase::Reply(r) if r.input == Some(7) && r.output.is_none()),
+    );
+    assert!(counted, "{:?}", host.0.phases);
     drop(codex);
     server.await.unwrap();
 }
