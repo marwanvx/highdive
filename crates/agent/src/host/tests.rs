@@ -79,6 +79,11 @@ fn serve(
                 continue;
             }
             for (n, (tool, args)) in calls.iter().enumerate() {
+                // Not a call: the token count that ends a reply.
+                if *tool == "usage" {
+                    send(json!({"method": "thread/tokenUsage/updated", "params": {"threadId": "th1", "turnId": "t1", "tokenUsage": {"last": {"inputTokens": 7}}}})).await;
+                    continue;
+                }
                 let call_id = format!("c{n}");
                 send(json!({"id": call_id, "method": "item/tool/call", "params": {"threadId": "th1", "turnId": "t1", "callId": format!("k{n}"), "tool": tool, "arguments": args}})).await;
                 let answer = loop {
@@ -631,4 +636,33 @@ fn only_encoded_pixels_are_captioned() {
     let broken = call(vec![0; 11]);
     assert!(broken.image.is_none());
     assert!(broken.text.contains("could not be encoded") && !broken.text.contains("attached"));
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_failed_call_skips_the_rest_of_its_reply_only() {
+    let at = json!({"at": {"x": 100, "y": 60}});
+    let fails = ("read_text", json!({}));
+    let r = run(
+        vec![
+            ("usage", json!({})),
+            fails.clone(),
+            ("move", at.clone()),
+            ("move", at.clone()),
+            ("usage", json!({})),
+            ("move", at.clone()),
+        ],
+        40,
+        |_| (),
+    )
+    .await;
+    let text = |n: usize| r.seen.responses[n]["contentItems"][0]["text"].clone();
+    for skipped in [1, 2] {
+        assert!(text(skipped).as_str().unwrap().starts_with("skipped:"));
+    }
+    assert_eq!(r.seen.responses[3]["success"], true, "a new reply runs");
+    assert_eq!(events(&r.desktop).len(), 1);
+
+    // No token counts, so no telling where a reply ends: every call stands alone.
+    let r = run(vec![fails, ("move", at)], 40, |_| ()).await;
+    assert_eq!(r.seen.responses[1]["success"], true);
 }

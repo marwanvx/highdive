@@ -88,6 +88,20 @@ fn actions(name: &str, args: &str) -> u32 {
 }
 
 impl Batch {
+    /// Whether an earlier call of this reply already rules out the next one.
+    pub(crate) fn skips(&self) -> bool {
+        self.failed.is_some() || self.changed_target.is_some()
+    }
+
+    /// A fresh batch for the next call of the same reply that still skips what this one would.
+    pub(crate) fn rest(&self) -> Self {
+        Self {
+            failed: self.failed.clone(),
+            changed_target: self.changed_target.clone(),
+            ..Default::default()
+        }
+    }
+
     pub(crate) async fn dispatch<D: Desktop>(
         &mut self,
         tools: &mut Tools<D>,

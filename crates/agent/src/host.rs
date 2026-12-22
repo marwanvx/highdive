@@ -47,7 +47,7 @@ fn specs_for(offered: &[crate::tools::ToolSpec]) -> Vec<WireSpec> {
         .collect()
 }
 
-/// Codex's side of the registry. One call is one round trip, so it is also a batch of one.
+/// Codex's side of the registry. One call is one round trip.
 pub struct Host<D> {
     tools: Tools<D>,
     pub(crate) sharing: Option<Sharing>,
@@ -56,6 +56,12 @@ pub struct Host<D> {
     used: usize,
     /// Actions of the reply that is being answered.
     actions: u32,
+    /// What the rest of that reply skips after a call that failed or changed the window.
+    reply: Batch,
+    /// The CLI counts each reply's tokens, which it does once all its calls have run. Without
+    /// counts the end of a reply is unknown, so every call stands alone.
+    /// shortcut: the first reply of a session is judged per call, until a count has been seen.
+    counted: bool,
     #[cfg(test)]
     first_call: Option<std::time::Instant>,
 }
@@ -70,6 +76,8 @@ impl<D: Desktop> Host<D> {
             rounds: DEFAULT_ROUNDS,
             used: 0,
             actions: 0,
+            reply: Batch::default(),
+            counted: false,
             #[cfg(test)]
             first_call: None,
         }
@@ -132,6 +140,8 @@ impl<D: Desktop> ToolHost for Host<D> {
         // Only this side knows what the reply's calls asked for.
         if let highdive_core::task::Phase::Reply(reply) = &mut phase {
             reply.actions = std::mem::take(&mut self.actions);
+            self.counted |= reply.input.is_some();
+            self.reply = Batch::default();
         }
         self.tools.phase(phase);
     }
@@ -141,6 +151,7 @@ impl<D: Desktop> ToolHost for Host<D> {
     }
 
     fn turn_started(&mut self) {
+        self.reply = Batch::default();
         if let Some(spend) = &self.spend
             && let Err(error) = spend.record(&Billing::Plan, Tokens::default())
         {
@@ -179,12 +190,20 @@ impl<D: Desktop> ToolHost for Host<D> {
             );
         }
         self.used += 1;
-        let mut batch = Batch::default();
+        let mut batch = std::mem::take(&mut self.reply);
+        if !self.counted {
+            batch = Batch::default();
+        }
+        let skipped = batch.skips();
         let mut result = batch
             .dispatch(&mut self.tools, "", name, &args.to_string())
             .await;
         self.actions += batch.actions;
-        batch.feedback(&mut self.tools, &mut result).await;
+        self.reply = batch.rest();
+        // A skipped call changed nothing: no new picture, and no turn without progress.
+        if !skipped {
+            batch.feedback(&mut self.tools, &mut result).await;
+        }
         let with_image = result.image.is_some();
         let encoded = encode(result);
         if encoded.image.is_some() {
