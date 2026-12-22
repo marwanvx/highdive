@@ -41,9 +41,15 @@ impl Coordinates {
 /// shows no field we know of, so nothing is masked (counted as `mask_unknown`). A field that is
 /// found and cannot be masked blocks the frame.
 pub async fn protect(scene: &mut Scene, bus: &Connection, top: &Toplevel) -> io::Result<()> {
-    // One hung application must not hold the frame: after a retry the scan counts as unfinished.
+    // Another hung application must not hold the frame. The focused one gets the whole budget and a
+    // retry, then the scan counts as unfinished.
     let found = match highdive_core::budget::retried(BUDGET, || async {
-        atspi::listed(bus, highdive_core::budget::scaled(atspi::APP_BUDGET)).await
+        atspi::listed(
+            bus,
+            highdive_core::budget::scaled(atspi::APP_BUDGET),
+            top.pid,
+        )
+        .await
     })
     .await
     {
@@ -51,8 +57,8 @@ pub async fn protect(scene: &mut Scene, bus: &Connection, top: &Toplevel) -> io:
             let found = atspi::find(&windows, top).map(|(app, path, (client_x, client_y))| {
                 (app.to_owned(), path.to_owned(), client_x, client_y)
             });
-            // A silent application that may be the focused one is not a window without a field.
-            if found.is_none() && silent.iter().any(|&p| top.pid.is_none_or(|f| f == p)) {
+            // With the focused process unknown, a silent application may be the focused one.
+            if found.is_none() && top.pid.is_none() && !silent.is_empty() {
                 highdive_core::capture_stats::unverified("the password-field scan");
             }
             found

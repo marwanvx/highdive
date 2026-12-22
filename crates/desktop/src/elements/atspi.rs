@@ -104,11 +104,16 @@ pub(crate) const APP_BUDGET: Duration = Duration::from_millis(200);
 
 pub async fn windows(bus: &Connection) -> io::Result<Vec<Win>> {
     let limit = highdive_core::budget::scaled(APP_BUDGET);
-    Ok(listed(bus, limit).await?.0)
+    Ok(listed(bus, limit, None).await?.0)
 }
 
-/// The windows, and the processes of the applications that did not answer in `limit`.
-pub(crate) async fn listed(bus: &Connection, limit: Duration) -> io::Result<(Vec<Win>, Vec<u32>)> {
+/// The windows, and the processes of the applications that did not answer in `limit`. The process
+/// `wanted` has no such limit: the caller needs its answer and sets its own.
+pub(crate) async fn listed(
+    bus: &Connection,
+    limit: Duration,
+    wanted: Option<u32>,
+) -> io::Result<(Vec<Win>, Vec<u32>)> {
     let apps: zbus::Result<Objects> =
         async { Ok(call!(bus, REGISTRY, ROOT, "Accessible", "GetChildren", &())) }.await;
     let apps = apps.map_err(io::Error::other)?;
@@ -125,7 +130,12 @@ pub(crate) async fn listed(bus: &Connection, limit: Duration) -> io::Result<(Vec
             .await?
             .body()
             .deserialize()?;
-        let wins = tokio::time::timeout(limit, app_windows(bus, app, pid)).await;
+        let wins = app_windows(bus, app, pid);
+        let wins = if wanted == Some(pid) {
+            Ok(wins.await)
+        } else {
+            tokio::time::timeout(limit, wins).await
+        };
         zbus::Result::Ok((pid, wins))
     }))
     .await;
