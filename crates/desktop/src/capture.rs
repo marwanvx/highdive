@@ -36,6 +36,65 @@ fn startup() -> Duration {
     highdive_core::budget::scaled(STARTUP)
 }
 
+/// Packed BGR pixels as a PNG, fast deflate: a frame is encoded in every round, and the smallest
+/// file is not worth the wait. Here because this crate is optimized in dev builds, and the loops
+/// below (the encoder's are generic, so they compile with their caller) cost about 140 ms unoptimized.
+pub fn bgr_to_png(width: u32, height: u32, bgr: &[u8]) -> io::Result<Vec<u8>> {
+    let mut rgb = bgr.to_vec();
+    for pixel in rgb.as_chunks_mut::<3>().0 {
+        pixel.swap(0, 2);
+    }
+    let mut bytes = Vec::new();
+    let mut encoder = png::Encoder::new(&mut bytes, width, height);
+    encoder.set_color(png::ColorType::Rgb);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder.set_compression(png::Compression::Fastest);
+    let mut writer = encoder.write_header().map_err(io::Error::other)?;
+    writer.write_image_data(&rgb).map_err(io::Error::other)?;
+    writer.finish().map_err(io::Error::other)?;
+    Ok(bytes)
+}
+
+/// How many pixels of two packed BGR buffers differ by more than `noise` in any channel, outside the
+/// ignored `[left, top, right, bottom]` boxes; counting stops at `limit`. Here for the same reason.
+pub fn differing(
+    a: &[u8],
+    b: &[u8],
+    noise: u8,
+    width: usize,
+    ignore: &[[f64; 4]],
+    limit: usize,
+) -> usize {
+    let mut count = 0;
+    let pixels = a.as_chunks::<3>().0.iter().zip(b.as_chunks::<3>().0);
+    for (i, (a, b)) in pixels.enumerate() {
+        if !a.iter().zip(b).any(|(p, q)| p.abs_diff(*q) > noise) {
+            continue;
+        }
+        let (x, y) = ((i % width) as f64, (i / width) as f64);
+        let hidden = |r: &[f64; 4]| x >= r[0] && x < r[2] && y >= r[1] && y < r[3];
+        if !ignore.iter().any(hidden) {
+            count += 1;
+            if count >= limit {
+                break;
+            }
+        }
+    }
+    count
+}
+
+/// Copy packed BGRx pixels into packed BGR. Here for the same reason.
+pub fn bgrx_to_bgr(from: &[u8], to: &mut [u8]) {
+    for (dst, src) in to
+        .as_chunks_mut::<3>()
+        .0
+        .iter_mut()
+        .zip(from.as_chunks::<4>().0)
+    {
+        dst.copy_from_slice(&src[..3]);
+    }
+}
+
 #[derive(Clone)]
 pub struct Frame {
     pub width: u32,

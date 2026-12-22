@@ -157,7 +157,8 @@ else:
         "</style>" + "".join(rows) + '<div id="status">last: - #0</div><script>'
         "var n=0,q=Promise.resolve();/* one at a time: the server handles requests in threads, which could reorder keystrokes */function ev(k,i,v){n++;document.getElementById('status').textContent='last: '+k+':'+i+' #'+n;"
         "q=q.then(function(){return fetch('/event',{method:'POST',body:JSON.stringify({k:k,i:i,v:v})})});}"
-        "fetch('/ready',{method:'POST'});</script>"
+        "/* Chrome drops input until it has painted, which a cold start can leave for later than the script */"
+        "requestAnimationFrame(function(){requestAnimationFrame(function(){fetch('/ready',{method:'POST'})})});</script>"
     )
 
     class Handler(BaseHTTPRequestHandler):

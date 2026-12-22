@@ -239,6 +239,10 @@ pub async fn walk(
     window: &str,
     deadline: Instant,
 ) -> io::Result<(Vec<Element>, bool)> {
+    // A timeout still takes a reply that is already there, so a spent budget is checked first.
+    if Instant::now() >= deadline {
+        return Ok((Vec::new(), false));
+    }
     let mut complete = true;
     let (candidates, cap) = match matches(bus, app, window, deadline).await {
         Ok(found) => (found, MATCH_COUNT as usize),

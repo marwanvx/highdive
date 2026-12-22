@@ -14,6 +14,21 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 debug = false
 
+# `./run` is a dev build. Unoptimized, these cost about half the local time of every action
+# (screenshot encoding, window and accessibility round trips). They rarely change, so rebuilds stay fast.
+[profile.dev.package.png]
+opt-level = 2
+[profile.dev.package.fdeflate]
+opt-level = 2
+[profile.dev.package.simd-adler32]
+opt-level = 2
+[profile.dev.package.crc32fast]
+opt-level = 2
+[profile.dev.package.zbus]
+opt-level = 2
+[profile.dev.package.highdive-desktop]
+opt-level = 2
+
 # Verify the OCR model on every read without spending the field latency budget on hashing.
 [profile.dev.package.sha2]
 opt-level = 3
