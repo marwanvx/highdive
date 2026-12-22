@@ -70,7 +70,9 @@ Rectangle {
             activeFocusOnTab: field.enabled
             Accessible.role: Accessible.EditableText
             Accessible.name: field.label
-            onEditingFinished: field.accepted()
+            // Leaving a field applies it, except a secret: half a key must not replace the saved one.
+            onAccepted: if (field.secret) field.accepted()
+            onEditingFinished: if (!field.secret) field.accepted()
         }
     }
 }

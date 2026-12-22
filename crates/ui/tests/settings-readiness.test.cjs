@@ -195,3 +195,9 @@ test("automatic language says where it comes from and why English was used inste
     assert.match(text, /No local voice exists for Korean/)
     assert.match(text, /English only for this language/)
 })
+
+test("a secret field is accepted by Enter only, never by losing focus", () => {
+    const field = source("Field")
+    assert.match(field, /onAccepted: if \(field\.secret\) field\.accepted\(\)/)
+    assert.match(field, /onEditingFinished: if \(!field\.secret\) field\.accepted\(\)/)
+})
