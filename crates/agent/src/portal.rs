@@ -596,25 +596,26 @@ impl<S: SceneSource> PortalDesktop<S> {
         let output = &mut self.outputs[index];
         let wanted = output.logical;
         let screen = output.stream.as_mut().expect("bound above");
-        let model = screen
-            .capture_for_model(move || {
-                let (scenes, record, marks) = (scenes.clone(), record.clone(), marks.clone());
-                async move {
-                    let mut scene = scenes.protected().await?;
-                    if wanted.is_some_and(|w| w != scene.transform.logical) {
-                        return Err(denied("changed_monitor"));
-                    }
-                    scene.marks = marks;
-                    *record.lock().unwrap() = Some((
-                        scene.transform,
-                        scene.focused,
-                        scene.window,
-                        scene.overlays.clone(),
-                    ));
-                    Ok(scene)
+        // Boxed: this is the largest future in every capture chain, and unoptimized builds copy
+        // each awaited future on the stack several times.
+        let model = Box::pin(screen.capture_for_model(move || {
+            let (scenes, record, marks) = (scenes.clone(), record.clone(), marks.clone());
+            async move {
+                let mut scene = scenes.protected().await?;
+                if wanted.is_some_and(|w| w != scene.transform.logical) {
+                    return Err(denied("changed_monitor"));
                 }
-            })
-            .await?;
+                scene.marks = marks;
+                *record.lock().unwrap() = Some((
+                    scene.transform,
+                    scene.focused,
+                    scene.window,
+                    scene.overlays.clone(),
+                ));
+                Ok(scene)
+            }
+        }))
+        .await?;
         let size = (model.width, model.height);
         let (transform, focused, id, overlays) = seen
             .lock()
