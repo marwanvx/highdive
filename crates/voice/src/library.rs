@@ -37,7 +37,10 @@ pub fn download(progress: &mut models::Progress) -> Result<PathBuf> {
 }
 
 pub fn installed() -> bool {
-    path().is_ok_and(|p| p.is_file())
+    match env::var_os("HIGHDIVE_MOONSHINE_LIB") {
+        Some(lib) => Path::new(&lib).is_file(),
+        None => root().is_ok_and(|root| complete(&root)),
+    }
 }
 
 /// The bytes of the download for this CPU; 0 when there is none.
@@ -53,7 +56,8 @@ fn download_for(arch: &str, progress: &mut models::Progress) -> Result<PathBuf> 
     })?;
     let wheel = models::wheel(tag)?;
     let dir = root()?;
-    let file = dir.join(wheel.name);
+    // Outside the folder that is swapped, so a stopped download resumes and marks nothing.
+    let file = dir.with_file_name(wheel.name);
     models::fetch_all(
         vec![models::Item {
             name: wheel.name.into(),
@@ -64,7 +68,7 @@ fn download_for(arch: &str, progress: &mut models::Progress) -> Result<PathBuf> 
         }],
         progress,
     )?;
-    unpack(&file, &dir)?;
+    install(&file, &dir)?;
     // The wheel is only the way in; the library is what runs.
     let _ = fs::remove_file(&file);
     Ok(dir.join("moonshine_voice/libmoonshine.so"))
@@ -83,6 +87,29 @@ fn le16(b: &[u8], at: usize) -> usize {
 
 fn le32(b: &[u8], at: usize) -> u64 {
     u64::from(u32::from_le_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]]))
+}
+
+/// Older versions unpacked in place and removed the wheel last: one still there means unfinished.
+fn complete(root: &Path) -> bool {
+    root.join("moonshine_voice/libmoonshine.so").is_file()
+        && !fs::read_dir(root).is_ok_and(|entries| {
+            entries
+                .flatten()
+                .any(|e| e.path().extension().is_some_and(|x| x == "whl"))
+        })
+}
+
+/// Unpack beside `root` and swap the finished folder in, so a failure leaves the old one whole.
+fn install(wheel: &Path, root: &Path) -> Result<()> {
+    let part = root.with_extension("part");
+    let _ = fs::remove_dir_all(&part);
+    unpack(wheel, &part)?;
+    if !part.join("moonshine_voice/libmoonshine.so").is_file() {
+        return Err("the wheel has no Moonshine library".into());
+    }
+    let _ = fs::remove_dir_all(root);
+    fs::rename(part, root)?;
+    Ok(())
 }
 
 /// Extract the wanted members of a zip file (stored or deflated, no zip64) under `dest`.
@@ -249,6 +276,39 @@ mod tests {
         assert!(!dir.path().join("moonshine_voice.libs/../escape").exists());
         fs::write(&file, b"not a zip at all").unwrap();
         assert!(unpack(&file, dir.path()).is_err());
+    }
+
+    #[test]
+    fn a_failed_update_leaves_the_install_and_a_half_unpacked_one_does_not_count() {
+        let dir = tempfile::tempdir().unwrap();
+        let (root, file) = (dir.path().join("moonshine"), dir.path().join("w.whl"));
+        let lib = root.join("moonshine_voice/libmoonshine.so");
+        let good = |data: &[u8]| zip(&[("moonshine_voice/libmoonshine.so", data, false)]);
+        fs::write(&file, good(b"old")).unwrap();
+        install(&file, &root).unwrap();
+        assert!(complete(&root));
+        // The second member cannot be unpacked: nothing of the new wheel is taken.
+        let mut broken = zip(&[
+            ("moonshine_voice/libmoonshine.so", b"new", false),
+            (
+                "moonshine_voice.libs/libonnxruntime.so.1",
+                b"runtime",
+                false,
+            ),
+        ]);
+        let at = broken.windows(4).rposition(|w| w == b"PK\x01\x02").unwrap();
+        broken[at + 10] = 99;
+        fs::write(&file, broken).unwrap();
+        assert!(install(&file, &root).is_err());
+        assert_eq!(fs::read(&lib).unwrap(), b"old");
+        assert!(complete(&root));
+        // What an older version left when it stopped mid-way: the wheel is still beside the library.
+        fs::write(root.join("w.whl"), b"").unwrap();
+        assert!(!complete(&root));
+        fs::write(&file, good(b"new")).unwrap();
+        install(&file, &root).unwrap();
+        assert_eq!(fs::read(&lib).unwrap(), b"new");
+        assert!(complete(&root));
     }
 
     #[test]
