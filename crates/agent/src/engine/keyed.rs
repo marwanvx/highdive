@@ -130,8 +130,8 @@ fn model_ids(listing: &Value) -> Vec<String> {
     ids
 }
 
-/// Past this many messages, a new request drops what is older than the request before it.
-// shortcut: a cut, not a summary, so one very long task is kept whole; compaction if that overflows
+/// Past this many messages, a new request drops the older ones, keeping at least this many.
+// shortcut: a cut at a request, not a summary, so one very long task is kept whole; compaction if that overflows
 // a model's context.
 const MAX_HISTORY: usize = 160;
 
@@ -350,13 +350,12 @@ impl State {
         match input {
             Input::Request(text) => {
                 // The new one may be "continue" or an answer, so the task before it stays whole.
-                if self.history.len() > MAX_HISTORY
-                    && let Some(last) = self
-                        .history
-                        .iter()
-                        .rposition(|m| matches!(m, Msg::User(..)))
+                let spare = self.history.len().saturating_sub(MAX_HISTORY);
+                if let Some(start) = self.history[..spare]
+                    .iter()
+                    .rposition(|m| matches!(m, Msg::User(..)))
                 {
-                    self.history.drain(..last);
+                    self.history.drain(..start);
                 }
                 // Cancellation can leave open calls with no receipts. Their effects are unknown.
                 if let Some(Msg::Model(m)) = self.history.last() {

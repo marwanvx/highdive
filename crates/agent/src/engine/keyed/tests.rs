@@ -1524,6 +1524,10 @@ fn a_long_task_is_still_there_for_the_request_that_follows_it() {
     // The long task is whole, only what came before it is gone.
     assert_eq!(state.history.len(), 2 * MAX_HISTORY + 2);
     assert!(matches!(&state.history[0], Msg::User(text, _) if text.starts_with("long task")));
+    // Nor does a second short answer push it out.
+    step(&mut state, 0);
+    state.begin(Input::Request("the red one".into())).unwrap();
+    assert!(matches!(&state.history[0], Msg::User(text, _) if text.starts_with("long task")));
 }
 
 #[tokio::test]
