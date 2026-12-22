@@ -409,6 +409,10 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Codex<R, W> {
         // Highdive's tools. The sandbox stays on; only the model-visible text is dropped.
         config["include_permissions_instructions"] = json!(false);
         config["include_environment_context"] = json!(false);
+        // Models listed as code-mode-only would get our tools only inside a script runner, where a
+        // screenshot is a string of base64 the model has to decode and show itself. Offer the tools
+        // (they are in the default `functions` namespace) directly, so pictures arrive as pictures.
+        config["features.code_mode.direct_only_tool_namespaces"] = json!(["functions"]);
         let dynamic: Vec<Value> = tools
             .iter()
             .map(|t| json!({"type": "function", "name": t.name, "description": t.description, "inputSchema": t.input_schema}))

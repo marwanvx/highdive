@@ -259,3 +259,19 @@ fn gtk_activation_respects_the_authorized_desktop_file() {
     assert!(gtk_entry(&path, &[first, dir()]).is_none());
     assert!(gtk_entry(Path::new("-test.desktop"), &[]).is_none());
 }
+
+#[test]
+fn the_window_class_of_an_entry_is_only_the_program_it_runs_itself() {
+    for (exec, class) in [
+        ("gnome-text-editor %U", Some("gnome-text-editor")),
+        (
+            "env A=1 /usr/bin/gnome-calculator --new-window",
+            Some("gnome-calculator"),
+        ),
+        ("flatpak run org.example.App", None),
+        ("sh -c \"app\"", None),
+        ("python3 /usr/share/app/main.py", None),
+    ] {
+        assert_eq!(super::program(exec).as_deref(), class, "{exec}");
+    }
+}

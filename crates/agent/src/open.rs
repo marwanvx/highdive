@@ -20,6 +20,8 @@ pub struct Entry {
     pub id: String,
     pub path: PathBuf,
     pub name: String,
+    /// Window classes the entry itself points to: StartupWMClass and the program it runs.
+    pub(crate) classes: Vec<String>,
     dbus_activatable: bool,
     /// The name in every language, lower case.
     names: Vec<String>,
@@ -48,7 +50,7 @@ fn parse(id: &str, path: &Path, text: &str) -> Option<Entry> {
     let (mut name, mut names, mut keywords) = (None, vec![], vec![]);
     let (mut is_app, mut has_exec, mut shown) = (false, false, true);
     let mut dbus_activatable = false;
-    let mut capabilities = vec![];
+    let (mut capabilities, mut classes) = (vec![], vec![]);
     let mut in_entry = false;
     for line in text.lines().map(str::trim) {
         if line.starts_with('[') {
@@ -61,7 +63,11 @@ fn parse(id: &str, path: &Path, text: &str) -> Option<Entry> {
         match key.trim() {
             "Type" => is_app = value == "Application",
             "DBusActivatable" => dbus_activatable = value == "true",
-            "Exec" => has_exec = !value.trim().is_empty(),
+            "Exec" => {
+                has_exec = !value.trim().is_empty();
+                classes.extend(program(value));
+            }
+            "StartupWMClass" => classes.push(value.trim().to_owned()),
             "NoDisplay" | "Hidden" if value == "true" => shown = false,
             "Name" => {
                 name = Some(value.trim().to_owned());
@@ -88,11 +94,25 @@ fn parse(id: &str, path: &Path, text: &str) -> Option<Entry> {
         id: id.to_owned(),
         path: path.to_owned(),
         name: name?,
+        classes,
         dbus_activatable,
         names,
         keywords,
         capabilities,
     })
+}
+
+/// The program an Exec line runs, which toolkits use as the window class. None when it only starts
+/// something else (`sh -c ...`, `flatpak run ...`, a script), whose windows are not the launcher's.
+fn program(exec: &str) -> Option<String> {
+    let mut words = exec
+        .split_whitespace()
+        .map(|w| w.trim_matches('"'))
+        .skip_while(|w| *w == "env" || w.ends_with("/env") || w.contains('='));
+    let program = Path::new(words.next()?).file_name()?.to_str()?;
+    words
+        .all(|w| w.starts_with(['-', '%']))
+        .then(|| program.to_owned())
 }
 
 /// Entries of every directory. The first directory to define an id wins, as in the XDG spec.
@@ -452,7 +472,8 @@ pub(crate) async fn default_browser() -> Option<String> {
 }
 
 pub(crate) async fn handler(target: &Open) -> Option<String> {
-    timeout(Duration::from_millis(500), async {
+    // Two shell scripts; a cold run on a slow machine passes half a second.
+    timeout(Duration::from_millis(1500), async {
         let mime = match target {
             Open::Url(url) => format!(
                 "x-scheme-handler/{}",
@@ -469,14 +490,15 @@ pub(crate) async fn handler(target: &Open) -> Option<String> {
     .flatten()
 }
 
+fn normalize(s: &str) -> String {
+    s.chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
 /// Match application identity only. Titles can change on a tab switch but cannot identify a browser.
 pub(crate) fn matches_app(app: &str, entry: &str, name: &str) -> bool {
-    let normalize = |s: &str| {
-        s.chars()
-            .filter(|c| c.is_alphanumeric())
-            .flat_map(char::to_lowercase)
-            .collect::<String>()
-    };
     let class = normalize(app);
     let id = Path::new(entry)
         .file_stem()
@@ -484,6 +506,11 @@ pub(crate) fn matches_app(app: &str, entry: &str, name: &str) -> bool {
         .unwrap_or_default();
     let short = id.rsplit('.').next().unwrap_or(id);
     !class.is_empty() && [name, id, short].iter().any(|s| normalize(s) == class)
+}
+
+pub(crate) fn matches_class(app: &str, classes: &[String]) -> bool {
+    let class = normalize(app);
+    !class.is_empty() && classes.iter().any(|c| normalize(c) == class)
 }
 
 #[cfg(test)]

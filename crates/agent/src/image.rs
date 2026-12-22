@@ -53,6 +53,12 @@ impl Image {
         Ok(bytes)
     }
 
+    /// One flat colour: nothing has been drawn.
+    pub(crate) fn is_blank(&self) -> bool {
+        let pixels = self.bgr.as_chunks::<3>().0;
+        pixels.iter().all(|p| Some(p) == pixels.first())
+    }
+
     /// The share of pixels that differ visibly, 1 for a different size.
     pub(crate) fn share_changed(&self, other: &Image) -> f64 {
         if (self.width, self.height) != (other.width, other.height) {

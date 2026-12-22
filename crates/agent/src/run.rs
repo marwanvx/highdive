@@ -15,7 +15,7 @@ use crate::{
 use highdive_core::{
     action::{
         Action, Authorized, Blocked, Button, Context, Control, Display, Effect,
-        Element as RiskElement, ElementOp, Executor, InputEvent, Open, Preview, Target, Text,
+        Element as RiskElement, ElementOp, Executor, InputEvent, Open, Preview, Risk, Target, Text,
     },
     overlay::{self, Shape},
     subtitle::{StylePatch, SubtitleStyle, palette},
@@ -52,6 +52,13 @@ const POLL: Duration = Duration::from_millis(100);
 const DEFAULT_WAIT: Duration = Duration::from_millis(1500);
 const MAX_WAIT: Duration = Duration::from_secs(3);
 const LAUNCH_FOCUS: Duration = Duration::from_secs(3);
+/// How long a launched window gets to draw its first picture.
+const PAINT: Duration = Duration::from_secs(2);
+/// How long a screenshot waits for a change before answering that there is none.
+const UNCHANGED_WAIT: Duration = Duration::from_secs(1);
+/// How long after an input a window can still be catching up: its accessibility tree, or a
+/// dialog that a click opens.
+const LATE: Duration = Duration::from_millis(500);
 const HANDOFF_UNCONFIRMED: &str = "target focus unconfirmed. Do not repeat the launch or use old coordinates. Use list_windows and focus_window only for an unambiguous target";
 const HANDOFF_CHANGED: &str =
     "focus changed after the window handoff; select the intended window again before acting";
@@ -145,10 +152,14 @@ fn fixed_key(name: &str) -> Option<u32> {
         return Some(58 + n);
     }
     Some(match name {
-        "ctrl" | "control" => 29,
-        "shift" => 42,
-        "alt" => 56,
-        "super" | "meta" | "win" => 125,
+        // XKB's own names are accepted beside the common short ones.
+        "ctrl" | "control" | "control_l" => 29,
+        "shift" | "shift_l" => 42,
+        "alt" | "alt_l" => 56,
+        "super" | "meta" | "win" | "super_l" => 125,
+        "print" => 99,
+        "insert" => 110,
+        "menu" => 127,
         "esc" | "escape" => 1,
         "backspace" => 14,
         "tab" => 15,
@@ -156,12 +167,12 @@ fn fixed_key(name: &str) -> Option<u32> {
         "space" => 57,
         "home" => 102,
         "up" => 103,
-        "pageup" => 104,
+        "pageup" | "page_up" | "prior" => 104,
         "left" => 105,
         "right" => 106,
         "end" => 107,
         "down" => 108,
-        "pagedown" => 109,
+        "pagedown" | "page_down" | "next" => 109,
         "delete" => 111,
         "f11" => 87,
         "f12" => 88,
@@ -220,23 +231,54 @@ struct Launch {
     handler: Option<String>,
     previous_focus: Option<u64>,
     requested: Option<u64>,
+    /// Window classes of the desktop entry that was started.
+    classes: Vec<String>,
+    /// The windows that existed before the launch, when they could be listed.
+    seen: Option<Vec<u64>>,
 }
 
 impl Launch {
+    fn is_new(&self, window: &Window) -> bool {
+        self.seen
+            .as_ref()
+            .is_some_and(|seen| !seen.contains(&window.id))
+    }
+
     fn matches(&self, window: &Window) -> bool {
-        match &self.target {
-            Open::App { entry, name } => open::matches_app(&window.app, entry, name),
-            _ => self
-                .handler
-                .as_ref()
-                .is_some_and(|id| open::matches_app(&window.app, id, "")),
+        open::matches_class(&window.app, &self.classes)
+            || match &self.target {
+                Open::App { entry, name } => open::matches_app(&window.app, entry, name),
+                _ => self
+                    .handler
+                    .as_ref()
+                    .is_some_and(|id| open::matches_app(&window.app, id, "")),
+            }
+    }
+
+    /// A matching window, else the only window that appeared since the launch if it holds focus:
+    /// that needs no name to agree. A window that existed before is never taken this way.
+    fn candidate(
+        &self,
+        windows: Vec<Window>,
+        before: Option<&[Window]>,
+        reuse: bool,
+        focus: Option<u64>,
+    ) -> Result<Window, Phase> {
+        let mut new: Vec<_> = windows.iter().filter(|w| self.is_new(w)).cloned().collect();
+        match self.matching(windows, before, reuse) {
+            Err(Phase::NoMatchingWindow) if new.len() > 1 => Err(Phase::AmbiguousWindows),
+            Err(Phase::NoMatchingWindow) => new
+                .pop()
+                .filter(|w| focus == Some(w.id))
+                .ok_or(Phase::NoMatchingWindow),
+            found => found,
         }
     }
 
     /// A unique new matching window takes priority over an old instance. On
     /// passive recovery there is no before-list, so the match must be unique
     /// across the whole inventory. Never substitute a different activation ID.
-    fn candidate(
+    fn matching(
         &self,
         windows: Vec<Window>,
         before: Option<&[Window]>,
@@ -1067,6 +1109,22 @@ impl<D: Desktop> Tools<D> {
         if context.element.is_none() {
             context.element = on;
         }
+        // A dialog that just opened may not have reported its focused field yet. Judging it
+        // unknown would ask the user, and then refuse because the field appeared meanwhile.
+        let action = Action {
+            target: target.clone(),
+            effect: Effect::Input(event.clone()),
+        };
+        if context.element.is_none() && action.risk_in(&context) == Risk::Irreversible {
+            tokio::select! {
+                biased;
+                _ = self.supervisor.stopped() => return Err("stopped by the user".into()),
+                _ = tokio::time::sleep(LATE) => {}
+            }
+            context = self.desktop.input_context(at).await;
+            let observed = context.window.as_ref().map(|window| window.id);
+            self.check_input_window(expected, observed)?;
+        }
         let is_text = matches!(
             event,
             InputEvent::Text(_) | InputEvent::Element(ElementOp::Replace(_))
@@ -1531,8 +1589,11 @@ impl<D: Desktop> Tools<D> {
             handler: None,
             previous_focus,
             requested: None,
+            classes: Vec::new(),
+            seen: before.as_ref().map(|w| w.iter().map(|w| w.id).collect()),
         };
         let mut reason = Phase::HandlerUnknown;
+        let mut timed_out = false;
         let selected = tokio::select! {
             biased;
             _ = stop.stopped() => None,
@@ -1543,13 +1604,14 @@ impl<D: Desktop> Tools<D> {
                 Ok(selected) => selected,
                 Err(_) => {
                     self.phase(Phase::LaunchTimeout);
-                    self.handoff = Some(FocusHandoff::Pending(launch));
+                    timed_out = true;
                     None
                 }
             },
         };
         let status = if let Some(window) = selected {
             self.handoff = Some(FocusHandoff::Confirmed(window.id));
+            self.await_paint().await;
             if alternative {
                 self.missing_app = false;
             }
@@ -1560,9 +1622,74 @@ impl<D: Desktop> Tools<D> {
                 self.phase(reason);
             }
             self.phase(Phase::FocusUnconfirmed);
-            HANDOFF_UNCONFIRMED.into()
+            let candidates = self.launch_candidates(&launch).await;
+            if timed_out {
+                self.handoff = Some(FocusHandoff::Pending(launch));
+            }
+            format!("{candidates}{HANDOFF_UNCONFIRMED}")
         };
         Ok((format!("{receipt} {status}"), None))
+    }
+
+    /// Several windows an unconfirmed launch may have meant, so that one reply can pick one. A
+    /// single one is offered by the recovery at the next look.
+    async fn launch_candidates(&mut self, launch: &Launch) -> String {
+        let Ok(Ok(windows)) =
+            tokio::time::timeout(LIST_WINDOWS_DEADLINE, self.current_windows()).await
+        else {
+            return String::new();
+        };
+        let focus = self.focused_window_id().await.ok().flatten();
+        let found: Vec<_> = windows
+            .into_iter()
+            .filter(|w| launch.is_new(w) || launch.matches(w))
+            .collect();
+        if found.len() < 2 {
+            return String::new();
+        }
+        let lines: Vec<_> = found
+            .into_iter()
+            .take(MAX_WINDOW_INVENTORY)
+            .map(|w| self.window_line(w, focus))
+            .collect();
+        format!("Candidates for focus_window: {}. ", lines.join("; "))
+    }
+
+    /// A new window can hold focus before it has drawn anything. Wait, briefly, until it shows
+    /// something and holds still, so the launch result carries a view the model can act on.
+    async fn await_paint(&mut self) {
+        let deadline = VerificationTime::now() + PAINT;
+        let mut last: Option<Image> = None;
+        while self.supervisor.state() == State::Running {
+            let Some(Some(now)) = sample_before(deadline, self.baseline()).await else {
+                return;
+            };
+            if !now.has_tight_rows()
+                || !now.is_blank() && last.as_ref().is_some_and(|l| !l.changed(&now, &[]))
+            {
+                return;
+            }
+            last = Some(now);
+            sleep_until((VerificationTime::now() + POLL).min(deadline)).await;
+        }
+    }
+
+    /// Whether the window changes within a short, cancellable wait.
+    async fn await_change(&mut self) -> bool {
+        let deadline = VerificationTime::now() + UNCHANGED_WAIT;
+        let mut first: Option<Image> = None;
+        while self.supervisor.state() == State::Running {
+            let Some(Some(now)) = sample_before(deadline, self.baseline()).await else {
+                return false;
+            };
+            match &first {
+                Some(first) if first.changed(&now, &[]) => return true,
+                Some(_) => {}
+                None => first = Some(now),
+            }
+            sleep_until((VerificationTime::now() + POLL).min(deadline)).await;
+        }
+        false
     }
 
     /// Window evidence for an app or the OS's known handler, not proof of the URL/tab/file.
@@ -1573,21 +1700,33 @@ impl<D: Desktop> Tools<D> {
         reason: &mut Phase,
     ) -> Option<Window> {
         if !matches!(launch.target, Open::App { .. }) {
-            launch.handler = Some(self.desktop.handler(&launch.target).await?);
+            launch.handler = self.desktop.handler(&launch.target).await;
+        }
+        let handler = launch.handler.clone();
+        if let Ok(entries) = self.entries().await {
+            let started = entries.iter().find(|e| match &launch.target {
+                Open::App { entry, .. } => e.path.as_os_str() == entry.as_str(),
+                _ => handler
+                    .as_deref()
+                    .is_some_and(|h| h.strip_suffix(".desktop") == Some(&e.id)),
+            });
+            launch.classes = started.map(|e| e.classes.clone()).unwrap_or_default();
         }
         // Give new windows a chance to appear. A unique existing handler
         // still needs the same focus, identity and protected-frame checks.
         let reuse_after = VerificationTime::now() + POLL * 3;
         loop {
-            *reason = Phase::InventoryUnavailable;
-            let windows = self.current_windows().await.ok()?;
+            // Focus first: the later window list then holds whatever had it.
             *reason = Phase::FocusUnknown;
             let focus = self.focused_window_id().await.ok()?;
+            *reason = Phase::InventoryUnavailable;
+            let windows = self.current_windows().await.ok()?;
             let moved = focus.is_some() && focus != launch.previous_focus;
             let candidate = launch.candidate(
                 windows,
                 before,
                 moved || VerificationTime::now() >= reuse_after,
+                focus,
             );
             *reason = match candidate {
                 Ok(window) if focus == Some(window.id) => return Some(window),
@@ -1622,7 +1761,8 @@ impl<D: Desktop> Tools<D> {
         let Some(FocusHandoff::Pending(launch)) = &self.handoff else {
             return Err(HANDOFF_UNCONFIRMED.into());
         };
-        let candidate = launch.candidate(windows, None, true).ok();
+        // Identity only: this long after the launch, a new window could be anything.
+        let candidate = launch.matching(windows, None, true).ok();
         if let Some(window) = &candidate
             && focus == Some(window.id)
         {
@@ -1631,6 +1771,7 @@ impl<D: Desktop> Tools<D> {
             }
             self.handoff = Some(FocusHandoff::Confirmed(window.id));
             self.phase(Phase::FocusRecovered);
+            self.await_paint().await;
             return Ok(());
         }
         // Never offer another app, or select a window after a conflicting focus change.
@@ -1638,8 +1779,9 @@ impl<D: Desktop> Tools<D> {
             self.begin_handoff();
             return Err(HANDOFF_CHANGED.into());
         }
-        self.window_handles.clear();
-        if let Some(window) = candidate {
+        if let Some(window) = candidate
+            && !self.window_handles.values().any(|w| w.id == window.id)
+        {
             let line = self.window_line(window, focus);
             return Err(format!(
                 "{HANDOFF_UNCONFIRMED}. Matching window for focus_window: {line}"
@@ -2151,16 +2293,18 @@ impl<D: Desktop> Tools<D> {
         let mut codes: Vec<u32> = vec![];
         for key in keys {
             let name = key.to_lowercase();
-            let code = match (
-                fixed_key(&name),
-                name.chars().collect::<Vec<_>>().as_slice(),
-            ) {
-                (Some(code), _) => code,
-                (None, [c]) => self
-                    .desktop
-                    .key_code(*c)
-                    .map_err(|e| format!("key {key:?}: {e}"))?,
-                _ => return Err(format!("unknown key {key:?}")),
+            let mut chars = name.chars();
+            let single = chars.next().filter(|_| chars.next().is_none());
+            let code = match fixed_key(&name) {
+                Some(code) => code,
+                None => {
+                    let c = single
+                        .or_else(|| highdive_desktop::keymap::key_char(&name))
+                        .ok_or_else(|| format!("unknown key {key:?}"))?;
+                    self.desktop
+                        .key_code(c)
+                        .map_err(|e| format!("key {key:?}: {e}"))?
+                }
             };
             // Modifiers first, so the chord reads as a shortcut and releases in reverse.
             if codes.last().is_some_and(|&last| !is_modifier(last)) || codes.contains(&code) {
@@ -2316,8 +2460,15 @@ impl<D: Desktop> Tools<D> {
                 // A fresh capture still checks focus and updates geometry. Only a
                 // persistent image thread can omit a byte-identical attachment.
                 self.look().await?;
-                let image = self.last.as_ref().ok_or(UNKNOWN_FOCUS)?.image.clone();
-                if self.watch.saw(self.shown_window, &image) {
+                let mut image = self.last.as_ref().ok_or(UNKNOWN_FOCUS)?.image.clone();
+                let mut fresh = self.watch.saw(self.shown_window, &image);
+                // Asking again usually means something is still on its way: give it a moment.
+                if !fresh && self.await_change().await {
+                    self.look().await?;
+                    image = self.last.as_ref().ok_or(UNKNOWN_FOCUS)?.image.clone();
+                    fresh = self.watch.saw(self.shown_window, &image);
+                }
+                if fresh {
                     return Ok(("Fresh full view of the focused window.".into(), Some(image)));
                 }
                 self.phase(Phase::FrameUnchanged);
