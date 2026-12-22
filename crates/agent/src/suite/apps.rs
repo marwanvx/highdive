@@ -90,6 +90,23 @@ const SITE: &[(&str, &str)] = &[
     ("Documents/site/manual.txt", "Harbour manual, edition 3\n"),
 ];
 
+/// Three pages that each show one fact, after a finished first run of Chrome.
+const ROOMS: &[(&str, &str)] = &[
+    (".config/google-chrome/First Run", ""),
+    (
+        "Documents/rooms/alder.html",
+        "<html><head><title>Alder room</title></head><body><p>The Alder room costs 118 a night.</p></body></html>",
+    ),
+    (
+        "Documents/rooms/birch.html",
+        "<html><head><title>Birch room</title></head><body><p>The Birch room costs 94 a night.</p></body></html>",
+    ),
+    (
+        "Documents/rooms/cedar.html",
+        "<html><head><title>Cedar room</title></head><body><p>The Cedar room costs 137 a night.</p></body></html>",
+    ),
+];
+
 const NOTE: &str = "Documents/shopping.txt";
 const LETTER: &str =
     "Dear Sam,\nThe meeting is on Tuesday. Please confirm that Tuesday works.\nRegards, Ana\n";
@@ -277,6 +294,17 @@ pub static APP_TASKS: &[AppTask] = &[
         files: SITE,
         request: "Open the page {home}/Documents/site/index.html in the web browser and download the manual from it into the Downloads folder.",
         want: &[same("Downloads/manual.txt", "Documents/site/manual.txt")],
+    },
+    AppTask {
+        id: "browser-collect-facts",
+        category: "browser",
+        needs: BROWSER,
+        files: ROOMS,
+        request: "In the web browser, open alder.html, birch.html and cedar.html in {home}/Documents/rooms one after another, then save each room's name and nightly price in {home}/Documents/prices.txt.",
+        want: &[has(
+            "Documents/prices.txt",
+            &["alder", "118", "birch", "94", "cedar", "137"],
+        )],
     },
     AppTask {
         id: "settings-clock-weekday",

@@ -110,14 +110,22 @@ impl<D: Desktop> Tools<D> {
         };
         let total = steps.len();
         let mut footing = Footing::default();
-        if steps.iter().skip(1).any(|(_, c)| aims(c)) {
+        // A note touches nothing: the steps around it behave as if it were not there.
+        let note = |c: &Call| matches!(c, Call::Note { .. });
+        if steps
+            .iter()
+            .filter(|(_, c)| !note(c))
+            .skip(1)
+            .any(|(_, c)| aims(c))
+        {
             footing.seen = self.baseline().await;
         }
         let mut lines = Vec::with_capacity(total);
         let mut stopped = None;
+        let mut untouched = true;
         for (i, (name, call)) in steps.iter().enumerate() {
             let n = i + 1;
-            if let Err(why) = self.ready(call, &mut footing, i == 0).await {
+            if let Err(why) = self.ready(call, &mut footing, untouched).await {
                 stopped = Some(if why == STOPPED {
                     format!("Stopped before step {n}: {why}.")
                 } else {
@@ -140,6 +148,10 @@ impl<D: Desktop> Tools<D> {
             if last {
                 break;
             }
+            if note(call) {
+                continue;
+            }
+            untouched = false;
             if self.asked {
                 stopped = Some(format!(
                     "Stopped after step {n} {name}: it needed the user's approval, so look before going on."

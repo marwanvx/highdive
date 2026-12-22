@@ -1,7 +1,8 @@
 use super::*;
 
-const SAMPLES: [(&str, &str); 31] = [
+const SAMPLES: [(&str, &str); 32] = [
     ("plan", r#"{"steps":["Find","Save"],"current":1}"#),
+    ("note", r#"{"name":"price","value":"12","source":"page 1"}"#),
     ("screenshot", "{}"),
     ("zoom", r#"{"region":{"x":0,"y":0,"w":100,"h":50}}"#),
     ("elements", ""),
@@ -196,7 +197,7 @@ fn catalogue_scheduling_is_explicit() {
         let policy = parse(name, args).unwrap().policy();
         assert_eq!(
             policy.counts(),
-            !matches!(name, "plan" | "done" | "ask_user"),
+            !matches!(name, "plan" | "note" | "done" | "ask_user"),
             "{name}"
         );
         assert_eq!(
@@ -204,6 +205,7 @@ fn catalogue_scheduling_is_explicit() {
             !matches!(
                 name,
                 "plan"
+                    | "note"
                     | "done"
                     | "ask_user"
                     // The batch always looks after a group; the tool itself is not an effect.

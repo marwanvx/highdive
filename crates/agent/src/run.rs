@@ -8,8 +8,8 @@ use crate::{
     open,
     supervisor::{State, Supervisor},
     tools::{
-        Call, ClickKind, Direction, MAX_TEXT, MediaAction, Point, Policy, Region, ShapeKind,
-        VolumeAction, describe,
+        Call, ClickKind, Direction, MAX_NOTES, MAX_TEXT, MediaAction, Point, Policy, Region,
+        ShapeKind, VolumeAction, describe,
     },
 };
 use highdive_core::{
@@ -336,6 +336,8 @@ pub struct Tools<D> {
     /// The previous request ended with done or ask_user.
     closed: bool,
     pub(crate) acted: bool,
+    /// Notes taken in this request.
+    noted: usize,
     pub(crate) thread_keeps_images: bool,
     late_click: Option<(String, u64, u64, Image)>,
     failures: HashSet<(Option<u64>, u64)>,
@@ -417,6 +419,7 @@ impl<D: Desktop> Tools<D> {
             alternatives: vec![],
             closed: false,
             acted: false,
+            noted: 0,
             thread_keeps_images: false,
             late_click: None,
             failures: HashSet::new(),
@@ -603,6 +606,7 @@ impl<D: Desktop> Tools<D> {
         self.entries = None;
         self.ended = None;
         self.acted = false;
+        self.noted = 0;
         self.failures.clear();
         self.missing_app = false;
         self.late_click = None;
@@ -2486,6 +2490,19 @@ impl<D: Desktop> Tools<D> {
                 "Showing step {current} of {}. This is a progress update only.",
                 steps.len()
             )),
+            Call::Note { .. } => {
+                if self.noted == MAX_NOTES {
+                    return Err(format!(
+                        "{MAX_NOTES} notes were already taken for this request"
+                    ));
+                }
+                self.noted += 1;
+                said(if self.thread_keeps_images {
+                    "noted"
+                } else {
+                    "noted. Older screenshots are no longer visible; notes stay."
+                })
+            }
             Call::Screenshot {} => {
                 // A fresh capture still checks focus and updates geometry. Only a
                 // persistent image thread can omit a byte-identical attachment.
