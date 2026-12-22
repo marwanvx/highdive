@@ -1,0 +1,277 @@
+//! One step that sets a result, and what happens when it cannot or cannot be seen.
+use super::*;
+use highdive_core::action::ElementOp;
+use highdive_desktop::elements::Outcome;
+
+/// A desktop whose listed elements offer `how`, with the model already shown them.
+fn offering(approve: bool, how: Operability, items: Vec<Element>) -> (Tools<Fake>, Shared) {
+    let (mut t, s) = tools(approve);
+    *s.operable.lock().unwrap() = how;
+    offer(&s, items);
+    run(&mut t, "elements", "");
+    (t, s)
+}
+
+fn answer(s: &Shared, outcome: Outcome) {
+    s.outcomes.lock().unwrap().push_back(outcome);
+}
+
+fn sets(s: &Shared) -> Vec<ElementOp> {
+    std::mem::take(&mut *s.sets.lock().unwrap())
+}
+
+fn act(t: &mut Tools<Fake>, steps: &str) -> ToolResult {
+    let Call::Act { steps } = parse("act", steps).unwrap() else {
+        unreachable!()
+    };
+    tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap()
+        .block_on(t.group("1", &steps))
+}
+
+fn sent(s: &Shared) -> Vec<InputEvent> {
+    events(s)
+        .into_iter()
+        .filter(|e| !matches!(e, InputEvent::Move { .. }))
+        .collect()
+}
+
+fn text(t: &str) -> Text {
+    Text {
+        text: t.into(),
+        sensitive: false,
+    }
+}
+
+const REPLACE: &str = r#"{"element":"1","text":"new","replace":true}"#;
+
+fn replaceable() -> Operability {
+    Operability {
+        edit: true,
+        replace: true,
+        select_text: true,
+        ..Default::default()
+    }
+}
+
+fn selectable() -> Operability {
+    Operability {
+        select: true,
+        ..Default::default()
+    }
+}
+
+#[test]
+fn replace_sets_the_whole_content_in_one_step() {
+    let field = vec![reachable("textbox", "Name", 100)];
+    let (mut t, s) = offering(false, replaceable(), field);
+    *s.field.lock().unwrap() = Some("old".into());
+    answer(&s, Outcome::Confirmed(Some("new".into())));
+    let r = run(&mut t, "type_text", REPLACE);
+    assert!(r.ok && r.text.contains(r#"it reads "new""#), "{}", r.text);
+    assert_eq!(sets(&s), [ElementOp::Replace(text("new"))]);
+    assert!(sent(&s).is_empty() && operated(&s).is_empty());
+}
+
+#[test]
+fn an_unconfirmed_result_is_reported_and_never_tried_again() {
+    for (name, args, how) in [
+        ("type_text", REPLACE, replaceable()),
+        ("click", r#"{"element":"1"}"#, selectable()),
+        (
+            "set_value",
+            r#"{"element":"1","number":5}"#,
+            Operability {
+                number: true,
+                ..Default::default()
+            },
+        ),
+    ] {
+        let (mut t, s) = offering(false, how, vec![reachable("listitem", "Row", 100)]);
+        answer(&s, Outcome::Unknown(Some("seven".into())));
+        let r = run(&mut t, name, args);
+        assert!(
+            !r.ok && r.text.contains(r#"now reads "seven""#),
+            "{name}: {}",
+            r.text
+        );
+        assert_eq!(sets(&s).len(), 1, "{name}");
+        assert!(sent(&s).is_empty() && operated(&s).is_empty(), "{name}");
+    }
+}
+
+#[test]
+fn replace_that_cannot_be_set_selects_all_and_types() {
+    // Refused when tried, not offered at all, and private text (never read back).
+    for (refuses, how, args) in [
+        (true, replaceable(), REPLACE),
+        (
+            false,
+            Operability {
+                select_text: true,
+                ..Default::default()
+            },
+            REPLACE,
+        ),
+        (
+            false,
+            replaceable(),
+            r#"{"element":"1","text":"new","replace":true,"sensitive":true}"#,
+        ),
+    ] {
+        let (mut t, s) = offering(false, how, vec![reachable("textbox", "Name", 100)]);
+        *s.field.lock().unwrap() = Some("old".into());
+        if refuses {
+            answer(&s, Outcome::NotSent(io::ErrorKind::Unsupported.into()));
+        }
+        let r = run(&mut t, "type_text", args);
+        assert!(r.ok, "{}", r.text);
+        assert_eq!(sets(&s).last(), Some(&ElementOp::SelectText(None)));
+        assert_eq!(*s.field.lock().unwrap(), Some("new".into()), "{args}");
+    }
+}
+
+#[test]
+fn nothing_is_typed_over_a_selection_that_was_not_confirmed() {
+    for outcome in [
+        Outcome::Unknown(None),
+        Outcome::NotSent(io::ErrorKind::Unsupported.into()),
+    ] {
+        let how = Operability {
+            select_text: true,
+            ..Default::default()
+        };
+        let (mut t, s) = offering(false, how, vec![reachable("textbox", "Name", 100)]);
+        answer(&s, outcome);
+        let r = run(&mut t, "type_text", REPLACE);
+        assert!(!r.ok && r.text.contains("nothing typed"), "{}", r.text);
+        assert!(!sent(&s).iter().any(|e| matches!(e, InputEvent::Text(_))));
+    }
+    // An element with no way to select its content is not even clicked.
+    let (mut t, s) = offering(
+        false,
+        Operability::default(),
+        vec![reachable("textbox", "Name", 100)],
+    );
+    let r = run(&mut t, "type_text", REPLACE);
+    assert!(!r.ok && r.text.contains("nothing typed"), "{}", r.text);
+    assert!(sent(&s).is_empty() && sets(&s).is_empty());
+    assert!(parse("type_text", r#"{"text":"x","replace":true}"#).is_err());
+}
+
+#[test]
+fn a_password_field_is_handed_back_before_anything_is_set() {
+    for (name, args) in [
+        ("type_text", REPLACE),
+        ("set_value", r#"{"element":"1","number":5}"#),
+    ] {
+        let how = Operability {
+            number: true,
+            ..replaceable()
+        };
+        let (mut t, s) = offering(true, how, vec![reachable("textbox", "Secret", 100)]);
+        *s.context.lock().unwrap() = context("password text", "Secret");
+        let r = run(&mut t, name, args);
+        assert!(!r.ok && r.text.contains("for the user to do"), "{}", r.text);
+        assert!(sets(&s).is_empty() && sent(&s).is_empty());
+    }
+}
+
+#[test]
+fn a_list_item_is_selected_unless_it_has_a_click_action_of_its_own() {
+    let row = || vec![reachable("listitem", "Row", 100)];
+    let (mut t, s) = offering(false, selectable(), row());
+    let r = run(&mut t, "click", r#"{"element":"1"}"#);
+    assert!(r.ok && r.text == "selected (confirmed)", "{}", r.text);
+    assert_eq!(sets(&s), [ElementOp::Select]);
+    assert!(sent(&s).is_empty());
+
+    // Refused before anything was sent: the ordinary click does it.
+    answer(&s, Outcome::NotSent(io::ErrorKind::Unsupported.into()));
+    assert!(run(&mut t, "click", r#"{"element":"1"}"#).ok);
+    assert!(sent(&s).contains(&InputEvent::Click(Button::Left)));
+    sets(&s);
+
+    // A click action may do more than select, and other buttons are not selecting.
+    let how = Operability {
+        activate: true,
+        ..selectable()
+    };
+    let (mut t, s) = offering(false, how, row());
+    assert!(run(&mut t, "click", r#"{"element":"1"}"#).ok);
+    assert!(run(&mut t, "click", r#"{"element":"1","button":"double"}"#).ok);
+    assert!(sets(&s).is_empty());
+}
+
+#[test]
+fn set_value_sets_a_number_or_picks_an_item_where_offered() {
+    let how = Operability {
+        number: true,
+        choose: true,
+        ..Default::default()
+    };
+    let (mut t, s) = offering(false, how, vec![reachable("combobox", "Size", 100)]);
+    assert!(run(&mut t, "set_value", r#"{"element":"1","number":5}"#).ok);
+    answer(&s, Outcome::Confirmed(Some("Large".into())));
+    let r = run(&mut t, "set_value", r#"{"element":"1","item":"Large"}"#);
+    assert_eq!(r.text, r#"set; it reads "Large""#);
+    assert_eq!(
+        sets(&s),
+        [ElementOp::Number(5.), ElementOp::Choose(text("Large"))]
+    );
+    for bad in [
+        r#"{"element":"1"}"#,
+        r#"{"element":"1","number":1,"item":"a"}"#,
+    ] {
+        assert!(parse("set_value", bad).is_err());
+    }
+
+    let (mut t, s) = offering(
+        false,
+        Operability::default(),
+        vec![reachable("combobox", "Size", 100)],
+    );
+    let r = run(&mut t, "set_value", r#"{"element":"1","item":"Large"}"#);
+    assert!(!r.ok && r.text.contains("click the item"), "{}", r.text);
+    assert!(sets(&s).is_empty());
+}
+
+#[test]
+fn an_item_named_like_a_risky_action_asks_first() {
+    let how = Operability {
+        choose: true,
+        ..Default::default()
+    };
+    for (approve, outcome) in [(false, 0), (true, 1)] {
+        let (mut t, s) = offering(approve, how, vec![reachable("combobox", "Action", 100)]);
+        let r = run(&mut t, "set_value", r#"{"element":"1","item":"Delete"}"#);
+        assert_eq!(*s.approvals.lock().unwrap(), 1);
+        assert_eq!((r.ok, sets(&s).len()), (approve, outcome), "{}", r.text);
+    }
+}
+
+#[test]
+fn a_stale_element_is_not_operated_alone_or_in_a_group() {
+    let how = Operability {
+        number: true,
+        ..Default::default()
+    };
+    let (mut t, s) = offering(false, how, vec![reachable("slider", "Volume", 100)]);
+    offer(&s, vec![reachable("slider", "Other", 100)]);
+    let r = run(&mut t, "set_value", r#"{"element":"1","number":5}"#);
+    assert!(!r.ok && r.text.contains("changed"), "{}", r.text);
+    assert!(sets(&s).is_empty());
+
+    run(&mut t, "elements", "");
+    let steps = r#"{"steps":[{"tool":"set_value","element":"1","number":1},{"tool":"set_value","element":"1","number":2}]}"#;
+    let r = act(&mut t, steps);
+    assert!(r.ok, "{}", r.text);
+    assert_eq!(sets(&s).len(), 2);
+    // A scroll moves the view on, so the later element number no longer applies.
+    let steps = r#"{"steps":[{"tool":"scroll","direction":"down"},{"tool":"set_value","element":"1","number":3}]}"#;
+    let r = act(&mut t, steps);
+    assert!(!r.ok && r.text.contains("set_value skipped"), "{}", r.text);
+    assert!(sets(&s).is_empty());
+}

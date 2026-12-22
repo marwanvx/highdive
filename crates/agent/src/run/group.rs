@@ -9,7 +9,7 @@ const NAVIGATED: f64 = 0.2;
 /// Positions and element numbers belong to the view the model saw.
 fn aims(call: &Call) -> bool {
     match call {
-        Call::Click { .. } | Call::Move { .. } | Call::Drag { .. } => true,
+        Call::Click { .. } | Call::Move { .. } | Call::Drag { .. } | Call::SetValue { .. } => true,
         Call::Scroll { at, element, .. } => at.is_some() || element.is_some(),
         Call::TypeText { element, .. } => element.is_some(),
         _ => false,

@@ -1,7 +1,7 @@
 //! Native X11 keeps root coordinates, but only visible focused-window pixels leave the desktop.
 use crate::serve::Link;
 use crate::{
-    desktop::{Desktop, View, drawing, focus_id, focused_elements, operation},
+    desktop::{Desktop, View, drawing, focus_id, focused_elements, operation, set_value},
     image::Image,
 };
 use highdive_core::{
@@ -14,7 +14,7 @@ use highdive_desktop::{
     capture::filter::{Rect, blank},
     coords::{self, Stream},
     elements::{
-        Element, Operability,
+        Element, Operability, Outcome,
         atspi::{Coords, Values},
     },
     windows::Window,
@@ -327,6 +327,10 @@ impl Desktop for X11Desktop {
 
     async fn operability(&mut self, element: &Element) -> Operability {
         self.values.operability(element).await
+    }
+
+    async fn set(&mut self, authorized: Authorized, element: &Element) -> Outcome {
+        set_value(&mut self.values, authorized, element).await
     }
 
     async fn operate(&mut self, authorized: Authorized, element: &Element) -> io::Result<()> {

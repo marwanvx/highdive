@@ -146,6 +146,7 @@ impl Trace {
                     "click",
                     "drag",
                     "type_text",
+                    "set_value",
                     "press_keys",
                     "scroll",
                     "find_app",

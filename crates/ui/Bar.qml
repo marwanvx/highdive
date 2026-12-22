@@ -99,6 +99,7 @@ Window {
         click: qsTr("Clicking"),
         drag: qsTr("Dragging"),
         type_text: qsTr("Typing"),
+        set_value: qsTr("Setting a value"),
         press_keys: qsTr("Pressing keys"),
         scroll: qsTr("Scrolling"),
         open_app: qsTr("Opening %1"),

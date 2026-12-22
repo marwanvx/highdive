@@ -113,6 +113,8 @@ pub enum Call {
         sensitive: Option<bool>,
         /// Click this element first, so the text goes into it.
         element: Option<String>,
+        /// The text becomes the element's whole content.
+        replace: Option<bool>,
     },
     PressKeys {
         keys: Vec<String>,
@@ -186,6 +188,12 @@ pub enum Call {
     AskUser {
         question: String,
     },
+    /// A number or a named item, set on the element in one step.
+    SetValue {
+        element: String,
+        number: Option<f64>,
+        item: Option<String>,
+    },
     /// Several actions in one reply. Each step is an ordinary call, checked like one.
     Act {
         steps: Vec<serde_json::Map<String, Value>>,
@@ -227,9 +235,12 @@ impl Call {
             | Act { .. } => Policy::Metadata,
             Screenshot {} | Zoom { .. } | Annotate { .. } => Policy::Observe,
             Move { .. } => Policy::Move,
-            Click { .. } | Drag { .. } | TypeText { .. } | PressKeys { .. } | Scroll { .. } => {
-                Policy::Input
-            }
+            Click { .. }
+            | Drag { .. }
+            | TypeText { .. }
+            | PressKeys { .. }
+            | Scroll { .. }
+            | SetValue { .. } => Policy::Input,
             OpenApp { .. }
             | OpenUrl { .. }
             | OpenFile { .. }
@@ -285,13 +296,14 @@ impl std::error::Error for Reject {}
 pub(crate) const GROUP: &str = "act";
 pub const MAX_STEPS: usize = 20;
 /// What a group may hold: actions on the desktop. Looking, planning and ending take their own reply.
-const STEPS: [&str; 13] = [
+const STEPS: [&str; 14] = [
     "click",
     "move",
     "drag",
     "type_text",
     "press_keys",
     "scroll",
+    "set_value",
     "wait_for_change",
     "open_app",
     "open_url",
@@ -430,8 +442,17 @@ fn base_catalogue() -> Vec<ToolSpec> {
             "type_text",
             "Type into the focused field, or into an element (it is clicked first). Leave credential entry to the user. Set sensitive for other private text.",
             object(
-                json!({"text": string(), "sensitive": {"type": "boolean"}, "element": element()}),
+                json!({"text": string(), "sensitive": {"type": "boolean"}, "element": element(),
+                    "replace": {"type": "boolean", "description": "With element: make text its whole content."}}),
                 &["text"],
+            ),
+        ),
+        spec(
+            "set_value",
+            "Set a slider or spin box to a number, or pick a combo box item by name, in one step. Give number or item.",
+            object(
+                json!({"element": element(), "number": {"type": "number"}, "item": string()}),
+                &["element"],
             ),
         ),
         spec(
@@ -830,6 +851,20 @@ fn check(call: &Call, tool: &str) -> Result<(), Reject> {
             (None, Some(_)) => Ok(()),
             _ => Err(bad(tool, "give either region or element")),
         },
+        Call::TypeText {
+            replace: Some(true),
+            element: None,
+            ..
+        } => Err(bad(tool, "replace needs element")),
+        Call::SetValue { number, item, .. }
+            if number.is_some() == item.is_some()
+                || number.is_some_and(|n| !n.is_finite())
+                || item
+                    .as_ref()
+                    .is_some_and(|i| i.is_empty() || i.len() > MAX_TEXT) =>
+        {
+            Err(bad(tool, "give one of number or item"))
+        }
         Call::TypeText { text, .. } | Call::ClipboardWrite { text, .. }
             if text.is_empty() || text.len() > MAX_TEXT =>
         {

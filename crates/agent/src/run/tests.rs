@@ -798,6 +798,8 @@ fn operable(s: &Shared, activate: bool, edit: bool) {
     };
 }
 
+mod set;
+
 fn operated(s: &Shared) -> Vec<InputEvent> {
     std::mem::take(&mut *s.operated.lock().unwrap())
 }
