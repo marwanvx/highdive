@@ -15,7 +15,8 @@ use crate::{
 use highdive_core::{
     action::{
         Action, Authorized, Blocked, Button, Context, Control, Display, Effect,
-        Element as RiskElement, ElementOp, Executor, InputEvent, Open, Preview, Risk, Target, Text,
+        Element as RiskElement, ElementOp, Executor, Files, InputEvent, Open, Preview, Risk,
+        Target, Text,
     },
     overlay::{self, Shape},
     subtitle::{StylePatch, SubtitleStyle, palette},
@@ -32,7 +33,10 @@ use std::{
     io,
     path::PathBuf,
     pin::Pin,
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
     time::{Duration, Instant},
 };
 use tokio::time::{Instant as VerificationTime, sleep_until, timeout_at};
@@ -40,6 +44,7 @@ use tokio::time::{Instant as VerificationTime, sleep_until, timeout_at};
 mod group;
 mod keys;
 mod progress;
+mod script;
 mod set;
 
 const UNKNOWN_FOCUS: &str = "focused window unknown or changed since the last screenshot: take a new screenshot before acting again (on GNOME Wayland, focus comes from the Highdive extension)";
@@ -344,6 +349,10 @@ pub struct Tools<D> {
     quiet: bool,
     /// The user was asked about the current step.
     asked: bool,
+    /// Milliseconds spent waiting for answers to the trusted prompt; a script's clock leaves them out.
+    waited: Arc<AtomicU64>,
+    /// Where `script` may never write, and where its trash goes in tests.
+    files: script::Places,
     /// The trusted prompt. Told what is about to happen, answers whether the user agrees.
     approve: Box<dyn FnMut(&Preview) -> Approval + Send>,
     last: Option<View>,
@@ -418,6 +427,8 @@ impl<D: Desktop> Tools<D> {
             stuck: false,
             quiet: false,
             asked: false,
+            waited: Default::default(),
+            files: Default::default(),
             approve: Box::new(move |preview| Box::pin(approve(preview))),
             last: None,
             frame_required: false,
@@ -800,6 +811,7 @@ impl<D: Desktop> Tools<D> {
                 | Effect::ClipboardRead
                 | Effect::ClipboardWrite(_)
                 | Effect::Display(Display::Subtitles(_))
+                | Effect::Files(_)
         ) || matches!(&effect, Effect::Control(c) if !matches!(c, Control::Focus { .. }));
         let action = Action {
             target: target.clone(),
@@ -808,7 +820,10 @@ impl<D: Desktop> Tools<D> {
         let teach_refusal = self.teach_me
             && !matches!(
                 effect,
-                Effect::Observe | Effect::ClipboardRead | Effect::Display(_)
+                Effect::Observe
+                    | Effect::ClipboardRead
+                    | Effect::Display(_)
+                    | Effect::Files(Files { writes: false, .. })
             );
         let mut executor = Executor::new(target, effect).teach_me(self.teach_me);
         let state = self.supervisor.state();
@@ -824,9 +839,14 @@ impl<D: Desktop> Tools<D> {
                         _ = self.supervisor.stopped() => return Err("stopped by the user".into()),
                         _ = tokio::time::sleep(Duration::from_secs(1)) => {}
                     }
+                    self.waited.fetch_add(1000, Ordering::SeqCst);
                 } else {
                     self.asked = true;
-                    if !(self.approve)(&preview).await {
+                    let since = Instant::now();
+                    let yes = (self.approve)(&preview).await;
+                    self.waited
+                        .fetch_add(since.elapsed().as_millis() as u64, Ordering::SeqCst);
+                    if !yes {
                         self.phase(Phase::ApprovalDeclined);
                         // A refusal ends this request locally, even if the model would retry.
                         if self.supervisor.state() == State::Running {
@@ -2922,6 +2942,8 @@ impl<D: Desktop> Tools<D> {
             }
             // The batch runs a group step by step; it is never an effect of its own.
             Call::Act { .. } => Err("steps run one at a time".into()),
+            // Its functions call back into `run`, so the batch starts it directly.
+            Call::Script { .. } => Err("a script cannot run a script".into()),
             Call::AskUser { question } => {
                 self.ended = Some(End::Asked(question));
                 said("waiting for the user's answer")

@@ -225,6 +225,7 @@ impl Link {
                             format!("{action} in {window:?}")
                         }
                     }
+                    Effect::Files(_) => format!("Running: {}", prompt(preview)),
                     _ => format!("Starting {}", prompt(preview)),
                 };
                 announce.event(TaskEvent::Risky { text: clip(&text) });
@@ -274,7 +275,7 @@ async fn sharing_revoked(sharing: Option<Sharing>, checks: &Arc<Semaphore>) {
 }
 
 /// What is about to happen and what it lands on, in words; typed text is never shown.
-fn prompt(preview: &Preview) -> String {
+pub(crate) fn prompt(preview: &Preview) -> String {
     let what = match &preview.action().effect {
         Effect::Input(event) => format!("{event:?}"),
         Effect::Open(Open::App { name, .. }) => format!("open the app {name}"),
@@ -284,6 +285,28 @@ fn prompt(preview: &Preview) -> String {
         Effect::Open(Open::Folder(path)) => format!("open the folder {path}"),
         Effect::Control(control) => format!("{control:?}"),
         Effect::ClipboardRead => "read the clipboard".into(),
+        Effect::Files(files) => {
+            let count = files.paths.len();
+            let mut what = format!("{} {count} item", files.verb);
+            if count != 1 {
+                what.push('s');
+            }
+            if files.destroys > 0 && !matches!(files.verb, "delete" | "overwrite") {
+                what.push_str(&format!(", overwriting {}", files.destroys));
+            }
+            if files.hidden {
+                what.push_str(" (hidden)");
+            }
+            if files.program {
+                what.push_str(" (a program file)");
+            }
+            let names = files.paths.iter().take(3).cloned().collect::<Vec<_>>();
+            what = format!("{what}: {}", names.join(", "));
+            if count > 3 {
+                what.push_str(&format!(" and {} more", count - 3));
+            }
+            what
+        }
         _ => "an action".into(),
     };
     let context = preview.context();

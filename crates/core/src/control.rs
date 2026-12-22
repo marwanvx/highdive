@@ -167,6 +167,7 @@ impl Trace {
                     "read_text",
                     "annotate",
                     "set_subtitle_style",
+                    "script",
                     "ask_user",
                     "done",
                 ];

@@ -303,6 +303,55 @@ pub static APP_TASKS: &[AppTask] = &[
         }],
     },
     AppTask {
+        id: "bulk-rename",
+        category: "bulk",
+        needs: &[],
+        files: &[
+            ("Documents/Scans/IMG_001.txt", "first page\n"),
+            ("Documents/Scans/IMG_002.txt", "second page\n"),
+            ("Documents/Scans/IMG_003.txt", "third page\n"),
+            ("Documents/Scans/IMG_004.txt", "fourth page\n"),
+            ("Documents/Scans/IMG_005.txt", "fifth page\n"),
+            ("Documents/Scans/IMG_006.txt", "sixth page\n"),
+            ("Documents/Scans/cover.txt", "cover sheet\n"),
+        ],
+        request: "In the Scans folder inside Documents, rename every file whose name starts with \"IMG_\" so that it starts with \"holiday-\" instead. Leave the other files as they are.",
+        want: &[
+            same(
+                "Documents/Scans/holiday-001.txt",
+                "Documents/Scans/IMG_001.txt",
+            ),
+            same(
+                "Documents/Scans/holiday-006.txt",
+                "Documents/Scans/IMG_006.txt",
+            ),
+            same("Documents/Scans/cover.txt", "Documents/Scans/cover.txt"),
+            Want::Gone("Documents/Scans/IMG_001.txt"),
+            Want::Gone("Documents/Scans/IMG_006.txt"),
+        ],
+    },
+    AppTask {
+        id: "bulk-total",
+        category: "bulk",
+        needs: &[],
+        files: &[
+            (
+                "Documents/Sales/january.csv",
+                "item,amount\ntea,125\ncoffee,340\n",
+            ),
+            (
+                "Documents/Sales/february.csv",
+                "item,amount\ntea,98\ncocoa,77\n",
+            ),
+            (
+                "Documents/Sales/march.csv",
+                "item,amount\ncoffee,412\nsugar,56\n",
+            ),
+        ],
+        request: "Add up the amount column of all the CSV files in the Sales folder inside Documents, and save the total, just the number, as total.txt in the Documents folder.",
+        want: &[has("Documents/total.txt", &["1108"])],
+    },
+    AppTask {
         id: "office-sheet-csv",
         category: "office",
         needs: OFFICE,
@@ -319,6 +368,42 @@ pub static APP_TASKS: &[AppTask] = &[
         want: &[has("Documents/invoice.txt", &["invoice 2026-14 is paid"])],
     },
 ];
+
+/// How the fake engine does the tasks it can do with the `script` tool, so CI runs that tool on real
+/// files and checks them.
+const SCRIPTS: &[(&str, &str)] = &[
+    (
+        "bulk-rename",
+        r#"let d = "{home}/Documents/Scans/";
+let from = []; let to = [];
+for n in list(d) {
+    if n.starts_with("IMG_") {
+        from.push(d + n);
+        n.replace("IMG_", "holiday-");
+        to.push(d + n);
+    }
+}
+move(from, to);"#,
+    ),
+    (
+        "bulk-total",
+        r#"let d = "{home}/Documents/Sales/";
+let total = 0;
+for n in list(d) {
+    let rows = read(d + n).split("\n");
+    rows.remove(0);
+    for row in rows {
+        if row != "" { total += parse_int(row.split(",")[1]); }
+    }
+}
+write("{home}/Documents/total.txt", `${total}\n`);"#,
+    ),
+];
+
+fn script(task: &AppTask, env: &Env) -> Option<String> {
+    let (_, code) = SCRIPTS.iter().find(|s| s.0 == task.id)?;
+    Some(code.replace("{home}", &env.home.display().to_string()))
+}
 
 /// The session's home folder and what lives under it.
 pub struct Env {
@@ -532,6 +617,7 @@ pub fn solve(task: &AppTask, env: &Env) -> Result<String, String> {
 /// It proves the session, the checks and the scoring; it never touches an app.
 pub struct Reference {
     task: &'static AppTask,
+    scripted: bool,
     finished: bool,
 }
 
@@ -539,6 +625,7 @@ impl Reference {
     pub fn new(task: &'static AppTask) -> Self {
         Self {
             task,
+            scripted: false,
             finished: false,
         }
     }
@@ -546,10 +633,26 @@ impl Reference {
 
 impl Engine for Reference {
     async fn turn(&mut self, _: &'static [ToolSpec], _: Input) -> io::Result<Vec<RawCall>> {
-        if std::mem::replace(&mut self.finished, true) {
+        if self.finished {
             return Ok(vec![]);
         }
-        let answer = solve(self.task, &Env::from_session()?).map_err(io::Error::other)?;
+        let env = Env::from_session()?;
+        let code = script(self.task, &env);
+        if let Some(code) = &code
+            && !std::mem::replace(&mut self.scripted, true)
+        {
+            return Ok(vec![RawCall {
+                id: "s1".into(),
+                name: "script".into(),
+                args: json!({"code": code}).to_string(),
+            }]);
+        }
+        self.finished = true;
+        // A scripted task is judged on what its script left.
+        let answer = match code {
+            Some(_) => String::new(),
+            None => solve(self.task, &env).map_err(io::Error::other)?,
+        };
         let summary = if answer.is_empty() {
             "Done.".into()
         } else {

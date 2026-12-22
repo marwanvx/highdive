@@ -1,5 +1,6 @@
 //! The tool catalogue: the only calls a model can make. Names and schemas are fixed; there is no
-//! shell, MCP, arbitrary file-write or free-form command tool, and unknown tools or fields are rejected.
+//! shell, MCP or free-form command tool (`script` is a sandboxed interpreter under the approval
+//! policy), and unknown tools or fields are rejected.
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{fmt, sync::LazyLock};
@@ -194,6 +195,10 @@ pub enum Call {
         number: Option<f64>,
         item: Option<String>,
     },
+    /// A short program over files and these tools, run once and thrown away.
+    Script {
+        code: String,
+    },
     /// Several actions in one reply. Each step is an ordinary call, checked like one.
     Act {
         steps: Vec<serde_json::Map<String, Value>>,
@@ -231,8 +236,9 @@ impl Call {
             | WaitForChange { .. }
             | Elements { .. }
             | ReadText { .. }
-            // The group itself has no effect; its steps have their own policies.
-            | Act { .. } => Policy::Metadata,
+            // The group and the script have no effect themselves; what they run has its own policy.
+            | Act { .. }
+            | Script { .. } => Policy::Metadata,
             Screenshot {} | Zoom { .. } | Annotate { .. } => Policy::Observe,
             Move { .. } => Policy::Move,
             Click { .. }
@@ -295,6 +301,7 @@ impl std::error::Error for Reject {}
 /// The tool that runs several others in order.
 pub(crate) const GROUP: &str = "act";
 pub const MAX_STEPS: usize = 20;
+pub const MAX_SCRIPT: usize = 16_384;
 /// What a group may hold: actions on the desktop. Looking, planning and ending take their own reply.
 const STEPS: [&str; 14] = [
     "click",
@@ -590,6 +597,14 @@ fn base_catalogue() -> Vec<ToolSpec> {
             ),
         ),
         spec(
+            "script",
+            "Run a short Rhai program on this computer, for work over many files or items (rename, sort, total, search) or computing over text; not for one or two clicks. print() is the result. Closures cannot capture variables. Paths are absolute or start with ~/. list(dir) (folders end in /), read(path), write(path, text), append(path, text), mkdir(path), copy(from, to), move(from, to), delete(path), info(path) (() if missing, else #{size, modified, dir}), tool(name, #{args}) runs another tool and returns its text. copy, move and delete also take arrays: one approval for all. Example: for n in list(\"~/x\") { if n.ends_with(\".log\") { print(n) } }",
+            object(
+                json!({"code": {"type": "string", "minLength": 1, "maxLength": MAX_SCRIPT}}),
+                &["code"],
+            ),
+        ),
+        spec(
             "ask_user",
             "Ask for a decision only the user can make. Highdive asks for action approvals itself.",
             object(json!({"question": string()}), &["question"]),
@@ -717,6 +732,9 @@ fn check(call: &Call, tool: &str) -> Result<(), Reject> {
                 ));
             }
             Ok(())
+        }
+        Call::Script { code } if code.trim().is_empty() || code.len() > MAX_SCRIPT => {
+            Err(bad(tool, "give a script of at most 16384 bytes"))
         }
         Call::FindApp { name, .. }
             if name.trim().is_empty()
@@ -916,6 +934,10 @@ pub fn describe(call: &Call) -> String {
     // A step may hold private text; each one is described when it runs.
     if let Call::Act { steps } = call {
         return format!("act ({} steps)", steps.len());
+    }
+    // Code may hold private text.
+    if matches!(call, Call::Script { .. }) {
+        return "script".into();
     }
     let mut call = call.clone();
     if let Call::TypeText {

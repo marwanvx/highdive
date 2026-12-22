@@ -37,7 +37,67 @@ fn aims(call: &Call) -> bool {
     }
 }
 
+/// What the next step of a group or a script may still rely on.
+#[derive(Default)]
+pub(super) struct Footing {
+    /// The view the model saw, to tell when its positions stop applying.
+    pub(super) seen: Option<Image>,
+    pub(super) stale: bool,
+}
+
+pub(super) const STOPPED: &str = "stopped or paused by the user";
+
 impl<D: Desktop> Tools<D> {
+    /// Whether this step may run now. Err: why not.
+    pub(super) async fn ready(
+        &mut self,
+        call: &Call,
+        footing: &mut Footing,
+        first: bool,
+    ) -> Result<(), &'static str> {
+        // The worker's single thread also runs the stop watcher; give it its turn.
+        tokio::task::yield_now().await;
+        if self.supervisor.state() != State::Running {
+            return Err(STOPPED);
+        }
+        // An earlier input may open a dialog well after its own short settle. Only a step
+        // that aims afterwards waits for that.
+        self.late = None;
+        if aims(call)
+            && !footing.stale
+            && !first
+            && let Some(seen) = &footing.seen
+        {
+            // Setting through accessibility acts on the very element or not at all, so it
+            // cannot land on a late dialog. A replace that has to type instead waits there.
+            if matches!(
+                call,
+                Call::SetValue { .. }
+                    | Call::TypeText {
+                        replace: Some(true),
+                        element: Some(_),
+                        ..
+                    }
+            ) {
+                self.late = Some(seen.clone());
+            } else {
+                let now = self.settled().await;
+                footing.stale = now.is_none_or(|now| {
+                    seen.share_changed(&now) > NAVIGATED || covered(call, seen, &now)
+                });
+                if self.supervisor.state() != State::Running {
+                    return Err(STOPPED);
+                }
+            }
+        }
+        if footing.stale && aims(call) {
+            return Err(
+                "an earlier step changed the view, so its position no longer applies. Look before aiming again",
+            );
+        }
+        Ok(())
+    }
+
     pub(crate) async fn group(
         &mut self,
         id: &str,
@@ -49,62 +109,20 @@ impl<D: Desktop> Tools<D> {
             Err(reject) => return ToolResult::failed(id, reject.to_string()),
         };
         let total = steps.len();
-        // The view the model saw, to tell when its positions stop applying.
-        let seen = if steps.iter().skip(1).any(|(_, c)| aims(c)) {
-            self.baseline().await
-        } else {
-            None
-        };
-        let mut stale = false;
+        let mut footing = Footing::default();
+        if steps.iter().skip(1).any(|(_, c)| aims(c)) {
+            footing.seen = self.baseline().await;
+        }
         let mut lines = Vec::with_capacity(total);
         let mut stopped = None;
         for (i, (name, call)) in steps.iter().enumerate() {
             let n = i + 1;
-            // The worker's single thread also runs the stop watcher; give it its turn.
-            tokio::task::yield_now().await;
-            if self.supervisor.state() != State::Running {
-                stopped = Some(format!(
-                    "Stopped before step {n}: stopped or paused by the user."
-                ));
-                break;
-            }
-            // An earlier input may open a dialog well after its own short settle. Only a step
-            // that aims afterwards waits for that.
-            self.late = None;
-            if aims(call)
-                && !stale
-                && i > 0
-                && let Some(seen) = &seen
-            {
-                // Setting through accessibility acts on the very element or not at all, so it
-                // cannot land on a late dialog. A replace that has to type instead waits there.
-                if matches!(
-                    call,
-                    Call::SetValue { .. }
-                        | Call::TypeText {
-                            replace: Some(true),
-                            element: Some(_),
-                            ..
-                        }
-                ) {
-                    self.late = Some(seen.clone());
+            if let Err(why) = self.ready(call, &mut footing, i == 0).await {
+                stopped = Some(if why == STOPPED {
+                    format!("Stopped before step {n}: {why}.")
                 } else {
-                    let now = self.settled().await;
-                    stale = now.is_none_or(|now| {
-                        seen.share_changed(&now) > NAVIGATED || covered(call, seen, &now)
-                    });
-                    if self.supervisor.state() != State::Running {
-                        stopped = Some(format!(
-                            "Stopped before step {n}: stopped or paused by the user."
-                        ));
-                        break;
-                    }
-                }
-            }
-            if stale && aims(call) {
-                stopped = Some(format!(
-                    "Step {n} {name} skipped: an earlier step changed the view, so its position no longer applies. Look before aiming again."
-                ));
+                    format!("Step {n} {name} skipped: {why}.")
+                });
                 break;
             }
             let last = n == total;
@@ -131,12 +149,12 @@ impl<D: Desktop> Tools<D> {
             match self
                 .between_steps(
                     handoff,
-                    seen.as_ref(),
+                    footing.seen.as_ref(),
                     steps[n..].iter().any(|(_, c)| aims(c)),
                 )
                 .await
             {
-                Ok(changed) => stale |= changed || scrolls,
+                Ok(changed) => footing.stale |= changed || scrolls,
                 Err(why) => {
                     stopped = Some(format!("Stopped after step {n} {name}: {why}."));
                     break;
@@ -193,7 +211,7 @@ impl<D: Desktop> Tools<D> {
 
     /// Only what the next step needs: the right window has focus, and whether the view moved
     /// on from the one the model saw.
-    async fn between_steps(
+    pub(super) async fn between_steps(
         &mut self,
         handoff: bool,
         seen: Option<&Image>,

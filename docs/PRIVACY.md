@@ -8,7 +8,7 @@ Highdive has no sharing switch. **Choosing a provider is the consent** to send i
 
 Turn the microphone off to end an active stream. New holds read the key again. To switch, choose Off or a local model; a running microphone restarts itself. To delete the saved key, use Remove key under Flux before switching.
 
-**The agent provider** is a separate choice. An agent request can send the recognized or typed text, conversation history, tool results, filtered focused-window images, control labels, text read from the screen, and clipboard text if a read is authorized. A window search can return other running apps’ names. The agent engines receive **no microphone audio**. Starting voice, choosing a provider and authorizing a desktop action are separate decisions.
+**The agent provider** is a separate choice. An agent request can send the recognized or typed text, conversation history, tool results, filtered focused-window images, control labels, text read from the screen, clipboard text if a read is authorized, and whatever a `script` prints (which can be names or contents of your files, see [scripts](SAFETY.md#scripts)). A window search can return other running apps’ names. The agent engines receive **no microphone audio**. Starting voice, choosing a provider and authorizing a desktop action are separate decisions.
 
 ## Before sharing
 

@@ -1,6 +1,6 @@
 use super::*;
 
-const SAMPLES: [(&str, &str); 30] = [
+const SAMPLES: [(&str, &str); 31] = [
     ("plan", r#"{"steps":["Find","Save"],"current":1}"#),
     ("screenshot", "{}"),
     ("zoom", r#"{"region":{"x":0,"y":0,"w":100,"h":50}}"#),
@@ -34,6 +34,7 @@ const SAMPLES: [(&str, &str); 30] = [
         "set_subtitle_style",
         r#"{"color":"yellow","background":"black","size":32}"#,
     ),
+    ("script", r#"{"code":"print(1)"}"#),
     (
         "act",
         r#"{"steps":[{"tool":"click","at":{"x":1,"y":2}},{"tool":"type_text","text":"hi"},{"tool":"press_keys","keys":["enter"]}]}"#,
@@ -207,6 +208,7 @@ fn catalogue_scheduling_is_explicit() {
                     | "ask_user"
                     // The batch always looks after a group; the tool itself is not an effect.
                     | "act"
+                    | "script"
                     | "find_app"
                     | "read_text"
                     | "elements"

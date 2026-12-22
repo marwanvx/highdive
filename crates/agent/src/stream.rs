@@ -124,6 +124,16 @@ impl Batch {
                 self.changed_target = (before != tools.shown_window()).then(|| name.to_owned());
                 result
             }
+            Ok(Call::Script { code }) => {
+                tools.phase(highdive_core::task::Phase::CallValidated);
+                let before = tools.shown_window();
+                let (result, ran) = tools.script(id, &code).await;
+                tools.phase(highdive_core::task::Phase::DispatchFinished);
+                self.refresh |= ran.looked;
+                self.acted |= ran.acted;
+                self.changed_target = (before != tools.shown_window()).then(|| name.to_owned());
+                result
+            }
             Ok(call) => {
                 tools.phase(highdive_core::task::Phase::CallValidated);
                 let policy = call.policy();
