@@ -2,7 +2,7 @@
 //! reversible; an input that commits (send, delete, pay, ...) needs a confirmation bound to what it
 //! lands on, and credential or payment fields are handed back to the user. What an input lands on
 //! is trusted metadata from the accessibility tree or window manager, never page text the model read.
-use crate::action::{InputEvent, Risk};
+use crate::action::{Button, ElementOp, InputEvent, Risk};
 use words::Langs;
 
 mod words;
@@ -377,7 +377,8 @@ fn launcher(codes: &[u32]) -> bool {
 pub fn input_risk(event: &InputEvent, ctx: &Context) -> Risk {
     use InputEvent::*;
     let langs = Langs::of(ctx.element.as_ref().map_or("", |e| e.locale.as_str()));
-    if matches!(event, Click(_) | DoubleClick(_) | Text(_) | Chord(_))
+    let writes = matches!(event, Element(op) if !matches!(op, ElementOp::Reveal));
+    if (writes || matches!(event, Click(_) | DoubleClick(_) | Text(_) | Chord(_)))
         && !matches!(event, Chord(codes) if navigation(codes))
         && manual_field(ctx)
     {
@@ -392,7 +393,7 @@ pub fn input_risk(event: &InputEvent, ctx: &Context) -> Risk {
                 .window
                 .as_ref()
                 .is_some_and(|w| has_word(&w.app, TERMINALS)));
-    if terminal && matches!(event, Text(_) | Chord(_)) {
+    if terminal && matches!(event, Text(_) | Chord(_) | Element(ElementOp::Replace(_))) {
         return Risk::Forbidden;
     }
     if matches!(event, Chord(codes) if launcher(codes)) {
@@ -414,6 +415,21 @@ pub fn input_risk(event: &InputEvent, ctx: &Context) -> Risk {
         }
         Text(t) if t.text.contains(['\n', '\r']) => key_risk(Key::Enter, ctx, &langs),
         Text(_) => Risk::Reversible,
+        // A new value with a line break may submit, like typing one.
+        Element(ElementOp::Replace(t)) if t.text.contains(['\n', '\r']) => {
+            key_risk(Key::Enter, ctx, &langs)
+        }
+        // Selecting is a click on the thing selected; a chosen item is judged by its own name.
+        Element(ElementOp::Select) => input_risk(&Click(Button::Left), ctx),
+        Element(ElementOp::Choose(item)) => {
+            let mut chosen = ctx.clone();
+            if let Some(e) = &mut chosen.element {
+                e.name.clone_from(&item.text);
+                e.role = "menu item".into();
+            }
+            input_risk(&Click(Button::Left), &chosen)
+        }
+        Element(_) => Risk::Reversible,
         Chord(codes) => key(codes).map_or(Risk::Reversible, |k| key_risk(k, ctx, &langs)),
     }
 }
