@@ -1,7 +1,7 @@
 //! The Wayland desktop: PipeWire frames cropped to the focused window, and EIS input. Needs the
 //! one granted portal session; nothing here opens a session of its own.
 use crate::{
-    desktop::{Desktop, View, drawing, focus_id, focused_elements, operation, set_value},
+    desktop::{Desktop, View, covered, drawing, focus_id, focused_elements, operation, set_value},
     image::Image,
 };
 use highdive_core::{
@@ -479,24 +479,8 @@ impl Shown {
         Ok(())
     }
 
-    /// Whether a point hides from the model: under a notification or another window now, or under
-    /// a drawing that was already up when the last frame was taken and is still up.
     fn covered(shown: Option<&Self>, scene: &Scene, x: f64, y: f64) -> bool {
-        let inside = |r: &Bounds| {
-            (f64::from(r.x)..f64::from(r.x) + f64::from(r.width)).contains(&x)
-                && (f64::from(r.y)..f64::from(r.y) + f64::from(r.height)).contains(&y)
-        };
-        scene
-            .notifications
-            .iter()
-            .chain(&scene.occluders)
-            .any(&inside)
-            || shown.is_some_and(|shown| {
-                scene
-                    .overlays
-                    .iter()
-                    .any(|o| inside(o) && shown.overlays.contains(o))
-            })
+        covered(scene, shown.map_or(&[], |shown| &shown.overlays), x, y)
     }
 
     /// The focused window for input at `at`: none when the point lies under a pop-up, a

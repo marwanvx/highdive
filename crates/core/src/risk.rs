@@ -157,7 +157,7 @@ const DISCARD: &[&str] = &[
     "lose your changes",
     "will be lost",
 ];
-const CREDENTIAL: &[&str] = &["password", "passcode", "passphrase", "one-time", "otp"];
+const CREDENTIAL: &[&str] = &["password", "passcode", "passphrase", "one-time"];
 const PAYMENT: &[&str] = &[
     "card number",
     "credit card",
@@ -322,7 +322,7 @@ fn manual_field(ctx: &Context) -> bool {
                     || has_phrase(&e.name, PAYMENT)
                     || words::contains(&e.name, "credential")
                     || words::contains(&e.name, "payment")
-                    || has_word(&e.name, &["pin"])))
+                    || has_word(&e.name, &["pin", "otp"])))
     })
 }
 
@@ -374,6 +374,27 @@ fn launcher(codes: &[u32]) -> bool {
     matches!(codes.split_last(), Some((60 | 57, mods)) if mods.iter().any(|m| matches!(m, 56 | 100)))
 }
 
+/// Typed line breaks and spaces are the Enter and Space keys to whatever has the focus.
+fn typed_risk(text: &str, ctx: &Context, langs: &Langs) -> Risk {
+    // A tab moves the focus first, so a space or line break right after it presses something that
+    // has not been seen. shortcut: only right after the tab; text that tabs to a button, types
+    // letters and then a space is not caught, revisit if fields report where Tab leads.
+    let blind = text
+        .split('\t')
+        .skip(1)
+        .any(|after| after.starts_with([' ', '\n', '\r']));
+    let enter =
+        text.contains(['\n', '\r']) && key_risk(Key::Enter, ctx, langs) == Risk::Irreversible;
+    let space = text.contains(' ')
+        && ctx.element.as_ref().is_some_and(|e| !editable(e))
+        && key_risk(Key::Space, ctx, langs) == Risk::Irreversible;
+    if blind || enter || space {
+        Risk::Irreversible
+    } else {
+        Risk::Reversible
+    }
+}
+
 pub fn input_risk(event: &InputEvent, ctx: &Context) -> Risk {
     use InputEvent::*;
     let langs = Langs::of(ctx.element.as_ref().map_or("", |e| e.locale.as_str()));
@@ -413,8 +434,7 @@ pub fn input_risk(event: &InputEvent, ctx: &Context) -> Risk {
                 Risk::Reversible
             }
         }
-        Text(t) if t.text.contains(['\n', '\r']) => key_risk(Key::Enter, ctx, &langs),
-        Text(_) => Risk::Reversible,
+        Text(t) => typed_risk(&t.text, ctx, &langs),
         // A new value with a line break may submit, like typing one.
         Element(ElementOp::Replace(t)) if t.text.contains(['\n', '\r']) => {
             key_risk(Key::Enter, ctx, &langs)

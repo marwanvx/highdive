@@ -395,3 +395,24 @@ fn dates_read_as_utc() {
     assert_eq!(utc(1_709_251_199), "2024-02-29T23:59:59Z");
     assert_eq!(utc(1_798_000_000), "2026-12-23T04:26:40Z");
 }
+
+#[test]
+fn a_destination_ending_in_a_slash_must_already_be_a_folder() {
+    let mut b = bench(false);
+    b.put("in/a", "one");
+    b.put("in/b", "two");
+    for code in [
+        r#"copy("$D/in/a", "$D/out/")"#,
+        r#"move("$D/in/a", "$D/out/")"#,
+        r#"move(["$D/in/a", "$D/in/b"], "$D/out/")"#,
+        r#"move(["$D/in/a"], ["$D/out/"])"#,
+    ] {
+        let why = b.fails(code);
+        assert!(why.contains("mkdir it first"), "{code}: {why}");
+    }
+    assert_eq!(b.text("in/a").as_deref(), Some("one"));
+    assert_eq!(b.text("in/b").as_deref(), Some("two"));
+    assert!(!b.dir.path().join("out").exists());
+    b.ok(r#"mkdir("$D/out/"); move(["$D/in/a", "$D/in/b"], "$D/out/");"#);
+    assert_eq!(b.text("out/b").as_deref(), Some("two"));
+}

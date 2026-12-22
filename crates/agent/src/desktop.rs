@@ -6,7 +6,7 @@ use highdive_core::{
     overlay::Shape,
 };
 use highdive_desktop::{
-    capture::filter::Rect,
+    capture::filter::{Rect, Scene},
     elements::{
         Element, Operability, Outcome, Toplevel,
         atspi::{FieldQuery, FieldSample},
@@ -41,6 +41,21 @@ pub(crate) fn field_toplevel(toplevels: Vec<Toplevel>) -> Option<Toplevel> {
     let mut focused = toplevels.into_iter().filter(|top| top.focused);
     let top = focused.next()?;
     (top.pid.is_some() && focused.next().is_none()).then_some(top)
+}
+
+/// Whether a point hides from the model: under a notification or another window now, or under
+/// a drawing that was already up (`seen`) when the last frame was taken and is still up.
+pub(crate) fn covered(scene: &Scene, seen: &[Rect], x: f64, y: f64) -> bool {
+    let inside = |r: &Rect| {
+        (f64::from(r.x)..f64::from(r.x) + f64::from(r.width)).contains(&x)
+            && (f64::from(r.y)..f64::from(r.y) + f64::from(r.height)).contains(&y)
+    };
+    scene
+        .notifications
+        .iter()
+        .chain(&scene.occluders)
+        .any(&inside)
+        || scene.overlays.iter().any(|o| inside(o) && seen.contains(o))
 }
 
 pub trait Desktop: Send {

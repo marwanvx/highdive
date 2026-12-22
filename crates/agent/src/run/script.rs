@@ -738,7 +738,12 @@ impl Host {
                     source.display()
                 )));
             }
-            let mut target = entry(&to[if each { i } else { 0 }])?;
+            let to = &to[if each { i } else { 0 }];
+            let mut target = entry(to)?;
+            // Else it would become a file of that name, and the next one would replace it.
+            if to.ends_with('/') && !target.is_dir() {
+                return Err(fail(format!("{to:?} is not a folder; mkdir it first")));
+            }
             if target.is_dir() {
                 let name = source.file_name().ok_or_else(|| fail("no file name"))?;
                 target = resolve(&target)?.join(name);
