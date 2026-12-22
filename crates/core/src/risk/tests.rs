@@ -786,3 +786,34 @@ fn locale_tags_name_a_language_or_none() {
     };
     assert_eq!(words::session_tags(env), ["fr", "de", "en_US.UTF-8"]);
 }
+
+#[test]
+fn typed_spaces_press_what_the_space_key_presses() {
+    check(
+        &[
+            ("send", text("a b"), el("button", "Send")),
+            ("delete", text(" "), el("push button", "Delete")),
+            ("tab then space", text("x\t "), el("entry", "Name")),
+            ("tab then enter", text("x\t\n"), el("entry", "Name")),
+        ],
+        Irreversible,
+    );
+    check(
+        &[
+            (
+                "words in a field",
+                text("send it now"),
+                el("entry", "Message"),
+            ),
+            (
+                "field named like an action",
+                text("a b"),
+                el("entry", "Send"),
+            ),
+            ("a form", text("Jane Doe\tNew York"), el("entry", "Name")),
+            ("plain button", text("a b"), el("button", "Next")),
+            ("unknown target", text("a b"), Context::default()),
+        ],
+        Reversible,
+    );
+}
