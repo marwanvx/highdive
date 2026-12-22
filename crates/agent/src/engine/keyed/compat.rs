@@ -3,7 +3,7 @@ use super::{Key, Msg, Request, Round, Wire, event_json, failure, invalid, reques
 use crate::{engine::Chunk, spend::Tokens, tools::ToolSpec};
 use highdive_core::task::Reply;
 use serde_json::{Value, json};
-use std::io;
+use std::{collections::HashMap, io};
 
 pub(super) struct Chat {
     model: String,
@@ -14,6 +14,8 @@ pub(super) struct Chat {
     /// (OpenCode Go refuses requests without it). Random, so it says nothing about the user.
     session: String,
     direct: bool,
+    /// The provider's call index to our position in the round.
+    calls: HashMap<u64, usize>,
 }
 
 /// `{base}/chat/completions`. The key travels in a header, so a plain-http address must be this machine.
@@ -43,6 +45,7 @@ impl Chat {
         Ok(Self {
             model: model.into(),
             direct: nvidia_qwen(model, base),
+            calls: HashMap::new(),
             key,
             instructions: instructions.into(),
             url: endpoint(base)?,
@@ -66,7 +69,9 @@ impl Wire for Chat {
         }
     }
 
-    fn reset(&mut self) {}
+    fn reset(&mut self) {
+        self.calls.clear();
+    }
 
     fn request(&self, tools: &[ToolSpec], history: &[Msg]) -> Request {
         let mut messages = vec![json!({"role": "system", "content": self.instructions})];
@@ -179,15 +184,29 @@ impl Wire for Chat {
             }
         }
         for call in delta["tool_calls"].as_array().into_iter().flatten() {
-            let at = call["index"].as_u64().unwrap_or_default() as usize;
             let function = &call["function"];
             // The first piece of a call carries its id and name; later pieces only argument text.
-            if at >= round.calls.len() {
-                let id = call["id"]
-                    .as_str()
-                    .map_or_else(|| format!("call-{at}"), str::to_owned);
-                round.start(&id, function["name"].as_str().unwrap_or_default(), emit)?;
-            }
+            // Without an index, a new id is a new call and no id continues the last one.
+            let index = call["index"].as_u64();
+            let id = call["id"].as_str().filter(|id| !id.is_empty());
+            let known = match (index, id) {
+                (Some(index), _) => self.calls.get(&index).copied(),
+                (None, Some(id)) => round.calls.iter().position(|c| c.id == id),
+                (None, None) => round.calls.len().checked_sub(1),
+            };
+            let at = match known {
+                Some(at) => at,
+                None => {
+                    let id =
+                        id.map_or_else(|| format!("call-{}", round.calls.len()), str::to_owned);
+                    let name = function["name"].as_str().unwrap_or_default();
+                    let at = round.start(&id, name, emit)?;
+                    if let Some(index) = index {
+                        self.calls.insert(index, at);
+                    }
+                    at
+                }
+            };
             if let Some(args) = function["arguments"].as_str() {
                 round.args(at, args, emit)?;
             }

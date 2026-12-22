@@ -1578,3 +1578,41 @@ data: [DONE]"#,
         .expect_err("cut");
     assert!(e.to_string().contains("length"), "{e}");
 }
+
+#[tokio::test]
+async fn compatible_calls_are_told_apart_by_their_index_or_id_not_by_position() {
+    let p = &providers()[3];
+    let piece = |call: Value| {
+        format!(
+            "data: {}\n",
+            serde_json::json!({"choices": [{"delta": {"tool_calls": [call]}}]})
+        )
+    };
+    let named = |id: &str, args: &str| serde_json::json!({"id": id, "function": {"name": "move", "arguments": args}});
+    let more = |args: &str| serde_json::json!({"function": {"arguments": args}});
+    let at = |mut call: Value, index: u64| {
+        call["index"] = index.into();
+        call
+    };
+    for pieces in [
+        // Numbering that does not start at zero.
+        vec![
+            at(named("a", "{"), 1),
+            at(more("}"), 1),
+            at(named("b", "["), 2),
+            at(more("]"), 2),
+        ],
+        // No numbering at all.
+        vec![named("a", "{"), more("}"), named("b", "["), more("]")],
+    ] {
+        let reply = pieces.into_iter().map(piece).collect::<String>() + "data: [DONE]\n";
+        let chunks = stream(
+            &mut keyed(p, Replay::new([reply])),
+            Input::Request("go".into()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(args(&chunks)[..2], ["{}", "[]"]);
+        assert!(chunks.contains(&start(1, "b", "move")));
+    }
+}
