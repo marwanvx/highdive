@@ -308,7 +308,8 @@ impl std::error::Error for Reject {}
 /// The tool that runs several others in order.
 pub(crate) const GROUP: &str = "act";
 pub const MAX_STEPS: usize = 20;
-pub const MAX_NOTES: usize = 8;
+/// Only stops a runaway: a comparison can need several facts for each of many items.
+pub const MAX_NOTES: usize = 50;
 pub const MAX_SCRIPT: usize = 16_384;
 /// What a group may hold: actions on the desktop and notes. Looking, planning and ending take their
 /// own reply.

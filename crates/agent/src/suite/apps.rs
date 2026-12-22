@@ -297,7 +297,7 @@ pub static APP_TASKS: &[AppTask] = &[
     },
     AppTask {
         id: "browser-collect-facts",
-        category: "browser",
+        category: "web",
         needs: BROWSER,
         files: ROOMS,
         request: "In the web browser, open alder.html, birch.html and cedar.html in {home}/Documents/rooms one after another, then save each room's name and nightly price in {home}/Documents/prices.txt.",
