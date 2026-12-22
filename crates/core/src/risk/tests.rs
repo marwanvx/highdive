@@ -817,3 +817,9 @@ fn typed_spaces_press_what_the_space_key_presses() {
         Reversible,
     );
 }
+
+#[test]
+fn otp_is_a_word_not_letters_inside_one() {
+    check(&[("path", text("x"), el("entry", "RootPath"))], Reversible);
+    check(&[("code", text("1"), el("entry", "Enter OTP"))], Manual);
+}

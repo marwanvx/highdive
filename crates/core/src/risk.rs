@@ -157,7 +157,7 @@ const DISCARD: &[&str] = &[
     "lose your changes",
     "will be lost",
 ];
-const CREDENTIAL: &[&str] = &["password", "passcode", "passphrase", "one-time", "otp"];
+const CREDENTIAL: &[&str] = &["password", "passcode", "passphrase", "one-time"];
 const PAYMENT: &[&str] = &[
     "card number",
     "credit card",
@@ -322,7 +322,7 @@ fn manual_field(ctx: &Context) -> bool {
                     || has_phrase(&e.name, PAYMENT)
                     || words::contains(&e.name, "credential")
                     || words::contains(&e.name, "payment")
-                    || has_word(&e.name, &["pin"])))
+                    || has_word(&e.name, &["pin", "otp"])))
     })
 }
 
