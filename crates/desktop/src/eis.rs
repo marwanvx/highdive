@@ -2,13 +2,13 @@ use crate::{
     adapters::{Adapter, Button, Capabilities, Input, InputEvent},
     keymap::{Active, Keymap, Step},
     keys::Injected,
-    text::type_text,
 };
 use futures_util::StreamExt;
 use reis::{
     ei,
     event::{Connection, Device, DeviceCapability as Cap, EiEvent},
 };
+use rustix::io::Errno;
 use std::{
     fs::File,
     io,
@@ -72,8 +72,67 @@ async fn drive(
             EiEvent::Disconnected(_) => return Err(disconnected()),
             _ => {}
         }
-        conn.flush()?;
+        flush(&conn).await?;
     }
+}
+
+/// How long the compositor may take to read what is queued for it.
+const FLUSH_LIMIT: Duration = Duration::from_secs(2);
+/// Text is written in runs of about this many key steps, so the socket is never asked for all of it
+/// and a Stop takes effect between runs.
+const RUN: usize = 64;
+
+async fn flush(connection: &Connection) -> io::Result<()> {
+    let connection = connection.clone();
+    drain(move || connection.flush()).await
+}
+
+/// Write what is queued, waiting while the socket is full. A cancelled wait hands the rest to a
+/// thread: a press already sent must not lose its release.
+async fn drain<F>(flush: F) -> io::Result<()>
+where
+    F: Fn() -> rustix::io::Result<()> + Clone + Send + 'static,
+{
+    struct Rest<F: Fn() -> rustix::io::Result<()> + Send + 'static>(Option<F>);
+    impl<F: Fn() -> rustix::io::Result<()> + Send + 'static> Drop for Rest<F> {
+        fn drop(&mut self) {
+            if let Some(flush) = self.0.take() {
+                std::thread::spawn(move || {
+                    let until = std::time::Instant::now() + FLUSH_LIMIT;
+                    while flush() == Err(Errno::AGAIN) && std::time::Instant::now() < until {
+                        std::thread::sleep(Duration::from_millis(2));
+                    }
+                });
+            }
+        }
+    }
+    let until = tokio::time::Instant::now() + highdive_core::budget::scaled(FLUSH_LIMIT);
+    let mut rest = Rest(Some(flush.clone()));
+    loop {
+        match flush() {
+            Err(Errno::AGAIN) if tokio::time::Instant::now() < until => {
+                tokio::time::sleep(Duration::from_millis(2)).await;
+            }
+            done => {
+                rest.0 = None;
+                return done.map_err(io::Error::from);
+            }
+        }
+    }
+}
+
+/// The length of the next run of key steps: `RUN` or more, ending where no key is down.
+fn run_len(steps: &[Step]) -> usize {
+    let mut down = 0i32;
+    for (i, step) in steps.iter().enumerate() {
+        if let Step::Key { down: press, .. } = step {
+            down += if *press { 1 } else { -1 };
+        }
+        if down == 0 && i + 1 >= RUN {
+            return i + 1;
+        }
+    }
+    steps.len()
 }
 
 impl EisInput {
@@ -216,7 +275,7 @@ impl Input for EisInput {
             return Err(io::Error::other("unsupported EIS action"));
         };
         self.devices.has_changed().map_err(|_| disconnected())?;
-        let devices = self.devices.borrow();
+        let devices = self.devices.borrow().clone();
         let find = |cap| {
             devices
                 .iter()
@@ -260,7 +319,7 @@ impl Input for EisInput {
                     connection.flush()?;
                     Ok(())
                 });
-                self.connection.flush()?;
+                flush(&self.connection).await?;
                 return Ok(Some(held));
             }
             InputEvent::Click(button) | InputEvent::DoubleClick(button) => {
@@ -298,25 +357,34 @@ impl Input for EisInput {
                 use ei::keyboard::KeyState::*;
                 let d = find(Cap::Keyboard)?;
                 let keyboard = d.interface::<ei::Keyboard>().ok_or_else(disconnected)?;
-                let keymap = Keymap::from_text(&keymap_text(d)?)?;
-                let (group, locked) = *self.modifiers.borrow();
-                // EIS has no way to change the user's layout, so other groups are refused.
-                let active = Active {
-                    group,
-                    locked,
-                    ime: false,
-                    switch_group: false,
+                // The keymap is not Send, so it goes before the first wait.
+                let steps = {
+                    let keymap = Keymap::from_text(&keymap_text(d)?)?;
+                    let (group, locked) = *self.modifiers.borrow();
+                    // EIS has no way to change the user's layout, so other groups are refused.
+                    let active = Active {
+                        group,
+                        locked,
+                        ime: false,
+                        switch_group: false,
+                    };
+                    keymap.plan(&text.text, active)?
                 };
-                type_text(&keymap, active, &text.text, &mut |steps| {
-                    for step in steps {
+                let mut left = steps.as_slice();
+                while !left.is_empty() {
+                    let (run, after) = left.split_at(run_len(left));
+                    for step in run {
                         let Step::Key { code, down } = *step else {
                             return Err(io::ErrorKind::Unsupported.into());
                         };
                         keyboard.key(code, if down { Press } else { Released });
                         frame(d);
                     }
-                    Ok(())
-                })?;
+                    flush(&self.connection).await?;
+                    // Lets the stop watcher run between runs.
+                    tokio::task::yield_now().await;
+                    left = after;
+                }
             }
             // Accessibility's job (`Values::set`), never injected input.
             InputEvent::Element(_) => return Err(io::ErrorKind::Unsupported.into()),
@@ -338,7 +406,7 @@ impl Input for EisInput {
                 }
             }
         }
-        self.connection.flush()?;
+        flush(&self.connection).await?;
         Ok(None)
     }
 }
@@ -380,6 +448,60 @@ mod tests {
             }
         }
         assert_eq!(count.load(Ordering::Relaxed), 2);
+    }
+
+    /// A socket with more queued than it takes, and a reader that starts late and is slow.
+    fn queued() -> (ei::Context, std::thread::JoinHandle<usize>, usize) {
+        use std::io::Read;
+        let (socket, mut peer) = UnixStream::pair().unwrap();
+        let context = ei::Context::new(socket).unwrap();
+        let handshake = context.handshake();
+        const NAMES: usize = 4096;
+        for _ in 0..NAMES {
+            handshake.name(&"x".repeat(200));
+        }
+        let reader = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            let (mut chunk, mut total) = ([0; 8192], 0);
+            peer.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
+            while let Ok(n @ 1..) = peer.read(&mut chunk) {
+                total += n;
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            total
+        });
+        (context, reader, NAMES * 200)
+    }
+
+    #[tokio::test]
+    async fn a_full_socket_is_waited_for_and_a_cancelled_wait_still_sends_the_rest() {
+        for cancel in [false, true] {
+            let (context, reader, least) = queued();
+            // What one plain flush did with this much queued.
+            assert_eq!(context.flush(), Err(Errno::AGAIN));
+            let shared = context.clone();
+            let sent = drain(move || shared.flush());
+            if cancel {
+                tokio::time::timeout(Duration::from_millis(20), sent)
+                    .await
+                    .expect_err("the reader has not started");
+            } else {
+                sent.await.unwrap();
+            }
+            assert!(reader.join().unwrap() > least, "cancel: {cancel}");
+        }
+    }
+
+    #[test]
+    fn a_run_of_typing_ends_with_no_key_down() {
+        let key = |down| Step::Key { code: 30, down };
+        // Shift held over many letters stays in one run.
+        let mut steps = vec![key(true)];
+        (0..RUN).for_each(|_| steps.extend([key(true), key(false)]));
+        steps.push(key(false));
+        steps.extend([key(true), key(false)]);
+        assert_eq!(run_len(&steps), steps.len() - 2);
+        assert_eq!(run_len(&steps[steps.len() - 2..]), 2);
     }
 
     #[test]
