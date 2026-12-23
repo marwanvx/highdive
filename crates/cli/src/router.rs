@@ -30,7 +30,7 @@ pub enum Routed {
 pub struct Router<D> {
     daemon: Arc<D>,
     /// Whether a key is held while the user talks. Hands-free hears whatever the microphone catches,
-    /// so there a spoken yes never allows anything: the Allow button or the talk key does.
+    /// so there a spoken yes never allows anything: the Allow button or a typed yes does.
     push_to_talk: bool,
     /// English and the voice language's own reflex phrases.
     phrases: Arc<Phrases>,

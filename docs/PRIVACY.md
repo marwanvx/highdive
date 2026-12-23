@@ -1,35 +1,62 @@
-# What an engine receives
+# Who receives what
 
-Speech recognition starts off on new installs. Saved choices, including Medium written by previous versions, are preserved. Moonshine and Whisper transcribe locally.
+Highdive has no sharing switch. **Choosing a provider is the consent** to send it your requests. Choosing Deepgram Flux and saving a key is the consent to send it speech. A new install has neither, so nothing is sent to either.
 
-Highdive has no sharing switch. **Choosing a provider is the consent** to send it requests, and choosing Deepgram Flux with a saved key is the consent to send it speech. A new install has no provider, so nothing is sent. An older settings file that had not agreed to sharing reads as having no provider (or no speech model for Flux).
+Otherwise speech recognition (Moonshine or Whisper), reading text on screen and spoken controls run on your computer. Speech recognition is off on a new install.
 
-**Cloud speech** requires selecting Deepgram Flux, saving a Deepgram key in the desktop keyring and starting push-to-talk. After local speech detection, Highdive streams audio from the hold to Deepgram, including a short lead-in, pauses, background voices and spoken controls. Deepgram can charge even when no agent request follows. The agent spending cap does not cover speech. Highdive opts out of [Deepgram’s Model Improvement Program](https://developers.deepgram.com/trust-security/your-data) for each stream. Deepgram processes the audio and transcript and keeps usage metadata. Check your Deepgram account for usage and charges. WAV replay cannot use Flux.
+## Your provider
 
-Turn the microphone off to end an active stream. New holds read the key again. To switch, choose Off or a local model; a running microphone restarts itself. To delete the saved key, use Remove key under Flux before switching.
+Choose it in **Settings → Provider**. Codex goes through the signed-in Codex program on your computer; the others go to the chosen API or compatible endpoint. A request can contain:
 
-**The agent provider** is a separate choice. An agent request can send the recognized or typed text, conversation history, tool results, filtered focused-window images, control labels, text read from the screen, the model's own notes of facts it found (memory only, kept with the conversation), clipboard text if a read is authorized, and whatever a `script` prints (which can be names or contents of your files, see [scripts](SAFETY.md#scripts)). A window search can return other running apps’ names. The agent engines receive **no microphone audio**. Starting voice, choosing a provider and authorizing a desktop action are separate decisions.
+- what you typed or said, as text, and the conversation so far;
+- images of the focused window, control labels and text read from the screen;
+- tool results, and the model's notes of facts it found;
+- the names of installed and running apps (not the titles of other windows);
+- clipboard text, if a read is allowed;
+- whatever a [script](SAFETY.md) prints, which can include file names and file contents.
 
-## Before sharing
+The screen-sharing session can stay open between tasks, so your desktop's sharing indicator is not a record of when images are sent. The provider receives **no microphone audio**. Listing models also contacts it.
 
-Choose a destination in [Settings](WORKFLOW.md#start-with-a-controlled-task). Codex uses the local signed-in app server; the other routes use the selected provider or compatible endpoint. Model listings contact that destination too. Switching providers clears the saved model. A download you click (a speech model, the whisper.cpp program) contacts its download host separately; desktop actions such as opening a URL can also make network requests.
+## Deepgram Flux (cloud speech)
 
-Changing the provider, model or endpoint stops a running task before anything more is sent to the old one. It cannot retract a request already sent, undo a desktop action or delete provider logs. An already-sent keyed request can finish reporting usage after a stop. Frames are filtered, not guaranteed free of secrets: native X11 uses geometry, not GNOME’s accessibility-based password masks. Even on GNOME, missing accessibility information or sensitive text in ordinary controls can leave private content visible. Use a disposable window for your first task.
+Flux needs three things: you select it, you save a Deepgram key, and you hold push-to-talk. Once speech is detected on your computer, the audio of that hold is streamed to Deepgram, including a short lead-in, pauses, background voices and spoken controls. Deepgram processes the audio and transcript, keeps usage metadata and can charge even when no agent request follows. Highdive's spending cap does not cover it. Every stream opts out of [Deepgram's Model Improvement Program](https://developers.deepgram.com/trust-security/your-data). Flux listens in English only.
 
-The menus and drop-downs the focused application opened are part of its picture, matched by process ID; another application's pop-ups are blacked out.
+To end an active stream, turn the microphone off. To remove the saved key, use **Remove key** under Flux before switching to another speech model.
+
+## What the images hide
+
+A frame shows the focused window, with the menus and drop-downs its app opened. Everything else is blacked out. This is filtering, not a guarantee:
+
+- On GNOME, password fields and notifications are masked where accessibility reports them. **If the password-field scan times out (after one longer retry), or the app exposes no accessibility information or its window cannot be matched, the screenshot still goes to the provider without password masks.** After a timeout the next tool result says the check was skipped. A password field that is found but cannot be masked blocks the frame.
+- On native X11 **password fields are not masked**.
+- Private text in ordinary fields and documents is visible.
+
+Use a disposable window for your first task.
+
+## Stopping and switching
+
+Changing the provider or endpoint stops a running task before anything more is sent to the old one. Changing only the model does not stop it; the new model applies from the next request. Neither does replacing or removing a key: press Stop first. Stop cannot retract a request already sent or delete the provider's logs.
+
+## Other network use
+
+Downloading a speech model, voice, OCR data or a speech program contacts its host. So can actions such as opening a URL.
 
 ## Retention
 
-Highdive does not define a universal retention period for another service. Check the terms for **your** destination and account before sharing.
+Each service has its own terms. Check them for your account before sharing.
 
 | Destination | What to check |
 |---|---|
-| [ChatGPT plan](https://developers.openai.com/siwc/token-sharing-open-source) via Codex | Check your account and workspace data controls. |
-| [OpenAI API](https://developers.openai.com/api/docs/guides/your-data) | Highdive sets `store=false` in the Responses API request. This does not govern all provider logs; check your project's data controls. |
-| [Claude API](https://privacy.claude.com/en/articles/7996866-how-long-do-you-store-my-organization-s-data) | Check the API retention terms and any agreement for your organization. |
-| [Gemini API](https://ai.google.dev/gemini-api/terms) | Check the data-use terms for your account tier and region. |
-| OpenAI-compatible endpoint | Check the operator's retention policy. “Compatible” describes a protocol, not a privacy policy. |
+| ChatGPT plan via Codex | Your ChatGPT account and workspace data controls. |
+| [OpenAI API](https://developers.openai.com/api/docs/guides/your-data) | Highdive sets `store=false` on each request. That does not govern all provider logs; check your project's data controls. |
+| [Claude API](https://privacy.claude.com/en/articles/7996866-how-long-do-you-store-my-organization-s-data) | The API retention terms and any agreement for your organization. |
+| [Gemini API](https://ai.google.dev/gemini-api/terms) | The data-use terms for your account tier and region. |
+| OpenAI-compatible endpoint | The operator's retention policy. "Compatible" describes a protocol, not a privacy policy. |
 
-Warm tasks can retain conversation context. The spending ledger holds daily totals; the timing view uses event names rather than prompts. The terminal `ask` client can show raw tool results, and opt-in benchmark traces can write screenshots to disk. Treat those outputs as sensitive. API keys saved in Settings go to the system Secret Service, not the config file.
+## What stays on your computer
 
-A live-microphone provider and a first-run wizard are [planned work](../openspec/ROADMAP.md), not existing privacy controls. For current behavior see the [engine selection paths](../crates/agent/src/live.rs), [frame filtering](ARCHITECTURE.md#frames-for-models) and [clipboard approval policy](SAFETY.md).
+- API keys saved in Settings are in the system keyring (Secret Service), never in the config file.
+- Conversations are kept in memory. The spending ledger on disk holds daily cost and counts, and the timing view records event names, not prompts.
+- `highdive ask` prints raw tool results in your terminal, and `HIGHDIVE_BENCH_TRACE` can save screenshots to a folder. Treat both outputs as sensitive.
+
+The other settings and files are listed in [Configuration](CONFIGURATION.md).

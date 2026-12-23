@@ -276,10 +276,13 @@ impl Desktop for Fake {
         if at.is_some() && at == *self.shared.covered.lock().unwrap() {
             return Default::default();
         }
-        self.context(at).await
-    }
-    async fn context(&mut self, _: Option<(f64, f64)>) -> highdive_core::action::Context {
         self.shared.context.lock().unwrap().clone()
+    }
+    /// Like the real backends, only `input_context` looks the element up.
+    async fn context(&mut self, _: Option<(f64, f64)>) -> highdive_core::action::Context {
+        let mut context = self.shared.context.lock().unwrap().clone();
+        context.element = None;
+        context
     }
 
     fn key_code(&mut self, c: char) -> io::Result<u32> {

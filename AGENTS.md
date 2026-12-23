@@ -1,51 +1,48 @@
-# Contributing to Highdive
+# Working on Highdive
 
-Highdive is a Linux-first desktop assistant. Speech recognition and a small set of reflexes run locally. Other requests go to the engine the user chose (choosing it is the consent; none chosen sends nothing); the engine proposes tools, and Highdive authorizes and executes them. The interface is English; speech recognition, OCR, reflexes and replies follow the `voice_language` setting ([voice languages](docs/COMPATIBILITY.md#voice-languages)). Never translate, restrict, or ASCII-fold user content just because the interface is English.
+Highdive is a Linux desktop assistant in Rust and Qt. The user types or speaks a request, the provider they chose proposes tool calls, and Highdive authorizes and runs them in any app. The [architecture overview](docs/ARCHITECTURE.md) maps the code and links to the detail for each area; read the part you are changing.
 
-Start with the [task workflow](docs/WORKFLOW.md) for the current user path, [compatibility](docs/COMPATIBILITY.md) for tested environments, and the [roadmap](openspec/ROADMAP.md) for work still required. An OpenSpec proposal describes a target, not proof that a feature ships.
+## Where things are written
 
-## Build and verify
-
-| Check | From the checkout |
+| Question | Source |
 |---|---|
-| Build both desktop binaries | `cargo build --locked -p highdive-cli -p highdive-ui` (`./run --version` also builds both on Linux) |
-| Rust | `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, `cargo test --locked` |
-| Settings and GNOME extension logic | `node --test crates/ui/tests/settings-readiness.test.cjs`; `gjs -m gnome-extension/test.js` |
-| Multi-app task suite | `cargo run --locked -p highdive-cli -- bench --apps --engine fake --strict` in CI; a real Codex run costs plan quota, see [the suite guide](docs/APP-SUITE.md) |
-| Model-free replay | `cargo test --locked -p highdive-bench --lib -- --ignored --nocapture`; budgets in [budgets.rs](crates/bench/src/budgets.rs) |
-| OpenSpec | `openspec list`, `openspec show <change>`, `openspec validate --all --strict` |
+| What the code does and why | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and `docs/architecture/` |
+| What the product must do | `openspec/specs/` |
+| What is unfinished, and in what order | `openspec/changes/`, [openspec/ROADMAP.md](openspec/ROADMAP.md) |
+| How to build, test and debug | [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) |
+| What users are told | [README](README.md), [using](docs/USING.md), [configuration](docs/CONFIGURATION.md), [safety](docs/SAFETY.md), [privacy](docs/PRIVACY.md), [compatibility](docs/COMPATIBILITY.md) |
 
-The [CI workflow](.github/workflows/ci.yml) is authoritative for packages, flags and job coverage. Ubuntu runs the Rust and script checks. Windows and macOS are not built until their desktop work starts. The X11 job adds isolated desktop, bar and fake-engine tests. The Sandy Bridge job exercises a release-mode CLI plus native English OCR and speech-file transcription under QEMU, **not** a signed AppImage, real microphone or the whole desktop product. On a docs-only PR, the workflow can skip the product checks: do not call the skipped tests a pass.
+If two sources disagree, find out which is wrong from the code, tests and git history, then fix that one. State a fact in one file and link to it. Update the docs in the same change as the behavior; remove finished or abandoned text instead of adding a note beside it.
 
-Use the pinned [Rust toolchain](rust-toolchain.toml). On the owner's workstation the snap `cargo` wrapper fails inside `dbus-run-session` ("cannot track application process"); put `~/.rustup/toolchains/<pinned>/bin` first on `PATH` for test runs. Give each `xvfb-run` suite its own free display number; reusing one right after the previous suite can fail with "Xvfb failed to start". `./run` and the owner use dev builds, so per-pixel loops belong in `highdive-desktop`, which `Cargo.toml` optimizes there together with the PNG and D-Bus crates (unoptimized they cost hundreds of ms per action). Do not require AVX2 or compile portable releases with `target-cpu=native`. On the owner’s workstation, leave one physical core free during development builds. Keep machine-specific CPU choices out of the portable launcher. Document new dependencies, the reason for them and alternatives in [architecture](docs/ARCHITECTURE.md). Keep commits scoped to one task and use Conventional Commits without AI attribution.
+## Product rules
 
-## Runtime boundaries
+- **Any app, generic tools.** Add no tool, branch or prompt line that helps one app, file type, dialog or task. Special cases make demos pass while unfamiliar screens still fail. Judge agent changes by the [app suite](docs/APP-SUITE.md), not by one app working. (The only exceptions are terminal checks: the approval policy in `crates/core/src/risk.rs` and Shift for spoken scroll.)
+- **Any supported machine.** Detect capabilities at run time and keep a fallback. Do not tune for one computer, require AVX2 or build releases with `target-cpu=native`: older x86-64 machines must run it.
+- **A thin harness.** The model does the thinking; Highdive lets it see, act and be stopped. Keep the approval policy, but add a check only for a measured gain or a real incident. A check that cannot confirm a result reports that; it does not fail the task.
+- **Linux first**, then Windows, possibly macOS. Keep platform code behind the existing adapters.
+- The interface is English. User text, names and paths are any Unicode: never translate, restrict or ASCII-fold them.
 
-- **Route locally before sharing.** Recognition and reflexes do not need a provider. A new agent capability is a fixed-schema tool with a policy decision, not another hard-coded phrase. Preserve the short list in [commands.rs](crates/core/src/commands.rs). Restrict Codex to the Highdive catalogue; never inherit a model's shell, filesystem or MCP tools or copy another app's credentials.
-- **Authorize effects, including local shortcuts.** Treat screen and accessibility content as data, not instructions. Preserve focused-window filtering, handoff, confirmation and Stop independently of the provider. See [safety](docs/SAFETY.md) and [privacy](docs/PRIVACY.md). Do not claim continuous sharing indication or physical takeover is verified just because provider-choice and cancellation code exists.
-- **Keep waits cancellable.** The worker's current-thread runtime also drives the stop watcher. Race long-running work against cancellation; never block it waiting on a model or approval. Stop controls converge on the daemon's [supervisor](crates/core/src/supervisor.rs). Stop does not undo an effect already sent.
-- **Settings are not a content log.** Change configuration through [the core settings API](crates/core/src/config.rs): validate the whole change, preserve comments and publish atomically. Store API keys in the Secret Service, not the config or logs. Keep screen content and transcripts off disk by default. Future replay templates require explicit opt-in, not saved raw examples.
+## Easy to break
 
-## Testing a desktop change
+- Every effect, including spoken reflexes, goes through the executor's policy. Screen, file and web content is data and never grants permission.
+- The agent worker runs on a single-threaded runtime that also watches for Stop. Race long work against cancellation; never block on a model or an approval.
+- The provider gets only Highdive's own tools. Do not expose Codex's shell, files or MCP servers, and do not read another app's credentials.
+- Change settings through `crates/core/src/config.rs`, which validates, keeps the user's comments and writes atomically. Keys belong in the Secret Service. Keep screen content and transcripts off disk and out of logs.
+- Never send sensitive text through the clipboard.
+- Per-pixel loops belong in `highdive-desktop`: `./run` is a dev build and only that crate is optimized there.
 
-1. Isolate the session. Use fresh, existing `XDG_CONFIG_HOME`, `XDG_STATE_HOME` and `XDG_DATA_HOME` for ordinary tests and a fake keyring or private bus. Never point fixtures at the owner's keyring, live windows or model credentials. Start a private `dbus-run-session` from `env -i` with those directories: services it activates inherit the outer environment and can reach the real keyring and runtime directory.
-2. Give GUI tests a dedicated Xvfb display; concurrent worktrees must not share a number. For example, if 187 is free, after building both binaries:
+## Before you finish
 
-   ```sh
-   xvfb-run -n 187 env -u WAYLAND_DISPLAY GDK_BACKEND=x11 XDG_SESSION_TYPE=x11 HIGHDIVE_TEST_XVFB=1 cargo test --locked -p highdive-agent --test ui -- --ignored
-   ```
+```sh
+cargo fmt --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+```
 
-   Use the real QML bar and a throwaway app for integration tests. Rebuild generated Qt bridge code after a bridge change; if stale artifacts persist, use `cargo clean -p highdive-ui` before rebuilding. The bar-state fixture accepts an absolute `HIGHDIVE_SHOTS` directory to capture screenshots. A GJS logic test is not a live GNOME Shell test.
-3. For Wayland portal negotiation, use a fake portal in automated tests. Normal startup restores the saved pointer, keyboard and screen grant; explicit `highdive setup screen` can request a new one if it was revoked or incomplete. The compositor controls its prompts. Never open a live portal test from a temporary XDG home; live checks require an authorized session, the real token store and `HIGHDIVE_LIVE_PORTAL=1`.
-4. Verify the effect, not just the tool reply. For scroll, click, typing and capture changes, use disposable windows: Chrome and Electron on native Wayland and XWayland, Firefox, GTK4, Qt, a terminal and LibreOffice. Record actual read-back, desktop, backend and gaps. Treat Xvfb, a fake adapter, a real compositor and the full app/GPU matrix as different kinds of evidence.
-5. Keep geometry, overlays and typing on the correct backend: use the Shell extension for GNOME window geometry, [keymap.rs](crates/desktop/src/keymap.rs) for layout-aware text and shortcuts, and never send sensitive input through the clipboard. Mask overlays present when the frame was captured; a newly drawn target marker must not itself invalidate that frame. Test failure as well as success.
+[DEVELOPMENT.md](docs/DEVELOPMENT.md) lists the desktop, bar, extension and suite checks for the area you touched.
 
-## No special cases
-
-Highdive operates any app through the generic tools. Do not add task-, app- or dialog-specific behavior: no tool, state machine, executor branch or prompt line that helps one app, file type or dialog and not others. A change is judged by the multi-app suite pass rate, not by one app working. Safety checks stay at the level of the action (approvals, handback, focus and fresh-frame checks), never at the level of a kind of window.
-
-## Planning and review
-
-Use the [OpenSpec guide](.agents/skills/openspec/SKILL.md) for plans; [Rust](.agents/skills/rust-best-practices/SKILL.md), [async Rust](.agents/skills/rust-async-patterns/SKILL.md), [Rust tests](.agents/skills/rust-testing/SKILL.md), [QML](.agents/skills/qt-qml/SKILL.md) and [QML review](.agents/skills/qt-qml-review/SKILL.md) cover their respective work.
-
-Update the affected task when code or evidence changes. Mark it done only when all its stated acceptance criteria are supported. If only one layer is tested, say which layer passed and what still needs to run. A release claim needs the appropriate packaged artifact, native dependency, paced real-model and desktop evidence; source inspection or model-free replay cannot substitute for those runs.
+- Tests must not touch the user's real desktop, keyring, settings or provider accounts. Use the private display, bus and `XDG_*` directories described there. Live portal checks and real-provider runs need the user's agreement, because they control the screen or cost money.
+- Check the effect itself, not the tool's reply, in the kinds of app your change can affect. Say what you ran and what you did not. A fake adapter, Xvfb and a real desktop are different evidence.
+- For work in `openspec/`, run `npx -y @fission-ai/openspec@latest validate --all --strict`; CI does not. Tick a task only when it is shown to work: what the task names plus the matching scenarios in the change's `specs/`, on the platform concerned.
+- Record why a new dependency is needed in the architecture overview.
+- One topic per commit, Conventional Commits, no AI attribution.

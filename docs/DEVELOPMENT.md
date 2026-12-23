@@ -1,0 +1,180 @@
+# Development
+
+How to build, test and debug Highdive. Build and run packages are in the [README](../README.md). The tests also need these ([ci.yml](../.github/workflows/ci.yml) is authoritative):
+
+```sh
+sudo apt install gjs nodejs libglib2.0-bin gsettings-desktop-schemas xvfb xauth x11-xkb-utils \
+  dbus-daemon at-spi2-core python3-gi gir1.2-gtk-3.0 gir1.2-gtk-4.0
+```
+
+## Build and check
+
+Use the toolchain pinned in [rust-toolchain.toml](../rust-toolchain.toml). `./run` puts it on `PATH`, builds both binaries and starts Highdive; `./run --version` only builds and prints the version. From the checkout:
+
+```sh
+cargo build --locked -p highdive-cli -p highdive-ui
+cargo fmt --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+node --test crates/ui/tests/settings-readiness.test.cjs
+gjs -m gnome-extension/test.js
+```
+
+`gjs` tests the extension's logic with fake objects. It is not a live GNOME Shell test.
+
+Specifications live in [openspec/](../openspec/). Check them with `npx -y @fission-ai/openspec@latest validate --all --strict`; CI does not.
+
+## Isolate desktop tests
+
+Tests marked `#[ignore]` open windows, move the pointer, type or change the keyboard layout. Run them only in a private session: your desktop session bus, keyring, settings and Wayland display must not be reachable. Define this once per shell, from the checkout:
+
+```sh
+iso=$(mktemp -d); mkdir -p "$iso"/{home,config,state,data,cache}; mkdir -m 700 "$iso/run"
+isolated() {
+  env -i PATH="$PATH" LANG=C.UTF-8 HOME="$iso/home" \
+    CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}" RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}" \
+    XDG_CONFIG_HOME="$iso/config" XDG_STATE_HOME="$iso/state" XDG_DATA_HOME="$iso/data" \
+    XDG_CACHE_HOME="$iso/cache" XDG_RUNTIME_DIR="$iso/run" \
+    XDG_SESSION_TYPE=x11 GDK_BACKEND=x11 HIGHDIVE_TEST_XVFB=1 \
+    xvfb-run -a dbus-run-session -- "$@"
+}
+```
+
+`env -i` matters: services that the private bus starts inherit the outer environment. `xvfb-run -a` picks a free display, so parallel worktrees do not collide; with a fixed `-n` number, reusing it right after another suite can fail with "Xvfb failed to start". A snap or distribution `cargo` wrapper can fail inside `dbus-run-session`; put the rustup toolchain's `bin` folder first on `PATH`.
+
+## X11 suites (run by CI)
+
+Each line is one suite. The `ui` tests need the bar binary built first.
+
+```sh
+isolated cargo test --locked -p highdive-desktop --test x11 -- --ignored
+isolated cargo test --locked -p highdive-desktop --lib filter::x11 -- --ignored   # one test needs GTK 4
+isolated cargo test --locked -p highdive-agent --test x11 -- --ignored
+isolated cargo test --locked -p highdive-agent --test live -- --ignored --test-threads=1   # both tests use one window title
+isolated cargo test --locked -p highdive-agent --lib suite::wm -- --ignored
+cargo run --locked -p highdive-cli -- bench --apps --engine fake --strict   # makes its own sessions
+cargo build --locked -p highdive-ui
+isolated cargo test --locked -p highdive-agent --test ui -- --ignored
+```
+
+`HIGHDIVE_SHOTS=/absolute/folder` makes the `ui` tests save screenshots of the bar (add it after `isolated env`). If generated Qt bridge code is stale after a bridge change, run `cargo clean -p highdive-ui`.
+
+[APP-SUITE.md](APP-SUITE.md) describes the multi-app suite and its paid real-model runs.
+
+## Other ignored tests (not in CI)
+
+| Covers | Command | Needs |
+|---|---|---|
+| Double Escape on X11 | `isolated cargo test --locked -p highdive-desktop --test keys -- --ignored` and `isolated cargo test --locked -p highdive-agent --lib double_escape -- --ignored` | |
+| Setting values in real toolkits | `isolated cargo test --locked -p highdive-desktop --test set gtk3 -- --ignored` (or `gtk4`, one toolkit per run; see [set.rs](../crates/desktop/tests/set.rs) for the others) | the toolkit, at-spi2-core |
+| Element positions | `cargo build --locked -p highdive-cli`, then `isolated node crates/desktop/tests/manual/elements.mjs` | Chrome, GTK 4, Node |
+| OCR | `cargo test --locked -p highdive-agent --lib recognizes_english_fields -- --ignored`, then `isolated cargo test --locked -p highdive-agent --test ocr -- --ignored` | Tesseract, `tesseract-ocr-eng`, `highdive setup ocr download` |
+| Real Secret Service | `isolated sh -c 'echo x \| gnome-keyring-daemon --unlock --components=secrets >/dev/null && cargo test --locked --lib a_real_keyring -- --ignored'` | gnome-keyring |
+| Installed Codex offers only Highdive's tools | `cargo test --locked --lib installed_codex -- --ignored` | Codex CLI; calls no model |
+| Speech timing and Piper | `cargo test --locked -p highdive-voice <name> -- --ignored --nocapture` with `paced_commands`, `partials_vs_final`, `english_pcm`, or `loaded_finals` (add `--release`) | the installed models |
+
+Run the keyring line only through `isolated`: on your own session it writes to your keyring. The OCR unit test (`recognizes_english_fields`) and the speech tests read the models installed in your own home, so they run outside `isolated`; `--test ocr` opens a window, so it runs inside and uses the system's Tesseract data. The pipeline colour-latency test ([capture.rs](../crates/desktop/tests/capture.rs)) needs a private PipeWire node built from `tests/manual/colour.c`; there is no ready recipe for it.
+
+### Tests that spend money or quota
+
+These use your real sign-in or keys.
+
+| Command | Sends |
+|---|---|
+| `HIGHDIVE_LIVE_KEYS=1 cargo test --locked -p highdive-agent --lib live_keys -- --ignored` | one small request per provider with a stored or environment key; a compatible endpoint also needs `HIGHDIVE_LIVE_BASE_URL` and `HIGHDIVE_LIVE_MODEL` |
+| `HIGHDIVE_LIVE_CODEX=1 cargo test --locked -p highdive-agent --lib live_codex -- --ignored` | a synthetic window and one request to your signed-in Codex |
+| `HIGHDIVE_LIVE_CODEX=1 cargo test --locked --lib live_model_list -- --ignored` | lists models; no model request |
+
+## Portal checks
+
+Automated tests use a fake portal. These opt-in checks use the real portal: they **act on your live GNOME Wayland desktop**, and need the saved grant from `highdive setup screen`. Run them only when you mean to, with your normal environment, never with a temporary XDG home (the grant token is stored there).
+
+```sh
+HIGHDIVE_LIVE_PORTAL=1 cargo test --locked -p highdive-desktop --lib _live -- --ignored        # restore the grant
+HIGHDIVE_LIVE_PORTAL=1 cargo test --locked -p highdive-desktop --lib gtk_delivery -- --ignored # input into a GTK window
+cargo build --locked -p highdive-cli
+HIGHDIVE_LIVE_PORTAL=1 python3 crates/desktop/tests/manual/scroll.py                           # scroll a GTK 4 window
+HIGHDIVE_LIVE_PORTAL=1 node crates/desktop/tests/manual/chrome.mjs                             # scroll Chrome; keep the pointer over its page
+```
+
+## Nested GNOME Shell check
+
+Two tests in [filter/gnome.rs](../crates/desktop/src/capture/filter/gnome.rs) draw, move the pointer and read the focused window through the real extension. **Never run them with `cargo test` from your desktop terminal**: they talk to whatever Shell is on the session bus. Build the test binary first, then run it only inside the private session below, which has its own bus, runtime folder and settings file.
+
+```sh
+cargo test --locked -p highdive-desktop --lib --no-run     # prints "Executable ... (target/debug/.../highdive_desktop-HASH)"
+bin=$PWD/PRINTED_PATH                                      # the path in the brackets
+n=$(mktemp -d); mkdir -p "$n"/{home,data/gnome-shell/extensions,config/glib-2.0/settings}; mkdir -m 700 "$n/run"
+ln -s "$PWD/gnome-extension" "$n/data/gnome-shell/extensions/highdive@marwanvx.github.io"
+printf '[org/gnome/shell]\nenabled-extensions=["highdive@marwanvx.github.io"]\nwelcome-dialog-last-shown-version="999"\n' \
+  > "$n/config/glib-2.0/settings/keyfile"
+cat > "$n/check.sh" <<'EOF'
+gnome-shell --headless --wayland --virtual-monitor 1280x800 --wayland-display=nested >"$1/shell.log" 2>&1 &
+shell=$!
+sleep 8
+WAYLAND_DISPLAY=nested GDK_BACKEND=wayland python3 -c '
+import gi; gi.require_version("Gtk", "4.0")
+from gi.repository import Gtk, GLib
+Gtk.init(); w = Gtk.Window(title="nested"); w.set_default_size(400, 300); w.present()
+GLib.MainLoop().run()' &
+window=$!
+sleep 3
+gdbus call --session --dest org.gnome.Shell --object-path /org/gnome/Shell \
+  --method org.freedesktop.DBus.Properties.Set org.gnome.Shell OverviewActive "<false>" >/dev/null  # a new Shell starts in the overview
+sleep 2
+"$2" filter::gnome::tests::nested --ignored --test-threads=1; status=$?
+kill $window $shell
+exit $status
+EOF
+env -i PATH=/usr/bin:/bin LANG=C.UTF-8 HOME="$n/home" XDG_DATA_HOME="$n/data" XDG_CONFIG_HOME="$n/config" \
+  XDG_RUNTIME_DIR="$n/run" GSETTINGS_BACKEND=keyfile XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=GNOME \
+  dbus-run-session -- sh "$n/check.sh" "$n" "$bin"
+```
+
+The Shell's output is in `$n/shell.log`. It still sees the system bus.
+
+## Timing trace
+
+`highdive timing` (`./run timing`) shows where the latest agent task spent its time. The daemon keeps the last 1,024 milestones of that task in memory, says how many it dropped, and also prints each one to its standard error. Read it before starting another task or restarting the daemon. It holds milliseconds since dispatch, the round number and fixed labels, plus the engine and model names and one line per model reply (milliseconds, token counts, actions; `?` where the engine does not say). A `tool_error` or `runtime_failed` label carries the error's first line without quoted text, paths, addresses or non-ASCII text; none for tools that read content. No arguments, page content or reply text.
+
+| Interval | Meaning |
+|---|---|
+| `callback_received` to `call_validated` | Codex tool call received and checked. A rejection ends it early. |
+| `call_validated` to `dispatch_finished` | Running the tool, including its own verification. |
+| `capture_ok` to `png_ready` | Encoding the view; key engines may first wait for the batch to end. |
+| `png_ready` to `response_flushed` | Codex: building the reply and writing it to the local pipe. |
+| `response_flushed` to `first_inbound` | Next app-server message, which can be metadata. Not inference time. |
+| `prepare` to `send` | Building the provider request, pictures included. |
+| `send` to `first_data` | Upload, network and provider until the first event. |
+| `first_data` to `stream_end` | Rest of the reply; a tool may already be running. |
+| `tool` to `tool_ok` / `tool_error` | The local call, including approvals. |
+| `verify` | Waiting for the window to settle; `visual_changing` or `visual_unchanged` may follow. |
+
+Intervals can overlap; do not add them. Labels for a stuck launch: `open_unresolved` (target not found, nothing launched), `launch_focus` (the launch call returned, window not yet found), `focus_unconfirmed` (the window did not take focus), `launch_already_sent` (repeat suppressed), `launch_timeout` followed by the last thing seen (for example `no_matching_window`). A missing `open_app` proves it was not tried only if the trace runs from `start` to the end.
+
+Before the first agent task, `timing` instead prints the voice stages measured from the end of speech.
+
+A running daemon is reused even after you rebuild. Quit the bar and its daemon before testing a new build.
+
+## Debug commands
+
+`highdive debug listen` prints each utterance it hears, `debug transcribe <wav>` decodes a file and `debug elements [--list]` prints the element map of the open windows. **`debug voice-commands [wav]` and `debug scroll down|up` send real input to your desktop**, and other recognized text goes to a running daemon.
+
+## Replay benchmark
+
+`highdive bench` (or `bench replay`) runs six recorded English commands through the speech gate and router against a fake desktop: no microphone, desktop or network. With the English Moonshine model installed it also scores transcripts; otherwise it uses recorded results and says accuracy is unavailable. It is unpaced, so it does not predict live latency. A running daemon receives the timelines.
+
+CI checks the stage times against [budgets.rs](../crates/bench/src/budgets.rs); a median more than 20% over fails:
+
+```sh
+cargo test --locked -p highdive-bench --lib -- --ignored --nocapture
+```
+
+## What CI covers
+
+- **Ubuntu**: script tests, format, clippy, `cargo test`, replay budgets.
+- **X11**: the X11 suites above.
+- **Sandy Bridge**: a release CLI under QEMU without AVX2 (start, `doctor`, Tesseract on an English image, Moonshine transcription of a file). Not a packaged install, microphone or desktop test.
+A pull request that changes only `docs/`, `openspec/` or top-level Markdown skips the product checks, except when it changes `docs/PRIVACY.md`, which a test reads. Skipped is not passed. Windows and macOS are not built.
+
+Evidence from Xvfb, a fake adapter, a nested Shell and a real desktop are different things. After an input or capture change, check the effect by read-back in the apps it can affect, and record the desktop and backend.

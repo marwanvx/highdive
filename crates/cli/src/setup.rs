@@ -1,4 +1,4 @@
-//! `highdive setup voice|ocr|library`: the only commands that fetch model files. Each takes the
+//! `highdive setup voice|whisper|ocr|library`: the only commands that fetch model files. Each takes the
 //! language to fetch for, else the voice language in effect.
 use highdive_core::language::{self, Language};
 use highdive_voice::{Result, library, models};

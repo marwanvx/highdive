@@ -1,123 +1,104 @@
-# Action approvals
+# What asks, what is refused
 
-Settings → Approvals applies to the next task. The default is **Ask before risky actions**
-(`approvals = "dangerous"`). **Full access: never ask** (`approvals = "never"`) skips only
-the approval question. The bar shows each risky attempt as it is sent, without a pause. The task stream carries the announcement and the in-memory timing history
-records a `risky_action` stage without screen labels or content.
+Highdive judges every effect before it runs, whichever model proposed it. The outcomes are:
 
-To approve a prompt, click **Allow** or type **yes** in the bar's text box. Hands-free voice does not
-accept a spoken yes. Pressing push-to-talk while the prompt is open stops the task instead.
-With an API-key engine, any other typed text at a prompt answers **no** and goes to the task as a
-correction. Corrections are the user's own message, never tool data, and Stop discards unsent ones.
+- **Run**: no question.
+- **Ask**: the bar shows the action and waits for your answer.
+- **Hand back**: the task pauses and you do that part yourself.
+- **Refuse**: it never runs.
 
-| Effect and tool | Dangerous | Never |
+## Approvals
+
+**Settings → Controls → Approvals and guidance** has two modes. A change applies to the next task.
+
+- **Ask before risky actions** (the default, `approvals = "dangerous"`).
+- **Full access** (`approvals = "never"`): no approval question. A risky action is sent at once and shown in the bar, with no pause in which to stop it. Hand-backs and refusals still apply.
+
+To approve, click **Allow** or type **yes** in the bar. A spoken yes never approves, and pressing push-to-talk while a task runs stops the task. You can say or type no. A prompt with no answer for 60 seconds counts as no. A no ends the request. With an API-key provider, any other text typed at a prompt also means no and goes to the task as your correction.
+
+An approval covers one action on the window and control it was asked about. If either changes before the action runs, it is blocked. Text on the screen never grants approval.
+
+## Policy
+
+"Full access" shows what differs in that mode.
+
+| Effect | Default | Full access |
 |---|---|---|
-| Observe with `screenshot`, `zoom`, `elements`, `read_text`, `wait_for_change` | Run | Run |
-| Move, ordinary click (including double and right), drag, scroll or scroll reflex | Run | Run |
-| `type_text` in normal fields, ordinary `press_keys`, search and navigation | Run | Run |
-| `open_app` installed app, `open_url` normal handler, `open_file` plain document, `open_folder` | Run | Run |
-| `switch_window`, `volume`, `media` and corresponding reflexes | Run | Run |
-| `clipboard_read` (even plain text) | Ask | Announce and run |
-| Non-sensitive plain text `clipboard_write` | Run | Run |
-| `script`: list and read files, create files and folders, append, copy or move to a free name | Run | Run |
-| `script`: overwrite a file or delete (to the trash); one question for all the files of one call | Ask | Announce and run |
-| `script`: read or write a path with a hidden (dot) name, after symlinks and `..` | Ask | Announce and run |
-| `script`: write, copy or move to a program, script, desktop entry or installer file | Ask | Announce and run |
-| `script`: change Highdive's own config or state folder; anything under `/proc`, `/sys`, `/dev` | Refuse | Refuse |
-| Display with `annotate` or `set_subtitle_style` | Run | Run |
-| `ask_user` and `done` end the turn without desktop effects | Run | Run |
-| Send, post, submit or publish, including Enter or a newline in a field that shows a sign of sending, and Ctrl+Enter in any field that does not only navigate | Ask | Announce and run |
-| Delete or overwrite files, messages, mail or accounts, discard unsaved data | Ask | Announce and run |
-| Buy, pay, place an order or transfer money | Ask | Announce and run |
-| Change password, security or account settings | Ask | Announce and run |
-| Open a program, script, desktop entry or installer file, run or install software | Ask | Announce and run |
-| Credential and payment-card fields, direct Credentials or Payment handoff | Hand back | Hand back |
-| Shell, unknown effects, unsafe inline URLs, sensitive clipboard, invalid or out-of-scope actions | Refuse | Refuse |
-| Input without window identity, stopped or paused task, stale approval | Block | Block |
-| Teach me input, launches, controls, clipboard writes and file changes | Refuse | Refuse |
+| Look: `screenshot`, `zoom`, `elements`, `read_text`, `wait_for_change` | Run | Run |
+| Move, click (also double and right), drag, scroll | Run | Run |
+| Typing and keys in ordinary fields, search and navigation | Run | Run |
+| `open_app`; `open_url` with http, https or mailto; `open_file` on a plain document; `open_folder` | Run | Run |
+| `switch_window`, volume, media | Run | Run |
+| Write plain text to the clipboard | Run | Run |
+| Draw on screen, style subtitles, `ask_user`, `done` | Run | Run |
+| Send, post, submit or publish | Ask | Run, shown |
+| Delete or overwrite files, messages or accounts; discard unsaved work | Ask | Run, shown |
+| Buy, pay, place an order or transfer money | Ask | Run, shown |
+| Change password, security or account settings (recognised by English labels only) | Ask | Run, shown |
+| Open a program, script, desktop entry or installer file; run or install software | Ask | Run, shown |
+| `open_url` with any other scheme, which starts another program | Ask | Run, shown |
+| Read the clipboard, even plain text | Ask | Run, shown |
+| `script`: list and read; create, append, copy or move to a free name | Run | Run |
+| `script`: overwrite or delete (one question covers all files of one call) | Ask | Run, shown |
+| `script`: read or write a path with a hidden (dot) name; write a program, script, desktop entry or installer | Ask | Run, shown |
+| Click, typing or keys in a password, PIN, one-time-code or payment-card field | Hand back | Hand back |
+| Typing or keys into a terminal; the launcher keys Alt+F2 and Alt+Space | Refuse | Refuse |
+| `javascript:`, `data:`, `vbscript:`, `blob:` and `about:` URLs | Refuse | Refuse |
+| Clipboard content marked sensitive; unknown or malformed tool calls | Refuse | Refuse |
+| `script`: change Highdive's config or state folder; anything under `/proc`, `/sys`, `/dev` | Refuse | Refuse |
 
-The executor checks each effect separately. Explicit Send, Publish and Delete commits bind
-the destination and payload. UI input uses the window, accessible role and label when available.
-It checks control labels, not the text you ask to type. The preview covers the observed context, not hidden recipients or form contents. Missing accessibility data can hide a commit or protected field. An unidentified
-element alone does not trigger a question. Screen text never grants approval.
+Input is also blocked when the focused window is unknown, when the task is stopped or paused, and when an approval no longer matches.
 
-## Scripts
-
-`script` runs a short [Rhai](https://rhai.rs) program the model wrote for the task, then discards it.
-It can open any path your account can open; there is no folder list. It has no shell, process,
-network or environment variables, and cannot import code. Its `tool()` function runs one of the other
-tools with the same checks as a grouped step. An approval covers the files of that one call only;
-a refusal ends the script. Delete uses the desktop's trash (`gio trash`) and fails rather than
-remove permanently. An overwritten file is gone. Writes go through a temporary file and a rename, and
-no function makes a file executable. Stop ends the script between two operations; what already
-happened is not undone, and the result lists it. These checks are about paths: a file that is
-private but not hidden (a document with a password in it) is read without asking, and what the
-script prints goes to the chosen provider.
+A drag always runs, including a drop on the trash. Executable bits, `#!` headers and code or installer suffixes make a file a program; `file:` URLs get the same file and folder checks.
 
 ## What is detected, and in which language
 
-A click, Enter or Space on a control is judged by three kinds of evidence, strongest first. None of
-them needs the app, the dialog or the task to be known.
+A click, Enter or Space on a control is judged by what the desktop's accessibility tree and the window report. No app or task needs to be known. The one check of a kind of window is for terminals.
 
-1. **Structure the toolkit exposes, in any language.** From AT-SPI, for the control under the
-   pointer or the focused one: a role of "password text" (handed back); the *default* state of a
-   button; a *destructive* hint if the toolkit publishes one in the object's attributes; and the
-   dialog around it (role dialog, alert or file chooser, found from the window and from the objects
-   under the point). A button of an **alert**, a **destructive** button, and the **default button of
-   a dialog that has editable fields** (a form submit) ask, unless the label is a recognised
-   dismissal (cancel, close, no, later, back). Enter and Space on such a button ask the same way.
-2. **Words, by language.** English words are in [risk.rs](../crates/core/src/risk.rs). Other
-   languages are data in [words.toml](../crates/core/src/risk/words.toml): French, German, Spanish,
-   Portuguese, Italian, Russian, Turkish, Chinese, Japanese, Hindi and Arabic, each with send, post,
-   submit, delete, overwrite, buy, pay, confirm, transfer, install, run and discard words, the
-   words of password and payment-card fields, search and address fields (which stay free on Enter),
-   and cancel and dismiss labels. Adding a language is a new section in that file, with no Rust
-   change. Commit words of **every** shipped language are checked whatever the detected locale,
-   because a page can be in another language than the desktop and an extra match costs one
-   question. Only the words that *relax* the policy (search fields, a cancel in a discard dialog,
-   a dismissal) apply to the detected languages alone.
-3. **Detected locale.** The control's own locale from AT-SPI `GetLocale`, plus the session's
-   (`LANGUAGE`, `LC_ALL`, `LC_MESSAGES`, `LANG`). If any detected language has no table (Dutch,
-   Korean, Polish...), or a label contains letters outside ASCII that no table recognises, no word
-   is trusted: any default button, and any button inside a dialog or alert, asks. This asks more
-   than it needs to, on purpose.
+**Structure, in any language.** A password field is handed back. These buttons ask, unless the label is a known dismissal such as cancel, close or later:
 
-Enter in a field asks only when something says it sends, pays or deletes: the field's own name
-(message, reply, "type here", a commit word), an alert or dialog message with a commit word, a
-window title that names a checkout, a payment, a message or a chat, or a label in a language that no table reads. A field that shows no such
-sign is confirmed without a question. Ctrl+Enter, mostly pressed to send, asks in every field that
-does not only navigate.
+- a button the toolkit marks destructive;
+- a button of an alert;
+- the default button of a dialog that has editable fields.
 
-Scripts without letter case (Arabic, Hebrew, CJK, Thai, Devanagari) keep a conservative rule for
-buttons: every labelled one is treated as a possible commit. Entry fields are judged as in any other
-language: only a password role, or a password or payment-card word, is handed back. Korean, Hebrew,
-Thai and Persian have only those words, in `risk.rs`; in other scripts without a table a card field is
-not recognised by its label.
+In a dialog that warns that changes will be lost, every button asks except cancel, save and keep editing.
 
-### Limits
+**Words.** English words are in [risk.rs](../crates/core/src/risk.rs). French, German, Spanish, Portuguese, Italian, Russian, Turkish, Chinese, Japanese, Hindi and Arabic are data in [words.toml](../crates/core/src/risk/words.toml), so adding a language needs only a new section there and its code in the list in [risk/tests.rs](../crates/core/src/risk/tests.rs). Action words of every listed language always count, because a page can be in another language than the desktop. Words that relax the rules (search fields, cancel and dismiss labels) count only for the detected language.
 
-- Word tables are a seed, not a dictionary: inflected forms, abbreviations and app-specific
-  wordings are missed. A commit button whose language has a table but whose label is not in it, in
-  a window that is not a dialog, an alert or a default button, is treated as an ordinary control.
-- Structure depends on what the app exposes. Flatpak or Snap confinement, Chromium and Electron
-  without accessibility enabled, canvas-drawn UIs and games expose little or nothing. Then only
-  the focus and window checks, Ctrl+Enter and Delete on unknown targets and the words apply. **A
-  message box that reports no name is not recognised, so Enter there sends without a question.** Toolkits that do not
-  implement `GetLocale` report no locale, and the session's locale is used.
-- The element map the agent shows the model (`elements`) carries role and label only. The
-  structure and locale come from the accessibility lookup made at the moment of the input; when
-  that lookup misses and the map supplies the control, only the words apply.
-- A destructive hint is read only if the toolkit publishes one. Many do not.
-- Password and card fields in a plain entry whose label is in a language without a table are not
-  recognised by label; a field that the toolkit marks as a password is.
-- A terminal is recognised by its AT-SPI role, and without it by the window's app id from a short
-  list, so an unlisted terminal that exposes no role is not.
+**Unreadable language.** The language comes from the control and from your session locale. If it has no word table (for example Dutch or Polish), or a label has non-ASCII letters that no table knows, words are not trusted: any default button, and any button in a dialog or alert, asks.
 
-Local file URLs use the file and folder checks. Executable bits, script headers and known
-code or installer suffixes classify program files. Known package and Steam run/install
-links are risky. Other handlers can have app-specific effects Highdive cannot infer.
+**Scripts without letter case** (Arabic, Hebrew, CJK, Thai, Devanagari): pressing almost any labelled control asks, including links, tabs and even Cancel. Text fields, list and tree items, table cells, icons and labels are exempt.
 
-Clipboard helpers check advertised formats for sensitivity markers. Unmarked secrets cannot
-be identified reliably. An authorized read can send clipboard text to the requesting model. Keeping the clipboard out of bar status lines does not control the provider’s retention or any traces you choose to save. In Teach me mode, reads still follow the approval policy and writes are refused. The choice of provider and Stop are independent of the approval setting. Stop cannot undo an effect already dispatched.
+**Enter and typed text.** Enter in a field asks only when something says it sends, pays or deletes: the field's name, the dialog's message, a window title naming a checkout, payment or chat, or a field label nobody can read. Asking on every Enter would teach you to say yes unread. Ctrl+Enter asks in every field except search, address and filter fields and document bodies. Delete outside a text field removes whatever is selected, so it always asks. A typed line break counts as Enter, and a typed space on a button as Space. A space or line break typed right after a Tab asks.
 
-See the [effect classification](../crates/core/src/action.rs), [contextual input rules](../crates/core/src/risk.rs) and [tool-path tests](../crates/agent/src/run/tests.rs).
+A control that cannot be identified does not otherwise ask by itself.
+
+## Known gaps
+
+- Only control labels are checked, not the text being typed. A prompt does not show hidden recipients or form contents.
+- Word tables are short. A button whose label they miss is treated as ordinary unless the structure rules above catch it.
+- Some apps expose little or no structure: Chromium and Electron without accessibility, confined Flatpak or Snap apps, canvas-drawn interfaces, games. Then control labels cannot be checked and **password and card fields are not handed back**. The window title, dialog message, terminal app list, Delete and Ctrl+Enter rules remain.
+- A message box with no name, in a window whose title names no message or chat, is not recognised: **Enter there sends without a question.**
+- A password or card field in a language without a word table is recognised only if the toolkit marks it as a password. Korean, Hebrew, Thai and Persian have password and card words only.
+- A terminal is recognised by its accessibility role, or, when accessibility reports no control at all, by a short list of app ids. Any other terminal is not recognised.
+
+## Scripts
+
+`script` runs a short [Rhai](https://rhai.rs) program that the model writes for the task and Highdive then discards.
+
+- It can reach any path your account can, except `/proc`, `/sys` and `/dev`. There is no folder list. **A private file without a hidden name is read without asking, and whatever the script prints goes to your provider.**
+- It has no shell, processes, network, environment variables or imports. It can call other tools, which are checked as usual.
+- An approval covers the files of that one call. A refusal or Stop ends the script.
+- Delete moves to the trash (`gio trash`) and fails rather than remove permanently. **Overwritten content is gone.** No function makes a file executable.
+
+## Clipboard
+
+Content that its owner marks as sensitive (as password managers do) is refused. Unmarked secrets cannot be recognised. An approved read sends up to 16 KiB of the text to your provider.
+
+## Stop and Teach me
+
+The ways to stop are in [Using Highdive](USING.md#stopping-and-pausing). A partial transcript equal to stop, cancel or pause halts early, before you finish the sentence. **Stop cannot undo anything already sent.**
+
+**Teach me** refuses the agent's clicks, typing, launches, controls, clipboard writes and file changes, even with full access. Looking, drawing and reading files still work, and clipboard reads follow the policy above. It does not cover spoken reflexes: saying "volume up" or "play" still works.
+
+The code is in [action.rs](../crates/core/src/action.rs) and [risk.rs](../crates/core/src/risk.rs). What leaves your computer is in [Privacy](PRIVACY.md).

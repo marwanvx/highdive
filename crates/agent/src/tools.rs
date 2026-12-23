@@ -514,7 +514,7 @@ fn base_catalogue() -> Vec<ToolSpec> {
         ),
         spec(
             "read_text",
-            "Read text at element or at the centre of region, not both. For multiple lines set ocr=true with a region (local English OCR, up to 4096 by 256 pixels).",
+            "Read text at element or at the centre of region, not both. For multiple lines set ocr=true with a region (local OCR in the voice language and English, up to 4096 by 256 pixels).",
             object(
                 json!({"element": element(), "region": region(), "ocr":{"type":"boolean"}}),
                 &[],

@@ -1,58 +1,57 @@
-# Spec Delta
-
-## Purpose
-
-Lets a Linux user install, set up and keep the assistant updated in a few clicks, with every download verified.
-
-These are packaged-release requirements, not source-install instructions. The implemented CLI model downloader resumes and verifies files; the signed installer, updater, packaged first run and release matrix are still open. See the [task ledger](../../tasks.md).
-
 ## ADDED Requirements
 
 ### Requirement: Verified install
-Every release artifact SHALL be published with checksums and a signature, and the install script SHALL refuse to install a file that fails verification.
+Every release artifact SHALL be published with checksums and a signature, and the installer SHALL install nothing that fails verification.
 
 #### Scenario: Tampered download
-- **WHEN** the downloaded AppImage does not match the published checksum
-- **THEN** the install script stops and installs nothing
+- **WHEN** the artifact does not match
+- **THEN** the installer stops
 
 ### Requirement: First-run setup
-On first start the assistant SHALL guide the user through microphone, screen access, local model recommendation with override and engine choice (the user's Codex recommended, or BYOK) with nothing shared by default, and SHALL run reflexes before any engine is set up.
+First start SHALL guide microphone and screen permission, speech model choice and provider choice with retention notices, allow skipping the provider, and share nothing by default.
 
-#### Scenario: No key yet
-- **WHEN** the user skips engine setup without an account
-- **THEN** voice and reflexes work and any other request explains how to enable an engine
-
-### Requirement: Resumable model downloads
-Model downloads SHALL resume after interruption and SHALL be verified before use.
-
-#### Scenario: Connection drops
-- **WHEN** the connection drops at 60% of a model download
-- **THEN** the next attempt continues from 60% and the model is used only after its checksum matches
+#### Scenario: No account
+- **WHEN** the user skips the provider
+- **THEN** voice and local controls work and other requests explain how to enable one
 
 ### Requirement: Safe updates
-The assistant SHALL ask before downloading an update and before restarting, and SHALL only apply updates whose signature verifies.
+Updates SHALL ask before download and before restart and apply only verified signatures.
 
 #### Scenario: Unsigned update
-- **WHEN** an update manifest signature does not verify
-- **THEN** the update is refused and the user is told
+- **WHEN** the signature does not verify
+- **THEN** the update is refused and the user told
 
 ### Requirement: Update recovery
-Updates SHALL enforce signed key rotation, reject revoked keys and downgrades and roll back failed launches to the last verified local build.
+Updates SHALL honour key rotation and revocation, reject downgrades and restore the last working build after a failed launch.
 
 #### Scenario: Replay after rollback
-- **WHEN** an older signed release is offered after recovery
-- **THEN** the saved high-water mark prevents installation
+- **WHEN** an older signed release is offered
+- **THEN** it is not installed
+
+### Requirement: Packaged CPU support
+Release builds SHALL run on x86-64 with AVX and without AVX2, including native inference.
+
+#### Scenario: Incompatible library
+- **WHEN** a native dependency needs AVX2
+- **THEN** the release check fails
+
+### Requirement: Release voice test
+Release CI SHALL run paced real models through the live voice action path and check the desktop effect.
+
+#### Scenario: Wrong target
+- **WHEN** input is acknowledged but only a background window moves
+- **THEN** the job fails
 
 ### Requirement: Local crash support
-The assistant SHALL provide a redacted local crash report with preview before export and zero automatic telemetry.
+The assistant SHALL offer a redacted crash summary with preview before local export, and send nothing.
 
-#### Scenario: Crash with secrets
-- **WHEN** the user opens the report
-- **THEN** no secrets, content or personal paths appear and nothing is sent
+#### Scenario: Seeded secrets
+- **WHEN** the user previews a summary
+- **THEN** no secret, content or personal path appears
 
 ### Requirement: Published compatibility
-Releases SHALL publish tested combinations and limits across Ubuntu, Fedora, Debian stable, Arch, GNOME and KDE Wayland, real X11 and the capture and rendering GPU matrix.
+Releases SHALL publish tested distributions, desktops and GPU paths with their limits, and published task-suite results for the default model.
 
 #### Scenario: Partial support
-- **WHEN** one driver fails a capture test
-- **THEN** release notes identify the affected combination and limitation
+- **WHEN** a combination fails a test
+- **THEN** the release notes name it

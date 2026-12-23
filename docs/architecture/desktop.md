@@ -1,0 +1,96 @@
+# Capture and input
+
+How Highdive sees the screen and acts on it. What leaves the machine is in [privacy](../PRIVACY.md), which desktops work is in [compatibility](../COMPATIBILITY.md), and how to test this code is in [development](../DEVELOPMENT.md).
+
+## Backends
+
+[`desktop_session.rs`](../../crates/core/src/desktop_session.rs) picks the backend from the session variables and the desktop name, never from `WAYLAND_DISPLAY` alone. Desktops without a backend are refused with the missing piece named.
+
+| | GNOME Wayland | X11 |
+|---|---|---|
+| Frames | ScreenCast portal over PipeWire | MIT-SHM read of the root window |
+| Input | RemoteDesktop portal (EIS) | XTEST |
+| Window geometry | Highdive Shell extension | the X server |
+| Grant | saved portal token | none needed |
+
+The time limits on this page are base values. Slow machines stretch them up to 4x.
+
+## Portal session
+
+`highdive setup screen` asks for pointer, keyboard and monitor access, kept until revoked (RemoteDesktop version 2 or later). The token is stored in `$XDG_STATE_HOME/highdive/remote-desktop.token` and rotated on every restore. A missing or partial grant stops the request without a second prompt. A fresh setup that fails leaves the old token in place. The cursor is hidden in captured frames. A dropped session is closed, so the sharing indicator does not stay on.
+
+## PipeWire frames
+
+The stream worker keeps only the newest frame. Demand and event pacing were tried and gave no gain.
+
+- A frame is usable for 100 ms after its producer timestamp. A still desktop may send no new frame.
+- Shared memory is offered first; DMA-BUF only as single-plane linear. A failed negotiation or import retries with shared memory alone.
+- A failed stream restarts after 500 ms. No frame for 2 s counts as a failed start. An all-black frame is valid (a locked screen).
+
+## Frames for models
+
+A model never gets a raw frame. On GNOME Wayland, [`filter.rs`](../../crates/desktop/src/capture/filter.rs) reads the scene (window geometry), takes a frame presented after that, filters it and reads the scene again. A changed scene discards the frame. One capture has 4.1 s and up to three attempts; Stop cancels it, and capture never resends input.
+
+The frame is cropped to the focused window, and these are blacked out:
+
+- windows above it, except the focused application's own menus and drop-downs (same process);
+- notification banners and Highdive's drawings;
+- password fields that accessibility (AT-SPI) reports.
+
+There is no full-screen fallback. The frame is refused when focus is not exactly one window, its monitor does not have exactly one granted stream, the window is translucent, the overview, a Shell popup menu or a modal dialog is open, or the buffer shape contradicts the monitor. Per-pixel alpha is not reported, so a translucent terminal can show what is behind it.
+
+A password field that is found but cannot be masked blocks the frame, as do accessibility errors such as a lost bus or a full result page. An application with no accessibility tree, an unmatched window or a scan longer than 400 ms leaves fields unmasked; the result says the check was skipped.
+
+**X11** ([`agent/src/x11.rs`](../../crates/agent/src/x11.rs); focus, masking and refusal rules in [`filter/x11.rs`](../../crates/desktop/src/capture/filter/x11.rs)) copies the visible pixels of the focused window onto a black canvas the size of the monitors it touches, and masks windows above it (again keeping its own menus) and Highdive's windows. It has **no password or notification masks** and no element numbers. It refuses a frame without real focus, with shaped or unmapped ancestors, with a 32-bit window while a compositor runs (the server could blend in what is behind), or when Highdive's windows cannot be listed. A change in what covers the window is retried twice.
+
+Pointer input is refused on a masked point, when the window or its size differs from the last frame shown, and, on X11, when the window moved. A target marker drawn after the frame does not block the click.
+
+`highdive doctor` reports the running daemon's capture counts, stage times and refusal reasons.
+
+## Element map
+
+[`elements/atspi.rs`](../../crates/desktop/src/elements/atspi.rs) lists the visible controls of one window: role, name and rectangle. Password fields are never listed. Names are untrusted text, cut to 100 characters.
+
+- At most 150 controls, within 250 ms. A cut-off list is marked partial.
+- Chrome, Electron and other toolkits with AT-SPI `Collection` are asked for 60 matches: Chrome walks its whole tree when it has fewer matches than requested. GTK4 and Qt are walked breadth-first, at most 2000 nodes.
+- Positions are asked in window coordinates, because GTK4 reports 0,0 for screen coordinates and Wayland clients cannot know theirs. The window system supplies the origin. The accessible window must belong to the same process and match its size within 3 px; a tie or mismatch gives no map, and the model aims by screenshot.
+
+The model sees ids 1..n with role and name. Before an id is used, the map is read again and the element found by role and name, plus the same accessibility object or an identical entry; after a rebuild, only a unique non-empty name counts. So ids survive scrolling and small layout changes. An element that is gone or ambiguous, or a changed window, is refused as stale.
+
+On GNOME Wayland, frames also carry numbered boxes for the ids, drawn under the privacy masks. `highdive debug elements [--list]` prints what the map finds and writes nothing.
+
+## GNOME Shell extension
+
+[`gnome-extension/`](../../gnome-extension/) serves `io.github.marwanvx.Highdive.Windows1` on `org.gnome.Shell`. Installation is in the [README](../../README.md).
+
+| Member | Use |
+|---|---|
+| `Snapshot`, `Changed` | geometry, focus, monitors, banners; no titles |
+| `Windows`, `Activate` | list and focus windows. Titles stay on the machine; application names can reach the model |
+| `Annotate`, `ClearAnnotations`, `Overlays` | drawings and where they are |
+| `PointerAt`, `PointerRelease`, `PointerPosition`, `PointerTakeover` | pointer restore and takeover |
+| `EscapePressed` | double-Escape stop |
+| `Version` | the daemon needs 4 or later; pointer restore needs 7 |
+
+It answers only the owner of the bus name `io.github.marwanvx.Highdive`, which the daemon claims without replacement, and sends signals only there. Any software running as the same user could claim that name, so this is not a wall against it. GNOME loads a new extension version only after you log in again.
+
+When adding an actor, pass only chrome options that every supported Shell knows: an unknown one throws after the actor is added and leaves it on screen.
+
+## Drawings
+
+The agent can draw up to four circles, arrows, highlights or labels (80 characters) for at most 60 s. They never take clicks and are kept out of model frames.
+
+- **GNOME:** the extension draws them. They also disappear when a watched window moves, resizes, minimizes or closes, or the daemon goes away. If the daemon cannot learn where they are, the frame fails.
+- **X11:** the bar process draws them in its own window ([`Overlay.qml`](../../crates/ui/Overlay.qml)). It needs a compositor, or the area shows black, and assumes a device pixel ratio of 1.
+
+## Pointer and keys
+
+On GNOME Wayland there is one pointer, so you see Highdive move it. With extension 7 it goes back where you had it after the action, unless you moved it. Physical mouse input while the agent holds the pointer stops the task. Actions done through accessibility do not touch the pointer. X11 has neither restore nor takeover.
+
+Every step of an animated move passes the executor, and a drag takes at least 200 ms because applications need intermediate motion to see it.
+
+Text is typed as key events resolved against the active keyboard layout. A character the layout cannot produce is an error: nothing is approximated or pasted. Live input-method composition is not detected. A successful send only means the events were delivered to the desktop; the next frame shows the effect.
+
+**Spoken scroll** uses the Wayland portal only and does nothing on X11. It sends Page Up or Page Down, because GNOME delivers keys to the focused control wherever the pointer is. It adds Shift when accessibility says a terminal has focus (35 ms lookup, otherwise the plain key).
+
+**Double Escape** is watched without grabbing the key, so the application still gets both presses. X11 reads XInput2 raw events and ignores XTEST ones. GNOME reports fresh physical presses through the extension. Because Escape sent by the agent may not be marked as synthetic there, each one excuses one report within 300 ms; your own press in that window is mistaken for the agent's.

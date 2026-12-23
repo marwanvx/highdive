@@ -1,7 +1,7 @@
 //! The whole path on a real X server: a request goes through the daemon's control socket to the
 //! agent, whose scripted engine clicks and types in a GTK window through the executor and the X11
 //! backend, with typing read back over AT-SPI. No portal is involved. Run only inside a dedicated
-//! `xvfb-run -a dbus-run-session`, see docs/ARCHITECTURE.md.
+//! `xvfb-run -a dbus-run-session`, see docs/DEVELOPMENT.md.
 #![cfg(target_os = "linux")]
 use highdive_agent::{
     agent::Agent,

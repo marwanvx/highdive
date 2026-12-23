@@ -1,4 +1,4 @@
-//! The default engine: the user's own signed-in Codex, driven through `codex app-server`
+//! The ChatGPT-plan engine: the user's own signed-in Codex, driven through `codex app-server`
 //! (JSON-RPC lines over stdio). Highdive never opens Codex's credential files; the CLI
 //! uses its own login. The thread has Codex's shell, MCP, file-write and web tools off and
 //! only the catalogue registered as dynamic tools, and anything else the model reaches

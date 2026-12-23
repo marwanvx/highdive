@@ -34,7 +34,7 @@ use std::{
 };
 use tokio::sync::watch;
 
-/// Where the focused window is right now, from the Shell extension, KWin or AT-SPI.
+/// Where the focused window is right now, from the GNOME Shell extension.
 pub trait SceneSource: Send + Sync + 'static {
     fn ready(&self) -> impl Future<Output = io::Result<()>> + Send {
         async { Ok(()) }
@@ -459,7 +459,7 @@ struct Shown {
     window: u64,
     extent: (f64, f64),
     /// Drawings that were already up when this frame was taken: they are masked in it, so the
-    /// model never saw the pixels under them. A drawing made afterwards (the pointer marker) is
+    /// model never saw the pixels under them. A drawing made afterwards (the element ring) is
     /// not here, and input goes through it to the pixels the model did see.
     overlays: Vec<Bounds>,
 }

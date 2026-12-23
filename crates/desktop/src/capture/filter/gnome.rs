@@ -605,9 +605,8 @@ fn scene(
     if overview {
         return Err(denied("overview"));
     }
-    // On older Shell bridges the agent's pointer image is the bar's input-transparent
-    // XWayland window. Mask it like a Shell drawing, never like a popup
-    // that would invalidate the very point we just moved to.
+    // A small square highdive-ui window is masked like a Shell drawing, not treated as a popup.
+    // The bar no longer draws such a window (it was the agent's pointer image), so this is dead code.
     let mut occluders = Vec::new();
     for w in &windows[top + 1..] {
         let r = rect(w.4);
@@ -1156,7 +1155,7 @@ mod tests {
         assert!(shell.overlays().await.unwrap().is_empty(), "it expires");
     }
 
-    /// Needs the nested Shell with the extension; see docs/ARCHITECTURE.md. Never run in the live session.
+    /// Needs the nested Shell with the extension; see docs/DEVELOPMENT.md. Never run in the live session.
     #[tokio::test]
     #[ignore = "requires a nested GNOME Shell with the extension"]
     async fn nested_shell_reports_the_known_window() {

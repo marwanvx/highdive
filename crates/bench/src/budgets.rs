@@ -5,7 +5,7 @@ use highdive_core::timeline::Stage;
 pub const MODEL_TAIL_P90_MS: f64 = 1000.;
 
 /// From a stop reaching the daemon (spoken, button, double Escape or shortcut) to the task's end.
-/// The spoken stop adds the recognizer's time on top (docs/ARCHITECTURE.md, "Stop controls").
+/// The spoken stop adds the recognizer's time on top (docs/architecture/control.md).
 pub const STOP_MS: u64 = 200;
 
 pub fn replay_ms(stage: Stage) -> u64 {

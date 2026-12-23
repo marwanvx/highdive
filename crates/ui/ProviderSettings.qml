@@ -303,7 +303,7 @@ Column {
     SettingsSection {
         width: parent.width
         title: qsTr("Provider")
-        hint: qsTr("Your requests and a screenshot of the focused window go to the provider you pick.")
+        hint: qsTr("Your requests, screenshots of the focused window and what the agent reads for you (screen text, clipboard, files) go to the provider you pick.")
 
         Flow {
             id: providerFlow
