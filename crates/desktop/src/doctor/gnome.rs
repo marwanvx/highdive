@@ -26,7 +26,7 @@ impl Status {
             Self::Missing => (
                 "FAIL",
                 "Highdive's GNOME Shell extension was not found.",
-                "Install the included extension using docs/ARCHITECTURE.md (GNOME Shell extension), then sign out and back in.",
+                "Install the included extension as README.md describes, then sign out and back in.",
             ),
             Self::Unregistered => (
                 "FAIL",

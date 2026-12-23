@@ -1,5 +1,4 @@
 //! Turn-based engines. An engine owns the model conversation; the host owns every effect.
-//! Minimal shape from agent-loop/design.md, to be merged with the tool registry (task 1.1).
 use serde_json::Value;
 use std::fmt;
 

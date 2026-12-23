@@ -1,0 +1,111 @@
+# Settings and commands
+
+Most settings are in the Settings window (the gear on the bar, or `./run settings`). This page lists everything, including what you can only set in the file.
+
+## Config file
+
+`$XDG_CONFIG_HOME/highdive/config.toml` (`~/.config/highdive/config.toml` by default). It is created with all defaults the first time Highdive reads a setting. Saving from Settings keeps your comments. An unknown key or a bad value makes the whole file invalid, and Highdive does not overwrite an invalid file.
+
+### Provider and spending
+
+| Key | Default | Values and effect |
+|---|---|---|
+| `engine` | `""` | `codex`, `openai`, `anthropic`, `gemini` or `compatible`. Empty sends nothing. |
+| `model` | `""` | Model ID. Empty uses the engine's default (OpenAI `gpt-6.2-sol`, Claude `claude-sonnet-5-5`, Gemini `gemini-3.8-flash`, Codex its own). `compatible` requires one. |
+| `base_url` | `""` | `compatible` only, without `/chat/completions`. Must be `https`, or `http` on this computer (`localhost`, `127.0.0.1`, `[::1]`). |
+| `codex_path` | unset | Path to `codex`. Unset searches `PATH`, `~/.local/bin`, nvm and `/usr/local/bin`. |
+| `speed` | `"faster"` | `faster` or `smarter` (how much the model reasons). |
+| `daily_spend_cap_cents` | `500` | Daily cap for API use, in US cents, per UTC day. `0` allows no paid request. |
+
+What the daily cap covers:
+
+- It is checked before each request against spend already recorded, so the last request can go over. Your provider's bill is the authority.
+- OpenAI, Claude and Gemini use Highdive's price list. A model that is not listed is counted at that provider's highest listed rate.
+- A `compatible` endpoint is counted only by the cost it reports. **If it reports none, the cap never stops it.** Endpoints on this computer are not capped.
+- Codex runs on your ChatGPT plan; its turns are counted but not capped.
+- Deepgram bills speech separately.
+
+### Behaviour
+
+| Key | Default | Values and effect |
+|---|---|---|
+| `approvals` | `"dangerous"` | `dangerous` asks before risky actions; `never` sends them at once and shows them. See [Safety](SAFETY.md). |
+| `teach_me` | `false` | Highdive points and explains but does not act. |
+| `pointer_speed` | `"instant"` | `instant`, `fast` (0.2 s), `normal` (0.6 s) or `slow` (1.5 s). |
+| `double_escape_ms` | `600` | Two Escape presses this close together stop the task. `0` turns it off; at most `5000`. |
+| `type_hotkey` | `"Ctrl+Alt+Return"` | Opens the text box. Bound only while the microphone is on, and needs the desktop's GlobalShortcuts portal. `highdive type` works from any desktop shortcut. |
+
+### Voice
+
+| Key | Default | Values and effect |
+|---|---|---|
+| `voice_model` | `""` | `""` (off), `tiny`, `medium`, `whisper` or `deepgram-flux`. Medium is English only. |
+| `voice_language` | `""` | Language for recognition, screen text, spoken commands and replies. Empty follows the system. Codes are in [Compatibility](COMPATIBILITY.md) and `setup voice languages`. |
+| `whisper_model` | `"base"` | `tiny`, `base`, `small`, `medium`, `large-v3-turbo`, or the absolute path of your own ggml file. |
+| `voice_activation` | `"hands-free"` | `hands-free` or `push-to-talk`. `deepgram-flux` requires `push-to-talk`. |
+| `talk_hotkey` | `"Super+Alt+Space"` | Push-to-talk key. |
+| `spoken_replies` | `true` | Speak replies when a voice is installed. |
+
+### Appearance
+
+| Key | Default | Values and effect |
+|---|---|---|
+| `subtitle_color` | `"#f5f8ff"` | Bar text colour, `#rrggbb`. |
+| `subtitle_background` | `"#161c26"` | Its background. Contrast with the text must be at least 4.5:1. |
+| `subtitle_size` | `17` | 14 to 48 pixels. |
+
+## Commands
+
+Nothing installs `highdive` on your `PATH`. From a checkout, use `./run <command>` (builds, then runs) or `target/debug/highdive <command>`.
+
+| Command | Effect |
+|---|---|
+| (none) | Start Highdive, or open the text box if it is running (Settings if no provider is chosen or a paid one has a cap of 0). |
+| `--version` | Print the version. |
+| `daemon` | Run the background service without the bar. |
+| `settings`, `type` | Open Settings or the text box. Exit 0 opened, 1 no bar, 2 no background service. |
+| `stop` | Stop the running task. Exit 0 stopped, 1 nothing running, 2 error. |
+| `ask <request>` | Send a request to the running service and print tool calls, results and questions. |
+| `listen` | Run the voice client in the terminal. It uses the microphone. |
+| `doctor` | Read-only health check. Opens no permission dialog. |
+| `doctor --gnome-bridge` | Check the GNOME extension. |
+| `setup screen` | Ask GNOME Wayland for screen, pointer and keyboard access. |
+| `setup voice` | Benchmark the installed English Moonshine models and recommend one. |
+| `setup voice download <tiny\|medium\|tts> [language]` | Download a Moonshine model or a reply voice. |
+| `setup voice languages [--json]` | List voice languages and what is installed. |
+| `setup library` | Install the Moonshine library. |
+| `setup whisper download <size>` | Download a Whisper model. |
+| `setup ocr download [language]` | Download screen-text data for a language and English. |
+| `models` | Ask the chosen provider for its models. |
+| `timing` | List the steps of the latest request with times. |
+
+Downloads happen only through `setup` commands and the Settings download buttons. `bench` and `debug` commands are in [Development](DEVELOPMENT.md).
+
+## Environment variables
+
+The background service and the voice listener read these, so set them where you start Highdive.
+
+| Variable | Effect |
+|---|---|
+| `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `HIGHDIVE_COMPATIBLE_API_KEY` | API key, used when the keyring has none. Codex ignores these. |
+| `HIGHDIVE_TIME_FACTOR` | `1` to `4`. Stretches desktop time limits on a slow machine instead of measuring. |
+| `HIGHDIVE_MOONSHINE_LIB` | Absolute path of your own `libmoonshine.so`. |
+| `HIGHDIVE_WHISPER_CLI` | Your own `whisper-cli` program. |
+| `HIGHDIVE_WHISPER_MODEL` | Whisper model file, overriding `whisper_model`. |
+
+The usual `XDG_*` directories and the locale variables (`LC_ALL`, `LC_MESSAGES`, `LANGUAGE`, `LANG`) are honoured.
+
+## Files and keyring
+
+| Where | Contents |
+|---|---|
+| `~/.config/highdive/config.toml` | Settings. |
+| `~/.local/state/highdive/remote-desktop.token` | Saved GNOME screen and input grant. |
+| `~/.local/state/highdive/spend.json` | Today's spend. If it is damaged, paid requests are refused. |
+| `~/.cache/highdive/` | Whisper models, reply voices and screen-text data. |
+| `~/.cache/moonshine_voice/` | Moonshine models. |
+| `~/.local/share/highdive/` | Moonshine library and Whisper program. |
+| `$XDG_RUNTIME_DIR/highdive/control.sock` | Control socket, open to your user only. |
+| System keyring (Secret Service) | API keys and the Deepgram key, under `application=highdive`. |
+
+The paths under `~` follow `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, `XDG_CACHE_HOME` and `XDG_DATA_HOME`. [Privacy](PRIVACY.md) says what leaves your computer.

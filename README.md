@@ -1,23 +1,73 @@
 # Highdive
 
-Highdive is a Linux desktop assistant. Type a request or speak it, and it can inspect the focused window and use the mouse and keyboard on your behalf. Highdive handles controls such as “scroll down” and “pause” locally after transcription. Other requests go to the provider you choose; nothing is sent until you choose one. The interface is English. Speech recognition, reading text on screen, spoken controls and spoken replies follow one `voice_language` setting (the system language by default); [voice languages](docs/COMPATIBILITY.md#voice-languages) lists what exists for each language and where it falls back to English. Ordinary text and filenames can contain any Unicode.
+Highdive is a desktop assistant for Linux. You type or say a request, and it looks at the focused window and uses the mouse, keyboard and files to do it. A provider you choose plans the steps: Codex, OpenAI, Claude, Gemini or an OpenAI-compatible endpoint. Choosing it is your permission to send it requests and screenshots; with none chosen, nothing is sent. Simple spoken commands such as "stop" and "scroll down" run on your computer. The interface is English; speech can use [other languages](docs/COMPATIBILITY.md).
 
-## Run the desktop app
+It is an early project with no installer: you run it from a checkout. It runs tasks on native X11 and on GNOME 45 to 50 Wayland; KDE and other Wayland desktops cannot run tasks yet. See [compatibility](docs/COMPATIBILITY.md).
 
-From a Linux checkout, run `./run` to build and start the CLI and Qt bar. There is no published installer. Check the [desktop requirements](docs/COMPATIBILITY.md) and [build dependencies](docs/ARCHITECTURE.md#linux-voice-status-bar) first. Native X11 and GNOME Wayland have different requirements.
+![The bar showing a task plan](docs/screenshots/bar/en/04-route.png)
 
-1. In Settings, choose a provider. Choosing it is the permission to send it your requests and a screenshot of the focused window; there is no second sharing switch. Codex uses a signed-in local Codex installation. OpenAI, Claude and Gemini use your API key. For an OpenAI-compatible endpoint, enter its base URL and an image- and tool-capable model ID; supply a key if the endpoint requires one.
-2. For a key-based provider, check the daily spend cap ($5 on a new install). The UI shows dollars; the configuration stores cents. A model without a known price is metered at that provider's highest known price, so its cost is an estimate. An endpoint on this computer is not capped. The cap checks recorded spend, not pending charges.
-3. Focus a disposable window, open the bar’s keyboard button and type “Describe this window without changing it.” Press Enter or click the arrow. Typing needs no voice model. The microphone stays off until you start it; see [voice setup](docs/ARCHITECTURE.md#voice-debugging) if you want hands-free or push-to-talk input.
-4. For a first action, try “Type hello in this empty document and check the text. Leave it unsaved.” Expand the progress row if the model supplies a plan. Use the square Stop button or `highdive stop` to interrupt a task. Turn the microphone off separately to end listening.
+## Install and run (Ubuntu)
 
-![Example of an expanded task plan on the bar](docs/screenshots/bar/en/04-route.png)
+1. Install the packages and [rustup](https://rustup.rs) (or `sudo apt install rustup`). The pinned Rust version downloads on the first build.
 
-## What to expect
+   ```sh
+   # build
+   sudo apt install build-essential pkg-config git curl python3 libasound2-dev \
+     libpipewire-0.3-dev libclang-dev qt6-base-dev qt6-declarative-dev
+   # run
+   sudo apt install libxkbcommon0 xkb-data qt6-qpa-plugins qml6-module-qtquick \
+     qml6-module-qtquick-window qml6-module-qtquick-shapes \
+     qml6-module-qtqml-workerscript xclip wl-clipboard
+   # optional: read text inside pictures
+   sudo apt install tesseract-ocr tesseract-ocr-eng
+   ```
 
-- The agent can inspect, click, type, scroll, switch windows, open apps and files, read text and adjust media. Teach-me mode can point out a control instead of clicking it. A tool result describes what Highdive observed; it is not proof that the overall goal was achieved.
-- By default, actions recognized as risky and clipboard reads ask for approval. Stop prevents further work; it cannot undo an action already taken. Ordinary mouse or keyboard input is not a reliable takeover mechanism. Risky actions are recognised from the control's structure and from word tables for 12 languages, and an unsupported language asks more instead of less. See [approval rules and their limits](docs/SAFETY.md).
-- Speech recognition starts off. In **Settings → Voice**, choose a local Moonshine size or Whisper and press Download, or point Whisper at your own ggml file, or select **Deepgram Flux 1.5** for cloud push-to-talk. Choosing Flux and saving a Deepgram key in the system keyring sends your push-to-talk speech to Deepgram. A running microphone picks up the change; with push-to-talk, hold the configured shortcut to speak and release to submit.
-- Deepgram can charge for audio independently of the agent spending cap, including spoken controls. Agent engines receive text, tool results and still images. Window results may include other app names. Read [what each service receives](docs/PRIVACY.md) before using private material.
+2. Get the code and build it.
 
-[Task walkthrough and troubleshooting](docs/WORKFLOW.md) · [Architecture](docs/ARCHITECTURE.md) · [Release plan and outstanding work](openspec/ROADMAP.md)
+   ```sh
+   git clone https://github.com/marwanvx/highdive.git
+   cd highdive
+   ./run --version
+   ```
+
+3. **GNOME Wayland only** (X11 users skip this). Install the Shell extension:
+
+   ```sh
+   extensions="${XDG_DATA_HOME:-$HOME/.local/share}/gnome-shell/extensions"
+   mkdir -p "$extensions"
+   ln -s "$PWD/gnome-extension" "$extensions/highdive@marwanvx.github.io"
+   ```
+
+   Log out and back in, then run these from the checkout:
+
+   ```sh
+   gnome-extensions enable highdive@marwanvx.github.io
+   ./run setup screen
+   ```
+
+   `setup screen` is required once before your first task. In the system dialog, allow screen, pointer and keyboard access and let it be remembered.
+
+4. Check the setup with `./run doctor`, then start Highdive with `./run`. Keep that terminal open.
+
+## First task
+
+1. The first start opens Settings at **Provider**. Choose one:
+   - **Codex**: install the `codex` command line tool and run `codex login` with a ChatGPT account.
+   - **OpenAI, Claude or Gemini**: save your API key.
+   - **OpenAI-compatible**: enter the endpoint address and the ID of a model that accepts images and tools, plus a key if the endpoint needs one.
+2. API use is capped at $5 a day by default. See [what the cap covers](docs/CONFIGURATION.md) before relying on it.
+3. Open an empty document in a text editor and keep it focused.
+4. Click the keyboard button on the bar, type `Type hello in this empty document and check the text. Leave it unsaved.` and press Enter.
+5. If the bar asks **Allow this?**, check what it names before you click **Allow**.
+
+To stop a task, press the square button on the bar or press Escape twice. Stop cannot undo what was already done. The microphone is off until you turn it on.
+
+## Learn more
+
+- [Using Highdive](docs/USING.md): voice, corrections, approvals, troubleshooting
+- [Settings and commands](docs/CONFIGURATION.md)
+- [Safety](docs/SAFETY.md): what asks first, what is refused, known gaps
+- [Privacy](docs/PRIVACY.md): who receives what
+- [Contributing](AGENTS.md), [architecture](docs/ARCHITECTURE.md), [development](docs/DEVELOPMENT.md), [roadmap](openspec/ROADMAP.md)
+
+Licensed under [Apache-2.0](LICENSE-APACHE) or [MIT](LICENSE-MIT), at your option.

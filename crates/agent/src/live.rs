@@ -1,4 +1,4 @@
-//! The daemon's real session: the user's Codex on the live desktop (X11, or the portal on Wayland).
+//! The daemon's real session: the chosen engine (Codex or a key-based provider) on the live desktop (X11, or the portal on Wayland).
 use crate::{
     agent::{Agent, Outcome},
     desktop::Desktop,

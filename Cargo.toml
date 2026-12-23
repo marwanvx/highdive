@@ -7,7 +7,7 @@ version = "0.1.0"
 edition = "2024"
 license = "Apache-2.0 OR MIT"
 
-# Small debug builds: parallel agent worktrees each hold a target/ on a nearly full disk.
+# Line tables only and no dependency debug info, to keep target/ small.
 [profile.dev]
 debug = "line-tables-only"
 

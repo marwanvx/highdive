@@ -30,7 +30,7 @@ Column {
             width: parent.width
             glyph: "privacy"
             title: qsTr("What leaves this computer")
-            text: qsTr("Requests and screenshots go to your provider. Data already sent cannot be recalled.")
+            text: qsTr("Your requests, screenshots of the focused window and what the agent reads for you (screen text, clipboard, files) go to your provider. Data already sent cannot be recalled.")
         }
 
         InfoRow {

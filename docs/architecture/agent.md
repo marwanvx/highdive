@@ -1,0 +1,125 @@
+# The agent
+
+The daemon owns the tool catalogue, authorization and execution. An engine only carries the conversation to a model and returns its calls. Every engine gets the same catalogue ([tools.rs](../../crates/agent/src/tools.rs)) and the same prompt (`INSTRUCTIONS` in [host.rs](../../crates/agent/src/host.rs)). What asks for approval is in [safety](../SAFETY.md).
+
+## Tools
+
+The schemas are closed: unknown tools and fields are rejected.
+
+| Tool | Does |
+|---|---|
+| `do` | Runs steps in order. The only tool that sends input or opens things. |
+| `screenshot`, `zoom` | Look at the screen or part of it |
+| `elements` | List accessibility elements on screen |
+| `find_app`, `list_windows` | Find installed apps and open windows |
+| `read_text` | Read an element or a region |
+| `script` | Run a sandboxed script over files and data |
+| `set_subtitle_style` | Change the subtitle look (saved to the config) |
+| `plan` | Show the user a short plan |
+| `ask_user`, `done` | End with a question or an answer |
+
+The `do` steps are `click`, `hover`, `drag`, `type`, `key`, `scroll`, `set`, `open`, `focus`, `wait`, `copy`, `paste_read`, `media`, `volume`, `show` and `note`. All share one flat object, because providers handle unions badly. A call holds up to 20 steps that expand to at most 60 actions (`type` with `at` and `enter` is three). All are validated before any runs.
+
+Window handles are opaque and last one request. System window ids are not sent to the model.
+
+## The loop
+
+The [batch handler](../../crates/agent/src/stream.rs) parses calls, runs them through the executor and decides when to attach a new view. A keyed engine's reply can hold up to 8 calls, each run as soon as its arguments are complete. Codex delivers one call at a time, and the calls of one reply follow the same rules.
+
+[A group](../../crates/agent/src/run/group.rs) of `do` steps gets focus checks, a short settle and a "did the view move" check between steps, and one new view at the end. Each effect is still authorized separately. Once the view has moved (a scroll, or a large change around the target), later steps that aim at a position are skipped.
+
+A failed call, a terminal reply or a window change skips the rest of the reply. The model must see a new window before it sends input there. The exception is a following `do` made only of keyboard (no element), `wait` and `note` steps, which holds no position from the old view. A failed screenshot is not retried. A Codex thread is not sent a view identical to its last one.
+
+### What success means
+
+A call fails only when its input was not sent or was refused (policy, approval, Stop, focus, unknown element, adapter or launch error), or when a selection, number or chosen value reads back wrong. A text that reads back differently is a plain fact on a successful result. A plain text reply ends the request as `done` does.
+
+A batch that acted or looked ends with a fresh view. Keyed engines keep only the newest picture and shorten older results, which is why the `note` step exists.
+
+### Which window gets the input
+
+Looking never fails because of focus: the view shows whatever has it, and that window becomes the target. The last view shown binds pointer and keyboard input to its window. If focus differs at input time, the input is refused and the reply carries a new view. Within one group or script, the next step may follow a window that takes focus within 3 s of the agent's own input, or return to the one it left. Nothing depends on the kind of window.
+
+### Opening things
+
+Apps come from desktop entries. Files, folders and addresses open without a shell. Highdive picks one launcher before sending and never tries a second, so nothing opens twice: `gtk-launch` for a D-Bus-activatable app with a safe id that is first in the XDG directories, otherwise `gio launch`, and `xdg-open` for files, folders and addresses.
+
+A launch receipt only means the system accepted it. If the window takes no focus within 3 s, the result names what has focus, offers candidate windows, and nothing queued after it runs. The same open request is not sent again for 5 s.
+
+### Waiting and settling
+
+After input, frames are watched for up to 500 ms, ending early once the window has been still for 100 ms (a blinking caret does not count) or a new frame is late, since Wayland sends none for a still screen. Seeing no change is not an error. A launched window gets up to 3 s to draw anything, then a short time to hold still. A `wait` step lasts 1.5 s by default and at most 3 s.
+
+### Limits
+
+There is no small action budget, because long tasks are legitimate. [Progress](../../crates/agent/src/run/progress.rs) pauses a task after 8 model turns that change no view and say nothing new, or when the same acting calls arrive 4 times with no visible change. The safety ceiling is 200 actions (planning, notes and ending are free) and 200 model turns. A new request resets both.
+
+### Corrections
+
+Text typed while a task runs reaches a keyed-engine task: queued calls are skipped and the text follows their results. With Codex it waits as the next request. See [control.md](control.md).
+
+## Accessibility first, pointer last
+
+A plain left click on an element id, and typing into one, use the element's accessibility interfaces without moving the pointer. The rules below are easy to break.
+
+- **Decide from what the element exposes now, never from the app.** Its role and name must still match what the model saw, or the call fails with "look again".
+- **Same executor path as pointer input.** Approval for send, delete and pay, hand-back for password and payment fields, the focus check, stale-id refusal and settling all apply.
+- **Check for cover first** ([cover.rs](../../crates/desktop/src/elements/atspi/act/cover.rs)), because accessibility can reach what a person cannot. The element must be enabled up to its window, be returned by the window's hit test at its centre, and have no later sibling over it or modal. Unsure means covered.
+- **Web documents are different.** A busy browser guesses hit tests, so only the enabled check applies. In exchange, no click action and no tab or list selection runs there, since either would run the page's handler on a covered element. Text, focus, numbers and combo items are still sent.
+- **Fall back only when nothing was sent.** A refused action or a missed 500 ms budget goes to the pointer. A sent but unconfirmed value is reported and never retried, because it could apply twice.
+
+A click calls the element's click-like action, or takes focus on an editable field. Text is inserted at the caret, replacing any selection, only once the field is proven focused. Where that is impossible (no editable-text interface, private text, newlines or tabs, no proof), the element is clicked and the text typed, without that proof. Typed text is not read back.
+
+`type` with `replace` sets the whole content, or selects all and types. Private text is never read back, and an unconfirmed selection types nothing. `set` moves a slider or spin box to a number, or picks a combo box item by name, and reads the value back. Toolkits differ: GTK 4 and Qt offer no combo choice, and Chrome has no editable-text interface ([set.rs](../../crates/desktop/tests/set.rs)). A click on a list item, tab or tree item with no click action selects it.
+
+Everything else uses the pointer: coordinates, right, middle and double clicks, held keys, drag, scroll (accessibility has no scroll by notch) and elements with no usable action. Only accessibility-operated elements get a ring on screen. Known cover gaps: a GTK 4 popover from a sibling, and popups or dialogs in a separate window.
+
+## Reading text
+
+`read_text` returns the accessibility text of the smallest text element under the centre of the element or region. A password field is never read, and nothing behind it stands in. If there is no value, or with `ocr: true` on a region, local Tesseract reads only that crop, in the voice language and English ([ocr.rs](../../crates/agent/src/ocr.rs)). The crop must fit inside the focused window, be smaller than it and be at most 4096x256. Language data comes from `highdive setup ocr download` or the system's Tesseract packages. A missing engine yields no value.
+
+## Scripts
+
+[script.rs](../../crates/agent/src/run/script.rs) runs Rhai on its own thread, so file work handles many items without a model reply each. Only permission checks and `tool()` calls go to the worker: the same gate as every effect, and the same path as a `do` step. The worker never blocks, so Stop is seen inside an endless loop. The thread reserves a large stack because Rhai walks nested values by recursion. A script gets 60 s (approval prompts not counted), 10 million operations and 8,000 bytes of output, with capped string, array and call depth, so a runaway loop ends. Capabilities and refused paths are in [safety](../SAFETY.md).
+
+## Engines
+
+A session (engine and desktop) is built on the first request and reused while engine, model, endpoint, key and Codex path are unchanged. It is dropped after an error or forced stop. Before each send, the keyed engines check again that the provider and endpoint are still the chosen ones, and Codex checks that Codex still is. A model change applies from the next request.
+
+`speed` sets reasoning effort. For Codex, faster is `low` and smarter is `high`. For keyed engines, faster asks for the least thinking the model is documented to accept and smarter sends nothing. The lists sit beside each request builder in [keyed/](../../crates/agent/src/engine/keyed/); an unlisted model gets no setting, because it may refuse an unknown field. A new model needs a line there.
+
+### Key-based engines
+
+[keyed.rs](../../crates/agent/src/engine/keyed.rs) speaks OpenAI Responses (`store: false`), Anthropic Messages, Gemini streaming and OpenAI-compatible chat completions. A compatible endpoint needs a model id and an API root (HTTPS unless on this computer). They send text and still images, never microphone audio. History is trimmed at a request boundary, and returned reasoning items are sent back.
+
+A call that arrived only partly never runs. A failed connection, a 502, 503 or 529, or a stream cut before its first event is retried a few times. A provider that does not start answering, or goes silent, is asked once more. Nothing is repeated once data arrived. Timeouts grow on slow machines.
+
+The [fixtures](../../crates/agent/src/engine/keyed/fixtures/) prove request shapes, not behaviour of a live account.
+
+### Codex
+
+[The Codex client](../../crates/core/src/engine/codex.rs) runs `codex app-server --stdio` with the user's own ChatGPT sign-in, which it requires. Highdive never opens Codex's credential files. `OPENAI_API_KEY` and `CODEX_API_KEY` are removed from the child, so a stray key cannot bill money.
+
+Codex is a general coding agent, so it must be cut down to Highdive's catalogue. Each layer below closes a different hole ([launch.rs](../../crates/core/src/engine/codex/launch.rs)).
+
+| Hole | What closes it |
+|---|---|
+| Shell, image view, apps, plugins, hooks, computer and browser use, multi-agent, memories | `--disable` at launch |
+| The user's MCP servers. A thread cannot turn them off, and a blanket `-c mcp_servers={}` does nothing | `-c mcp_servers.NAME.enabled=false` for each server `codex mcp list` reports enabled. A name that cannot be written that way stops the launch. |
+| Built-in tools that come from the model list, not from features (script runner, `apply_patch`, MCP resources, sub-agents, clock, tool search) | A stripped copy of `codex debug models` passed as `model_catalog_json` |
+| Code-mode-only models, which would see screenshots as base64 inside a script | The same copy, plus offering the tools directly |
+| Anything else | Ephemeral thread, read-only sandbox, approval `never`, no environments, web search, goals, sleep and question tools off |
+
+Codex's permission and environment text is hidden, because the model reads "read-only" as a limit on Highdive's tools. The sandbox itself stays on.
+
+Some of these keys are undocumented and another CLI version may reject them. Then Codex's own tools return but can do nothing: no execution environment, a read-only sandbox and no MCP server. At run time, a call outside the catalogue is rejected, and any approval request or item other than a message or catalogue call interrupts the turn. After a Codex upgrade run `cargo test installed_codex -- --ignored`, which checks both cases without calling a model.
+
+[host.rs](../../crates/agent/src/host.rs) connects the thread to the same tools and loop rules as the keyed engines. A silent turn is retried once, with a note not to redo what already ran.
+
+## Spend
+
+[spend.rs](../../crates/agent/src/spend.rs) counts usage in integer nano-USD from checked-in rates, not live quotes.
+
+- What the daily cap covers is in [configuration](../CONFIGURATION.md). A new model needs a price row.
+- Nothing is reserved, so requests in flight can overshoot the cap. Stopping does not cancel a charge; a cancelled reply is still drained for its usage.
+- The ledger holds daily totals only. A damaged ledger refuses paid requests instead of resetting to zero.

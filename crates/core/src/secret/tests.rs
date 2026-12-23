@@ -185,7 +185,7 @@ async fn forgetting_removes_the_key_and_a_locked_keyring_stores_nothing() {
     assert!(!has_on(&bus, "openai").await.unwrap());
 }
 
-/// A real Secret Service, for a private session bus only: see docs/ARCHITECTURE.md (Secrets). Never run it on the owner's session.
+/// A real Secret Service, for a private session bus only: see docs/DEVELOPMENT.md. Never run it on your own session.
 #[test]
 #[ignore = "needs gnome-keyring on a private session bus"]
 fn a_real_keyring_takes_the_key_and_gives_it_back() {

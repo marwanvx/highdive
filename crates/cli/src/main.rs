@@ -384,12 +384,12 @@ fn main() -> ExitCode {
             }),
         _ => {
             let linux = if cfg!(target_os = "linux") {
-                "daemon | listen | ask <request> | stop | settings | models | type | timing | doctor [--gnome-bridge] | setup screen | debug scroll down|up | debug voice-commands [wav] | debug elements [--list] | "
+                "daemon | listen | ask <request> | stop | settings | models | type | timing | doctor [--gnome-bridge] | setup screen | setup voice languages [--json] | debug scroll down|up | debug voice-commands [wav] | debug elements [--list] | "
             } else {
                 ""
             };
             eprintln!(
-                "Usage: highdive --version | bench [replay] | setup ocr download | setup voice [download tiny|medium|tts] | setup whisper download <size> | {linux}debug transcribe <wav> | debug listen"
+                "Usage: highdive --version | bench [replay] | bench --apps [options] | setup voice | setup voice download <tiny|small|medium|tts> [language] | setup whisper download <size> | setup ocr download [language] | setup library | {linux}debug transcribe <wav> | debug listen"
             );
             return ExitCode::from(2);
         }
@@ -438,7 +438,7 @@ async fn debug_scroll(direction: Scroll) -> Result<(), Box<dyn std::error::Error
 async fn setup_screen() -> highdive_voice::Result<()> {
     let monitors = highdive_desktop::portal::setup_screen().await?;
     println!(
-        "Granted pointer and keyboard access and {monitors} monitor stream(s) with embedded cursor. Restore token saved."
+        "Granted pointer and keyboard access and {monitors} monitor stream(s). Restore token saved."
     );
     Ok(())
 }

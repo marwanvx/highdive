@@ -1,0 +1,120 @@
+# Using Highdive
+
+This starts after [installation and the first task](../README.md). Commands are run from the checkout; all of them are listed in [Settings and commands](CONFIGURATION.md).
+
+## The bar
+
+The bar stays on top of your windows. It has buttons to type, open Settings, turn the microphone on or off, and stop. Settings is hidden while a task runs, and the stop button shows while Highdive is busy.
+
+While a task runs, the bar shows what it is doing and sometimes a short plan you can expand. The plan and the final reply are the model's own words. Check the result yourself when it matters.
+
+To quit, press Ctrl+C in the terminal where you ran `./run`. Running `./run` while Highdive is already open reuses the running copy, so quit first after an update.
+
+## Giving a task
+
+Say what to act on and when it is done: "Describe this window without changing it" or "Type hello in this empty document and check the text. Leave it unsaved." A request starts from the focused window.
+
+A task can click, type, scroll, switch windows, open apps, files and links, read text, adjust media, and work on files with small sandboxed scripts. [Safety](SAFETY.md) says which of these ask first.
+
+One task runs at a time and one more can wait; a third is refused. Highdive remembers the conversation between requests while it runs, unless an error, a forced stop or a settings change resets it.
+
+For "my browser", Highdive uses your default browser and its open window. Name a browser to use a different one. If several windows match and none is focused, say which.
+
+## Typing
+
+Click the keyboard button, or run `./run type`. Enter or the arrow sends. Escape clears the text and closes the box. If you click elsewhere, the box stays open while it holds text. It takes up to 1000 characters.
+
+A typed "stop", "cancel" or "pause" acts at once. A typed "yes" or "no" answers an open approval. Everything else goes to the provider, including "scroll down" and "volume up", which run locally only when spoken.
+
+## Correcting a running task
+
+Type into the box while the task runs.
+
+- With OpenAI, Claude, Gemini or a compatible endpoint, the action already running finishes, the queued ones are skipped and the model reads your words next. If the task is already ending, they run as the next request.
+- With Codex, and for anything you say aloud, your words wait as the next request.
+
+While you are typing in the box, the task holds further actions so your keys do not land in another app. It carries on after a minute without typing. Stop still works.
+
+## Approving
+
+Before a risky action, the bar shows **Allow this?** with the action and its target. Click **Allow** or **Don't allow**, or type yes or no.
+
+- A spoken "yes" never approves. A spoken "no" declines.
+- With push-to-talk, pressing the talk key while a prompt is open stops the task.
+- No answer in 60 seconds counts as no.
+- "No" ends the request. Typing what to do instead also counts as no, and with an API-key provider the task continues with your words.
+
+Settings → Controls can turn prompts off (**Full access**). Risky actions are then sent at once and shown on the bar, with no pause in which to stop them. Credential and payment fields are still handed back to you. [Safety](SAFETY.md) has the full policy.
+
+## Stopping and pausing
+
+To stop, use any of these:
+
+- the square button on the bar
+- Escape twice (GNOME Wayland and X11; can be turned off)
+- say or type "stop" or "cancel"
+- `./run stop`, which builds first; `target/debug/highdive stop` does not, and suits a desktop shortcut
+- press the talk key while the task runs (push-to-talk)
+- on GNOME Wayland, move or click the mouse while Highdive is using the pointer
+
+Stop ends the task but cannot undo what was already done. Typing on the keyboard does not take over. Stopping does not turn the microphone off.
+
+Say or type "pause" to pause. **Carry on** (shown for a minute), or saying or typing "continue", resumes with a fresh look at the window.
+
+Highdive also pauses by itself when a task stops making progress, and when it reaches a password or payment field: fill it in yourself, then say "continue".
+
+## Voice
+
+Speech recognition is off on a new install, and the microphone never starts by itself. In **Settings → Voice**:
+
+1. Pick a **Language**, or leave it on Automatic (your system language).
+2. Pick a **Speech recognition model** and press its download button:
+   - **Moonshine** (local). Tiny is the small one; Medium is English only and needs a faster computer. Not every [language](COMPATIBILITY.md) has a Moonshine model.
+   - **Whisper** (local). Download a size, or use your own ggml file.
+   - **Deepgram Flux** (cloud). English only and push-to-talk only. It needs your Deepgram key, sends your speech to Deepgram, and Deepgram bills it separately from the daily cap.
+3. Choose **Hands-free** (the default; listens until you turn the mic off) or **Push to talk**.
+
+Then press the microphone button and wait for "Mic on". In push-to-talk, hold the shortcut (default Super+Alt+Space), speak and release. Push-to-talk needs the desktop's GlobalShortcuts portal, which GNOME has from version 48 (Ubuntu 24.04 ships 46, so use hands-free there). Newer desktops also want an installed application entry before they accept the shortcut. From the checkout:
+
+```sh
+apps="${XDG_DATA_HOME:-$HOME/.local/share}/applications"; mkdir -p "$apps"
+sed "s|^Exec=.*|Exec=$PWD/target/debug/highdive|" packaging/io.github.marwanvx.highdive.desktop \
+  > "$apps/io.github.marwanvx.highdive.desktop"
+```
+
+Hands-free has no echo cancellation: use headphones, and turn the mic off in noisy or private places. When Highdive is unsure what it heard it asks you to repeat, but it can still mishear fluently.
+
+These spoken commands run locally when they are the whole sentence: stop, cancel, pause, scroll up or down, volume up or down, mute, play or pause media, yes and no. They work in English and in your voice language. Stop, cancel and pause can act before you finish speaking, so a sentence that begins with one may halt the task.
+
+### Spoken replies
+
+Replies are spoken if the `piper` program (from the PyPI package `piper-tts`) and `aplay` (package `alsa-utils`) are on your PATH and a voice is downloaded with `./run setup voice download tts`. Otherwise they appear on the bar only. There is a switch in Settings → Voice.
+
+## Teach me
+
+Turn on **Teach me** in Settings → Controls to have Highdive point at what you should do without doing it. It reads and draws but does not click, type, launch or change files. It does not cover your own spoken commands: "scroll down" or "volume up" still act.
+
+## Troubleshooting
+
+Start with `./run doctor`.
+
+| Problem | What to do |
+|---|---|
+| No bar | Start `./run` inside your desktop session. The bar needs X11 or XWayland. |
+| "Screen and input access required" | Run `./run setup screen` and allow access with persistence. |
+| GNOME extension missing or out of date | Check with Settings → Controls → **Check GNOME extension** or `./run doctor --gnome-bridge`. After installing or updating it, log out and in. Do not disable GNOME's version check. |
+| No screen picture | Focus an ordinary window and try again. A window that keeps changing focus or cannot be captured gives no picture. |
+| No reply from the model | In Settings → Provider, check the sign-in or key, the model and the daily cap. `./run models` asks the provider for its model list. |
+| Daily cap reached | Raise it in Settings → Provider, or wait for the next day (UTC). |
+| Voice setup fails | Read the terminal running `./run`. `./run listen` shows diagnostics and really listens. |
+| Unclear what a task is doing | With Highdive running, `./run ask "Describe the focused window without changing anything"` prints each tool call and result. They can contain private text. |
+| A task is slow | `./run timing` lists the steps of the latest request with times, without your text or screen contents. [Development](DEVELOPMENT.md) explains the entries. |
+
+A provider that does not answer is retried and then the request ends. A retry does not repeat a desktop action; check the screen before asking again.
+
+## Limits
+
+- A task pauses after 8 turns with nothing new, or when the same actions have no effect 4 times; say "continue". It also ends after 200 model turns.
+- A result can be partial; the reply says what is left.
+- Some apps expose little to accessibility, which makes them harder to operate.
+- What each desktop supports is in [Compatibility](COMPATIBILITY.md).

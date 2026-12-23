@@ -1,6 +1,6 @@
 //! The reflexes: a short fixed list matched against the whole utterance, offline, with no model.
 //! Anything else is a request for the agent. Adding a phrase needs a measured reason
-//! (openspec/changes/reflexes).
+//! (openspec/specs/voice/spec.md).
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scroll {
@@ -16,7 +16,7 @@ pub enum Reflex {
     Scroll(Scroll),
     VolumeUp,
     VolumeDown,
-    /// Mute and unmute are one toggle, as the agent's `volume` tool has it.
+    /// Mute and unmute are one toggle, as the agent's `volume` step has it.
     ToggleMute,
     PlayPause,
 }

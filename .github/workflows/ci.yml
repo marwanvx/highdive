@@ -34,6 +34,8 @@ jobs:
         run: |
           git diff --no-renames --name-only HEAD^1 HEAD -- . \
             ':(exclude)docs/**' ':(exclude)openspec/**' ':(top,exclude,glob)*.md' > "$RUNNER_TEMP/changed"
+          # A Rust test reads docs/PRIVACY.md, so a change to it is not docs-only.
+          git diff --no-renames --name-only HEAD^1 HEAD -- docs/PRIVACY.md >> "$RUNNER_TEMP/changed"
           if [[ ! -s "$RUNNER_TEMP/changed" ]]; then
             echo "docs_only=true" >> "$GITHUB_OUTPUT"
           fi

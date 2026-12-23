@@ -13,13 +13,6 @@
       "skillPath": "skills/qt-qml-review/SKILL.md",
       "source": "TheQtCompanyRnD/agent-skills",
       "sourceType": "github"
-    },
-    "rust-async-patterns": {
-      "commit": "ec7a90c03fcb6a453bf79e14de611b23d04c1c53",
-      "computedHash": "286b73077a434af5844dd480e5b98026bea5b31fcfafce3c04405a7392331601",
-      "skillPath": "plugins/systems-programming/skills/rust-async-patterns/SKILL.md",
-      "source": "wshobson/agents",
-      "sourceType": "github"
     }
   },
   "version": 2

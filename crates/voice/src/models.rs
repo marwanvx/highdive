@@ -910,7 +910,7 @@ mod tests {
         let err = entries("tiny", "ko").err().unwrap().to_string();
         assert!(err.contains("no tiny model for 'ko'"), "{err}");
         assert!(entries("medium", "es").is_err());
-        // Small is published for English, German, Spanish and Japanese but not pinned yet (docs/COMPATIBILITY.md).
+        // Small is published for English, German, Spanish and Japanese but not pinned yet.
         assert_eq!(pick_size("es", "small").unwrap(), ("tiny", true));
         assert!(entries("huge", "en").is_err());
         assert!(entries("tts", "xx").is_err());

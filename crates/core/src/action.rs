@@ -419,7 +419,7 @@ pub fn instant_scroll<T>(
 }
 
 /// A complete volume or media command is its own scope, like a scroll: reversible, one step, the same
-/// executor and policy as the agent's `volume` and `media` tools.
+/// executor and policy as the agent's `volume` and `media` steps of `do`.
 pub fn instant_control<T>(
     control: Control,
     dispatch: impl FnOnce(Authorized) -> T,

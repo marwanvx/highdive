@@ -95,7 +95,7 @@ Column {
                 ChoiceCard {
                     width: parent.width >= 480 ? Math.floor((parent.width - 10) / 2) : parent.width
                     title: qsTr("Full access")
-                    subtitle: qsTr("Skips approval prompts. The bar announces each risky attempt for one second; Stop still cancels it.")
+                    subtitle: qsTr("Skips approval prompts. The bar shows each risky action as it runs. Stop halts further work but cannot undo an action already sent.")
                     selected: root.cfg.approvals === "never"
                     caution: true
                     onPicked: if (root.cfg.approvals !== "never") root.controller.apply({ approvals: "never" })
@@ -107,7 +107,7 @@ Column {
                 width: parent.width
                 tone: "warning"
                 title: qsTr("Approval prompts are off")
-                text: qsTr("Sending, deleting, buying and security changes will run after a one-second announcement unless you press Stop. Credential and payment fields are still handed back to you.")
+                text: qsTr("Sending, deleting, buying and security changes run without asking. Credential and payment fields are still handed back to you.")
             }
         }
 

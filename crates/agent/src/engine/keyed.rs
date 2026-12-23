@@ -57,7 +57,7 @@ fn models_with(
         } else {
             Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
-                "Enable sharing for this provider before listing models.",
+                "Choose this provider before listing models.",
             ))
         }
     };
