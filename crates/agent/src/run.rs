@@ -949,6 +949,7 @@ impl<D: Desktop> Tools<D> {
             InputEvent::Click(_)
                 | InputEvent::DoubleClick(_)
                 | InputEvent::Chord(_)
+                | InputEvent::Hold(_)
                 | InputEvent::Text(_)
                 | InputEvent::Element(_)
         ) {

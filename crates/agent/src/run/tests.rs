@@ -628,6 +628,24 @@ fn clicking_a_send_element_asks_and_other_elements_do_not() {
 }
 
 #[test]
+fn held_keys_are_judged_by_the_focused_field_like_tapped_ones() {
+    for ms in ["", r#","ms":200"#] {
+        let enter = format!(r#"{{"keys":["enter"]{ms}}}"#);
+        let (mut t, s) = tools(false);
+        *s.context.lock().unwrap() = context("textbox", "Type a message");
+        let r = run(&mut t, "press_keys", &enter);
+        assert!(!r.ok && r.text.contains("did not approve"), "{}", r.text);
+        assert_eq!(*s.approvals.lock().unwrap(), 1);
+
+        let (mut t, s) = tools(true);
+        *s.context.lock().unwrap() = context("password text", "Secret");
+        let r = run(&mut t, "press_keys", &enter);
+        assert!(!r.ok && r.text.contains("for the user to do"), "{}", r.text);
+        assert!(events(&s).is_empty(), "nothing was pressed");
+    }
+}
+
+#[test]
 fn typing_into_a_password_or_card_field_is_handed_back() {
     for (role, name) in [
         ("password text", "Secret"),
