@@ -126,6 +126,8 @@ pub enum Phase {
     FocusChanged,
     FocusUnknown,
     ActionLimit,
+    /// The user's typed correction reached the running task.
+    Correction,
     ApprovalDeclined,
     PolicyDenied,
     UserHandoff,

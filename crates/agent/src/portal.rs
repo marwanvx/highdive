@@ -558,7 +558,12 @@ pub struct FrameTarget {
 impl<S: SceneSource> PortalDesktop<S> {
     /// A filtered frame of the focused window, numbered by `marks`, where that window is, and the
     /// drawings that were up when it was taken.
-    async fn grab(&mut self, marks: Vec<(u32, Bounds)>) -> io::Result<(View, FrameTarget)> {
+    /// `local` frames are only compared here and never shared, so they skip the slow password scan.
+    async fn grab(
+        &mut self,
+        marks: Vec<(u32, Bounds)>,
+        local: bool,
+    ) -> io::Result<(View, FrameTarget)> {
         // Owned handles only: a closure borrowing self would not satisfy the Send future of the trait.
         let seen = Arc::new(Mutex::new(None));
         let (scenes, record) = (self.scenes.clone(), seen.clone());
@@ -585,7 +590,11 @@ impl<S: SceneSource> PortalDesktop<S> {
         let model = Box::pin(screen.capture_for_model(move || {
             let (scenes, record, marks) = (scenes.clone(), record.clone(), marks.clone());
             async move {
-                let mut scene = scenes.protected().await?;
+                let mut scene = if local {
+                    scenes.scene().await?
+                } else {
+                    scenes.protected().await?
+                };
                 if wanted.is_some_and(|w| w != scene.transform.logical) {
                     return Err(denied("changed_monitor"));
                 }
@@ -660,7 +669,7 @@ impl<S: SceneSource> Desktop for PortalDesktop<S> {
             Area::Focused => Area::Element(self.values.field_bounds(&top).await?),
             other => other,
         };
-        let (view, target) = self.grab(vec![]).await.ok()?;
+        let (view, target) = self.grab(vec![], false).await.ok()?;
         let image = view.image;
         let logical = target.stream.logical;
         // Cropping a turned buffer by the window's upright rectangle would read the wrong pixels.
@@ -689,7 +698,11 @@ impl<S: SceneSource> Desktop for PortalDesktop<S> {
         &mut self,
         marks: Vec<(u32, Bounds)>,
     ) -> io::Result<(View, Self::FrameTarget)> {
-        self.grab(marks).await
+        self.grab(marks, false).await
+    }
+
+    async fn peek(&mut self) -> io::Result<Image> {
+        self.grab(vec![], true).await.map(|(view, _)| view.image)
     }
 
     async fn frame(&mut self, marks: Vec<(u32, Bounds)>) -> io::Result<View> {

@@ -128,6 +128,7 @@ impl Trace {
                 Phase::FocusUnknown => "focus_unknown",
                 Phase::ActionLimit => "action_limit",
                 Phase::ApprovalDeclined => "approval_declined",
+                Phase::Correction => "correction",
                 Phase::PolicyDenied => "policy_denied",
                 Phase::UserHandoff => "user_handoff",
                 Phase::VisualChanging => "visual_changing",

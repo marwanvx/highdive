@@ -185,7 +185,7 @@ impl Default for Config {
             daily_spend_cap_cents: 500,
             double_escape_ms: 600,
             speed: "faster".into(),
-            pointer_speed: "fast".into(),
+            pointer_speed: "instant".into(),
             teach_me: false,
             approvals: Approvals::default(),
             subtitle_color: SubtitleStyle::default().color,
@@ -1181,7 +1181,7 @@ mod tests {
         let page = settings_value(&Config::default(), |_| {
             panic!("no engine, no API key field")
         });
-        assert_eq!(page["config"]["pointer_speed"], "fast");
+        assert_eq!(page["config"]["pointer_speed"], "instant");
         assert_eq!(page["config"]["speed"], "faster");
         assert_eq!(page["config"]["codex_path"], "");
         assert!(page["tiers"].as_array().unwrap().is_empty());

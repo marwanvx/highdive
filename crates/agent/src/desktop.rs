@@ -115,7 +115,8 @@ pub trait Desktop: Send {
     }
     /// Make future points refer to the frame being returned to the model.
     fn show_frame(&mut self, target: Self::FrameTarget);
-    /// Compare pixels without re-aiming points chosen on the last shown frame.
+    /// Compare pixels without re-aiming points chosen on the last shown frame. Never shared: it may
+    /// show password fields.
     fn peek(&mut self) -> impl Future<Output = io::Result<Image>> + Send {
         async { self.capture(vec![]).await.map(|(view, _)| view.image) }
     }

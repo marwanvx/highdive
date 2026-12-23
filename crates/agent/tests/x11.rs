@@ -100,7 +100,7 @@ async fn real_click_type_drag_and_scroll_through_the_executor() {
         );
         std::future::ready(true)
     });
-    tools.set_glide(std::time::Duration::from_millis(180));
+    tools.set_glide(std::time::Duration::ZERO);
     let mut run = async |name: &str, args: &str| {
         let r = tools.run("1", parse(name, args).unwrap()).await;
         // The window never repaints, so verification reports the true outcome for actions that

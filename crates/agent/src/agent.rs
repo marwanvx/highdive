@@ -173,6 +173,7 @@ impl<E: Engine, D: Desktop> Agent<E, D> {
                 return Ok(Outcome::Paused(STUCK.into()));
             }
             if let Some(text) = self.tools.supervisor().take_steer() {
+                self.tools.phase(Phase::Correction);
                 self.engine.steer(text);
             }
             input = Input::Results(results);

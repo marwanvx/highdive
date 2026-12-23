@@ -134,6 +134,8 @@ const MAX_WINDOW_INVENTORY: usize = 64;
 const CURSOR: f64 = 24.;
 /// One step of a pointer glide: about a display frame.
 const GLIDE_STEP_MS: u128 = 16;
+/// The least a drag takes: apps need moves in between to see one.
+const DRAG: Duration = Duration::from_millis(200);
 /// A process-wide sequence keeps an old conversation token from aliasing a new request's handle.
 static NEXT_WINDOW_HANDLE: AtomicU64 = AtomicU64::new(1);
 const MAX_APP_ID: usize = 96;
@@ -1879,7 +1881,8 @@ impl<D: Desktop> Tools<D> {
             return Ok(());
         }
         let start = VerificationTime::now();
-        for i in 1..steps {
+        let mut i = 1;
+        while i < steps {
             let t = f64::from(i) / f64::from(steps);
             let eased = t * t * (3. - 2. * t);
             let event = InputEvent::Move {
@@ -1891,6 +1894,9 @@ impl<D: Desktop> Tools<D> {
                 _ = self.supervisor.stopped() => return Err("interrupted during pointer movement".into()),
                 _ = sleep_until(start + self.glide * i / steps) => {}
             }
+            // A step slower than a display frame skips ahead, so the glide keeps its time.
+            let due = start.elapsed().as_millis() / GLIDE_STEP_MS;
+            i = (i + 1).max(due as u32 + 1);
         }
         Ok(())
     }
@@ -2174,7 +2180,11 @@ impl<D: Desktop> Tools<D> {
                     )
                     .await?
                 {
-                    self.glide_to((x, y)).await?;
+                    let glide = self.glide;
+                    self.glide = glide.max(DRAG);
+                    let moved = self.glide_to((x, y)).await;
+                    self.glide = glide;
+                    moved?;
                     self.input(Target::Pointer, InputEvent::Move { x, y }, Some((x, y)))
                         .await?;
                     button.release().map_err(|e| e.to_string())?;
