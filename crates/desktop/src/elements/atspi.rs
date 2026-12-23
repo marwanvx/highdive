@@ -11,7 +11,8 @@ use std::{collections::HashMap, io, time::Duration};
 use tokio::time::{Instant, timeout_at};
 use zbus::{Connection, OwnedObjectPath, OwnedVariant, connection::Builder};
 
-pub const BUDGET: Duration = Duration::from_millis(80);
+/// A cap, not a wait: a map cut short costs the model a blind reply, which takes seconds.
+pub const BUDGET: Duration = Duration::from_millis(250);
 pub const MAX_ELEMENTS: usize = 150;
 const MAX_NODES: usize = 2000;
 /// Chrome scans its whole tree when fewer objects match than asked for (~100 ms on a 5000-control page),
@@ -271,11 +272,13 @@ pub async fn walk(
     if Instant::now() >= deadline {
         return Ok((Vec::new(), false));
     }
+    // A search that spent everything would leave nothing to describe what it found with.
+    let search = Instant::now() + (deadline - Instant::now()) * 2 / 3;
     let mut complete = true;
-    let (candidates, cap) = match matches(bus, app, window, deadline).await {
+    let (candidates, cap) = match matches(bus, app, window, search).await {
         Ok(found) => (found, MATCH_COUNT as usize),
         Err(_) => (
-            breadth_first(bus, app, window, deadline, &mut complete).await,
+            breadth_first(bus, app, window, search, &mut complete).await,
             MAX_ELEMENTS,
         ),
     };
@@ -364,6 +367,14 @@ pub(crate) struct Node {
     pub shown: bool,
     interactive: bool,
     pub children: Vec<String>,
+}
+
+/// The standard D-Bus error, whichever way zbus carries it.
+pub(crate) fn fdo(e: zbus::Error) -> zbus::fdo::Error {
+    match e {
+        zbus::Error::FDO(e) => *e,
+        e => e.into(),
+    }
 }
 
 pub(crate) async fn node(bus: &Connection, app: &str, path: &str) -> zbus::Result<Node> {

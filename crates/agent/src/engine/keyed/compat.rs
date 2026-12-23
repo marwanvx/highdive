@@ -22,13 +22,9 @@ pub(super) struct Chat {
 /// `{base}/chat/completions`. The key travels in a header, so a plain-http address must be this machine.
 pub(super) fn endpoint(base: &str) -> io::Result<String> {
     let base = base.trim().trim_end_matches('/');
-    let local = ["http://localhost", "http://127.0.0.1", "http://[::1]"]
-        .iter()
-        .any(|h| {
-            base.strip_prefix(h)
-                .is_some_and(|r| r.is_empty() || r.starts_with([':', '/']))
-        });
-    if !(base.starts_with("https://") || local) || base.contains(char::is_whitespace) {
+    if !(base.starts_with("https://") || highdive_core::is_loopback(base))
+        || base.contains(char::is_whitespace)
+    {
         return Err(invalid(
             "set base_url in config.toml to the endpoint's https:// address (plain http only for localhost)",
         ));
@@ -277,6 +273,7 @@ mod tests {
             "",
             "http://example.com/v1",
             "http://localhost.evil.com/v1",
+            "http://localhost:80@evil.com/v1",
             "ftp://x",
             "https://a b",
             "api.x.com",

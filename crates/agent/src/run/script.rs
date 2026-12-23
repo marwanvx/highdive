@@ -437,21 +437,8 @@ fn strings(value: Dynamic) -> Result<(Vec<String>, bool), Fail> {
     }
 }
 
-/// An absolute path, `~` expanded.
 fn expand(path: &str) -> Result<PathBuf, Fail> {
-    let expanded = match path.strip_prefix('~') {
-        Some(rest) if rest.is_empty() || rest.starts_with('/') => std::env::home_dir()
-            .ok_or_else(|| fail("no home folder"))?
-            .join(rest.trim_start_matches('/')),
-        _ => PathBuf::from(path),
-    };
-    if expanded.is_absolute() {
-        Ok(expanded)
-    } else {
-        Err(fail(format!(
-            "{path:?} is not absolute and does not start with ~"
-        )))
-    }
+    crate::open::expand(path).map_err(fail)
 }
 
 /// Symlinks and `..` resolved as the system would; what does not exist yet stays as written.

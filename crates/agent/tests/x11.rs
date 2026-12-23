@@ -54,7 +54,7 @@ async fn real_click_type_drag_and_scroll_through_the_executor() {
                 EventMask::BUTTON_PRESS
                     | EventMask::BUTTON_RELEASE
                     | EventMask::KEY_PRESS
-                    | EventMask::BUTTON1_MOTION,
+                    | EventMask::BUTTON_MOTION,
             ),
     )
     .unwrap()
@@ -157,15 +157,24 @@ async fn real_click_type_drag_and_scroll_through_the_executor() {
     run("clipboard_write", r#"{"text":"ordinary text"}"#).await;
     assert_eq!(run("clipboard_read", "{}").await.text, "ordinary text");
     run("press_keys", r#"{"keys":["enter"]}"#).await;
+    // One stroke round a corner, with another button, and a click with a key held down.
+    run(
+        "drag",
+        r#"{"from":{"x":60,"y":50},"path":[{"x":60,"y":100}],"to":{"x":140,"y":100},"button":"middle"}"#,
+    )
+    .await;
+    run("click", r#"{"at":{"x":100,"y":60},"keys":["ctrl"]}"#).await;
     drop(run);
 
     c.get_input_focus().unwrap().reply().unwrap();
     let mut drag_samples = vec![];
     let mut buttons = vec![];
+    let mut with_ctrl = vec![];
     let mut keys = vec![];
     while let Some(event) = c.poll_for_event().unwrap() {
         match event {
             Event::MotionNotify(e) => drag_samples.push((e.event_x, e.event_y)),
+            Event::ButtonPress(e) if u16::from(e.state) & 4 != 0 => with_ctrl.push(e.detail),
             Event::ButtonPress(e) => buttons.push((true, e.detail, (e.event_x, e.event_y))),
             Event::ButtonRelease(e) => buttons.push((false, e.detail, (e.event_x, e.event_y))),
             Event::KeyPress(e) => {
@@ -180,6 +189,11 @@ async fn real_click_type_drag_and_scroll_through_the_executor() {
             .any(|&(x, y)| (21..80).contains(&x) && (21..60).contains(&y)),
         "missing intermediate held motion {drag_samples:?}"
     );
+    assert!(
+        drag_samples.contains(&(20, 70)),
+        "the corner of the path {drag_samples:?}"
+    );
+    assert_eq!(with_ctrl, [1], "Control was down for the last click only");
     // Window origin is (40, 30): root (100, 60) is window (60, 30).
     assert_eq!(
         buttons,
@@ -192,6 +206,9 @@ async fn real_click_type_drag_and_scroll_through_the_executor() {
             (false, 5, (60, 30)),
             (true, 5, (60, 30)),
             (false, 5, (60, 30)),
+            (true, 2, (20, 20)),
+            (false, 2, (100, 70)),
+            (false, 1, (60, 30)),
         ]
     );
     let keymap = Keymap::from_names("evdev", "pc105", "us", "", "").unwrap();

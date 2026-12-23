@@ -594,6 +594,32 @@ fn the_text_box_takes_typed_requests_and_escape_closes_it_without_sending() {
         r#"{"command":"say","context":{"prompt":null,"stops":null,"typed":true},"text":"stop"}"#
     );
 
+    // A task that opens a window takes the keyboard: what was typed waits and can still be sent.
+    let input = open(until("the bar", || window(&c, root, "Highdive")));
+    let g = geometry(&c, input);
+    click(&c, root, g.0 + 100, g.1 + 20);
+    type_keys(&c, &text_keys("make it red"));
+    pause(400);
+    c.set_input_focus(InputFocus::PARENT, root, x11rb::CURRENT_TIME)
+        .unwrap()
+        .check()
+        .unwrap();
+    pause(400);
+    assert_eq!(window(&c, root, "Highdive input"), Some(input));
+    c.set_input_focus(InputFocus::PARENT, input, x11rb::CURRENT_TIME)
+        .unwrap()
+        .check()
+        .unwrap();
+    click(&c, root, g.0 + 100, g.1 + 20);
+    type_keys(&c, &[RETURN]);
+    assert_eq!(
+        said(&mut ui),
+        r#"{"command":"say","context":{"prompt":null,"stops":null,"typed":true},"text":"make it red"}"#
+    );
+    until("the box to close", || {
+        window(&c, root, "Highdive input").is_none().then_some(())
+    });
+
     // Escape closes the box and sends nothing.
     let input = open(until("the bar", || window(&c, root, "Highdive")));
     let g = geometry(&c, input);

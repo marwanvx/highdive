@@ -304,6 +304,7 @@ impl Launch {
 }
 
 /// An element that can be operated without the pointer, and where it is for the policy's checks.
+#[derive(Clone)]
 struct Reach {
     item: Element,
     on: RiskElement,
@@ -901,44 +902,36 @@ impl<D: Desktop> Tools<D> {
         at: Option<(f64, f64)>,
         on: Option<RiskElement>,
     ) -> Result<Option<highdive_desktop::adapters::HeldButton>, String> {
-        self.input_with(target, event, at, on, None).await
+        let authorized = self.authorize_input(target, event, at, on, false).await?;
+        let sent = self.desktop.dispatch(authorized).await;
+        self.input_at = Some(VerificationTime::now());
+        sent.map_err(|e| e.to_string())
     }
 
     /// An input to an element of the map through what it exposes, never the pointer. The same
     /// context, policy, approval and window checks as any input; only the delivery differs.
-    async fn input_via(&mut self, reach: &Reach, event: InputEvent) -> Result<(), String> {
-        self.input_with(
-            Target::Element,
-            event,
-            Some(reach.spot),
-            Some(reach.on.clone()),
-            Some(&reach.item),
-        )
-        .await
-        .map(drop)
+    /// False when the app turned it down and nothing happened: the pointer or keyboard may do it.
+    async fn input_via(&mut self, reach: &Reach, event: InputEvent) -> Result<bool, String> {
+        let (spot, on) = (Some(reach.spot), Some(reach.on.clone()));
+        let authorized = self
+            .authorize_input(Target::Element, event, spot, on, true)
+            .await?;
+        let sent = self.desktop.operate(authorized, &reach.item).await;
+        self.input_at = Some(VerificationTime::now());
+        match sent {
+            Err(e) if e.kind() == std::io::ErrorKind::Unsupported => Ok(false),
+            sent => sent.map(|()| true).map_err(|e| e.to_string()),
+        }
     }
 
-    async fn input_with(
-        &mut self,
-        target: Target,
-        event: InputEvent,
-        at: Option<(f64, f64)>,
-        on: Option<RiskElement>,
-        via: Option<&Element>,
-    ) -> Result<Option<highdive_desktop::adapters::HeldButton>, String> {
-        let authorized = self
-            .authorize_input(target, event, at, on, via.is_some())
-            .await?;
-        let sent = match via {
-            Some(element) => self
-                .desktop
-                .operate(authorized, element)
-                .await
-                .map(|()| None),
-            None => self.desktop.dispatch(authorized).await,
-        };
-        self.input_at = Some(VerificationTime::now());
-        sent.map_err(|e| e.to_string())
+    /// While the user types to us their text box keeps the focus; what they send may change what
+    /// this action should be.
+    async fn wait_for_typing(&self) -> Result<(), String> {
+        self.supervisor.hold().await;
+        if self.supervisor.has_steer() {
+            return Err(format!("skipped: {}", group::CORRECTED));
+        }
+        Ok(())
     }
 
     /// Every check an input passes before it is sent, whichever way it then travels.
@@ -1616,17 +1609,37 @@ impl<D: Desktop> Tools<D> {
     /// A frame of whatever is focused. Looking never refuses over which window that is.
     async fn capture(&mut self) -> Result<View, String> {
         self.observe().await?;
-        // Numbers on the frame count as showing the ids; without an element map the frame is plain.
-        let marks = match self.refresh().await {
-            Ok(()) => self.elements.marks(),
-            Err(_) => vec![],
-        };
-        let deny = |e: io::Error| highdive_desktop::capture::filter::reason(&e).to_owned();
-        self.desktop.clear_frame();
-        let (view, target) = self.desktop.capture(marks).await.map_err(deny)?;
-        self.check_frame(&view)?;
-        self.show(target);
-        Ok(view)
+        self.await_focus().await?;
+        let mut again = true;
+        loop {
+            // Numbers on the frame count as showing the ids; without an element map the frame is plain.
+            let mapped = self.refresh().await.is_ok();
+            let marks = if mapped {
+                self.elements.marks()
+            } else {
+                vec![]
+            };
+            let deny = |e: io::Error| highdive_desktop::capture::filter::reason(&e).to_owned();
+            self.desktop.clear_frame();
+            let (view, target) = self.desktop.capture(marks).await.map_err(deny)?;
+            self.check_frame(&view)?;
+            self.show(target);
+            // A window that opened after the map was read has the numbers of the one before it.
+            if mapped && self.elements.window() != self.shown_window && std::mem::take(&mut again) {
+                continue;
+            }
+            return Ok(view);
+        }
+    }
+
+    /// A window that opens or closes leaves nothing focused for a moment, and what is read then
+    /// belongs to no window: nothing in it could be clicked.
+    async fn await_focus(&mut self) -> Result<(), String> {
+        let end = VerificationTime::now() + LATE;
+        while self.focused_window_id().await?.is_none() && VerificationTime::now() < end {
+            tokio::time::sleep(CHECK_POLL).await;
+        }
+        Ok(())
     }
 
     async fn baseline(&mut self) -> Option<Image> {
@@ -1725,6 +1738,7 @@ impl<D: Desktop> Tools<D> {
 
     /// Re-read the map, so an id from before a change is seen as stale.
     async fn refresh(&mut self) -> Result<(), String> {
+        self.wait_for_typing().await?;
         // Read the window first: a swap in between leaves the items under the older id, never the newer.
         let window = self.desktop.context(None).await.window.map(|w| w.id);
         let items = Box::pin(self.desktop.elements()).await.map_err(|e| {
@@ -1774,6 +1788,17 @@ impl<D: Desktop> Tools<D> {
         at: Option<Point>,
         element: Option<String>,
     ) -> Result<((f64, f64), Option<RiskElement>), String> {
+        let (spot, on) = self.aim(at, element).await?;
+        self.move_onto(spot, on.clone()).await?;
+        Ok((spot, on))
+    }
+
+    async fn aim(
+        &mut self,
+        at: Option<Point>,
+        element: Option<String>,
+    ) -> Result<((f64, f64), Option<RiskElement>), String> {
+        self.wait_for_typing().await?;
         let (spot, on) = match (at, element) {
             (Some(p), None) => {
                 let spot = self
@@ -1791,15 +1816,19 @@ impl<D: Desktop> Tools<D> {
             }
             _ => return Err("give either at or element".into()),
         };
+        Ok((spot, on))
+    }
+
+    async fn move_onto(&mut self, spot: (f64, f64), on: Option<RiskElement>) -> Result<(), String> {
         self.glide_to(spot).await?;
         let event = InputEvent::Move {
             x: spot.0,
             y: spot.1,
         };
-        self.input_on(Target::Pointer, event, Some(spot), on.clone())
+        self.input_on(Target::Pointer, event, Some(spot), on)
             .await?;
         self.pointer = Some(spot);
-        Ok((spot, on))
+        Ok(())
     }
 
     /// The element the model named, and how it can be operated without the pointer: what it
@@ -1855,6 +1884,17 @@ impl<D: Desktop> Tools<D> {
         if std::mem::take(&mut self.ring) && self.desktop.clear_annotations().await.is_err() {
             eprintln!("highdive: could not clear the agent marker");
         }
+    }
+
+    /// Through every point in order, with whatever is held down.
+    async fn follow(&mut self, route: &[(f64, f64)]) -> Result<(), String> {
+        for &(x, y) in route {
+            self.glide_to((x, y)).await?;
+            self.input(Target::Pointer, InputEvent::Move { x, y }, Some((x, y)))
+                .await?;
+            self.pointer = Some((x, y));
+        }
+        Ok(())
     }
 
     /// The path to a target, as moves the user can watch: an eased line over the configured time,
@@ -2115,11 +2155,12 @@ impl<D: Desktop> Tools<D> {
                 at,
                 element,
                 button,
+                keys,
             } => {
                 let kind = button.unwrap_or_default();
                 // Accessibility first: a plain click on an element that exposes a way to press it.
                 let reach = match &element {
-                    Some(element) if kind == ClickKind::Left && at.is_none() => {
+                    Some(element) if kind == ClickKind::Left && at.is_none() && keys.is_none() => {
                         Some(self.reach(element).await?)
                     }
                     _ => None,
@@ -2133,20 +2174,23 @@ impl<D: Desktop> Tools<D> {
                 {
                     return said(&done);
                 }
-                let reach = reach.filter(|reach| reach.how.any());
-                let before;
-                if let Some(reach) = &reach {
+                let mut before = None;
+                let mut pressed = false;
+                if let Some(reach) = reach.as_ref().filter(|reach| reach.how.any()) {
                     self.mark(&reach.item).await?;
                     before = self.baseline().await;
-                    self.input_via(reach, InputEvent::Click(Button::Left))
+                    pressed = self
+                        .input_via(reach, InputEvent::Click(Button::Left))
                         .await?;
-                } else {
-                    let (spot, on) = self.move_to(at, element).await?;
-                    let b = if kind == ClickKind::Right {
-                        Button::Right
-                    } else {
-                        Button::Left
+                }
+                if !pressed {
+                    let (spot, on) = match reach {
+                        Some(reach) => (reach.spot, Some(reach.on)),
+                        None => self.aim(at, element).await?,
                     };
+                    self.move_onto(spot, on.clone()).await?;
+                    let held = self.hold_keys(keys).await?;
+                    let b = kind.button();
                     let event = if kind == ClickKind::Double {
                         InputEvent::DoubleClick(b)
                     } else {
@@ -2155,40 +2199,50 @@ impl<D: Desktop> Tools<D> {
                     before = self.baseline().await;
                     self.input_on(Target::Pointer, event, Some(spot), on)
                         .await?;
+                    keys::let_go(held)?;
                 }
                 let settled = self.settle(&before, &[], VerificationTime::now()).await;
-                if reach.is_none() {
+                if !pressed {
                     self.release_pointer().await;
                 }
                 settled?;
                 said("clicked")
             }
-            Call::Drag { from, to } => {
+            Call::Drag {
+                from,
+                to,
+                path,
+                button,
+                keys,
+            } => {
                 self.move_to(Some(from), None).await?;
-                let (x, y) = self
-                    .desktop
-                    .locate(to.x, to.y)
-                    .await
-                    .map_err(|e| e.to_string())?;
+                let mut route = Vec::new();
+                for p in path.into_iter().flatten().chain([to]) {
+                    let spot = self.desktop.locate(p.x, p.y).await;
+                    route.push(spot.map_err(|e| e.to_string())?);
+                }
+                let (x, y) = route[route.len() - 1];
+                let button = button.unwrap_or_default().button();
+                let held = self.hold_keys(keys).await?;
                 let before = self.baseline().await;
                 if let Some(button) = self
                     .input_on(
                         Target::Pointer,
-                        InputEvent::Drag { x, y },
+                        InputEvent::Drag { x, y, button },
                         self.pointer,
                         None,
                     )
                     .await?
                 {
                     let glide = self.glide;
-                    self.glide = glide.max(DRAG);
-                    let moved = self.glide_to((x, y)).await;
+                    self.glide = (glide.max(DRAG) / route.len() as u32)
+                        .max(Duration::from_millis(2 * GLIDE_STEP_MS as u64));
+                    let moved = self.follow(&route).await;
                     self.glide = glide;
                     moved?;
-                    self.input(Target::Pointer, InputEvent::Move { x, y }, Some((x, y)))
-                        .await?;
                     button.release().map_err(|e| e.to_string())?;
                 }
+                keys::let_go(held)?;
                 self.pointer = Some((x, y));
                 // The cursor itself moved from one end to the other.
                 let near = |p: Point| Region {
@@ -2229,26 +2283,33 @@ impl<D: Desktop> Tools<D> {
                     // Accessibility first: focus the field and put the text in at its caret, but
                     // only when the focused field is proven to be this very element. Anything
                     // less is typed the usual way.
-                    if plain
-                        && let Some(reach) =
-                            Some(self.reach(&element).await?).filter(|r| r.how.edit)
-                    {
+                    let reach = match &whole {
+                        Some(reach) => Some(reach.clone()),
+                        None if plain => Some(self.reach(&element).await?),
+                        None => None,
+                    };
+                    if plain && let Some(reach) = reach.clone().filter(|r| r.how.edit) {
                         self.mark(&reach.item).await?;
-                        self.input_via(&reach, InputEvent::Click(Button::Left))
-                            .await?;
                         let focused = self
-                            .field_target()
-                            .await
-                            .as_ref()
-                            .zip(reach.item.handle.as_ref())
-                            .is_some_and(|(target, handle)| target.is(handle));
+                            .input_via(&reach, InputEvent::Click(Button::Left))
+                            .await?
+                            && self
+                                .field_target()
+                                .await
+                                .as_ref()
+                                .zip(reach.item.handle.as_ref())
+                                .is_some_and(|(target, handle)| target.is(handle));
                         if focused {
                             on = Some(reach.on.clone());
                             aimed = Some(reach);
                         }
                     }
                     if aimed.is_none() {
-                        let (spot, lands) = self.move_to(None, Some(element)).await?;
+                        let (spot, lands) = match reach {
+                            Some(reach) => (reach.spot, Some(reach.on)),
+                            None => self.aim(None, Some(element)).await?,
+                        };
+                        self.move_onto(spot, lands.clone()).await?;
                         self.input_on(
                             Target::Pointer,
                             InputEvent::Click(Button::Left),
@@ -2265,17 +2326,18 @@ impl<D: Desktop> Tools<D> {
                 }
                 let before = self.baseline().await;
                 let text = Text { text, sensitive };
-                match &aimed {
-                    Some(reach) => self.input_via(reach, InputEvent::Text(text)).await?,
-                    None => {
-                        self.input_on(Target::Focused, InputEvent::Text(text), None, on)
-                            .await?;
-                    }
+                let event = InputEvent::Text(text);
+                let inserted = match &aimed {
+                    Some(reach) => self.input_via(reach, event.clone()).await?,
+                    None => false,
+                };
+                if !inserted {
+                    self.input_on(Target::Focused, event, None, on).await?;
                 }
                 self.settle(&before, &[], VerificationTime::now()).await?;
                 said("text input sent")
             }
-            Call::PressKeys { keys } => self.press_keys(keys).await,
+            Call::PressKeys { keys, ms } => self.press_keys(keys, ms).await,
             Call::SetValue {
                 element,
                 number,
@@ -2286,6 +2348,7 @@ impl<D: Desktop> Tools<D> {
                 amount,
                 at,
                 element,
+                keys,
             } => {
                 let (at, element) = if at.is_some() || element.is_some() {
                     (at, element)
@@ -2310,9 +2373,11 @@ impl<D: Desktop> Tools<D> {
                     Direction::Left => (-n, 0),
                     Direction::Right => (n, 0),
                 };
+                let held = self.hold_keys(keys).await?;
                 let before = self.baseline().await;
                 self.input(Target::Pointer, InputEvent::Scroll { dx, dy }, None)
                     .await?;
+                keys::let_go(held)?;
                 let settled = self.settle(&before, &[], VerificationTime::now()).await;
                 self.release_pointer().await;
                 settled?;

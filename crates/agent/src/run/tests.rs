@@ -94,7 +94,11 @@ fn pointer_tools_map_model_pixels_to_logical_points() {
         events(&s),
         [
             InputEvent::Move { x, y },
-            InputEvent::Drag { x: 250., y: 150. }
+            InputEvent::Drag {
+                x: 250.,
+                y: 150.,
+                button: Button::Left
+            }
         ]
     );
 }
@@ -490,13 +494,36 @@ fn click_and_type_by_element_hit_its_centre() {
     assert!(events(&s).is_empty());
 }
 
+/// While a dialog opens nothing has focus, and what is read then belongs to no window.
+#[tokio::test(start_paused = true)]
+async fn a_look_waits_for_the_window_that_is_opening() {
+    let (mut t, s) = tools(true);
+    offer(&s, vec![button("Cancel", 100)]);
+    *s.context.lock().unwrap() = highdive_core::action::Context::default();
+    let opening = s.context.clone();
+    let opens = async {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        *opening.lock().unwrap() = highdive_core::action::Context::focused(1);
+    };
+    let look = parse("screenshot", "{}").unwrap();
+    let (looked, ()) = tokio::join!(t.run("1", look), opens);
+    assert!(looked.ok, "{}", looked.text);
+    let click = parse("click", r#"{"element":"1"}"#).unwrap();
+    let r = t.run("2", click).await;
+    assert!(r.ok, "{}", r.text);
+}
+
 #[test]
-fn ids_are_stale_after_the_window_changes_until_listed_again() {
+fn an_id_follows_its_element_until_that_is_gone() {
     let (mut t, s) = tools(true);
     offer(&s, vec![button("Save", 100)]);
     run(&mut t, "elements", "");
-    // Rotation, hotplug or a moved window: same name, new rectangle.
-    offer(&s, vec![button("Save", 300)]);
+    // Something else appeared and it moved: the click lands where it is now.
+    offer(&s, vec![button("New", 100), button("Save", 300)]);
+    assert!(run(&mut t, "click", r#"{"element":"1"}"#).ok);
+    assert_eq!(events(&s)[0], InputEvent::Move { x: 320., y: 70. });
+    s.events.lock().unwrap().clear();
+    offer(&s, vec![button("Send", 300)]);
     let r = run(&mut t, "click", r#"{"element":"1"}"#);
     assert!(!r.ok && r.text.contains("changed"), "{}", r.text);
     let r = run(&mut t, "type_text", r#"{"element":"1","text":"x"}"#);
@@ -1400,6 +1427,11 @@ fn an_accessibility_click_asks_hands_back_and_checks_focus_like_any_other_input(
         r.text
     );
     assert!(events(&s).is_empty());
+    // One that offers a press and then turns it down did nothing: the pointer clicks it.
+    *s.operate_error.lock().unwrap() = Some(UNSUPPORTED.into());
+    assert!(run(&mut t, "click", r#"{"element":"1"}"#).ok);
+    assert!(operated(&s).is_empty());
+    assert_eq!(events(&s)[1], InputEvent::Click(Button::Left));
     // A map that moved on makes the id itself stale before anything is sent.
     offer(&s, vec![reachable("button", "Other", 300)]);
     let r = run(&mut t, "click", r#"{"element":"1"}"#);
@@ -1441,7 +1473,11 @@ fn only_a_plain_left_click_on_an_element_that_can_be_pressed_skips_the_pointer()
             InputEvent::Click(Button::Right),
             InputEvent::DoubleClick(Button::Left),
             InputEvent::Scroll { dx: 0, dy: 3 },
-            InputEvent::Drag { x: 125., y: 75. },
+            InputEvent::Drag {
+                x: 125.,
+                y: 75.,
+                button: Button::Left
+            },
         ]
     );
 }
@@ -1614,7 +1650,7 @@ fn annotate_refuses_a_stale_id_an_outside_point_and_a_stopped_task() {
         r.text
     );
     run(&mut t, "elements", "");
-    offer(&s, vec![button("Save", 300)]);
+    offer(&s, vec![button("Other", 300)]);
     let r = run(&mut t, "annotate", r#"{"shape":"circle","element":"1"}"#);
     assert!(!r.ok && r.text.contains("changed"), "stale: {}", r.text);
     run(&mut t, "elements", "");

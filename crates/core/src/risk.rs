@@ -460,8 +460,12 @@ pub fn input_risk(event: &InputEvent, ctx: &Context) -> Risk {
     use InputEvent::*;
     let langs = Langs::of(ctx.element.as_ref().map_or("", |e| e.locale.as_str()));
     let writes = matches!(event, Element(op) if !matches!(op, ElementOp::Reveal));
-    if (writes || matches!(event, Click(_) | DoubleClick(_) | Text(_) | Chord(_)))
-        && !matches!(event, Chord(codes) if navigation(codes))
+    if (writes
+        || matches!(
+            event,
+            Click(_) | DoubleClick(_) | Text(_) | Chord(_) | Hold(_)
+        ))
+        && !matches!(event, Chord(codes) | Hold(codes) if navigation(codes))
         && manual_field(ctx)
     {
         return Risk::Manual;
@@ -475,10 +479,15 @@ pub fn input_risk(event: &InputEvent, ctx: &Context) -> Risk {
                 .window
                 .as_ref()
                 .is_some_and(|w| has_word(&w.app, TERMINALS)));
-    if terminal && matches!(event, Text(_) | Chord(_) | Element(ElementOp::Replace(_))) {
+    if terminal
+        && matches!(
+            event,
+            Text(_) | Chord(_) | Hold(_) | Element(ElementOp::Replace(_))
+        )
+    {
         return Risk::Forbidden;
     }
-    if matches!(event, Chord(codes) if launcher(codes)) {
+    if matches!(event, Chord(codes) | Hold(codes) if launcher(codes)) {
         return Risk::Forbidden;
     }
     match event {
@@ -511,7 +520,9 @@ pub fn input_risk(event: &InputEvent, ctx: &Context) -> Risk {
             input_risk(&Click(Button::Left), &chosen)
         }
         Element(_) => Risk::Reversible,
-        Chord(codes) => key(codes).map_or(Risk::Reversible, |k| key_risk(k, ctx, &langs)),
+        Chord(codes) | Hold(codes) => {
+            key(codes).map_or(Risk::Reversible, |k| key_risk(k, ctx, &langs))
+        }
     }
 }
 

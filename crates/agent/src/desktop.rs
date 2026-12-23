@@ -9,8 +9,7 @@ use highdive_desktop::{
     capture::filter::{Rect, Scene},
     elements::{
         Element, Operability, Outcome, Toplevel,
-        atspi::{FieldQuery, FieldSample},
-        map_window,
+        atspi::{FieldQuery, FieldSample, Values},
     },
     windows::Window,
 };
@@ -241,7 +240,7 @@ pub fn drawing(authorized: Authorized) -> io::Result<(Vec<Shape>, u32)> {
 
 /// An authorized element input, performed through the element's accessibility interfaces.
 pub async fn operation(
-    values: &mut highdive_desktop::elements::atspi::Values,
+    values: &mut Values,
     authorized: Authorized,
     element: &Element,
 ) -> io::Result<()> {
@@ -255,11 +254,7 @@ pub async fn operation(
 }
 
 /// An authorized [`ElementOp`](highdive_core::action::ElementOp) through the same interfaces.
-pub async fn set_value(
-    values: &mut highdive_desktop::elements::atspi::Values,
-    authorized: Authorized,
-    element: &Element,
-) -> Outcome {
+pub async fn set_value(values: &mut Values, authorized: Authorized, element: &Element) -> Outcome {
     match authorized.into_action() {
         Action {
             target: Target::Element,
@@ -278,11 +273,14 @@ pub fn focus_id(authorized: Authorized) -> io::Result<u64> {
 }
 
 /// The element map of the focused one of the windows the window system reports.
-pub async fn focused_elements(tops: Vec<Toplevel>) -> io::Result<Vec<Element>> {
+pub async fn focused_elements(
+    values: &mut Values,
+    tops: Vec<Toplevel>,
+) -> io::Result<Vec<Element>> {
     let top = tops
         .iter()
         .rev()
         .find(|t| t.focused)
         .ok_or_else(|| io::Error::other("no focused window"))?;
-    Ok(map_window(top).await?.0)
+    values.map(top).await
 }

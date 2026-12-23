@@ -1,7 +1,8 @@
 import QtQuick
 
 // The text box: type a request instead of saying it. It is the one window of the bar that takes the
-// keyboard, so it exists only while the user is typing; Enter sends, Escape or losing focus closes it. The bar
+// keyboard, so it exists only while the user is typing; Enter sends, Escape closes it. Losing focus closes it only
+// when nothing is typed: a task may open a window over it, and what was typed is not lost. The bar
 // puts it right under the pill, never over it: separate windows have no stacking order of their own.
 Window {
     id: box
@@ -15,6 +16,9 @@ Window {
     property bool contrast: false
     signal submitted(string text)
     signal dismissed
+    // Whether the user is typing here now: the running task waits meanwhile.
+    signal composing(bool open)
+    property double renewed: 0
 
     title: "Highdive input"
     flags: Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
@@ -27,7 +31,12 @@ Window {
             field.forceActiveFocus()
         }
     }
-    onActiveChanged: if (!active && visible) dismissed()
+    onActiveChanged: {
+        if (!visible) return
+        if (active) composing(true)
+        else if (field.text === "") dismissed()
+        else composing(false)
+    }
 
     function send() {
         const text = field.text.trim()
@@ -76,6 +85,12 @@ Window {
             activeFocusOnPress: true
             Accessible.role: Accessible.EditableText
             Accessible.name: box.placeholder
+            // The daemon lets go of a silent box after a minute.
+            onTextEdited: {
+                if (Date.now() - box.renewed < 20000) return
+                box.renewed = Date.now()
+                box.composing(true)
+            }
             Keys.onReturnPressed: box.send()
             Keys.onEnterPressed: box.send()
             Keys.onEscapePressed: { field.clear(); box.dismissed() }

@@ -160,6 +160,7 @@ fn files_and_folders_must_exist_and_be_absolute() {
         folder(sample.to_str().unwrap()).is_err(),
         "a file is not a folder"
     );
+    assert!(matches!(folder("~"), Ok(Open::Folder(_))), "home itself");
     assert!(file("sample.txt").is_err(), "relative");
     assert!(file("/no/such/file").is_err());
 }

@@ -89,7 +89,7 @@ fn malformed_arguments_are_rejected() {
         ("click", "{}"),
         ("click", r#"{"at":{"x":1,"y":1},"element":"e1"}"#),
         ("click", r#"{"at":{"x":-1,"y":1}}"#),
-        ("click", r#"{"at":{"x":1,"y":1},"button":"middle"}"#),
+        ("click", r#"{"at":{"x":1,"y":1},"button":"fourth"}"#),
         ("move", r#"{"at":{"x":1}}"#),
         ("scroll", r#"{"direction":"down","amount":0}"#),
         ("do", r#"{"steps":[]}"#),

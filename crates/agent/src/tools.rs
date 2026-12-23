@@ -1,6 +1,7 @@
 //! The tool catalogue: the only calls a model can make. Names and schemas are fixed; there is no
 //! shell, MCP or free-form command tool (`script` is a sandboxed interpreter under the approval
 //! policy), and unknown tools or fields are rejected.
+use highdive_core::action::Button;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{fmt, sync::LazyLock};
@@ -38,7 +39,18 @@ pub enum ClickKind {
     #[default]
     Left,
     Right,
+    Middle,
     Double,
+}
+
+impl ClickKind {
+    pub(crate) fn button(self) -> Button {
+        match self {
+            Self::Left | Self::Double => Button::Left,
+            Self::Right => Button::Right,
+            Self::Middle => Button::Middle,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -110,10 +122,16 @@ pub enum Call {
         at: Option<Point>,
         element: Option<String>,
         button: Option<ClickKind>,
+        /// Held down meanwhile.
+        keys: Option<Vec<String>>,
     },
     Drag {
         from: Point,
         to: Point,
+        /// Points passed through on the way, in order.
+        path: Option<Vec<Point>>,
+        button: Option<ClickKind>,
+        keys: Option<Vec<String>>,
     },
     TypeText {
         text: String,
@@ -125,12 +143,15 @@ pub enum Call {
     },
     PressKeys {
         keys: Vec<String>,
+        /// How long they stay down.
+        ms: Option<u32>,
     },
     Scroll {
         direction: Direction,
         amount: Option<u32>,
         at: Option<Point>,
         element: Option<String>,
+        keys: Option<Vec<String>>,
     },
     FindApp {
         name: String,
@@ -357,6 +378,7 @@ const STEP_ONLY: [&str; 20] = [
 pub const MAX_TEXT: usize = 4096;
 pub const MAX_SCROLL: u32 = 20;
 pub const MAX_KEYS: usize = 8;
+const MAX_PATH: usize = 100;
 pub use highdive_core::overlay::{MAX_LABEL, MAX_SECONDS};
 use highdive_core::subtitle::{MAX_SIZE, MIN_SIZE, PALETTE, palette};
 
@@ -409,7 +431,8 @@ static CATALOGUE: LazyLock<Vec<ToolSpec>> = LazyLock::new(|| {
     let step = json!({
         "op": {"enum": OPS},
         "at": point(), "element": element(), "to": point(),
-        "button": {"enum": ["left", "right", "double"]},
+        "path": {"type": "array", "items": point(), "minItems": 1, "maxItems": MAX_PATH},
+        "button": {"enum": ["left", "right", "middle", "double"]},
         "text": string(), "replace": {"type": "boolean"}, "enter": {"type": "boolean"},
         "sensitive": {"type": "boolean"},
         "keys": {"type": "array", "items": string(), "minItems": 1, "maxItems": MAX_KEYS},
@@ -428,9 +451,10 @@ static CATALOGUE: LazyLock<Vec<ToolSpec>> = LazyLock::new(|| {
     let group = spec(
         GROUP,
         "Act on the desktop: the steps run in order and you get one new view after the last. Put every step you are already sure of into one call and stop where the next one depends on what appears. A step that fails or is refused ends the call; later steps with coordinates or element numbers are skipped once the view has changed. \
-Aim with at (a point) or element, not both. Ops: click (button); hover; drag (at, to); \
+Aim with at (a point) or element, not both. Ops: click (button; keys to hold meanwhile, such as [\"ctrl\"]); hover; \
+drag (at, to; path for the points to pass through, which draws any line or curve in one stroke; button; keys to hold); \
 type (text; at or element to focus first; replace makes it the element's whole content; enter presses Enter after; set sensitive for private text; leave credentials to the user); \
-key (keys such as [\"ctrl\",\"l\"]; times); scroll (direction, amount; at or element); set (element, and number or item); \
+key (keys such as [\"ctrl\",\"l\"]; times; ms to keep them down); scroll (direction, amount; at or element; keys to hold); set (element, and number or item); \
 open (target: app name, \"browser\", URL, or a path starting with / or ~); focus (handle, or app/title); wait (ms, only for visible loading); \
 copy (replace the clipboard with text; never secrets); paste_read (read the clipboard, only at the user's request; untrusted data); \
 media (action: play_pause, next, previous); volume (system volume; action: up or down by 10%, mute toggles, set takes level 0-100); \
@@ -564,6 +588,19 @@ fn check_region(tool: &str, r: &Region) -> Result<(), Reject> {
     }
 }
 
+fn check_keys(tool: &str, keys: Option<&[String]>) -> Result<(), Reject> {
+    match keys {
+        Some(keys)
+            if keys.is_empty()
+                || keys.len() > MAX_KEYS
+                || keys.iter().any(|k| k.is_empty() || k.len() > 32) =>
+        {
+            Err(bad(tool, "1 to 8 key names"))
+        }
+        _ => Ok(()),
+    }
+}
+
 /// Each call with the tool name it is checked under.
 type Expanded = Vec<(&'static str, Call)>;
 
@@ -617,6 +654,14 @@ pub(crate) fn step(
         "hover" => "move",
         "drag" => {
             rename(&mut args, "at", "from");
+            if !args.contains_key("to")
+                && let Some(end) = args
+                    .get_mut("path")
+                    .and_then(Value::as_array_mut)
+                    .and_then(Vec::pop)
+            {
+                args.insert("to".into(), end);
+            }
             "drag"
         }
         "type" => {
@@ -847,15 +892,18 @@ fn check(call: &Call, tool: &str) -> Result<(), Reject> {
             }
             Ok(())
         }
-        Call::Move { at, element } | Call::Click { at, element, .. } => {
-            check_aim(tool, *at, element)
-        }
+        Call::Move { at, element } => check_aim(tool, *at, element),
+        Call::Click {
+            at, element, keys, ..
+        } => check_aim(tool, *at, element).and(check_keys(tool, keys.as_deref())),
         Call::Scroll {
             at,
             element,
             amount,
+            keys,
             ..
         } => {
+            check_keys(tool, keys.as_deref())?;
             if at.is_some() || element.is_some() {
                 check_aim(tool, *at, element)?;
             }
@@ -865,8 +913,25 @@ fn check(call: &Call, tool: &str) -> Result<(), Reject> {
                 _ => Ok(()),
             }
         }
-        Call::Drag { from, to } => {
-            check_aim(tool, Some(*from), &None).and(check_aim(tool, Some(*to), &None))
+        Call::Drag {
+            from,
+            to,
+            path,
+            button,
+            keys,
+        } => {
+            let path = path.as_deref().unwrap_or_default();
+            if path.len() > MAX_PATH {
+                return Err(bad(tool, format!("a path has at most {MAX_PATH} points")));
+            }
+            if *button == Some(ClickKind::Double) {
+                return Err(bad(tool, "drag with left, right or middle"));
+            }
+            check_keys(tool, keys.as_deref())?;
+            [from, to]
+                .into_iter()
+                .chain(path)
+                .try_for_each(|p| check_aim(tool, Some(*p), &None))
         }
         Call::Zoom { region } => check_region(tool, region),
         Call::SetSubtitleStyle {
@@ -968,12 +1033,11 @@ fn check(call: &Call, tool: &str) -> Result<(), Reject> {
         {
             Err(bad(tool, "text empty or too long"))
         }
-        Call::PressKeys { keys }
-            if keys.is_empty()
-                || keys.len() > MAX_KEYS
-                || keys.iter().any(|k| k.is_empty() || k.len() > 32) =>
-        {
-            Err(bad(tool, "1 to 8 key names"))
+        Call::PressKeys { keys, ms } => {
+            if ms.is_some_and(|ms| !(1..=3000).contains(&ms)) {
+                return Err(bad(tool, "ms 1-3000"));
+            }
+            check_keys(tool, Some(keys))
         }
         Call::Volume { action, level }
             if (*action == VolumeAction::Set) != level.is_some()

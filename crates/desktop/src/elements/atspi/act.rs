@@ -207,9 +207,9 @@ impl Values {
                         zbus::Result::Ok(call!(bus, app, path, "Action", "DoAction", &(index,)))
                     }
                     .await
-                    .map_err(io::Error::other)?;
+                    .map_err(refusal)?;
                     done.then_some(())
-                        .ok_or_else(|| io::Error::other("the element refused its action"))
+                        .ok_or_else(|| io::ErrorKind::Unsupported.into())
                 }
                 InputEvent::Text(text) if exposed.editable() => {
                     insert(&bus, app, path, &text.text).await
@@ -225,13 +225,22 @@ impl Values {
 mod cover;
 mod set;
 
+/// An app may offer an action and then not support it: nothing happened, so the pointer may do it.
+fn refusal(e: zbus::Error) -> io::Error {
+    use zbus::fdo::Error::{NotSupported, UnknownMethod};
+    match fdo(e) {
+        NotSupported(_) | UnknownMethod(_) => io::ErrorKind::Unsupported.into(),
+        e => io::Error::other(e),
+    }
+}
+
 async fn focus(bus: &Connection, app: &str, path: &str) -> io::Result<()> {
     let done: bool =
         async { zbus::Result::Ok(call!(bus, app, path, "Component", "GrabFocus", &())) }
             .await
-            .map_err(io::Error::other)?;
+            .map_err(refusal)?;
     done.then_some(())
-        .ok_or_else(|| io::Error::other("the element would not take focus"))
+        .ok_or_else(|| io::ErrorKind::Unsupported.into())
 }
 
 async fn is_qt(bus: &Connection, app: &str) -> bool {
@@ -646,4 +655,16 @@ mod tests {
         );
         assert!(log(&read_only).is_empty() && log(&button).is_empty());
     }
+}
+
+#[test]
+fn an_action_the_app_does_not_support_is_left_to_the_pointer() {
+    use zbus::fdo::Error;
+    let kind = |e| refusal(zbus::Error::FDO(Box::new(e))).kind();
+    assert_eq!(
+        kind(Error::NotSupported("".into())),
+        io::ErrorKind::Unsupported
+    );
+    // It may have happened: never done a second time.
+    assert_eq!(kind(Error::NoReply("".into())), io::ErrorKind::Other);
 }

@@ -613,7 +613,7 @@ The first Codex turn includes image availability, a fixed reason on failure and 
 `elements::atspi` lists the visible interactive controls (button, link, text box, checkbox, radio,
 combo box, menu item, tab, slider, spin button, list and tree item; never password fields) of one
 window as role, name (control characters removed, 100 characters, untrusted) and a rectangle in global
-logical pixels, at most 150, inside an 80 ms time box that returns what arrived and reports
+logical pixels, at most 150, inside a 250 ms time box (a third of it kept for describing what was found) that returns what arrived and reports
 `partial`. Where a toolkit has `Collection` (Chrome, Electron, ATK) one `GetMatches` returns the
 showing candidates; elsewhere (GTK4, Qt) a breadth-first walk prunes hidden subtrees. Chrome scans its
 whole tree when fewer objects match than the count, about 100 ms on a 5000-control page, so the count

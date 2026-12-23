@@ -39,10 +39,14 @@ pub enum InputEvent {
     },
     /// Physical evdev key codes, pressed in order and released in reverse.
     Chord(Vec<u32>),
-    /// Hold the left button at the pointer, move to the global logical point and release.
+    /// The same keys, held down until the dispatcher's guard is released.
+    Hold(Vec<u32>),
+    /// Press the button at the pointer and hold it until the guard is released; the point is
+    /// where the drag ends.
     Drag {
         x: f64,
         y: f64,
+        button: Button,
     },
     /// Unicode text for the focused field, resolved against the active layout at dispatch.
     Text(Text),
@@ -327,7 +331,7 @@ impl Executor {
         }
         match (&self.intent, &action.effect) {
             (Effect::Input(a), Effect::Input(b)) if a == b => match a {
-                InputEvent::Chord(_) => self.target == Target::Focused,
+                InputEvent::Chord(_) | InputEvent::Hold(_) => self.target == Target::Focused,
                 InputEvent::Text(_) => matches!(self.target, Target::Focused | Target::Element),
                 InputEvent::Click(_) => matches!(self.target, Target::Pointer | Target::Element),
                 InputEvent::Element(_) => self.target == Target::Element,

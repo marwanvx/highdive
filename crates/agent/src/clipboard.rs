@@ -71,7 +71,7 @@ async fn read(program: &str, args: &[&str]) -> io::Result<String> {
 }
 
 pub async fn access(auth: Authorized) -> io::Result<String> {
-    let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
+    let wayland = highdive_core::DesktopSession::current().wayland;
     timeout(Duration::from_secs(2), async {
         match auth.into_action().effect {
             Effect::ClipboardRead => {

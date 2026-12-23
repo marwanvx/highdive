@@ -20,8 +20,8 @@ pub trait Hotkey: Send {
 
 pub use highdive_core::action::{Button, InputEvent};
 
-/// A drag owns the button until the last move. Dropping a cancelled future
-/// releases it even when the task can no longer authorize new effects.
+/// A drag owns the button until the last move, and held keys stay down until released.
+/// Dropping a cancelled future releases them even when the task can no longer authorize new effects.
 pub struct HeldButton(Option<Box<dyn FnOnce() -> io::Result<()> + Send>>);
 
 impl std::fmt::Debug for HeldButton {
@@ -45,7 +45,7 @@ impl Drop for HeldButton {
         if let Some(release) = self.0.take()
             && release().is_err()
         {
-            eprintln!("highdive: could not release the drag button");
+            eprintln!("highdive: could not release a held button or key");
         }
     }
 }

@@ -351,7 +351,7 @@ impl Desktop for X11Desktop {
     }
 
     async fn elements(&mut self) -> io::Result<Vec<Element>> {
-        focused_elements(self.x11.toplevels()?).await
+        focused_elements(&mut self.values, self.x11.toplevels()?).await
     }
 
     async fn pointer_position(&self) -> io::Result<Option<(f64, f64)>> {

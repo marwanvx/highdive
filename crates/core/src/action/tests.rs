@@ -622,7 +622,11 @@ fn an_element_input_is_judged_like_the_pointer_input_and_is_scoped_to_clicks_and
         InputEvent::DoubleClick(Button::Left),
         InputEvent::Move { x: 1., y: 1. },
         InputEvent::Scroll { dx: 0, dy: 1 },
-        InputEvent::Drag { x: 1., y: 1. },
+        InputEvent::Drag {
+            x: 1.,
+            y: 1.,
+            button: Button::Left,
+        },
         InputEvent::Chord(vec![28]),
     ] {
         assert!(!ok(Effect::Input(needs_more.clone())), "{needs_more:?}");

@@ -12,11 +12,17 @@ const AIM: f64 = 24.;
 /// Whether most of what is around any point this step aims at has been replaced.
 fn covered(call: &Call, seen: &Image, now: &Image) -> bool {
     let points = match call {
-        Call::Click { at, .. } | Call::Move { at, .. } | Call::Scroll { at, .. } => [*at, None],
-        Call::Drag { from, to } => [Some(*from), Some(*to)],
-        _ => [None, None],
+        Call::Click { at, .. } | Call::Move { at, .. } | Call::Scroll { at, .. } => {
+            at.iter().copied().collect()
+        }
+        Call::Drag { from, to, path, .. } => {
+            let mut points = vec![*from, *to];
+            points.extend(path.iter().flatten());
+            points
+        }
+        _ => vec![],
     };
-    points.into_iter().flatten().any(|p| {
+    points.into_iter().any(|p| {
         let area = Region {
             x: p.x - AIM,
             y: p.y - AIM,

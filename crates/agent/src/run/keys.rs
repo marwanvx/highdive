@@ -1,16 +1,47 @@
 //! Keyboard dispatch.
 use super::*;
+use highdive_desktop::adapters::HeldButton;
 
 impl<D: Desktop> Tools<D> {
     pub(super) async fn press_keys(
         &mut self,
         keys: Vec<String>,
+        ms: Option<u32>,
     ) -> Result<(String, Option<Image>), String> {
-        let codes = self.chord(&keys)?;
-        let before = self.baseline().await;
-        self.input(Target::Focused, InputEvent::Chord(codes), None)
-            .await?;
+        let before;
+        if let Some(ms) = ms {
+            before = self.baseline().await;
+            let held = self.hold_keys(Some(keys)).await?;
+            tokio::select! {
+                _ = self.supervisor.stopped() => return Err("stopped by the user".into()),
+                _ = tokio::time::sleep(Duration::from_millis(ms.into())) => {}
+            }
+            let_go(held)?;
+        } else {
+            let codes = self.chord(&keys)?;
+            before = self.baseline().await;
+            self.input(Target::Focused, InputEvent::Chord(codes), None)
+                .await?;
+        }
         self.settle(&before, &[], VerificationTime::now()).await?;
         Ok(("pressed".into(), None))
     }
+
+    /// Keys that stay down until the guard is let go, or dropped by an error or a stop.
+    pub(super) async fn hold_keys(
+        &mut self,
+        keys: Option<Vec<String>>,
+    ) -> Result<Option<HeldButton>, String> {
+        let Some(keys) = keys else {
+            return Ok(None);
+        };
+        let codes = self.chord(&keys)?;
+        self.input_on(Target::Focused, InputEvent::Hold(codes), None, None)
+            .await
+    }
+}
+
+pub(super) fn let_go(held: Option<HeldButton>) -> Result<(), String> {
+    held.map_or(Ok(()), HeldButton::release)
+        .map_err(|e| e.to_string())
 }

@@ -64,7 +64,15 @@ fn ordinary_input_in_an_attended_task_is_reversible() {
                 InputEvent::Scroll { dx: 0, dy: 3 },
                 unknown.clone(),
             ),
-            ("drag", InputEvent::Drag { x: 1., y: 1. }, unknown.clone()),
+            (
+                "drag",
+                InputEvent::Drag {
+                    x: 1.,
+                    y: 1.,
+                    button: Button::Left,
+                },
+                unknown.clone(),
+            ),
             ("click, nothing known", click(), unknown.clone()),
             ("type, nothing known", text("hello"), unknown.clone()),
             ("space, nothing known", chord(SPACE), unknown.clone()),

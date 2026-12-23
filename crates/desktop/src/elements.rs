@@ -78,18 +78,11 @@ impl Operability {
     }
 }
 
-/// Elements of `top`, at most [`atspi::MAX_ELEMENTS`], and whether the walk finished inside its time box.
-pub async fn map_window(top: &Toplevel) -> io::Result<(Vec<Element>, bool)> {
-    let bus = atspi::connect().await.map_err(io::Error::other)?;
-    let windows = atspi::windows(&bus).await?;
-    atspi::map(&bus, &windows, top).await
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IdError {
     /// No such number in the list the model last saw.
     Unknown,
-    /// The map changed since the model last saw it: rotation, hotplug, scroll, a new page, a move.
+    /// The element is gone, or cannot be told from another: a new page, a scroll, another window.
     Stale,
 }
 
@@ -102,37 +95,33 @@ pub struct Listed {
     pub rect: Rect,
 }
 
-/// The current map and which version of it the model has seen. Ids are 1..=n within one version;
-/// any change to the elements starts a new version and every id of the old one is refused until the
-/// model is shown the new one (listed, or marked on a frame).
+/// The current map and the one the model was shown. Ids are 1..=n of the shown one; each is found
+/// again in the current map, so a change elsewhere in the window never costs the model its ids.
 #[derive(Debug, Default)]
 pub struct Elements {
-    version: u64,
     window: Option<u64>,
-    shown: Option<u64>,
     items: Vec<Element>,
+    shown: Option<(Option<u64>, Vec<Element>)>,
 }
 
 impl Elements {
     /// The window the items were read from: ids shown for another window are stale, however alike the two look.
     pub fn bind(&mut self, window: Option<u64>) {
-        if window != self.window {
-            self.window = window;
-            self.version += 1;
-        }
+        self.window = window;
     }
 
-    /// Call after every rebuild. Identical contents keep the version, so ids survive a refresh.
+    pub fn window(&self) -> Option<u64> {
+        self.window
+    }
+
+    /// Call after every rebuild.
     pub fn replace(&mut self, items: Vec<Element>) {
-        if items != self.items {
-            self.items = items;
-            self.version += 1;
-        }
+        self.items = items;
     }
 
     /// The `elements` tool.
     pub fn list(&mut self) -> Vec<Listed> {
-        self.shown = Some(self.version);
+        self.shown = Some((self.window, self.items.clone()));
         self.items
             .iter()
             .zip(1..)
@@ -150,19 +139,36 @@ impl Elements {
         self.list().into_iter().map(|e| (e.id, e.rect)).collect()
     }
 
+    /// The element shown under this number, where it is now.
     pub fn resolve(&self, id: u32) -> Result<&Element, IdError> {
-        if self.shown != Some(self.version) {
-            return Err(if self.shown.is_some() {
-                IdError::Stale
-            } else {
-                IdError::Unknown
-            });
-        }
-        usize::try_from(id)
+        let (window, shown) = self.shown.as_ref().ok_or(IdError::Unknown)?;
+        let want = usize::try_from(id)
             .ok()
             .and_then(|n| n.checked_sub(1))
-            .and_then(|n| self.items.get(n))
-            .ok_or(IdError::Unknown)
+            .and_then(|n| shown.get(n))
+            .ok_or(IdError::Unknown)?;
+        if *window != self.window {
+            return Err(IdError::Stale);
+        }
+        let alike = |e: &&Element| e.role == want.role && e.name == want.name;
+        if let Some(same) = self
+            .items
+            .iter()
+            .filter(alike)
+            .find(|e| *e == want || e.handle.is_some() && e.handle == want.handle)
+        {
+            return Ok(same);
+        }
+        // The app rebuilt the object: only a name there was and is one of can be nothing else.
+        let mut now = self.items.iter().filter(alike);
+        match (now.next(), now.next()) {
+            (Some(only), None)
+                if !want.name.is_empty() && shown.iter().filter(alike).count() == 1 =>
+            {
+                Ok(only)
+            }
+            _ => Err(IdError::Stale),
+        }
     }
 
     /// Resolve geometry only. The executor owns the click and any subsequent typing.
@@ -226,19 +232,30 @@ mod tests {
     }
 
     #[test]
-    fn ids_are_rejected_after_the_map_changes_until_it_is_shown_again() {
+    fn an_id_follows_its_element_and_is_stale_only_when_that_is_gone() {
         let mut m = map();
         m.list();
-        m.replace(map().items);
-        assert!(m.centre(7).is_ok(), "an identical refresh keeps ids valid");
-        // Rotation, hotplug or a moved window: same names, new rectangles.
-        m.replace((0..8).map(|i| el(&format!("b{i}"), i * 50 + 3)).collect());
-        assert_eq!(m.centre(7), Err(IdError::Stale));
-        // Marking a frame shows the new version the same way listing does.
-        assert_eq!(m.marks().len(), 8);
-        assert!(m.centre(7).is_ok());
+        // Something else appeared first and everything moved: seven is still b6.
+        let mut moved = vec![el("status", 900)];
+        moved.extend((0..8).map(|i| el(&format!("b{i}"), i * 50 + 3)));
+        m.replace(moved);
+        assert_eq!(m.centre(7).unwrap(), (323., 25.));
         assert_eq!(m.centre(0), Err(IdError::Unknown));
-        assert_eq!(m.centre(9), Err(IdError::Unknown));
+        assert_eq!(m.centre(9), Err(IdError::Unknown), "never shown");
+        // Two of the same name could be either.
+        m.replace(vec![el("b6", 1), el("b6", 99)]);
+        assert_eq!(m.centre(7), Err(IdError::Stale));
+        // Unless the app says which object it is; renamed, it does something else now.
+        let with = |name: &str, x, object: &str| Element {
+            handle: Some(Handle::new(":1", object)),
+            ..el(name, x)
+        };
+        m.replace(vec![with("Go", 0, "/a"), with("Go", 50, "/b")]);
+        m.list();
+        m.replace(vec![with("Go", 70, "/b"), with("Go", 20, "/a")]);
+        assert_eq!(m.centre(2).unwrap().0, 90.);
+        m.replace(vec![with("Go", 20, "/a"), with("Stop", 70, "/b")]);
+        assert_eq!(m.centre(2), Err(IdError::Stale));
         m.replace(vec![]);
         assert_eq!(m.centre(1), Err(IdError::Stale));
         assert!(m.list().is_empty());

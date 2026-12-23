@@ -303,15 +303,25 @@ pub fn url(url: &str) -> Result<Open, String> {
     }
 }
 
-fn existing(path: &str) -> Result<(PathBuf, fs::Metadata), String> {
-    let expanded = match path.strip_prefix("~/") {
-        Some(rest) => env::home_dir().ok_or("no home folder")?.join(rest),
-        None => PathBuf::from(path),
+/// An absolute path, `~` expanded.
+pub(crate) fn expand(path: &str) -> Result<PathBuf, String> {
+    let expanded = match path.strip_prefix('~') {
+        Some(rest) if rest.is_empty() || rest.starts_with('/') => env::home_dir()
+            .ok_or("no home folder")?
+            .join(rest.trim_start_matches('/')),
+        _ => PathBuf::from(path),
     };
-    if !expanded.is_absolute() {
-        return Err("give an absolute path".into());
+    if expanded.is_absolute() {
+        Ok(expanded)
+    } else {
+        Err(format!(
+            "{path:?} is not absolute and does not start with ~"
+        ))
     }
-    let real = expanded
+}
+
+fn existing(path: &str) -> Result<(PathBuf, fs::Metadata), String> {
+    let real = expand(path)?
         .canonicalize()
         .map_err(|e| format!("{path}: {e}"))?;
     let meta = real.metadata().map_err(|e| format!("{path}: {e}"))?;

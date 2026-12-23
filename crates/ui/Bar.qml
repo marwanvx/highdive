@@ -282,6 +282,7 @@ Window {
             daemon.submit(text, startedPrompt)
         }
         onDismissed: bar.typing = false
+        onComposing: function(open) { daemon.composing(open) }
     }
 
     Status {

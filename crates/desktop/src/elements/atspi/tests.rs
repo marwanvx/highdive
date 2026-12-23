@@ -282,6 +282,23 @@ async fn waiting_for_window_bounds_consumes_the_walk_budget() {
 }
 
 #[tokio::test]
+async fn a_tree_too_deep_for_the_budget_still_gives_what_was_found() {
+    let mut endless = node(39, "", (0, 0, 400, 300));
+    endless.children = &["/panel"];
+    let nodes = [
+        window(&["/save", "/panel"]),
+        ("/save", node(43, "Save", (1, 1, 5, 5))),
+        ("/panel", endless),
+    ];
+    let bus = bus(&nodes, None).await;
+    let (elements, complete) = walk(&bus, APP, "/win", Instant::now() + BUDGET)
+        .await
+        .unwrap();
+    assert_eq!(elements.len(), 1);
+    assert!(!complete);
+}
+
+#[tokio::test]
 async fn an_expired_deadline_returns_what_it_has_and_says_so() {
     let nodes = [
         window(&["/save"]),

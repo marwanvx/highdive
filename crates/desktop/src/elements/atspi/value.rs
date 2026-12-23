@@ -141,6 +141,14 @@ impl Values {
         .ok()?
     }
 
+    /// Elements of `top`, at most [`super::MAX_ELEMENTS`].
+    pub async fn map(&mut self, top: &Toplevel) -> io::Result<Vec<Element>> {
+        let bus = self.bus().await?;
+        let windows = windows(&bus).await;
+        let windows = self.settle(windows)?;
+        Ok(super::map(&bus, &windows, top).await?.0)
+    }
+
     pub(super) async fn bus(&mut self) -> io::Result<Connection> {
         if self.bus.is_none() {
             self.bus = Some(connect().await.map_err(io::Error::other)?);

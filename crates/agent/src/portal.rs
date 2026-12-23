@@ -569,12 +569,15 @@ impl<S: SceneSource> PortalDesktop<S> {
         let (scenes, record) = (self.scenes.clone(), seen.clone());
         // The monitor of the focused window decides which stream the frame comes from; the frame
         // itself checks again that the window is still on it.
-        let monitor = self.scenes.scene().await?.transform.logical;
-        let index = self
-            .outputs
-            .iter()
-            .position(|o| o.logical.is_none_or(|l| l == monitor))
-            .ok_or_else(|| denied("monitor"))?;
+        let index = if self.outputs.len() == 1 {
+            0
+        } else {
+            let monitor = self.scenes.scene().await?.transform.logical;
+            self.outputs
+                .iter()
+                .position(|o| o.logical.is_none_or(|l| l == monitor))
+                .ok_or_else(|| denied("monitor"))?
+        };
         if self.outputs[index].stream.is_none() {
             let session = self
                 ._session
@@ -813,11 +816,14 @@ impl<S: SceneSource> Desktop for PortalDesktop<S> {
 
     async fn context(&mut self, at: Option<(f64, f64)>) -> Context {
         self.refocus().await;
-        let focused = self.scenes.focused_id().await;
         // Also for element ids, which never pass through `locate`.
         let scene = match at {
             Some(_) => self.scenes.scene().await,
             None => Err(io::ErrorKind::NotFound.into()),
+        };
+        let focused = match &scene {
+            Ok(scene) => Ok(scene.window),
+            Err(_) => self.scenes.focused_id().await,
         };
         let focused = Shown::reachable(self.shown.as_ref(), focused, scene, at);
         // Input at a point of the screenshot lands only in the window the screenshot showed.
@@ -861,7 +867,7 @@ impl<S: SceneSource> Desktop for PortalDesktop<S> {
     }
 
     async fn elements(&mut self) -> io::Result<Vec<Element>> {
-        focused_elements(self.scenes.toplevels().await?).await
+        focused_elements(&mut self.values, self.scenes.toplevels().await?).await
     }
 
     async fn pointer_position(&self) -> io::Result<Option<(f64, f64)>> {
