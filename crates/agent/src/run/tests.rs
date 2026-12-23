@@ -94,7 +94,11 @@ fn pointer_tools_map_model_pixels_to_logical_points() {
         events(&s),
         [
             InputEvent::Move { x, y },
-            InputEvent::Drag { x: 250., y: 150. }
+            InputEvent::Drag {
+                x: 250.,
+                y: 150.,
+                button: Button::Left
+            }
         ]
     );
 }
@@ -292,16 +296,19 @@ fn reading_the_clipboard_asks_writing_ordinary_text_does_not_and_secrets_never_r
     assert!(events(&s).is_empty());
 }
 
-#[tokio::test(start_paused = true)]
-async fn an_action_that_changes_nothing_is_reported_never_success() {
-    let (mut t, s) = tools(true);
-    // A quiet disposable screen only needs a small, constant frame. The paused clock
-    // tests the policy's deadline rather than the host's time to construct fake pixels.
+/// A still window of `width` x `height` that keeps frames cheap under the paused clock.
+fn still(s: &Shared, width: u32, height: u32) {
     *s.fixture.lock().unwrap() = Some(Image {
-        width: 320,
-        height: 220,
-        bgr: vec![7; 320 * 220 * 3],
+        width,
+        height,
+        bgr: vec![7; (width * height * 3) as usize],
     });
+}
+
+#[tokio::test(start_paused = true)]
+async fn input_that_changes_nothing_is_ok_within_the_cap() {
+    let (mut t, s) = tools(true);
+    still(&s, 320, 220);
     run_async(&mut t, "screenshot", "{}").await;
     for (name, args) in [
         ("click", r#"{"at":{"x":100,"y":60}}"#),
@@ -310,26 +317,26 @@ async fn an_action_that_changes_nothing_is_reported_never_success() {
             "drag",
             r#"{"from":{"x":100,"y":60},"to":{"x":300,"y":200}}"#,
         ),
+        ("type_text", r#"{"text":"hi"}"#),
+        ("press_keys", r#"{"keys":["ctrl","l"]}"#),
     ] {
-        let r = run_async(&mut t, name, args).await;
+        let began = VerificationTime::now();
+        let mut r = run_async(&mut t, name, args).await;
         assert!(
-            !r.ok && r.text.contains("no visible change"),
+            began.elapsed() <= SETTLE_MAX,
+            "{name}: {:?}",
+            began.elapsed()
+        );
+        assert!(
+            r.ok && !r.text.contains("no ") && !r.text.contains("verif"),
             "{name}: {}",
             r.text
         );
+        t.show_screen(&mut r).await;
+        assert!(r.image.is_some(), "{name}: {}", r.text);
     }
-    // Moving, and a shortcut that shows nothing, are not failures.
-    assert!(
-        run_async(&mut t, "move", r#"{"at":{"x":100,"y":60}}"#)
-            .await
-            .ok
-    );
-    let keys = run_async(&mut t, "press_keys", r#"{"keys":["ctrl","l"]}"#).await;
-    assert!(keys.ok && keys.text.contains("no visible change"));
-    *s.fixture.lock().unwrap() = None;
-    let r = run_async(&mut t, "click", r#"{"at":{"x":100,"y":60}}"#).await;
-    assert!(r.ok && r.text == "clicked", "{}", r.text);
     // A screen still changing after the click is watched until it holds still.
+    *s.fixture.lock().unwrap() = None;
     *s.animating.lock().unwrap() = 6;
     let r = run_async(&mut t, "click", r#"{"at":{"x":100,"y":60}}"#).await;
     assert!(r.ok, "{}", r.text);
@@ -340,328 +347,58 @@ async fn an_action_that_changes_nothing_is_reported_never_success() {
     );
 }
 
-mod verification_deadline {
-    use super::*;
-    use tokio::time::Instant;
+#[tokio::test(start_paused = true)]
+async fn a_stop_during_the_settle_ends_it_and_reports_that_the_input_was_sent() {
+    let (mut t, s) = tools(true);
+    assert!(run_async(&mut t, "screenshot", "{}").await.ok);
+    *s.peek_delays.lock().unwrap() = [Duration::ZERO, Duration::from_secs(5)].into();
+    let supervisor = t.supervisor();
+    let began = VerificationTime::now();
+    let (result, ()) = tokio::join!(
+        run_async(&mut t, "click", r#"{"at":{"x":100,"y":60}}"#),
+        async move {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            supervisor.stop();
+        }
+    );
+    // The supervisor's 5 ms polling can see Stop on this tick or the next.
+    assert!(
+        began.elapsed() <= Duration::from_millis(205),
+        "{}",
+        result.text
+    );
+    assert!(!result.ok && result.text == INTERRUPTED, "{}", result.text);
+    assert_eq!(events(&s).len(), 2, "the click was not repeated");
+}
 
-    const CLICK: &str = r#"{"at":{"x":100,"y":60}}"#;
-
-    async fn click_fixture() -> (Tools<Fake>, Shared) {
+#[tokio::test(start_paused = true)]
+async fn a_stalled_or_silent_screen_still_ends_the_settle() {
+    // A change at 100 ms then nothing painted again; a change at 400 ms then a stalled sample.
+    for (at, took) in [(100, Duration::from_millis(120) + STALL), (400, SETTLE_MAX)] {
         let (mut t, s) = tools(true);
         assert!(run_async(&mut t, "screenshot", "{}").await.ok);
-        (t, s)
-    }
-
-    fn one_click(s: &Shared) {
-        assert_eq!(
-            events(s),
-            [
-                InputEvent::Move { x: 150., y: 80. },
-                InputEvent::Click(Button::Left)
-            ],
-            "verification must not re-dispatch the click or move the pointer"
-        );
-    }
-
-    fn timed_out(result: &ToolResult) {
-        assert!(result.ok, "{}", result.text);
-        assert!(result.text.starts_with("unverified: "), "{}", result.text);
-        assert!(
-            result.text.contains("verification timed out"),
-            "{}",
-            result.text
-        );
-        assert!(
-            result
-                .text
-                .contains("Check the current state before repeating it."),
-            "{}",
-            result.text
-        );
-        assert!(
-            result.image.is_none(),
-            "local verification is not a new model frame"
-        );
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn initial_frame_at_or_after_the_deadline_is_not_evidence() {
-        for lag_ms in [795, 800, 805] {
-            let (mut t, s) = click_fixture().await;
-            let shown = t.last.as_ref().unwrap().image.clone();
-            // The first peek is the unchanged baseline. The second would see the click's
-            // redraw, but a result ready exactly at the 800 ms deadline must not be accepted.
-            *s.peek_delays.lock().unwrap() = [Duration::ZERO, Duration::from_millis(lag_ms)].into();
-
-            let began = Instant::now();
-            let result = run_async(&mut t, "click", CLICK).await;
-            let elapsed = began.elapsed();
-            if lag_ms < 800 {
-                assert!(result.ok && result.text == "clicked", "{}", result.text);
-                assert!(elapsed > Duration::from_millis(800), "{elapsed:?}");
-            } else {
-                assert_eq!(elapsed, Duration::from_millis(800), "{result:#?}");
-                timed_out(&result);
-            }
-            assert!(
-                t.last.as_ref().unwrap().image == shown,
-                "the shown frame must not be replaced"
-            );
-            one_click(&s);
-        }
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn a_stalled_poll_preserves_an_earlier_unchanged_sample() {
-        let (mut t, s) = click_fixture().await;
-        *s.inert.lock().unwrap() = true;
-        *s.peek_delays.lock().unwrap() =
-            [Duration::ZERO, Duration::ZERO, Duration::from_secs(2)].into();
-        let r = run_async(&mut t, "click", CLICK).await;
-        assert!(!r.ok && r.text.contains("no visible change"), "{}", r.text);
-        one_click(&s);
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn a_redraw_does_not_turn_into_failure_when_the_next_sample_stalls() {
-        let (mut t, s) = click_fixture().await;
-        // The change arrives at 700 ms. The next sample stalls.
         *s.peek_delays.lock().unwrap() = [
             Duration::ZERO,
-            Duration::from_millis(700),
+            Duration::from_millis(at),
             Duration::from_secs(5),
         ]
         .into();
-
-        let began = Instant::now();
-        let result = run_async(&mut t, "click", CLICK).await;
-        assert_eq!(began.elapsed(), SETTLE_MAX, "{result:#?}");
-        assert!(result.ok && result.text.contains("redraw observed"));
-        assert!(t.input_focus().is_err());
-        one_click(&s);
+        let began = VerificationTime::now();
+        let result = run_async(&mut t, "click", r#"{"at":{"x":100,"y":60}}"#).await;
+        assert_eq!(began.elapsed(), took, "{result:#?}");
+        assert!(result.ok && result.text == "clicked", "{}", result.text);
     }
-
-    #[tokio::test(start_paused = true)]
-    async fn an_unavailable_frame_is_not_an_observation_of_no_change() {
-        let (mut t, s) = click_fixture().await;
-        *s.peek_delays.lock().unwrap() = [Duration::ZERO, Duration::from_millis(100)].into();
-        let (result, ()) = tokio::join!(run_async(&mut t, "click", CLICK), async {
-            s.dispatched.notified().await;
-            tokio::time::sleep(Duration::from_millis(50)).await;
-            *s.quiet.lock().unwrap() = true;
-        });
-        assert!(
-            result.ok && result.text.contains("not verified"),
-            "{}",
-            result.text
-        );
-        assert!(
-            !result.text.contains("no visible change"),
-            "{}",
-            result.text
-        );
-        assert!(result.image.is_none());
-        one_click(&s);
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn a_stop_interrupts_an_in_flight_verification_sample() {
-        let (mut t, s) = click_fixture().await;
-        *s.peek_delays.lock().unwrap() = [Duration::ZERO, Duration::from_secs(5)].into();
-        let supervisor = t.supervisor();
-        let began = Instant::now();
-        let (result, ()) = tokio::join!(run_async(&mut t, "click", CLICK), async move {
-            tokio::time::sleep(Duration::from_millis(200)).await;
-            supervisor.stop();
-        });
-        // The supervisor's 5 ms polling can see Stop on this tick or the next.
-        let elapsed = began.elapsed();
-        assert!(
-            (Duration::from_millis(200)..=Duration::from_millis(205)).contains(&elapsed),
-            "{elapsed:?}: {}",
-            result.text
-        );
-        assert!(
-            !result.ok && result.text.contains("verification interrupted"),
-            "{}",
-            result.text
-        );
-        assert!(result.image.is_none());
-        one_click(&s);
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn typing_readback_and_visual_fallback_share_the_initial_deadline() {
-        let (mut t, s) = tools(true);
-        // There is no accessibility value. Readback takes 700 ms before finding this
-        // out, and then the visual fallback would finish at 900 ms if allowed to run.
-        *s.field_delays.lock().unwrap() = [Duration::ZERO, Duration::from_millis(700)].into();
-        *s.peek_delays.lock().unwrap() = [Duration::ZERO, Duration::from_millis(200)].into();
-
-        let began = Instant::now();
-        let result = run_async(&mut t, "type_text", r#"{"text":"hello"}"#).await;
-        assert_eq!(began.elapsed(), Duration::from_millis(800), "{result:#?}");
-        timed_out(&result);
-        assert_eq!(
-            events(&s),
-            [InputEvent::Text(Text {
-                text: "hello".into(),
-                sensitive: false
-            })]
-        );
-    }
-    #[tokio::test(start_paused = true)]
-    async fn a_stalled_field_resample_does_not_erase_a_known_mismatch() {
-        let (mut t, s) = tools(true);
-        *s.field.lock().unwrap() = Some(String::new());
-        *s.lose.lock().unwrap() = vec![1];
-        *s.field_delays.lock().unwrap() =
-            [Duration::ZERO, Duration::ZERO, Duration::from_secs(5)].into();
-
-        let began = Instant::now();
-        let result = run_async(&mut t, "type_text", r#"{"text":"hello"}"#).await;
-        assert_eq!(began.elapsed(), Duration::from_millis(800), "{result:#?}");
-        assert!(
-            !result.ok
-                && result.text.contains("did not arrive intact")
-                && !result.text.contains("hllo"),
-            "{}",
-            result.text
-        );
-        assert!(result.image.is_none());
-        assert_eq!(
-            events(&s),
-            [InputEvent::Text(Text {
-                text: "hello".into(),
-                sensitive: false
-            })]
-        );
-    }
-}
-
-#[test]
-fn typing_is_read_back_and_dropped_characters_are_never_success() {
-    let (mut t, s) = tools(true);
-    *s.field.lock().unwrap() = Some(String::new());
-    *s.lose.lock().unwrap() = vec![1, 3];
-    let r = run(&mut t, "type_text", r#"{"text":"hello world"}"#);
-    assert!(!r.ok, "{}", r.text);
-    assert!(
-        r.text.contains("did not arrive intact") && !r.text.contains("hlo world"),
-        "{}",
-        r.text
-    );
-    assert!(r.text.contains("11 characters"), "{}", r.text);
-    // The same text arriving whole is success, and an unchanged field counts as lost text.
-    *s.lose.lock().unwrap() = vec![];
-    *s.field.lock().unwrap() = Some("a".into());
-    let r = run(&mut t, "type_text", r#"{"text":"hello world"}"#);
-    assert!(
-        r.ok && r
-            .text
-            .contains("same field shows exactly the expected edit"),
-        "{}",
-        r.text
-    );
-    *s.lose.lock().unwrap() = (0..11).collect();
-    assert!(!run(&mut t, "type_text", r#"{"text":"hello world"}"#).ok);
 }
 
 #[tokio::test(start_paused = true)]
-async fn typing_does_not_certify_old_matching_text_and_an_unrelated_edit() {
+async fn a_field_that_reads_differently_after_typing_is_not_a_failure() {
     let (mut t, s) = tools(true);
-    *s.field.lock().unwrap() = Some("Old Café".into());
-    *s.lose.lock().unwrap() = (0..4).collect();
-    *s.unrelated_edit.lock().unwrap() = Some(" (unrelated)".into());
-    let result = run_async(&mut t, "type_text", r#"{"text":"Café"}"#).await;
-    assert!(
-        !result.ok && result.text.contains("did not arrive intact"),
-        "{}",
-        result.text
-    );
-    assert!(!result.text.contains("Café") && !result.text.contains("unrelated"));
-    assert_eq!(
-        s.field.lock().unwrap().as_deref(),
-        Some("Old Café (unrelated)")
-    );
+    // An app that shows other characters than were typed, as a calculator shows × for *.
+    *s.field.lock().unwrap() = Some(String::new());
+    *s.lose.lock().unwrap() = vec![5];
+    let r = run_async(&mut t, "type_text", r#"{"text":"48271*90317"}"#).await;
+    assert!(r.ok && r.text == "text input sent", "{}", r.text);
     assert_eq!(events(&s).len(), 1);
-}
-
-#[tokio::test(start_paused = true)]
-async fn typing_verifies_an_exact_unicode_insert_and_replacement_in_the_same_field() {
-    for (initial, range, typed, expected) in [
-        ("αΩ", 2..2, "🦊", "α🦊Ω"),
-        ("α🦊Ω", 2..6, "e\u{301}", "αe\u{301}Ω"),
-    ] {
-        let (mut t, s) = tools(true);
-        *s.field.lock().unwrap() = Some(initial.into());
-        *s.field_selection.lock().unwrap() = Some(range);
-        *s.inert.lock().unwrap() = true; // No redraw; the independent field oracle still changed.
-        let input = serde_json::json!({ "text": typed }).to_string();
-        let result = run_async(&mut t, "type_text", &input).await;
-        assert!(
-            result.ok
-                && result
-                    .text
-                    .contains("same field shows exactly the expected edit"),
-            "{}",
-            result.text
-        );
-        assert_eq!(s.field.lock().unwrap().as_deref(), Some(expected));
-        assert!(s.ocr_calls.lock().unwrap().is_empty());
-        assert_eq!(events(&s).len(), 1);
-    }
-}
-
-#[tokio::test(start_paused = true)]
-async fn secrets_and_unreadable_fields_are_not_read_back() {
-    let (mut t, s) = tools(true);
-    *s.field.lock().unwrap() = Some(String::new());
-    *s.lose.lock().unwrap() = vec![0];
-    let r = run_async(
-        &mut t,
-        "type_text",
-        r#"{"text":"hunter2","sensitive":true}"#,
-    )
-    .await;
-    assert!(r.ok && r.text.contains("not readable"), "{}", r.text);
-    let r = run_async(&mut t, "type_text", r#"{"text":"a\nb"}"#).await;
-    assert!(r.ok && r.text.contains("not readable"), "{}", r.text);
-    // No accessible value: the frame is the only evidence.
-    *s.field.lock().unwrap() = None;
-    assert!(run_async(&mut t, "type_text", r#"{"text":"hi"}"#).await.ok);
-    *s.inert.lock().unwrap() = true;
-    *s.fixture.lock().unwrap() = Some(Image {
-        width: 1,
-        height: 1,
-        bgr: vec![7; 3],
-    });
-    let r = run_async(&mut t, "type_text", r#"{"text":"hi"}"#).await;
-    assert!(!r.ok && r.text.contains("no visible change"), "{}", r.text);
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_click_that_paints_late_is_settled_by_the_view_sent_with_it() {
-    let (mut t, s) = tools(true);
-    t.frame().await.unwrap();
-    *s.inert.lock().unwrap() = true;
-    let mut result = run_async(&mut t, "click", r#"{"at":{"x":100,"y":60}}"#).await;
-    assert!(!result.ok && result.text.starts_with("no visible change"));
-    *s.tint.lock().unwrap() = 120;
-    t.show_screen(&mut result).await;
-    assert!(result.ok, "{}", result.text);
-    assert!(t.unverified().is_none());
-    // A group keeps its own report of what ran.
-    let steps: Vec<serde_json::Map<String, serde_json::Value>> =
-        serde_json::from_str(r#"[{"tool":"click","at":{"x":100,"y":60}}]"#).unwrap();
-    let mut result = t.group("1", &steps).await;
-    *s.tint.lock().unwrap() = 200;
-    t.show_screen(&mut result).await;
-    assert!(
-        result.text.starts_with("Ran 1 of 1 steps."),
-        "{}",
-        result.text
-    );
 }
 
 fn button(name: &str, x: i32) -> Element {
@@ -757,13 +494,36 @@ fn click_and_type_by_element_hit_its_centre() {
     assert!(events(&s).is_empty());
 }
 
+/// While a dialog opens nothing has focus, and what is read then belongs to no window.
+#[tokio::test(start_paused = true)]
+async fn a_look_waits_for_the_window_that_is_opening() {
+    let (mut t, s) = tools(true);
+    offer(&s, vec![button("Cancel", 100)]);
+    *s.context.lock().unwrap() = highdive_core::action::Context::default();
+    let opening = s.context.clone();
+    let opens = async {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        *opening.lock().unwrap() = highdive_core::action::Context::focused(1);
+    };
+    let look = parse("screenshot", "{}").unwrap();
+    let (looked, ()) = tokio::join!(t.run("1", look), opens);
+    assert!(looked.ok, "{}", looked.text);
+    let click = parse("click", r#"{"element":"1"}"#).unwrap();
+    let r = t.run("2", click).await;
+    assert!(r.ok, "{}", r.text);
+}
+
 #[test]
-fn ids_are_stale_after_the_window_changes_until_listed_again() {
+fn an_id_follows_its_element_until_that_is_gone() {
     let (mut t, s) = tools(true);
     offer(&s, vec![button("Save", 100)]);
     run(&mut t, "elements", "");
-    // Rotation, hotplug or a moved window: same name, new rectangle.
-    offer(&s, vec![button("Save", 300)]);
+    // Something else appeared and it moved: the click lands where it is now.
+    offer(&s, vec![button("New", 100), button("Save", 300)]);
+    assert!(run(&mut t, "click", r#"{"element":"1"}"#).ok);
+    assert_eq!(events(&s)[0], InputEvent::Move { x: 320., y: 70. });
+    s.events.lock().unwrap().clear();
+    offer(&s, vec![button("Send", 300)]);
     let r = run(&mut t, "click", r#"{"element":"1"}"#);
     assert!(!r.ok && r.text.contains("changed"), "{}", r.text);
     let r = run(&mut t, "type_text", r#"{"element":"1","text":"x"}"#);
@@ -889,22 +649,14 @@ fn typing_into_a_password_or_card_field_is_handed_back() {
             "{name}: nothing was typed"
         );
     }
-    // An ordinary field takes text without a prompt, and the text is read back from the field.
+    // An ordinary field takes text without a prompt.
     let (mut t, s) = tools(false);
     offer(&s, vec![named("textbox", "Search", 100)]);
     *s.field.lock().unwrap() = Some(String::new());
     run(&mut t, "elements", "");
     let r = run(&mut t, "type_text", r#"{"element":"1","text":"cats"}"#);
-    assert!(
-        r.ok && r
-            .text
-            .contains("same field shows exactly the expected edit"),
-        "{}",
-        r.text
-    );
+    assert!(r.ok && r.text == "text input sent", "{}", r.text);
     assert_eq!(*s.approvals.lock().unwrap(), 0);
-    *s.lose.lock().unwrap() = vec![0];
-    assert!(!run(&mut t, "type_text", r#"{"element":"1","text":"dogs"}"#).ok);
 }
 
 fn opened(s: &Shared) -> Vec<Open> {
@@ -1128,7 +880,7 @@ fn empty_and_populated_window_inventories_do_not_claim_an_app_is_unavailable() {
         *s.windows.lock().unwrap() = windows;
         let listing = run(&mut t, "list_windows", "{}");
         assert!(
-            listing.ok && listing.text.contains("open_app"),
+            listing.ok && listing.text.contains("do open"),
             "{}",
             listing.text
         );
@@ -1400,24 +1152,6 @@ fn a_static_screen_that_sends_no_frame_is_no_change_not_an_error() {
 }
 
 #[test]
-fn a_wait_watches_only_its_region() {
-    let (mut t, s) = tools(true);
-    run(&mut t, "screenshot", "{}");
-    *s.tint.lock().unwrap() = 99;
-    // The right part of the window changed; the left region did not.
-    let left = r#"{"region":{"x":0,"y":0,"w":300,"h":300},"timeout_ms":250}"#;
-    assert!(run(&mut t, "wait_for_change", left).image.is_none());
-    let (mut t, s) = tools(true);
-    run(&mut t, "screenshot", "{}");
-    *s.tint.lock().unwrap() = 99;
-    let right = r#"{"region":{"x":700,"y":0,"w":300,"h":300},"timeout_ms":250}"#;
-    assert!(run(&mut t, "wait_for_change", right).image.is_some());
-    let outside = r#"{"region":{"x":5000,"y":0,"w":10,"h":10},"timeout_ms":250}"#;
-    assert!(!run(&mut t, "wait_for_change", outside).ok);
-    assert!(!parse("wait_for_change", r#"{"timeout_ms":0}"#).is_ok());
-}
-
-#[test]
 fn a_tiny_flicker_is_not_a_change() {
     let (a, mut b) = (
         Image {
@@ -1640,10 +1374,10 @@ fn an_element_click_goes_through_accessibility_without_touching_the_pointer() {
     );
     assert_eq!(*s.approvals.lock().unwrap(), 0);
 
-    // The same post-action verification: a click that changes nothing is reported as such.
+    // A click that changes nothing is still a click that was sent.
     *s.inert.lock().unwrap() = true;
     let r = run(&mut t, "click", r#"{"element":"1"}"#);
-    assert!(!r.ok && r.text.contains("no visible change"), "{}", r.text);
+    assert!(r.ok && r.text == "clicked", "{}", r.text);
 }
 
 #[test]
@@ -1693,6 +1427,11 @@ fn an_accessibility_click_asks_hands_back_and_checks_focus_like_any_other_input(
         r.text
     );
     assert!(events(&s).is_empty());
+    // One that offers a press and then turns it down did nothing: the pointer clicks it.
+    *s.operate_error.lock().unwrap() = Some(UNSUPPORTED.into());
+    assert!(run(&mut t, "click", r#"{"element":"1"}"#).ok);
+    assert!(operated(&s).is_empty());
+    assert_eq!(events(&s)[1], InputEvent::Click(Button::Left));
     // A map that moved on makes the id itself stale before anything is sent.
     offer(&s, vec![reachable("button", "Other", 300)]);
     let r = run(&mut t, "click", r#"{"element":"1"}"#);
@@ -1734,26 +1473,24 @@ fn only_a_plain_left_click_on_an_element_that_can_be_pressed_skips_the_pointer()
             InputEvent::Click(Button::Right),
             InputEvent::DoubleClick(Button::Left),
             InputEvent::Scroll { dx: 0, dy: 3 },
-            InputEvent::Drag { x: 125., y: 75. },
+            InputEvent::Drag {
+                x: 125.,
+                y: 75.,
+                button: Button::Left
+            },
         ]
     );
 }
 
 #[test]
-fn text_is_set_through_accessibility_and_read_back_from_the_same_field() {
+fn text_goes_through_accessibility_into_the_proven_field() {
     let (mut t, s) = tools(false);
     operable(&s, false, true);
     offer(&s, vec![reachable("textbox", "Search", 100)]);
     *s.field.lock().unwrap() = Some("cat".into());
     run(&mut t, "elements", "");
     let r = run(&mut t, "type_text", r#"{"element":"1","text":"s"}"#);
-    assert!(
-        r.ok && r
-            .text
-            .contains("same field shows exactly the expected edit"),
-        "{}",
-        r.text
-    );
+    assert!(r.ok && r.text == "text input sent", "{}", r.text);
     assert_eq!(*s.field.lock().unwrap(), Some("cats".into()));
     assert_eq!(
         operated(&s),
@@ -1768,10 +1505,6 @@ fn text_is_set_through_accessibility_and_read_back_from_the_same_field() {
     );
     assert!(events(&s).is_empty(), "no pointer event of any kind");
     assert_eq!(*s.approvals.lock().unwrap(), 0);
-
-    // A lost character is caught by the same read-back.
-    *s.lose.lock().unwrap() = vec![0];
-    assert!(!run(&mut t, "type_text", r#"{"element":"1","text":"dogs"}"#).ok);
 
     // A field whose focus cannot be proven is not trusted with the text: the pointer and keys do it.
     let (mut t, s) = tools(false);
@@ -1800,7 +1533,7 @@ fn text_is_set_through_accessibility_and_read_back_from_the_same_field() {
             .any(|e| matches!(e, InputEvent::Text(_)))
     );
 
-    // Secrets are typed the usual way: never read back, never handed to a second channel.
+    // Secrets are typed the usual way: never read, never handed to a second channel.
     let (mut t, s) = tools(true);
     operable(&s, false, true);
     offer(&s, vec![reachable("textbox", "Notes", 100)]);
@@ -1917,7 +1650,7 @@ fn annotate_refuses_a_stale_id_an_outside_point_and_a_stopped_task() {
         r.text
     );
     run(&mut t, "elements", "");
-    offer(&s, vec![button("Save", 300)]);
+    offer(&s, vec![button("Other", 300)]);
     let r = run(&mut t, "annotate", r#"{"shape":"circle","element":"1"}"#);
     assert!(!r.ok && r.text.contains("changed"), "stale: {}", r.text);
     run(&mut t, "elements", "");
@@ -2019,7 +1752,7 @@ fn teach_me_still_allows_the_subtitle_style() {
 }
 
 #[test]
-fn ocr_reads_only_missing_values_and_checks_typing() {
+fn ocr_reads_only_missing_values() {
     let (mut t, s) = tools(true);
     let region = r#"{"region":{"x":90,"y":50,"w":20,"h":20}}"#;
     run(&mut t, "screenshot", "{}");
@@ -2027,45 +1760,18 @@ fn ocr_reads_only_missing_values_and_checks_typing() {
     assert!(run(&mut t, "read_text", region).text.contains("visible"));
     assert!(s.ocr_calls.lock().unwrap().is_empty());
     *s.under.lock().unwrap() = Some(String::new());
-    s.readings
-        .lock()
-        .unwrap()
-        .extend(["Café".into(), "before".into(), "hello world".into()]);
+    s.readings.lock().unwrap().extend(["Café".into()]);
     assert!(run(&mut t, "read_text", region).text.contains("Café"));
-    let typed = run(&mut t, "type_text", r#"{"text":"hello world"}"#);
-    assert!(
-        typed.ok && typed.text.contains("field result not verified"),
-        "{}",
-        typed.text
-    );
-    run(&mut t, "type_text", r#"{"text":"hidden","sensitive":true}"#);
+    // Typing reads nothing back.
+    assert!(run(&mut t, "type_text", r#"{"text":"hello world"}"#).ok);
     assert_eq!(
         *s.ocr_calls.lock().unwrap(),
-        [
-            Area::Pixels(Region {
-                x: 90.,
-                y: 50.,
-                w: 20.,
-                h: 20.
-            }),
-            Area::Focused,
-            Area::Focused
-        ]
-    );
-}
-
-#[test]
-fn an_ocr_mismatch_is_not_erased_by_a_later_unreadable_frame() {
-    let (mut t, s) = tools(true);
-    s.readings
-        .lock()
-        .unwrap()
-        .extend(["before".into(), "hllo".into()]);
-    let typed = run(&mut t, "type_text", r#"{"text":"hello"}"#);
-    assert!(
-        !typed.ok && typed.text.contains("could not verify") && !typed.text.contains("hllo"),
-        "{}",
-        typed.text
+        [Area::Pixels(Region {
+            x: 90.,
+            y: 50.,
+            w: 20.,
+            h: 20.
+        }),]
     );
 }
 
@@ -2235,7 +1941,7 @@ fn open_trace_distinguishes_unresolved_target_from_unconfirmed_focus() {
 
     s.context.lock().unwrap().window = None;
     let r = run(&mut t, "open_app", r#"{"name":"calculator"}"#);
-    assert!(r.ok && r.text.contains("target focus unconfirmed"));
+    assert!(r.ok && r.text.contains("has not taken focus"));
     assert_eq!(opened(&s).len(), 1);
     assert_eq!(
         rx.try_iter().collect::<Vec<_>>(),
@@ -2252,24 +1958,18 @@ fn open_trace_distinguishes_unresolved_target_from_unconfirmed_focus() {
         .build()
         .unwrap()
         .block_on(t.show_screen(&mut result));
-    assert!(result.ok && result.image.is_none());
+    assert!(result.ok && result.image.is_some(), "{}", result.text);
     assert_eq!(
         rx.try_iter().collect::<Vec<_>>(),
-        [Phase::Capture, Phase::CaptureFocusBlocked]
+        [Phase::Capture, Phase::CaptureOk]
     );
-    // An unconfirmed focus never refuses a finished task: done stands with a note.
+    // An unconfirmed focus never refuses a finished task: done stands as the model said it.
     assert!(run(&mut t, "done", r#"{"summary":"private","success":true}"#).ok);
     let Some(End::Done { summary, success }) = t.take_end() else {
         panic!("done must end the task");
     };
-    assert!(
-        success && summary.starts_with("private (unverified: "),
-        "{summary}"
-    );
-    assert_eq!(
-        rx.try_iter().collect::<Vec<_>>(),
-        [Phase::SuccessUnverified]
-    );
+    assert!(success && summary == "private", "{summary}");
+    assert_eq!(rx.try_iter().count(), 0);
 }
 
 #[test]
@@ -2296,12 +1996,8 @@ fn launch_does_not_claim_focus_when_it_cannot_be_verified() {
     s.context.lock().unwrap().window = None;
     *s.appears.lock().unwrap() = Some(win(2, "Firefox", ""));
     let r = run(&mut t, "open_url", r#"{"url":"https://example.com"}"#);
-    assert!(
-        r.ok && r.text.contains("target focus unconfirmed"),
-        "{}",
-        r.text
-    );
-    assert!(!run(&mut t, "screenshot", "{}").ok);
+    assert!(r.ok && r.text.contains("has not taken focus"), "{}", r.text);
+    assert!(run(&mut t, "screenshot", "{}").ok);
     assert!(run(&mut t, "done", r#"{"summary":"opened","success":true}"#).ok);
     let Some(End::Done {
         summary,
@@ -2310,10 +2006,7 @@ fn launch_does_not_claim_focus_when_it_cannot_be_verified() {
     else {
         panic!("done must be accepted");
     };
-    assert!(
-        summary.contains("(unverified: the target window's focus was not confirmed)"),
-        "{summary}"
-    );
+    assert_eq!(summary, "opened");
     assert_eq!(opened(&s).len(), 1);
 }
 
@@ -2608,15 +2301,15 @@ mod covered {
     }
 
     #[test]
-    fn a_quiet_region_wait_does_not_rebind_points_to_another_window() {
+    fn a_quiet_wait_does_not_rebind_points_to_another_window() {
         let (desktop, events) = Covered::new();
         let screen = desktop.screen.clone();
         let mut t = Tools::new(desktop, |_| std::future::ready(true));
         assert!(run_on(&mut t, "screenshot", "{}").ok);
 
-        // A different app can be focused with the same pixels in the watched region.
+        // A different app can be focused with the same pixels.
         t.desktop.focused = 2;
-        let args = r#"{"region":{"x":10,"y":10,"w":20,"h":20},"timeout_ms":100}"#;
+        let args = r#"{"timeout_ms":100}"#;
         let quiet = run_on(&mut t, "wait_for_change", args);
         assert!(quiet.ok && quiet.image.is_none(), "{}", quiet.text);
         let old_point = r#"{"at":{"x":100,"y":60}}"#;
@@ -2718,78 +2411,76 @@ mod covered {
     }
 }
 
-/// Our own input in window 1 made window 2 appear and take focus.
-async fn opens_a_window() -> (Tools<Fake>, Shared) {
-    let (mut t, s) = tools(true);
-    t.handoff = Some(FocusHandoff::Confirmed(1));
-    assert!(run_async(&mut t, "screenshot", "{}").await.ok);
-    *s.focus_after_key.lock().unwrap() = Some(2);
-    assert!(
-        run_async(&mut t, "press_keys", r#"{"keys":["ctrl","s"]}"#)
-            .await
-            .ok
-    );
-    (t, s)
+fn steps(json: &str) -> Vec<serde_json::Map<String, serde_json::Value>> {
+    serde_json::from_str(json).unwrap()
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_window_opened_by_our_input_needs_a_fresh_frame_and_so_does_the_one_we_return_to() {
-    let (mut t, s) = opens_a_window().await;
-    let text = r#"{"text":"new.txt"}"#;
-    assert!(!run_async(&mut t, "type_text", text).await.ok);
-    assert!(events(&s).len() == 1);
-    assert!(run_async(&mut t, "screenshot", "{}").await.ok);
-    assert_eq!(t.expected_focus(), Ok(Some(2)));
-    assert!(run_async(&mut t, "type_text", text).await.ok);
-    *s.focus_after_key.lock().unwrap() = Some(1);
-    assert!(
-        run_async(&mut t, "press_keys", r#"{"keys":["enter"]}"#)
-            .await
-            .ok
-    );
-    events(&s);
-    assert!(!run_async(&mut t, "type_text", text).await.ok);
-    assert!(events(&s).is_empty());
-    assert!(run_async(&mut t, "screenshot", "{}").await.ok);
-    assert_eq!(t.expected_focus(), Ok(Some(1)));
-    assert!(run_async(&mut t, "type_text", text).await.ok);
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_window_that_takes_focus_without_our_input_is_never_adopted() {
+async fn focus_stolen_between_the_view_and_the_input_refuses_it_and_shows_the_new_window() {
     let (mut t, s) = tools(true);
-    t.handoff = Some(FocusHandoff::Confirmed(1));
     assert!(run_async(&mut t, "screenshot", "{}").await.ok);
     *s.context.lock().unwrap() = Context::focused(2);
-    let text = r#"{"text":"private"}"#;
-    assert!(!run_async(&mut t, "type_text", text).await.ok);
-    assert!(!run_async(&mut t, "screenshot", "{}").await.ok);
+    let mut r = run_async(&mut t, "type_text", r#"{"text":"private"}"#).await;
+    assert!(!r.ok && r.text == UNKNOWN_FOCUS, "{}", r.text);
     assert!(events(&s).is_empty());
-    assert!(t.expected_focus().is_err());
-    // Input long ago does not make a later focus change its result.
+    // The reply carries the new window, which is the target from then on.
+    t.show_screen(&mut r).await;
+    assert!(r.image.is_some(), "{}", r.text);
+    assert!(run_async(&mut t, "type_text", r#"{"text":"ok"}"#).await.ok);
+    assert_eq!(events(&s).len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_dialog_opened_in_the_middle_of_a_batch_takes_the_typing() {
     let (mut t, s) = tools(true);
-    t.handoff = Some(FocusHandoff::Confirmed(1));
+    t.frame().await.unwrap();
+    *s.focus_after_key.lock().unwrap() = Some(2);
+    let r = t
+        .group(
+            "1",
+            &steps(r#"[{"op":"key","keys":"ctrl+s"},{"op":"type","text":"new.txt"}]"#),
+        )
+        .await;
+    assert!(r.ok, "{}", r.text);
+    assert_eq!(events(&s).len(), 2);
+    assert_eq!(t.shown_window(), Some(2));
+}
+
+#[tokio::test(start_paused = true)]
+async fn looking_after_an_unexpected_focus_change_shows_the_new_window() {
+    let (mut t, s) = tools(true);
     assert!(run_async(&mut t, "screenshot", "{}").await.ok);
+    // Long after any input of ours, and not by it.
     assert!(run_async(&mut t, "type_text", r#"{"text":"a"}"#).await.ok);
     tokio::time::sleep(Duration::from_secs(10)).await;
-    *s.context.lock().unwrap() = Context::focused(2);
-    assert!(!run_async(&mut t, "screenshot", "{}").await.ok);
-    assert!(t.expected_focus().is_err());
+    *s.context.lock().unwrap() = Context::focused(3);
+    let r = run_async(&mut t, "screenshot", "{}").await;
+    assert!(r.ok, "{}", r.text);
+    assert_eq!(t.shown_window(), Some(3));
 }
 
 #[tokio::test(start_paused = true)]
-async fn focus_moving_to_an_unrelated_window_after_adoption_blocks_input() {
-    let (mut t, s) = opens_a_window().await;
-    assert!(run_async(&mut t, "screenshot", "{}").await.ok);
-    // Neither the new window nor the one behind it: no frame, no input.
-    *s.context.lock().unwrap() = Context::focused(3);
+async fn nothing_queued_follows_a_launch_that_never_took_focus() {
+    let (mut t, s) = tools(true);
+    t.frame().await.unwrap();
+    *s.appears.lock().unwrap() = Some(win(2, "org.gnome.Calculator", "private"));
+    *s.activation_does_not_focus.lock().unwrap() = true;
+    let batch = steps(r#"[{"op":"open","target":"calculator"},{"op":"type","text":"1+1"}]"#);
+    let r = t.group("1", &batch).await;
     assert!(
-        !run_async(&mut t, "press_keys", r#"{"keys":["enter"]}"#)
-            .await
-            .ok
+        !r.ok && r.text.contains("has not taken focus"),
+        "{}",
+        r.text
     );
-    assert_eq!(events(&s).len(), 1);
-    assert!(t.expected_focus().is_err());
+    assert!(events(&s).is_empty());
+    // Asked again at once, it is not launched twice.
+    let again = run_async(&mut t, "open_app", r#"{"name":"calculator"}"#).await;
+    assert!(
+        again.ok && again.text.starts_with("Already launched"),
+        "{}",
+        again.text
+    );
+    assert_eq!(opened(&s).len(), 1);
 }
 
 #[test]
@@ -2865,51 +2556,8 @@ fn find_app_checks_exact_entries_without_launch_or_disclosing_other_apps() {
     assert!(opened(&s).is_empty() && events(&s).is_empty());
 }
 
-#[tokio::test(start_paused = true)]
-async fn only_matching_readback_settles_a_delayed_edit() {
-    for delayed in [false, true] {
-        let (mut t, s) = tools(true);
-        *s.field.lock().unwrap() = Some("old".into());
-        *s.lose.lock().unwrap() = vec![0];
-        assert!(!run_async(&mut t, "type_text", r#"{"text":"x"}"#).await.ok);
-        assert!(
-            run_async(&mut t, "volume", r#"{"action":"set","level":30}"#)
-                .await
-                .ok
-        );
-        if delayed {
-            *s.field.lock().unwrap() = Some("oldx".into());
-        }
-        let done = run_async(&mut t, "done", r#"{"summary":"edited","success":true}"#).await;
-        // An unconfirmed edit never refuses done; only a matching read-back clears the note.
-        assert!(done.ok);
-        let Some(End::Done {
-            summary,
-            success: true,
-        }) = t.take_end()
-        else {
-            panic!("done must be accepted");
-        };
-        assert_eq!(summary.contains("unverified"), !delayed, "{summary}");
-        assert_eq!(events(&s).len(), 1);
-    }
-}
-
 #[test]
-fn unrelated_control_cannot_settle_a_failed_click_but_done_stands() {
-    let (mut t, _) = tools(true);
-    assert!(!run(&mut t, "click", r#"{"at":{"x":99999,"y":500}}"#).ok);
-    assert!(run(&mut t, "volume", r#"{"action":"set","level":30}"#).ok);
-    assert!(t.unverified().is_some());
-    assert!(run(&mut t, "done", r#"{"summary":"clicked","success":true}"#).ok);
-    assert!(matches!(
-        t.take_end(),
-        Some(End::Done { summary, success: true }) if summary.contains("(unverified: 1 action(s)")
-    ));
-}
-
-#[test]
-fn a_failed_read_back_never_refuses_done() {
+fn a_failed_read_never_taints_done() {
     let (mut t, s) = tools(true);
     assert!(run(&mut t, "screenshot", "{}").ok);
     assert!(run(&mut t, "click", r#"{"at":{"x":100,"y":60}}"#).ok);
@@ -2920,7 +2568,6 @@ fn a_failed_read_back_never_refuses_done() {
         r#"{"ocr":true,"region":{"x":0,"y":0,"w":50,"h":20}}"#,
     );
     assert!(!read.ok, "{}", read.text);
-    assert!(t.unverified().is_none(), "a read is not an effect");
     assert!(
         run(
             &mut t,
@@ -2934,33 +2581,6 @@ fn a_failed_read_back_never_refuses_done() {
         Some(End::Done { summary, success: true }) if summary == "The answer is 42"
     ));
     assert_eq!(events(&s).len(), 2);
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_timed_out_check_leaves_the_action_standing_and_done_accepted() {
-    let (mut t, s) = tools(true);
-    assert!(run_async(&mut t, "screenshot", "{}").await.ok);
-    *s.peek_delays.lock().unwrap() = [Duration::ZERO, Duration::from_secs(2)].into();
-    let click = run_async(&mut t, "click", r#"{"at":{"x":100,"y":60}}"#).await;
-    assert!(
-        click.ok && click.text.starts_with("unverified: "),
-        "{}",
-        click.text
-    );
-    let done = run_async(&mut t, "done", r#"{"summary":"clicked","success":true}"#).await;
-    assert!(done.ok);
-    let Some(End::Done {
-        summary,
-        success: true,
-    }) = t.take_end()
-    else {
-        panic!("done must be accepted");
-    };
-    assert_eq!(
-        summary,
-        "clicked (unverified: 1 action(s) failed or were not confirmed)"
-    );
-    assert_eq!(events(&s).len(), 2, "no input was repeated");
 }
 
 #[test]
@@ -3030,35 +2650,6 @@ fn stop_during_a_blocked_lookup_discards_its_late_result() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn recovery_is_cancellable_and_cannot_follow_a_replacement_window() {
-    for stop in [false, true] {
-        let (mut tools, s) = tools(true);
-        *s.appears.lock().unwrap() = Some(win(2, "org.gnome.Calculator", "private title"));
-        *s.activation_does_not_focus.lock().unwrap() = true;
-        let mut r = run_async(&mut tools, "open_app", r#"{"name":"calculator"}"#).await;
-        assert!(r.ok);
-        *s.windows.lock().unwrap() = vec![win(3, "org.gnome.Calculator", "replacement")];
-        *s.context.lock().unwrap() = highdive_core::action::Context::focused(3);
-        if stop {
-            *s.windows_hang.lock().unwrap() = true;
-            let supervisor = tools.supervisor();
-            tokio::spawn(async move {
-                tokio::time::sleep(Duration::from_millis(10)).await;
-                supervisor.stop();
-            });
-        }
-        tokio::time::timeout(Duration::from_millis(100), tools.show_screen(&mut r))
-            .await
-            .unwrap();
-        assert!(r.image.is_none() && !r.text.contains("replacement") && !r.text.contains("wh-"));
-        assert!(tools.unverified().is_some());
-        assert_eq!(opened(&s).len(), 1);
-        assert_eq!(controls(&s).len(), 1);
-        assert!(events(&s).is_empty());
-    }
-}
-
-#[tokio::test(start_paused = true)]
 async fn settings_handoff_uses_the_desktop_entry_not_the_title() {
     for (app, count, reused, reason) in [
         ("org.gnome.Settings", 1, false, Phase::FocusConfirmed),
@@ -3081,7 +2672,8 @@ async fn settings_handoff_uses_the_desktop_entry_not_the_title() {
         assert!(result.ok);
         assert!(rx.try_iter().any(|phase| phase == reason), "{reason:?}");
         let verified = reason == Phase::FocusConfirmed;
-        assert_eq!(t.frame().await.is_ok(), verified);
+        // Looking never refuses: an unconfirmed launch shows whatever is focused.
+        assert!(t.frame().await.is_ok());
         assert_eq!(controls(&s).len(), usize::from(verified));
         assert_eq!(opened(&s).len(), 1);
         assert!(events(&s).is_empty());
@@ -3089,72 +2681,26 @@ async fn settings_handoff_uses_the_desktop_entry_not_the_title() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn recovery_wait_delivers_the_first_late_frame_and_never_steals_focus() {
-    for conflict in [false, true] {
-        let (mut t, s) = tools(true);
-        assert!(
-            run_async(&mut t, "open_app", r#"{"name":"Settings"}"#)
-                .await
-                .ok
-        );
-        let fixture = s.clone();
-        tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(150)).await;
-            *fixture.windows.lock().unwrap() = vec![win(2, "org.gnome.Settings", "private")];
-            *fixture.context.lock().unwrap() = Context::focused(if conflict { 3 } else { 2 });
-        });
-        let result = run_async(&mut t, "wait_for_change", r#"{"timeout_ms":500}"#).await;
-        assert_eq!(result.image.is_some(), !conflict, "{}", result.text);
-        let click = run_async(&mut t, "click", r#"{"at":{"x":100,"y":60}}"#).await;
-        assert_eq!(click.ok, !conflict, "{}", click.text);
-        assert_eq!(
-            s.click_windows.lock().unwrap().as_slice(),
-            if conflict { &[][..] } else { &[Some(2)][..] }
-        );
-        assert_eq!(opened(&s).len(), 1);
-        assert!(controls(&s).is_empty());
-    }
-}
-
-#[tokio::test(start_paused = true)]
-async fn recovery_wait_rejects_bad_frames_and_stop_during_inventory() {
-    for stop in [false, true] {
-        let (mut t, s) = tools(true);
-        assert!(
-            run_async(&mut t, "open_app", r#"{"name":"Settings"}"#)
-                .await
-                .ok
-        );
-        *s.windows.lock().unwrap() = vec![win(2, "org.gnome.Settings", "private")];
-        *s.context.lock().unwrap() = Context::focused(2);
-        if stop {
-            *s.windows_hang.lock().unwrap() = true;
-            let supervisor = t.supervisor();
-            tokio::spawn(async move {
-                tokio::time::sleep(Duration::from_millis(10)).await;
-                supervisor.stop();
-            });
-        } else {
-            *s.fixture.lock().unwrap() = Some(Image {
-                width: 3,
-                height: 2,
-                bgr: vec![0; 4],
-            });
-        }
-        let result = tokio::time::timeout(
-            Duration::from_millis(100),
-            run_async(&mut t, "wait_for_change", r#"{"timeout_ms":500}"#),
-        )
-        .await
-        .unwrap();
-        assert!(!result.ok && result.image.is_none());
-        assert!(
-            !run_async(&mut t, "press_keys", r#"{"keys":["enter"]}"#)
-                .await
-                .ok
-        );
-        assert!(events(&s).is_empty() && controls(&s).is_empty());
-    }
+async fn a_wait_after_a_launch_refuses_a_bad_frame_and_blocks_input() {
+    let (mut t, s) = tools(true);
+    assert!(
+        run_async(&mut t, "open_app", r#"{"name":"Settings"}"#)
+            .await
+            .ok
+    );
+    *s.fixture.lock().unwrap() = Some(Image {
+        width: 3,
+        height: 2,
+        bgr: vec![0; 4],
+    });
+    let result = run_async(&mut t, "wait_for_change", r#"{"timeout_ms":500}"#).await;
+    assert!(!result.ok && result.image.is_none(), "{}", result.text);
+    assert!(
+        !run_async(&mut t, "press_keys", r#"{"keys":["enter"]}"#)
+            .await
+            .ok
+    );
+    assert!(events(&s).is_empty() && controls(&s).is_empty());
 }
 
 #[tokio::test(start_paused = true)]
@@ -3208,68 +2754,6 @@ fn capability_search_uses_declared_metadata_without_launching() {
         assert!(r.image.is_none());
     }
     assert!(opened(&s).is_empty());
-}
-
-#[tokio::test(start_paused = true)]
-async fn missing_app_needs_a_verified_alternative_and_never_excuses_a_failed_action() {
-    for failed_click in [false, true] {
-        let (mut t, s) = tools(true);
-        if failed_click {
-            assert!(
-                !run_async(&mut t, "click", r#"{"at":{"x":2000,"y":400}}"#)
-                    .await
-                    .ok
-            );
-        }
-        assert!(
-            !run_async(&mut t, "open_app", r#"{"name":"unavailable"}"#)
-                .await
-                .ok
-        );
-        assert!(
-            run_async(
-                &mut t,
-                "find_app",
-                r#"{"name":"text/plain","by_capability":true}"#
-            )
-            .await
-            .ok
-        );
-        assert!(t.unverified().is_some());
-        // A verified launch the capability search did not offer is not an alternative.
-        *s.appears.lock().unwrap() = Some(win(8, "org.gnome.Calculator", "unrelated"));
-        assert!(
-            run_async(&mut t, "open_app", r#"{"name":"calculator"}"#)
-                .await
-                .ok
-        );
-        assert!(t.unverified().is_some());
-        *s.appears.lock().unwrap() = Some(win(9, "org.gnome.TextEditor", "untitled"));
-        assert!(
-            run_async(&mut t, "open_app", r#"{"name":"org.gnome.TextEditor"}"#)
-                .await
-                .ok
-        );
-        assert_eq!(t.unverified().is_some(), failed_click);
-        assert_eq!(opened(&s).len(), 2);
-    }
-}
-
-#[tokio::test(start_paused = true)]
-async fn delayed_click_feedback_requires_the_same_window_and_a_change() {
-    for (window, inert, expected) in [(1, false, true), (2, false, false), (1, true, false)] {
-        let (mut t, s) = tools(true);
-        t.frame().await.unwrap();
-        *s.inert.lock().unwrap() = inert;
-        *s.peek_delays.lock().unwrap() = [Duration::ZERO, Duration::from_secs(2)].into();
-        let mut result = run_async(&mut t, "click", r#"{"at":{"x":100,"y":60}}"#).await;
-        assert!(result.ok && result.text.starts_with("unverified: "));
-        *s.context.lock().unwrap() = Context::focused(window);
-        t.show_screen(&mut result).await;
-        assert_eq!(result.text.contains("delayed visual change"), expected);
-        assert_eq!(t.unverified().is_none(), expected);
-        assert_eq!(*s.click_windows.lock().unwrap(), [Some(1)]);
-    }
 }
 
 #[test]
@@ -3383,8 +2867,8 @@ async fn the_only_new_focused_window_is_the_launched_one_and_no_other_is() {
         *user.context.lock().unwrap() = Context::focused(3);
     });
     let r = run_async(&mut t, "open_app", r#"{"name":"calculator"}"#).await;
-    assert!(r.text.contains("unconfirmed"), "{}", r.text);
-    assert!(t.frame().await.is_err() && controls(&s).is_empty());
+    assert!(r.text.contains("has not taken focus"), "{}", r.text);
+    assert!(controls(&s).is_empty());
 
     // Two new windows: neither is guessed, and both are offered in the same result.
     let (mut t, s) = tools(true);
@@ -3396,8 +2880,13 @@ async fn the_only_new_focused_window_is_the_launched_one_and_no_other_is() {
         *apps.context.lock().unwrap() = Context::focused(2);
     });
     let r = run_async(&mut t, "open_app", r#"{"name":"calculator"}"#).await;
-    assert!(r.text.contains("unconfirmed"), "{}", r.text);
-    assert_eq!(r.text.matches("x-odd-class").count(), 2, "{}", r.text);
+    assert!(r.text.contains("has not taken focus"), "{}", r.text);
+    assert_eq!(
+        r.text.matches(r#"app="x-odd-class""#).count(),
+        2,
+        "{}",
+        r.text
+    );
     assert_eq!(r.text.matches("wh-").count(), 2, "{}", r.text);
 }
 
@@ -3418,7 +2907,7 @@ fn flat(patch: Option<(u32, u32)>) -> Image {
 #[tokio::test(start_paused = true)]
 async fn a_dialog_that_opens_late_is_not_clicked_by_the_next_step() {
     let steps: Vec<serde_json::Map<String, serde_json::Value>> = serde_json::from_str(
-        r#"[{"tool":"click","at":{"x":50,"y":50}},{"tool":"click","at":{"x":700,"y":300}}]"#,
+        r#"[{"op":"click","at":{"x":50,"y":50}},{"op":"click","at":{"x":700,"y":300}}]"#,
     )
     .unwrap();
     for dialog in [false, true] {
@@ -3443,28 +2932,6 @@ async fn a_dialog_that_opens_late_is_not_clicked_by_the_next_step() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_screenshot_of_a_still_window_waits_briefly_for_a_change() {
-    let (mut t, s) = tools(true);
-    t.thread_keeps_images = true;
-    *s.fixture.lock().unwrap() = Some(flat(None));
-    assert!(run_async(&mut t, "screenshot", "{}").await.image.is_some());
-    let app = s.clone();
-    tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(300)).await;
-        *app.fixture.lock().unwrap() = Some(flat(Some((700, 300))));
-    });
-    assert!(run_async(&mut t, "screenshot", "{}").await.image.is_some());
-    let started = VerificationTime::now();
-    let r = run_async(&mut t, "screenshot", "{}").await;
-    assert!(
-        r.image.is_none() && r.text.contains("identical"),
-        "{}",
-        r.text
-    );
-    assert!(started.elapsed() <= Duration::from_millis(1100));
-}
-
-#[tokio::test(start_paused = true)]
 async fn a_field_reported_late_is_in_the_approval_and_does_not_refuse_it() {
     let (desktop, s) = crate::fake::desktop();
     let field = highdive_core::action::Element {
@@ -3484,7 +2951,7 @@ async fn a_field_reported_late_is_in_the_approval_and_does_not_refuse_it() {
         tokio::time::sleep(Duration::from_millis(100)).await;
         app.context.lock().unwrap().element = Some(field);
     });
-    let r = run_async(&mut t, "press_keys", r#"{"keys":["Return"]}"#).await;
+    let r = run_async(&mut t, "press_keys", r#"{"keys":["ctrl","Return"]}"#).await;
     assert!(r.ok, "{}", r.text);
 }
 
@@ -3502,6 +2969,80 @@ async fn a_window_that_holds_still_while_loading_is_waited_for() {
     t.await_paint().await;
     assert!(started.elapsed() >= Duration::from_millis(900));
     assert!(started.elapsed() < Duration::from_millis(1200));
+}
+
+/// The frame `flat(patch)` with a text caret drawn on it.
+fn with_caret(patch: Option<(u32, u32)>) -> Image {
+    let mut image = flat(patch);
+    for row in 0..20 {
+        let at = (row * 1280 + 40) * 3;
+        image.bgr[at..at + 6].fill(255);
+    }
+    image
+}
+
+/// Shows `frames(n)` as the screen for the n-th 40 ms from now.
+fn animate(s: &Shared, frames: impl Fn(u32) -> Image + Send + 'static) {
+    let s = s.clone();
+    *s.fixture.lock().unwrap() = Some(frames(0));
+    tokio::spawn(async move {
+        for n in 1..100 {
+            tokio::time::sleep(Duration::from_millis(40)).await;
+            *s.fixture.lock().unwrap() = Some(frames(n));
+        }
+    });
+}
+
+#[tokio::test(start_paused = true)]
+async fn settling_ignores_a_caret_and_gives_up_on_an_endless_animation() {
+    let (mut t, s) = tools(true);
+    let before = Some(flat(None));
+    let blink = |n: u32| {
+        if n.is_multiple_of(2) {
+            flat(Some((700, 300)))
+        } else {
+            with_caret(Some((700, 300)))
+        }
+    };
+    animate(&s, blink);
+    let began = VerificationTime::now();
+    t.settle(&before, &[], began).await.unwrap();
+    assert_eq!(began.elapsed(), QUIET);
+
+    let (mut t, s) = tools(true);
+    animate(&s, |n| flat(Some((200 + 300 * (n % 3), 300))));
+    let began = VerificationTime::now();
+    t.settle(&before, &[], began).await.unwrap();
+    assert_eq!(began.elapsed(), SETTLE_MAX);
+
+    // A slow first repaint is still waited for.
+    let (mut t, s) = tools(true);
+    animate(&s, |n| flat((n >= 7).then_some((700, 300))));
+    let began = VerificationTime::now();
+    t.settle(&before, &[], began).await.unwrap();
+    assert!(began.elapsed() <= Duration::from_millis(400));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_new_window_is_not_held_by_a_caret_nor_past_the_cap() {
+    // Drawn late, then only a caret blinks.
+    let (mut t, s) = tools(true);
+    animate(&s, |n| match n {
+        0..20 => flat(None),
+        n if n % 2 == 0 => flat(Some((700, 300))),
+        _ => with_caret(Some((700, 300))),
+    });
+    let began = VerificationTime::now();
+    t.await_paint().await;
+    // Seen drawn at 800 or one poll later, then still for LATE.
+    assert!(began.elapsed() >= Duration::from_millis(800) + LATE);
+    assert!(began.elapsed() <= Duration::from_millis(900) + LATE);
+
+    let (mut t, s) = tools(true);
+    animate(&s, |n| flat(Some((200 + 300 * (n % 3), 300))));
+    let began = VerificationTime::now();
+    t.await_paint().await;
+    assert_eq!(began.elapsed(), PAINT);
 }
 
 const NOTE: &str = r#"{"name":"price","value":"Kestrel-4471","source":"page 1"}"#;
@@ -3555,28 +3096,4 @@ fn a_mouse_answer_neither_stops_the_task_nor_redirects_the_click() {
         [spot.clone(), spot, InputEvent::Click(Button::Left)],
         "aimed again after the answer"
     );
-}
-
-#[tokio::test]
-async fn reading_elements_follows_the_dialog_our_own_input_opened() {
-    for opened_by_us in [true, false] {
-        let (mut t, s) = tools(true);
-        t.handoff = Some(FocusHandoff::Confirmed(1));
-        assert!(t.run("1", parse("screenshot", "{}").unwrap()).await.ok);
-        if opened_by_us {
-            t.input_at = Some(VerificationTime::now());
-        }
-        *s.context.lock().unwrap() = highdive_core::action::Context::focused(2);
-        assert_eq!(
-            t.refresh().await,
-            Err(if opened_by_us {
-                HANDOFF_NEEDS_FRAME
-            } else {
-                HANDOFF_CHANGED
-            }
-            .into())
-        );
-        let next = t.run("1", parse("screenshot", "{}").unwrap()).await;
-        assert_eq!(next.ok, opened_by_us, "{}", next.text);
-    }
 }

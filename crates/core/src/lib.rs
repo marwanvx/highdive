@@ -28,8 +28,9 @@ pub mod engine;
 pub mod timeline;
 #[cfg(target_os = "linux")]
 pub use control::{
-    Feedback, InputContext, Page, Said, VoiceEvent, answer, answer_at, ask, ask_at, halt_at,
-    input_context, is_client, open, pause, publish, say_at, say_from, stop, subscribe, timing,
+    Feedback, InputContext, Page, Said, VoiceEvent, answer, answer_at, ask, ask_at, composing,
+    halt_at, input_context, is_client, open, pause, publish, say_at, say_from, stop, subscribe,
+    timing,
 };
 pub mod action;
 pub mod appearance;

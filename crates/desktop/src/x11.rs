@@ -214,17 +214,6 @@ impl X11 {
         Ok(scene)
     }
 
-    /// The focused application's own menus, clipped to `focused` like the scene's occluders.
-    pub fn popups(
-        &self,
-        focused: crate::capture::filter::Rect,
-    ) -> io::Result<Vec<crate::capture::filter::Rect>> {
-        use crate::capture::filter::x11::{clip_masks, popups};
-        let mut found = popups(self.conn.as_ref(), self.root)?;
-        clip_masks(focused, &mut found);
-        Ok(found)
-    }
-
     /// Mapped windows, bottom to top, for the element map.
     pub fn toplevels(&self) -> io::Result<Vec<crate::elements::Toplevel>> {
         crate::capture::filter::x11::toplevels(self.conn.as_ref(), self.root)
@@ -544,6 +533,14 @@ fn coordinate(value: f64, limit: u16) -> io::Result<i16> {
     }
 }
 
+fn number(button: Button) -> u8 {
+    match button {
+        Button::Left => 1,
+        Button::Middle => 2,
+        Button::Right => 3,
+    }
+}
+
 impl Input for X11 {
     async fn dispatch(
         &mut self,
@@ -552,6 +549,7 @@ impl Input for X11 {
         let highdive_core::action::Effect::Input(event) = authorized.into_action().effect else {
             return Err(ErrorKind::InvalidInput.into());
         };
+        let hold = matches!(event, InputEvent::Hold(_));
         match event {
             InputEvent::Move { x, y } => {
                 let g = self.geometry()?;
@@ -563,25 +561,22 @@ impl Input for X11 {
                 )?;
             }
             InputEvent::Click(b) | InputEvent::DoubleClick(b) => {
-                let button = match b {
-                    Button::Left => 1,
-                    Button::Middle => 2,
-                    Button::Right => 3,
-                };
+                let button = number(b);
                 self.click(button)?;
                 if matches!(event, InputEvent::DoubleClick(_)) {
                     self.click(button)?;
                 }
             }
-            InputEvent::Drag { x, y } => {
+            InputEvent::Drag { x, y, button } => {
                 let g = self.geometry()?;
                 coordinate(x, g.width)?;
                 coordinate(y, g.height)?;
                 let conn = self.conn.clone();
                 let root = self.root;
-                self.send(BUTTON_PRESS_EVENT, 1, 0, 0)?;
+                let button = number(button);
+                self.send(BUTTON_PRESS_EVENT, button, 0, 0)?;
                 return Ok(Some(crate::adapters::HeldButton::new(move || {
-                    fake(&conn, root, BUTTON_RELEASE_EVENT, 1, 0, 0)
+                    fake(&conn, root, BUTTON_RELEASE_EVENT, button, 0, 0)
                 })));
             }
             InputEvent::Scroll { dx, dy } => {
@@ -603,7 +598,7 @@ impl Input for X11 {
             }
             // Accessibility's job (`Values::set`), never injected input.
             InputEvent::Element(_) => return Err(ErrorKind::Unsupported.into()),
-            InputEvent::Chord(keys) => {
+            InputEvent::Chord(keys) | InputEvent::Hold(keys) => {
                 let setup = self.conn.setup();
                 let mut codes = Vec::new();
                 for key in keys {
@@ -626,6 +621,16 @@ impl Input for X11 {
                         break;
                     }
                     pressed += 1;
+                }
+                if hold && result.is_ok() {
+                    let conn = self.conn.clone();
+                    let root = self.root;
+                    return Ok(Some(crate::adapters::HeldButton::new(move || {
+                        codes
+                            .iter()
+                            .rev()
+                            .try_for_each(|&code| fake(&conn, root, KEY_RELEASE_EVENT, code, 0, 0))
+                    })));
                 }
                 for &code in codes[..pressed].iter().rev() {
                     result = result.and(self.send(KEY_RELEASE_EVENT, code, 0, 0));

@@ -12,11 +12,17 @@ const AIM: f64 = 24.;
 /// Whether most of what is around any point this step aims at has been replaced.
 fn covered(call: &Call, seen: &Image, now: &Image) -> bool {
     let points = match call {
-        Call::Click { at, .. } | Call::Move { at, .. } | Call::Scroll { at, .. } => [*at, None],
-        Call::Drag { from, to } => [Some(*from), Some(*to)],
-        _ => [None, None],
+        Call::Click { at, .. } | Call::Move { at, .. } | Call::Scroll { at, .. } => {
+            at.iter().copied().collect()
+        }
+        Call::Drag { from, to, path, .. } => {
+            let mut points = vec![*from, *to];
+            points.extend(path.iter().flatten());
+            points
+        }
+        _ => vec![],
     };
-    points.into_iter().flatten().any(|p| {
+    points.into_iter().any(|p| {
         let area = Region {
             x: p.x - AIM,
             y: p.y - AIM,
@@ -47,6 +53,8 @@ pub(super) struct Footing {
 
 pub(super) const STOPPED: &str = "stopped or paused by the user";
 
+pub(crate) const CORRECTED: &str = "the user sent a correction, which follows these results";
+
 impl<D: Desktop> Tools<D> {
     /// Whether this step may run now. Err: why not.
     pub(super) async fn ready(
@@ -57,6 +65,7 @@ impl<D: Desktop> Tools<D> {
     ) -> Result<(), &'static str> {
         // The worker's single thread also runs the stop watcher; give it its turn.
         tokio::task::yield_now().await;
+        self.supervisor.hold().await;
         if self.supervisor.state() != State::Running {
             return Err(STOPPED);
         }
@@ -103,11 +112,26 @@ impl<D: Desktop> Tools<D> {
         id: &str,
         steps: &[serde_json::Map<String, serde_json::Value>],
     ) -> ToolResult {
-        let offered = self.offered();
-        let steps: Vec<_> = match steps.iter().map(|s| step(offered, s)).collect() {
+        let expanded: Vec<_> = match steps.iter().map(step).collect() {
             Ok(steps) => steps,
             Err(reject) => return ToolResult::failed(id, reject.to_string()),
         };
+        // Every action in order, named by the step it came from.
+        let steps: Vec<(String, Call)> = expanded
+            .into_iter()
+            .enumerate()
+            .flat_map(|(i, (op, calls))| {
+                let many = calls.len() > 1;
+                calls.into_iter().map(move |(tool, call)| {
+                    let n = i + 1;
+                    if many {
+                        (format!("{n} {op}/{tool}"), call)
+                    } else {
+                        (format!("{n} {op}"), call)
+                    }
+                })
+            })
+            .collect();
         let total = steps.len();
         let mut footing = Footing::default();
         // A note touches nothing: the steps around it behave as if it were not there.
@@ -123,13 +147,19 @@ impl<D: Desktop> Tools<D> {
         let mut lines = Vec::with_capacity(total);
         let mut stopped = None;
         let mut untouched = true;
-        for (i, (name, call)) in steps.iter().enumerate() {
+        for (i, (label, call)) in steps.iter().enumerate() {
             let n = i + 1;
-            if let Err(why) = self.ready(call, &mut footing, untouched).await {
+            let ready = self.ready(call, &mut footing, untouched).await;
+            // Checked after `ready`, which waits out typing.
+            let ready = ready.and_then(|()| match self.supervisor.has_steer() {
+                true => Err(CORRECTED),
+                false => Ok(()),
+            });
+            if let Err(why) = ready {
                 stopped = Some(if why == STOPPED {
-                    format!("Stopped before step {n}: {why}.")
+                    format!("Stopped before step {label}: {why}.")
                 } else {
-                    format!("Step {n} {name} skipped: {why}.")
+                    format!("Step {label} skipped: {why}.")
                 });
                 break;
             }
@@ -137,12 +167,11 @@ impl<D: Desktop> Tools<D> {
             let handoff = call.policy() == Policy::Handoff;
             let scrolls = matches!(call, Call::Scroll { .. });
             self.quiet = !last;
-            self.asked = false;
             let result = self.run(id, call.clone()).await;
             self.quiet = false;
-            lines.push(format!("{n} {name}: {}", result.text));
+            lines.push(format!("{label}: {}", result.text));
             if !result.ok || self.has_ended() || self.limited {
-                stopped = Some(format!("Stopped at step {n} {name}."));
+                stopped = Some(format!("Stopped at step {label}."));
                 break;
             }
             if last {
@@ -152,12 +181,6 @@ impl<D: Desktop> Tools<D> {
                 continue;
             }
             untouched = false;
-            if self.asked {
-                stopped = Some(format!(
-                    "Stopped after step {n} {name}: it needed the user's approval, so look before going on."
-                ));
-                break;
-            }
             match self
                 .between_steps(
                     handoff,
@@ -168,25 +191,22 @@ impl<D: Desktop> Tools<D> {
             {
                 Ok(changed) => footing.stale |= changed || scrolls,
                 Err(why) => {
-                    stopped = Some(format!("Stopped after step {n} {name}: {why}."));
+                    stopped = Some(format!("Stopped after step {label}: {why}."));
                     break;
                 }
             }
         }
-        // The late-change note replaces a single click's text; it would erase this report.
-        self.late_click = None;
         let ran = lines.len();
         let ok = stopped.is_none();
-        let mut text = format!("Ran {ran} of {total} steps. {}", lines.join("; "));
+        let mut text = format!("Ran {ran} of {total} actions. {}", lines.join("; "));
         if let Some(why) = stopped {
             self.release_pointer().await;
             text.push_str(&format!(" {why}"));
             if ran < total {
                 let skipped: Vec<_> = steps
                     .iter()
-                    .enumerate()
                     .skip(ran)
-                    .map(|(i, (name, _))| format!("{} {name}", i + 1))
+                    .map(|(label, _)| label.as_str())
                     .collect();
                 text.push_str(&format!(" Not run: {}.", skipped.join(", ")));
             }
@@ -223,27 +243,36 @@ impl<D: Desktop> Tools<D> {
 
     /// Only what the next step needs: the right window has focus, and whether the view moved
     /// on from the one the model saw.
-    pub(super) async fn between_steps(
+    pub(crate) async fn between_steps(
         &mut self,
         handoff: bool,
         seen: Option<&Image>,
         aimed_later: bool,
     ) -> Result<bool, String> {
-        if handoff {
-            self.look().await?;
-            return Ok(true);
+        // Nothing queued may follow a launch that never took focus: the model has not seen
+        // which window it would land in.
+        if handoff && self.launch_unfocused {
+            return Err("the launched window did not take focus".into());
         }
-        if let Some(want) = self.expected_focus()?.or(self.shown_window) {
+        let mut want = self.shown_window;
+        let mut moved = handoff;
+        if !handoff && let Some(from) = want {
             let now = self.focused_window_id().await?;
-            if now != Some(want) {
+            if now != Some(from) {
                 // A window the step itself opened or closed; anything else ends the group.
-                if !self.follow_focus(want, now) {
+                if !now.is_some_and(|now| self.follow_focus(from, now)) {
                     self.invalidate_view();
                     return Err("the target window changed".into());
                 }
-                self.look().await?;
-                return Ok(true);
+                (want, moved) = (now, true);
             }
+        }
+        if moved {
+            self.look().await?;
+            if want.is_some() && self.shown_window != want {
+                return Err("the target window changed".into());
+            }
+            return Ok(true);
         }
         // Only a later position depends on how much of the view moved.
         if !aimed_later {

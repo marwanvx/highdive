@@ -535,15 +535,20 @@ fn text_keys(text: &str) -> Vec<u32> {
 const RETURN: u32 = 0xff0d;
 const ESCAPE: u32 = 0xff1b;
 
-/// The line the daemon is sent by the text box, answered as the daemon answers a reflex.
+/// The line the daemon is sent by the text box, answered as the daemon answers a reflex. The
+/// notices that the box opened or closed are answered and passed over.
 fn said(ui: &mut Ui) -> String {
-    let (stream, _) = accept(&ui.daemon, &mut ui.child);
-    let mut line = String::new();
-    BufReader::new(stream.try_clone().unwrap())
-        .read_line(&mut line)
-        .unwrap();
-    (&stream).write_all(b"{\"acting\":false}\n").unwrap();
-    line.trim().to_string()
+    loop {
+        let (stream, _) = accept(&ui.daemon, &mut ui.child);
+        let mut line = String::new();
+        BufReader::new(stream.try_clone().unwrap())
+            .read_line(&mut line)
+            .unwrap();
+        (&stream).write_all(b"{\"acting\":false}\n").unwrap();
+        if !line.contains("\"composing\"") {
+            return line.trim().to_string();
+        }
+    }
 }
 
 #[test]
@@ -570,7 +575,7 @@ fn the_text_box_takes_typed_requests_and_escape_closes_it_without_sending() {
     type_keys(&c, &[RETURN]);
     assert_eq!(
         said(&mut ui),
-        r#"{"command":"say","text":"open the settings"}"#
+        r#"{"command":"say","context":{"prompt":null,"stops":null,"typed":true},"text":"open the settings"}"#
     );
     until("the box to close", || {
         window(&c, root, "Highdive input").is_none().then_some(())
@@ -584,7 +589,36 @@ fn the_text_box_takes_typed_requests_and_escape_closes_it_without_sending() {
     pause(400);
     let g = geometry(&c, input);
     click(&c, root, g.0 + g.2 as i16 - 24, g.1 + 24);
-    assert_eq!(said(&mut ui), r#"{"command":"say","text":"stop"}"#);
+    assert_eq!(
+        said(&mut ui),
+        r#"{"command":"say","context":{"prompt":null,"stops":null,"typed":true},"text":"stop"}"#
+    );
+
+    // A task that opens a window takes the keyboard: what was typed waits and can still be sent.
+    let input = open(until("the bar", || window(&c, root, "Highdive")));
+    let g = geometry(&c, input);
+    click(&c, root, g.0 + 100, g.1 + 20);
+    type_keys(&c, &text_keys("make it red"));
+    pause(400);
+    c.set_input_focus(InputFocus::PARENT, root, x11rb::CURRENT_TIME)
+        .unwrap()
+        .check()
+        .unwrap();
+    pause(400);
+    assert_eq!(window(&c, root, "Highdive input"), Some(input));
+    c.set_input_focus(InputFocus::PARENT, input, x11rb::CURRENT_TIME)
+        .unwrap()
+        .check()
+        .unwrap();
+    click(&c, root, g.0 + 100, g.1 + 20);
+    type_keys(&c, &[RETURN]);
+    assert_eq!(
+        said(&mut ui),
+        r#"{"command":"say","context":{"prompt":null,"stops":null,"typed":true},"text":"make it red"}"#
+    );
+    until("the box to close", || {
+        window(&c, root, "Highdive input").is_none().then_some(())
+    });
 
     // Escape closes the box and sends nothing.
     let input = open(until("the bar", || window(&c, root, "Highdive")));
@@ -596,8 +630,16 @@ fn the_text_box_takes_typed_requests_and_escape_closes_it_without_sending() {
         window(&c, root, "Highdive input").is_none().then_some(())
     });
     std::thread::sleep(Duration::from_millis(300));
+    // Only notices of the box opening and closing arrived, and the last one releases the hold.
     ui.daemon.set_nonblocking(true).unwrap();
-    assert!(ui.daemon.accept().is_err(), "nothing was sent");
+    let mut last = String::new();
+    while let Ok((stream, _)) = ui.daemon.accept() {
+        stream.set_nonblocking(false).unwrap();
+        last.clear();
+        BufReader::new(&stream).read_line(&mut last).unwrap();
+        assert!(last.contains("\"composing\""), "nothing was sent: {last}");
+    }
+    assert_eq!(last.trim(), r#"{"command":"composing","open":false}"#);
 }
 
 const TAB: u32 = 0xff09;
@@ -856,8 +898,9 @@ fn the_daily_spend_cap_is_entered_in_dollars_and_saved_in_cents() {
     let mut ui = Ui::start("engine = 'openai'\n");
     let (c, root, _, _) = connect();
     open_settings(&mut ui, &c, root);
-    // Five destinations, five cards, key field, model list, model field, then the cap. Tab out saves.
-    for _ in 0..14 {
+    // Five destinations, five cards, key field, model list, model field, two speeds, then the cap. Tab
+    // out saves.
+    for _ in 0..16 {
         type_keys(&c, &[TAB]);
     }
     // The field displays the saved cap (0.00), which must be replaced rather than appended to.
@@ -885,7 +928,10 @@ fn the_type_shortcut_opens_the_text_box_from_idle() {
     click(&c, root, g.0 + 100, g.1 + 20);
     type_keys(&c, &text_keys("open settings"));
     type_keys(&c, &[RETURN]);
-    assert_eq!(said(&mut ui), r#"{"command":"say","text":"open settings"}"#);
+    assert_eq!(
+        said(&mut ui),
+        r#"{"command":"say","context":{"prompt":null,"stops":null,"typed":true},"text":"open settings"}"#
+    );
     until("the box to close", || {
         window(&c, root, "Highdive input").is_none().then_some(())
     });

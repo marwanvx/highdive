@@ -56,17 +56,10 @@ impl<D: Desktop> Tools<D> {
         }
     }
 
-    pub(crate) fn reply(&self, text: String) -> Outcome {
-        let text = match self.unverified() {
-            Some(note) if text.trim().is_empty() => note,
-            Some(note) => format!("{} ({note})", text.trim()),
-            None => text,
-        };
-        if self.acted && !text.trim().is_empty() {
-            Outcome::Partial(format!("Completion unconfirmed. {text}"))
-        } else {
-            Outcome::Said(text)
-        }
+    /// A text reply ends the request: the model's answer, with nothing added to it.
+    pub(crate) fn reply(&mut self, text: String) -> Outcome {
+        self.closed = true;
+        Outcome::Said(text)
     }
 }
 
@@ -154,6 +147,7 @@ impl<E: Engine, D: Desktop> Agent<E, D> {
             let (mut results, batch) = turn.inspect_err(|_| self.tools.invalidate_view())?;
             self.tools.phase(Phase::Reply(Reply {
                 actions: batch.actions,
+                looks: batch.looks,
                 ..self.engine.take_reply()
             }));
             billed?;
@@ -177,6 +171,10 @@ impl<E: Engine, D: Desktop> Agent<E, D> {
             if self.tools.stuck {
                 self.engine.finish_turn(results);
                 return Ok(Outcome::Paused(STUCK.into()));
+            }
+            if let Some(text) = self.tools.supervisor().take_steer() {
+                self.tools.phase(Phase::Correction);
+                self.engine.steer(text);
             }
             input = Input::Results(results);
         }

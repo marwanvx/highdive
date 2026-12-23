@@ -141,6 +141,14 @@ impl Values {
         .ok()?
     }
 
+    /// Elements of `top`, at most [`super::MAX_ELEMENTS`].
+    pub async fn map(&mut self, top: &Toplevel) -> io::Result<Vec<Element>> {
+        let bus = self.bus().await?;
+        let windows = windows(&bus).await;
+        let windows = self.settle(windows)?;
+        Ok(super::map(&bus, &windows, top).await?.0)
+    }
+
     pub(super) async fn bus(&mut self) -> io::Result<Connection> {
         if self.bus.is_none() {
             self.bus = Some(connect().await.map_err(io::Error::other)?);
@@ -612,7 +620,7 @@ pub(super) async fn target_in(
         paths.reverse();
         paths
     };
-    for path in paths {
+    for path in &paths {
         let role: u32 = call!(bus, app, path.as_str(), "Accessible", "GetRole", &());
         let role = match role {
             PASSWORD_TEXT => "password text",
@@ -625,11 +633,18 @@ pub(super) async fn target_in(
         let name = if role == "password text" {
             String::new()
         } else {
-            super::accessible_name(bus, app, &path)
+            super::accessible_name(bus, app, path)
                 .await
                 .unwrap_or_default()
         };
-        let (locale, structure) = language_free(bus, app, &path, window, at).await;
+        let (locale, structure) = language_free(
+            bus,
+            app,
+            path,
+            window,
+            if at.is_some() { &paths } else { &[] },
+        )
+        .await;
         return Ok(Some(highdive_core::action::Element {
             role: role.into(),
             name,
@@ -648,7 +663,7 @@ async fn language_free(
     app: &str,
     path: &str,
     window: &str,
-    at: Option<(i32, i32)>,
+    under: &[String],
 ) -> (String, highdive_core::action::Structure) {
     let (locale, states, attributes) = tokio::join!(
         async { zbus::Result::Ok(call!(bus, app, path, "Accessible", "GetLocale", &())) },
@@ -659,9 +674,7 @@ async fn language_free(
     let states: Vec<u32> = states.unwrap_or_default();
     let attributes: HashMap<String, String> = attributes.unwrap_or_default();
     let mut scope = vec![window.to_owned()];
-    if let Some(point) = at {
-        scope.extend(hits(bus, app, window, Coords::Window, point).await);
-    }
+    scope.extend_from_slice(under);
     let mut container = None;
     for ancestor in scope.iter().take(32) {
         let role: zbus::Result<u32> = async {

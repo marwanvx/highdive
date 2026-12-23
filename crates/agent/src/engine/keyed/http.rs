@@ -3,7 +3,7 @@ use super::Provider;
 use serde_json::Value;
 use std::{
     fmt,
-    io::{self, BufRead, BufReader},
+    io::{self, BufRead, BufReader, Read},
     time::Duration,
 };
 
@@ -88,6 +88,13 @@ pub trait Post: Send + Sync {
 /// A provider that sends nothing at all for this long is not coming back.
 pub(super) const NO_ANSWER: Duration = Duration::from_secs(90);
 
+/// How long an online provider may take to begin its answer. Over a connection that silently died
+/// nothing ever comes, and the next try takes seconds. A local model may still be reading the prompt.
+const NO_START: Duration = Duration::from_secs(30);
+
+/// The request got no answer because the connection failed or the provider is briefly down.
+pub(super) const UNREACHABLE: io::ErrorKind = io::ErrorKind::NotConnected;
+
 pub struct Ureq(ureq::Agent);
 
 impl Ureq {
@@ -98,6 +105,8 @@ impl Ureq {
         Self(ureq::Agent::new_with_config(
             ureq::Agent::config_builder()
                 .timeout_connect(Some(Duration::from_secs(15)))
+                // A step can take longer than the default 15 s between two requests.
+                .max_idle_age(Duration::from_secs(90))
                 // Keepalives must not renew a stalled round indefinitely.
                 .timeout_global(Some(highdive_core::budget::scaled(NO_ANSWER * 2)))
                 .timeout_per_read(Some(highdive_core::budget::scaled(NO_ANSWER)))
@@ -143,6 +152,7 @@ pub(super) fn answer(status: u16, body: &str) -> io::Error {
         .unwrap_or_else(|| body.chars().take(200).collect());
     let kind = match status {
         401 | 403 => io::ErrorKind::PermissionDenied,
+        502 | 503 | 529 => UNREACHABLE,
         _ => io::ErrorKind::Other,
     };
     io::Error::new(kind, format!("the provider answered {status}: {message}"))
@@ -154,9 +164,17 @@ impl Post for Ureq {
         request: &Request,
         data: &mut dyn FnMut(&str) -> io::Result<()>,
     ) -> io::Result<()> {
+        let start = request
+            .url
+            .starts_with("https://")
+            .then(|| highdive_core::budget::scaled(NO_START));
         let mut builder = self
             .0
             .post(&request.url)
+            .config()
+            .timeout_send_body(start)
+            .timeout_recv_response(start)
+            .build()
             .header("content-type", "application/json");
         for (name, value) in &request.headers {
             builder = builder.header(*name, value.as_str());
@@ -165,6 +183,9 @@ impl Post for Ureq {
             .send(request.body.to_string())
             .map_err(|e| match e {
                 ureq::Error::Timeout(_) => io::ErrorKind::TimedOut.into(),
+                ureq::Error::Io(_) | ureq::Error::HostNotFound | ureq::Error::ConnectionFailed => {
+                    io::Error::new(UNREACHABLE, e)
+                }
                 e => io::Error::other(e),
             })?;
         let status = response.status().as_u16();
@@ -172,13 +193,24 @@ impl Post for Ureq {
             let body = response.body_mut().read_to_string().unwrap_or_default();
             return Err(answer(status, &body));
         }
-        for line in BufReader::new(response.into_body().into_reader()).lines() {
-            if let Some(payload) = line?.strip_prefix("data:") {
+        let mut body = BufReader::new(response.into_body().into_reader());
+        for line in body.by_ref().lines() {
+            // Cut off before the first event, the request is worth sending again.
+            let line = line.map_err(|e| match e.kind() {
+                io::ErrorKind::UnexpectedEof | io::ErrorKind::ConnectionReset => {
+                    io::Error::new(UNREACHABLE, e)
+                }
+                _ => e,
+            })?;
+            if let Some(payload) = line.strip_prefix("data:") {
                 let payload = payload.trim();
                 data(payload)?;
                 // A finish_reason can precede a separate usage event. Only the
                 // terminal sentinel ends the body early, never the first tool call.
                 if payload == "[DONE]" {
+                    // Only a body read to its end leaves the connection open for the next reply;
+                    // a new one costs three or more round trips. The turn does not wait for it.
+                    std::thread::spawn(move || io::copy(&mut body, &mut io::sink()));
                     break;
                 }
             }

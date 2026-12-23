@@ -1,6 +1,7 @@
 //! Gemini generateContent: function calling, image input (also inside function responses), SSE.
-use super::{Key, Msg, Request, Round, Wire, base64, event_json, failure, request_text};
+use super::{Key, Msg, Request, Round, Wire, base64, event_json, failure, mime, request_text};
 use crate::{engine::Chunk, spend::Tokens, tools::ToolSpec};
+use highdive_core::Speed;
 use highdive_core::task::Reply;
 use serde_json::{Value, json};
 use std::io;
@@ -8,6 +9,26 @@ use std::io;
 const BASE: &str = "https://generativelanguage.googleapis.com/v1beta/models/";
 /// Older Gemini models send calls without an id; this prefix marks the ones we made up.
 const MADE_UP: &str = "gemini-call-";
+
+/// ai.google.dev/gemini-api/docs/generate-content/thinking: levels differ by model, and the 2.5
+/// series takes none.
+fn least_level(model: &str) -> Option<&'static str> {
+    match model {
+        "gemini-helium"
+        | "gemini-3.6-flash"
+        | "gemini-3.5-flash-lite"
+        | "gemini-3.1-flash-lite"
+        | "gemini-3-flash-preview"
+        | "gemini-robotics-er-2-preview" => Some("minimal"),
+        "gemini-4-carbon"
+        | "gemini-4-neon"
+        | "gemini-4-hydrogen"
+        | "gemini-3.8-flash"
+        | "gemini-3.1-pro-preview"
+        | "gemini-3-pro-preview" => Some("low"),
+        _ => None,
+    }
+}
 
 pub(super) struct Generate {
     model: String,
@@ -32,8 +53,8 @@ impl Wire for Generate {
 
     fn reset(&mut self) {}
 
-    fn request(&self, tools: &[ToolSpec], history: &[Msg]) -> Request {
-        let mut contents = vec![];
+    fn request(&self, tools: &[ToolSpec], history: &[Msg], speed: Speed) -> Request {
+        let mut contents: Vec<Value> = vec![];
         let mut asked: &[crate::engine::RawCall] = &[];
         for msg in history {
             match msg {
@@ -41,10 +62,17 @@ impl Wire for Generate {
                     let mut parts = vec![json!({"text": request_text(text, view)})];
                     if let Some((.., url)) = view {
                         parts.push(
-                            json!({"inlineData": {"mimeType": "image/png", "data": base64(url)}}),
+                            json!({"inlineData": {"mimeType": mime(url), "data": base64(url)}}),
                         );
                     }
-                    contents.push(json!({"role": "user", "parts": parts}))
+                    // A correction follows results, which are a user turn already.
+                    match contents.last_mut().filter(|c| c["role"] == "user") {
+                        Some(last) => last["parts"]
+                            .as_array_mut()
+                            .into_iter()
+                            .for_each(|p| p.append(&mut parts)),
+                        None => contents.push(json!({"role": "user", "parts": parts})),
+                    }
                 }
                 Msg::Model(m) => {
                     asked = &m.calls;
@@ -67,7 +95,7 @@ impl Wire for Generate {
                             if let Some(url) = &r.image {
                                 let shot = format!("screenshot-{n}.png");
                                 response["screenshot"] = json!({"$ref": shot});
-                                part["parts"] = json!([{"inlineData": {"displayName": shot, "mimeType": "image/png", "data": base64(url)}}]);
+                                part["parts"] = json!([{"inlineData": {"displayName": shot, "mimeType": mime(url), "data": base64(url)}}]);
                             }
                             part["response"] = response;
                             json!({"functionResponse": part})
@@ -81,7 +109,7 @@ impl Wire for Generate {
             .iter()
             .map(|t| json!({"name": t.name, "description": t.description, "parametersJsonSchema": t.schema}))
             .collect();
-        Request {
+        let mut request = Request {
             url: format!("{BASE}{}:streamGenerateContent?alt=sse", self.model),
             headers: vec![("x-goog-api-key", self.key.reveal().into())],
             body: json!({
@@ -89,7 +117,11 @@ impl Wire for Generate {
                 "contents": contents,
                 "tools": [{"functionDeclarations": declarations}],
             }),
+        };
+        if let (Speed::Faster, Some(level)) = (speed, least_level(&self.model)) {
+            request.body["generationConfig"] = json!({"thinkingConfig": {"thinkingLevel": level}});
         }
+        request
     }
 
     fn event(

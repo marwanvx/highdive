@@ -23,6 +23,7 @@ Column {
     // What the system has for each language: `highdive setup voice languages --json`.
     property var languageInfo: ({ languages: [], language: "en", auto: true, unserved: null })
     property int languageRequest: 0
+    property string languageProblem: ""
 
     function refreshLanguages() {
         languageRequest += 1
@@ -189,8 +190,9 @@ Column {
     Preferences {
         id: voiceInfo
         onVoiceLanguagesListed: function(request, report, why) {
-            if (request !== String(root.languageRequest) || report === "") return
-            root.languageInfo = JSON.parse(report)
+            if (request !== String(root.languageRequest)) return
+            root.languageProblem = report === "" ? why || qsTr("No answer") : ""
+            if (report !== "") root.languageInfo = JSON.parse(report)
         }
         onDownloadProgress: function(id, done, total) {
             root.setJob(id, { running: true, done: done, total: total })
@@ -217,6 +219,13 @@ Column {
                 onPicked: function(id) {
                     if (id !== root.cfg.voice_language) root.controller.apply({ voice_language: id })
                 }
+            }
+
+            Notice {
+                visible: root.languageProblem !== ""
+                tone: "warning"
+                title: qsTr("Could not load the languages")
+                text: root.languageProblem
             }
 
             Repeater {

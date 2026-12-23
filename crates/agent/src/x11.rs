@@ -176,10 +176,7 @@ impl X11Desktop {
             ));
         }
         // Our windows are among the siblings above too; only those the frame showed count.
-        let popups = self.x11.popups(scene.focused)?;
-        scene
-            .occluders
-            .retain(|r| !scene.overlays.contains(r) && !popups.contains(r));
+        scene.occluders.retain(|r| !scene.overlays.contains(r));
         let seen = self.shown.as_ref().map_or(&[][..], |s| &s.overlays);
         if covered(&scene, seen, x, y) {
             return Err(io::Error::other(
@@ -354,7 +351,7 @@ impl Desktop for X11Desktop {
     }
 
     async fn elements(&mut self) -> io::Result<Vec<Element>> {
-        focused_elements(self.x11.toplevels()?).await
+        focused_elements(&mut self.values, self.x11.toplevels()?).await
     }
 
     async fn pointer_position(&self) -> io::Result<Option<(f64, f64)>> {

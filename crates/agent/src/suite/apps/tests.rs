@@ -124,6 +124,54 @@ fn an_answer_is_a_whole_number_or_word_and_not_part_of_another() {
 }
 
 #[test]
+fn public_site_tasks_run_only_when_asked_for() {
+    assert!(selected(None).all(|t| t.category != "real"));
+    let real: Vec<_> = selected(Some("real")).collect();
+    assert_eq!(real.len(), 10);
+    assert!(real.iter().all(|t| t.category == "real"));
+    assert_eq!(selected(Some("real-book-find")).count(), 1);
+    // A request that is not in English.
+    assert!(
+        real.iter()
+            .any(|t| !t.request.is_ascii() && t.id.contains("arabic"))
+    );
+}
+
+#[test]
+fn equivalent_spellings_of_a_right_answer_are_accepted() {
+    assert!(mentions("It leaves at 7:45.", "07:45"));
+    assert!(mentions("Born ١٣٠٤", "1304"));
+    assert!(mentions("ابن خلدون: 1332م", "1332"));
+    assert!(!mentions("13321", "1332") && !mentions("1332x", "1332"));
+    assert!(mentions("It’s ابنُ بَطُّوطَة", "بطوطة"));
+    assert!(mentions("Diameter,12,756,6792", "12756"));
+    assert!(mentions("Diameter,12756,6792", "6792"));
+    assert!(mentions("1994,27,18", "27"));
+    assert!(mentions("01 January 2027", "1 january"));
+    assert!(!mentions("0.875", "875"));
+    assert!(!mentions("It is 17:45", "7:45"));
+}
+
+#[test]
+fn rows_need_their_words_on_the_same_line() {
+    let by = |id| APP_TASKS.iter().find(|t| t.id == id).unwrap();
+    let task = by("real-book-compare");
+    let (_dir, env) = session(task);
+    let file = env.at("Documents/compare.txt");
+    write(
+        &file,
+        "Sharp Objects - £47.82 - In stock (20 available)\nThe Requiem Red: £22.65, 19 copies\n",
+    )
+    .unwrap();
+    assert_eq!(judge(task, &env, "The Requiem Red is cheaper."), Ok(()));
+    write(&file, "Sharp Objects 22.65 20\nThe Requiem Red 47.82 19\n").unwrap();
+    assert!(
+        judge(task, &env, "The Requiem Red").is_err(),
+        "swapped prices"
+    );
+}
+
+#[test]
 fn a_task_is_skipped_for_the_program_it_needs_not_for_its_alternatives() {
     let task = AppTask {
         id: "x",

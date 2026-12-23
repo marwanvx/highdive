@@ -308,7 +308,8 @@ fn nothing_else_of_the_system_is_reachable() {
         r#"tool("script", #{code: "1"})"#,
         r#"tool("done", #{summary: "x", success: true})"#,
         r#"tool("ask_user", #{question: "x"})"#,
-        r#"tool("act", #{steps: []})"#,
+        r#"tool("do", #{steps: []})"#,
+        r#"tool("click_it")"#,
         r#"tool("shell")"#,
         // Deep recursion and deep data must end in an error, not overflow the thread's stack.
         "fn f(n) { f(n + 1) } f(0)",

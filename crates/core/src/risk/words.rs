@@ -82,6 +82,12 @@ pub fn transfers(text: &str) -> bool {
     tables().values().any(|t| any(text, t, &["transfer"]))
 }
 
+pub fn pays(text: &str) -> bool {
+    tables()
+        .values()
+        .any(|t| any(text, t, &["buy", "pay", "transfer"]))
+}
+
 /// Plain substring match of `key` in every language. Short ASCII entries (pin, otp) stay whole words.
 pub fn contains(text: &str, key: &str) -> bool {
     let text = norm(text);
@@ -158,6 +164,11 @@ impl Langs {
 
     pub fn of(element_locale: &str) -> Self {
         Self::from_tags(std::iter::once(element_locale).chain(session().iter().map(String::as_str)))
+    }
+
+    /// Whether a detected language has a table, so that its labels can be read.
+    pub fn known(&self) -> bool {
+        !self.tables.is_empty()
     }
 
     /// A field that only navigates (search, address, filter) in a detected language.

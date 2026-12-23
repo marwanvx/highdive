@@ -235,6 +235,14 @@ fn validate_chord(keys: &[u32]) -> io::Result<()> {
     Ok(())
 }
 
+fn evdev(button: Button) -> u32 {
+    match button {
+        Button::Left => 0x110,
+        Button::Right => 0x111,
+        Button::Middle => 0x112,
+    }
+}
+
 fn wheel(steps: i32) -> io::Result<i32> {
     steps
         .checked_mul(120)
@@ -283,9 +291,10 @@ impl Input for EisInput {
             frame(d);
             io::Result::Ok(())
         };
+        let hold = matches!(event, InputEvent::Hold(_));
         match event {
             InputEvent::Move { x, y } => motion(pointer(x, y)?, x, y)?,
-            InputEvent::Drag { x, y } => {
+            InputEvent::Drag { x, y, button } => {
                 use ei::button::ButtonState::*;
                 pointer(x, y)?;
                 let d = find(Cap::Button)?.clone();
@@ -294,10 +303,11 @@ impl Input for EisInput {
                     .ok_or_else(disconnected)?
                     .clone();
                 let connection = self.connection.clone();
-                buttons.button(0x110, Press);
+                let code = evdev(button);
+                buttons.button(code, Press);
                 frame(&d);
                 let held = crate::adapters::HeldButton::new(move || {
-                    buttons.button(0x110, Released);
+                    buttons.button(code, Released);
                     d.device().frame(connection.serial(), timestamp());
                     connection.flush()?;
                     Ok(())
@@ -309,11 +319,7 @@ impl Input for EisInput {
                 use ei::button::ButtonState::*;
                 let d = find(Cap::Button)?;
                 let buttons = d.interface::<ei::Button>().ok_or_else(disconnected)?;
-                let code = match button {
-                    Button::Left => 0x110,
-                    Button::Right => 0x111,
-                    Button::Middle => 0x112,
-                };
+                let code = evdev(button);
                 let count = if matches!(event, InputEvent::DoubleClick(_)) {
                     2
                 } else {
@@ -371,22 +377,35 @@ impl Input for EisInput {
             }
             // Accessibility's job (`Values::set`), never injected input.
             InputEvent::Element(_) => return Err(io::ErrorKind::Unsupported.into()),
-            InputEvent::Chord(keys) => {
+            InputEvent::Chord(keys) | InputEvent::Hold(keys) => {
                 use ei::keyboard::KeyState::*;
                 validate_chord(&keys)?;
-                let d = find(Cap::Keyboard)?;
-                let keyboard = d.interface::<ei::Keyboard>().ok_or_else(disconnected)?;
+                let d = find(Cap::Keyboard)?.clone();
+                let keyboard = d
+                    .interface::<ei::Keyboard>()
+                    .ok_or_else(disconnected)?
+                    .clone();
                 if keys.contains(&KEY_ESC) {
                     self.injected.escape(std::time::Instant::now());
                 }
                 for &k in &keys {
                     keyboard.key(k, Press);
-                    frame(d);
+                    frame(&d);
                 }
-                for &k in keys.iter().rev() {
-                    keyboard.key(k, Released);
-                    frame(d);
+                let connection = self.connection.clone();
+                let held = crate::adapters::HeldButton::new(move || {
+                    for &k in keys.iter().rev() {
+                        keyboard.key(k, Released);
+                        d.device().frame(connection.serial(), timestamp());
+                    }
+                    connection.flush()?;
+                    Ok(())
+                });
+                if hold {
+                    flush(&self.connection).await?;
+                    return Ok(Some(held));
                 }
+                held.release()?;
             }
         }
         flush(&self.connection).await?;

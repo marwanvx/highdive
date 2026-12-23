@@ -8,8 +8,6 @@ mod commands;
 mod router;
 mod setup;
 #[cfg(target_os = "linux")]
-mod tasks;
-#[cfg(target_os = "linux")]
 use highdive_core::{
     action::{Target, instant_scroll},
     commands::Scroll,
@@ -239,13 +237,6 @@ fn main() -> ExitCode {
             }
             return ExitCode::SUCCESS;
         }
-    }
-    #[cfg(target_os = "linux")]
-    if let [cmd, tasks, rest @ ..] = args.as_slice()
-        && cmd == "bench"
-        && tasks == "--tasks"
-    {
-        return tasks::run_tasks(rest);
     }
     #[cfg(target_os = "linux")]
     if let [cmd, apps, rest @ ..] = args.as_slice()

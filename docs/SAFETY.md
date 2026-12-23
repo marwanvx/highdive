@@ -2,12 +2,13 @@
 
 Settings → Approvals applies to the next task. The default is **Ask before risky actions**
 (`approvals = "dangerous"`). **Full access: never ask** (`approvals = "never"`) skips only
-the approval question. The bar announces each risky attempt for one second before dispatch.
-Stop cancels it. The task stream carries the announcement and the in-memory timing history
+the approval question. The bar shows each risky attempt as it is sent, without a pause. The task stream carries the announcement and the in-memory timing history
 records a `risky_action` stage without screen labels or content.
 
 To approve a prompt, click **Allow** or type **yes** in the bar's text box. Hands-free voice does not
 accept a spoken yes. Pressing push-to-talk while the prompt is open stops the task instead.
+With an API-key engine, any other typed text at a prompt answers **no** and goes to the task as a
+correction. Corrections are the user's own message, never tool data, and Stop discards unsent ones.
 
 | Effect and tool | Dangerous | Never |
 |---|---|---|
@@ -25,7 +26,7 @@ accept a spoken yes. Pressing push-to-talk while the prompt is open stops the ta
 | `script`: change Highdive's own config or state folder; anything under `/proc`, `/sys`, `/dev` | Refuse | Refuse |
 | Display with `annotate` or `set_subtitle_style` | Run | Run |
 | `ask_user` and `done` end the turn without desktop effects | Run | Run |
-| Send, post, submit or publish, including Enter, Ctrl+Enter or newline in compose/chat | Ask | Announce and run |
+| Send, post, submit or publish, including Enter or a newline in a field that shows a sign of sending, and Ctrl+Enter in any field that does not only navigate | Ask | Announce and run |
 | Delete or overwrite files, messages, mail or accounts, discard unsaved data | Ask | Announce and run |
 | Buy, pay, place an order or transfer money | Ask | Announce and run |
 | Change password, security or account settings | Ask | Announce and run |
@@ -81,10 +82,17 @@ them needs the app, the dialog or the task to be known.
    is trusted: any default button, and any button inside a dialog or alert, asks. This asks more
    than it needs to, on purpose.
 
-Scripts without letter case (Arabic, Hebrew, CJK, Thai, Devanagari) keep their older conservative
-rule: every labelled button is treated as a possible commit and every labelled entry field is
-handed back, so the tables do not narrow that. They are used to recognise a send for the
-announcement and a password, payment or discard text.
+Enter in a field asks only when something says it sends, pays or deletes: the field's own name
+(message, reply, "type here", a commit word), an alert or dialog message with a commit word, a
+window title that names a checkout, a payment, a message or a chat, or a label in a language that no table reads. A field that shows no such
+sign is confirmed without a question. Ctrl+Enter, mostly pressed to send, asks in every field that
+does not only navigate.
+
+Scripts without letter case (Arabic, Hebrew, CJK, Thai, Devanagari) keep a conservative rule for
+buttons: every labelled one is treated as a possible commit. Entry fields are judged as in any other
+language: only a password role, or a password or payment-card word, is handed back. Korean, Hebrew,
+Thai and Persian have only those words, in `risk.rs`; in other scripts without a table a card field is
+not recognised by its label.
 
 ### Limits
 
@@ -93,7 +101,8 @@ announcement and a password, payment or discard text.
   a window that is not a dialog, an alert or a default button, is treated as an ordinary control.
 - Structure depends on what the app exposes. Flatpak or Snap confinement, Chromium and Electron
   without accessibility enabled, canvas-drawn UIs and games expose little or nothing. Then only
-  the focus and window checks, Enter in unknown fields and the words apply. Toolkits that do not
+  the focus and window checks, Ctrl+Enter and Delete on unknown targets and the words apply. **A
+  message box that reports no name is not recognised, so Enter there sends without a question.** Toolkits that do not
   implement `GetLocale` report no locale, and the session's locale is used.
 - The element map the agent shows the model (`elements`) carries role and label only. The
   structure and locale come from the accessibility lookup made at the moment of the input; when

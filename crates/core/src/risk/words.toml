@@ -7,12 +7,12 @@
 #   - commit categories (send, post, submit, delete, overwrite, buy, pay, confirm, transfer, install,
 #     run, discard) are checked in EVERY language below whatever the detected locale: a page can be
 #     in a different language than the desktop, and a wrong extra match only costs one question.
-#   - discard (dialog text), credential and payment are substring matches in every language.
+#   - discard (dialog text), credential, payment and message (fields where Enter sends) are substring
+#     matches in every language.
 #   - navigate (search/find/filter/address), cancel and dismiss RELAX the policy, so they apply only
 #     for the languages detected on the element or in the session (LANGUAGE, LC_ALL, LC_MESSAGES, LANG).
-#     In scripts without letter case the policy still hands back every labelled entry field and
-#     treats every labelled button as a commit (risk.rs), so navigate is moot there until that
-#     fallback is narrowed.
+#     In scripts without letter case the policy still treats every labelled button as a commit
+#     (risk.rs).
 #   - cancel: exact labels that keep a discard dialog safe (cancel, save, keep editing).
 #     dismiss: exact labels of buttons that only dismiss (close, no, later, back).
 # Keep entries free of apostrophes (typographic variants differ) and prefer verbs over nouns, so a
@@ -33,6 +33,7 @@ run = ["exécuter le script", "executer le script", "exécuter le programme", "e
 discard = ["abandonner", "ignorer les modifications", "sans enregistrer", "non enregistré", "non enregistre", "seront perdu", "perdre vos modifications"]
 credential = ["mot de passe", "code secret", "code pin", "phrase secrète", "phrase secrete", "code à usage unique", "code de vérification", "pin", "otp"]
 payment = ["numéro de carte", "numero de carte", "carte bancaire", "carte de crédit", "carte de credit", "cryptogramme", "code de sécurité", "code de securite", "expiration", "cvv", "cvc", "iban"]
+message = ["message", "répondre", "réponse", "commentaire", "commenter", "discuter"]
 navigate = ["rechercher", "recherche", "chercher", "trouver", "filtrer", "filtre", "adresse", "url", "emplacement"]
 cancel = ["annuler", "enregistrer", "continuer la modification"]
 dismiss = ["fermer", "non", "plus tard", "pas maintenant", "retour"]
@@ -52,6 +53,7 @@ run = ["skript ausführen", "skript ausfuehren", "programm ausführen", "program
 discard = ["verwerfen", "ohne speichern", "nicht gespeichert", "ungespeichert", "gehen verloren", "änderungen verwerfen"]
 credential = ["passwort", "kennwort", "passphrase", "einmalpasswort", "einmalcode", "pin", "tan", "otp"]
 payment = ["kartennummer", "kreditkarte", "debitkarte", "prüfnummer", "pruefnummer", "sicherheitscode", "ablaufdatum", "gültig bis", "cvv", "cvc", "iban"]
+message = ["nachricht", "antworten", "antwort", "kommentar", "kommentieren"]
 navigate = ["suche", "suchen", "finden", "filter", "filtern", "adresse", "url", "ort", "standort"]
 cancel = ["abbrechen", "speichern", "weiter bearbeiten"]
 dismiss = ["schließen", "schliessen", "nein", "später", "spaeter", "nicht jetzt", "zurück", "zurueck"]
@@ -71,6 +73,7 @@ run = ["ejecutar script", "ejecutar el script", "ejecutar programa", "ejecutar e
 discard = ["descartar", "sin guardar", "no guardado", "se perderán", "se perderan", "perder los cambios"]
 credential = ["contraseña", "contrasena", "clave de acceso", "código pin", "codigo pin", "frase de contraseña", "pin", "otp"]
 payment = ["número de tarjeta", "numero de tarjeta", "tarjeta de crédito", "tarjeta de credito", "tarjeta de débito", "tarjeta de debito", "código de seguridad", "codigo de seguridad", "caducidad", "vencimiento", "cvv", "cvc", "iban"]
+message = ["mensaje", "responder", "respuesta", "comentario", "comentar"]
 navigate = ["buscar", "búsqueda", "busqueda", "filtrar", "filtro", "dirección", "direccion", "url", "ubicación", "ubicacion"]
 cancel = ["cancelar", "guardar", "seguir editando"]
 dismiss = ["cerrar", "no", "ahora no", "atrás", "atras", "volver"]
@@ -90,6 +93,7 @@ run = ["executar script", "executar o script", "executar programa", "executar o 
 discard = ["descartar", "sem salvar", "não salvo", "nao salvo", "serão perdidas", "perder as alterações"]
 credential = ["senha", "palavra-passe", "palavra passe", "código pin", "codigo pin", "frase secreta", "pin", "otp"]
 payment = ["número do cartão", "numero do cartao", "número de cartão", "cartão de crédito", "cartao de credito", "cartão de débito", "código de segurança", "codigo de seguranca", "validade", "cvv", "cvc", "iban"]
+message = ["mensagem", "responder", "resposta", "comentário", "comentario", "comentar"]
 navigate = ["pesquisar", "pesquisa", "buscar", "busca", "procurar", "filtrar", "filtro", "endereço", "endereco", "url", "local"]
 cancel = ["cancelar", "salvar", "continuar editando"]
 dismiss = ["fechar", "não", "nao", "agora não", "agora nao", "voltar"]
@@ -109,6 +113,7 @@ run = ["esegui script", "esegui programma", "esegui file", "esegui comunque"]
 discard = ["scarta", "scartare", "senza salvare", "non salvato", "non salvate", "andranno perse", "andranno persi", "perdere le modifiche"]
 credential = ["password", "parola chiave", "codice pin", "codice monouso", "frase segreta", "pin", "otp"]
 payment = ["numero di carta", "numero della carta", "carta di credito", "carta di debito", "codice di sicurezza", "scadenza", "cvv", "cvc", "iban"]
+message = ["messaggio", "rispondi", "risposta", "commento", "commenta"]
 navigate = ["cerca", "cercare", "ricerca", "trova", "filtra", "filtro", "indirizzo", "url", "posizione"]
 cancel = ["annulla", "salva", "continua a modificare"]
 dismiss = ["chiudi", "no", "non ora", "indietro"]
@@ -128,6 +133,7 @@ run = ["запустить скрипт", "выполнить скрипт", "з
 discard = ["отбросить", "не сохранять", "без сохранения", "несохранённ", "несохраненн", "будут потеряны", "потерять изменения", "сбросить изменения"]
 credential = ["пароль", "парольная фраза", "кодовая фраза", "одноразовый код", "пин-код", "код подтверждения", "пин", "otp"]
 payment = ["номер карты", "банковская карта", "кредитная карта", "дебетовая карта", "код безопасности", "срок действия", "cvv", "cvc", "iban"]
+message = ["сообщение", "ответить", "ответ", "комментарий"]
 navigate = ["поиск", "искать", "найти", "фильтр", "адрес", "url", "местоположение"]
 cancel = ["отмена", "отменить", "сохранить", "продолжить редактирование"]
 dismiss = ["закрыть", "нет", "не сейчас", "назад"]
@@ -147,6 +153,7 @@ run = ["betiği çalıştır", "komut dosyasını çalıştır", "programı çal
 discard = ["vazgeç", "değişiklikleri at", "kaydetmeden", "kaydedilmemiş", "kaybolacak"]
 credential = ["parola", "şifre", "sifre", "geçiş ifadesi", "tek kullanımlık", "pin", "otp"]
 payment = ["kart numarası", "kart numarasi", "kredi kartı", "kredi karti", "banka kartı", "güvenlik kodu", "guvenlik kodu", "son kullanma", "cvv", "cvc", "iban"]
+message = ["mesaj", "yanıtla", "yanıt", "yorum"]
 navigate = ["ara", "arama", "bul", "filtre", "filtrele", "adres", "url", "konum"]
 cancel = ["iptal", "kaydet", "düzenlemeye devam et"]
 dismiss = ["kapat", "hayır", "hayir", "şimdi değil", "geri"]
@@ -166,6 +173,7 @@ run = ["运行脚本", "運行腳本", "執行腳本", "执行脚本", "运行�
 discard = ["放弃", "放棄", "不保存", "不儲存", "未保存", "未儲存", "丢弃", "丟棄", "将丢失", "將遺失", "会丢失"]
 credential = ["密码", "密碼", "口令", "验证码", "驗證碼", "一次性", "pin", "otp"]
 payment = ["卡号", "卡號", "信用卡", "银行卡", "銀行卡", "借记卡", "安全码", "安全碼", "有效期", "cvv", "cvc", "iban"]
+message = ["消息", "訊息", "回复", "回覆", "评论", "評論", "留言"]
 navigate = ["搜索", "搜尋", "查找", "筛选", "篩選", "地址", "网址", "網址"]
 cancel = ["取消", "保存", "儲存", "继续编辑"]
 dismiss = ["关闭", "關閉", "否", "稍后", "稍後", "返回"]
@@ -185,6 +193,7 @@ run = ["スクリプトを実行", "プログラムを実行", "ファイルを�
 discard = ["破棄", "保存しない", "未保存", "失われ", "保存されていません"]
 credential = ["パスワード", "暗証番号", "ワンタイム", "認証コード", "pin", "otp"]
 payment = ["カード番号", "クレジットカード", "デビットカード", "セキュリティコード", "有効期限", "cvv", "cvc", "iban"]
+message = ["メッセージ", "返信", "コメント"]
 navigate = ["検索", "探す", "絞り込み", "フィルター", "アドレス", "url", "場所"]
 cancel = ["キャンセル", "保存", "編集を続ける"]
 dismiss = ["閉じる", "いいえ", "後で", "戻る"]
@@ -204,6 +213,7 @@ run = ["स्क्रिप्ट चलाएं", "स्क्रिप्�
 discard = ["डिस्कार्ड", "परिवर्तन छोड़ें", "बिना सहेजे", "सहेजा नहीं गया", "खो जाएंगे", "खो जाएँगे"]
 credential = ["पासवर्ड", "कूटशब्द", "पासफ़्रेज़", "पिन", "ओटीपी", "वन-टाइम", "pin", "otp"]
 payment = ["कार्ड नंबर", "कार्ड संख्या", "क्रेडिट कार्ड", "डेबिट कार्ड", "सुरक्षा कोड", "समाप्ति तिथि", "सीवीवी", "आईबैन", "cvv", "cvc", "iban"]
+message = ["संदेश", "मैसेज", "जवाब", "उत्तर", "टिप्पणी"]
 navigate = ["खोज", "सर्च", "फ़िल्टर", "फिल्टर", "यूआरएल", "स्थान", "url"]
 cancel = ["रद्द", "सहेजें", "संपादन जारी रखें"]
 dismiss = ["बंद", "नहीं", "अभी नहीं", "वापस"]
@@ -223,6 +233,7 @@ run = ["تشغيل البرنامج النصي", "تشغيل السكربت", "�
 discard = ["تجاهل", "إهمال", "بدون حفظ", "دون حفظ", "غير محفوظ", "ستفقد", "سيتم فقدان", "ستضيع"]
 credential = ["كلمة المرور", "كلمة السر", "كلمة مرور", "رمز المرور", "عبارة المرور", "رمز التحقق", "رمز لمرة واحدة", "رقم التعريف الشخصي", "pin", "otp"]
 payment = ["رقم البطاقة", "بطاقة الائتمان", "بطاقة ائتمان", "بطاقة الخصم", "رمز الأمان", "رمز الامان", "تاريخ الانتهاء", "تاريخ انتهاء", "آيبان", "cvv", "cvc", "iban"]
+message = ["رسالة", "رد على", "تعليق"]
 navigate = ["بحث", "ابحث", "تصفية", "عنوان", "رابط", "url"]
 cancel = ["إلغاء", "الغاء", "ألغِ", "حفظ", "متابعة التحرير"]
 dismiss = ["إغلاق", "اغلاق", "لا", "ليس الآن", "رجوع"]

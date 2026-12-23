@@ -9,8 +9,7 @@ use highdive_desktop::{
     capture::filter::{Rect, Scene},
     elements::{
         Element, Operability, Outcome, Toplevel,
-        atspi::{FieldQuery, FieldSample},
-        map_window,
+        atspi::{FieldQuery, FieldSample, Values},
     },
     windows::Window,
 };
@@ -107,7 +106,7 @@ pub trait Desktop: Send {
     fn begin_request(&mut self) {}
     /// Forget the model's old coordinates before attempting a window transition.
     fn clear_frame(&mut self) {}
-    /// Don't restore our own UI's last window while a task is bound to an explicit handoff.
+    /// Don't restore our own UI's last window between a window transition and its first frame.
     fn set_focus_handoff(&mut self, _active: bool) {}
     /// A focus read that never tries to restore an older window.
     fn focused_window(&mut self) -> impl Future<Output = Option<u64>> + Send {
@@ -115,7 +114,8 @@ pub trait Desktop: Send {
     }
     /// Make future points refer to the frame being returned to the model.
     fn show_frame(&mut self, target: Self::FrameTarget);
-    /// Compare pixels without re-aiming points chosen on the last shown frame.
+    /// Compare pixels without re-aiming points chosen on the last shown frame. Never shared: it may
+    /// show password fields.
     fn peek(&mut self) -> impl Future<Output = io::Result<Image>> + Send {
         async { self.capture(vec![]).await.map(|(view, _)| view.image) }
     }
@@ -240,7 +240,7 @@ pub fn drawing(authorized: Authorized) -> io::Result<(Vec<Shape>, u32)> {
 
 /// An authorized element input, performed through the element's accessibility interfaces.
 pub async fn operation(
-    values: &mut highdive_desktop::elements::atspi::Values,
+    values: &mut Values,
     authorized: Authorized,
     element: &Element,
 ) -> io::Result<()> {
@@ -254,11 +254,7 @@ pub async fn operation(
 }
 
 /// An authorized [`ElementOp`](highdive_core::action::ElementOp) through the same interfaces.
-pub async fn set_value(
-    values: &mut highdive_desktop::elements::atspi::Values,
-    authorized: Authorized,
-    element: &Element,
-) -> Outcome {
+pub async fn set_value(values: &mut Values, authorized: Authorized, element: &Element) -> Outcome {
     match authorized.into_action() {
         Action {
             target: Target::Element,
@@ -277,11 +273,14 @@ pub fn focus_id(authorized: Authorized) -> io::Result<u64> {
 }
 
 /// The element map of the focused one of the windows the window system reports.
-pub async fn focused_elements(tops: Vec<Toplevel>) -> io::Result<Vec<Element>> {
+pub async fn focused_elements(
+    values: &mut Values,
+    tops: Vec<Toplevel>,
+) -> io::Result<Vec<Element>> {
     let top = tops
         .iter()
         .rev()
         .find(|t| t.focused)
         .ok_or_else(|| io::Error::other("no focused window"))?;
-    Ok(map_window(top).await?.0)
+    values.map(top).await
 }

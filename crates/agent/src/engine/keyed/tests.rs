@@ -8,6 +8,7 @@ use crate::{
     tools::{ToolSpec, catalogue, parse},
 };
 use highdive_core::action::InputEvent;
+use serde_json::json;
 use std::{
     collections::VecDeque,
     sync::atomic::{AtomicBool, AtomicU32, Ordering, Ordering::SeqCst},
@@ -223,9 +224,9 @@ fn frame(blue: u8) -> Image {
     }
 }
 
-fn png_marker() -> &'static str {
-    // Every PNG starts with these bytes, which is this in base64.
-    "iVBORw0KGgo"
+/// How many frames a body carries: every PNG and every JPEG starts with one of these in base64.
+fn frames(body: &str) -> usize {
+    body.matches("iVBORw0KGgo").count() + body.matches("/9j/4AAQ").count()
 }
 
 #[tokio::test]
@@ -313,7 +314,7 @@ async fn every_provider_streams_its_calls_and_replays_the_conversation() {
         let last = chunks_id(&chunks).to_owned();
         assert_eq!(chunks[0], start(0, &last, "done"), "{name}");
         let second = http.bodies()[1].to_string();
-        assert_eq!(second.matches(png_marker()).count(), 1, "{name}");
+        assert_eq!(frames(&second), 1, "{name}");
         for id in p.ids {
             assert!(
                 second.contains(id) || p.engine == "gemini",
@@ -341,11 +342,7 @@ async fn every_provider_streams_its_calls_and_replays_the_conversation() {
         .await
         .unwrap();
         let third = http.bodies()[2].to_string();
-        assert_eq!(
-            third.matches(png_marker()).count(),
-            1,
-            "{name}: older frames are dropped"
-        );
+        assert_eq!(frames(&third), 1, "{name}: older frames are dropped");
 
         // A new request after a turn that ended on a call (done, ask_user): the call is answered first.
         stream(&mut engine, Input::Request("again".into()))
@@ -354,13 +351,41 @@ async fn every_provider_streams_its_calls_and_replays_the_conversation() {
         let fourth = http.bodies()[3].to_string();
         assert!(fourth.contains("again"), "{name}");
         assert!(
-            !fourth.contains(png_marker()),
+            frames(&fourth) == 0,
             "{name}: a new request must not resend a previous desktop"
         );
         assert!(
             fourth.matches(&last).count() >= 2,
             "{name}: {last} unanswered"
         );
+    }
+}
+
+#[tokio::test]
+async fn a_correction_skips_the_calls_and_follows_their_results_as_the_user() {
+    for p in providers() {
+        let name = p.engine;
+        let http = Replay::new(p.rounds.map(String::from));
+        let (desktop, shared) = fake::desktop();
+        let tools = crate::run::Tools::new(desktop, |_| std::future::ready(true));
+        let supervisor = tools.supervisor();
+        supervisor.open();
+        assert!(supervisor.steer("use the other window"));
+        Agent::new(keyed(&p, http.clone()), tools)
+            .run("open youtube")
+            .await
+            .unwrap();
+        assert!(shared.events.lock().unwrap().is_empty(), "{name}: acted");
+        let second = http.bodies()[1].to_string();
+        let skipped = second.rfind("skipped: the user sent a correction").unwrap();
+        let said = second.find("use the other window").unwrap();
+        assert!(skipped < said, "{name}");
+        assert_eq!(second.matches("use the other window").count(), 1, "{name}");
+        if name == "gemini" {
+            let contents = http.bodies()[1]["contents"].clone();
+            let parts = contents.as_array().unwrap().last().unwrap()["parts"].to_string();
+            assert!(parts.contains("functionResponse") && parts.contains("other window"));
+        }
     }
 }
 
@@ -425,10 +450,7 @@ async fn each_request_starts_with_the_one_before_it() {
                 }
             }
             let same = old.iter().zip(&new).take_while(|(a, b)| a == b).count();
-            let picture = old
-                .iter()
-                .position(|m| m.to_string().contains(png_marker()))
-                .unwrap();
+            let picture = old.iter().position(|m| frames(&m.to_string()) > 0).unwrap();
             // The first change is where the old picture was taken out (or, for a chat tool
             // message, the line naming it): nothing earlier is rewritten.
             assert!(
@@ -521,6 +543,104 @@ fn provider_specific_requests_follow_the_vendor_formats() {
     assert_eq!(b[1].to_string().matches("Image attached (").count(), 1);
 }
 
+/// The bodies of a tool round and the round answering it, for one engine, model and tier.
+async fn thinking_bodies(engine: &str, model: &str, base: &str, speed: Speed) -> Vec<Value> {
+    let all = providers();
+    let p = all.iter().find(|p| p.engine == engine).unwrap();
+    let http = Replay::new([p.rounds[0].into(), p.rounds[1].into()]);
+    let consent = ProviderConsent {
+        model: Some(model.into()),
+        base_url: (engine == "compatible").then(|| base.into()),
+        ..consent(engine)
+    };
+    let mut keyed =
+        Keyed::with_transport(&consent, Key::new(SECRET), "Use the tools.", http.clone()).unwrap();
+    keyed.set_speed(speed);
+    stream(&mut keyed, Input::Request("hi".into()))
+        .await
+        .unwrap();
+    let results = vec![result(p.ids[0], None), result(p.ids[1], None)];
+    stream(&mut keyed, Input::Results(results)).await.unwrap();
+    http.bodies()
+}
+
+/// `field` of every faster body is `want` (null: not sent), and smarter never sends it.
+async fn assert_thinking(engine: &str, model: &str, base: &str, field: &str, want: Value) {
+    for body in thinking_bodies(engine, model, base, Speed::Faster).await {
+        assert_eq!(body[field], want, "{engine} {model} {field}");
+    }
+    for body in thinking_bodies(engine, model, base, Speed::Smarter).await {
+        assert!(body.get(field).is_none(), "{engine} {model} {field}");
+    }
+}
+
+#[tokio::test]
+async fn openai_requests_carry_the_least_effort_the_model_accepts() {
+    for (model, want) in [
+        ("gpt-6.2-sol", json!({"effort": "low"})),
+        ("gpt-6-luna", json!({"effort": "none"})),
+        ("gpt-4.1", Value::Null),
+    ] {
+        assert_thinking("openai", model, "", "reasoning", want).await;
+    }
+}
+
+#[tokio::test]
+async fn anthropic_requests_lower_effort_and_thinking_where_accepted() {
+    let low = json!({"effort": "low"});
+    for (model, effort, thinking) in [
+        (
+            "claude-sonnet-5-5",
+            low.clone(),
+            json!({"type": "between_tools"}),
+        ),
+        ("claude-haiku-5-5", low.clone(), json!({"type": "disabled"})),
+        ("claude-opus-5-6", low, Value::Null),
+        ("claude-haiku-4-5", Value::Null, Value::Null),
+    ] {
+        assert_thinking("anthropic", model, "", "output_config", effort).await;
+        assert_thinking("anthropic", model, "", "thinking", thinking).await;
+    }
+}
+
+#[tokio::test]
+async fn gemini_requests_carry_the_lowest_level_the_model_accepts() {
+    let level = |l: &str| json!({"thinkingConfig": {"thinkingLevel": l}});
+    for (model, want) in [
+        ("gemini-3.8-flash", level("low")),
+        ("gemini-3.5-flash-lite", level("minimal")),
+        ("gemini-2.5-flash", Value::Null),
+    ] {
+        assert_thinking("gemini", model, "", "generationConfig", want).await;
+    }
+}
+
+#[tokio::test]
+async fn only_known_compatible_endpoints_get_a_thinking_field() {
+    let low = json!("low");
+    for (base, want) in [
+        ("https://api.deepseek.com", low.clone()),
+        ("https://api.deepseek.com/v1/", low),
+        ("https://api.deepseek.com.example/v1", Value::Null),
+        ("https://llm.example/v1", Value::Null),
+    ] {
+        assert_thinking(
+            "compatible",
+            "deepseek-flash",
+            base,
+            "reasoning_effort",
+            want,
+        )
+        .await;
+    }
+    // A turn in which the model did not think still carries the field.
+    let base = "https://api.deepseek.com";
+    for speed in [Speed::Faster, Speed::Smarter] {
+        let bodies = thinking_bodies("compatible", "deepseek-flash", base, speed).await;
+        assert_eq!(bodies[1]["messages"][2]["reasoning_content"], "");
+    }
+}
+
 #[tokio::test]
 async fn a_stream_cut_before_the_turn_is_complete_is_an_error_and_never_finishes_a_call() {
     for p in providers() {
@@ -543,7 +663,20 @@ async fn through_the_agent_the_first_action_starts_before_the_second_call_arrive
     for p in providers() {
         let (tools, shared) = fake::tools(true);
         let http = Arc::new(Replay {
-            rounds: Mutex::new([p.rounds[0], p.rounds[1]].map(String::from).into()),
+            // The recorded pointer move, as the `do` call a model makes now.
+            rounds: Mutex::new(
+                [p.rounds[0], p.rounds[1]]
+                    .map(|r| {
+                        r.replace(r#""name":"move""#, r#""name":"do""#)
+                            .replace(r#"{\"at\":{"#, r#"{\"steps\":[{\"op\":\"hover\",\"at\":{"#)
+                            .replace(r#"\"y\":60}}"#, r#"\"y\":60}}]}"#)
+                            .replace(
+                                r#""args":{"at":{"x":100,"y":60}}"#,
+                                r#""args":{"steps":[{"op":"hover","at":{"x":100,"y":60}}]}"#,
+                            )
+                    })
+                    .into(),
+            ),
             hold: Some(Hold {
                 marker: p.second,
                 events: shared.events.clone(),
@@ -571,7 +704,7 @@ async fn through_the_agent_the_first_action_starts_before_the_second_call_arrive
         );
         // The second round carries the fresh frame the loop attached to the last result, captioned once.
         let second = http.bodies()[1].to_string();
-        assert_eq!(second.matches(png_marker()).count(), 1, "{}", p.engine);
+        assert_eq!(frames(&second), 1, "{}", p.engine);
         assert_eq!(second.matches("attached (").count(), 1, "{}", p.engine);
     }
 }
@@ -973,16 +1106,26 @@ fn only_the_catalogue_is_offered_and_nothing_is_sent_until_a_round_starts() {
 /// The top-level fields of each provider's request, and nothing else.
 fn allowed_fields(engine: &str) -> &'static [&'static str] {
     match engine {
-        "openai" => &["input", "instructions", "model", "store", "stream", "tools"],
+        "openai" => &[
+            "input",
+            "instructions",
+            "model",
+            "reasoning",
+            "store",
+            "stream",
+            "tools",
+        ],
         "anthropic" => &[
             "max_tokens",
             "messages",
             "model",
+            "output_config",
             "stream",
             "system",
+            "thinking",
             "tools",
         ],
-        "gemini" => &["contents", "systemInstruction", "tools"],
+        "gemini" => &["contents", "generationConfig", "systemInstruction", "tools"],
         _ => &["messages", "model", "stream", "stream_options", "tools"],
     }
 }
@@ -990,7 +1133,7 @@ fn allowed_fields(engine: &str) -> &'static [&'static str] {
 /// Every image in a request, as base64.
 fn images(v: &Value, found: &mut Vec<String>) {
     match v {
-        Value::String(s) if s.starts_with("data:image/") || s.starts_with(png_marker()) => {
+        Value::String(s) if s.starts_with("data:image/") || frames(s) == 1 => {
             found.push(base64(s).to_owned());
         }
         Value::Array(items) => items.iter().for_each(|i| images(i, found)),
@@ -1033,7 +1176,7 @@ async fn nothing_leaves_before_a_request_is_sent_and_then_only_the_allowed_field
         assert_eq!(fields, allowed_fields(p.engine), "{}", p.engine);
         let text = first.to_string();
         // The first request carries one view of the desktop, and none of the local state.
-        assert_eq!(text.matches(png_marker()).count(), 1, "{}", p.engine);
+        assert_eq!(frames(&text), 1, "{}", p.engine);
         assert!(
             text.contains("[Desktop capture: Image attached"),
             "{}",
@@ -1067,7 +1210,7 @@ async fn every_image_sent_is_the_frame_the_desktop_produced() {
         let (tools, _) = local_tools().await;
         let http = Replay::new([p.rounds[0].into(), p.rounds[1].into()]);
         let mut agent = Agent::new(keyed(&p, http.clone()), tools);
-        let url = |frame: crate::image::Image| frame.png_url().unwrap();
+        let url = |frame: crate::image::Image| frame.url().unwrap();
         let first = url(agent.tools.frame().await.unwrap());
         agent.run("go").await.unwrap();
         let after = url(agent.tools.frame().await.unwrap());
@@ -1288,9 +1431,13 @@ fn compatible_initial_image_is_only_advertised_on_a_request_with_pixels() {
     )
     .unwrap();
     for attached in [false, true, false] {
-        let view = attached.then(|| (2, 2, frame(10).png_url().unwrap()));
+        let view = attached.then(|| (2, 2, frame(10).url().unwrap()));
         let body = chat
-            .request(catalogue(), &[Msg::User("observe".into(), view)])
+            .request(
+                catalogue(),
+                &[Msg::User("observe".into(), view)],
+                Speed::Smarter,
+            )
             .body;
         let mut found = vec![];
         images(&body, &mut found);
@@ -1359,7 +1506,7 @@ async fn an_image_caption_lives_only_as_long_as_its_pixels() {
             "{}",
             p.engine
         );
-        assert_eq!(bodies[1].matches(png_marker()).count(), 1, "{}", p.engine);
+        assert_eq!(frames(&bodies[1]), 1, "{}", p.engine);
         assert_eq!(
             bodies[1].matches("Image attached (2x2)").count(),
             1,
@@ -1367,7 +1514,7 @@ async fn an_image_caption_lives_only_as_long_as_its_pixels() {
             p.engine
         );
         // The next request drops the old picture and with it every claim that it is attached.
-        assert!(!bodies[2].contains(png_marker()), "{}", p.engine);
+        assert!(frames(&bodies[2]) == 0, "{}", p.engine);
         assert!(!bodies[2].contains("Image attached"), "{}", p.engine);
     }
 }
@@ -1481,10 +1628,10 @@ fn a_note_stays_in_every_later_request_while_its_picture_does_not() {
         }
         let body = state
             .wire
-            .request(catalogue(), &state.history)
+            .request(catalogue(), &state.history, Speed::Smarter)
             .body
             .to_string();
-        let pixels = |n| base64(&frame(n).png_url().unwrap()).to_owned();
+        let pixels = |n| base64(&frame(n).url().unwrap()).to_owned();
         assert_eq!(body.matches(FACT).count(), 1, "{}", p.engine);
         assert!(body.contains(&pixels(9)), "{}", p.engine);
         assert!((0..9).all(|n| !body.contains(&pixels(n))), "{}", p.engine);
@@ -1492,7 +1639,10 @@ fn a_note_stays_in_every_later_request_while_its_picture_does_not() {
         // Nothing of it is anywhere but in that conversation.
         let other = keyed(&p, Replay::new([]));
         let other = other.state.lock().unwrap();
-        let fresh = other.wire.request(catalogue(), &other.history).body;
+        let fresh = other
+            .wire
+            .request(catalogue(), &other.history, Speed::Smarter)
+            .body;
         assert!(!fresh.to_string().contains(FACT), "{}", p.engine);
     }
 }
@@ -1618,5 +1768,35 @@ async fn compatible_calls_are_told_apart_by_their_index_or_id_not_by_position() 
         .unwrap();
         assert_eq!(args(&chunks)[..2], ["{}", "[]"]);
         assert!(chunks.contains(&start(1, "b", "move")));
+    }
+}
+
+#[test]
+fn a_lost_connection_is_retried_only_before_the_answer_begins() {
+    let request = Request {
+        url: String::new(),
+        headers: vec![],
+        body: Value::Null,
+    };
+    for heard_first in [false, true] {
+        let mut sends = 0;
+        let sent = super::answered(
+            &request,
+            |_, data| {
+                sends += 1;
+                if heard_first {
+                    data("x")?;
+                }
+                if sends == 1 {
+                    return Err(super::http::UNREACHABLE.into());
+                }
+                data("y")
+            },
+            &mut |_| Ok(()),
+        );
+        assert_eq!(
+            (sent.is_ok(), sends),
+            if heard_first { (false, 1) } else { (true, 2) }
+        );
     }
 }

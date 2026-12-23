@@ -13,12 +13,12 @@ use crate::{
     spend::{Billing, Spend, Tokens},
 };
 use highdive_core::task::{Phase, Reply, TaskEvent};
-use highdive_core::{ProviderConsent, engine::EngineError};
+use highdive_core::{ProviderConsent, Speed, engine::EngineError};
 use serde_json::Value;
 use std::{
     io,
     sync::{Arc, Mutex, PoisonError},
-    time::Instant,
+    time::{Duration, Instant},
 };
 use tokio::sync::mpsc;
 
@@ -288,8 +288,9 @@ pub(crate) trait Wire: Send {
     fn matches_key(&self, key: Option<&Key>) -> bool;
     /// Forget what the last round left behind.
     fn reset(&mut self);
-    /// The whole conversation as one request.
-    fn request(&self, tools: &[ToolSpec], history: &[Msg]) -> Request;
+    /// The whole conversation as one request. [`Speed::Faster`] asks for the least thinking the model
+    /// is documented to accept; an unknown model or endpoint, and [`Speed::Smarter`], send no setting.
+    fn request(&self, tools: &[ToolSpec], history: &[Msg], speed: Speed) -> Request;
     /// One event payload of the stream. Usage goes to `usage`; a terminal event sets `round.done`.
     fn event(
         &mut self,
@@ -315,6 +316,14 @@ pub(crate) fn failure(v: &Value) -> io::Error {
     io::Error::other(text.unwrap_or("the provider reported an error").to_owned())
 }
 
+/// The type a data URL names.
+pub(crate) fn mime(data_url: &str) -> &str {
+    data_url
+        .strip_prefix("data:")
+        .and_then(|rest| rest.split_once(';'))
+        .map_or("image/png", |(mime, _)| mime)
+}
+
 /// The base64 part of a data URL.
 pub(crate) fn base64(data_url: &str) -> &str {
     data_url.split_once(',').map_or(data_url, |(_, b)| b)
@@ -326,8 +335,11 @@ struct State {
     round: Round,
     /// The picture that goes with the next request.
     view: Option<View>,
+    speed: Speed,
     /// Numbers of the last finished reply.
     reply: Reply,
+    /// A correction that goes after the next results.
+    steer: Option<String>,
 }
 
 impl State {
@@ -353,7 +365,7 @@ impl State {
                 let spare = self.history.len().saturating_sub(MAX_HISTORY);
                 if let Some(start) = self.history[..spare]
                     .iter()
-                    .rposition(|m| matches!(m, Msg::User(..)))
+                    .rposition(|m| matches!(m, Msg::User(t, _) if !t.starts_with(STEERED)))
                 {
                     self.history.drain(..start);
                 }
@@ -407,17 +419,23 @@ impl State {
                     .map(res)
                     .collect::<io::Result<Vec<_>>>()?;
                 self.history.push(Msg::Results(rs));
+                if let Some(text) = self.steer.take() {
+                    let text = format!("{STEERED}\n{text}");
+                    self.history.push(Msg::User(text, None));
+                }
             }
         }
         Ok(())
     }
 }
 
+const STEERED: &str = "[The user sent this while you were working]";
+
 fn res(r: ToolResult) -> io::Result<Res> {
     let mut text = r.text;
     let receipt_len = text.len();
     let image = if let Some(image) = r.image {
-        let url = image.png_url()?;
+        let url = image.url()?;
         text.push(' ');
         text.push_str(&crate::engine::image_caption(image.width, image.height));
         Some(url)
@@ -433,15 +451,25 @@ fn res(r: ToolResult) -> io::Result<Res> {
     })
 }
 
-/// Send, and once more if the provider stayed silent. After any data a repeat could run a call
-/// twice, so only an answer that never began is asked for again.
+/// Waits before asking again after a lost connection: a network blip must not end the task.
+const RECONNECT: [Duration; 4] = [
+    Duration::from_millis(500),
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+    Duration::from_secs(2),
+];
+
+/// Send, once more if the provider stayed silent, and a few times if it could not be reached. After
+/// any data a repeat could run a call twice, so only an answer that never began is asked for again.
 fn answered(
     request: &Request,
     mut post: impl FnMut(&Request, &mut dyn FnMut(&str) -> io::Result<()>) -> io::Result<()>,
     data: &mut dyn FnMut(&str) -> io::Result<()>,
 ) -> io::Result<()> {
     let mut heard = false;
-    for last in [false, true] {
+    let mut waits = RECONNECT.iter();
+    let mut last = false;
+    loop {
         let sent = post(request, &mut |chunk| {
             heard = true;
             data(chunk)
@@ -454,11 +482,16 @@ fn answered(
                         "the provider did not answer, twice. Try again, or say continue.",
                     ));
                 }
+                last = true;
             }
+            // A stopped task ends here too: `post` refuses once nobody listens.
+            Err(e) if e.kind() == http::UNREACHABLE && !heard => match waits.next() {
+                Some(wait) => std::thread::sleep(*wait),
+                None => return Err(e),
+            },
             sent => return sent,
         }
     }
-    unreachable!()
 }
 
 /// Blocking: one HTTP round trip with the conversation so far.
@@ -479,7 +512,7 @@ fn round(
     {
         progress(Phase::PngReady);
     }
-    let request = state.wire.request(tools, &state.history);
+    let request = state.wire.request(tools, &state.history, state.speed);
     state.round = Round::default();
     state.wire.reset();
     let State { wire, round, .. } = &mut *state;
@@ -622,7 +655,9 @@ impl Keyed {
                 history: vec![],
                 round: Round::default(),
                 view: None,
+                speed: Speed::default(),
                 reply: Reply::default(),
+                steer: None,
             })),
             link: None,
             sharing: None,
@@ -631,6 +666,14 @@ impl Keyed {
             usage: Arc::default(),
             http,
         })
+    }
+
+    /// The thinking tier of the next requests.
+    pub fn set_speed(&mut self, speed: Speed) {
+        self.state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .speed = speed;
     }
 
     pub(crate) fn matches_key(&self, key: Option<&Key>) -> bool {
@@ -644,7 +687,7 @@ impl Engine for Keyed {
     }
     fn set_view(&mut self, view: Option<crate::image::Image>) -> io::Result<()> {
         let view = view
-            .map(|image| image.png_url().map(|url| (image.width, image.height, url)))
+            .map(|image| image.url().map(|url| (image.width, image.height, url)))
             .transpose()?;
         self.state
             .lock()
@@ -669,6 +712,17 @@ impl Engine for Keyed {
     fn take_reply(&mut self) -> Reply {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         std::mem::take(&mut state.reply)
+    }
+
+    fn steerable(&self) -> bool {
+        true
+    }
+
+    fn steer(&mut self, text: String) {
+        self.state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .steer = Some(text);
     }
 
     fn finish_turn(&mut self, mut results: Vec<ToolResult>) {

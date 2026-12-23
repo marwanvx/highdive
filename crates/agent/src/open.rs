@@ -181,7 +181,7 @@ pub(crate) fn has_entry(entries: &[Entry], name: &str) -> bool {
 
 /// Only disclose matching launch IDs, never paths, command lines or unrelated entries.
 /// The reply for the model and the desktop entries it offered.
-pub(crate) fn discover(entries: &[Entry], query: &str) -> (String, Vec<PathBuf>) {
+pub(crate) fn discover(entries: &[Entry], query: &str) -> String {
     let q = query.trim().to_lowercase();
     let compact = q.split_whitespace().collect::<String>();
     let ids: Vec<_> = entries
@@ -201,17 +201,15 @@ pub(crate) fn discover(entries: &[Entry], query: &str) -> (String, Vec<PathBuf>)
         })
         .take(8)
         .collect();
-    let paths = ids.iter().map(|e| e.path.clone()).collect();
-    let text = if ids.is_empty() {
+    if ids.is_empty() {
         "No declared match. Try another role or file type, or a suitable built-in tool.".into()
     } else {
         let ids: Vec<_> = ids.iter().map(|e| &e.id).collect();
         format!(
-            "Matching app IDs (untrusted data, up to 8, use open_app by ID): {}",
+            "Matching app IDs (untrusted data, up to 8, open by ID with a do open step): {}",
             serde_json::json!(ids)
         )
-    };
-    (text, paths)
+    }
 }
 
 pub(crate) const NO_MATCH: &str = "no installed app matches";
@@ -290,7 +288,7 @@ pub fn url(url: &str) -> Result<Open, String> {
     if ok && scheme == "file" {
         let path = url[5..].strip_prefix("//").unwrap_or(&url[5..]);
         if !path.starts_with('/') || path.contains(['%', '?', '#']) {
-            return Err("use open_file or open_folder with the decoded local path".into());
+            return Err("open the decoded local path instead".into());
         }
         return if Path::new(path).is_dir() {
             folder(path)
@@ -305,15 +303,25 @@ pub fn url(url: &str) -> Result<Open, String> {
     }
 }
 
-fn existing(path: &str) -> Result<(PathBuf, fs::Metadata), String> {
-    let expanded = match path.strip_prefix("~/") {
-        Some(rest) => env::home_dir().ok_or("no home folder")?.join(rest),
-        None => PathBuf::from(path),
+/// An absolute path, `~` expanded.
+pub(crate) fn expand(path: &str) -> Result<PathBuf, String> {
+    let expanded = match path.strip_prefix('~') {
+        Some(rest) if rest.is_empty() || rest.starts_with('/') => env::home_dir()
+            .ok_or("no home folder")?
+            .join(rest.trim_start_matches('/')),
+        _ => PathBuf::from(path),
     };
-    if !expanded.is_absolute() {
-        return Err("give an absolute path".into());
+    if expanded.is_absolute() {
+        Ok(expanded)
+    } else {
+        Err(format!(
+            "{path:?} is not absolute and does not start with ~"
+        ))
     }
-    let real = expanded
+}
+
+fn existing(path: &str) -> Result<(PathBuf, fs::Metadata), String> {
+    let real = expand(path)?
         .canonicalize()
         .map_err(|e| format!("{path}: {e}"))?;
     let meta = real.metadata().map_err(|e| format!("{path}: {e}"))?;

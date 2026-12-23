@@ -97,11 +97,22 @@ Each complete tool call SHALL pass action-safety individually before execution, 
 - **THEN** the first call starts before the third has been received
 
 ### Requirement: Verified actions
-After each state-changing action the assistant SHALL check the screen for the expected change, and after typing SHALL confirm the field contains the typed text; it SHALL report failure instead of success when the check fails.
+The next picture SHALL be the evidence of an action: after each input the assistant SHALL wait until the window holds still, at most 500 ms, and SHALL give the model a current view. A text that reads back differently SHALL be stated as a fact on a successful result. A text reply SHALL end the request as a finished answer.
 
-#### Scenario: Dropped characters
-- **WHEN** typing "hello world" leaves "hlo world" in the field
-- **THEN** the assistant reports the mismatch and retries once or asks, and never reports success
+#### Scenario: Input that changes nothing
+- **WHEN** a click leaves the window as it was
+- **THEN** the call succeeds within 500 ms and the model gets the view
+
+#### Scenario: App reformats typed text
+- **WHEN** typing "48271*90317" shows as "48271×90317"
+- **THEN** the typing is not reported as a failure
+
+### Requirement: Failed actions
+A call SHALL report failure only when its input was not sent or was refused (policy, approval, Stop, focus identity, unknown element, adapter or launch error), when Stop or pause arrives while it settles, or when a selection or number set on an element reads back wrong.
+
+#### Scenario: Refused input
+- **WHEN** the focused window changed since the view the model saw
+- **THEN** nothing is sent, the call fails with that reason and the reply carries a view of the focused window
 
 ### Requirement: Limited by progress
 A request SHALL continue while the screen, the focused window or the results change, and SHALL pause, keeping its context, after a run of model turns that change nothing or repeat the same action with no effect. A high ceiling on actions and model turns and the spend cap SHALL still apply. A model that stays silent SHALL be asked once more, then the request SHALL end with a clear message.
@@ -115,7 +126,7 @@ A request SHALL continue while the screen, the focused window or the results cha
 - **THEN** the assistant pauses, says nothing changed and how to continue, and a "continue" request carries on
 
 ### Requirement: Grouped actions
-The model SHALL be able to send up to 20 ordered actions in one call, each passing the same checks as a single call, and SHALL receive one view after the last step that ran. The group SHALL end early at a failure, approval prompt, unexpected window, private field or Stop, release held input and report what ran and what did not.
+The model SHALL be able to send up to 20 ordered actions in one call, each passing the same checks as a single call, and SHALL receive one view after the last step that ran. The group SHALL end early at a failure, refused approval, unexpected window, private field or Stop, release held input and report what ran and what did not.
 
 #### Scenario: A step fails
 - **WHEN** the second of three steps fails

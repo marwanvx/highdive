@@ -1,4 +1,4 @@
-use std::{collections::BTreeSet, env, ffi::CString, fs, path::PathBuf};
+use std::{collections::BTreeSet, env, ffi::CString, fs};
 
 // Recognition hints only; the decoder's vocabulary never authorizes an action.
 const COMMAND_TERMS: &str = include_str!("keyterms.txt");
@@ -53,10 +53,10 @@ fn desktop_names<'a>(entry: &'a str, language: &str) -> Vec<&'a str> {
 /// Hints for the recognizer in `language`: the English command words only for English (their
 /// spelling means nothing to another language's tokenizer), and visible app names in English or that language.
 pub fn collect(language: &str) -> Result<CString, std::ffi::NulError> {
-    let home = env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .or_else(|| env::var_os("HOME").map(|p| PathBuf::from(p).join(".local/share")));
-    let dirs = env::var_os("XDG_DATA_DIRS").unwrap_or_else(|| "/usr/local/share:/usr/share".into());
+    let home = crate::models::data_home().ok();
+    let dirs = env::var_os("XDG_DATA_DIRS")
+        .filter(|dirs| !dirs.is_empty())
+        .unwrap_or_else(|| "/usr/local/share:/usr/share".into());
     let mut names = BTreeSet::new();
     for dir in home
         .into_iter()

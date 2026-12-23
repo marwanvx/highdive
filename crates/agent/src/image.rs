@@ -1,5 +1,6 @@
 use crate::tools::Region;
-use highdive_desktop::capture::{bgr_to_png, differing};
+use highdive_core::engine::Image as WireImage;
+use highdive_desktop::capture::{bgr_to_jpeg, bgr_to_png, differing};
 
 /// What the model sees: packed BGR rows, no padding, nothing but the focused window.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -13,6 +14,8 @@ pub struct Image {
 const NOISE: u8 = 8;
 /// Fewer differing pixels than this is not a change anyone could see.
 const MIN_PIXELS: usize = 12;
+/// A PNG up to this size is sent as it is: exact pixels, and a JPEG would save no noticeable time.
+const SMALL_PNG: usize = 60_000;
 
 impl Image {
     /// Don't arm a fresh window target for a malformed image the transport could not publish.
@@ -26,15 +29,30 @@ impl Image {
     }
 
     #[cfg(target_os = "linux")]
-    pub(crate) fn png_url(&self) -> std::io::Result<String> {
-        Ok(highdive_core::engine::Image {
-            mime: "image/png",
-            bytes: self.to_png()?,
-        }
-        .data_url())
+    pub(crate) fn url(&self) -> std::io::Result<String> {
+        Ok(self.encoded()?.data_url())
     }
 
-    /// The frame as a PNG, which is what the model's image input takes.
+    /// The frame as the model gets it: whichever of PNG and JPEG uploads faster.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn encoded(&self) -> std::io::Result<WireImage> {
+        let png = self.to_png()?;
+        if png.len() > SMALL_PNG {
+            let jpeg = bgr_to_jpeg(self.width, self.height, &self.bgr)?;
+            if jpeg.len() < png.len() {
+                return Ok(WireImage {
+                    mime: "image/jpeg",
+                    bytes: jpeg,
+                });
+            }
+        }
+        Ok(WireImage {
+            mime: "image/png",
+            bytes: png,
+        })
+    }
+
+    /// The frame as a PNG, exact.
     pub fn to_png(&self) -> std::io::Result<Vec<u8>> {
         bgr_to_png(self.width, self.height, &self.bgr)
     }
@@ -119,6 +137,21 @@ mod tests {
             let at = ((y * image.width + x + i) * 3) as usize;
             image.bgr[at..at + 3].fill(value);
         }
+    }
+
+    #[test]
+    fn a_detailed_frame_is_sent_as_jpeg_and_a_simple_one_exactly() {
+        assert_eq!(grey(640, 480).encoded().unwrap().mime, "image/png");
+        let mut busy = grey(640, 480);
+        let mut n = 1u32;
+        for pixel in busy.bgr.chunks_mut(3) {
+            n = n.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            pixel.fill((n >> 27) as u8 + 100);
+        }
+        let sent = busy.encoded().unwrap();
+        assert_eq!(sent.mime, "image/jpeg");
+        assert!(sent.bytes.len() < busy.to_png().unwrap().len());
+        assert!(busy.url().unwrap().starts_with("data:image/jpeg;base64,"));
     }
 
     #[test]

@@ -220,7 +220,8 @@ Item {
             }
 
             BarButton {
-                visible: !pill.busy || (pill.phase === "Acting" || pill.phase === "Thinking") && !pill.queued
+                visible: !pill.busy || (pill.phase === "Acting" || pill.phase === "Thinking"
+                    || pill.phase === "Waiting") && !pill.queued
                 glyph: pill.typing ? "close" : "keyboard"
                 Accessible.name: pill.labels.type
                 textColor: pill.textColor

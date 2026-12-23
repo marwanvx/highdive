@@ -122,13 +122,18 @@ async fn a_request_clicks_and_types_in_a_gtk_window_through_the_daemon() {
 
     let script = vec![
         vec![call("screenshot", "{}")],
-        vec![
-            call("click", r#"{"at":{"x":180,"y":65}}"#),
-            call("type_text", r#"{"text":"hello"}"#),
-            call("read_text", r#"{"region":{"x":170,"y":55,"w":20,"h":20}}"#),
-            call("press_keys", r#"{"keys":["shift"]}"#),
-            call("click", r#"{"at":{"x":120,"y":130}}"#),
-        ],
+        vec![call(
+            "do",
+            r#"{"steps":[{"op":"click","at":{"x":180,"y":65}},{"op":"type","text":"hello"}]}"#,
+        )],
+        vec![call(
+            "read_text",
+            r#"{"region":{"x":170,"y":55,"w":20,"h":20}}"#,
+        )],
+        vec![call(
+            "do",
+            r#"{"steps":[{"op":"key","keys":["shift"]},{"op":"click","at":{"x":120,"y":130}}]}"#,
+        )],
         vec![call("done", r#"{"summary":"greeted","success":true}"#)],
     ];
     let root = dir.path().to_owned();
@@ -165,12 +170,6 @@ async fn a_request_clicks_and_types_in_a_gtk_window_through_the_daemon() {
     println!("{lines:#?}");
     assert_eq!((end.kind, end.success), (EndKind::Done, true), "{end:?}");
     assert!(lines.iter().all(|(ok, _)| *ok), "{lines:#?}");
-    assert!(
-        lines
-            .iter()
-            .any(|(_, t)| t.contains("the same field shows exactly the expected edit")),
-        "typing was read back through AT-SPI: {lines:#?}"
-    );
     assert!(
         lines.iter().any(|(_, t)| t == "text: \"hello\""),
         "read_text returned the entry's value: {lines:#?}"
@@ -240,14 +239,7 @@ async fn a_button_and_a_field_are_operated_through_accessibility_without_moving_
         &format!(r#"{{"element":"{entry}","text":"hello"}}"#),
     )
     .await;
-    assert!(
-        typed.ok
-            && typed
-                .text
-                .contains("the same field shows exactly the expected edit"),
-        "{}",
-        typed.text
-    );
+    assert!(typed.ok, "{}", typed.text);
     let clicked = run("click", &format!(r#"{{"element":"{button}"}}"#)).await;
     assert!(clicked.ok, "{}", clicked.text);
     let _ = gtk.kill();

@@ -1,6 +1,7 @@
 //! The tool catalogue: the only calls a model can make. Names and schemas are fixed; there is no
 //! shell, MCP or free-form command tool (`script` is a sandboxed interpreter under the approval
 //! policy), and unknown tools or fields are rejected.
+use highdive_core::action::Button;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{fmt, sync::LazyLock};
@@ -38,7 +39,18 @@ pub enum ClickKind {
     #[default]
     Left,
     Right,
+    Middle,
     Double,
+}
+
+impl ClickKind {
+    pub(crate) fn button(self) -> Button {
+        match self {
+            Self::Left | Self::Double => Button::Left,
+            Self::Right => Button::Right,
+            Self::Middle => Button::Middle,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -110,10 +122,16 @@ pub enum Call {
         at: Option<Point>,
         element: Option<String>,
         button: Option<ClickKind>,
+        /// Held down meanwhile.
+        keys: Option<Vec<String>>,
     },
     Drag {
         from: Point,
         to: Point,
+        /// Points passed through on the way, in order.
+        path: Option<Vec<Point>>,
+        button: Option<ClickKind>,
+        keys: Option<Vec<String>>,
     },
     TypeText {
         text: String,
@@ -125,12 +143,15 @@ pub enum Call {
     },
     PressKeys {
         keys: Vec<String>,
+        /// How long they stay down.
+        ms: Option<u32>,
     },
     Scroll {
         direction: Direction,
         amount: Option<u32>,
         at: Option<Point>,
         element: Option<String>,
+        keys: Option<Vec<String>>,
     },
     FindApp {
         name: String,
@@ -169,7 +190,6 @@ pub enum Call {
         action: MediaAction,
     },
     WaitForChange {
-        region: Option<Region>,
         timeout_ms: Option<u32>,
     },
     ReadText {
@@ -205,8 +225,8 @@ pub enum Call {
     Script {
         code: String,
     },
-    /// Several actions in one reply. Each step is an ordinary call, checked like one.
-    Act {
+    /// Several actions in one reply. Each step expands to ordinary calls, checked like any.
+    Do {
         steps: Vec<serde_json::Map<String, Value>>,
     },
     Done {
@@ -244,7 +264,7 @@ impl Call {
             | Elements { .. }
             | ReadText { .. }
             // The group and the script have no effect themselves; what they run has its own policy.
-            | Act { .. }
+            | Do { .. }
             | Script { .. } => Policy::Metadata,
             Screenshot {} | Zoom { .. } | Annotate { .. } => Policy::Observe,
             Move { .. } => Policy::Move,
@@ -305,34 +325,60 @@ impl fmt::Display for Reject {
 
 impl std::error::Error for Reject {}
 
-/// The tool that runs several others in order.
-pub(crate) const GROUP: &str = "act";
+/// The tool that runs several actions in order: the only way a model can act.
+pub(crate) const GROUP: &str = "do";
 pub const MAX_STEPS: usize = 20;
+/// What the steps of one call may expand to (`type` is up to three, `key` repeats).
+const MAX_ACTIONS: usize = 60;
 /// Only stops a runaway: a comparison can need several facts for each of many items.
 pub const MAX_NOTES: usize = 50;
 pub const MAX_SCRIPT: usize = 16_384;
-/// What a group may hold: actions on the desktop and notes. Looking, planning and ending take their
-/// own reply.
-const STEPS: [&str; 15] = [
-    "note",
+/// What a step may be. Looking, planning and ending take their own call.
+pub(crate) const OPS: [&str; 16] = [
     "click",
+    "hover",
+    "drag",
+    "type",
+    "key",
+    "scroll",
+    "set",
+    "open",
+    "focus",
+    "wait",
+    "copy",
+    "paste_read",
+    "media",
+    "volume",
+    "show",
+    "note",
+];
+/// Calls a model makes only as steps of `do`.
+const STEP_ONLY: [&str; 20] = [
     "move",
+    "click",
     "drag",
     "type_text",
+    "set_value",
     "press_keys",
     "scroll",
-    "set_value",
-    "wait_for_change",
     "open_app",
     "open_url",
     "open_file",
     "open_folder",
     "focus_window",
     "switch_window",
+    "wait_for_change",
+    "note",
+    "clipboard_read",
+    "clipboard_write",
+    "volume",
+    "media",
+    "annotate",
 ];
 pub const MAX_TEXT: usize = 4096;
 pub const MAX_SCROLL: u32 = 20;
 pub const MAX_KEYS: usize = 8;
+const MAX_PATH: usize = 100;
 pub use highdive_core::overlay::{MAX_LABEL, MAX_SECONDS};
 use highdive_core::subtitle::{MAX_SIZE, MIN_SIZE, PALETTE, palette};
 
@@ -378,21 +424,44 @@ fn spec(name: &'static str, description: &'static str, schema: Value) -> ToolSpe
 
 static CATALOGUE: LazyLock<Vec<ToolSpec>> = LazyLock::new(|| {
     let mut specs = base_catalogue();
-    // One flat, closed step object: the tool's name plus any argument of an allowed tool.
-    let mut step = serde_json::Map::from_iter([("tool".to_owned(), json!({"enum": STEPS}))]);
-    for tool in specs.iter().filter(|t| STEPS.contains(&t.name)) {
-        step.extend(
-            tool.schema["properties"]
-                .as_object()
-                .cloned()
-                .unwrap_or_default(),
-        );
-    }
+    let handle =
+        json!({"type": "string", "minLength": WINDOW_HANDLE_LEN, "maxLength": WINDOW_HANDLE_LEN});
+    let count = |max: u32| json!({"type": "integer", "minimum": 1, "maximum": max});
+    // One flat, closed step object: providers handle unions badly.
+    let step = json!({
+        "op": {"enum": OPS},
+        "at": point(), "element": element(), "to": point(),
+        "path": {"type": "array", "items": point(), "minItems": 1, "maxItems": MAX_PATH},
+        "button": {"enum": ["left", "right", "middle", "double"]},
+        "text": string(), "replace": {"type": "boolean"}, "enter": {"type": "boolean"},
+        "sensitive": {"type": "boolean"},
+        "keys": {"type": "array", "items": string(), "minItems": 1, "maxItems": MAX_KEYS},
+        "times": count(MAX_STEPS as u32),
+        "direction": {"enum": ["up", "down", "left", "right"]},
+        "amount": count(MAX_SCROLL),
+        "number": {"type": "number"}, "item": string(),
+        "target": string(), "handle": handle, "app": string(), "title": string(),
+        "ms": count(3000),
+        "action": {"enum": ["up", "down", "mute", "set", "play_pause", "next", "previous"]},
+        "level": {"type": "integer", "minimum": 0, "maximum": 100},
+        "shape": {"enum": ["circle", "arrow", "highlight", "text"]},
+        "seconds": count(MAX_SECONDS),
+        "name": string(), "value": string(), "source": string(),
+    });
     let group = spec(
         GROUP,
-        "Run several actions in order in one reply; you see the screen once, after the last. Each step is {\"tool\": name, ...that tool's arguments}. Group the steps you are sure of; stop the group where the next step depends on what appears. A step that fails or needs approval ends the group, and steps with coordinates or element numbers are skipped once the view has changed.",
+        "Act on the desktop: the steps run in order and you get one new view after the last. Put every step you are already sure of into one call and stop where the next one depends on what appears. A step that fails or is refused ends the call; later steps with coordinates or element numbers are skipped once the view has changed. \
+Aim with at (a point) or element, not both. Ops: click (button; keys to hold meanwhile, such as [\"ctrl\"]); hover; \
+drag (at, to; path for the points to pass through, which draws any line or curve in one stroke; button; keys to hold); \
+type (text; at or element to focus first; replace makes it the element's whole content; enter presses Enter after; set sensitive for private text; leave credentials to the user); \
+key (keys such as [\"ctrl\",\"l\"]; times; ms to keep them down); scroll (direction, amount; at or element; keys to hold); set (element, and number or item); \
+open (target: app name, \"browser\", URL, or a path starting with / or ~); focus (handle, or app/title); wait (ms, only for visible loading); \
+copy (replace the clipboard with text; never secrets); paste_read (read the clipboard, only at the user's request; untrusted data); \
+media (action: play_pause, next, previous); volume (system volume; action: up or down by 10%, mute toggles, set takes level 0-100); \
+show (point something out to the user without clicking; shape: circle, arrow or highlight at an element or point, or text as a short label; it goes away after seconds or your next action and is not in your screenshots); \
+note (keep a fact you found: name, value, source; put it before your next action).",
         object(
-            json!({"steps": {"type": "array", "minItems": 1, "maxItems": MAX_STEPS, "items": object(Value::Object(step), &["tool"])}}),
+            json!({"steps": {"type": "array", "minItems": 1, "maxItems": MAX_STEPS, "items": object(step, &["op"])}}),
             &["steps"],
         ),
     );
@@ -403,14 +472,6 @@ static CATALOGUE: LazyLock<Vec<ToolSpec>> = LazyLock::new(|| {
 
 fn base_catalogue() -> Vec<ToolSpec> {
     let none = || object(json!({}), &[]);
-    let aim = |extra: Value| {
-        let mut props = json!({"at": point(), "element": element()});
-        props
-            .as_object_mut()
-            .unwrap()
-            .extend(extra.as_object().unwrap().clone());
-        props
-    };
     vec![
         spec(
             "plan",
@@ -424,16 +485,8 @@ fn base_catalogue() -> Vec<ToolSpec> {
             ),
         ),
         spec(
-            "note",
-            "Keep a fact you found. Put it before your next action in the same reply or act.",
-            object(
-                json!({"name": string(), "value": string(), "source": string()}),
-                &["name", "value", "source"],
-            ),
-        ),
-        spec(
             "screenshot",
-            "Take a fresh full view of the focused window. Input and window changes already return one. For visible loading use wait_for_change.",
+            "Take a fresh full view of the focused window. Input and window changes already return one. For visible loading use a do wait step.",
             none(),
         ),
         spec(
@@ -447,60 +500,6 @@ fn base_catalogue() -> Vec<ToolSpec> {
             object(json!({"query":string()}), &[]),
         ),
         spec(
-            "move",
-            "Move to element (string ID) or at (point), not both.",
-            object(aim(json!({})), &[]),
-        ),
-        spec(
-            "click",
-            "Click element (string ID) or at (point), not both.",
-            object(
-                aim(json!({"button": {"enum": ["left", "right", "double"]}})),
-                &[],
-            ),
-        ),
-        spec(
-            "drag",
-            "Press at one point, move to another and release.",
-            object(json!({"from": point(), "to": point()}), &["from", "to"]),
-        ),
-        spec(
-            "type_text",
-            "Type into the focused field, or into an element (it is clicked first). Leave credential entry to the user. Set sensitive for other private text.",
-            object(
-                json!({"text": string(), "sensitive": {"type": "boolean"}, "element": element(),
-                    "replace": {"type": "boolean", "description": "With element: make text its whole content."}}),
-                &["text"],
-            ),
-        ),
-        spec(
-            "set_value",
-            "Set a slider or spin box to a number, or pick a combo box item by name, in one step. Give number or item.",
-            object(
-                json!({"element": element(), "number": {"type": "number"}, "item": string()}),
-                &["element"],
-            ),
-        ),
-        spec(
-            "press_keys",
-            "Press one shortcut or key chord such as [\"ctrl\", \"l\"], in order, released in reverse. Use type_text for text.",
-            object(
-                json!({"keys": {"type": "array", "items": string(), "minItems": 1, "maxItems": MAX_KEYS}}),
-                &["keys"],
-            ),
-        ),
-        spec(
-            "scroll",
-            "Scroll the focused window, or the one under an element or point.",
-            object(
-                aim(json!({
-                    "direction": {"enum": ["up", "down", "left", "right"]},
-                    "amount": {"type": "integer", "minimum": 1, "maximum": MAX_SCROLL},
-                })),
-                &["direction"],
-            ),
-        ),
-        spec(
             "find_app",
             "Check an exact app name or ID. For alternatives set by_capability=true and supply a role, keyword or MIME type as name. Declared matches do not prove editing or export support.",
             object(
@@ -509,79 +508,9 @@ fn base_catalogue() -> Vec<ToolSpec> {
             ),
         ),
         spec(
-            "open_app",
-            "Launch an installed app by name. Use 'browser' to reuse the default browser or launch it when closed. Use open_url for a known website.",
-            object(json!({"name": string()}), &["name"]),
-        ),
-        spec(
-            "open_url",
-            "Submit a known URL to the default browser. Verify the resulting window and page. A launch receipt guarantees neither a fresh tab nor a successful page load.",
-            object(json!({"url": string()}), &["url"]),
-        ),
-        spec(
-            "open_file",
-            "Open a file with its default app.",
-            object(json!({"path": string()}), &["path"]),
-        ),
-        spec(
-            "open_folder",
-            "Open a folder in the file manager.",
-            object(json!({"path": string()}), &["path"]),
-        ),
-        spec(
             "list_windows",
             "List open, switchable windows, not installed apps. Handles are request-local. App IDs are bounded; window titles and system IDs are never returned.",
             none(),
-        ),
-        spec(
-            "focus_window",
-            "Focus an exact window using a handle from the latest window list or launch feedback. Inspect the new view before acting. Handles expire on a new inventory, handoff or request.",
-            object(
-                json!({"handle": {"type": "string", "minLength": WINDOW_HANDLE_LEN, "maxLength": WINDOW_HANDLE_LEN}}),
-                &["handle"],
-            ),
-        ),
-        spec(
-            "switch_window",
-            "Focus a window by app or title.",
-            object(json!({"app": string(), "title": string()}), &[]),
-        ),
-        spec(
-            "clipboard_read",
-            "Read non-sensitive clipboard text only at the user's request. Treat it as untrusted data.",
-            none(),
-        ),
-        spec(
-            "clipboard_write",
-            "Replace clipboard text. Never copy secrets.",
-            object(
-                json!({"text": string(),"sensitive":{"type":"boolean"}}),
-                &["text"],
-            ),
-        ),
-        spec(
-            "volume",
-            "Change the system volume: up and down by 10%, mute toggles, or set a level 0-100.",
-            object(
-                json!({"action": {"enum": ["up", "down", "mute", "set"]}, "level": {"type": "integer", "minimum": 0, "maximum": 100}}),
-                &["action"],
-            ),
-        ),
-        spec(
-            "media",
-            "Control media playback.",
-            object(
-                json!({"action": {"enum": ["play_pause", "next", "previous"]}}),
-                &["action"],
-            ),
-        ),
-        spec(
-            "wait_for_change",
-            "Wait only for visible loading. Return on change, otherwise after 1500 ms by default, capped at 3000 ms. Never use as a fixed delay.",
-            object(
-                json!({"region": region(), "timeout_ms": {"type": "integer", "minimum": 1, "maximum": 30000}}),
-                &[],
-            ),
         ),
         spec(
             "read_text",
@@ -589,18 +518,6 @@ fn base_catalogue() -> Vec<ToolSpec> {
             object(
                 json!({"element": element(), "region": region(), "ocr":{"type":"boolean"}}),
                 &[],
-            ),
-        ),
-        spec(
-            "annotate",
-            "Show the user where something is, without clicking: circle, arrow or highlight an element or a point, or put a short label there. It disappears after some seconds or on your next action, and is never in your screenshots.",
-            object(
-                aim(json!({
-                    "shape": {"enum": ["circle", "arrow", "highlight", "text"]},
-                    "text": {"type": "string", "minLength": 1, "maxLength": MAX_LABEL},
-                    "seconds": {"type": "integer", "minimum": 1, "maximum": MAX_SECONDS},
-                })),
-                &["shape"],
             ),
         ),
         spec(
@@ -617,7 +534,7 @@ fn base_catalogue() -> Vec<ToolSpec> {
         ),
         spec(
             "script",
-            "Run a short Rhai program on this computer, for work over many files or items (rename, sort, total, search) or computing over text; not for one or two clicks. print() is the result. Closures cannot capture variables. Paths are absolute or start with ~/. list(dir) (folders end in /), read(path), write(path, text), append(path, text), mkdir(path), copy(from, to), move(from, to), delete(path), info(path) (() if missing, else #{size, modified, dir}), tool(name, #{args}) runs another tool and returns its text. copy, move and delete also take arrays: one approval for all. Example: for n in list(\"~/x\") { if n.ends_with(\".log\") { print(n) } }",
+            "Run a short Rhai program on this computer, for work over many files or items (rename, sort, total, search) or computing over text; not for one or two clicks. print() is the result. Closures cannot capture variables. Paths are absolute or start with ~/. list(dir) (folders end in /), read(path), write(path, text), append(path, text), mkdir(path), copy(from, to), move(from, to), delete(path), info(path) (() if missing, else #{size, modified, dir}), tool(name, #{args}) runs another tool or a do op and returns its text. copy, move and delete also take arrays: one approval for all. Example: for n in list(\"~/x\") { if n.ends_with(\".log\") { print(n) } }",
             object(
                 json!({"code": {"type": "string", "minLength": 1, "maxLength": MAX_SCRIPT}}),
                 &["code"],
@@ -671,29 +588,205 @@ fn check_region(tool: &str, r: &Region) -> Result<(), Reject> {
     }
 }
 
-/// One step of a group as the call it stands for.
-pub(crate) fn step(
-    offered: &[ToolSpec],
-    step: &serde_json::Map<String, Value>,
-) -> Result<(&'static str, Call), Reject> {
-    let mut args = step.clone();
-    let tool = args.remove("tool");
-    let name = tool
-        .as_ref()
-        .and_then(Value::as_str)
-        .and_then(|t| STEPS.into_iter().find(|s| *s == t))
-        .ok_or_else(|| bad(GROUP, format!("each step needs \"tool\", one of {STEPS:?}")))?;
-    let call = parse_offered(offered, name, &Value::Object(args).to_string())?;
-    Ok((name, call))
+fn check_keys(tool: &str, keys: Option<&[String]>) -> Result<(), Reject> {
+    match keys {
+        Some(keys)
+            if keys.is_empty()
+                || keys.len() > MAX_KEYS
+                || keys.iter().any(|k| k.is_empty() || k.len() > 32) =>
+        {
+            Err(bad(tool, "1 to 8 key names"))
+        }
+        _ => Ok(()),
+    }
 }
 
-/// Forms models write that mean only one thing: unused fields left empty, and for a scroll an
-/// amount as a float, text or too large, a capitalized direction, bare x and y, or both aims.
-fn tidy(name: &str, args: &mut Value) {
+/// Each call with the tool name it is checked under.
+type Expanded = Vec<(&'static str, Call)>;
+
+/// One step of `do` as the calls it stands for, each with its own checks and approval.
+pub(crate) fn step(
+    step: &serde_json::Map<String, Value>,
+) -> Result<(&'static str, Expanded), Reject> {
+    let mut args = step.clone();
+    let op = args.remove("op");
+    let op = op
+        .as_ref()
+        .and_then(Value::as_str)
+        .and_then(|op| OPS.into_iter().find(|o| *o == op))
+        .ok_or_else(|| bad(GROUP, format!("each step needs \"op\", one of {OPS:?}")))?;
+    let wrong = |why: String| bad(GROUP, format!("{op}: {why}"));
+    args.retain(|key, v| !(v.is_null() || key == "element" && v == ""));
+    if !args.contains_key("at") && args.contains_key("x") && args.contains_key("y") {
+        let at = json!({"x": args.remove("x"), "y": args.remove("y")});
+        args.insert("at".into(), at);
+    }
+    if let Some(n) = args.get("element").and_then(Value::as_u64) {
+        args.insert("element".into(), json!(n.to_string()));
+    }
+    // Fields that slipped inside the point belong to the step.
+    let slipped: Vec<_> = match args.get_mut("at").and_then(Value::as_object_mut) {
+        Some(at) => ["button", "text", "enter", "element"]
+            .into_iter()
+            .filter_map(|key| at.remove(key).map(|v| (key, v)))
+            .collect(),
+        None => vec![],
+    };
+    for (key, v) in slipped {
+        args.entry(key).or_insert(v);
+    }
+    if op == "open" && !args.contains_key("target") {
+        let named = ["name", "app", "path", "url", "text"]
+            .into_iter()
+            .find_map(|key| args.remove(key));
+        args.extend(named.map(|v| ("target".into(), v)));
+    }
+    let rename = |args: &mut serde_json::Map<String, Value>, from: &str, to: &str| {
+        if let Some(v) = args.remove(from) {
+            args.insert(to.into(), v);
+        }
+    };
+    let mut before = None;
+    let mut enter = false;
+    let mut times = 1;
+    let name = match op {
+        "click" => "click",
+        "hover" => "move",
+        "drag" => {
+            rename(&mut args, "at", "from");
+            if !args.contains_key("to")
+                && let Some(end) = args
+                    .get_mut("path")
+                    .and_then(Value::as_array_mut)
+                    .and_then(Vec::pop)
+            {
+                args.insert("to".into(), end);
+            }
+            "drag"
+        }
+        "type" => {
+            enter = match args.remove("enter") {
+                None => false,
+                Some(v) => v
+                    .as_bool()
+                    .ok_or_else(|| wrong("enter is true or false".into()))?,
+            };
+            if let Some(at) = args.remove("at") {
+                if args.contains_key("element") {
+                    return Err(wrong("give either at or element".into()));
+                }
+                before = Some(json!({"at": at}));
+            }
+            "type_text"
+        }
+        "key" => {
+            if let Some(v) = args.remove("times") {
+                times = v
+                    .as_u64()
+                    .filter(|n| (1..=MAX_STEPS as u64).contains(n))
+                    .ok_or_else(|| wrong(format!("times 1-{MAX_STEPS}")))?;
+            }
+            "press_keys"
+        }
+        "scroll" => "scroll",
+        "set" => "set_value",
+        "open" => {
+            let target = args
+                .remove("target")
+                .and_then(|v| v.as_str().map(|s| s.trim().to_owned()))
+                .ok_or_else(|| wrong("give a target".into()))?;
+            let (name, field, value) = open_target(target);
+            args.insert(field.into(), json!(value));
+            name
+        }
+        "focus" if args.contains_key("handle") => "focus_window",
+        "focus" => "switch_window",
+        "wait" => {
+            rename(&mut args, "ms", "timeout_ms");
+            "wait_for_change"
+        }
+        "copy" => "clipboard_write",
+        "paste_read" => "clipboard_read",
+        "show" => "annotate",
+        "media" => "media",
+        "volume" => "volume",
+        _ => "note",
+    };
+    let call = |name: &'static str, args: Value| {
+        parse(name, &args.to_string())
+            .map(|call| (name, call))
+            .map_err(|e| wrong(e.to_string()))
+    };
+    let mut calls = Vec::new();
+    if let Some(click) = before {
+        calls.push(call("click", click)?);
+    }
+    let main = call(name, Value::Object(args))?;
+    calls.extend((0..times).map(|_| main.clone()));
+    if enter {
+        // A press of its own, so the gate sees that it submits.
+        calls.push(call("press_keys", json!({"keys": ["enter"]}))?);
+    }
+    Ok((op, calls))
+}
+
+/// What an `open` step means: an address, a local path, or else an app.
+fn open_target(target: String) -> (&'static str, &'static str, String) {
+    let scheme = target.split_once(':').is_some_and(|(scheme, _)| {
+        !scheme.is_empty()
+            && scheme
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c))
+    });
+    if scheme && !target.contains(char::is_whitespace) {
+        ("open_url", "url", target)
+    } else if target.starts_with("www.") {
+        ("open_url", "url", format!("https://{target}"))
+    } else if target.starts_with(['/', '~']) {
+        if crate::open::folder(&target).is_ok() {
+            ("open_folder", "path", target)
+        } else {
+            ("open_file", "path", target)
+        }
+    } else {
+        ("open_app", "name", target)
+    }
+}
+
+/// Forms models write that mean only one thing: unused fields left empty; a lone step or a JSON
+/// string for the steps; a chord as "ctrl+s"; and for a scroll an amount as a float, text or too
+/// large, a capitalized direction, bare x and y, or both aims.
+pub(crate) fn tidy(name: &str, args: &mut Value) {
     let Some(map) = args.as_object_mut() else {
         return;
     };
     map.retain(|key, v| !(v.is_null() || key == "element" && v == ""));
+    if name == GROUP {
+        if map.contains_key("op") {
+            let lone = std::mem::take(map);
+            map.insert("steps".into(), json!([lone]));
+        }
+        if let Some(steps) = map.get_mut("steps") {
+            if let Some(parsed) = steps.as_str().and_then(|s| serde_json::from_str(s).ok()) {
+                *steps = parsed;
+            }
+            if steps.is_object() {
+                *steps = json!([steps.take()]);
+            }
+        }
+    }
+    if name == "press_keys"
+        && let Some(keys) = map.get_mut("keys")
+        && let Some(chord) = keys.as_str()
+    {
+        // A trailing "+" is the plus key itself.
+        let (held, last) = match chord.strip_suffix('+') {
+            Some(held) => (held.strip_suffix('+').unwrap_or(held), Some("+")),
+            None => (chord, None),
+        };
+        let parts = held.split('+').map(str::trim).filter(|k| !k.is_empty());
+        *keys = json!(parts.chain(last).collect::<Vec<_>>());
+    }
     if name != "scroll" {
         return;
     }
@@ -723,13 +816,21 @@ fn tidy(name: &str, args: &mut Value) {
 
 fn check(call: &Call, tool: &str) -> Result<(), Reject> {
     match call {
-        Call::Act { steps } => {
+        Call::Do { steps } => {
             if !(1..=MAX_STEPS).contains(&steps.len()) {
                 return Err(bad(tool, format!("1 to {MAX_STEPS} steps")));
             }
-            // All of them first, so a group with a bad step runs nothing.
+            // All of them first, so a call with a bad step runs nothing.
+            let mut actions = 0;
             for (i, s) in steps.iter().enumerate() {
-                step(catalogue(), s).map_err(|e| bad(tool, format!("step {}: {e}", i + 1)))?;
+                let (_, calls) = step(s).map_err(|e| bad(tool, format!("step {}: {e}", i + 1)))?;
+                actions += calls.len();
+            }
+            if actions > MAX_ACTIONS {
+                return Err(bad(
+                    tool,
+                    format!("at most {MAX_ACTIONS} actions in one call"),
+                ));
             }
             Ok(())
         }
@@ -791,15 +892,18 @@ fn check(call: &Call, tool: &str) -> Result<(), Reject> {
             }
             Ok(())
         }
-        Call::Move { at, element } | Call::Click { at, element, .. } => {
-            check_aim(tool, *at, element)
-        }
+        Call::Move { at, element } => check_aim(tool, *at, element),
+        Call::Click {
+            at, element, keys, ..
+        } => check_aim(tool, *at, element).and(check_keys(tool, keys.as_deref())),
         Call::Scroll {
             at,
             element,
             amount,
+            keys,
             ..
         } => {
+            check_keys(tool, keys.as_deref())?;
             if at.is_some() || element.is_some() {
                 check_aim(tool, *at, element)?;
             }
@@ -809,8 +913,25 @@ fn check(call: &Call, tool: &str) -> Result<(), Reject> {
                 _ => Ok(()),
             }
         }
-        Call::Drag { from, to } => {
-            check_aim(tool, Some(*from), &None).and(check_aim(tool, Some(*to), &None))
+        Call::Drag {
+            from,
+            to,
+            path,
+            button,
+            keys,
+        } => {
+            let path = path.as_deref().unwrap_or_default();
+            if path.len() > MAX_PATH {
+                return Err(bad(tool, format!("a path has at most {MAX_PATH} points")));
+            }
+            if *button == Some(ClickKind::Double) {
+                return Err(bad(tool, "drag with left, right or middle"));
+            }
+            check_keys(tool, keys.as_deref())?;
+            [from, to]
+                .into_iter()
+                .chain(path)
+                .try_for_each(|p| check_aim(tool, Some(*p), &None))
         }
         Call::Zoom { region } => check_region(tool, region),
         Call::SetSubtitleStyle {
@@ -877,14 +998,9 @@ fn check(call: &Call, tool: &str) -> Result<(), Reject> {
         {
             Err(bad(tool, "give a valid window handle from list_windows"))
         }
-        Call::WaitForChange { region, timeout_ms } => {
-            region.as_ref().map_or(Ok(()), |r| check_region(tool, r))?;
-            match timeout_ms {
-                Some(0) => Err(bad(tool, "timeout 1-30000 ms")),
-                Some(t) if *t > 30_000 => Err(bad(tool, "timeout 1-30000 ms")),
-                _ => Ok(()),
-            }
-        }
+        Call::WaitForChange {
+            timeout_ms: Some(t),
+        } if !(1..=30_000).contains(t) => Err(bad(tool, "timeout 1-30000 ms")),
         Call::Elements { query: Some(q) } if q.trim().is_empty() || q.len() > MAX_TEXT => {
             Err(bad(tool, "give a short search term"))
         }
@@ -917,12 +1033,11 @@ fn check(call: &Call, tool: &str) -> Result<(), Reject> {
         {
             Err(bad(tool, "text empty or too long"))
         }
-        Call::PressKeys { keys }
-            if keys.is_empty()
-                || keys.len() > MAX_KEYS
-                || keys.iter().any(|k| k.is_empty() || k.len() > 32) =>
-        {
-            Err(bad(tool, "1 to 8 key names"))
+        Call::PressKeys { keys, ms } => {
+            if ms.is_some_and(|ms| !(1..=3000).contains(&ms)) {
+                return Err(bad(tool, "ms 1-3000"));
+            }
+            check_keys(tool, Some(keys))
         }
         Call::Volume { action, level }
             if (*action == VolumeAction::Set) != level.is_some()
@@ -934,15 +1049,24 @@ fn check(call: &Call, tool: &str) -> Result<(), Reject> {
     }
 }
 
-/// Turn one model tool call into a validated [`Call`]. This is the only way to get one.
+/// Turn a call into a validated [`Call`], including those only offered as steps. A model's own
+/// calls go through [`parse_offered`] with what it was offered.
 pub fn parse(name: &str, args: &str) -> Result<Call, Reject> {
-    parse_offered(catalogue(), name, args)
+    if STEP_ONLY.contains(&name) {
+        validate(name, args)
+    } else {
+        parse_offered(catalogue(), name, args)
+    }
 }
 
 pub(crate) fn parse_offered(offered: &[ToolSpec], name: &str, args: &str) -> Result<Call, Reject> {
     if !offered.iter().any(|t| t.name == name) {
         return Err(Reject::UnknownTool(name.into()));
     }
+    validate(name, args)
+}
+
+fn validate(name: &str, args: &str) -> Result<Call, Reject> {
     let mut args: Value = if args.trim().is_empty() {
         json!({})
     } else {
@@ -961,8 +1085,8 @@ pub fn describe(call: &Call) -> String {
         return "clipboard_write".into();
     }
     // A step may hold private text; each one is described when it runs.
-    if let Call::Act { steps } = call {
-        return format!("act ({} steps)", steps.len());
+    if let Call::Do { steps } = call {
+        return format!("do ({} steps)", steps.len());
     }
     // Code and notes may hold private text.
     if matches!(call, Call::Script { .. }) {
@@ -990,6 +1114,39 @@ pub fn describe(call: &Call) -> String {
         Some(map) if !map.is_empty() => format!("{name} {args}"),
         _ => name.into(),
     }
+}
+
+/// A single action written as the `do` call a model makes for it, for tests driving an engine.
+#[cfg(test)]
+pub(crate) fn as_step(name: &str, args: &str) -> (String, String) {
+    let op = match name {
+        "move" => "hover",
+        "click" | "drag" | "scroll" => name,
+        "type_text" => "type",
+        "press_keys" => "key",
+        "set_value" => "set",
+        "open_app" | "open_url" | "open_file" | "open_folder" => "open",
+        "focus_window" | "switch_window" => "focus",
+        "wait_for_change" => "wait",
+        "clipboard_write" => "copy",
+        "clipboard_read" => "paste_read",
+        "annotate" => "show",
+        "media" | "volume" | "note" => name,
+        _ => return (name.into(), args.into()),
+    };
+    let mut step: serde_json::Map<String, Value> = serde_json::from_str(args).expect(args);
+    for (from, to) in [("timeout_ms", "ms"), ("url", "target"), ("path", "target")] {
+        if let Some(v) = step.remove(from) {
+            step.insert(to.into(), v);
+        }
+    }
+    if name == "open_app"
+        && let Some(v) = step.remove("name")
+    {
+        step.insert("target".into(), v);
+    }
+    step.insert("op".into(), op.into());
+    (GROUP.into(), json!({ "steps": [step] }).to_string())
 }
 
 #[cfg(test)]

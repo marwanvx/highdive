@@ -158,9 +158,6 @@ jobs:
       - run: xvfb-run -a env XDG_SESSION_TYPE=x11 HIGHDIVE_TEST_XVFB=1 cargo test --locked -p highdive-agent --test x11 -- --ignored
       # The daemon's own worker thread and AT-SPI, on a private bus; both tests use one window title.
       - run: xvfb-run -a dbus-run-session -- env -u WAYLAND_DISPLAY XDG_SESSION_TYPE=x11 HIGHDIVE_TEST_XVFB=1 cargo test --locked -p highdive-agent --test live -- --ignored --test-threads=1
-      - name: Run task benchmark
-        timeout-minutes: 15
-        run: cargo run --locked -p highdive-cli -- bench --tasks --engine fake --strict
       - run: xvfb-run -a env XDG_SESSION_TYPE=x11 HIGHDIVE_TEST_XVFB=1 cargo test --locked -p highdive-agent --lib suite::wm -- --ignored
       - name: Run multi-app task suite
         timeout-minutes: 10

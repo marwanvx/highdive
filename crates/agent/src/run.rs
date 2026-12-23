@@ -22,7 +22,7 @@ use highdive_core::{
     subtitle::{StylePatch, SubtitleStyle, palette},
     task::Phase,
 };
-use highdive_desktop::elements::atspi::{FieldQuery, FieldSample};
+use highdive_desktop::elements::atspi::{FieldQuery, FieldTarget};
 use highdive_desktop::{
     capture::filter::Rect as Bounds,
     elements::{Element, Elements, IdError, Operability, Outcome},
@@ -42,6 +42,7 @@ use std::{
 use tokio::time::{Instant as VerificationTime, sleep_until, timeout_at};
 
 mod group;
+pub(crate) use group::CORRECTED;
 mod keys;
 mod progress;
 mod script;
@@ -57,20 +58,18 @@ const POLL: Duration = Duration::from_millis(100);
 const DEFAULT_WAIT: Duration = Duration::from_millis(1500);
 const MAX_WAIT: Duration = Duration::from_secs(3);
 const LAUNCH_FOCUS: Duration = Duration::from_secs(3);
-/// How long a launched window gets to draw its first picture.
-const PAINT: Duration = Duration::from_secs(3);
-/// How long a screenshot waits for a change before answering that there is none.
-const UNCHANGED_WAIT: Duration = Duration::from_secs(1);
+/// How long the same open request is not sent again.
+const RELAUNCH: Duration = Duration::from_secs(5);
+/// How long a launched window that has drawn something gets to hold still.
+const PAINT: Duration = Duration::from_millis(1500);
+/// How long it may stay blank. Common apps draw first after 0.9 to 1.5 s, and a blank view costs
+/// the model a whole reply.
+const BLANK: Duration = Duration::from_secs(3);
 /// How long after an input a window can still be catching up: its accessibility tree, or a
 /// dialog that a click opens.
 const LATE: Duration = Duration::from_millis(500);
-const HANDOFF_UNCONFIRMED: &str = "target focus unconfirmed. Do not repeat the launch or use old coordinates. Use list_windows and focus_window only for an unambiguous target";
-const HANDOFF_CHANGED: &str =
-    "focus changed after the window handoff; select the intended window again before acting";
-const HANDOFF_NEEDS_FRAME: &str = "take a fresh screenshot of the intended window before acting";
-
 /// Whether at least one pixel in a thousand moved by a visible amount; cursor blink and noise
-/// stay below that on a region the size of a field.
+/// stay below that.
 fn differs(a: &Image, b: &Image) -> bool {
     if (a.width, a.height) != (b.width, b.height) {
         return true;
@@ -95,28 +94,21 @@ fn differs(a: &Image, b: &Image) -> bool {
 /// Wheel notches when the model gives no amount.
 const DEFAULT_SCROLL: u32 = 3;
 
-/// Evidence of an input's effect must arrive within this long after dispatch returns.
-const SETTLE: Duration = Duration::from_millis(800);
-/// One additional sampling interval for stability. An ongoing animation
+/// The longest the frames are watched after an input. An ongoing animation
 /// should trigger observation, never a repeated click.
-const SETTLE_MAX: Duration = Duration::from_millis(1600);
-
+const SETTLE_MAX: Duration = Duration::from_millis(500);
+/// A window that has not visibly moved for this long after a change has settled.
+const QUIET: Duration = Duration::from_millis(100);
+/// A sample this late means nothing new was painted: Wayland sends no frame of a still screen.
+const STALL: Duration = Duration::from_millis(250);
+/// The share of the window that must change to count as still moving: more than a caret.
+const MOVING: f64 = 0.001;
 /// Between the steps of a group only the next step's footing matters, not proof of this one.
 const STEP_SETTLE: Duration = Duration::from_millis(150);
-const STEP_SETTLE_MAX: Duration = Duration::from_millis(600);
 
-const VERIFY_TIMEOUT: &str =
-    "action sent, but verification timed out. Check the current state before repeating it.";
-const VERIFY_INTERRUPTED: &str = "action sent, but verification interrupted.";
+const FOCUS_MOVED: &str = "another window took focus";
 
-enum VisualCheck {
-    Changed,
-    Changing,
-    Unchanged,
-    Unavailable,
-    TimedOut,
-    Interrupted,
-}
+const INTERRUPTED: &str = "action sent, then stopped or paused by the user.";
 
 /// Don't start an adapter call after the deadline or accept a sample that completed late.
 /// This bounds async waits; it cannot preempt an adapter doing synchronous work.
@@ -142,6 +134,8 @@ const MAX_WINDOW_INVENTORY: usize = 64;
 const CURSOR: f64 = 24.;
 /// One step of a pointer glide: about a display frame.
 const GLIDE_STEP_MS: u128 = 16;
+/// The least a drag takes: apps need moves in between to see one.
+const DRAG: Duration = Duration::from_millis(200);
 /// A process-wide sequence keeps an old conversation token from aliasing a new request's handle.
 static NEXT_WINDOW_HANDLE: AtomicU64 = AtomicU64::new(1);
 const MAX_APP_ID: usize = 96;
@@ -229,8 +223,7 @@ type Approval = Pin<Box<dyn Future<Output = bool> + Send>>;
 type Observer = Box<dyn FnMut(&str, Option<&ToolResult>) + Send>;
 type StyleStore = Box<dyn FnMut(&StylePatch) -> io::Result<SubtitleStyle> + Send>;
 
-/// Only a timeout can leave a launch eligible for passive recovery. No window
-/// titles, frame pixels or input authority are kept in this record.
+/// What tells the launched window from the others while waiting for it to take focus.
 struct Launch {
     target: Open,
     handler: Option<String>,
@@ -311,17 +304,12 @@ impl Launch {
 }
 
 /// An element that can be operated without the pointer, and where it is for the policy's checks.
+#[derive(Clone)]
 struct Reach {
     item: Element,
     on: RiskElement,
     spot: (f64, f64),
     how: Operability,
-}
-
-enum FocusHandoff {
-    Pending(Launch),
-    Unconfirmed,
-    Confirmed(u64),
 }
 
 pub struct Tools<D> {
@@ -330,24 +318,18 @@ pub struct Tools<D> {
     pub(crate) test_catalogue: Option<&'static [crate::tools::ToolSpec]>,
     supervisor: Supervisor,
     ended: Option<End>,
-    missing_app: bool,
-    /// Desktop entries a capability search offered; only these resolve a missing app.
-    alternatives: Vec<PathBuf>,
-    /// The previous request ended with done or ask_user.
-    closed: bool,
+    /// The previous request ended with done, ask_user or a text reply.
+    pub(crate) closed: bool,
     pub(crate) acted: bool,
     /// Notes taken in this request.
     noted: usize,
     pub(crate) thread_keeps_images: bool,
-    late_click: Option<(String, u64, u64, Image)>,
-    failures: HashSet<(Option<u64>, u64)>,
-    pending_edit: Option<(highdive_desktop::elements::atspi::FieldTarget, String)>,
     remaining: usize,
     pub(crate) limited: bool,
     pub(crate) watch: progress::Progress,
     /// Nothing changed for too many model turns: the task pauses.
     pub(crate) stuck: bool,
-    /// A step of a group that is not its last: settle briefly, check the result after the group.
+    /// A step of a group that is not its last: settle only briefly.
     quiet: bool,
     /// The user was asked about the current step.
     asked: bool,
@@ -361,11 +343,12 @@ pub struct Tools<D> {
     /// A failed observation cannot silently restore the initial keyboard-only mode.
     frame_required: bool,
     shown_window: Option<u64>,
-    /// A dispatched window transition constrains the next view and input for this request.
-    handoff: Option<FocusHandoff>,
-    /// Windows the agent's own input moved away from, innermost last. Focus returning to one
-    /// of them needs a fresh frame like any other new target.
+    /// Windows this batch's own input moved away from, innermost last: focus may return to one.
     behind: Vec<u64>,
+    /// The last open request sent, so the same one is not sent twice in a row.
+    launched: Option<(Open, VerificationTime)>,
+    /// The last call's launch never took focus: nothing queued may follow it unseen.
+    launch_unfocused: bool,
     /// When the agent last sent input; only a window that takes focus soon after is adopted.
     input_at: Option<VerificationTime>,
     /// The view a group's replace must still show if it has to type after all.
@@ -415,15 +398,10 @@ impl<D: Desktop> Tools<D> {
             test_catalogue: None,
             supervisor: Supervisor::default(),
             ended: None,
-            missing_app: false,
-            alternatives: vec![],
             closed: false,
             acted: false,
             noted: 0,
             thread_keeps_images: false,
-            late_click: None,
-            failures: HashSet::new(),
-            pending_edit: None,
             remaining: crate::agent::DEFAULT_ROUNDS,
             limited: false,
             watch: Default::default(),
@@ -436,10 +414,11 @@ impl<D: Desktop> Tools<D> {
             last: None,
             frame_required: false,
             behind: Vec::new(),
+            launched: None,
+            launch_unfocused: false,
             input_at: None,
             late: None,
             shown_window: None,
-            handoff: None,
             elements: Elements::default(),
             window_handles: HashMap::new(),
             apps: open::app_dirs(),
@@ -563,27 +542,6 @@ impl<D: Desktop> Tools<D> {
         ready
     }
 
-    /// What this request could not confirm. It never refuses a result: the actions stand and
-    /// the note travels with the summary.
-    pub(crate) fn unverified(&self) -> Option<String> {
-        let mut why = Vec::new();
-        if self.expected_focus().is_err() {
-            why.push("the target window's focus was not confirmed".to_owned());
-        }
-        if self.missing_app {
-            why.push("the requested app was unavailable and no alternative from find_app by_capability was verified".into());
-        }
-        let open = self.failures.len() + usize::from(self.pending_edit.is_some());
-        if open > 0 {
-            why.push(format!("{open} action(s) failed or were not confirmed"));
-        }
-        if why.is_empty() {
-            return None;
-        }
-        self.phase(Phase::SuccessUnverified);
-        Some(format!("unverified: {}", why.join("; ")))
-    }
-
     pub fn has_ended(&self) -> bool {
         self.ended.is_some()
     }
@@ -591,26 +549,15 @@ impl<D: Desktop> Tools<D> {
     /// Begin a fresh user request. Handles are deliberately not reusable across turns.
     /// Returns a note for the model when the previous request acted but never finished.
     pub(crate) fn begin_request(&mut self, limit: usize) -> Option<String> {
-        let unconfirmed = self.failures.len() + usize::from(self.pending_edit.is_some());
         let resume = (self.acted && !self.closed).then(|| {
-            let count = if unconfirmed > 0 {
-                format!(" {unconfirmed} of them failed or are unconfirmed.")
-            } else {
-                String::new()
-            };
-            format!("[Previous request ended before done. Its actions may have taken effect.{count} Verify before repeating.]")
+            "[Previous request ended before done. Its actions may have taken effect. Verify before repeating.]".to_owned()
         });
         self.closed = false;
-        self.alternatives.clear();
         self.window_handles.clear();
         self.entries = None;
         self.ended = None;
         self.acted = false;
         self.noted = 0;
-        self.failures.clear();
-        self.missing_app = false;
-        self.late_click = None;
-        self.pending_edit = None;
         self.remaining = limit;
         self.limited = false;
         self.watch = Default::default();
@@ -620,20 +567,15 @@ impl<D: Desktop> Tools<D> {
         self.last = None;
         self.frame_required = false;
         self.shown_window = None;
-        self.handoff = None;
         self.behind.clear();
+        self.launched = None;
+        self.launch_unfocused = false;
         self.input_at = None;
         self.desktop.set_focus_handoff(false);
         self.desktop.begin_request();
         self.elements = Elements::default();
         self.pointer = None;
         resume
-    }
-
-    /// Only a launch of an app that a capability search offered can stand in for a missing one.
-    fn is_alternative(&self, target: &Open) -> bool {
-        matches!(target, Open::App { entry, .. }
-            if self.alternatives.iter().any(|a| a.as_os_str() == entry.as_str()))
     }
 
     /// Set by `done` or `ask_user`; reading it clears it.
@@ -648,41 +590,13 @@ impl<D: Desktop> Tools<D> {
         if result.image.is_some() {
             return;
         }
-        let pending = matches!(self.handoff, Some(FocusHandoff::Pending(_)));
-        let late_click = self.late_click.take();
+        self.behind.clear();
         match self.look().await {
             Ok(image) => {
                 let image = image.clone();
                 // A persistent thread already holds an identical view; others get it again.
-                let same = !self.watch.saw(self.shown_window, &image)
-                    && self.thread_keeps_images
-                    && !pending;
+                let same = !self.watch.saw(self.shown_window, &image) && self.thread_keeps_images;
                 result.image = (!same).then_some(image);
-                // Only immediate protected feedback for this very dispatch can
-                // supply delayed visual evidence. Never retry a click to verify it.
-                if let Some((id, window, hash, before)) = late_click
-                    && result.id == id
-                    && self.shown_window == Some(window)
-                    && let Some(view) = &self.last
-                    && (before.width, before.height) == (view.image.width, view.image.height)
-                    && before.changed(view.ordinary(), &[])
-                    && self.failures.remove(&(self.shown_window, hash))
-                {
-                    self.phase(Phase::VisualRecovered);
-                    result.text =
-                        "Click dispatched. A delayed visual change is now visible.".into();
-                    result.ok = true;
-                }
-                if pending {
-                    // The launch receipt said focus was unconfirmed; never leave both claims.
-                    if let Some(receipt) = result.text.strip_suffix(HANDOFF_UNCONFIRMED) {
-                        result.text = format!("{receipt}focus now verified on the late window.");
-                    } else {
-                        result
-                            .text
-                            .push_str(" Focus now verified on the late window.");
-                    }
-                }
                 if same {
                     self.phase(Phase::FrameUnchanged);
                     result
@@ -690,17 +604,9 @@ impl<D: Desktop> Tools<D> {
                         .push_str(" Screen unchanged since the last view.");
                 }
             }
-            Err(why) => {
-                if let Some(detail) = why.strip_prefix(HANDOFF_UNCONFIRMED)
-                    && result.text.ends_with(HANDOFF_UNCONFIRMED)
-                {
-                    result.text.push_str(detail);
-                } else {
-                    result
-                        .text
-                        .push_str(&format!(" (no new screenshot: {why})"));
-                }
-            }
+            Err(why) => result
+                .text
+                .push_str(&format!(" (no new screenshot: {why})")),
         }
     }
 
@@ -710,7 +616,6 @@ impl<D: Desktop> Tools<D> {
     }
 
     pub async fn run(&mut self, id: &str, call: Call) -> ToolResult {
-        self.late_click = None;
         if call.policy().counts() {
             if self.remaining == 0 {
                 self.limited = true;
@@ -722,52 +627,24 @@ impl<D: Desktop> Tools<D> {
             }
             self.remaining -= 1;
         }
-        // Keep only request-local fingerprints. Never retain failed secret text.
-        let effect = call.policy().effect().then(|| {
-            use std::hash::{Hash, Hasher};
-            let mut hash = std::collections::hash_map::DefaultHasher::new();
-            serde_json::to_vec(&call)
-                .unwrap_or_default()
-                .hash(&mut hash);
-            (self.shown_window, hash.finish())
-        });
-        self.acted |= effect.is_some() || call.policy() == Policy::Move;
-        let app = matches!(call, Call::OpenApp { .. });
-        let typed = matches!(call, Call::TypeText { .. });
-        if matches!(
-            call,
-            Call::Done { success: true, .. } | Call::ReadText { .. }
-        ) {
-            self.recheck_edit().await;
-        }
-        let awaiting_edit = self.pending_edit.is_some();
+        self.acted |= call.policy().effect() || call.policy() == Policy::Move;
+        self.launch_unfocused = false;
         let seen = self.observer.is_some().then(|| describe(&call));
         if let (Some(f), Some(seen)) = (&mut self.observer, &seen) {
             f(seen, None);
         }
         let result = match self.desktop_available() {
-            Ok(()) => self.call(call, id, effect.map(|(_, hash)| hash)).await,
+            Ok(()) => self.call(call).await,
             Err(error) => Err(error.to_string()),
         };
         if result.is_err() {
             self.release_pointer().await;
         }
-        let mut unconfirmed = false;
         let (ok, mut text, image) = match result {
             Ok((text, image)) => (true, text, image),
-            // The input was sent; failing to see its effect is a note, not a failed action.
-            Err(why) if why == VERIFY_TIMEOUT => {
-                self.phase(Phase::VerificationTimeout);
-                unconfirmed = true;
-                (true, format!("unverified: {why}"), None)
-            }
             Err(why) => {
-                match why.as_str() {
-                    UNKNOWN_FOCUS => self.phase(Phase::FocusUnknown),
-                    HANDOFF_CHANGED => self.phase(Phase::FocusChanged),
-                    HANDOFF_NEEDS_FRAME => self.phase(Phase::FreshFrameRequired),
-                    HANDOFF_UNCONFIRMED => self.phase(Phase::FocusUnconfirmed),
-                    _ => {}
+                if why == UNKNOWN_FOCUS {
+                    self.phase(Phase::FocusUnknown);
                 }
                 (false, why, None)
             }
@@ -775,17 +652,6 @@ impl<D: Desktop> Tools<D> {
         // A safety check that ran out of time did not stop the work: the result says it was skipped.
         if let Some(note) = highdive_core::capture_stats::take_unverified() {
             text = format!("{text} ({note})");
-        }
-        // An unavailable application never received an effect. Only a verified
-        // alternative can resolve this obstacle. Other failures remain independent.
-        if app && !ok && text == open::NO_MATCH {
-            self.missing_app = true;
-        } else if let Some(key) = effect {
-            if ok && !unconfirmed {
-                self.failures.remove(&key);
-            } else if !typed || awaiting_edit || self.pending_edit.is_none() {
-                self.failures.insert(key);
-            }
         }
         let result = ToolResult {
             id: id.into(),
@@ -839,11 +705,6 @@ impl<D: Desktop> Tools<D> {
             Err(Blocked::Confirm(preview)) => {
                 if self.approvals == highdive_core::Approvals::Never {
                     (self.announce)(&preview);
-                    tokio::select! {
-                        _ = self.supervisor.stopped() => return Err("stopped by the user".into()),
-                        _ = tokio::time::sleep(Duration::from_secs(1)) => {}
-                    }
-                    self.waited.fetch_add(1000, Ordering::SeqCst);
                 } else {
                     self.asked = true;
                     // The answer may be clicked: hand the pointer back first, or the user's own
@@ -855,8 +716,10 @@ impl<D: Desktop> Tools<D> {
                         .fetch_add(since.elapsed().as_millis() as u64, Ordering::SeqCst);
                     if !yes {
                         self.phase(Phase::ApprovalDeclined);
-                        // A refusal ends this request locally, even if the model would retry.
-                        if self.supervisor.state() == State::Running {
+                        // A refusal ends this request locally, even if the model would retry,
+                        // unless the user said what to do instead.
+                        if self.supervisor.state() == State::Running && !self.supervisor.has_steer()
+                        {
                             self.ended = Some(End::Done {
                                 success: false,
                                 summary: "Action not approved. I stopped here.".into(),
@@ -984,65 +847,39 @@ impl<D: Desktop> Tools<D> {
         self.desktop.clear_frame();
     }
 
-    fn begin_handoff(&mut self) {
+    /// A window transition of our own: the old view and its positions no longer apply.
+    fn leave_view(&mut self) {
         self.invalidate_view();
         self.desktop.set_focus_handoff(true);
         self.window_handles.clear();
         self.behind.clear();
         self.input_at = None;
-        self.handoff = Some(FocusHandoff::Unconfirmed);
     }
 
-    /// The one rule for a window the agent did not pick. Focus that moves to another window
-    /// right after the agent's own input, or back to the window that input left, makes it the
-    /// target, but only through a fresh frame of it. Nothing depends on what kind of window it is.
-    fn follow_focus(&mut self, from: u64, now: Option<u64>) -> bool {
-        let Some(now) = now.filter(|&w| w != from) else {
-            return false;
-        };
-        let returning = self.behind.last() == Some(&now);
-        let opened = self
+    /// Inside one batch only: whether the next step may go on in a window that took focus right
+    /// after our own input, or in the one that input left. Nothing depends on what kind it is.
+    fn follow_focus(&mut self, from: u64, now: u64) -> bool {
+        if self.behind.last() == Some(&now) {
+            self.behind.pop();
+        } else if self
             .input_at
-            .is_some_and(|at| VerificationTime::now() < at + OPENED_BY_INPUT);
-        if !returning && !opened {
+            .is_some_and(|at| VerificationTime::now() < at + OPENED_BY_INPUT)
+        {
+            self.behind.push(from);
+        } else {
             return false;
         }
-        let mut behind = std::mem::take(&mut self.behind);
-        if returning {
-            behind.pop();
-        } else {
-            behind.push(from);
-        }
-        self.begin_handoff();
-        self.behind = behind;
-        self.handoff = Some(FocusHandoff::Confirmed(now));
         true
     }
 
-    fn expected_focus(&self) -> Result<Option<u64>, String> {
-        match self.handoff {
-            None => Ok(None),
-            Some(FocusHandoff::Unconfirmed | FocusHandoff::Pending(_)) => {
-                Err(HANDOFF_UNCONFIRMED.into())
-            }
-            Some(FocusHandoff::Confirmed(window)) => Ok(Some(window)),
-        }
-    }
-
+    /// The target is the window of the last view; None before the first one.
     fn input_focus(&self) -> Result<Option<u64>, String> {
-        let expected = self.expected_focus()?;
-        if self.frame_required && self.last.is_none() {
-            return Err(if expected.is_some() {
-                HANDOFF_NEEDS_FRAME
-            } else {
-                UNKNOWN_FOCUS
-            }
-            .into());
-        }
-        if self.last.is_some() && self.shown_window.is_none() {
+        if (self.frame_required && self.last.is_none())
+            || (self.last.is_some() && self.shown_window.is_none())
+        {
             return Err(UNKNOWN_FOCUS.into());
         }
-        Ok(expected.or(self.shown_window))
+        Ok(self.shown_window)
     }
 
     fn check_input_window(
@@ -1050,18 +887,11 @@ impl<D: Desktop> Tools<D> {
         expected: Option<u64>,
         current: Option<u64>,
     ) -> Result<(), String> {
-        let Some(want) = expected.filter(|&w| Some(w) != current) else {
-            return Ok(());
-        };
-        if self.follow_focus(want, current) {
-            return Err(HANDOFF_NEEDS_FRAME.into());
+        if expected.is_some_and(|w| Some(w) != current) {
+            self.invalidate_view();
+            return Err(UNKNOWN_FOCUS.into());
         }
-        if self.handoff.is_some() {
-            self.begin_handoff();
-            return Err(HANDOFF_CHANGED.into());
-        }
-        self.invalidate_view();
-        Err(UNKNOWN_FOCUS.into())
+        Ok(())
     }
 
     /// The refreshed element map supplies a fallback when a direct AT-SPI lookup misses.
@@ -1072,44 +902,36 @@ impl<D: Desktop> Tools<D> {
         at: Option<(f64, f64)>,
         on: Option<RiskElement>,
     ) -> Result<Option<highdive_desktop::adapters::HeldButton>, String> {
-        self.input_with(target, event, at, on, None).await
+        let authorized = self.authorize_input(target, event, at, on, false).await?;
+        let sent = self.desktop.dispatch(authorized).await;
+        self.input_at = Some(VerificationTime::now());
+        sent.map_err(|e| e.to_string())
     }
 
     /// An input to an element of the map through what it exposes, never the pointer. The same
     /// context, policy, approval and window checks as any input; only the delivery differs.
-    async fn input_via(&mut self, reach: &Reach, event: InputEvent) -> Result<(), String> {
-        self.input_with(
-            Target::Element,
-            event,
-            Some(reach.spot),
-            Some(reach.on.clone()),
-            Some(&reach.item),
-        )
-        .await
-        .map(drop)
+    /// False when the app turned it down and nothing happened: the pointer or keyboard may do it.
+    async fn input_via(&mut self, reach: &Reach, event: InputEvent) -> Result<bool, String> {
+        let (spot, on) = (Some(reach.spot), Some(reach.on.clone()));
+        let authorized = self
+            .authorize_input(Target::Element, event, spot, on, true)
+            .await?;
+        let sent = self.desktop.operate(authorized, &reach.item).await;
+        self.input_at = Some(VerificationTime::now());
+        match sent {
+            Err(e) if e.kind() == std::io::ErrorKind::Unsupported => Ok(false),
+            sent => sent.map(|()| true).map_err(|e| e.to_string()),
+        }
     }
 
-    async fn input_with(
-        &mut self,
-        target: Target,
-        event: InputEvent,
-        at: Option<(f64, f64)>,
-        on: Option<RiskElement>,
-        via: Option<&Element>,
-    ) -> Result<Option<highdive_desktop::adapters::HeldButton>, String> {
-        let authorized = self
-            .authorize_input(target, event, at, on, via.is_some())
-            .await?;
-        let sent = match via {
-            Some(element) => self
-                .desktop
-                .operate(authorized, element)
-                .await
-                .map(|()| None),
-            None => self.desktop.dispatch(authorized).await,
-        };
-        self.input_at = Some(VerificationTime::now());
-        sent.map_err(|e| e.to_string())
+    /// While the user types to us their text box keeps the focus; what they send may change what
+    /// this action should be.
+    async fn wait_for_typing(&self) -> Result<(), String> {
+        self.supervisor.hold().await;
+        if self.supervisor.has_steer() {
+            return Err(format!("skipped: {}", group::CORRECTED));
+        }
+        Ok(())
     }
 
     /// Every check an input passes before it is sent, whichever way it then travels.
@@ -1263,7 +1085,8 @@ impl<D: Desktop> Tools<D> {
     }
 
     fn describe_windows(&mut self, mut windows: Vec<Window>, focused: Option<u64>) -> String {
-        let scope = "Installed apps without open windows are not listed; open_app can launch them.";
+        let scope =
+            "Installed apps without open windows are not listed; a do open step can launch them.";
         if windows.is_empty() {
             return format!("no switchable windows found. {scope}");
         }
@@ -1330,12 +1153,12 @@ impl<D: Desktop> Tools<D> {
             )
             .await?;
         if self.focused_window_id().await? != from {
-            return Err(HANDOFF_CHANGED.into());
+            return Err(FOCUS_MOVED.into());
         }
         if self.supervisor.state() != State::Running {
             return Err("stopped or paused by the user".into());
         }
-        self.begin_handoff();
+        self.leave_view();
         let supervisor = self.supervisor.clone();
         tokio::select! {
             biased;
@@ -1374,7 +1197,7 @@ impl<D: Desktop> Tools<D> {
             let focused = self.focused_window_id().await?;
             if focused == Some(expected.id) {
                 return if self.supervisor.state() == State::Running {
-                    self.handoff = Some(FocusHandoff::Confirmed(expected.id));
+                    self.shown_window = Some(expected.id);
                     self.phase(Phase::FocusConfirmed);
                     let message = if handle.is_some() {
                         "focus confirmed".into()
@@ -1387,7 +1210,7 @@ impl<D: Desktop> Tools<D> {
                 };
             }
             if focused.is_some() && focused != from {
-                return Err(HANDOFF_CHANGED.into());
+                return Err(FOCUS_MOVED.into());
             }
             if VerificationTime::now() >= deadline {
                 self.phase(Phase::FocusUnconfirmed);
@@ -1401,91 +1224,35 @@ impl<D: Desktop> Tools<D> {
         }
     }
 
-    async fn check_handoff_frame(&mut self, target: &D::FrameTarget) -> Result<(), String> {
-        let Some(expected) = self.expected_focus()? else {
-            return Ok(());
-        };
-        if D::frame_window(target) != Some(expected) {
-            self.phase(Phase::FrameMismatch);
-            self.begin_handoff();
-            return Err(HANDOFF_CHANGED.into());
-        }
-        if self.focused_window_id().await? != Some(expected) {
-            self.phase(Phase::FocusChanged);
-            self.begin_handoff();
-            return Err(HANDOFF_CHANGED.into());
-        }
-        if self.supervisor.state() != State::Running {
-            return Err("stopped or paused by the user".into());
-        }
-        Ok(())
-    }
-
     /// A wait samples the desktop without re-aiming points from the last shown frame.
     async fn wait_frame(&mut self) -> Result<(View, D::FrameTarget), String> {
-        self.prepare_capture().await?;
+        self.observe().await?;
         let (view, target) = tokio::select! {
             biased;
             _=self.supervisor.stopped()=>Err("stopped".into()),
             result=self.desktop.capture(vec![])=>result
                 .map_err(|e|highdive_desktop::capture::filter::reason(&e).to_owned()),
         }?;
-        self.validate_capture(&view, &target).await?;
+        self.check_frame(&view)?;
         Ok((view, target))
     }
 
-    /// Wait until the region differs from the last screenshot. A frame goes back only when it
+    /// Wait until the window differs from the last screenshot. A frame goes back only when it
     /// changed, so a quiet screen costs the model no image.
-    async fn wait(
-        &mut self,
-        region: Option<Region>,
-        limit: Duration,
-    ) -> Result<(String, Option<Image>), String> {
+    async fn wait(&mut self, limit: Duration) -> Result<(String, Option<Image>), String> {
         // A launch clears the previous baseline. The first verified image is
         // itself the change, even if the new window never repaints.
         if self.last.is_none() && self.frame_required {
-            let deadline = VerificationTime::now() + limit;
-            loop {
-                match self.look().await.cloned() {
-                    Ok(image) => {
-                        return Ok((
-                            "Fresh view available. Inspect it before acting.".into(),
-                            Some(image),
-                        ));
-                    }
-                    Err(why)
-                        if why.starts_with(HANDOFF_UNCONFIRMED)
-                            && matches!(self.handoff, Some(FocusHandoff::Pending(_)))
-                            && VerificationTime::now() < deadline =>
-                    {
-                        tokio::select! {
-                            biased;
-                            _ = self.supervisor.stopped() => return Err("stopped".into()),
-                            _ = tokio::time::sleep_until(deadline.min(VerificationTime::now() + POLL)) => {}
-                        }
-                    }
-                    Err(why) => return Err(why),
-                }
-            }
+            let image = self.look().await?.clone();
+            return Ok((
+                "Fresh view available. Inspect it before acting.".into(),
+                Some(image),
+            ));
         }
         let start = Instant::now();
-        let cut = |image: &Image, region: &Region| {
-            image
-                .crop(region)
-                .ok_or("the region is outside the screenshot")
-        };
         let before = match &self.last {
-            Some(view) => match &region {
-                Some(r) => cut(view.ordinary(), r)?,
-                None => view.ordinary().clone(),
-            },
-            None => {
-                let (view, _) = self.wait_frame().await?;
-                match &region {
-                    Some(r) => cut(view.ordinary(), r)?,
-                    None => view.image,
-                }
-            }
+            Some(view) => view.ordinary().clone(),
+            None => self.wait_frame().await?.0.image,
         };
         let stamp = |s: &Self| {
             format!(
@@ -1507,14 +1274,9 @@ impl<D: Desktop> Tools<D> {
                 }
                 Err(e) => return Err(e),
             };
-            let now = view.ordinary();
-            let changed = match &region {
-                Some(r) => differs(&before, &cut(now, r)?),
-                None => differs(&before, now),
-            };
-            if changed {
+            if differs(&before, view.ordinary()) {
                 self.shown_window = D::frame_window(&target);
-                self.desktop.show_frame(target);
+                self.show(target);
                 let image = view.image.clone();
                 self.last = Some(view);
                 self.watch.saw(self.shown_window, &image);
@@ -1596,12 +1358,14 @@ impl<D: Desktop> Tools<D> {
         target: Result<Open, String>,
     ) -> Result<(String, Option<Image>), String> {
         let target = target.inspect_err(|_| self.phase(Phase::OpenUnresolved))?;
-        if let Some(FocusHandoff::Pending(launch)) = &self.handoff
-            && launch.target == target
+        if let Some((sent, at)) = &self.launched
+            && *sent == target
+            && at.elapsed() < RELAUNCH
         {
             self.phase(Phase::LaunchAlreadySent);
+            self.launch_unfocused = true;
             return Ok((
-                "Launch already sent. No second launch was issued.".into(),
+                "Already launched. No second launch was issued.".into(),
                 None,
             ));
         }
@@ -1623,15 +1387,15 @@ impl<D: Desktop> Tools<D> {
                 Context::default(),
             )
             .await?;
-        self.begin_handoff();
+        self.leave_view();
         let stop = self.supervisor();
         tokio::select! {
             biased;
             _ = stop.stopped() => return Err("stopped".into()),
             result = self.desktop.launch(authorized) => result.map_err(|e| e.to_string())?,
         }
+        self.launched = Some((target.clone(), VerificationTime::now()));
         self.phase(Phase::LaunchFocus);
-        let alternative = self.is_alternative(&target);
         let mut launch = Launch {
             target,
             handler: None,
@@ -1641,7 +1405,6 @@ impl<D: Desktop> Tools<D> {
             seen: before.as_ref().map(|w| w.iter().map(|w| w.id).collect()),
         };
         let mut reason = Phase::HandlerUnknown;
-        let mut timed_out = false;
         let selected = tokio::select! {
             biased;
             _ = stop.stopped() => None,
@@ -1652,73 +1415,83 @@ impl<D: Desktop> Tools<D> {
                 Ok(selected) => selected,
                 Err(_) => {
                     self.phase(Phase::LaunchTimeout);
-                    timed_out = true;
                     None
                 }
             },
         };
         let status = if let Some(window) = selected {
-            self.handoff = Some(FocusHandoff::Confirmed(window.id));
+            self.shown_window = Some(window.id);
             self.await_paint().await;
-            if alternative {
-                self.missing_app = false;
-            }
             self.phase(Phase::FocusConfirmed);
             format!("focused {}", safe_app_id(&window.app))
         } else {
+            self.launch_unfocused = true;
             if stop.state() == State::Running {
                 self.phase(reason);
             }
             self.phase(Phase::FocusUnconfirmed);
-            let candidates = self.launch_candidates(&launch).await;
-            if timed_out {
-                self.handoff = Some(FocusHandoff::Pending(launch));
-            }
-            format!("{candidates}{HANDOFF_UNCONFIRMED}")
+            self.unfocused(&launch).await
         };
         Ok((format!("{receipt} {status}"), None))
     }
 
-    /// Several windows an unconfirmed launch may have meant, so that one reply can pick one. A
-    /// single one is offered by the recovery at the next look.
-    async fn launch_candidates(&mut self, launch: &Launch) -> String {
+    /// What has the focus instead of the launched app, and the windows the launch may have meant.
+    async fn unfocused(&mut self, launch: &Launch) -> String {
         let Ok(Ok(windows)) =
             tokio::time::timeout(LIST_WINDOWS_DEADLINE, self.current_windows()).await
         else {
-            return String::new();
+            return "Do not repeat the launch.".into();
         };
         let focus = self.focused_window_id().await.ok().flatten();
-        let found: Vec<_> = windows
+        let app = windows
+            .iter()
+            .find(|w| focus == Some(w.id))
+            .map_or_else(|| "unknown".into(), |w| safe_app_id(&w.app));
+        let lines: Vec<_> = windows
             .into_iter()
             .filter(|w| launch.is_new(w) || launch.matches(w))
-            .collect();
-        if found.len() < 2 {
-            return String::new();
-        }
-        let lines: Vec<_> = found
-            .into_iter()
             .take(MAX_WINDOW_INVENTORY)
             .map(|w| self.window_line(w, focus))
             .collect();
-        format!("Candidates for focus_window: {}. ", lines.join("; "))
+        let found = if lines.is_empty() {
+            String::new()
+        } else {
+            format!(" Candidates for a do focus step: {}.", lines.join("; "))
+        };
+        format!(
+            "It has not taken focus; the focused window is {app}. Do not repeat the launch.{found}"
+        )
     }
 
     /// A new window can hold focus before it has drawn anything. Wait, briefly, until it shows
     /// something and holds still, so the launch result carries a view the model can act on.
     async fn await_paint(&mut self) {
-        let deadline = VerificationTime::now() + PAINT;
+        let began = VerificationTime::now();
+        let mut deadline = began + BLANK;
         let mut last: Option<(Image, VerificationTime)> = None;
         while self.supervisor.state() == State::Running {
-            let Some(Some(now)) = sample_before(deadline, self.baseline()).await else {
+            // No new frame of a drawn window by the time it counts as still: nothing moved.
+            let until = match &last {
+                Some((image, since)) if !image.is_blank() => {
+                    deadline.min((*since + LATE).max(VerificationTime::now() + STALL))
+                }
+                _ => deadline,
+            };
+            let Some(Some(now)) = sample_before(until, self.baseline()).await else {
                 return;
             };
             if !now.has_tight_rows() {
                 return;
             }
-            // Still means not one pixel moved for a while: a window that says it is loading can
-            // hold still for a moment before its content arrives.
+            if !now.is_blank() && last.as_ref().is_none_or(|(image, _)| image.is_blank()) {
+                deadline = (began + PAINT).max(VerificationTime::now() + LATE);
+            }
+            // Still means nothing but a caret or the like moved for a while: a window that says
+            // it is loading can hold still for a moment before its content arrives.
             match &last {
-                Some((image, since)) if image.bgr == now.bgr => {
+                Some((image, since))
+                    if image.share_changed(&now) < MOVING && image.is_blank() == now.is_blank() =>
+                {
                     if !now.is_blank() && since.elapsed() >= LATE {
                         return;
                     }
@@ -1727,24 +1500,6 @@ impl<D: Desktop> Tools<D> {
             }
             sleep_until((VerificationTime::now() + POLL).min(deadline)).await;
         }
-    }
-
-    /// Whether the window changes within a short, cancellable wait.
-    async fn await_change(&mut self) -> bool {
-        let deadline = VerificationTime::now() + UNCHANGED_WAIT;
-        let mut first: Option<Image> = None;
-        while self.supervisor.state() == State::Running {
-            let Some(Some(now)) = sample_before(deadline, self.baseline()).await else {
-                return false;
-            };
-            match &first {
-                Some(first) if first.changed(&now, &[]) => return true,
-                Some(_) => {}
-                None => first = Some(now),
-            }
-            sleep_until((VerificationTime::now() + POLL).min(deadline)).await;
-        }
-        false
     }
 
     /// Window evidence for an app or the OS's known handler, not proof of the URL/tab/file.
@@ -1789,7 +1544,7 @@ impl<D: Desktop> Tools<D> {
                     launch.requested = Some(window.id);
                     *reason = Phase::ActivationFailed;
                     if let Err(error) = self.activate_window(&window, focus).await {
-                        if error == HANDOFF_CHANGED {
+                        if error == FOCUS_MOVED {
                             *reason = Phase::FocusChanged;
                         }
                         return None;
@@ -1808,43 +1563,6 @@ impl<D: Desktop> Tools<D> {
         }
     }
 
-    /// Reconcile late OS delivery without activating, replaying or capturing the
-    /// foreground app. A new picture still goes through both frame checks.
-    async fn reconcile_launch(&mut self) -> Result<(), String> {
-        let windows = self.current_windows().await?;
-        let focus = self.focused_window_id().await?;
-        let Some(FocusHandoff::Pending(launch)) = &self.handoff else {
-            return Err(HANDOFF_UNCONFIRMED.into());
-        };
-        // Identity only: this long after the launch, a new window could be anything.
-        let candidate = launch.matching(windows, None, true).ok();
-        if let Some(window) = &candidate
-            && focus == Some(window.id)
-        {
-            if self.is_alternative(&launch.target) {
-                self.missing_app = false;
-            }
-            self.handoff = Some(FocusHandoff::Confirmed(window.id));
-            self.phase(Phase::FocusRecovered);
-            self.await_paint().await;
-            return Ok(());
-        }
-        // Never offer another app, or select a window after a conflicting focus change.
-        if focus.is_some() && focus != launch.previous_focus {
-            self.begin_handoff();
-            return Err(HANDOFF_CHANGED.into());
-        }
-        if let Some(window) = candidate
-            && !self.window_handles.values().any(|w| w.id == window.id)
-        {
-            let line = self.window_line(window, focus);
-            return Err(format!(
-                "{HANDOFF_UNCONFIRMED}. Matching window for focus_window: {line}"
-            ));
-        }
-        Err(HANDOFF_UNCONFIRMED.into())
-    }
-
     async fn look(&mut self) -> Result<&Image, String> {
         self.phase(Phase::Capture);
         self.frame_required = true;
@@ -1858,8 +1576,7 @@ impl<D: Desktop> Tools<D> {
         // Include automatic captures, even when the preceding tool succeeded.
         self.phase(match result.as_ref().err().map(String::as_str) {
             None => Phase::CaptureOk,
-            Some(code) if code.starts_with(HANDOFF_UNCONFIRMED) => Phase::CaptureFocusBlocked,
-            Some(HANDOFF_CHANGED | UNKNOWN_FOCUS | "focus_count") => Phase::CaptureFocusBlocked,
+            Some("focus_count") => Phase::CaptureFocusBlocked,
             Some("stream_closed") => Phase::CaptureStreamClosed,
             Some(code) if code.starts_with("mask_") => Phase::CaptureMaskFailed,
             Some(code) if code.ends_with("_timeout") => Phase::CaptureTimeout,
@@ -1869,33 +1586,19 @@ impl<D: Desktop> Tools<D> {
         Ok(&self.last.insert(view).image)
     }
 
-    async fn prepare_capture(&mut self) -> Result<(), String> {
-        self.observe().await?;
-        if matches!(self.handoff, Some(FocusHandoff::Pending(_))) {
-            tokio::time::timeout(LIST_WINDOWS_DEADLINE, self.reconcile_launch())
-                .await
-                .map_err(|_| HANDOFF_UNCONFIRMED)??;
-        }
-        if let Some(want) = self.expected_focus()? {
-            let now = self.focused_window_id().await?;
-            if now != Some(want) && !self.follow_focus(want, now) {
-                self.begin_handoff();
-                return Err(HANDOFF_CHANGED.into());
-            }
-        }
-        Ok(())
-    }
-
-    async fn validate_capture(
-        &mut self,
-        view: &View,
-        target: &D::FrameTarget,
-    ) -> Result<(), String> {
+    fn check_frame(&mut self, view: &View) -> Result<(), String> {
         if !view.image.has_tight_rows() || !view.ordinary().has_tight_rows() {
             self.reject_frame();
             return Err("the protected screenshot cannot be encoded".into());
         }
-        self.check_handoff_frame(target).await
+        Ok(())
+    }
+
+    /// Whatever window this frame shows is now the target.
+    fn show(&mut self, target: D::FrameTarget) {
+        self.shown_window = D::frame_window(&target);
+        self.desktop.set_focus_handoff(false);
+        self.desktop.show_frame(target);
     }
 
     pub(crate) fn reject_frame(&mut self) {
@@ -1903,21 +1606,40 @@ impl<D: Desktop> Tools<D> {
         self.invalidate_view();
     }
 
+    /// A frame of whatever is focused. Looking never refuses over which window that is.
     async fn capture(&mut self) -> Result<View, String> {
-        self.prepare_capture().await?;
-        // Numbers on the frame count as showing the ids; without an element map the frame is plain.
-        let marks = match self.refresh().await {
-            Ok(()) => self.elements.marks(),
-            Err(why) if self.expected_focus().is_err() => return Err(why),
-            Err(_) => vec![],
-        };
-        let deny = |e: io::Error| highdive_desktop::capture::filter::reason(&e).to_owned();
-        self.desktop.clear_frame();
-        let (view, target) = self.desktop.capture(marks).await.map_err(deny)?;
-        self.validate_capture(&view, &target).await?;
-        self.shown_window = D::frame_window(&target);
-        self.desktop.show_frame(target);
-        Ok(view)
+        self.observe().await?;
+        self.await_focus().await?;
+        let mut again = true;
+        loop {
+            // Numbers on the frame count as showing the ids; without an element map the frame is plain.
+            let mapped = self.refresh().await.is_ok();
+            let marks = if mapped {
+                self.elements.marks()
+            } else {
+                vec![]
+            };
+            let deny = |e: io::Error| highdive_desktop::capture::filter::reason(&e).to_owned();
+            self.desktop.clear_frame();
+            let (view, target) = self.desktop.capture(marks).await.map_err(deny)?;
+            self.check_frame(&view)?;
+            self.show(target);
+            // A window that opened after the map was read has the numbers of the one before it.
+            if mapped && self.elements.window() != self.shown_window && std::mem::take(&mut again) {
+                continue;
+            }
+            return Ok(view);
+        }
+    }
+
+    /// A window that opens or closes leaves nothing focused for a moment, and what is read then
+    /// belongs to no window: nothing in it could be clicked.
+    async fn await_focus(&mut self) -> Result<(), String> {
+        let end = VerificationTime::now() + LATE;
+        while self.focused_window_id().await?.is_none() && VerificationTime::now() < end {
+            tokio::time::sleep(CHECK_POLL).await;
+        }
+        Ok(())
     }
 
     async fn baseline(&mut self) -> Option<Image> {
@@ -1937,245 +1659,92 @@ impl<D: Desktop> Tools<D> {
         }
     }
 
-    async fn field_value(&mut self, query: FieldQuery<'_>) -> Option<FieldSample> {
+    /// Which field has the keyboard, to know that typing goes where it was aimed.
+    async fn field_target(&mut self) -> Option<FieldTarget> {
         self.observe().await.ok()?;
-        let value = self.desktop.field_text(query).await.ok().flatten();
-        if matches!(query, FieldQuery::After(Some(_)))
-            || value
-                .as_ref()
-                .is_some_and(|s| s.target.is_some() || !s.text.is_empty())
-        {
-            return value;
-        }
-        self.ocr(Area::Focused)
-            .await
-            .map(FieldSample::unscoped)
-            .or(value)
+        let field = self.desktop.field_text(FieldQuery::Before).await;
+        field.ok().flatten()?.target
     }
 
-    /// Observe visible changes after dispatch, without changing what model coordinates mean.
-    /// A changed frame, even if it settles, isn't proof that the intended outcome happened.
-    async fn changed_since(
+    /// Wait out what an input paints: until the window holds still, or the cap. The next frame
+    /// shows what happened; only a Stop or a pause makes this an error.
+    async fn settle(
         &mut self,
         before: &Option<Image>,
         ignore: &[Region],
         dispatched: VerificationTime,
-    ) -> VisualCheck {
+    ) -> Result<(), String> {
         let Some(before) = before.as_ref() else {
-            return VisualCheck::Unavailable;
+            return Ok(());
         };
         self.phase(Phase::Verify);
-        let (initial, max) = if self.quiet {
-            (STEP_SETTLE, STEP_SETTLE_MAX)
+        // Always room for one sample, when a slow field readback came first.
+        let end = (dispatched + SETTLE_MAX).max(VerificationTime::now() + QUIET);
+        let initial = if self.quiet {
+            dispatched + STEP_SETTLE
         } else {
-            (SETTLE, SETTLE_MAX)
+            end
         };
-        let initial_deadline = dispatched + initial;
-        let settle_deadline = dispatched + max;
-        let mut sampled = false;
-        let mut last = None;
+        // The last frame that visibly moved, and when it was seen.
+        let mut moved: Option<(Image, VerificationTime)> = None;
         loop {
             if self.supervisor.state() != State::Running {
-                return VisualCheck::Interrupted;
+                return Err(INTERRUPTED.into());
             }
-            let deadline = if last.is_some() {
-                settle_deadline
+            let deadline = if moved.is_some() {
+                end.min(VerificationTime::now() + STALL)
             } else {
-                initial_deadline
+                initial
             };
             let now = sample_before(deadline, self.baseline()).await;
             if self.supervisor.state() != State::Running {
-                return VisualCheck::Interrupted;
+                return Err(INTERRUPTED.into());
             }
             let now = match now {
                 Some(Some(frame)) => frame,
-                _ if last.is_some() => return VisualCheck::Changing,
-                Some(None) => return VisualCheck::Unavailable,
-                // A late final poll cannot erase earlier on-time evidence.
-                None if sampled => return VisualCheck::Unchanged,
-                None => return VisualCheck::TimedOut,
+                // Stalled before the cap: the screen holds still.
+                None if moved.is_some() && deadline < end => return Ok(()),
+                // No further frame: the cap, or nothing to compare with.
+                _ => break,
             };
-            sampled = true;
-            if last.as_ref().unwrap_or(before).changed(&now, ignore) {
-                last = Some(now);
-            } else if last.is_some() {
-                return VisualCheck::Changed;
+            // Any visible change counts as an effect; only a sizeable one restarts the wait.
+            match &moved {
+                None if before.changed(&now, ignore) => {
+                    moved = Some((now, VerificationTime::now()));
+                }
+                Some((last, _)) if last.share_changed(&now) >= MOVING => {
+                    moved = Some((now, VerificationTime::now()));
+                }
+                Some((_, since)) if since.elapsed() >= QUIET => return Ok(()),
+                _ => {}
             }
-            let deadline = if last.is_some() {
-                settle_deadline
-            } else {
-                initial_deadline
-            };
+            let deadline = if moved.is_some() { end } else { initial };
             sleep_until((VerificationTime::now() + CHECK_POLL).min(deadline)).await;
             if self.supervisor.state() != State::Running {
-                return VisualCheck::Interrupted;
+                return Err(INTERRUPTED.into());
             }
             if VerificationTime::now() >= deadline {
-                return if last.is_some() {
-                    VisualCheck::Changing
-                } else {
-                    VisualCheck::Unchanged
-                };
+                break;
             }
         }
-    }
-
-    fn changing(&mut self) -> &'static str {
-        // Inside a group the next step checks its own target, and the group ends with a new view.
-        if self.quiet {
-            return "";
-        }
-        self.phase(Phase::VisualChanging);
-        self.invalidate_view();
-        " (redraw observed, still settling. Inspect the new view before continuing. Do not repeat the input.)"
-    }
-
-    /// Keep an unavailable frame distinct from a timeout or a known lack of visual change.
-    async fn expect_change(
-        &mut self,
-        before: &Option<Image>,
-        ignore: &[Region],
-        dispatched: VerificationTime,
-        no_change: &str,
-    ) -> Result<&'static str, String> {
-        let check = self.changed_since(before, ignore, dispatched).await;
-        if self.quiet && !matches!(check, VisualCheck::Interrupted) {
-            return Ok("");
-        }
-        match check {
-            VisualCheck::Changed => Ok(""),
-            VisualCheck::Changing => Ok(self.changing()),
-            VisualCheck::Unchanged => {
-                self.phase(Phase::VisualUnchanged);
-                Err(no_change.into())
-            }
-            VisualCheck::Unavailable => {
-                self.phase(Phase::VisualUnavailable);
-                Ok(" (not verified: no frame to compare)")
-            }
-            VisualCheck::TimedOut => Err(VERIFY_TIMEOUT.into()),
-            VisualCheck::Interrupted => Err(VERIFY_INTERRUPTED.into()),
-        }
-    }
-
-    /// Only exact, scoped readback can settle a delayed edit. Never replay it here.
-    async fn recheck_edit(&mut self) {
-        let Some((target, want)) = self.pending_edit.take() else {
-            return;
-        };
-        let supervisor = self.supervisor();
-        let sample = tokio::select! {
-            biased;
-            _ = supervisor.stopped() => None,
-            result = tokio::time::timeout(SETTLE, self.field_value(FieldQuery::After(Some(&target)))) => result.ok().flatten(),
-        };
-        if !sample.is_some_and(|s| s.target.as_ref() == Some(&target) && s.text == want) {
-            self.pending_edit = Some((target, want));
-        }
-    }
-
-    /// Check a complete same-field edit when the native caret/selection was known.
-    /// Best-effort readback can still guide the existing tool flow, but cannot confirm an edit.
-    /// A missing value can fall back to frame comparison in the remaining verification window.
-    async fn read_back(
-        &mut self,
-        typed: &str,
-        before: Option<&FieldSample>,
-        dispatched: VerificationTime,
-    ) -> Option<Result<bool, String>> {
-        let expected = before.and_then(|sample| {
-            let target = sample.target.as_ref()?;
-            let range = sample.edit.as_ref()?;
-            let prefix = sample.text.get(..range.start)?;
-            let suffix = sample.text.get(range.end..)?;
-            sample.text.get(range.clone())?;
-            Some((target, [prefix, typed, suffix].concat()))
+        // Which limit ended the wait, for the trace.
+        self.phase(if moved.is_some() {
+            Phase::VisualChanging
+        } else {
+            Phase::VisualUnchanged
         });
-        let query = FieldQuery::After(expected.as_ref().map(|(target, _)| *target));
-        let original = before.map_or("", |value| value.text.as_str());
-        self.phase(Phase::Verify);
-        let end = dispatched + SETTLE;
-        let supervisor = self.supervisor();
-        let mut mismatch = false;
-        loop {
-            let sampled = tokio::select! {
-                biased;
-                _ = supervisor.stopped() => return Some(Err(VERIFY_INTERRUPTED.into())),
-                result = sample_before(end, self.field_value(query)) => result,
-            };
-            if supervisor.state() != State::Running {
-                return Some(Err(VERIFY_INTERRUPTED.into()));
-            }
-            let timed_out = sampled.is_none();
-            let observed = sampled.flatten();
-            let sampled_lost = observed.is_none();
-            if let Some((target, want)) = &expected {
-                if let Some(value) = observed.filter(|value| value.target.as_ref() == Some(*target))
-                {
-                    if value.text == *want {
-                        return Some(Ok(value.text != original));
-                    }
-                    mismatch = true;
-                } else if !timed_out {
-                    // Focus, scope or native completeness was lost. Don't read another control,
-                    // or let OCR/redraw replace a known exact postcondition.
-                    return Some(Ok(false));
-                }
-            } else if let Some(value) = observed {
-                if value.text.contains(typed) && value.text != original {
-                    return Some(Ok(false));
-                }
-                mismatch = true;
-            } else if !mismatch {
-                return timed_out.then(|| Err(VERIFY_TIMEOUT.into()));
-            }
-            if timed_out || (mismatch && sampled_lost) || VerificationTime::now() >= end {
-                if let Some((target, ref want)) = expected
-                    && self.pending_edit.is_none()
-                {
-                    self.pending_edit = Some((target.clone(), want.clone()));
-                }
-                return Some(Err(if mismatch {
-                    self.phase(Phase::EditMismatch);
-                    if expected.is_some() {
-                        format!(
-                            "typing did not arrive intact: {} characters were sent, but the field did not match the expected edit. Check it before retrying.",
-                            typed.chars().count(),
-                        )
-                    } else {
-                        "could not verify that typing arrived intact. Check the field before retrying.".into()
-                    }
-                } else {
-                    VERIFY_TIMEOUT.into()
-                }));
-            }
-            sleep_until((VerificationTime::now() + CHECK_POLL).min(end)).await;
-        }
+        Ok(())
     }
 
     /// Re-read the map, so an id from before a change is seen as stale.
     async fn refresh(&mut self) -> Result<(), String> {
+        self.wait_for_typing().await?;
         // Read the window first: a swap in between leaves the items under the older id, never the newer.
-        let expected = self.expected_focus()?;
-        let window = if expected.is_some() {
-            self.focused_window_id().await?
-        } else {
-            self.desktop
-                .context(None)
-                .await
-                .window
-                .map(|window| window.id)
-        };
-        // A dialog our own input opened is followed like after a click; others are refused.
-        self.check_input_window(expected, window)?;
+        let window = self.desktop.context(None).await.window.map(|w| w.id);
         let items = Box::pin(self.desktop.elements()).await.map_err(|e| {
             self.elements = Elements::default();
             format!("no element map: {e}; use x and y from the screenshot")
         })?;
-        if expected.is_some() {
-            let current = self.focused_window_id().await?;
-            self.check_input_window(expected, current)?;
-        }
         self.elements.replace(items);
         self.elements.bind(window);
         Ok(())
@@ -2219,6 +1788,17 @@ impl<D: Desktop> Tools<D> {
         at: Option<Point>,
         element: Option<String>,
     ) -> Result<((f64, f64), Option<RiskElement>), String> {
+        let (spot, on) = self.aim(at, element).await?;
+        self.move_onto(spot, on.clone()).await?;
+        Ok((spot, on))
+    }
+
+    async fn aim(
+        &mut self,
+        at: Option<Point>,
+        element: Option<String>,
+    ) -> Result<((f64, f64), Option<RiskElement>), String> {
+        self.wait_for_typing().await?;
         let (spot, on) = match (at, element) {
             (Some(p), None) => {
                 let spot = self
@@ -2236,15 +1816,19 @@ impl<D: Desktop> Tools<D> {
             }
             _ => return Err("give either at or element".into()),
         };
+        Ok((spot, on))
+    }
+
+    async fn move_onto(&mut self, spot: (f64, f64), on: Option<RiskElement>) -> Result<(), String> {
         self.glide_to(spot).await?;
         let event = InputEvent::Move {
             x: spot.0,
             y: spot.1,
         };
-        self.input_on(Target::Pointer, event, Some(spot), on.clone())
+        self.input_on(Target::Pointer, event, Some(spot), on)
             .await?;
         self.pointer = Some(spot);
-        Ok((spot, on))
+        Ok(())
     }
 
     /// The element the model named, and how it can be operated without the pointer: what it
@@ -2302,6 +1886,17 @@ impl<D: Desktop> Tools<D> {
         }
     }
 
+    /// Through every point in order, with whatever is held down.
+    async fn follow(&mut self, route: &[(f64, f64)]) -> Result<(), String> {
+        for &(x, y) in route {
+            self.glide_to((x, y)).await?;
+            self.input(Target::Pointer, InputEvent::Move { x, y }, Some((x, y)))
+                .await?;
+            self.pointer = Some((x, y));
+        }
+        Ok(())
+    }
+
     /// The path to a target, as moves the user can watch: an eased line over the configured time,
     /// ending just short of the target (the move onto it follows, with its full context). Each
     /// step goes through the executor, so a stop ends the glide at the next step.
@@ -2326,7 +1921,8 @@ impl<D: Desktop> Tools<D> {
             return Ok(());
         }
         let start = VerificationTime::now();
-        for i in 1..steps {
+        let mut i = 1;
+        while i < steps {
             let t = f64::from(i) / f64::from(steps);
             let eased = t * t * (3. - 2. * t);
             let event = InputEvent::Move {
@@ -2338,6 +1934,9 @@ impl<D: Desktop> Tools<D> {
                 _ = self.supervisor.stopped() => return Err("interrupted during pointer movement".into()),
                 _ = sleep_until(start + self.glide * i / steps) => {}
             }
+            // A step slower than a display frame skips ahead, so the glide keeps its time.
+            let due = start.elapsed().as_millis() / GLIDE_STEP_MS;
+            i = (i + 1).max(due as u32 + 1);
         }
         Ok(())
     }
@@ -2451,12 +2050,7 @@ impl<D: Desktop> Tools<D> {
         ))
     }
 
-    async fn call(
-        &mut self,
-        call: Call,
-        receipt: &str,
-        effect_hash: Option<u64>,
-    ) -> Result<(String, Option<Image>), String> {
+    async fn call(&mut self, call: Call) -> Result<(String, Option<Image>), String> {
         let policy = call.policy();
         if matches!(policy, Policy::Move | Policy::Input) {
             let expected = self.input_focus()?;
@@ -2526,14 +2120,8 @@ impl<D: Desktop> Tools<D> {
                 // A fresh capture still checks focus and updates geometry. Only a
                 // persistent image thread can omit a byte-identical attachment.
                 self.look().await?;
-                let mut image = self.last.as_ref().ok_or(UNKNOWN_FOCUS)?.image.clone();
-                let mut fresh = self.watch.saw(self.shown_window, &image);
-                // Asking again usually means something is still on its way: give it a moment.
-                if !fresh && self.await_change().await {
-                    self.look().await?;
-                    image = self.last.as_ref().ok_or(UNKNOWN_FOCUS)?.image.clone();
-                    fresh = self.watch.saw(self.shown_window, &image);
-                }
+                let image = self.last.as_ref().ok_or(UNKNOWN_FOCUS)?.image.clone();
+                let fresh = self.watch.saw(self.shown_window, &image);
                 if fresh {
                     return Ok(("Fresh full view of the focused window.".into(), Some(image)));
                 }
@@ -2567,11 +2155,12 @@ impl<D: Desktop> Tools<D> {
                 at,
                 element,
                 button,
+                keys,
             } => {
                 let kind = button.unwrap_or_default();
                 // Accessibility first: a plain click on an element that exposes a way to press it.
                 let reach = match &element {
-                    Some(element) if kind == ClickKind::Left && at.is_none() => {
+                    Some(element) if kind == ClickKind::Left && at.is_none() && keys.is_none() => {
                         Some(self.reach(element).await?)
                     }
                     _ => None,
@@ -2585,20 +2174,23 @@ impl<D: Desktop> Tools<D> {
                 {
                     return said(&done);
                 }
-                let reach = reach.filter(|reach| reach.how.any());
-                let before;
-                if let Some(reach) = &reach {
+                let mut before = None;
+                let mut pressed = false;
+                if let Some(reach) = reach.as_ref().filter(|reach| reach.how.any()) {
                     self.mark(&reach.item).await?;
                     before = self.baseline().await;
-                    self.input_via(reach, InputEvent::Click(Button::Left))
+                    pressed = self
+                        .input_via(reach, InputEvent::Click(Button::Left))
                         .await?;
-                } else {
-                    let (spot, on) = self.move_to(at, element).await?;
-                    let b = if kind == ClickKind::Right {
-                        Button::Right
-                    } else {
-                        Button::Left
+                }
+                if !pressed {
+                    let (spot, on) = match reach {
+                        Some(reach) => (reach.spot, Some(reach.on)),
+                        None => self.aim(at, element).await?,
                     };
+                    self.move_onto(spot, on.clone()).await?;
+                    let held = self.hold_keys(keys).await?;
+                    let b = kind.button();
                     let event = if kind == ClickKind::Double {
                         InputEvent::DoubleClick(b)
                     } else {
@@ -2607,45 +2199,50 @@ impl<D: Desktop> Tools<D> {
                     before = self.baseline().await;
                     self.input_on(Target::Pointer, event, Some(spot), on)
                         .await?;
+                    keys::let_go(held)?;
                 }
-                const NO_CHANGE: &str = "no visible change after the click: inspect the current view before deciding whether it missed.";
-                let note = self
-                    .expect_change(&before, &[], VerificationTime::now(), NO_CHANGE)
-                    .await;
-                if reach.is_none() {
+                let settled = self.settle(&before, &[], VerificationTime::now()).await;
+                if !pressed {
                     self.release_pointer().await;
                 }
-                // A busy app can paint late: the view sent with this result may still show it.
-                if matches!(&note, Err(why) if why == VERIFY_TIMEOUT || why == NO_CHANGE)
-                    && let (Some(window), Some(hash), Some(before)) =
-                        (self.shown_window, effect_hash, before)
-                {
-                    self.late_click = Some((receipt.to_owned(), window, hash, before));
-                }
-                said(&format!("clicked{}", note?))
+                settled?;
+                said("clicked")
             }
-            Call::Drag { from, to } => {
+            Call::Drag {
+                from,
+                to,
+                path,
+                button,
+                keys,
+            } => {
                 self.move_to(Some(from), None).await?;
-                let (x, y) = self
-                    .desktop
-                    .locate(to.x, to.y)
-                    .await
-                    .map_err(|e| e.to_string())?;
+                let mut route = Vec::new();
+                for p in path.into_iter().flatten().chain([to]) {
+                    let spot = self.desktop.locate(p.x, p.y).await;
+                    route.push(spot.map_err(|e| e.to_string())?);
+                }
+                let (x, y) = route[route.len() - 1];
+                let button = button.unwrap_or_default().button();
+                let held = self.hold_keys(keys).await?;
                 let before = self.baseline().await;
                 if let Some(button) = self
                     .input_on(
                         Target::Pointer,
-                        InputEvent::Drag { x, y },
+                        InputEvent::Drag { x, y, button },
                         self.pointer,
                         None,
                     )
                     .await?
                 {
-                    self.glide_to((x, y)).await?;
-                    self.input(Target::Pointer, InputEvent::Move { x, y }, Some((x, y)))
-                        .await?;
+                    let glide = self.glide;
+                    self.glide = (glide.max(DRAG) / route.len() as u32)
+                        .max(Duration::from_millis(2 * GLIDE_STEP_MS as u64));
+                    let moved = self.follow(&route).await;
+                    self.glide = glide;
+                    moved?;
                     button.release().map_err(|e| e.to_string())?;
                 }
+                keys::let_go(held)?;
                 self.pointer = Some((x, y));
                 // The cursor itself moved from one end to the other.
                 let near = |p: Point| Region {
@@ -2654,16 +2251,12 @@ impl<D: Desktop> Tools<D> {
                     w: 2. * CURSOR,
                     h: 2. * CURSOR,
                 };
-                let note = self
-                    .expect_change(
-                        &before,
-                        &[near(from), near(to)],
-                        VerificationTime::now(),
-                        "no visible change confirmed after the drag. Check before repeating.",
-                    )
+                let settled = self
+                    .settle(&before, &[near(from), near(to)], VerificationTime::now())
                     .await;
                 self.release_pointer().await;
-                said(&format!("dragged{}", note?))
+                settled?;
+                said("dragged")
             }
             Call::TypeText {
                 text,
@@ -2672,11 +2265,10 @@ impl<D: Desktop> Tools<D> {
                 replace,
             } => {
                 let sensitive = sensitive.unwrap_or(false);
-                // Secrets are never read back, and a newline or tab moves focus or submits instead of landing in the value.
-                let readable = !sensitive && !text.contains(['\n', '\r', '\t']);
+                // Secrets are never read, and a newline or tab moves focus or submits instead of landing in the value.
+                let plain = !sensitive && !text.contains(['\n', '\r', '\t']);
                 let mut on = None;
                 let mut aimed = None;
-                let mut field = None;
                 // The element whose whole content the text is to become, when typing has to.
                 let mut whole = None;
                 if replace == Some(true)
@@ -2689,30 +2281,35 @@ impl<D: Desktop> Tools<D> {
                 }
                 if let Some(element) = element {
                     // Accessibility first: focus the field and put the text in at its caret, but
-                    // only when the focused field is proven to be this very element, so the
-                    // edit can be read back from it. Anything less is typed the usual way.
-                    if readable
-                        && let Some(reach) =
-                            Some(self.reach(&element).await?).filter(|r| r.how.edit)
-                    {
+                    // only when the focused field is proven to be this very element. Anything
+                    // less is typed the usual way.
+                    let reach = match &whole {
+                        Some(reach) => Some(reach.clone()),
+                        None if plain => Some(self.reach(&element).await?),
+                        None => None,
+                    };
+                    if plain && let Some(reach) = reach.clone().filter(|r| r.how.edit) {
                         self.mark(&reach.item).await?;
-                        self.input_via(&reach, InputEvent::Click(Button::Left))
-                            .await?;
-                        field = self.field_value(FieldQuery::Before).await;
-                        let focused = field
-                            .as_ref()
-                            .and_then(|sample| sample.target.as_ref())
-                            .zip(reach.item.handle.as_ref())
-                            .is_some_and(|(target, handle)| target.is(handle));
+                        let focused = self
+                            .input_via(&reach, InputEvent::Click(Button::Left))
+                            .await?
+                            && self
+                                .field_target()
+                                .await
+                                .as_ref()
+                                .zip(reach.item.handle.as_ref())
+                                .is_some_and(|(target, handle)| target.is(handle));
                         if focused {
                             on = Some(reach.on.clone());
                             aimed = Some(reach);
-                        } else {
-                            field = None;
                         }
                     }
                     if aimed.is_none() {
-                        let (spot, lands) = self.move_to(None, Some(element)).await?;
+                        let (spot, lands) = match reach {
+                            Some(reach) => (reach.spot, Some(reach.on)),
+                            None => self.aim(None, Some(element)).await?,
+                        };
+                        self.move_onto(spot, lands.clone()).await?;
                         self.input_on(
                             Target::Pointer,
                             InputEvent::Click(Button::Left),
@@ -2725,53 +2322,22 @@ impl<D: Desktop> Tools<D> {
                     }
                 }
                 if let Some(reach) = &whole {
-                    // Read again below: the selection is what the read-back expects replaced.
-                    field = None;
                     self.select_all(reach, sensitive).await?;
-                }
-                let typed = text.clone();
-                let readable = readable && !self.quiet;
-                if field.is_none() && readable {
-                    field = self.field_value(FieldQuery::Before).await;
                 }
                 let before = self.baseline().await;
                 let text = Text { text, sensitive };
-                match &aimed {
-                    Some(reach) => self.input_via(reach, InputEvent::Text(text)).await?,
-                    None => {
-                        self.input_on(Target::Focused, InputEvent::Text(text), None, on)
-                            .await?;
-                    }
+                let event = InputEvent::Text(text);
+                let inserted = match &aimed {
+                    Some(reach) => self.input_via(reach, event.clone()).await?,
+                    None => false,
+                };
+                if !inserted {
+                    self.input_on(Target::Focused, event, None, on).await?;
                 }
-                let dispatched = VerificationTime::now();
-                if readable
-                    && let Some(read) = self.read_back(&typed, field.as_ref(), dispatched).await
-                {
-                    return said(if read? {
-                        self.phase(Phase::EditVerified);
-                        "text input sent; the same field shows exactly the expected edit (not a save confirmation)"
-                    } else {
-                        self.phase(Phase::EditUnverified);
-                        "text input sent; field result not verified"
-                    });
-                }
-                let note = self
-                    .expect_change(
-                        &before,
-                        &[],
-                        dispatched,
-                        "no visible change confirmed after typing: the field may not have focus. Check before repeating.",
-                    )
-                    .await?;
-                if self.quiet {
-                    return said("text input sent");
-                }
-                self.phase(Phase::EditUnverified);
-                said(&format!(
-                    "text input sent{note}; field result not verified (the field's text is not readable)"
-                ))
+                self.settle(&before, &[], VerificationTime::now()).await?;
+                said("text input sent")
             }
-            Call::PressKeys { keys } => self.press_keys(keys).await,
+            Call::PressKeys { keys, ms } => self.press_keys(keys, ms).await,
             Call::SetValue {
                 element,
                 number,
@@ -2782,6 +2348,7 @@ impl<D: Desktop> Tools<D> {
                 amount,
                 at,
                 element,
+                keys,
             } => {
                 let (at, element) = if at.is_some() || element.is_some() {
                     (at, element)
@@ -2806,19 +2373,15 @@ impl<D: Desktop> Tools<D> {
                     Direction::Left => (-n, 0),
                     Direction::Right => (n, 0),
                 };
+                let held = self.hold_keys(keys).await?;
                 let before = self.baseline().await;
                 self.input(Target::Pointer, InputEvent::Scroll { dx, dy }, None)
                     .await?;
-                let note = self
-                    .expect_change(
-                        &before,
-                        &[],
-                        VerificationTime::now(),
-                        "no visible change after scrolling: the page may already be at its end.",
-                    )
-                    .await;
+                keys::let_go(held)?;
+                let settled = self.settle(&before, &[], VerificationTime::now()).await;
                 self.release_pointer().await;
-                said(&format!("scrolled{}", note?))
+                settled?;
+                said("scrolled")
             }
             Call::Elements { query } => {
                 self.observe().await?;
@@ -2899,13 +2462,13 @@ impl<D: Desktop> Tools<D> {
             } => {
                 self.observe().await?;
                 if by_capability.unwrap_or(false) {
-                    let (text, found) = open::discover(self.entries().await?, &name);
-                    self.alternatives.extend(found);
-                    return Ok((text, None));
+                    return Ok((open::discover(self.entries().await?, &name), None));
                 }
                 if open::has_entry(self.entries().await?, &name) {
                     self.phase(Phase::AppEntryFound);
-                    said("matching desktop entry found; use list_windows or open_app to continue")
+                    said(
+                        "matching desktop entry found; use list_windows or a do open step to continue",
+                    )
                 } else {
                     self.phase(Phase::AppNoExactMatch);
                     said(
@@ -2962,10 +2525,6 @@ impl<D: Desktop> Tools<D> {
                 success,
                 remaining,
             } => {
-                let summary = match success.then(|| self.unverified()).flatten() {
-                    Some(note) => format!("{summary} ({note})"),
-                    None => summary,
-                };
                 if let Some(gap) = remaining {
                     self.ended = Some(End::Partial(format!("{summary} Remaining work: {gap}")));
                     return said("partial result");
@@ -2977,20 +2536,20 @@ impl<D: Desktop> Tools<D> {
                 said("done")
             }
             // The batch runs a group step by step; it is never an effect of its own.
-            Call::Act { .. } => Err("steps run one at a time".into()),
+            Call::Do { .. } => Err("steps run one at a time".into()),
             // Its functions call back into `run`, so the batch starts it directly.
             Call::Script { .. } => Err("a script cannot run a script".into()),
             Call::AskUser { question } => {
                 self.ended = Some(End::Asked(question));
                 said("waiting for the user's answer")
             }
-            Call::WaitForChange { region, timeout_ms } => {
+            Call::WaitForChange { timeout_ms } => {
                 let limit = timeout_ms.map_or(DEFAULT_WAIT, |ms| Duration::from_millis(ms.into()));
                 self.phase(Phase::Wait);
                 let budget = limit.min(MAX_WAIT);
                 // The inner wait returns its own timed result; the outer guard only catches a hung capture.
                 let guard = budget + Duration::from_millis(500);
-                match tokio::time::timeout(guard, self.wait(region, budget)).await {
+                match tokio::time::timeout(guard, self.wait(budget)).await {
                     Ok(result) => result,
                     Err(_) if self.last.is_none() && self.frame_required => {
                         self.phase(Phase::CaptureTimeout);

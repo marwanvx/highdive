@@ -185,7 +185,7 @@ impl Default for Config {
             daily_spend_cap_cents: 500,
             double_escape_ms: 600,
             speed: "faster".into(),
-            pointer_speed: "fast".into(),
+            pointer_speed: "instant".into(),
             teach_me: false,
             approvals: Approvals::default(),
             subtitle_color: SubtitleStyle::default().color,
@@ -458,10 +458,11 @@ pub fn request_settings() -> io::Result<RequestSettings> {
     Ok(load()?.request_settings())
 }
 
-/// Only Codex consumes the speed preference. Keyed engines use the chosen model.
+/// The engines that take the speed preference. A keyed model with no documented thinking setting
+/// ignores it.
 pub fn tiers(engine: &str) -> &'static [&'static str] {
     match engine {
-        "codex" => &["faster", "smarter"],
+        "codex" | "openai" | "anthropic" | "gemini" | "compatible" => &["faster", "smarter"],
         _ => &[],
     }
 }
@@ -549,6 +550,19 @@ pub fn provider_consent() -> io::Result<Option<ProviderConsent>> {
         model: some(c.model),
         base_url: some(c.base_url),
     }))
+}
+
+/// `engine codex model default`, for the timing log.
+pub(crate) fn engine_label() -> String {
+    let Ok(c) = load() else {
+        return "engine unreadable".into();
+    };
+    let or = |s: String, none: &str| if s.is_empty() { none.into() } else { s };
+    format!(
+        "engine {} model {}",
+        or(c.engine, "none"),
+        or(c.model, "default")
+    )
 }
 
 /// The configured engine name.
@@ -1167,7 +1181,7 @@ mod tests {
         let page = settings_value(&Config::default(), |_| {
             panic!("no engine, no API key field")
         });
-        assert_eq!(page["config"]["pointer_speed"], "fast");
+        assert_eq!(page["config"]["pointer_speed"], "instant");
         assert_eq!(page["config"]["speed"], "faster");
         assert_eq!(page["config"]["codex_path"], "");
         assert!(page["tiers"].as_array().unwrap().is_empty());
@@ -1198,11 +1212,11 @@ mod tests {
     }
 
     #[test]
-    fn engines_with_one_model_have_no_tiers() {
-        assert_eq!(tiers("codex"), ["faster", "smarter"]);
-        for engine in ["openai", "anthropic", "gemini", "compatible"] {
-            assert!(tiers(engine).is_empty());
+    fn every_chosen_engine_offers_both_tiers() {
+        for engine in ["codex", "openai", "anthropic", "gemini", "compatible"] {
+            assert_eq!(tiers(engine), ["faster", "smarter"]);
         }
+        assert!(tiers("").is_empty());
         assert!(Speed::Faster.effort() != Speed::Smarter.effort());
     }
 

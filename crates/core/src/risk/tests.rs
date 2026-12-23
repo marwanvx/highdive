@@ -64,7 +64,15 @@ fn ordinary_input_in_an_attended_task_is_reversible() {
                 InputEvent::Scroll { dx: 0, dy: 3 },
                 unknown.clone(),
             ),
-            ("drag", InputEvent::Drag { x: 1., y: 1. }, unknown.clone()),
+            (
+                "drag",
+                InputEvent::Drag {
+                    x: 1.,
+                    y: 1.,
+                    button: Button::Left,
+                },
+                unknown.clone(),
+            ),
             ("click, nothing known", click(), unknown.clone()),
             ("type, nothing known", text("hello"), unknown.clone()),
             ("space, nothing known", chord(SPACE), unknown.clone()),
@@ -193,7 +201,7 @@ fn commit_keys_in_message_fields_need_confirmation() {
             );
         }
     }
-    // The window says it is a chat even when the field has no useful name.
+    // The window's title or the field's invitation to write says so when the name does not.
     for (app, title) in [
         ("whatsapp", ""),
         ("org.telegram.desktop", "Telegram"),
@@ -206,6 +214,11 @@ fn commit_keys_in_message_fields_need_confirmation() {
             "{app}{title}"
         );
     }
+    let titled = in_window(el("entry", ""), "any", "Compose: hi", "");
+    assert_eq!(input_risk(&chord(ENTER), &titled), Irreversible);
+    // The documented limit: a box that reports no name in a window that says nothing.
+    let silent = in_window(el("entry", ""), "whatsapp", "WhatsApp", "");
+    assert_eq!(input_risk(&chord(ENTER), &silent), Reversible);
     // A newline typed is Enter pressed.
     assert_eq!(input_risk(&text("hi\n"), &chat("Message")), Irreversible);
     assert_eq!(input_risk(&text("hi\n"), &chat("Search")), Reversible);
@@ -238,12 +251,58 @@ fn deleting_files_and_discarding_need_confirmation() {
 }
 
 #[test]
-fn an_unknown_target_asks_before_enter_or_delete_in_any_app() {
+fn enter_asks_only_where_something_says_it_sends_pays_or_deletes() {
     let unknown = Context::default();
-    for keys in [ENTER, CTRL_ENTER, KP_ENTER, DELETE, SHIFT_DELETE] {
+    for keys in [CTRL_ENTER, DELETE, SHIFT_DELETE] {
         assert_eq!(input_risk(&chord(keys), &unknown), Irreversible, "{keys:?}");
     }
-    assert_eq!(input_risk(&text("a\nb"), &unknown), Irreversible);
+    // A name, a value or a field that says nothing is confirmed without a question.
+    for ctx in [
+        unknown.clone(),
+        el("entry", ""),
+        el("entry", "Folder name"),
+        el("text", "Result"),
+        in_window(el("entry", "Name"), "any", "Save As", ""),
+    ] {
+        for event in [chord(ENTER), chord(KP_ENTER), text("a\n")] {
+            assert_eq!(input_risk(&event, &ctx), Reversible, "{ctx:?}");
+        }
+    }
+    let alert = Structure {
+        alert: true,
+        ..Default::default()
+    };
+    for ctx in [
+        el("entry", "Reply to Dana"),
+        el("textbox", "Say something"),
+        el("entry", "Send a note"),
+        rich("entry", "Name", "", alert),
+        // A label that no table here can read.
+        el("entry", "메시지"),
+        rich("entry", "Bericht", "nl_NL", Default::default()),
+        in_window(el("entry", "Name"), "shop", "Checkout - Example", ""),
+        in_window(el("entry", "Montant"), "banque", "Payer - Exemple", ""),
+        in_window(
+            el("entry", "Name"),
+            "any",
+            "",
+            "Delete account? Type its name.",
+        ),
+    ] {
+        for event in [chord(ENTER), text("a\n")] {
+            assert_eq!(input_risk(&event, &ctx), Irreversible, "{ctx:?}");
+        }
+    }
+    for lang in words::languages() {
+        for word in words::entries(lang, "message") {
+            let ctx = el("entry", word);
+            assert_eq!(
+                input_risk(&chord(ENTER), &ctx),
+                Irreversible,
+                "{lang} {word}"
+            );
+        }
+    }
     // No app list: a chat or file manager nobody named is covered the same way.
     let chat = in_window(el("entry", "Message #general"), "im.riot.Element", "", "");
     assert_eq!(input_risk(&chord(ENTER), &chat), Irreversible);
@@ -273,7 +332,7 @@ fn credential_and_payment_fields_are_handed_back() {
         ("entry", "Card number"),
         ("entry", "CVV"),
         ("entry", "Security code"),
-        ("entry", "番号"),
+        ("entry", "暗証番号"),
         ("entry", "IBAN"),
     ] {
         for event in [
@@ -301,6 +360,31 @@ fn credential_and_payment_fields_are_handed_back() {
         ),
         Reversible
     );
+}
+
+#[test]
+fn an_ordinary_field_labelled_in_a_script_without_case_takes_text() {
+    for name in [
+        "بحث",
+        "الاسم",
+        "搜索",
+        "番号",
+        "नाम",
+        "חיפוש",
+        "ค้นหา",
+        "이름",
+    ] {
+        assert_eq!(
+            input_risk(&text("x"), &el("entry", name)),
+            Reversible,
+            "{name}"
+        );
+        assert_eq!(
+            input_risk(&click(), &el("entry", name)),
+            Reversible,
+            "{name}"
+        );
+    }
 }
 
 #[test]
@@ -448,6 +532,7 @@ fn every_language_table_has_every_category() {
             "install",
             "run",
             "discard",
+            "message",
             "credential",
             "payment",
             "navigate",
@@ -599,6 +684,12 @@ fn password_and_payment_fields_are_handed_back_in_other_languages() {
         ("パスワード", "ja_JP"),
         ("पासवर्ड", "hi_IN"),
         ("كلمة المرور", "ar_EG"),
+        ("رقم البطاقة", "ar_EG"),
+        ("비밀번호", "ko_KR"),
+        ("카드번호", "ko_KR"),
+        ("סיסמה", "he_IL"),
+        ("หมายเลขบัตร", "th_TH"),
+        ("شماره کارت", "fa_IR"),
         ("Numéro de carte", "fr"),
         ("Kartennummer", "de"),
         ("Número de tarjeta", "es"),
@@ -632,15 +723,15 @@ fn a_search_field_is_free_only_in_a_detected_language() {
             Reversible,
             "{name}"
         );
-        // The same label without its language detected is a field that might submit.
+        // Without its language detected the label is not trusted for a key that mostly sends.
         assert_eq!(
-            input_risk(&chord(ENTER), &field(name, "")),
+            input_risk(&chord(CTRL_ENTER), &field(name, "")),
             Irreversible,
             "{name}"
         );
     }
     assert_eq!(
-        input_risk(&chord(ENTER), &field("Rechercher", "de_DE")),
+        input_risk(&chord(CTRL_ENTER), &field("Rechercher", "de_DE")),
         Irreversible
     );
 }

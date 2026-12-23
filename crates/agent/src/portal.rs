@@ -558,18 +558,26 @@ pub struct FrameTarget {
 impl<S: SceneSource> PortalDesktop<S> {
     /// A filtered frame of the focused window, numbered by `marks`, where that window is, and the
     /// drawings that were up when it was taken.
-    async fn grab(&mut self, marks: Vec<(u32, Bounds)>) -> io::Result<(View, FrameTarget)> {
+    /// `local` frames are only compared here and never shared, so they skip the slow password scan.
+    async fn grab(
+        &mut self,
+        marks: Vec<(u32, Bounds)>,
+        local: bool,
+    ) -> io::Result<(View, FrameTarget)> {
         // Owned handles only: a closure borrowing self would not satisfy the Send future of the trait.
         let seen = Arc::new(Mutex::new(None));
         let (scenes, record) = (self.scenes.clone(), seen.clone());
         // The monitor of the focused window decides which stream the frame comes from; the frame
         // itself checks again that the window is still on it.
-        let monitor = self.scenes.scene().await?.transform.logical;
-        let index = self
-            .outputs
-            .iter()
-            .position(|o| o.logical.is_none_or(|l| l == monitor))
-            .ok_or_else(|| denied("monitor"))?;
+        let index = if self.outputs.len() == 1 {
+            0
+        } else {
+            let monitor = self.scenes.scene().await?.transform.logical;
+            self.outputs
+                .iter()
+                .position(|o| o.logical.is_none_or(|l| l == monitor))
+                .ok_or_else(|| denied("monitor"))?
+        };
         if self.outputs[index].stream.is_none() {
             let session = self
                 ._session
@@ -585,7 +593,11 @@ impl<S: SceneSource> PortalDesktop<S> {
         let model = Box::pin(screen.capture_for_model(move || {
             let (scenes, record, marks) = (scenes.clone(), record.clone(), marks.clone());
             async move {
-                let mut scene = scenes.protected().await?;
+                let mut scene = if local {
+                    scenes.scene().await?
+                } else {
+                    scenes.protected().await?
+                };
                 if wanted.is_some_and(|w| w != scene.transform.logical) {
                     return Err(denied("changed_monitor"));
                 }
@@ -660,7 +672,7 @@ impl<S: SceneSource> Desktop for PortalDesktop<S> {
             Area::Focused => Area::Element(self.values.field_bounds(&top).await?),
             other => other,
         };
-        let (view, target) = self.grab(vec![]).await.ok()?;
+        let (view, target) = self.grab(vec![], false).await.ok()?;
         let image = view.image;
         let logical = target.stream.logical;
         // Cropping a turned buffer by the window's upright rectangle would read the wrong pixels.
@@ -689,7 +701,11 @@ impl<S: SceneSource> Desktop for PortalDesktop<S> {
         &mut self,
         marks: Vec<(u32, Bounds)>,
     ) -> io::Result<(View, Self::FrameTarget)> {
-        self.grab(marks).await
+        self.grab(marks, false).await
+    }
+
+    async fn peek(&mut self) -> io::Result<Image> {
+        self.grab(vec![], true).await.map(|(view, _)| view.image)
     }
 
     async fn frame(&mut self, marks: Vec<(u32, Bounds)>) -> io::Result<View> {
@@ -800,11 +816,14 @@ impl<S: SceneSource> Desktop for PortalDesktop<S> {
 
     async fn context(&mut self, at: Option<(f64, f64)>) -> Context {
         self.refocus().await;
-        let focused = self.scenes.focused_id().await;
         // Also for element ids, which never pass through `locate`.
         let scene = match at {
             Some(_) => self.scenes.scene().await,
             None => Err(io::ErrorKind::NotFound.into()),
+        };
+        let focused = match &scene {
+            Ok(scene) => Ok(scene.window),
+            Err(_) => self.scenes.focused_id().await,
         };
         let focused = Shown::reachable(self.shown.as_ref(), focused, scene, at);
         // Input at a point of the screenshot lands only in the window the screenshot showed.
@@ -848,7 +867,7 @@ impl<S: SceneSource> Desktop for PortalDesktop<S> {
     }
 
     async fn elements(&mut self) -> io::Result<Vec<Element>> {
-        focused_elements(self.scenes.toplevels().await?).await
+        focused_elements(&mut self.values, self.scenes.toplevels().await?).await
     }
 
     async fn pointer_position(&self) -> io::Result<Option<(f64, f64)>> {

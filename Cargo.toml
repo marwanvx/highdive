@@ -18,6 +18,8 @@ debug = false
 # (screenshot encoding, window and accessibility round trips). They rarely change, so rebuilds stay fast.
 [profile.dev.package.png]
 opt-level = 2
+[profile.dev.package.image]
+opt-level = 2
 [profile.dev.package.fdeflate]
 opt-level = 2
 [profile.dev.package.simd-adler32]

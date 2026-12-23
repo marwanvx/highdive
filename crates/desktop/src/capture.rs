@@ -55,6 +55,20 @@ pub fn bgr_to_png(width: u32, height: u32, bgr: &[u8]) -> io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
+/// Packed BGR pixels as a JPEG that keeps small text readable. A full-screen page is a third of its PNG,
+/// and every step uploads one.
+pub fn bgr_to_jpeg(width: u32, height: u32, bgr: &[u8]) -> io::Result<Vec<u8>> {
+    let mut rgb = bgr.to_vec();
+    for pixel in rgb.as_chunks_mut::<3>().0 {
+        pixel.swap(0, 2);
+    }
+    let mut bytes = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, 75)
+        .encode(&rgb, width, height, image::ExtendedColorType::Rgb8)
+        .map_err(io::Error::other)?;
+    Ok(bytes)
+}
+
 /// How many pixels of two packed BGR buffers differ by more than `noise` in any channel, outside the
 /// ignored `[left, top, right, bottom]` boxes; counting stops at `limit`. Here for the same reason.
 pub fn differing(

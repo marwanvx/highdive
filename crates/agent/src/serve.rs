@@ -58,6 +58,10 @@ pub trait Session {
     fn sharing(&self) -> Option<Sharing> {
         None
     }
+    /// Whether a correction typed while a task runs can reach it; otherwise it queues.
+    fn steerable(&self) -> bool {
+        false
+    }
     /// The task was stopped, paused or failed: take down what it left on screen.
     fn interrupted(&mut self) -> impl Future<Output = ()> {
         async {}
@@ -71,6 +75,10 @@ impl<E: Engine, D: Desktop> Session for Agent<E, D> {
 
     fn supervisor(&self) -> Supervisor {
         self.tools.supervisor()
+    }
+
+    fn steerable(&self) -> bool {
+        self.engine.steerable()
     }
 
     async fn interrupted(&mut self) {
@@ -512,24 +520,52 @@ async fn serve_with_startup_sharing<S, F>(
         }
         let (outcome, discard) = {
             let live = session.as_mut().expect("just made");
-            let sharing = live.sharing();
-            let task = live.ask(&request);
-            tokio::pin!(task);
-            tokio::select! {
-                biased;
-                () = supervisor.stopped() => wind_down(task.as_mut()).await,
-                _ = &mut cancel => {
-                    supervisor.stop_current();
-                    wind_down(task.as_mut()).await
+            if live.steerable() {
+                supervisor.open();
+            }
+            let mut request = request;
+            loop {
+                let sharing = live.sharing();
+                let (outcome, discard) = {
+                    let task = live.ask(&request);
+                    tokio::pin!(task);
+                    tokio::select! {
+                        biased;
+                        () = supervisor.stopped() => wind_down(task.as_mut()).await,
+                        _ = &mut cancel => {
+                            supervisor.stop_current();
+                            wind_down(task.as_mut()).await
+                        }
+                        () = sharing_revoked(sharing, &sharing_checks) => {
+                            supervisor.stop_current();
+                            let _ = wind_down(task.as_mut()).await;
+                            sharing_refusal()
+                        }
+                        outcome = &mut task => task_result(outcome),
+                    }
+                };
+                // A correction too late for this answer runs next, in the same session.
+                if !discard
+                    && matches!(
+                        outcome,
+                        Ok(Outcome::Done { .. }
+                            | Outcome::Partial(_)
+                            | Outcome::Asked(_)
+                            | Outcome::Said(_))
+                    )
+                    && let Some(next) = supervisor.next_or_close()
+                {
+                    link.event(TaskEvent::Result {
+                        ok: true,
+                        text: clip(&describe(outcome).text),
+                    });
+                    request = next;
+                    continue;
                 }
-                () = sharing_revoked(sharing, &sharing_checks) => {
-                    supervisor.stop_current();
-                    let _ = wind_down(task.as_mut()).await;
-                    sharing_refusal()
-                }
-                outcome = &mut task => task_result(outcome),
+                break (outcome, discard);
             }
         };
+        let unread = supervisor.close();
         // A task that did not end by itself leaves nothing drawn behind.
         if !matches!(
             outcome,
@@ -542,7 +578,16 @@ async fn serve_with_startup_sharing<S, F>(
         if outcome.is_err() || discard {
             session = None;
         }
-        let _ = events.send(TaskEvent::End(link.finish(outcome)));
+        let mut end = link.finish(outcome);
+        if let Some(unread) = unread
+            && matches!(
+                end.kind,
+                EndKind::Paused | EndKind::Failed | EndKind::Refused
+            )
+        {
+            end.text = clip(&format!("{} Correction not applied: {unread}", end.text));
+        }
+        let _ = events.send(TaskEvent::End(end));
     }
 }
 

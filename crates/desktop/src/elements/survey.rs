@@ -2,13 +2,13 @@
 use super::{Element, Toplevel, atspi};
 use crate::capture::filter::{gnome::Shell, x11::toplevels as x11_toplevels};
 use std::{
-    env, io,
+    io,
     time::{Duration, Instant},
 };
 
 /// Windows of the running session: the GNOME extension on Wayland, X11 geometry otherwise.
 async fn toplevels() -> io::Result<Vec<Toplevel>> {
-    if env::var_os("WAYLAND_DISPLAY").is_some() {
+    if highdive_core::DesktopSession::current().wayland {
         return Shell::connect().await?.toplevels().await;
     }
     let (conn, screen) = x11rb::connect(None).map_err(io::Error::other)?;

@@ -1,5 +1,4 @@
 //! Only text crosses the pipe. Clipboard contents never become command arguments.
-use crate::tools::MAX_TEXT;
 use highdive_core::action::{Authorized, Effect};
 use std::{io, process::Stdio, time::Duration};
 use tokio::{
@@ -35,6 +34,19 @@ fn check_types(types: &str) -> io::Result<()> {
     Ok(())
 }
 
+/// A long page is about this much text; the rest is cut, not refused.
+const MAX_READ: usize = 16 * 1024;
+
+/// The text, or its start when it is longer than `MAX_READ`, cut between two characters.
+fn shown(mut bytes: Vec<u8>) -> String {
+    if bytes.len() <= MAX_READ {
+        return String::from_utf8_lossy(&bytes).into_owned();
+    }
+    bytes.truncate(MAX_READ);
+    let whole = bytes.utf8_chunks().next().map_or("", |c| c.valid());
+    format!("{whole}\n[Cut here: the clipboard holds more. Copy a smaller part to read the rest.]")
+}
+
 async fn read(program: &str, args: &[&str]) -> io::Result<String> {
     let mut child = Command::new(program)
         .args(args)
@@ -43,22 +55,23 @@ async fn read(program: &str, args: &[&str]) -> io::Result<String> {
         .stderr(Stdio::null())
         .kill_on_drop(true)
         .spawn()?;
-    let mut text = String::new();
+    let mut text = Vec::new();
     child
         .stdout
         .take()
         .ok_or(io::ErrorKind::BrokenPipe)?
-        .take(MAX_TEXT as u64 + 1)
-        .read_to_string(&mut text)
+        .take(MAX_READ as u64 + 1)
+        .read_to_end(&mut text)
         .await?;
-    if text.len() > MAX_TEXT || !child.wait().await?.success() {
-        return Err(io::Error::other("clipboard unavailable or too long"));
+    // The program still has text to write when it was cut, so its exit says nothing then.
+    if text.len() <= MAX_READ && !child.wait().await?.success() {
+        return Err(io::Error::other("clipboard unavailable"));
     }
-    Ok(text)
+    Ok(shown(text))
 }
 
 pub async fn access(auth: Authorized) -> io::Result<String> {
-    let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
+    let wayland = highdive_core::DesktopSession::current().wayland;
     timeout(Duration::from_secs(2), async {
         match auth.into_action().effect {
             Effect::ClipboardRead => {
@@ -106,6 +119,15 @@ pub async fn access(auth: Authorized) -> io::Result<String> {
     })
     .await
     .map_err(|_| io::ErrorKind::TimedOut)?
+}
+
+#[test]
+fn long_text_is_cut_between_characters_not_refused() {
+    assert_eq!(shown("خلدون".into()), "خلدون");
+    // Two bytes a letter after one of one byte: the limit falls inside a letter.
+    let long = shown(format!("a{}", "خ".repeat(MAX_READ)).into_bytes());
+    assert!(long.starts_with("aخ") && long.contains("خ\n[Cut here"));
+    assert!(!long.contains('\u{fffd}'));
 }
 
 #[test]

@@ -33,6 +33,10 @@ mod ffi {
         #[qinvokable]
         fn submit(self: Pin<&mut Status>, text: QString, prompt: u64);
 
+        /// The text box opened or closed; a running task holds its actions while it is open.
+        #[qinvokable]
+        fn composing(self: &Status, open: bool);
+
         #[qsignal]
         fn listening(self: Pin<&mut Status>, active: bool);
         #[qsignal]
@@ -176,6 +180,14 @@ impl ffi::Status {
         });
     }
 
+    fn composing(&self, open: bool) {
+        std::thread::spawn(move || {
+            if let Err(err) = highdive_core::composing(open) {
+                eprintln!("composing: {err}");
+            }
+        });
+    }
+
     fn submit(self: std::pin::Pin<&mut Self>, text: ffi::QString, prompt: u64) {
         let text = text.to_string();
         let gui = self.qt_thread();
@@ -184,6 +196,7 @@ impl ffi::Status {
             let context = highdive_core::InputContext {
                 prompt: (prompt != 0).then_some(prompt),
                 stops: None,
+                typed: true,
             };
             let result = highdive_core::say_from(&text, context);
             if let Ok(highdive_core::Said::Ended(end)) = &result

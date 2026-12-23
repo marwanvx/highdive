@@ -215,7 +215,7 @@ async fn walk(
     space: Coordinates,
 ) -> io::Result<()> {
     let deadline = tokio::time::Instant::now() + highdive_core::budget::scaled(BUDGET);
-    let (mut level, mut seen) = (vec![window.to_owned()], 0);
+    let (mut level, mut seen, mut missed) = (vec![window.to_owned()], 0, false);
     while !level.is_empty() {
         seen += level.len();
         let step = futures_util::future::join_all(level.iter().map(|p| atspi::node(bus, app, p)));
@@ -226,7 +226,13 @@ async fn walk(
         };
         let mut next = vec![];
         for (path, node) in level.into_iter().zip(nodes) {
-            let Ok(node) = node else { continue };
+            let node = match node {
+                Ok(node) => node,
+                Err(e) => {
+                    missed |= !gone(e);
+                    continue;
+                }
+            };
             if !node.shown {
                 continue;
             }
@@ -242,7 +248,17 @@ async fn walk(
         }
         level = next;
     }
+    if missed {
+        record("mask_unknown", Duration::ZERO);
+        highdive_core::capture_stats::unverified("part of the password-field scan");
+    }
     Ok(())
+}
+
+/// The object left the tree since its parent named it, so it shows nothing. GLib says UnknownMethod.
+fn gone(e: zbus::Error) -> bool {
+    use zbus::fdo::Error::{UnknownMethod, UnknownObject};
+    matches!(atspi::fdo(e), UnknownObject(_) | UnknownMethod(_))
 }
 
 #[test]
@@ -497,7 +513,8 @@ mod fake_bus {
             .server(zbus::Guid::generate())
             .serve_at(WINDOW, Node(23, children))
             .serve_at("/pw", Node(PASSWORD_TEXT, vec![]))
-            .serve_at("/pw", Extents(extents));
+            .serve_at("/pw", Extents(extents))
+            .serve_at("/mute", Extents(extents));
         let (server, client) = tokio::join!(server.build(), Builder::unix_stream(b).p2p().build());
         std::mem::forget(server.unwrap());
         client.unwrap()
@@ -520,6 +537,13 @@ mod fake_bus {
         let huge = tree_of(vec!["/pw"; MAX_NODES + 1], (5, 6, 7, 8)).await;
         walk(&mut empty(), &huge, APP, WINDOW, WIN).await.unwrap();
         assert!(highdive_core::capture_stats::take_unverified().is_some());
+        // So does a part that is there but does not answer; one that left the tree is nothing missed.
+        let partly = tree_of(vec!["/mute"], (5, 6, 7, 8)).await;
+        walk(&mut empty(), &partly, APP, WINDOW, WIN).await.unwrap();
+        assert!(highdive_core::capture_stats::take_unverified().is_some());
+        let left = tree_of(vec!["/gone"], (5, 6, 7, 8)).await;
+        walk(&mut empty(), &left, APP, WINDOW, WIN).await.unwrap();
+        assert!(highdive_core::capture_stats::take_unverified().is_none());
         // The field is found but its extent is unusable: the frame is refused, not shared unmasked.
         let mut scene = empty();
         let bus = tree((i32::MIN, 0, 1, 1)).await;

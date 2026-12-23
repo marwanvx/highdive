@@ -206,9 +206,10 @@ pub async fn watch_presses(
 
 /// Whether this is a Wayland session, where `watch` has no key stream (GNOME has the extension's).
 pub fn unavailable() -> Option<&'static str> {
-    let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some()
-        || std::env::var("XDG_SESSION_TYPE").is_ok_and(|s| s == "wayland");
-    wayland.then_some("a Wayland session shows an app no physical key events")
+    let session = highdive_core::DesktopSession::current();
+    session
+        .wayland
+        .then_some("a Wayland session shows an app no physical key events")
 }
 
 /// Calls `stop` for every double Escape of a real keyboard, on a thread of its own. The error says

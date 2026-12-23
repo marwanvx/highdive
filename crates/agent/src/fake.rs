@@ -28,6 +28,9 @@ pub(crate) fn window(x: f64) -> Stream {
 
 pub(crate) type Drawing = (Vec<highdive_core::overlay::Shape>, u32);
 
+/// For `operate_error`: the app turned the action down and nothing happened.
+pub const UNSUPPORTED: &str = "unsupported";
+
 #[derive(Clone, Default)]
 pub(crate) struct Shared {
     pub focus_after_key: Arc<Mutex<Option<u64>>>,
@@ -108,7 +111,7 @@ pub(crate) struct Shared {
     /// The owner moves his own mouse during the next input of this kind (false: pointer events).
     pub owner_moves_during: Arc<Mutex<Option<bool>>>,
     pub supervisor: Arc<Mutex<Option<highdive_core::supervisor::Supervisor>>>,
-    /// An accessibility action the element refuses (it changed since the map).
+    /// An accessibility action the element refuses (it changed since the map, or [`UNSUPPORTED`]).
     pub operate_error: Arc<Mutex<Option<String>>>,
 }
 
@@ -215,17 +218,26 @@ impl Desktop for Fake {
         let shift = self.shared.screen.lock().unwrap().wrapping_mul(50);
         let tint = shift.wrapping_add(*self.shared.tint.lock().unwrap());
         let left = 7u8.wrapping_add(shift);
-        let bgr = (0..720u32)
-            .flat_map(|y| {
-                (0..1280u32)
-                    .flat_map(move |x| [x as u8, y as u8, if x >= 600 { tint } else { left }])
+        // Drawn once per look: a debug build takes longer than the settle cap to draw it anew.
+        static DRAWN: std::sync::LazyLock<Mutex<std::collections::HashMap<(u8, u8), Image>>> =
+            std::sync::LazyLock::new(Default::default);
+        let image = DRAWN
+            .lock()
+            .unwrap()
+            .entry((left, tint))
+            .or_insert_with(|| Image {
+                width: 1280,
+                height: 720,
+                bgr: (0..720u32)
+                    .flat_map(|y| {
+                        (0..1280u32).flat_map(move |x| {
+                            [x as u8, y as u8, if x >= 600 { tint } else { left }]
+                        })
+                    })
+                    .collect(),
             })
-            .collect();
-        Ok(Image {
-            width: 1280,
-            height: 720,
-            bgr,
-        })
+            .clone();
+        Ok(image)
     }
 
     async fn field_text(&mut self, query: FieldQuery<'_>) -> io::Result<Option<FieldSample>> {
@@ -395,7 +407,11 @@ impl Desktop for Fake {
         };
         self.shared.owner_moves(true);
         if let Some(why) = self.shared.operate_error.lock().unwrap().clone() {
-            return Err(io::Error::other(why));
+            return Err(if why == UNSUPPORTED {
+                io::ErrorKind::Unsupported.into()
+            } else {
+                io::Error::other(why)
+            });
         }
         self.change(&event);
         self.shared.operated.lock().unwrap().push(event);

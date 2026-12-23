@@ -37,8 +37,8 @@ const SAMPLES: [(&str, &str); 32] = [
     ),
     ("script", r#"{"code":"print(1)"}"#),
     (
-        "act",
-        r#"{"steps":[{"tool":"click","at":{"x":1,"y":2}},{"tool":"type_text","text":"hi"},{"tool":"press_keys","keys":["enter"]}]}"#,
+        "do",
+        r#"{"steps":[{"op":"click","at":{"x":1,"y":2}},{"op":"type","text":"hi"},{"op":"key","keys":["enter"]}]}"#,
     ),
     ("ask_user", r#"{"question":"Which one?"}"#),
     ("done", r#"{"summary":"opened","success":true}"#),
@@ -47,7 +47,13 @@ const SAMPLES: [(&str, &str); 32] = [
 #[test]
 fn every_catalogue_tool_has_a_closed_schema_and_a_valid_call() {
     let names: Vec<_> = catalogue().iter().map(|t| t.name).collect();
-    assert_eq!(names, SAMPLES.map(|(n, _)| n));
+    let offered = SAMPLES.iter().map(|(n, _)| *n);
+    assert_eq!(
+        names,
+        offered
+            .filter(|n| !STEP_ONLY.contains(n))
+            .collect::<Vec<_>>()
+    );
     for t in catalogue() {
         assert_eq!(t.schema["type"], "object", "{}", t.name);
         assert_eq!(t.schema["additionalProperties"], false, "{}", t.name);
@@ -83,20 +89,29 @@ fn malformed_arguments_are_rejected() {
         ("click", "{}"),
         ("click", r#"{"at":{"x":1,"y":1},"element":"e1"}"#),
         ("click", r#"{"at":{"x":-1,"y":1}}"#),
-        ("click", r#"{"at":{"x":1,"y":1},"button":"middle"}"#),
+        ("click", r#"{"at":{"x":1,"y":1},"button":"fourth"}"#),
         ("move", r#"{"at":{"x":1}}"#),
         ("scroll", r#"{"direction":"down","amount":0}"#),
-        ("act", r#"{"steps":[]}"#),
-        ("act", r#"{"steps":[{"keys":["a"]}]}"#),
+        ("do", r#"{"steps":[]}"#),
+        ("do", r#"{"steps":[{"keys":["a"]}]}"#),
         (
-            "act",
-            r#"{"steps":[{"tool":"done","summary":"x","success":true}]}"#,
+            "do",
+            r#"{"steps":[{"op":"done","summary":"x","success":true}]}"#,
         ),
-        ("act", r#"{"steps":[{"tool":"ask_user","question":"x"}]}"#),
-        ("act", r#"{"steps":[{"tool":"act","steps":[]}]}"#),
+        ("do", r#"{"steps":[{"op":"ask_user","question":"x"}]}"#),
+        ("do", r#"{"steps":[{"op":"do","steps":[]}]}"#),
         (
-            "act",
-            r#"{"steps":[{"tool":"press_keys","keys":["a"]},{"tool":"click"}]}"#,
+            "do",
+            r#"{"steps":[{"op":"key","keys":["a"]},{"op":"click"}]}"#,
+        ),
+        (
+            "do",
+            r#"{"steps":[{"op":"type","at":{"x":1,"y":1},"element":"1","text":"a"}]}"#,
+        ),
+        ("do", r#"{"steps":[{"op":"key","keys":"a","times":21}]}"#),
+        (
+            "do",
+            r#"{"steps":[{"op":"key","keys":"a","times":20},{"op":"key","keys":"a","times":20},{"op":"key","keys":"a","times":20},{"op":"key","keys":"a"}]}"#,
         ),
         ("scroll", r#"{"direction":"sideways"}"#),
         ("type_text", r#"{"text":""}"#),
@@ -112,10 +127,6 @@ fn malformed_arguments_are_rejected() {
             r#"{"element":"e1","region":{"x":0,"y":0,"w":1,"h":1}}"#,
         ),
         ("wait_for_change", r#"{"timeout_ms":0}"#),
-        (
-            "wait_for_change",
-            r#"{"region":{"x":0,"y":0,"w":0,"h":1},"timeout_ms":5}"#,
-        ),
         ("set_subtitle_style", "{}"),
         ("set_subtitle_style", r#"{"color":"magenta"}"#),
         ("set_subtitle_style", r##"{"color":"#ffff00"}"##),
@@ -170,10 +181,78 @@ fn forms_with_one_meaning_are_accepted() {
     }
     // A flat step carries the unused fields of other tools as nulls.
     parse(
-        "act",
-        r#"{"steps":[{"tool":"press_keys","keys":["enter"],"at":null,"element":""}]}"#,
+        "do",
+        r#"{"steps":[{"op":"key","keys":["enter"],"at":null,"element":""}]}"#,
     )
     .unwrap();
+}
+
+/// The tool names and arguments one step stands for.
+fn expanded(one: &str) -> Vec<(&'static str, Call)> {
+    step(&serde_json::from_str(one).unwrap()).unwrap().1
+}
+
+#[test]
+fn a_step_expands_into_ordinary_calls() {
+    let calls = expanded(r#"{"op":"type","at":{"x":1,"y":2},"text":"hi","enter":true}"#);
+    let want = [
+        ("click", r#"{"at":{"x":1,"y":2}}"#),
+        ("type_text", r#"{"text":"hi"}"#),
+        ("press_keys", r#"{"keys":["enter"]}"#),
+    ];
+    assert_eq!(
+        calls,
+        want.map(|(name, args)| (name, parse(name, args).unwrap()))
+    );
+    assert_eq!(
+        expanded(r#"{"op":"key","keys":"ctrl+s","times":3}"#).len(),
+        3
+    );
+    for (target, tool) in [
+        ("https://example.com", "open_url"),
+        ("www.example.com", "open_url"),
+        ("/", "open_folder"),
+        ("/no/such/file.txt", "open_file"),
+        ("browser", "open_app"),
+        ("Text Editor", "open_app"),
+    ] {
+        let one = json!({"op": "open", "target": target}).to_string();
+        assert_eq!(expanded(&one)[0].0, tool, "{target}");
+    }
+}
+
+#[test]
+fn sloppy_step_shapes_mean_what_they_say() {
+    let want = parse("do", r#"{"steps":[{"op":"click","at":{"x":1,"y":2}}]}"#).unwrap();
+    let Call::Do { steps } = &want else {
+        unreachable!()
+    };
+    let want = step(&steps[0]).unwrap();
+    for args in [
+        r#"{"op":"click","at":{"x":1,"y":2}}"#,
+        r#"{"steps":{"op":"click","at":{"x":1,"y":2}}}"#,
+        r#"{"steps":"[{\"op\":\"click\",\"at\":{\"x\":1,\"y\":2}}]"}"#,
+        r#"{"steps":[{"op":"click","x":1,"y":2}]}"#,
+    ] {
+        let Ok(Call::Do { steps }) = parse("do", args) else {
+            panic!("{args}")
+        };
+        assert_eq!(step(&steps[0]).unwrap(), want, "{args}");
+    }
+    assert_eq!(
+        expanded(r#"{"op":"click","element":4}"#),
+        expanded(r#"{"op":"click","element":"4"}"#)
+    );
+    for (chord, keys) in [
+        ("ctrl+s", r#"["ctrl","s"]"#),
+        ("ctrl++", r#"["ctrl","+"]"#),
+        ("+", r#"["+"]"#),
+        ("Return", r#"["Return"]"#),
+    ] {
+        let one = json!({"op": "key", "keys": chord}).to_string();
+        let list = format!(r#"{{"op":"key","keys":{keys}}}"#);
+        assert_eq!(expanded(&one), expanded(&list), "{chord}");
+    }
 }
 
 #[test]
@@ -209,7 +288,7 @@ fn catalogue_scheduling_is_explicit() {
                     | "done"
                     | "ask_user"
                     // The batch always looks after a group; the tool itself is not an effect.
-                    | "act"
+                    | "do"
                     | "script"
                     | "find_app"
                     | "read_text"

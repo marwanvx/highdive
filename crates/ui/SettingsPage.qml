@@ -20,7 +20,7 @@ Window {
     // The settings as the core reads them, the engine's speed tiers and the subtitle colours.
     // Placeholders until the first read, which are the config.toml defaults.
     property var config: ({
-        engine: "", speed: "faster", model: "", base_url: "", codex_path: "", pointer_speed: "fast",
+        engine: "", speed: "faster", model: "", base_url: "", codex_path: "", pointer_speed: "instant",
         voice_activation: "hands-free", voice_model: "", voice_language: "", whisper_model: "base",
         talk_hotkey: "Super+Alt+Space", type_hotkey: "Ctrl+Alt+Return",
         teach_me: false, approvals: "dangerous", spoken_replies: true, double_escape_ms: 600,
