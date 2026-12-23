@@ -1,6 +1,7 @@
 //! Anthropic Messages API: tool use, image input, streamed events.
-use super::{Key, Msg, Request, Round, Wire, base64, event_json, failure, request_text};
+use super::{Key, Msg, Request, Round, Wire, base64, event_json, failure, mime, request_text};
 use crate::{engine::Chunk, spend::Tokens, tools::ToolSpec};
+use highdive_core::Speed;
 use serde_json::{Value, json};
 use std::{collections::HashMap, io};
 
@@ -8,6 +9,33 @@ const URL: &str = "https://api.anthropic.com/v1/messages";
 /// Thinking counts against it too. Every model in the price table allows 128k and the older ones
 /// still served at least 32k; this bounds a runaway answer.
 const MAX_TOKENS: u32 = 32_000;
+
+/// platform.claude.com/docs/en/build-with-claude/effort lists these; others answer 400.
+fn takes_effort(model: &str) -> bool {
+    matches!(
+        model,
+        "claude-fable-5-2"
+            | "claude-mythos-5-2"
+            | "claude-fable-5-1"
+            | "claude-mythos-5-1"
+            | "claude-fable-5"
+            | "claude-mythos-5"
+            | "claude-mythos-preview"
+            | "claude-opus-5-6"
+            | "claude-opus-5-5"
+            | "claude-opus-5"
+            | "claude-opus-4-8"
+            | "claude-opus-4-7"
+            | "claude-opus-4-6"
+            | "claude-opus-4-5"
+            | "claude-opus-4-5-20251101"
+            | "claude-sonnet-5-6"
+            | "claude-sonnet-5-5"
+            | "claude-sonnet-5"
+            | "claude-sonnet-4-6"
+            | "claude-haiku-5-5"
+    )
+}
 
 pub(super) struct Messages {
     model: String,
@@ -41,7 +69,7 @@ impl Wire for Messages {
         self.fed.clear();
     }
 
-    fn request(&self, tools: &[ToolSpec], history: &[Msg]) -> Request {
+    fn request(&self, tools: &[ToolSpec], history: &[Msg], speed: Speed) -> Request {
         let mut messages = vec![];
         for msg in history {
             match msg {
@@ -50,7 +78,7 @@ impl Wire for Messages {
                     if let Some((.., url)) = view {
                         content = json!([
                             {"type": "text", "text": content},
-                            {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": base64(url)}},
+                            {"type": "image", "source": {"type": "base64", "media_type": mime(url), "data": base64(url)}},
                         ]);
                     }
                     messages.push(json!({"role": "user", "content": content}));
@@ -76,7 +104,7 @@ impl Wire for Messages {
                         .map(|r| {
                             let mut parts = vec![json!({"type": "text", "text": r.text})];
                             if let Some(url) = &r.image {
-                                parts.push(json!({"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": base64(url)}}));
+                                parts.push(json!({"type": "image", "source": {"type": "base64", "media_type": mime(url), "data": base64(url)}}));
                             }
                             json!({"type": "tool_result", "tool_use_id": r.id, "content": parts, "is_error": !r.ok})
                         })
@@ -101,7 +129,7 @@ impl Wire for Messages {
                 |t| json!({"name": t.name, "description": t.description, "input_schema": t.schema}),
             )
             .collect();
-        Request {
+        let mut request = Request {
             url: URL.into(),
             headers: vec![
                 ("x-api-key", self.key.reveal().into()),
@@ -115,7 +143,21 @@ impl Wire for Messages {
                 "tools": tools,
                 "stream": true,
             }),
+        };
+        if speed == Speed::Faster && takes_effort(&self.model) {
+            request.body["output_config"] = json!({"effort": "low"});
+            // The models that may skip up-front thinking and would otherwise think. Opus 5 may too,
+            // but then can write a tool call into its text.
+            let off = match self.model.as_str() {
+                "claude-sonnet-5-5" => Some("between_tools"),
+                "claude-sonnet-5" | "claude-haiku-5-5" => Some("disabled"),
+                _ => None,
+            };
+            if let Some(off) = off {
+                request.body["thinking"] = json!({"type": off});
+            }
         }
+        request
     }
 
     fn event(

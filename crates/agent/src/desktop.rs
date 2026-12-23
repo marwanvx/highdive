@@ -107,7 +107,7 @@ pub trait Desktop: Send {
     fn begin_request(&mut self) {}
     /// Forget the model's old coordinates before attempting a window transition.
     fn clear_frame(&mut self) {}
-    /// Don't restore our own UI's last window while a task is bound to an explicit handoff.
+    /// Don't restore our own UI's last window between a window transition and its first frame.
     fn set_focus_handoff(&mut self, _active: bool) {}
     /// A focus read that never tries to restore an older window.
     fn focused_window(&mut self) -> impl Future<Output = Option<u64>> + Send {

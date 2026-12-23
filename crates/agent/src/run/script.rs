@@ -6,7 +6,7 @@
 use super::{group::*, *};
 use crate::{
     open::{CODE_EXTENSIONS, runs_code},
-    tools::parse_offered,
+    tools::{GROUP, OPS, parse_offered, step},
 };
 use rhai::{Array, Dynamic, Engine, EvalAltResult, Map, Position};
 use std::{
@@ -110,13 +110,11 @@ impl<D: Desktop> Tools<D> {
         if let Some(observer) = &mut self.observer {
             observer("script", None);
         }
-        self.late_click = None;
         let mut ran = Ran::default();
         let result = self.script_run(id, code, &mut ran).await;
         if !result.ok {
             self.release_pointer().await;
         }
-        self.late_click = None;
         if let Some(observer) = &mut self.observer {
             observer("script", Some(&result));
         }
@@ -211,39 +209,50 @@ impl<D: Desktop> Tools<D> {
         shared: &Shared,
     ) -> Result<String, String> {
         // A script's calls are not in the conversation, so a note taken there would be lost.
-        if matches!(name, "script" | "act" | "done" | "ask_user" | "note") {
+        if matches!(name, "script" | "do" | "done" | "ask_user" | "note") {
             return Err(format!("a script cannot call {name}"));
         }
-        let call = parse_offered(self.offered(), name, &args.to_string())
-            .map_err(|reject| reject.to_string())?;
-        if *first {
-            footing.seen = self.baseline().await;
+        let offered = self.offered();
+        let calls = if OPS.contains(&name) && offered.iter().any(|t| t.name == GROUP) {
+            let mut op = args.as_object().cloned().unwrap_or_default();
+            op.insert("op".into(), name.into());
+            step(&op).map_err(|reject| reject.to_string())?.1
+        } else {
+            let call = parse_offered(offered, name, &args.to_string())
+                .map_err(|reject| reject.to_string())?;
+            vec![(name, call)]
+        };
+        let mut said = Vec::with_capacity(calls.len());
+        for (_, call) in calls {
+            if *first {
+                footing.seen = self.baseline().await;
+            }
+            self.ready(&call, footing, *first)
+                .await
+                .map_err(str::to_owned)?;
+            *first = false;
+            let policy = call.policy();
+            let handoff = policy == Policy::Handoff;
+            let scrolls = matches!(call, Call::Scroll { .. });
+            self.quiet = true;
+            let result = self.run(id, call).await;
+            self.quiet = false;
+            ran.acted |= policy.effect() || policy == Policy::Move;
+            ran.looked |= policy.needs_frame();
+            if !result.ok || self.has_ended() || self.limited {
+                return Err(format!("{name}: {}", result.text));
+            }
+            if policy.effect() {
+                shared.did(format!("ran {name}"));
+            }
+            let changed = self
+                .between_steps(handoff, footing.seen.as_ref(), true)
+                .await
+                .map_err(|why| format!("{name} ran, then {why}"))?;
+            footing.stale |= changed || scrolls;
+            said.push(result.text);
         }
-        self.ready(&call, footing, *first)
-            .await
-            .map_err(str::to_owned)?;
-        *first = false;
-        let policy = call.policy();
-        let handoff = policy == Policy::Handoff;
-        let scrolls = matches!(call, Call::Scroll { .. });
-        self.quiet = true;
-        self.asked = false;
-        let result = self.run(id, call).await;
-        self.quiet = false;
-        ran.acted |= policy.effect() || policy == Policy::Move;
-        ran.looked |= policy.needs_frame();
-        if !result.ok || self.has_ended() || self.limited {
-            return Err(format!("{name}: {}", result.text));
-        }
-        if policy.effect() {
-            shared.did(format!("ran {name}"));
-        }
-        let changed = self
-            .between_steps(handoff, footing.seen.as_ref(), true)
-            .await
-            .map_err(|why| format!("{name} ran, then {why}"))?;
-        footing.stale |= changed || scrolls || self.asked;
-        Ok(result.text)
+        Ok(said.join("; "))
     }
 }
 

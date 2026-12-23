@@ -139,6 +139,10 @@ fn overlay_error(e: zbus::Error) -> io::Error {
 /// The first extension version that draws annotations.
 const OVERLAY_VERSION: u32 = 4;
 
+/// `Meta.WindowType` of the pop-ups an XWayland application opens: menu, drop-down menu, pop-up menu,
+/// tooltip and combo box list. A Wayland application's are part of its window.
+const MENUS: [u32; 5] = [6, 9, 10, 11, 13];
+
 type Box4 = (i32, i32, i32, i32);
 /// id, pid, frame, client content, buffer, monitor, focused, opacity, window type.
 type Window = (u64, u32, Box4, Box4, Box4, i32, bool, u8, u32);
@@ -607,7 +611,8 @@ fn scene(
     let mut occluders = Vec::new();
     for w in &windows[top + 1..] {
         let r = rect(w.4);
-        if r.width <= 0 || r.height <= 0 {
+        // An application's own menus are part of what it shows; anyone else's stay hidden.
+        if r.width <= 0 || r.height <= 0 || (w.1 == win.1 && MENUS.contains(&w.8)) {
             continue;
         }
         if (26..=30).contains(&r.width)
@@ -908,6 +913,16 @@ mod tests {
         assert_eq!(scene.occluders, [rect((490, 290, 120, 120))]);
         assert_eq!(scene.notifications, [rect((900, 20, 300, 80))]);
         assert_eq!(scene.overlays, [overlay]);
+
+        // A menu of the focused application joins its picture; the same menu from another does not.
+        for (pid, hidden) in [(1, 1), (99, 2)] {
+            let mut open = reply();
+            let menu = (460, 280, 90, 90);
+            open.4
+                .push((9, pid, menu, menu, menu, 0, false, u8::MAX, 10));
+            let scene = client(open).await.snapshot(&[transform()], vec![]).await;
+            assert_eq!(scene.unwrap().occluders.len(), hidden, "pid {pid}");
+        }
     }
 
     #[tokio::test]

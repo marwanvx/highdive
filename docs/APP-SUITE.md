@@ -1,6 +1,6 @@
 # Multi-app task suite
 
-`highdive bench --apps` measures whether the agent can operate ordinary desktop apps. It has 24 tasks: a text editor, a file manager, a calculator, a browser, Settings, an office suite, and two jobs over many files (renaming by a pattern, totalling a column) that need no app. Each task is a plain request ("rename old-name.txt to report-2026.txt") and a check of the real outcome: a file with the right text, a file moved or gone, a setting, or the answer the agent reported. The check never looks at which tools were used, so any engine, and any way of working, is scored the same. It is the measure behind the [general agent](../openspec/changes/general-agent/proposal.md) direction: a change is judged by the pass rate, not by one app.
+`highdive bench --apps` measures whether the agent can operate ordinary desktop apps. It has 24 tasks: a text editor, a file manager, a calculator, a browser, Settings, an office suite, and two jobs over many files (renaming by a pattern, totalling a column) that need no app. Each task is a plain request ("rename old-name.txt to report-2026.txt") and a check of the real outcome: a file with the right text, a file moved or gone, a setting, or the answer the agent reported. The check never looks at which tools were used, so any engine, and any way of working, is scored the same. A pass also needs the run to end as an answer: `done` with success, or a text reply. It is the measure behind the [general agent](../openspec/changes/general-agent/proposal.md) direction: a change is judged by the pass rate, not by one app.
 
 ## Run it
 
@@ -17,9 +17,20 @@ Output is one line per task (PASS, FAIL or SKIP with a short reason, and what it
 
 **A real run costs ChatGPT plan quota**: every task is a full Codex conversation with screenshots, and the real engine runs up to 5 minutes per task. Try `--only` on one or two tasks first. The fake engine costs nothing and is what CI runs (`--engine fake --strict`).
 
+## Tasks on public sites
+
+Ten more tasks, category `real`, are longer (about 5 to 20 steps) and use public websites in the browser, with the text editor and calculator, one of them asked in Arabic. They need the network, so neither a plain `bench --apps` nor CI runs them:
+
+```sh
+target/debug/highdive bench --apps --engine codex --only real            # all ten
+target/debug/highdive bench --apps --engine codex --only real-book-find  # one
+```
+
+They only read and search: no account, login, posting or purchase. The sites are sandboxes made for automation (toscrape.com, scrapethissite.com) or reference pages whose answers do not move (RFC 9110, python.org release dates, gov.uk 2027 holidays, NASA's fact sheet, Arabic Wikipedia), so the checks are fixed and make no requests. A failure after a site changed is a stale task: check the page first. Numbers may be spelled either way (7:45 or 07:45, 12,756 or 12756, Arabic digits).
+
 ## What each reply cost
 
-Each line shows the model replies, actions per reply (tool calls, an `act` call counted as its steps), input tokens, the share of them the provider served from its cache, and output tokens. The JSON has the same totals per row and, under `per_reply`, each reply's milliseconds to first output and to the end and its input, cached, output and thinking tokens. For Codex the end is the reply's first tool call or finished message: it reports tokens only after the calls have run. A number the engine did not give is `?` (null), never zero; the fake engine gives no tokens.
+Each line shows the model replies, actions per reply (tool calls, a `do` call counted as its steps), look-only replies (every action only looked or waited), input tokens, the share of them the provider served from its cache, and output tokens. The JSON has the same totals per row and, under `per_reply`, each reply's milliseconds to first output and to the end and its input, cached, output and thinking tokens. For Codex the end is the reply's first tool call or finished message: it reports tokens only after the calls have run. A number the engine did not give is `?` (null), never zero; the fake engine gives no tokens.
 
 `--repeat <n>` runs each task n times and adds the median and range per task (`tasks` in the JSON). `--speed faster|smarter` picks Codex's thinking level (low or high; default faster). To compare them, each command below is 3 real runs:
 
@@ -52,7 +63,7 @@ The real engine is Codex through the user's own signed-in CLI. The session confi
 - Tasks that ask for an answer (calculator, page title, largest file) can be answered without the app. The numbers are chosen to be hard to guess, but a correct answer is evidence of the answer, not of the app's use.
 - LibreOffice is not installed on the owner's workstation, so the two office tasks are skipped there. Firefox on Ubuntu is a snap and will not start in a private HOME.
 - Chrome starts from a profile that has finished its first run; the terms dialog is not part of the measure.
-- Approval requests are granted, like an attentive user in a throwaway session, and counted in the row ("2 approvals granted"). The 30-task form suite still refuses them. Tasks avoid deletion and similar actions.
+- Approval requests are granted, like an attentive user in a throwaway session, and counted in the row ("2 approvals granted"). Tasks avoid deletion and similar actions.
 - `browser-collect-facts` shows one fact per local page and checks that all of them reach one file. It does not check that the model used `note`.
 - The fake engine writes the expected outcome directly, except for the two many-file tasks, which it does with a `script` call so the tool runs on real files. It proves the session, the fixtures, the checks and the scoring, not any app.
 

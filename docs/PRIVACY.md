@@ -16,6 +16,8 @@ Choose a destination in [Settings](WORKFLOW.md#start-with-a-controlled-task). Co
 
 Changing the provider, model or endpoint stops a running task before anything more is sent to the old one. It cannot retract a request already sent, undo a desktop action or delete provider logs. An already-sent keyed request can finish reporting usage after a stop. Frames are filtered, not guaranteed free of secrets: native X11 uses geometry, not GNOME’s accessibility-based password masks. Even on GNOME, missing accessibility information or sensitive text in ordinary controls can leave private content visible. Use a disposable window for your first task.
 
+The menus and drop-downs the focused application opened are part of its picture, matched by process ID; another application's pop-ups are blacked out.
+
 ## Retention
 
 Highdive does not define a universal retention period for another service. Check the terms for **your** destination and account before sharing.

@@ -18,7 +18,8 @@ impl Engine for NotePlan {
                 let [r] = results.as_slice() else {
                     panic!("expected exactly one result per round");
                 };
-                if !r.ok {
+                // As a model would: an app that did not take focus is not typed into.
+                if !r.ok || r.text.contains("has not taken focus") {
                     return Ok(vec![call(
                         0,
                         "ask_user",

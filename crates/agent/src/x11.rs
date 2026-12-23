@@ -176,10 +176,7 @@ impl X11Desktop {
             ));
         }
         // Our windows are among the siblings above too; only those the frame showed count.
-        let popups = self.x11.popups(scene.focused)?;
-        scene
-            .occluders
-            .retain(|r| !scene.overlays.contains(r) && !popups.contains(r));
+        scene.occluders.retain(|r| !scene.overlays.contains(r));
         let seen = self.shown.as_ref().map_or(&[][..], |s| &s.overlays);
         if covered(&scene, seen, x, y) {
             return Err(io::Error::other(

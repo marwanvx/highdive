@@ -215,17 +215,26 @@ impl Desktop for Fake {
         let shift = self.shared.screen.lock().unwrap().wrapping_mul(50);
         let tint = shift.wrapping_add(*self.shared.tint.lock().unwrap());
         let left = 7u8.wrapping_add(shift);
-        let bgr = (0..720u32)
-            .flat_map(|y| {
-                (0..1280u32)
-                    .flat_map(move |x| [x as u8, y as u8, if x >= 600 { tint } else { left }])
+        // Drawn once per look: a debug build takes longer than the settle cap to draw it anew.
+        static DRAWN: std::sync::LazyLock<Mutex<std::collections::HashMap<(u8, u8), Image>>> =
+            std::sync::LazyLock::new(Default::default);
+        let image = DRAWN
+            .lock()
+            .unwrap()
+            .entry((left, tint))
+            .or_insert_with(|| Image {
+                width: 1280,
+                height: 720,
+                bgr: (0..720u32)
+                    .flat_map(|y| {
+                        (0..1280u32).flat_map(move |x| {
+                            [x as u8, y as u8, if x >= 600 { tint } else { left }]
+                        })
+                    })
+                    .collect(),
             })
-            .collect();
-        Ok(Image {
-            width: 1280,
-            height: 720,
-            bgr,
-        })
+            .clone();
+        Ok(image)
     }
 
     async fn field_text(&mut self, query: FieldQuery<'_>) -> io::Result<Option<FieldSample>> {

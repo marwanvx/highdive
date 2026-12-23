@@ -34,7 +34,12 @@ pub fn unverified(what: &'static str) {
 /// The note for what `unverified` collected since the last call.
 pub fn take_unverified() -> Option<String> {
     let taken = std::mem::take(&mut *UNVERIFIED.lock().unwrap());
-    (!taken.is_empty()).then(|| format!("unverified: {} did not finish in time", taken.join(", ")))
+    (!taken.is_empty()).then(|| {
+        format!(
+            "skipped because it did not finish in time: {}",
+            taken.join(", ")
+        )
+    })
 }
 
 #[cfg(test)]
@@ -46,7 +51,9 @@ mod tests {
         super::unverified("the terminal check");
         assert_eq!(
             super::take_unverified().as_deref(),
-            Some("unverified: the password-field scan, the terminal check did not finish in time")
+            Some(
+                "skipped because it did not finish in time: the password-field scan, the terminal check"
+            )
         );
         assert_eq!(super::take_unverified(), None);
     }

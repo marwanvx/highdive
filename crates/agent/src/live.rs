@@ -69,12 +69,18 @@ struct KeySession<D> {
 
 impl<D: Desktop> Session for KeySession<D> {
     async fn ask(&mut self, request: &str) -> io::Result<Outcome> {
-        apply_request_settings(&mut self.agent, highdive_core::request_settings()?)?;
+        let settings = highdive_core::request_settings()?;
+        self.agent.engine.set_speed(settings.speed);
+        apply_request_settings(&mut self.agent, settings)?;
         self.agent.run_admitted(request).await
     }
 
     fn supervisor(&self) -> Supervisor {
         self.agent.tools.supervisor()
+    }
+
+    fn steerable(&self) -> bool {
+        true
     }
 
     async fn reusable(&self) -> bool {
@@ -157,6 +163,15 @@ impl Session for Live {
             Self::Portal(s, _) => s.supervisor(),
             Self::KeyX11(s) => s.supervisor(),
             Self::KeyPortal(s, _) => s.supervisor(),
+        }
+    }
+
+    fn steerable(&self) -> bool {
+        match self {
+            Self::X11(s) => s.steerable(),
+            Self::Portal(s, _) => s.steerable(),
+            Self::KeyX11(s) => s.steerable(),
+            Self::KeyPortal(s, _) => s.steerable(),
         }
     }
 
@@ -273,7 +288,10 @@ fn keyed_setup(
 pub fn keyed_engine(name: &str) -> Result<Keyed, String> {
     let (provider, consent) = keyed_config(name)?;
     let sharing = keyed_sharing(&consent);
-    keyed_setup(provider, consent, Key::read(provider), sharing).map(|(engine, _)| engine)
+    let (mut engine, _) = keyed_setup(provider, consent, Key::read(provider), sharing)?;
+    let settings = highdive_core::request_settings().map_err(|e| e.to_string())?;
+    engine.set_speed(settings.speed);
+    Ok(engine)
 }
 
 async fn start_keyed(
@@ -586,9 +604,9 @@ mod tests {
         let (tools, shared) = fake::tools(true);
         let (engine, _) = Script::new(
             vec![
-                vec![call("clipboard_read", "{}")],
+                vec![call("do", r#"{"steps":[{"op":"paste_read"}]}"#)],
                 vec![],
-                vec![call("clipboard_read", "{}")],
+                vec![call("do", r#"{"steps":[{"op":"paste_read"}]}"#)],
                 vec![],
             ],
             Billing::Plan,
@@ -620,10 +638,16 @@ mod tests {
         let (engine, _) = Script::new(
             vec![
                 vec![call("screenshot", "{}")],
-                vec![call("move", r#"{"at":{"x":0,"y":0}}"#)],
+                vec![call(
+                    "do",
+                    r#"{"steps":[{"op":"hover","at":{"x":0,"y":0}}]}"#,
+                )],
                 vec![],
                 vec![call("screenshot", "{}")],
-                vec![call("move", r#"{"at":{"x":400,"y":200}}"#)],
+                vec![call(
+                    "do",
+                    r#"{"steps":[{"op":"hover","at":{"x":400,"y":200}}]}"#,
+                )],
                 vec![],
             ],
             Billing::Plan,

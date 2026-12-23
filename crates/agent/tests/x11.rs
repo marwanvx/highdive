@@ -153,7 +153,7 @@ async fn real_click_type_drag_and_scroll_through_the_executor() {
         r#"{"direction":"down","amount":2,"at":{"x":100,"y":60}}"#,
     )
     .await;
-    // The test window has no accessible field, so Enter could submit.
+    // Nothing in the test window says Enter would send or pay, so it does not ask.
     run("clipboard_write", r#"{"text":"ordinary text"}"#).await;
     assert_eq!(run("clipboard_read", "{}").await.text, "ordinary text");
     run("press_keys", r#"{"keys":["enter"]}"#).await;
@@ -203,8 +203,8 @@ async fn real_click_type_drag_and_scroll_through_the_executor() {
 
     assert_eq!(
         approvals.load(std::sync::atomic::Ordering::SeqCst),
-        2,
-        "clipboard_read and Enter both ask for confirmation"
+        1,
+        "only clipboard_read asks for confirmation"
     );
 }
 

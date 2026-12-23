@@ -13,10 +13,11 @@ use std::{
 };
 
 fn call(id: usize, name: &str, args: &str) -> RawCall {
+    let (name, args) = crate::tools::as_step(name, args);
     RawCall {
         id: format!("c{id}"),
-        name: name.into(),
-        args: args.into(),
+        name,
+        args,
     }
 }
 
@@ -32,24 +33,29 @@ fn done() -> Vec<RawCall> {
 
 #[tokio::test]
 async fn each_reply_is_reported_with_the_actions_it_asked_for() {
-    let seen: Arc<Mutex<Vec<u32>>> = Arc::default();
+    let seen: Arc<Mutex<Vec<(u32, u32)>>> = Arc::default();
     let heard = seen.clone();
     let (tools, _) = tools(true);
     let tools = tools.with_progress(move |phase| {
         if let highdive_core::task::Phase::Reply(reply) = phase {
             assert_eq!(reply.input, None, "a scripted engine has no tokens");
-            heard.lock().unwrap().push(reply.actions);
+            heard.lock().unwrap().push((reply.actions, reply.looks));
         }
     });
     let steps = format!(
-        r#"{{"steps":[{{"tool":"move","at":{at}}},{{"tool":"move","at":{at}}},{{"tool":"move","at":{at}}}]}}"#,
+        r#"{{"steps":[{{"op":"hover","at":{at}}},{{"op":"hover","at":{at}}},{{"op":"hover","at":{at}}}]}}"#,
         at = r#"{"x":100,"y":60}"#
     );
     let mut two = moves(1);
-    two.push(call(9, "act", &steps));
-    let engine = Rounds::new(vec![two, done()]);
+    two.push(call(9, "do", &steps));
+    let looks = vec![
+        call(0, "screenshot", "{}"),
+        call(1, "wait_for_change", r#"{"timeout_ms":1}"#),
+    ];
+    let engine = Rounds::new(vec![two, looks, done()]);
     Agent::new(engine, tools).run("move").await.unwrap();
-    assert_eq!(*seen.lock().unwrap(), [4, 1]);
+    // Actions asked for, and how many of them only looked or waited.
+    assert_eq!(*seen.lock().unwrap(), [(4, 0), (2, 2), (1, 0)]);
 }
 
 struct Rounds {
@@ -58,6 +64,8 @@ struct Rounds {
     endless: Option<Vec<RawCall>>,
     seen: Arc<Mutex<Vec<String>>>,
     paid: Option<(Billing, Tokens)>,
+    /// The text a reply carries.
+    says: String,
     /// Runs at the start of every round, like a user pressing pause while the model writes.
     hook: Option<Box<dyn FnMut(usize) + Send>>,
 }
@@ -69,6 +77,7 @@ impl Rounds {
             endless: None,
             seen: Arc::default(),
             paid: None,
+            says: String::new(),
             hook: None,
         }
     }
@@ -77,6 +86,10 @@ impl Rounds {
 impl Engine for Rounds {
     fn billing(&self) -> Billing {
         self.paid.clone().map_or(Billing::Plan, |(b, _)| b)
+    }
+
+    fn take_text(&mut self) -> String {
+        self.says.clone()
     }
 
     fn take_usage(&mut self) -> Tokens {
@@ -388,24 +401,6 @@ async fn progress_alone_never_shares_a_picture_but_an_action_still_does() {
 }
 
 #[tokio::test]
-async fn planning_and_pictures_keep_a_failed_action_in_the_unverified_note() {
-    let bad = vec![call(0, "click", r#"{"at":{"x":99999,"y":500}}"#)];
-    let plan = vec![call(0, "plan", r#"{"steps":["Try","Check"],"current":2}"#)];
-    let engine = Rounds::new(vec![bad, plan, vec![call(0, "screenshot", "{}")], done()]);
-    let (tools, shared) = setup().await;
-    let end = Agent::new(engine, tools).run("go").await.unwrap();
-    // The failed click stands as a note; it does not turn the model's done into a failure.
-    let Outcome::Done { summary, success } = end else {
-        panic!("{end:?}");
-    };
-    assert!(
-        success && summary.contains("(unverified: 1 action(s) failed"),
-        "{summary}"
-    );
-    assert!(events(&shared).is_empty());
-}
-
-#[tokio::test]
 async fn metadata_does_not_trigger_a_screenshot() {
     for (name, args) in [
         ("list_windows", "{}"),
@@ -469,11 +464,9 @@ async fn a_window_handoff_publishes_one_view_and_never_dispatches_an_old_target(
         assert_eq!(calls[1], "results 2 ok 1 image true");
         if user_switched {
             assert!(shared.click_windows.lock().unwrap().is_empty());
-            assert_eq!(calls[2], "results 1 ok 0 image false");
-            assert!(
-                matches!(&outcome, Outcome::Done { summary, success: true } if summary.contains("unverified")),
-                "{outcome:?}"
-            );
+            // Refused, with the window that took focus in the same reply.
+            assert_eq!(calls[2], "results 1 ok 0 image true");
+            assert!(matches!(outcome, Outcome::Done { success: true, .. }));
         } else {
             assert_eq!(*shared.click_windows.lock().unwrap(), vec![Some(2)]);
             assert!(matches!(outcome, Outcome::Done { success: true, .. }));
@@ -482,7 +475,7 @@ async fn a_window_handoff_publishes_one_view_and_never_dispatches_an_old_target(
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_refused_window_activation_cannot_supply_a_view_of_the_old_app() {
+async fn a_refused_window_activation_shows_the_focused_window_as_it_is() {
     use highdive_desktop::windows::Window;
     let (tools, shared) = setup().await;
     *shared.windows.lock().unwrap() = vec![
@@ -511,13 +504,11 @@ async fn a_refused_window_activation_cannot_supply_a_view_of_the_old_app() {
     let calls = seen.lock().unwrap();
     assert_eq!(
         &calls[1..],
-        &["results 1 ok 0 image false", "results 1 ok 0 image false"]
+        // The model sees what is focused, and its next click is aimed at that.
+        &["results 1 ok 0 image true", "results 1 ok 1 image true"]
     );
-    assert!(shared.click_windows.lock().unwrap().is_empty());
-    assert!(
-        matches!(&result, Outcome::Done { summary, success: true } if summary.contains("unverified")),
-        "{result:?}"
-    );
+    assert_eq!(*shared.click_windows.lock().unwrap(), [Some(1)]);
+    assert!(matches!(result, Outcome::Done { success: true, .. }));
 }
 
 mod cold_editor;
@@ -541,109 +532,20 @@ async fn batched_and_sequential_limits_allow_a_terminal_reply() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn recovery_after_a_late_launch_uses_only_the_intended_window() {
-    use highdive_core::action::Context;
-    use highdive_desktop::windows::Window;
-    for (app, count, expected) in [
-        ("org.gnome.Calculator", 1, true),
-        ("Other", 1, false),
-        ("org.gnome.Calculator", 2, false),
-    ] {
-        let (tools, shared) = setup().await;
-        let fixture = shared.clone();
-        let mut engine = Rounds::new(vec![
-            vec![
-                call(0, "open_app", r#"{"name":"calculator"}"#),
-                call(1, "click", AT),
-            ],
-            vec![call(0, "screenshot", "{}")],
-            vec![call(0, "click", AT)],
-            done(),
-        ]);
-        engine.hook = Some(Box::new(move |round| {
-            if round == 2 {
-                *fixture.windows.lock().unwrap() = (2..2 + count)
-                    .map(|id| Window {
-                        id,
-                        app: app.into(),
-                        title: "private".into(),
-                    })
-                    .collect();
-                *fixture.context.lock().unwrap() = Context::focused(2);
-            }
-        }));
-        let seen = engine.seen.clone();
-        let outcome = Agent::new(engine, tools)
-            .run("open calculator and click once")
-            .await
-            .unwrap();
-        assert_eq!(shared.opened.lock().unwrap().len(), 1);
-        assert!(shared.controls.lock().unwrap().is_empty());
-        assert_eq!(seen.lock().unwrap()[2].ends_with("image true"), expected);
-        // A refused click is a note on a done that stands, never a refused done.
-        assert!(
-            matches!(&outcome, Outcome::Done { summary, success: true }
-                if summary.contains("unverified") != expected),
-            "{outcome:?}"
-        );
-        assert_eq!(
-            shared.click_windows.lock().unwrap().as_slice(),
-            if expected { &[Some(2)][..] } else { &[] }
-        );
-    }
-}
-
-#[tokio::test(start_paused = true)]
-async fn recovery_wait_carries_the_new_picture_past_a_skipped_enter() {
-    let (tools, shared) = setup().await;
-    let fixture = shared.clone();
-    let mut engine = Rounds::new(vec![
-        vec![call(0, "open_app", r#"{"name":"Settings"}"#)],
-        vec![
-            call(0, "wait_for_change", r#"{"timeout_ms":500}"#),
-            call(1, "press_keys", r#"{"keys":["enter"]}"#),
-        ],
-        done(),
-    ]);
-    engine.hook = Some(Box::new(move |round| {
-        if round == 2 {
-            *fixture.windows.lock().unwrap() = vec![highdive_desktop::windows::Window {
-                id: 1,
-                app: "org.gnome.Settings".into(),
-                title: "private".into(),
-            }];
-            *fixture.context.lock().unwrap() = highdive_core::action::Context::focused(1);
-        }
-    }));
-    let seen = engine.seen.clone();
-    Agent::new(engine, tools)
-        .run("open Settings")
-        .await
-        .unwrap();
-    assert!(events(&shared).is_empty());
-    assert_eq!(seen.lock().unwrap()[2], "results 2 ok 1 image true");
-}
-
-#[tokio::test(start_paused = true)]
-async fn scenario_an_unverified_drag_ends_as_success_with_a_note() {
+async fn a_text_reply_after_actions_is_a_finished_answer() {
     let (tools, shared) = setup().await;
     *shared.inert.lock().unwrap() = true;
     let drag = r#"{"from":{"x":100,"y":60},"to":{"x":200,"y":60}}"#;
-    let engine = Rounds::new(vec![vec![call(0, "drag", drag)], done()]);
+    let mut engine = Rounds::new(vec![vec![call(0, "drag", drag)], vec![]]);
+    engine.says = "Moved it to Friday.".into();
     let seen = engine.seen.clone();
-    let outcome = Agent::new(engine, tools)
-        .run("move the calendar item to Friday")
-        .await
-        .unwrap();
-    assert!(
-        matches!(&outcome, Outcome::Done { summary, success: true } if summary.contains("(unverified: ")),
-        "{outcome:?}"
-    );
-    assert!(!events(&shared).is_empty(), "the drag was sent once");
-    let seen = seen.lock().unwrap();
-    // The drag failed, the done is accepted at once: no correction round.
-    assert_eq!(seen.len(), 2, "{seen:?}");
-    assert!(seen[1].starts_with("results 1 ok 0"), "{seen:?}");
+    let mut agent = Agent::new(engine, tools);
+    let outcome = agent.run("move the item to Friday").await.unwrap();
+    assert_eq!(outcome, Outcome::Said("Moved it to Friday.".into()));
+    // The drag that changed nothing on screen is an ok result, and was sent once.
+    assert!(seen.lock().unwrap()[1].starts_with("results 1 ok 1"));
+    assert!(!events(&shared).is_empty());
+    assert!(agent.tools.begin_request(1).is_none(), "nothing left open");
 }
 
 #[tokio::test(start_paused = true)]

@@ -2,10 +2,14 @@
 //! folders, its own Xvfb display and its own D-Bus session, so nothing touches the user's desktop, files or
 //! settings, and one task's apps cannot disturb the next. This process only sets sessions up and collects
 //! their rows; the task itself runs in a child of the same program (`--one`). See docs/APP-SUITE.md.
-use highdive_agent::suite::{
-    CodexDrive, Options,
-    apps::{AppTask, Reference, run_session, selected},
-    report,
+use highdive_agent::{
+    engine::keyed::{Key, Keyed, Provider},
+    host::INSTRUCTIONS,
+    suite::{
+        CodexDrive, Options,
+        apps::{AppTask, Reference, run_session, selected},
+        report,
+    },
 };
 use highdive_core::Speed;
 use serde_json::{Value, json};
@@ -13,20 +17,23 @@ use std::{
     env,
     ffi::OsString,
     fs,
+    io::Write,
     path::{Path, PathBuf},
     process::{Command, ExitCode, Stdio},
     time::{Duration, Instant},
 };
 
-const USAGE: &str = "Usage: highdive bench --apps [--engine fake|codex] [--speed faster|smarter] [--only <id>] [--repeat <n>] [--json <file>] [--strict] [--list]";
+const USAGE: &str = "Usage: highdive bench --apps [--engine fake|codex|compatible] [--model <id>] [--speed faster|smarter] [--only <id>] [--repeat <n>] [--json <file>] [--strict] [--list]";
 
 struct Args {
     engine: String,
+    /// The model of the compatible endpoint in config.toml.
+    model: String,
     only: Option<String>,
     json: PathBuf,
     strict: bool,
     list: bool,
-    /// Codex's thinking level for this run.
+    /// The engine's thinking level for this run.
     speed: Speed,
     /// How many times each task runs.
     repeat: u32,
@@ -37,6 +44,7 @@ struct Args {
 fn parse(args: &[OsString]) -> Result<Args, String> {
     let mut out = Args {
         engine: "fake".into(),
+        model: String::new(),
         only: None,
         json: "target/bench-apps.json".into(),
         strict: false,
@@ -52,6 +60,7 @@ fn parse(args: &[OsString]) -> Result<Args, String> {
         let mut value = || it.next().ok_or_else(|| format!("{flag} needs a value"));
         match flag {
             "--engine" => out.engine = value()?.to_string_lossy().into_owned(),
+            "--model" => out.model = value()?.to_string_lossy().into_owned(),
             "--only" => out.only = Some(value()?.to_string_lossy().into_owned()),
             "--json" => out.json = value()?.into(),
             "--one" => id = Some(value()?.to_string_lossy().into_owned()),
@@ -76,11 +85,17 @@ fn parse(args: &[OsString]) -> Result<Args, String> {
         }
     }
     out.one = id.zip(result);
-    if !matches!(out.engine.as_str(), "fake" | "codex") {
-        return Err(format!("--engine {:?} is not fake or codex", out.engine));
+    if !matches!(out.engine.as_str(), "fake" | "codex" | "compatible") {
+        return Err(format!(
+            "--engine {:?} is not fake, codex or compatible",
+            out.engine
+        ));
     }
-    if speed.is_some() && out.engine != "codex" {
-        return Err("--speed is Codex's thinking level: add --engine codex".into());
+    if out.one.is_none() && (out.engine == "compatible") == out.model.is_empty() {
+        return Err("--engine compatible needs --model, and only it takes one".into());
+    }
+    if speed.is_some() && out.engine == "fake" {
+        return Err("--speed is a real engine's thinking level: add --engine".into());
     }
     out.speed = speed.unwrap_or_default();
     Ok(out)
@@ -103,20 +118,36 @@ fn one(engine: &str, speed: Speed, id: &str, result: &Path) -> ExitCode {
         eprintln!("highdive: --one only runs inside a session made by bench --apps");
         return ExitCode::from(2);
     }
+    // A desktop has its keyring open at login. Without this Chrome waits behind a "create a keyring" prompt
+    // that no user would see. This HOME and bus are the session's own, and the password is empty.
+    if let Ok(mut keyring) = Command::new("gnome-keyring-daemon")
+        .args(["--unlock", "--components=secrets"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    {
+        drop(keyring.stdin.take());
+        let _ = keyring.wait();
+    }
     let options = Options {
-        only: None,
         limit: limit(engine),
-        spend: None,
     };
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .expect("a runtime");
     let row = runtime.block_on(async {
-        if engine == "fake" {
-            run_session(task, Reference::new(task), &options).await
-        } else {
-            run_session(task, CodexDrive(speed), &options).await
+        match engine {
+            "fake" => run_session(task, Reference::new(task), &options).await,
+            "compatible" => match compatible(speed) {
+                Ok(drive) => run_session(task, drive, &options).await,
+                Err(e) => {
+                    eprintln!("highdive: {e}");
+                    std::process::exit(2);
+                }
+            },
+            _ => run_session(task, CodexDrive(speed), &options).await,
         }
     });
     match fs::write(result, report(engine, &[row]).to_string()) {
@@ -125,6 +156,31 @@ fn one(engine: &str, speed: Speed, id: &str, result: &Path) -> ExitCode {
             eprintln!("highdive: cannot write {}: {e}", result.display());
             ExitCode::FAILURE
         }
+    }
+}
+
+/// The endpoint of the session's config.toml. Its key arrives on stdin, so neither the apps nor the
+/// session folder ever hold it.
+fn compatible(speed: Speed) -> std::io::Result<Keyed> {
+    let consent = highdive_core::provider_consent()?
+        .ok_or_else(|| std::io::Error::other("no compatible endpoint in the session"))?;
+    let mut key = String::new();
+    std::io::stdin().read_line(&mut key)?;
+    let mut engine = Keyed::new(&consent, Key::new(key), INSTRUCTIONS)?;
+    engine.set_speed(speed);
+    Ok(engine)
+}
+
+/// The user's own endpoint with `model`, as the session's config.toml.
+fn compatible_config(model: &str) -> Result<String, String> {
+    let settings: Value = highdive_core::settings_json()
+        .map_err(|e| e.to_string())
+        .and_then(|s| serde_json::from_str(&s).map_err(|e| e.to_string()))?;
+    match settings["config"]["base_url"].as_str() {
+        Some(url) if !url.is_empty() => Ok(format!(
+            "engine = \"compatible\"\nbase_url = {url:?}\nmodel = {model:?}\n"
+        )),
+        _ => Err("set base_url in config.toml first".into()),
     }
 }
 
@@ -143,12 +199,16 @@ fn codex_home() -> Result<PathBuf, String> {
     home.ok_or_else(|| "no Codex home: sign in with `codex login` first".into())
 }
 
-/// `bwrap` options that put an empty folder over the user's home, except Codex's login folder (writable)
-/// and the tree its program is installed in and this program (read-only).
-fn hide_home(exe: &Path) -> Result<Vec<OsString>, String> {
+/// `bwrap` options that put an empty folder over the user's home, except this program (read-only) and,
+/// for Codex, its login folder (writable) and the tree its program is installed in (read-only).
+fn hide_home(exe: &Path, codex: bool) -> Result<Vec<OsString>, String> {
     let real = PathBuf::from(env::var_os("HOME").ok_or("HOME is not set")?);
-    let mut keep = vec![("--bind", codex_home()?), ("--ro-bind", exe.to_path_buf())];
+    let mut keep = vec![("--ro-bind", exe.to_path_buf())];
+    if codex {
+        keep.push(("--bind", codex_home()?));
+    }
     if let Some(top) = on_path("codex")
+        .filter(|_| codex)
         .and_then(|c| c.strip_prefix(&real).ok().map(Path::to_path_buf))
         .and_then(|rel| rel.components().next().map(|c| real.join(c)))
     {
@@ -197,7 +257,8 @@ fn reap(marker: &str) {
 }
 
 /// One task in a fresh session on its own Xvfb display; its row.
-fn session(exe: &Path, task: &AppTask, engine: &str, speed: Speed) -> Value {
+fn session(exe: &Path, task: &AppTask, args: &Args, key: Option<&Key>) -> Value {
+    let (engine, speed) = (args.engine.as_str(), args.speed);
     let base = match tempfile::Builder::new().prefix("hd-apps-").tempdir() {
         Ok(b) => b,
         Err(e) => return failed(task, format!("no session folder: {e}")),
@@ -216,11 +277,27 @@ fn session(exe: &Path, task: &AppTask, engine: &str, speed: Speed) -> Value {
     if let Err(e) = prepared {
         return failed(task, format!("cannot prepare the session: {e}"));
     }
+    // The user's default browser, which a new HOME forgets: another app may claim web links too.
+    if let Ok(browser) = Command::new("xdg-settings")
+        .args(["get", "default-web-browser"])
+        .output()
+        && let Ok(id) = String::from_utf8(browser.stdout)
+        && !id.trim().is_empty()
+    {
+        let id = id.trim();
+        let _ = fs::write(
+            home.join(".config/mimeapps.list"),
+            format!(
+                "[Default Applications]\nx-scheme-handler/http={id}\nx-scheme-handler/https={id}\ntext/html={id}\n"
+            ),
+        );
+    }
     // A real engine could reach the owner's own files by an absolute path, so their home is hidden from the
     // session; only what Codex itself needs from it stays.
     // Chrome's own sandbox cannot start inside bubblewrap, so browser tasks go without that cover and rely on
     // the home folder the request names.
-    let hide = (engine != "fake" && task.category != "web").then(|| hide_home(exe));
+    let hide = (engine != "fake" && !matches!(task.category, "web" | "real"))
+        .then(|| hide_home(exe, engine == "codex"));
     let mut command = Command::new(if hide.is_some() { "bwrap" } else { "xvfb-run" });
     match hide {
         Some(Ok(args)) => drop(command.args(args).arg("xvfb-run")),
@@ -286,6 +363,14 @@ fn session(exe: &Path, task: &AppTask, engine: &str, speed: Speed) -> Value {
             Err(e) => return failed(task, e),
         };
     }
+    if engine == "compatible" {
+        let config = compatible_config(&args.model).and_then(|text| {
+            fs::write(home.join(".config/highdive/config.toml"), text).map_err(|e| e.to_string())
+        });
+        if let Err(e) = config {
+            return failed(task, e);
+        }
+    }
     // The bus starts after the environment is set: services it activates (apps are often D-Bus activated)
     // inherit it, not the user's own HOME, Wayland display or runtime folder.
     command
@@ -296,12 +381,12 @@ fn session(exe: &Path, task: &AppTask, engine: &str, speed: Speed) -> Value {
         ])
         .arg(&result)
         .args(
-            (engine == "codex")
+            (engine != "fake")
                 .then_some(["--speed", name(speed)])
                 .into_iter()
                 .flatten(),
         )
-        .stdin(Stdio::null())
+        .stdin(key.map_or_else(Stdio::null, |_| Stdio::piped()))
         .stdout(Stdio::null());
     // HIGHDIVE_BENCH_TRACE=1 shows every call; the apps' own messages stay quiet otherwise.
     if env::var_os("HIGHDIVE_BENCH_TRACE").is_none() {
@@ -314,6 +399,9 @@ fn session(exe: &Path, task: &AppTask, engine: &str, speed: Speed) -> Value {
                 "cannot start the session ({e}); install xvfb, xauth, x11-xkb-utils and bubblewrap"
             )
         })?;
+        if let (Some(key), Some(mut stdin)) = (key, child.stdin.take()) {
+            let _ = writeln!(stdin, "{}", key.reveal());
+        }
         let until = Instant::now() + limit(engine) + Duration::from_secs(180);
         let status = loop {
             if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
@@ -359,10 +447,11 @@ fn short(n: f64) -> String {
 /// The columns of the report: heading, key in a row, and how a value reads.
 type Column = (&'static str, &'static str, fn(f64) -> String);
 
-const COLUMNS: [Column; 6] = [
+const COLUMNS: [Column; 7] = [
     ("time", "seconds", |v| format!("{v:.1}s")),
     ("replies", "replies", |v| format!("{v:.0}")),
     ("actions/reply", "actions_per_reply", |v| format!("{v:.1}")),
+    ("look-only", "look_only_replies", |v| format!("{v:.0}")),
     ("in", "input_tokens", short),
     ("cached", "cached_share", |v| format!("{:.0}%", v * 100.)),
     ("out", "output_tokens", short),
@@ -456,6 +545,9 @@ pub fn run_apps(args: &[OsString]) -> ExitCode {
         }
         return ExitCode::SUCCESS;
     }
+    let key = (parsed.engine == "compatible")
+        .then(|| Key::read(Provider::Compatible))
+        .flatten();
     let exe = env::current_exe().expect("the path of this program");
     let (began, fake) = (Instant::now(), parsed.engine == "fake");
     println!("RESULT TASK                     CATEGORY   TIME");
@@ -468,7 +560,7 @@ pub fn run_apps(args: &[OsString]) -> ExitCode {
             let mut row = if !fake && !missing.is_empty() {
                 skipped(task, format!("not installed: {}", missing.join(", ")))
             } else {
-                session(&exe, task, &parsed.engine, parsed.speed)
+                session(&exe, task, &parsed, key.as_ref())
             };
             row["run"] = json!(run);
             line(&row);
@@ -500,6 +592,7 @@ pub fn run_apps(args: &[OsString]) -> ExitCode {
     );
     let summary = json!({"engine": parsed.engine, "passed": passed, "failed": failed, "skipped": skipped,
         "ran": ran, "pass_rate": rate, "wall_seconds": wall, "rows": rows,
+        "model": parsed.model,
         "speed": (!fake).then(|| name(parsed.speed)),
         "tasks": tasks.into_iter().map(|(_, task)| task).collect::<Vec<_>>()});
     if let Some(dir) = parsed.json.parent().filter(|d| !d.as_os_str().is_empty()) {
@@ -540,7 +633,7 @@ mod tests {
     }
 
     #[test]
-    fn speed_is_only_for_codex_and_repeat_is_at_least_one() {
+    fn speed_needs_a_real_engine_and_repeat_is_at_least_one() {
         let args = |a: &[&str]| a.iter().map(OsString::from).collect::<Vec<_>>();
         let smart = parse(&args(&["--engine", "codex", "--speed", "smarter"])).unwrap();
         assert_eq!(smart.speed, Speed::Smarter);
@@ -549,10 +642,13 @@ mod tests {
     }
 
     #[test]
-    fn engines_are_fake_or_codex_and_one_needs_both_halves() {
+    fn engines_are_known_and_one_needs_both_halves() {
         let args = |a: &[&str]| a.iter().map(OsString::from).collect::<Vec<_>>();
         assert_eq!(parse(&args(&[])).unwrap().engine, "fake");
         assert!(parse(&args(&["--engine", "openai"])).is_err());
+        assert!(parse(&args(&["--engine", "compatible"])).is_err());
+        assert!(parse(&args(&["--model", "m"])).is_err());
+        assert!(parse(&args(&["--engine", "compatible", "--model", "m"])).is_ok());
         assert!(parse(&args(&["--one", "x"])).unwrap().one.is_none());
         assert!(
             parse(&args(&["--one", "x", "--result", "r"]))

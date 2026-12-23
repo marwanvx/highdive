@@ -21,7 +21,7 @@ fn sets(s: &Shared) -> Vec<ElementOp> {
 }
 
 fn act(t: &mut Tools<Fake>, steps: &str) -> ToolResult {
-    let Call::Act { steps } = parse("act", steps).unwrap() else {
+    let Call::Do { steps } = parse("do", steps).unwrap() else {
         unreachable!()
     };
     tokio::runtime::Builder::new_current_thread()
@@ -76,7 +76,7 @@ fn replace_sets_the_whole_content_in_one_step() {
 }
 
 #[test]
-fn an_unconfirmed_result_is_reported_and_never_tried_again() {
+fn a_result_that_reads_back_differently_is_reported_and_never_tried_again() {
     for (name, args, how) in [
         ("type_text", REPLACE, replaceable()),
         ("click", r#"{"element":"1"}"#, selectable()),
@@ -92,14 +92,27 @@ fn an_unconfirmed_result_is_reported_and_never_tried_again() {
         let (mut t, s) = offering(false, how, vec![reachable("listitem", "Row", 100)]);
         answer(&s, Outcome::Unknown(Some("seven".into())));
         let r = run(&mut t, name, args);
+        // A text that reads differently is said on an ok result; a wrong selection or number fails.
         assert!(
-            !r.ok && r.text.contains(r#"now reads "seven""#),
+            r.ok == (name == "type_text") && r.text.contains(r#"reads "seven""#),
             "{name}: {}",
             r.text
         );
         assert_eq!(sets(&s).len(), 1, "{name}");
         assert!(sent(&s).is_empty() && operated(&s).is_empty(), "{name}");
     }
+}
+
+#[test]
+fn a_value_that_cannot_be_read_after_setting_is_not_a_failure() {
+    let how = Operability {
+        number: true,
+        ..Default::default()
+    };
+    let (mut t, s) = offering(false, how, vec![reachable("slider", "Volume", 100)]);
+    answer(&s, Outcome::Unknown(None));
+    let r = run(&mut t, "set_value", r#"{"element":"1","number":5}"#);
+    assert!(r.ok && r.text.contains("cannot be read"), "{}", r.text);
 }
 
 #[test]
@@ -265,14 +278,15 @@ fn a_stale_element_is_not_operated_alone_or_in_a_group() {
     assert!(sets(&s).is_empty());
 
     run(&mut t, "elements", "");
-    let steps = r#"{"steps":[{"tool":"set_value","element":"1","number":1},{"tool":"set_value","element":"1","number":2}]}"#;
+    let steps = r#"{"steps":[{"op":"set","element":"1","number":1},{"op":"set","element":"1","number":2}]}"#;
     let r = act(&mut t, steps);
     assert!(r.ok, "{}", r.text);
     assert_eq!(sets(&s).len(), 2);
     // A scroll moves the view on, so the later element number no longer applies.
-    let steps = r#"{"steps":[{"tool":"scroll","direction":"down"},{"tool":"set_value","element":"1","number":3}]}"#;
+    let steps =
+        r#"{"steps":[{"op":"scroll","direction":"down"},{"op":"set","element":"1","number":3}]}"#;
     let r = act(&mut t, steps);
-    assert!(!r.ok && r.text.contains("set_value skipped"), "{}", r.text);
+    assert!(!r.ok && r.text.contains("set skipped"), "{}", r.text);
     assert!(sets(&s).is_empty());
 }
 
@@ -283,8 +297,8 @@ async fn only_a_step_that_may_use_the_keyboard_or_pointer_waits_for_a_late_dialo
         height: 720,
         bgr: vec![v; 1280 * 720 * 3],
     };
-    let set = r#"{"tool":"set_value","element":"1","number":3}"#;
-    let replace = r#"{"tool":"type_text","element":"1","text":"new","replace":true}"#;
+    let set = r#"{"op":"set","element":"1","number":3}"#;
+    let replace = r#"{"op":"type","element":"1","text":"new","replace":true}"#;
     for (second, sent_directly) in [(set, true), (replace, false)] {
         let (mut t, s) = tools(false);
         *s.operable.lock().unwrap() = Operability {
@@ -324,11 +338,11 @@ fn a_note_is_a_step_beside_a_real_action() {
     run(&mut t, "screenshot", "");
     let r = act(
         &mut t,
-        r#"{"steps":[{"tool":"note","name":"price","value":"Kestrel-4471","source":"page 1"},{"tool":"press_keys","keys":["tab"]}]}"#,
+        r#"{"steps":[{"op":"note","name":"price","value":"Kestrel-4471","source":"page 1"},{"op":"key","keys":["tab"]}]}"#,
     );
     assert!(r.ok, "{}", r.text);
     assert!(
-        r.text.starts_with("Ran 2 of 2 steps. 1 note: noted"),
+        r.text.starts_with("Ran 2 of 2 actions. 1 note: noted"),
         "{}",
         r.text
     );

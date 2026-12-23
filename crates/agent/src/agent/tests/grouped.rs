@@ -6,21 +6,21 @@ use highdive_core::action::{Context, Element};
 fn act(steps: serde_json::Value) -> Vec<RawCall> {
     vec![call(
         0,
-        "act",
+        "do",
         &serde_json::json!({ "steps": steps }).to_string(),
     )]
 }
 
 fn key(k: &str) -> serde_json::Value {
-    serde_json::json!({"tool": "press_keys", "keys": [k]})
+    serde_json::json!({"op": "key", "keys": [k]})
 }
 
 fn text(t: &str) -> serde_json::Value {
-    serde_json::json!({"tool": "type_text", "text": t})
+    serde_json::json!({"op": "type", "text": t})
 }
 
 fn click(x: u32) -> serde_json::Value {
-    serde_json::json!({"tool": "click", "at": {"x": x, "y": 60}})
+    serde_json::json!({"op": "click", "at": {"x": x, "y": 60}})
 }
 
 /// Run one group and return what came back to the model, with the desktop it ran on.
@@ -89,7 +89,7 @@ async fn steps_run_in_order_and_one_view_comes_back() {
         results[0].text
     );
     assert!(
-        results[0].text.starts_with("Ran 3 of 3 steps."),
+        results[0].text.starts_with("Ran 3 of 3 actions."),
         "{}",
         results[0].text
     );
@@ -102,11 +102,7 @@ async fn a_failed_step_ends_the_group_and_the_report_says_what_ran() {
     assert_eq!(typed(&shared), ["a"]);
     let r = &results[0];
     assert!(!r.ok && r.image.is_some(), "{}", r.text);
-    for part in [
-        "Ran 2 of 3",
-        "Stopped at step 2 press_keys",
-        "Not run: 3 type_text",
-    ] {
+    for part in ["Ran 2 of 3", "Stopped at step 2 key", "Not run: 3 type"] {
         assert!(r.text.contains(part), "{part}: {}", r.text);
     }
     assert!(*shared.pointer_released.lock().unwrap() > 0);
@@ -123,7 +119,7 @@ async fn positions_are_skipped_once_the_view_changed_and_keys_still_run() {
         results[0].text
     );
     assert!(
-        results[0].text.contains("Not run: 3 click, 4 type_text"),
+        results[0].text.contains("Not run: 3 click, 4 type"),
         "{}",
         results[0].text
     );
@@ -140,7 +136,37 @@ async fn positions_are_skipped_once_the_view_changed_and_keys_still_run() {
 }
 
 #[tokio::test]
-async fn an_approval_inside_a_group_ends_it_whatever_the_answer() {
+async fn a_refused_part_of_a_step_stops_the_rest_and_reports_what_ran() {
+    let steps = serde_json::json!([
+        {"op": "type", "at": {"x": 100, "y": 60}, "text": "hi", "enter": true},
+        {"op": "key", "keys": "a"},
+    ]);
+    // Enter is a press of its own, so it is asked about as a submission of its own.
+    let message = |s: &Shared| {
+        let mut context = Context::focused(1);
+        context.element = Some(Element {
+            role: "entry".into(),
+            name: "Message".into(),
+            ..Default::default()
+        });
+        *s.context.lock().unwrap() = context;
+    };
+    let (results, shared, _) = group(steps, false, message).await;
+    assert_eq!(typed(&shared), ["<click>", "hi"]);
+    assert_eq!(*shared.approvals.lock().unwrap(), 1);
+    let text = &results[0].text;
+    for part in [
+        "Ran 3 of 4 actions",
+        "1 type/type_text: text input sent",
+        "Stopped at step 1 type/press_keys",
+        "Not run: 2 key",
+    ] {
+        assert!(!results[0].ok && text.contains(part), "{part}: {text}");
+    }
+}
+
+#[tokio::test]
+async fn a_yes_covers_one_step_of_a_group_and_a_no_ends_it() {
     let send = |s: &Shared| {
         *s.inert.lock().unwrap() = true;
         let mut context = Context::focused(1);
@@ -153,10 +179,10 @@ async fn an_approval_inside_a_group_ends_it_whatever_the_answer() {
     };
     let steps = serde_json::json!([click(100), click(200)]);
     let (results, shared, _) = group(steps.clone(), true, send).await;
-    assert_eq!(typed(&shared), ["<click>"]);
-    assert_eq!(*shared.approvals.lock().unwrap(), 1);
+    assert_eq!(typed(&shared), ["<click>", "<click>"]);
+    assert_eq!(*shared.approvals.lock().unwrap(), 2, "each send is asked");
     assert!(
-        results[0].text.contains("needed the user's approval"),
+        results[0].text.starts_with("Ran 2 of 2"),
         "{}",
         results[0].text
     );

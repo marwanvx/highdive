@@ -23,7 +23,7 @@ CALLS = [
     ("done", {"success": True, "summary": "Follow-up complete."}),
     ("click", {"at": {"x": 99999, "y": 450}}),
     ("done", {"success": True, "summary": "Incorrect success claim."}),
-    # The claim is accepted; the failed click rides along as an "unverified:" note.
+    # The claim is accepted as written; the failed click was its own failed result.
 ]
 images = []
 stalled = threading.Event()
@@ -134,7 +134,7 @@ def exercise(binary, env):
     assert len(clicks) == 1 and release.is_set()
     assert len(images) == 10 and images[2] and images[4]
     assert not images[1] and not images[6]
-    print("PASS — one activation, fresh pictures, clean follow-up, failed click noted as unverified, stop")
+    print("PASS — one activation, fresh pictures, clean follow-up, failed click stays a failed result, stop")
     root.destroy()
 
 

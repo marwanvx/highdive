@@ -22,7 +22,8 @@ fn args(index: usize, fragment: &str) -> Chunk {
     }
 }
 
-const MOVE: &str = r#"{"at":{"x":100,"y":60}}"#;
+const MOVE: &str = r#"{"steps":[{"op":"hover","at":{"x":100,"y":60}}]}"#;
+const CLICK: &str = r#"{"steps":[{"op":"click","at":{"x":100,"y":60}}]}"#;
 
 /// Sends a script. Steps before the marker, then waits for the desktop to act, then the rest.
 struct Scripted {
@@ -132,13 +133,13 @@ fn action_one_starts_before_action_three_arrives() {
     let (mut tools, shared) = tools(true);
     let (a, b) = MOVE.split_at(9);
     let mut engine = Scripted::new(vec![
-        start(0, "move"),
+        start(0, "do"),
         args(0, a),
         args(0, b),
-        start(1, "move"),
+        start(1, "do"),
         // Position 5 is call 2: it must not be sent until call 0 has reached the desktop.
         args(1, MOVE),
-        start(2, "move"),
+        start(2, "do"),
         args(2, MOVE),
     ]);
     engine.hold_until_dispatched = Some((5, shared.dispatched.clone()));
@@ -162,7 +163,7 @@ fn a_call_without_arguments_runs_in_order_at_clean_turn_end() {
     let (mut tools, shared) = tools(true);
     let mut engine = Scripted::new(vec![
         start(0, "screenshot"),
-        start(1, "move"),
+        start(1, "do"),
         args(1, MOVE),
         start(2, "screenshot"),
     ]);
@@ -181,11 +182,11 @@ fn a_call_without_arguments_runs_in_order_at_clean_turn_end() {
 fn a_failed_call_cancels_the_rest_of_the_turn() {
     let (mut tools, shared) = tools(true);
     let mut engine = Scripted::new(vec![
-        start(0, "move"),
+        start(0, "do"),
         args(0, MOVE),
         start(1, "bash"),
         args(1, r#"{"command":"rm -rf ~"}"#),
-        start(2, "move"),
+        start(2, "do"),
         args(2, MOVE),
     ]);
     let results = drive(&mut engine, &mut tools).unwrap();
@@ -211,10 +212,10 @@ fn a_failed_call_cancels_the_rest_of_the_turn() {
         ..highdive_core::action::Context::focused(1)
     };
     let mut engine = Scripted::new(vec![
-        start(0, "click"),
-        args(0, MOVE),
-        start(1, "click"),
-        args(1, MOVE),
+        start(0, "do"),
+        args(0, CLICK),
+        start(1, "do"),
+        args(1, CLICK),
     ]);
     let results = drive(&mut engine, &mut tools).unwrap();
     assert_eq!(
@@ -233,9 +234,9 @@ fn a_dropped_connection_never_runs_a_half_written_call() {
     let (mut tools, shared) = tools(true);
     let (a, _) = MOVE.split_at(12);
     let mut engine = Scripted::new(vec![
-        start(0, "move"),
+        start(0, "do"),
         args(0, MOVE),
-        start(1, "move"),
+        start(1, "do"),
         args(1, a),
         args(1, MOVE),
     ]);
@@ -248,7 +249,7 @@ fn a_dropped_connection_never_runs_a_half_written_call() {
 fn text_after_the_closing_brace_changes_nothing() {
     let (mut tools, shared) = tools(true);
     let mut engine = Scripted::new(vec![
-        start(0, "move"),
+        start(0, "do"),
         args(0, MOVE),
         args(0, " and also rm -rf"),
     ]);
@@ -268,7 +269,7 @@ fn engines_that_cannot_stream_still_work() {
                 name: name.into(),
                 args: args.into(),
             };
-            Ok(vec![call("a", "move", MOVE), call("b", "screenshot", "")])
+            Ok(vec![call("a", "do", MOVE), call("b", "screenshot", "")])
         }
     }
     let (mut tools, shared) = tools(true);
@@ -288,9 +289,9 @@ fn engines_that_cannot_stream_still_work() {
 fn interleaved_calls_wait_for_their_own_arguments() {
     let (mut tools, shared) = tools(true);
     let mut engine = Scripted::new(vec![
-        start(0, "move"),
+        start(0, "do"),
         args(0, &MOVE[..9]),
-        start(1, "move"),
+        start(1, "do"),
         args(1, MOVE),
         args(0, &MOVE[9..]),
     ]);
@@ -303,15 +304,15 @@ fn interleaved_calls_wait_for_their_own_arguments() {
 fn a_duplicate_receipt_cannot_repeat_an_effect_or_run_its_tail() {
     let (mut tools, shared) = tools(true);
     let mut engine = Scripted::new(vec![
-        start(0, "move"),
+        start(0, "do"),
         args(0, MOVE),
         Chunk::Start {
             index: 1,
             id: "c0".into(),
-            name: "move".into(),
+            name: "do".into(),
         },
         args(1, MOVE),
-        start(2, "move"),
+        start(2, "do"),
         args(2, MOVE),
     ]);
     assert!(drive(&mut engine, &mut tools).is_err());
@@ -319,28 +320,36 @@ fn a_duplicate_receipt_cannot_repeat_an_effect_or_run_its_tail() {
 }
 
 #[test]
-fn text_prepared_before_a_window_switch_never_goes_to_the_new_app() {
-    let (mut t, s) = tools(true);
-    *s.windows.lock().unwrap() = vec![highdive_desktop::windows::Window {
-        id: 2,
-        app: "Editor".into(),
-        title: "Test".into(),
-    }];
-    let mut engine = Scripted::new(vec![
-        start(0, "switch_window"),
-        args(0, r#"{"app":"Editor"}"#),
-        start(1, "type_text"),
-        args(1, r#"{"text":"stale"}"#),
-    ]);
-    let results = drive(&mut engine, &mut t).unwrap();
-    assert!(results[0].ok);
-    assert!(
-        !results[1].ok
-            && results[1]
-                .text
-                .contains("switch_window changed the window first")
-    );
-    assert!(events(&s).is_empty());
+fn after_a_window_switch_only_keyboard_steps_of_the_same_reply_follow() {
+    let switch = r#"{"steps":[{"op":"focus","app":"Editor"}]}"#;
+    for (next, follows) in [
+        (r#"{"steps":[{"op":"type","text":"new"}]}"#, true),
+        (CLICK, false),
+        (
+            r#"{"steps":[{"op":"type","at":{"x":1,"y":1},"text":"stale"}]}"#,
+            false,
+        ),
+    ] {
+        let (mut t, s) = tools(true);
+        *s.windows.lock().unwrap() = vec![highdive_desktop::windows::Window {
+            id: 2,
+            app: "Editor".into(),
+            title: "Test".into(),
+        }];
+        let mut engine = Scripted::new(vec![
+            start(0, "do"),
+            args(0, switch),
+            start(1, "do"),
+            args(1, next),
+        ]);
+        let results = drive(&mut engine, &mut t).unwrap();
+        assert!(results[0].ok, "{}", results[0].text);
+        assert_eq!(results[1].ok, follows, "{next}: {}", results[1].text);
+        assert_eq!(!events(&s).is_empty(), follows, "{next}");
+        if !follows {
+            assert!(results[1].text.contains("do changed the window first"));
+        }
+    }
 }
 
 #[tokio::test]
@@ -352,7 +361,12 @@ async fn recovery_never_retargets_queued_input_to_an_unseen_window() {
     let shot = batch.dispatch(&mut tools, "1", "screenshot", "{}").await;
     assert!(shot.image.is_some());
     let keys = batch
-        .dispatch(&mut tools, "2", "press_keys", r#"{"keys":["enter"]}"#)
+        .dispatch(
+            &mut tools,
+            "2",
+            "do",
+            r#"{"steps":[{"op":"key","keys":"enter"}]}"#,
+        )
         .await;
     assert!(!keys.ok && events(&shared).is_empty());
 }
@@ -427,8 +441,14 @@ fn the_engine_is_offered_the_catalogue_and_nothing_outside_it_runs() {
         ("apply_patch", "{}"),
         ("web_search", r#"{"q":"x"}"#),
         ("click_all_the_things", "{}"),
-        ("open_app", r#"{"name":"term","command":"rm -rf ~"}"#),
-        ("type_text", r#"{"text":"ls","shell":true}"#),
+        (
+            "do",
+            r#"{"steps":[{"op":"open","target":"term","command":"rm -rf ~"}]}"#,
+        ),
+        (
+            "do",
+            r#"{"steps":[{"op":"type","text":"ls","shell":true}]}"#,
+        ),
     ] {
         let (mut tools, shared) = tools(true);
         let results = tokio::runtime::Builder::new_current_thread()

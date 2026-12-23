@@ -25,8 +25,11 @@ pub fn snapshot(conn: &impl Connection, generation: u64, overlays: Vec<Rect>) ->
     let mut node = focus;
     let mut occluders = Vec::new();
     let mut focused = None;
-    // Clip to every ancestor and mask siblings above us at each level,
-    // including unmanaged override-redirect notifications.
+    let pid_atom = pid_atom(conn)?;
+    let mut pid = None;
+    // Clip to every ancestor and mask siblings above us at each level, including unmanaged
+    // override-redirect notifications but not the focused application's own menus: they never
+    // take the input focus, and what the user opened there is part of that application.
     for _ in 0..64 {
         let tree = conn
             .query_tree(node)
@@ -59,6 +62,7 @@ pub fn snapshot(conn: &impl Connection, generation: u64, overlays: Vec<Rect>) ->
                 marks: vec![],
             });
         }
+        pid = pid.or_else(|| pid_of(conn, pid_atom, node));
         let siblings = conn
             .query_tree(tree.parent)
             .map_err(io::Error::other)?
@@ -113,7 +117,8 @@ pub fn snapshot(conn: &impl Connection, generation: u64, overlays: Vec<Rect>) ->
                     Some(inner) => intersect(inner, rect),
                     None => rect,
                 });
-            } else {
+            } else if !attrs.override_redirect || pid.is_none() || pid_of(conn, pid_atom, id) != pid
+            {
                 let b = i32::from(geo.border_width);
                 occluders.push(Rect {
                     x: rect.x - b,
@@ -153,71 +158,22 @@ fn compositor_runs(conn: &impl Connection, root: u32) -> io::Result<bool> {
     Ok(owner != 0)
 }
 
-/// The focused application's own menus and drop-downs: override-redirect root windows with the
-/// focused window's `_NET_WM_PID`, as root pixels. They never take the input focus, so a click in
-/// one is a click in that application.
-pub fn popups(conn: &impl Connection, root: u32) -> io::Result<Vec<Rect>> {
-    let pid_atom = conn
+fn pid_atom(conn: &impl Connection) -> io::Result<u32> {
+    Ok(conn
         .intern_atom(false, b"_NET_WM_PID")
         .map_err(io::Error::other)?
         .reply()
         .map_err(io::Error::other)?
-        .atom;
-    let pid_of = |id: u32| -> Option<u32> {
-        conn.get_property(false, id, pid_atom, AtomEnum::CARDINAL, 0, 1)
-            .ok()?
-            .reply()
-            .ok()?
-            .value32()?
-            .next()
-    };
-    let mut node = conn
-        .get_input_focus()
-        .map_err(io::Error::other)?
+        .atom)
+}
+
+fn pid_of(conn: &impl Connection, atom: u32, id: u32) -> Option<u32> {
+    conn.get_property(false, id, atom, AtomEnum::CARDINAL, 0, 1)
+        .ok()?
         .reply()
-        .map_err(io::Error::other)?
-        .focus;
-    let mut pid = None;
-    while pid.is_none() && node > 1 && node != root {
-        pid = pid_of(node);
-        node = conn
-            .query_tree(node)
-            .map_err(io::Error::other)?
-            .reply()
-            .map_err(io::Error::other)?
-            .parent;
-    }
-    let Some(pid) = pid else { return Ok(vec![]) };
-    let mut found = Vec::new();
-    for id in conn
-        .query_tree(root)
-        .map_err(io::Error::other)?
-        .reply()
-        .map_err(io::Error::other)?
-        .children
-    {
-        // A window that closes while being looked at is simply not a popup.
-        let (Ok(attrs), Ok(geo)) = (conn.get_window_attributes(id), conn.get_geometry(id)) else {
-            continue;
-        };
-        let (Ok(attrs), Ok(geo)) = (attrs.reply(), geo.reply()) else {
-            continue;
-        };
-        if !attrs.override_redirect
-            || attrs.map_state != MapState::VIEWABLE
-            || pid_of(id) != Some(pid)
-        {
-            continue;
-        }
-        let b = i32::from(geo.border_width);
-        found.push(Rect {
-            x: i32::from(geo.x),
-            y: i32::from(geo.y),
-            width: i32::from(geo.width) + 2 * b,
-            height: i32::from(geo.height) + 2 * b,
-        });
-    }
-    Ok(found)
+        .ok()?
+        .value32()?
+        .next()
 }
 
 /// Mapped top-level windows, bottom to top, for the element map. A reparenting window manager
@@ -242,12 +198,7 @@ pub fn toplevels(conn: &impl Connection, root: u32) -> io::Result<Vec<Toplevel>>
         }
         up = parent;
     }
-    let pid_atom = conn
-        .intern_atom(false, b"_NET_WM_PID")
-        .map_err(io::Error::other)?
-        .reply()
-        .map_err(io::Error::other)?
-        .atom;
+    let pid_atom = pid_atom(conn)?;
     let rect_of = |id: u32| -> io::Result<Rect> {
         let geo = conn
             .get_geometry(id)
@@ -266,14 +217,7 @@ pub fn toplevels(conn: &impl Connection, root: u32) -> io::Result<Vec<Toplevel>>
             height: geo.height.into(),
         })
     };
-    let pid_of = |id: u32| -> Option<u32> {
-        conn.get_property(false, id, pid_atom, AtomEnum::CARDINAL, 0, 1)
-            .ok()?
-            .reply()
-            .ok()?
-            .value32()?
-            .next()
-    };
+    let pid_of = |id| pid_of(conn, pid_atom, id);
     let mut found = Vec::new();
     for id in conn
         .query_tree(root)
@@ -619,6 +563,35 @@ mod tests {
             };
             assert_eq!(*p, expected, "pixel {x},{y}");
         }
+    }
+
+    #[test]
+    #[ignore = "requires Xvfb on PATH"]
+    fn the_focused_apps_own_menu_is_shown_and_another_apps_popup_is_not() {
+        use x11rb::wrapper::ConnectionExt as _;
+        let desktop = Desktop::start();
+        let win = desktop.window(rect(100, 100, 300, 200), RED, false);
+        let menu = desktop.window(rect(120, 120, 80, 60), GREEN, true);
+        let foreign = desktop.window(rect(250, 120, 80, 60), YELLOW, true);
+        let atom = pid_atom(&desktop.conn).unwrap();
+        for (id, pid) in [(win, 41), (menu, 41), (foreign, 42)] {
+            desktop
+                .conn
+                .change_property32(
+                    xproto::PropMode::REPLACE,
+                    id,
+                    atom,
+                    AtomEnum::CARDINAL,
+                    &[pid],
+                )
+                .unwrap();
+        }
+        desktop.focus(win);
+        let scene = snapshot(&desktop.conn, 1, vec![]).unwrap();
+        assert_eq!(scene.occluders, [rect(250, 120, 80, 60)]);
+        let model = scene.filter(&desktop.frame()).unwrap();
+        assert!(has_colour(&model.bgr, GREEN));
+        assert!(!has_colour(&model.bgr, YELLOW));
     }
 
     #[test]

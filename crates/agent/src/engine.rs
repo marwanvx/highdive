@@ -74,6 +74,13 @@ pub trait Engine: Send {
         Ok(())
     }
 
+    /// Whether a correction can join the running conversation.
+    fn steerable(&self) -> bool {
+        false
+    }
+    /// What the user typed while the last calls ran: their own words, sent after the results.
+    fn steer(&mut self, _text: String) {}
+
     /// Close the last tool calls when no further model turn is needed.
     fn finish_turn(&mut self, _results: Vec<ToolResult>) {}
 

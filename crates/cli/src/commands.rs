@@ -343,6 +343,7 @@ mod tests {
         let snapshot = |n| highdive_core::InputContext {
             stops: Some(n),
             prompt: None,
+            typed: false,
         };
         *voice.turn.lock().unwrap() = Some((start, snapshot(3)));
         assert!(voice.validate(start, Some(snapshot(4))).is_none());

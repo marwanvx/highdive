@@ -3,8 +3,8 @@
 use crate::{
     desktop::Desktop,
     engine::{Chunk, Engine, Input, ToolResult},
-    run::Tools,
-    tools::{Call, Policy, Reject, parse_offered},
+    run::{CORRECTED, Tools},
+    tools::{Call, GROUP, Policy, Reject, parse_offered, step},
 };
 use std::{
     collections::{BTreeMap, HashSet},
@@ -74,17 +74,48 @@ pub(crate) struct Batch {
     acted: bool,
     /// Tool calls the model wrote, a grouped one counted as its steps.
     pub(crate) actions: u32,
+    /// How many of those only looked or waited.
+    pub(crate) looks: u32,
 }
 
-/// How many actions one call asks for.
-fn actions(name: &str, args: &str) -> u32 {
-    if name != crate::tools::GROUP {
-        return 1;
+/// How many actions one call asks for, and how many of them only look or wait.
+fn actions(name: &str, args: &str) -> (u32, u32) {
+    let look = matches!(
+        name,
+        "screenshot" | "zoom" | "elements" | "read_text" | "list_windows" | "find_app"
+    );
+    if name != GROUP {
+        return (1, u32::from(look));
     }
-    serde_json::from_str::<serde_json::Value>(args)
-        .ok()
-        .and_then(|v| v["steps"].as_array().map(|s| s.len() as u32))
-        .unwrap_or(1)
+    let mut args: serde_json::Value = serde_json::from_str(args).unwrap_or_default();
+    crate::tools::tidy(name, &mut args);
+    let Some(steps) = args["steps"].as_array() else {
+        return (1, 0);
+    };
+    let waits = steps.iter().all(|s| s["op"] == "wait");
+    let n = steps.len() as u32;
+    (n, if waits { n } else { 0 })
+}
+
+/// A `do` of keyboard and waiting steps alone holds no position from the old view, so it may
+/// follow the window an earlier `do` of the same reply opened.
+fn keyboard_only(name: &str, args: &str) -> bool {
+    let Ok(Call::Do { steps }) = parse_offered(crate::tools::catalogue(), name, args) else {
+        return false;
+    };
+    steps.iter().all(|s| {
+        step(s).is_ok_and(|(_, calls)| {
+            calls.iter().all(|(_, call)| {
+                matches!(
+                    call,
+                    Call::TypeText { element: None, .. }
+                        | Call::PressKeys { .. }
+                        | Call::WaitForChange { .. }
+                        | Call::Note { .. }
+                )
+            })
+        })
+    })
 }
 
 impl Batch {
@@ -109,7 +140,9 @@ impl Batch {
         name: &str,
         args: &str,
     ) -> ToolResult {
-        self.actions += actions(name, args);
+        let (asked, looks) = actions(name, args);
+        self.actions += asked;
+        self.looks += looks;
         if let Some(by) = &self.failed {
             return ToolResult::failed(
                 id,
@@ -118,7 +151,9 @@ impl Batch {
                 ),
             );
         }
-        if let Some(by) = &self.changed_target {
+        if let Some(by) = &self.changed_target
+            && !(by == GROUP && keyboard_only(name, args))
+        {
             return ToolResult::failed(
                 id,
                 format!(
@@ -126,16 +161,39 @@ impl Batch {
                 ),
             );
         }
+        // Wait out typing; what was typed then rules out this call, `done` included.
+        let supervisor = tools.supervisor();
+        supervisor.hold().await;
+        if supervisor.has_steer() {
+            return ToolResult::failed(id, format!("skipped: {CORRECTED}."));
+        }
         self.calls.extend([name, args]);
+        // Keys that follow need the new window shown first, as between two steps of one call.
+        if self.changed_target.is_some()
+            && let Err(why) = tools.between_steps(true, None, false).await
+        {
+            self.failed = Some(name.to_owned());
+            return ToolResult::failed(id, why);
+        }
         let result = match parse_offered(tools.offered(), name, args) {
-            Ok(Call::Act { steps }) => {
+            Ok(Call::Do { steps }) => {
                 tools.phase(highdive_core::task::Phase::CallValidated);
                 let before = tools.shown_window();
                 let result = tools.group(id, &steps).await;
                 tools.phase(highdive_core::task::Phase::DispatchFinished);
                 self.refresh = true;
                 self.acted = true;
-                self.changed_target = (before != tools.shown_window()).then(|| name.to_owned());
+                // A launch or focus step needs a look even if the window id stayed.
+                let handoff = steps
+                    .iter()
+                    .any(|s| s["op"] == "open" || s["op"] == "focus");
+                // A window that only appeared during a wait is not this reply's doing.
+                let waited = steps.iter().all(|s| s["op"] == "wait");
+                // Once a window changed, later aimed calls stay skipped.
+                self.changed_target = self.changed_target.take().or_else(|| {
+                    (handoff || before != tools.shown_window())
+                        .then(|| if waited { "a wait" } else { name }.to_owned())
+                });
                 result
             }
             Ok(Call::Script { code }) => {

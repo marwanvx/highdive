@@ -57,8 +57,11 @@ pub struct Reply {
     /// All output tokens, thinking included.
     pub output: Option<u64>,
     pub thinking: Option<u64>,
-    /// Tool calls in the reply, an `act` call counted as its steps.
+    /// Tool calls in the reply, a `do` call counted as its steps.
     pub actions: u32,
+    /// How many of them only looked or waited.
+    #[serde(default)]
+    pub looks: u32,
 }
 
 /// The line `highdive timing` shows.
@@ -82,7 +85,8 @@ impl std::fmt::Display for Reply {
     }
 }
 
-/// Fixed diagnostic milestones. No request, tool arguments or model text.
+/// Fixed diagnostic milestones. No request, tool arguments or model text. The daemon adds a cleaned
+/// reason to a failure (`control::cause`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Phase {
@@ -112,7 +116,6 @@ pub enum Phase {
     BrowserReuse,
     BrowserLaunch,
     FocusConfirmed,
-    FocusRecovered,
     CaptureOk,
     FrameUnchanged,
     CaptureFailed,
@@ -122,20 +125,12 @@ pub enum Phase {
     CaptureFocusBlocked,
     FocusChanged,
     FocusUnknown,
-    FreshFrameRequired,
     ActionLimit,
     ApprovalDeclined,
     PolicyDenied,
     UserHandoff,
-    VerificationTimeout,
     VisualChanging,
-    VisualRecovered,
     VisualUnchanged,
-    VisualUnavailable,
-    EditVerified,
-    EditUnverified,
-    EditMismatch,
-    SuccessUnverified,
     AgentReportedFailure,
     UnknownTool,
     InvalidToolArguments,

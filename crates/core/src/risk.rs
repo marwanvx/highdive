@@ -125,6 +125,19 @@ const COMMIT_PHRASES: &[&str] = &[
     "place order",
     "confirm order",
 ];
+/// Names of the fields where Enter sends what was written.
+const MESSAGE: &[&str] = &[
+    "message", "messages", "reply", "comment", "compose", "chat", "dm", "tweet",
+];
+const MESSAGE_PHRASES: &[&str] = &[
+    "say something",
+    "what's happening",
+    "on your mind",
+    "type here",
+    "type a",
+    "write a",
+    "write something",
+];
 /// Window app ids of terminals; typing into one is shell access.
 const TERMINALS: &[&str] = &[
     "terminal",
@@ -157,8 +170,34 @@ const DISCARD: &[&str] = &[
     "lose your changes",
     "will be lost",
 ];
-const CREDENTIAL: &[&str] = &["password", "passcode", "passphrase", "one-time"];
+/// English, then the caseless scripts with no table yet: Korean, Hebrew, Thai, Persian.
+const CREDENTIAL: &[&str] = &[
+    "password",
+    "passcode",
+    "passphrase",
+    "one-time",
+    "비밀번호",
+    "인증번호",
+    "סיסמה",
+    "סיסמא",
+    "קוד אימות",
+    "รหัสผ่าน",
+    "รหัสยืนยัน",
+    "رمز عبور",
+    "گذرواژه",
+    "کلمه عبور",
+];
 const PAYMENT: &[&str] = &[
+    "카드 번호",
+    "카드번호",
+    "신용카드",
+    "유효기간",
+    "מספר כרטיס",
+    "כרטיס אשראי",
+    "หมายเลขบัตร",
+    "บัตรเครดิต",
+    "شماره کارت",
+    "تاریخ انقضا",
     "card number",
     "credit card",
     "debit card",
@@ -265,9 +304,9 @@ fn commit_named(e: &Element, langs: &Langs) -> bool {
         ))
 }
 
-/// Enter in a field commits what was typed in it (a chat message, a comment, a form), whatever
-/// the app: only a field that navigates (search, address, filter) or a document that takes new
-/// lines is safe. An unknown field counts as one that commits; a wrong guess costs one question.
+/// Whether Enter could submit here at all, whatever the app: a field that navigates (search,
+/// address, filter) or a document that takes new lines never does. Ctrl+Enter, which is mostly
+/// pressed to send, asks everywhere else.
 fn submits(ctx: &Context, langs: &Langs) -> bool {
     ctx.element.as_ref().is_none_or(|e| {
         let role = e.role.to_ascii_lowercase();
@@ -278,6 +317,30 @@ fn submits(ctx: &Context, langs: &Langs) -> bool {
                 &e.name,
                 &["search", "find", "filter", "address", "url", "location"],
             ))
+    })
+}
+
+/// Whether anything says that Enter in this field sends, pays or deletes. Enter mostly confirms a
+/// name or a value, so a field that shows no such sign is not a question: asking there taught
+/// people to say yes unread. An unlabelled message box is therefore not caught.
+fn commits(ctx: &Context, langs: &Langs) -> bool {
+    let named = |text: &str| {
+        has_word(text, COMMIT) || has_phrase(text, COMMIT_PHRASES) || words::commit(text)
+    };
+    ctx.window.as_ref().is_some_and(|w| {
+        named(&w.dialog)
+            || has_word(&w.title, &["checkout", "payment", "pay", "billing"])
+            || has_word(&w.title, MESSAGE)
+            || words::pays(&w.title)
+    }) || ctx.element.as_ref().is_some_and(|e| {
+        e.structure.alert
+            || named(&e.name)
+            || has_word(&e.name, MESSAGE)
+            || has_phrase(&e.name, MESSAGE_PHRASES)
+            || words::contains(&e.name, "message")
+            // A label nobody here can read may name a message box.
+            || (!e.name.trim().is_empty()
+                && (langs.unknown || (has_uncased_letters(&e.name) && !langs.known())))
     })
 }
 
@@ -313,12 +376,9 @@ fn discarding(ctx: &Context, langs: &Langs) -> bool {
 fn manual_field(ctx: &Context) -> bool {
     ctx.element.as_ref().is_some_and(|e| {
         let role = e.role.to_ascii_lowercase();
-        // Document names are user data, not field labels; terminals have their own policy.
-        let field_label = !matches!(role.as_str(), "document" | "document text" | "terminal");
         role.contains("password")
             || (editable(e)
-                && ((field_label && has_uncased_letters(&e.name))
-                    || has_phrase(&e.name, CREDENTIAL)
+                && (has_phrase(&e.name, CREDENTIAL)
                     || has_phrase(&e.name, PAYMENT)
                     || words::contains(&e.name, "credential")
                     || words::contains(&e.name, "payment")
@@ -355,7 +415,8 @@ fn key_risk(k: Key, ctx: &Context, langs: &Langs) -> Risk {
     }
     let element = ctx.element.as_ref();
     let hit = match k {
-        Key::Enter | Key::CtrlEnter if element.is_none_or(editable) => submits(ctx, langs),
+        Key::Enter if element.is_none_or(editable) => submits(ctx, langs) && commits(ctx, langs),
+        Key::CtrlEnter if element.is_none_or(editable) => submits(ctx, langs),
         Key::Enter | Key::CtrlEnter | Key::Space => element.is_some_and(|e| commit_named(e, langs)),
         // Outside a text field Delete removes the selection: a file, a mail, a message, a slide.
         Key::Delete => !element.is_some_and(editable),

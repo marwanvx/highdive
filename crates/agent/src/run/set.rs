@@ -20,13 +20,15 @@ fn reads(now: Option<String>) -> String {
         .unwrap_or_default()
 }
 
-fn unknown(now: Option<String>) -> String {
-    let now = now.map_or("its value could not be read".into(), |v| {
-        format!("it now reads {}", quoted(&v))
-    });
-    format!(
-        "sent, but reading back does not show it: {now}. Not retried, as it may have applied; look before doing anything else."
-    )
+/// A value read back wrong is a failure; one that cannot be read is only said.
+fn read_back(now: Option<String>) -> Result<String, String> {
+    match now {
+        Some(v) => Err(format!(
+            "sent, but it now reads {}. Not retried, as it may have applied; look before doing anything else.",
+            quoted(&v)
+        )),
+        None => Ok("sent; its value cannot be read".into()),
+    }
 }
 
 impl<D: Desktop> Tools<D> {
@@ -51,7 +53,7 @@ impl<D: Desktop> Tools<D> {
     pub(super) async fn select(&mut self, reach: &Reach) -> Result<Option<String>, String> {
         match self.operate_value(reach, ElementOp::Select).await? {
             Outcome::Confirmed(_) => Ok(Some("selected (confirmed)".into())),
-            Outcome::Unknown(now) => Err(unknown(now)),
+            Outcome::Unknown(now) => read_back(now).map(Some),
             Outcome::NotSent(_) => Ok(None),
         }
     }
@@ -71,21 +73,17 @@ impl<D: Desktop> Tools<D> {
             };
             match self.operate_value(&reach, ElementOp::Replace(text)).await? {
                 Outcome::Confirmed(now) => {
-                    // Whatever an earlier edit of this field left unconfirmed is gone.
-                    if let Some((target, _)) = &self.pending_edit
-                        && reach.item.handle.as_ref().is_some_and(|h| target.is(h))
-                    {
-                        self.pending_edit = None;
-                    }
-                    self.phase(Phase::EditVerified);
                     return Ok(Replaced::Done(format!(
                         "content replaced (not a save confirmation){}",
                         reads(now)
                     )));
                 }
+                // A text that reads differently is a fact, not a failure: apps reformat input.
                 Outcome::Unknown(now) => {
-                    self.phase(Phase::EditUnverified);
-                    return Err(unknown(now));
+                    return Ok(Replaced::Done(format!(
+                        "content sent (not retried){}",
+                        reads(now)
+                    )));
                 }
                 Outcome::NotSent(_) => {}
             }
@@ -113,10 +111,7 @@ impl<D: Desktop> Tools<D> {
         }
         // The selection is only worth something if the keys go to the same element.
         if !sensitive
-            && let Some(target) = self
-                .field_value(FieldQuery::Before)
-                .await
-                .and_then(|sample| sample.target)
+            && let Some(target) = self.field_target().await
             && !reach.item.handle.as_ref().is_some_and(|h| target.is(h))
         {
             return Err("nothing typed: the focus is not on that element".into());
@@ -151,7 +146,7 @@ impl<D: Desktop> Tools<D> {
         };
         match self.operate_value(&reach, op).await? {
             Outcome::Confirmed(now) => Ok(format!("set{}", reads(now))),
-            Outcome::Unknown(now) => Err(unknown(now)),
+            Outcome::Unknown(now) => read_back(now),
             Outcome::NotSent(why) => Err(format!("not set: {why}. Use the keyboard or pointer.")),
         }
     }

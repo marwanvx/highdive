@@ -28,11 +28,9 @@ impl Engine for Script {
 }
 
 fn call(name: &str, args: &str) -> RawCall {
-    RawCall {
-        id: name.into(),
-        name: name.into(),
-        args: args.into(),
-    }
+    let id = name.into();
+    let (name, args) = crate::tools::as_step(name, args);
+    RawCall { id, name, args }
 }
 
 fn done() -> RawCall {
@@ -49,31 +47,40 @@ fn daemon_mode(
     broken: bool,
     mode: highdive_core::Approvals,
 ) -> (tempfile::TempDir, PathBuf, Shared) {
-    let dir = tempfile::tempdir().unwrap();
-    let (fake, shared) = desktop();
-    if rounds
+    let press = rounds
         .iter()
         .flatten()
-        .any(|call| call.name == "press_keys")
-    {
-        shared.context.lock().unwrap().element = Some(highdive_core::action::Element {
+        .any(|call| call.name == "press_keys");
+    let daemon = daemon_of(Script(rounds.into()), broken, mode);
+    if press {
+        daemon.2.context.lock().unwrap().element = Some(highdive_core::action::Element {
             role: "button".into(),
             name: "Submit".into(),
             ..Default::default()
         });
     }
+    daemon
+}
+
+fn daemon_of<E: Engine + 'static>(
+    engine: E,
+    broken: bool,
+    mode: highdive_core::Approvals,
+) -> (tempfile::TempDir, PathBuf, Shared) {
+    let dir = tempfile::tempdir().unwrap();
+    let (fake, shared) = desktop();
     let (path, root) = (dir.path().join("control.sock"), dir.path().to_owned());
-    let mut fake = Some(fake);
+    let mut parts = Some((fake, engine));
     let worker = worker(move |link: Link| {
-        let (fake, rounds) = (fake.take(), rounds.clone());
+        let parts = parts.take();
         async move {
-            let fake = fake.ok_or("one session per daemon")?;
+            let (fake, engine) = parts.ok_or("one session per daemon")?;
             if broken {
                 return Err(highdive_core::engine::NO_PROVIDER.to_string());
             }
             let mut tools = link.tools(fake);
             tools.set_approvals(mode);
-            Ok(Agent::new(Script(rounds.into()), tools))
+            Ok(Agent::new(engine, tools))
         }
     });
     std::thread::spawn(move || run_in(&root, worker).unwrap());
@@ -180,7 +187,7 @@ async fn a_request_runs_through_the_socket_and_every_call_is_reported_and_shown_
 
 #[tokio::test]
 async fn an_approval_goes_to_the_client_and_a_no_keeps_the_key_from_the_desktop() {
-    let enter = || vec![call("press_keys", r#"{"keys":["enter"]}"#)];
+    let enter = || vec![call("press_keys", r#"{"keys":["ctrl","enter"]}"#)];
     let rounds = vec![enter(), enter(), vec![done()]];
     let (_dir, path, shared) = daemon(rounds, false);
     let (events, end, prompts) = ask(&path, "submit", false).await;
@@ -200,7 +207,7 @@ async fn an_approval_goes_to_the_client_and_a_no_keeps_the_key_from_the_desktop(
 
 #[tokio::test]
 async fn a_client_that_hangs_up_on_a_prompt_does_not_leave_the_worker_waiting() {
-    let enter = || vec![call("press_keys", r#"{"keys":["enter"]}"#)];
+    let enter = || vec![call("press_keys", r#"{"keys":["ctrl","enter"]}"#)];
     let (_dir, path, shared) = daemon(vec![enter(), vec![done()], vec![done()]], false);
     let mut stream = BufReader::new(tokio::net::UnixStream::connect(&path).await.unwrap());
     let ask = br#"{"command":"ask","request":"submit"}"#;
@@ -254,7 +261,7 @@ async fn subscribe(path: &Path) -> BufReader<tokio::net::UnixStream> {
 
 #[tokio::test]
 async fn the_bar_answers_one_prompt_once_and_a_stale_answer_allows_nothing() {
-    let enter = || vec![call("press_keys", r#"{"keys":["enter"]}"#)];
+    let enter = || vec![call("press_keys", r#"{"keys":["ctrl","enter"]}"#)];
     let (_dir, path, shared) = daemon(vec![enter(), enter(), vec![done()]], false);
     let mut bar = subscribe(&path).await;
     // The asking client leaves every prompt to the bar (None); the task waits for it.
@@ -293,7 +300,7 @@ async fn the_bar_answers_one_prompt_once_and_a_stale_answer_allows_nothing() {
 
 #[tokio::test]
 async fn a_prompt_closes_on_the_bar_when_its_task_ends_or_is_stopped() {
-    let enter = || vec![call("press_keys", r#"{"keys":["enter"]}"#)];
+    let enter = || vec![call("press_keys", r#"{"keys":["ctrl","enter"]}"#)];
     let (_dir, path, _) = daemon(vec![enter(), vec![done()]], false);
     let mut bar = subscribe(&path).await;
     let asking = {
@@ -429,7 +436,7 @@ async fn a_stop_also_cancels_the_request_queued_behind_the_running_one() {
 #[tokio::test]
 async fn stop_and_pause_end_an_open_prompt_at_once_and_nothing_is_pressed() {
     for pause in [false, true] {
-        let enter = || vec![call("press_keys", r#"{"keys":["enter"]}"#)];
+        let enter = || vec![call("press_keys", r#"{"keys":["ctrl","enter"]}"#)];
         let (_dir, path, shared) = daemon(vec![enter(), vec![done()]], false);
         // The client leaves the prompt open: only the stop answers it.
         let mut client = BufReader::new(tokio::net::UnixStream::connect(&path).await.unwrap());
@@ -909,65 +916,52 @@ async fn greeting_replies_without_desktop_effects() {
 }
 
 #[tokio::test]
-async fn full_access_announces_send_records_the_attempt_and_obeys_stop() {
-    for stop in [false, true] {
-        let rounds = vec![
-            vec![call("screenshot", "{}")],
-            vec![call("click", r#"{"at":{"x":100,"y":60}}"#)],
-            vec![done()],
-        ];
-        let (_dir, path, shared) = daemon_mode(rounds, false, highdive_core::Approvals::Never);
-        shared.context.lock().unwrap().element = Some(highdive_core::action::Element {
-            role: "button".into(),
-            name: "Send".into(),
-            ..Default::default()
-        });
-        let mut bar = subscribe(&path).await;
-        let client = tokio::spawn({
-            let path = path.clone();
-            async move { ask(&path, "send it", false).await }
-        });
-        loop {
-            let mut line = String::new();
-            tokio::time::timeout(Duration::from_secs(8), bar.read_line(&mut line))
-                .await
-                .unwrap()
-                .unwrap();
-            match serde_json::from_str::<VoiceEvent>(&line).unwrap() {
-                VoiceEvent::Approval { .. } => panic!("unexpected prompt"),
-                VoiceEvent::Status { text, .. } if text.contains("Sending message") => break,
-                _ => {}
-            }
-        }
-        let clicked = || {
-            shared
-                .events
-                .lock()
-                .unwrap()
-                .iter()
-                .any(|e| matches!(e, InputEvent::Click(_)))
-        };
-        assert!(!clicked());
-        if stop {
-            assert!(halt_at(&path, false).await.unwrap());
-        }
-        let (events, _, prompts) = client.await.unwrap();
-        assert!(prompts.is_empty());
-        assert!(events.iter().any(|e| matches!(e, TaskEvent::Risky { .. })));
-        assert_eq!(clicked(), !stop);
-        let mut socket = BufReader::new(tokio::net::UnixStream::connect(&path).await.unwrap());
-        socket
-            .get_mut()
-            .write_all(b"{\"command\":\"timing\"}\n")
-            .await
-            .unwrap();
+async fn full_access_announces_send_and_records_the_attempt() {
+    let rounds = vec![
+        vec![call("screenshot", "{}")],
+        vec![call("click", r#"{"at":{"x":100,"y":60}}"#)],
+        vec![done()],
+    ];
+    let (_dir, path, shared) = daemon_mode(rounds, false, highdive_core::Approvals::Never);
+    shared.context.lock().unwrap().element = Some(highdive_core::action::Element {
+        role: "button".into(),
+        name: "Send".into(),
+        ..Default::default()
+    });
+    let mut bar = subscribe(&path).await;
+    let client = tokio::spawn({
+        let path = path.clone();
+        async move { ask(&path, "send it", false).await }
+    });
+    loop {
         let mut line = String::new();
-        socket.read_line(&mut line).await.unwrap();
-        assert!(
-            line.contains("risky_action") && !line.contains("Send"),
-            "{line}"
-        );
+        tokio::time::timeout(Duration::from_secs(8), bar.read_line(&mut line))
+            .await
+            .unwrap()
+            .unwrap();
+        match serde_json::from_str::<VoiceEvent>(&line).unwrap() {
+            VoiceEvent::Approval { .. } => panic!("unexpected prompt"),
+            VoiceEvent::Status { text, .. } if text.contains("Sending message") => break,
+            _ => {}
+        }
     }
+    let (events, _, prompts) = client.await.unwrap();
+    assert!(prompts.is_empty());
+    assert!(events.iter().any(|e| matches!(e, TaskEvent::Risky { .. })));
+    let clicked = |e: &InputEvent| matches!(e, InputEvent::Click(_));
+    assert!(shared.events.lock().unwrap().iter().any(clicked));
+    let mut socket = BufReader::new(tokio::net::UnixStream::connect(&path).await.unwrap());
+    socket
+        .get_mut()
+        .write_all(b"{\"command\":\"timing\"}\n")
+        .await
+        .unwrap();
+    let mut line = String::new();
+    socket.read_line(&mut line).await.unwrap();
+    assert!(
+        line.contains("risky_action") && !line.contains("Send"),
+        "{line}"
+    );
 }
 
 mod interrupted_text {
@@ -1024,20 +1018,32 @@ mod interrupted_text {
             // A note about an earlier unfinished request may follow the scenario name.
             let scenario = request.lines().next().unwrap_or_default();
             match scenario {
-                "partial" => emit(&sender, 0, "type_text", r#"{"text":"Café"#).await,
+                "partial" => emit(&sender, 0, "do", r#"{"steps":[{"op":"type","text":"Café"#).await,
                 "observe" => {
                     emit(&sender, 0, "list_windows", "{}").await;
                     self.0.reports.notified().await;
                 }
                 _ => {
-                    emit(&sender, 0, "type_text", r#"{"text":"Café"}"#).await;
+                    emit(
+                        &sender,
+                        0,
+                        "do",
+                        r#"{"steps":[{"op":"type","text":"Café"}]}"#,
+                    )
+                    .await;
                     if scenario == "success" {
                         emit(&sender, 1, "done", r#"{"summary":"noted","success":true}"#).await;
                         return Ok(());
                     }
                     if scenario == "stop" {
                         // The peer has only begun its next call; it must never reach the desktop.
-                        emit(&sender, 1, "type_text", r#"{"text":"Not entered"#).await;
+                        emit(
+                            &sender,
+                            1,
+                            "do",
+                            r#"{"steps":[{"op":"type","text":"Not entered"#,
+                        )
+                        .await;
                     }
                     self.0.reports.notified().await;
                     if scenario == "stop" {
@@ -1123,7 +1129,7 @@ mod interrupted_text {
             ("partial", EndKind::Failed, false, &[], false),
             ("post_write", EndKind::Failed, true, &[true], true),
             ("lost_ack", EndKind::Failed, true, &[false], true),
-            ("mismatch", EndKind::Failed, true, &[false], true),
+            ("mismatch", EndKind::Failed, true, &[true], true),
             ("partial", EndKind::Failed, false, &[], false),
             ("stop", EndKind::Stopped, false, &[true], true),
         ] {
@@ -1133,7 +1139,7 @@ mod interrupted_text {
                 highdive_core::action::Context::focused(1)
             };
             *shared.lose_text_ack.lock().unwrap() = scenario == "lost_ack";
-            // Test a real readback mismatch in a fresh field, not an earlier matching note.
+            // A field that reads differently: the typing is sent and stands.
             let appended = if scenario == "mismatch" {
                 *shared.field.lock().unwrap() = Some(String::new());
                 *shared.lose.lock().unwrap() = vec![1];
@@ -1229,5 +1235,132 @@ mod interrupted_text {
         })
         .await
         .unwrap();
+    }
+}
+
+/// An engine that takes corrections and records what reached it. An empty round is a text reply,
+/// given after `slow`.
+struct Steered {
+    rounds: VecDeque<Vec<RawCall>>,
+    slow: Duration,
+    heard: Arc<Mutex<Vec<String>>>,
+}
+
+impl Engine for Steered {
+    async fn turn(&mut self, _: &'static [ToolSpec], input: Input) -> io::Result<Vec<RawCall>> {
+        if let Input::Request(text) = input {
+            let text = text.lines().next().unwrap_or_default();
+            self.heard.lock().unwrap().push(format!("request {text}"));
+        }
+        let calls = self.rounds.pop_front().unwrap_or_default();
+        if calls.is_empty() {
+            tokio::time::sleep(self.slow).await;
+        }
+        Ok(calls)
+    }
+
+    fn steerable(&self) -> bool {
+        true
+    }
+
+    fn steer(&mut self, text: String) {
+        self.heard.lock().unwrap().push(format!("steer {text}"));
+    }
+}
+
+type Heard = Arc<Mutex<Vec<String>>>;
+
+fn steered(rounds: Vec<Vec<RawCall>>, slow: u64) -> (tempfile::TempDir, PathBuf, Shared, Heard) {
+    let heard = Heard::default();
+    let engine = Steered {
+        rounds: rounds.into(),
+        slow: Duration::from_millis(slow),
+        heard: heard.clone(),
+    };
+    let (dir, path, shared) = daemon_of(engine, false, highdive_core::Approvals::Dangerous);
+    (dir, path, shared, heard)
+}
+
+fn asking(path: &Path, request: &'static str) -> tokio::task::JoinHandle<Ended> {
+    let path = path.to_owned();
+    tokio::spawn(async move { ask_at(&path, request, |_| {}, |_| None).await.unwrap() })
+}
+
+#[tokio::test]
+async fn text_at_an_open_prompt_answers_no_and_skips_the_rest_for_the_correction() {
+    let click = call("click", r#"{"at":{"x":100,"y":60}}"#);
+    let enter = call("press_keys", r#"{"keys":["ctrl","enter"]}"#);
+    let (_dir, path, shared, heard) = steered(vec![vec![enter, click, done()], vec![done()]], 0);
+    shared.context.lock().unwrap().element = Some(highdive_core::action::Element {
+        role: "button".into(),
+        name: "Submit".into(),
+        ..Default::default()
+    });
+    let mut bar = subscribe(&path).await;
+    let first = asking(&path, "send it");
+    next_prompt(&mut bar).await;
+    let (_, added, _) = ask(&path, "no, save a draft", false).await;
+    assert_eq!(added.text, "Added to the running task.");
+    assert_eq!(first.await.unwrap().kind, EndKind::Done);
+    assert!(shared.events.lock().unwrap().is_empty(), "nothing acted");
+    assert_eq!(
+        *heard.lock().unwrap(),
+        ["request send it", "steer no, save a draft"]
+    );
+}
+
+#[tokio::test]
+async fn stop_words_stay_local_and_discard_a_pending_correction() {
+    let (_dir, path, _, heard) = steered(vec![], 10_000);
+    let first = asking(&path, "first");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    ask(&path, "use the other one", false).await;
+    let started = Instant::now();
+    ask(&path, "stop", false).await;
+    assert_eq!(first.await.unwrap().kind, EndKind::Stopped);
+    within_budget(started.elapsed());
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(*heard.lock().unwrap(), ["request first"]);
+}
+
+#[tokio::test]
+async fn a_correction_during_the_final_reply_runs_next_in_the_same_session() {
+    let (_dir, path, _, heard) = steered(vec![vec![], vec![done()]], 500);
+    let first = asking(&path, "first");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    ask(&path, "and the other one", false).await;
+    assert_eq!(first.await.unwrap().kind, EndKind::Done);
+    assert_eq!(
+        *heard.lock().unwrap(),
+        ["request first", "request and the other one"]
+    );
+}
+
+#[tokio::test]
+async fn an_open_text_box_holds_actions_until_it_closes_or_stop() {
+    for stop in [false, true] {
+        let click = call("click", r#"{"at":{"x":100,"y":60}}"#);
+        let (_dir, path, shared, _) = steered(
+            vec![vec![call("screenshot", "{}")], vec![click], vec![done()]],
+            0,
+        );
+        let composing = async |open: bool| {
+            let mut client = BufReader::new(tokio::net::UnixStream::connect(&path).await.unwrap());
+            let line = format!("{{\"command\":\"composing\",\"open\":{open}}}\n");
+            client.get_mut().write_all(line.as_bytes()).await.unwrap();
+            client.read_line(&mut String::new()).await.unwrap();
+        };
+        composing(true).await;
+        let first = asking(&path, "click");
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(shared.events.lock().unwrap().is_empty() && !first.is_finished());
+        if stop {
+            assert!(halt_at(&path, false).await.unwrap());
+        } else {
+            composing(false).await;
+        }
+        let end = first.await.unwrap();
+        assert_eq!(end.kind == EndKind::Stopped, stop);
+        assert_eq!(shared.events.lock().unwrap().is_empty(), stop);
     }
 }

@@ -254,7 +254,17 @@ Window {
     BarInput {
         visible: bar.typing
         property double startedPrompt: 0
-        onVisibleChanged: if (visible) startedPrompt = bar.approvalId
+        property bool sent: false
+        onVisibleChanged: {
+            if (visible) {
+                startedPrompt = bar.approvalId
+                sent = false
+                daemon.composing(true)
+            } else if (!sent) {
+                // Sent text ends the hold in the daemon instead, once it has arrived.
+                daemon.composing(false)
+            }
+        }
         textColor: pill.textColor
         background: pill.surfaceColor
         accent: pill.accent
@@ -267,6 +277,7 @@ Window {
         x: bar.x
         y: bar.y + bar.height + Math.round(8 * bar.textScale)
         onSubmitted: function(text) {
+            sent = true
             bar.typing = false
             daemon.submit(text, startedPrompt)
         }
@@ -343,6 +354,11 @@ Window {
                 return
             }
             if (state === "question" && text.indexOf("Allow? ") === 0) return
+            // An accepted correction: the task goes on, so only the subtitle changes.
+            if (state === "steer") {
+                bar.transcript = text
+                return
+            }
             bar.inFlight = ["working", "checking", "recovering", "model", "capturing"].includes(state)
             if (!bar.inFlight && state !== "paused") {
                 bar.milestones = []

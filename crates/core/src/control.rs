@@ -36,6 +36,34 @@ struct Trace {
     #[serde(default)]
     dropped: usize,
     marks: VecDeque<(u64, u32, String)>,
+    /// The running call's errors can quote what it read, so they are not logged.
+    #[serde(skip)]
+    reads: bool,
+}
+
+/// Why something failed, without content: our own or the provider's words, minus quoted text (labels,
+/// titles, typed text), paths, addresses, anything not ASCII and all lines but the first.
+fn cause(text: &str) -> String {
+    let (mut out, mut quoted) = (String::new(), false);
+    let mut chars = text.lines().next().unwrap_or_default().chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => drop(chars.next()),
+            '"' => {
+                quoted = !quoted;
+                out.push(' ');
+            }
+            _ if !quoted => out.push(c),
+            _ => {}
+        }
+    }
+    let words: Vec<_> = out
+        .split_whitespace()
+        .filter(|w| w.is_ascii() && !w.contains(['/', '@', '=']))
+        .collect();
+    let mut words = words.join(" ");
+    words.truncate(120);
+    words
 }
 
 impl Trace {
@@ -89,7 +117,6 @@ impl Trace {
                 Phase::BrowserReuse => "browser_reuse",
                 Phase::BrowserLaunch => "browser_launch",
                 Phase::FocusConfirmed => "focus_confirmed",
-                Phase::FocusRecovered => "focus_recovered",
                 Phase::FrameUnchanged => "frame_unchanged",
                 Phase::CaptureOk => "capture_ok",
                 Phase::CaptureFailed => "capture_failed",
@@ -99,20 +126,12 @@ impl Trace {
                 Phase::CaptureFocusBlocked => "capture_focus_blocked",
                 Phase::FocusChanged => "focus_changed",
                 Phase::FocusUnknown => "focus_unknown",
-                Phase::FreshFrameRequired => "fresh_frame_required",
                 Phase::ActionLimit => "action_limit",
                 Phase::ApprovalDeclined => "approval_declined",
                 Phase::PolicyDenied => "policy_denied",
                 Phase::UserHandoff => "user_handoff",
-                Phase::VerificationTimeout => "verification_timeout",
                 Phase::VisualChanging => "visual_changing",
-                Phase::VisualRecovered => "visual_recovered",
                 Phase::VisualUnchanged => "visual_unchanged",
-                Phase::VisualUnavailable => "visual_unavailable",
-                Phase::EditVerified => "edit_verified",
-                Phase::EditUnverified => "edit_unverified",
-                Phase::EditMismatch => "edit_mismatch",
-                Phase::SuccessUnverified => "success_unverified",
                 Phase::AgentReportedFailure => "agent_reported_failure",
                 Phase::UnknownTool => "unknown_tool",
                 Phase::InvalidToolArguments => "invalid_tool_arguments",
@@ -172,13 +191,19 @@ impl Trace {
                     "ask_user",
                     "done",
                 ];
-                SAFE.iter()
+                let name = SAFE
+                    .iter()
                     .copied()
                     .find(|&name| Some(name) == text.split_whitespace().next())
-                    .unwrap_or("tool")
+                    .unwrap_or("tool");
+                self.reads = matches!(name, "script" | "read_text" | "clipboard_read" | "tool");
+                name
             }
             TaskEvent::Result { ok: true, .. } => "tool_ok",
-            TaskEvent::Result { .. } => "tool_error",
+            TaskEvent::Result { .. } if self.reads => "tool_error",
+            TaskEvent::Result { text, .. } => {
+                return self.mark(format!("tool_error {}", cause(text)), elapsed);
+            }
             TaskEvent::Risky { .. } => "risk_notice",
             TaskEvent::Approve { .. } => "approval",
             TaskEvent::Annotate { .. } => return,
@@ -188,7 +213,9 @@ impl Trace {
                 crate::task::EndKind::Paused => "paused",
                 crate::task::EndKind::Asked => "question",
                 crate::task::EndKind::Refused => "refused",
-                crate::task::EndKind::Failed => "runtime_failed",
+                crate::task::EndKind::Failed => {
+                    return self.mark(format!("runtime_failed {}", cause(&e.text)), elapsed);
+                }
                 crate::task::EndKind::Said if !e.succeeded() => "empty_reply",
                 _ if e.succeeded() => "complete",
                 _ => "failed",
@@ -230,6 +257,10 @@ enum Request {
     /// again and the stop hotkey all send this. It touches the supervisor and nothing else.
     Stop {},
     Pause {},
+    /// The bar's text box opened or closed.
+    Composing {
+        open: bool,
+    },
     /// Text the user typed in the bar. It is routed as a spoken utterance is: stop, cancel and pause
     /// halt, yes and no answer the prompt that is open, anything else is a request for the agent
     /// (and streams `TaskEvent` lines like `Ask`).
@@ -365,10 +396,27 @@ async fn handle(
             Ok(Request::Stop {}) => events.halt(false),
             Ok(Request::Pause {}) => events.halt(true),
             Ok(Request::Ask { request }) => {
-                events
-                    .task(&mut reader, &mut writer, request, None, &jobs, &history)
-                    .await?;
-                continue;
+                // While a task runs, stop words and corrections are taken as from the bar.
+                let routed = (events.running.load(Ordering::SeqCst) > 0).then(|| {
+                    let context = InputContext {
+                        typed: true,
+                        ..events.context()
+                    };
+                    events.route(&request, context)
+                });
+                match routed {
+                    Some(Routed::Reply(reply)) => as_end(reply),
+                    _ => {
+                        events
+                            .task(&mut reader, &mut writer, request, None, &jobs, &history)
+                            .await?;
+                        continue;
+                    }
+                }
+            }
+            Ok(Request::Composing { open }) => {
+                events.supervisor.compose(open);
+                COMPOSED
             }
             Ok(Request::Say { text, context }) => match events.route(&text, context) {
                 Routed::Reply(reply) => reply,
@@ -423,6 +471,26 @@ const NOT_OPENED: &str = "{\"opened\":false}\n";
 const ACTING: &str = "{\"acting\":true}\n";
 
 const IDLE: &str = "{\"acting\":false}\n";
+
+const COMPOSED: &str = "{\"composing\":true}\n";
+
+const ADDED: &str = "{\"event\":\"end\",\"kind\":\"said\",\"text\":\"Added to the running task.\",\"success\":true}\n";
+
+/// A routed reply as the end an `ask` client waits for.
+fn as_end(reply: &'static str) -> &'static str {
+    match reply {
+        ADDED => ADDED,
+        ACTING | IDLE => {
+            "{\"event\":\"end\",\"kind\":\"stopped\",\"text\":\"Stop or pause sent.\",\"success\":false}\n"
+        }
+        ANSWERED => {
+            "{\"event\":\"end\",\"kind\":\"said\",\"text\":\"Answered.\",\"success\":true}\n"
+        }
+        _ => {
+            "{\"event\":\"end\",\"kind\":\"failed\",\"text\":\"Nothing was done.\",\"success\":false}\n"
+        }
+    }
+}
 
 async fn exchange(path: &Path, request: Request) -> io::Result<Vec<u8>> {
     let mut stream = UnixStream::connect(path).await?;
@@ -603,11 +671,14 @@ enum Routed {
 pub struct InputContext {
     pub prompt: Option<u64>,
     pub stops: Option<u64>,
+    /// Typed rather than spoken: it may correct the running task instead of queuing behind it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub typed: bool,
 }
 
 impl InputContext {
     fn is_empty(&self) -> bool {
-        self.stops.is_none() && self.prompt.is_none()
+        self.stops.is_none() && self.prompt.is_none() && !self.typed
     }
 }
 
@@ -620,6 +691,7 @@ impl VoiceBus {
         InputContext {
             stops: Some(self.supervisor.stops()),
             prompt: self.prompt.lock().unwrap().as_ref().map(|(id, _)| *id),
+            typed: false,
         }
     }
 
@@ -628,6 +700,10 @@ impl VoiceBus {
     fn route(&self, text: &str, context: InputContext) -> Routed {
         if context.stops.is_some_and(|n| n != self.supervisor.stops()) {
             return Routed::Reply(STALE);
+        }
+        // What was being typed has arrived, so actions need not wait for it any more.
+        if context.typed {
+            self.supervisor.compose(false);
         }
         let phrases = crate::phrases();
         if let Some(r) = phrases.reflex(text).filter(|r| r.is_halt()) {
@@ -644,6 +720,18 @@ impl VoiceBus {
         }
         if text.trim().is_empty() {
             return Routed::Reply("{\"error\":\"nothing to say\"}\n");
+        }
+        if context.typed && self.supervisor.steer(text) {
+            // The action waiting for approval was chosen before the correction.
+            let open = self.prompt.lock().unwrap().as_ref().map(|(id, _)| *id);
+            if let Some(id) = open {
+                self.answer(id, false);
+            }
+            let _ = self.tx.send(VoiceEvent::Status {
+                state: "steer".into(),
+                text: clip(text),
+            });
+            return Routed::Reply(ADDED);
         }
         Routed::Request
     }
@@ -765,7 +853,11 @@ impl VoiceBus {
             return writer.write_all(&line).await;
         }
         let started = std::time::Instant::now();
-        history.lock().unwrap().1.start();
+        {
+            let trace = &mut history.lock().unwrap().1;
+            trace.start();
+            trace.mark(crate::config::engine_label(), Duration::ZERO);
+        }
         let speech = self.speech.as_ref().map(|s| {
             s.interrupt();
             (s, s.generation.load(Ordering::SeqCst), stops)
@@ -1115,6 +1207,11 @@ pub async fn halt_at(path: &Path, pause: bool) -> io::Result<bool> {
     Ok(reply == ACTING.as_bytes())
 }
 
+/// The bar's text box opened or closed: actions wait while it is open.
+pub fn composing(open: bool) -> io::Result<()> {
+    query(Request::Composing { open }).map(drop)
+}
+
 /// Ask the bar to open a window; false when no bar is running to open it.
 pub fn open(page: Page) -> io::Result<bool> {
     Ok(query(Request::Open { page })? == OPENED.as_bytes())
@@ -1402,6 +1499,7 @@ mod tests {
             output: most,
             thinking: most,
             actions: u32::MAX,
+            looks: u32::MAX,
         };
         let trace = Trace {
             task: u64::MAX,
@@ -1409,6 +1507,7 @@ mod tests {
             dropped: usize::MAX,
             marks: std::iter::repeat_n((u64::MAX, u32::MAX, longest.to_string()), TRACE_LIMIT)
                 .collect(),
+            reads: false,
         };
         assert!(serde_json::to_vec(&trace).unwrap().len() + 1 < TIMING_BYTES as usize);
     }
@@ -1440,7 +1539,7 @@ mod tests {
         trace.event(
             &TaskEvent::End(Ended {
                 kind: crate::task::EndKind::Failed,
-                text: "private".into(),
+                text: "the provider answered 402: \"private\" /home/private خاص\nprivate".into(),
                 success: false,
             }),
             Duration::ZERO,
@@ -1464,7 +1563,33 @@ mod tests {
         assert_eq!(marks[0][2], "start");
         assert_eq!(marks[1][2], "find_app");
         assert_eq!(marks[2][2], "app_no_exact_match");
-        assert_eq!(marks[301][2], "runtime_failed");
+        assert_eq!(marks[301][2], "runtime_failed the provider answered 402:");
+    }
+
+    #[test]
+    fn a_tool_error_says_why_but_never_what_a_reading_tool_read() {
+        let mut trace = Trace::default();
+        for call in ["click x", "read_text x"] {
+            trace.event(&TaskEvent::Call { text: call.into() }, Duration::ZERO);
+            trace.event(
+                &TaskEvent::Result {
+                    ok: false,
+                    text: r#"button "Pay \"Bob\" now" is gone"#.into(),
+                },
+                Duration::ZERO,
+            );
+        }
+        let labels: Vec<_> = trace.marks.iter().map(|m| m.2.as_str()).collect();
+        assert_eq!(
+            labels,
+            [
+                "click",
+                "tool_error button is gone",
+                "read_text",
+                "tool_error"
+            ]
+        );
+        assert!(cause(&"x ".repeat(500)).len() <= 120);
     }
 
     #[test]

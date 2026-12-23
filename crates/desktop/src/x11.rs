@@ -214,17 +214,6 @@ impl X11 {
         Ok(scene)
     }
 
-    /// The focused application's own menus, clipped to `focused` like the scene's occluders.
-    pub fn popups(
-        &self,
-        focused: crate::capture::filter::Rect,
-    ) -> io::Result<Vec<crate::capture::filter::Rect>> {
-        use crate::capture::filter::x11::{clip_masks, popups};
-        let mut found = popups(self.conn.as_ref(), self.root)?;
-        clip_masks(focused, &mut found);
-        Ok(found)
-    }
-
     /// Mapped windows, bottom to top, for the element map.
     pub fn toplevels(&self) -> io::Result<Vec<crate::elements::Toplevel>> {
         crate::capture::filter::x11::toplevels(self.conn.as_ref(), self.root)

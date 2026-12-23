@@ -1,6 +1,7 @@
 //! OpenAI-compatible chat completions at a base URL (Ollama, vLLM, OpenRouter, OpenCode Go, NVIDIA NIM, ...).
 use super::{Key, Msg, Request, Round, Wire, event_json, failure, invalid, request_text};
 use crate::{engine::Chunk, spend::Tokens, tools::ToolSpec};
+use highdive_core::Speed;
 use highdive_core::task::Reply;
 use serde_json::{Value, json};
 use std::{collections::HashMap, io};
@@ -60,6 +61,12 @@ impl Chat {
     }
 }
 
+impl Chat {
+    fn deepseek(&self) -> bool {
+        self.url.starts_with("https://api.deepseek.com/")
+    }
+}
+
 impl Wire for Chat {
     fn matches_key(&self, key: Option<&Key>) -> bool {
         match (self.key.as_ref(), key) {
@@ -73,7 +80,7 @@ impl Wire for Chat {
         self.calls.clear();
     }
 
-    fn request(&self, tools: &[ToolSpec], history: &[Msg]) -> Request {
+    fn request(&self, tools: &[ToolSpec], history: &[Msg], speed: Speed) -> Request {
         let mut messages = vec![json!({"role": "system", "content": self.instructions})];
         for msg in history {
             match msg {
@@ -95,6 +102,10 @@ impl Wire for Chat {
                             .iter()
                             .map(|c| json!({"id": c.id, "type": "function", "function": {"name": c.name, "arguments": c.args}}))
                             .collect();
+                    }
+                    // DeepSeek refuses a tool conversation in which a turn lacks its reasoning.
+                    if self.deepseek() {
+                        message["reasoning_content"] = json!("");
                     }
                     if let (Some(message), Some(kept)) = (
                         message.as_object_mut(),
@@ -143,8 +154,16 @@ impl Wire for Chat {
                 "stream_options": {"include_usage": true},
             }),
         };
-        if self.direct {
-            request.body["chat_template_kwargs"] = json!({"enable_thinking":false});
+        // Other endpoints may refuse a field they do not know, so only these two get one.
+        if speed == Speed::Faster {
+            if self.direct {
+                request.body["chat_template_kwargs"] = json!({"enable_thinking":false});
+            }
+            if self.deepseek() {
+                // api-docs.deepseek.com/guides/thinking_mode
+                // Low, not off: without any thinking it repeats a failing step until the time runs out.
+                request.body["reasoning_effort"] = json!("low");
+            }
         }
         request
     }
