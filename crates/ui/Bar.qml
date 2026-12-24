@@ -2,8 +2,9 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import Highdive
 
-// The bar: one pill at the top centre of the work area, a little below the desktop's own panel and above
-// every window, that never takes focus. This file owns the state; Pill.qml draws it.
+// The bar: one small body at the top centre of the work area, a little below the desktop's own panel and above
+// every window, that never takes focus. This file owns the state; Pill.qml draws it, Reply.qml shows what
+// Highdive says and Overlay.qml what it draws on the screen.
 Window {
     id: bar
     title: "Highdive"
@@ -14,6 +15,8 @@ Window {
     // The gear opens this window directly. CLI requests arrive via its subscription.
     SettingsPage {
         id: preferencesWindow
+        reduced: !bar.animations
+        textScale: bar.textScale
         transientParent: null
     }
 
@@ -40,10 +43,31 @@ Window {
     // Some sessions report no work area: then assume the usual GNOME panel rather than sit on it.
     readonly property real panelGuess: Math.round(34 * textScale)
     readonly property real gap: Math.round(9 * textScale)
-    x: work.x + Math.round((work.width - width) / 2)
+    x: work.x + Math.round((work.width - pill.width) / 2)
     y: work.y + (work.y > full.y ? 0 : panelGuess) + gap
-    width: pill.width
-    height: pill.height
+    // Until its first frame is drawn a window is a black box: one pixel is not seen.
+    property bool drawn: false
+    onFrameSwapped: if (!drawn) { settle(); drawn = true }
+    // GNOME cuts the part in use to the size it knows the window by, and keeps it so: said before it has heard of a
+    // new size, no click ever arrives. When it hears, nobody tells, so it is said again for a second.
+    onWidthChanged: again.start()
+    onHeightChanged: again.start()
+    Timer {
+        id: again
+        property int left: 0
+        interval: 200
+        repeat: true
+        onRunningChanged: left = 5
+        onTriggered: { bar.settle(); if (--left <= 0) stop() }
+    }
+    readonly property rect room: pill.room
+    onRoomChanged: settle()
+    function settle() {
+        const s = Screen.devicePixelRatio
+        daemon.settle(title, room.x * s, room.y * s, room.width * s, room.height * s)
+    }
+    width: drawn ? pill.width : 1
+    height: drawn ? pill.height : 1
     // Always on screen, like the assistant it is: idle it shows it is ready to listen.
     visible: true
 
@@ -58,11 +82,8 @@ Window {
     property string phase: "Idle"
     property string step
     property int peak: 0
-    property var samples: new Array(22).fill(0)
     property string transcript
-    property string reply
-    property list<string> history: []
-    readonly property bool expanded: phase !== "Idle" || settle.running || approvalId !== 0
+    property string note
     // What the pill shows: a prompt waiting for the user outranks what the agent was doing.
     readonly property string shown: approvalId !== 0 ? "Waiting" : phase
 
@@ -70,21 +91,21 @@ Window {
     property real approvalId: 0
     property string approvalText
     property bool armed: false
-    // The subtitle look from config.toml, kept up to date by the daemon's status lines.
+    // The look of the replies from config.toml, kept up to date by the daemon's status lines.
     property color subtitleColor: "#f5f8ff"
     property color subtitleBackground: "#161c26"
-    property int subtitleSize: 17
+    property int subtitleSize: 24
 
     readonly property var words: ({
-        planDetails: qsTr("Show or hide the plan"), answer: qsTr("Reply to Highdive…"),
+        answer: qsTr("Reply to Highdive…"),
         startMic: qsTr("Start listening"), endMic: qsTr("Turn off microphone"), micStarting: qsTr("Starting mic…"), micOn: qsTr("Mic on"), micError: qsTr("Check voice setup"),
-        model: qsTr("Waiting for model…"), capturing: qsTr("Reading screen…"),
-        slowModel: qsTr("Still waiting for model"),
+        model: qsTr("Thinking…"), capturing: qsTr("Looking at the screen"),
+        slowModel: qsTr("Still thinking…"),
         checking: qsTr("Checking the result…"), recovering: qsTr("Reviewing a problem…"),
         planning: qsTr("Planning"), queued: qsTr("1 waiting"), send: qsTr("Send"),
-        ask: qsTr("Ask Highdive…"), listening: qsTr("Listening"), thinking: qsTr("Thinking…"),
-        working: qsTr("Working"), speaking: qsTr("Speaking"), paused: qsTr("Paused"),
-        error: qsTr("That did not work"), done: qsTr("Done"), partialResult: qsTr("Partially complete"), waiting: qsTr("Waiting for you"),
+        listening: qsTr("Listening"), thinking: qsTr("Thinking…"),
+        working: qsTr("Working"), paused: qsTr("Paused"),
+        error: qsTr("That did not work"), done: qsTr("Done"), partialResult: qsTr("Partly done"),
         allowTitle: qsTr("Allow this?"), allow: qsTr("Allow"), deny: qsTr("Don't allow"),
         carryOn: qsTr("Carry on"), hint: qsTr("Or say “no”"), stop: qsTr("Stop"),
         type: qsTr("Type"), settings: qsTr("Settings"), placeholder: qsTr("Type a request…"),
@@ -92,6 +113,15 @@ Window {
         talkTimedOut: qsTr("Time limit reached. Release and press again to retry.")
     })
     // One short line for a tool call, never the typed text or an address: "open_app {"name":"Discord"}".
+    // What kind of work a tool is, for the dots.
+    readonly property var kinds: ({
+        screenshot: "read", zoom: "read", elements: "read", read_text: "read", clipboard_read: "read", wait_for_change: "read",
+        move: "click", click: "click", drag: "click",
+        type_text: "type", set_value: "type", press_keys: "type", clipboard_write: "type", note: "type",
+        scroll: "scroll",
+        open_app: "open", open_url: "open", open_file: "open", open_folder: "open", switch_window: "open", focus_window: "open"
+    })
+    property string doing: "act"
     readonly property var steps: ({
         note: qsTr("Taking a note"),
         screenshot: qsTr("Looking at the screen"),
@@ -133,6 +163,7 @@ Window {
             return words.planning
         }
         const text = bar.steps[name]
+        doing = kinds[name] ?? "act"
         if (typeof text !== "string") return bar.words.working
         if (text.indexOf("%1") < 0) return text
         // The name of an app on screen is untrusted and may be in another script: isolate it.
@@ -142,19 +173,13 @@ Window {
     }
 
     function begin() {
-        if (reply && transcript) {
-            // Isolate each side so user text keeps its own direction and punctuation.
-            const start = String.fromCharCode(0x2068)
-            const end = String.fromCharCode(0x2069)
-            const turn = start + transcript + end + "   ·   " + start + reply + end
-            history = history.length ? [history[history.length - 1], turn] : [turn]
-        }
         milestones = []
         current = 0
-        reply = ""
+        said.hush()
         step = ""
+        doing = "act"
         transcript = ""
-        settle.stop()
+        note = ""
     }
 
     function answer(yes) {
@@ -163,13 +188,10 @@ Window {
         approvalText = ""
     }
 
-    function level(percent) {
-        peak = percent
-        push(percent / 100)
-    }
-
-    function push(value) {
-        samples = samples.slice(1).concat([value])
+    // A few words in the bar itself, for a moment.
+    function tell(words) {
+        note = words
+        noteTimer.restart()
     }
 
     // The monitor that holds this point, if the agent drew there.
@@ -210,31 +232,25 @@ Window {
         current: bar.current
         queued: bar.queued
         transcript: bar.transcript
-        reply: bar.reply
-        history: bar.history
+        doing: bar.doing
+        note: bar.note
         approval: bar.approvalId !== 0 ? bar.approvalText || bar.words.allowTitle : ""
         armed: bar.armed
         typing: bar.typing
         voiceReady: bar.voiceReady
         voice: bar.voice
         voiceFailed: bar.voiceFailed
+        level: bar.phase === "Listening" ? bar.peak / 100 : 0
+        maxWidth: bar.work.width - 32
         onMicrophone: {
             const start = !bar.voice
             const config = preferencesWindow.config
             if (start && !config.voice_model) {
-                preferencesWindow.openSettings()
-                preferencesWindow.destination = "voice"
+                preferencesWindow.openSettings("voice")
                 return
             }
             bar.microphone(start)
         }
-        open: (!bar.typing || bar.inFlight || bar.phase === "Question" || bar.approvalId !== 0) && bar.expanded && (bar.approvalId !== 0 || bar.transcript !== "" || bar.reply !== "")
-        samples: bar.samples
-        level: bar.phase === "Listening" ? bar.peak / 100 : bar.phase === "Speaking" ? bar.samples[bar.samples.length - 1] : 0
-        maxWidth: bar.work.width - 32
-        textColor: bar.highContrast ? "#ffffff" : bar.subtitleColor
-        surfaceColor: bar.highContrast ? "#000000" : bar.subtitleBackground
-        subtitleSize: bar.subtitleSize
         onType: bar.typing = !bar.typing
         onSettings: preferencesWindow.openSettings()
         onStop: {
@@ -251,6 +267,7 @@ Window {
     }
 
     BarInput {
+        id: box
         visible: bar.typing
         property double startedPrompt: 0
         property bool sent: false
@@ -264,17 +281,14 @@ Window {
                 daemon.composing(false)
             }
         }
-        textColor: pill.textColor
-        background: pill.surfaceColor
-        accent: pill.accent
         placeholder: bar.phase === "Question" ? bar.words.answer : bar.words.placeholder
         sendLabel: bar.words.send
         reduced: !bar.animations
         unit: bar.textScale
         contrast: bar.highContrast
-        width: pill.width
-        x: bar.x
-        y: bar.y + bar.height + Math.round(8 * bar.textScale)
+        width: Math.round(Math.min(bar.work.width - 32, 440 * bar.textScale))
+        x: bar.work.x + Math.round((bar.work.width - width) / 2)
+        y: bar.y + Math.round(pill.needH * bar.textScale)
         onSubmitted: function(text) {
             sent = true
             bar.typing = false
@@ -283,6 +297,44 @@ Window {
         onDismissed: bar.typing = false
         onComposing: function(open) { daemon.composing(open) }
     }
+
+    Reply {
+        id: said
+        onReady: daemon.settle(title, 0, 0, 0, 0)
+        transientParent: null
+        unit: bar.textScale
+        reduced: !bar.animations
+        contrast: bar.highContrast
+        plain: pill.plain
+        ink: bar.subtitleColor
+        base: bar.subtitleBackground
+        size: bar.subtitleSize
+        work: bar.work
+        drawing: marks.shapes.length > 0 ? marks.area : Qt.rect(0, 0, 0, 0)
+        under: Qt.point(bar.work.x + bar.work.width / 2,
+                        bar.y + Math.round((pill.brim + pill.wantH) * bar.textScale) + (bar.typing ? box.height + Math.round(18 * bar.textScale) : 0))
+        talking: bar.phase === "Speaking"
+        // Kept in config.toml with the other settings, so they are where the user left them tomorrow.
+        onMoved: spot => bar.keep({ reply_place: spot })
+        onResized: size => { bar.subtitleSize = size; keepSize.restart() }
+    }
+
+    Overlay {
+        id: marks
+        transientParent: null
+        reduced: !bar.animations
+    }
+
+    Preferences { id: kept }
+    Timer { id: keepSize; interval: 600; onTriggered: bar.keep({ subtitle_size: String(bar.subtitleSize) }) }
+    function keep(changes) {
+        const why = kept.change(JSON.stringify(changes))
+        if (why !== "") console.warn("highdive:", why)
+    }
+
+    // The text-box shortcut is held as long as the bar runs, and again when the setting changes.
+    readonly property string typeHotkey: preferencesWindow.config.type_hotkey
+    onTypeHotkeyChanged: Qt.callLater(daemon.typeKey)
 
     Status {
         id: daemon
@@ -296,10 +348,11 @@ Window {
             bar.voiceReady = active && bar.voice
             if (!active && bar.phase === "Listening") bar.phase = "Idle"
         }
-        onStyle: function(color, background, size) {
+        onStyle: function(color, background, size, place) {
             bar.subtitleColor = color
             bar.subtitleBackground = background
             bar.subtitleSize = size
+            said.spot = place
         }
         onWorkArea: function(x, y, width, height) {
             bar.published = Qt.rect(x, y, width, height)
@@ -310,12 +363,9 @@ Window {
             bar.animations = animations
         }
         onAnnotate: function(json, seconds) {
-            try {
-                const shapes = JSON.parse(json)
-                if (shapes.length > 0) bar.follow(shapes[0].x, shapes[0].y)
-            } catch (e) {
-                // A drawing the bar cannot read changes nothing here.
-            }
+            const shapes = JSON.parse(json)
+            if (shapes.length > 0) bar.follow(shapes[0].x, shapes[0].y)
+            marks.show(json, seconds)
         }
         onApproval: function(id, text) {
             bar.approvalId = id
@@ -327,26 +377,21 @@ Window {
         onPush: function(down) {
             if (bar.inFlight) return
             bar.reset(down ? "Listening" : "Thinking")
-            if (down) {
-                bar.begin()
-                bar.samples = new Array(22).fill(0)
-            }
+            if (down) bar.begin()
             bar.peak = 0
             if (!down) silence.restart()
         }
-        onLevel: function(percent) { bar.level(percent) }
+        onLevel: function(percent) { bar.peak = percent }
         onPartial: function(text) { if (!bar.inFlight) bar.transcript = text }
         onSpeaking: function(active) {
-            if (active && bar.reply && bar.phase !== "Question" && !bar.inFlight) bar.phase = "Speaking"
+            if (active && said.open && bar.phase !== "Question" && !bar.inFlight) bar.phase = "Speaking"
             else if (!active && bar.phase === "Speaking") {
                 bar.phase = "Idle"
-                settle.restart()
             }
         }
         onStatus: function(text, state) {
             if (state === "busy") {
-                bar.reply = text
-                settle.restart()
+                said.say(text)
                 return
             }
             if (state === "queued" || state === "unqueued") {
@@ -354,9 +399,9 @@ Window {
                 return
             }
             if (state === "question" && text.indexOf("Allow? ") === 0) return
-            // An accepted correction: the task goes on, so only the subtitle changes.
+            // An accepted correction: the task goes on, so it only shows that it was heard.
             if (state === "steer") {
-                bar.transcript = text
+                bar.tell(text)
                 return
             }
             bar.inFlight = ["working", "checking", "recovering", "model", "capturing"].includes(state)
@@ -365,31 +410,34 @@ Window {
                 bar.current = 0
             }
             silence.stop()
+            if (bar.inFlight) said.hush()
             if (["checking", "recovering", "model", "capturing"].includes(state)) {
                 bar.reset("Acting")
                 bar.step = bar.words[state]
+                bar.doing = state === "capturing" || state === "checking" ? "read" : "think"
                 if (state === "model") slowResponse.restart()
             } else if (state === "working") {
                 bar.reset("Acting")
                 bar.step = bar.stepLine(text)
             } else if (state === "paused") {
                 bar.reset("Paused")
+                // It may say what only the user can do, such as filling in a password.
+                said.say(text, false, true)
                 pauseTimer.restart()
             } else if (state === "stopped") {
                 bar.reset("Idle")
                 bar.step = ""
+                said.hush()
             } else if (state === "failed") {
                 bar.reset("Error")
                 bar.step = ""
-                bar.reply = text
+                said.say(text, true)
                 errorTimer.restart()
-                settle.restart()
             } else {
                 bar.reset(state === "partial" ? "Partial" : state === "done" ? "Done" : state === "question" ? "Question" : "Idle")
                 bar.step = ""
-                bar.reply = text
+                said.say(text, false, state === "question")
                 if (state === "done" || state === "partial") doneTimer.restart()
-                settle.restart()
             }
         }
         onHeard: function(text, done) {
@@ -398,31 +446,27 @@ Window {
             bar.queued = false
             bar.reset(done ? "Idle" : "Thinking")
             bar.begin()
-            bar.transcript = text
-            if (done) settle.restart()
+            if (done) bar.tell(text)
             // Only an unanswered microphone release times out. A real request keeps Stop.
         }
         onRetry: function(text) {
             if (bar.inFlight) return
             bar.reset("Idle")
             bar.begin()
-            bar.transcript = text
-            bar.reply = bar.words.retry
-            settle.restart()
+            said.say(text.trim() === "" ? bar.words.retry : "“" + text.trim() + "”\n" + bar.words.retry)
         }
         onTalkTimedOut: {
             if (bar.inFlight) return
             bar.reset("Idle")
             bar.begin()
-            bar.reply = bar.words.talkTimedOut
-            settle.restart()
+            said.say(bar.words.talkTimedOut)
         }
     }
 
     // What the listener reads once, at its start. A change restarts it, between utterances.
     readonly property string listenSettings: {
         const c = preferencesWindow.config
-        return JSON.stringify([c.voice_model, c.voice_language, c.whisper_model, c.voice_activation, c.talk_hotkey, c.type_hotkey])
+        return JSON.stringify([c.voice_model, c.voice_language, c.whisper_model, c.voice_activation, c.talk_hotkey])
     }
     property string listensWith: ""
     readonly property bool listenerStale: voice && listensWith !== listenSettings
@@ -454,7 +498,7 @@ Window {
         }
     }
 
-    Timer { id: settle; interval: 8000 }
+    Timer { id: noteTimer; interval: 3000; onTriggered: bar.note = "" }
     Timer { id: arm; interval: 400; onTriggered: bar.armed = true }
     Timer {
         id: silence
@@ -465,12 +509,4 @@ Window {
     Timer { id: doneTimer; interval: 2000; onTriggered: if (bar.phase === "Done" || bar.phase === "Partial") bar.phase = "Idle" }
     Timer { id: errorTimer; interval: 5000; onTriggered: if (bar.phase === "Error") bar.phase = "Idle" }
     Timer { id: pauseTimer; interval: 60000; onTriggered: if (bar.phase === "Paused") bar.phase = "Idle" }
-    // The bar knows no level of the spoken voice, so it moves gently while it speaks.
-    Timer {
-        property int tick
-        interval: 90
-        repeat: true
-        running: bar.phase === "Speaking" && bar.visible
-        onTriggered: bar.push(0.3 + 0.5 * Math.abs(Math.sin(tick++ * 0.9)) * (0.65 + 0.35 * Math.sin(tick * 0.37)))
-    }
 }

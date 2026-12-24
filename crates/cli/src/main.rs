@@ -120,6 +120,13 @@ fn type_key(shortcut: String) {
     }
 }
 
+/// A private pipe ties a helper's lifetime to the bar even if Qt crashes.
+#[cfg(target_os = "linux")]
+fn end_with_the_bar() -> ! {
+    let _ = std::io::Read::read(&mut std::io::stdin(), &mut [0u8; 1]);
+    std::process::exit(0);
+}
+
 #[cfg(target_os = "linux")]
 fn launch() -> std::io::Result<()> {
     use highdive_core as core;
@@ -260,14 +267,19 @@ fn main() -> ExitCode {
             }
         };
     }
+    // The bar's own helper: holds the text-box shortcut until the bar's pipe closes.
+    #[cfg(target_os = "linux")]
+    if args.as_slice() == ["type-key"] {
+        match highdive_core::voice_settings() {
+            Ok(settings) => type_key(settings.type_hotkey),
+            Err(err) => eprintln!("highdive: {err}"),
+        }
+        end_with_the_bar();
+    }
     #[cfg(target_os = "linux")]
     if args.as_slice() == ["listen"] || args.as_slice() == ["listen", "--bar"] {
         if args.len() == 2 {
-            // A private pipe ties microphone lifetime to the bar even if Qt crashes.
-            std::thread::spawn(|| {
-                let _ = std::io::Read::read(&mut std::io::stdin(), &mut [0u8; 1]);
-                std::process::exit(0);
-            });
+            std::thread::spawn(|| end_with_the_bar());
         }
         return match commands::run(None) {
             Ok(()) => ExitCode::SUCCESS,

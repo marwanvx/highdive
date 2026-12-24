@@ -21,7 +21,7 @@ Item {
         width: 4
         height: bar.thumbHeight
         radius: 2
-        color: drag.pressed ? "#7394b8" : drag.containsMouse ? "#5a7a9e" : "#3c5069"
+        color: drag.pressed ? "#8f96a4" : drag.containsMouse ? "#6b7280" : "#2f333d"
         y: bar.content > 0
            ? Math.max(0, Math.min(bar.trackHeight - height,
                (bar.target.contentY / bar.content) * (bar.trackHeight - height)))

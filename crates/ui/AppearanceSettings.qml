@@ -1,361 +1,185 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 
-// Appearance: a live subtitle preview and the three atomic subtitle settings. A draft that would
-// fail the contrast or size rules stays visible for explanation and is never written.
+// How replies look, shown on a real one, and whether they are spoken. A few pairs that are always readable; any
+// other can be asked for in words ("yellow text on navy") and then shows here as the user's own.
 Column {
     id: root
     property var controller
-
-    width: parent ? parent.width : 640
-    spacing: 26
-
+    // It knows what a spoken reply still needs.
+    property var voice
     readonly property var cfg: controller.config
-    readonly property var paletteOptions: controller.palette.map(function(p) {
-        const name = p[0]
-        return { id: p[1], label: name.charAt(0).toUpperCase() + name.slice(1), swatch: p[1] }
-    })
-    // The config default (#f5f8ff) is not one of the ten presets; show it so it starts selected and
-    // can be restored after trying another color.
-    readonly property var textPalette: {
-        const presets = paletteOptions
-        if (presets.some(function(o) { return o.id.toLowerCase() === "#f5f8ff" }))
-            return presets
-        return [{ id: "#f5f8ff", label: qsTr("Default"), swatch: "#f5f8ff" }].concat(presets)
+    readonly property var pairs: [
+        { name: qsTr("Night"), color: "#f5f8ff", background: "#161c26" },
+        { name: qsTr("Black"), color: "#ffffff", background: "#000000" },
+        { name: qsTr("Sun"), color: "#ffe14d", background: "#0b1f4d" },
+        { name: qsTr("Paper"), color: "#161c26", background: "#ffffff" }
+    ]
+    function chosen(pair) {
+        return pair.color === String(cfg.subtitle_color).toLowerCase() && pair.background === String(cfg.subtitle_background).toLowerCase()
     }
-    property string draftColor: "#f5f8ff"
-    property string draftBackground: "#161c26"
-    property int draftSize: 17
-    property string saveError: ""
+    readonly property var shown: pairs.some(chosen) ? pairs
+        : pairs.concat([{ name: qsTr("Yours"), color: String(cfg.subtitle_color).toLowerCase(), background: String(cfg.subtitle_background).toLowerCase() }])
 
-    readonly property color previewText: isHex(draftColor) ? draftColor : "#f5f8ff"
-    readonly property color previewBackground: isHex(draftBackground) ? draftBackground : "#161c26"
-    readonly property real contrastRatio: contrastOf(draftColor, draftBackground)
-    readonly property bool colorsValid: isHex(draftColor) && isHex(draftBackground)
-    readonly property bool sizeValid: draftSize >= 14 && draftSize <= 48
-    readonly property bool readable: colorsValid && contrastRatio >= 4.5
-    readonly property string draftProblem: {
-        if (!colorsValid) return qsTr("Subtitle colours must be six-digit hex values such as #f5f8ff. Nothing was saved.")
-        if (!sizeValid) return qsTr("Subtitle size must stay between 14 and 48 pixels. Nothing was saved.")
-        if (!readable)
-            return qsTr("That text on that background is too hard to read (%1 : 1). WCAG AA needs at least 4.5 : 1. Nothing was saved.")
-                .arg(contrastRatio.toFixed(1))
-        return ""
-    }
-    readonly property bool draftValid: draftProblem === "" && saveError === ""
-    readonly property bool dirty: draftColor.toLowerCase() !== String(cfg.subtitle_color).toLowerCase()
-                              || draftBackground.toLowerCase() !== String(cfg.subtitle_background).toLowerCase()
-                              || draftSize !== cfg.subtitle_size
-
-    function isHex(value) {
-        return /^#[0-9a-fA-F]{6}$/.test(String(value))
+    function resize(by) {
+        const next = Math.max(14, Math.min(48, cfg.subtitle_size + by))
+        if (next !== cfg.subtitle_size) controller.apply({ subtitle_size: String(next) })
     }
 
-    function luminance(hex) {
-        if (!isHex(hex)) return NaN
-        const digits = hex.slice(1)
-        function channel(offset) {
-            const v = parseInt(digits.slice(offset, offset + 2), 16) / 255
-            return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4)
-        }
-        return 0.2126 * channel(0) + 0.7152 * channel(2) + 0.0722 * channel(4)
-    }
+    visible: controller.view === "replies"
+    width: parent ? parent.width : 640
+    spacing: 22
 
-    function contrastOf(a, b) {
-        const la = luminance(a)
-        const lb = luminance(b)
-        if (isNaN(la) || isNaN(lb)) return 0
-        return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05)
-    }
-
-    function syncDraft() {
-        draftColor = controller.config.subtitle_color
-        draftBackground = controller.config.subtitle_background
-        draftSize = controller.config.subtitle_size
-        saveError = ""
-    }
-
-    function trySave() {
-        if (draftProblem !== "") return false
-        saveError = ""
-        if (!dirty) return true
-        const saved = controller.apply({
-            subtitle_color: draftColor,
-            subtitle_background: draftBackground,
-            subtitle_size: String(draftSize)
-        })
-        if (!saved) saveError = controller.problem
-        return saved
-    }
-
-    function chooseColor(hex) {
-        if (hex === draftColor) return
-        draftColor = hex
-        trySave()
-    }
-
-    function chooseBackground(hex) {
-        if (hex === draftBackground) return
-        draftBackground = hex
-        trySave()
-    }
-
-    function changeSize(delta) {
-        const next = Math.max(14, Math.min(48, draftSize + delta))
-        if (next === draftSize) return
-        draftSize = next
-        trySave()
-    }
-
-    function resetDraft() {
-        syncDraft()
-        controller.clearProblem()
-    }
-
-    Connections {
-        target: root.controller
-        function onReloaded() { root.syncDraft() }
-        function onVisibleChanged() {
-            if (root.controller.visible && root.visible) root.syncDraft()
-        }
-    }
-
-    onVisibleChanged: if (visible) syncDraft()
-    Component.onCompleted: syncDraft()
-
-    // Live preview: the draft stays on screen even when it fails the contrast check.
+    // As big as on the screen, so there is nothing to imagine.
     Rectangle {
         width: parent.width
-        height: previewColumn.implicitHeight + 32
-        radius: 12
-        color: "#151f2c"
-        border.color: root.draftValid ? "#2a3d54" : "#6b3b42"
+        height: 132
+        radius: 18
+        clip: true
+        gradient: Gradient {
+            GradientStop { position: 0; color: "#33486f" }
+            GradientStop { position: 1; color: "#1b2136" }
+        }
+        Accessible.role: Accessible.StaticText
+        Accessible.name: qsTr("What a reply looks like")
 
-        Column {
-            id: previewColumn
-            x: 18
-            y: 16
-            width: parent.width - 36
-            spacing: 12
+        Rectangle {
+            anchors.centerIn: parent
+            width: sample.width + 2 * root.cfg.subtitle_size
+            height: sample.height + root.cfg.subtitle_size
+            radius: Math.min(height / 2, 22)
+            color: root.cfg.subtitle_background
+            Behavior on color { enabled: !root.controller.reduced; ColorAnimation { duration: 160 } }
+            Text {
+                id: sample
+                anchors.centerIn: parent
+                width: Math.min(implicitWidth, root.width - 32 - 2 * root.cfg.subtitle_size)
+                text: qsTr("Done, it is saved.")
+                color: root.cfg.subtitle_color
+                font.pixelSize: root.cfg.subtitle_size
+                elide: Text.ElideRight
+                textFormat: Text.PlainText
+            }
+        }
+    }
+
+    SettingsSection {
+        width: parent.width
+
+        SettingRow {
+            stacked: true
+            title: qsTr("Colours")
 
             Row {
+                id: swatches
                 width: parent.width
-                spacing: 10
+                spacing: 8
 
-                Text {
-                    width: parent.width - contrastChip.width - 10
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: qsTr("Live preview")
-                    color: "#93a7be"
-                    font.pixelSize: 12
-                    font.weight: Font.DemiBold
-                    font.letterSpacing: 0.8
-                    textFormat: Text.PlainText
-                    Accessible.role: Accessible.Heading
-                    Accessible.name: text
-                }
+                Repeater {
+                    model: root.shown
+                    delegate: Item {
+                        id: tile
+                        required property var modelData
+                        readonly property bool current: root.chosen(modelData)
+                        readonly property bool ring: activeFocus && Window.window !== null && Window.window.byKeys === true
+                        function pick() { if (!current) root.controller.apply({ subtitle_color: modelData.color, subtitle_background: modelData.background }) }
+                        width: (swatches.width - 8 * (root.shown.length - 1)) / root.shown.length
+                        height: 70
+                        activeFocusOnTab: true
+                        Accessible.role: Accessible.RadioButton
+                        Accessible.name: modelData.name
+                        Accessible.checkable: true
+                        Accessible.checked: current
+                        Accessible.onPressAction: pick()
+                        Keys.onReturnPressed: pick()
+                        Keys.onSpacePressed: pick()
 
-                StatusChip {
-                    id: contrastChip
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: root.readable
-                          ? qsTr("%1 : 1 · AA").arg(root.contrastRatio.toFixed(1))
-                          : qsTr("%1 : 1 · below 4.5").arg(root.contrastRatio.toFixed(1))
-                    tone: root.readable ? "success" : "danger"
-                }
-            }
-
-            Rectangle {
-                width: parent.width
-                height: 158
-                radius: 10
-                color: "#0a1018"
-                border.color: "#233246"
-
-                Rectangle {
-                    anchors.fill: parent
-                    anchors.margins: 17
-                    radius: 8
-                    color: "transparent"
-                    border.color: "#1d2c3f"
-                    border.width: 1
-                }
-
-                Rectangle {
-                    anchors.centerIn: parent
-                    width: Math.min(parent.width - 56, 520)
-                    height: previewCaption.implicitHeight + 26
-                    radius: 10
-                    color: root.previewBackground
-                    border.color: root.readable ? "#4d6079" : "#9f4b54"
-
-                    Text {
-                        id: previewCaption
-                        anchors.centerIn: parent
-                        width: parent.width - 36
-                        text: qsTr("Opening your settings")
-                        color: root.previewText
-                        font.pixelSize: root.draftSize
-                        font.weight: Font.DemiBold
-                        horizontalAlignment: Text.AlignHCenter
-                        wrapMode: Text.Wrap
-                        textFormat: Text.PlainText
+                        Rectangle {
+                            width: parent.width
+                            height: 46
+                            radius: 13
+                            color: tile.modelData.background
+                            border.width: tile.current || tile.ring ? 2 : 1
+                            border.color: tile.ring ? "#8cc4ff" : tile.current ? "#f2f4f8" : over.containsMouse ? "#6b7280" : "#343945"
+                            Text {
+                                anchors.centerIn: parent
+                                text: "Aa"
+                                color: tile.modelData.color
+                                font { pixelSize: 17; weight: Font.DemiBold }
+                            }
+                        }
+                        Text {
+                            y: 52
+                            width: parent.width
+                            horizontalAlignment: Text.AlignHCenter
+                            text: tile.modelData.name
+                            color: tile.current ? "#f2f4f8" : "#8f96a4"
+                            font.pixelSize: 12
+                            textFormat: Text.PlainText
+                        }
+                        MouseArea {
+                            id: over
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: { tile.forceActiveFocus(); tile.pick() }
+                        }
                     }
                 }
             }
-
-            Row {
-                width: parent.width
-                spacing: 10
-
-                Rectangle {
-                    width: 18
-                    height: 18
-                    radius: 5
-                    color: root.previewText
-                    border.color: "#61748e"
-                    anchors.verticalCenter: parent.verticalCenter
-                }
-
-                Text {
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: qsTr("Text %1").arg(root.draftColor)
-                    color: "#c8d6e7"
-                    font.pixelSize: 12
-                    font.family: "monospace"
-                    textFormat: Text.PlainText
-                }
-
-                Rectangle {
-                    width: 18
-                    height: 18
-                    radius: 5
-                    color: root.previewBackground
-                    border.color: "#61748e"
-                    anchors.verticalCenter: parent.verticalCenter
-                }
-
-                Text {
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: qsTr("Background %1").arg(root.draftBackground)
-                    color: "#c8d6e7"
-                    font.pixelSize: 12
-                    font.family: "monospace"
-                    textFormat: Text.PlainText
-                }
-            }
-
-            Row {
-                width: parent.width
-                spacing: 10
-
-                StatusChip {
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: !root.draftValid ? qsTr("Not saved")
-                        : root.dirty ? qsTr("Unsaved preview") : qsTr("Saved")
-                    tone: !root.draftValid ? "danger" : root.dirty ? "warning" : "success"
-                }
-
-                SettingsButton {
-                    visible: root.dirty || !root.draftValid
-                    label: qsTr("Reset to saved")
-                    glyph: "refresh"
-                    kind: "ghost"
-                    onClicked: root.resetDraft()
-                }
-            }
-
-            Notice {
-                visible: root.draftProblem !== ""
-                width: parent.width
-                tone: "danger"
-                title: qsTr("Preview not saved")
-                text: root.draftProblem
-            }
-
-            Notice {
-                visible: root.draftProblem === "" && root.saveError !== ""
-                width: parent.width
-                tone: "danger"
-                title: qsTr("Could not save subtitles")
-                text: root.saveError
-            }
-        }
-    }
-
-    SettingsSection {
-        width: parent.width
-        title: qsTr("Subtitle colors")
-        hint: qsTr("Pick a text color and a background. Pairs below 4.5 : 1 are shown in the preview but refused by config validation.")
-
-        SettingRow {
-            width: parent.width
-            title: qsTr("Text color")
-            hint: qsTr("The subtitle lettering. Current: %1").arg(root.draftColor)
-
-            SwatchGrid {
-                width: parent.width
-                options: root.textPalette
-                value: root.draftColor
-                onPicked: function(id) { root.chooseColor(id) }
-            }
         }
 
         SettingRow {
-            width: parent.width
-            title: qsTr("Background")
-            hint: qsTr("The panel behind subtitle text. Current: %1").arg(root.draftBackground)
-
-            SwatchGrid {
-                width: parent.width
-                options: root.paletteOptions
-                value: root.draftBackground
-                onPicked: function(id) { root.chooseBackground(id) }
-            }
-        }
-    }
-
-    SettingsSection {
-        width: parent.width
-        title: qsTr("Subtitle size")
-        hint: qsTr("From 14 to 48 pixels. Larger text is easier to read from farther away; the preview updates at the real size.")
-
-        SettingRow {
-            width: parent.width
             title: qsTr("Text size")
-            hint: qsTr("Current draft: %1 px. Saved: %2 px.").arg(root.draftSize).arg(root.cfg.subtitle_size)
 
-            Row {
-                spacing: 10
-
-                SettingsButton {
-                    label: qsTr("Smaller")
-                    enabled: root.draftSize > 14
-                    onClicked: root.changeSize(-1)
-                }
-
-                Rectangle {
-                    width: 86
-                    height: 36
-                    radius: 8
-                    color: "#0d1621"
-                    border.color: root.sizeValid ? "#2b3d53" : "#6b3b42"
-
-                    Text {
-                        anchors.centerIn: parent
-                        text: qsTr("%1 px").arg(root.draftSize)
-                        color: "#ffffff"
-                        font.pixelSize: 15
-                        font.weight: Font.DemiBold
-                        textFormat: Text.PlainText
-                    }
-                }
-
-                SettingsButton {
-                    label: qsTr("Larger")
-                    enabled: root.draftSize < 48
-                    onClicked: root.changeSize(1)
-                }
+            Stepper {
+                label: qsTr("Text size")
+                value: root.cfg.subtitle_size
+                from: 14
+                to: 48
+                onStepped: by => root.resize(by * 2)
             }
         }
+    }
+
+    SettingsSection {
+        width: parent.width
+
+        SwitchRow {
+            visible: !fetch.visible
+            title: qsTr("Spoken replies")
+            hint: root.voice.speakingNeeds !== "" ? root.voice.speakingNeeds : qsTr("Highdive also reads its replies aloud.")
+            enabled: root.voice.canSpeak
+            checked: root.cfg.spoken_replies && root.voice.canSpeak
+            onToggled: root.controller.apply({ spoken_replies: root.cfg.spoken_replies ? "false" : "true" })
+        }
+
+        // Only the voice is missing: fetching it is how they are turned on.
+        DownloadRow {
+            id: fetch
+            visible: root.voice.voiceless && root.voice.speakingNeeds === ""
+            name: qsTr("Spoken replies")
+            why: qsTr("Needs a voice")
+            bytes: root.voice.languageRow ? root.voice.languageRow.voice.bytes : 0
+            size: root.controller.sizeText(bytes)
+            command: ["voice", "download", "tts", root.voice.languageInfo.language]
+            jobs: root.voice.jobs
+            onStart: command => {
+                if (!root.cfg.spoken_replies) root.controller.apply({ spoken_replies: "true" })
+                root.voice.startDownload(command)
+            }
+            onCancel: command => root.voice.cancelDownload(command)
+        }
+    }
+
+    Text {
+        x: 16
+        width: parent.width - 32
+        text: qsTr("On the screen, drag a reply to move it, and roll the wheel over it to change its size.")
+        color: "#7d8593"
+        font.pixelSize: 12
+        lineHeight: 1.2
+        wrapMode: Text.Wrap
+        textFormat: Text.PlainText
     }
 }

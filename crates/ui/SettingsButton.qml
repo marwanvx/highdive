@@ -10,6 +10,8 @@ Rectangle {
     // "primary": the suggested action · "secondary": normal card action · "ghost": quiet action
     // "danger": removal or a destructive choice.
     property string kind: "secondary"
+    // How much of it is filled, for a button that shows progress.
+    property real fraction: 0
     signal clicked
 
     readonly property bool hovered: hover.hovered
@@ -17,26 +19,24 @@ Rectangle {
     readonly property bool primary: kind === "primary"
     readonly property bool ghost: kind === "ghost"
     readonly property bool danger: kind === "danger"
-    readonly property color ink: primary ? "#081512" : danger ? "#ff9a9a" : "#dbe6f4"
-    readonly property real textHeight: Math.round(14)
+    readonly property color ink: !enabled ? "#8f96a4" : primary ? "#0a0b0f" : danger ? "#ff8f8a" : "#e6e9ef"
+    readonly property real textHeight: 13
 
     implicitWidth: Math.ceil((glyph === "" ? 0 : 16 + 7) + caption.implicitWidth + 30)
     implicitHeight: 36
-    radius: 8
-    opacity: enabled ? 1 : 0.42
-    color: primary
-           ? (pressed ? "#4fcdb4" : hovered ? "#74edd0" : "#63e6be")
+    radius: 18
+    opacity: enabled ? 1 : 0.6
+    color: !enabled ? (ghost ? "transparent" : "#262a33")
+         : primary
+           ? (pressed ? "#c9cdd6" : hovered ? "#ffffff" : "#f2f4f8")
            : danger
-             ? (pressed ? "#3f1f25" : hovered ? "#3a1e23" : "#2a171c")
+             ? (pressed ? "#3a1e1f" : hovered ? "#2f191a" : "transparent")
              : ghost
-               ? (pressed ? "#1e2c3d" : hovered ? "#1a2736" : "transparent")
-               : (pressed ? "#1e2c3f" : hovered ? "#1c2a3b" : "#182331")
-    border.width: activeFocus ? 2 : 1
-    border.color: activeFocus ? "#ffffff"
-                  : primary ? "transparent"
-                  : danger ? "#6b333b"
-                  : ghost ? "transparent"
-                  : "#304157"
+               ? (pressed ? "#2a2e38" : hovered ? "#1b1e26" : "transparent")
+               : (pressed ? "#3d434f" : hovered ? "#333844" : "#262a33")
+    border.width: activeFocus && Window.window !== null && Window.window.byKeys === true ? 2 : 0
+    border.color: "#8cc4ff"
+    Behavior on color { ColorAnimation { duration: 120 } }
 
     activeFocusOnTab: enabled
     Accessible.role: Accessible.Button
@@ -45,6 +45,18 @@ Rectangle {
     Accessible.onPressAction: if (enabled) button.clicked()
     Keys.onReturnPressed: if (enabled) button.clicked()
     Keys.onSpacePressed: if (enabled) button.clicked()
+
+    Rectangle {
+        visible: button.fraction > 0
+        anchors.fill: parent
+        radius: button.radius
+        // A hard edge, so that the fill keeps the round ends.
+        gradient: Gradient {
+            orientation: Gradient.Horizontal
+            GradientStop { position: Math.min(0.999, button.fraction); color: "#4a5262" }
+            GradientStop { position: Math.min(1, button.fraction + 0.001); color: "transparent" }
+        }
+    }
 
     Row {
         anchors.centerIn: parent

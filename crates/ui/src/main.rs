@@ -15,6 +15,14 @@ fn main() -> std::io::Result<()> {
             .env("QT_QPA_PLATFORM", "xcb")
             .exec());
     }
+    // No graphics card: shaders would run on the processor and take it from the task. Qt then draws the plain bar.
+    let gpu = ["/dev/dri", "/dev/nvidia0"]
+        .iter()
+        .any(|path| std::path::Path::new(path).exists());
+    if !gpu && env::var_os("QT_QUICK_BACKEND").is_none() {
+        // SAFETY: nothing else runs yet; Qt starts its threads below.
+        unsafe { env::set_var("QT_QUICK_BACKEND", "software") };
+    }
     let mut app = QGuiApplication::new();
     let mut engine = QQmlApplicationEngine::new();
     engine
@@ -25,11 +33,9 @@ fn main() -> std::io::Result<()> {
             }
         })
         .release();
-    for file in ["Bar", "Overlay"] {
-        engine.pin_mut().load(&QUrl::from(
-            format!("qrc:/qt/qml/Highdive/{file}.qml").as_str(),
-        ));
-    }
+    engine
+        .pin_mut()
+        .load(&QUrl::from("qrc:/qt/qml/Highdive/Bar.qml"));
     app.pin_mut().exec();
     Ok(())
 }

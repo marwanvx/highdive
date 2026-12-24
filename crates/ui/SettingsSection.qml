@@ -1,51 +1,51 @@
 import QtQuick
 
-// A titled group of related settings, with a short explanation above the card.
+// A group of settings on one surface, with a hairline between the rows.
 Column {
     id: section
     property string title
-    property string hint
     default property alias content: inner.data
 
     width: parent ? parent.width : 320
     spacing: 9
 
     Text {
-        width: parent.width
+        x: 16
+        visible: section.title !== ""
+        width: parent.width - 32
         text: section.title
-        color: "#eef4fc"
-        font.pixelSize: 16
+        color: "#8f96a4"
+        font.pixelSize: 13
         font.weight: Font.DemiBold
-        wrapMode: Text.Wrap
+        elide: Text.ElideRight
         textFormat: Text.PlainText
         Accessible.role: Accessible.Heading
         Accessible.name: section.title
     }
 
-    Text {
-        visible: section.hint !== ""
-        width: parent.width
-        text: section.hint
-        color: "#94a4ba"
-        font.pixelSize: 13
-        lineHeight: 1.16
-        wrapMode: Text.WordWrap
-        textFormat: Text.PlainText
-    }
-
     Rectangle {
         width: parent.width
-        height: inner.implicitHeight + 34
-        radius: 12
-        color: "#151f2c"
-        border.color: "#263548"
+        height: inner.implicitHeight
+        radius: 18
+        color: "#111319"
 
         Column {
             id: inner
-            x: 19
-            y: 17
-            width: parent.width - 38
-            spacing: 22
+            width: parent.width
+        }
+
+        Repeater {
+            model: inner.children.length
+            delegate: Rectangle {
+                required property int index
+                readonly property var below: inner.children[index]
+                visible: !!below && below.visible && below.ruled === true && below.y > 0
+                x: 16
+                y: visible ? below.y : 0
+                width: inner.width - 32
+                height: 1
+                color: "#1f222b"
+            }
         }
     }
 }

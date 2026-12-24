@@ -7,14 +7,16 @@ Rectangle {
     id: button
     property string label
     property string glyph
-    property color tone: "#46d4c4"
+    property color tone: "#f2f4f8"
     property color textColor: "#f5f8ff"
-    property color ink: "#0b1116"
+    property color ink: "#08090c"
     // A filled button: the one the user is most likely to want.
     property bool strong: false
     // Drawn with a ring: the way out.
     property bool ringed: false
     property bool ready: true
+    // No disc until the pointer is on it.
+    property bool quiet: false
     property real unit: 1
     property bool reduced: false
     signal clicked
@@ -24,7 +26,7 @@ Rectangle {
     implicitHeight: round ? 34 * unit : 34 * unit
     radius: height / 2
     color: strong ? (press.pressed ? Qt.darker(tone, 1.25) : tone)
-         : Qt.rgba(textColor.r, textColor.g, textColor.b, press.pressed ? 0.3 : hover.hovered ? 0.2 : 0.1)
+         : Qt.rgba(textColor.r, textColor.g, textColor.b, press.pressed ? 0.3 : hover.hovered ? 0.2 : quiet ? 0 : 0.1)
     border.color: ringed ? textColor : "transparent"
     border.width: ringed ? Math.max(1, Math.round(1.5 * unit)) : 0
     opacity: ready ? 1 : 0.45

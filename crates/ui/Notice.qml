@@ -9,26 +9,21 @@ Rectangle {
     property string text
     default property alias content: extras.data
 
-    readonly property color accent: tone === "danger" ? "#ff8a8a"
-                                 : tone === "warning" ? "#ffc17a"
-                                 : tone === "success" ? "#63e6be"
-                                 : "#7ebfff"
+    readonly property color accent: tone === "danger" ? "#ff8f8a"
+                                 : tone === "warning" ? "#ffbe6b"
+                                 : tone === "success" ? "#7fe0b0"
+                                 : "#8cc4ff"
     readonly property string glyphKind: tone === "info" ? "info"
                                       : tone === "success" ? "check"
                                       : "warn"
 
     width: parent ? parent.width : 320
     height: inner.implicitHeight + 26
-    radius: 10
-    color: tone === "danger" ? "#24161a"
-         : tone === "warning" ? "#241d14"
-         : tone === "success" ? "#10211e"
-         : "#111f30"
-    border.width: 1
-    border.color: tone === "danger" ? "#5b2c33"
-                : tone === "warning" ? "#584123"
-                : tone === "success" ? "#1f4b41"
-                : "#284665"
+    radius: 14
+    color: tone === "danger" ? "#2a1718"
+         : tone === "warning" ? "#2a2114"
+         : tone === "success" ? "#12211b"
+         : "#262a33"
 
     Accessible.role: tone === "danger" || tone === "warning" ? Accessible.AlertMessage : Accessible.StaticText
     Accessible.name: title !== "" && text !== "" ? title + ". " + text : title !== "" ? title : text
@@ -56,7 +51,7 @@ Rectangle {
                 text: notice.title
                 visible: notice.title !== ""
                 color: notice.accent
-                font.pixelSize: 14
+                font.pixelSize: 13
                 font.weight: Font.DemiBold
                 wrapMode: Text.Wrap
                 textFormat: Text.PlainText
@@ -68,7 +63,7 @@ Rectangle {
             x: 24
             width: parent.width - 24
             text: notice.text
-            color: "#d6dfec"
+            color: "#cdd2dc"
             font.pixelSize: 13
             lineHeight: 1.18
             wrapMode: Text.WordWrap

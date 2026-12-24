@@ -20,7 +20,7 @@ mod ffi {
         #[qml_element]
         type Preferences = super::PreferencesRust;
 
-        /// Every setting from config.toml as JSON `{config, tiers, palette}`, or `{error}`.
+        /// Every setting from config.toml as JSON `{config, tiers}`, or `{error}`.
         #[qinvokable]
         fn snapshot(self: &Preferences) -> QString;
 

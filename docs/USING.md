@@ -4,9 +4,17 @@ This starts after [installation and the first task](../README.md). Commands are 
 
 ## The bar
 
-The bar stays on top of your windows. It has buttons to type, open Settings, turn the microphone on or off, and stop. Settings is hidden while a task runs, and the stop button shows while Highdive is busy.
+The bar is a small black pill that stays on top of your windows. Move the pointer to it for its buttons: microphone, type and Settings. Clicking its name also opens the text box. While Highdive is busy, a round Stop button stands beside it, and Settings is hidden.
 
-While a task runs, the bar shows what it is doing and sometimes a short plan you can expand. The plan and the final reply are the model's own words. Check the result yourself when it matters.
+While a task runs, the bar names the current step. When there is a plan, short marks show how far along it is. The plan and the reply are the model's own words. Check the result yourself when it matters.
+
+Replies are written on the screen under the bar and leave after a few seconds. They stay while the pointer is on them.
+
+- Drag a reply to move it. Later ones appear there too. Drag it back under the bar to undo that.
+- Roll the wheel over it to change the text size.
+- Click it to send it away.
+
+Colours and size are in Settings → Replies, or ask for others in words ("yellow text on navy").
 
 To quit, press Ctrl+C in the terminal where you ran `./run`. Running `./run` while Highdive is already open reuses the running copy, so quit first after an update.
 
@@ -22,7 +30,7 @@ For "my browser", Highdive uses your default browser and its open window. Name a
 
 ## Typing
 
-Click the keyboard button, or run `./run type`. Enter or the arrow sends. Escape clears the text and closes the box. If you click elsewhere, the box stays open while it holds text. It takes up to 1000 characters.
+Press Ctrl+Alt+Return in any app, click the keyboard button, or run `./run type`. The first time, your desktop may ask you to allow the shortcut. Enter or the arrow sends. Escape clears the text and closes the box. If you click elsewhere, the box stays open while it holds text. It takes up to 1000 characters.
 
 A typed "stop", "cancel" or "pause" acts at once. A typed "yes" or "no" answers an open approval. Everything else goes to the provider, including "scroll down" and "volume up", which run locally only when spoken.
 
@@ -44,7 +52,7 @@ Before a risky action, the bar shows **Allow this?** with the action and its tar
 - No answer in 60 seconds counts as no.
 - "No" ends the request. Typing what to do instead also counts as no, and with an API-key provider the task continues with your words.
 
-Settings → Controls can turn prompts off (**Full access**). Risky actions are then sent at once and shown on the bar, with no pause in which to stop them. Credential and payment fields are still handed back to you. [Safety](SAFETY.md) has the full policy.
+Turning off **Ask before risky actions** in Settings removes the prompts (full access). Risky actions are then sent at once and shown on the bar, with no pause in which to stop them. Credential and payment fields are still handed back to you. [Safety](SAFETY.md) has the full policy.
 
 ## Stopping and pausing
 
@@ -67,12 +75,11 @@ Highdive also pauses by itself when a task stops making progress, and when it re
 
 Speech recognition is off on a new install, and the microphone never starts by itself. In **Settings → Voice**:
 
-1. Pick a **Language**, or leave it on Automatic (your system language).
-2. Pick a **Speech recognition model** and press its download button:
-   - **Moonshine** (local). Tiny is the small one; Medium is English only and needs a faster computer. Not every [language](COMPATIBILITY.md) has a Moonshine model.
-   - **Whisper** (local). Download a size, or use your own ggml file.
-   - **Deepgram Flux** (cloud). English only and push-to-talk only. It needs your Deepgram key, sends your speech to Deepgram, and Deepgram bills it separately from the daily cap.
-3. Choose **Hands-free** (the default; listens until you turn the mic off) or **Push to talk**.
+1. Pick how Highdive hears you, and download the model if asked:
+   - **On this computer**, with Moonshine (quick) or Whisper (slower, almost any language, or your own ggml file) under **Speech model**. The bigger the model, the faster the computer it needs. Not every [language](COMPATIBILITY.md) has a Moonshine model.
+   - **Deepgram** (their Flux model, in the cloud). English only and push-to-talk only. It needs your Deepgram key, sends your speech to Deepgram, and Deepgram bills it separately from the daily cap.
+2. Leave **Language** on Automatic (your system language), or change it.
+3. Under **Listens**, choose **Mic on** (hands-free, the default) or **Hold keys** (push-to-talk). To change the keys, click them and press the new ones.
 
 Then press the microphone button and wait for "Mic on". In push-to-talk, hold the shortcut (default Super+Alt+Space), speak and release. Push-to-talk needs the desktop's GlobalShortcuts portal, which GNOME has from version 48 (Ubuntu 24.04 ships 46, so use hands-free there). Newer desktops also want an installed application entry before they accept the shortcut. From the checkout:
 
@@ -88,11 +95,11 @@ These spoken commands run locally when they are the whole sentence: stop, cancel
 
 ### Spoken replies
 
-Replies are spoken if the `piper` program (from the PyPI package `piper-tts`) and `aplay` (package `alsa-utils`) are on your PATH and a voice is downloaded with `./run setup voice download tts`. Otherwise they appear on the bar only. There is a switch in Settings → Voice.
+Replies are spoken if the `piper` program (from the PyPI package `piper-tts`) and `aplay` (package `alsa-utils`) are on your PATH and a voice is downloaded with `./run setup voice download tts`. Otherwise they are only written on the screen. Settings → Replies says what is missing and can download the voice.
 
 ## Teach me
 
-Turn on **Teach me** in Settings → Controls to have Highdive point at what you should do without doing it. It reads and draws but does not click, type, launch or change files. It does not cover your own spoken commands: "scroll down" or "volume up" still act.
+Turn on **Teach me** in Settings to have Highdive point at what you should do without doing it. It reads and draws but does not click, type, launch or change files. It does not cover your own spoken commands: "scroll down" or "volume up" still act.
 
 ## Troubleshooting
 
@@ -102,10 +109,10 @@ Start with `./run doctor`.
 |---|---|
 | No bar | Start `./run` inside your desktop session. The bar needs X11 or XWayland. |
 | "Screen and input access required" | Run `./run setup screen` and allow access with persistence. |
-| GNOME extension missing or out of date | Check with Settings → Controls → **Check GNOME extension** or `./run doctor --gnome-bridge`. After installing or updating it, log out and in. Do not disable GNOME's version check. |
+| GNOME extension missing or out of date | Check with Settings → Pointer and shortcuts → **Check** or `./run doctor --gnome-bridge`. After installing or updating it, log out and in. Do not disable GNOME's version check. |
 | No screen picture | Focus an ordinary window and try again. A window that keeps changing focus or cannot be captured gives no picture. |
-| No reply from the model | In Settings → Provider, check the sign-in or key, the model and the daily cap. `./run models` asks the provider for its model list. |
-| Daily cap reached | Raise it in Settings → Provider, or wait for the next day (UTC). |
+| No reply from the model | In Settings → AI, check the sign-in or key, the model and the daily cap. `./run models` asks the provider for its model list. |
+| Daily cap reached | Raise it in Settings → AI, or wait for the next day (UTC). |
 | Voice setup fails | Read the terminal running `./run`. `./run listen` shows diagnostics and really listens. |
 | Unclear what a task is doing | With Highdive running, `./run ask "Describe the focused window without changing anything"` prints each tool call and result. They can contain private text. |
 | A task is slow | `./run timing` lists the steps of the latest request with times, without your text or screen contents. [Development](DEVELOPMENT.md) explains the entries. |
