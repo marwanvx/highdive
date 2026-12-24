@@ -111,8 +111,6 @@ pub enum Phase {
     Verify,
     OpenUnresolved,
     LaunchFocus,
-    AppEntryFound,
-    AppNoExactMatch,
     BrowserReuse,
     BrowserLaunch,
     FocusConfirmed,

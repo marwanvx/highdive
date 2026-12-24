@@ -54,6 +54,8 @@ pub trait Session {
     fn reusable(&self) -> impl Future<Output = bool> {
         async { self.current() }
     }
+    /// A request is likely to follow soon: get ready without sending anything of the user's.
+    fn warm(&self) {}
     /// No guard is needed for a session that does not send data to a provider.
     fn sharing(&self) -> Option<Sharing> {
         None
@@ -470,14 +472,27 @@ async fn serve_with_startup_sharing<S, F>(
     let supervisor = jobs.supervisor();
     let (link, mut session): (Link, Option<S>) = (Link::new(supervisor.clone()), None);
     let sharing_checks = Arc::new(Semaphore::new(1));
-    while let Some(Job {
-        request,
-        events,
-        answers,
-        mut cancel,
-        stops,
-    }) = jobs.next().await
-    {
+    loop {
+        let job = tokio::select! {
+            biased;
+            job = jobs.next() => job,
+            () = supervisor.opened() => {
+                if let Some(live) = &session {
+                    live.warm();
+                }
+                continue;
+            }
+        };
+        let Some(Job {
+            request,
+            events,
+            answers,
+            mut cancel,
+            stops,
+        }) = job
+        else {
+            break;
+        };
         // A stop belongs to the task it stopped; the count is read after the reset so that a stop
         // racing the reset is either seen here or leaves the state stopped for the task.
         supervisor.reset();

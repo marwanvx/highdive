@@ -13,13 +13,14 @@ struct NotePlan;
 impl Engine for NotePlan {
     async fn turn(&mut self, _: &'static [ToolSpec], input: Input) -> io::Result<Vec<RawCall>> {
         let next = match input {
-            Input::Request(_) => call(1, "list_windows", "{}"),
+            Input::Request(_) => call(1, "switch_window", "{}"),
             Input::Results(results) => {
                 let [r] = results.as_slice() else {
                     panic!("expected exactly one result per round");
                 };
                 // As a model would: an app that did not take focus is not typed into.
-                if !r.ok || r.text.contains("has not taken focus") {
+                // A focus that names no window only lists them.
+                if !r.ok && r.id != "c1" || r.text.contains("has not taken focus") {
                     return Ok(vec![call(
                         0,
                         "ask_user",

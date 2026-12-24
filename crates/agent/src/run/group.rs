@@ -33,12 +33,19 @@ fn covered(call: &Call, seen: &Image, now: &Image) -> bool {
     })
 }
 
-/// Positions and element numbers belong to the view the model saw.
+/// Positions and element numbers belong to the view the model saw. A name is looked up when its
+/// step runs.
 fn aims(call: &Call) -> bool {
+    let number = |element: &Option<String>| {
+        (element.as_ref()).is_some_and(|e| e.trim().parse::<u32>().is_ok())
+    };
     match call {
-        Call::Click { .. } | Call::Move { .. } | Call::Drag { .. } | Call::SetValue { .. } => true,
-        Call::Scroll { at, element, .. } => at.is_some() || element.is_some(),
-        Call::TypeText { element, .. } => element.is_some(),
+        Call::Click { at, element, .. }
+        | Call::Move { at, element }
+        | Call::Scroll { at, element, .. } => at.is_some() || number(element),
+        Call::Drag { .. } => true,
+        Call::SetValue { element, .. } => element.trim().parse::<u32>().is_ok(),
+        Call::TypeText { element, .. } => number(element),
         _ => false,
     }
 }

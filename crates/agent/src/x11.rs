@@ -276,6 +276,14 @@ impl Desktop for X11Desktop {
         Ok(sample)
     }
 
+    async fn listen(&mut self) {
+        self.values.listen().await;
+    }
+
+    async fn heard(&mut self, typing: bool) -> Option<String> {
+        self.values.heard(typing).await
+    }
+
     async fn text_at(&mut self, (x, y): (f64, f64)) -> io::Result<Option<String>> {
         // The root is the screen: global logical points are AT-SPI screen coordinates.
         self.values.at(Coords::Screen, x as i32, y as i32).await

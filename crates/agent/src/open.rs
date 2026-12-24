@@ -166,19 +166,6 @@ fn score(e: &Entry, q: &str) -> u8 {
     }
 }
 
-/// An exact query must never match by keyword or partial name alone.
-pub(crate) fn has_entry(entries: &[Entry], name: &str) -> bool {
-    let query = name
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .to_lowercase();
-    !query.is_empty()
-        && entries
-            .iter()
-            .any(|e| e.names.contains(&query) || e.id.to_lowercase() == query)
-}
-
 /// Only disclose matching launch IDs, never paths, command lines or unrelated entries.
 /// The reply for the model and the desktop entries it offered.
 pub(crate) fn discover(entries: &[Entry], query: &str) -> String {

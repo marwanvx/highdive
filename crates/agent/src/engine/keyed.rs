@@ -135,6 +135,9 @@ fn model_ids(listing: &Value) -> Vec<String> {
 // a model's context.
 const MAX_HISTORY: usize = 160;
 
+/// After this long, a request starts a new conversation if the task before it was finished.
+const FRESH: Duration = Duration::from_secs(15 * 60);
+
 /// Width, height and data URL of a picture.
 pub(crate) type View = (u32, u32, String);
 
@@ -340,10 +343,22 @@ struct State {
     reply: Reply,
     /// A correction that goes after the next results.
     steer: Option<String>,
+    /// When the conversation last went on.
+    used: Option<Instant>,
 }
 
 impl State {
+    /// Whether the last task ended by itself. "continue" may still follow any other end.
+    fn finished(&self) -> bool {
+        let last = self.history.iter().rev().find_map(|m| match m {
+            Msg::Model(m) => Some(m),
+            _ => None,
+        });
+        last.is_some_and(|m| m.calls.is_empty() || m.calls.iter().any(|c| c.name == "done"))
+    }
+
     fn begin(&mut self, input: Input) -> io::Result<()> {
+        let idle = self.used.replace(Instant::now()).map(|at| at.elapsed());
         // A new request may be for a different window. Never replay a previous picture.
         let newer = !matches!(&input, Input::Results(rs) if rs.iter().all(|r| r.image.is_none()));
         for old in &mut self.history {
@@ -361,6 +376,9 @@ impl State {
         }
         match input {
             Input::Request(text) => {
+                if idle.is_some_and(|idle| idle > FRESH) && self.finished() {
+                    self.history.clear();
+                }
                 // The new one may be "continue" or an answer, so the task before it stays whole.
                 let spare = self.history.len().saturating_sub(MAX_HISTORY);
                 if let Some(start) = self.history[..spare]
@@ -392,7 +410,7 @@ impl State {
                     text
                 } else {
                     format!(
-                        "{text}\n[Desktop capture: none attached. Use screenshot or elements to observe.]"
+                        "{text}\n[No view attached: usually no window has the focus. Open or focus the one the task needs.]"
                     )
                 };
                 self.history.push(Msg::User(text, view));
@@ -658,6 +676,7 @@ impl Keyed {
                 speed: Speed::default(),
                 reply: Reply::default(),
                 steer: None,
+                used: None,
             })),
             link: None,
             sharing: None,
@@ -678,6 +697,24 @@ impl Keyed {
 
     pub(crate) fn matches_key(&self, key: Option<&Key>) -> bool {
         self.state.lock().unwrap().wire.matches_key(key)
+    }
+
+    /// The provider closes an idle connection, and opening one costs a good part of a second:
+    /// open it while the user is still typing.
+    pub(crate) fn warm(&self) {
+        if self.sharing.as_ref().is_some_and(|allowed| !allowed()) {
+            return;
+        }
+        let (state, http) = (self.state.clone(), self.http.clone());
+        std::thread::spawn(move || {
+            let url = {
+                let state = state.lock().unwrap_or_else(PoisonError::into_inner);
+                state.wire.request(&[], &[], state.speed).url
+            };
+            let host = url.find("://").map_or(0, |at| at + 3);
+            let end = url[host..].find('/').map_or(url.len(), |at| host + at);
+            http.warm(&url[..=end.min(url.len() - 1)]);
+        });
     }
 }
 

@@ -388,13 +388,13 @@ fn an_ordinary_field_labelled_in_a_script_without_case_takes_text() {
 }
 
 #[test]
-fn terminal_input_cannot_substitute_for_shell_access() {
+fn terminal_input_is_a_risky_action() {
     for ctx in [
         el("terminal", ""),
         in_window(Context::default(), "gnome-terminal", "", ""),
     ] {
-        assert_eq!(input_risk(&text("echo hello"), &ctx), Forbidden);
-        assert_eq!(input_risk(&chord(ENTER), &ctx), Forbidden);
+        assert_eq!(input_risk(&text("echo hello"), &ctx), Irreversible);
+        assert_eq!(input_risk(&chord(ENTER), &ctx), Irreversible);
     }
 }
 
@@ -419,7 +419,7 @@ fn every_common_terminal_is_shell_access() {
         "rio",
     ] {
         let ctx = in_window(Context::default(), app, "", "");
-        assert_eq!(input_risk(&text("ls"), &ctx), Forbidden, "{app}");
+        assert_eq!(input_risk(&text("ls"), &ctx), Irreversible, "{app}");
     }
     let editor = in_window(Context::default(), "gedit", "", "");
     assert_eq!(input_risk(&text("ls"), &editor), Reversible);
@@ -463,7 +463,7 @@ fn setting_an_element_is_judged_like_typing_or_clicking_it() {
             on(ElementOp::Replace(word("ls"))),
             el("terminal", ""),
         )],
-        Risk::Forbidden,
+        Risk::Irreversible,
     );
 }
 
@@ -472,7 +472,7 @@ fn launcher_chords_are_forbidden_in_any_window() {
     const ALT_F2: &[u32] = &[56, 60];
     const RIGHT_ALT_SPACE: &[u32] = &[100, 57];
     let page = in_window(el("entry", "Search"), "firefox", "Docs", "");
-    for ctx in [Context::default(), page] {
+    for ctx in [Context::default(), page, el("terminal", "")] {
         for keys in [ALT_F2, RIGHT_ALT_SPACE] {
             assert_eq!(input_risk(&chord(keys), &ctx), Forbidden, "{keys:?}");
         }

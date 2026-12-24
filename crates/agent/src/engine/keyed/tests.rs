@@ -1501,11 +1501,7 @@ async fn an_image_caption_lives_only_as_long_as_its_pixels() {
             .unwrap();
         let bodies: Vec<String> = http.bodies().iter().map(Value::to_string).collect();
         assert_eq!(bodies.len(), 3, "{}", p.engine);
-        assert!(
-            bodies[0].contains("[Desktop capture: none attached"),
-            "{}",
-            p.engine
-        );
+        assert!(bodies[0].contains("[No view attached"), "{}", p.engine);
         assert_eq!(frames(&bodies[1]), 1, "{}", p.engine);
         assert_eq!(
             bodies[1].matches("Image attached (2x2)").count(),
@@ -1799,4 +1795,56 @@ fn a_lost_connection_is_retried_only_before_the_answer_begins() {
             if heard_first { (false, 1) } else { (true, 2) }
         );
     }
+}
+
+#[tokio::test]
+async fn a_finished_conversation_ends_after_a_quiet_time_and_an_unfinished_one_does_not() {
+    for (last, kept) in [("done", false), ("ask_user", true)] {
+        let engine = keyed(&providers()[3], Replay::new([]));
+        let mut state = engine.state.lock().unwrap();
+        let ask = |state: &mut State, text: &str| state.begin(Input::Request(text.into())).unwrap();
+        let known = |state: &State| {
+            let old = |m: &Msg| matches!(m, Msg::User(t, _) if t.starts_with("first"));
+            state.history.iter().any(old)
+        };
+        ask(&mut state, "first");
+        let call = RawCall {
+            id: "1".into(),
+            name: last.into(),
+            args: "{}".into(),
+        };
+        state.history.push(Msg::Model(Model {
+            text: String::new(),
+            calls: vec![call],
+            raw: vec![],
+        }));
+        ask(&mut state, "soon after");
+        assert!(known(&state));
+        state.history.truncate(2);
+        state.used = Some(Instant::now() - FRESH - Duration::from_secs(1));
+        ask(&mut state, "much later");
+        assert_eq!(known(&state), kept, "after {last}");
+    }
+}
+
+#[tokio::test]
+async fn opening_the_text_box_connects_without_a_key_or_content() {
+    struct Warm(std::sync::mpsc::Sender<String>);
+    impl Post for Warm {
+        fn post(&self, _: &Request, _: &mut dyn FnMut(&str) -> io::Result<()>) -> io::Result<()> {
+            panic!("nothing may be sent")
+        }
+        fn warm(&self, origin: &str) {
+            self.0.send(origin.into()).unwrap();
+        }
+    }
+    let (sender, origins) = std::sync::mpsc::channel();
+    let mut engine = keyed(&providers()[3], Arc::new(Warm(sender)));
+    engine.warm();
+    let origin = origins.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(origin, "https://llm.example/");
+    // The user withdrew their consent: not even a connection.
+    engine.sharing = Some(Arc::new(|| false));
+    engine.warm();
+    assert!(origins.recv_timeout(Duration::from_millis(100)).is_err());
 }

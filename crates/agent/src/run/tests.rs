@@ -885,10 +885,6 @@ fn switch_window_focuses_the_match_and_forgets_the_old_screenshot() {
     assert!(!r.ok && r.text.contains("open apps"), "{}", r.text);
     assert!(!r.text.contains("Inbox"), "titles stay local: {}", r.text);
     assert!(controls(&s).is_empty());
-    assert!(
-        parse("switch_window", "{}").is_err(),
-        "needs an app or a title"
-    );
 }
 
 #[test]
@@ -896,9 +892,9 @@ fn empty_and_populated_window_inventories_do_not_claim_an_app_is_unavailable() {
     let (mut t, s) = tools(true);
     for windows in [vec![], vec![win(5, "org.example.Browser", "private title")]] {
         *s.windows.lock().unwrap() = windows;
-        let listing = run(&mut t, "list_windows", "{}");
+        let listing = run(&mut t, "switch_window", "{}");
         assert!(
-            listing.ok && listing.text.contains("do open"),
+            !listing.ok && listing.text.contains("do open"),
             "{}",
             listing.text
         );
@@ -908,15 +904,14 @@ fn empty_and_populated_window_inventories_do_not_claim_an_app_is_unavailable() {
 }
 
 #[test]
-fn list_windows_returns_bounded_app_labels_and_focuses_by_opaque_handle() {
+fn a_focus_that_names_nothing_lists_bounded_app_labels_and_focuses_by_opaque_handle() {
     let (mut t, s) = tools(true);
     let active = win(271_828, "org.example.Terminal", "other-title-sentinel");
     let target = win(314_159, "org.example.Editor", "private-title-sentinel");
     *s.windows.lock().unwrap() = vec![active.clone(), target];
     *s.context.lock().unwrap() = highdive_core::action::Context::focused(active.id);
 
-    let listing = run(&mut t, "list_windows", "{}");
-    assert!(listing.ok, "{}", listing.text);
+    let listing = run(&mut t, "switch_window", "{}");
     assert!(listing.text.contains("app=\"org.example.Editor\""));
     assert!(listing.text.contains("focused=yes"));
     assert!(!listing.text.contains("private-title-sentinel"));
@@ -945,7 +940,7 @@ fn list_windows_returns_bounded_app_labels_and_focuses_by_opaque_handle() {
 fn focus_window_refuses_a_stale_exact_candidate_without_disclosing_it() {
     let (mut t, s) = tools(true);
     *s.windows.lock().unwrap() = vec![win(314_159, "org.example.Editor", "before-title")];
-    let listing = run(&mut t, "list_windows", "{}");
+    let listing = run(&mut t, "switch_window", "{}");
     let handle = listed_handle(&listing, "org.example.Editor");
     s.windows.lock().unwrap()[0].title = "after-title".into();
 
@@ -967,7 +962,7 @@ fn focus_window_keeps_the_selected_second_same_app_window_when_order_changes() {
     let first = win(11, "firefox", "first-private-title");
     let second = win(22, "firefox", "second-private-title");
     *s.windows.lock().unwrap() = vec![first, second.clone()];
-    let listing = run(&mut t, "list_windows", "{}");
+    let listing = run(&mut t, "switch_window", "{}");
     let handles = listed_handles(&listing, "firefox");
     assert_eq!(handles.len(), 2);
     let selected = &handles[1];
@@ -989,7 +984,7 @@ fn focus_window_keeps_the_selected_second_same_app_window_when_order_changes() {
 fn focus_window_refuses_old_request_handles_and_duplicate_native_ids() {
     let (mut t, s) = tools(true);
     *s.windows.lock().unwrap() = vec![win(314_159, "org.example.Editor", "private-title")];
-    let listing = run(&mut t, "list_windows", "{}");
+    let listing = run(&mut t, "switch_window", "{}");
     let handle = listed_handle(&listing, "org.example.Editor");
     t.begin_request(crate::agent::DEFAULT_ROUNDS);
     let result = run(&mut t, "focus_window", &focus_args(&handle));
@@ -1004,7 +999,7 @@ fn focus_window_refuses_old_request_handles_and_duplicate_native_ids() {
         win(42, "org.example.Editor", "first-title"),
         win(42, "org.example.Browser", "second-title"),
     ];
-    let result = run(&mut t, "list_windows", "{}");
+    let result = run(&mut t, "switch_window", "{}");
     assert!(
         !result.ok && result.text.contains("duplicate native identities"),
         "{}",
@@ -1020,7 +1015,7 @@ fn focus_window_refuses_old_request_handles_and_duplicate_native_ids() {
 fn focus_window_does_not_claim_success_when_the_window_manager_refuses_focus() {
     let (mut t, s) = tools(true);
     *s.windows.lock().unwrap() = vec![win(314_159, "org.example.Editor", "private-title")];
-    let listing = run(&mut t, "list_windows", "{}");
+    let listing = run(&mut t, "switch_window", "{}");
     let handle = listed_handle(&listing, "org.example.Editor");
     *s.activation_does_not_focus.lock().unwrap() = true;
 
@@ -1039,10 +1034,10 @@ fn focus_window_does_not_claim_success_when_the_window_manager_refuses_focus() {
 }
 
 #[test]
-fn list_windows_times_out_on_a_hung_window_api() {
+fn focus_times_out_on_a_hung_window_api() {
     let (mut t, s) = tools(true);
     *s.windows_hang.lock().unwrap() = true;
-    let result = run(&mut t, "list_windows", "{}");
+    let result = run(&mut t, "switch_window", "{}");
     assert!(
         !result.ok && result.text.contains("timed out"),
         "{}",
@@ -1395,7 +1390,26 @@ fn an_element_click_goes_through_accessibility_without_touching_the_pointer() {
     // A click that changes nothing is still a click that was sent.
     *s.inert.lock().unwrap() = true;
     let r = run(&mut t, "click", r#"{"element":"1"}"#);
-    assert!(r.ok && r.text == "clicked", "{}", r.text);
+    assert!(r.ok && r.text == "clicked button \"Save\"", "{}", r.text);
+}
+
+/// The model names a control that the step before it opens.
+#[test]
+fn a_named_control_is_waited_for_and_a_missing_one_is_said() {
+    let (mut t, s) = tools(true);
+    operable(&s, true, false);
+    offer(&s, vec![reachable("button", "New", 100)]);
+    run(&mut t, "screenshot", "");
+    let shared = s.clone();
+    let opens = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(300));
+        offer(&shared, vec![reachable("button", "Create", 100)]);
+    });
+    let r = run(&mut t, "click", r#"{"element":"create"}"#);
+    opens.join().unwrap();
+    assert!(r.ok && r.text == "clicked button \"Create\"", "{}", r.text);
+    let r = run(&mut t, "click", r#"{"element":"Delete"}"#);
+    assert!(!r.ok && r.text.contains("no control named"), "{}", r.text);
 }
 
 #[test]
@@ -1991,20 +2005,14 @@ fn open_trace_distinguishes_unresolved_target_from_unconfirmed_focus() {
 }
 
 #[test]
-fn lookup_and_agent_reported_failure_have_separate_milestones() {
+fn a_failure_the_agent_reports_is_a_milestone() {
     let (tools, _) = tools(true);
     let (tx, rx) = std::sync::mpsc::channel();
     let mut t = tools.with_progress(move |phase| tx.send(phase).unwrap());
-    assert!(run(&mut t, "find_app", r#"{"name":"LibreOffice Writer"}"#).ok);
-    assert!(run(&mut t, "find_app", r#"{"name":"missing"}"#).ok);
     assert!(run(&mut t, "done", r#"{"summary":"private","success":false}"#).ok);
     assert_eq!(
         rx.try_iter().collect::<Vec<_>>(),
-        [
-            Phase::AppEntryFound,
-            Phase::AppNoExactMatch,
-            Phase::AgentReportedFailure
-        ]
+        [Phase::AgentReportedFailure]
     );
 }
 
@@ -2548,33 +2556,6 @@ fn generic_browser_refuses_ambiguous_windows_and_uses_exact_entry_when_closed() 
 }
 
 #[test]
-fn find_app_checks_exact_entries_without_launch_or_disclosing_other_apps() {
-    let (mut t, s) = tools(true);
-    for name in ["LibreOffice Writer", "libreoffice-writer"] {
-        let r = run(&mut t, "find_app", &format!(r#"{{"name":"{name}"}}"#));
-        assert!(
-            r.ok && r.text.starts_with("matching desktop entry"),
-            "{}",
-            r.text
-        );
-        assert!(r.image.is_none());
-    }
-    for name in ["writer", "word", "missing"] {
-        let r = run(&mut t, "find_app", &format!(r#"{{"name":"{name}"}}"#));
-        assert!(r.ok && r.text.starts_with("no exact desktop entry"));
-        assert!(!r.text.contains("LibreOffice"));
-    }
-    assert!(parse("find_app", r#"{"name":" "}"#).is_err());
-    assert!(
-        !parse("find_app", r#"{"name":"Writer"}"#)
-            .unwrap()
-            .policy()
-            .needs_frame()
-    );
-    assert!(opened(&s).is_empty() && events(&s).is_empty());
-}
-
-#[test]
 fn a_failed_read_never_taints_done() {
     let (mut t, s) = tools(true);
     assert!(run(&mut t, "screenshot", "{}").ok);
@@ -2614,28 +2595,32 @@ fn occlusion_between_move_and_element_click_prevents_typing() {
 #[tokio::test]
 async fn app_inventory_is_request_scoped_and_stop_blocks_launch() {
     let (mut t, s) = tools(true);
-    let args = r#"{"name":"LibreOffice Writer"}"#;
+    // No app has this name, but one declares that it opens such files.
+    let args = r#"{"name":"text/plain"}"#;
+    let editor = "org.gnome.TextEditor";
+    let r = run_async(&mut t, "open_app", args).await;
+    assert!(!r.ok && r.text.contains(editor), "{}", r.text);
     assert!(
-        run_async(&mut t, "find_app", args)
-            .await
-            .text
-            .starts_with("matching")
+        !r.text.contains("Firefox") && !r.text.contains("gnome-text-editor"),
+        "{}",
+        r.text
     );
     t.apps.clear();
     assert!(
-        run_async(&mut t, "find_app", args)
+        run_async(&mut t, "open_app", args)
             .await
             .text
-            .starts_with("matching")
+            .contains(editor)
     );
     t.begin_request(crate::agent::DEFAULT_ROUNDS);
     assert!(
-        run_async(&mut t, "find_app", args)
+        !run_async(&mut t, "open_app", args)
             .await
             .text
-            .starts_with("no exact")
+            .contains(editor)
     );
     t.supervisor.stop();
+    let args = r#"{"name":"LibreOffice Writer"}"#;
     assert!(!run_async(&mut t, "open_app", args).await.ok);
     assert!(opened(&s).is_empty());
 }
@@ -2748,30 +2733,6 @@ async fn returning_to_an_old_window_does_not_restore_stale_input_authority() {
     t.frame().await.unwrap();
     assert!(run_async(&mut t, "press_keys", keys).await.ok);
     assert!(!events(&s).is_empty());
-}
-
-#[test]
-fn capability_search_uses_declared_metadata_without_launching() {
-    let (mut t, s) = tools(true);
-    for term in ["text editor", "notepad", "text/plain", "TextEditor"] {
-        let r = run(
-            &mut t,
-            "find_app",
-            &format!(r#"{{"name":"{term}","by_capability":true}}"#),
-        );
-        assert!(
-            r.ok && r.text.contains("org.gnome.TextEditor"),
-            "{}",
-            r.text
-        );
-        assert!(
-            !r.text.contains("Firefox")
-                && !r.text.contains("Exec")
-                && !r.text.contains("gnome-text-editor")
-        );
-        assert!(r.image.is_none());
-    }
-    assert!(opened(&s).is_empty());
 }
 
 #[test]

@@ -784,6 +784,14 @@ impl<S: SceneSource> Desktop for PortalDesktop<S> {
         Ok(sample)
     }
 
+    async fn listen(&mut self) {
+        self.values.listen().await;
+    }
+
+    async fn heard(&mut self, typing: bool) -> Option<String> {
+        self.values.heard(typing).await
+    }
+
     async fn text_at(&mut self, (x, y): (f64, f64)) -> io::Result<Option<String>> {
         // Wayland clients cannot know where they are on screen, so ask in window coordinates.
         let focused = self.scenes.scene().await?.focused;

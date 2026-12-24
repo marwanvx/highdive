@@ -64,7 +64,7 @@ impl<D: Desktop> Tools<D> {
         text: &str,
         sensitive: bool,
     ) -> Result<Replaced, String> {
-        let reach = self.reach(element).await?;
+        let reach = self.reach(element, true).await?;
         // Setting reads the value back into the result, so private text is typed instead.
         if reach.how.replace && !sensitive {
             let text = Text {
@@ -125,7 +125,7 @@ impl<D: Desktop> Tools<D> {
         number: Option<f64>,
         item: Option<String>,
     ) -> Result<String, String> {
-        let reach = self.reach(element).await?;
+        let reach = self.reach(element, false).await?;
         let op = match (number, item) {
             (Some(n), None) if reach.how.number => ElementOp::Number(n),
             (None, Some(text)) if reach.how.choose => ElementOp::Choose(Text {

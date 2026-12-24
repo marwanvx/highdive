@@ -403,7 +403,6 @@ async fn progress_alone_never_shares_a_picture_but_an_action_still_does() {
 #[tokio::test]
 async fn metadata_does_not_trigger_a_screenshot() {
     for (name, args) in [
-        ("list_windows", "{}"),
         ("elements", "{}"),
         ("read_text", r#"{"region":{"x":0,"y":0,"w":10,"h":10}}"#),
     ] {

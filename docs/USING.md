@@ -16,7 +16,7 @@ Say what to act on and when it is done: "Describe this window without changing i
 
 A task can click, type, scroll, switch windows, open apps, files and links, read text, adjust media, and work on files with small sandboxed scripts. [Safety](SAFETY.md) says which of these ask first.
 
-One task runs at a time and one more can wait; a third is refused. Highdive remembers the conversation between requests while it runs, unless an error, a forced stop or a settings change resets it.
+One task runs at a time and one more can wait; a third is refused. Highdive remembers the conversation between requests while it runs, unless an error, a forced stop or a settings change resets it. With an API key, a finished conversation also ends after 15 quiet minutes.
 
 For "my browser", Highdive uses your default browser and its open window. Name a browser to use a different one. If several windows match and none is focused, say which.
 

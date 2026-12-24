@@ -107,7 +107,6 @@ Window {
         open_url: qsTr("Opening a page"),
         open_file: qsTr("Opening a file"),
         open_folder: qsTr("Opening a folder"),
-        list_windows: qsTr("Finding a window"),
         elements: qsTr("Finding controls"),
         switch_window: qsTr("Switching windows"),
         focus_window: qsTr("Switching windows"),

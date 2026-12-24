@@ -83,6 +83,9 @@ pub trait Post: Send + Sync {
         request: &Request,
         data: &mut dyn FnMut(&str) -> io::Result<()>,
     ) -> io::Result<()>;
+
+    /// Have a connection to this address open for the next request. Sends no key and no content.
+    fn warm(&self, _origin: &str) {}
 }
 
 /// A provider that sends nothing at all for this long is not coming back.
@@ -159,6 +162,13 @@ pub(super) fn answer(status: u16, body: &str) -> io::Error {
 }
 
 impl Post for Ureq {
+    fn warm(&self, origin: &str) {
+        // Read to the end, or the connection is not kept. What it says does not matter.
+        if let Ok(mut response) = self.0.get(origin).call() {
+            let _ = response.body_mut().read_to_string();
+        }
+    }
+
     fn post(
         &self,
         request: &Request,
@@ -216,5 +226,34 @@ impl Post for Ureq {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_next_request_uses_the_connection_opened_ahead() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let origin = format!("http://{}/", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            // Only one connection is ever accepted, so a second one would get no answer.
+            let (mut stream, _) = listener.accept().unwrap();
+            for status in ["404 Not Found", "200 OK"] {
+                let mut head = Vec::new();
+                while !head.ends_with(b"\r\n\r\n") {
+                    let mut byte = [0];
+                    stream.read_exact(&mut byte).unwrap();
+                    head.push(byte[0]);
+                }
+                write!(stream, "HTTP/1.1 {status}\r\ncontent-length: 2\r\n\r\n{{}}").unwrap();
+            }
+        });
+        let http = Ureq::new();
+        http.warm(&origin);
+        assert_eq!(http.get_json(&origin, &[]).unwrap(), serde_json::json!({}));
+        server.join().unwrap();
     }
 }

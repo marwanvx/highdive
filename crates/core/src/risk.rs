@@ -484,8 +484,9 @@ pub fn input_risk(event: &InputEvent, ctx: &Context) -> Risk {
             event,
             Text(_) | Chord(_) | Hold(_) | Element(ElementOp::Replace(_))
         )
+        && !matches!(event, Chord(codes) | Hold(codes) if launcher(codes))
     {
-        return Risk::Forbidden;
+        return Risk::Irreversible;
     }
     if matches!(event, Chord(codes) | Hold(codes) if launcher(codes)) {
         return Risk::Forbidden;

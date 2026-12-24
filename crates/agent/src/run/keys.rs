@@ -18,10 +18,25 @@ impl<D: Desktop> Tools<D> {
             }
             let_go(held)?;
         } else {
-            let codes = self.chord(&keys)?;
+            let event = match (self.chord(&keys), keys.as_slice()) {
+                (Ok(codes), _) => InputEvent::Chord(codes),
+                // A character that needs Shift or another level, such as "^", is typed.
+                (Err(why), [key]) => {
+                    let mut chars = key.chars();
+                    let c = match (chars.next(), chars.next()) {
+                        (Some(c), None) => Some(c),
+                        _ => highdive_desktop::keymap::key_char(&key.to_lowercase()),
+                    };
+                    let text = c.ok_or(why)?.into();
+                    InputEvent::Text(Text {
+                        text,
+                        sensitive: false,
+                    })
+                }
+                (Err(why), _) => return Err(why),
+            };
             before = self.baseline().await;
-            self.input(Target::Focused, InputEvent::Chord(codes), None)
-                .await?;
+            self.input(Target::Focused, event, None).await?;
         }
         self.settle(&before, &[], VerificationTime::now()).await?;
         Ok(("pressed".into(), None))

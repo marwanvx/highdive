@@ -15,7 +15,7 @@ Choose it in **Settings → Provider**. Codex goes through the signed-in Codex p
 - clipboard text, if a read is allowed;
 - whatever a [script](SAFETY.md) prints, which can include file names and file contents.
 
-The screen-sharing session can stay open between tasks, so your desktop's sharing indicator is not a record of when images are sent. The provider receives **no microphone audio**. Listing models also contacts it.
+The screen-sharing session can stay open between tasks, so your desktop's sharing indicator is not a record of when images are sent. The provider receives **no microphone audio**. Listing models also contacts it, and so does opening the bar's text box after a first request, which only opens a connection and sends no key or content.
 
 ## Deepgram Flux (cloud speech)
 

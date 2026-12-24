@@ -20,7 +20,12 @@ pub enum State {
 }
 
 #[derive(Clone, Debug, Default)]
-pub struct Supervisor(Arc<AtomicU8>, Arc<AtomicU64>, Arc<Mutex<Typed>>);
+pub struct Supervisor(
+    Arc<AtomicU8>,
+    Arc<AtomicU64>,
+    Arc<Mutex<Typed>>,
+    Arc<tokio::sync::Notify>,
+);
 
 /// What the user types while a task runs.
 #[derive(Debug, Default)]
@@ -108,6 +113,9 @@ impl Supervisor {
 
     pub fn compose(&self, open: bool) {
         self.typed().composing = open.then(|| Instant::now() + COMPOSING);
+        if open {
+            self.3.notify_one();
+        }
     }
 
     /// Stop only the running task (its client hung up); requests queued behind it still run.
@@ -132,6 +140,11 @@ impl Supervisor {
         while self.state() != State::Stopped {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
+    }
+
+    /// The user opened the text box: a request is likely to follow.
+    pub async fn opened(&self) {
+        self.3.notified().await;
     }
 
     /// Wait while the user is typing, so their keystrokes do not land in the app an action focuses.

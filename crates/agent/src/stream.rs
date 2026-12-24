@@ -80,10 +80,7 @@ pub(crate) struct Batch {
 
 /// How many actions one call asks for, and how many of them only look or wait.
 fn actions(name: &str, args: &str) -> (u32, u32) {
-    let look = matches!(
-        name,
-        "screenshot" | "zoom" | "elements" | "read_text" | "list_windows" | "find_app"
-    );
+    let look = matches!(name, "screenshot" | "zoom" | "elements" | "read_text");
     if name != GROUP {
         return (1, u32::from(look));
     }

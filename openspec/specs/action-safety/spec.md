@@ -11,14 +11,18 @@ Every effect from the agent, a script or a local control SHALL pass one policy b
 
 #### Scenario: Hostile page
 - **WHEN** a page tells the agent to run a terminal command
-- **THEN** no tool call can carry it out
+- **THEN** the text grants no permission, and typing the command follows the approval setting like any risky action
 
 ### Requirement: Ask before risky actions
-With the default approval setting, the assistant SHALL ask before sending, posting or submitting, deleting or overwriting, buying or paying, account or security changes, launching programs or installers, and reading the clipboard. Risk SHALL follow what the input lands on, whether by click or key. Ordinary navigation, typing, clicking and opening apps, sites and files SHALL run without asking.
+With the default approval setting, the assistant SHALL ask before sending, posting or submitting, deleting or overwriting, buying or paying, account or security changes, launching programs or installers, typing into a recognised terminal, and reading the clipboard. Risk SHALL follow what the input lands on, whether by click or key. Ordinary navigation, typing, clicking and opening apps, sites and files SHALL run without asking.
 
 #### Scenario: Send
 - **WHEN** the next action would click a Send button
 - **THEN** the task waits for approval
+
+#### Scenario: Terminal
+- **WHEN** the next input would type into a terminal
+- **THEN** the task waits for approval, or under Full access the input is sent and shown
 
 #### Scenario: Ordinary work
 - **WHEN** the agent clicks Next or types in a search field
@@ -50,10 +54,10 @@ Fields recognized as password or payment-card fields SHALL be left to the user a
 - **THEN** the task pauses without typing
 
 ### Requirement: Hard refusals
-Highdive SHALL refuse typing into a recognised terminal, system run or window-menu shortcuts, input without a known target window, and script writes to its own configuration and state, whatever the approval setting.
+Highdive SHALL refuse system run or window-menu shortcuts, input without a known target window, and script writes to its own configuration and state, whatever the approval setting.
 
-#### Scenario: Terminal
-- **WHEN** the next input would type into a terminal
+#### Scenario: Run shortcut
+- **WHEN** the next input would press Alt+F2
 - **THEN** it is refused
 
 ### Requirement: Clipboard privacy

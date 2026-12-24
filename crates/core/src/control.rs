@@ -112,8 +112,6 @@ impl Trace {
                 Phase::ActivationUnconfirmed => "activation_unconfirmed",
                 Phase::FrameMismatch => "frame_mismatch",
                 Phase::Capture => "capture",
-                Phase::AppEntryFound => "app_entry_found",
-                Phase::AppNoExactMatch => "app_no_exact_match",
                 Phase::BrowserReuse => "browser_reuse",
                 Phase::BrowserLaunch => "browser_launch",
                 Phase::FocusConfirmed => "focus_confirmed",
@@ -172,12 +170,10 @@ impl Trace {
                     "set_value",
                     "press_keys",
                     "scroll",
-                    "find_app",
                     "open_app",
                     "open_url",
                     "open_file",
                     "open_folder",
-                    "list_windows",
                     "focus_window",
                     "switch_window",
                     "clipboard_read",
@@ -1524,10 +1520,10 @@ mod tests {
         for _ in 0..100 {
             for event in [
                 TaskEvent::Call {
-                    text: "find_app private".into(),
+                    text: "open_app private".into(),
                 },
                 TaskEvent::Progress {
-                    phase: Phase::AppNoExactMatch,
+                    phase: Phase::OpenUnresolved,
                 },
                 TaskEvent::Result {
                     ok: true,
@@ -1562,8 +1558,8 @@ mod tests {
         let data: serde_json::Value = serde_json::from_slice(&reply).unwrap();
         let marks = data["trace"]["marks"].as_array().unwrap();
         assert_eq!(marks[0][2], "start");
-        assert_eq!(marks[1][2], "find_app");
-        assert_eq!(marks[2][2], "app_no_exact_match");
+        assert_eq!(marks[1][2], "open_app");
+        assert_eq!(marks[2][2], "open_unresolved");
         assert_eq!(marks[301][2], "runtime_failed the provider answered 402:");
     }
 
