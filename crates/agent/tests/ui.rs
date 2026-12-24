@@ -448,10 +448,26 @@ fn whole(c: &RustConnection, w: Window) -> (i16, i16, u16, u16) {
 }
 
 fn count(bgr: &[u8], w: u16, area: (i16, i16, u16, u16), color: [u8; 3]) -> usize {
+    count_if(bgr, w, area, |p| near(p, color))
+}
+
+/// Pixels of an error message. With some fonts thin letters hardly have a pixel of the full colour.
+fn reddish(bgr: &[u8], w: u16, area: (i16, i16, u16, u16)) -> usize {
+    count_if(bgr, w, area, |[r, g, b]| {
+        r > g.saturating_add(50) && r > b.saturating_add(50)
+    })
+}
+
+fn count_if(
+    bgr: &[u8],
+    w: u16,
+    area: (i16, i16, u16, u16),
+    wanted: impl Fn([u8; 3]) -> bool,
+) -> usize {
     let (x, y, aw, ah) = area;
     (x..x + aw as i16)
         .flat_map(|px| (y..y + ah as i16).map(move |py| (px as usize, py as usize)))
-        .filter(|&(px, py)| near(pixel(bgr, w, px, py), color))
+        .filter(|&(px, py)| wanted(pixel(bgr, w, px, py)))
         .count()
 }
 
@@ -870,7 +886,7 @@ fn an_api_key_never_reaches_config_toml_even_when_the_keyring_is_missing() {
     let g = geometry(&c, page);
     until("the keyring complaint", || {
         let shot = screen(&c, root, w, h);
-        (count(&shot, w, g, [0xff, 0x8f, 0x8a]) > 30).then_some(())
+        (reddish(&shot, w, g) > 100).then_some(())
     });
     assert_eq!(ui.config_text(), before);
     assert!(!ui.config_text().contains("sk-ant"));
@@ -1070,8 +1086,9 @@ const AHEAD: [u8; 3] = [0x4a, 0x52, 0x63];
 
 /// The white square of Stop, in the drop at the right of the bar.
 fn stop_shown(c: &RustConnection, bar: Window) -> bool {
+    // One pixel wide until its first frame is drawn.
     let g = geometry(c, bar);
-    painted(c, bar, (g.2 as i16 - 60, 0, 60, 60), TEXT) > 100
+    g.2 >= 60 && painted(c, bar, (g.2 as i16 - 60, 0, 60, 60), TEXT) > 100
 }
 
 fn plan_shown(c: &RustConnection, bar: Window) -> bool {
@@ -1687,7 +1704,7 @@ fn a_model_download_starts_on_a_click_cancels_fails_readably_and_ends_installed(
         (!running.exists()).then_some(())
     });
     let g = geometry(&c, page);
-    let red = |shot: &[u8]| count(shot, w, g, [0xff, 0x8f, 0x8a]);
+    let red = |shot: &[u8]| reddish(shot, w, g);
     assert_eq!(red(&screen(&c, root, w, h)), 0, "a cancel is not an error");
     std::fs::write(file("fail"), "").unwrap();
     pause(500);
@@ -1730,7 +1747,7 @@ fn an_own_whisper_file_is_saved_from_its_path_field_and_checked_at_once() {
     });
     let g = geometry(&c, page);
     until("why the file cannot be used", || {
-        (count(&screen(&c, root, w, h), w, g, [0xff, 0x8f, 0x8a]) > 30).then_some(())
+        (reddish(&screen(&c, root, w, h), w, g) > 100).then_some(())
     });
 }
 
