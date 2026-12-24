@@ -1,5 +1,5 @@
 // Run: gjs -m gnome-extension/test.js
-import {FILL, MAX_LABEL, MAX_MS, STROKE, bounds, clip, lifetime, paint, parse, place} from './overlay.js';
+import {MAX_LABEL, MAX_MS, STROKE, at, bounds, clip, lifetime, paint, parse, place} from './overlay.js';
 import {XML, atTarget, captured, clientRect, covered, find, isTrusted, listing, physicalPointer, seat, snapshot} from './windows.js';
 
 const eq = (a, b, what) => {
@@ -160,22 +160,35 @@ const recorder = () => {
     const cr = new Proxy({}, {get: (_t, name) => name === 'textExtents' ? t => ({width: t.length * 10}) : (...args) => calls.push([name, ...args])});
     return {cr, calls};
 };
-eq(bounds([shapes[0]], () => 0), [90, 40, 100, 60], 'a circle grows past its stroke');
-eq(bounds([shapes[2]], () => 0), [300, 300, 60, 20], 'a highlight is its rectangle');
+eq(bounds([shapes[0]], () => 0), [74, 27, 132, 86], 'a circle grows past its stroke');
+eq(bounds([shapes[2]], () => 0), [295, 298, 70, 24], 'a highlight is a little larger than its rectangle');
+// Whatever the hand does, the ink with its glow stays inside what is reported (and masked).
+for (const s of [shapes[0], shapes[1], {kind: 'circle', x: 0, y: 0, w: 1800, h: 900}, {kind: 'arrow', x: 900, y: 10, tx: 5, ty: 700}]) {
+    const [x, y, w, h] = bounds([s], () => 0);
+    let inside = true;
+    for (let i = 0; i <= 64; i++) {
+        const [px, py] = at(s, i / 64);
+        inside &&= px - 6 >= x && py - 6 >= y && px + 6 <= x + w && py + 6 <= y + h;
+    }
+    eq(inside, true, `the ink of ${JSON.stringify(s)} is inside its bounds`);
+}
+eq(at(shapes[1], 1), [100, 50], 'an arrow ends exactly at its tip');
 eq(bounds([shapes[3]], t => t.length * 10), [120, 200, 120, 42], 'a label is as wide as its text');
 const [bx, by, bw, bh] = bounds(shapes, t => t.length * 10);
-eq([bx, by, bx + bw, by + bh], [2, 2, 360, 320], 'the union of all shapes');
+eq([bx, by, bx + bw, by + bh], [-9, -9, 365, 322], 'the union of all shapes');
 
 const {cr, calls} = recorder();
 paint(cr, shapes, [bx, by]);
 const got = n => calls.filter(c => c[0] === n);
-eq(got('arc').length, 1, 'one ellipse');
-eq(got('translate')[0].slice(1), [138, 68], 'ellipse centre, relative to the drawing origin');
-eq(got('rectangle').map(c => c.slice(1)), [[298, 298, 60, 20], [118, 198, 120, 42]], 'highlight and label box');
+eq(got('arc').length, 4, 'the round corners of the label');
+eq(got('rectangle').map(c => c.slice(1)), [[304, 307, 70, 24]], 'highlight, relative to the drawing origin');
 eq(got('showText')[0][1], 'Click here', 'label text');
-eq(got('lineTo').length, 3, 'arrow shaft and two head strokes');
+eq(got('lineTo').length, 4 * 64 + 2, 'glow and stroke of a loop and an arrow, and two head strokes');
 eq(got('setSourceRGBA').some(c => c.slice(1).join() === [...STROKE, 1].join()), true, 'stroke colour');
-eq(got('setSourceRGBA').some(c => c.slice(1).join() === FILL.join()), true, 'fill colour');
+const half = recorder();
+paint(half.cr, shapes, [bx, by], 0.5);
+eq(half.calls.filter(c => c[0] === 'lineTo').length, 2 * 64, 'half drawn is half the strokes, and no arrow head yet');
+eq(half.calls.find(c => c[0] === 'rectangle').slice(1), [304, 307, 35, 24], 'half a highlight');
 
 // The drawing never asks for input: the interface has no input or event method, only draw, clear and where.
 eq(/<method name="Annotate">/.test(XML) && /<method name="Overlays">/.test(XML) && /<method name="ClearAnnotations"\/>/.test(XML), true, 'drawing methods');
@@ -184,6 +197,7 @@ eq(/<method name="Annotate">/.test(XML) && /<method name="Overlays">/.test(XML) 
 let drewPointer = true;
 try { parse('[{"kind":"pointer","x":100,"y":50}]'); } catch { drewPointer = false; }
 eq(drewPointer, false, 'no agent cursor shape');
+eq(/<method name="Redraw"\/>/.test(XML), true, 'redraw method');
 eq(/<method name="PointerAt">/.test(XML) && /<method name="PointerRelease"\/>/.test(XML), true, 'pointer use methods');
 eq(/<signal name="PointerTakeover"\/>/.test(XML), true, 'takeover signal');
 eq(/inhibit/.test(XML), false, 'nothing hides the native pointer');

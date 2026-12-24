@@ -12,6 +12,18 @@ pub enum Area {
     Focused,
 }
 
+impl Area {
+    /// Pixels of the model's picture, in the full capture it was shrunk from.
+    pub(crate) fn on_buffer(self, stream: &coords::Stream) -> Self {
+        match self {
+            Area::Pixels(r) => {
+                Area::Pixels(r.scaled(f64::from(stream.buffer.0) / f64::from(stream.model.0)))
+            }
+            other => other,
+        }
+    }
+}
+
 pub(crate) fn crop(
     image: &Image,
     area: Area,

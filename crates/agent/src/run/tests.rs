@@ -1412,6 +1412,75 @@ fn a_named_control_is_waited_for_and_a_missing_one_is_said() {
     assert!(!r.ok && r.text.contains("no control named"), "{}", r.text);
 }
 
+#[tokio::test(start_paused = true)]
+async fn part_of_a_name_is_taken_only_when_no_full_name_appears() {
+    for appears in [true, false] {
+        let (mut t, s) = tools(true);
+        operable(&s, true, false);
+        offer(&s, vec![reachable("button", "OK and close", 100)]);
+        assert!(run_async(&mut t, "screenshot", "{}").await.ok);
+        let shared = s.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            if appears {
+                let both = [("OK and close", 100), ("OK", 200)];
+                offer(&shared, both.map(|(n, x)| reachable("button", n, x)).into());
+            }
+        });
+        t.input_at = Some(VerificationTime::now());
+        let r = run_async(&mut t, "click", r#"{"element":"ok"}"#).await;
+        let name = if appears { "OK" } else { "OK and close" };
+        assert_eq!(r.text, format!("clicked button {name:?}"));
+    }
+}
+
+/// A second "Delete" is meant for the dialog that the first one opens.
+#[tokio::test(start_paused = true)]
+async fn the_same_name_twice_waits_for_a_dialog_that_opens_late() {
+    let (mut t, s) = tools(true);
+    offer(&s, vec![button("Delete", 100)]);
+    t.frame().await.unwrap();
+    let app = s.clone();
+    tokio::spawn(async move {
+        while app.click_windows.lock().unwrap().is_empty() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(450)).await;
+        offer(&app, vec![button("Delete", 400)]);
+    });
+    let batch = steps(r#"[{"op":"click","element":"Delete"},{"op":"click","element":"Delete"}]"#);
+    let r = t.group("1", &batch).await;
+    assert!(r.ok, "{}", r.text);
+    let last = events(&s).into_iter().rev().nth(1);
+    assert_eq!(last, Some(InputEvent::Move { x: 420., y: 70. }));
+}
+
+#[test]
+fn text_with_a_tab_goes_to_the_text_box_not_a_button_named_alike() {
+    let (mut t, s) = tools(true);
+    offer(
+        &s,
+        vec![
+            named("textbox", "Notes", 100),
+            named("button", "Notes", 300),
+        ],
+    );
+    run(&mut t, "screenshot", "{}");
+    let r = run(&mut t, "type_text", r#"{"element":"Notes","text":"a\tb"}"#);
+    assert!(r.ok, "{}", r.text);
+    assert_eq!(events(&s)[0], InputEvent::Move { x: 120., y: 70. });
+}
+
+#[test]
+fn a_number_no_control_was_shown_under_may_be_a_name() {
+    let (mut t, s) = tools(true);
+    offer(&s, vec![button("7", 100)]);
+    run(&mut t, "screenshot", "{}");
+    let r = run(&mut t, "click", r#"{"element":"7"}"#);
+    assert!(r.ok, "{}", r.text);
+    assert_eq!(events(&s)[0], InputEvent::Move { x: 120., y: 70. });
+}
+
 #[test]
 fn an_accessibility_click_asks_hands_back_and_checks_focus_like_any_other_input() {
     // Send: the trusted prompt, refused or approved, whatever way the click is delivered.
@@ -3022,6 +3091,118 @@ async fn a_new_window_is_not_held_by_a_caret_nor_past_the_cap() {
     let began = VerificationTime::now();
     t.await_paint().await;
     assert_eq!(began.elapsed(), PAINT);
+}
+
+/// Shows each frame from its time on, in milliseconds.
+fn play(s: &Shared, frames: impl IntoIterator<Item = (u64, Image)> + Send + 'static) {
+    let s = s.clone();
+    let frames: Vec<_> = frames.into_iter().collect();
+    tokio::spawn(async move {
+        let began = VerificationTime::now();
+        for (at, frame) in frames {
+            sleep_until(began + Duration::from_millis(at)).await;
+            *s.fixture.lock().unwrap() = Some(frame);
+        }
+    });
+}
+
+async fn stop_after(t: &mut Tools<Fake>, ms: u64, name: &str, args: &str) -> Duration {
+    let supervisor = t.supervisor();
+    let began = VerificationTime::now();
+    tokio::join!(run_async(t, name, args), async move {
+        tokio::time::sleep(Duration::from_millis(ms)).await;
+        supervisor.stop();
+    });
+    began.elapsed()
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_wait_outlasts_a_splash_and_ends_at_its_limit_or_a_stop() {
+    let (mut t, s) = tools(true);
+    let content = flat(Some((900, 500)));
+    *s.fixture.lock().unwrap() = Some(flat(None));
+    t.frame().await.unwrap();
+    play(&s, [(0, flat(Some((200, 200)))), (400, content.clone())]);
+    let began = VerificationTime::now();
+    let r = run_async(&mut t, "wait_for_change", r#"{"timeout_ms":5000}"#).await;
+    assert_eq!(r.image.expect("changed").bgr, content.bgr, "{}", r.text);
+    assert!(began.elapsed() < Duration::from_millis(1100));
+
+    // Something that never holds still ends at the limit, with the view it has.
+    let endless = |n: u64| (n * 40, flat(Some((200 + 300 * (n as u32 % 3), 300))));
+    play(&s, (0..400).map(endless));
+    let began = VerificationTime::now();
+    let r = run_async(&mut t, "wait_for_change", r#"{"timeout_ms":30000}"#).await;
+    assert!(r.image.is_some(), "{}", r.text);
+    assert!(began.elapsed() >= MAX_WAIT && began.elapsed() < MAX_WAIT + POLL * 2);
+
+    let took = stop_after(&mut t, 250, "wait_for_change", r#"{"timeout_ms":10000}"#).await;
+    assert!(took <= Duration::from_millis(260), "{took:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_launch_waits_longer_only_for_an_app_with_no_window_yet() {
+    const OPEN: &str = r#"{"name":"calculator"}"#;
+    let (mut t, s) = tools(true);
+    let app = s.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(6)).await;
+        app.windows
+            .lock()
+            .unwrap()
+            .push(win(2, "org.gnome.Calculator", ""));
+        *app.context.lock().unwrap() = Context::focused(2);
+    });
+    let began = VerificationTime::now();
+    let r = run_async(&mut t, "open_app", OPEN).await;
+    assert!(
+        r.text.contains("focused org.gnome.Calculator"),
+        "{}",
+        r.text
+    );
+    assert!(began.elapsed() < Duration::from_secs(8));
+
+    // A window that is already there and does not take focus is not worth the longer wait.
+    let (mut t, s) = tools(true);
+    *s.windows.lock().unwrap() = vec![win(2, "org.gnome.Calculator", "")];
+    *s.activation_does_not_focus.lock().unwrap() = true;
+    let began = VerificationTime::now();
+    let r = run_async(&mut t, "open_app", OPEN).await;
+    assert!(r.text.contains("has not taken focus"), "{}", r.text);
+    assert!(began.elapsed() < LAUNCH_SHOWN + Duration::from_secs(1));
+
+    let (mut t, _) = tools(true);
+    let took = stop_after(&mut t, 5000, "open_app", OPEN).await;
+    assert!(took <= Duration::from_millis(5010), "{took:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn after_an_input_only_a_repeated_or_partial_name_waits() {
+    let (mut t, s) = tools(true);
+    offer(
+        &s,
+        vec![button("Delete", 100), button("Print all pages", 200)],
+    );
+    // Nothing was sent yet: nothing can be opening.
+    let began = VerificationTime::now();
+    t.element_for("print", false).await.unwrap();
+    assert_eq!(began.elapsed(), Duration::ZERO);
+
+    t.input_at = Some(VerificationTime::now());
+    t.element_for("Delete", false).await.unwrap();
+    assert_eq!(began.elapsed(), Duration::ZERO);
+    // The step right after it, with the same name.
+    t.aimed_before = t.aimed.take();
+    t.element_for("Delete", false).await.unwrap();
+    assert_eq!(began.elapsed(), LATE);
+
+    t.aimed_before = None;
+    t.input_at = Some(VerificationTime::now());
+    let began = VerificationTime::now();
+    t.element_for("Delete", false).await.unwrap();
+    assert_eq!(began.elapsed(), Duration::ZERO, "another step came between");
+    t.element_for("print", false).await.unwrap();
+    assert_eq!(began.elapsed(), LATE);
 }
 
 const NOTE: &str = r#"{"name":"price","value":"Kestrel-4471","source":"page 1"}"#;

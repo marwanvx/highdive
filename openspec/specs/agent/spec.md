@@ -50,7 +50,7 @@ The agent SHALL NOT contain tools, state or instructions that apply to one task,
 - **THEN** the agent uses the app's own interface with the generic tools
 
 ### Requirement: Grouped steps
-The model SHALL be able to send up to 20 ordered steps in one call. Each step SHALL pass the same checks as a single action, one view SHALL follow the last step that ran, and the group SHALL end at a failure, refusal, unexpected window, private field or Stop, releasing held input and reporting what ran.
+The model SHALL be able to send up to 20 ordered steps in one call. Each step SHALL pass the same checks as a single action, one view SHALL follow the last step that ran unless `done` ends the task with it, and the group SHALL end at a failure, refusal, unexpected window, private field or Stop, releasing held input and reporting what ran.
 
 #### Scenario: A step fails
 - **WHEN** the second of three steps fails
@@ -61,7 +61,7 @@ The model SHALL be able to send up to 20 ordered steps in one call. Each step SH
 - **THEN** that step does not run
 
 ### Requirement: The next view is the evidence
-After input the agent SHALL wait briefly for the window to hold still and give the model a current view. A call SHALL report failure only when its input was not sent or was refused, when Stop or pause arrived, or when a set value or selection reads back wrong. A plain text reply SHALL end the request as finished.
+After input the agent SHALL wait briefly for the window to hold still and give the model a current view, unless `done` ends the task with it. A call SHALL report failure only when its input was not sent or was refused, when Stop or pause arrived, or when a set value or selection reads back wrong. A plain text reply SHALL end the request as finished.
 
 #### Scenario: Input that changes nothing
 - **WHEN** a click leaves the window as it was
@@ -70,6 +70,17 @@ After input the agent SHALL wait briefly for the window to hold still and give t
 #### Scenario: Window changed
 - **WHEN** the focused window changed since the view the model saw
 - **THEN** nothing is sent and the reply carries a fresh view
+
+### Requirement: Done with its steps
+A `done` in the same reply as steps that all succeeded SHALL end the task without another model turn. It SHALL NOT count after a failed, refused or skipped call, a launch that never took focus, a correction or Stop.
+
+#### Scenario: Every step succeeds
+- **WHEN** one reply holds steps and `done`, and every step succeeds
+- **THEN** the task ends with no further model turn
+
+#### Scenario: A step fails before done
+- **WHEN** one reply holds steps and `done`, and a step fails
+- **THEN** `done` does not count and the model gets the result and a view
 
 ### Requirement: Opened windows
 A window that takes focus because of the agent's own input SHALL receive input only after the model has been given a view of it.
@@ -129,7 +140,7 @@ With Teach me on, the agent SHALL only look, draw on the screen, restyle its sub
 - **THEN** the call is rejected and no input is sent
 
 ### Requirement: Request timing for the model
-A wait step SHALL be capped at a few seconds and report the elapsed time. An identical explicit screenshot SHALL be marked unchanged or not sent twice.
+A wait step SHALL end once the changed window holds still, be capped at ten seconds and report the elapsed time. An identical explicit screenshot SHALL be marked unchanged or not sent twice.
 
 #### Scenario: Unchanged window
 - **WHEN** the model asks for a screenshot of an unchanged window

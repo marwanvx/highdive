@@ -17,7 +17,7 @@ use highdive_desktop::{
             gnome::{BridgeError, Shell},
         },
     },
-    coords::{Layout, ModelPoint, Rect, Stream},
+    coords::{Layout, Limit, ModelPoint, Rect, Stream},
     eis::EisInput,
     elements::{
         Element, Operability, Outcome, Toplevel,
@@ -30,7 +30,7 @@ use highdive_desktop::{
 use std::{
     fmt, io,
     sync::{Arc, Mutex},
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tokio::sync::watch;
 
@@ -47,9 +47,19 @@ pub trait SceneSource: Send + Sync + 'static {
     }
     fn scene(&self) -> impl Future<Output = io::Result<Scene>> + Send;
     fn focused_id(&self) -> impl Future<Output = io::Result<u64>> + Send;
-    /// Like `scene`, plus the masks a model frame needs. The default has none to add.
-    fn protected(&self) -> impl Future<Output = io::Result<Scene>> + Send {
-        self.scene()
+    /// Repaint a still screen, so that it sends a frame.
+    fn redraw(&self) -> impl Future<Output = ()> + Send {
+        async {}
+    }
+    /// Like `scene`, plus the masks a model frame needs: password fields, and accessible
+    /// notifications appended after the compositor's banners, whose count is returned too.
+    /// The default has none to add.
+    fn protected(&self) -> impl Future<Output = io::Result<(Scene, usize)>> + Send {
+        async {
+            let scene = self.scene().await?;
+            let banners = scene.notifications.len();
+            Ok((scene, banners))
+        }
     }
     /// Every visible window, for the element map.
     fn toplevels(&self) -> impl Future<Output = io::Result<Vec<Toplevel>>> + Send;
@@ -102,6 +112,8 @@ pub struct PortalDesktop<S> {
     refocus_window: Option<u64>,
     focus_handoff: bool,
     values: Values,
+    /// The largest picture the model in use sees; larger captures are shrunk to it.
+    pub(crate) limit: Option<Limit>,
     /// The granted session must outlive the streams and the input device.
     _session: Option<PortalSession>,
     /// The double Escape watcher: it holds the Shell connection, so it ends with the desktop.
@@ -218,6 +230,7 @@ impl<S: SceneSource> PortalDesktop<S> {
             refocus_window: None,
             focus_handoff: false,
             values: Values::default(),
+            limit: None,
             _session: None,
             escape: None,
             health: None,
@@ -272,15 +285,21 @@ impl SceneSource for Gnome {
         Ok(highdive_desktop::x11::pointer_position())
     }
 
+    async fn redraw(&self) {
+        self.shell.redraw().await;
+    }
+
     async fn scene(&self) -> io::Result<Scene> {
         // What the extension draws is never in a model frame: its rectangles are masked like the bar.
         let overlays = self.shell.overlays().await?;
         self.shell.snapshot(&self.transforms, overlays).await
     }
 
-    async fn protected(&self) -> io::Result<Scene> {
+    async fn protected(&self) -> io::Result<(Scene, usize)> {
         let overlays = self.shell.overlays().await?;
         let (mut scene, top) = self.shell.focused(&self.transforms, overlays).await?;
+        let banners = scene.notifications.len();
+        let started = Instant::now();
         match self.bus.get(atspi::connect).await {
             Some(bus) => {
                 let masked = accessibility::protect(&mut scene, &bus, &top).await;
@@ -291,7 +310,8 @@ impl SceneSource for Gnome {
             }
             None => highdive_core::capture_stats::record("mask_unknown", Duration::ZERO),
         }
-        Ok(scene)
+        highdive_core::capture_stats::record("password_scan", started.elapsed());
+        Ok((scene, banners))
     }
 
     async fn annotate(&self, mut shapes: Vec<Shape>, seconds: u32) -> io::Result<()> {
@@ -451,7 +471,35 @@ impl PortalDesktop<Gnome> {
     }
 }
 
-/// What a frame showed: the layout generation, the image size and which window, of what size.
+/// What the accessibility scan found: password fields and notifications.
+type Scanned = (Vec<Bounds>, Vec<Bounds>);
+
+/// One of the two snapshots around a frame. Only the one before it scans (none for a `local`
+/// frame); the one after takes those finds over, so the two compare what the compositor reports.
+async fn view_scene(
+    scenes: &impl SceneSource,
+    scanned: &Mutex<Scanned>,
+    local: bool,
+    after: bool,
+) -> io::Result<Scene> {
+    if !after && !local {
+        let (scene, banners) = scenes.protected().await?;
+        *scanned.lock().unwrap() = (
+            scene.passwords.clone(),
+            scene.notifications[banners..].to_vec(),
+        );
+        return Ok(scene);
+    }
+    let mut scene = scenes.scene().await?;
+    if after {
+        let (passwords, notifications) = scanned.lock().unwrap().clone();
+        scene.passwords.extend(passwords);
+        scene.notifications.extend(notifications);
+    }
+    Ok(scene)
+}
+
+/// What a frame showed: the layout generation, the captured size and which window, of what size.
 #[derive(Clone)]
 struct Shown {
     generation: u64,
@@ -567,6 +615,8 @@ impl<S: SceneSource> PortalDesktop<S> {
         // Owned handles only: a closure borrowing self would not satisfy the Send future of the trait.
         let seen = Arc::new(Mutex::new(None));
         let (scenes, record) = (self.scenes.clone(), seen.clone());
+        let scanned = Arc::new(Mutex::new(Scanned::default()));
+        let painter = self.scenes.clone();
         // The monitor of the focused window decides which stream the frame comes from; the frame
         // itself checks again that the window is still on it.
         let index = if self.outputs.len() == 1 {
@@ -590,27 +640,30 @@ impl<S: SceneSource> PortalDesktop<S> {
         let screen = output.stream.as_mut().expect("bound above");
         // Boxed: this is the largest future in every capture chain, and unoptimized builds copy
         // each awaited future on the stack several times.
-        let model = Box::pin(screen.capture_for_model(move || {
-            let (scenes, record, marks) = (scenes.clone(), record.clone(), marks.clone());
-            async move {
-                let mut scene = if local {
-                    scenes.scene().await?
-                } else {
-                    scenes.protected().await?
-                };
-                if wanted.is_some_and(|w| w != scene.transform.logical) {
-                    return Err(denied("changed_monitor"));
+        let model = Box::pin(screen.capture_for_model(
+            move |after| {
+                let (scenes, record, marks) = (scenes.clone(), record.clone(), marks.clone());
+                let scanned = scanned.clone();
+                async move {
+                    let mut scene = view_scene(&*scenes, &scanned, local, after).await?;
+                    if wanted.is_some_and(|w| w != scene.transform.logical) {
+                        return Err(denied("changed_monitor"));
+                    }
+                    scene.marks = marks;
+                    *record.lock().unwrap() = Some((
+                        scene.transform,
+                        scene.focused,
+                        scene.window,
+                        scene.overlays.clone(),
+                    ));
+                    Ok(scene)
                 }
-                scene.marks = marks;
-                *record.lock().unwrap() = Some((
-                    scene.transform,
-                    scene.focused,
-                    scene.window,
-                    scene.overlays.clone(),
-                ));
-                Ok(scene)
-            }
-        }))
+            },
+            move || {
+                let painter = painter.clone();
+                async move { painter.redraw().await }
+            },
+        ))
         .await?;
         let size = (model.width, model.height);
         let (transform, focused, id, overlays) = seen
@@ -618,16 +671,18 @@ impl<S: SceneSource> PortalDesktop<S> {
             .unwrap()
             .take()
             .ok_or_else(|| io::Error::other("no scene"))?;
-        let stream = window(transform, focused, size)?;
+        let stream = window(transform, focused, size)?.fitted(self.limit);
         let image = |bgr| Image {
             width: size.0,
             height: size.1,
             bgr,
         };
-        let view = View {
-            image: image(model.bgr),
-            unmarked: model.unmarked_bgr.map(image),
-        };
+        let view = View::fitted(
+            image(model.bgr),
+            model.unmarked_bgr.map(image),
+            stream.model,
+            !local,
+        )?;
         let target = FrameTarget {
             extent: (f64::from(focused.width), f64::from(focused.height)),
             stream,
@@ -673,7 +728,8 @@ impl<S: SceneSource> Desktop for PortalDesktop<S> {
             other => other,
         };
         let (view, target) = self.grab(vec![], false).await.ok()?;
-        let image = view.image;
+        let area = area.on_buffer(&target.stream);
+        let image = view.full.unwrap_or(view.image);
         let logical = target.stream.logical;
         // Cropping a turned buffer by the window's upright rectangle would read the wrong pixels.
         if target.stream.rotation != highdive_desktop::coords::Rotation::None {
@@ -748,7 +804,7 @@ impl<S: SceneSource> Desktop for PortalDesktop<S> {
         self.layout.replace(vec![stream]);
         self.shown = Some(Shown {
             generation: self.layout.generation(),
-            size: stream.model,
+            size: stream.buffer,
             window,
             extent,
             overlays,
@@ -809,8 +865,9 @@ impl<S: SceneSource> Desktop for PortalDesktop<S> {
             .ok_or_else(|| io::Error::other("take a screenshot first"))?;
         let scene = self.scenes.scene().await?;
         shown.check(&scene)?;
-        self.layout
-            .replace(vec![window(scene.transform, scene.focused, shown.size)?]);
+        self.layout.replace(vec![
+            window(scene.transform, scene.focused, shown.size)?.fitted(self.limit),
+        ]);
         let (x, y) = self
             .layout
             .to_logical(&ModelPoint::new(shown.generation, 0, x, y))?;
@@ -969,6 +1026,45 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn only_the_snapshot_before_the_frame_scans_for_passwords() {
+        struct Fake(std::sync::atomic::AtomicUsize);
+        impl SceneSource for Fake {
+            async fn scene(&self) -> io::Result<Scene> {
+                let mut scene = scene(1, 50);
+                scene.notifications = vec![scene.focused];
+                Ok(scene)
+            }
+            async fn protected(&self) -> io::Result<(Scene, usize)> {
+                self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let mut scene = self.scene().await?;
+                scene.passwords = vec![scene.focused];
+                scene.notifications.push(scene.transform.logical);
+                Ok((scene, 1))
+            }
+            async fn focused_id(&self) -> io::Result<u64> {
+                unreachable!()
+            }
+            async fn toplevels(&self) -> io::Result<Vec<Toplevel>> {
+                unreachable!()
+            }
+            async fn windows(&self) -> io::Result<Vec<Window>> {
+                unreachable!()
+            }
+            async fn activate(&self, _: u64) -> io::Result<()> {
+                unreachable!()
+            }
+            async fn annotate(&self, _: Vec<Shape>, _: u32) -> io::Result<()> {
+                unreachable!()
+            }
+        }
+        let (fake, scanned) = (Fake(Default::default()), Mutex::new(Scanned::default()));
+        let before = view_scene(&fake, &scanned, false, false).await.unwrap();
+        let after = view_scene(&fake, &scanned, false, true).await.unwrap();
+        assert!(before == after);
+        assert_eq!(fake.0.into_inner(), 1);
+    }
+
+    #[tokio::test]
     async fn loss_interrupts_an_idle_model_and_never_polls_a_later_request() {
         let (signal, receiver) = watch::channel(None);
         let guard = DesktopHealth(receiver);
@@ -1068,6 +1164,29 @@ mod tests {
                 height: 100,
             };
             assert!(window(transform, elsewhere, (1, 1)).is_err());
+
+            // Shrunk for a model that sees less: its points still come back to the same place.
+            let older = Limit {
+                edge: 1568,
+                short: 1568,
+                patch: 28,
+                patches: 1568,
+            };
+            for (w, h) in [(3840, 2160), (2560, 1600), (1920, 1080)] {
+                let buffer = match rotation {
+                    Rotation::Clockwise | Rotation::CounterClockwise => (h, w),
+                    _ => (w, h),
+                };
+                let stream = window(transform, focused, buffer)
+                    .unwrap()
+                    .fitted(Some(older));
+                assert!(stream.model.0.max(stream.model.1) < 1568);
+                let mut layout = Layout::default();
+                layout.replace(vec![stream]);
+                let at = layout.to_model(2000., 200.).unwrap();
+                let (x, y) = layout.to_logical(&at).unwrap();
+                assert!((x - 2000.).abs() < 1e-9 && (y - 200.).abs() < 1e-9);
+            }
         }
     }
 

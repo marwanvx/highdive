@@ -31,6 +31,7 @@ export const XML = `<node><interface name="${IFACE}">
     <arg type="i" direction="out" name="y"/>
   </method>
   <signal name="PointerTakeover"/>
+  <method name="Redraw"/>
   <method name="ClearAnnotations"/>
   <method name="Overlays">
     <arg type="a(iiii)" direction="out" name="rects"/>

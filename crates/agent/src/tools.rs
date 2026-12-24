@@ -33,6 +33,18 @@ pub struct Region {
     pub h: f64,
 }
 
+impl Region {
+    /// The same area in a picture this many times as large.
+    pub(crate) fn scaled(self, by: f64) -> Self {
+        Region {
+            x: self.x * by,
+            y: self.y * by,
+            w: self.w * by,
+            h: self.h * by,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum ClickKind {
@@ -434,7 +446,7 @@ static CATALOGUE: LazyLock<Vec<ToolSpec>> = LazyLock::new(|| {
         "amount": count(MAX_SCROLL),
         "number": {"type": "number"}, "item": string(),
         "target": string(), "handle": handle, "app": string(), "title": string(),
-        "ms": count(3000),
+        "ms": count(10000),
         "action": {"enum": ["up", "down", "mute", "set", "play_pause", "next", "previous"]},
         "level": {"type": "integer", "minimum": 0, "maximum": 100},
         "shape": {"enum": ["circle", "arrow", "highlight", "text"]},
@@ -524,7 +536,7 @@ fn base_catalogue() -> Vec<ToolSpec> {
         ),
         spec(
             "done",
-            "Finish with a concise summary. Set success=true only when all requested outcomes are verified. For partial work set success=false, summarize what was achieved and give remaining work and its blocker in remaining. For failure omit remaining.",
+            "Finish with a concise summary. It may follow do in the same reply, and then counts only if every step succeeded. Set success=true only when all requested outcomes are verified or are the predictable result of those steps. For partial work set success=false, summarize what was achieved and give remaining work and its blocker in remaining. For failure omit remaining.",
             object(
                 json!({"summary": string(), "success": {"type": "boolean"}, "remaining": string()}),
                 &["summary", "success"],
@@ -658,11 +670,6 @@ pub(crate) fn step(
                     return Err(wrong("give either at or element".into()));
                 }
                 before.push(("click", json!({"at": at})));
-            }
-            // With nothing named, it means the content of the field that has the keyboard.
-            if !args.contains_key("element") && args.get("replace") == Some(&json!(true)) {
-                args.remove("replace");
-                before.push(("press_keys", json!({"keys": ["ctrl", "a"]})));
             }
             "type_text"
         }
@@ -990,11 +997,6 @@ fn check(call: &Call, tool: &str) -> Result<(), Reject> {
             (None, Some(_)) => Ok(()),
             _ => Err(bad(tool, "give either region or element")),
         },
-        Call::TypeText {
-            replace: Some(true),
-            element: None,
-            ..
-        } => Err(bad(tool, "replace needs element")),
         Call::SetValue { number, item, .. }
             if number.is_some() == item.is_some()
                 || number.is_some_and(|n| !n.is_finite())

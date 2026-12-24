@@ -104,6 +104,10 @@ pub struct Elements {
     shown: Option<(Option<u64>, Vec<Element>)>,
 }
 
+/// Longest element name shown to the model, and the length of one named with a view.
+pub const MAX_NAME: usize = 80;
+pub const TOLD_NAME: usize = 40;
+
 /// Roles that take text.
 const TEXT: [&str; 2] = ["textbox", "combobox"];
 
@@ -178,18 +182,28 @@ impl Elements {
     /// alike give their count. A control the app lets nobody tell apart is not guessed at.
     ///
     /// `typing` says the name is for text, so a text box is meant rather than a button named alike.
-    pub fn named(&mut self, name: &str, typing: bool) -> Result<u32, Vec<String>> {
-        let clean = |s: &str| s.trim().to_lowercase();
-        let want = clean(name);
+    /// A name is exact as it is or as the model was shown it, cut short. `partial` also takes one
+    /// that is only whole words of a longer name.
+    pub fn named(&mut self, name: &str, typing: bool, partial: bool) -> Result<u32, Vec<String>> {
+        let want = name.trim().to_lowercase();
         // Also as the list writes it: button "Save".
-        let listed = |e: &Element| format!("{} {:?}", e.role, clean(&e.name));
+        let is = |e: &Element, cut: usize| {
+            let shown: String = e.name.trim().chars().take(cut).collect();
+            let shown = shown.to_lowercase();
+            shown.trim() == want || format!("{} {shown:?}", e.role) == want
+        };
         let pick = |fits: &dyn Fn(&Element) -> bool| -> Vec<Element> {
             let named = self.items.iter().filter(|e| !e.name.trim().is_empty());
             named.filter(|e| fits(e)).cloned().collect()
         };
-        let mut found = pick(&|e| clean(&e.name) == want || listed(e) == want);
+        let mut found = pick(&|e| is(e, usize::MAX));
         if found.is_empty() {
-            found = pick(&|e| clean(&e.name).contains(&want));
+            // `elements` with a query shows four times MAX_NAME.
+            let cuts = [TOLD_NAME, MAX_NAME, MAX_NAME * 4];
+            found = pick(&|e| cuts.iter().any(|&cut| is(e, cut)));
+        }
+        if found.is_empty() && partial && !want.is_empty() {
+            found = pick(&|e| has_words(&e.name.to_lowercase(), &want));
         }
         if typing && found.iter().any(|e| TEXT.contains(&e.role)) {
             found.retain(|e| TEXT.contains(&e.role));
@@ -205,7 +219,9 @@ impl Elements {
         );
         let around = |r: Rect| x >= r.x && y >= r.y && x < r.x + r.width && y < r.y + r.height;
         if !found.iter().all(|e| around(e.rect)) {
-            let forms = found.iter().map(|e| format!("{} {:?}", e.role, e.name));
+            let forms = found
+                .iter()
+                .map(|e| format!("{} {:?}", e.role, e.name.trim()));
             return Err(forms.collect());
         }
         // Numbers of another window are stale already.
@@ -233,6 +249,20 @@ impl Elements {
             f64::from(r.y) + f64::from(r.height) / 2.,
         ))
     }
+}
+
+/// Whether `want` is in `name` without cutting a word. Scripts without letter case often write no
+/// spaces, so as in the risk policy their letters match anywhere.
+fn has_words(name: &str, want: &str) -> bool {
+    let joins = |a: Option<char>, b: Option<char>| {
+        let cased = |c: char| c.is_numeric() || c.is_lowercase() || c.is_uppercase();
+        a.is_some_and(cased) && b.is_some_and(cased)
+    };
+    name.match_indices(want).any(|(at, _)| {
+        let (before, after) = (&name[..at], &name[at + want.len()..]);
+        !joins(before.chars().next_back(), want.chars().next())
+            && !joins(want.chars().next_back(), after.chars().next())
+    })
 }
 
 #[cfg(test)]
@@ -271,30 +301,64 @@ mod tests {
             el("x", 200),
         ]);
         for (name, at) in [("save", 20.), ("button \"7\"", 120.), ("save as", 70.)] {
-            let id = m.named(name, false).unwrap();
+            let id = m.named(name, false, true).unwrap();
             assert_eq!(m.centre(id).unwrap().0, at, "{name}");
         }
-        assert_eq!(m.named("x", true).unwrap_err().len(), 2);
-        assert!(m.named("Open", false).unwrap_err().is_empty());
+        assert_eq!(m.named("x", true, true).unwrap_err().len(), 2);
+        assert!(m.named("Open", false, true).unwrap_err().is_empty());
         // A field and a button named alike: typing can only mean the field.
         let mut field = el("Replace", 0);
         field.role = "textbox";
         m.replace(vec![field, el("Replace", 100)]);
-        let id = m.named("Replace", true).unwrap();
+        let id = m.named("Replace", true, true).unwrap();
         assert_eq!(m.centre(id).unwrap().0, 20.);
         let forms = [r#"textbox "Replace""#, r#"button "Replace""#];
-        assert_eq!(m.named("Replace", false).unwrap_err(), forms);
+        assert_eq!(m.named("Replace", false, true).unwrap_err(), forms);
         // A menu button and the button inside it.
         let mut outer = el("Menu", 0);
         outer.rect.width = 60;
         m.replace(vec![outer, el("Menu", 10)]);
-        let id = m.named("Menu", false).unwrap();
+        let id = m.named("Menu", false, true).unwrap();
         assert_eq!(m.centre(id).unwrap().0, 30.);
         // A dialog in a window the model has no numbers for yet.
         m.bind(Some(9));
         m.replace(vec![el("Create", 300)]);
-        let id = m.named("Create", false).unwrap();
+        let id = m.named("Create", false, true).unwrap();
         assert_eq!(m.centre(id).unwrap().0, 320.);
+    }
+
+    #[test]
+    fn a_partial_name_is_whole_words_and_only_when_asked_for() {
+        let mut m = Elements::default();
+        m.replace(vec![el("Bookmarks", 0), el("Save as…", 50)]);
+        assert!(m.named("ok", false, true).unwrap_err().is_empty());
+        assert!(m.named("save", false, false).unwrap_err().is_empty());
+        let id = m.named("save as", false, true).unwrap();
+        assert_eq!(m.centre(id).unwrap().0, 70.);
+        // Scripts that write no spaces have no words to cut.
+        m.replace(vec![
+            el("另存为文件", 0),
+            el("บันทึกเป็น", 50),
+            el("OKボタン", 100),
+        ]);
+        for (name, at) in [("存为", 20.), ("บันทึก", 70.), ("ok", 120.)] {
+            let id = m.named(name, false, true).unwrap();
+            assert_eq!(m.centre(id).unwrap().0, at, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_name_as_the_model_was_shown_it_is_exact() {
+        let long = "Open the quarterly report ".repeat(5);
+        let mut m = Elements::default();
+        m.replace(vec![el(&long, 0)]);
+        for cut in [TOLD_NAME, MAX_NAME] {
+            let shown: String = long.chars().take(cut).collect();
+            for name in [shown.clone(), format!("button {shown:?}")] {
+                let id = m.named(&name, false, false).expect(&name);
+                assert_eq!(m.centre(id).unwrap().0, 20.);
+            }
+        }
     }
 
     #[test]

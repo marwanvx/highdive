@@ -16,6 +16,8 @@ debug = false
 
 # `./run` is a dev build. Unoptimized, these cost about half the local time of every action
 # (screenshot encoding, window and accessibility round trips). They rarely change, so rebuilds stay fast.
+[profile.dev.package.fast_image_resize]
+opt-level = 2
 [profile.dev.package.png]
 opt-level = 2
 [profile.dev.package.image]

@@ -561,3 +561,105 @@ async fn scenario_partial_work_reports_what_remains() {
         "{outcome:?}"
     );
 }
+
+const SEND: &str = r#"{"steps":[{"op":"click","at":{"x":100,"y":60}}]}"#;
+
+#[tokio::test(start_paused = true)]
+async fn done_in_the_reply_of_its_steps_ends_the_task_only_when_they_succeeded() {
+    let done = r#"{"summary":"all set","success":true}"#;
+    let together = |steps| vec![call(0, "do", steps), call(1, "done", done)];
+    // Success: one model turn.
+    let engine = Rounds::new(vec![together(SEND)]);
+    let seen = engine.seen.clone();
+    let (tools, _) = setup().await;
+    let outcome = Agent::new(engine, tools).run("go").await.unwrap();
+    assert!(matches!(outcome, Outcome::Done { success: true, .. }));
+    assert_eq!(seen.lock().unwrap().len(), 1);
+
+    // A failed step: the model gets the results and a view.
+    let fails = r#"{"steps":[{"op":"focus","app":"Missing"}]}"#;
+    let engine = Rounds::new(vec![together(fails)]);
+    let seen = engine.seen.clone();
+    let (tools, _) = setup().await;
+    let outcome = Agent::new(engine, tools).run("go").await.unwrap();
+    assert_eq!(outcome, Outcome::Said(String::new()));
+    assert_eq!(seen.lock().unwrap()[1], "results 2 ok 0 image true");
+
+    // A refused approval ends the task as not approved, whatever the model claimed.
+    let (mut tools, shared) = self::tools(false);
+    assert!(tools.run("s", parse("screenshot", "{}").unwrap()).await.ok);
+    *shared.context.lock().unwrap() = highdive_core::action::Context {
+        element: Some(highdive_core::action::Element {
+            role: "push button".into(),
+            name: "Send".into(),
+            ..Default::default()
+        }),
+        ..highdive_core::action::Context::focused(1)
+    };
+    let outcome = Agent::new(Rounds::new(vec![together(SEND)]), tools)
+        .run("go")
+        .await
+        .unwrap();
+    assert!(
+        matches!(&outcome, Outcome::Done { success: false, summary } if summary.contains("not approved")),
+        "{outcome:?}"
+    );
+
+    // A correction typed while the model wrote: nothing runs, and it follows the results.
+    let mut engine = Rounds::new(vec![together(SEND)]);
+    let seen = engine.seen.clone();
+    let (tools, shared) = setup().await;
+    let supervisor = tools.supervisor();
+    supervisor.open();
+    during_round_one(&mut engine, move || {
+        supervisor.steer("not that one");
+    });
+    let outcome = Agent::new(engine, tools).run("go").await.unwrap();
+    assert_eq!(outcome, Outcome::Said(String::new()));
+    assert_eq!(seen.lock().unwrap()[1], "results 2 ok 0 image false");
+    assert!(events(&shared).is_empty());
+}
+
+#[tokio::test]
+async fn the_first_request_names_the_controls_in_its_picture() {
+    struct Viewing(Rounds);
+    impl Engine for Viewing {
+        fn wants_view(&self) -> bool {
+            true
+        }
+        async fn turn(
+            &mut self,
+            tools: &'static [ToolSpec],
+            input: Input,
+        ) -> io::Result<Vec<RawCall>> {
+            self.0.turn(tools, input).await
+        }
+    }
+    for seeing in [true, false] {
+        let (tools, shared) = tools(true);
+        *shared.elements.lock().unwrap() = Some(vec![highdive_desktop::elements::Element {
+            role: "button",
+            name: "Export".into(),
+            rect: highdive_desktop::capture::filter::Rect {
+                x: 10,
+                y: 60,
+                width: 40,
+                height: 20,
+            },
+            handle: None,
+        }]);
+        *shared.capture_error.lock().unwrap() = !seeing;
+        let engine = Rounds::new(vec![]);
+        let seen = engine.seen.clone();
+        Agent::new(Viewing(engine), tools)
+            .run("export it")
+            .await
+            .unwrap();
+        let first = seen.lock().unwrap()[0].clone();
+        assert_eq!(
+            first.contains(r#"Controls (the app's own names): button "Export"."#),
+            seeing,
+            "{first}"
+        );
+    }
+}

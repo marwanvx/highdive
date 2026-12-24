@@ -131,6 +131,11 @@ impl<E: Engine, D: Desktop> Agent<E, D> {
                 if let Some(end) = interruption(self.tools.supervisor().state()) {
                     return Ok(end);
                 }
+                if view.is_some()
+                    && let Input::Request(text) = &mut input
+                {
+                    self.tools.name_controls(text);
+                }
                 self.engine
                     .set_view(view)
                     .inspect_err(|_| self.tools.reject_frame())?;

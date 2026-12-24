@@ -175,6 +175,7 @@ impl Desktop for Fake {
             View {
                 image,
                 unmarked: Some(unmarked),
+                full: None,
             }
         } else {
             unmarked.into()

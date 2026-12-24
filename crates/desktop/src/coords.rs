@@ -57,6 +57,51 @@ impl From<CoordError> for io::Error {
     }
 }
 
+/// The largest picture a model sees as sent. Its provider shrinks a larger one, and the model then
+/// answers in the shrunk picture's pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Limit {
+    /// Longest and shortest side.
+    pub edge: u32,
+    pub short: u32,
+    /// Square tiles of this side that cover the picture, and the most there may be.
+    pub patch: u32,
+    pub patches: u32,
+}
+
+impl Limit {
+    fn holds(self, w: u32, h: u32) -> bool {
+        w.max(h) <= self.edge
+            && w.min(h) <= self.short
+            && u64::from(w.div_ceil(self.patch)) * u64::from(h.div_ceil(self.patch))
+                <= u64::from(self.patches)
+    }
+
+    /// The largest size of the same shape within the limit; the same size when it already is.
+    /// Anthropic's published algorithm, so a size from here is never shrunk again.
+    pub fn size(self, w: u32, h: u32) -> (u32, u32) {
+        if self.holds(w, h) {
+            return (w, h);
+        }
+        if h > w {
+            let (h, w) = self.size(h, w);
+            return (w, h);
+        }
+        let aspect = f64::from(w) / f64::from(h);
+        let short = |long: u32| ((f64::from(long) / aspect).round_ties_even() as u32).max(1);
+        let (mut fits, mut over) = (1, w);
+        while fits + 1 < over {
+            let mid = fits + (over - fits) / 2;
+            if self.holds(mid, short(mid)) {
+                fits = mid;
+            } else {
+                over = mid;
+            }
+        }
+        (fits, short(fits))
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Stream {
     /// Monitor in global logical units, origin may be negative.
@@ -78,6 +123,12 @@ impl Stream {
             model: buffer,
         }
         .validated()
+    }
+
+    /// The model's image is the buffer shrunk to what the model sees.
+    pub fn fitted(mut self, limit: Option<Limit>) -> Self {
+        self.model = limit.map_or(self.buffer, |l| l.size(self.buffer.0, self.buffer.1));
+        self
     }
 
     pub fn validated(self) -> Result<Self, CoordError> {
@@ -451,6 +502,49 @@ mod tests {
                     "{rotation:?}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn a_fitted_size_is_the_providers_and_points_come_back_to_the_screen() {
+        let tier = |edge, patches| Limit {
+            edge,
+            short: edge,
+            patch: 28,
+            patches,
+        };
+        let (standard, high) = (tier(1568, 1568), tier(2576, 4784));
+        // Anthropic's published table and example.
+        for ((w, h), limit, fitted) in [
+            ((1920, 1080), standard, (1456, 819)),
+            ((1920, 1080), high, (1920, 1080)),
+            ((3840, 2160), standard, (1456, 819)),
+            ((3840, 2160), high, (2576, 1449)),
+            // Their reference code; the table beside it says 1269. Either fits, so neither is shrunk.
+            ((2000, 1500), standard, (1270, 952)),
+            ((1075, 1520), standard, (924, 1307)),
+        ] {
+            assert_eq!(limit.size(w, h), fitted, "{w}x{h}");
+        }
+        for buffer in [(3840, 2160), (2560, 1600), (1920, 1080)] {
+            // A second monitor, scaled by two, as the portal reports it.
+            let logical = Rect::new(
+                -100.,
+                40.,
+                f64::from(buffer.0) / 2.,
+                f64::from(buffer.1) / 2.,
+            );
+            let s = Stream::new(logical, buffer).unwrap().fitted(Some(standard));
+            assert!(s.model.0 < buffer.0 && standard.holds(s.model.0, s.model.1));
+            let last = (f64::from(s.model.0) - 1., f64::from(s.model.1) - 1.);
+            for (mx, my) in [(0., 0.), (700., 400.), last] {
+                let (x, y) = s.to_logical(mx, my).unwrap();
+                let (bx, by) = s.to_model(x, y).unwrap();
+                assert!((bx - mx).abs() < 1e-9 && (by - my).abs() < 1e-9);
+                let along = (x - logical.x) / logical.w;
+                assert!((along - mx / f64::from(s.model.0)).abs() < 1e-9);
+            }
+            assert!(s.to_logical(f64::from(s.model.0), 0.).is_err());
         }
     }
 }

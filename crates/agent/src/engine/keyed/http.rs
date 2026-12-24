@@ -163,10 +163,8 @@ pub(super) fn answer(status: u16, body: &str) -> io::Error {
 
 impl Post for Ureq {
     fn warm(&self, origin: &str) {
-        // Read to the end, or the connection is not kept. What it says does not matter.
-        if let Ok(mut response) = self.0.get(origin).call() {
-            let _ = response.body_mut().read_to_string();
-        }
+        // HEAD, so no page is sent back. What the provider answers does not matter.
+        let _ = self.0.head(origin).call();
     }
 
     fn post(
@@ -241,14 +239,21 @@ mod tests {
         let server = std::thread::spawn(move || {
             // Only one connection is ever accepted, so a second one would get no answer.
             let (mut stream, _) = listener.accept().unwrap();
-            for status in ["404 Not Found", "200 OK"] {
+            // A HEAD answer names the length of a body it does not send.
+            for (method, status, body) in [("HEAD ", "404 Not Found", ""), ("GET ", "200 OK", "{}")]
+            {
                 let mut head = Vec::new();
                 while !head.ends_with(b"\r\n\r\n") {
                     let mut byte = [0];
                     stream.read_exact(&mut byte).unwrap();
                     head.push(byte[0]);
                 }
-                write!(stream, "HTTP/1.1 {status}\r\ncontent-length: 2\r\n\r\n{{}}").unwrap();
+                assert!(head.starts_with(method.as_bytes()), "{method}");
+                write!(
+                    stream,
+                    "HTTP/1.1 {status}\r\ncontent-length: 2\r\n\r\n{body}"
+                )
+                .unwrap();
             }
         });
         let http = Ureq::new();

@@ -644,3 +644,75 @@ async fn a_failed_call_skips_the_rest_of_its_reply_only() {
     let r = run(vec![fails, ("move", at)], 40, |_| ()).await;
     assert_eq!(r.seen.responses[1]["success"], true);
 }
+
+#[tokio::test(start_paused = true)]
+async fn codex_takes_done_with_its_steps_only_when_they_succeeded() {
+    let done = || json!({"summary":"all set","success":true});
+    let click = || json!({"steps":[{"op":"click","at":{"x":100,"y":60}}]});
+    let fails = json!({"steps":[{"op":"focus","app":"Missing"}]});
+    for counted in [true, false] {
+        for (why, steps, ends) in [
+            ("success", click(), true),
+            ("failed step", fails.clone(), false),
+            ("refused approval", click(), false),
+            ("correction", click(), false),
+        ] {
+            let (mut tools, shared) = tools(why != "refused approval");
+            tools.frame().await.unwrap();
+            if why == "refused approval" {
+                *shared.context.lock().unwrap() = highdive_core::action::Context {
+                    element: Some(highdive_core::action::Element {
+                        role: "push button".into(),
+                        name: "Send".into(),
+                        ..Default::default()
+                    }),
+                    ..highdive_core::action::Context::focused(1)
+                };
+            }
+            let supervisor = tools.supervisor();
+            supervisor.open();
+            let mut host = Host::new(tools);
+            host.counted = counted;
+            host.call("do", steps).await;
+            if why == "correction" {
+                assert!(supervisor.steer("not that one"));
+            }
+            // A refusal has already ended the task, as not approved.
+            let answer = host.call("done", done()).await;
+            assert_eq!(answer.ok, ends, "{why} {counted}: {}", answer.text);
+            let claimed = matches!(
+                host.tools.outcome(),
+                Some(Outcome::Done { success: true, .. })
+            );
+            assert_eq!(claimed, ends, "{why} {counted}");
+            // Without counts, a later `done` after the failure is not refused for ever.
+            if why == "failed step" && !counted {
+                assert!(host.call("done", done()).await.ok);
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn codex_gets_the_control_names_once_with_the_first_picture() {
+    let r = run(vec![("move", json!({"at":{"x":100,"y":60}}))], 40, |s| {
+        *s.elements.lock().unwrap() = Some(vec![highdive_desktop::elements::Element {
+            role: "button",
+            name: "Export".into(),
+            rect: highdive_desktop::capture::filter::Rect {
+                x: 10,
+                y: 60,
+                width: 40,
+                height: 20,
+            },
+            handle: None,
+        }])
+    })
+    .await;
+    let request = r.seen.turn_input[1]["text"].as_str().unwrap();
+    assert!(request.contains(r#"button "Export""#), "{request}");
+    let after = r.seen.responses[0]["contentItems"][0]["text"]
+        .as_str()
+        .unwrap();
+    assert!(!after.contains("Export"), "{after}");
+}
