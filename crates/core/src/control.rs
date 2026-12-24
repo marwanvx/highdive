@@ -584,7 +584,25 @@ pub enum VoiceEvent {
 
 struct Speech {
     generation: Arc<AtomicUsize>,
-    queue: std::sync::mpsc::Sender<(usize, u64, String)>,
+    queue: std::sync::mpsc::Sender<Say>,
+}
+
+/// Reply number, stop count, and the text as [`crate::daemon::Speak`] takes it.
+type Say = (usize, u64, Option<String>);
+
+/// A task's claim on the voice: however the task ends, an unused prepared voice is dropped.
+struct Spoken<'a>(&'a Speech, usize, u64);
+
+impl Spoken<'_> {
+    fn say(&self, text: Option<String>) {
+        let _ = self.0.queue.send((self.1, self.2, text));
+    }
+}
+
+impl Drop for Spoken<'_> {
+    fn drop(&mut self) {
+        self.say(Some(String::new()));
+    }
 }
 
 impl Speech {
@@ -593,7 +611,7 @@ impl Speech {
         tx: broadcast::Sender<VoiceEvent>,
         supervisor: Supervisor,
     ) -> Self {
-        let (queue, rx) = std::sync::mpsc::channel::<(usize, u64, String)>();
+        let (queue, rx) = std::sync::mpsc::channel::<Say>();
         let generation = Arc::new(AtomicUsize::new(0));
         let current = generation.clone();
         std::thread::spawn(move || {
@@ -601,10 +619,14 @@ impl Speech {
                 let cancelled =
                     || current.load(Ordering::SeqCst) != id || supervisor.stops() != stops;
                 let voice = crate::voice_settings().ok().filter(|s| s.spoken_replies);
-                if let Some(voice) = voice.filter(|_| !cancelled()) {
-                    speak(&text, &voice.language().code, &cancelled, &|| {
-                        let _ = tx.send(VoiceEvent::Speaking { active: true });
-                    });
+                let Some(voice) = voice.filter(|_| !cancelled()) else {
+                    speak(Some(""), "", &cancelled, &|| {});
+                    continue;
+                };
+                speak(text.as_deref(), &voice.language().code, &cancelled, &|| {
+                    let _ = tx.send(VoiceEvent::Speaking { active: true });
+                });
+                if text.is_some_and(|t| !t.is_empty()) {
                     let _ = tx.send(VoiceEvent::Speaking { active: false });
                 }
             }
@@ -612,7 +634,9 @@ impl Speech {
         Self { generation, queue }
     }
     fn interrupt(&self) {
-        self.generation.fetch_add(1, Ordering::SeqCst);
+        let id = self.generation.fetch_add(1, Ordering::SeqCst);
+        // A stale id: the thread drops any prepared voice.
+        let _ = self.queue.send((id, 0, Some(String::new())));
     }
 }
 
@@ -855,10 +879,14 @@ impl VoiceBus {
             trace.start();
             trace.mark(crate::config::engine_label(), Duration::ZERO);
         }
+        // Declared after the foreground lock, so it is dropped before the next task takes over.
         let speech = self.speech.as_ref().map(|s| {
             s.interrupt();
-            (s, s.generation.load(Ordering::SeqCst), stops)
+            Spoken(s, s.generation.load(Ordering::SeqCst), stops)
         });
+        if let Some(speech) = &speech {
+            speech.say(None);
+        }
         let _ = self.tx.send(VoiceEvent::Heard {
             text: clip(&request),
             done: false,
@@ -944,9 +972,9 @@ impl VoiceBus {
                 use crate::task::EndKind::{Asked, Done, Partial, Said};
                 if let TaskEvent::End(e) = &event
                     && matches!(e.kind, Done | Asked | Partial | Said)
-                    && let Some((s, id, stops)) = speech
+                    && let Some(speech) = &speech
                 {
-                    let _ = s.queue.send((id, stops, clip(&e.text)));
+                    speech.say(Some(clip(&e.text)));
                 }
                 if !matches!(event, TaskEvent::Annotate { .. }) {
                     let mut line = serde_json::to_vec(&event)?;
@@ -1049,10 +1077,12 @@ impl VoiceBus {
             ) {
                 break;
             }
-            if matches!(event, VoiceEvent::Push { down: true })
-                && let Some(s) = &self.speech
-            {
-                s.interrupt();
+            if matches!(event, VoiceEvent::Push { down: true }) {
+                // A request is likely to follow. Not composing: that would hold actions.
+                self.supervisor.expect();
+                if let Some(s) = &self.speech {
+                    s.interrupt();
+                }
             }
             let _ = self.tx.send(event);
         }
@@ -1691,11 +1721,16 @@ mod tests {
             "an idle stop still reaches a task the count has not seen yet"
         );
         assert_eq!(generation.load(Ordering::SeqCst), 1);
+        events.supervisor.reset();
         events
             .read_results(&mut VoiceEvent::Push { down: true }.frame().unwrap().as_slice())
             .await
             .unwrap();
         assert_eq!(generation.load(Ordering::SeqCst), 2);
+        // The press connects ahead, and does not hold actions as typing does.
+        let soon = Duration::from_millis(100);
+        timeout(soon, events.supervisor.opened()).await.unwrap();
+        timeout(soon, events.supervisor.hold()).await.unwrap();
         assert!(matches!(
             bar.recv().await.unwrap(),
             VoiceEvent::Push { down: true }
@@ -1709,6 +1744,45 @@ mod tests {
                 .await
                 .unwrap();
             assert!(bar.try_recv().is_err());
+        }
+    }
+
+    #[tokio::test]
+    async fn the_voice_is_prepared_with_the_request_and_dropped_without_a_reply() {
+        use crate::task::EndKind::{Done, Failed};
+        for (kind, spoken) in [(Done, vec!["ok", ""]), (Failed, vec![""])] {
+            let mut events = bus();
+            let (queue, said) = std::sync::mpsc::channel();
+            Arc::get_mut(&mut events).unwrap().speech = Some(Speech {
+                generation: Arc::default(),
+                queue,
+            });
+            let (jobs, mut worker) = mpsc::unbounded_channel();
+            let task = tokio::spawn({
+                let events = events.clone();
+                async move {
+                    let (mut writer, history) = (Vec::new(), Mutex::default());
+                    // A reader that never ends: the client stays connected.
+                    let (_hold, pending) = tokio::io::duplex(1);
+                    let mut reader = BufReader::new(pending);
+                    events
+                        .task(&mut reader, &mut writer, "go".into(), None, &jobs, &history)
+                        .await
+                }
+            });
+            let job = worker.recv().await.unwrap();
+            let prepared: Vec<_> = said.try_iter().map(|(_, _, text)| text).collect();
+            assert_eq!(prepared, [Some(String::new()), None]);
+            job.events
+                .send(TaskEvent::End(Ended {
+                    kind,
+                    text: "ok".into(),
+                    success: true,
+                }))
+                .unwrap();
+            task.await.unwrap().unwrap();
+            let after: Vec<_> = said.try_iter().filter_map(|(_, _, text)| text).collect();
+            assert_eq!(after, spoken);
         }
     }
 

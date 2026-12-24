@@ -6,7 +6,7 @@ Otherwise speech recognition (Moonshine or Whisper), reading text on screen and 
 
 ## Your provider
 
-Choose it in **Settings → Provider**. Codex goes through the signed-in Codex program on your computer; the others go to the chosen API or compatible endpoint. A request can contain:
+Choose it in **Settings → AI**. Codex goes through the signed-in Codex program on your computer; the others go to the chosen API or compatible endpoint. A request can contain:
 
 - what you typed or said, as text, and the conversation so far;
 - images of the focused window, control labels and text read from the screen;
@@ -15,11 +15,11 @@ Choose it in **Settings → Provider**. Codex goes through the signed-in Codex p
 - clipboard text, if a read is allowed;
 - whatever a [script](SAFETY.md) prints, which can include file names and file contents.
 
-The screen-sharing session can stay open between tasks, so your desktop's sharing indicator is not a record of when images are sent. The provider receives **no microphone audio**. Listing models also contacts it, and so does opening the bar's text box after a first request, which only opens a connection and sends no key or content.
+The screen-sharing session can stay open between tasks, so your desktop's sharing indicator is not a record of when images are sent. The provider receives **no microphone audio**. Listing models also contacts it, and so does opening the bar's text box or pressing the talk key after a first request, which opens a connection by sending a request with no key and no content.
 
 ## Deepgram Flux (cloud speech)
 
-Flux needs three things: you select it, you save a Deepgram key, and you hold push-to-talk. Once speech is detected on your computer, the audio of that hold is streamed to Deepgram, including a short lead-in, pauses, background voices and spoken controls. Deepgram processes the audio and transcript, keeps usage metadata and can charge even when no agent request follows. Highdive's spending cap does not cover it. Every stream opts out of [Deepgram's Model Improvement Program](https://developers.deepgram.com/trust-security/your-data). Flux listens in English only.
+Flux needs three things: you select it, you save a Deepgram key, and you hold push-to-talk. Pressing the key connects to Deepgram, without audio. Once speech is detected on your computer, the audio of that hold is streamed to Deepgram, including a short lead-in, pauses, background voices and spoken controls. Deepgram processes the audio and transcript, keeps usage metadata and can charge even when no agent request follows. Highdive's spending cap does not cover it. Every stream opts out of [Deepgram's Model Improvement Program](https://developers.deepgram.com/trust-security/your-data). Flux listens in English only.
 
 To end an active stream, turn the microphone off. To remove the saved key, use **Remove key** under Flux before switching to another speech model.
 
@@ -27,7 +27,7 @@ To end an active stream, turn the microphone off. To remove the saved key, use *
 
 A frame shows the focused window, with the menus and drop-downs its app opened. Everything else is blacked out. This is filtering, not a guarantee:
 
-- On GNOME, password fields and notifications are masked where accessibility reports them. **If the password-field scan times out (after one longer retry), or the app exposes no accessibility information or its window cannot be matched, the screenshot still goes to the provider without password masks.** After a timeout the next tool result says the check was skipped. A password field that is found but cannot be masked blocks the frame.
+- On GNOME, password fields and notifications are masked where accessibility reports them. **If the password-field scan times out (after one longer retry), or the app exposes no accessibility information or its window cannot be matched, the screenshot still goes to the provider without password masks.** After a timeout the next tool result says the check was skipped. A password field that is found but cannot be masked blocks the frame. A password field, or a notification only accessibility reports, that appears or moves between the scan and the picture is not masked.
 - On native X11 **password fields are not masked**.
 - Private text in ordinary fields and documents is visible.
 

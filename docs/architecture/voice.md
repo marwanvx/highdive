@@ -28,7 +28,7 @@ The key comes from the XDG GlobalShortcuts portal (GNOME 48+, KDE), which needs 
 
 **whisper.cpp** runs `whisper-cli` for each utterance on one thread, loading the model every time, which is too slow for live use on slow machines. The program is taken from `HIGHDIVE_WHISPER_CLI`, else Highdive's own download, else `PATH`. An English-only model (`.en`) is refused for other languages.
 
-**Flux** is used only when chosen and a `deepgram` key is saved; that choice is the consent to send audio. Each utterance opens one connection to [Flux v1.5](https://developers.deepgram.com/docs/flux/migrate-to-v1-5), sending 16 kHz audio with model-improvement opt-out; release ends the turn. There is no fallback to local recognition and no retry. See [privacy](../PRIVACY.md).
+**Flux** is used only when chosen and a `deepgram` key is saved; that choice is the consent to send audio. Each hold opens one connection, when the key goes down and before any audio is sent, to [Flux v1.5](https://developers.deepgram.com/docs/flux/migrate-to-v1-5), sending 16 kHz audio with model-improvement opt-out; release ends the turn. There is no fallback to local recognition and no retry. See [privacy](../PRIVACY.md).
 
 ## From text to action
 
@@ -52,6 +52,6 @@ The Moonshine library comes from the official Linux wheel for x86-64 or aarch64.
 
 ## Spoken replies
 
-The daemon speaks with Piper through `aplay`, so both programs must be on its `PATH`, along with a voice for the language. A voice reads only its own script; Latin text under a non-Latin voice uses the English voice if installed. Otherwise the reply stays on screen. A new request, the talk key, Stop or pause cuts playback off.
+The daemon speaks with Piper through `aplay`, so both programs must be on its `PATH`, along with a voice for the language. A voice reads only its own script; Latin text under a non-Latin voice uses the English voice if installed. Otherwise the reply stays on screen. A new request, the talk key, Stop or pause cuts playback off. Piper is one process per reply, started when the request begins so its voice is loaded by the time the text arrives; it is killed if the request ends without a spoken reply, and replaced if the reply needs another voice.
 
 There is no echo cancellation. Use headphones with hands-free.
