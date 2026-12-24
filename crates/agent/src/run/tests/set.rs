@@ -175,6 +175,24 @@ fn nothing_is_typed_over_a_selection_that_was_not_confirmed() {
 }
 
 #[test]
+fn replacing_with_no_element_named_means_the_field_that_has_the_keyboard() {
+    let step = serde_json::from_str(r#"{"op":"type","text":"new","replace":true}"#).unwrap();
+    let (_, calls) = crate::tools::step(&step).unwrap();
+    let names: Vec<_> = calls.iter().map(|(name, _)| *name).collect();
+    assert_eq!(names, ["press_keys", "type_text"]);
+}
+
+#[test]
+fn a_character_no_single_key_makes_is_typed() {
+    let (mut t, s) = tools(false);
+    assert!(run(&mut t, "press_keys", r#"{"keys":["^"]}"#).ok);
+    let typed = |e: &InputEvent| matches!(e, InputEvent::Text(t) if t.text == "^");
+    assert!(sent(&s).iter().any(typed));
+    // With a modifier it is a shortcut, which typing cannot stand in for.
+    assert!(!run(&mut t, "press_keys", r#"{"keys":["ctrl","^"]}"#).ok);
+}
+
+#[test]
 fn a_password_field_is_handed_back_before_anything_is_set() {
     for (name, args) in [
         ("type_text", REPLACE),

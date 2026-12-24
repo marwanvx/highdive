@@ -52,6 +52,11 @@ const UNKNOWN_FOCUS: &str = "focused window unknown or changed since the last sc
 
 /// Longest element name shown to the model.
 const MAX_NAME: usize = 80;
+/// How long a step waits for the control it names.
+const APPEAR: Duration = Duration::from_secs(2);
+/// Controls named with a view, and the length of a name there.
+const TOLD: usize = 40;
+const TOLD_NAME: usize = 40;
 /// How often a wait looks at the window.
 const POLL: Duration = Duration::from_millis(100);
 /// How long a wait lasts when the model gives no timeout.
@@ -345,6 +350,10 @@ pub struct Tools<D> {
     shown_window: Option<u64>,
     /// Windows this batch's own input moved away from, innermost last: focus may return to one.
     behind: Vec<u64>,
+    /// The controls of the last view given to the model, and their window.
+    told: (Option<u64>, Vec<String>),
+    /// The control the last click landed on, as the policy saw it.
+    hit: Option<String>,
     /// The last open request sent, so the same one is not sent twice in a row.
     launched: Option<(Open, VerificationTime)>,
     /// The last call's launch never took focus: nothing queued may follow it unseen.
@@ -414,6 +423,8 @@ impl<D: Desktop> Tools<D> {
             last: None,
             frame_required: false,
             behind: Vec::new(),
+            told: Default::default(),
+            hit: None,
             launched: None,
             launch_unfocused: false,
             input_at: None,
@@ -567,6 +578,7 @@ impl<D: Desktop> Tools<D> {
         self.last = None;
         self.frame_required = false;
         self.shown_window = None;
+        self.told = Default::default();
         self.behind.clear();
         self.launched = None;
         self.launch_unfocused = false;
@@ -603,6 +615,7 @@ impl<D: Desktop> Tools<D> {
                         .text
                         .push_str(" Screen unchanged since the last view.");
                 }
+                self.name_controls(&mut result.text);
             }
             Err(why) => result
                 .text
@@ -633,10 +646,21 @@ impl<D: Desktop> Tools<D> {
         if let (Some(f), Some(seen)) = (&mut self.observer, &seen) {
             f(seen, None);
         }
-        let result = match self.desktop_available() {
+        let typing = matches!(call, Call::TypeText { .. });
+        let input = typing || matches!(call, Call::Click { .. } | Call::PressKeys { .. });
+        if input {
+            self.desktop.listen().await;
+        }
+        let mut result = match self.desktop_available() {
             Ok(()) => self.call(call).await,
             Err(error) => Err(error.to_string()),
         };
+        if input
+            && let Ok((text, _)) = &mut result
+            && let Some(heard) = self.desktop.heard(typing).await
+        {
+            text.push_str(&format!(", {heard}"));
+        }
         if result.is_err() {
             self.release_pointer().await;
         }
@@ -978,6 +1002,14 @@ impl<D: Desktop> Tools<D> {
             let observed = context.window.as_ref().map(|window| window.id);
             self.check_input_window(expected, observed)?;
         }
+        if matches!(event, InputEvent::Click(_) | InputEvent::DoubleClick(_)) {
+            self.hit = (context.element.as_ref())
+                .filter(|e| !e.name.trim().is_empty())
+                .map(|e| {
+                    let name: String = e.name.trim().chars().take(TOLD_NAME).collect();
+                    format!("{} {name:?}", e.role)
+                });
+        }
         let is_text = matches!(
             event,
             InputEvent::Text(_) | InputEvent::Element(ElementOp::Replace(_))
@@ -1069,20 +1101,6 @@ impl<D: Desktop> Tools<D> {
 
     async fn window_is_current(&mut self, expected: &Window) -> Result<bool, String> {
         Ok(self.current_windows().await?.contains(expected))
-    }
-
-    async fn list_windows(&mut self) -> Result<(String, Option<Image>), String> {
-        self.window_handles.clear();
-        tokio::time::timeout(LIST_WINDOWS_DEADLINE, self.list_windows_inner())
-            .await
-            .map_err(|_| "window inventory timed out; no handles were issued")?
-    }
-
-    async fn list_windows_inner(&mut self) -> Result<(String, Option<Image>), String> {
-        self.observe().await?;
-        let windows = self.current_windows().await?;
-        let focused = self.focused_window_id().await?;
-        Ok((self.describe_windows(windows, focused), None))
     }
 
     fn describe_windows(&mut self, mut windows: Vec<Window>, focused: Option<u64>) -> String {
@@ -1753,13 +1771,90 @@ impl<D: Desktop> Tools<D> {
 
     /// The numeric id of an element the model was shown, after re-reading the map.
     async fn element_id(&mut self, element: &str) -> Result<u32, String> {
-        let id = element
-            .trim()
-            .parse()
-            .map_err(|_| format!("{element:?} is not an element number"))?;
+        self.element_for(element, false).await
+    }
+
+    /// `typing`: text goes into it.
+    async fn element_for(&mut self, element: &str, typing: bool) -> Result<u32, String> {
         self.observe().await?;
-        self.refresh().await?;
-        Ok(id)
+        if let Ok(id) = element.trim().parse() {
+            self.refresh().await?;
+            let named = |e: &Element| e.name.trim() == element.trim();
+            let other = self.elements.resolve(id).is_ok_and(|e| !named(e));
+            if other && let Some(e) = self.elements.items().iter().find(|e| named(e)) {
+                return Err(format!(
+                    "{id} is the number of one control and the name of another: write {} {:?} for the name, or use at",
+                    e.role, e.name
+                ));
+            }
+            return Ok(id);
+        }
+        // A step before this one may still be opening what it names.
+        let until = VerificationTime::now() + APPEAR;
+        loop {
+            self.refresh().await?;
+            let alike = match self.elements.named(element, typing) {
+                Ok(id) => return Ok(id),
+                Err(alike) => alike,
+            };
+            if VerificationTime::now() >= until {
+                return Err(if alike.is_empty() {
+                    format!("no control named {element:?} appeared")
+                } else {
+                    format!(
+                        "{element:?} fits several: {}. Write one in full, or use at",
+                        alike.join(", ")
+                    )
+                });
+            }
+            tokio::select! {
+                biased;
+                _ = self.supervisor.stopped() => return Err("stopped by the user".into()),
+                _ = tokio::time::sleep(POLL) => {}
+            }
+        }
+    }
+
+    /// Tell the model the names of the controls that were not in its last view, so that it can aim
+    /// by name. Nothing when the app exposes none.
+    fn name_controls(&mut self, text: &mut String) {
+        let window = self.elements.window();
+        let now: Vec<String> = self
+            .elements
+            .items()
+            .iter()
+            .filter(|e| !e.name.trim().is_empty())
+            .map(|e| {
+                let name: String = e.name.trim().chars().take(TOLD_NAME).collect();
+                format!("{} {name:?}", e.role)
+            })
+            .collect();
+        let (of, before) = std::mem::take(&mut self.told);
+        let mut fresh: Vec<&str> = Vec::new();
+        for control in &now {
+            let known = of == window && before.contains(control);
+            if !known && !fresh.contains(&control.as_str()) {
+                fresh.push(control);
+            }
+        }
+        if !fresh.is_empty() {
+            let more = fresh.len().saturating_sub(TOLD);
+            fresh.truncate(TOLD);
+            let new = if of == window {
+                "New controls"
+            } else {
+                "Controls"
+            };
+            text.push_str(&format!(
+                " {new} (the app's own names): {}",
+                fresh.join(", ")
+            ));
+            if more > 0 {
+                text.push_str(&format!(" and {more} more"));
+            }
+            text.push('.');
+        }
+        self.told = (window, now);
     }
 
     fn id_error(e: IdError) -> String {
@@ -1834,8 +1929,8 @@ impl<D: Desktop> Tools<D> {
 
     /// The element the model named, and how it can be operated without the pointer: what it
     /// exposes now decides, never what app it belongs to.
-    async fn reach(&mut self, element: &str) -> Result<Reach, String> {
-        let id = self.element_id(element).await?;
+    async fn reach(&mut self, element: &str, typing: bool) -> Result<Reach, String> {
+        let id = self.element_for(element, typing).await?;
         let on = self.lands_on(id)?;
         let spot = self.elements.centre(id).map_err(Self::id_error)?;
         let item = self.elements.resolve(id).map_err(Self::id_error)?.clone();
@@ -2162,7 +2257,7 @@ impl<D: Desktop> Tools<D> {
                 // Accessibility first: a plain click on an element that exposes a way to press it.
                 let reach = match &element {
                     Some(element) if kind == ClickKind::Left && at.is_none() && keys.is_none() => {
-                        Some(self.reach(element).await?)
+                        Some(self.reach(element, false).await?)
                     }
                     _ => None,
                 };
@@ -2207,7 +2302,10 @@ impl<D: Desktop> Tools<D> {
                     self.release_pointer().await;
                 }
                 settled?;
-                said("clicked")
+                match self.hit.take() {
+                    Some(hit) => said(&format!("clicked {hit}")),
+                    None => said("clicked"),
+                }
             }
             Call::Drag {
                 from,
@@ -2286,7 +2384,7 @@ impl<D: Desktop> Tools<D> {
                     // less is typed the usual way.
                     let reach = match &whole {
                         Some(reach) => Some(reach.clone()),
-                        None if plain => Some(self.reach(&element).await?),
+                        None if plain => Some(self.reach(&element, true).await?),
                         None => None,
                     };
                     if plain && let Some(reach) = reach.clone().filter(|r| r.how.edit) {
@@ -2457,26 +2555,6 @@ impl<D: Desktop> Tools<D> {
                 };
                 said(&format!("{source}text: {shown:?}{tail}"))
             }
-            Call::FindApp {
-                name,
-                by_capability,
-            } => {
-                self.observe().await?;
-                if by_capability.unwrap_or(false) {
-                    return Ok((open::discover(self.entries().await?, &name), None));
-                }
-                if open::has_entry(self.entries().await?, &name) {
-                    self.phase(Phase::AppEntryFound);
-                    said(
-                        "matching desktop entry found; use list_windows or a do open step to continue",
-                    )
-                } else {
-                    self.phase(Phase::AppNoExactMatch);
-                    said(
-                        "no exact desktop entry found. If alternatives are allowed, search by_capability. A required app stays required.",
-                    )
-                }
-            }
             Call::OpenApp { name } => {
                 if matches!(
                     name.trim().to_ascii_lowercase().as_str(),
@@ -2484,24 +2562,38 @@ impl<D: Desktop> Tools<D> {
                 ) {
                     return self.browser().await;
                 }
-                let target = open::app(&name, self.entries().await?);
+                let entries = self.entries().await?;
+                let target = open::app(&name, entries).map_err(|why| {
+                    if why == open::NO_MATCH {
+                        format!("{why} {name:?}. {}", open::discover(entries, &name))
+                    } else {
+                        why
+                    }
+                });
                 self.open(target).await
             }
             Call::OpenUrl { url } => self.open(open::url(&url)).await,
             Call::OpenFile { path } => self.open(open::file(&path)).await,
             Call::OpenFolder { path } => self.open(open::folder(&path)).await,
-            Call::ListWindows {} => self.list_windows().await,
             Call::FocusWindow { handle } => {
                 let Some(expected) = self.window_handles.get(&handle).cloned() else {
-                    return Err("unknown or stale window handle; call list_windows again".into());
+                    return Err("unknown or stale window handle: a focus step without one lists the windows again".into());
                 };
                 self.focus_window(Some(&handle), expected).await
             }
             Call::SwitchWindow { app, title } => {
                 self.observe().await?;
-                let all = self.current_windows().await?;
-                let w = highdive_desktop::windows::pick(&all, app.as_deref(), title.as_deref())?;
-                self.focus_window(None, w.clone()).await
+                let all = tokio::time::timeout(LIST_WINDOWS_DEADLINE, self.current_windows())
+                    .await
+                    .map_err(|_| "window inventory timed out")??;
+                match highdive_desktop::windows::pick(&all, app.as_deref(), title.as_deref()) {
+                    Ok(w) => self.focus_window(None, w.clone()).await,
+                    Err(why) => {
+                        let focused = self.focused_window_id().await?;
+                        let open = self.describe_windows(all, focused);
+                        Err(format!("{why}\n{open}"))
+                    }
+                }
             }
             Call::Volume { action, level } => {
                 let c = match (action, level) {

@@ -1020,7 +1020,7 @@ mod interrupted_text {
             match scenario {
                 "partial" => emit(&sender, 0, "do", r#"{"steps":[{"op":"type","text":"Café"#).await,
                 "observe" => {
-                    emit(&sender, 0, "list_windows", "{}").await;
+                    emit(&sender, 0, "screenshot", "{}").await;
                     self.0.reports.notified().await;
                 }
                 _ => {

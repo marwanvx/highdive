@@ -87,6 +87,10 @@ impl<D: Desktop> Session for KeySession<D> {
         keyed_identity_current(&self.identity, &self.agent.engine).await
     }
 
+    fn warm(&self) {
+        self.agent.engine.warm();
+    }
+
     fn sharing(&self) -> Option<Sharing> {
         self.agent.engine.sharing.clone()
     }
@@ -154,6 +158,14 @@ impl Session for Live {
             Self::Portal(s, health) => health.during(s.ask(request)).await,
             Self::KeyX11(s) => s.ask(request).await,
             Self::KeyPortal(s, health) => health.during(s.ask(request)).await,
+        }
+    }
+
+    fn warm(&self) {
+        match self {
+            Self::X11(_) | Self::Portal(..) => {}
+            Self::KeyX11(s) => s.warm(),
+            Self::KeyPortal(s, _) => s.warm(),
         }
     }
 

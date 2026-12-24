@@ -127,6 +127,15 @@ pub trait Desktop: Send {
     ) -> impl Future<Output = io::Result<Option<FieldSample>>> + Send {
         async { Ok(None) }
     }
+    /// Before an input: start noting what the applications announce about it.
+    fn listen(&mut self) -> impl Future<Output = ()> + Send {
+        async {}
+    }
+    /// After an input: where the keyboard focus went, or which field got the text, in words for the
+    /// model. None when the application did not say. Never names a password field.
+    fn heard(&mut self, _typing: bool) -> impl Future<Output = Option<String>> + Send {
+        async { None }
+    }
     /// The accessibility text of the smallest text element at this global logical point. None when
     /// the element exposes no text. A password field must return PermissionDenied.
     fn text_at(

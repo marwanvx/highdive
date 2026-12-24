@@ -12,6 +12,7 @@ struct Node {
     name: &'static str,
     extents: Extents,
     children: &'static [&'static str],
+    parent: &'static str,
     text: Option<&'static str>,
     selection: Option<(i32, i32)>,
     locale: &'static str,
@@ -26,6 +27,7 @@ fn node(role: u32, name: &'static str, extents: Extents) -> Node {
         name,
         extents,
         children: &[],
+        parent: "/win",
         text: None,
         selection: None,
         locale: "",
@@ -41,8 +43,18 @@ impl Accessible {
     fn name(&self) -> String {
         self.0.name.into()
     }
+    #[zbus(property)]
+    fn parent(&self) -> (String, OwnedObjectPath) {
+        (
+            APP.into(),
+            OwnedObjectPath::try_from(self.0.parent).unwrap(),
+        )
+    }
     fn get_role(&self) -> u32 {
         self.0.role
+    }
+    fn get_role_name(&self) -> String {
+        format!("role{}", self.0.role)
     }
     fn get_state(&self) -> Vec<u32> {
         vec![self.0.states, u32::from(self.0.default) << 7]
@@ -183,6 +195,7 @@ fn window(children: &'static [&'static str]) -> (&'static str, Node) {
             name: "",
             extents: (0, 0, 400, 300),
             children,
+            parent: "/win",
             text: None,
             selection: None,
             locale: "",
@@ -666,4 +679,79 @@ async fn a_hung_application_hides_only_itself() {
             .await
             .is_err()
     );
+}
+
+/// What an application sends when the focus or a text changes.
+fn event(member: &'static str, path: &'static str, detail: &str, on: i32) -> zbus::Message {
+    zbus::Message::signal(path, "org.a11y.atspi.Event.Object", member)
+        .sender(APP)
+        .build(&(
+            detail,
+            on,
+            0,
+            zbus::Variant::from("secret"),
+            HashMap::<String, zbus::Variant>::new(),
+        ))
+        .unwrap()
+}
+
+#[tokio::test]
+async fn an_input_is_answered_with_what_the_application_announced() {
+    let focused = |role, name, parent, more| {
+        let mut n = node(role, name, (0, 0, 9, 9));
+        (n.states, n.parent) = (SHOWN | value::FOCUSED | more, parent);
+        n
+    };
+    let nodes = [
+        window(&[]),
+        ("/field", focused(61, "Name", "/dialog", value::EDITABLE)),
+        ("/pw", focused(40, "Pin", "/dialog", value::EDITABLE)),
+        ("/item", focused(32, "", "/popup", 0)),
+        ("/popup", node(43, "Powers", (0, 0, 9, 9))),
+        ("/dialog", node(DIALOG, "New Folder", (0, 0, 9, 9))),
+        ("/left", node(61, "Left", (0, 0, 9, 9))),
+    ];
+    let bus = bus(&nodes, None).await;
+    let focus = |path| event("StateChanged", path, "focused", 1);
+    let text = |path| event("TextChanged", path, "insert", 0);
+    let field = "role61 \"Name\" in role16 \"New Folder\"";
+    let popup = "a role32 without a name in role43 \"Powers\"";
+    for (said, typing, want) in [
+        (
+            vec![focus("/field")],
+            false,
+            Some(format!("the keyboard is now on {field}")),
+        ),
+        (
+            vec![focus("/field"), text("/field")],
+            true,
+            Some(format!("it went into {field}")),
+        ),
+        // A field that never says it changed is not proof that nothing arrived.
+        (vec![focus("/field")], true, None),
+        // The popup a click opened took the typing.
+        (
+            vec![focus("/item"), text("/field")],
+            true,
+            Some(format!(
+                "but no text field reported receiving it: the keyboard is on {popup}"
+            )),
+        ),
+        (
+            vec![focus("/pw"), text("/pw")],
+            true,
+            Some("it went into a password field".into()),
+        ),
+        // No longer focused, or never announced: nothing to say.
+        (vec![focus("/left")], false, None),
+        (
+            vec![event("StateChanged", "/field", "focused", 0)],
+            false,
+            None,
+        ),
+        (vec![text("/field")], true, None),
+    ] {
+        let heard = heard::Heard::with(&said);
+        assert_eq!(heard.answer(&bus, typing).await, want);
+    }
 }

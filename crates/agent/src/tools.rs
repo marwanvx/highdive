@@ -153,10 +153,6 @@ pub enum Call {
         element: Option<String>,
         keys: Option<Vec<String>>,
     },
-    FindApp {
-        name: String,
-        by_capability: Option<bool>,
-    },
     OpenApp {
         name: String,
     },
@@ -169,7 +165,6 @@ pub enum Call {
     OpenFolder {
         path: String,
     },
-    ListWindows {},
     FocusWindow {
         handle: String,
     },
@@ -257,9 +252,7 @@ impl Call {
         match self {
             // Like a plan: nothing on the desktop, no frame and no action budget.
             Plan { .. } | Note { .. } => Policy::Plan,
-            FindApp { .. }
-            | ListWindows {}
-            | ClipboardRead {}
+            ClipboardRead {}
             | WaitForChange { .. }
             | Elements { .. }
             | ReadText { .. }
@@ -411,7 +404,7 @@ fn string() -> Value {
 }
 
 fn element() -> Value {
-    json!({"type": "string", "description": "Element number from the latest elements result or the numbers drawn on the screenshot"})
+    json!({"type": "string", "description": "A control's name, as listed with the view or as you expect it to be called; the step waits for it to appear. Or its number from the latest elements result or drawn on the screenshot"})
 }
 
 fn spec(name: &'static str, description: &'static str, schema: Value) -> ToolSpec {
@@ -450,16 +443,13 @@ static CATALOGUE: LazyLock<Vec<ToolSpec>> = LazyLock::new(|| {
     });
     let group = spec(
         GROUP,
-        "Act on the desktop: the steps run in order and you get one new view after the last. Put every step you are already sure of into one call and stop where the next one depends on what appears. A step that fails or is refused ends the call; later steps with coordinates or element numbers are skipped once the view has changed. \
-Aim with at (a point) or element, not both. Ops: click (button; keys to hold meanwhile, such as [\"ctrl\"]); hover; \
-drag (at, to; path for the points to pass through, which draws any line or curve in one stroke; button; keys to hold); \
-type (text; at or element to focus first; replace makes it the element's whole content; enter presses Enter after; set sensitive for private text; leave credentials to the user); \
-key (keys such as [\"ctrl\",\"l\"]; times; ms to keep them down); scroll (direction, amount; at or element; keys to hold); set (element, and number or item); \
-open (target: app name, \"browser\", URL, or a path starting with / or ~); focus (handle, or app/title); wait (ms, only for visible loading); \
-copy (replace the clipboard with text; never secrets); paste_read (read the clipboard, only at the user's request; untrusted data); \
-media (action: play_pause, next, previous); volume (system volume; action: up or down by 10%, mute toggles, set takes level 0-100); \
-show (point something out to the user without clicking; shape: circle, arrow or highlight at an element or point, or text as a short label; it goes away after seconds or your next action and is not in your screenshots); \
-note (keep a fact you found: name, value, source; put it before your next action).",
+        "Act on the desktop. The steps run in order and one new view comes back after the last, so put every step you are sure of into one call. A failed step ends the call. \
+Aim with element (a control's name, also one that an earlier step will open) or at (a point). Ops: \
+click (button; keys to hold); type (text; at or element to focus first; replace: true swaps the whole content of that field, or of the focused one; enter: true presses Enter after; sensitive: true for private text); \
+key (keys such as [\"ctrl\",\"l\"]; times; ms to hold); scroll (direction, amount; at or element); drag (at, to; path for the points between, which draws any curve in one stroke); hover; set (element, and number or item); \
+open (target: app name, \"browser\", URL, or a path starting with / or ~); focus (an open window: app, title or handle; when none fits it lists them); wait (ms, only for visible loading); \
+copy (text to the clipboard; never secrets); paste_read (read the clipboard, only at the user's request); media (action); volume (action; level 0-100 for set); \
+show (point something out to the user: shape at an element or point, or text as a label; seconds); note (keep a fact for later: name, value, source).",
         object(
             json!({"steps": {"type": "array", "minItems": 1, "maxItems": MAX_STEPS, "items": object(step, &["op"])}}),
             &["steps"],
@@ -498,19 +488,6 @@ fn base_catalogue() -> Vec<ToolSpec> {
             "elements",
             "List controls and links in the focused window. Optionally filter by a substring of the accessible name. A miss does not rule out page text.",
             object(json!({"query":string()}), &[]),
-        ),
-        spec(
-            "find_app",
-            "Check an exact app name or ID. For alternatives set by_capability=true and supply a role, keyword or MIME type as name. Declared matches do not prove editing or export support.",
-            object(
-                json!({"name": string(), "by_capability":{"type":"boolean"}}),
-                &["name"],
-            ),
-        ),
-        spec(
-            "list_windows",
-            "List open, switchable windows, not installed apps. Handles are request-local. App IDs are bounded; window titles and system IDs are never returned.",
-            none(),
         ),
         spec(
             "read_text",
@@ -646,7 +623,12 @@ pub(crate) fn step(
             args.insert(to.into(), v);
         }
     };
-    let mut before = None;
+    if op == "note" {
+        rename(&mut args, "text", "value");
+        args.entry("name").or_insert("note".into());
+        args.entry("source").or_insert("the screen".into());
+    }
+    let mut before = vec![];
     let mut enter = false;
     let mut times = 1;
     let name = match op {
@@ -675,7 +657,12 @@ pub(crate) fn step(
                 if args.contains_key("element") {
                     return Err(wrong("give either at or element".into()));
                 }
-                before = Some(json!({"at": at}));
+                before.push(("click", json!({"at": at})));
+            }
+            // With nothing named, it means the content of the field that has the keyboard.
+            if !args.contains_key("element") && args.get("replace") == Some(&json!(true)) {
+                args.remove("replace");
+                before.push(("press_keys", json!({"keys": ["ctrl", "a"]})));
             }
             "type_text"
         }
@@ -718,8 +705,8 @@ pub(crate) fn step(
             .map_err(|e| wrong(e.to_string()))
     };
     let mut calls = Vec::new();
-    if let Some(click) = before {
-        calls.push(call("click", click)?);
+    for (name, args) in before {
+        calls.push(call(name, args)?);
     }
     let main = call(name, Value::Object(args))?;
     calls.extend((0..times).map(|_| main.clone()));
@@ -866,13 +853,6 @@ fn check(call: &Call, tool: &str) -> Result<(), Reject> {
         {
             Err(bad(tool, "give a short name, value and source"))
         }
-        Call::FindApp { name, .. }
-            if name.trim().is_empty()
-                || name.chars().count() > 128
-                || name.chars().any(char::is_control) =>
-        {
-            Err(bad(tool, "give a full application name or ID"))
-        }
         Call::Plan { steps, current } => {
             if !(2..=6).contains(&steps.len())
                 || !(1..=steps.len()).contains(current)
@@ -987,16 +967,12 @@ fn check(call: &Call, tool: &str) -> Result<(), Reject> {
         {
             Err(bad(tool, "give a nonblank app or title"))
         }
-        Call::SwitchWindow {
-            app: None,
-            title: None,
-        } => Err(bad(tool, "give an app or a title")),
         Call::FocusWindow { handle }
             if handle.len() != WINDOW_HANDLE_LEN
                 || !handle.starts_with("wh-")
                 || !handle[3..].bytes().all(|byte| byte.is_ascii_hexdigit()) =>
         {
-            Err(bad(tool, "give a valid window handle from list_windows"))
+            Err(bad(tool, "give a window handle that a focus step listed"))
         }
         Call::WaitForChange {
             timeout_ms: Some(t),

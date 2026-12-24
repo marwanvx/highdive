@@ -11,7 +11,6 @@ The schemas are closed: unknown tools and fields are rejected.
 | `do` | Runs steps in order. The only tool that sends input or opens things. |
 | `screenshot`, `zoom` | Look at the screen or part of it |
 | `elements` | List accessibility elements on screen |
-| `find_app`, `list_windows` | Find installed apps and open windows |
 | `read_text` | Read an element or a region |
 | `script` | Run a sandboxed script over files and data |
 | `set_subtitle_style` | Change the subtitle look (saved to the config) |
@@ -20,13 +19,17 @@ The schemas are closed: unknown tools and fields are rejected.
 
 The `do` steps are `click`, `hover`, `drag`, `type`, `key`, `scroll`, `set`, `open`, `focus`, `wait`, `copy`, `paste_read`, `media`, `volume`, `show` and `note`. All share one flat object, because providers handle unions badly. A call holds up to 20 steps that expand to at most 60 actions (`type` with `at` and `enter` is three). All are validated before any runs.
 
-Window handles are opaque and last one request. System window ids are not sent to the model.
+An `open` step that matches no app lists apps that declare the word as a role or file type. A `focus` step that matches no window, or several, lists the open ones with handles. Handles are opaque and last one request. System window ids are not sent to the model.
 
 ## The loop
 
 The [batch handler](../../crates/agent/src/stream.rs) parses calls, runs them through the executor and decides when to attach a new view. A keyed engine's reply can hold up to 8 calls, each run as soon as its arguments are complete. Codex delivers one call at a time, and the calls of one reply follow the same rules.
 
 [A group](../../crates/agent/src/run/group.rs) of `do` steps gets focus checks, a short settle and a "did the view move" check between steps, and one new view at the end. Each effect is still authorized separately. Once the view has moved (a scroll, or a large change around the target), later steps that aim at a position are skipped.
+
+Steps aim at a control by its accessible name, by its number or by a point. A view comes with the names that are new in it. A name may belong to a control that an earlier step opens: the step waits up to 2 s for it. A name that fits several controls is refused with their full forms, except that typing prefers the text box. Names hold no position, so they survive a moved view.
+
+After a click, a key or typing, the result adds what the application announced over accessibility ([heard.rs](../../crates/desktop/src/elements/atspi/heard.rs)): which control has the keyboard now, or which field received the text. An application that announces nothing adds nothing.
 
 A failed call, a terminal reply or a window change skips the rest of the reply. The model must see a new window before it sends input there. The exception is a following `do` made only of keyboard (no element), `wait` and `note` steps, which holds no position from the old view. A failed screenshot is not retried. A Codex thread is not sent a view identical to its last one.
 
@@ -53,6 +56,10 @@ After input, frames are watched for up to 500 ms, ending early once the window h
 ### Limits
 
 There is no small action budget, because long tasks are legitimate. [Progress](../../crates/agent/src/run/progress.rs) pauses a task after 8 model turns that change no view and say nothing new, or when the same acting calls arrive 4 times with no visible change. The safety ceiling is 200 actions (planning, notes and ending are free) and 200 model turns. A new request resets both.
+
+### The conversation
+
+A keyed engine keeps one conversation across requests. A request that comes more than 15 minutes after the last activity starts a new one, unless the task before it stopped halfway, so "continue" still works. When the bar's text box opens, a running session connects to the provider ahead of the request; that connection carries no key and no content.
 
 ### Corrections
 

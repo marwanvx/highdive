@@ -34,7 +34,7 @@ pub fn pick<'a>(
         .filter(|w| has(&w.app, app) && has(&w.title, title));
     let first = matches.next();
     if matches.next().is_some() {
-        return Err("several windows match; use list_windows and focus_window by handle".into());
+        return Err("several windows match; focus one by its handle".into());
     }
     first.ok_or_else(|| {
         // App names only: titles of windows the user is not working in stay on the device.

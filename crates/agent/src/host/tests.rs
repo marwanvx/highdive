@@ -483,7 +483,7 @@ async fn catalogue_trials_enforce_the_same_tools_on_both_routes() {
     use crate::tools::ToolSpec;
     use std::sync::LazyLock;
     const VISUAL: &[&str] = &["screenshot", "do", "done", "ask_user"];
-    const HELPERS: &[&str] = &["list_windows", "elements", "read_text"];
+    const HELPERS: &[&str] = &["zoom", "elements", "read_text"];
     fn subset(helpers: bool) -> Vec<ToolSpec> {
         catalogue()
             .iter()
@@ -494,7 +494,7 @@ async fn catalogue_trials_enforce_the_same_tools_on_both_routes() {
     static B: LazyLock<Vec<ToolSpec>> = LazyLock::new(|| subset(false));
     static C: LazyLock<Vec<ToolSpec>> = LazyLock::new(|| subset(true));
 
-    for (specs, count) in [(catalogue(), 12), (B.as_slice(), 4), (C.as_slice(), 7)] {
+    for (specs, count) in [(catalogue(), 10), (B.as_slice(), 4), (C.as_slice(), 7)] {
         let (mut tools, desktop) = tools(true);
         tools.test_catalogue = Some(specs);
         *desktop.fixture.lock().unwrap() = Some(crate::image::Image {
@@ -547,7 +547,7 @@ async fn catalogue_trials_enforce_the_same_tools_on_both_routes() {
                 r#"{"steps":["a","b"],"current":1}"#,
             )
             .await;
-        assert_eq!(result.ok, count == 12);
+        assert_eq!(result.ok, count == 10);
     }
 }
 

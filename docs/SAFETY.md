@@ -42,7 +42,8 @@ An approval covers one action on the window and control it was asked about. If e
 | `script`: overwrite or delete (one question covers all files of one call) | Ask | Run, shown |
 | `script`: read or write a path with a hidden (dot) name; write a program, script, desktop entry or installer | Ask | Run, shown |
 | Click, typing or keys in a password, PIN, one-time-code or payment-card field | Hand back | Hand back |
-| Typing or keys into a terminal; the launcher keys Alt+F2 and Alt+Space | Refuse | Refuse |
+| Typing or keys into a terminal | Ask | Run, shown |
+| The launcher keys Alt+F2 and Alt+Space | Refuse | Refuse |
 | `javascript:`, `data:`, `vbscript:`, `blob:` and `about:` URLs | Refuse | Refuse |
 | Clipboard content marked sensitive; unknown or malformed tool calls | Refuse | Refuse |
 | `script`: change Highdive's config or state folder; anything under `/proc`, `/sys`, `/dev` | Refuse | Refuse |
@@ -80,7 +81,8 @@ A control that cannot be identified does not otherwise ask by itself.
 - Some apps expose little or no structure: Chromium and Electron without accessibility, confined Flatpak or Snap apps, canvas-drawn interfaces, games. Then control labels cannot be checked and **password and card fields are not handed back**. The window title, dialog message, terminal app list, Delete and Ctrl+Enter rules remain.
 - A message box with no name, in a window whose title names no message or chat, is not recognised: **Enter there sends without a question.**
 - A password or card field in a language without a word table is recognised only if the toolkit marks it as a password. Korean, Hebrew, Thai and Persian have password and card words only.
-- A terminal is recognised by its accessibility role, or, when accessibility reports no control at all, by a short list of app ids. Any other terminal is not recognised.
+- A terminal is recognised by its accessibility role, or, when accessibility reports no control at all, by a short list of app ids. Any other terminal is not recognised, and typing there does not ask.
+- **The assistant can run code.** Under Full access it can use a terminal, with your account's rights and without a question. In every mode it can also write a program and run it from an app that runs code, such as a Python editor, where the run key is an ordinary key and does not ask.
 
 ## Scripts
 

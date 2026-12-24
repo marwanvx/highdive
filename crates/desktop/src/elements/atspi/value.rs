@@ -94,15 +94,57 @@ impl FieldSample {
 pub struct Values {
     bus: Option<Connection>,
     bus_epoch: u64,
+    /// Listening on the connection of this epoch.
+    heard: Option<(u64, super::heard::Heard)>,
 }
 
 impl Values {
+    /// Before an input: from now on, note what the applications announce.
+    pub async fn listen(&mut self) {
+        let Ok(bus) = self.bus().await else { return };
+        if let Some((epoch, heard)) = &self.heard
+            && *epoch == self.bus_epoch
+        {
+            return heard.reset();
+        }
+        let started = timeout(READ_BUDGET, super::heard::Heard::start(&bus)).await;
+        let Ok(Ok(heard)) = started else { return };
+        let _ = timeout(READ_BUDGET, async {
+            let windows = windows(&bus).await.ok()?;
+            let win = windows.iter().find(|w| w.active)?;
+            let mut focus = None;
+            showing(&bus, &win.app, &win.path, MAX_NODES, |path, states, _| {
+                if states & FOCUSED != 0 {
+                    focus = Some(path.to_owned());
+                }
+                focus.is_some()
+            })
+            .await;
+            heard.begin(win.app.clone(), focus?);
+            Some(())
+        })
+        .await;
+        self.heard = Some((self.bus_epoch, heard));
+    }
+
+    /// After an input: where the keyboard went, or which field got the text. None when the
+    /// application did not say.
+    pub async fn heard(&mut self, typing: bool) -> Option<String> {
+        let bus = self.bus.clone()?;
+        let (epoch, heard) = self.heard.as_ref()?;
+        if *epoch != self.bus_epoch {
+            return None;
+        }
+        heard.answer(&bus, typing).await
+    }
+
     /// Reads and acts over this connection instead of the session's accessibility bus.
     #[cfg(test)]
     pub(super) fn over(bus: Connection) -> Self {
         Self {
             bus: Some(bus),
             bus_epoch: 1,
+            heard: None,
         }
     }
 

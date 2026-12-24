@@ -1,6 +1,6 @@
 use super::*;
 
-const SAMPLES: [(&str, &str); 32] = [
+const SAMPLES: [(&str, &str); 30] = [
     ("plan", r#"{"steps":["Find","Save"],"current":1}"#),
     ("note", r#"{"name":"price","value":"12","source":"page 1"}"#),
     ("screenshot", "{}"),
@@ -13,12 +13,10 @@ const SAMPLES: [(&str, &str); 32] = [
     ("set_value", r#"{"element":"1","number":3}"#),
     ("press_keys", r#"{"keys":["ctrl","l"]}"#),
     ("scroll", r#"{"direction":"down","amount":3}"#),
-    ("find_app", r#"{"name":"LibreOffice Writer"}"#),
     ("open_app", r#"{"name":"firefox"}"#),
     ("open_url", r#"{"url":"https://example.com"}"#),
     ("open_file", r#"{"path":"/tmp/a.txt"}"#),
     ("open_folder", r#"{"path":"/tmp"}"#),
-    ("list_windows", "{}"),
     ("focus_window", r#"{"handle":"wh-0000000000000001"}"#),
     ("switch_window", r#"{"app":"firefox"}"#),
     ("clipboard_read", "{}"),
@@ -290,12 +288,10 @@ fn catalogue_scheduling_is_explicit() {
                     // The batch always looks after a group; the tool itself is not an effect.
                     | "do"
                     | "script"
-                    | "find_app"
                     | "read_text"
                     | "elements"
                     | "wait_for_change"
                     | "clipboard_read"
-                    | "list_windows"
                     | "clipboard_write"
                     | "volume"
                     | "set_subtitle_style"

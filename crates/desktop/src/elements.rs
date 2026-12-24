@@ -104,6 +104,9 @@ pub struct Elements {
     shown: Option<(Option<u64>, Vec<Element>)>,
 }
 
+/// Roles that take text.
+const TEXT: [&str; 2] = ["textbox", "combobox"];
+
 impl Elements {
     /// The window the items were read from: ids shown for another window are stale, however alike the two look.
     pub fn bind(&mut self, window: Option<u64>) {
@@ -171,6 +174,57 @@ impl Elements {
         }
     }
 
+    /// The number of the control with this name now, whether or not the model was shown it. Several
+    /// alike give their count. A control the app lets nobody tell apart is not guessed at.
+    ///
+    /// `typing` says the name is for text, so a text box is meant rather than a button named alike.
+    pub fn named(&mut self, name: &str, typing: bool) -> Result<u32, Vec<String>> {
+        let clean = |s: &str| s.trim().to_lowercase();
+        let want = clean(name);
+        // Also as the list writes it: button "Save".
+        let listed = |e: &Element| format!("{} {:?}", e.role, clean(&e.name));
+        let pick = |fits: &dyn Fn(&Element) -> bool| -> Vec<Element> {
+            let named = self.items.iter().filter(|e| !e.name.trim().is_empty());
+            named.filter(|e| fits(e)).cloned().collect()
+        };
+        let mut found = pick(&|e| clean(&e.name) == want || listed(e) == want);
+        if found.is_empty() {
+            found = pick(&|e| clean(&e.name).contains(&want));
+        }
+        if typing && found.iter().any(|e| TEXT.contains(&e.role)) {
+            found.retain(|e| TEXT.contains(&e.role));
+        }
+        // Some toolkits list a control and the part of it that is pressed: the innermost is meant.
+        found.sort_by_key(|e| i64::from(e.rect.width) * i64::from(e.rect.height));
+        let Some(only) = found.first() else {
+            return Err(vec![]);
+        };
+        let (x, y) = (
+            only.rect.x + only.rect.width / 2,
+            only.rect.y + only.rect.height / 2,
+        );
+        let around = |r: Rect| x >= r.x && y >= r.y && x < r.x + r.width && y < r.y + r.height;
+        if !found.iter().all(|e| around(e.rect)) {
+            let forms = found.iter().map(|e| format!("{} {:?}", e.role, e.name));
+            return Err(forms.collect());
+        }
+        // Numbers of another window are stale already.
+        if self.shown.as_ref().is_none_or(|(of, _)| *of != self.window) {
+            self.shown = Some((self.window, vec![]));
+        }
+        let shown = &mut self.shown.as_mut().expect("just set").1;
+        let at = shown.iter().position(|e| e == only).unwrap_or_else(|| {
+            shown.push(only.clone());
+            shown.len() - 1
+        });
+        Ok(at as u32 + 1)
+    }
+
+    /// The controls now, without showing their numbers.
+    pub fn items(&self) -> &[Element] {
+        &self.items
+    }
+
     /// Resolve geometry only. The executor owns the click and any subsequent typing.
     pub fn centre(&self, id: u32) -> Result<(f64, f64), IdError> {
         let r = self.resolve(id)?.rect;
@@ -203,6 +257,44 @@ mod tests {
         let mut m = Elements::default();
         m.replace((0..8).map(|i| el(&format!("b{i}"), i * 50)).collect());
         m
+    }
+
+    #[test]
+    fn a_name_finds_the_one_control_it_can_mean() {
+        let mut m = map();
+        assert_eq!(m.list().len(), 8);
+        m.replace(vec![
+            el("Save", 0),
+            el("Save as…", 50),
+            el("7", 100),
+            el("x", 150),
+            el("x", 200),
+        ]);
+        for (name, at) in [("save", 20.), ("button \"7\"", 120.), ("save as", 70.)] {
+            let id = m.named(name, false).unwrap();
+            assert_eq!(m.centre(id).unwrap().0, at, "{name}");
+        }
+        assert_eq!(m.named("x", true).unwrap_err().len(), 2);
+        assert!(m.named("Open", false).unwrap_err().is_empty());
+        // A field and a button named alike: typing can only mean the field.
+        let mut field = el("Replace", 0);
+        field.role = "textbox";
+        m.replace(vec![field, el("Replace", 100)]);
+        let id = m.named("Replace", true).unwrap();
+        assert_eq!(m.centre(id).unwrap().0, 20.);
+        let forms = [r#"textbox "Replace""#, r#"button "Replace""#];
+        assert_eq!(m.named("Replace", false).unwrap_err(), forms);
+        // A menu button and the button inside it.
+        let mut outer = el("Menu", 0);
+        outer.rect.width = 60;
+        m.replace(vec![outer, el("Menu", 10)]);
+        let id = m.named("Menu", false).unwrap();
+        assert_eq!(m.centre(id).unwrap().0, 30.);
+        // A dialog in a window the model has no numbers for yet.
+        m.bind(Some(9));
+        m.replace(vec![el("Create", 300)]);
+        let id = m.named("Create", false).unwrap();
+        assert_eq!(m.centre(id).unwrap().0, 320.);
     }
 
     #[test]
