@@ -285,7 +285,7 @@ fn until<T>(what: &str, mut f: impl FnMut() -> Option<T>) -> T {
     }
 }
 
-/// The mapped top-level window with this title.
+/// The mapped top-level window with this title, once drawn: until its first frame the bar is one pixel.
 fn window(c: &RustConnection, root: Window, title: &str) -> Option<Window> {
     let name = c
         .intern_atom(false, b"_NET_WM_NAME")
@@ -316,7 +316,12 @@ fn window(c: &RustConnection, root: Window, title: &str) -> Option<Window> {
                 .ok()
                 .and_then(|r| r.reply().ok())
                 .is_some_and(|p| p.value == title.as_bytes());
-            mapped && named
+            let drawn = c
+                .get_geometry(w)
+                .ok()
+                .and_then(|r| r.reply().ok())
+                .is_some_and(|g| g.width > 1);
+            mapped && named && drawn
         })
 }
 
@@ -1086,9 +1091,8 @@ const AHEAD: [u8; 3] = [0x4a, 0x52, 0x63];
 
 /// The white square of Stop, in the drop at the right of the bar.
 fn stop_shown(c: &RustConnection, bar: Window) -> bool {
-    // One pixel wide until its first frame is drawn.
     let g = geometry(c, bar);
-    g.2 >= 60 && painted(c, bar, (g.2 as i16 - 60, 0, 60, 60), TEXT) > 100
+    painted(c, bar, (g.2 as i16 - 60, 0, 60, 60), TEXT) > 100
 }
 
 fn plan_shown(c: &RustConnection, bar: Window) -> bool {
