@@ -85,7 +85,7 @@ A failed desktop test keeps a screenshot in CI; `HIGHDIVE_TYPING_RUNS=30` repeat
 
 [testwin](../crates/desktop/examples/testwin/main.rs) is the window they act on: it writes down every message it gets and can freeze, hide from capture, disable or minimize on command. Tests drive it through [support](../crates/desktop/tests/support/mod.rs), which waits for conditions instead of sleeping. The [UI Automation tests](../crates/desktop/tests/elements.rs) also start Edge, Notepad, Settings, a console and small WinForms and WPF windows, and print list times. [normal_user](../crates/desktop/tests/normal_user/mod.rs) reruns a test with a standard user's rights, because the runner is elevated.
 
-[windows_task.rs](../crates/cli/tests/windows_task.rs) runs whole tasks through the real daemon with a scripted model on 127.0.0.1 (`cargo test -p highdive-cli --test windows_task -- --ignored --nocapture`, after building testwin; `HIGHDIVE_TASK` picks tasks by name). It names the app suite's tasks that it does not run.
+[windows_task.rs](../crates/cli/tests/windows_task.rs) runs whole tasks through the real daemon with a scripted model on 127.0.0.1 (`cargo test -p highdive-cli --test windows_task -- --ignored --nocapture`, after building testwin; `HIGHDIVE_TASK` picks tasks by name). It names the app suite's tasks that it does not run. Run elevated, as on CI, it first stops Explorer and hides every window, then runs everything with a standard user's rights: a throwaway machine only.
 
 ## The Windows package
 

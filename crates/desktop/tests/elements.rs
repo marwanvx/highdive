@@ -948,7 +948,19 @@ async fn heavy_windows_are_searched_for_passwords_in_time() {
         desktop.focus(id).await.unwrap();
         // Asking turns the browser's accessibility on; the whole tree of a long page takes it a while to build.
         let _ = values.map(id).await;
-        tokio::time::sleep(Duration::from_secs(5)).await;
+        let start = Instant::now();
+        while values
+            .passwords(id)
+            .await
+            .is_ok_and(|found| found.is_empty())
+            && start.elapsed() < budget::scaled(Duration::from_secs(40))
+        {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+        println!(
+            "Edge showed the field of {rows} rows after {:?}",
+            start.elapsed()
+        );
         let masks = search(&mut values, id, &format!("Edge, {rows} rows")).await;
         assert!(!masks.is_empty(), "the field in view");
         lists(&mut values, id, &format!("Edge, {rows} rows")).await;
