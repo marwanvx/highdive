@@ -191,6 +191,30 @@ test("the language page says why English is used instead and what a language lac
     assert.match(text, /say stop, cancel, yes and no in English/)
 })
 
+test("a reply's lines run by their first strong character, and words of the other direction stay together", () => {
+    const code = source("Bidi")
+    const run = (declaration, context) => (...values) => {
+        const name = declaration.match(/\((\w+)\)/)[1]
+        return evaluate(code, declaration, { ...context, [name]: values[0] })
+    }
+    const direction = run("function direction(text)", {})
+    const paragraphs = run("function paragraphs(all)", { direction })
+    const lines = text => paragraphs(text).map(l => [l.rtl, l.words.join("|").replace(/\u200e/g, ">").replace(/\u200f/g, "<")])
+
+    assert.equal(direction("12 📝 €. "), "")
+    // English with one Arabic word stays left to right.
+    assert.deepEqual(lines("€. The مرحبا total"), [[false, "€.|The|>مرحبا|total"]])
+    // Arabic with English in it runs right to left; the English words keep their order, digits after them too.
+    assert.deepEqual(lines("تم حفظ Annual Report 2026 الآن."), [[true, "تم|حفظ|<Annual Report 2026|الآن."]])
+    // Digits or emoji first say nothing about the direction.
+    assert.deepEqual(lines("📝 12 ملفات")[0][0], true)
+    assert.deepEqual(lines("12 apps, שלום")[0][0], false)
+    // Digits between two words of the other direction go with them.
+    assert.deepEqual(lines("Say مرحبا 5 أيام now"), [[false, "Say|>مرحبا 5 أيام|now"]])
+    // Each line by itself, and every word counted once, a line break as one.
+    assert.deepEqual(paragraphs("one two\n\nשלום").map(p => [p.rtl, p.from]), [[false, 0], [false, 3], [true, 4]])
+})
+
 test("a secret field is accepted by Enter only, never by losing focus", () => {
     const field = source("Field")
     assert.match(field, /onAccepted: if \(field\.secret\) field\.accepted\(\)/)

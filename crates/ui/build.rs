@@ -8,6 +8,7 @@ fn main() {
         "Pill.qml",
         "Line.qml",
         "Reply.qml",
+        "Bidi.qml",
         "Glyph.qml",
         "Mind.qml",
         "OptionRow.qml",
