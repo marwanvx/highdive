@@ -512,11 +512,7 @@ fn doctor_reports_malformed_token_without_exposing_it() {
     let report = String::from_utf8(output.stdout).unwrap();
     assert!(report.contains("Wayland session, GNOME"));
     assert!(report.contains("FAIL  ScreenCast or RemoteDesktop unavailable"));
-    assert!(
-        report.contains(
-            "FAIL  Screen and input access is not allowed: portal restore token malformed"
-        )
-    );
+    assert!(report.contains("FAIL  Screen and input access is not allowed (malformed)"));
     assert!(!report.contains("private-token"));
 }
 

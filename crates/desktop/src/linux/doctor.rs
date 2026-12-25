@@ -182,7 +182,7 @@ async fn grant_report() -> bool {
         }
         Err(reason) => {
             println!(
-                "FAIL  Screen and input access is not allowed: portal restore token {reason}.\n      Press Allow in Settings, or run highdive setup screen."
+                "FAIL  Screen and input access is not allowed ({reason}).\n      Press Allow in Settings, or run highdive setup screen."
             );
             false
         }

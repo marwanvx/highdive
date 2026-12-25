@@ -1973,9 +1973,9 @@ fn gnome_wayland_is_guided_through_what_it_has_to_allow() {
     std::fs::copy(ui_binary(), &binary).unwrap();
     let script = dir.path().join("highdive");
     let cases = r#""doctor --gnome-bridge")
-    echo "INFO  Highdive GNOME bridge advertises compatible version 8."
+    echo "INFO  The Highdive GNOME extension is on (version 8)."
     if [ -e "$D/allowed" ]; then echo "PASS  Screen and input access is saved."; exit 0; fi
-    echo "FAIL  Screen and input access is not allowed: portal restore token missing."
+    echo "FAIL  Screen and input access is not allowed (missing)."
     printf '      Press Allow in Settings, or run highdive setup screen.\n'
     exit 1 ;;
 "setup screen --json-progress") touch "$D/allowed" ;;

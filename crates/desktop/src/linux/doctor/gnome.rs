@@ -60,7 +60,7 @@ impl Status {
             ),
             Self::Advertised(version) => {
                 let mut message = format!(
-                    "INFO  Highdive GNOME bridge advertises compatible version {version}.\n      The active bridge and desktop permission are checked separately; no screen or input was opened."
+                    "INFO  The Highdive GNOME extension is on (version {version}).\n      No screen or input was opened for this check."
                 );
                 if *version < crate::capture::filter::gnome::POINTER_RESTORE_VERSION {
                     message.push_str("\n      This bridge cannot put your pointer back after the agent used it or report your own mouse movement during pointer actions. Sign out and back in to load the included extension.");
@@ -248,8 +248,7 @@ mod tests {
         assert_eq!(version_status(Some(minimum - 1)), Status::Unsupported);
         let (ok, detail) = version_status(Some(minimum)).report();
         assert!(ok && detail.starts_with("INFO"));
-        assert!(detail.contains("checked separately"));
-        assert!(detail.contains("no screen or input was opened"));
+        assert!(detail.contains("No screen or input was opened"));
         assert!(!detail.contains("PASS"));
         assert!(detail.contains("cannot put your pointer back"));
         let current = crate::capture::filter::gnome::POINTER_RESTORE_VERSION;

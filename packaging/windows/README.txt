@@ -16,7 +16,7 @@ HOW TO START
   1. Extract the whole zip first: right-click it, choose "Extract All". Running it from inside
      the zip does not work.
   2. Open the new folder and double-click "Start Highdive".
-  3. The first time, Settings opens. Choose an AI provider. You need your own account or key, and
+  3. The first time, a short setup guide opens. Choose an AI provider. You need your own account or key, and
      the provider may charge you. Speaking to it is optional.
   A small black bar appears at the top of the screen. Point at it for its buttons: microphone,
   type and Settings. Ctrl+Alt+Enter opens the text box from anywhere.
