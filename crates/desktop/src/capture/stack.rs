@@ -251,9 +251,8 @@ pub fn unveil(screen: &mut [u8], width: i32, height: i32, own: &[u8], at: Rect, 
         let row = screen[to..to + length].as_chunks_mut::<4>().0;
         let mine = own[from..from + length].as_chunks::<4>().0;
         for (x, (pixel, mine)) in (area.x..).zip(row.iter_mut().zip(mine)) {
-            let under = |p: &Rect| {
-                (p.x..p.x + p.width).contains(&x) && (p.y..p.y + p.height).contains(&y)
-            };
+            let under =
+                |p: &Rect| (p.x..p.x + p.width).contains(&x) && (p.y..p.y + p.height).contains(&y);
             if !popups.iter().any(under) {
                 *pixel = *mine;
             }
@@ -546,70 +545,15 @@ mod tests {
     fn a_windows_own_drawing_replaces_it_but_for_its_popups() {
         // Two by two, one column of it off the left edge of a screen two wide.
         let mut screen = [9u8; 16];
-        let own = [[1, 1, 1, 255], [2, 2, 2, 255], [3, 3, 3, 0], [4, 4, 4, 128]].concat();
-        unveil(&mut screen, 2, 2, &own, rect(-1, 0, 2, 2));
-        assert_eq!(screen, [9, 9, 9, 9, 9, 9, 9, 9, 4, 4, 4, 128, 9, 9, 9, 9]);
-    }
-
-    #[test]
-    fn what_cannot_be_shown_is_named() {
-        let monitor = rect(0, 0, 1000, 800);
-        let window = layer(rect(100, 100, 600, 500), 1);
-        let refused = |focused: Layer, above: &[Layer]| unseen(seen(focused, above, monitor));
-        let with = |change: fn(&mut Layer)| {
-            let mut l = window;
-            change(&mut l);
-            l
-        };
-        assert_eq!(refused(with(|l| l.hidden = true), &[]), Unseen::Hidden);
-        assert_eq!(refused(with(|l| l.ours = true), &[]), Unseen::Own);
-        assert_eq!(
-            refused(with(|l| l.opacity = Opacity::Translucent), &[]),
-            Unseen::SeeThrough
+        let own = [[1; 4], [2; 4], [3; 4], [4; 4]].concat();
+        unveil(
+            &mut screen,
+            2,
+            2,
+            &own,
+            rect(-1, 0, 2, 2),
+            &[rect(0, 0, 1, 1)],
         );
-        assert_eq!(refused(with(|l| l.rect.x = 5000), &[]), Unseen::OffScreen);
-        assert_eq!(
-            refused(window, &[layer(monitor, 2)]),
-            Unseen::Covered("app2.exe".into())
-        );
-        // Two that only together cover it; the one with the larger share is named.
-        let halves = [
-            layer(rect(0, 0, 500, 800), 2),
-            layer(rect(500, 0, 500, 800), 4),
-        ];
-        assert_eq!(refused(window, &halves), Unseen::Covered("app2.exe".into()));
-    }
-
-    #[test]
-    fn a_window_on_a_monitor_left_of_the_primary_is_cut_to_the_pixel() {
-        // Primary 4x3, and a taller monitor left of and above it, at another scale as far as pixels go.
-        let monitors = [rect(0, 0, 4, 3), rect(-6, -2, 6, 5)];
-        let window = rect(-5, -1, 6, 3);
-        assert_eq!(monitor(window, &monitors), Some(1));
-        assert_eq!(monitor(rect(-2, 0, 4, 2), &monitors), Some(0), "a tie");
-        assert_eq!(monitor(rect(50, 0, 4, 2), &monitors), None);
-        let cover = layer(rect(-2, 0, 1, 1), 2);
-        let scene = seen(layer(window, 1), &[cover], monitors[1]).unwrap();
-        // Each pixel holds its own column and row.
-        let frame = Frame {
-            width: 6,
-            height: 5,
-            pixels: (0..5u8)
-                .flat_map(|y| (0..6u8).flat_map(move |x| [x, y, 9, 0]))
-                .collect(),
-            timestamp: Duration::ZERO,
-        };
-        let cut = scene.filter_fitting(&frame).unwrap();
-        // The part on this monitor: columns 1 to 5, rows 1 to 3 of its picture.
-        assert_eq!((cut.width, cut.height), (5, 3));
-        assert_eq!(cut.bgr[..3], [1, 1, 9]);
-        assert_eq!(cut.bgr[cut.bgr.len() - 3..], [5, 3, 9]);
-        let at = |x: usize, y: usize| cut.bgr[(y * 5 + x) * 3..][..3].to_vec();
-        assert_eq!(at(3, 1), [0, 0, 0], "the covering window");
-        assert_eq!(at(2, 1), [3, 2, 9]);
-    }
-}        let own = [[1; 4], [2; 4], [3; 4], [4; 4]].concat();
-        unveil(&mut screen, 2, 2, &own, rect(-1, 0, 2, 2), &[rect(0, 0, 1, 1)]);
         assert_eq!(screen, [9, 9, 9, 9, 9, 9, 9, 9, 4, 4, 4, 4, 9, 9, 9, 9]);
     }
 

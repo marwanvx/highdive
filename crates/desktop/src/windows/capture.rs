@@ -450,10 +450,7 @@ impl Screen {
     }
 
     /// [`scene`](Self::scene), and where the window's pop-ups are.
-    fn stacked(
-        &mut self,
-        ours: impl Fn(u32) -> bool,
-    ) -> io::Result<(Scene, Monitor, Vec<Rect>)> {
+    fn stacked(&mut self, ours: impl Fn(u32) -> bool) -> io::Result<(Scene, Monitor, Vec<Rect>)> {
         if let Some(block) = self.desktop.blocked(None) {
             return Err(block.into());
         }
