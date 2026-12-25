@@ -175,6 +175,8 @@ cargo test --locked -p highdive-bench --lib -- --ignored --nocapture
 - **Ubuntu**: script tests, format, clippy, `cargo test`, replay budgets.
 - **X11**: the X11 suites above.
 - **Sandy Bridge**: a release CLI under QEMU without AVX2 (start, `doctor`, Tesseract on an English image, Moonshine transcription of a file). Not a packaged install, microphone or desktop test.
-A pull request that changes only `docs/`, `openspec/` or top-level Markdown skips the product checks, except when it changes `docs/PRIVACY.md`, which a test reads. Skipped is not passed. Windows and macOS are not built.
+A pull request that changes only `docs/`, `openspec/` or top-level Markdown skips the product checks, except when it changes `docs/PRIVACY.md`, which a test reads. Skipped is not passed. macOS is not built.
+
+The [Windows workflow](../.github/workflows/windows.yml) builds everything on Windows Server 2025, runs the tests that apply there and drives Notepad with [`tests/windows.rs`](../crates/desktop/tests/windows.rs). Its picture of the screen is kept as the artifact `screen`. Tests that cannot run there say why in the log.
 
 Evidence from Xvfb, a fake adapter, a nested Shell and a real desktop are different things. After an input or capture change, check the effect by read-back in the apps it can affect, and record the desktop and backend.

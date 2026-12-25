@@ -394,6 +394,7 @@ fn the_program_is_the_override_then_the_installed_build_then_path() {
 }
 
 #[test]
+#[cfg_attr(not(target_os = "linux"), ignore = "uses Unix paths")]
 fn an_own_model_must_be_a_ggml_file_that_speaks_the_language() {
     let dir = tempfile::tempdir().unwrap();
     let write = |name: &str, bytes: &[u8]| {
@@ -450,6 +451,10 @@ mod archive {
     }
 
     #[test]
+    #[cfg_attr(
+        not(target_os = "linux"),
+        ignore = "the Linux release has symbolic links"
+    )]
     fn a_release_installs_flat_with_its_links() {
         let dir = tempfile::tempdir().unwrap();
         let program = vec![7; 1000];

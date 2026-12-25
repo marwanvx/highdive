@@ -28,7 +28,7 @@ They talk over a same-user Unix socket. The key-based engines call the provider 
 | Crate | Owns |
 |---|---|
 | [core](../crates/core/src/) | Configuration, control socket, daemon, supervisor, action policy, reflex phrases, keyring, Codex client |
-| [desktop](../crates/desktop/src/) | Screen capture and input, accessibility elements, shortcuts; in [linux](../crates/desktop/src/linux/) for X11 and GNOME Wayland |
+| [desktop](../crates/desktop/src/) | Screen capture and input, accessibility elements, shortcuts; in [linux](../crates/desktop/src/linux/) for X11 and GNOME Wayland. [windows.rs](../crates/desktop/src/windows.rs) is a first piece that no task uses yet |
 | [agent](../crates/agent/src/) | Tool catalogue, executor, agent loop, key-based engines, spend, task suite |
 | [voice](../crates/voice/src/) | Audio, recognizers, text-to-speech, pinned downloads |
 | [cli](../crates/cli/src/) | The `highdive` binary and the listener |
@@ -71,6 +71,7 @@ Keep these when changing code.
 | `toml_edit` for saving settings | Keeps the user's comments, order and spacing | `toml`, which rewrites the file |
 | `image`, JPEG only, beside `png` | Detailed frames are a third the size as JPEG, and upload time dominates on slow lines | Pure-Rust JPEG encoders (their SIMD needs AVX2; 1.2 to 1.5 times faster without it); `turbojpeg` (needs NASM and CMake, or a system library); no maintained pure-Rust lossy WebP |
 | `fast_image_resize` | Shrinks a frame to what the model sees in tens of milliseconds, detecting SIMD at run time | `image`'s own resize, about ten times slower |
+| `windows` | Microsoft's own bindings for the screen, input and windows on Windows; already in the tree through `cpal` | `enigo`, which covers input only |
 | `ureq` for downloads and model streams | One HTTP stack. No gzip, so Range resume offsets stay byte-exact | `reqwest`, `curl` |
 | `rustls` with `ring` | No C++ or cmake build | `aws-lc-rs`, `native-tls` |
 | `xkbcommon-dl` | Loads libxkbcommon at run time, so builds need no headers | `xkbcommon` |

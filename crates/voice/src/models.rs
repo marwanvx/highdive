@@ -952,6 +952,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(target_os = "linux"), ignore = "speech has no Windows folders yet")]
     fn caches_follow_xdg_and_ignore_relative_paths() {
         let os = |s: &str| Some(OsString::from(s));
         assert_eq!(
