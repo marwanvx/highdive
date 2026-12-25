@@ -45,6 +45,7 @@ use tokio::time::{Instant as VerificationTime, sleep_until, timeout_at};
 mod group;
 pub(crate) use group::CORRECTED;
 mod keys;
+pub(crate) mod memory;
 mod progress;
 mod script;
 mod set;
@@ -152,6 +153,35 @@ const MAX_APP_ID: usize = 96;
 
 /// How far from its tip an arrow starts.
 const ARROW: i32 = 90;
+
+/// How a key of a chord reads in a question.
+fn key_label(key: &str) -> String {
+    let name = key.to_lowercase();
+    let word = match name.as_str() {
+        "ctrl" | "control" | "control_l" => "Ctrl",
+        "shift_l" => "Shift",
+        "alt_l" => "Alt",
+        "meta" | "win" | "super_l" => "Super",
+        "return" => "Enter",
+        "esc" => "Escape",
+        "pageup" | "page_up" | "prior" => "Page Up",
+        "pagedown" | "page_down" | "next" => "Page Down",
+        _ => {
+            let typed = fixed_key(&name)
+                .is_none()
+                .then(|| highdive_desktop::keys::key_char(&name))
+                .flatten();
+            if let Some(c) = typed {
+                return c.to_uppercase().collect();
+            }
+            let mut chars = name.chars();
+            return chars
+                .next()
+                .map_or_else(String::new, |c| c.to_uppercase().chain(chars).collect());
+        }
+    };
+    word.into()
+}
 
 /// Evdev codes of keys that do not depend on the layout.
 fn fixed_key(name: &str) -> Option<u32> {
@@ -346,6 +376,8 @@ pub struct Tools<D> {
     quiet: bool,
     /// The user was asked about the current step.
     asked: bool,
+    /// The keys of the last chord as it was asked for, for the question about it.
+    chord_keys: String,
     /// Milliseconds spent waiting for answers to the trusted prompt; a script's clock leaves them out.
     waited: Arc<AtomicU64>,
     /// Where `script` may never write, and where its trash goes in tests.
@@ -388,6 +420,10 @@ pub struct Tools<D> {
     progress: Option<Box<dyn Fn(Phase) + Send>>,
     /// Keeps a subtitle change in config.toml and answers with the style now in effect.
     style: StyleStore,
+    /// The memory tool's file; None while memory is off.
+    memory: Option<memory::Remembering>,
+    /// Told what was remembered or forgotten.
+    remembered: Option<Box<dyn Fn(String) + Send>>,
     /// Teach-me mode: the executor refuses every effect except looking and drawing.
     teach_me: bool,
     approvals: highdive_core::Approvals,
@@ -428,6 +464,7 @@ impl<D: Desktop> Tools<D> {
             stuck: false,
             quiet: false,
             asked: false,
+            chord_keys: String::new(),
             waited: Default::default(),
             files: Default::default(),
             approve: Box::new(move |preview| Box::pin(approve(preview))),
@@ -453,6 +490,8 @@ impl<D: Desktop> Tools<D> {
             progress: None,
             style: Box::new(highdive_core::change_subtitle_style),
             teach_me: false,
+            memory: None,
+            remembered: None,
             approvals: highdive_core::Approvals::default(),
             announce: Box::new(|_| {}),
             drawn: false,
@@ -724,6 +763,7 @@ impl<D: Desktop> Tools<D> {
                 | Effect::Display(Display::Subtitles(_))
                 | Effect::Files(_)
                 | Effect::Network(_)
+                | Effect::Memory(_)
         ) || matches!(&effect, Effect::Control(c) if !matches!(c, Control::Focus { .. }));
         let action = Action {
             target: target.clone(),
@@ -735,8 +775,10 @@ impl<D: Desktop> Tools<D> {
                 Effect::Observe
                     | Effect::ClipboardRead
                     | Effect::Display(_)
+                    | Effect::Memory(_)
                     | Effect::Files(Files { writes: false, .. })
             );
+        let memory = matches!(effect, Effect::Memory(_));
         let mut executor = Executor::new(target, effect).teach_me(self.teach_me);
         let state = self.supervisor.state();
         if state != State::Running {
@@ -744,8 +786,10 @@ impl<D: Desktop> Tools<D> {
         }
         let authorized = match executor.execute_in(action.clone(), context.clone(), |a| a) {
             Ok(a) => Ok(a),
-            Err(Blocked::Confirm(preview)) => {
-                if self.approvals == highdive_core::Approvals::Never {
+            Err(Blocked::Confirm(mut preview)) => {
+                preview.name_keys(self.chord_keys.clone());
+                // "Never ask" is about actions; what is remembered about the user is always shown.
+                if self.approvals == highdive_core::Approvals::Never && !memory {
                     (self.announce)(&preview);
                 } else {
                     self.asked = true;
@@ -758,6 +802,10 @@ impl<D: Desktop> Tools<D> {
                         .fetch_add(since.elapsed().as_millis() as u64, Ordering::SeqCst);
                     if !yes {
                         self.phase(Phase::ApprovalDeclined);
+                        // Saying no to remembering something does not end the task.
+                        if memory {
+                            return Err("the user did not want this saved or changed".into());
+                        }
                         // A refusal ends this request locally, even if the model would retry,
                         // unless the user said what to do instead.
                         if self.supervisor.state() == State::Running && !self.supervisor.has_steer()
@@ -875,7 +923,7 @@ impl<D: Desktop> Tools<D> {
         if let Some(subset) = self.test_catalogue {
             return subset;
         }
-        crate::tools::catalogue()
+        crate::tools::offering(self.memory.is_some())
     }
 
     pub(crate) fn shown_window(&self) -> Option<u64> {
@@ -2192,6 +2240,11 @@ impl<D: Desktop> Tools<D> {
             }
             codes.push(code);
         }
+        self.chord_keys = keys
+            .iter()
+            .map(|k| key_label(k))
+            .collect::<Vec<_>>()
+            .join("+");
         Ok(codes)
     }
 
@@ -2331,6 +2384,9 @@ impl<D: Desktop> Tools<D> {
                 "Showing step {current} of {}. This is a progress update only.",
                 steps.len()
             )),
+            Call::Memory { action, text, id } => {
+                self.memory(action, text, id).await.map(|said| (said, None))
+            }
             Call::Note { .. } => {
                 if self.noted == MAX_NOTES {
                     return Err(format!(

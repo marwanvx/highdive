@@ -2,3 +2,6 @@
 *.log
 .env*
 /crates/ui/.qmlls.ini
+# Local coding-agent files
+/.claude/
+/.agents/

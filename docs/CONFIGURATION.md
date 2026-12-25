@@ -10,20 +10,42 @@ Most settings are in the Settings window (the gear on the bar, or `./run setting
 
 | Key | Default | Values and effect |
 |---|---|---|
-| `engine` | `""` | `codex`, `openai`, `anthropic`, `gemini` or `compatible`. Empty sends nothing. |
-| `model` | `""` | Model ID. Empty uses the engine's default (OpenAI `gpt-6.2-sol`, Claude `claude-sonnet-5-5`, Gemini `gemini-3.8-flash`, Codex its own). `compatible` requires one. |
-| `base_url` | `""` | `compatible` only, without `/chat/completions`. Must be `https`, or `http` on this computer (`localhost`, `127.0.0.1`, `[::1]`). |
-| `codex_path` | unset | Path to `codex`. Unset searches `PATH`, `~/.local/bin`, nvm and `/usr/local/bin`. |
+| `engine` | `""` | A [provider](#providers). Empty sends nothing. |
+| `model` | `""` | Model ID. Empty uses the provider's default, if it has one. |
+| `base_url` | `""` | Your own server only. Must be `https`, or `http` on this computer (`localhost`, `127.0.0.1`, `[::1]`). |
+| `saved_models`, `saved_addresses` | unset | The `model` and `base_url` of the providers not chosen now. Settings swaps them when you switch; if you edit `engine` by hand, set `model` too. |
+| `codex_path` | unset | Path to `codex`. Unset searches `PATH`, `~/.local/bin`, nvm, then `/usr/local/bin` (on Windows, npm's folder instead). |
 | `speed` | `"faster"` | `faster` or `smarter` (how much the model reasons). |
 | `daily_spend_cap_cents` | `500` | Daily cap for API use, in US cents, per UTC day. `0` allows no paid request. |
 
 What the daily cap covers:
 
 - It is checked before each request against spend already recorded, so the last request can go over. Your provider's bill is the authority.
-- OpenAI, Claude and Gemini use Highdive's price list. A model that is not listed is counted at that provider's highest listed rate.
-- A `compatible` endpoint is counted only by the cost it reports. **If it reports none, the cap never stops it.** Endpoints on this computer are not capped.
+- OpenAI, Claude, Gemini and DeepSeek use Highdive's price list. A model that is not listed is counted at that provider's highest listed rate.
+- OpenRouter, Vercel AI Gateway, OpenCode and your own server are counted only by the cost a reply reports. OpenRouter and Vercel document that they report it. **A reply that reports none adds nothing, so the cap never stops it.** Servers on this computer are not capped.
 - Codex runs on your ChatGPT plan; its turns are counted but not capped.
 - Deepgram bills speech separately.
+
+### Providers
+
+| `engine` | Default model | Key variable | Protocol and address |
+|---|---|---|---|
+| `codex` | Codex's own | none | The `codex` program, on your ChatGPT plan |
+| `openai` | `gpt-6.2-sol` | `OPENAI_API_KEY` | OpenAI Responses |
+| `anthropic` | `claude-sonnet-5-6` | `ANTHROPIC_API_KEY` | Anthropic Messages |
+| `gemini` | `gemini-helium` | `GEMINI_API_KEY` | Gemini |
+| `openrouter` | pick one | `OPENROUTER_API_KEY` | Chat completions, `openrouter.ai` |
+| `vercel` | pick one | `AI_GATEWAY_API_KEY` | Chat completions, `ai-gateway.vercel.sh` |
+| `deepseek` | `deepseek-flash` | `DEEPSEEK_API_KEY` | Chat completions, `api.deepseek.com` |
+| `opencode-go` | pick one | `OPENCODE_API_KEY` | Chat completions, `opencode.ai` |
+| `opencode-zen` | pick one | `OPENCODE_API_KEY` | Chat completions, `opencode.ai` |
+| `compatible` | pick one | `HIGHDIVE_COMPATIBLE_API_KEY` | Chat completions at `base_url` + `/chat/completions` |
+| `compatible-anthropic` | pick one | `HIGHDIVE_ANTHROPIC_COMPATIBLE_API_KEY` | Anthropic Messages at `base_url` + `/v1/messages` |
+
+- The model must accept pictures and use tools. The model list leaves out those a provider says cannot, and says when a provider does not tell.
+- "Compatible" means the same request shapes, not the same behaviour. A model or server can ignore or refuse parts of a request.
+- A key saved in Settings goes only to the provider it was saved for, and a key for your own server only to that server (scheme, host and port). A key in a variable is not tied to an address: it goes to whatever `base_url` says.
+- [OpenCode describes Go](https://opencode.ai/v2/docs/console/go/) as made for coding agents and monitors its use. Check that your use is allowed before choosing it.
 
 ### Behaviour
 
@@ -31,15 +53,17 @@ What the daily cap covers:
 |---|---|---|
 | `approvals` | `"dangerous"` | `dangerous` asks before risky actions; `never` sends them at once and shows them. See [Safety](SAFETY.md). |
 | `teach_me` | `false` | Highdive points and explains but does not act. |
+| `custom_instructions` | `""` | Your own words on how to work and answer, sent with every conversation. At most 4000 characters. |
+| `memory` | `false` | Keep facts you approve and send them with every conversation. See [Using](USING.md#memory). |
 | `pointer_speed` | `"instant"` | `instant`, `fast` (0.2 s), `normal` (0.6 s) or `slow` (1.5 s). |
 | `double_escape_ms` | `600` | Two Escape presses this close together stop the task. `0` turns it off; at most `5000`. |
-| `type_hotkey` | `"Ctrl+Alt+Return"` | Opens the text box while Highdive runs. Needs the desktop's GlobalShortcuts portal. `highdive type` works from any desktop shortcut. |
+| `type_hotkey` | `"Ctrl+Alt+Return"` | Opens the text box while Highdive runs. On Linux it needs the desktop's GlobalShortcuts portal. `highdive type` works from any desktop shortcut. |
 
 ### Voice
 
 | Key | Default | Values and effect |
 |---|---|---|
-| `voice_model` | `""` | `""` (off), `tiny`, `medium`, `whisper` or `deepgram-flux`. Medium is English only. |
+| `voice_model` | `""` | `""` (off), `tiny`, `small`, `medium`, `whisper` or `deepgram-flux`. No `small` model is offered yet, so it loads the nearest one. Medium is English only. |
 | `voice_language` | `""` | Language for recognition, screen text, spoken commands and replies. Empty follows the system. Codes are in [Compatibility](COMPATIBILITY.md) and `setup voice languages`. |
 | `whisper_model` | `"base"` | `tiny`, `base`, `small`, `medium`, `large-v3-turbo`, or the absolute path of your own ggml file. |
 | `voice_activation` | `"hands-free"` | `hands-free` or `push-to-talk`. `deepgram-flux` requires `push-to-talk`. |
@@ -78,6 +102,7 @@ Nothing installs `highdive` on your `PATH`. From a checkout, use `./run <command
 | `setup whisper download <size>` | Download a Whisper model. |
 | `setup ocr download [language]` | Download screen-text data for a language and English. |
 | `models` | Ask the chosen provider for its models. |
+| `memory [clear]` | List what is remembered, or delete all of it. |
 | `timing` | List the steps of the latest request with times. |
 
 Downloads happen only through `setup` commands and the Settings download buttons. `bench` and `debug` commands are in [Development](DEVELOPMENT.md).
@@ -88,7 +113,7 @@ The background service and the voice listener read these, so set them where you 
 
 | Variable | Effect |
 |---|---|
-| `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `HIGHDIVE_COMPATIBLE_API_KEY` | API key, used when the keyring has none. Codex ignores these. |
+| The key variables of [providers](#providers) | API key, used when the keyring has none. |
 | `HIGHDIVE_TIME_FACTOR` | `1` to `4`. Stretches desktop time limits on a slow machine instead of measuring. |
 | `HIGHDIVE_MOONSHINE_LIB` | Absolute path of your own `libmoonshine.so`. |
 | `HIGHDIVE_WHISPER_CLI` | Your own `whisper-cli` program. |
@@ -103,6 +128,7 @@ The usual `XDG_*` directories and the locale variables (`LC_ALL`, `LC_MESSAGES`,
 | `~/.config/highdive/config.toml` | Settings. |
 | `~/.local/state/highdive/remote-desktop.token` | Saved GNOME screen and input grant. |
 | `~/.local/state/highdive/spend.json` | Today's spend. If it is damaged, paid requests are refused. |
+| `~/.local/state/highdive/memory.json` | Saved memories, not encrypted. If it is damaged it is reported and left alone: nothing is sent or saved until you repair it or delete all. |
 | `~/.cache/highdive/` | Whisper models, reply voices and screen-text data. |
 | `~/.cache/moonshine_voice/` | Moonshine models. |
 | `~/.local/share/highdive/` | Moonshine library and Whisper program. |
@@ -114,7 +140,7 @@ On Windows:
 | Where | Contents |
 |---|---|
 | `%APPDATA%\highdive\config.toml` | Settings. |
-| `%LOCALAPPDATA%\highdive\` | Today's spend, the bar's log, and downloaded speech and screen-text files. |
+| `%LOCALAPPDATA%\highdive\` | Today's spend, saved memories, the bar's log, and downloaded speech and screen-text files. |
 | `%LOCALAPPDATA%\moonshine_voice\` | Moonshine models. |
 | Credential Manager, names starting `highdive/` | API keys and the Deepgram key. |
 

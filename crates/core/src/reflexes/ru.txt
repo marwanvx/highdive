@@ -47,32 +47,3 @@ no: запретить
 no: запрети
 no: нет спасибо
 no: не делай
-scroll_down: прокрути
-scroll_down: прокрутить
-scroll_down: прокрути вниз
-scroll_down: листай вниз
-scroll_down: вниз
-scroll_down: пролистай вниз
-scroll_up: прокрути вверх
-scroll_up: листай вверх
-scroll_up: вверх
-scroll_up: пролистай вверх
-volume_up: громче
-volume_up: сделай громче
-volume_up: увеличь громкость
-volume_up: прибавь громкость
-volume_up: звук громче
-volume_down: тише
-volume_down: сделай тише
-volume_down: уменьши громкость
-volume_down: убавь громкость
-volume_down: звук тише
-mute: без звука
-mute: отключи звук
-mute: выключи звук
-mute: включи звук
-play_pause: включи музыку
-play_pause: играй музыку
-play_pause: воспроизведи музыку
-play_pause: поставь музыку на паузу
-play_pause: продолжи музыку

@@ -10,7 +10,7 @@ Earshot scores 16 ms frames. An utterance opens after three frames at 0.5 or mor
 
 An utterance is at most 20 s. Hands-free finalizes it there. Push-to-talk drops the whole hold and asks to press again; otherwise one hold is one utterance and release ends it.
 
-A full queue never blocks the microphone. A dropped frame, overrun or device switch marks a gap, and that utterance is discarded as incomplete: nothing acts and the bar asks to repeat. A lost device ends listening with an error.
+A full queue never blocks the microphone. A dropped frame, overrun or device switch marks a gap, and that utterance is discarded as incomplete: nothing acts and the bar asks to repeat. A lost device ends listening with an error; Windows first tries to reopen the default microphone.
 
 ## Push-to-talk
 
@@ -30,13 +30,13 @@ On Windows the listener holds the talk key with the low-level keyboard hook desc
 
 **whisper.cpp** runs `whisper-cli` for each utterance on one thread, loading the model every time, which is too slow for live use on slow machines. The program is taken from `HIGHDIVE_WHISPER_CLI`, else Highdive's own download, else `PATH`. An English-only model (`.en`) is refused for other languages.
 
-**Flux** is used only when chosen and a `deepgram` key is saved; that choice is the consent to send audio. Each hold opens one connection, when the key goes down and before any audio is sent, to [Flux v1.5](https://developers.deepgram.com/docs/flux/migrate-to-v1-5), sending 16 kHz audio with model-improvement opt-out; release ends the turn. There is no fallback to local recognition and no retry. See [privacy](../PRIVACY.md).
+**Flux** is used only when chosen and a `deepgram` key is saved; that choice is the consent to send audio. Each hold opens a connection when the key goes down, before any audio is sent (and a fresh one if speech starts more than 5 s later), to [Flux v1.5](https://developers.deepgram.com/docs/flux/migrate-to-v1-5), sending 16 kHz audio with model-improvement opt-out; release ends the turn. There is no fallback to local recognition and no retry. See [privacy](../PRIVACY.md).
 
 ## From text to action
 
 Moonshine returns no probabilities, so a final is checked for plausibility ([`confidence.rs`](../../crates/voice/src/confidence.rs)): enough speech (250 ms), a believable rate of characters per second, no word dominating, few odd characters. A doubtful final does nothing, even if it is a command. The check does not catch a fluent hallucination, and any other plausible sentence goes to the agent. Use push-to-talk or turn the microphone off in noisy or private places.
 
-Reflexes are stop, cancel, pause, scroll, volume, mute, play/pause, yes and no, matched as the whole utterance against English and the voice language ([phrase tables](../../crates/core/src/reflexes)). Stop, cancel and pause also act on partial text, so a partial that equals one halts early. They never wait for a model. A spoken yes never approves; see [safety](../SAFETY.md).
+Reflexes are stop, cancel, pause, yes and no, matched as the whole utterance against English and the voice language ([phrase tables](../../crates/core/src/reflexes)). Stop, cancel and pause also act on partial text, so a partial that equals one halts early. They never wait for a model. A spoken yes never approves; see [safety](../SAFETY.md).
 
 A final is dropped if Stop was used or the pending question changed since the utterance began, so late speech cannot answer a different prompt.
 
@@ -44,13 +44,13 @@ A new phrase needs a measured reason and must be unmistakable on its own. A new 
 
 ## Model files
 
-Only setup commands and Settings buttons download; the daemon and recognizer never do. Every file is pinned by SHA-256 to what its vendor publishes, in the `*.sha256` manifests beside the code. A download goes to a `.part` file, resumes after a dropped connection and is renamed only when the hash matches.
+Only setup commands and Settings buttons download; the daemon and recognizer never do. Every file is pinned by SHA-256 to what its vendor publishes, in the `*.sha256` manifests beside the code (the `whisper-cli` builds in `whisper.rs`). A download goes to a `.part` file, resumes after a dropped connection and is renamed only when the hash matches.
 
 Locations are in [configuration](../CONFIGURATION.md#files-and-keyring). Moonshine models use the folder layout of Moonshine's own Python package, so copies it fetched are found.
 
 The Moonshine library comes from the official wheel: Linux x86-64 or aarch64, Windows x86-64. `HIGHDIVE_MOONSHINE_LIB` points at another trusted build.
 
-`highdive setup voice` replays six English clips on each installed Moonshine model and recommends the most accurate one whose 90th-percentile time from end of speech to text is within 1 s. If none is that fast, it recommends the fastest. It only advises and never writes the configuration.
+`highdive setup voice` replays two computer-made English clips on each installed Moonshine model and recommends the most accurate one whose 90th-percentile time from end of speech to text is within 1 s. If none is that fast, it recommends the fastest. It only advises and never writes the configuration.
 
 ## Spoken replies
 

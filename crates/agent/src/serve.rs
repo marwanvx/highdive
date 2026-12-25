@@ -9,9 +9,12 @@ use crate::{
     supervisor::{State, Supervisor},
 };
 use highdive_core::{
-    action::{Effect, Open, Preview},
+    action::{
+        Button, Context, Control, Display, Effect, Element, ElementOp, InputEvent, MemoryChange,
+        Open, Preview, Text, Window,
+    },
     engine::EngineError,
-    task::{Answer, EndKind, Ended, Job, Jobs, Phase, TaskEvent, clip},
+    task::{Answer, EndKind, Ended, Job, Jobs, MAX_LINE_TEXT, Phase, TaskEvent, clip},
 };
 use std::{
     io,
@@ -102,6 +105,8 @@ pub struct Link {
     active: Arc<Mutex<Option<Active>>>,
     /// Reset by the serial worker per job. Only its tools can mark adapter entry.
     text_attempted: Arc<AtomicBool>,
+    /// What this job remembered or forgot, for its reply to say.
+    remembered: Arc<Mutex<Vec<String>>>,
     /// The daemon's own, so a stop from the socket reaches the tools without this thread.
     pub(crate) supervisor: Supervisor,
     wait: Duration,
@@ -114,6 +119,7 @@ impl Link {
         Self {
             active: Arc::default(),
             text_attempted: Arc::default(),
+            remembered: Arc::default(),
             supervisor,
             wait: APPROVAL_WAIT,
             prompts: Arc::default(),
@@ -167,7 +173,14 @@ impl Link {
                 end.text
             );
         }
+        let remembered = std::mem::take(&mut *self.remembered.lock().unwrap()).join("\n");
         end.text = clip(&end.text);
+        if !remembered.is_empty() {
+            // Room for the notice first, so a long reply cannot cut it off.
+            let room = MAX_LINE_TEXT.saturating_sub(remembered.chars().count() + 1);
+            let text: String = end.text.chars().take(room).collect();
+            end.text = clip(&format!("{text}\n{remembered}"));
+        }
         end
     }
 
@@ -210,35 +223,21 @@ impl Link {
         let (approve, observe) = (self.clone(), self.clone());
         let progress = self.clone();
         let announce = self.clone();
+        let remembered = self.remembered.clone();
         let attempted = self.text_attempted.clone();
         Tools::new(desktop, move |preview| approve.approve(preview))
             .with_progress(move |phase| progress.event(TaskEvent::Progress { phase }))
             .with_text_dispatch(move || attempted.store(true, Ordering::Relaxed))
             .with_marker()
+            .with_memory_notice(move |line| remembered.lock().unwrap().push(line))
             .with_supervisor(self.supervisor.clone())
             .with_announcement(move |preview| {
+                let context = preview.context();
                 let text = match &preview.action().effect {
-                    Effect::Input(_) => {
-                        let ctx = preview.context();
-                        let name = ctx.element.as_ref().map(|e| e.name.as_str()).unwrap_or("");
-                        let window = ctx.window.as_ref().map(|w| w.title.as_str()).unwrap_or("");
-                        let action = if highdive_core::risk::sending(ctx) {
-                            "Sending message".to_string()
-                        } else if name.is_empty() {
-                            prompt(preview)
-                        } else {
-                            format!("Activating {name:?}")
-                        };
-                        if window.is_empty() {
-                            action
-                        } else {
-                            format!("{action} in {window:?}")
-                        }
+                    Effect::Input(_) if highdive_core::risk::sending(context) => {
+                        format!("Sending message{}", place(context.window.as_ref()))
                     }
-                    Effect::Files(_) | Effect::Network(_) => {
-                        format!("Running: {}", prompt(preview))
-                    }
-                    _ => format!("Starting {}", prompt(preview)),
+                    _ => format!("Running: {}", prompt(preview)),
                 };
                 announce.event(TaskEvent::Risky { text: clip(&text) });
             })
@@ -286,20 +285,42 @@ async fn sharing_revoked(sharing: Option<Sharing>, checks: &Arc<Semaphore>) {
     }
 }
 
-/// What is about to happen and what it lands on, in words; typed text is never shown.
+/// Longest app, title, control or option name in a question, and longest path or address.
+const NAME: usize = 40;
+const PATH: usize = 80;
+
+/// What is about to happen and what it lands on, in a sentence; typed text is never shown.
 pub(crate) fn prompt(preview: &Preview) -> String {
-    let what = match &preview.action().effect {
-        Effect::Input(event) => format!("{event:?}"),
-        Effect::Open(Open::App { name, .. }) => format!("open the app {name}"),
-        Effect::Open(Open::Url(url)) => format!("open {url}"),
-        Effect::Open(Open::Program(path)) => format!("open the program {path}"),
-        Effect::Open(Open::File(path)) => format!("open the file {path}"),
-        Effect::Open(Open::Folder(path)) => format!("open the folder {path}"),
-        Effect::Control(control) => format!("{control:?}"),
+    question(&preview.action().effect, preview.context(), preview.keys())
+}
+
+fn question(effect: &Effect, context: &Context, keys: &str) -> String {
+    let what = match effect {
+        Effect::Observe => "look at the screen".into(),
         Effect::ClipboardRead => "read the clipboard".into(),
-        Effect::Network(path) => {
-            format!("reach {path} over the network, which signs you in to that computer")
-        }
+        Effect::ClipboardWrite(text) => format!("copy {} to the clipboard", amount(text)),
+        Effect::Input(event) => input(event, context.element.as_ref(), keys),
+        Effect::Open(Open::App { name, .. }) => format!("open the app {}", name_of(name)),
+        Effect::Open(Open::Url(url)) => format!("open the address {}", path_of(url)),
+        Effect::Open(Open::Program(path)) => format!("open the program {}", path_of(path)),
+        Effect::Open(Open::File(path)) => format!("open the file {}", path_of(path)),
+        Effect::Open(Open::Folder(path)) => format!("open the folder {}", path_of(path)),
+        Effect::Control(control) => match control {
+            Control::Focus { app, .. } => format!("switch to a window of {}", name_of(app)),
+            Control::VolumeUp => "turn the volume up".into(),
+            Control::VolumeDown => "turn the volume down".into(),
+            Control::VolumeSet(percent) => format!("set the volume to {percent}%"),
+            Control::ToggleMute => "mute or unmute the sound".into(),
+            Control::PlayPause => "play or pause media".into(),
+            Control::Next => "skip to the next track".into(),
+            Control::Previous => "go to the previous track".into(),
+        },
+        Effect::Display(Display::Annotate { .. }) => "draw on the screen".into(),
+        Effect::Display(Display::Subtitles(_)) => "change how subtitles look".into(),
+        Effect::Network(path) => format!(
+            "reach {} over the network, which signs you in to that computer",
+            path_of(path)
+        ),
         Effect::Files(files) => {
             let count = files.paths.len();
             let mut what = format!("{} {count} item", files.verb);
@@ -315,27 +336,194 @@ pub(crate) fn prompt(preview: &Preview) -> String {
             if files.program {
                 what.push_str(" (a program file)");
             }
-            let names = files.paths.iter().take(3).cloned().collect::<Vec<_>>();
+            // A move or copy is "from\0to": each end is bounded by itself, so neither is cut away.
+            // Two ends each, so one item fewer is shown to fit the bar.
+            let shown = if files.paths.iter().any(|p| p.contains('\0')) {
+                2
+            } else {
+                3
+            };
+            let names: Vec<_> = files
+                .paths
+                .iter()
+                .take(shown)
+                .map(|p| p.split('\0').map(path_of).collect::<Vec<_>>().join(" to "))
+                .collect();
             what = format!("{what}: {}", names.join(", "));
-            if count > 3 {
-                what.push_str(&format!(" and {} more", count - 3));
+            if count > shown {
+                what.push_str(&format!(" and {} more", count - shown));
             }
             what
         }
-        _ => "an action".into(),
+        // What will be remembered is what is approved, so it is shown whole.
+        Effect::Memory(MemoryChange::Save(text)) => format!("remember {}", all_of(text)),
+        // The new text first: the end of a long question is what a screen cuts off.
+        Effect::Memory(MemoryChange::Replace { from, to }) => {
+            format!("remember {} in place of {}", all_of(to), all_of(from))
+        }
+        Effect::Memory(MemoryChange::Forget(text)) => format!("forget {}", all_of(text)),
     };
-    let context = preview.context();
-    let on = context
-        .element
-        .as_ref()
-        .map(|e| format!(" on {} {:?}", e.role, e.name))
-        .unwrap_or_default();
-    let window = context
-        .window
-        .as_ref()
-        .map(|w| format!(" in {} {:?}", w.app, w.title))
-        .unwrap_or_default();
-    format!("{what}{on}{window}")
+    format!("{what}{}", place(context.window.as_ref()))
+}
+
+/// What an input does, naming the control it lands on when the app names one.
+fn input(event: &InputEvent, element: Option<&Element>, keys: &str) -> String {
+    let name = element.and_then(|e| quoted(&e.name, NAME));
+    let control = || name.clone().unwrap_or_else(|| "an unnamed control".into());
+    let after = |word: &str| {
+        name.as_ref()
+            .map_or(String::new(), |n| format!(" {word} {n}"))
+    };
+    let keys = |codes: &[u32]| match keys {
+        "" => key_names(codes),
+        keys => keys.to_owned(),
+    };
+    match event {
+        InputEvent::Move { .. } => "move the pointer".into(),
+        InputEvent::Click(button) | InputEvent::DoubleClick(button) => {
+            let double = matches!(event, InputEvent::DoubleClick(_));
+            let verb = match (button, double) {
+                (Button::Left, false) => "click",
+                (Button::Left, true) => "double-click",
+                (Button::Right, false) => "right-click",
+                (Button::Right, true) => "double right-click",
+                (Button::Middle, false) => "middle-click",
+                (Button::Middle, true) => "double middle-click",
+            };
+            match element {
+                Some(_) => format!("{verb} {}", control()),
+                None => verb.into(),
+            }
+        }
+        InputEvent::Scroll { .. } => "scroll".into(),
+        InputEvent::Drag { .. } => format!("drag{}", after("from")),
+        InputEvent::Chord(codes) => format!("press {}{}", keys(codes), after("on")),
+        InputEvent::Hold(codes) => format!("hold down {}{}", keys(codes), after("on")),
+        InputEvent::Text(text) => {
+            format!("type {}{}{}", amount(text), acting(text), after("into"))
+        }
+        InputEvent::Element(op) => match op {
+            ElementOp::Replace(text) => format!(
+                "replace the text of {} with {}{}",
+                control(),
+                amount(text),
+                acting(text)
+            ),
+            ElementOp::Number(_) => format!("change the value of {}", control()),
+            ElementOp::SelectText => format!("select the text in {}", control()),
+            ElementOp::Select => format!("select {}", control()),
+            ElementOp::Choose(item) => {
+                let item = if item.sensitive {
+                    "a secret".into()
+                } else {
+                    quoted(&item.text, NAME).unwrap_or_else(|| "an unnamed option".into())
+                };
+                let list = name.map_or("a list".into(), |n| format!("the list {n}"));
+                format!("choose {item} in {list}")
+            }
+            ElementOp::Reveal => format!("scroll to {}", control()),
+        },
+    }
+}
+
+/// The keys that sit in the same place on every layout, for a chord that came without names.
+fn key_names(codes: &[u32]) -> String {
+    let names = codes.iter().map(|code| match code {
+        1 => "Escape",
+        15 => "Tab",
+        28 | 96 => "Enter",
+        29 | 97 => "Ctrl",
+        42 | 54 => "Shift",
+        56 | 100 => "Alt",
+        57 => "Space",
+        111 => "Delete",
+        125 | 126 => "Super",
+        _ => "a key",
+    });
+    names.collect::<Vec<_>>().join("+")
+}
+
+fn amount(text: &Text) -> String {
+    match text.text.chars().count() {
+        _ if text.sensitive => "a secret".into(),
+        1 => "1 character".into(),
+        n => format!("{n} characters"),
+    }
+}
+
+/// The keys among typed text that act by themselves.
+fn acting(text: &Text) -> &'static str {
+    let enter = text.text.contains(['\n', '\r']);
+    match (enter, text.text.contains('\t')) {
+        (true, true) => ", including Tab and Enter,",
+        (true, false) => ", including Enter,",
+        (false, true) => ", including Tab,",
+        (false, false) => "",
+    }
+}
+
+fn place(window: Option<&Window>) -> String {
+    let Some(window) = window else {
+        return String::new();
+    };
+    match (quoted(&window.app, NAME), quoted(&window.title, NAME)) {
+        (Some(app), Some(title)) => format!(" in {app} (window {title})"),
+        (Some(app), None) => format!(" in {app}"),
+        (None, Some(title)) => format!(" in the window {title}"),
+        (None, None) => String::new(),
+    }
+}
+
+fn name_of(name: &str) -> String {
+    quoted(name, NAME).unwrap_or_else(|| "with no name".into())
+}
+
+fn path_of(path: &str) -> String {
+    quoted(path, PATH).unwrap_or_else(|| "with no name".into())
+}
+
+fn all_of(text: &str) -> String {
+    quoted(text, usize::MAX).unwrap_or_else(|| "nothing".into())
+}
+
+/// Text from an app or the model inside a question: quoted, on one line, at most `max` characters
+/// with the middle left out, and unable to close its quote or reorder the words around it. None when
+/// nothing visible is left.
+fn quoted(text: &str, max: usize) -> Option<String> {
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let clean: Vec<char> = line
+        .chars()
+        .filter(|&c| !c.is_control() && !unseen(c))
+        .map(|c| match c {
+            '"' | '“' | '”' | '„' | '‟' | '＂' => '\'',
+            c => c,
+        })
+        .collect();
+    if clean
+        .iter()
+        .all(|c| matches!(c, ' ' | '\u{200c}' | '\u{200d}'))
+    {
+        return None;
+    }
+    let short: String = if clean.len() > max {
+        let tail = max / 3;
+        let head = clean[..max - tail - 1].iter();
+        head.chain(&['…'])
+            .chain(&clean[clean.len() - tail..])
+            .collect()
+    } else {
+        clean.iter().collect()
+    };
+    // An isolate of our own keeps right-to-left names from moving the English around them.
+    Some(format!("“\u{2068}{short}\u{2069}”"))
+}
+
+/// Characters that draw nothing, or change the order of the characters around them. The zero-width
+/// joiners stay: several scripts and emoji need them.
+fn unseen(c: char) -> bool {
+    matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}' | '\u{200e}' | '\u{200f}'
+        | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}'
+        | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e007f}')
 }
 
 fn ended(kind: EndKind, text: impl Into<String>, success: bool) -> Ended {
@@ -506,6 +694,7 @@ async fn serve_with_startup_sharing<S, F>(
             continue;
         }
         link.text_attempted.store(false, Ordering::Relaxed);
+        link.remembered.lock().unwrap().clear();
         *link.active.lock().unwrap() = Some(Active {
             events: events.clone(),
             answers: Arc::new(AsyncMutex::new(answers)),

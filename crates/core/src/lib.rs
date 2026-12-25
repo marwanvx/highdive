@@ -33,10 +33,11 @@ pub use desktop_session::{Backend, BackendUnavailable, DesktopSession};
 mod doctor;
 #[cfg(any(target_os = "linux", windows))]
 pub use config::{
-    Approvals, POINTER_SPEEDS, ProviderConsent, RequestSettings, Speed, VoiceSettings,
-    WHISPER_SIZES, change_settings, change_subtitle_style, codex_consent, daily_spend_cap_cents,
-    double_escape, engine_name, is_loopback, phrases, provider_consent, put_in_place, reply_place,
-    request_settings, settings_json, subtitle_style, tiers, voice_settings, while_held,
+    Approvals, MAX_INSTRUCTIONS, POINTER_SPEEDS, Personal, ProviderConsent, RequestSettings, Speed,
+    VoiceSettings, WHISPER_SIZES, change_settings, change_subtitle_style, codex_consent,
+    daily_spend_cap_cents, double_escape, engine_name, is_loopback, personal_settings, phrases,
+    provider_consent, put_in_place, reply_place, request_settings, settings_json, subtitle_style,
+    tiers, voice_settings, while_held,
 };
 #[cfg(any(target_os = "linux", windows))]
 pub use doctor::doctor;
@@ -61,7 +62,10 @@ pub mod appearance;
 pub mod budget;
 pub mod commands;
 pub mod language;
+#[cfg(any(target_os = "linux", windows))]
+pub mod memory;
 pub mod overlay;
+pub mod providers;
 pub mod risk;
 #[cfg(any(target_os = "linux", windows))]
 // The same functions over each system's key store.

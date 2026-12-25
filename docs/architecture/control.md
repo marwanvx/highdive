@@ -27,7 +27,7 @@ Messages are one JSON object per line. A request line must fit in 4096 bytes and
 
 ## Tasks
 
-`ask` streams `call`, `result`, `risky` (a risky action sent without a question), `approve` and finally `end` with `kind`, `text` and `success`. The kinds are `done`, `partial`, `asked`, `said`, `paused`, `stopped`, `refused` (spend cap) and `failed`.
+`ask` streams `call`, `result`, `risky` (a risky action sent without a question), `approve` and finally `end` with `kind`, `text` and `success`. The kinds are `done`, `partial`, `asked`, `said`, `paused`, `stopped`, `refused` (spend cap, or the provider changed) and `failed`.
 
 One task runs and one request may wait behind it. A further one ends as `failed` with "The agent is busy", so background noise cannot queue stale commands. A client that hangs up stops its own task only. A queued request whose client hangs up never runs.
 
@@ -42,11 +42,11 @@ One task runs and one request may wait behind it. A further one ends as `failed`
 
 Each utterance carries the stop count and prompt id from when it began. Text begun before a stop is discarded, and a yes can only answer the prompt that was open then.
 
-An open or focused text box holds the running task's actions, so keystrokes do not land in the app an action focuses. The hold ends 60 s after the last keystroke, in case the bar dies with the box open.
+While the text box has the keyboard, the running task's actions wait, so keystrokes do not land in the app an action focuses. The hold ends at most 60 s after the last keystroke, in case the bar dies with the box open.
 
 ## Approvals
 
-The worker numbers each prompt, and ids never repeat while the daemon runs. It sends `{"event":"approve","id":N,"text":...}` to the asking client and `{"event":"approval",...}` to the bar. The text names the action, the element and the window, or the resolved thing to open. Typed text is never shown.
+The worker numbers each prompt, and ids never repeat while the daemon runs. It sends `{"event":"approve","id":N,"text":...}` to the asking client and `{"event":"approval",...}` to the bar. The text is a plain sentence: what will happen, on which control, and in which app and window, or the resolved thing to open. Typed text is never shown, only its length. Names come from apps and the model, so each is quoted, put on one line, stripped of control and direction-override characters and cut to 40 characters (paths and addresses to 80) with the middle left out. A [memory](agent.md#instructions-and-memories) prompt shows the whole text.
 
 Either side answers with `approve`. An id works once, and an old id changes nothing, so an answer allows exactly the action previewed. The prompt closes (`approval` with id 0) on an answer, after 60 s of silence (a no), on stop or pause, or when the task ends. The executor separately binds its own authorization to the exact action and context.
 

@@ -1,6 +1,6 @@
 //! A scripted voice stream against a fake daemon.
 use super::*;
-use highdive_core::commands::{Phrases, Scroll, reflex};
+use highdive_core::commands::{Phrases, reflex};
 use std::{sync::Mutex, time::Duration};
 
 #[derive(Default)]
@@ -85,19 +85,16 @@ fn a_stop_is_heard_in_the_partial_before_the_final() {
 }
 
 #[test]
-fn nothing_is_asked_while_speech_is_still_going_or_for_a_reflex() {
-    // Partials of a request and every local reflex: the agent is never asked, so nothing is uploaded.
+fn nothing_is_asked_while_speech_is_still_going() {
+    // Partials of a request: the agent is never asked, so nothing is uploaded.
     let (routed, fake) = play(&[
         Heard::Partial("open"),
         Heard::Partial("open you"),
         Heard::Partial("open youtube"),
-        Heard::Final("scroll down"),
-        Heard::Final("turn the volume up"),
-        Heard::Final("mute"),
         Heard::Final("   "),
     ]);
     assert!(fake.asks.lock().unwrap().is_empty());
-    assert_eq!(routed.iter().filter(|r| **r == Routed::Agent).count(), 0);
+    assert_eq!(routed, [Routed::Nothing]);
     // The same words as a finished request are the one thing that asks.
     let (routed, fake) = play(&[Heard::Partial("open youtube"), Heard::Final("open youtube")]);
     assert_eq!(routed, [Routed::Agent]);
@@ -121,43 +118,26 @@ fn only_a_whole_utterance_stops_and_the_rest_goes_to_the_agent() {
 }
 
 #[test]
-fn volume_and_media_reflexes_are_left_to_the_caller_and_never_asked_of_the_agent() {
-    let (routed, fake) = play(&[
-        Heard::Final("turn the volume up"),
-        Heard::Final("raise the volume"),
-        Heard::Final("mute"),
-        Heard::Final("pause the music"),
-        Heard::Final("pause"),
-    ]);
-    assert_eq!(
-        routed,
-        [
-            Routed::Reflex(Reflex::VolumeUp),
-            Routed::Reflex(Reflex::VolumeUp),
-            Routed::Reflex(Reflex::ToggleMute),
-            Routed::Reflex(Reflex::PlayPause),
-            Routed::Halted,
-        ]
-    );
-    assert!(fake.asks.lock().unwrap().is_empty());
-    assert_eq!(
-        *fake.halts.lock().unwrap(),
-        [true],
-        "a bare pause is the agent's"
-    );
-}
-
-#[test]
-fn scroll_is_left_to_the_caller_and_silence_goes_nowhere() {
-    let (routed, fake) = play(&[Heard::Final("scroll down"), Heard::Final("  ")]);
-    assert_eq!(
-        routed,
-        [
-            Routed::Reflex(Reflex::Scroll(Scroll::Down)),
-            Routed::Nothing
-        ]
-    );
-    assert!(fake.halts.lock().unwrap().is_empty() && fake.asks.lock().unwrap().is_empty());
+fn spoken_scroll_and_volume_are_ordinary_requests() {
+    for (code, text) in [
+        ("en", "scroll down"),
+        ("en", "volume up"),
+        ("es", "sube el volumen"),
+        ("ja", "下にスクロール"),
+    ] {
+        let fake = Arc::new(Fake::default());
+        let router = Router::with_phrases(fake.clone(), true, Phrases::for_language(code));
+        router.partial(text, Instant::now());
+        assert_eq!(router.heard(text), Routed::Agent, "{code} {text}");
+        for _ in 0..100 {
+            if !fake.asks.lock().unwrap().is_empty() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(*fake.asks.lock().unwrap(), [text], "{code}");
+        assert!(fake.halts.lock().unwrap().is_empty(), "{code} {text}");
+    }
 }
 
 /// The daemon routes a yes or no (it knows the open prompt), so the router only has to keep a yes out

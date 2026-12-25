@@ -1,11 +1,13 @@
 use crate::{
     folders::config_home,
+    providers,
     subtitle::{StylePatch, SubtitleStyle},
 };
 use serde::{Deserialize, Serialize};
 #[cfg(unix)]
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::{
+    collections::BTreeMap,
     env, fs,
     io::{self, Write},
     path::{Path, PathBuf},
@@ -14,6 +16,9 @@ use std::{
 
 /// The Whisper sizes Highdive can download; `whisper_model` is one of these or a path to a ggml file.
 pub const WHISPER_SIZES: [&str; 5] = ["tiny", "base", "small", "medium", "large-v3-turbo"];
+
+/// The longest custom instructions, in characters.
+pub const MAX_INSTRUCTIONS: usize = 4000;
 
 /// Keys only older releases wrote. Any of them marks a file whose consent switches still count.
 const LEGACY: [&str; 7] = [
@@ -72,6 +77,48 @@ fn set(doc: &mut toml_edit::DocumentMut, key: &str, mut value: toml_edit::Value)
         *value.decor_mut() = old.decor().clone();
     }
     doc[key] = toml_edit::value(value);
+}
+
+/// Each provider keeps its own model, and each server of the user's its own address, so switching
+/// never sends one the other's model name or points a server's provider at another's.
+fn switch_engine(doc: &mut toml_edit::DocumentMut, new: &str) -> io::Result<()> {
+    fn text(item: Option<&toml_edit::Item>) -> String {
+        item.and_then(|i| i.as_str()).unwrap_or_default().to_owned()
+    }
+    fn keep(doc: &mut toml_edit::DocumentMut, table: &str, engine: &str, value: String) {
+        let item = doc
+            .entry(table)
+            .or_insert_with(|| toml_edit::value(toml_edit::InlineTable::new()));
+        if let Some(saved) = item.as_table_like_mut() {
+            if value.is_empty() {
+                saved.remove(engine);
+            } else {
+                saved.insert(engine, toml_edit::value(value));
+            }
+        }
+    }
+    let old = text(doc.get("engine"));
+    if old == new {
+        return Ok(());
+    }
+    if !new.is_empty() && providers::find(new).is_none() {
+        return Err(io::Error::other(format!("no provider named {new:?}")));
+    }
+    let custom = |id: &str| providers::find(id).is_some_and(providers::Provider::custom);
+    if !old.is_empty() {
+        keep(doc, "saved_models", &old, text(doc.get("model")));
+        if custom(&old) {
+            keep(doc, "saved_addresses", &old, text(doc.get("base_url")));
+            set(doc, "base_url", "".into());
+        }
+    }
+    let model = text(doc.get("saved_models").and_then(|t| t.get(new)));
+    set(doc, "model", model.into());
+    let address = text(doc.get("saved_addresses").and_then(|t| t.get(new)));
+    if custom(new) && !address.is_empty() {
+        set(doc, "base_url", address.into());
+    }
+    Ok(())
 }
 
 /// Put `new` where the old key was, with its comments.
@@ -135,11 +182,17 @@ pub(crate) struct Config {
     engine: String,
     /// The provider's model id; empty uses highdive's default for the engine.
     model: String,
-    /// Only for engine "compatible": the endpoint's address, up to but not including /chat/completions.
+    /// Only for the user's own server ("compatible", "compatible-anthropic"): its address, up to
+    /// but not including /chat/completions or /v1/messages.
     base_url: String,
     /// Empty means look for codex on PATH and the usual install folders.
     #[serde(skip_serializing_if = "String::is_empty")]
     codex_path: String,
+    /// The `model` and `base_url` of the providers not chosen now, by engine (see `switch_engine`).
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    saved_models: BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    saved_addresses: BTreeMap<String, String>,
     daily_spend_cap_cents: i64,
     /// Two Escape presses this close together stop the agent; 0 turns the shortcut off.
     double_escape_ms: u64,
@@ -156,6 +209,10 @@ pub(crate) struct Config {
     subtitle_size: u32,
     /// Where the user dragged the replies to, "x y" in thousandths of the work area; empty: under the bar.
     reply_place: String,
+    /// The user's own words on how to work and answer, sent with every conversation.
+    custom_instructions: String,
+    /// Whether memories are saved, sent and offered to the model.
+    memory: bool,
 }
 
 /// How long the pointer takes to travel to a target, by setting. Instant jumps.
@@ -188,6 +245,8 @@ impl Default for Config {
             model: String::new(),
             base_url: String::new(),
             codex_path: String::new(),
+            saved_models: BTreeMap::new(),
+            saved_addresses: BTreeMap::new(),
             daily_spend_cap_cents: 500,
             double_escape_ms: 600,
             speed: "faster".into(),
@@ -198,6 +257,8 @@ impl Default for Config {
             subtitle_background: SubtitleStyle::default().background,
             subtitle_size: SubtitleStyle::default().size,
             reply_place: String::new(),
+            custom_instructions: String::new(),
+            memory: false,
         }
     }
 }
@@ -285,6 +346,11 @@ impl Config {
         if config.double_escape_ms > 5000 {
             return Err(io::Error::other("double_escape_ms must be 0 to 5000"));
         }
+        if config.custom_instructions.chars().count() > MAX_INSTRUCTIONS {
+            return Err(io::Error::other(format!(
+                "custom_instructions can be at most {MAX_INSTRUCTIONS} characters"
+            )));
+        }
         config.subtitles().check().map_err(io::Error::other)?;
         let place: Vec<_> = config
             .reply_place
@@ -300,6 +366,21 @@ impl Config {
         }
         Ok(config)
     }
+}
+
+/// What the user told Highdive about themselves, as the settings hold it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Personal {
+    pub custom_instructions: String,
+    pub memory: bool,
+}
+
+pub fn personal_settings() -> io::Result<Personal> {
+    let c = load()?;
+    Ok(Personal {
+        custom_instructions: c.custom_instructions,
+        memory: c.memory,
+    })
 }
 
 /// Some only when Codex is the chosen engine.
@@ -373,14 +454,14 @@ fn change_subtitle_style_in(home: &Path, patch: &StylePatch) -> io::Result<Subti
 
 /// Config is edited on the GUI or task thread. Give another save a short chance to finish,
 /// but a suspended writer must not freeze either caller indefinitely.
-fn edit_lock(dir: &Path) -> io::Result<fs::File> {
+pub(crate) fn edit_lock(dir: &Path, name: &str) -> io::Result<fs::File> {
     let mut options = fs::File::options();
     options.read(true).write(true).create(true).truncate(false);
     #[cfg(unix)]
     options.mode(0o600);
-    let lock = options.open(dir.join("config.lock"))?;
+    let lock = options.open(dir.join(name))?;
     if !lock.metadata()?.is_file() {
-        return Err(io::Error::other("expected a regular settings lock file"));
+        return Err(io::Error::other("expected a regular lock file"));
     }
     let until = Instant::now() + Duration::from_millis(50);
     loop {
@@ -409,12 +490,18 @@ fn write_values<'a>(
 ) -> io::Result<Config> {
     let dir = home.join("highdive");
     fs::create_dir_all(&dir)?;
-    let _lock = edit_lock(&dir)?;
+    let _lock = edit_lock(&dir, "config.lock")?;
     let file = dir.join("config.toml");
     let text = config_text(&dir)?;
     Config::parse(&text)?; // An invalid user file must not be overwritten.
     let mut doc: toml_edit::DocumentMut = text.parse().map_err(io::Error::other)?;
     migrate(&mut doc);
+    let values: Vec<_> = values.into_iter().collect();
+    if let Some(engine) = values.iter().rev().find(|(key, _)| *key == "engine")
+        && let Some(engine) = engine.1.as_str()
+    {
+        switch_engine(&mut doc, engine)?;
+    }
     for (key, value) in values {
         set(&mut doc, key, value);
     }
@@ -514,9 +601,9 @@ pub fn request_settings() -> io::Result<RequestSettings> {
 /// The engines that take the speed preference. A keyed model with no documented thinking setting
 /// ignores it.
 pub fn tiers(engine: &str) -> &'static [&'static str] {
-    match engine {
-        "codex" | "openai" | "anthropic" | "gemini" | "compatible" => &["faster", "smarter"],
-        _ => &[],
+    match providers::find(engine) {
+        Some(_) => &["faster", "smarter"],
+        None => &[],
     }
 }
 
@@ -532,17 +619,29 @@ fn settings_value(
     config: &Config,
     env_key_present: impl FnOnce(&str) -> bool,
 ) -> serde_json::Value {
-    let env_key = match config.engine.as_str() {
-        "openai" => "OPENAI_API_KEY",
-        "anthropic" => "ANTHROPIC_API_KEY",
-        "gemini" => "GEMINI_API_KEY",
-        "compatible" => "HIGHDIVE_COMPATIBLE_API_KEY",
-        _ => "",
-    };
+    let env_key = providers::find(&config.engine).map_or("", |p| p.env_key);
+    let listed: Vec<_> = providers::PROVIDERS
+        .iter()
+        .map(|p| {
+            serde_json::json!({
+                "id": p.id,
+                "name": p.name,
+                "about": p.about,
+                "custom": p.custom(),
+                "model": p.model,
+                "key_page": p.key_page,
+                "mark": p.mark(),
+                // Whether the daily limit can count what it charges.
+                "counted": !p.prices.is_empty() || p.reports_cost,
+            })
+        })
+        .collect();
     let mut shown = serde_json::json!(config);
     shown["codex_path"] = config.codex_path.clone().into();
     serde_json::json!({
+        "max_instructions": MAX_INSTRUCTIONS,
         "config": shown,
+        "providers": listed,
         "tiers": tiers(&config.engine),
         "environment_key_name": env_key,
         "environment_key_available": !env_key.is_empty() && env_key_present(env_key),
@@ -586,9 +685,10 @@ fn change_settings_in(home: &Path, changes: &[(String, String)]) -> io::Result<(
 /// The chosen key-based engine: where requests go, which the user agreed to by choosing it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProviderConsent {
-    /// openai, anthropic, gemini or compatible.
+    /// An id of [`providers::PROVIDERS`] other than codex.
     pub engine: String,
     pub model: Option<String>,
+    /// Only for the user's own server: a listed provider's address is in the table.
     pub base_url: Option<String>,
 }
 
@@ -597,10 +697,11 @@ pub fn provider_consent() -> io::Result<Option<ProviderConsent>> {
     let c = load()?;
     let some = |s: String| Some(s).filter(|s| !s.trim().is_empty());
     let keyed = !matches!(c.engine.as_str(), "" | "codex");
+    let custom = providers::find(&c.engine).is_some_and(providers::Provider::custom);
     Ok(keyed.then(|| ProviderConsent {
         engine: c.engine,
         model: some(c.model),
-        base_url: some(c.base_url),
+        base_url: some(c.base_url).filter(|_| custom),
     }))
 }
 
@@ -762,6 +863,25 @@ mod tests {
     }
 
     #[test]
+    fn custom_instructions_keep_any_text_within_the_limit_and_memory_starts_off() {
+        let home = tempfile::tempdir().unwrap();
+        let read = || load_from(home.path()).unwrap();
+        assert!(!read().memory && read().custom_instructions.is_empty());
+        let save =
+            |v: &str| change_settings_in(home.path(), &[("custom_instructions".into(), v.into())]);
+        let text =
+            "Answer in Arabic: أجب بالعربية.\n\t\"\"\"quotes\"\"\" ''' \\ # not a comment 🚲";
+        save(text).unwrap();
+        assert_eq!(read().custom_instructions, text);
+        save(&"é".repeat(MAX_INSTRUCTIONS)).unwrap();
+        let refused = save(&"é".repeat(MAX_INSTRUCTIONS + 1)).unwrap_err();
+        assert!(refused.to_string().contains("4000 characters"), "{refused}");
+        assert_eq!(read().custom_instructions.chars().count(), MAX_INSTRUCTIONS);
+        save("").unwrap();
+        assert_eq!(read().custom_instructions, "");
+    }
+
+    #[test]
     fn a_new_install_listens_hands_free_and_never_binds_a_key_other_apps_own() {
         let config = Config::default();
         assert_eq!(config.voice_activation, "hands-free");
@@ -821,7 +941,7 @@ mod tests {
     fn a_busy_writer_never_blocks_readers_or_overwrites_the_current_file() {
         let home = tempfile::tempdir().unwrap();
         let original = load_from(home.path()).unwrap();
-        let lock = edit_lock(&home.path().join("highdive")).unwrap();
+        let lock = edit_lock(&home.path().join("highdive"), "config.lock").unwrap();
         assert_eq!(load_from(home.path()).unwrap(), original);
         let change = [("teach_me".into(), "true".into())];
         assert_eq!(
@@ -1070,6 +1190,42 @@ mod tests {
     }
 
     #[test]
+    fn each_provider_keeps_its_own_model_and_each_server_its_own_address() {
+        let home = tempfile::tempdir().unwrap();
+        fs::create_dir(home.path().join("highdive")).unwrap();
+        // A file as an older release wrote it.
+        fs::write(
+            home.path().join("highdive/config.toml"),
+            "engine = 'compatible'\nmodel = 'llama' # mine\nbase_url = 'http://localhost:11434/v1'\n",
+        )
+        .unwrap();
+        let chosen = |changes: &[(&str, &str)]| {
+            let changes: Vec<_> = changes
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect();
+            change_settings_in(home.path(), &changes).unwrap();
+            let c = load_from(home.path()).unwrap();
+            (c.model, c.base_url)
+        };
+        let is = |model: &str, address: &str| (model.to_string(), address.to_string());
+        assert_eq!(chosen(&[("engine", "openrouter")]), is("", ""));
+        chosen(&[("model", "a/b")]);
+        assert_eq!(chosen(&[("engine", "compatible-anthropic")]), is("", ""));
+        chosen(&[("base_url", "https://claude.example"), ("model", "c")]);
+        assert_eq!(
+            chosen(&[("engine", "compatible")]),
+            is("llama", "http://localhost:11434/v1")
+        );
+        assert_eq!(chosen(&[("engine", "openrouter")]).0, "a/b");
+        assert_eq!(chosen(&[("engine", "codex")]).0, "");
+        assert_eq!(
+            chosen(&[("engine", "compatible-anthropic")]),
+            is("c", "https://claude.example")
+        );
+    }
+
+    #[test]
     fn a_subtitle_change_is_kept_beside_the_other_settings_and_a_bad_one_writes_nothing() {
         let home = tempfile::tempdir().unwrap();
         fs::create_dir(home.path().join("highdive")).unwrap();
@@ -1175,7 +1331,7 @@ mod tests {
             ("teach_me", "true"),
             ("daily_spend_cap_cents", "250"),
             ("speed", "smarter"),
-            ("engine", "claude"),
+            ("engine", "gemini"),
         ])
         .unwrap();
         let text = fs::read_to_string(&file).unwrap();
@@ -1192,7 +1348,7 @@ mod tests {
                 c.speed.as_str(),
                 c.engine.as_str()
             ),
-            ("slow", true, 250, "smarter", "claude")
+            ("slow", true, 250, "smarter", "gemini")
         );
         // Each of these must leave the file exactly as it is, even when other keys in the same call were fine.
         for bad in [
@@ -1200,6 +1356,7 @@ mod tests {
             vec![("teach_me", "maybe")],
             vec![("daily_spend_cap_cents", "2.5")],
             vec![("speed", "smarter"), ("nonsense", "1")],
+            vec![("speed", "smarter"), ("engine", "claude")],
             vec![("speed", "smarter"), ("voice_model", "huge")],
             vec![
                 ("subtitle_color", "#ffffff"),

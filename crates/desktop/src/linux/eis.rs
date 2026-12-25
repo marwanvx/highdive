@@ -553,12 +553,11 @@ mod tests {
                 Err(_) => panic!("blocked test input"),
             }
         }
-        let desktop = crate::Desktop::start().await.map_err(io::Error::other)?;
-        let fd = desktop
-            .portal
-            .connect_to_eis(&desktop.session, Default::default())
-            .await
-            .map_err(io::Error::other)?;
+        let mut session =
+            crate::portal::PortalSession::open(crate::portal::Authorization::Restore).await?;
+        let fd = session
+            .take_eis()
+            .ok_or_else(|| io::Error::other("no EIS connection"))?;
         let mut input = EisInput::connect(fd).await?;
         let mut child = Command::new("python3")
             .arg("tests/manual/eis.py")
@@ -596,7 +595,7 @@ mod tests {
         .await;
         let _ = child.kill();
         child.wait()?;
-        desktop.close().await.map_err(io::Error::other)?;
+        session.close().await.map_err(io::Error::other)?;
         result
     }
 }

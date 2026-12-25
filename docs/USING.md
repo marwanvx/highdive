@@ -32,13 +32,13 @@ For "my browser", Highdive uses your default browser and its open window. Name a
 
 Press Ctrl+Alt+Return in any app, click the keyboard button, or run `./run type`. The first time, your desktop may ask you to allow the shortcut. Enter or the arrow sends. Escape clears the text and closes the box. If you click elsewhere, the box stays open while it holds text. It takes up to 1000 characters.
 
-A typed "stop", "cancel" or "pause" acts at once. A typed "yes" or "no" answers an open approval. Everything else goes to the provider, including "scroll down" and "volume up", which run locally only when spoken.
+A typed "stop", "cancel" or "pause" acts at once. A typed "yes" or "no" answers an open approval. Everything else goes to the provider.
 
 ## Correcting a running task
 
 Type into the box while the task runs.
 
-- With OpenAI, Claude, Gemini or a compatible endpoint, the action already running finishes, the queued ones are skipped and the model reads your words next. If the task is already ending, they run as the next request.
+- With an API-key provider or your own server, the action already running finishes, the queued ones are skipped and the model reads your words next. If the task is already ending, they run as the next request.
 - With Codex, and for anything you say aloud, your words wait as the next request.
 
 While you are typing in the box, the task holds further actions so your keys do not land in another app. It carries on after a minute without typing. Stop still works.
@@ -50,7 +50,7 @@ Before a risky action, the bar shows **Allow this?** with the action and its tar
 - A spoken "yes" never approves. A spoken "no" declines.
 - With push-to-talk, pressing the talk key while a prompt is open stops the task.
 - No answer in 60 seconds counts as no.
-- "No" ends the request. Typing what to do instead also counts as no, and with an API-key provider the task continues with your words.
+- "No" ends the request. With an API-key provider, typing what to do instead also counts as no, and the task continues with your words. With Codex, such words wait as the next request, so answer no first.
 
 Turning off **Ask before risky actions** in Settings removes the prompts (full access). Risky actions are then sent at once and shown on the bar, with no pause in which to stop them. Credential and payment fields are still handed back to you. [Safety](SAFETY.md) has the full policy.
 
@@ -58,7 +58,7 @@ Turning off **Ask before risky actions** in Settings removes the prompts (full a
 
 To stop, use any of these:
 
-- the square button on the bar
+- the Stop button beside the bar
 - Escape twice (Windows, GNOME Wayland and X11; can be turned off)
 - say or type "stop" or "cancel"
 - `./run stop`, which builds first; `target/debug/highdive stop` does not, and suits a desktop shortcut
@@ -91,7 +91,7 @@ sed "s|^Exec=.*|Exec=$PWD/target/debug/highdive|" packaging/io.github.marwanvx.h
 
 Hands-free has no echo cancellation: use headphones, and turn the mic off in noisy or private places. When Highdive is unsure what it heard it asks you to repeat, but it can still mishear fluently.
 
-These spoken commands run locally when they are the whole sentence: stop, cancel, pause, scroll up or down, volume up or down, mute, play or pause media, yes and no. They work in English and in your voice language. Stop, cancel and pause can act before you finish speaking, so a sentence that begins with one may halt the task.
+These spoken commands run locally when they are the whole sentence: stop, cancel, pause, yes and no. They work in English and in your voice language. Stop, cancel and pause can act before you finish speaking, so a sentence that begins with one may halt the task. Everything else you say, "scroll down" and "volume up" included, is a request for your provider: it needs a connection and may cost money.
 
 ### Spoken replies
 
@@ -99,7 +99,16 @@ Replies are spoken if the `piper` program (from the PyPI package `piper-tts`) an
 
 ## Teach me
 
-Turn on **Teach me** in Settings to have Highdive point at what you should do without doing it. It reads and draws but does not click, type, launch or change files. It does not cover your own spoken commands: "scroll down" or "volume up" still act.
+Turn on **Teach me** in Settings to have Highdive point at what you should do without doing it. It reads and draws but does not click, type, launch or change files.
+## Custom instructions
+
+**Settings → Custom instructions** takes your own words on how it should work and answer, in any language, up to 4000 characters. Save with the button or Ctrl+Return; Clear removes them. They go to the provider you chose with every conversation, from your next request, which starts a new conversation. They rank below Highdive's own rules and never change what needs your approval.
+
+## Memory
+
+Memory is off until you turn it on in **Settings → Memory**. Then you can say things like "remember that I write dates day first", or "forget that". Highdive may also offer to keep a lasting fact you state. It asks before saving, replacing or forgetting one, with the exact text, even when "Ask before risky actions" is off; a no leaves the task running. The reply ends with what was remembered or forgotten.
+
+The same page lists every memory with its date, and edits or deletes them one at a time or all at once. There are at most 50, of 200 characters each. Turning memory off stops saving and sending but keeps the list. A memory you add, edit or delete there applies from your next request, which starts a new conversation. `highdive memory` lists them in a terminal and `highdive memory clear` deletes them all.
 
 ## Windows
 

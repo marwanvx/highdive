@@ -40,10 +40,11 @@ const fn p(provider: &'static str, model: &'static str, i: u64, c: u64, o: u64) 
 /// - OpenAI: <https://developers.openai.com/api/docs/pricing> (short context is up to 272K tokens)
 /// - Anthropic: <https://platform.claude.com/docs/en/about-claude/pricing>
 /// - Google: <https://ai.google.dev/gemini-api/docs/pricing> (now <https://aistudio.google.com/docs/pricing>)
+/// - DeepSeek, read on 2026-12-25: <https://api-docs.deepseek.com/quick_start/pricing>
 ///
 /// A model that is not listed is metered at its provider's highest listed rates (see [`price`]), so
-/// any model works and the cap still holds; its cost is an estimate. An OpenAI-compatible endpoint has no rows here: it is billed
-/// by the cost it reports for each request ([`Billing::Reported`]).
+/// any model works and the cap still holds; its cost is an estimate. The other providers and the user's own server have no
+/// rows here: they are billed by the cost a reply reports ([`Billing::Reported`]).
 pub const PRICES: &[ModelPrice] = &[
     // $8 in, $0.40 cached, $40 out per million tokens.
     p("openai", "gpt-6.3-astra", 8_000, 400, 40_000),
@@ -70,10 +71,20 @@ pub const PRICES: &[ModelPrice] = &[
     p("anthropic", "claude-sonnet-4-6", 3_000, 300, 15_000),
     // Prompts over 100K tokens: $0.50, $0.05, $2.50 (up to 100K it is $0.10, $0.01, $0.50).
     p("anthropic", "claude-haiku-5-5", 500, 50, 2_500),
+    // Gemini 4, read on 2026-12-25. From 2027-01-12 a cache write costs 1.25x the input rate, which
+    // is what input is metered at here: $4, $3, $1.50 and $1.50 in, then cached and out.
+    p("google", "gemini-4-carbon", 5_000, 200, 20_000),
+    p("google", "gemini-4-neon", 3_750, 150, 15_000),
+    p("google", "gemini-helium", 1_875, 75, 7_500),
+    p("google", "gemini-4-hydrogen", 1_875, 75, 7_500),
     // From 2027-01-01: $1.50, $0.15, $7.50 (until 2026-12-31 it is $0.75, $0.075, $3.75).
     p("google", "gemini-3.8-flash", 1_500, 150, 7_500),
     // $0.30, $0.03, $2.50.
     p("google", "gemini-3.5-flash-lite", 300, 30, 2_500),
+    // DeepSeek's peak rates; off peak they are half. $0.30, $0.006, $1.20.
+    p("deepseek", "deepseek-flash", 300, 6, 1_200),
+    // $1.32, $0.044, $3.96.
+    p("deepseek", "deepseek-v4-pro", 1_320, 44, 3_960),
 ];
 
 /// The listed rates of the model, else the highest listed rate of each token kind for its

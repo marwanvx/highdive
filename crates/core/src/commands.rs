@@ -1,43 +1,13 @@
 //! The reflexes: a short fixed list matched against the whole utterance, offline, with no model.
 //! Anything else is a request for the agent. Adding a phrase needs a measured reason
-//! (openspec/specs/voice/spec.md).
+//! (docs/architecture/voice.md).
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Scroll {
-    Up,
-    Down,
-}
-
+/// Stop and cancel end the task; pause keeps it for "continue".
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reflex {
     Stop,
     Cancel,
     Pause,
-    Scroll(Scroll),
-    VolumeUp,
-    VolumeDown,
-    /// Mute and unmute are one toggle, as the agent's `volume` step has it.
-    ToggleMute,
-    PlayPause,
-}
-
-impl Reflex {
-    /// Stop and cancel end the task; pause keeps it for "continue".
-    pub fn is_halt(self) -> bool {
-        matches!(self, Self::Stop | Self::Cancel | Self::Pause)
-    }
-
-    /// The agent-loop control a volume or media reflex runs, through the same executor as the tool.
-    pub fn control(self) -> Option<crate::action::Control> {
-        use crate::action::Control;
-        Some(match self {
-            Self::VolumeUp => Control::VolumeUp,
-            Self::VolumeDown => Control::VolumeDown,
-            Self::ToggleMute => Control::ToggleMute,
-            Self::PlayPause => Control::PlayPause,
-            _ => return None,
-        })
-    }
 }
 
 /// Normalize only for command matching. The original transcript is forwarded unchanged.
@@ -107,12 +77,6 @@ impl Phrases {
                     "stop" => Kind::Reflex(Reflex::Stop),
                     "cancel" => Kind::Reflex(Reflex::Cancel),
                     "pause" => Kind::Reflex(Reflex::Pause),
-                    "scroll_down" => Kind::Reflex(Reflex::Scroll(Scroll::Down)),
-                    "scroll_up" => Kind::Reflex(Reflex::Scroll(Scroll::Up)),
-                    "volume_up" => Kind::Reflex(Reflex::VolumeUp),
-                    "volume_down" => Kind::Reflex(Reflex::VolumeDown),
-                    "mute" => Kind::Reflex(Reflex::ToggleMute),
-                    "play_pause" => Kind::Reflex(Reflex::PlayPause),
                     "yes" => Kind::Yes,
                     "no" => Kind::No,
                     _ => continue,
@@ -146,13 +110,6 @@ impl Phrases {
             Kind::Reflex(_) => None,
         }
     }
-
-    pub fn scroll(&self, text: &str) -> Option<Scroll> {
-        match self.reflex(text) {
-            Some(Reflex::Scroll(direction)) => Some(direction),
-            _ => None,
-        }
-    }
 }
 
 /// Whether `code` has a reflex table of its own beside the English one.
@@ -175,34 +132,9 @@ pub fn answer(text: &str) -> Option<bool> {
     english().answer(text)
 }
 
-pub fn scroll(text: &str) -> Option<Scroll> {
-    english().scroll(text)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn only_complete_scroll_commands_scroll() {
-        for text in ["Scroll down.", " SCROLL! ", "Go  down"] {
-            assert_eq!(scroll(text), Some(Scroll::Down));
-        }
-        for text in ["scroll up", "Go up."] {
-            assert_eq!(scroll(text), Some(Scroll::Up));
-        }
-        for text in [
-            "",
-            "go",
-            "don't scroll",
-            "scroll down twice",
-            "go upstairs",
-            "scroll-up",
-            "turn the volume up",
-        ] {
-            assert_eq!(scroll(text), None);
-        }
-    }
 
     #[test]
     fn stop_cancel_and_pause() {
@@ -215,7 +147,6 @@ mod tests {
             ("wait", Reflex::Pause),
         ] {
             assert_eq!(reflex(text), Some(want), "{text}");
-            assert!(want.is_halt());
         }
     }
 
@@ -309,7 +240,6 @@ mod tests {
             "English stays active"
         );
         assert_eq!(es.answer("Sí."), Some(true));
-        assert_eq!(es.scroll("desplázate hacia abajo"), Some(Scroll::Down));
         assert_eq!(es.reflex("para el vídeo"), None);
         // Another language's words are not reflexes.
         assert_eq!(Phrases::english().reflex("detente"), None);
@@ -336,36 +266,20 @@ mod tests {
     }
 
     #[test]
-    fn scroll_volume_mute_and_play_pause() {
-        for (text, want) in [
-            ("Scroll down.", Reflex::Scroll(Scroll::Down)),
-            ("Turn the volume up", Reflex::VolumeUp),
-            ("louder!", Reflex::VolumeUp),
-            ("turn the volume down.", Reflex::VolumeDown),
-            ("Mute", Reflex::ToggleMute),
-            ("play the music", Reflex::PlayPause),
-            ("Pause the music", Reflex::PlayPause),
+    fn scroll_volume_and_media_requests_are_the_agents_in_every_language() {
+        for (code, text) in [
+            ("en", "scroll down"),
+            ("en", "Turn the volume up"),
+            ("en", "mute"),
+            ("en", "pause the music"),
+            ("es", "desplázate hacia abajo"),
+            ("de", "lauter"),
+            ("ja", "下にスクロール"),
+            ("zh", "音量调大"),
         ] {
-            assert_eq!(reflex(text), Some(want), "{text}");
-            assert_eq!(
-                want.control().is_some(),
-                !matches!(want, Reflex::Scroll(_)),
-                "{text}"
-            );
-            assert!(!want.is_halt());
-        }
-        // A bare "pause" stays the agent's.
-        assert_eq!(reflex("pause"), Some(Reflex::Pause));
-        for text in [
-            "open youtube",
-            "click send",
-            "turn the volume up to fifty",
-            "turn up the heat",
-            "mute the microphone",
-            "play the next song",
-            "volume",
-        ] {
-            assert_eq!(reflex(text), None, "{text}");
+            let phrases = Phrases::for_language(code);
+            assert_eq!(phrases.reflex(text), None, "{code} {text}");
+            assert_eq!(phrases.answer(text), None, "{code} {text}");
         }
     }
 }

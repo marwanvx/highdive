@@ -4,9 +4,10 @@ use crate::{
     desktop::Desktop,
     engine::{
         Engine,
-        keyed::{Key, Keyed, Provider},
+        keyed::{self, Key, Keyed, Models},
     },
-    host::{Host, INSTRUCTIONS, ask, tool_specs},
+    host::{Host, INSTRUCTIONS, ask, instructions, tool_specs_offering},
+    run::memory::Remembering,
     serve::{Link, Session, Sharing, worker_with_startup_sharing},
     spend::Spend,
     supervisor::Supervisor,
@@ -15,7 +16,8 @@ use highdive_core::engine::{
     EngineError, NO_PROVIDER,
     codex::{Codex, Consent},
 };
-use highdive_core::{ProviderConsent, RequestSettings};
+use highdive_core::providers::{PROVIDERS, Provider};
+use highdive_core::{ProviderConsent, RequestSettings, memory::Store};
 use std::{io, sync::Arc};
 use tokio::{
     process::{ChildStdin, ChildStdout},
@@ -32,11 +34,53 @@ use {
     std::time::Duration,
 };
 
+/// What the user told Highdive about themselves, as one conversation is started with it.
+struct About {
+    custom: String,
+    instructions: String,
+    memory: Option<Remembering>,
+}
+
+/// Read when a change is made, so that turning memory off holds at once.
+fn memory_on() -> bool {
+    highdive_core::personal_settings().is_ok_and(|p| p.memory)
+}
+
+impl About {
+    fn read() -> Result<Self, String> {
+        let settings = highdive_core::personal_settings().map_err(|e| e.to_string())?;
+        let memory = if settings.memory {
+            let store = Store::user().map_err(|e| e.to_string())?;
+            Some(Remembering::new(store, memory_on))
+        } else {
+            None
+        };
+        Ok(Self::new(settings.custom_instructions, memory))
+    }
+
+    fn new(custom: String, memory: Option<Remembering>) -> Self {
+        let entries = memory.as_ref().and_then(|m| m.known.as_deref());
+        Self {
+            instructions: instructions(&custom, entries.unwrap_or_default()),
+            custom,
+            memory,
+        }
+    }
+}
+
+/// Whether a conversation started with `custom` still matches the settings: a change applies from
+/// the next request, which then starts a new conversation.
+fn about_current(custom: &str, memory_current: impl FnOnce(bool) -> bool) -> bool {
+    highdive_core::personal_settings()
+        .is_ok_and(|now| now.custom_instructions == custom && memory_current(now.memory))
+}
+
 /// Codex, the registry and one desktop.
 pub struct CodexSession<D> {
     codex: Codex<ChildStdout, ChildStdin>,
     consent: Consent,
     host: Host<D>,
+    custom: String,
 }
 
 impl<D: Desktop> Session for CodexSession<D> {
@@ -57,6 +101,7 @@ impl<D: Desktop> Session for CodexSession<D> {
 
     fn current(&self) -> bool {
         highdive_core::codex_consent().is_ok_and(|current| current.as_ref() == Some(&self.consent))
+            && about_current(&self.custom, |on| self.host.memory_current(on))
     }
 
     fn sharing(&self) -> Option<Sharing> {
@@ -72,6 +117,7 @@ impl<D: Desktop> Session for CodexSession<D> {
 struct KeySession<D> {
     agent: Agent<Keyed, D>,
     identity: KeyedIdentity,
+    custom: String,
 }
 
 impl<D: Desktop> Session for KeySession<D> {
@@ -91,7 +137,8 @@ impl<D: Desktop> Session for KeySession<D> {
     }
 
     async fn reusable(&self) -> bool {
-        keyed_identity_current(&self.identity, &self.agent.engine).await
+        about_current(&self.custom, |on| self.agent.tools.memory_current(on))
+            && keyed_identity_current(&self.identity, &self.agent.engine).await
     }
 
     fn warm(&self) {
@@ -128,10 +175,10 @@ async fn keyed_identity_current(identity: &KeyedIdentity, keyed: &Keyed) -> bool
     if !identity.matches(&engine, consent.as_ref()) {
         return false;
     }
-    let Some(provider) = Provider::parse(&identity.consent.engine) else {
+    let Some(provider) = keyed::provider(&identity.consent.engine) else {
         return false;
     };
-    let key = Key::read_async(provider).await;
+    let key = Key::read_async(provider, identity.consent.base_url.as_deref()).await;
     keyed.matches_key(key.as_ref())
 }
 
@@ -307,13 +354,15 @@ fn backend() -> Result<Backend, String> {
 }
 
 /// The key-based engine of config.toml.
-fn keyed_config(name: &str) -> Result<(Provider, ProviderConsent), String> {
+fn keyed_config(name: &str) -> Result<(&'static Provider, ProviderConsent), String> {
     if name.is_empty() {
         return Err(NO_PROVIDER.into());
     }
-    let provider = Provider::parse(name).ok_or_else(|| {
+    let provider = keyed::provider(name).ok_or_else(|| {
+        let ids: Vec<_> = PROVIDERS.iter().map(|p| p.id).collect();
         format!(
-            "engine {name:?} is not available; use codex, openai, anthropic, gemini or compatible in config.toml"
+            "engine {name:?} is not available; use one of {} in config.toml",
+            ids.join(", ")
         )
     })?;
     let consent = highdive_core::provider_consent()
@@ -337,19 +386,19 @@ fn keyed_sharing(consent: &ProviderConsent) -> Sharing {
 }
 
 fn keyed_setup(
-    provider: Provider,
+    provider: &Provider,
     consent: ProviderConsent,
     key: Option<Key>,
     sharing: Sharing,
+    instructions: &str,
 ) -> Result<(Keyed, KeyedIdentity), String> {
-    if key.is_none() && provider != Provider::Compatible {
+    if key.is_none() && !provider.custom() {
         return Err(format!(
             "no API key for {}: save it in Settings (it goes to your system keyring) or set {}",
-            provider.engine(),
-            provider.env_key()
+            provider.id, provider.env_key
         ));
     }
-    let mut engine = Keyed::new(&consent, key, INSTRUCTIONS).map_err(|e| e.to_string())?;
+    let mut engine = Keyed::new(&consent, key, instructions).map_err(|e| e.to_string())?;
     engine.sharing = Some(sharing);
     Ok((engine, KeyedIdentity { consent }))
 }
@@ -357,7 +406,8 @@ fn keyed_setup(
 pub fn keyed_engine(name: &str) -> Result<Keyed, String> {
     let (provider, consent) = keyed_config(name)?;
     let sharing = keyed_sharing(&consent);
-    let (mut engine, _) = keyed_setup(provider, consent, Key::read(provider), sharing)?;
+    let key = Key::read(provider, consent.base_url.as_deref());
+    let (mut engine, _) = keyed_setup(provider, consent, key, sharing, INSTRUCTIONS)?;
     let settings = highdive_core::request_settings().map_err(|e| e.to_string())?;
     engine.set_speed(settings.speed);
     Ok(engine)
@@ -369,6 +419,7 @@ async fn start_keyed(
     name: &str,
     startup: oneshot::Sender<Sharing>,
     spend: io::Result<Spend>,
+    about: About,
 ) -> Result<Live, String> {
     let (provider, consent) = keyed_config(name)?;
     let sharing = keyed_sharing(&consent);
@@ -378,8 +429,13 @@ async fn start_keyed(
     } else {
         None
     };
-    let (mut engine, identity) =
-        keyed_setup(provider, consent, Key::read_async(provider).await, sharing)?;
+    let About {
+        custom,
+        instructions,
+        memory,
+    } = about;
+    let key = Key::read_async(provider, consent.base_url.as_deref()).await;
+    let (mut engine, identity) = keyed_setup(provider, consent, key, sharing, &instructions)?;
     engine.link = Some(link.clone());
     let spend = spend.map_err(|e| e.to_string())?;
     if let Some(shell) = shell {
@@ -387,19 +443,26 @@ async fn start_keyed(
         desktop.limit = engine.limit;
         let health = desktop.health();
         engine.desktop_health = Some(health.clone());
-        let agent = Agent::new(engine, link.tools(desktop)).with_spend(spend);
+        let mut agent = Agent::new(engine, link.tools(desktop)).with_spend(spend);
+        agent.tools.set_memory(memory);
         return Ok(Live::Portal(
-            One::Key(Box::new(KeySession { agent, identity })),
+            One::Key(Box::new(KeySession {
+                agent,
+                identity,
+                custom,
+            })),
             health,
         ));
     }
     let mut desktop = x11(&link)?;
     desktop.limit = engine.limit;
     let tools = link.tools(desktop);
-    let agent = Agent::new(engine, tools).with_spend(spend);
+    let mut agent = Agent::new(engine, tools).with_spend(spend);
+    agent.tools.set_memory(memory);
     Ok(Live::X11(One::Key(Box::new(KeySession {
         agent,
         identity,
+        custom,
     }))))
 }
 
@@ -409,32 +472,48 @@ async fn start_keyed(
     name: &str,
     startup: oneshot::Sender<Sharing>,
     spend: io::Result<Spend>,
+    about: About,
 ) -> Result<Live, String> {
     let (provider, consent) = keyed_config(name)?;
     let sharing = keyed_sharing(&consent);
     let _ = startup.send(sharing.clone());
-    let (mut engine, identity) =
-        keyed_setup(provider, consent, Key::read_async(provider).await, sharing)?;
+    let About {
+        custom,
+        instructions,
+        memory,
+    } = about;
+    let key = Key::read_async(provider, consent.base_url.as_deref()).await;
+    let (mut engine, identity) = keyed_setup(provider, consent, key, sharing, &instructions)?;
     engine.link = Some(link.clone());
     let spend = spend.map_err(|e| e.to_string())?;
     let mut desktop = crate::windows::desktop::connect(&link)?;
     desktop.limit = engine.limit;
-    let agent = Agent::new(engine, link.tools(desktop)).with_spend(spend);
-    Ok(One::Key(Box::new(KeySession { agent, identity })))
+    let mut agent = Agent::new(engine, link.tools(desktop)).with_spend(spend);
+    agent.tools.set_memory(memory);
+    Ok(One::Key(Box::new(KeySession {
+        agent,
+        identity,
+        custom,
+    })))
 }
 
 /// The models of the engine in config.toml, for the settings page to offer.
-pub async fn models() -> Result<Vec<String>, String> {
+pub async fn models() -> Result<Models, String> {
     let engine = highdive_core::engine_name().map_err(|e| e.to_string())?;
     if engine == "codex" {
         let consent = codex_allowed()?;
-        return Codex::models(&consent).await.map_err(|e| e.to_string());
+        // Codex lists only models that can do what Highdive asks of them.
+        let ids = Codex::models(&consent).await.map_err(|e| e.to_string())?;
+        return Ok(Models {
+            ids,
+            unknown: false,
+        });
     }
     let consent = highdive_core::provider_consent()
         .map_err(|e| e.to_string())?
         .filter(|c| c.engine == engine)
         .ok_or_else(|| NO_PROVIDER.to_owned())?;
-    tokio::task::spawn_blocking(move || crate::engine::keyed::models(&consent))
+    tokio::task::spawn_blocking(move || keyed::models(&consent))
         .await
         .map_err(|e| e.to_string())?
         .map_err(|e| e.to_string())
@@ -457,8 +536,9 @@ async fn start(
     spend: io::Result<Spend>,
 ) -> Result<Live, String> {
     let engine = highdive_core::engine_name().map_err(|e| e.to_string())?;
+    let about = About::read()?;
     if engine != "codex" {
-        return start_keyed(link, &engine, startup, spend).await;
+        return start_keyed(link, &engine, startup, spend, about).await;
     }
     let consent = codex_allowed()?;
     // Plan turns are only counted, never refused: a damaged spend file must not keep Codex from starting.
@@ -468,7 +548,7 @@ async fn start(
     let sharing: Sharing =
         Arc::new(|| highdive_core::codex_consent().is_ok_and(|current| current.is_some()));
     let _ = startup.send(sharing.clone());
-    on_desktop(link, consent, sharing, spend).await
+    on_desktop(link, consent, sharing, spend, about).await
 }
 
 #[cfg(target_os = "linux")]
@@ -477,7 +557,14 @@ async fn on_desktop(
     consent: Consent,
     sharing: Sharing,
     spend: Option<Spend>,
+    about: About,
 ) -> Result<Live, String> {
+    let About {
+        custom,
+        instructions,
+        memory,
+    } = about;
+    let specs = tool_specs_offering(memory.is_some());
     if backend()? == Backend::GnomeWayland {
         let shell = Shell::connect_ready().await.map_err(|e| e.to_string())?;
         let mut desktop = portal(&link, shell).await?;
@@ -485,7 +572,7 @@ async fn on_desktop(
         let codex = health
             .during(async {
                 desktop.ready().await?;
-                Codex::spawn(&consent, &tool_specs(), INSTRUCTIONS)
+                Codex::spawn(&consent, &specs, &instructions)
                     .await
                     .map_err(io::Error::other)
             })
@@ -494,25 +581,29 @@ async fn on_desktop(
         let mut host = Host::new(link.tools(desktop));
         host.sharing = Some(sharing);
         host.spend = spend;
+        host.set_memory(memory);
         return Ok(Live::Portal(
             One::Codex(Box::new(CodexSession {
                 codex,
                 consent,
                 host,
+                custom,
             })),
             health,
         ));
     }
-    let codex = Codex::spawn(&consent, &tool_specs(), INSTRUCTIONS)
+    let codex = Codex::spawn(&consent, &specs, &instructions)
         .await
         .map_err(|e| e.to_string())?;
     let mut host = Host::new(link.tools(x11(&link)?));
     host.sharing = Some(sharing);
     host.spend = spend;
+    host.set_memory(memory);
     Ok(Live::X11(One::Codex(Box::new(CodexSession {
         codex,
         consent,
         host,
+        custom,
     }))))
 }
 
@@ -522,18 +613,27 @@ async fn on_desktop(
     consent: Consent,
     sharing: Sharing,
     spend: Option<Spend>,
+    about: About,
 ) -> Result<Live, String> {
+    let About {
+        custom,
+        instructions,
+        memory,
+    } = about;
     let desktop = crate::windows::desktop::connect(&link)?;
-    let codex = Codex::spawn(&consent, &tool_specs(), INSTRUCTIONS)
+    let specs = tool_specs_offering(memory.is_some());
+    let codex = Codex::spawn(&consent, &specs, &instructions)
         .await
         .map_err(|e| e.to_string())?;
     let mut host = Host::new(link.tools(desktop));
     host.sharing = Some(sharing);
     host.spend = spend;
+    host.set_memory(memory);
     Ok(One::Codex(Box::new(CodexSession {
         codex,
         consent,
         host,
+        custom,
     })))
 }
 

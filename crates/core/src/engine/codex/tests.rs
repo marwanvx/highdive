@@ -3,10 +3,7 @@
 mod installed;
 
 use super::*;
-use crate::{
-    action::{Action, Effect, Executor, Target},
-    commands::Scroll,
-};
+use crate::action::{Action, Control, Effect, Executor, Target};
 use tokio::{
     io::{DuplexStream, duplex},
     task::JoinHandle,
@@ -93,7 +90,7 @@ struct Host {
 impl Host {
     fn new() -> Self {
         Self {
-            executor: Executor::new(Target::Focused, Effect::Scroll(Scroll::Down)),
+            executor: Executor::new(Target::Focused, Effect::Control(Control::VolumeDown)),
             calls: Vec::new(),
             phases: Vec::new(),
         }
@@ -106,14 +103,14 @@ impl ToolHost for Host {
     }
     async fn call(&mut self, name: &str, args: Value) -> super::super::ToolOutput {
         self.calls.push(name.into());
-        let scroll = if args["direction"] == "down" {
-            Scroll::Down
+        let control = if args["direction"] == "down" {
+            Control::VolumeDown
         } else {
-            Scroll::Up
+            Control::VolumeUp
         };
         let action = Action {
             target: Target::Focused,
-            effect: Effect::Scroll(scroll),
+            effect: Effect::Control(control),
         };
         match self.executor.execute(action, |_| ()) {
             Ok(()) => super::super::ToolOutput {

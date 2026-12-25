@@ -6,6 +6,8 @@ resolver = "3"
 version = "0.1.0"
 edition = "2024"
 license = "Apache-2.0 OR MIT"
+repository = "https://github.com/marwanvx/highdive"
+readme = "README.md"
 
 # Line tables only and no dependency debug info, to keep target/ small.
 [profile.dev]

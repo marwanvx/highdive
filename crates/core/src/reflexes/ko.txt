@@ -34,29 +34,3 @@ no: 싫어
 no: 거부
 no: 지금은 아니야
 no: 하지마
-scroll_down: 아래로 스크롤
-scroll_down: 아래로 스크롤해
-scroll_down: 스크롤 내려
-scroll_down: 아래로
-scroll_down: 내려줘
-scroll_up: 위로 스크롤
-scroll_up: 위로 스크롤해
-scroll_up: 스크롤 올려
-scroll_up: 위로
-scroll_up: 올려줘
-volume_up: 볼륨 올려
-volume_up: 볼륨 높여
-volume_up: 소리 키워
-volume_up: 소리 높여
-volume_down: 볼륨 내려
-volume_down: 볼륨 낮춰
-volume_down: 소리 줄여
-volume_down: 소리 낮춰
-mute: 음소거
-mute: 음소거해
-mute: 음소거 해제
-play_pause: 음악 재생
-play_pause: 음악 틀어
-play_pause: 음악 틀어줘
-play_pause: 음악 일시정지
-play_pause: 음악 재생해줘

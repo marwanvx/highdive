@@ -1,8 +1,8 @@
 //! OpenAI-compatible chat completions at a base URL (Ollama, vLLM, OpenRouter, OpenCode Go, NVIDIA NIM, ...).
-use super::{Key, Msg, Request, Round, Wire, event_json, failure, invalid, request_text};
+use super::{Key, Msg, Request, Round, Wire, event_json, failure, request_text};
 use crate::{engine::Chunk, spend::Tokens, tools::ToolSpec};
-use highdive_core::Speed;
 use highdive_core::task::Reply;
+use highdive_core::{Speed, providers};
 use serde_json::{Value, json};
 use std::{collections::HashMap, io};
 
@@ -11,25 +11,11 @@ pub(super) struct Chat {
     key: Option<Key>,
     instructions: String,
     url: String,
-    /// A stable id per conversation, which routers use to keep one conversation on one cache
-    /// (OpenCode Go refuses requests without it). Random, so it says nothing about the user.
     session: String,
     direct: bool,
+    deepseek: bool,
     /// The provider's call index to our position in the round.
     calls: HashMap<u64, usize>,
-}
-
-/// `{base}/chat/completions`. The key travels in a header, so a plain-http address must be this machine.
-pub(super) fn endpoint(base: &str) -> io::Result<String> {
-    let base = base.trim().trim_end_matches('/');
-    if !(base.starts_with("https://") || highdive_core::is_loopback(base))
-        || base.contains(char::is_whitespace)
-    {
-        return Err(invalid(
-            "set base_url in config.toml to the endpoint's https:// address (plain http only for localhost)",
-        ));
-    }
-    Ok(format!("{base}/chat/completions"))
 }
 
 pub(super) fn nvidia_qwen(model: &str, base: &str) -> bool {
@@ -42,24 +28,13 @@ impl Chat {
         Ok(Self {
             model: model.into(),
             direct: nvidia_qwen(model, base),
+            deepseek: providers::at(base).is_some_and(|p| p.id == "deepseek"),
             calls: HashMap::new(),
             key,
             instructions: instructions.into(),
-            url: endpoint(base)?,
-            session: {
-                let nanos = std::time::SystemTime::UNIX_EPOCH
-                    .elapsed()
-                    .unwrap_or_default()
-                    .as_nanos();
-                format!("ses_highdive{}{nanos}", std::process::id())
-            },
+            url: super::endpoint(base, "/chat/completions")?,
+            session: super::session(),
         })
-    }
-}
-
-impl Chat {
-    fn deepseek(&self) -> bool {
-        self.url.starts_with("https://api.deepseek.com/")
     }
 }
 
@@ -100,7 +75,7 @@ impl Wire for Chat {
                             .collect();
                     }
                     // DeepSeek refuses a tool conversation in which a turn lacks its reasoning.
-                    if self.deepseek() {
+                    if self.deepseek {
                         message["reasoning_content"] = json!("");
                     }
                     if let (Some(message), Some(kept)) = (
@@ -155,7 +130,7 @@ impl Wire for Chat {
             if self.direct {
                 request.body["chat_template_kwargs"] = json!({"enable_thinking":false});
             }
-            if self.deepseek() {
+            if self.deepseek {
                 // api-docs.deepseek.com/guides/thinking_mode
                 // Low, not off: without any thinking it repeats a failing step until the time runs out.
                 request.body["reasoning_effort"] = json!("low");
@@ -178,6 +153,10 @@ impl Wire for Chat {
         let v = event_json(data)?;
         if v.get("error").is_some() {
             return Err(failure(&v));
+        }
+        // OpenRouter can report a failure inside a choice.
+        if v["choices"][0].get("error").is_some() {
+            return Err(failure(&v["choices"][0]));
         }
         let get = |x: &Value| x.as_u64().unwrap_or_default();
         let choice = &v["choices"][0];
@@ -254,31 +233,5 @@ impl Wire for Chat {
             }
         }
         Ok(())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::endpoint;
-
-    #[test]
-    fn a_key_never_goes_over_plain_http_to_another_machine() {
-        assert_eq!(
-            endpoint("https://openrouter.ai/api/v1/").unwrap(),
-            "https://openrouter.ai/api/v1/chat/completions"
-        );
-        assert!(endpoint("http://localhost:11434/v1").is_ok());
-        assert!(endpoint("http://127.0.0.1/v1").is_ok());
-        for bad in [
-            "",
-            "http://example.com/v1",
-            "http://localhost.evil.com/v1",
-            "http://localhost:80@evil.com/v1",
-            "ftp://x",
-            "https://a b",
-            "api.x.com",
-        ] {
-            assert!(endpoint(bad).is_err(), "{bad}");
-        }
     }
 }

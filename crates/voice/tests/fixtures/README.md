@@ -1,0 +1,3 @@
+# Speech clips
+
+`en0.wav` says "scroll down" and `en1.wav` "open the folder and show me the report". Both are computer-made, with no recorded person: eSpeak NG 1.52.0, voice `en-us` (its built-in formant synthesis, not MBROLA) at 165 words a minute, with 0.5 s of silence before and 0.6 s after, at -4 dB, as 16 kHz mono PCM16. eSpeak NG is GPL-3.0-or-later, but a program's licence [does not generally cover its output](https://www.fsf.org/licensing/licenses/gpl-faq.html#WhatCaseIsOutputGPL), so the clips are under this repository's licence. The tests expect exactly these sentences: after replacing a clip, run the ignored speech tests with the models installed.

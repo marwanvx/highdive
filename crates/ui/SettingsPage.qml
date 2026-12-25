@@ -28,7 +28,8 @@ Window {
     property string view: ""
     readonly property var titles: ({
         ai: qsTr("AI"), providers: qsTr("Who answers"), voice: qsTr("Voice"), languages: qsTr("Language"),
-        model: qsTr("Model"), speech: qsTr("Speech model"), replies: qsTr("Replies"), controls: qsTr("Pointer and shortcuts")
+        model: qsTr("Model"), speech: qsTr("Speech model"), replies: qsTr("Replies"), controls: qsTr("Pointer and shortcuts"),
+        instructions: qsTr("Custom instructions"), memory: qsTr("Memory")
     })
 
     // Focus is outlined only for someone who moves it with the keyboard.
@@ -43,7 +44,8 @@ Window {
         const from = view, deeper = to !== "" && above(from) !== to
         view = to
         scroller.contentY = 0
-        const row = ({ ai: aiRow, providers: aiRow, voice: voiceRow, replies: repliesRow, controls: controlsRow })[from]
+        const row = ({ ai: aiRow, providers: aiRow, voice: voiceRow, replies: repliesRow, controls: controlsRow,
+            instructions: instructionsRow, memory: memoryRow })[from]
         const target = to === "" ? row : above(from) === to ? ({ model: aiPage.modelItem, speech: voicePage.modelItem, languages: voicePage.languageItem })[from] || backButton
             : backButton
         if (target) target.forceActiveFocus()
@@ -70,10 +72,11 @@ Window {
         voice_activation: "hands-free", voice_model: "", voice_language: "", whisper_model: "base",
         talk_hotkey: "Super+Alt+Space", type_hotkey: "Ctrl+Alt+Return",
         teach_me: false, approvals: "dangerous", spoken_replies: true, double_escape_ms: 600,
-        daily_spend_cap_cents: 500, subtitle_color: "#f5f8ff",
+        daily_spend_cap_cents: 500, subtitle_color: "#f5f8ff", custom_instructions: "", memory: false,
         subtitle_background: "#161c26", subtitle_size: 24
     })
     property var tiers: []
+    property int maxInstructions: 4000
     // Why the last change was refused, or a field validation message.
     property string problem: ""
 
@@ -94,13 +97,22 @@ Window {
     property string modelState: "blocked"
     property var models: []
     property string modelsProblem: ""
+    // What the list could not say about its models.
+    property string modelsNote: ""
     property string listedFor: ""
 
     // Choosing a provider is what allows requests to go to it.
     readonly property bool chosen: config.engine !== ""
     readonly property bool usesKey: chosen && config.engine !== "codex"
+    // The core's table of providers, and the chosen one's row.
+    property var providers: []
+    readonly property var provider: providers.find(p => p.id === config.engine) || ({})
+    // The user's own server needs an address and may need no key.
+    readonly property bool custom: provider.custom === true
+    // Without a default model, one has to be picked.
+    readonly property bool needsModel: usesKey && !provider.model
     // A server on this computer bills nothing, so the spend cap does not apply to it.
-    readonly property bool localEndpoint: config.engine === "compatible"
+    readonly property bool localEndpoint: custom
         && /^https?:\/\/(localhost|127(\.\d{1,3}){3}|\[::1\])(:\d*)?([\/?#]|$)/.test(String(config.base_url).trim())
     readonly property bool capped: usesKey && !localEndpoint
     readonly property bool modelsLoading: modelState === "loading"
@@ -110,31 +122,21 @@ Window {
     property bool environmentKeyInBar: false
     readonly property bool keyringKeySaved: keyStateKind === "saved"
 
-    // The engine literal tokens are checked by a source test: every real engine appears once,
-    // and the invented "claude" name never does.
-    property var providers: [
-        ["codex", qsTr("ChatGPT plan"), qsTr("Through the Codex you signed in to on this computer.")],
-        ["openai", "OpenAI", qsTr("With an API key. You pay for what you use.")],
-        ["anthropic", "Anthropic", qsTr("Claude, with an API key. You pay for what you use.")],
-        ["gemini", "Google Gemini", qsTr("With an API key. You pay for what you use.")],
-        ["compatible", qsTr("Another server"), qsTr("OpenRouter, DeepSeek, a model on this computer: anything that speaks the OpenAI API.")]
-    ]
-
     // What is true right now, before reading the rest of the page.
     readonly property bool setupComplete: {
         if (!chosen) return false
-        if (config.engine === "compatible" && config.base_url.trim() === "") return false
-        if (usesKey && config.engine !== "compatible" && !keyringKeySaved) return false
-        if (config.engine === "compatible" && config.model.trim() === "") return false
+        if (custom && config.base_url.trim() === "") return false
+        if (usesKey && !custom && !keyringKeySaved) return false
+        if (needsModel && config.model.trim() === "") return false
         if (capped && config.daily_spend_cap_cents === 0) return false
         return usesKey || modelState === "ready"
     }
     readonly property string nextStep: {
         if (!chosen)
             return qsTr("Choose a provider to get started. Nothing is sent until you do.")
-        if (config.engine === "compatible" && config.base_url.trim() === "")
+        if (custom && config.base_url.trim() === "")
             return qsTr("Enter the address of your server.")
-        if (usesKey && config.engine !== "compatible" && !keyringKeySaved && !environmentKeyInBar) {
+        if (usesKey && !custom && !keyringKeySaved && !environmentKeyInBar) {
             if (keyStateKind === "checking" || keyStateKind === "idle")
                 return qsTr("Checking for a saved key…")
             if (keyStateKind === "unavailable")
@@ -143,8 +145,8 @@ Window {
             if (keyStateKind === "missing")
                 return qsTr("Paste your key to connect.")
         }
-        if (config.engine === "compatible" && config.model.trim() === "")
-            return qsTr("Choose a model that can see images.")
+        if (needsModel && config.model.trim() === "")
+            return qsTr("Choose a model that can see pictures and use tools.")
         if (capped && config.daily_spend_cap_cents === 0)
             return qsTr("Set a daily spend cap above $0. Requests are blocked while it is $0.")
         if (!usesKey) {
@@ -156,7 +158,7 @@ Window {
                 return qsTr("Checking which models %1 offers…").arg(providerTitle)
             return qsTr("%1 listed a model. Try a request to check that it works.").arg(providerTitle)
         }
-        if (config.engine !== "compatible" && !keyringKeySaved && environmentKeyInBar)
+        if (!custom && !keyringKeySaved && environmentKeyInBar)
             return qsTr("%1 is set for Settings. Make sure the Highdive background process also has it before trying a request.").arg(envKey)
         return qsTr("Settings are in place. Try a request to check that the selected model works.")
     }
@@ -165,9 +167,9 @@ Window {
         if (!chosen) return qsTr("Choose one")
         if (setupComplete) return config.model !== "" ? config.model : qsTr("Default model")
         if (working) return qsTr("Checking…")
-        if (config.engine === "compatible" && config.base_url.trim() === "") return qsTr("Needs an address")
-        if (usesKey && config.engine !== "compatible" && !keyringKeySaved && !environmentKeyInBar) return qsTr("Needs a key")
-        if (config.engine === "compatible" && config.model.trim() === "") return qsTr("Choose a model")
+        if (custom && config.base_url.trim() === "") return qsTr("Needs an address")
+        if (usesKey && !custom && !keyringKeySaved && !environmentKeyInBar) return qsTr("Needs a key")
+        if (needsModel && config.model.trim() === "") return qsTr("Choose a model")
         if (capped && config.daily_spend_cap_cents === 0) return qsTr("Daily limit is $0")
         if (usesKey) return config.model !== "" ? config.model : qsTr("Default model")
         return qsTr("Not connected")
@@ -204,7 +206,8 @@ Window {
     // Who serves the model: the plan, a vendor, or the host of the endpoint address.
     function providerName(engine) {
         if (engine === "") return qsTr("No provider")
-        if (engine === "compatible") {
+        const known = providers.find(p => p.id === engine)
+        if (known && known.custom) {
             let host = String(config.base_url).trim()
                 .replace(/^[a-z][a-z0-9+.-]*:\/\//i, "")
                 .split(/[/?#]/)[0]
@@ -213,12 +216,7 @@ Window {
             if (host === "") return qsTr("Your endpoint")
             return host.length > 28 ? host.slice(0, 27) + "…" : host
         }
-        return {
-            codex: qsTr("ChatGPT plan"),
-            openai: "OpenAI",
-            anthropic: "Anthropic",
-            gemini: "Google Gemini"
-        }[engine] || engine
+        return known ? known.name : engine
     }
 
     // Mirrors the compatible-endpoint rule in the engine: https:// anywhere, or plain http for
@@ -283,10 +281,12 @@ Window {
             problem = snapshot.error
             return false
         }
+        providers = snapshot.providers
         config = snapshot.config
         envKey = snapshot.environment_key_name
         environmentKeyInBar = snapshot.environment_key_available
         tiers = snapshot.tiers
+        maxInstructions = snapshot.max_instructions
         // Hidden, it asks neither the keyring nor the provider for anything.
         if (visible) {
             syncKeyState()
@@ -332,8 +332,10 @@ Window {
             }
             return
         }
-        if (keyCheckedFor !== config.engine) {
-            keyCheckedFor = config.engine
+        // A key of the user's own server is for its address, so another address has another answer.
+        const want = custom ? config.engine + " " + config.base_url : config.engine
+        if (keyCheckedFor !== want) {
+            keyCheckedFor = want
             requestKey(page, config.engine, "check", "")
         }
     }
@@ -379,6 +381,7 @@ Window {
         activeModelRequest = "models-" + modelSeq
         modelState = "loading"
         modelsProblem = ""
+        modelsNote = ""
         models = []
         prefs.listModels(activeModelRequest)
     }
@@ -391,8 +394,8 @@ Window {
 
     function chooseEngine(engine) {
         if (engine === config.engine) return
-        // The saved model belongs to one destination.
-        apply({ engine: engine, model: "" })
+        // The core keeps each provider's own model and address.
+        apply({ engine: engine })
     }
 
     function saveKey(text) {
@@ -465,7 +468,9 @@ Window {
             const list = String(ids).split("\n")
                 .map(function(id) { return id.trim() })
                 .filter(function(id) { return id !== "" })
-            if (why !== "") {
+            // Beside a list, the words are a note about it.
+            page.modelsNote = list.length > 0 ? why : ""
+            if (why !== "" && list.length === 0) {
                 page.models = []
                 page.modelsProblem = why
                 page.modelState = "error"
@@ -644,6 +649,25 @@ Window {
                     SettingsSection {
                         width: parent.width
 
+                        NavRow {
+                            id: instructionsRow
+                            glyph: "pencil"
+                            title: qsTr("Custom instructions")
+                            value: page.config.custom_instructions.trim() !== "" ? qsTr("Set") : qsTr("None")
+                            onOpened: page.go("instructions")
+                        }
+                        NavRow {
+                            id: memoryRow
+                            glyph: "bookmark"
+                            title: qsTr("Memory")
+                            value: page.config.memory ? qsTr("On") : qsTr("Off")
+                            onOpened: page.go("memory")
+                        }
+                    }
+
+                    SettingsSection {
+                        width: parent.width
+
                         SwitchRow {
                             readonly property bool asks: page.config.approvals === "dangerous"
                             title: qsTr("Ask before risky actions")
@@ -691,6 +715,14 @@ Window {
                     voice: voicePage
                 }
                 ControlsSettings {
+                    width: parent.width
+                    controller: page
+                }
+                InstructionsSettings {
+                    width: parent.width
+                    controller: page
+                }
+                MemorySettings {
                     width: parent.width
                     controller: page
                 }

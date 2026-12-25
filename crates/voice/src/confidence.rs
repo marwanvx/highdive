@@ -57,7 +57,7 @@ mod tests {
     #[test]
     fn ordinary_commands_and_unicode_names_pass() {
         assert!(ok("Scroll down.", 0.7));
-        assert!(ok("Search for the weather in Cairo", 2.2));
+        assert!(ok("Open the folder and show me the report", 2.2));
         assert!(ok("Open Café Studio", 0.9));
     }
 
