@@ -301,6 +301,10 @@ impl Screen {
 
     /// One monitor as it is shown now, without the pointer: everything drawn before the call is in it.
     pub fn grab(&mut self, monitor: &Monitor) -> io::Result<Frame> {
+        // Said here too, or a locked screen would count against Windows Graphics Capture.
+        if let Some(block) = self.desktop.blocked(None) {
+            return Err(block.into());
+        }
         if self.failures < GIVE_UP {
             match self.grab_with(Method::Graphics, monitor) {
                 Ok(frame) => {
