@@ -26,7 +26,10 @@ use windows::{
             ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX},
             Threading::GetCurrentProcess,
         },
-        UI::WindowsAndMessaging::{PostMessageW, WM_CLOSE},
+        UI::WindowsAndMessaging::{
+            HWND_NOTOPMOST, HWND_TOPMOST, PostMessageW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+            SetWindowPos, WM_CLOSE,
+        },
     },
     core::PCWSTR,
 };
@@ -687,6 +690,25 @@ async fn pictures_as_a_normal_user() {
     look(&mut screen, 0).unwrap();
 }
 
+/// Above every window that is not topmost, without giving it the keyboard.
+fn raise(window: u64) {
+    for band in [HWND_TOPMOST, HWND_NOTOPMOST] {
+        // SAFETY: takes no pointer.
+        unsafe {
+            SetWindowPos(
+                HWND(window as usize as *mut _),
+                Some(band),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            )
+        }
+        .unwrap();
+    }
+}
+
 /// What an overlay over the whole screen must do to the picture of the window under it.
 enum Effect {
     /// The window shows as it is.
@@ -703,7 +725,7 @@ enum Effect {
 #[ignore = "takes over the screen"]
 async fn overlays_that_take_no_click_do_not_blind_highdive() {
     let desktop = desktop();
-    let mut screen = screen(desktop);
+    let mut screen = Screen::new(desktop);
     let window = TestWindow::open(&["--title", "Highdive target", "--at", "100", "100"]);
     desktop.focus(window.id()).await.unwrap();
     let client = window.rect("client");
@@ -717,54 +739,88 @@ async fn overlays_that_take_no_click_do_not_blind_highdive() {
         width: 320,
         height: 240,
     };
-    let cases: &[(&str, &[&str], Effect)] = &[
+    let cases: &[(&str, bool, &[&str], Effect)] = &[
         (
             "click-through, alpha 0",
+            true,
             &["--click-through", "--alpha", "0"],
             Effect::None,
         ),
         (
             "click-through, opaque pixels",
+            true,
             &["--click-through", "--per-pixel", "1920", "1080"],
             Effect::Shown,
         ),
         (
             "click-through, composition",
+            true,
             &["--click-through", "--composition"],
             Effect::None,
         ),
-        ("alpha 0", &["--alpha", "0"], Effect::None),
+        ("alpha 0", true, &["--alpha", "0"], Effect::None),
         (
             "per pixel, nothing drawn",
+            true,
             &["--per-pixel", "0", "0"],
             Effect::None,
         ),
         (
             "per pixel, a part drawn",
+            true,
             &["--per-pixel", "320", "240"],
             Effect::Black(block),
         ),
-        ("colour keyed", &["--color-key"], Effect::None),
-        ("shaped", &["--region", "320", "240"], Effect::Black(block)),
+        ("colour keyed", true, &["--color-key"], Effect::None),
+        (
+            "shaped",
+            true,
+            &["--region", "320", "240"],
+            Effect::Black(block),
+        ),
         (
             "per pixel, all drawn",
+            true,
             &["--per-pixel", "1920", "1080"],
             Effect::Refused,
         ),
-        ("half transparent", &["--alpha", "128"], Effect::Refused),
-        ("composition", &["--composition"], Effect::Refused),
         (
-            "disabled, nothing drawn",
+            "half transparent",
+            true,
+            &["--alpha", "128"],
+            Effect::Refused,
+        ),
+        ("composition", true, &["--composition"], Effect::Refused),
+        (
+            "disabled topmost layered, nothing drawn (NVIDIA's second)",
+            true,
             &["--per-pixel", "0", "0", "--disabled"],
+            Effect::None,
+        ),
+        (
+            "layered, not topmost, nothing drawn (NVIDIA's first)",
+            false,
+            &["--per-pixel", "0", "0"],
+            Effect::None,
+        ),
+        (
+            "disabled, not layered",
+            true,
+            &["--disabled"],
+            Effect::Refused,
+        ),
+        (
+            "disabled, layered, not topmost",
+            false,
+            &["--per-pixel", "1920", "1080", "--disabled"],
             Effect::Refused,
         ),
     ];
-    for (name, style, effect) in cases {
+    for (name, topmost, style, effect) in cases {
         let mut args = vec![
             "--title",
             "Highdive overlay",
             "--borderless",
-            "--topmost",
             "--tool",
             "--bare",
             "--no-activate",
@@ -776,6 +832,9 @@ async fn overlays_that_take_no_click_do_not_blind_highdive() {
             "1080",
         ];
         args.extend_from_slice(style);
+        if *topmost {
+            args.push("--topmost");
+        }
         let overlay = TestWindow::open(&args);
         wait_until("the overlay listed", || {
             desktop
@@ -785,6 +844,12 @@ async fn overlays_that_take_no_click_do_not_blind_highdive() {
                 .any(|t| t.id == overlay.id())
                 .then_some(())
         });
+        if !topmost {
+            raise(overlay.id());
+            let tops = desktop.tops().unwrap();
+            let height = |id| tops.iter().position(|t| t.id == id);
+            assert!(height(overlay.id()) < height(window.id()), "{name}: below");
+        }
         // Its picture reaches the compositor a moment after the window exists.
         std::thread::sleep(Duration::from_millis(300));
         assert_eq!(

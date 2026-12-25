@@ -24,13 +24,30 @@ pub enum Reach {
     Parts,
 }
 
+/// What a window's settings say of whether it takes the pointer.
+#[derive(Clone, Copy)]
+pub struct Traits {
+    pub click_through: bool,
+    pub opacity: Opacity,
+    pub layered: bool,
+    /// Cut to a region.
+    pub shaped: bool,
+    pub disabled: bool,
+    pub topmost: bool,
+}
+
 /// Overlays (of graphics drivers, chat and recording programs) cover the screen and show little or nothing of it. A
 /// window that lets clicks through is see-through by design. A layered or shaped one may have holes, which take no
-/// click. A disabled window is never an answer to the system's hit test, so it cannot be asked.
-pub fn reach(click_through: bool, opacity: Opacity, shaped: bool, disabled: bool) -> Reach {
-    if click_through || opacity == Opacity::Invisible {
+/// click. A disabled window is never an answer to the system's hit test, so it cannot be asked: one that is also
+/// layered and above all others is an overlay that can never take a click, any other (an app behind its own dialog)
+/// counts whole.
+pub fn reach(window: Traits) -> Reach {
+    if window.click_through
+        || window.opacity == Opacity::Invisible
+        || (window.disabled && window.layered && window.topmost)
+    {
         Reach::Nowhere
-    } else if shaped && !disabled {
+    } else if (window.layered || window.shaped) && !window.disabled {
         Reach::Parts
     } else {
         Reach::Whole
@@ -404,17 +421,50 @@ mod tests {
 
     #[test]
     fn an_overlay_blocks_only_what_of_it_takes_the_pointer() {
-        assert_eq!(reach(true, Opacity::Solid, true, false), Reach::Nowhere);
-        assert_eq!(
-            reach(false, Opacity::Invisible, true, false),
-            Reach::Nowhere
-        );
-        assert_eq!(
-            reach(false, Opacity::Translucent, true, false),
-            Reach::Parts
-        );
-        assert_eq!(reach(false, Opacity::Translucent, true, true), Reach::Whole);
-        assert_eq!(reach(false, Opacity::Solid, false, false), Reach::Whole);
+        let overlay = Traits {
+            click_through: false,
+            opacity: Opacity::Translucent,
+            layered: true,
+            shaped: false,
+            disabled: false,
+            topmost: true,
+        };
+        let click_through = Traits {
+            click_through: true,
+            ..overlay
+        };
+        let invisible = Traits {
+            opacity: Opacity::Invisible,
+            ..overlay
+        };
+        let disabled = Traits {
+            disabled: true,
+            ..overlay
+        };
+        assert_eq!(reach(click_through), Reach::Nowhere);
+        assert_eq!(reach(invisible), Reach::Nowhere);
+        assert_eq!(reach(overlay), Reach::Parts);
+        assert_eq!(reach(disabled), Reach::Nowhere);
+        // An app behind its own dialog: disabled, but not both layered and above all.
+        for kept in [
+            Traits {
+                topmost: false,
+                ..disabled
+            },
+            Traits {
+                layered: false,
+                ..disabled
+            },
+        ] {
+            assert_eq!(reach(kept), Reach::Whole);
+        }
+        let plain = Traits {
+            opacity: Opacity::Solid,
+            layered: false,
+            topmost: false,
+            ..overlay
+        };
+        assert_eq!(reach(plain), Reach::Whole);
 
         let monitor = rect(0, 0, 1000, 800);
         let focused = layer(rect(100, 100, 600, 500), 1);

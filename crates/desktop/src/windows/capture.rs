@@ -7,7 +7,7 @@ use crate::{
     capture::{
         Frame,
         filter::{ModelFrame, Rect, Scene},
-        stack::{self, Layer, Opacity, Reach, Unseen},
+        stack::{self, Layer, Opacity, Reach, Traits, Unseen},
     },
     coords::Layout,
 };
@@ -246,7 +246,14 @@ fn nature(window: u64) -> (bool, Opacity, Reach) {
     };
     // What the system itself passes clicks through: both styles together, not either alone.
     let click_through = style.contains(WS_EX_TRANSPARENT | WS_EX_LAYERED);
-    let reach = stack::reach(click_through, opacity, layered || region, !enabled);
+    let reach = stack::reach(Traits {
+        click_through,
+        opacity,
+        layered,
+        shaped: region,
+        disabled: !enabled,
+        topmost: style.contains(WS_EX_TOPMOST),
+    });
     (click_through, opacity, reach)
 }
 
