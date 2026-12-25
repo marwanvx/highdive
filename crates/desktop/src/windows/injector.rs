@@ -25,7 +25,7 @@ const SHOWS_WITHIN: Duration = Duration::from_secs(3);
 
 /// Reads the content of the field that has the keyboard, none when it cannot (a password field must not).
 /// It must end by itself in good time.
-pub type ReadBack = Box<dyn FnMut() -> Option<String> + Send>;
+pub type ReadBack = Box<dyn FnMut() -> Option<String> + Send + Sync>;
 
 #[derive(Clone, Copy)]
 struct Frame {

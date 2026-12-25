@@ -264,9 +264,10 @@ impl Win32 {
 
     /// Brings a window to the front, restoring it if minimized, and waits until it is there: Windows may refuse.
     pub async fn focus(&self, id: u64) -> io::Result<()> {
-        let window = hwnd(id);
+        // A handle is a pointer, which may not be held across a wait: only numbers are.
         // SAFETY: plain calls on a handle, which fail harmlessly once the window is gone. None waits for the app.
         let target = unsafe {
+            let window = hwnd(id);
             if !IsWindow(Some(window)).as_bool() {
                 return Err(io::Error::new(
                     io::ErrorKind::NotFound,
@@ -284,25 +285,26 @@ impl Win32 {
             }
             // A window behind its own modal dialog is disabled: the dialog is what takes the keyboard.
             if IsWindowEnabled(window).as_bool() {
-                window
+                id
             } else {
-                GetLastActivePopup(window)
+                super::id(GetLastActivePopup(window))
             }
         };
         // SAFETY: as above.
-        if !unsafe { SetForegroundWindow(target) }.as_bool() {
+        if !unsafe { SetForegroundWindow(hwnd(target)) }.as_bool() {
             // Windows lets the process that sent the last input take the foreground. A move by nothing is one.
             input::nudge()?;
             // SAFETY: as above.
-            let _ = unsafe { SetForegroundWindow(target) };
+            let _ = unsafe { SetForegroundWindow(hwnd(target)) };
         }
         let end = Instant::now() + Duration::from_secs(1);
         loop {
-            // SAFETY: takes no pointer.
-            let front = unsafe { GetForegroundWindow() };
-            // SAFETY: a handle that may be null, which the call accepts.
-            let ours = front == target || unsafe { GetAncestor(front, GA_ROOTOWNER) } == window;
-            if ours && self.raised(window)? {
+            // SAFETY: takes no pointer, and then a handle that may be null, which the call accepts.
+            let ours = unsafe {
+                let front = GetForegroundWindow();
+                front == hwnd(target) || GetAncestor(front, GA_ROOTOWNER) == hwnd(id)
+            };
+            if ours && self.raised(hwnd(id))? {
                 // The wheel is routed by what is composed on screen, which follows a frame later.
                 // SAFETY: takes no pointer. It only fails without composition, where there is nothing to wait for.
                 let _ = unsafe { DwmFlush() };
