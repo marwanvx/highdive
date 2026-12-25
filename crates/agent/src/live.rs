@@ -209,7 +209,7 @@ impl<D: Desktop> Session for One<D> {
 }
 
 #[cfg(windows)]
-type Live = One<crate::windows::desktop::Screen>;
+type Live = One<crate::windows::desktop::WindowsDesktop>;
 
 #[cfg(target_os = "linux")]
 enum Live {
@@ -417,7 +417,8 @@ async fn start_keyed(
         keyed_setup(provider, consent, Key::read_async(provider).await, sharing)?;
     engine.link = Some(link.clone());
     let spend = spend.map_err(|e| e.to_string())?;
-    let desktop = crate::windows::desktop::connect(&link)?;
+    let mut desktop = crate::windows::desktop::connect(&link)?;
+    desktop.limit = engine.limit;
     let agent = Agent::new(engine, link.tools(desktop)).with_spend(spend);
     Ok(One::Key(Box::new(KeySession { agent, identity })))
 }
@@ -536,10 +537,9 @@ async fn on_desktop(
     })))
 }
 
-#[cfg(target_os = "linux")]
 /// The Escape window in effect now. An unreadable config keeps the stop on.
-fn double_escape() -> Option<Duration> {
-    highdive_core::double_escape().unwrap_or(Some(Duration::from_millis(600)))
+pub(crate) fn double_escape() -> Option<std::time::Duration> {
+    highdive_core::double_escape().unwrap_or(Some(std::time::Duration::from_millis(600)))
 }
 
 #[cfg(target_os = "linux")]

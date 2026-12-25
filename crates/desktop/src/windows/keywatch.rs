@@ -232,7 +232,7 @@ fn register_talk_key(key: u16, s: Shortcut) -> io::Result<()> {
             if refused.code() == ERROR_HOTKEY_ALREADY_REGISTERED.to_hresult() {
                 io::Error::new(
                     io::ErrorKind::AddrInUse,
-                    "Windows or another program already uses that talk key; choose a different talk_hotkey",
+                    "Windows or another program already uses that key combination",
                 )
             } else {
                 refused.into()

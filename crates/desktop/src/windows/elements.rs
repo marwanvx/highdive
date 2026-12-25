@@ -243,14 +243,7 @@ impl Values {
         limit: Duration,
         job: impl FnOnce(&mut Session) -> io::Result<T> + Send + 'static,
     ) -> io::Result<T> {
-        if self.thread.is_none() {
-            if STUCK.load(Ordering::SeqCst) >= MAX_STUCK {
-                return Err(silent());
-            }
-            self.epoch += 1;
-            self.thread = Some(Thread::start(self.win32, self.epoch)?);
-        }
-        let thread = self.thread.as_ref().expect("just set");
+        let thread = self.thread()?;
         let (answer, answered) = oneshot::channel();
         let sent = thread.jobs.send(Box::new(move |session| {
             let _ = answer.send(job(session));
@@ -271,6 +264,32 @@ impl Values {
                 Err(silent())
             }
         }
+    }
+
+    fn thread(&mut self) -> io::Result<&Thread> {
+        if self.thread.is_none() {
+            if STUCK.load(Ordering::SeqCst) >= MAX_STUCK {
+                return Err(silent());
+            }
+            self.epoch += 1;
+            self.thread = Some(Thread::start(self.win32, self.epoch)?);
+        }
+        Ok(self.thread.as_ref().expect("just set"))
+    }
+
+    /// Reads the whole text of the focused field of `window` for the [`Injector`](super::Injector), which asks
+    /// from inside its typing. None for a password field, a text that cannot be had whole, or no answer in time.
+    pub fn reader(&mut self, window: u64) -> io::Result<super::ReadBack> {
+        let jobs = self.thread()?.jobs.clone();
+        Ok(Box::new(move || {
+            let (answer, answered) = mpsc::sync_channel(1);
+            jobs.send(Box::new(move |session| {
+                let _ = answer.send(read::focused(session, Some(window), None, false));
+            }))
+            .ok()?;
+            let sample = answered.recv_timeout(budget::scaled(BUDGET)).ok()?.ok()??;
+            sample.target.is_some().then_some(sample.text)
+        }))
     }
 
     fn abandon(&mut self) {

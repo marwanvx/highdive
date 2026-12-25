@@ -250,6 +250,9 @@ impl Launch {
 
     fn matches(&self, window: &Window) -> bool {
         open::matches_class(&window.app, &self.classes)
+            // A packaged app's windows carry its family, which its Start menu entry lists.
+            || (!window.package.is_empty()
+                && self.classes.iter().any(|c| c.eq_ignore_ascii_case(&window.package)))
             || match &self.target {
                 Open::App { entry, name } => open::matches_app(&window.app, entry, name),
                 _ => self
@@ -762,6 +765,7 @@ impl<D: Desktop> Tools<D> {
                         }
                         return Err("the user did not approve this action".into());
                     }
+                    self.desktop.acknowledge();
                 }
                 // The approval dialog may itself have taken focus.
                 let mut current = context;
