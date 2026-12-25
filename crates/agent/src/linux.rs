@@ -1,3 +1,7 @@
-//! The agent's desktop on Linux: one adapter for the Wayland portals and one for X11.
+//! The agent's desktop on Linux: one adapter for the Wayland portals and one for X11, and the
+//! clipboard, volume, media and launching they share.
+pub mod clipboard;
+pub mod control;
+pub mod open;
 pub mod portal;
 pub mod x11;

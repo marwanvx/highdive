@@ -234,7 +234,8 @@ pub trait Desktop: Send {
     fn windows(&mut self) -> impl Future<Output = io::Result<Vec<Window>>> + Send;
     /// Raise and focus the window an authorized `Control::Focus` names.
     fn activate(&mut self, authorized: Authorized) -> impl Future<Output = io::Result<()>> + Send;
-    /// Change the system volume as authorized; the answer says the level now. The same on every backend.
+    /// Change the system volume as authorized; the answer says the level now. The same on every
+    /// backend of a system.
     fn volume(
         &mut self,
         authorized: Authorized,
@@ -271,7 +272,8 @@ pub trait Desktop: Send {
     ) -> impl Future<Output = Option<String>> + Send {
         crate::open::handler(target)
     }
-    /// Start an authorized app, URL, file or folder. The same on every backend, so it has a default.
+    /// Start an authorized app, URL, file or folder. The same on every backend of a system, so it has
+    /// a default.
     fn launch(&mut self, authorized: Authorized) -> impl Future<Output = io::Result<()>> + Send {
         crate::open::launch(authorized)
     }

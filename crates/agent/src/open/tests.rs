@@ -1,5 +1,6 @@
 use super::*;
-use highdive_core::action::{Action, Executor, Target};
+use crate::linux::open::gtk_entry;
+use highdive_core::action::{Action, Effect, Executor, Target};
 
 fn dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/applications")

@@ -1,17 +1,18 @@
 //! Opening things: installed apps by name, URLs, files and folders. Resolving only reads; starting
-//! needs the executor's [`Authorized`]. There is no shell: each launch is a fixed program with the
-//! resolved target as its single argument, and a target never starts with `-`.
-use highdive_core::action::{Authorized, Effect, Open};
+//! is the system folder's job and needs the executor's authorization. A target never starts with `-`.
+use highdive_core::action::Open;
 use std::{
     collections::HashSet,
     env, fs,
-    io::{self, Read},
+    io::Read,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
-    process::Stdio,
-    time::Duration,
 };
-use tokio::{process::Command, time::timeout};
+
+#[cfg(target_os = "linux")]
+pub use crate::linux::open::launch;
+#[cfg(target_os = "linux")]
+pub(crate) use crate::linux::open::{default_browser, handler};
 
 /// One installed application, from its desktop entry.
 #[derive(Debug, PartialEq, Eq)]
@@ -22,7 +23,7 @@ pub struct Entry {
     pub name: String,
     /// Window classes the entry itself points to: StartupWMClass and the program it runs.
     pub(crate) classes: Vec<String>,
-    dbus_activatable: bool,
+    pub(crate) dbus_activatable: bool,
     /// The name in every language, lower case.
     names: Vec<String>,
     /// Generic name and keywords, lower case: weaker than a name.
@@ -46,7 +47,7 @@ pub fn app_dirs() -> Vec<PathBuf> {
         .collect()
 }
 
-fn parse(id: &str, path: &Path, text: &str) -> Option<Entry> {
+pub(crate) fn parse(id: &str, path: &Path, text: &str) -> Option<Entry> {
     let (mut name, mut names, mut keywords) = (None, vec![], vec![]);
     let (mut is_app, mut has_exec, mut shown) = (false, false, true);
     let mut dbus_activatable = false;
@@ -373,116 +374,6 @@ pub fn folder(path: &str) -> Result<Open, String> {
         return Err("not a folder".into());
     }
     Ok(Open::Folder(real.to_string_lossy().into_owned()))
-}
-
-/// GTK resolves a desktop ID, whereas gio opens the exact file. Only use
-/// ID activation for the same first XDG entry. A dash can also designate
-/// a nested path, which our flat inventory cannot disambiguate.
-fn gtk_entry(path: &Path, dirs: &[PathBuf]) -> Option<String> {
-    let file = path.file_name()?.to_str()?;
-    let id = file.strip_suffix(".desktop")?;
-    if !id.contains('.')
-        || !id
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_'))
-    {
-        return None;
-    }
-    let first = dirs.iter().map(|dir| dir.join(file)).find(|p| p.exists())?;
-    if first != path {
-        return None;
-    }
-    let entry = parse(id, path, &fs::read_to_string(path).ok()?)?;
-    entry.dbus_activatable.then(|| file.to_owned())
-}
-
-/// Start what the executor authorized. Hands off and returns; a start that fails at once is an error.
-pub async fn launch(authorized: Authorized) -> io::Result<()> {
-    let mut command;
-    match &authorized.into_action().effect {
-        Effect::Open(Open::App { entry, .. }) => {
-            let path = PathBuf::from(entry);
-            let gtk = tokio::task::spawn_blocking(move || {
-                Path::new("/usr/bin/gtk-launch")
-                    .is_file()
-                    .then(|| gtk_entry(&path, &app_dirs()))
-                    .flatten()
-            })
-            .await?;
-            // Choose one launcher before dispatch. Lack of focus is never
-            // permission to try a second launcher.
-            if let Some(file) = gtk {
-                command = Command::new("/usr/bin/gtk-launch");
-                command.args(["--", &file]);
-            } else {
-                command = Command::new("gio");
-                command.args(["launch", entry]);
-            }
-        }
-        Effect::Open(Open::Url(t) | Open::File(t) | Open::Program(t) | Open::Folder(t)) => {
-            command = Command::new("xdg-open");
-            command.arg(t);
-        }
-        _ => return Err(io::ErrorKind::InvalidInput.into()),
-    }
-    let mut child = command
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .process_group(0)
-        .spawn()?;
-    // A browser started by xdg-open keeps the command alive, so a quiet two seconds counts as started.
-    match timeout(Duration::from_secs(2), child.wait()).await {
-        Ok(status) => match status? {
-            s if s.success() => Ok(()),
-            s => Err(io::Error::other(format!("the launcher failed: {s}"))),
-        },
-        Err(_) => {
-            tokio::spawn(async move { child.wait().await });
-            Ok(())
-        }
-    }
-}
-
-async fn query(kind: &str, value: &str) -> Option<String> {
-    let output = Command::new("xdg-mime")
-        .args(["query", kind, value])
-        .stdin(Stdio::null())
-        .kill_on_drop(true)
-        .output()
-        .await
-        .ok()?;
-    let text = String::from_utf8(output.stdout).ok()?.trim().to_owned();
-    (output.status.success() && !text.is_empty()).then_some(text)
-}
-
-pub(crate) async fn default_browser() -> Option<String> {
-    timeout(
-        Duration::from_millis(500),
-        query("default", "x-scheme-handler/https"),
-    )
-    .await
-    .ok()
-    .flatten()
-}
-
-pub(crate) async fn handler(target: &Open) -> Option<String> {
-    // Two shell scripts; a cold run on a slow machine passes half a second.
-    timeout(Duration::from_millis(1500), async {
-        let mime = match target {
-            Open::Url(url) => format!(
-                "x-scheme-handler/{}",
-                url.split_once(':')?.0.to_ascii_lowercase()
-            ),
-            Open::File(path) => query("filetype", path).await?,
-            Open::Folder(_) => "inode/directory".into(),
-            _ => return None,
-        };
-        query("default", &mime).await
-    })
-    .await
-    .ok()
-    .flatten()
 }
 
 fn normalize(s: &str) -> String {
