@@ -101,6 +101,16 @@ Replies are spoken if the `piper` program (from the PyPI package `piper-tts`) an
 
 Turn on **Teach me** in Settings to have Highdive point at what you should do without doing it. It reads and draws but does not click, type, launch or change files. It does not cover your own spoken commands: "scroll down" or "volume up" still act.
 
+## Custom instructions
+
+**Settings → Custom instructions** takes your own words on how it should work and answer, in any language, up to 4000 characters. Save with the button or Ctrl+Return; Clear removes them. They go to the provider you chose with every conversation, from your next request, which starts a new conversation. They rank below Highdive's own rules and never change what needs your approval.
+
+## Memory
+
+Memory is off until you turn it on in **Settings → Memory**. Then you can say things like "remember that I write dates day first", or "forget that". Highdive may also offer to keep a lasting fact you state. It asks before saving, replacing or forgetting one, with the exact text, even when "Ask before risky actions" is off; a no leaves the task running. The reply ends with what was remembered or forgotten.
+
+The same page lists every memory with its date, and edits or deletes them one at a time or all at once. There are at most 50, of 200 characters each. Turning memory off stops saving and sending but keeps the list. A memory you add, edit or delete there applies from your next request, which starts a new conversation. `highdive memory` lists them in a terminal and `highdive memory clear` deletes them all.
+
 ## Windows
 
 An [untested preview](COMPATIBILITY.md#windows). Extract the whole zip, then double-click **Start Highdive**; the first start opens Settings. To quit, use **Quit Highdive** at the bottom of Settings. `README.txt` in the folder says what Windows may warn about and how to remove everything.

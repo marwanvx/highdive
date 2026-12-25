@@ -31,6 +31,7 @@ An approval covers one action on the window and control it was asked about. If e
 | `switch_window`, volume, media | Run | Run |
 | Write plain text to the clipboard | Run | Run |
 | Draw on screen, style subtitles, `ask_user`, `done` | Run | Run |
+| Save, replace or forget a [memory](#memory) | Ask | Ask |
 | Send, post, submit or publish | Ask | Run, shown |
 | Delete or overwrite files, messages or accounts; discard unsaved work | Ask | Run, shown |
 | Buy, pay, place an order or transfer money | Ask | Run, shown |
@@ -88,6 +89,16 @@ A control that cannot be identified does not otherwise ask by itself.
 - On Windows, double Escape does nothing while an administrator window is in front, because Windows hides the keys from ordinary programs. Highdive sends no input there; the Stop button still works.
 - The Windows download is not signed: check its SHA-256 against the one published with it.
 - **The assistant can run code.** Under Full access it can use a terminal, with your account's rights and without a question. In every mode it can also write a program and run it from an app that runs code, such as a Python editor, where the run key is an ordinary key and does not ask.
+
+## Memory
+
+A memory outlives its task and returns to the model in later ones, so a page or file that talks the model into saving something could steer it for weeks. For this reason:
+
+- Every save, replacement and forget asks you, showing the text, in both approval modes and in Teach me. There is no background extraction, and a `script` cannot call the tool. A no does not end the task.
+- Memories go to the model quoted and marked as data that authorizes nothing. Approvals are decided by the code above, after the model: neither memories nor custom instructions can change them.
+- A text with nine or more digits (spaced or dashed too), or a run of 16 or more letters mixed with digits, is refused: cards, account, ID and phone numbers, and most keys. **This check cannot know a password made of words, a PIN or other short code, or that a fact is sensitive.** The model is told not to save those; read what you approve.
+
+Known gap: `script` can read, but not change, Highdive's files, including `memory.json` while memory is off, and whatever it prints reaches the provider.
 
 ## Scripts
 

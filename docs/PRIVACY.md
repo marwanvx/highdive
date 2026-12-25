@@ -13,6 +13,7 @@ Choose it in **Settings → AI**. Codex goes through the signed-in Codex program
 - tool results, and the model's notes of facts it found;
 - the names of installed and running apps (not the titles of other windows);
 - clipboard text, if a read is allowed;
+- your custom instructions, and the saved memories while memory is on;
 - whatever a [script](SAFETY.md) prints, which can include file names and file contents.
 
 The screen-sharing session can stay open between tasks, so your desktop's sharing indicator is not a record of when images are sent. The provider receives **no microphone audio**. Listing models also contacts it, and so does opening the bar's text box or pressing the talk key after a first request, which opens a connection by sending a request with no key and no content.
@@ -56,6 +57,7 @@ Each service has its own terms. Check them for your account before sharing.
 
 ## What stays on your computer
 
+- Custom instructions are plain text in the config file. Memories are in `memory.json` in the state folder, readable by your user account alone. **Neither is encrypted.** Turning memory off keeps the file but stops sending it; delete memories in **Settings → Memory** or with `highdive memory clear`. What a provider already received stays under its retention terms.
 - API keys saved in Settings are in the system keyring (Secret Service; Credential Manager on Windows), never in the config file.
 - Conversations are kept in memory. The spending ledger on disk holds daily cost and counts, and the timing view records event names, not prompts.
 - `highdive ask` prints raw tool results in your terminal, and `HIGHDIVE_BENCH_TRACE` can save screenshots to a folder. Treat both outputs as sensitive.

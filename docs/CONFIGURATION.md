@@ -31,6 +31,8 @@ What the daily cap covers:
 |---|---|---|
 | `approvals` | `"dangerous"` | `dangerous` asks before risky actions; `never` sends them at once and shows them. See [Safety](SAFETY.md). |
 | `teach_me` | `false` | Highdive points and explains but does not act. |
+| `custom_instructions` | `""` | Your own words on how to work and answer, sent with every conversation. At most 4000 characters. |
+| `memory` | `false` | Keep facts you approve and send them with every conversation. See [Using](USING.md#memory). |
 | `pointer_speed` | `"instant"` | `instant`, `fast` (0.2 s), `normal` (0.6 s) or `slow` (1.5 s). |
 | `double_escape_ms` | `600` | Two Escape presses this close together stop the task. `0` turns it off; at most `5000`. |
 | `type_hotkey` | `"Ctrl+Alt+Return"` | Opens the text box while Highdive runs. Needs the desktop's GlobalShortcuts portal. `highdive type` works from any desktop shortcut. |
@@ -78,6 +80,7 @@ Nothing installs `highdive` on your `PATH`. From a checkout, use `./run <command
 | `setup whisper download <size>` | Download a Whisper model. |
 | `setup ocr download [language]` | Download screen-text data for a language and English. |
 | `models` | Ask the chosen provider for its models. |
+| `memory [clear]` | List what is remembered, or delete all of it. |
 | `timing` | List the steps of the latest request with times. |
 
 Downloads happen only through `setup` commands and the Settings download buttons. `bench` and `debug` commands are in [Development](DEVELOPMENT.md).
@@ -103,6 +106,7 @@ The usual `XDG_*` directories and the locale variables (`LC_ALL`, `LC_MESSAGES`,
 | `~/.config/highdive/config.toml` | Settings. |
 | `~/.local/state/highdive/remote-desktop.token` | Saved GNOME screen and input grant. |
 | `~/.local/state/highdive/spend.json` | Today's spend. If it is damaged, paid requests are refused. |
+| `~/.local/state/highdive/memory.json` | Saved memories, not encrypted. If it is damaged it is reported and left alone: nothing is sent or saved until you repair it or delete all. |
 | `~/.cache/highdive/` | Whisper models, reply voices and screen-text data. |
 | `~/.cache/moonshine_voice/` | Moonshine models. |
 | `~/.local/share/highdive/` | Moonshine library and Whisper program. |
@@ -114,7 +118,7 @@ On Windows:
 | Where | Contents |
 |---|---|
 | `%APPDATA%\highdive\config.toml` | Settings. |
-| `%LOCALAPPDATA%\highdive\` | Today's spend, the bar's log, and downloaded speech and screen-text files. |
+| `%LOCALAPPDATA%\highdive\` | Today's spend, saved memories, the bar's log, and downloaded speech and screen-text files. |
 | `%LOCALAPPDATA%\moonshine_voice\` | Moonshine models. |
 | Credential Manager, names starting `highdive/` | API keys and the Deepgram key. |
 
