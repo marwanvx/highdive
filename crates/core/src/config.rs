@@ -15,6 +15,9 @@ use std::{
 /// The Whisper sizes Highdive can download; `whisper_model` is one of these or a path to a ggml file.
 pub const WHISPER_SIZES: [&str; 5] = ["tiny", "base", "small", "medium", "large-v3-turbo"];
 
+/// The longest custom instructions, in characters.
+pub const MAX_INSTRUCTIONS: usize = 4000;
+
 /// Keys only older releases wrote. Any of them marks a file whose consent switches still count.
 const LEGACY: [&str; 7] = [
     "language",
@@ -156,6 +159,8 @@ pub(crate) struct Config {
     subtitle_size: u32,
     /// Where the user dragged the replies to, "x y" in thousandths of the work area; empty: under the bar.
     reply_place: String,
+    /// The user's own words on how to work and answer, sent with every conversation.
+    custom_instructions: String,
 }
 
 /// How long the pointer takes to travel to a target, by setting. Instant jumps.
@@ -198,6 +203,7 @@ impl Default for Config {
             subtitle_background: SubtitleStyle::default().background,
             subtitle_size: SubtitleStyle::default().size,
             reply_place: String::new(),
+            custom_instructions: String::new(),
         }
     }
 }
@@ -285,6 +291,11 @@ impl Config {
         if config.double_escape_ms > 5000 {
             return Err(io::Error::other("double_escape_ms must be 0 to 5000"));
         }
+        if config.custom_instructions.chars().count() > MAX_INSTRUCTIONS {
+            return Err(io::Error::other(format!(
+                "custom_instructions can be at most {MAX_INSTRUCTIONS} characters"
+            )));
+        }
         config.subtitles().check().map_err(io::Error::other)?;
         let place: Vec<_> = config
             .reply_place
@@ -300,6 +311,19 @@ impl Config {
         }
         Ok(config)
     }
+}
+
+/// What the user told Highdive about themselves, as the settings hold it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Personal {
+    pub custom_instructions: String,
+}
+
+pub fn personal_settings() -> io::Result<Personal> {
+    let c = load()?;
+    Ok(Personal {
+        custom_instructions: c.custom_instructions,
+    })
 }
 
 /// Some only when Codex is the chosen engine.
@@ -542,6 +566,7 @@ fn settings_value(
     let mut shown = serde_json::json!(config);
     shown["codex_path"] = config.codex_path.clone().into();
     serde_json::json!({
+        "max_instructions": MAX_INSTRUCTIONS,
         "config": shown,
         "tiers": tiers(&config.engine),
         "environment_key_name": env_key,
@@ -759,6 +784,25 @@ mod tests {
         assert_eq!(read(), Approvals::Never);
         save("dangerous").unwrap();
         assert_eq!(read(), Approvals::Dangerous);
+    }
+
+    #[test]
+    fn custom_instructions_keep_any_text_within_the_limit() {
+        let home = tempfile::tempdir().unwrap();
+        let read = || load_from(home.path()).unwrap();
+        assert!(read().custom_instructions.is_empty());
+        let save =
+            |v: &str| change_settings_in(home.path(), &[("custom_instructions".into(), v.into())]);
+        let text =
+            "Answer in Arabic: أجب بالعربية.\n\t\"\"\"quotes\"\"\" ''' \\ # not a comment 🚲";
+        save(text).unwrap();
+        assert_eq!(read().custom_instructions, text);
+        save(&"é".repeat(MAX_INSTRUCTIONS)).unwrap();
+        let refused = save(&"é".repeat(MAX_INSTRUCTIONS + 1)).unwrap_err();
+        assert!(refused.to_string().contains("4000 characters"), "{refused}");
+        assert_eq!(read().custom_instructions.chars().count(), MAX_INSTRUCTIONS);
+        save("").unwrap();
+        assert_eq!(read().custom_instructions, "");
     }
 
     #[test]

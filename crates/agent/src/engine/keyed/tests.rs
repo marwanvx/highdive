@@ -462,6 +462,33 @@ async fn each_request_starts_with_the_one_before_it() {
     }
 }
 
+#[tokio::test]
+async fn every_provider_is_told_the_users_own_words_as_part_of_its_instructions() {
+    let told = crate::host::instructions("أجب باختصار");
+    fn holds(v: &Value, text: &str) -> bool {
+        match v {
+            Value::String(s) => s == text,
+            Value::Array(a) => a.iter().any(|v| holds(v, text)),
+            Value::Object(o) => o.values().any(|v| holds(v, text)),
+            _ => false,
+        }
+    }
+    for p in providers() {
+        let http = Replay::new([p.rounds[0].to_owned()]);
+        let consent = ProviderConsent {
+            model: (p.engine == "compatible").then(|| "local-model".to_owned()),
+            ..consent(p.engine)
+        };
+        let mut engine =
+            Keyed::with_transport(&consent, Key::new(SECRET), &told, http.clone()).unwrap();
+        stream(&mut engine, Input::Request("hello".into()))
+            .await
+            .unwrap();
+        // Whole and in one place, which is the part each provider's cache starts from.
+        assert!(holds(&http.bodies()[0], &told), "{}", p.engine);
+    }
+}
+
 fn chunks_id(chunks: &[Chunk]) -> &str {
     match &chunks[0] {
         Chunk::Start { id, .. } => id,

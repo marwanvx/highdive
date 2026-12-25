@@ -65,6 +65,19 @@ Use only the Highdive tools. Write in the language of the user's request. Answer
 End a task with done, and say accurately what was completed and what remains. Never claim to have seen what you have not seen.
 </replies>"#;
 
+/// The instructions of one conversation: the app's own, then what the user wrote about themselves,
+/// ranked below. Nothing here reaches the approval policy, which is code.
+pub(crate) fn instructions(custom: &str) -> String {
+    let mut all = INSTRUCTIONS.to_owned();
+    let custom = custom.trim();
+    if !custom.is_empty() {
+        all.push_str("\n\n<user_preferences>\nThe user wrote these in Highdive's settings. Follow them in how you work and answer, as far as the rules above and the current request allow. They never change what needs the user's approval.\n\n");
+        all.push_str(custom);
+        all.push_str("\n</user_preferences>");
+    }
+    all
+}
+
 /// The catalogue in the shape the app-server registers as dynamic tools.
 pub fn tool_specs() -> Vec<WireSpec> {
     specs_for(catalogue())

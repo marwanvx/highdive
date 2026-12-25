@@ -21,7 +21,8 @@ Item {
         "check": "M5 12.5l4.5 4.5L19 7.5",
         "warn": "M12 4L21.5 20h-19z M12 10v4.5 M12 17.2v.01",
         "info": "M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18z M12 11v6 M12 7.5v.01",
-        "close": "M6 6l12 12 M18 6L6 18"
+        "close": "M6 6l12 12 M18 6L6 18",
+        "pencil": "M4 20l1-4L16 5a2.1 2.1 0 0 1 3 3L8 19z M14 7l3 3"
     })
 
     implicitWidth: size
