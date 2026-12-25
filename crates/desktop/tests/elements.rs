@@ -395,6 +395,7 @@ async fn winforms_controls_are_set_and_a_dialog_does_not_block() {
     let radio = find(&map, "radio", "Express");
     click(&mut values, radio).await.unwrap();
     let size = find(&map, "combobox", "Size");
+    println!("combo: {:?}", values.operability(size).await);
     assert!(values.operability(size).await.choose);
     let large = ElementOp::Choose(Text {
         text: "Large".into(),
@@ -527,11 +528,10 @@ async fn a_page_in_edge_is_listed_with_its_passwords_masked() {
     desktop.focus(id).await.unwrap();
     let start = Instant::now();
     let first = values.map(id).await;
-    println!(
-        "first list after {:?}: {:?}",
-        start.elapsed(),
-        first.map(|m| m.len())
-    );
+    let first = first.unwrap();
+    println!("first list after {:?}:", start.elapsed());
+    print(&first);
+    assert!(first.iter().any(|e| e.name == "Send"), "the page at once");
     let map = mapped(
         &mut values,
         id,
@@ -634,8 +634,16 @@ async fn what_windows_ships_is_listed() {
     let map = values.map(id).await.unwrap();
     println!("console: {} elements in {:?}", map.len(), start.elapsed());
     print(&map);
-    let target = values.target(id, None).await;
-    println!("console target: {target:?}");
+    let target = values
+        .target(id, None)
+        .await
+        .expect("the console takes the keys");
+    assert_eq!(target.role, "terminal");
+    let sample = values.focused(Some(id), FieldQuery::Before).await.unwrap();
+    assert!(
+        sample.is_none_or(|s| s.target.is_none()),
+        "no proof from a console"
+    );
 }
 
 fn threads_and_handles() -> (usize, u32, usize) {
@@ -709,6 +717,16 @@ async fn a_frozen_app_ends_in_time_and_piles_nothing_up() {
     frozen.command("thaw");
 
     // Takes messages, and hangs once it is asked about its controls.
+    for round in 0..3 {
+        for _ in 0..50 {
+            values.map(fine).await.unwrap();
+        }
+        println!(
+            "after {} lists of a live app: {:?}",
+            (round + 1) * 50,
+            threads_and_handles()
+        );
+    }
     let before = threads_and_handles();
     let mut slowest = Duration::ZERO;
     let mut timer = 0;
@@ -727,11 +745,8 @@ async fn a_frozen_app_ends_in_time_and_piles_nothing_up() {
             () = ticking => unreachable!(),
         };
         slowest = slowest.max(start.elapsed());
-        println!(
-            "  deaf: {:?} in {:?}",
-            answer.map(|m| m.len()),
-            start.elapsed()
-        );
+        let refused = answer.unwrap_err();
+        assert_eq!(refused.kind(), ErrorKind::TimedOut, "{refused}");
         let start = Instant::now();
         assert!(!values.map(fine).await.unwrap().is_empty(), "the next app");
         assert!(start.elapsed() < limit, "{:?}", start.elapsed());
@@ -741,6 +756,10 @@ async fn a_frozen_app_ends_in_time_and_piles_nothing_up() {
     }
     tokio::time::sleep(Duration::from_secs(3)).await;
     let after = threads_and_handles();
+    for _ in 0..50 {
+        values.map(fine).await.unwrap();
+    }
+    println!("50 more lists of a live app: {:?}", threads_and_handles());
     println!(
         "deaf: slowest {slowest:?}, {timer} ticks; threads, handles, KiB {before:?} -> {after:?}"
     );

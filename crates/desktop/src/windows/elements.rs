@@ -57,7 +57,14 @@ const MAX_STUCK: usize = 4;
 static STUCK: AtomicUsize = AtomicUsize::new(0);
 
 fn failed(error: Error) -> io::Error {
-    io::Error::other(format!("Windows accessibility failed: {}", error.message()))
+    if error.code().0 as u32 == UIA_E_TIMEOUT {
+        return silent();
+    }
+    io::Error::other(format!(
+        "Windows accessibility failed: {} (0x{:08X})",
+        error.message(),
+        error.code().0
+    ))
 }
 
 fn silent() -> io::Error {
@@ -123,6 +130,7 @@ impl Session {
                 UIA_IsKeyboardFocusablePropertyId,
                 UIA_ValueIsReadOnlyPropertyId,
                 UIA_IsValuePatternAvailablePropertyId,
+                UIA_FrameworkIdPropertyId,
             ] {
                 listing.AddProperty(property)?;
             }
@@ -130,7 +138,6 @@ impl Session {
             for property in [
                 UIA_IsEnabledPropertyId,
                 UIA_IsOffscreenPropertyId,
-                UIA_FrameworkIdPropertyId,
                 UIA_ClassNamePropertyId,
                 UIA_HasKeyboardFocusPropertyId,
                 UIA_NativeWindowHandlePropertyId,
@@ -402,4 +409,34 @@ fn live(window: u64) -> io::Result<HWND> {
     let window = hwnd(window);
     answering(window)?;
     Ok(window)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_thread_stuck_in_an_app_is_replaced_and_counted_until_it_returns() {
+        let mut values = Values::new(Win32::connect().unwrap());
+        let (release, held) = mpsc::channel::<()>();
+        let start = Instant::now();
+        let gave_up = values
+            .run(Duration::from_millis(500), move |_| {
+                let _ = held.recv();
+                Ok(())
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(gave_up.kind(), io::ErrorKind::TimedOut);
+        assert!(start.elapsed() < Duration::from_secs(5));
+        assert_eq!(STUCK.load(Ordering::SeqCst), 1);
+        // The next request gets a thread of its own.
+        let next = values.run(Duration::from_secs(10), |s| Ok(s.epoch)).await;
+        assert_eq!(next.unwrap(), 2);
+        release.send(()).unwrap();
+        while STUCK.load(Ordering::SeqCst) != 0 {
+            assert!(start.elapsed() < Duration::from_secs(30), "never returned");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
 }

@@ -12,6 +12,7 @@ use ::windows::{
     },
     core::PWSTR,
 };
+use highdive_core::{action::Context, risk::in_terminal};
 use std::ops::Range;
 
 /// Longer texts are read this far.
@@ -96,11 +97,22 @@ fn hit(s: &Session, x: f64, y: f64) -> io::Result<IUIAutomationElement> {
     unsafe { s.uia.ElementFromPointBuildCache(at, &s.acting) }.map_err(failed)
 }
 
+/// A console, or a terminal of another kind: what its text area holds is the screen, not a value to prove.
+fn terminal(s: &Session, window: u64) -> bool {
+    s.win32.identity(window).is_some_and(|window| {
+        in_terminal(&Context {
+            window: Some(window),
+            element: None,
+        })
+    })
+}
+
 pub(super) fn target(
     s: &mut Session,
     window: u64,
     at: Option<(f64, f64)>,
 ) -> io::Result<Option<action::Element>> {
+    let console = terminal(s, window);
     let window = live(window)?;
     let element = match at {
         Some((x, y)) => hit(s, x, y)?,
@@ -117,6 +129,11 @@ pub(super) fn target(
         None => return Ok(None),
     };
     let element = &up[i];
+    // As the policy knows it from Linux.
+    let role = match role {
+        "textbox" if console => "terminal",
+        other => other,
+    };
     let state = |p| {
         // SAFETY: a cached property.
         unsafe { element.GetCachedPropertyValue(p) }
@@ -238,7 +255,7 @@ pub(super) fn focused(
     };
     // Proof needs the window, the whole text and a field whose value is its text.
     let target = window
-        .filter(|_| complete && control_type(&element) != kind::COMBO_BOX)
+        .filter(|&w| complete && control_type(&element) != kind::COMBO_BOX && !terminal(s, w))
         .zip(runtime_id(&element))
         .map(|(window, object)| {
             FieldTarget::new(

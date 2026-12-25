@@ -18,6 +18,7 @@ use ::windows::Win32::{
 /// The message of a dialog, cut here.
 const DIALOG_CHARS: usize = 1000;
 const DIALOG_TEXTS: i32 = 20;
+const RETRY: Duration = Duration::from_millis(100);
 
 fn equals(
     uia: &IUIAutomation2,
@@ -167,26 +168,51 @@ fn element_of(
     unsafe { s.uia.ElementFromHandleBuildCache(window, cache) }.map_err(failed)
 }
 
+/// A scroll bar's arrows and pages are buttons to Windows; Linux toolkits list no such thing, and the wheel does
+/// what they do.
+fn of_a_scroll_bar(s: &Session, element: &IUIAutomationElement) -> bool {
+    // SAFETY: the walker and request are the session's own.
+    unsafe { s.walker.GetParentElementBuildCache(element, &s.listing) }
+        .is_ok_and(|parent| control_type(&parent) == kind::SCROLL_BAR)
+}
+
+/// Chromium builds a page's tree only once somebody asks for it, and answers the first time with an empty one.
+fn unbuilt(s: &Session, element: &IUIAutomationElement) -> bool {
+    control_type(element) == kind::DOCUMENT
+        // SAFETY: a cached property, and the walker and request are the session's own.
+        && unsafe {
+            element.CachedFrameworkId().is_ok_and(|f| f == "Chrome")
+                && s.walker
+                    .GetFirstChildElementBuildCache(element, &s.listing)
+                    .is_err()
+        }
+}
+
+/// Whether the element is a page not yet there, which a later read will have.
 fn add(
     s: &mut Session,
     element: IUIAutomationElement,
     window: u64,
     area: Rect,
     out: &Mutex<Vec<Element>>,
-) {
+) -> bool {
+    let waiting = unbuilt(s, &element);
     let rect = bounds(&element);
     // Toolkits report empty, off-window or sentinel boxes for things they do not draw.
     if !overlaps(rect, area) {
-        return;
+        return waiting;
     }
     let (Some(role), Some(object)) = (role(&element), runtime_id(&element)) else {
-        return;
+        return waiting;
     };
+    if role == "button" && of_a_scroll_bar(s, &element) {
+        return waiting;
+    }
     // SAFETY: a cached property.
     let pid = unsafe { element.CachedProcessId() }.unwrap_or(0);
     let mut out = out.lock().unwrap();
     if out.len() >= MAX_ELEMENTS || s.found.contains_key(&object) {
-        return;
+        return waiting;
     }
     out.push(Element {
         role,
@@ -195,9 +221,9 @@ fn add(
         handle: Some(Handle::new(pid.to_string(), object.clone())),
     });
     s.found.insert(object, (element, window));
+    waiting
 }
 
-/// The window is read one child at a time, so that a slow part costs only what comes after it.
 pub(super) fn map(
     s: &mut Session,
     window: u64,
@@ -205,7 +231,26 @@ pub(super) fn map(
     out: &Mutex<Vec<Element>>,
 ) -> io::Result<()> {
     live(window)?;
-    s.found.clear();
+    loop {
+        s.found.clear();
+        // The read before is only replaced once there is time for another.
+        out.lock().unwrap().clear();
+        let waiting = read_window(s, window, deadline, out)?;
+        if !waiting || Instant::now() + RETRY * 3 >= deadline {
+            return Ok(());
+        }
+        std::thread::sleep(RETRY);
+    }
+}
+
+/// The window is read one child at a time, so that a slow part costs only what comes after it.
+fn read_window(
+    s: &mut Session,
+    window: u64,
+    deadline: Instant,
+    out: &Mutex<Vec<Element>>,
+) -> io::Result<bool> {
+    let mut waiting = false;
     let full = |out: &Mutex<Vec<Element>>| out.lock().unwrap().len() >= MAX_ELEMENTS;
     for root in roots(s, window) {
         let mut area = RECT::default();
@@ -231,18 +276,18 @@ pub(super) fn map(
         };
         for part in parts {
             if Instant::now() >= deadline || full(out) {
-                return Ok(());
+                return Ok(waiting);
             }
-            add(s, part.clone(), root, area, out);
+            waiting |= add(s, part.clone(), root, area, out);
             // SAFETY: as above.
             let below =
                 unsafe { part.FindAllBuildCache(TreeScope_Descendants, &s.listed, &s.listing) };
             for element in below.as_ref().map(all).unwrap_or_default() {
-                add(s, element, root, area, out);
+                waiting |= add(s, element, root, area, out);
             }
         }
     }
-    Ok(())
+    Ok(waiting)
 }
 
 pub(super) fn passwords(s: &mut Session, window: u64) -> io::Result<Vec<Rect>> {

@@ -13,6 +13,7 @@ pub const MENU_ITEM: i32 = 50011;
 pub const RADIO_BUTTON: i32 = 50013;
 pub const SLIDER: i32 = 50015;
 pub const SPINNER: i32 = 50016;
+pub const SCROLL_BAR: i32 = 50014;
 pub const TAB: i32 = 50018;
 pub const TAB_ITEM: i32 = 50019;
 pub const TEXT: i32 = 50020;
