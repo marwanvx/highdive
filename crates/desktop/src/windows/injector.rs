@@ -49,7 +49,9 @@ impl Holding {
                 .and_then(|()| pipe.flush())
                 .is_err()
         {
-            eprintln!("highdive: the process that releases held keys after a crash is gone");
+            highdive_core::note!(
+                "highdive: the process that releases held keys after a crash is gone"
+            );
             self.guard = None;
         }
     }

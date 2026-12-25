@@ -217,7 +217,7 @@ fn keep_registered<H: Hotkey + 'static>(
                     return;
                 }
                 if retry.is_none() {
-                    eprintln!("highdive: the shortcut was lost, registering it again");
+                    highdive_core::note!("highdive: the shortcut was lost, registering it again");
                 }
                 // A successful bind can still return a closed signal stream. Only an edge
                 // proves recovery; otherwise retain the backoff across consecutive bindings.

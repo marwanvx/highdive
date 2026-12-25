@@ -47,7 +47,7 @@ impl Drop for HeldButton {
         if let Some(release) = self.0.take()
             && release().is_err()
         {
-            eprintln!("highdive: could not release a held button or key");
+            highdive_core::note!("highdive: could not release a held button or key");
         }
     }
 }
