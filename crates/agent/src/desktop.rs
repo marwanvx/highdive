@@ -6,7 +6,8 @@ use highdive_core::{
     overlay::Shape,
 };
 use highdive_desktop::{
-    capture::filter::{Rect, Scene},
+    capture::filter::{Rect, Rotation, Scene, Transform},
+    coords,
     elements::{Element, FieldQuery, FieldSample, Operability, Outcome},
     open_windows::Window,
 };
@@ -34,7 +35,6 @@ impl From<Image> for View {
 impl View {
     /// The capture at the model's size, shrunk here when the frame is larger. A frame that is not
     /// `sent` is only compared with others: its pixels are picked, not blended, which is far cheaper.
-    #[cfg_attr(windows, allow(dead_code))] // For the Windows desktop adapter.
     pub(crate) fn fitted(
         image: Image,
         unmarked: Option<Image>,
@@ -77,7 +77,6 @@ impl View {
 
 /// Whether a point hides from the model: under a notification or another window now, or under
 /// a drawing that was already up (`seen`) when the last frame was taken and is still up.
-#[cfg_attr(windows, allow(dead_code))] // For the Windows desktop adapter.
 pub(crate) fn covered(scene: &Scene, seen: &[Rect], x: f64, y: f64) -> bool {
     let inside = |r: &Rect| {
         (f64::from(r.x)..f64::from(r.x) + f64::from(r.width)).contains(&x)
@@ -89,6 +88,114 @@ pub(crate) fn covered(scene: &Scene, seen: &[Rect], x: f64, y: f64) -> bool {
         .chain(&scene.occluders)
         .any(&inside)
         || scene.overlays.iter().any(|o| inside(o) && seen.contains(o))
+}
+
+/// What a frame showed: the layout generation, the captured size and which window, of what size.
+#[derive(Clone)]
+pub(crate) struct Shown {
+    pub(crate) generation: u64,
+    pub(crate) size: (u32, u32),
+    pub(crate) window: u64,
+    pub(crate) extent: (f64, f64),
+    /// Drawings that were already up when this frame was taken: they are masked in it, so the
+    /// model never saw the pixels under them. A drawing made afterwards (the element ring) is
+    /// not here, and input goes through it to the pixels the model did see.
+    pub(crate) overlays: Vec<Rect>,
+}
+
+impl Shown {
+    /// Points of the frame are valid only for the window it showed, at the size it had.
+    pub(crate) fn check(&self, scene: &Scene) -> io::Result<()> {
+        let now = (
+            f64::from(scene.focused.width),
+            f64::from(scene.focused.height),
+        );
+        if scene.window != self.window || now != self.extent {
+            return Err(io::Error::other(
+                "the focused window is not the one in the screenshot: take a new one",
+            ));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn covered(shown: Option<&Self>, scene: &Scene, x: f64, y: f64) -> bool {
+        covered(scene, shown.map_or(&[], |shown| &shown.overlays), x, y)
+    }
+
+    /// The focused window for input at `at`: none when the point lies under a pop-up, a
+    /// notification or a drawing the model never saw.
+    pub(crate) fn reachable(
+        shown: Option<&Shown>,
+        focused: io::Result<u64>,
+        scene: io::Result<Scene>,
+        at: Option<(f64, f64)>,
+    ) -> io::Result<u64> {
+        if let Some((x, y)) = at
+            && !scene.is_ok_and(|s| !Shown::covered(shown, &s, x, y))
+        {
+            return Err(io::Error::other("the point is covered"));
+        }
+        focused
+    }
+
+    /// Input whose point came from `shown` has no identified window unless that window is still focused.
+    pub(crate) fn context(shown: Option<&Self>, focused: io::Result<u64>) -> Context {
+        match (focused, shown) {
+            (Ok(id), Some(shown)) if shown.window != id => Context::default(),
+            (Ok(id), _) => Context::focused(id),
+            (Err(_), _) => Context::default(),
+        }
+    }
+}
+
+/// The focused window as a stream of its own, so model pixels map to logical points by the shared
+/// transform: the part of it on the monitor (the only part the frame holds), turned the way the
+/// monitor's buffer is.
+pub(crate) fn window(
+    transform: Transform,
+    focused: Rect,
+    size: (u32, u32),
+) -> io::Result<coords::Stream> {
+    use coords::Rotation as Turn;
+    let m = transform.logical;
+    let (left, top) = (focused.x.max(m.x), focused.y.max(m.y));
+    let right = focused
+        .x
+        .saturating_add(focused.width)
+        .min(m.x.saturating_add(m.width));
+    let bottom = focused
+        .y
+        .saturating_add(focused.height)
+        .min(m.y.saturating_add(m.height));
+    if right <= left || bottom <= top {
+        return Err(io::Error::other(
+            "the focused window is not on this monitor",
+        ));
+    }
+    let logical = coords::Rect::new(
+        left.into(),
+        top.into(),
+        f64::from(right) - f64::from(left),
+        f64::from(bottom) - f64::from(top),
+    );
+    let rotation = match transform.rotation {
+        Rotation::Upright => Turn::None,
+        Rotation::Clockwise => Turn::Cw90,
+        Rotation::Half => Turn::Cw180,
+        Rotation::CounterClockwise => Turn::Cw270,
+    };
+    Ok(coords::Stream {
+        rotation,
+        ..coords::Stream::new(logical, size)?
+    })
+}
+
+pub struct FrameTarget {
+    pub(crate) stream: coords::Stream,
+    /// The whole focused window, which may reach past the monitor the stream covers.
+    pub(crate) extent: (f64, f64),
+    pub(crate) window: u64,
+    pub(crate) overlays: Vec<Rect>,
 }
 
 pub trait Desktop: Send {
@@ -221,6 +328,8 @@ pub trait Desktop: Send {
     fn release_pointer(&mut self) -> impl Future<Output = ()> + Send {
         async {}
     }
+    /// The user answered a question of ours: what they did to answer is not taking over.
+    fn acknowledge(&mut self) {}
     /// Only the executor can mint the authorization.
     fn dispatch(
         &mut self,
