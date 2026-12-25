@@ -418,7 +418,6 @@ async fn winforms_controls_are_set_and_a_dialog_does_not_block() {
     let volume = find(&map, "slider", "Volume");
     assert!(values.operability(volume).await.number);
     // A track bar of this toolkit reports how far along it is, in percent, and takes a number in the same unit.
-    println!("slider holds {:?}", volume.value);
     assert_eq!(
         confirmed(values.set(volume, &ElementOp::Number(70.)).await).as_deref(),
         Some("70")
