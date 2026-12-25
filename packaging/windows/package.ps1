@@ -42,8 +42,14 @@ Copy-Item "$release\start-highdive.exe" (Join-Path $stage 'Start Highdive.exe')
 
 # Qt: what the bar imports, without what it never uses: translations (the interface is English),
 # the software OpenGL and shader compiler DLLs (Qt Quick draws with Direct3D or in software here).
+# Nor the plugins for debugging QML, touch over the network (TUIO), networking and picture files: the
+# bar shows no pictures and talks to nothing but the daemon.
 windeployqt --release --qmldir crates\ui --dir $stage --no-translations --no-opengl-sw `
-    --no-system-d3d-compiler --no-compiler-runtime (Join-Path $stage 'highdive-ui.exe') | Out-Host
+    --no-system-d3d-compiler --no-compiler-runtime `
+    --skip-plugin-types qmltooling,generic,tls,networkinformation,imageformats,iconengines `
+    (Join-Path $stage 'highdive-ui.exe') | Out-Host
+# Type descriptions for editors.
+Get-ChildItem $stage -Recurse -Filter *.qmltypes | Remove-Item
 
 # The speech engines, which a user downloads later, load the Visual C++ runtime from our folder.
 $engines = Join-Path $out 'engines'
@@ -81,6 +87,20 @@ while ($queue.Count) {
 }
 if ($missing) { throw "not in the folder and not part of Windows: $($missing -join '; ')" }
 Remove-Item $engines -Recurse -Force
+
+# Every Qt library is one that a program or a plugin imports, directly or through another.
+$needed = @{}
+Get-ChildItem $stage -Recurse -Include *.exe, *.dll | Where-Object Name -notlike 'Qt6*' | ForEach-Object { $queue.Enqueue($_.FullName) }
+while ($queue.Count) {
+    foreach ($dll in Imports $queue.Dequeue()) {
+        if (-not $needed[$dll] -and (Test-Path (Join-Path $stage $dll))) {
+            $needed[$dll] = $true
+            $queue.Enqueue((Join-Path $stage $dll))
+        }
+    }
+}
+$idle = @(Get-ChildItem $stage -Filter Qt6*.dll | Where-Object { -not $needed[$_.Name] })
+if ($idle) { throw "nothing uses $($idle.Name -join ', ')" }
 
 # Words.
 $crlf = { param($from, $to, $with) $text = Get-Content $from -Raw

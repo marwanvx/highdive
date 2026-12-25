@@ -26,8 +26,13 @@ public static class Scan {
     }
 }
 '@
+# Names that say which processor they are for. ring asks the processor before calling its AVX
+# (aesni_gcm), BMI2 (mulx4x, sqrx8x) and ADX routines, whose names do not all say so.
+$dispatched = 'avx|fma|bmi|_shani|sha_ni|skylake|haswell|hsw|_adx$|_mulx4x_|_sqrx8x_|__aesni_gcm_(en|de)crypt$'
 $unexplained = 0
 foreach ($program in 'highdive', 'highdive-ui', 'start-highdive') {
+    # start-highdive has the C runtime inside, whose copy and search routines ask the processor too.
+    $allowed = if ($program -eq 'start-highdive') { "$dispatched|^(memcpy|memmove|memset|wcslen|wcsnlen|strlen)$" } else { $dispatched }
     $listing = Join-Path $env:RUNNER_TEMP "$program.asm"
     & $dumpbin /nologo /disasm:nobytes "/out:$listing" "target\release\$program.exe" | Out-Null
     if ($LASTEXITCODE) { throw "dumpbin failed for $program" }
@@ -36,9 +41,9 @@ foreach ($program in 'highdive', 'highdive-ui', 'start-highdive') {
     $found = [Scan]::Functions($listing)
     Write-Host "== $program.exe: $($found.Count) of $labels functions"
     foreach ($function in $found.Keys) {
-        $dispatched = $function -match 'avx|fma|bmi|_shani|sha_ni|skylake|haswell|hsw'
-        if (-not $dispatched) { $unexplained++ }
-        Write-Host ("{0} {1}  [{2}]" -f $(if ($dispatched) { 'ok  ' } else { 'WHY?' }), $function, ($found[$function] -join ' '))
+        $chosen = $function -match $allowed
+        if (-not $chosen) { $unexplained++ }
+        Write-Host ("{0} {1}  [{2}]" -f $(if ($chosen) { 'ok  ' } else { 'WHY?' }), $function, ($found[$function] -join ' '))
     }
     Remove-Item $listing
 }
