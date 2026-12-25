@@ -80,6 +80,54 @@ fn what_the_recycle_bin_takes_can_be_got_back() {
     fs::remove_file(kept[0].with_file_name(name.replacen("$R", "$I", 1))).unwrap();
 }
 
+/// What the bin cannot take must survive: the shell's usual delete removes it for good.
+#[test]
+fn what_the_recycle_bin_cannot_take_stays() {
+    use std::{process::Command, sync::mpsc, time::Duration};
+    let dir = folder();
+    let run = |program: &str, args: &[&str]| {
+        let out = Command::new(program).args(args).output().unwrap();
+        assert!(out.status.success(), "{program} {args:?}: {out:?}");
+    };
+    // A sparse terabyte: larger than any Recycle Bin, next to nothing on disk.
+    let large = dir.path().join("large Zoë.bin");
+    fs::write(&large, "").unwrap();
+    run("fsutil", &["sparse", "setflag", large.to_str().unwrap()]);
+    let file = fs::File::options().write(true).open(&large).unwrap();
+    file.set_len(1 << 40).unwrap();
+    drop(file);
+    // The same folder over the network, by name and as a mapped drive.
+    let shared = dir.path().join("shared.txt");
+    fs::write(&shared, "x").unwrap();
+    let real = dir.path().to_str().unwrap();
+    let (drive, rest) = real.split_once(':').unwrap();
+    let unc = format!(r"\\localhost\{drive}$${rest}");
+    run("net", &["use", "R:", &unc]);
+    let refused: Vec<(PathBuf, String)> = [
+        large.clone(),
+        PathBuf::from(format!(r"{unc}\shared.txt")),
+        PathBuf::from(r"R:\shared.txt"),
+    ]
+    .into_iter()
+    .map(|path| {
+        // A question nobody can answer would hold this for ever.
+        let (sender, receiver) = mpsc::channel();
+        let target = path.clone();
+        std::thread::spawn(move || sender.send(super::super::trash::trash(&target)));
+        let said = receiver.recv_timeout(Duration::from_secs(60)).unwrap();
+        let said = said.expect_err(&format!("{} was taken", path.display()));
+        (path, said)
+    })
+    .collect();
+    run("net", &["use", "R:", "/delete", "/y"]);
+    for (path, said) in refused {
+        assert!(said.contains("left where it is"), "{said}");
+        eprintln!("{}: {said}", path.display());
+    }
+    assert_eq!(large.metadata().unwrap().len(), 1 << 40);
+    assert_eq!(fs::read_to_string(&shared).unwrap(), "x");
+}
+
 #[test]
 fn a_file_another_program_holds_is_left_and_says_so() {
     let dir = folder();

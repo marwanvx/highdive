@@ -920,7 +920,6 @@ dependencies = [
  "tokio",
  "ureq",
  "windows",
- "windows-core",
  "x11rb",
  "zbus",
 ]
