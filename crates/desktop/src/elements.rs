@@ -6,6 +6,13 @@ use std::{io, ops::Range};
 #[cfg(target_os = "linux")]
 pub use crate::linux::elements::{Toplevel, atspi, survey};
 
+#[cfg(windows)]
+pub use crate::windows::elements::Values;
+
+/// The most controls one map holds, and the longest name it keeps.
+pub const MAX_ELEMENTS: usize = 150;
+pub const NAME_CHARS: usize = 100;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Element {
     pub role: &'static str,

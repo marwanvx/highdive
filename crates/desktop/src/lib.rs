@@ -4,6 +4,7 @@
 pub mod adapters;
 pub mod blocked;
 pub mod capture;
+pub mod control_types;
 pub mod coords;
 pub mod elements;
 pub mod keys;
