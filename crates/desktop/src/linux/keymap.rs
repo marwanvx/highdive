@@ -90,8 +90,8 @@ fn unsupported(why: &str) -> io::Error {
     io::Error::new(io::ErrorKind::Unsupported, why.to_owned())
 }
 
-/// The character a standard XKB key name stands for, e.g. `slash` or `bracketleft`.
-pub fn key_char(name: &str) -> Option<char> {
+/// The character xkbcommon gives a standard XKB key name, for names beyond ASCII.
+pub(crate) fn named_char(name: &str) -> Option<char> {
     let lib = xkbcommon_option()?;
     let name = CString::new(name).ok()?;
     let flags = xkb_keysym_flags::XKB_KEYSYM_CASE_INSENSITIVE;
@@ -498,15 +498,6 @@ impl Drop for Keymap {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn standard_key_names_stand_for_their_characters() {
-        assert_eq!(key_char("slash"), Some('/'));
-        assert_eq!(key_char("bracketleft"), Some('['));
-        assert_eq!(key_char("PERIOD"), Some('.'));
-        assert_eq!(key_char("Return"), None);
-        assert_eq!(key_char("no_such_key"), None);
-    }
 
     const GREEK: &str = "γεια σου";
     const A: Active = Active {

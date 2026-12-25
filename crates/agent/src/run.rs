@@ -23,7 +23,7 @@ use highdive_core::{
     subtitle::{StylePatch, SubtitleStyle, palette},
     task::Phase,
 };
-use highdive_desktop::elements::atspi::{FieldQuery, FieldTarget};
+use highdive_desktop::elements::{FieldQuery, FieldTarget};
 use highdive_desktop::{
     capture::filter::Rect as Bounds,
     elements::{Element, Elements, IdError, MAX_NAME, Operability, Outcome, TOLD_NAME},
@@ -2141,7 +2141,7 @@ impl<D: Desktop> Tools<D> {
                 Some(code) => code,
                 None => {
                     let c = single
-                        .or_else(|| highdive_desktop::keymap::key_char(&name))
+                        .or_else(|| highdive_desktop::keys::key_char(&name))
                         .ok_or_else(|| format!("unknown key {key:?}"))?;
                     self.desktop
                         .key_code(c)

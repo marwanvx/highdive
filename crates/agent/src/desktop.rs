@@ -7,10 +7,7 @@ use highdive_core::{
 };
 use highdive_desktop::{
     capture::filter::{Rect, Scene},
-    elements::{
-        Element, Operability, Outcome, Toplevel,
-        atspi::{FieldQuery, FieldSample, Values},
-    },
+    elements::{Element, FieldQuery, FieldSample, Operability, Outcome, Toplevel, atspi::Values},
     open_windows::Window,
 };
 use std::io;

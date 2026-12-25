@@ -1,6 +1,7 @@
 //! Text values over AT-SPI: the focused editable field and the text element under a point.
 //! Password fields are never read, and any failure or a missed deadline is "no text".
 use super::*;
+use crate::elements::{FieldQuery, FieldSample, FieldTarget};
 use std::ops::Range;
 use tokio::time::timeout;
 
@@ -26,67 +27,6 @@ pub(super) const WHOLE: i32 = 16384;
 pub enum Coords {
     Screen = 0,
     Window = 1,
-}
-
-/// Private, in-memory identity of one focused editable object. Never a tool result or log field.
-#[derive(Clone, PartialEq, Eq)]
-pub struct FieldTarget {
-    window: u64,
-    bus_epoch: u64,
-    app: String,
-    accessible_window: String,
-    object: String,
-}
-
-impl FieldTarget {
-    pub fn new(
-        window: u64,
-        bus_epoch: u64,
-        app: String,
-        accessible_window: String,
-        object: String,
-    ) -> Self {
-        Self {
-            window,
-            bus_epoch,
-            app,
-            accessible_window,
-            object,
-        }
-    }
-
-    pub fn window(&self) -> u64 {
-        self.window
-    }
-
-    /// Whether this is the very object the element map handed out.
-    pub fn is(&self, handle: &super::Handle) -> bool {
-        self.app == handle.app && self.object == handle.object
-    }
-}
-
-#[derive(Clone, Copy)]
-pub enum FieldQuery<'a> {
-    Before,
-    After(Option<&'a FieldTarget>),
-}
-
-/// The focused value. A target is present only for a complete, scoped native sample; a
-/// validated caret or selection is a byte range only when preparing an edit.
-pub struct FieldSample {
-    pub text: String,
-    pub target: Option<FieldTarget>,
-    pub edit: Option<Range<usize>>,
-}
-
-impl FieldSample {
-    pub fn unscoped(text: String) -> Self {
-        Self {
-            text,
-            target: None,
-            edit: None,
-        }
-    }
 }
 
 /// A bus connection kept between lookups: typing read-back asks several times per action.
