@@ -20,6 +20,9 @@ const WHOLE: usize = 16384;
 /// STATE_SYSTEM_DEFAULT of the older accessibility interface, which UI Automation passes on.
 const DEFAULT: i32 = 0x100;
 const CUT: usize = 40;
+/// The class of the hidden field xterm.js takes its keys through: the terminal of VS Code and other editors,
+/// which UI Automation otherwise reports as any text field.
+const XTERM: &str = "xterm-helper-textarea";
 
 /// The language tag of a locale the element reports, else the user's own, which Windows does not put in the
 /// environment the policy reads it from.
@@ -107,6 +110,19 @@ fn terminal(s: &Session, window: u64) -> bool {
     })
 }
 
+/// Whether Windows runs what is typed into the element `up` starts with: the box of the Run dialog, which Task
+/// Manager's "Run new task" shares, and the address bar of File Explorer and of the file dialogs. Told by class
+/// and automation id, which no language changes. The name field of a file dialog has neither.
+fn runs_typed(up: &[IUIAutomationElement]) -> bool {
+    let explorer = up.iter().any(|a| class(a) == "CabinetWClass");
+    up.iter()
+        .any(|a| match (class(a).as_str(), automation_id(a).as_str()) {
+            ("ComboBox", "12298") | ("Edit", "41477") => true,
+            (_, "PART_AutoSuggestBox") => explorer,
+            _ => false,
+        })
+}
+
 pub(super) fn target(
     s: &mut Session,
     window: u64,
@@ -131,7 +147,7 @@ pub(super) fn target(
     let element = &up[i];
     // As the policy knows it from Linux.
     let role = match role {
-        "textbox" if console => "terminal",
+        "textbox" if console || class(element) == XTERM => "terminal",
         other => other,
     };
     let state = |p| {
@@ -143,6 +159,7 @@ pub(super) fn target(
     };
     let mut structure = action::Structure {
         default: state(UIA_LegacyIAccessibleStatePropertyId) & DEFAULT != 0,
+        runs_typed: runs_typed(&up[i..]),
         ..Default::default()
     };
     if let Some(dialog) = up[i + 1..].iter().find(|a| is_dialog(a)) {
@@ -255,7 +272,12 @@ pub(super) fn focused(
     };
     // Proof needs the window, the whole text and a field whose value is its text.
     let target = window
-        .filter(|&w| complete && control_type(&element) != kind::COMBO_BOX && !terminal(s, w))
+        .filter(|&w| {
+            complete
+                && control_type(&element) != kind::COMBO_BOX
+                && class(&element) != XTERM
+                && !terminal(s, w)
+        })
         .zip(runtime_id(&element))
         .map(|(window, object)| {
             FieldTarget::new(

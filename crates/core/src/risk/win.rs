@@ -1,9 +1,15 @@
 //! Windows' own dangers, as plain logic over what its adapter reports, so every system tests it.
 use super::Window;
 
-/// Window classes of the console host, which shows any console program under whatever name, and of
-/// Windows Terminal.
-const TERMINAL_CLASSES: &[&str] = &["ConsoleWindowClass", "CASCADIA_HOSTING_WINDOW_CLASS"];
+/// Window classes of the console host, which shows any console program under whatever name, of Windows
+/// Terminal, and of terminals that keep their class when renamed.
+const TERMINAL_CLASSES: &[&str] = &[
+    "ConsoleWindowClass",
+    "CASCADIA_HOSTING_WINDOW_CLASS",
+    "VirtualConsoleClass", // ConEmu
+    "mintty",
+    "PuTTY",
+];
 /// Package family names of the terminals Microsoft ships as packaged apps.
 const TERMINAL_PACKAGES: &[&str] = &[
     "Microsoft.WindowsTerminal_8wekyb3d8bbwe",
@@ -30,6 +36,25 @@ const TERMINAL_PROGRAMS: &[&str] = &[
     "alacritty",
     "wezterm",
     "wezterm-gui",
+    "conemu",
+    "conemu64",
+    "conemuc",
+    "conemuc64",
+    "cmder",
+    "tabby",
+    "hyper",
+    "kitty",
+    "warp",
+    "rio",
+    "ghostty",
+    "termius",
+    "mobaxterm",
+    "securecrt",
+    "xshell",
+    "ttermpro",
+    "git-bash",
+    "nu",
+    "fluentterminal.app",
 ];
 /// The Start menu and Windows search: a command typed there runs on Enter, so typing there is like typing into
 /// a terminal. Program file names of their windows, across Windows versions.

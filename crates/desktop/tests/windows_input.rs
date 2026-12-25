@@ -315,6 +315,56 @@ async fn input_is_refused_when_the_frame_no_longer_holds() {
 
 #[tokio::test]
 #[ignore = "takes over the screen"]
+async fn keys_that_never_report_a_release_do_not_block_input() {
+    let (mut injector, _watch, _noticed, desktop) = rig();
+    let mut window = TestWindow::open(&[]);
+    desktop.focus(window.id()).await.unwrap();
+    click_edit(&mut injector, &window).await;
+    // As a Japanese keyboard sends Eisu, Hankaku/Zenkaku and Kana: a press and nothing after it.
+    for key in [0x15, 0x19, 0xF0, 0xF3, 0xF4].map(VIRTUAL_KEY) {
+        user(&[vk(key, true)]);
+        wait_until("the key to show as held", || down(key).then_some(()));
+        injector.forget();
+        let typed = act(&mut injector, text("a")).await;
+        user(&[vk(key, false)]);
+        typed.unwrap_or_else(|refused| panic!("{key:?}: {refused}"));
+    }
+    for lock in [VK_CAPITAL, VK_NUMLOCK, VK_SCROLL] {
+        tap(lock);
+        injector.forget();
+        let typed = act(&mut injector, text("a")).await;
+        tap(lock);
+        typed.unwrap_or_else(|refused| panic!("{lock:?} on: {refused}"));
+    }
+    window.until_state("every text", |s| s["edit"] == "a".repeat(8).as_str());
+}
+
+#[tokio::test]
+#[ignore = "takes over the screen"]
+async fn text_the_field_rewrites_is_typed_on_and_noted() {
+    let (mut injector, _watch, _noticed, desktop) = rig();
+    let mut window = TestWindow::open(&[]);
+    desktop.focus(window.id()).await.unwrap();
+    click_edit(&mut injector, &window).await;
+    let edit = edit_of(window.id()).unwrap().0 as isize;
+    injector.saw(window.id());
+    // What the field would show in an app that corrects while typing.
+    injector.read_back(Box::new(move || {
+        content(edit).map(|t| t.replace("(c)", "\u{a9}").replace("...", "\u{2026}"))
+    }));
+    let sentence = "Copyright (c) the authors, and so on... ".repeat(3);
+    let start = Instant::now();
+    act(&mut injector, text(&sentence)).await.unwrap();
+    let note = injector.take_note().expect("nothing confirmed it");
+    println!("{note} ({:?})", start.elapsed());
+    assert!(note.contains("not confirmed"), "{note}");
+    // A rewritten group is not waited for as long as a missing one.
+    assert!(start.elapsed() < Duration::from_secs(6));
+    window.until_state("all of it, once", |s| s["edit"] == sentence.as_str());
+}
+
+#[tokio::test]
+#[ignore = "takes over the screen"]
 async fn a_frozen_app_gives_not_confirmed() {
     let (mut injector, _watch, _noticed, desktop) = rig();
     let mut window = TestWindow::open(&["--title", "Highdive freezes"]);

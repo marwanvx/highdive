@@ -8,6 +8,7 @@ mod support;
 use highdive_core::{
     action::{Action, Button, Context, Effect, ElementOp, InputEvent, Risk, Target, Text, Window},
     budget,
+    risk::input_risk,
 };
 use highdive_desktop::{
     Win32,
@@ -70,9 +71,13 @@ fn edge(page: &std::path::Path, profile: &str) -> App {
 
 /// Runs a script in Windows PowerShell, which has WinForms and WPF on every Windows.
 fn script(name: &str, code: &str) -> App {
+    run_in("powershell.exe".as_ref(), name, code)
+}
+
+fn run_in(powershell: &std::path::Path, name: &str, code: &str) -> App {
     let file = folder().join(name);
     std::fs::write(&file, format!("\u{feff}{code}")).unwrap();
-    App(Command::new("powershell.exe")
+    App(Command::new(powershell)
         .args(["-NoProfile", "-STA", "-ExecutionPolicy", "Bypass", "-File"])
         .arg(file)
         .creation_flags(CREATE_NO_WINDOW)
@@ -536,6 +541,47 @@ async fn wpf_controls_are_set() {
     confirmed(values.set(second, &ElementOp::Select).await);
 }
 
+/// The field xterm.js, the terminal of VS Code and other editors, takes its keys through.
+const XTERM: &str = r#"<!doctype html><meta charset="utf-8"><title>Highdive shell page</title>
+<textarea class="xterm-helper-textarea" aria-label="Terminal 1, bash" autofocus></textarea>"#;
+
+#[tokio::test]
+#[ignore = "takes over the screen"]
+async fn a_terminal_inside_a_page_is_known_as_one() {
+    let desktop = desktop();
+    let mut values = Values::new(desktop);
+    let page = folder().join("shell.html");
+    std::fs::write(&page, XTERM).unwrap();
+    let _app = edge(&page, "xterm");
+    let id = window_titled(&desktop, "Highdive shell page");
+    desktop.focus(id).await.unwrap();
+    let end = Instant::now() + PATIENCE;
+    let target = loop {
+        let target = values.target(id, None).await;
+        if target.as_ref().is_some_and(|t| t.role == "terminal") {
+            break target;
+        }
+        assert!(
+            Instant::now() < end,
+            "not a terminal: {target:?}\n{}",
+            powershell(FOCUS)
+        );
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    };
+    // Keys go to a shell, and what the field holds is not the screen: nothing is read back from it.
+    let ctx = Context {
+        window: desktop.identity(id),
+        element: target,
+    };
+    let typed = InputEvent::Text(Text {
+        text: "ls".into(),
+        sensitive: false,
+    });
+    assert_eq!(input_risk(&typed, &ctx), Risk::Irreversible);
+    let sample = values.focused(Some(id), FieldQuery::Before).await.unwrap();
+    assert!(sample.is_none_or(|s| s.target.is_none()));
+}
+
 #[tokio::test]
 #[ignore = "takes over the screen"]
 async fn a_page_in_edge_is_listed_with_its_passwords_masked() {
@@ -942,4 +988,166 @@ async fn heavy_windows_are_searched_for_passwords_in_time() {
         println!("PASSWORDS VS Code: not installed here");
     }
     tokio::time::sleep(Duration::from_secs(2)).await;
+}
+
+/// What Windows PowerShell prints for `code`.
+fn powershell(code: &str) -> String {
+    let done = Command::new("powershell.exe")
+        .args(["-NoProfile", "-STA", "-Command", code])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .unwrap();
+    assert!(
+        done.status.success(),
+        "{}",
+        String::from_utf8_lossy(&done.stderr)
+    );
+    String::from_utf8_lossy(&done.stdout).into_owned()
+}
+
+fn press(keys: &str) {
+    powershell(&format!(
+        "Add-Type -AssemblyName System.Windows.Forms; [Windows.Forms.SendKeys]::SendWait('{keys}')"
+    ));
+}
+
+/// The focused control and what it is in, as UI Automation names them: what a failure is judged by.
+const FOCUS: &str = r#"
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+$walk = [Windows.Automation.TreeWalker]::ControlViewWalker
+$e = [Windows.Automation.AutomationElement]::FocusedElement
+while ($e -and $e -ne [Windows.Automation.AutomationElement]::RootElement) {
+    $c = $e.Current
+    "  $($c.ControlType.ProgrammaticName) id=$($c.AutomationId) class=$($c.ClassName) framework=$($c.FrameworkId) name=$($c.Name)"
+    $e = $walk.GetParent($e)
+}
+"#;
+
+/// The window of a class whose title holds `title`, brought to the front. The machine may have others open.
+async fn window_of(desktop: &Win32, class: &str, title: &str) -> u64 {
+    let id = wait_until(title, || {
+        desktop
+            .windows()
+            .unwrap()
+            .into_iter()
+            .find(|w| {
+                w.title.contains(title) && desktop.identity(w.id).is_some_and(|i| i.class == class)
+            })
+            .map(|w| w.id)
+    });
+    desktop.focus(id).await.unwrap();
+    id
+}
+
+/// Whether Enter and typing on what has the keyboard are asked about.
+async fn asks(values: &mut Values, desktop: &Win32, window: u64, what: &str) -> [bool; 2] {
+    // The keyboard moves some time after the key that moves it.
+    let end = Instant::now() + PATIENCE;
+    let element = loop {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let element = values.target(window, None).await;
+        if element.as_ref().is_some_and(|e| e.role == "textbox") || Instant::now() >= end {
+            break element;
+        }
+    };
+    let ctx = Context {
+        window: desktop.identity(window),
+        element,
+    };
+    println!(
+        "{what}: {:?} {:?}\n{}",
+        ctx.window,
+        ctx.element,
+        powershell(FOCUS)
+    );
+    [
+        InputEvent::Chord(vec![28]),
+        InputEvent::Text(Text {
+            text: "C:\\Windows".into(),
+            sensitive: false,
+        }),
+    ]
+    .map(|event| input_risk(&event, &ctx) == Risk::Irreversible)
+}
+
+#[tokio::test]
+#[ignore = "takes over the screen"]
+async fn what_is_typed_into_a_run_box_or_an_address_bar_asks_first() {
+    let desktop = desktop();
+    let mut values = Values::new(desktop);
+    let mut found = Vec::new();
+
+    // The dialog that Run in the menu of the Start button opens, which explorer.exe hosts.
+    powershell("(New-Object -ComObject Shell.Application).FileRun()");
+    let run = window_of(&desktop, "#32770", "Run").await;
+    found.push((
+        "Run",
+        asks(&mut values, &desktop, run, "Run").await,
+        [true, true],
+    ));
+    press("{ESC}");
+
+    let _explorer = App(Command::new("explorer.exe").arg(folder()).spawn().unwrap());
+    let explorer = window_of(&desktop, "CabinetWClass", "Highdive controls").await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    press("%d");
+    let address = asks(&mut values, &desktop, explorer, "address bar").await;
+    found.push(("address bar", address, [true, true]));
+    press("{ESC}{ESC}^e");
+    let search = asks(&mut values, &desktop, explorer, "Explorer search").await;
+    found.push(("Explorer search", search, [false, false]));
+    powershell(
+        "(New-Object -ComObject Shell.Application).Windows() | ForEach-Object { $_.Quit() }",
+    );
+
+    // Under another name: a dialog of powershell.exe itself counts as a terminal's.
+    let host = folder().join("dialogs.exe");
+    let system = std::env::var("SystemRoot").unwrap();
+    std::fs::copy(
+        PathBuf::from(system).join(r"System32\WindowsPowerShell\v1.0\powershell.exe"),
+        &host,
+    )
+    .unwrap();
+    for kind in ["OpenFileDialog", "SaveFileDialog"] {
+        let _dialog = run_in(
+            &host,
+            "dialog.ps1",
+            &format!(
+                "Add-Type -AssemblyName System.Windows.Forms\n$d = New-Object Windows.Forms.{kind}\n\
+                 $d.Title = 'Highdive {kind}'\n$null = $d.ShowDialog()"
+            ),
+        );
+        let dialog = window_of(&desktop, "#32770", kind).await;
+        let name = asks(&mut values, &desktop, dialog, kind).await;
+        found.push((kind, name, [false, false]));
+        // The dialog's own address bar runs what is typed there, as Explorer's does.
+        press("%d");
+        let address = asks(&mut values, &desktop, dialog, "dialog address bar").await;
+        found.push(("dialog address bar", address, [true, true]));
+    }
+
+    let _manager = App(Command::new("taskmgr.exe").spawn().unwrap());
+    window_of(&desktop, "TaskManagerWindow", "Task Manager").await;
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    powershell(
+        r#"
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+$a = [Windows.Automation.AutomationElement]
+$window = $a::RootElement.FindFirst('Children', (New-Object Windows.Automation.PropertyCondition($a::ClassNameProperty, 'TaskManagerWindow')))
+$button = $window.FindFirst('Descendants', (New-Object Windows.Automation.PropertyCondition($a::NameProperty, 'Run new task')))
+$button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+"#,
+    );
+    let task = window_of(&desktop, "#32770", "Create new task").await;
+    found.push((
+        "Run new task",
+        asks(&mut values, &desktop, task, "Run new task").await,
+        [true, true],
+    ));
+    press("{ESC}");
+
+    for (what, asked, wanted) in &found {
+        println!("{what}: Enter and typing ask {asked:?}, wanted {wanted:?}");
+    }
+    assert!(found.iter().all(|(_, asked, wanted)| asked == wanted));
 }

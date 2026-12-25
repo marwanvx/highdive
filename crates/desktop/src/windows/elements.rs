@@ -195,6 +195,7 @@ impl Session {
                 UIA_IsDialogPropertyId,
                 UIA_WindowIsModalPropertyId,
                 UIA_AriaRolePropertyId,
+                UIA_AutomationIdPropertyId,
             ] {
                 acting.AddProperty(property)?;
             }

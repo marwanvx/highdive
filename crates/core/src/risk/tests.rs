@@ -494,6 +494,18 @@ fn on_windows(app: &str, class: &str, package: &str) -> Context {
 }
 
 #[test]
+fn a_field_that_runs_what_is_typed_asks_first() {
+    let mut ctx = el("textbox", "Adressleiste");
+    ctx.element.as_mut().unwrap().structure.runs_typed = true;
+    for event in [text("\\\\host\\tool.exe"), chord(ENTER)] {
+        assert_eq!(risk_on(&event, &ctx, true), Irreversible);
+    }
+    for moving in [1, 15, 108] {
+        assert_eq!(risk_on(&chord(&[moving]), &ctx, true), Reversible);
+    }
+}
+
+#[test]
 fn typing_in_the_windows_start_menu_and_search_asks_first() {
     for app in [
         "StartMenuExperienceHost.exe",
@@ -534,6 +546,18 @@ fn windows_terminals_are_known_by_class_package_and_program_name() {
         ("WindowsTerminal.exe", "", ""),
         ("wsl.exe", "", ""),
         ("mintty.exe", "", ""),
+        ("ConEmu64.exe", "", ""),
+        ("cmder.exe", "", ""),
+        ("Tabby.exe", "", ""),
+        ("Hyper.exe", "", ""),
+        ("alacritty.exe", "", ""),
+        ("wezterm-gui.exe", "", ""),
+        ("kitty.exe", "", ""),
+        ("MobaXterm.exe", "", ""),
+        // Renamed, but of a known window class.
+        ("x.exe", "VirtualConsoleClass", ""),
+        ("x.exe", "mintty", ""),
+        ("x.exe", "PuTTY", ""),
     ] {
         let ctx = on_windows(app, class, package);
         assert!(terminal_on(&ctx, true), "{app} {class} {package}");

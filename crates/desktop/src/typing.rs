@@ -22,6 +22,19 @@ pub enum Arrival {
     Nothing,
 }
 
+impl Arrival {
+    /// Whether the application seems to have rewritten what it got, as autocorrect does ("(c)" to "©"), rather
+    /// than lost it. `typed` is how many characters were sent.
+    pub fn rewritten(self, typed: usize) -> bool {
+        match self {
+            Self::Changed => true,
+            // A replacement or two take a few characters; something of the text must be there.
+            Self::Short(missing) => missing <= 3 + typed / 16 && missing < typed,
+            Self::Complete | Self::Nothing => false,
+        }
+    }
+}
+
 /// `before` and `now` are the field's content, `typed` what was sent since `before`. White space is left
 /// out of the comparison: editors indent by themselves and write line ends their own way.
 pub fn arrival(before: &str, now: &str, typed: &str) -> Arrival {
@@ -60,5 +73,17 @@ mod tests {
         assert_eq!(arrival("abc", "abc", "abc"), Nothing, "it was there before");
         assert_eq!(arrival("", "(555) 123", "555123"), Changed);
         assert_eq!(arrival("abc", "abc", " "), Complete);
+    }
+
+    #[test]
+    fn a_rewrite_is_told_from_lost_text() {
+        use Arrival::*;
+        assert!(arrival("", "© 2026", "(c) 2026").rewritten(8));
+        assert!(arrival("", "©", "(c)").rewritten(3));
+        assert!(arrival("", "Hello", "hello").rewritten(5));
+        assert!(!arrival("", "abc", &"x".repeat(32)).rewritten(32));
+        assert!(!Short(3).rewritten(3), "nothing of it is there");
+        assert!(!Short(6).rewritten(32));
+        assert!(!Nothing.rewritten(5) && !Complete.rewritten(5));
     }
 }
