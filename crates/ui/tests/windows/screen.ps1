@@ -21,6 +21,9 @@ using System.Text;
 public static class Win {
     public delegate bool Each(IntPtr w, IntPtr l);
     [StructLayout(LayoutKind.Sequential)] public struct Rect { public int L, T, R, B; }
+    [DllImport("user32.dll")] public static extern IntPtr GetDC(IntPtr w);
+    [DllImport("user32.dll")] public static extern int ReleaseDC(IntPtr w, IntPtr dc);
+    [DllImport("gdi32.dll")] public static extern bool BitBlt(IntPtr to, int x, int y, int w, int h, IntPtr from, int fx, int fy, uint operation);
     [DllImport("user32.dll")] static extern bool EnumWindows(Each f, IntPtr l);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr w, out uint pid);
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr w);
@@ -67,8 +70,12 @@ function Await([scriptblock]$probe, [int]$seconds = 20) {
 function Grab([int]$x, [int]$y, [int]$w, [int]$h) {
     $bitmap = [System.Drawing.Bitmap]::new($w, $h)
     $g = [System.Drawing.Graphics]::FromImage($bitmap)
-    # CaptureBlt: layered windows too.
-    $g.CopyFromScreen($x, $y, 0, 0, $bitmap.Size, [System.Drawing.CopyPixelOperation]0x40CC0020)
+    $to = $g.GetHdc()
+    $from = [Win]::GetDC([IntPtr]::Zero)
+    # SRCCOPY | CAPTUREBLT: layered windows too.
+    [void][Win]::BitBlt($to, 0, 0, $w, $h, $from, $x, $y, 0x40CC0020)
+    [void][Win]::ReleaseDC([IntPtr]::Zero, $from)
+    $g.ReleaseHdc($to)
     $g.Dispose()
     return $bitmap
 }
