@@ -322,7 +322,8 @@ impl Injector {
                 "the text has a control character that no key types",
             )
         })?;
-        let window = foreground();
+        // The window that was checked, not one that came to the front since.
+        let window = self.frame.map_or_else(foreground, |frame| frame.window);
         let actions = self.watch.actions();
         let all = text.chars().count();
         let mut sent = 0;
