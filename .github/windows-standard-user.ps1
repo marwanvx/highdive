@@ -87,3 +87,5 @@ finally {
     Remove-Item $shared -Recurse -Force -ErrorAction Continue
 }
 if ($failed) { throw "failed as a standard user: $($failed -join ', ')" }
+# Otherwise the step ends with the code of the last program run above.
+exit 0
