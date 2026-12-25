@@ -521,15 +521,17 @@ async fn a_window_with_its_own_transparency_shows_nothing_behind_it() {
     desktop.focus(own.id()).await.unwrap();
     let area = rect_of(&desktop, own.id());
     let points = [(area.x + 10, area.y + 10), (area.x + 500, area.y + 400)];
-    let mut on_screen = |screen: &mut Screen| {
+    let on_screen = |screen: &mut Screen| {
         std::thread::sleep(Duration::from_secs(1));
         let shown = screen.grab(&monitor).unwrap();
         points.map(|(x, y)| pixel(&shown, x, y))
     };
-    println!("per-pixel window on screen: {:?}", on_screen(&mut screen));
-    let seen = look(&mut screen, 0).map(|f| points.map(|p| at(&f, area, p)));
-    println!("  a model sees {:?}", seen.map_err(|e| e.to_string()));
-    println!("  on screen afterwards: {:?}", on_screen(&mut screen));
+    let before = on_screen(&mut screen);
+    assert_eq!(before[0], MAGENTA);
+    look_until(&mut screen, 0, "the per-pixel window", |f| {
+        points.map(|p| at(f, area, p)) == [MAGENTA, BLACK]
+    });
+    assert_eq!(on_screen(&mut screen), before, "looking changed the window");
     // Asking it for its drawing must not wait for it.
     own.command("freeze");
     let start = Instant::now();

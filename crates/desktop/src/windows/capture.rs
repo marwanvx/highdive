@@ -15,7 +15,6 @@ use ::windows::Win32::{
     Devices::Display::*,
     Foundation::{COLORREF, ERROR_SUCCESS, POINT, RECT},
     Graphics::{Dwm::DwmFlush, Gdi::*},
-    Storage::Xps::{PRINT_WINDOW_FLAGS, PrintWindow},
     System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency},
     UI::{Input::KeyboardAndMouse::IsWindowEnabled, WindowsAndMessaging::*},
 };
@@ -70,51 +69,6 @@ impl Win32 {
             pixels: pixels.into(),
             timestamp: now(),
         })
-    }
-
-    /// Takes out of `frame`, a picture of `monitor`, whatever shows through a window that draws its own transparency:
-    /// Windows gives its drawing without anything behind it. `popups` are on the virtual screen.
-    fn unveil(
-        &self,
-        frame: &mut Frame,
-        monitor: Rect,
-        window: u64,
-        popups: &[Rect],
-    ) -> io::Result<()> {
-        let mut at = RECT::default();
-        // SAFETY: the pointer is to a local.
-        unsafe { GetWindowRect(hwnd(window), &mut at) }.map_err(|_| Unseen::NoWindow)?;
-        let own = Rect {
-            x: at.left - monitor.x,
-            y: at.top - monitor.y,
-            width: at.right - at.left,
-            height: at.bottom - at.top,
-        };
-        let drawing = bitmap(own.width, own.height, |memory, _| {
-            // SAFETY: a live device context; a closed window only makes the call fail.
-            unsafe {
-                PrintWindow(
-                    hwnd(window),
-                    memory,
-                    PRINT_WINDOW_FLAGS(PW_RENDERFULLCONTENT),
-                )
-                .ok()
-            }
-        })
-        .map_err(|_| Unseen::SeeThrough)?;
-        let mut pixels = frame.pixels.to_vec();
-        let popups: Vec<Rect> = popups
-            .iter()
-            .map(|p| Rect {
-                x: p.x - monitor.x,
-                y: p.y - monitor.y,
-                ..*p
-            })
-            .collect();
-        let (width, height) = (frame.width as i32, frame.height as i32);
-        stack::unveil(&mut pixels, width, height, &drawing, own, &popups);
-        frame.pixels = pixels.into();
-        Ok(())
     }
 }
 
@@ -421,25 +375,74 @@ impl Screen {
         let _ = unsafe { DwmFlush() };
         match method {
             Method::Gdi => self.desktop.bitblt(monitor.rect),
-            Method::Graphics => self.graphics(monitor, hdr_white(monitor)),
+            Method::Graphics => {
+                let white = hdr_white(monitor);
+                self.graphics(|graphics| graphics.grab(monitor, white))
+            }
         }
     }
 
     /// Windows Graphics Capture through linear half floats, as on an HDR screen, with `white` in scRGB units
     /// shown as white. An ordinary screen's white is 1.
     pub fn grab_hdr(&mut self, monitor: &Monitor, white: f32) -> io::Result<Frame> {
-        self.graphics(monitor, Some(white))
+        self.graphics(|graphics| graphics.grab(monitor, Some(white)))
     }
 
-    fn graphics(&mut self, monitor: &Monitor, white: Option<f32>) -> io::Result<Frame> {
+    fn graphics(
+        &mut self,
+        take: impl FnOnce(&graphics::Graphics) -> io::Result<Frame>,
+    ) -> io::Result<Frame> {
         let graphics = match self.graphics.take() {
             Some(graphics) => graphics,
             None => graphics::Graphics::new()?,
         };
-        let frame = graphics.grab(monitor, white)?;
+        let frame = take(&graphics)?;
         // Dropped on failure: a lost device (driver update, remote session) is made anew next time.
         self.graphics = Some(graphics);
         Ok(frame)
+    }
+
+    /// Takes out of `frame`, a picture of `monitor`, whatever shows through a window that draws its own transparency:
+    /// Windows Graphics Capture gives its drawing without anything behind it, and asks nothing of its program.
+    /// (`PrintWindow` does ask: it waits for a hung one and can leave such a window blank.) `popups` are on the
+    /// virtual screen.
+    fn unveil(
+        &mut self,
+        frame: &mut Frame,
+        monitor: &Monitor,
+        window: u64,
+        popups: &[Rect],
+    ) -> io::Result<()> {
+        let mut at = RECT::default();
+        // SAFETY: the pointer is to a local.
+        unsafe { GetWindowRect(hwnd(window), &mut at) }.map_err(|_| Unseen::NoWindow)?;
+        // Where Windows cannot do this without its border, the window stays unseen.
+        graphics::borderless().map_err(|_| Unseen::SeeThrough)?;
+        let drawing =
+            self.graphics(|graphics| graphics.window(hwnd(window), hdr_white(monitor)))?;
+        let monitor = monitor.rect;
+        let own = Rect {
+            x: at.left - monitor.x,
+            y: at.top - monitor.y,
+            width: at.right - at.left,
+            height: at.bottom - at.top,
+        };
+        if (drawing.width as i32, drawing.height as i32) != (own.width, own.height) {
+            return Err(Unseen::SeeThrough.into());
+        }
+        let popups: Vec<Rect> = popups
+            .iter()
+            .map(|p| Rect {
+                x: p.x - monitor.x,
+                y: p.y - monitor.y,
+                ..*p
+            })
+            .collect();
+        let mut pixels = frame.pixels.to_vec();
+        let (width, height) = (frame.width as i32, frame.height as i32);
+        stack::unveil(&mut pixels, width, height, &drawing.pixels, own, &popups);
+        frame.pixels = pixels.into();
+        Ok(())
     }
 
     /// The focused window and what of it may be shown, and the monitor to take. `ours` says which processes are
@@ -516,8 +519,7 @@ impl Screen {
             add(&mut before, false)?;
             let mut frame = self.grab(&monitor)?;
             if nature(before.window).1 == Opacity::PerPixel {
-                self.desktop
-                    .unveil(&mut frame, monitor.rect, before.window, &popups)?;
+                self.unveil(&mut frame, &monitor, before.window, &popups)?;
             }
             let (mut after, _) = self.scene(&ours)?;
             add(&mut after, true)?;
