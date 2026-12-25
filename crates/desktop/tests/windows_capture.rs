@@ -515,6 +515,17 @@ async fn a_window_with_its_own_transparency_shows_nothing_behind_it() {
     desktop.focus(own.id()).await.unwrap();
     let area = rect_of(&desktop, own.id());
     let points = [(area.x + 10, area.y + 10), (area.x + 500, area.y + 400)];
+    std::thread::sleep(Duration::from_secs(1));
+    let seen = look(&mut screen, 0).map(|f| {
+        [(10, 10), (319, 239), (321, 241), (500, 400), (639, 479)]
+            .map(|(x, y)| at(&f, area, (area.x + x, area.y + y)))
+    });
+    let shown = screen.grab(&monitor).unwrap();
+    println!(
+        "per-pixel window at {area:?}: a model sees {:?}, the screen {:?}",
+        seen.map_err(|e| e.to_string()),
+        points.map(|(x, y)| pixel(&shown, x, y))
+    );
     look_until(&mut screen, 0, "the per-pixel window", |f| {
         points.map(|p| at(f, area, p)) == [MAGENTA, BLACK]
     });
