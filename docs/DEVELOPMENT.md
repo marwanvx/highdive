@@ -185,8 +185,9 @@ The workflow then runs the [desktop tests](../crates/desktop/tests/windows.rs) o
 cargo build -p highdive-desktop --example testwin
 $env:HIGHDIVE_TEST_DESKTOP=1
 cargo test -p highdive-desktop --test windows -- --ignored --test-threads=1 --nocapture
+cargo test -p highdive-desktop --test elements -- --ignored --test-threads=1 --nocapture
 ```
 
-[testwin](../crates/desktop/examples/testwin/main.rs) is the window they act on: it writes down every message it gets and can freeze, hide from capture, disable or minimize on command. Tests drive it through [support](../crates/desktop/tests/support/mod.rs), which waits for conditions instead of sleeping. [normal_user](../crates/desktop/tests/normal_user/mod.rs) reruns a test with a standard user's rights, because the runner is elevated.
+[testwin](../crates/desktop/examples/testwin/main.rs) is the window they act on: it writes down every message it gets and can freeze, hide from capture, disable or minimize on command. Tests drive it through [support](../crates/desktop/tests/support/mod.rs), which waits for conditions instead of sleeping. The [UI Automation tests](../crates/desktop/tests/elements.rs) also start Edge, Notepad, Settings, a console and small WinForms and WPF windows, and print list times. [normal_user](../crates/desktop/tests/normal_user/mod.rs) reruns a test with a standard user's rights, because the runner is elevated.
 
 Evidence from Xvfb, a fake adapter, a nested Shell and a real desktop are different things. After an input or capture change, check the effect by read-back in the apps it can affect, and record the desktop and backend.

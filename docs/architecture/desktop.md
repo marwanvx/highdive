@@ -19,9 +19,14 @@ The time limits on this page are base values. Slow machines stretch them up to 4
 
 [`desktop/src/windows/`](../../crates/desktop/src/windows/) has the first pieces; no task runs on Windows yet. Every call hangs off `Win32::connect`, which declares per-monitor-v2 DPI awareness and refuses a process already declared otherwise, so all numbers are physical pixels of the virtual screen. A window is identified by program file name, class and package family name, looking behind the frame host of a packaged app. Pictures are taken with BitBlt. Input goes through `SendInput` and is refused, with the reason, at a window with a higher integrity level (an unreadable one counts as higher), on a protected screen or in a locked session.
 
+Controls come from UI Automation ([`windows/elements.rs`](../../crates/desktop/src/windows/elements.rs)) on a thread of its own: one cached read of the focused window and its program's pop-ups within a time limit, cut where the time ran out. A call that never returns leaves that thread behind and starts another, at most four. Actions use the patterns a control reports and are read back; a password field is never listed or read, only masked. `InputEvent::Text` on a listed element is unsupported: UI Automation replaces a whole value and cannot insert at the caret.
+
 Traps, each found on the CI desktop:
 
 - `SetForegroundWindow` returns, and the window counts as foreground, before its thread has raised it. `focus` waits until nothing ordinary covers it and then for one composition; input sent earlier lands on the window behind.
+- UI Automation's click on a native button sends it and waits: a dialog it opens holds the program inside that call and cannot be read until closed. Buttons of Windows' own class are clicked with a posted `BM_CLICK`.
+- A Win32 track bar reports its position in percent and takes a number in the same unit; a WinForms drop-down list reports no expand pattern and is chosen by setting its value.
+- Chromium builds a page's tree only once asked. The first list waits for it within its limit; a browser just started can take longer.
 - Of wheel events sent in the same instant Windows loses some: a scroll is one event per axis with all its notches.
 - A process started with a lowered token cannot open even its own pipes unless the token's default DACL lets it (tests only).
 
