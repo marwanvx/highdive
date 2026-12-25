@@ -3296,3 +3296,20 @@ fn a_mouse_answer_neither_stops_the_task_nor_redirects_the_click() {
         "aimed again after the answer"
     );
 }
+
+#[test]
+fn a_key_reads_as_its_keycap() {
+    for (key, want) in [
+        ("ctrl", "Ctrl"),
+        ("RETURN", "Enter"),
+        ("c", "C"),
+        ("é", "É"),
+        ("slash", "/"),
+        ("pagedown", "Page Down"),
+        ("f5", "F5"),
+        ("space", "Space"),
+        ("delete", "Delete"),
+    ] {
+        assert_eq!(key_label(key), want, "{key}");
+    }
+}

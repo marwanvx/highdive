@@ -154,6 +154,35 @@ const MAX_APP_ID: usize = 96;
 /// How far from its tip an arrow starts.
 const ARROW: i32 = 90;
 
+/// How a key of a chord reads in a question.
+fn key_label(key: &str) -> String {
+    let name = key.to_lowercase();
+    let word = match name.as_str() {
+        "ctrl" | "control" | "control_l" => "Ctrl",
+        "shift_l" => "Shift",
+        "alt_l" => "Alt",
+        "meta" | "win" | "super_l" => "Super",
+        "return" => "Enter",
+        "esc" => "Escape",
+        "pageup" | "page_up" | "prior" => "Page Up",
+        "pagedown" | "page_down" | "next" => "Page Down",
+        _ => {
+            let typed = fixed_key(&name)
+                .is_none()
+                .then(|| highdive_desktop::keys::key_char(&name))
+                .flatten();
+            if let Some(c) = typed {
+                return c.to_uppercase().collect();
+            }
+            let mut chars = name.chars();
+            return chars
+                .next()
+                .map_or_else(String::new, |c| c.to_uppercase().chain(chars).collect());
+        }
+    };
+    word.into()
+}
+
 /// Evdev codes of keys that do not depend on the layout.
 fn fixed_key(name: &str) -> Option<u32> {
     if let Some(n) = name.strip_prefix('f').and_then(|n| n.parse::<u32>().ok())
@@ -347,6 +376,8 @@ pub struct Tools<D> {
     quiet: bool,
     /// The user was asked about the current step.
     asked: bool,
+    /// The keys of the last chord as it was asked for, for the question about it.
+    chord_keys: String,
     /// Milliseconds spent waiting for answers to the trusted prompt; a script's clock leaves them out.
     waited: Arc<AtomicU64>,
     /// Where `script` may never write, and where its trash goes in tests.
@@ -433,6 +464,7 @@ impl<D: Desktop> Tools<D> {
             stuck: false,
             quiet: false,
             asked: false,
+            chord_keys: String::new(),
             waited: Default::default(),
             files: Default::default(),
             approve: Box::new(move |preview| Box::pin(approve(preview))),
@@ -754,7 +786,8 @@ impl<D: Desktop> Tools<D> {
         }
         let authorized = match executor.execute_in(action.clone(), context.clone(), |a| a) {
             Ok(a) => Ok(a),
-            Err(Blocked::Confirm(preview)) => {
+            Err(Blocked::Confirm(mut preview)) => {
+                preview.name_keys(self.chord_keys.clone());
                 // "Never ask" is about actions; what is remembered about the user is always shown.
                 if self.approvals == highdive_core::Approvals::Never && !memory {
                     (self.announce)(&preview);
@@ -2207,6 +2240,11 @@ impl<D: Desktop> Tools<D> {
             }
             codes.push(code);
         }
+        self.chord_keys = keys
+            .iter()
+            .map(|k| key_label(k))
+            .collect::<Vec<_>>()
+            .join("+");
         Ok(codes)
     }
 

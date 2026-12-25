@@ -599,7 +599,8 @@ impl Host {
             paths: items
                 .iter()
                 .map(|i| match &i.from {
-                    Some(from) => format!("{} to {}", from.display(), i.path.display()),
+                    // NUL, which no path holds, so the question can tell the two ends apart.
+                    Some(from) => format!("{}\0{}", from.display(), i.path.display()),
                     None => i.path.display().to_string(),
                 })
                 .collect(),

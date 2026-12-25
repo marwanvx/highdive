@@ -273,7 +273,7 @@ impl Authorized {
     }
 }
 
-pub struct Preview(Arc<Request>);
+pub struct Preview(Arc<Request>, String);
 
 impl Preview {
     pub fn action(&self) -> &Action {
@@ -282,6 +282,17 @@ impl Preview {
 
     pub fn context(&self) -> &Context {
         &self.0.context
+    }
+
+    /// The keys of a chord as they were asked for, or empty. The codes alone do not say which letter
+    /// a key types on this layout.
+    pub fn keys(&self) -> &str {
+        &self.1
+    }
+
+    /// Only for the wording of the question: it is no part of what an approval covers.
+    pub fn name_keys(&mut self, keys: String) {
+        self.1 = keys;
     }
 }
 
@@ -411,7 +422,7 @@ impl Executor {
             {
                 let preview = Arc::new(Request { action, context });
                 self.state = State::Pending(preview.clone());
-                return Err(Blocked::Confirm(Preview(preview)));
+                return Err(Blocked::Confirm(Preview(preview, String::new())));
             }
             // Losing the label during review cannot turn an approved commit into an ordinary click.
             Risk::Reversible if matches!(&prior, State::Approved(a) if a.context != context) => {
