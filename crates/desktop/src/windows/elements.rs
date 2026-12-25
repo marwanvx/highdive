@@ -473,6 +473,7 @@ mod tests {
                 .unwrap(),
         )
         .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
         .spawn()
         .unwrap();
         let mut window = 0;
