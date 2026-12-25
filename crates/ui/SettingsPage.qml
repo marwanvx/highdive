@@ -417,6 +417,9 @@ Window {
     }
 
     Component.onCompleted: {
+        // This window is always dark, so its title bar is too, also while Windows is in light mode. Qt leaves
+        // the title bar to the system under high contrast. Set before the window exists, so it never flashes.
+        if (Qt.platform.os === "windows") Qt.styleHints.colorScheme = Qt.ColorScheme.Dark
         if (Qt.application.arguments.includes("--setup")) openSettings()
         else reload()
     }
