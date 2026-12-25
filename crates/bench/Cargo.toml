@@ -3,6 +3,9 @@ name = "highdive-bench"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+description = "Replay latency budgets and voice benchmarks for Highdive"
+repository.workspace = true
+readme.workspace = true
 
 [dependencies]
 highdive-core = { version = "0.1.0", path = "../core" }

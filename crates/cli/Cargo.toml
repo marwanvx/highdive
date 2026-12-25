@@ -3,6 +3,9 @@ name = "highdive-cli"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+description = "The highdive command and voice listener"
+repository.workspace = true
+readme.workspace = true
 default-run = "highdive"
 
 [[bin]]

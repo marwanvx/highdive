@@ -3,6 +3,9 @@ name = "highdive-voice"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+description = "Speech recognition and spoken replies for Highdive"
+repository.workspace = true
+readme.workspace = true
 
 [dependencies]
 cpal = "0.18.2"

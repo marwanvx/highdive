@@ -3,6 +3,9 @@ name = "highdive-ui"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+description = "Highdive's bar, settings window and drawings"
+repository.workspace = true
+readme.workspace = true
 
 [features]
 # Lets the screen tests drive the bar from QML instead of a daemon. Never in a build for users.
