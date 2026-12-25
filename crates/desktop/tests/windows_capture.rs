@@ -873,6 +873,47 @@ async fn overlays_that_take_no_click_do_not_blind_highdive() {
         });
     }
 
+    // What asking point by point costs where it is largest.
+    drop(window);
+    let large = TestWindow::open(&[
+        "--title",
+        "Highdive large",
+        "--at",
+        "0",
+        "0",
+        "--size",
+        "1900",
+        "980",
+    ]);
+    desktop.focus(large.id()).await.unwrap();
+    let mut time = |label: &str| {
+        let start = Instant::now();
+        for _ in 0..10 {
+            look(&mut screen, 0).unwrap();
+        }
+        println!("a large window, {label}: {:?} each", start.elapsed() / 10);
+    };
+    time("alone");
+    let overlay = TestWindow::open(&[
+        "--borderless",
+        "--topmost",
+        "--tool",
+        "--bare",
+        "--no-activate",
+        "--at",
+        "0",
+        "0",
+        "--size",
+        "1920",
+        "1080",
+        "--per-pixel",
+        "0",
+        "0",
+    ]);
+    std::thread::sleep(Duration::from_millis(300));
+    time("under a layered overlay");
+    drop(overlay);
+
     // A frozen overlay must not hold up the question.
     let mut overlay = TestWindow::open(&[
         "--borderless",
