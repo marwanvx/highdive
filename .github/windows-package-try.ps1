@@ -1,6 +1,8 @@
-# The zip as a person gets it: marked as downloaded, extracted by Explorer's own code into a folder
-# with spaces and three scripts in its name, scanned by Defender, and run by a new standard user
-# with nothing but Windows on PATH. For CI only: it creates an account and changes Defender.
+# The downloads as a person gets them. The zip: marked as downloaded, extracted by Explorer's own
+# code into a folder with spaces and three scripts in its name, scanned by Defender, and run by a new
+# standard user with nothing but Windows on PATH. Then the installer, as that user: install, upgrade
+# over a running copy and remove. Needs Inno Setup. For CI only: it creates an account and changes
+# Defender.
 param([string]$Download, [string]$Report)
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
@@ -35,6 +37,7 @@ public static class Win {
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowTextW(IntPtr w, StringBuilder s, int n);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassNameW(IntPtr w, StringBuilder s, int n);
     [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr w, uint m, IntPtr wp, IntPtr lp);
+    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr w);
     [DllImport("user32.dll")] public static extern IntPtr GetWindowDpiAwarenessContext(IntPtr w);
     [DllImport("user32.dll")] public static extern bool AreDpiAwarenessContextsEqual(IntPtr a, IntPtr b);
     public static IntPtr[] Visible() {
@@ -67,15 +70,20 @@ function Shot([string]$name) {
 }
 
 $zip = Get-ChildItem $Download -Recurse -Filter *.zip | Select-Object -First 1
-$sum = (Get-Content "$($zip.FullName).sha256" -Raw).Split(' ')[0]
-Check ((Get-FileHash $zip.FullName).Hash -eq $sum) "the SHA-256 file matches $($zip.Name)"
-Say ("zip: {0:n1} MB" -f ($zip.Length / 1MB))
+$setup = Get-ChildItem $Download -Recurse -Filter *-setup.exe | Select-Object -First 1
+foreach ($file in $zip, $setup) {
+    $sum = (Get-Content "$($file.FullName).sha256" -Raw).Split(' ')[0]
+    Check ((Get-FileHash $file.FullName).Hash -eq $sum) "the SHA-256 file matches $($file.Name)"
+    Say ("$($file.Name): {0:n1} MB" -f ($file.Length / 1MB))
+}
 
 $root = 'C:\hd-package'
 $folder = Join-Path $root 'My downloads Zoë مروان 日本'
 New-Item $folder -ItemType Directory -Force | Out-Null
 $copy = Join-Path $folder $zip.Name
 Copy-Item $zip.FullName $copy
+Copy-Item $setup.FullName $root
+$setup = Join-Path $root $setup.Name
 # As a browser leaves a downloaded file.
 Set-Content $copy -Stream Zone.Identifier -Value "[ZoneTransfer]`r`nZoneId=3"
 $shell = New-Object -ComObject Shell.Application
@@ -97,7 +105,7 @@ $mp = "$env:ProgramFiles\Windows Defender\MpCmdRun.exe"
 & $mp -SignatureUpdate | Out-Host
 $status = Get-MpComputerStatus
 Say "Defender: engine $($status.AMEngineVersion), signatures $($status.AntivirusSignatureVersion), real-time protection $($status.RealTimeProtectionEnabled)"
-foreach ($target in $copy, $app) {
+foreach ($target in $copy, $app, $setup) {
     $said = & $mp -Scan -ScanType 3 -File $target
     $code = $LASTEXITCODE
     Say "Defender scan of $(Split-Path $target -Leaf): exit $code; $(($said | Where-Object { $_ -match 'found|Threat|skipped' }) -join ' ')"
@@ -242,6 +250,156 @@ try {
 
     Remove-Item $folder -Recurse -Force -ErrorAction SilentlyContinue -ErrorVariable locked
     Check (-not (Test-Path $folder)) "the folder can be deleted afterwards $($locked -join '; ')"
+
+    # ---- The installer. From here on "the program" is the installed one.
+    $packed = [IO.Compression.ZipFile]::OpenRead($zip.FullName)
+    $sha = [Security.Cryptography.SHA256]::Create()
+    $shipped = @{}
+    foreach ($entry in $packed.Entries) {
+        $stream = $entry.Open()
+        $shipped[$entry.FullName.Substring($zip.BaseName.Length + 1).Replace('/', '\')] = [Convert]::ToHexString($sha.ComputeHash($stream))
+        $stream.Dispose()
+    }
+    $packed.Dispose()
+
+    $app = Join-Path $profilePath 'AppData\Local\Programs\Highdive'
+    $programs = Join-Path $profilePath 'AppData\Roaming\Microsoft\Windows\Start Menu\Programs'
+    $start = Join-Path $programs 'Highdive.lnk'
+    $atSignIn = Join-Path $programs 'Startup\Highdive.lnk'
+    $highdive = Join-Path $app 'highdive.exe'
+    $remover = Join-Path $app 'unins000.exe'
+    $settingsFolder = Join-Path $profilePath 'AppData\Roaming\highdive'
+    $config = Join-Path $settingsFolder 'config.toml'
+    $data = Join-Path $profilePath 'AppData\Local\highdive'
+    $uninstallKey = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\{B0C7B0F4-5D1E-4C55-9C1B-6B5B6E2F7A31}_is1'
+    $version = $zip.BaseName -replace '^Highdive-(.*)-windows-x64$', '$1'
+    $quiet = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART'
+
+    function Install([string]$file, [string]$label, [string]$more = '') {
+        $log = Join-Path $root "$label.log"
+        [void](Said-AsUser "`"$file`" $quiet $more /LOG=`"$log`"")
+        Copy-Item $log $Report -ErrorAction SilentlyContinue
+        Check ($code -eq 0) "$($label): the installer ends with 0 ($code)"
+    }
+    function Installed-As([string]$expected) {
+        $said = Said-AsUser "reg query `"$uninstallKey`""
+        Check ($said -match "DisplayVersion\s+REG_SZ\s+$([regex]::Escape($expected))\s") "Windows lists Highdive $expected among the installed apps"
+        Check ($said -match 'UninstallString\s+REG_SZ\s+\S') "the entry can remove it"
+        Check (Test-Path $start) "there is a Start menu entry"
+    }
+    function Same-Files([string]$which) {
+        $wrong = @($shipped.Keys | Where-Object {
+                $file = Join-Path $app $_
+                -not (Test-Path -LiteralPath $file) -or (Get-FileHash -LiteralPath $file).Hash -ne $shipped[$_] })
+        $more = @(Get-ChildItem $app -Recurse -File | ForEach-Object { $_.FullName.Substring($app.Length + 1) } |
+            Where-Object { -not $shipped.ContainsKey($_) -and $_ -notmatch '^unins000\.' })
+        Check (-not $wrong -and -not $more) "$($which): the installed files are the zip's; wrong: $($wrong -join ', '); extra: $($more -join ', ')"
+    }
+    function No-Alert([string]$which) {
+        $boxes = @([Win]::Visible() | Where-Object { [Win]::Class($_) -eq '#32770' -and [Win]::Title($_) -eq 'Highdive' })
+        Check (-not $boxes) "$($which): Highdive reports no crash $(($boxes | ForEach-Object { Words $_ }) -join '; ')"
+    }
+    # A program with windows, not hidden behind a console that is.
+    function Open-AsUser([string]$file) {
+        [void](Start-Process $file -Credential $credential -LoadUserProfile -UseNewEnvironment -WorkingDirectory $root -PassThru)
+    }
+    # Presses a button of the installer's or uninstaller's window that says these words.
+    function Press([string]$words, [string]$button, [string]$shot) {
+        $is = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, $button)
+        $found = Await {
+            foreach ($w in [Win]::Visible()) {
+                if ([Win]::Title($w) -notmatch 'Highdive' -or (Words $w) -notmatch $words) { continue }
+                $it = [System.Windows.Automation.AutomationElement]::FromHandle($w).FindFirst([System.Windows.Automation.TreeScope]::Descendants, $is)
+                if ($it -and $it.Current.IsEnabled -and $it.Current.NativeWindowHandle) { return $w, [IntPtr]$it.Current.NativeWindowHandle }
+            }
+        } 90
+        Shot $shot
+        Check ($null -ne $found) "a window saying '$words' has '$button'"
+        if (-not $found) { Say "windows: $(([Win]::Visible() | ForEach-Object { "$(Describe $_) [$(Words $_)]" }) -join '; ')"; return }
+        # A click message: PowerShell 7 offers no UI Automation actions on plain Win32 buttons.
+        [void][Win]::SetForegroundWindow($found[0])
+        [void][Win]::PostMessageW($found[1], 0xF5, [IntPtr]::Zero, [IntPtr]::Zero)
+        # Until it has taken effect, or the next search would find this button again.
+        [void](Await { -not [Win]::Visible().Contains($found[0]) -or (Words $found[0]) -notmatch $words } 15)
+    }
+    function Keys-Listed { Said-AsUser 'cmdkey /list' }
+    function Removed([string]$which) {
+        Check ($null -ne (Await { -not (Test-Path $app) } 60)) "$($which): the program folder is gone $((Get-ChildItem $app -Recurse -File -ErrorAction SilentlyContinue).Name -join ', ')"
+        Check ((Ours).Count -eq 0) "$($which): no process of it is left $((Ours).Name -join ', ')"
+        Check (-not (Test-Path $start) -and -not (Test-Path $atSignIn)) "$($which): the shortcuts are gone"
+        [void](Said-AsUser "reg query `"$uninstallKey`"")
+        Check ($code -ne 0) "$($which): Windows no longer lists it"
+        No-Alert $which
+    }
+    Remove-Item $settingsFolder, $data -Recurse -Force -ErrorAction SilentlyContinue
+
+    # A first install, and removal of everything, chosen in the uninstaller.
+    Install $setup 'install'
+    Installed-As $version
+    Same-Files 'install'
+    Check (-not (Test-Path $atSignIn)) "it does not start with Windows unless asked"
+    Check ((Ours).Count -eq 0) "a silent install starts nothing"
+    [void](Start-Highdive 'installed')
+    $said = Said-AsUser "`"$highdive`" stop"
+    Check ("$said".Trim() -eq 'idle') "the installed daemon answers ($("$said".Trim()))"
+    Check ($null -ne (Await { Bar-Window 'Highdive settings' })) "Settings is open on a first start"
+    Start-Sleep 3
+    Say "folders of the user after a start: $((Get-ChildItem (Join-Path $profilePath 'AppData\Local'), (Join-Path $profilePath 'AppData\Roaming') -Directory).FullName -join ', ')"
+    [void](Said-AsUser 'cmdkey /generic:highdive/openai /user:highdive /pass:not-a-key')
+    [void](Said-AsUser 'cmdkey /generic:highdive/http://127.0.0.1:1/v1 /user:highdive /pass:not-a-key')
+    [void](Said-AsUser 'cmdkey /generic:another-program/token /user:other /pass:not-a-key')
+    $keys = Keys-Listed
+    Check ($keys -match 'target=highdive/openai' -and $keys -match 'target=another-program/token') "test keys are saved"
+    $log = Join-Path $root 'remove.log'
+    [void](Start-Process $remover -ArgumentList "/LOG=`"$log`"" -Credential $credential -LoadUserProfile -UseNewEnvironment -WorkingDirectory $root -PassThru)
+    Press 'remove' 'Yes' 'uninstall-confirm'
+    Press 'saved API keys' 'Yes' 'uninstall-remove-data'
+    Press 'removed' 'OK' 'uninstall-done'
+    Removed 'removal of everything'
+    Copy-Item $log $Report -ErrorAction SilentlyContinue
+    Check (-not (Test-Path $settingsFolder) -and -not (Test-Path $data)) "settings and data are gone when asked"
+    $keys = Keys-Listed
+    Check ($keys -notmatch 'target=highdive/') "Highdive's saved keys are gone when asked"
+    Check ($keys -match 'target=another-program/token') "another program's key stays"
+
+    # An upgrade over a running older version: the same files under an older number, with two that
+    # the new one does not have.
+    $old = Join-Path $root 'old-files'
+    Expand-Archive $zip.FullName $old
+    $old = Join-Path $old $zip.BaseName
+    Set-Content (Join-Path $old 'Qt6Gone.dll') 'from an older version'
+    New-Item (Join-Path $old 'qml\Gone') -ItemType Directory | Out-Null
+    Set-Content (Join-Path $old 'qml\Gone\qmldir') 'module Gone'
+    & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Qp /DVersion=0.0.1 /DNumbers=0.0.1 "/DStage=$old" "/O$root" "$PSScriptRoot\..\packaging\windows\installer.iss" | Out-Host
+    if ($LASTEXITCODE) { throw 'the older installer did not build' }
+    Install (Join-Path $root 'Highdive-0.0.1-windows-x64-setup.exe') 'older' '/TASKS=startup'
+    Installed-As '0.0.1'
+    Check (Test-Path $atSignIn) "it starts with Windows when asked"
+    [void](Start-Highdive 'older')
+    Check ($null -ne (Await { Bar-Window 'Highdive settings' })) "the older one is running"
+    Add-Content $config '# kept by the installer test'
+    [void](Said-AsUser 'cmdkey /generic:highdive/openai /user:highdive /pass:not-a-key')
+    $before = @(Ours | ForEach-Object Id)
+    Open-AsUser $setup
+    Press 'additional tasks' 'Next' 'upgrade-options'
+    Press 'finished|Completing' 'Finish' 'upgrade-finished'
+    Check ($before.Count -gt 1 -and -not (Get-Process -Id $before -ErrorAction SilentlyContinue)) "the upgrade ended the $($before.Count) running processes"
+    Check ($null -ne (Await { Bar-Window 'Highdive' } 60)) "the installer starts the new version at its end"
+    Shot 'upgraded'
+    No-Alert 'upgrade'
+    Installed-As $version
+    Same-Files 'upgrade'
+    Check (Test-Path $atSignIn) "the upgrade keeps the choice to start with Windows"
+    Check ((Get-Content $config -Raw) -match 'kept by the installer test') "the upgrade keeps the settings"
+    $said = Said-AsUser "`"$highdive`" stop"
+    Check ("$said".Trim() -eq 'idle') "the upgraded daemon answers ($("$said".Trim()))"
+
+    # A silent removal while it runs, which keeps what is the user's.
+    # Its output is not captured: the uninstaller's second process outlives the first and would hold the file.
+    [void](As-User "`"$remover`" $quiet")
+    Removed 'silent removal'
+    Check ((Get-Content $config -Raw) -match 'kept by the installer test') "a silent removal keeps the settings"
+    Check ((Keys-Listed) -match 'target=highdive/openai') "a silent removal keeps the saved keys"
 }
 finally {
     Mine | Stop-Process -Force -ErrorAction SilentlyContinue

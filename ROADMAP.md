@@ -11,14 +11,14 @@ Status: **done**, **in progress**, **blocked** (with the reason), **pending**, *
 | 1 | Inspect the repository and its architecture | done |
 | 2 | Save this roadmap | done |
 | 3 | [Project rules for any contributor](#project-rules) | done |
-| 4 | [Open-source structure and clean-up](#open-source-structure) | in progress |
+| 4 | [Open-source structure and clean-up](#open-source-structure) | done |
 | 5 | [AI providers](#ai-providers) | done; tested with recorded replies, not yet with real accounts |
 | 6 | [Provider icons](#provider-icons) | done; initials where a brand asks for permission first |
 | 7 | [Custom instructions](#custom-instructions) | done; not yet tried with a real provider |
 | 8 | [Memory](#memory) | done; not yet tried with a real provider |
 | 9 | [Live voice](#live-voice) | on hold: becomes an enhancement issue when the maintainer says so |
-| 10 | [Integration: review, tests, regressions](#production-readiness) | pending |
-| 11 | [Public-release checks, then make the repository public](#public-release) | pending |
+| 10 | [Integration: review, tests, regressions](#production-readiness) | done on private displays and in CI; not yet clicked through on a real GNOME or Windows desktop |
+| 11 | [Public-release checks, then make the repository public](#public-release) | done |
 | 12 | [First release](#first-release) | on hold: the last step, started only when the maintainer asks |
 | | macOS | on hold: no work until it is explicitly requested |
 
@@ -38,8 +38,8 @@ Status: **done**, **in progress**, **blocked** (with the reason), **pending**, *
 
 - [x] Remove internal, outdated, redundant and unnecessary documents. Keep what is needed to understand, build, use or maintain the project.
 - [x] Have what a professional project needs: README, licence, contributing guide, security policy, code of conduct, and the configuration, build and development files.
-- [ ] Review cleanliness, dependencies, configuration, secrets, environment files and release readiness.
-- [ ] Expose no credentials, API keys, personal information, private configuration or internal material, in the files or in the git history.
+- [x] Review cleanliness, dependencies, configuration, secrets, environment files and release readiness.
+- [x] Expose no credentials, API keys, personal information, private configuration or internal material, in the files or in the git history.
 
 ## AI providers
 
@@ -112,17 +112,18 @@ Also done, found while reviewing the documentation:
 
 ## Public release
 
-- [ ] All checks above pass; the history and files are scanned for secrets and personal data.
-- [ ] Continuous integration passes on Linux and Windows. **Blocked:** GitHub refuses to start jobs while the repository is private (billing).
-- [ ] The repository is made public only after these, with private vulnerability reporting turned on at the same time, because [SECURITY.md](SECURITY.md) depends on it.
+- [x] All checks above pass; the history and files are scanned for secrets and personal data.
+- [x] Continuous integration passes on Linux and Windows.
+- [x] The repository is public, with private vulnerability reporting turned on, because [SECURITY.md](SECURITY.md) depends on it.
 
 ## First release
 
 Always the last step. Everything else, including features still to be requested, goes in first, so that one release covers it all. Nothing is tagged or published before the maintainer asks.
 
 - [ ] Decide the final name and logo.
-- [ ] First-start guide: choose a provider, see what it receives, grant permissions, choose voice or typing, try one safe task. Every step can be skipped.
-- [ ] Metadata, version, and signed packages for Linux and Windows.
+- [x] First-start guide: choose a provider, see what it receives, grant permissions, choose voice or typing, try one safe task. Every step can be skipped.
+- [x] A Windows installer for one user, without administrator rights, tested in CI (install, upgrade, removal).
+- [ ] Metadata, version, a Linux package, and signing for Windows.
 - [ ] One real-provider run and a check on a real Windows 11 PC.
 
 ## Known unfinished work
@@ -160,6 +161,7 @@ Carried over from the earlier plans. Pending, in no fixed order.
 
 | Date | Decision | Why |
 |---|---|---|
+| 2026-12-25 | The repository went public before the last checks had run. | GitHub did not start jobs while it was private; the maintainer approved it, and everything was scanned and tested locally first. |
 | 2026-12-25 | Providers are rows in one table, and a saved key belongs to one provider or one server address. | Adding a service needs no new code, and a key cannot reach a server it was not saved for. |
 | 2026-12-25 | OpenAI, Anthropic, Google and OpenCode show an initial instead of a logo. | Their brand rules ask for permission or do not clearly allow it ([sources](crates/core/icons/NOTICE.md)). |
 | 2026-12-25 | Live voice is a front end to Highdive's agent, not a second agent. | Any provider can still do the work, and there is one approval policy and one Stop. |
