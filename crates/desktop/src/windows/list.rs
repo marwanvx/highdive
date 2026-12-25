@@ -62,7 +62,7 @@ fn process(window: HWND) -> u32 {
 
 /// None for what is not on screen: hidden, or kept hidden by the system (cloaked: another virtual desktop, a
 /// suspended app).
-fn describe(window: HWND) -> Option<Top> {
+pub(super) fn describe(window: HWND) -> Option<Top> {
     let mut cloaked = 0u32;
     let mut title = [0u16; 512];
     let mut bounds = RECT::default();
@@ -169,7 +169,7 @@ fn program(pid: u32) -> (String, String) {
     }
 }
 
-fn app_pid(top: &Top) -> u32 {
+pub(super) fn app_pid(top: &Top) -> u32 {
     hosted(hwnd(top.id)).unwrap_or(top.pid)
 }
 

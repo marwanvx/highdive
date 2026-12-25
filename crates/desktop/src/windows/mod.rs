@@ -6,6 +6,7 @@ mod list;
 mod monitors;
 mod rights;
 
+pub use capture::{Method, Screen};
 pub use list::Top;
 pub use monitors::Monitor;
 
