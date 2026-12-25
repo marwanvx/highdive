@@ -385,6 +385,7 @@ try {
     Press 'finished|Completing' 'Finish' 'upgrade-finished'
     Check ($before.Count -gt 1 -and -not (Get-Process -Id $before -ErrorAction SilentlyContinue)) "the upgrade ended the $($before.Count) running processes"
     Check ($null -ne (Await { Bar-Window 'Highdive' } 60)) "the installer starts the new version at its end"
+    Start-Sleep 5
     Shot 'upgraded'
     No-Alert 'upgrade'
     Installed-As $version
