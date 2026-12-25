@@ -2,7 +2,11 @@ use highdive_desktop::{Win32, capture::filter::Rect};
 use serde_json::{Value, json};
 use std::{
     io::{BufRead, Write},
-    sync::{Mutex, OnceLock, mpsc},
+    sync::{
+        Mutex, OnceLock,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     time::{SystemTime, UNIX_EPOCH},
 };
 use windows::{
@@ -24,6 +28,11 @@ const STATE: u32 = WM_APP + 2;
 const HIDE: u32 = WM_APP + 3;
 const MINIMIZE: u32 = WM_APP + 4;
 const ENABLE: u32 = WM_APP + 5;
+const PAINT: u32 = WM_APP + 6;
+const FADE: u32 = WM_APP + 7;
+const MENU: u32 = WM_APP + 8;
+
+static PAINTED: AtomicBool = AtomicBool::new(false);
 
 /// The colours of the outermost pixels of the client area, as `0x00BBGGRR`: top red, bottom green, left blue,
 /// right yellow.
@@ -167,7 +176,14 @@ fn paint(window: HWND) {
             FillRect(dc, &r, brush);
             let _ = DeleteObject(brush.into());
         };
-        fill(area, 0xE0E0E0);
+        fill(
+            area,
+            if PAINTED.load(Ordering::Relaxed) {
+                0xFF00FF
+            } else {
+                0xE0E0E0
+            },
+        );
         fill(RECT { bottom: 1, ..area }, EDGES[0]);
         fill(
             RECT {
@@ -279,6 +295,33 @@ unsafe extern "system" fn procedure(
                 let _ = EnableWindow(window, enable);
                 let command = if enable { "enable" } else { "disable" };
                 emit(json!({"kind": "done", "command": command, "ok": true}));
+                return LRESULT(0);
+            }
+            PAINT => {
+                PAINTED.fetch_xor(true, Ordering::Relaxed);
+                let _ = InvalidateRect(Some(window), None, false);
+                let _ = UpdateWindow(window);
+                emit(json!({"kind": "done", "command": "paint", "ok": true}));
+                return LRESULT(0);
+            }
+            FADE => {
+                let style = GetWindowLongPtrW(window, GWL_EXSTYLE);
+                SetWindowLongPtrW(window, GWL_EXSTYLE, style | WS_EX_LAYERED.0 as isize);
+                let alpha = if wparam.0 != 0 { 128 } else { 255 };
+                let ok = SetLayeredWindowAttributes(window, COLORREF(0), alpha, LWA_ALPHA).is_ok();
+                let command = if wparam.0 != 0 { "fade" } else { "solid" };
+                emit(json!({"kind": "done", "command": command, "ok": ok}));
+                return LRESULT(0);
+            }
+            MENU => {
+                // Opens the Test menu as Alt+T does. Its loop runs until the menu is closed.
+                emit(json!({"kind": "done", "command": "menu", "ok": true}));
+                SendMessageW(
+                    window,
+                    WM_SYSCOMMAND,
+                    Some(WPARAM(SC_KEYMENU as usize)),
+                    Some(LPARAM(isize::from(b't'))),
+                );
                 return LRESULT(0);
             }
             WM_DESTROY => {
@@ -496,6 +539,12 @@ fn commands(main: isize, thaw: mpsc::Sender<()>) {
             "minimize" => (MINIMIZE, 0),
             "disable" => (ENABLE, 0),
             "enable" => (ENABLE, 1),
+            "paint" => (PAINT, 0),
+            "fade" => (FADE, 1),
+            "solid" => (FADE, 0),
+            "menu" => (MENU, 0),
+            // Closes an open menu.
+            "cancel" => (WM_CANCELMODE, 0),
             "close" => (WM_CLOSE, 0),
             other => {
                 emit(json!({"kind": "done", "command": other, "ok": false}));

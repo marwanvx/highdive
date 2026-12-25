@@ -5,7 +5,8 @@
 //! Arguments: `--title T`, `--at X Y` and `--size W H` (client area, physical pixels), `--monitor N` (the primary
 //! is 0, the rest left to right; `--at` is then relative to it), `--borderless`, `--topmost`, `--tool`.
 //!
-//! Commands: `freeze`, `thaw`, `hide` (from capture), `show`, `minimize`, `disable`, `enable`, `state`, `close`.
+//! Commands: `freeze`, `thaw`, `hide` (from capture), `show`, `minimize`, `disable`, `enable`, `paint` (the background,
+//! grey or magenta), `fade` (half transparent), `solid`, `menu` (opens it), `cancel` (closes it), `state`, `close`.
 #![windows_subsystem = "windows"]
 
 #[cfg(windows)]

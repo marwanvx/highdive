@@ -1,0 +1,605 @@
+#![cfg(windows)]
+//! Pictures of the real desktop of a throwaway Windows machine; see `windows.rs` for how to run these.
+
+mod normal_user;
+mod support;
+
+use highdive_desktop::{
+    Method, Monitor, Screen, Win32,
+    capture::{
+        Frame,
+        filter::{ModelFrame, Rect},
+    },
+};
+use std::{
+    io,
+    os::windows::process::CommandExt,
+    process::Command,
+    time::{Duration, Instant},
+};
+use support::{TestWindow, desktop, wait_until};
+use windows::{
+    Win32::{
+        Graphics::Gdi::*,
+        System::{
+            ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX},
+            Threading::{CREATE_NEW_CONSOLE, GetCurrentProcess},
+        },
+    },
+    core::PCWSTR,
+};
+
+const MAGENTA: [u8; 3] = [255, 0, 255];
+const GREY: [u8; 3] = [0xE0, 0xE0, 0xE0];
+const BLACK: [u8; 3] = [0, 0, 0];
+const METHODS: [Method; 2] = [Method::Graphics, Method::Gdi];
+
+fn screen(desktop: Win32) -> Screen {
+    let screen = Screen::new(desktop);
+    let (method, why) = screen.method();
+    println!("method: {method:?} {}", why.unwrap_or_default());
+    screen
+}
+
+fn primary(desktop: &Win32) -> Monitor {
+    desktop.monitors().unwrap()[0]
+}
+
+fn pid(desktop: &Win32, window: &TestWindow) -> u32 {
+    let tops = desktop.tops().unwrap();
+    tops.iter().find(|top| top.id == window.id()).unwrap().pid
+}
+
+fn rect_of(desktop: &Win32, id: u64) -> Rect {
+    let tops = desktop.tops().unwrap();
+    tops.iter().find(|top| top.id == id).unwrap().rect
+}
+
+fn pixel(frame: &Frame, x: i32, y: i32) -> [u8; 3] {
+    let at = (y as usize * frame.width as usize + x as usize) * 4;
+    frame.pixels[at..at + 3].try_into().unwrap()
+}
+
+/// The pixel of a model frame at a point of the screen, the frame starting at `origin`.
+fn at(frame: &ModelFrame, origin: Rect, (x, y): (i32, i32)) -> [u8; 3] {
+    let at = ((y - origin.y) as usize * frame.width as usize + (x - origin.x) as usize) * 3;
+    frame.bgr[at..at + 3].try_into().unwrap()
+}
+
+fn middle(r: Rect) -> (i32, i32) {
+    (r.x + r.width / 2, r.y + r.height / 2)
+}
+
+fn look(screen: &mut Screen, ours: u32) -> io::Result<ModelFrame> {
+    screen
+        .capture_for_model(|pid| pid == ours, |_, _| Ok(()))
+        .map(|(frame, _)| frame)
+}
+
+/// Looks until the answer is the wanted one: a window takes a moment to be drawn.
+fn look_until(
+    screen: &mut Screen,
+    ours: u32,
+    what: &str,
+    wanted: impl Fn(&ModelFrame) -> bool,
+) -> ModelFrame {
+    wait_until(what, || look(screen, ours).ok().filter(&wanted))
+}
+
+fn refusal(screen: &mut Screen, ours: u32, words: &str) {
+    wait_until(words, || match look(screen, ours) {
+        Err(error) if error.to_string().contains(words) => {
+            println!("refused: {error}");
+            Some(())
+        }
+        _ => None,
+    });
+}
+
+#[tokio::test]
+#[ignore = "takes over the screen"]
+async fn a_model_gets_the_focused_window_exact_to_its_edges() {
+    let desktop = desktop();
+    let mut screen = screen(desktop);
+    let window = TestWindow::open(&["--borderless", "--at", "101", "103", "--size", "401", "303"]);
+    desktop.focus(window.id()).await.unwrap();
+    let client = window.rect("client");
+    let (right, bottom) = (client.x + 400, client.y + 302);
+    let (mid_x, mid_y) = middle(client);
+    // Blue, green, red: top red, bottom green, left blue, right yellow.
+    let edges = [
+        ((client.x, client.y), [0, 0, 255]),
+        ((mid_x, client.y), [0, 0, 255]),
+        ((right, client.y), [0, 0, 255]),
+        ((mid_x, bottom), [0, 255, 0]),
+        ((client.x, mid_y), [255, 0, 0]),
+        ((right, mid_y), [0, 255, 255]),
+    ];
+    let frame = look_until(&mut screen, 0, "the edges", |f| {
+        (f.width, f.height) == (401, 303) && edges.iter().all(|&(p, c)| at(f, client, p) == c)
+    });
+    assert_eq!(frame.bgr.len(), 401 * 303 * 3);
+    drop(window);
+
+    // With a frame and title: what is drawn of it, not the invisible resize borders.
+    let window = TestWindow::open(&["--at", "200", "200"]);
+    desktop.focus(window.id()).await.unwrap();
+    let client = window.rect("client");
+    let (whole, shown) = (rect_of(&desktop, window.id()), middle(client).1);
+    let frame = look_until(&mut screen, 0, "the decorated window", |f| {
+        at(f, whole, (client.x, shown)) == [255, 0, 0]
+    });
+    println!("frame bounds {whole:?}, client {client:?}");
+    assert_eq!(
+        (frame.width as i32, frame.height as i32),
+        (whole.width, whole.height)
+    );
+    assert_eq!(
+        at(&frame, whole, (client.x + client.width - 1, shown)),
+        [0, 255, 255]
+    );
+}
+
+#[tokio::test]
+#[ignore = "takes over the screen"]
+async fn what_covers_the_window_is_black_and_its_menu_is_not() {
+    let desktop = desktop();
+    let mut screen = screen(desktop);
+    let mut window = TestWindow::open(&["--title", "Highdive target", "--at", "40", "60"]);
+    let mut other = TestWindow::open(&[
+        "--title",
+        "Highdive other",
+        "--borderless",
+        "--topmost",
+        "--at",
+        "300",
+        "350",
+        "--size",
+        "200",
+        "100",
+    ]);
+    let bar = TestWindow::open(&[
+        "--title",
+        "Highdive bar",
+        "--borderless",
+        "--topmost",
+        "--tool",
+        "--at",
+        "420",
+        "200",
+        "--size",
+        "150",
+        "40",
+    ]);
+    let ours = pid(&desktop, &bar);
+    desktop.focus(window.id()).await.unwrap();
+    let whole = rect_of(&desktop, window.id());
+    let (covering, bar_at) = (other.rect("client"), bar.rect("client"));
+    let black = |f: &ModelFrame, r: Rect| {
+        [
+            (r.x, r.y),
+            middle(r),
+            (r.x + r.width - 1, r.y + r.height - 1),
+        ]
+        .iter()
+        .all(|&p| at(f, whole, p) == BLACK)
+    };
+    let beside = (covering.x - 1, covering.y + 50);
+    let masked =
+        |f: &ModelFrame| black(f, covering) && black(f, bar_at) && at(f, whole, beside) != BLACK;
+    look_until(&mut screen, ours, "the covered parts in black", masked);
+
+    // Hidden from capture, the covering window would show what is behind it: still black.
+    assert!(other.command("hide"));
+    let raw = wait_until("it to leave the screen's own picture", || {
+        let frame = screen.grab(&primary(&desktop)).unwrap();
+        (pixel(&frame, middle(covering).0, middle(covering).1) != GREY).then_some(frame)
+    });
+    drop(raw);
+    look_until(&mut screen, ours, "the hidden cover still black", masked);
+    drop(other);
+
+    window.send("menu");
+    let menu = wait_until("the menu to open", || {
+        desktop
+            .tops()
+            .unwrap()
+            .into_iter()
+            .find(|t| t.class == "#32768")
+    });
+    println!("menu {:?} over window {whole:?}", menu.rect);
+    let inside = middle(menu.rect);
+    look_until(&mut screen, ours, "the app's own menu kept", |f| {
+        at(f, whole, inside) != BLACK && black(f, bar_at)
+    });
+    window.send("cancel");
+}
+
+#[tokio::test]
+#[ignore = "takes over the screen"]
+async fn a_window_that_cannot_be_shown_is_refused_by_name() {
+    let desktop = desktop();
+    let mut screen = screen(desktop);
+    let mut window = TestWindow::open(&["--title", "Highdive target"]);
+    desktop.focus(window.id()).await.unwrap();
+    look(&mut screen, 0).unwrap();
+
+    assert!(window.command("hide"));
+    refusal(&mut screen, 0, "hides itself from screen capture");
+    assert!(window.command("show"));
+    assert!(window.command("fade"));
+    refusal(&mut screen, 0, "see-through");
+    assert!(window.command("solid"));
+    wait_until("a picture again", || look(&mut screen, 0).ok());
+
+    let cover = TestWindow::open(&[
+        "--title",
+        "Highdive cover",
+        "--topmost",
+        "--at",
+        "0",
+        "0",
+        "--size",
+        "900",
+        "700",
+    ]);
+    desktop.focus(window.id()).await.unwrap();
+    refusal(&mut screen, 0, "covers the whole");
+    drop(cover);
+
+    desktop.focus(window.id()).await.unwrap();
+    let ours = pid(&desktop, &window);
+    refusal(&mut screen, ours, "Highdive's own window");
+}
+
+#[tokio::test]
+#[ignore = "takes over the screen"]
+async fn a_picture_shows_what_was_drawn_just_before() {
+    let desktop = desktop();
+    let mut screen = screen(desktop);
+    let mut window = TestWindow::open(&[]);
+    desktop.focus(window.id()).await.unwrap();
+    let client = window.rect("client");
+    let probe = (client.x + 4, client.y + client.height / 2);
+    let monitor = primary(&desktop);
+    wait_until("the window drawn", || {
+        let frame = screen.grab(&monitor).unwrap();
+        (pixel(&frame, probe.0, probe.1) == GREY).then_some(())
+    });
+    let mut magenta = false;
+    for method in METHODS {
+        let mut stale = 0;
+        for _ in 0..100 {
+            assert!(window.command("paint"));
+            magenta = !magenta;
+            let frame = screen.grab_with(method, &monitor).unwrap();
+            let want = if magenta { MAGENTA } else { GREY };
+            stale += usize::from(pixel(&frame, probe.0, probe.1) != want);
+        }
+        println!("{method:?}: {stale} of 100 pictures missed what was just drawn");
+        assert_eq!(stale, 0, "{method:?}");
+    }
+
+    // A still screen: no window changes, and a picture still comes, at once.
+    let before = screen.grab_with(Method::Gdi, &monitor).unwrap().timestamp;
+    std::thread::sleep(Duration::from_secs(3));
+    for method in METHODS {
+        let start = Instant::now();
+        let frame = screen.grab_with(method, &monitor).unwrap();
+        println!(
+            "{method:?} of a still screen in {:?}, stamped {:?} after one taken 3 s before",
+            start.elapsed(),
+            frame.timestamp.checked_sub(before)
+        );
+    }
+}
+
+fn private_bytes() -> usize {
+    let mut counters = PROCESS_MEMORY_COUNTERS_EX::default();
+    // SAFETY: the structure is as long as said.
+    unsafe {
+        GetProcessMemoryInfo(
+            GetCurrentProcess(),
+            (&raw mut counters).cast(),
+            size_of_val(&counters) as u32,
+        )
+    }
+    .unwrap();
+    counters.PrivateUsage
+}
+
+fn timed(label: &str, count: usize, mut take: impl FnMut() -> io::Result<()>) {
+    let mut times: Vec<Duration> = (0..count)
+        .map(|_| {
+            let start = Instant::now();
+            take().unwrap();
+            start.elapsed()
+        })
+        .collect();
+    times.sort();
+    println!(
+        "{label}: {count} times, median {:?}, p95 {:?}, worst {:?}",
+        times[count / 2],
+        times[count * 95 / 100],
+        times[count - 1]
+    );
+}
+
+#[tokio::test]
+#[ignore = "takes over the screen"]
+async fn capture_speed_and_memory() {
+    let desktop = desktop();
+    let monitor = primary(&desktop);
+    let window = TestWindow::open(&[]);
+    desktop.focus(window.id()).await.unwrap();
+    let start = Instant::now();
+    let mut screen = screen(desktop);
+    println!("set up in {:?}", start.elapsed());
+    for method in METHODS {
+        let start = Instant::now();
+        screen.grab_with(method, &monitor).unwrap();
+        println!(
+            "{method:?} first picture of {:?}: {:?}",
+            monitor.rect,
+            start.elapsed()
+        );
+    }
+    for method in METHODS {
+        timed(&format!("{method:?}"), 200, || {
+            screen.grab_with(method, &monitor).map(drop)
+        });
+    }
+    timed("Graphics through half floats", 200, || {
+        screen.grab_hdr(&monitor, 1.0).map(drop)
+    });
+    timed("BitBlt without waiting for the compositor", 200, || {
+        desktop.bitblt(monitor.rect).map(drop)
+    });
+    timed("the whole model picture", 50, || {
+        look(&mut screen, 0).map(drop)
+    });
+
+    for method in METHODS {
+        for _ in 0..20 {
+            screen.grab_with(method, &monitor).unwrap();
+        }
+        let before = private_bytes();
+        for _ in 0..1000 {
+            screen.grab_with(method, &monitor).unwrap();
+        }
+        let grown = private_bytes().saturating_sub(before);
+        println!("{method:?}: {grown} bytes more after 1000 pictures");
+        assert!(grown < 32 << 20, "{method:?} keeps memory");
+    }
+
+    // The path an HDR screen takes gives the same picture of an ordinary one.
+    let plain = screen.grab_with(Method::Graphics, &monitor).unwrap();
+    let float = screen.grab_hdr(&monitor, 1.0).unwrap();
+    let area = window.rect("client");
+    let mut worst = 0;
+    for y in area.y..area.y + area.height {
+        for x in area.x..area.x + area.width {
+            for (a, b) in pixel(&plain, x, y).iter().zip(pixel(&float, x, y)) {
+                worst = worst.max(a.abs_diff(b));
+            }
+        }
+    }
+    println!("half floats differ by at most {worst}");
+    assert!(worst <= 1);
+}
+
+/// Ends the programs a test started, also when it fails.
+struct Ends(Vec<&'static str>);
+
+impl Drop for Ends {
+    fn drop(&mut self) {
+        for name in &self.0 {
+            let _ = Command::new("taskkill")
+                .args(["/f", "/t", "/im", name])
+                .output();
+        }
+    }
+}
+
+#[tokio::test]
+#[ignore = "takes over the screen"]
+async fn both_methods_show_ordinary_programs() {
+    let desktop = desktop();
+    let mut screen = screen(desktop);
+    let folder = std::env::temp_dir().join("Highdive Bilder ünï");
+    std::fs::create_dir_all(&folder).unwrap();
+    let text = folder.join("HighdiveNote.txt");
+    std::fs::write(&text, "Highdive sees this\r\n".repeat(30)).unwrap();
+    let page = folder.join("page.html");
+    std::fs::write(
+        &page,
+        "<title>HighdiveEdge</title><body style='background:#38a'>Highdive",
+    )
+    .unwrap();
+    let _ends = Ends(vec!["notepad.exe", "msedge.exe"]);
+
+    Command::new("notepad.exe").arg(&text).spawn().unwrap();
+    let edge = ["ProgramFiles(x86)", "ProgramFiles"]
+        .iter()
+        .filter_map(std::env::var_os)
+        .map(|root| std::path::Path::new(&root).join("Microsoft/Edge/Application/msedge.exe"))
+        .find(|path| path.is_file())
+        .expect("Edge");
+    Command::new(edge)
+        .arg(format!(
+            "--user-data-dir={}",
+            folder.join("profile").display()
+        ))
+        .args([
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--new-window",
+        ])
+        .arg(&page)
+        .spawn()
+        .unwrap();
+    let mut console = Command::new("cmd.exe")
+        .args(["/k", "title HighdiveConsole & dir C:\\Windows"])
+        .creation_flags(CREATE_NEW_CONSOLE.0)
+        .spawn()
+        .unwrap();
+    let test = TestWindow::open(&["--title", "HighdiveTest"]);
+    let monitor = primary(&desktop);
+
+    for name in [
+        "HighdiveNote",
+        "HighdiveEdge",
+        "HighdiveConsole",
+        "HighdiveTest",
+    ] {
+        let found = wait_until(name, || {
+            desktop
+                .windows()
+                .unwrap()
+                .into_iter()
+                .find(|w| w.title.contains(name))
+        });
+        desktop.focus(found.id).await.unwrap();
+        // Programs draw their contents a while after their window.
+        std::thread::sleep(Duration::from_secs(3));
+        let area = rect_of(&desktop, found.id);
+        let [graphics, gdi] = METHODS.map(|m| screen.grab_with(m, &monitor).unwrap());
+        let (mut count, mut dark, mut differ) = (0, [0, 0], 0);
+        for y in area.y.max(0)..(area.y + area.height).min(monitor.rect.height) {
+            for x in area.x.max(0)..(area.x + area.width).min(monitor.rect.width) {
+                let (a, b) = (pixel(&graphics, x, y), pixel(&gdi, x, y));
+                count += 1;
+                dark[0] += usize::from(a == BLACK);
+                dark[1] += usize::from(b == BLACK);
+                differ += usize::from(a != b);
+            }
+        }
+        println!(
+            "{name} ({}): {count} pixels, black {} by Graphics and {} by GDI, {differ} differ",
+            found.app, dark[0], dark[1]
+        );
+        let model = look(&mut screen, 0);
+        println!("  model: {:?}", model.as_ref().map(|f| (f.width, f.height)));
+        // A console is black by itself.
+        if name != "HighdiveConsole" {
+            assert!(
+                dark[0] < count / 2 && dark[1] < count / 2,
+                "{name} is black"
+            );
+        }
+        model.unwrap();
+    }
+    drop(test);
+    let _ = console.kill();
+    let _ = console.wait();
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
+/// Changes the primary screen's mode; false when Windows refuses it.
+fn set_mode(change: impl FnOnce(&mut DEVMODEW)) -> bool {
+    let mut mode = DEVMODEW {
+        dmSize: size_of::<DEVMODEW>() as u16,
+        ..Default::default()
+    };
+    // SAFETY: the structure says its own size; a null name is the primary screen.
+    unsafe {
+        assert!(EnumDisplaySettingsW(PCWSTR::null(), ENUM_CURRENT_SETTINGS, &mut mode).as_bool());
+        change(&mut mode);
+        let done = ChangeDisplaySettingsW(Some(&mode), CDS_TYPE(0));
+        if done != DISP_CHANGE_SUCCESSFUL {
+            println!("Windows refused the mode: {done:?}");
+        }
+        done == DISP_CHANGE_SUCCESSFUL
+    }
+}
+
+struct Restore;
+
+impl Drop for Restore {
+    fn drop(&mut self) {
+        // SAFETY: back to the mode in the registry.
+        unsafe { ChangeDisplaySettingsW(None, CDS_TYPE(0)) };
+    }
+}
+
+#[tokio::test]
+#[ignore = "changes the screen"]
+async fn a_new_resolution_and_a_turned_screen_are_followed() {
+    let desktop = desktop();
+    let mut screen = screen(desktop);
+    let window = TestWindow::open(&["--borderless", "--at", "50", "60", "--size", "300", "200"]);
+    desktop.focus(window.id()).await.unwrap();
+    let (_, first) = screen.capture_for_model(|_| false, |_, _| Ok(())).unwrap();
+    let _restore = Restore;
+    assert!(set_mode(|m| {
+        (m.dmPelsWidth, m.dmPelsHeight) = (1280, 720);
+        m.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT;
+    }));
+    wait_until("the new resolution", || {
+        (primary(&desktop).rect.width == 1280).then_some(())
+    });
+    for method in METHODS {
+        let frame = screen.grab_with(method, &primary(&desktop)).unwrap();
+        assert_eq!((frame.width, frame.height), (1280, 720), "{method:?}");
+    }
+    let (_, second) = screen.capture_for_model(|_| false, |_, _| Ok(())).unwrap();
+    assert_ne!(
+        first.generation, second.generation,
+        "old points are refused"
+    );
+
+    let turned = set_mode(|m| {
+        (m.dmPelsWidth, m.dmPelsHeight) = (720, 1280);
+        m.Anonymous1.Anonymous2.dmDisplayOrientation = DMDO_90;
+        m.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_DISPLAYORIENTATION;
+    });
+    if !turned {
+        println!("this screen cannot be turned: rotation is untested");
+        return;
+    }
+    wait_until("the turned screen", || {
+        (primary(&desktop).rect.width == 720).then_some(())
+    });
+    desktop.focus(window.id()).await.unwrap();
+    let client = wait_until("the window", || {
+        let r = rect_of(&desktop, window.id());
+        (r.width == 300).then_some(r)
+    });
+    for method in METHODS {
+        let frame = screen.grab_with(method, &primary(&desktop)).unwrap();
+        assert_eq!((frame.width, frame.height), (720, 1280), "{method:?}");
+        let top = pixel(&frame, client.x + 150, client.y);
+        assert_eq!(
+            top,
+            [0, 0, 255],
+            "{method:?}: the red top edge is at the top"
+        );
+    }
+}
+
+#[tokio::test]
+#[ignore = "takes over the screen"]
+async fn a_standard_user_gets_pictures() {
+    desktop();
+    normal_user::run(
+        "pictures_as_a_normal_user",
+        &[("HIGHDIVE_TEST_LOWERED", "1".into())],
+    );
+}
+
+/// Runs with a standard user's token, started by the test above.
+#[tokio::test]
+#[ignore = "takes over the screen"]
+async fn pictures_as_a_normal_user() {
+    if std::env::var_os("HIGHDIVE_TEST_LOWERED").is_none() {
+        return;
+    }
+    let desktop = desktop();
+    let mut screen = screen(desktop);
+    let window = TestWindow::open(&[]);
+    desktop.focus(window.id()).await.unwrap();
+    for method in METHODS {
+        screen.grab_with(method, &primary(&desktop)).unwrap();
+    }
+    look(&mut screen, 0).unwrap();
+}
