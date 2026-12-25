@@ -508,13 +508,8 @@ async fn wpf_controls_are_set() {
     confirmed(values.set(second, &ElementOp::Select).await);
 }
 
-#[tokio::test]
-#[ignore = "takes over the screen"]
-async fn a_page_in_edge_is_listed_with_its_passwords_masked() {
-    let desktop = desktop();
-    let mut values = Values::new(desktop);
-    let page = folder().join("page.html");
-    std::fs::write(&page, PAGE).unwrap();
+/// Edge on a page, with a profile of its own.
+fn edge(page: &std::path::Path) -> App {
     let edge = [
         std::env::var("ProgramFiles(x86)"),
         std::env::var("ProgramFiles"),
@@ -525,16 +520,67 @@ async fn a_page_in_edge_is_listed_with_its_passwords_masked() {
     .find(|p| p.is_file())
     .expect("Edge is on every supported Windows");
     let profile = folder().join("edge");
-    let _app = App(Command::new(edge)
+    App(Command::new(edge)
         .arg(format!("--user-data-dir={}", profile.display()))
         .args([
             "--no-first-run",
             "--no-default-browser-check",
             "--window-size=900,700",
         ])
-        .arg(&page)
+        .arg(page)
         .spawn()
-        .unwrap());
+        .unwrap())
+}
+
+/// The field xterm.js, the terminal of VS Code and other editors, takes its keys through.
+const XTERM: &str = r#"<!doctype html><meta charset="utf-8"><title>Highdive shell page</title>
+<textarea class="xterm-helper-textarea" aria-label="Terminal 1, bash" autofocus></textarea>"#;
+
+#[tokio::test]
+#[ignore = "takes over the screen"]
+async fn a_terminal_inside_a_page_is_known_as_one() {
+    let desktop = desktop();
+    let mut values = Values::new(desktop);
+    let page = folder().join("shell.html");
+    std::fs::write(&page, XTERM).unwrap();
+    let _app = edge(&page);
+    let id = window_titled(&desktop, "Highdive shell page");
+    desktop.focus(id).await.unwrap();
+    let end = Instant::now() + PATIENCE;
+    let target = loop {
+        let target = values.target(id, None).await;
+        if target.as_ref().is_some_and(|t| t.role == "terminal") {
+            break target;
+        }
+        assert!(
+            Instant::now() < end,
+            "not a terminal: {target:?}\n{}",
+            powershell(FOCUS)
+        );
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    };
+    // Keys go to a shell, and what the field holds is not the screen: nothing is read back from it.
+    let ctx = Context {
+        window: desktop.identity(id),
+        element: target,
+    };
+    let typed = InputEvent::Text(Text {
+        text: "ls".into(),
+        sensitive: false,
+    });
+    assert_eq!(input_risk(&typed, &ctx), Risk::Irreversible);
+    let sample = values.focused(Some(id), FieldQuery::Before).await.unwrap();
+    assert!(sample.is_none_or(|s| s.target.is_none()));
+}
+
+#[tokio::test]
+#[ignore = "takes over the screen"]
+async fn a_page_in_edge_is_listed_with_its_passwords_masked() {
+    let desktop = desktop();
+    let mut values = Values::new(desktop);
+    let page = folder().join("page.html");
+    std::fs::write(&page, PAGE).unwrap();
+    let _app = edge(&page);
     let id = window_titled(&desktop, "Highdive page");
     desktop.focus(id).await.unwrap();
     let start = Instant::now();
