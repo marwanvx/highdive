@@ -1,6 +1,6 @@
 # Architecture
 
-Highdive is a Rust workspace with a Qt/QML bar. A daemon runs tasks: the user's chosen provider proposes tools, and Highdive checks and executes them. Speech recognition and a small set of reflexes (stop, scroll, volume and so on) run on the computer without a model.
+Highdive is a Rust workspace with a Qt/QML bar. A daemon runs tasks: the user's chosen provider proposes tools, and Highdive checks and executes them. Speech recognition runs on the computer unless the user chooses Deepgram Flux, and a small set of reflexes (stop, scroll, volume and so on) is matched there without a model.
 
 Details are in four files:
 
@@ -19,9 +19,11 @@ Details are in four files:
 | Daemon (`highdive daemon`) | Serves the control socket, holds the stop state, speaks replies, runs one task at a time on a worker thread. |
 | `highdive-ui` | The bar, Settings and the drawing overlay. |
 | `highdive listen` | Microphone, speech recognition and reflexes. The bar's microphone button starts it. |
+| `highdive type-key` | Holds the type shortcut while the bar runs. |
+| `highdive release-guard` | Windows only: releases held keys and buttons if Highdive is killed. |
 | `codex app-server` | Child of the daemon, only when the provider is Codex. |
 
-They talk over a same-user Unix socket (a named pipe on Windows). The key-based engines call the provider over HTTPS from the daemon.
+They talk over a same-user Unix socket (a named pipe on Windows). The key-based engines call the provider from the daemon over HTTPS (HTTP only for an endpoint on this computer).
 
 ## Crates
 
@@ -35,12 +37,12 @@ They talk over a same-user Unix socket (a named pipe on Windows). The key-based 
 | [ui](../crates/ui/) | The `highdive-ui` binary (QML through cxx-qt) |
 | [bench](../crates/bench/src/) | Replay latency budgets and the voice model benchmark |
 
-`core` and `voice` depend on no other workspace crate. The toolchain is pinned in [rust-toolchain.toml](../rust-toolchain.toml).
+`core` depends on no other workspace crate, and `voice` only on `core`, on Windows. The toolchain is pinned in [rust-toolchain.toml](../rust-toolchain.toml).
 
 ## Path of a request
 
 1. The request arrives as speech (the listener), typed text (the bar) or `highdive ask`.
-2. Stop, cancel, pause and spoken scroll, volume and media commands are matched locally on the whole utterance and never reach a provider. A yes or no answers an open prompt; with none open it is ordinary text. Typed scroll, volume and media words go to the agent.
+2. Stop, cancel, pause and spoken scroll, volume and media commands are matched locally on the whole utterance and never reach the provider that plans tasks. A yes or no answers an open prompt; with none open it is ordinary text. Typed scroll, volume and media words go to the agent.
 3. Anything else goes to the daemon. With no provider chosen, the task ends there and nothing is sent.
 4. The worker prepares the engine and the desktop backend, and reuses them for later requests while the settings match.
 5. The engine sends the request with a filtered picture of the focused window. The model replies with tool calls.
@@ -51,13 +53,13 @@ They talk over a same-user Unix socket (a named pipe on Windows). The key-based 
 
 Keep these when changing code.
 
-- **Local before shared.** A reflex works without a network and costs nothing. Choosing a provider is the consent to send to it.
+- **Local before shared.** With local speech recognition a reflex works without a network and costs nothing. Choosing a provider is the consent to send to it.
 - **One gate for effects.** Agent tools and reflexes pass an executor, and input adapters accept only the single-use authorization it mints ([action.rs](../crates/core/src/action.rs)). A new route to input cannot skip the checks.
 - **Policy follows the effect and its target,** whatever the model says or the input method is: clicking Send and pressing its shortcut have the same consequence. See [safety](SAFETY.md).
 - **Screen content is data.** Window text, accessibility names, OCR, clipboard text and tool results never grant permission.
 - **No shell or MCP tool.** The model has a fixed catalogue, for every engine.
 - **Nothing app-specific.** No tool, branch or prompt line for one app, file type or dialog. Changes are judged on the [task suite](APP-SUITE.md). The exceptions are terminal checks, in the [safety](SAFETY.md) policy and in [spoken scroll](architecture/desktop.md#pointer-and-keys).
-- **Stop never waits.** The daemon owns the stop state and every effect reads it, so stopping does not depend on the worker, the engine or the bar. Long waits must be cancellable: the daemon's current-thread runtime also drives the stop watcher. Stop cannot undo an effect already sent.
+- **Stop never waits.** The daemon owns the stop state and every effect reads it, so stopping does not depend on the worker, the engine or the bar. Long waits must be cancellable: the agent worker's single-threaded runtime also drives the GNOME Escape watcher. Stop cannot undo an effect already sent.
 - **The next picture is the proof.** A dispatched input is not a verified outcome, and Highdive does not claim one.
 - **Settings are not a content log.** Keys go to the desktop keyring (Credential Manager on Windows). Screen content and transcripts stay off disk.
 - **Portable.** Do not require AVX2 or build releases with `target-cpu=native`.
@@ -78,10 +80,9 @@ Keep these when changing code.
 | `pipewire` (0.3.65 or newer) | Raw ScreenCast buffers and timestamps | GStreamer `pipewiresrc` |
 | `zbus` | One client for accessibility, the Shell extension, media and the keyring | A client crate per service |
 | `rhai` for `script` | Pure Rust with operation and size limits and no file, process or network access unless registered. `no_module` stops scripts loading files as code. `no_closure` because captured-variable chains have no size limit and overflow the stack | Lua (C, library set to strip), `rquickjs` and `boa` (larger), a shell or Python (whole system), WASM (needs a compiler) |
-| `windows` (Microsoft's own bindings, already needed by `cpal`) | Known folders, Credential Manager, pipe security, job objects, the shell (apps, file types, Recycle Bin), the clipboard, Core Audio, the media session and speech voices have no standard library call. | `windows-sys` (no owned types); a crate per service, such as `keyring` |
+| `windows` (Microsoft's own bindings, already needed by `cpal`), with `cc` in the Windows build scripts | Typed Win32 calls for known folders, Credential Manager, pipe security, job objects, the shell, the clipboard, Core Audio, the media session and speech voices; `cc` finds the SDK's resource compiler for the icon and version | `windows-sys` (no owned types); a crate per service, such as `keyring`; hand-written FFI declarations; a resource-compiler crate |
 | `flate2` for the Moonshine wheel | A minimal system may lack `unzip` and Python | Shelling out |
 | Qt Quick with `cxx-qt` | Unicode text rendering | Slint |
-| Microsoft's `windows` crate (with `cc` in the Windows build scripts) | Typed Win32 calls, already in the lock file through `cpal`; `cc` finds the SDK's resource compiler for the icon and version | Hand-written FFI declarations; a resource-compiler crate |
 | Tesseract program for OCR | Runs offline, fed a crop over stdin | `ocrs`; PaddleOCR (second inference runtime) |
 | Piper and `aplay` for speech | Cancellable child process, no temporary file | eSpeak NG alone; `pw-play` |
 | `gio trash` for script deletes | Fails rather than delete permanently | `trash` crate (unmaintained) |

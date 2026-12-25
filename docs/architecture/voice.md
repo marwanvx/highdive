@@ -10,7 +10,7 @@ Earshot scores 16 ms frames. An utterance opens after three frames at 0.5 or mor
 
 An utterance is at most 20 s. Hands-free finalizes it there. Push-to-talk drops the whole hold and asks to press again; otherwise one hold is one utterance and release ends it.
 
-A full queue never blocks the microphone. A dropped frame, overrun or device switch marks a gap, and that utterance is discarded as incomplete: nothing acts and the bar asks to repeat. A lost device ends listening with an error.
+A full queue never blocks the microphone. A dropped frame, overrun or device switch marks a gap, and that utterance is discarded as incomplete: nothing acts and the bar asks to repeat. A lost device ends listening with an error; Windows first tries to reopen the default microphone.
 
 ## Push-to-talk
 
@@ -30,7 +30,7 @@ On Windows the listener holds the talk key with the low-level keyboard hook desc
 
 **whisper.cpp** runs `whisper-cli` for each utterance on one thread, loading the model every time, which is too slow for live use on slow machines. The program is taken from `HIGHDIVE_WHISPER_CLI`, else Highdive's own download, else `PATH`. An English-only model (`.en`) is refused for other languages.
 
-**Flux** is used only when chosen and a `deepgram` key is saved; that choice is the consent to send audio. Each hold opens one connection, when the key goes down and before any audio is sent, to [Flux v1.5](https://developers.deepgram.com/docs/flux/migrate-to-v1-5), sending 16 kHz audio with model-improvement opt-out; release ends the turn. There is no fallback to local recognition and no retry. See [privacy](../PRIVACY.md).
+**Flux** is used only when chosen and a `deepgram` key is saved; that choice is the consent to send audio. Each hold opens a connection when the key goes down, before any audio is sent (and a fresh one if speech starts more than 5 s later), to [Flux v1.5](https://developers.deepgram.com/docs/flux/migrate-to-v1-5), sending 16 kHz audio with model-improvement opt-out; release ends the turn. There is no fallback to local recognition and no retry. See [privacy](../PRIVACY.md).
 
 ## From text to action
 
@@ -44,7 +44,7 @@ A new phrase needs a measured reason and must be unmistakable on its own. A new 
 
 ## Model files
 
-Only setup commands and Settings buttons download; the daemon and recognizer never do. Every file is pinned by SHA-256 to what its vendor publishes, in the `*.sha256` manifests beside the code. A download goes to a `.part` file, resumes after a dropped connection and is renamed only when the hash matches.
+Only setup commands and Settings buttons download; the daemon and recognizer never do. Every file is pinned by SHA-256 to what its vendor publishes, in the `*.sha256` manifests beside the code (the `whisper-cli` builds in `whisper.rs`). A download goes to a `.part` file, resumes after a dropped connection and is renamed only when the hash matches.
 
 Locations are in [configuration](../CONFIGURATION.md#files-and-keyring). Moonshine models use the folder layout of Moonshine's own Python package, so copies it fetched are found.
 

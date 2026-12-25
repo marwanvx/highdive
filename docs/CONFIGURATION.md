@@ -13,7 +13,7 @@ Most settings are in the Settings window (the gear on the bar, or `./run setting
 | `engine` | `""` | `codex`, `openai`, `anthropic`, `gemini` or `compatible`. Empty sends nothing. |
 | `model` | `""` | Model ID. Empty uses the engine's default (OpenAI `gpt-6.2-sol`, Claude `claude-sonnet-5-5`, Gemini `gemini-3.8-flash`, Codex its own). `compatible` requires one. |
 | `base_url` | `""` | `compatible` only, without `/chat/completions`. Must be `https`, or `http` on this computer (`localhost`, `127.0.0.1`, `[::1]`). |
-| `codex_path` | unset | Path to `codex`. Unset searches `PATH`, `~/.local/bin`, nvm and `/usr/local/bin`. |
+| `codex_path` | unset | Path to `codex`. Unset searches `PATH`, `~/.local/bin`, nvm, then `/usr/local/bin` (on Windows, npm's folder instead). |
 | `speed` | `"faster"` | `faster` or `smarter` (how much the model reasons). |
 | `daily_spend_cap_cents` | `500` | Daily cap for API use, in US cents, per UTC day. `0` allows no paid request. |
 
@@ -33,13 +33,13 @@ What the daily cap covers:
 | `teach_me` | `false` | Highdive points and explains but does not act. |
 | `pointer_speed` | `"instant"` | `instant`, `fast` (0.2 s), `normal` (0.6 s) or `slow` (1.5 s). |
 | `double_escape_ms` | `600` | Two Escape presses this close together stop the task. `0` turns it off; at most `5000`. |
-| `type_hotkey` | `"Ctrl+Alt+Return"` | Opens the text box while Highdive runs. Needs the desktop's GlobalShortcuts portal. `highdive type` works from any desktop shortcut. |
+| `type_hotkey` | `"Ctrl+Alt+Return"` | Opens the text box while Highdive runs. On Linux it needs the desktop's GlobalShortcuts portal. `highdive type` works from any desktop shortcut. |
 
 ### Voice
 
 | Key | Default | Values and effect |
 |---|---|---|
-| `voice_model` | `""` | `""` (off), `tiny`, `medium`, `whisper` or `deepgram-flux`. Medium is English only. |
+| `voice_model` | `""` | `""` (off), `tiny`, `small`, `medium`, `whisper` or `deepgram-flux`. No `small` model is offered yet, so it loads the nearest one. Medium is English only. |
 | `voice_language` | `""` | Language for recognition, screen text, spoken commands and replies. Empty follows the system. Codes are in [Compatibility](COMPATIBILITY.md) and `setup voice languages`. |
 | `whisper_model` | `"base"` | `tiny`, `base`, `small`, `medium`, `large-v3-turbo`, or the absolute path of your own ggml file. |
 | `voice_activation` | `"hands-free"` | `hands-free` or `push-to-talk`. `deepgram-flux` requires `push-to-talk`. |

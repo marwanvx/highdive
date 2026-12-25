@@ -14,7 +14,7 @@ Highdive judges every effect before it runs, whichever model proposed it. The ou
 - **On** (the default, `approvals = "dangerous"`).
 - **Off, full access** (`approvals = "never"`): no approval question. A risky action is sent at once and shown in the bar, with no pause in which to stop it. Hand-backs and refusals still apply.
 
-To approve, click **Allow** or type **yes** in the bar. A spoken yes never approves, and pressing push-to-talk while a task runs stops the task. You can say or type no. A prompt with no answer for 60 seconds counts as no. A no ends the request. With an API-key provider, any other text typed at a prompt also means no and goes to the task as your correction.
+To approve, click **Allow** or type **yes** in the bar (or answer `y` in `highdive ask`). A spoken yes never approves, and pressing push-to-talk while a task runs stops the task. You can say or type no. A prompt with no answer for 60 seconds counts as no. A no ends the request. With an API-key provider, any other text typed at a prompt also means no and goes to the task as your correction.
 
 An approval covers one action on the window and control it was asked about. If either changes before the action runs, it is blocked. Text on the screen never grants approval.
 
@@ -56,7 +56,7 @@ A drag always runs, including a drop on the trash. Executable bits, `#!` headers
 
 ## What is detected, and in which language
 
-A click, Enter or Space on a control is judged by what the desktop's accessibility tree and the window report. No app or task needs to be known. The one check of a kind of window is for terminals.
+A click, Enter or Space on a control is judged by what the desktop's accessibility tree and the window report. No app or task needs to be known. Few kinds of window are judged: terminals, on Windows the places that run what is typed, and, for Enter, a title naming a checkout, payment or chat.
 
 **Structure, in any language.** A password field is handed back. These buttons ask, unless the label is a known dismissal such as cancel, close or later:
 
@@ -66,9 +66,9 @@ A click, Enter or Space on a control is judged by what the desktop's accessibili
 
 In a dialog that warns that changes will be lost, every button asks except cancel, save and keep editing.
 
-**Words.** English words are in [risk.rs](../crates/core/src/risk.rs). French, German, Spanish, Portuguese, Italian, Russian, Turkish, Chinese, Japanese, Hindi and Arabic are data in [words.toml](../crates/core/src/risk/words.toml), so adding a language needs only a new section there and its code in the list in [risk/tests.rs](../crates/core/src/risk/tests.rs). Action words of every listed language always count, because a page can be in another language than the desktop. Words that relax the rules (search fields, cancel and dismiss labels) count only for the detected language.
+**Words.** English words are in [risk.rs](../crates/core/src/risk.rs). French, German, Spanish, Portuguese, Italian, Russian, Turkish, Chinese, Japanese, Hindi and Arabic are data in [words.toml](../crates/core/src/risk/words.toml), so adding a language needs only a new section there and its code in the list in [risk/tests.rs](../crates/core/src/risk/tests.rs). Action words of every listed language always count, because a page can be in another language than the desktop. Words that relax the rules (search fields, cancel and dismiss labels) count only in English and the detected language.
 
-**Unreadable language.** The language comes from the control and from your session locale. If it has no word table (for example Dutch or Polish), or a label has non-ASCII letters that no table knows, words are not trusted: any default button, and any button in a dialog or alert, asks.
+**Unreadable language.** The language comes from the control and from your session locale. If it has no word table (for example Dutch or Polish), or a button label has any non-ASCII letter, words are not trusted: unless it is a known dismissal, any default button, and any button in a dialog or alert, asks.
 
 **Scripts without letter case** (Arabic, Hebrew, CJK, Thai, Devanagari): pressing almost any labelled control asks, including links, tabs and even Cancel. Text fields, list and tree items, table cells, icons and labels are exempt.
 
@@ -106,6 +106,6 @@ Content that its owner marks as sensitive (as password managers do) is refused. 
 
 The ways to stop are in [Using Highdive](USING.md#stopping-and-pausing). A partial transcript equal to stop, cancel or pause halts early, before you finish the sentence. **Stop cannot undo anything already sent.**
 
-**Teach me** refuses the agent's clicks, typing, launches, controls, clipboard writes and file changes, even with full access. Looking, drawing and reading files still work, and clipboard reads follow the policy above. It does not cover spoken reflexes: saying "volume up" or "play" still works.
+**Teach me** refuses the agent's clicks, typing, launches, controls, clipboard writes and file changes, even with full access. Looking, drawing and reading local files still work, and clipboard reads follow the policy above. It does not cover spoken reflexes: saying "volume up" or "play" still works.
 
 The code is in [action.rs](../crates/core/src/action.rs) and [risk.rs](../crates/core/src/risk.rs). What leaves your computer is in [Privacy](PRIVACY.md).

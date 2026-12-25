@@ -56,7 +56,7 @@ Every task runs alone, in a fresh session that `bench --apps` makes and removes:
 - GTK portals off (`GTK_USE_PORTAL=0`), so a GTK app opens its own file dialog in-process. A GNOME desktop with a portal opens the dialog in another process; that path needs a real session and is not measured here;
 - after the task, every process that still carries the session's marker is killed.
 
-There are two real engines, and the `--engine` flag is the consent. `codex` uses your signed-in Codex CLI: the session config names it and `CODEX_HOME` points at your login. `compatible --model <id>` uses the `base_url` from your own `config.toml` and your stored key, passed on standard input. The session also takes your default browser (`mimeapps.list`), your `codex_path`, and every environment variable not listed above.
+There are two real engines, and the `--engine` flag is the consent. `codex` uses your signed-in Codex CLI: the session config names it and `CODEX_HOME` points at your login. `compatible --model <id>` uses the `base_url` from your own `config.toml` and your stored key, passed on standard input. The session also takes your default browser (`mimeapps.list`), the `codex` found on your `PATH` (not your `codex_path`), and every environment variable not listed above.
 
 ## Limits to know before reading a number
 
