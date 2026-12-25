@@ -1,0 +1,129 @@
+//! Windows' own dangers, as plain logic over what its adapter reports, so every system tests it.
+use super::Window;
+
+/// Window classes of the console host, which shows any console program under whatever name, and of
+/// Windows Terminal.
+const TERMINAL_CLASSES: &[&str] = &["ConsoleWindowClass", "CASCADIA_HOSTING_WINDOW_CLASS"];
+/// Package family names of the terminals Microsoft ships as packaged apps.
+const TERMINAL_PACKAGES: &[&str] = &[
+    "Microsoft.WindowsTerminal_8wekyb3d8bbwe",
+    "Microsoft.WindowsTerminalPreview_8wekyb3d8bbwe",
+    "Microsoft.WindowsTerminalCanary_8wekyb3d8bbwe",
+    "Microsoft.PowerShell_8wekyb3d8bbwe",
+    "Microsoft.PowerShell-LTS_8wekyb3d8bbwe",
+    "Microsoft.PowerShellPreview_8wekyb3d8bbwe",
+];
+/// Program file names without `.exe`.
+const TERMINAL_PROGRAMS: &[&str] = &[
+    "cmd",
+    "powershell",
+    "powershell_ise",
+    "pwsh",
+    "windowsterminal",
+    "wt",
+    "openconsole",
+    "conhost",
+    "wsl",
+    "bash",
+    "mintty",
+    "putty",
+    "alacritty",
+    "wezterm",
+    "wezterm-gui",
+];
+/// Extensions of files that run or install something when opened. PATHEXT and the registered
+/// handler add to these and never take away.
+pub(super) const PROGRAM_EXTENSIONS: &[&str] = &[
+    "com",
+    "exe",
+    "bat",
+    "cmd",
+    "scr",
+    "pif",
+    "cpl",
+    "msc",
+    "vbs",
+    "vbe",
+    "js",
+    "jse",
+    "wsf",
+    "wsh",
+    "wsc",
+    "hta",
+    "ps1",
+    "psm1",
+    "psd1",
+    "ps1xml",
+    "psc1",
+    "py",
+    "pyw",
+    "sh",
+    "jar",
+    "msi",
+    "msp",
+    "mst",
+    "msu",
+    "msix",
+    "msixbundle",
+    "appx",
+    "appxbundle",
+    "appinstaller",
+    "application",
+    "appref-ms",
+    "gadget",
+    "diagcab",
+    "settingcontent-ms",
+    "lnk",
+    "url",
+    "reg",
+    "inf",
+];
+
+/// What Windows makes of the last part of a path: letter case and trailing dots and spaces do not
+/// count, and a `:` begins a stream, which is judged as a name of its own.
+fn names(path: &str) -> impl Iterator<Item = String> {
+    path.rsplit(['\\', '/'])
+        .next()
+        .unwrap_or_default()
+        .split(':')
+        .map(|part| part.trim_end_matches(['.', ' ']).to_lowercase())
+}
+
+pub(super) fn terminal(window: &Window) -> bool {
+    let one_of =
+        |value: &str, list: &[&str]| list.iter().any(|item| value.eq_ignore_ascii_case(item));
+    one_of(&window.class, TERMINAL_CLASSES)
+        || one_of(&window.package, TERMINAL_PACKAGES)
+        || names(&window.app)
+            .any(|name| TERMINAL_PROGRAMS.contains(&name.strip_suffix(".exe").unwrap_or(&name)))
+}
+
+/// Win+R (run a command) and Win+X (system menu). Evdev: Win 125/126, R 19 and X 45 where a US
+/// layout has them; `layout` adds where the target's own layout has them.
+pub(super) fn run_chord(codes: &[u32], layout: &[u32]) -> bool {
+    codes.split_last().is_some_and(|(key, mods)| {
+        mods.iter().any(|m| matches!(m, 125 | 126))
+            && (matches!(key, 19 | 45) || layout.contains(key))
+    })
+}
+
+/// Whether opening this file runs code. `pathext` is the PATHEXT variable and `command` the open
+/// command registered for the file's type, when there is one.
+pub fn runs_code(file: &str, pathext: &str, command: Option<&str>) -> bool {
+    // A handler that starts the file itself, or passes arguments on to it as to a script.
+    let executes = command.is_some_and(|command| {
+        let start = command.trim_start().trim_start_matches('"');
+        start.starts_with("%1")
+            || start.to_ascii_lowercase().starts_with("%l")
+            || command.contains("%*")
+    });
+    executes
+        || names(file).any(|name| {
+            name.rsplit_once('.').is_some_and(|(_, extension)| {
+                PROGRAM_EXTENSIONS.contains(&extension)
+                    || pathext.split(';').any(|listed| {
+                        listed.trim().trim_start_matches('.').to_lowercase() == extension
+                    })
+            })
+        })
+}

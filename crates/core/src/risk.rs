@@ -5,6 +5,7 @@
 use crate::action::{Button, ElementOp, InputEvent, Risk};
 use words::Langs;
 
+pub mod win;
 mod words;
 
 /// What the toolkit says about a control besides its label, so the policy can act without
@@ -42,6 +43,12 @@ pub struct Window {
     pub title: String,
     /// The message of a dialog in front, empty when there is none.
     pub dialog: String,
+    /// The window class, which Windows reports; empty elsewhere.
+    pub class: String,
+    /// The package family name of a packaged Windows app; empty otherwise.
+    pub package: String,
+    /// The codes that type R and X in this window's layout, for Win+R and Win+X.
+    pub run_keys: Vec<u32>,
 }
 
 /// Missing window identity blocks input. Missing element metadata requires care with commit-like keys.
@@ -430,9 +437,12 @@ fn navigation(codes: &[u32]) -> bool {
     matches!(codes.split_last(), Some((1 | 15 | 102..=109, mods)) if mods.iter().all(|m| matches!(m, 42 | 54)))
 }
 
-/// Alt+F2 (run a command) and Alt+Space (window menu, launcher on some desktops), evdev codes.
-fn launcher(codes: &[u32]) -> bool {
+/// Alt+F2 (run a command) and Alt+Space (window menu, launcher on some desktops), evdev codes;
+/// on Windows also Win+R and Win+X.
+fn launcher(codes: &[u32], ctx: &Context, windows: bool) -> bool {
+    let layout = ctx.window.as_ref().map_or(&[][..], |w| &w.run_keys);
     matches!(codes.split_last(), Some((60 | 57, mods)) if mods.iter().any(|m| matches!(m, 56 | 100)))
+        || (windows && win::run_chord(codes, layout))
 }
 
 /// Typed line breaks and spaces are the Enter and Space keys to whatever has the focus.
@@ -456,11 +466,18 @@ fn typed_risk(text: &str, ctx: &Context, langs: &Langs) -> Risk {
     }
 }
 
-/// Typing here goes to a shell. The window speaks only when no element is reported.
+/// Typing here goes to a shell. The window speaks only when no element is reported, except that
+/// Windows controls never say "terminal", so there a terminal window is enough.
 pub fn in_terminal(ctx: &Context) -> bool {
-    ctx.element
-        .as_ref()
-        .is_some_and(|e| e.role.eq_ignore_ascii_case("terminal"))
+    terminal_on(ctx, cfg!(windows))
+}
+
+fn terminal_on(ctx: &Context, windows: bool) -> bool {
+    (windows && ctx.window.as_ref().is_some_and(win::terminal))
+        || ctx
+            .element
+            .as_ref()
+            .is_some_and(|e| e.role.eq_ignore_ascii_case("terminal"))
         || (ctx.element.is_none()
             && ctx
                 .window
@@ -469,6 +486,11 @@ pub fn in_terminal(ctx: &Context) -> bool {
 }
 
 pub fn input_risk(event: &InputEvent, ctx: &Context) -> Risk {
+    risk_on(event, ctx, cfg!(windows))
+}
+
+/// `input_risk` with the system given, so that any system can test the Windows rules.
+fn risk_on(event: &InputEvent, ctx: &Context, windows: bool) -> Risk {
     use InputEvent::*;
     let langs = Langs::of(ctx.element.as_ref().map_or("", |e| e.locale.as_str()));
     let writes = matches!(event, Element(op) if !matches!(op, ElementOp::Reveal));
@@ -482,16 +504,16 @@ pub fn input_risk(event: &InputEvent, ctx: &Context) -> Risk {
     {
         return Risk::Manual;
     }
-    if in_terminal(ctx)
+    if terminal_on(ctx, windows)
         && matches!(
             event,
             Text(_) | Chord(_) | Hold(_) | Element(ElementOp::Replace(_))
         )
-        && !matches!(event, Chord(codes) | Hold(codes) if launcher(codes))
+        && !matches!(event, Chord(codes) | Hold(codes) if launcher(codes, ctx, windows))
     {
         return Risk::Irreversible;
     }
-    if matches!(event, Chord(codes) | Hold(codes) if launcher(codes)) {
+    if matches!(event, Chord(codes) | Hold(codes) if launcher(codes, ctx, windows)) {
         return Risk::Forbidden;
     }
     match event {
@@ -514,14 +536,14 @@ pub fn input_risk(event: &InputEvent, ctx: &Context) -> Risk {
             key_risk(Key::Enter, ctx, &langs)
         }
         // Selecting is a click on the thing selected; a chosen item is judged by its own name.
-        Element(ElementOp::Select) => input_risk(&Click(Button::Left), ctx),
+        Element(ElementOp::Select) => risk_on(&Click(Button::Left), ctx, windows),
         Element(ElementOp::Choose(item)) => {
             let mut chosen = ctx.clone();
             if let Some(e) = &mut chosen.element {
                 e.name.clone_from(&item.text);
                 e.role = "menu item".into();
             }
-            input_risk(&Click(Button::Left), &chosen)
+            risk_on(&Click(Button::Left), &chosen, windows)
         }
         Element(_) => Risk::Reversible,
         Chord(codes) | Hold(codes) => {

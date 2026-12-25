@@ -12,6 +12,7 @@ const COMMANDS: [&str; 6] = [
 ];
 
 #[test]
+#[cfg_attr(not(target_os = "linux"), ignore = "speech has no Windows folders yet")]
 fn english_commands() {
     if !Recognizer::installed().unwrap() {
         eprintln!("skipping English replay: missing Moonshine library or model");

@@ -175,6 +175,8 @@ cargo test --locked -p highdive-bench --lib -- --ignored --nocapture
 - **Ubuntu**: script tests, format, clippy, `cargo test`, replay budgets.
 - **X11**: the X11 suites above.
 - **Sandy Bridge**: a release CLI under QEMU without AVX2 (start, `doctor`, Tesseract on an English image, Moonshine transcription of a file). Not a packaged install, microphone or desktop test.
-A pull request that changes only `docs/`, `openspec/` or top-level Markdown skips the product checks, except when it changes `docs/PRIVACY.md`, which a test reads. Skipped is not passed. Windows and macOS are not built.
+A pull request that changes only `docs/`, `openspec/` or top-level Markdown skips the product checks, except when it changes `docs/PRIVACY.md`, which a test reads. Skipped is not passed. macOS is not built.
+
+The [Windows workflow](../.github/workflows/windows.yml) runs Clippy and `cargo test` on Windows Server 2025, with the same documentation-only filter on pull requests. It covers only the code that compiles for Windows: most of the desktop, agent and daemon code is Linux-only, and some tests are marked ignored there. It is not a desktop test, and Windows is not supported.
 
 Evidence from Xvfb, a fake adapter, a nested Shell and a real desktop are different things. After an input or capture change, check the effect by read-back in the apps it can affect, and record the desktop and backend.

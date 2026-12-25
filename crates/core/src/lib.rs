@@ -1,12 +1,17 @@
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 mod config;
-#[cfg(target_os = "linux")]
+// The control channel: a Unix socket or a named pipe.
+#[cfg(any(target_os = "linux", windows))]
 mod control;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 mod daemon;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
+#[cfg_attr(windows, path = "windows/ipc.rs")]
+#[cfg_attr(target_os = "linux", path = "linux/ipc.rs")]
+mod ipc;
+#[cfg(any(target_os = "linux", windows))]
 pub use daemon::{WORKER_STACK, run_in, run_with_bar, run_with_speech};
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 pub mod capture_stats;
 #[cfg(target_os = "linux")]
 mod desktop_session;
@@ -14,7 +19,7 @@ mod desktop_session;
 pub use desktop_session::{Backend, BackendUnavailable, DesktopSession};
 #[cfg(target_os = "linux")]
 mod doctor;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 pub use config::{
     Approvals, POINTER_SPEEDS, ProviderConsent, RequestSettings, Speed, VoiceSettings,
     WHISPER_SIZES, change_settings, change_subtitle_style, codex_consent, daily_spend_cap_cents,
@@ -23,28 +28,36 @@ pub use config::{
 };
 #[cfg(target_os = "linux")]
 pub use doctor::doctor;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 pub mod engine;
+#[cfg(any(target_os = "linux", windows))]
+pub mod folders;
 pub mod timeline;
-#[cfg(target_os = "linux")]
+#[cfg(windows)]
+mod windows;
+#[cfg(any(target_os = "linux", windows))]
 pub use control::{
     Feedback, InputContext, Page, Said, VoiceEvent, answer, answer_at, ask, ask_at, composing,
     halt_at, input_context, is_client, open, pause, publish, say_at, say_from, stop, subscribe,
     timing,
 };
+#[cfg(windows)]
+pub use windows::job::end_with_highdive;
 pub mod action;
 pub mod appearance;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 pub mod budget;
 pub mod commands;
 pub mod language;
 pub mod overlay;
 pub mod risk;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
+// The same functions over each system's key store.
+#[cfg_attr(windows, path = "windows/secret.rs")]
 pub mod secret;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 pub mod start_key;
 pub mod subtitle;
 pub mod supervisor;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 pub mod task;

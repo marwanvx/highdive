@@ -6,6 +6,8 @@ The daemon is the one place where requests, answers and stop signals meet. The C
 
 `$XDG_RUNTIME_DIR/highdive/control.sock`. The directory is mode 0700, a lock on it keeps a second daemon out, and daemon and client each check that the other has the same user id.
 
+On Windows the channel is a named pipe whose descriptor lets in only the current user, never from another computer. Claiming its name keeps a second daemon out, and a client sends nothing until it has checked that its own user owns the pipe. The protocol is the same ([linux/ipc.rs](../../crates/core/src/linux/ipc.rs), [windows/ipc.rs](../../crates/core/src/windows/ipc.rs)).
+
 Messages are one JSON object per line. A request line must fit in 4096 bytes and arrive within 30 s. Only the timing reply may be larger (256 KiB). An unknown command gets `{"error":"invalid request"}`.
 
 | `command` | Fields | Reply |
