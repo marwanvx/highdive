@@ -123,6 +123,8 @@ mod tests {
             .expect("the line never came")
     }
 
+    // The stand-in never waits for its children: it is ended first.
+    #[allow(clippy::zombie_processes)]
     #[test]
     fn helpers_end_with_highdive_and_opened_apps_stay() {
         const ROLE: &str = "HIGHDIVE_TEST_JOB";
@@ -130,16 +132,14 @@ mod tests {
             // The stand-in for Highdive. Its helper is a shim that starts another program, as
             // npm's codex.cmd does.
             let mut helper = Command::new("cmd")
-                .args([
-                    "/d",
-                    "/c",
-                    "powershell -NoProfile -Command \"'inner ' + $PID; Start-Sleep 60\"",
-                ])
+                // Without spaces, so cmd.exe sees no quotes to reinterpret.
+                .args(["/d", "/c", "powershell", "-NoProfile", "-Command"])
+                .arg("Write-Output('inner='+$PID);Start-Sleep(60)")
                 .stdout(Stdio::piped())
                 .spawn()
                 .unwrap();
             end_with_highdive(helper.as_raw_handle()).unwrap();
-            let inner = after("inner ", helper.stdout.take().unwrap());
+            let inner = after("inner=", helper.stdout.take().unwrap());
             let app = sleeper().spawn().unwrap();
             println!("pids {} {inner} {}", helper.id(), app.id());
             std::io::stdout().flush().unwrap();
