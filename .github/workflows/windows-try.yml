@@ -1,0 +1,66 @@
+# Runs only what .github/try.ps1 says, for a quick answer while a Windows test is being fixed.
+name: Windows try
+
+on:
+  push:
+    branches: ["try/windows-**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_PROFILE_DEV_DEBUG: 0
+
+jobs:
+  try:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # A new entry per commit, starting from the newest one of this branch.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git
+            target
+          key: try-${{ github.sha }}
+          restore-keys: try-
+
+      - name: Prepare the desktop
+        shell: powershell
+        run: |
+          Add-Type -AssemblyName System.Windows.Forms
+          "$((Get-CimInstance Win32_OperatingSystem).Caption), session $((Get-Process -Id $PID).SessionId), interactive $([Environment]::UserInteractive)"
+          "screen: $([Windows.Forms.SystemInformation]::VirtualScreen)"
+          # The runner starts at 1024x768. The tests print the monitor they then find.
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force | Out-Null
+          # Lets programs capture without the yellow border, as the privacy setting of a Windows 11 PC does.
+          $consent = 'Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\graphicsCaptureWithoutBorder'
+          foreach ($key in "HKLM:\$consent", "HKCU:\$consent", "HKCU:\$consent\NonPackaged") {
+            New-Item -Path $key -Force | Out-Null
+            Set-ItemProperty -Path $key -Name Value -Value Allow
+          }
+
+      - name: Try
+        shell: pwsh
+        env:
+          HIGHDIVE_TEST_DESKTOP: 1
+          HIGHDIVE_SHOTS: ${{ runner.temp }}\shots
+        run: ./.github/try.ps1
+
+      - name: Keep the screenshots
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: try
+          path: ${{ runner.temp }}\shots
+          if-no-files-found: ignore
