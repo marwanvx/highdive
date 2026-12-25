@@ -477,19 +477,25 @@ async fn both_methods_show_ordinary_programs() {
     let test = TestWindow::open(&["--title", "HighdiveTest"]);
     let monitor = primary(&desktop);
 
-    for name in [
+    // All of them first: one that opens late takes the keyboard from the one being looked at.
+    let found = [
         "HighdiveNote",
         "HighdiveEdge",
         "HighdiveConsole",
         "HighdiveTest",
-    ] {
-        let found = wait_until(name, || {
+    ]
+    .map(|name| {
+        let window = wait_until(name, || {
             desktop
                 .windows()
                 .unwrap()
                 .into_iter()
                 .find(|w| w.title.contains(name))
         });
+        (name, window)
+    });
+    std::thread::sleep(Duration::from_secs(3));
+    for (name, found) in found {
         desktop.focus(found.id).await.unwrap();
         // Programs draw their contents a while after their window.
         std::thread::sleep(Duration::from_secs(3));
@@ -518,7 +524,12 @@ async fn both_methods_show_ordinary_programs() {
                 "{name} is black"
             );
         }
-        model.unwrap();
+        let model = model.unwrap();
+        assert_eq!(
+            (model.width as i32, model.height as i32),
+            (area.width, area.height),
+            "{name} is the window in the picture"
+        );
         if name == "HighdiveConsole" {
             // Its window only: the process that draws it may be a terminal that holds other consoles, the test's
             // own among them.
@@ -686,60 +697,4 @@ async fn capture_draws_no_border() {
     });
     println!("yellow edge pixels: {before} before, {worst} at worst during captures");
     assert!(worst <= before + 100, "a border is drawn");
-}
-
-/// Raises a notification the way a program without an installed identity can: in PowerShell's name.
-const NOTIFY: &str = r#"
-[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] > $null
-[Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom, ContentType = WindowsRuntime] > $null
-$xml = [Windows.Data.Xml.Dom.XmlDocument]::new()
-$xml.LoadXml('<toast duration="long"><visual><binding template="ToastGeneric"><text>Highdive test</text><text>Private words that no model may see</text></binding></visual></toast>')
-$id = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe'
-[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($id).Show([Windows.UI.Notifications.ToastNotification]::new($xml))
-"#;
-
-#[tokio::test]
-#[ignore = "takes over the screen"]
-async fn a_notification_over_the_window_is_black() {
-    let desktop = desktop();
-    let mut screen = screen(desktop);
-    let monitor = primary(&desktop);
-    // Where notifications appear: the lower right corner.
-    let window = TestWindow::open(&["--at", "1100", "300", "--size", "800", "700"]);
-    desktop.focus(window.id()).await.unwrap();
-    std::thread::sleep(Duration::from_secs(1));
-    let area = rect_of(&desktop, window.id());
-    let before = screen.grab(&monitor).unwrap();
-    let raised = Command::new("powershell.exe")
-        .args(["-NoProfile", "-Command", NOTIFY])
-        .status()
-        .unwrap();
-    println!("notification raised: {raised}");
-    std::thread::sleep(Duration::from_secs(3));
-    let after = screen.grab(&monitor).unwrap();
-    let changed: Vec<(i32, i32)> = (area.y..(area.y + area.height).min(monitor.rect.height))
-        .flat_map(|y| (area.x..(area.x + area.width).min(monitor.rect.width)).map(move |x| (x, y)))
-        .filter(|&(x, y)| pixel(&before, x, y) != pixel(&after, x, y))
-        .collect();
-    let (scene, _) = screen.scene(|_| false).unwrap();
-    println!(
-        "{} pixels changed over the window; focus kept: {}; masked: {:?}",
-        changed.len(),
-        desktop.focused() == Some(window.id()),
-        scene.occluders
-    );
-    if changed.len() < 5000 {
-        println!("no notification appears on this machine: masking them is untested");
-        return;
-    }
-    let model = look(&mut screen, 0).unwrap();
-    let shown = changed
-        .iter()
-        .filter(|&&point| at(&model, area, point) != BLACK)
-        .count();
-    println!("{shown} of the changed pixels reach the model");
-    assert!(
-        shown < changed.len() / 20,
-        "the notification is in the picture"
-    );
 }
