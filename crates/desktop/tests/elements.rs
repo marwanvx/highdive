@@ -44,6 +44,30 @@ fn folder() -> PathBuf {
     folder
 }
 
+/// Edge with a profile of its own, showing `page`.
+fn edge(page: &std::path::Path, profile: &str) -> App {
+    let edge = [
+        std::env::var("ProgramFiles(x86)"),
+        std::env::var("ProgramFiles"),
+    ]
+    .into_iter()
+    .flatten()
+    .map(|root| PathBuf::from(root).join("Microsoft/Edge/Application/msedge.exe"))
+    .find(|p| p.is_file())
+    .expect("Edge is on every supported Windows");
+    let profile = folder().join(profile);
+    App(Command::new(edge)
+        .arg(format!("--user-data-dir={}", profile.display()))
+        .args([
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--window-size=900,700",
+        ])
+        .arg(page)
+        .spawn()
+        .unwrap())
+}
+
 /// Runs a script in Windows PowerShell, which has WinForms and WPF on every Windows.
 fn script(name: &str, code: &str) -> App {
     let file = folder().join(name);
@@ -472,7 +496,12 @@ async fn wpf_controls_are_set() {
     let mut values = Values::new(desktop);
     let _app = script("wpf.ps1", WPF);
     let id = window_titled(&desktop, "Highdive WPF");
-    desktop.focus(id).await.unwrap();
+    // A window that is still loading takes no messages yet, and is refused as hung.
+    let end = Instant::now() + PATIENCE;
+    while let Err(why) = desktop.focus(id).await {
+        assert!(Instant::now() < end, "{why}");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
     let map = mapped(
         &mut values,
         id,
@@ -514,26 +543,7 @@ async fn a_page_in_edge_is_listed_with_its_passwords_masked() {
     let mut values = Values::new(desktop);
     let page = folder().join("page.html");
     std::fs::write(&page, PAGE).unwrap();
-    let edge = [
-        std::env::var("ProgramFiles(x86)"),
-        std::env::var("ProgramFiles"),
-    ]
-    .into_iter()
-    .flatten()
-    .map(|root| PathBuf::from(root).join("Microsoft/Edge/Application/msedge.exe"))
-    .find(|p| p.is_file())
-    .expect("Edge is on every supported Windows");
-    let profile = folder().join("edge");
-    let _app = App(Command::new(edge)
-        .arg(format!("--user-data-dir={}", profile.display()))
-        .args([
-            "--no-first-run",
-            "--no-default-browser-check",
-            "--window-size=900,700",
-        ])
-        .arg(&page)
-        .spawn()
-        .unwrap());
+    let _app = edge(&page, "edge");
     let id = window_titled(&desktop, "Highdive page");
     desktop.focus(id).await.unwrap();
     let start = Instant::now();
@@ -786,4 +796,150 @@ async fn a_frozen_app_ends_in_time_and_piles_nothing_up() {
     assert!(slowest < budget::scaled(Duration::from_secs(4)));
     assert!(timer > 50, "the runtime was never blocked");
     assert!(after.0 <= before.0 + 8 && after.1 <= before.1 + 200 && after.2 <= before.2 + 40_000);
+}
+
+#[tokio::test]
+#[ignore = "takes over the screen"]
+async fn stop_before_an_effect_leaves_the_app_untouched() {
+    let desktop = desktop();
+    let mut values = Values::new(desktop);
+    let mut window = TestWindow::open(&["--title", "Highdive stop"]);
+    let id = window.id();
+    let map = mapped(&mut values, id, &[("button", "Send")]).await;
+    let send = find(&map, "button", "Send").clone();
+    let edit = window.rect("edit");
+    let field = map
+        .iter()
+        .find(|e| e.role == "textbox" && (e.rect.y - edit.y).abs() <= 1)
+        .unwrap()
+        .clone();
+    let pressed = |e: &serde_json::Value| e["kind"] == "command" && e["control"] == "send";
+    let since = window.mark();
+
+    // The app hangs while the control is checked, which is when Stop comes: the future is dropped.
+    for write in [false, true] {
+        assert!(window.command("deaf"));
+        let stopped = tokio::time::timeout(Duration::from_millis(300), async {
+            if write {
+                values.set(&field, &words("too late")).await;
+            } else {
+                let _ = click(&mut values, &send).await;
+            }
+        })
+        .await;
+        assert!(stopped.is_err(), "the app was asked and did not answer yet");
+        let thawed = window.mark();
+        window.send("thaw");
+        window.wait(thawed, "the thaw", |e| e["command"] == "thaw");
+        // Runs after what was left behind.
+        values.map(id).await.unwrap();
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(
+        !window.events(since).iter().any(pressed),
+        "clicked after Stop"
+    );
+    let held = values.at(centre(&field).0, centre(&field).1).await.unwrap();
+    assert!(
+        !held.unwrap_or_default().contains("too late"),
+        "written after Stop"
+    );
+
+    // Without Stop the same click lands.
+    click(&mut values, &send).await.unwrap();
+    window.wait(since, "Send pressed", pressed);
+}
+
+/// A window this heavy may be too busy to list in time: what matters is that each try ends, and says which.
+async fn lists(values: &mut Values, window: u64, app: &str) {
+    for _ in 0..5 {
+        let start = Instant::now();
+        let listed = values.map(window).await.map(|map| map.len());
+        println!("LIST {app}: {listed:?} in {:?}", start.elapsed());
+        assert!(start.elapsed() < budget::scaled(Duration::from_secs(8)));
+    }
+}
+
+/// Times ten searches for password fields, which every picture waits for.
+async fn search(
+    values: &mut Values,
+    window: u64,
+    app: &str,
+) -> Vec<highdive_desktop::capture::filter::Rect> {
+    let mut times = Vec::new();
+    let mut masks = Vec::new();
+    for _ in 0..10 {
+        let start = Instant::now();
+        masks = values.passwords(window).await.unwrap();
+        times.push(start.elapsed());
+    }
+    times.sort();
+    println!(
+        "PASSWORDS {app}: median {:?}, max {:?}, {} found",
+        times[5],
+        times[9],
+        masks.len()
+    );
+    masks
+}
+
+#[tokio::test]
+#[ignore = "takes over the screen"]
+async fn heavy_windows_are_searched_for_passwords_in_time() {
+    let desktop = desktop();
+    let mut values = Values::new(desktop);
+    for rows in [1_000, 5_000, 20_000] {
+        let page = folder().join(format!("heavy{rows}.html"));
+        let row =
+            |i| format!("<div><a href=#x>Link {i}</a> <button>Button {i}</button> text</div>");
+        let body: String = (0..rows).map(row).collect();
+        let secret = "<input type=password value=hunter2>";
+        let html =
+            format!("<!doctype html><title>Highdive heavy {rows}</title>{secret}{body}{secret}");
+        std::fs::write(&page, html).unwrap();
+        let _app = edge(&page, &format!("heavy{rows}"));
+        let id = window_titled(&desktop, &format!("Highdive heavy {rows}"));
+        desktop.focus(id).await.unwrap();
+        // Asking turns the browser's accessibility on; the whole tree of a long page takes it a while to build.
+        let _ = values.map(id).await;
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        let masks = search(&mut values, id, &format!("Edge, {rows} rows")).await;
+        assert!(!masks.is_empty(), "the field in view");
+        lists(&mut values, id, &format!("Edge, {rows} rows")).await;
+    }
+
+    let big = folder().join("manyfiles");
+    std::fs::create_dir_all(&big).unwrap();
+    for i in 0..5_000 {
+        std::fs::write(big.join(format!("file {i}.txt")), "x").unwrap();
+    }
+    Command::new("explorer.exe").arg(&big).status().unwrap();
+    let id = window_titled(&desktop, "manyfiles");
+    desktop.focus(id).await.unwrap();
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    search(&mut values, id, "Explorer, 5000 files").await;
+    lists(&mut values, id, "Explorer, 5000 files").await;
+    let _close = script(
+        "close.ps1",
+        "(New-Object -ComObject Shell.Application).Windows() | ForEach-Object { $_.Quit() }",
+    );
+
+    let code = PathBuf::from("C:/Program Files/Microsoft VS Code/Code.exe");
+    if code.is_file() {
+        let _app = App(Command::new(code)
+            .arg(format!(
+                "--user-data-dir={}",
+                folder().join("code").display()
+            ))
+            .arg(folder())
+            .spawn()
+            .unwrap());
+        let id = window_titled(&desktop, "Visual Studio Code");
+        desktop.focus(id).await.unwrap();
+        tokio::time::sleep(Duration::from_secs(8)).await;
+        search(&mut values, id, "VS Code").await;
+    } else {
+        println!("PASSWORDS VS Code: not installed here");
+    }
+    tokio::time::sleep(Duration::from_secs(2)).await;
 }

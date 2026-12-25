@@ -12,7 +12,7 @@ use ::windows::Win32::{
         Ole::{SafeArrayDestroy, SafeArrayGetElement, SafeArrayGetUBound},
         Variant::VARIANT,
     },
-    UI::WindowsAndMessaging::GetWindowRect,
+    UI::WindowsAndMessaging::{GetWindowRect, IsWindow},
 };
 
 /// The message of a dialog, cut here.
@@ -307,19 +307,53 @@ fn read_window(
 
 pub(super) fn passwords(s: &mut Session, window: u64) -> io::Result<Vec<Rect>> {
     live(window)?;
+    // The program does the searching and sends back only rectangles of what it found.
+    // SAFETY: a request of the session's own connection, set before use.
+    let request = unsafe {
+        s.uia.CreateCacheRequest().and_then(|request| {
+            request.AddProperty(UIA_BoundingRectanglePropertyId)?;
+            request.SetAutomationElementMode(AutomationElementMode_None)?;
+            s.uia.SetTransactionTimeout(PASSWORDS)?;
+            Ok(request)
+        })
+    }
+    .map_err(failed)?;
+    let masks = search_passwords(s, window, &request);
+    // SAFETY: a setting of the session's own connection.
+    let _ = unsafe { s.uia.SetTransactionTimeout(TRANSACTION) };
+    masks
+}
+
+fn search_passwords(
+    s: &Session,
+    window: u64,
+    request: &IUIAutomationCacheRequest,
+) -> io::Result<Vec<Rect>> {
     let secret = equals(&s.uia, UIA_IsPasswordPropertyId, VARIANT::from(true)).map_err(failed)?;
     let mut masks = Vec::new();
     for root in roots(s, window) {
-        let element = element_of(s, hwnd(root), &s.listing)?;
-        // SAFETY: the condition and request live through the call.
-        let found = unsafe { element.FindAllBuildCache(TreeScope_Subtree, &secret, &s.listing) }
-            .map_err(failed)?;
-        masks.extend(
-            all(&found)
-                .iter()
-                .map(bounds)
-                .filter(|r| r.width > 0 && r.height > 0),
-        );
+        let found = element_of(s, hwnd(root), &s.listing).and_then(|element| {
+            // SAFETY: the condition and request live through the call.
+            unsafe { element.FindAllBuildCache(TreeScope_Subtree, &secret, request) }
+                .map_err(failed)
+        });
+        match found {
+            Ok(found) => masks.extend(
+                all(&found)
+                    .iter()
+                    .map(bounds)
+                    .filter(|r| r.width > 0 && r.height > 0),
+            ),
+            // A pop-up may close while it is searched; that must not cost the window its masks.
+            // SAFETY: a handle, which may be of a closed window.
+            Err(_) if root != window && !unsafe { IsWindow(Some(hwnd(root))) }.as_bool() => {}
+            Err(why) if why.kind() == io::ErrorKind::TimedOut => {
+                let why =
+                    "password fields could not be looked for in time, so no picture was taken";
+                return Err(io::Error::new(io::ErrorKind::TimedOut, why));
+            }
+            Err(why) => return Err(why),
+        }
     }
     Ok(masks)
 }
