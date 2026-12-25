@@ -1059,7 +1059,7 @@ t.oninput=()=>document.title='HDTYPE '+t.value.length+' '+h(t.value);t.focus();d
     let script = folder.join("read.ps1");
     std::fs::write(
         &script,
-        "$Host.UI.RawUI.WindowTitle = 'HDCONSOLE'\r\n$n = 0\r\nwhile ($true) {\r\n  $line = $Host.UI.ReadLine()\r\n  $n++\r\n  [IO.File]::WriteAllText(\"$PSScriptRoot\\line$n.tmp\", $line)\r\n  Rename-Item \"$PSScriptRoot\\line$n.tmp\" \"line$n.txt\"\r\n}\r\n",
+        "$Host.UI.RawUI.WindowTitle = 'HDCONSOLE'\r\nSet-Content \"$PSScriptRoot\\shell.pid\" $PID\r\n$n = 0\r\nwhile ($true) {\r\n  $line = $Host.UI.ReadLine()\r\n  $n++\r\n  [IO.File]::WriteAllText(\"$PSScriptRoot\\line$n.tmp\", $line)\r\n  Rename-Item \"$PSScriptRoot\\line$n.tmp\" \"line$n.txt\"\r\n}\r\n",
     )
     .unwrap();
     // `start` gives it a console of its own, with that console's input rather than this test's.
@@ -1197,7 +1197,9 @@ t.oninput=()=>document.title='HDTYPE '+t.value.length+' '+h(t.value);t.focus();d
         unsafe { GetWindowThreadProcessId(handle(window), Some(&mut pid)) };
         pid
     };
-    end_tree(pid(console_window));
+    // Only our own shell: the terminal's process may host other consoles too, the runner's among them.
+    let shell = std::fs::read_to_string(folder.join("shell.pid")).unwrap();
+    end_tree(shell.trim().parse().unwrap());
     end_tree(pid(edge_window));
     let _ = edge.kill();
     let _ = edge.wait();

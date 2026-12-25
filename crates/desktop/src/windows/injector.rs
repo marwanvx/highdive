@@ -238,23 +238,37 @@ impl Injector {
         self.watch.probe()
     }
 
-    /// Marks `what` as held until the returned guard lets go of it.
-    fn hold(&self, what: Vec<String>, release: HeldButton) -> HeldButton {
+    /// Presses what stays down until the returned value lets go of it. The guard is told before the press, so
+    /// that there is no moment at which a kill leaves it down.
+    fn press_held(
+        &mut self,
+        what: Vec<String>,
+        event: InputEvent,
+    ) -> io::Result<Option<HeldButton>> {
+        {
+            let mut holding = self.holding.lock().unwrap();
+            holding.held.extend_from_slice(&what);
+            holding.tell();
+        }
         let holding = self.holding.clone();
-        HeldButton::new(move || {
-            let released = release.release();
+        let forget = move || {
             let mut holding = holding.lock().unwrap();
             holding.held.retain(|h| !what.contains(h));
             holding.tell();
-            released
-        })
-    }
-
-    /// Told before the press, so that there is no moment at which a kill leaves it down.
-    fn will_hold(&self, what: &[String]) {
-        let mut holding = self.holding.lock().unwrap();
-        holding.held.extend_from_slice(what);
-        holding.tell();
+        };
+        match self.desktop.inject(event) {
+            Ok(held) => Ok(held.map(|release| {
+                HeldButton::new(move || {
+                    let released = release.release();
+                    forget();
+                    released
+                })
+            })),
+            Err(refused) => {
+                forget();
+                Err(refused)
+            }
+        }
     }
 
     /// Stops a long input as soon as it would go somewhere else than it was aimed.
@@ -281,7 +295,7 @@ impl Injector {
         tokio::task::yield_now().await;
     }
 
-    async fn write(&mut self, text: &str) -> io::Result<()> {
+    async fn write(&mut self, text: &str, mut read: Option<ReadBack>) -> io::Result<()> {
         keys::strokes(text).ok_or_else(|| {
             Error::new(
                 ErrorKind::InvalidInput,
@@ -292,7 +306,6 @@ impl Injector {
         let actions = self.watch.actions();
         let all = text.chars().count();
         let mut sent = 0;
-        let mut read = self.read.take();
         let unreadable = "not confirmed: the text was sent, but this field cannot be read back";
         let silent = "not confirmed: the app did not answer after the text was sent";
         for part in text.split_inclusive(['\n', '\t']) {
@@ -384,6 +397,8 @@ impl Input for Injector {
             return Err(ErrorKind::InvalidInput.into());
         };
         self.note = None;
+        // For this input only, also when it is refused: the next one may go to another field.
+        let read = self.read.take();
         self.check(&event)?;
         if matches!(
             event,
@@ -397,26 +412,15 @@ impl Input for Injector {
         }
         let held = match event {
             InputEvent::Text(text) => {
-                self.write(&text.text).await?;
+                self.write(&text.text, read).await?;
                 None
             }
             InputEvent::Hold(ref codes) => {
-                let what: Vec<String> = codes.iter().map(u32::to_string).collect();
-                self.will_hold(&what);
-                match self.desktop.inject(event) {
-                    Ok(held) => held.map(|held| self.hold(what, held)),
-                    Err(refused) => {
-                        self.holding.lock().unwrap().held.clear();
-                        return Err(refused);
-                    }
-                }
+                let what = codes.iter().map(u32::to_string).collect();
+                self.press_held(what, event)?
             }
             InputEvent::Drag { button, .. } => {
-                let what = vec![guard::name(button).to_owned()];
-                self.will_hold(&what);
-                self.desktop
-                    .inject(event)?
-                    .map(|held| self.hold(what, held))
+                self.press_held(vec![guard::name(button).to_owned()], event)?
             }
             InputEvent::Move { x, y } => {
                 self.desktop.inject(event)?;
