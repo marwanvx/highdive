@@ -384,10 +384,16 @@ async fn winforms_controls_are_set_and_a_dialog_does_not_block() {
         Risk::Irreversible
     );
     let recipient = find(&map, "textbox", "Recipient");
+    values.listen().await;
+    click(&mut values, recipient).await.unwrap();
+    values.listen().await;
     assert_eq!(
         confirmed(values.set(recipient, &words("Ada Ünï")).await).as_deref(),
         Some("Ada Ünï")
     );
+    let heard = values.heard(true).await;
+    println!("heard: {heard:?}");
+    assert!(heard.is_some_and(|h| h.contains("Recipient")));
     let tick = find(&map, "checkbox", "Remember");
     assert!(values.operability(tick).await.activate);
     click(&mut values, tick).await.unwrap();
@@ -689,7 +695,7 @@ async fn a_frozen_app_ends_in_time_and_piles_nothing_up() {
     let mut values = Values::new(desktop);
     let mut frozen = TestWindow::open(&["--title", "Highdive frozen"]);
     let other = TestWindow::open(&["--title", "Highdive other", "--at", "720", "40"]);
-    let (stuck, fine) = (frozen.id(), other.id());
+    let (stuck, mut fine) = (frozen.id(), other.id());
     mapped(&mut values, stuck, &[("button", "Send")]).await;
     mapped(&mut values, fine, &[("button", "Send")]).await;
     let limit = budget::scaled(Duration::from_secs(2));
@@ -715,17 +721,24 @@ async fn a_frozen_app_ends_in_time_and_piles_nothing_up() {
     assert!(start.elapsed() < limit);
     frozen.command("thaw");
 
-    // Takes messages, and hangs once it is asked about its controls.
-    for round in 0..3 {
-        for _ in 0..50 {
-            values.map(fine).await.unwrap();
-        }
-        println!(
-            "after {} lists of a live app: {:?}",
-            (round + 1) * 50,
-            threads_and_handles()
-        );
+    // Takes messages, and hangs once it is asked about its controls. The app used beside it is Notepad: the test
+    // window writes down every message it gets, which this process then holds on to and would count as growth.
+    let file = folder().join("measure.txt");
+    std::fs::write(&file, "kept").unwrap();
+    let _notepad = App(Command::new("notepad.exe").arg(&file).spawn().unwrap());
+    fine = window_titled(&desktop, "measure");
+    desktop.focus(fine).await.unwrap();
+    for _ in 0..50 {
+        values.map(fine).await.unwrap();
     }
+    let early = threads_and_handles();
+    for _ in 0..200 {
+        values.map(fine).await.unwrap();
+    }
+    let late = threads_and_handles();
+    println!("200 lists of a live app: threads, handles, KiB {early:?} -> {late:?}");
+    assert!(late.1 <= early.1 + 30 && late.2 <= early.2 + 20_000);
+
     let before = threads_and_handles();
     let mut slowest = Duration::ZERO;
     let mut timer = 0;
@@ -755,14 +768,10 @@ async fn a_frozen_app_ends_in_time_and_piles_nothing_up() {
     }
     tokio::time::sleep(Duration::from_secs(3)).await;
     let after = threads_and_handles();
-    for _ in 0..50 {
-        values.map(fine).await.unwrap();
-    }
-    println!("50 more lists of a live app: {:?}", threads_and_handles());
     println!(
         "deaf: slowest {slowest:?}, {timer} ticks; threads, handles, KiB {before:?} -> {after:?}"
     );
     assert!(slowest < budget::scaled(Duration::from_secs(4)));
     assert!(timer > 50, "the runtime was never blocked");
-    assert!(after.0 <= before.0 + 8 && after.1 <= before.1 + 200);
+    assert!(after.0 <= before.0 + 8 && after.1 <= before.1 + 200 && after.2 <= before.2 + 40_000);
 }

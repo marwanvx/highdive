@@ -21,6 +21,13 @@ fn pattern<T: Interface>(element: &IUIAutomationElement, id: UIA_PATTERN_ID) -> 
     unsafe { element.GetCachedPatternAs(id) }.ok()
 }
 
+fn no_such_item() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::NotFound,
+        "not exactly one item with that name",
+    )
+}
+
 fn unsupported() -> io::Error {
     io::ErrorKind::Unsupported.into()
 }
@@ -106,9 +113,10 @@ fn uncovered(s: &Session, element: &IUIAutomationElement) -> bool {
     })
 }
 
-/// Text that can take focus and be written.
-fn takes_text(c: &Checked, role: &str) -> bool {
-    matches!(role, "textbox" | "combobox")
+/// Text that can take focus and be written. A combo box only with a field of its own: a drop-down list reports a
+/// writable value too, and typing into it does not write it.
+fn takes_text(s: &Session, c: &Checked, role: &str) -> bool {
+    (role == "textbox" || role == "combobox" && !holds(s, &c.now, &[kind::EDIT]).is_empty())
         && c.reachable
         && flag(&c.now, UIA_IsKeyboardFocusablePropertyId)
         && !(flag(&c.now, UIA_IsValuePatternAvailablePropertyId)
@@ -149,7 +157,7 @@ fn selectable(c: &Checked, role: &str) -> Option<IUIAutomationSelectionItemPatte
 
 pub(super) fn operability(s: &mut Session, element: &Element) -> io::Result<Operability> {
     let c = check(s, element, false)?;
-    let edit = takes_text(&c, element.role);
+    let edit = takes_text(s, &c, element.role);
     let range = pattern::<IUIAutomationRangeValuePattern>(&c.now, UIA_RangeValuePatternId);
     Ok(Operability {
         activate: !edit && press(&c).is_some(),
@@ -163,8 +171,12 @@ pub(super) fn operability(s: &mut Session, element: &Element) -> io::Result<Oper
         choose: element.role == "combobox"
             && c.reachable
             && !c.web
-            && pattern::<IUIAutomationExpandCollapsePattern>(&c.now, UIA_ExpandCollapsePatternId)
-                .is_some(),
+            && (value_pattern(&c).is_some() && !edit
+                || pattern::<IUIAutomationExpandCollapsePattern>(
+                    &c.now,
+                    UIA_ExpandCollapsePatternId,
+                )
+                .is_some()),
         reveal: pattern::<IUIAutomationScrollItemPattern>(&c.now, UIA_ScrollItemPatternId)
             .is_some(),
     })
@@ -177,7 +189,7 @@ pub(super) fn operate(s: &mut Session, element: &Element, event: &InputEvent) ->
     }
     // SAFETY: calls on patterns and the element just read.
     let done = unsafe {
-        if takes_text(&c, element.role) {
+        if takes_text(s, &c, element.role) {
             c.now.SetFocus()
         } else {
             match press(&c).ok_or_else(unsupported)? {
@@ -267,7 +279,7 @@ fn change(
         }
     };
     match op {
-        ElementOp::Replace(text) if takes_text(&c, element.role) => {
+        ElementOp::Replace(text) if takes_text(s, &c, element.role) => {
             let value = value_pattern(&c).ok_or_else(unsupported)?;
             // SAFETY: a call on the pattern with a string that outlives it.
             send(unsafe { value.SetValue(&BSTR::from(text.text.as_str())) })?;
@@ -336,7 +348,31 @@ fn change(
             settled(&mut None, || Ok((selected()?, None)))
         }
         ElementOp::Choose(item) if c.reachable && !c.web && element.role == "combobox" => {
-            choose(s, &c.now, &item.text, send, seen)
+            if pattern::<IUIAutomationExpandCollapsePattern>(&c.now, UIA_ExpandCollapsePatternId)
+                .is_some()
+            {
+                choose(s, &c.now, &item.text, send, seen)
+            } else {
+                // A drop-down list that only reports its value takes the name of one of its items as that.
+                let value = value_pattern(&c).ok_or_else(unsupported)?;
+                let before = value_of(&value)?;
+                if before == item.text {
+                    *seen = Some(before);
+                    return Ok(true);
+                }
+                // SAFETY: a call on the pattern with a string that outlives it.
+                let done = send(unsafe { value.SetValue(&BSTR::from(item.text.as_str())) });
+                let shown = settled(seen, || {
+                    let now = value_of(&value)?;
+                    Ok((now == item.text, Some(now)))
+                })?;
+                if !shown && seen.as_deref() == Some(before.as_str()) {
+                    // Nothing changed: it has no item of that name.
+                    *sent.lock().unwrap() = false;
+                    return Err(no_such_item());
+                }
+                done.map(|()| shown)
+            }
         }
         ElementOp::Reveal => {
             let scroll = pattern::<IUIAutomationScrollItemPattern>(&c.now, UIA_ScrollItemPatternId)
@@ -387,10 +423,7 @@ fn choose(
     let done = match &item {
         // SAFETY: a call on the pattern.
         Some(item) => send(unsafe { item.Select() }),
-        None => Err(io::Error::new(
-            io::ErrorKind::NotFound,
-            "not exactly one item with that name",
-        )),
+        None => Err(no_such_item()),
     };
     // SAFETY: as above. Left open it would cover the window.
     let _ = unsafe { list.Collapse() };
