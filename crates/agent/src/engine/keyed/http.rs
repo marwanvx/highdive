@@ -114,6 +114,8 @@ impl Ureq {
                 .timeout_global(Some(highdive_core::budget::scaled(NO_ANSWER * 2)))
                 .timeout_per_read(Some(highdive_core::budget::scaled(NO_ANSWER)))
                 .http_status_as_error(false)
+                // A redirect would carry the key and the screen to a server nobody chose.
+                .max_redirects(0)
                 .build(),
         ))
     }
@@ -133,7 +135,7 @@ impl Ureq {
             .read_to_string()
             .map_err(io::Error::other)?;
         if !(200..300).contains(&status) {
-            return Err(answer(status, &body));
+            return Err(redacted(answer(status, &body), headers));
         }
         serde_json::from_str(&body).map_err(io::Error::other)
     }
@@ -159,6 +161,24 @@ pub(super) fn answer(status: u16, body: &str) -> io::Error {
         _ => io::ErrorKind::Other,
     };
     io::Error::new(kind, format!("the provider answered {status}: {message}"))
+}
+
+/// A server may quote the key back; it must not reach the screen or a log.
+pub(super) fn redacted(error: io::Error, headers: &[(&'static str, String)]) -> io::Error {
+    let mut message = error.to_string();
+    let before = message.len();
+    for (name, value) in headers {
+        let secret = value.strip_prefix("Bearer ").unwrap_or(value);
+        // Shorter strings are placeholders of local servers and would blank out ordinary words.
+        if matches!(*name, "authorization" | "x-api-key" | "x-goog-api-key") && secret.len() >= 8 {
+            message = message.replace(secret, "[key]");
+        }
+    }
+    if message.len() == before {
+        error
+    } else {
+        io::Error::new(error.kind(), message)
+    }
 }
 
 impl Post for Ureq {
@@ -199,7 +219,7 @@ impl Post for Ureq {
         let status = response.status().as_u16();
         if !(200..300).contains(&status) {
             let body = response.body_mut().read_to_string().unwrap_or_default();
-            return Err(answer(status, &body));
+            return Err(redacted(answer(status, &body), &request.headers));
         }
         let mut body = BufReader::new(response.into_body().into_reader());
         for line in body.by_ref().lines() {
@@ -260,5 +280,54 @@ mod tests {
         http.warm(&origin);
         assert_eq!(http.get_json(&origin, &[]).unwrap(), serde_json::json!({}));
         server.join().unwrap();
+    }
+
+    #[test]
+    fn a_redirect_is_not_followed_so_the_key_stays_with_its_server() {
+        use std::io::{Read, Write};
+        let elsewhere = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        elsewhere.set_nonblocking(true).unwrap();
+        let target = format!("http://{}/v1/models", elsewhere.local_addr().unwrap());
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            for _ in 0..2 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut seen = Vec::new();
+                let mut byte = [0];
+                while !seen.ends_with(b"\r\n\r\n") {
+                    stream.read_exact(&mut byte).unwrap();
+                    seen.push(byte[0]);
+                }
+                let head = String::from_utf8_lossy(&seen).to_ascii_lowercase();
+                let length = head
+                    .lines()
+                    .find_map(|l| l.strip_prefix("content-length: "))
+                    .map_or(0, |n| n.trim().parse().unwrap());
+                stream.read_exact(&mut vec![0; length]).unwrap();
+                write!(
+                    stream,
+                    "HTTP/1.1 307 Temporary Redirect\r\nlocation: {target}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+                )
+                .unwrap();
+            }
+        });
+        let http = Ureq::new();
+        let headers = vec![("x-api-key", "sk-test-key-123".to_owned())];
+        let listed = http.get_json(&format!("{origin}/v1/models"), &headers);
+        let request = Request {
+            url: format!("{origin}/v1/messages"),
+            headers,
+            body: serde_json::json!({}),
+        };
+        let posted = http.post(&request, &mut |_| panic!("no events"));
+        server.join().unwrap();
+        for error in [listed.unwrap_err(), posted.unwrap_err()] {
+            assert!(error.to_string().contains("307"), "{error}");
+        }
+        assert_eq!(
+            elsewhere.accept().unwrap_err().kind(),
+            io::ErrorKind::WouldBlock
+        );
     }
 }

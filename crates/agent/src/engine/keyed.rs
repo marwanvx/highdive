@@ -591,7 +591,7 @@ fn round(
         }
         result
     };
-    answered(&request, post, &mut data)?;
+    answered(&request, post, &mut data).map_err(|e| http::redacted(e, &request.headers))?;
     progress(Phase::StreamEnd);
     if let Some(cut) = state.round.cut.take() {
         return Err(cut);
