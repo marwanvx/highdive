@@ -201,7 +201,7 @@ pub struct Meter {
 }
 
 fn read_day(path: &Path, day: u32) -> io::Result<Day> {
-    match fs::read(path) {
+    match highdive_core::while_held(|| fs::read(path)) {
         Ok(bytes) => {
             let saved: Day = serde_json::from_slice(&bytes)
                 .map_err(|e| io::Error::other(format!("{}: {e}", path.display())))?;
@@ -367,7 +367,7 @@ impl Meter {
         total.add(&self.pending);
         let mut file = tempfile::NamedTempFile::new_in(dir)?;
         serde_json::to_writer(&mut file, &total)?;
-        file.persist(path).map_err(|e| e.error)?;
+        highdive_core::put_in_place(file, path)?;
         self.today = total;
         self.pending = Day::default();
         Ok(())

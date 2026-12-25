@@ -423,21 +423,26 @@ fn write_values<'a>(
     let mut tmp = tempfile::NamedTempFile::new_in(&dir)?;
     tmp.write_all(text.as_bytes())?;
     tmp.as_file()
-        .set_permissions(fs::metadata(&file)?.permissions())?;
+        .set_permissions(while_held(|| fs::metadata(&file))?.permissions())?;
+    put_in_place(tmp, &file)?;
+    Ok(config)
+}
+
+/// Replaces `path` with the finished file in one step.
+pub fn put_in_place(tmp: tempfile::NamedTempFile, path: &Path) -> io::Result<()> {
     let mut staged = Some(tmp);
     while_held(|| {
         let tmp = staged.take().expect("put back after every failure");
-        tmp.persist(&file).map(drop).map_err(|e| {
+        tmp.persist(path).map(drop).map_err(|e| {
             staged = Some(e.file);
             e.error
         })
-    })?;
-    Ok(config)
+    })
 }
 
 /// Windows refuses to read or replace a file while another program (a virus scan, an indexer, an
 /// editor) holds it without sharing it, usually only for a moment.
-fn while_held<T>(mut op: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+pub fn while_held<T>(mut op: impl FnMut() -> io::Result<T>) -> io::Result<T> {
     let until = Instant::now() + Duration::from_millis(500);
     loop {
         match op() {
