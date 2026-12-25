@@ -667,7 +667,11 @@ Window {
                         anchors.horizontalCenter: parent.horizontalCenter
                         kind: "danger"
                         label: qsTr("Quit Highdive")
-                        onClicked: Qt.quit()
+                        // Qt gives up quitting when a window refuses to close, as this one otherwise does.
+                        onClicked: {
+                            page.shuttingDown = true
+                            Qt.quit()
+                        }
                     }
                 }
 
