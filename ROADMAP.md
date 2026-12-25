@@ -14,8 +14,8 @@ Status: **done**, **in progress**, **blocked** (with the reason), **pending**, *
 | 4 | [Open-source structure and clean-up](#open-source-structure) | in progress |
 | 5 | [AI providers](#ai-providers) | in progress |
 | 6 | [Provider icons](#provider-icons) | in progress |
-| 7 | [Custom instructions](#custom-instructions) | in progress |
-| 8 | [Memory](#memory) | in progress |
+| 7 | [Custom instructions](#custom-instructions) | done; not yet tried with a real provider |
+| 8 | [Memory](#memory) | done; not yet tried with a real provider |
 | 9 | [Integration: review, tests, regressions](#production-readiness) | pending |
 | 10 | [Public-release checks, then make the repository public](#public-release) | pending |
 | 11 | [First release](#first-release) | on hold: the last step, started only when the maintainer asks |
@@ -59,19 +59,19 @@ Providers to investigate and support: DeepSeek, OpenCode (Zen and Go), OpenRoute
 
 ## Custom instructions
 
-- [ ] The user can write instructions that influence how the assistant behaves and answers.
-- [ ] It is clear where they apply and how they relate to the application's own instructions.
-- [ ] They can be edited, saved, cleared and managed.
-- [ ] They cannot override security requirements or other safeguards.
+- [x] The user can write instructions that influence how the assistant behaves and answers.
+- [x] It is clear where they apply and how they relate to the application's own instructions.
+- [x] They can be edited, saved, cleared and managed.
+- [x] They cannot override security requirements or other safeguards.
 
 ## Memory
 
-- [ ] Study how memory works in Skydive, the comparable application, before adopting any idea from it. Learn from it; copy no code, text or artwork.
-- [ ] Keep useful information across conversations where appropriate.
-- [ ] The user can inspect, edit and delete memories, delete all of them, and turn memory on or off.
-- [ ] What is saved, how it is used and how to remove it is visible.
-- [ ] Privacy, consent, retention, storage security and separation between users are designed in. No sensitive information is stored without need.
-- [ ] Memory is managed separately from custom instructions.
+- [x] Study how memory works in Skydive, the comparable application, before adopting any idea from it. Learn from it; copy no code, text or artwork.
+- [x] Keep useful information across conversations where appropriate.
+- [x] The user can inspect, edit and delete memories, delete all of them, and turn memory on or off.
+- [x] What is saved, how it is used and how to remove it is visible.
+- [x] Privacy, consent, retention, storage security and separation between users are designed in. No sensitive information is stored without need.
+- [x] Memory is managed separately from custom instructions.
 
 ## Production readiness
 
@@ -144,5 +144,5 @@ Carried over from the earlier plans. Pending, in no fixed order.
 |---|---|---|
 | 2026-12-25 | The model handles every spoken request except stop, cancel, pause, yes and no. | One path that works in any app and language; spoken scroll worked on one desktop only. The cost: these commands are no longer instant, free or offline. Stopping never waits for a model. |
 | 2026-12-25 | This file replaces the separate planning folders. | One place for direction; two plans drift apart. |
-| 2026-12-25 | Memory is off until the user turns it on. | Saving information about someone needs their consent. |
+| 2026-12-25 | Memory is off until the user turns it on, and every save, change or forget shows the exact text and asks. Nothing is collected in the background. | Saving information about someone needs their consent, and a page must not be able to plant a memory. |
 | 2026-12-25 | Custom instructions and memory never change the approval policy, which runs in code after the model. | A prompt cannot be a security boundary. |
