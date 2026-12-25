@@ -30,7 +30,15 @@ async fn bar_exit(bar: Option<std::process::Command>) -> io::Result<()> {
     let Some(mut command) = bar else {
         return std::future::pending().await;
     };
-    let mut child = command.spawn()?;
+    let mut child = command.spawn().map_err(|err| {
+        if cfg!(windows) && err.kind() == io::ErrorKind::NotFound {
+            io::Error::other(
+                "highdive-ui.exe is missing from Highdive's folder. Download Highdive again.",
+            )
+        } else {
+            err
+        }
+    })?;
     #[cfg(windows)]
     crate::end_with_highdive(std::os::windows::io::AsRawHandle::as_raw_handle(&child))
         .inspect_err(|_| drop(child.kill()))?;
@@ -38,6 +46,13 @@ async fn bar_exit(bar: Option<std::process::Command>) -> io::Result<()> {
         if let Some(status) = child.try_wait()? {
             return if status.success() {
                 Ok(())
+            } else if cfg!(windows) {
+                Err(io::Error::new(
+                    io::ErrorKind::ConnectionAborted,
+                    "Highdive's bar stopped unexpectedly, so Highdive has closed. Open it again.\n\n\
+                     If this keeps happening, run `highdive doctor` in a terminal and send what it \
+                     says with your report.",
+                ))
             } else {
                 Err(io::Error::other(format!(
                     "highdive-ui exited with {status}"
