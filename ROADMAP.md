@@ -12,11 +12,11 @@ Status: **done**, **in progress**, **blocked** (with the reason), **pending**, *
 | 2 | Save this roadmap | done |
 | 3 | [Project rules for any contributor](#project-rules) | done |
 | 4 | [Open-source structure and clean-up](#open-source-structure) | in progress |
-| 5 | [AI providers](#ai-providers) | in progress |
-| 6 | [Provider icons](#provider-icons) | in progress |
+| 5 | [AI providers](#ai-providers) | done; tested with recorded replies, not yet with real accounts |
+| 6 | [Provider icons](#provider-icons) | done; initials where a brand asks for permission first |
 | 7 | [Custom instructions](#custom-instructions) | done; not yet tried with a real provider |
 | 8 | [Memory](#memory) | done; not yet tried with a real provider |
-| 9 | [Live voice](#live-voice) | pending: next after the current work is merged |
+| 9 | [Live voice](#live-voice) | on hold: becomes an enhancement issue when the maintainer says so |
 | 10 | [Integration: review, tests, regressions](#production-readiness) | pending |
 | 11 | [Public-release checks, then make the repository public](#public-release) | pending |
 | 12 | [First release](#first-release) | on hold: the last step, started only when the maintainer asks |
@@ -45,18 +45,18 @@ Status: **done**, **in progress**, **blocked** (with the reason), **pending**, *
 
 Providers to investigate and support: DeepSeek, OpenCode (Zen and Go), OpenRouter, Vercel AI Gateway and its plans, Anthropic, OpenAI. Gemini, Codex and custom servers stay supported.
 
-- [ ] Native integrations where they fit; OpenAI-compatible APIs; Anthropic-compatible APIs.
-- [ ] Endpoint, credentials and model configurable per provider where the provider allows it.
-- [ ] Current API capabilities, authentication, models, prices, plan limits and compatibility checked against the provider's own documentation, not assumed.
-- [ ] A new provider can be added without a major rewrite.
-- [ ] Differences in request format, streaming, errors, model lists and capabilities handled cleanly.
-- [ ] Nothing claims that a compatible API means identical features.
+- [x] Native integrations where they fit; OpenAI-compatible APIs; Anthropic-compatible APIs.
+- [x] Endpoint, credentials and model configurable per provider where the provider allows it.
+- [x] Current API capabilities, authentication, models, prices, plan limits and compatibility checked against the provider's own documentation, not assumed.
+- [x] A new provider can be added without a major rewrite.
+- [x] Differences in request format, streaming, errors, model lists and capabilities handled cleanly.
+- [x] Nothing claims that a compatible API means identical features.
 
 ## Provider icons
 
-- [ ] Each provider's official icon beside its name, from a suitable source and within its brand guidelines.
-- [ ] A consistent, accessible and easy provider list.
-- [ ] A sensible fallback where an icon is unavailable or may not be used.
+- [x] Each provider's official icon beside its name, from a suitable source and within its brand guidelines.
+- [x] A consistent, accessible and easy provider list.
+- [x] A sensible fallback where an icon is unavailable or may not be used.
 
 ## Custom instructions
 
@@ -160,6 +160,8 @@ Carried over from the earlier plans. Pending, in no fixed order.
 
 | Date | Decision | Why |
 |---|---|---|
+| 2026-12-25 | Providers are rows in one table, and a saved key belongs to one provider or one server address. | Adding a service needs no new code, and a key cannot reach a server it was not saved for. |
+| 2026-12-25 | OpenAI, Anthropic, Google and OpenCode show an initial instead of a logo. | Their brand rules ask for permission or do not clearly allow it ([sources](crates/core/icons/NOTICE.md)). |
 | 2026-12-25 | Live voice is a front end to Highdive's agent, not a second agent. | Any provider can still do the work, and there is one approval policy and one Stop. |
 | 2026-12-25 | The model handles every spoken request except stop, cancel, pause, yes and no. | One path that works in any app and language; spoken scroll worked on one desktop only. The cost: these commands are no longer instant, free or offline. Stopping never waits for a model. |
 | 2026-12-25 | This file replaces the separate planning folders. | One place for direction; two plans drift apart. |
