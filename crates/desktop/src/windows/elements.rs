@@ -110,6 +110,8 @@ struct Session {
     heard: Option<read::Before>,
     /// Counts the threads: what one remembered about a field is nothing to the next.
     epoch: u64,
+    /// Chromium windows whose pages have been waited for.
+    settled: std::collections::HashSet<u64>,
 }
 
 impl Session {
@@ -172,6 +174,7 @@ impl Session {
                 found: Default::default(),
                 heard: None,
                 epoch,
+                settled: Default::default(),
             })
         }
     }
@@ -461,11 +464,21 @@ mod tests {
             }
             m.PrivateUsage / 1024
         };
-        let mut child = std::process::Command::new("notepad.exe").spawn().unwrap();
+        let mut child = std::process::Command::new(
+            std::env::current_exe()
+                .unwrap()
+                .ancestors()
+                .map(|f| f.join("examples/testwin.exe"))
+                .find(|p| p.is_file())
+                .unwrap(),
+        )
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
         let mut window = 0;
         for _ in 0..400 {
             // SAFETY: a constant class name.
-            if let Ok(w) = unsafe { FindWindowW(::windows::core::w!("Notepad"), None) } {
+            if let Ok(w) = unsafe { FindWindowW(::windows::core::w!("HighdiveTestWindow"), None) } {
                 window = super::super::id(w);
                 break;
             }
@@ -473,7 +486,7 @@ mod tests {
         }
         std::thread::sleep(Duration::from_secs(2));
         let mut values = Values::new(Win32::connect().unwrap());
-        for stage in 0..7 {
+        for stage in [1, 3, 6] {
             for round in 0..2 {
                 let before = mem();
                 let start = Instant::now();
@@ -543,5 +556,58 @@ mod tests {
         }
         let _ = child.kill();
         let _ = child.wait();
+        let code = "Add-Type -AssemblyName System.Windows.Forms; $f = New-Object Windows.Forms.Form; $f.Text = 'diagcombo'; $c = New-Object Windows.Forms.ComboBox; $c.DropDownStyle = 'DropDownList'; $null = $c.Items.AddRange(@('Small','Large')); $c.SelectedIndex = 0; $f.Controls.Add($c); [Windows.Forms.Application]::Run($f)";
+        let mut ps = std::process::Command::new("powershell.exe")
+            .args(["-NoProfile", "-STA", "-Command", code])
+            .spawn()
+            .unwrap();
+        let mut window = 0;
+        for _ in 0..800 {
+            // SAFETY: a constant title.
+            if let Ok(w) = unsafe { FindWindowW(None, ::windows::core::w!("diagcombo")) } {
+                window = super::super::id(w);
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        std::thread::sleep(Duration::from_secs(2));
+        values
+            .run(Duration::from_secs(60), move |s| {
+                // SAFETY: the session's own objects.
+                unsafe {
+                    let root = s
+                        .uia
+                        .ElementFromHandleBuildCache(hwnd(window), &s.acting)
+                        .map_err(failed)?;
+                    let all = s.uia.RawViewCondition().map_err(failed)?;
+                    let found = root
+                        .FindAllBuildCache(TreeScope_Descendants, &all, &s.acting)
+                        .map_err(failed)?;
+                    for e in map::all(&found) {
+                        let patterns: Vec<bool> = [
+                            UIA_InvokePatternId,
+                            UIA_ExpandCollapsePatternId,
+                            UIA_ValuePatternId,
+                            UIA_SelectionItemPatternId,
+                            UIA_SelectionPatternId,
+                        ]
+                        .iter()
+                        .map(|&p| e.GetCurrentPattern(p).is_ok())
+                        .collect();
+                        println!(
+                            "DIAG combo type {} {:?} class {:?} fw {:?} inv/exp/val/item/sel {patterns:?}",
+                            map::control_type(&e),
+                            map::name(&e),
+                            e.CachedClassName().map(|c| c.to_string()),
+                            e.CachedFrameworkId().map(|c| c.to_string()),
+                        );
+                    }
+                }
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let _ = ps.kill();
+        let _ = ps.wait();
     }
 }

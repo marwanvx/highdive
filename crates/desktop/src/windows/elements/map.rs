@@ -176,43 +176,47 @@ fn of_a_scroll_bar(s: &Session, element: &IUIAutomationElement) -> bool {
         .is_ok_and(|parent| control_type(&parent) == kind::SCROLL_BAR)
 }
 
-/// Chromium builds a page's tree only once somebody asks for it, and answers the first time with an empty one.
-fn unbuilt(s: &Session, element: &IUIAutomationElement) -> bool {
-    control_type(element) == kind::DOCUMENT
-        // SAFETY: a cached property, and the walker and request are the session's own.
-        && unsafe {
-            element.CachedFrameworkId().is_ok_and(|f| f == "Chrome")
-                && s.walker
-                    .GetFirstChildElementBuildCache(element, &s.listing)
-                    .is_err()
-        }
+fn has_children(s: &Session, element: &IUIAutomationElement) -> bool {
+    // SAFETY: the walker and request are the session's own.
+    unsafe { s.walker.GetFirstChildElementBuildCache(element, &s.listing) }.is_ok()
 }
 
-/// Whether the element is a page not yet there, which a later read will have.
+/// What a read learned about a Chromium window, whose pages arrive late.
+#[derive(Default)]
+struct Pages {
+    chromium: bool,
+    built: bool,
+}
+
 fn add(
     s: &mut Session,
     element: IUIAutomationElement,
     window: u64,
     area: Rect,
     out: &Mutex<Vec<Element>>,
-) -> bool {
-    let waiting = unbuilt(s, &element);
+    pages: &mut Pages,
+) {
+    // SAFETY: a cached property.
+    if unsafe { element.CachedFrameworkId() }.is_ok_and(|f| f == "Chrome") {
+        pages.chromium = true;
+        pages.built |= control_type(&element) == kind::DOCUMENT && has_children(s, &element);
+    }
     let rect = bounds(&element);
     // Toolkits report empty, off-window or sentinel boxes for things they do not draw.
     if !overlaps(rect, area) {
-        return waiting;
+        return;
     }
     let (Some(role), Some(object)) = (role(&element), runtime_id(&element)) else {
-        return waiting;
+        return;
     };
     if role == "button" && of_a_scroll_bar(s, &element) {
-        return waiting;
+        return;
     }
     // SAFETY: a cached property.
     let pid = unsafe { element.CachedProcessId() }.unwrap_or(0);
     let mut out = out.lock().unwrap();
     if out.len() >= MAX_ELEMENTS || s.found.contains_key(&object) {
-        return waiting;
+        return;
     }
     out.push(Element {
         role,
@@ -221,7 +225,6 @@ fn add(
         handle: Some(Handle::new(pid.to_string(), object.clone())),
     });
     s.found.insert(object, (element, window));
-    waiting
 }
 
 pub(super) fn map(
@@ -235,8 +238,14 @@ pub(super) fn map(
         s.found.clear();
         // The read before is only replaced once there is time for another.
         out.lock().unwrap().clear();
-        let waiting = read_window(s, window, deadline, out)?;
+        let pages = read_window(s, window, deadline, out)?;
+        // Chromium builds a page's tree only once somebody asks, and answers the first time without it. A window
+        // that has no page at all is waited for once.
+        let waiting = pages.chromium && !pages.built && !s.settled.contains(&window);
         if !waiting || Instant::now() + RETRY * 3 >= deadline {
+            if pages.chromium {
+                s.settled.insert(window);
+            }
             return Ok(());
         }
         std::thread::sleep(RETRY);
@@ -249,8 +258,8 @@ fn read_window(
     window: u64,
     deadline: Instant,
     out: &Mutex<Vec<Element>>,
-) -> io::Result<bool> {
-    let mut waiting = false;
+) -> io::Result<Pages> {
+    let mut pages = Pages::default();
     let full = |out: &Mutex<Vec<Element>>| out.lock().unwrap().len() >= MAX_ELEMENTS;
     for root in roots(s, window) {
         let mut area = RECT::default();
@@ -276,18 +285,18 @@ fn read_window(
         };
         for part in parts {
             if Instant::now() >= deadline || full(out) {
-                return Ok(waiting);
+                return Ok(pages);
             }
-            waiting |= add(s, part.clone(), root, area, out);
+            add(s, part.clone(), root, area, out, &mut pages);
             // SAFETY: as above.
             let below =
                 unsafe { part.FindAllBuildCache(TreeScope_Descendants, &s.listed, &s.listing) };
             for element in below.as_ref().map(all).unwrap_or_default() {
-                waiting |= add(s, element, root, area, out);
+                add(s, element, root, area, out, &mut pages);
             }
         }
     }
-    Ok(waiting)
+    Ok(pages)
 }
 
 pub(super) fn passwords(s: &mut Session, window: u64) -> io::Result<Vec<Rect>> {

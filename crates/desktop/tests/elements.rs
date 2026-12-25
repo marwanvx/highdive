@@ -22,7 +22,6 @@ use std::{
 };
 use support::{PATIENCE, TestWindow, desktop, wait_until};
 
-const CREATE_NEW_CONSOLE: u32 = 0x10;
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// A program and its children, ended when dropped.
@@ -623,11 +622,11 @@ async fn what_windows_ships_is_listed() {
             .status();
     }
 
-    let _app = App(Command::new("conhost.exe")
-        .args(["cmd.exe", "/k", "title Highdive console"])
-        .creation_flags(CREATE_NEW_CONSOLE)
-        .spawn()
-        .unwrap());
+    // Started by the shell, so that it gets a console window and handles of its own.
+    let _app = script(
+        "console.ps1",
+        "Start-Process conhost.exe 'cmd.exe /k title Highdive console' -Wait",
+    );
     let id = window_titled(&desktop, "Highdive console");
     desktop.focus(id).await.unwrap();
     let start = Instant::now();
