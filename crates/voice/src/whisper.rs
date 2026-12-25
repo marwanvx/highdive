@@ -6,7 +6,6 @@ use std::{
     ffi::{OsStr, OsString},
     fs::{self, File},
     io::{self, Cursor, Read, Write},
-    os::unix::fs::OpenOptionsExt,
     path::{Component, Path, PathBuf},
     process::{Command, Stdio},
 };
@@ -190,15 +189,22 @@ fn unpack(mut tar: impl Read, dest: &Path) -> Result<()> {
             (b'5', None) | (b'g', _) => {}
             (b'0' | 0, Some(file)) if deeper.is_none() => {
                 let mode = u32::from_str_radix(text(&head[100..108])?.trim(), 8)?;
-                let mut out = File::options()
-                    .write(true)
-                    .create_new(true)
-                    .mode(if mode & 0o111 == 0 { 0o644 } else { 0o755 })
-                    .open(dest.join(file))?;
+                let mut options = File::options();
+                options.write(true).create_new(true);
+                #[cfg(unix)]
+                std::os::unix::fs::OpenOptionsExt::mode(
+                    &mut options,
+                    if mode & 0o111 == 0 { 0o644 } else { 0o755 },
+                );
+                // Windows has no such permission.
+                #[cfg(not(unix))]
+                let _ = mode;
+                let mut out = options.open(dest.join(file))?;
                 if io::copy(&mut (&mut data).take(size), &mut out)? != size {
                     return Err("the archive is cut short".into());
                 }
             }
+            #[cfg(unix)]
             (b'2', Some(file)) if deeper.is_none() => {
                 let target = text(&head[157..257])?;
                 if target.contains('/') || !plain(&target) || target.is_empty() {
@@ -388,6 +394,7 @@ fn the_program_is_the_override_then_the_installed_build_then_path() {
 }
 
 #[test]
+#[cfg_attr(not(target_os = "linux"), ignore = "uses Unix paths")]
 fn an_own_model_must_be_a_ggml_file_that_speaks_the_language() {
     let dir = tempfile::tempdir().unwrap();
     let write = |name: &str, bytes: &[u8]| {
@@ -444,6 +451,10 @@ mod archive {
     }
 
     #[test]
+    #[cfg_attr(
+        not(target_os = "linux"),
+        ignore = "the Linux release has symbolic links"
+    )]
     fn a_release_installs_flat_with_its_links() {
         let dir = tempfile::tempdir().unwrap();
         let program = vec![7; 1000];

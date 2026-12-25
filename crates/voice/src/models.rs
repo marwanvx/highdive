@@ -490,6 +490,7 @@ pub fn tts_installed(language: &str) -> bool {
 }
 
 /// The installed voice for a language, hashed on first use and only remeasured afterwards.
+#[cfg(target_os = "linux")]
 pub(crate) fn piper_model(language: &str) -> Option<PathBuf> {
     static CHECKED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
     let trusted = CHECKED.lock().ok()?.iter().any(|l| l == language);
@@ -498,6 +499,7 @@ pub(crate) fn piper_model(language: &str) -> Option<PathBuf> {
     Some(model)
 }
 
+#[cfg(any(target_os = "linux", test))]
 fn installed(dir: &Path, entries: Vec<Entry>, trusted: bool) -> Option<PathBuf> {
     let mut model = None;
     for entry in entries {
@@ -950,6 +952,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(target_os = "linux"), ignore = "speech has no Windows folders yet")]
     fn caches_follow_xdg_and_ignore_relative_paths() {
         let os = |s: &str| Some(OsString::from(s));
         assert_eq!(
