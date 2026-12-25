@@ -63,12 +63,13 @@ jobs:
             target
           key: ${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', '**/Cargo.toml', '.github/workflows/windows.yml') }}
 
-      # The minor version Linux CI builds with (Ubuntu 24.04), from Qt's public mirrors.
+      # Linux CI builds with 6.4, whose headers current MSVC rejects (stdext): the long-term release
+      # that builds, from Qt's public mirrors.
       - name: Install Qt
         uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4.5.0
         with:
-          version: 6.4.3
-          arch: win64_msvc2019_64
+          version: 6.8.3
+          arch: win64_msvc2022_64
           cache: true
 
       - run: rustup component add clippy
