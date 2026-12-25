@@ -179,7 +179,7 @@ A pull request that changes only `docs/`, `openspec/` or top-level Markdown skip
 
 The [Windows workflow](../.github/workflows/windows.yml) runs Clippy and `cargo test` on Windows Server 2025, with the same documentation-only filter on pull requests. It covers only the code that compiles for Windows: the agent and much of the daemon are Linux-only. Windows is not supported.
 
-The workflow then runs the [desktop tests](../crates/desktop/tests/windows.rs) and the [input and key watch tests](../crates/desktop/tests/windows_input.rs) (`--test windows_input`) on the runner's own desktop, set to 1920x1080, and keeps a screenshot of each failure. They move the pointer and type, so run them only on a throwaway Windows machine:
+The workflow then runs the [desktop tests](../crates/desktop/tests/windows.rs) and the [input and key watch tests](../crates/desktop/tests/windows_input.rs) (`--test windows_input`; `HIGHDIVE_TYPING_RUNS=30` repeats the typing measurement in full) on the runner's own desktop, set to 1920x1080, and keeps a screenshot of each failure. They move the pointer and type, so run them only on a throwaway Windows machine:
 
 ```powershell
 cargo build -p highdive-desktop --example testwin

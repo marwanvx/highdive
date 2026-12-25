@@ -1045,6 +1045,10 @@ async fn measure(
     for run in 0..runs {
         if let Some(edit) = app.edit {
             clear(edit);
+        } else if app.name == "Edge" {
+            // A browser field has no handle to clear: select all, and the next text replaces it.
+            injector.saw(app.window);
+            act(injector, chord(&[29, 30])).await.unwrap();
         }
         let mut typed = mixed(run);
         // A console takes a line when Enter comes.
@@ -1272,40 +1276,18 @@ t.oninput=()=>document.title='HDTYPE '+t.value.length+' '+h(t.value);t.focus();d
         if app.name == "test window" {
             click_edit(&mut injector, &window).await;
         }
-        if app.name == "Edge" {
-            injector.saw(app.window);
-            act(&mut injector, chord(&[29, 30])).await.unwrap();
+        // Thirty runs and two shorter pauses when measuring; a few runs on every other push.
+        let runs = std::env::var("HIGHDIVE_TYPING_RUNS")
+            .ok()
+            .and_then(|r| r.parse().ok());
+        if runs.is_some() {
+            for pause in [0, 1] {
+                measure(&mut injector, app, Duration::from_millis(pause), false, 5).await;
+            }
         }
-        let select_all: &[u32] = &[29, 30];
-        // A browser field has no handle to clear: select all, and the next text replaces it.
-        if app.name == "Edge" {
-            let inner = std::mem::replace(&mut app.arrived, Box::new(|_, _| true));
-            let mut inner = inner;
-            app.arrived = Box::new(move |injector, typed| {
-                let ok = inner(injector, typed);
-                let waker = std::task::Waker::noop();
-                let mut context = std::task::Context::from_waker(waker);
-                for keys in [select_all, &[111]] {
-                    injector.saw(edge_window);
-                    let sent = std::pin::pin!(act(injector, chord(keys))).poll(&mut context);
-                    assert!(sent.is_ready(), "a chord is sent at once");
-                }
-                ok
-            });
-        }
-        for pause in [0, 1] {
-            measure(&mut injector, app, Duration::from_millis(pause), false, 5).await;
-        }
-        if measure(
-            &mut injector,
-            app,
-            highdive_desktop::typing::PAUSE,
-            false,
-            30,
-        )
-        .await
-            > 0
-        {
+        let runs = runs.unwrap_or(3);
+        let pause = highdive_desktop::typing::PAUSE;
+        if measure(&mut injector, app, pause, false, runs).await > 0 {
             wrong.push(format!("{}: one at a time", app.name));
         }
         if app.edit.is_some() && measure(&mut injector, app, Duration::ZERO, true, runs).await > 0 {
