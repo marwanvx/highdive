@@ -69,7 +69,8 @@ function Await([scriptblock]$probe, [int]$seconds = 20) {
     return $null
 }
 function Grab([int]$x, [int]$y, [int]$w, [int]$h) {
-    $bitmap = [System.Drawing.Bitmap]::new($w, $h)
+    # No alpha: a screen has none, and what GDI leaves in that channel would show as white specks.
+    $bitmap = [System.Drawing.Bitmap]::new($w, $h, [System.Drawing.Imaging.PixelFormat]::Format24bppRgb)
     $g = [System.Drawing.Graphics]::FromImage($bitmap)
     $to = $g.GetHdc()
     $from = [Win]::GetDC([IntPtr]::Zero)
@@ -166,9 +167,21 @@ function Start-App([string]$color) {
 }
 function Typed { if (Test-Path $typed) { (Get-Content $typed -Raw) } else { "" } }
 
+# Settings stands clear below the bar, with a title bar as dark as the window under it.
+function Check-Settings($process, [string]$what) {
+    $s = Rect (WaitWindow $process "Highdive settings")
+    $w = WaitWindow $process "Highdive"
+    $used = [Win+Rect]::new(); [void][Win]::GetWindowRgnBox($w, [ref]$used)
+    $gap = $s.T - ((Rect $w).T + $used.B)
+    Check ($gap -ge 2) "Settings ($what) stands clear of the bar ($gap px)"
+    $pixel = Grab ([int](($s.L + $s.R) / 2)) ($s.T + 14) 1 1
+    $c = $pixel.GetPixel(0, 0); $pixel.Dispose()
+    Check ($c.R -lt 80 -and $c.G -lt 80 -and $c.B -lt 80) "Settings ($what) has a dark title bar ($($c.R), $($c.G), $($c.B))"
+}
+
 $dark = "#15171c"; $light = "#f4f4f4"
 $see = @{ HIGHDIVE_UI_CAPTURABLE = "1" }
-$states = "idle", "working", "approval", "reply", "error", "listening", "drawing", "text"
+$states = "idle", "working", "approval", "reply", "reply-mixed", "error", "listening", "listening-long", "drawing", "text"
 $app = $null
 $bar = $null
 try {
@@ -189,11 +202,12 @@ try {
             Shot "$($look.name)-$state" $(if ($state -eq "drawing") { 0 } else { 420 })
             Stop-Bar $bar
         }
-        foreach ($state in "settings", "settings-voice", "settings-controls") {
+        foreach ($state in "settings", "settings-voice", "settings-replies", "settings-controls") {
             $bar = Start-Bar $state ($see + $look.set)
             [void](WaitWindow $bar "Highdive settings")
             Start-Sleep -Milliseconds 2500
             Shot "$($look.name)-$state"
+            Check-Settings $bar "$($look.name)-$state"
             Stop-Bar $bar
         }
         Stop-Process $app -Force; $app = $null
@@ -346,6 +360,12 @@ try {
     $after = Used
     Check ($before -gt 0 -and $after -ge $before * 1.35) "150 % text size is followed live (bar $before to $after px)"
     Shot "text-size-150-approval" 560
+    $settings = Start-Bar "settings" $see
+    [void](WaitWindow $settings "Highdive settings")
+    Start-Sleep -Seconds 3
+    Shot "text-size-150-settings"
+    Check-Settings $settings "150 % text"
+    Stop-Bar $settings
     $contrast = [Win+HighContrast]@{ Size = [Runtime.InteropServices.Marshal]::SizeOf([type][Win+HighContrast]) }
     [void][Win]::SystemParametersInfoW(0x42, $contrast.Size, [ref]$contrast, 0)
     $was = $contrast.Flags
@@ -356,22 +376,6 @@ try {
     $contrast.Flags = $was
     [void][Win]::SystemParametersInfoW(0x43, $contrast.Size, [ref]$contrast, 3)
     Remove-ItemProperty $key TextScaleFactor
-    Stop-Bar $bar
-
-    # Dark mode reaches the title bar of Settings.
-    $theme = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"
-    New-Item $theme -Force | Out-Null
-    reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize" /v AppsUseLightTheme /t REG_DWORD /d 0 /f | Out-Null
-    Write-Host "AppsUseLightTheme is now $((Get-ItemProperty $theme).AppsUseLightTheme)"
-    $bar = Start-Bar "settings" $see
-    [void](WaitWindow $bar "Highdive settings")
-    Start-Sleep -Seconds 2
-    Shot "dark-mode-settings"
-    Write-Host "AppsUseLightTheme after the shot: $((Get-ItemProperty $theme).AppsUseLightTheme)"
-    Set-ItemProperty $theme AppsUseLightTheme 1 -Type DWord
-    [void][Win]::SendMessageTimeoutW([IntPtr]0xffff, 0x1a, [IntPtr]::Zero, "ImmersiveColorSet", 2, 2000, [ref]$none)
-    Start-Sleep -Seconds 2
-    Shot "light-mode-again-settings"
     Stop-Bar $bar
 
     # ---- A folder with a non-English name; no console for helpers; nothing left behind.
