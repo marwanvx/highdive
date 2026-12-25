@@ -1090,6 +1090,23 @@ fn within(patience: Duration, mut ask: impl FnMut() -> bool) -> bool {
     true
 }
 
+/// Where what arrived first differs from what was typed.
+fn differs(typed: &str, held: Option<&str>) {
+    let Some(held) = held else {
+        return println!("  the field could not be read");
+    };
+    let (want, got): (Vec<char>, Vec<char>) = (typed.chars().collect(), held.chars().collect());
+    let at = want.iter().zip(&got).take_while(|(a, b)| a == b).count();
+    let part = |all: &[char]| -> String { all[at.min(all.len())..].iter().take(24).collect() };
+    println!(
+        "  {} characters typed, {} held; from {at}: typed {:?}, held {:?}",
+        want.len(),
+        got.len(),
+        part(&want),
+        part(&got)
+    );
+}
+
 async fn measure(
     injector: &mut Injector,
     app: &mut App,
@@ -1129,6 +1146,9 @@ async fn measure(
                 app.name,
                 sent.err()
             );
+            if let Some(edit) = app.edit {
+                differs(&typed, content(edit).as_deref());
+            }
         }
     }
     println!(

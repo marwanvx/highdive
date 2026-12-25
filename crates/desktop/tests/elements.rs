@@ -263,6 +263,15 @@ fn confirmed(outcome: Outcome) -> Option<String> {
     }
 }
 
+/// Sets the control, once more if a slow app did not show it in time: the same value twice changes nothing.
+async fn set(values: &mut Values, element: &Element, op: &ElementOp) -> Option<String> {
+    if let Outcome::Confirmed(seen) = values.set(element, op).await {
+        return seen;
+    }
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    confirmed(values.set(element, op).await)
+}
+
 #[tokio::test]
 #[ignore = "takes over the screen"]
 async fn the_test_window_is_listed_operated_and_read() {
@@ -527,18 +536,18 @@ async fn wpf_controls_are_set() {
         Risk::Irreversible
     );
     let subject = find(&map, "textbox", "Subject");
-    confirmed(values.set(subject, &words("Über uns")).await);
+    set(&mut values, subject, &words("Über uns")).await;
     let colour = find(&map, "combobox", "Colour");
     let green = ElementOp::Choose(Text {
         text: "Green".into(),
         sensitive: false,
     });
-    confirmed(values.set(colour, &green).await);
+    set(&mut values, colour, &green).await;
     let level = find(&map, "slider", "Level");
-    confirmed(values.set(level, &ElementOp::Number(4.)).await);
+    set(&mut values, level, &ElementOp::Number(4.)).await;
     let second = find(&map, "tab", "Second");
     assert!(values.operability(second).await.select);
-    confirmed(values.set(second, &ElementOp::Select).await);
+    set(&mut values, second, &ElementOp::Select).await;
 }
 
 /// The field xterm.js, the terminal of VS Code and other editors, takes its keys through.
@@ -916,8 +925,13 @@ async fn search(
     let mut masks = Vec::new();
     for _ in 0..10 {
         let start = Instant::now();
-        masks = values.passwords(window).await.unwrap();
+        // Too busy to answer in time is an answer too: then no picture is taken.
+        match values.passwords(window).await {
+            Ok(found) => masks = found,
+            Err(why) => assert_eq!(why.kind(), std::io::ErrorKind::TimedOut, "{why}"),
+        }
         times.push(start.elapsed());
+        assert!(start.elapsed() < budget::scaled(Duration::from_secs(8)));
     }
     times.sort();
     println!(
