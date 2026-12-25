@@ -213,6 +213,8 @@ pub(crate) struct Config {
     custom_instructions: String,
     /// Whether memories are saved, sent and offered to the model.
     memory: bool,
+    /// The first-start guide is still to be shown. True only in a file Highdive has just created.
+    show_guide: bool,
 }
 
 /// How long the pointer takes to travel to a target, by setting. Instant jumps.
@@ -259,6 +261,7 @@ impl Default for Config {
             reply_place: String::new(),
             custom_instructions: String::new(),
             memory: false,
+            show_guide: false,
         }
     }
 }
@@ -779,10 +782,18 @@ fn config_text(dir: &Path) -> io::Result<String> {
     }
 }
 
+/// Only a new install is guided: a file from before the key existed reads as false.
+fn new_install() -> Config {
+    Config {
+        show_guide: true,
+        ..Config::default()
+    }
+}
+
 // Publish complete defaults only if another reader/writer has not already created the file.
 fn publish_defaults(dir: &Path, file: &Path) -> io::Result<String> {
     fs::create_dir_all(dir)?;
-    let defaults = toml::to_string(&Config::default()).map_err(io::Error::other)?;
+    let defaults = toml::to_string(&new_install()).map_err(io::Error::other)?;
     #[cfg_attr(not(unix), allow(unused_mut))]
     let mut builder = tempfile::Builder::new();
     // Match File::create_new's usual 0666 filtered through the caller's umask.
@@ -896,11 +907,14 @@ mod tests {
     #[test]
     fn missing_file_writes_all_defaults() {
         let home = tempfile::tempdir().unwrap();
-        assert_eq!(load_from(home.path()).unwrap(), Config::default());
+        assert_eq!(load_from(home.path()).unwrap(), new_install());
         let text = fs::read_to_string(home.path().join("highdive/config.toml")).unwrap();
         let saved = text.parse::<toml::Table>().unwrap();
         assert_eq!(saved["approvals"].as_str(), Some("dangerous"));
-        assert_eq!(saved, toml::Table::try_from(Config::default()).unwrap());
+        assert_eq!(saved, toml::Table::try_from(new_install()).unwrap());
+        // A file from before the guide never gets it.
+        assert!(!Config::parse("engine = 'openai'").unwrap().show_guide);
+        change_settings_in(home.path(), &[("show_guide".into(), "false".into())]).unwrap();
         assert!(Config::default().spoken_replies);
         change_settings_in(home.path(), &[("spoken_replies".into(), "false".into())]).unwrap();
         assert!(!load_from(home.path()).unwrap().spoken_replies);
@@ -965,7 +979,7 @@ mod tests {
                 let barrier = Arc::clone(&barrier);
                 std::thread::spawn(move || {
                     barrier.wait();
-                    load_from(&path).map(|c| c == Config::default())
+                    load_from(&path).map(|c| c == new_install())
                 })
             })
             .collect();
@@ -975,7 +989,7 @@ mod tests {
         let text = fs::read_to_string(home.path().join("highdive/config.toml")).unwrap();
         assert_eq!(
             text.parse::<toml::Table>().unwrap(),
-            toml::Table::try_from(Config::default()).unwrap()
+            toml::Table::try_from(new_install()).unwrap()
         );
     }
 

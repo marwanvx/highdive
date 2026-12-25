@@ -55,6 +55,7 @@ What the daily cap covers:
 | `teach_me` | `false` | Highdive points and explains but does not act. |
 | `custom_instructions` | `""` | Your own words on how to work and answer, sent with every conversation. At most 4000 characters. |
 | `memory` | `false` | Keep facts you approve and send them with every conversation. See [Using](USING.md#memory). |
+| `show_guide` | `false` | Show the setup guide when Highdive starts. `true` only in the file a new install creates, until you finish or skip the guide. |
 | `pointer_speed` | `"instant"` | `instant`, `fast` (0.2 s), `normal` (0.6 s) or `slow` (1.5 s). |
 | `double_escape_ms` | `600` | Two Escape presses this close together stop the task. `0` turns it off; at most `5000`. |
 | `type_hotkey` | `"Ctrl+Alt+Return"` | Opens the text box while Highdive runs. On Linux it needs the desktop's GlobalShortcuts portal. `highdive type` works from any desktop shortcut. |
@@ -93,7 +94,7 @@ Nothing installs `highdive` on your `PATH`. From a checkout, use `./run <command
 | `ask <request>` | Send a request to the running service and print tool calls, results and questions. |
 | `listen` | Run the voice client in the terminal. It uses the microphone. |
 | `doctor` | Read-only health check. Opens no permission dialog. |
-| `doctor --gnome-bridge` | Check the GNOME extension. |
+| `doctor --gnome-bridge` | Check the GNOME extension and the saved screen access. |
 | `setup screen` | Ask GNOME Wayland for screen, pointer and keyboard access. |
 | `setup voice` | Benchmark the installed English Moonshine models and recommend one. |
 | `setup voice download <tiny\|medium\|tts> [language]` | Download a Moonshine model or a reply voice. |

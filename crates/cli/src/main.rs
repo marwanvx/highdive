@@ -424,7 +424,14 @@ fn main() -> ExitCode {
             )
         }
         #[cfg(target_os = "linux")]
-        [cmd, mode] if cmd == "setup" && mode == "screen" => setup_screen(),
+        // The settings window adds its progress flag to every setup command.
+        [cmd, mode, rest @ ..]
+            if cmd == "setup"
+                && mode == "screen"
+                && rest.iter().all(|a| a == "--json-progress") =>
+        {
+            setup_screen()
+        }
         [cmd] if cmd == "timing" => highdive_core::timing().map_err(|e| why(e).into()),
         [debug, cmd, rest @ ..]
             if debug == "debug" && cmd == "voice-commands" && rest.len() <= 1 =>

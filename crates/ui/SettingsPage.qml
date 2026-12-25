@@ -32,22 +32,53 @@ Window {
         instructions: qsTr("Custom instructions"), memory: qsTr("Memory")
     })
 
+    // The first-start guide: the step shown, or "" outside it. A step reuses the settings pages.
+    property string guide: ""
+    readonly property var guideTitles: ({
+        ai: qsTr("Welcome to Highdive"), permissions: qsTr("Allow access"), voice: qsTr("Voice or typing"), "try": qsTr("Try a task")
+    })
+    // Only GNOME Wayland has something to allow. X11 and Windows have no such step.
+    readonly property var guideSteps: controlsPage.gnomeWayland ? ["ai", "permissions", "voice", "try"] : ["ai", "voice", "try"]
+    readonly property int guideAt: guideSteps.indexOf(guide)
+    readonly property bool guideDeeper: ["model", "speech", "languages"].includes(view)
+    // Whether this step needs nothing more, so that going on skips nothing.
+    readonly property bool stepDone: guide === "ai" ? setupComplete
+        : guide === "permissions" ? controlsPage.ready
+        : guide === "voice" ? voicePage.missing === "" : true
+
+    function goStep(name) {
+        go(name === "ai" ? (chosen ? "ai" : "providers") : name, name)
+    }
+    function next() {
+        if (guideAt < guideSteps.length - 1) goStep(guideSteps[guideAt + 1])
+        else if (endGuide()) visible = false
+    }
+    // Finished or skipped: it does not come back by itself.
+    function endGuide() {
+        if (config.show_guide && !apply({ show_guide: "false" })) return false
+        go("", "")
+        return guide === ""
+    }
+
     // Focus is outlined only for someone who moves it with the keyboard.
     property bool byKeys: false
     property double pressed: 0
 
-    function go(to) {
+    function go(to, step) {
         problem = ""
         // Leaving a field saves it; if that is refused, stay and show why.
         start.forceActiveFocus()
         if (problem !== "") return
         const from = view, deeper = to !== "" && above(from) !== to
+        if (step !== undefined) guide = step
         view = to
         scroller.contentY = 0
         const row = ({ ai: aiRow, providers: aiRow, voice: voiceRow, replies: repliesRow, controls: controlsRow,
             instructions: instructionsRow, memory: memoryRow })[from]
-        const target = to === "" ? row : above(from) === to ? ({ model: aiPage.modelItem, speech: voicePage.modelItem, languages: voicePage.languageItem })[from] || backButton
-            : backButton
+        // The guide has no Back beside its title: its title takes the focus, and a screen reader says it.
+        const up = guide !== "" ? heading : backButton
+        const target = to === "" ? row : above(from) === to ? ({ model: aiPage.modelItem, speech: voicePage.modelItem, languages: voicePage.languageItem })[from] || up
+            : up
         if (target) target.forceActiveFocus()
         if (!reduced && from !== to) { slide.from = deeper ? 28 : -28; arrive.restart() }
     }
@@ -56,7 +87,10 @@ Window {
     }
     function back() {
         if (view === "") visible = false
-        else go(above(view))
+        else if (guide === "" || guideDeeper) go(above(view))
+        else if (view === "ai") go("providers")
+        else if (guideAt > 0) goStep(guideSteps[guideAt - 1])
+        else visible = false
     }
     // How high a list may be to fit the page without a second scroll bar.
     readonly property real room: scroller.height - 24
@@ -73,7 +107,7 @@ Window {
         talk_hotkey: "Super+Alt+Space", type_hotkey: "Ctrl+Alt+Return",
         teach_me: false, approvals: "dangerous", spoken_replies: true, double_escape_ms: 600,
         daily_spend_cap_cents: 500, subtitle_color: "#f5f8ff", custom_instructions: "", memory: false,
-        subtitle_background: "#161c26", subtitle_size: 24
+        subtitle_background: "#161c26", subtitle_size: 24, show_guide: false
     })
     property var tiers: []
     property int maxInstructions: 4000
@@ -259,7 +293,9 @@ Window {
 
     function openSettings(section) {
         // Asked for again while it is open, it stays where the user is.
-        if (!visible || section) { view = section || ""; start.forceActiveFocus(); scroller.contentY = 0 }
+        const afresh = !visible || !!section
+        if (section) guide = ""
+        if (afresh) { view = section || ""; start.forceActiveFocus(); scroller.contentY = 0 }
         // Windows leaves a new window in a corner; X11's window managers place it.
         if (!visible && Qt.platform.os === "windows") {
             x = Screen.virtualX + Math.round((Screen.width - width) / 2)
@@ -271,6 +307,8 @@ Window {
         listedFor = ""
         visible = true
         reload()
+        // Closed before it ended, the guide is where it was.
+        if (afresh && !section && problem === "" && (guide !== "" || config.show_guide)) goStep(guide || "ai")
         raise()
         requestActivate()
     }
@@ -423,9 +461,11 @@ Window {
         // This window is always dark, so its title bar is too, also while Windows is in light mode. Qt leaves
         // the title bar to the system under high contrast. Set before the window exists, so it never flashes.
         if (Qt.platform.os === "windows") Qt.styleHints.colorScheme = Qt.ColorScheme.Dark
-        if (Qt.application.arguments.includes("--setup")) openSettings()
-        else reload()
+        reload()
+        if (config.show_guide || Qt.application.arguments.includes("--setup")) openSettings()
     }
+    // A guide opened by hand ends with its window; a new install's waits until it is finished or skipped.
+    onVisibleChanged: if (!visible && !config.show_guide) guide = ""
 
     Shortcut {
         sequence: "Escape"
@@ -547,7 +587,7 @@ Window {
 
             SettingsButton {
                 id: backButton
-                visible: page.view !== ""
+                visible: page.view !== "" && page.guide === ""
                 x: -2
                 width: 36
                 anchors.verticalCenter: parent.verticalCenter
@@ -557,10 +597,11 @@ Window {
                 onClicked: page.back()
             }
             Text {
+                id: heading
                 visible: page.view !== ""
-                x: 44
+                x: page.guide === "" ? 44 : 4
                 anchors.verticalCenter: parent.verticalCenter
-                text: page.titles[page.view] || ""
+                text: page.guide !== "" && !page.guideDeeper ? page.guideTitles[page.guide] : page.titles[page.view] || ""
                 color: "#f2f4f8"
                 font.pixelSize: 17
                 font.weight: Font.DemiBold
@@ -569,13 +610,16 @@ Window {
                 Accessible.name: text
             }
             Text {
-                visible: page.view !== "" && (page.justSaved || page.working || page.problem !== "")
+                readonly property bool mood: page.justSaved || page.working || page.problem !== ""
+                visible: page.view !== "" && (mood || page.guide !== "")
                 x: parent.width - width - 16
                 anchors.verticalCenter: parent.verticalCenter
-                text: page.moodText
-                color: page.moodColor
+                text: mood ? page.moodText : qsTr("Step %1 of %2").arg(page.guideAt + 1).arg(page.guideSteps.length)
+                color: mood ? page.moodColor : "#8f96a4"
                 font.pixelSize: 13
                 textFormat: Text.PlainText
+                Accessible.role: Accessible.StaticText
+                Accessible.name: text
             }
         }
 
@@ -595,7 +639,7 @@ Window {
             x: 20
             y: refusal.visible ? refusal.y + refusal.height + 12 : header.y + header.height + 12
             width: parent.width - 40
-            height: parent.height - y
+            height: parent.height - y - (footer.visible ? footer.height + 24 : 0)
             contentWidth: width
             contentHeight: body.implicitHeight + 24
             clip: true
@@ -605,6 +649,26 @@ Window {
             Column {
                 id: body
                 width: scroller.width
+                spacing: 22
+
+                GuideNote {
+                    visible: page.guide === "ai" && page.view === "providers"
+                    text: qsTr("Highdive does what you ask in your apps. Choose the AI that plans the steps. It receives your requests and pictures of the window you work in. Nothing is sent before you choose.")
+                }
+                GuideNote {
+                    visible: page.guide === "voice" && page.view === "voice"
+                    text: qsTr("Speak, or just type: typing needs no download. The microphone stays off until you press its button on the bar.")
+                }
+                SettingsSection {
+                    visible: page.guide === "voice" && page.view === "voice"
+                    width: parent.width
+
+                    ShortcutRow {
+                        title: qsTr("Open the text box")
+                        value: page.config.type_hotkey
+                        onRecorded: keys => page.apply({ type_hotkey: keys })
+                    }
+                }
 
                 Column {
                     visible: page.view === ""
@@ -685,17 +749,11 @@ Window {
                         }
                     }
 
-                    // Windows has no terminal or session to end it from: the bar leaving ends the daemon too.
                     SettingsButton {
-                        visible: Qt.platform.os === "windows"
                         anchors.horizontalCenter: parent.horizontalCenter
-                        kind: "danger"
-                        label: qsTr("Quit Highdive")
-                        // Qt gives up quitting when a window refuses to close, as this one otherwise does.
-                        onClicked: {
-                            page.shuttingDown = true
-                            Qt.quit()
-                        }
+                        kind: "ghost"
+                        label: qsTr("Setup guide")
+                        onClicked: page.goStep("ai")
                     }
                 }
 
@@ -715,6 +773,7 @@ Window {
                     voice: voicePage
                 }
                 ControlsSettings {
+                    id: controlsPage
                     width: parent.width
                     controller: page
                 }
@@ -725,6 +784,40 @@ Window {
                 MemorySettings {
                     width: parent.width
                     controller: page
+                }
+
+                GuideNote {
+                    visible: page.view === "try"
+                    text: qsTr("Open an app with something to read and click in it. Then press %1, or click the keyboard button on the bar. Type this and press Enter:")
+                        .arg(Qt.platform.os === "windows" ? page.config.type_hotkey.replace("Super", "Win").replace("Return", "Enter") : page.config.type_hotkey)
+                }
+                SettingsSection {
+                    visible: page.view === "try"
+                    width: parent.width
+
+                    SettingRow {
+                        stacked: true
+                        title: qsTr("Describe this window without changing it.")
+                        hint: qsTr("Highdive looks and answers. Stop is beside the bar.")
+                    }
+                }
+                GuideNote {
+                    visible: page.view === "try" && !page.setupComplete
+                    color: "#ffbe6b"
+                    text: page.nextStep
+                }
+
+                // Windows has no terminal or session to end it from: the bar leaving ends the daemon too.
+                SettingsButton {
+                    visible: Qt.platform.os === "windows" && (page.view === "" || page.guide !== "")
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    kind: "danger"
+                    label: qsTr("Quit Highdive")
+                    // Qt gives up quitting when a window refuses to close, as this one otherwise does.
+                    onClicked: {
+                        page.shuttingDown = true
+                        Qt.quit()
+                    }
                 }
             }
 
@@ -755,5 +848,46 @@ Window {
             height: scroller.height - 12
             target: scroller
         }
+
+        Item {
+            id: footer
+            visible: page.guide !== ""
+            x: 20
+            y: parent.height - height - 16
+            width: parent.width - 40
+            height: 36
+
+            SettingsButton {
+                visible: page.view !== "providers" || page.guideAt > 0
+                kind: "ghost"
+                label: qsTr("Back")
+                onClicked: page.back()
+            }
+            SettingsButton {
+                anchors.horizontalCenter: parent.horizontalCenter
+                kind: "ghost"
+                label: qsTr("Skip setup")
+                onClicked: page.endGuide()
+            }
+            SettingsButton {
+                anchors.right: parent.right
+                visible: !page.guideDeeper
+                kind: page.stepDone ? "primary" : "secondary"
+                label: page.guideAt === page.guideSteps.length - 1 ? qsTr("Finish") : page.stepDone ? qsTr("Next") : qsTr("Skip")
+                onClicked: page.next()
+            }
+        }
+    }
+
+    component GuideNote: Text {
+        x: 4
+        width: parent ? parent.width - 8 : 300
+        color: "#cdd2dc"
+        font.pixelSize: 14
+        lineHeight: 1.2
+        wrapMode: Text.Wrap
+        textFormat: Text.PlainText
+        Accessible.role: Accessible.StaticText
+        Accessible.name: text
     }
 }
