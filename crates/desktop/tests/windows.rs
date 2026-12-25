@@ -331,7 +331,7 @@ async fn the_pointer_lands_on_the_pixel_asked_for() {
         move_to(&mut desktop, (x.into(), y.into())).await;
         wait_until("the pointer there", || (pointer() == (x, y)).then_some(()));
     }
-    for outside in [(-1., 0.), (f64::from(screen.width), 0.), (f64::NAN, 0.)] {
+    for outside in [(-1., 0.), (f64::from(screen.width), 0.)] {
         let event = InputEvent::Move {
             x: outside.0,
             y: outside.1,

@@ -98,20 +98,13 @@ pub fn screenshot(path: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Where cargo puts the test window: `examples`, beside the `deps` folder the tests run from.
+/// Where cargo puts the test window: `examples` in the profile's folder, above wherever the test program itself is.
 pub fn testwin() -> PathBuf {
     let test = std::env::current_exe().unwrap();
-    let path = test
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .join("examples/testwin.exe");
-    assert!(
-        path.is_file(),
-        "build the test window first: cargo build -p highdive-desktop --example testwin"
-    );
-    path
+    test.ancestors()
+        .map(|folder| folder.join("examples/testwin.exe"))
+        .find(|path| path.is_file())
+        .expect("build the test window first: cargo build -p highdive-desktop --example testwin")
 }
 
 type Log = Arc<(Mutex<(Vec<Value>, bool)>, Condvar)>;
