@@ -4,7 +4,7 @@ name: Windows voice
 # downloads the engines, so it runs only when speech changes. windows.yml checks every change.
 on:
   push:
-    branches: [main, "feat/windows-**"]
+    branches: [main]
     paths: ["crates/voice/**", ".github/workflows/windows-voice.yml"]
   pull_request:
     paths: ["crates/voice/**", ".github/workflows/windows-voice.yml"]

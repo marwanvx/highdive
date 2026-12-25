@@ -5,10 +5,15 @@ on:
     # What ci.yml treats as documentation only. A Rust test reads docs/PRIVACY.md.
     paths: ["**", "!docs/**", "!openspec/**", "!*.md", "docs/PRIVACY.md"]
   push:
-    branches: [main, "feat/windows-**"]
+    branches: [main]
 
 permissions:
   contents: read
+
+# A newer push to a pull request makes the older run pointless.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_INCREMENTAL: 0
@@ -86,9 +91,27 @@ jobs:
           if (-not ($report -match 'PASS  Reading text from the screen')) { throw 'doctor does not see it' }
           exit 0
 
+  desktop:
+    name: Desktop
+    runs-on: windows-2025
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Cache Cargo downloads and build output
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', '**/Cargo.toml', '.github/workflows/windows.yml') }}
+
       # The tests below move the pointer and type: only ever on a throwaway machine like this one.
       - name: Prepare the desktop
-        if: ${{ !cancelled() }}
         shell: powershell
         run: |
           Add-Type -AssemblyName System.Windows.Forms
@@ -104,7 +127,6 @@ jobs:
           }
 
       - name: Build the test window
-        if: ${{ !cancelled() }}
         run: cargo build --locked -p highdive-desktop --example testwin
 
       - name: Desktop tests

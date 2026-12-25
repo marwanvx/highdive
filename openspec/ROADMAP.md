@@ -19,7 +19,7 @@ Linux comes first because it is the system Highdive is developed on.
 | 3 | [Linux release](changes/linux-release/tasks.md) | Signed artifacts, first run, updates, published matrix |
 | After beta | [Linux coverage](changes/linux-coverage/tasks.md) section 4, [skill memory](changes/skill-memory/tasks.md) | Sign in with ChatGPT, live audio, replay |
 
-Later: wlroots compositors after the first Linux release, then Windows, then maybe macOS. Any external MCP interface must use the same execution policy.
+Later: wlroots compositors after the first Linux release, then [Windows](changes/windows-support/tasks.md), then maybe macOS. Any external MCP interface must use the same execution policy.
 
 ## Release gates
 

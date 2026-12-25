@@ -4,8 +4,14 @@ name: Windows package
 # build, so not for every change: windows.yml checks those.
 on:
   workflow_dispatch:
+  pull_request:
+    paths:
+      - packaging/**
+      - crates/*/build.rs
+      - .github/workflows/windows-package.yml
+      - .github/windows-package-*.ps1
   push:
-    branches: [main, "feat/windows-**"]
+    branches: [main]
     # Tags are built whatever changed.
     tags: ["v*"]
     paths:
