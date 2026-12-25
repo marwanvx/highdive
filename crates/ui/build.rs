@@ -86,7 +86,7 @@ fn resources() {
     let cl = cc::windows_registry::find_tool(&var("TARGET"), "cl.exe")
         .expect("Visual Studio Build Tools are needed");
     let status = Command::new("rc.exe")
-        .envs(cl.env().iter().map(|(k, v)| (k, v)))
+        .envs(cl.get_envs())
         .arg("/nologo")
         .arg("/fo")
         .arg(&res)

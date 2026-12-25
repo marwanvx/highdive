@@ -39,4 +39,4 @@ windows = { version = "0.62.2", features = [
 cxx-qt-build = "0.10.0"
 
 [target.'cfg(windows)'.build-dependencies]
-cc = "1.2.56"
+cc = "1.14.0"
