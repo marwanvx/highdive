@@ -592,11 +592,15 @@ fn a_reply_stays_where_the_user_drags_it_and_the_wheel_sizes_it() {
 }
 
 fn click(c: &RustConnection, root: Window, x: i16, y: i16) {
+    press(c, root, x, y, 1);
+}
+
+fn press(c: &RustConnection, root: Window, x: i16, y: i16, button: u8) {
     c.xtest_fake_input(MOTION_NOTIFY_EVENT, 0, 0, root, x, y, 0)
         .unwrap();
-    c.xtest_fake_input(BUTTON_PRESS_EVENT, 1, 0, root, 0, 0, 0)
+    c.xtest_fake_input(BUTTON_PRESS_EVENT, button, 0, root, 0, 0, 0)
         .unwrap();
-    c.xtest_fake_input(BUTTON_RELEASE_EVENT, 1, 0, root, 0, 0, 0)
+    c.xtest_fake_input(BUTTON_RELEASE_EVENT, button, 0, root, 0, 0, 0)
         .unwrap();
     c.flush().unwrap();
 }
@@ -798,6 +802,42 @@ fn clicking_the_gear_reopens_settings_without_losing_the_bar() {
         });
         assert!(ui.child.try_wait().unwrap().is_none());
     }
+}
+
+#[test]
+#[ignore = "opens windows, run only inside a dedicated xvfb-run"]
+fn a_right_click_on_the_bar_offers_settings_and_quit() {
+    let mut ui = Ui::start("");
+    let (c, root, _, _) = connect();
+    let bar = until("the bar", || window(&c, root, "Highdive"));
+    pause(500);
+    let idle = geometry(&c, bar);
+    let middle = idle.0 + idle.2 as i16 / 2;
+    let right_click = || {
+        press(&c, root, middle, idle.1 + 32, 3);
+        pause(900);
+        geometry(&c, bar)
+    };
+    let menu = right_click();
+    assert!(menu.3 > idle.3 + 70, "the bar opened downward: {menu:?}");
+    shoot(&c, root, menu, "menu");
+    assert!(right_click().3 < idle.3 + 10, "a second one closes it");
+    // Leaving closes it too: a bar without the focus sees no click elsewhere.
+    right_click();
+    c.xtest_fake_input(MOTION_NOTIFY_EVENT, 0, 0, root, 5, 500, 0)
+        .unwrap();
+    c.flush().unwrap();
+    until("the menu to close", || {
+        (geometry(&c, bar).3 < idle.3 + 10).then_some(())
+    });
+    right_click();
+    click(&c, root, middle, idle.1 + 6 + 52 + 19);
+    until("Settings", || window(&c, root, "Highdive settings"));
+    // With Settings open, which refuses to close while Highdive runs.
+    right_click();
+    click(&c, root, middle, idle.1 + 6 + 52 + 42 + 19);
+    let left = until("Highdive to quit", || ui.child.try_wait().unwrap());
+    assert!(left.success());
 }
 
 /// Open the settings page the way `highdive settings` does and focus it: with no window manager the

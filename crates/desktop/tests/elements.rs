@@ -963,10 +963,11 @@ async fn heavy_windows_are_searched_for_passwords_in_time() {
         // Asking turns the browser's accessibility on; the whole tree of a long page takes it a while to build.
         let _ = values.map(id).await;
         let start = Instant::now();
+        // No answer in time is not the field yet.
         while values
             .passwords(id)
             .await
-            .is_ok_and(|found| found.is_empty())
+            .map_or(true, |found| found.is_empty())
             && start.elapsed() < budget::scaled(Duration::from_secs(40))
         {
             tokio::time::sleep(Duration::from_millis(250)).await;

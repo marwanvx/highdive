@@ -41,8 +41,9 @@ const NAMES: &[&str] = if cfg!(windows) {
 };
 
 /// The configured `codex_path`, else PATH, `~/.local/bin`, then on Linux
-/// `~/.nvm/versions/node/*/bin` and `/usr/local/bin`, and on Windows npm's folder: a desktop
-/// launcher does not carry the shell's PATH.
+/// `~/.nvm/versions/node/*/bin` and `/usr/local/bin`, and on Windows the folders of npm and of
+/// Codex's own installer: a desktop launcher does not carry the shell's PATH. Last comes the copy
+/// inside the desktop app, for a user who has only that.
 /// shortcut: nvm folders are compared as text, so node v9 sorts after v24; pin `codex_path` if that picks the wrong one.
 pub(super) fn find_codex(
     configured: Option<&Path>,
@@ -75,11 +76,28 @@ pub(super) fn find_codex(
         dirs.extend(nvm);
         if cfg!(windows) {
             dirs.push(home.join("AppData/Roaming/npm"));
+            dirs.push(home.join("AppData/Local/Programs/OpenAI/Codex/bin"));
+            // The app's own package folder refuses other programs; it keeps a copy here, in a new
+            // subfolder after each update.
+            let app = home.join("AppData/Local/OpenAI/Codex/bin");
+            let mut copies: Vec<_> = fs::read_dir(&app)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|e| e.path())
+                .collect();
+            copies.sort_by_key(|dir| {
+                let changed = fs::metadata(dir.join("codex.exe")).and_then(|m| m.modified());
+                std::cmp::Reverse(changed.ok())
+            });
+            dirs.extend(copies);
+            dirs.push(app);
         }
     }
     // Not on Windows, where it would name a folder on the current drive that anyone may create.
     if cfg!(unix) {
         dirs.push("/usr/local/bin".into());
+        dirs.push("/usr/lib/chatgpt/resources".into());
     }
     dirs.iter()
         .flat_map(|d| NAMES.iter().map(|name| d.join(name)))
@@ -269,7 +287,8 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let h = home.path();
         let none = || find_codex(None, Some(OsStr::new("/nonexistent:relative")), Some(h));
-        assert!(matches!(none(), Err(EngineError::Launch(_))));
+        // This computer may have one outside the home folder.
+        assert!(none().map_or(true, |f| !f.starts_with(h)));
         let old = script(&h.join(".nvm/versions/node/v18.1.0/bin"), "codex", "");
         assert_eq!(none().unwrap(), old);
         let new = script(&h.join(".nvm/versions/node/v24.21.0/bin"), "codex", "");
@@ -399,6 +418,20 @@ mod tests {
         };
         let none = || find_codex(None, Some(OsStr::new("relative")), Some(h));
         assert!(matches!(none(), Err(EngineError::Launch(_))));
+        // The desktop app's copies: the newest wins, and any separate installation wins over them.
+        let aged = |file: &Path, seconds| {
+            let time = std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(seconds);
+            let file = fs::File::options().write(true).open(file).unwrap();
+            file.set_modified(time).unwrap();
+        };
+        let newer = put("AppData/Local/OpenAI/Codex/bin/1a", "codex.exe");
+        let older = put("AppData/Local/OpenAI/Codex/bin/9f", "codex.exe");
+        aged(&newer, 2_000_000_000);
+        aged(&older, 1_000_000_000);
+        assert_eq!(none().unwrap(), newer);
+        let installed = put("AppData/Local/Programs/OpenAI/Codex/bin", "codex.exe");
+        assert_eq!(none().unwrap(), installed);
+        fs::remove_dir_all(h.join("AppData/Local")).unwrap();
         // The script npm writes for Unix shells cannot be started here.
         let shell = put("AppData/Roaming/npm", "codex");
         assert!(none().is_err() && find_codex(Some(&shell), None, None).is_err());

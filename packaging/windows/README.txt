@@ -50,7 +50,7 @@ HOW TO STOP IT
   * Stop a task: the round Stop button beside the bar, or press Escape twice, or move the mouse
     while Highdive is using it. Double Escape does not work while an administrator window is in
     front: use the Stop button.
-  * Close Highdive completely: point at the bar, open Settings, then "Quit Highdive".
+  * Close Highdive completely: right-click the bar, then "Quit Highdive".
 
 
 WHAT IT CANNOT DO

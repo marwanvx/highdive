@@ -16,7 +16,7 @@ Replies are written on the screen under the bar and leave after a few seconds. T
 
 Colours and size are in Settings → Replies, or ask for others in words ("yellow text on navy").
 
-To quit, press Ctrl+C in the terminal where you ran `./run`. Running `./run` while Highdive is already open reuses the running copy, so quit first after an update.
+To quit, right-click the bar and choose **Quit Highdive**. Running `./run` while Highdive is already open reuses the running copy, so quit first after an update.
 
 ## Giving a task
 
@@ -112,7 +112,7 @@ The same page lists every memory with its date, and edits or deletes them one at
 
 ## Windows
 
-An [untested preview](COMPATIBILITY.md#windows). Extract the whole zip, then double-click **Start Highdive**; the first start opens Settings. To quit, use **Quit Highdive** at the bottom of Settings. `README.txt` in the folder says what Windows may warn about and how to remove everything.
+An [untested preview](COMPATIBILITY.md#windows). Extract the whole zip, then double-click **Start Highdive**; the first start opens Settings. **Quit Highdive** is also at the bottom of Settings. `README.txt` in the folder says what Windows may warn about and how to remove everything.
 
 What differs from the rest of this page:
 

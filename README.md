@@ -68,7 +68,7 @@ For Windows, see [using Highdive](docs/USING.md#windows).
 ## First task
 
 1. The first start opens Settings. Click **AI** and choose who answers:
-   - **ChatGPT plan** (Codex): install the `codex` command line tool and run `codex login` with a ChatGPT account.
+   - **ChatGPT plan** (Codex): install the Codex app or the `codex` command line tool and sign in to it with a ChatGPT account. On Windows, if Highdive does not find the app's copy, install the command line tool.
    - **A provider with an API key** (OpenAI, Anthropic, Gemini, OpenRouter and others): paste your key and press **Connect**, then pick a model.
    - **Your server** (OpenAI or Anthropic API): enter its address and pick a model that accepts images and tools, plus a key if the server needs one.
 2. API use is capped at $5 a day by default. See [what the cap covers](docs/CONFIGURATION.md) before relying on it.
