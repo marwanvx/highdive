@@ -19,13 +19,14 @@ use highdive_core::{
         Target, Text,
     },
     overlay::{self, Shape},
+    risk::in_terminal,
     subtitle::{StylePatch, SubtitleStyle, palette},
     task::Phase,
 };
 use highdive_desktop::elements::atspi::{FieldQuery, FieldTarget};
 use highdive_desktop::{
     capture::filter::Rect as Bounds,
-    elements::{Element, Elements, IdError, Operability, Outcome},
+    elements::{Element, Elements, IdError, MAX_NAME, Operability, Outcome, TOLD_NAME},
     windows::Window,
 };
 use std::{
@@ -50,19 +51,19 @@ mod set;
 
 const UNKNOWN_FOCUS: &str = "focused window unknown or changed since the last screenshot: take a new screenshot before acting again (on GNOME Wayland, focus comes from the Highdive extension)";
 
-/// Longest element name shown to the model.
-const MAX_NAME: usize = 80;
 /// How long a step waits for the control it names.
 const APPEAR: Duration = Duration::from_secs(2);
 /// Controls named with a view, and the length of a name there.
 const TOLD: usize = 40;
-const TOLD_NAME: usize = 40;
 /// How often a wait looks at the window.
 const POLL: Duration = Duration::from_millis(100);
 /// How long a wait lasts when the model gives no timeout.
 const DEFAULT_WAIT: Duration = Duration::from_millis(1500);
-const MAX_WAIT: Duration = Duration::from_secs(3);
-const LAUNCH_FOCUS: Duration = Duration::from_secs(3);
+const MAX_WAIT: Duration = Duration::from_secs(10);
+/// How long a launched app with no window yet gets to show one.
+const LAUNCH_FOCUS: Duration = Duration::from_secs(10);
+/// A launch that has a window it could mean and no focus on it by now will not get it.
+const LAUNCH_SHOWN: Duration = Duration::from_secs(3);
 /// How long the same open request is not sent again.
 const RELAUNCH: Duration = Duration::from_secs(5);
 /// How long a launched window that has drawn something gets to hold still.
@@ -352,12 +353,15 @@ pub struct Tools<D> {
     behind: Vec<u64>,
     /// The controls of the last view given to the model, and their window.
     told: (Option<u64>, Vec<String>),
+    /// The control this step aims at by name and its window, and the one the step before did.
+    aimed: Option<(Option<u64>, String)>,
+    aimed_before: Option<(Option<u64>, String)>,
     /// The control the last click landed on, as the policy saw it.
     hit: Option<String>,
     /// The last open request sent, so the same one is not sent twice in a row.
     launched: Option<(Open, VerificationTime)>,
     /// The last call's launch never took focus: nothing queued may follow it unseen.
-    launch_unfocused: bool,
+    pub(crate) launch_unfocused: bool,
     /// When the agent last sent input; only a window that takes focus soon after is adopted.
     input_at: Option<VerificationTime>,
     /// The view a group's replace must still show if it has to type after all.
@@ -424,6 +428,8 @@ impl<D: Desktop> Tools<D> {
             frame_required: false,
             behind: Vec::new(),
             told: Default::default(),
+            aimed: None,
+            aimed_before: None,
             hit: None,
             launched: None,
             launch_unfocused: false,
@@ -579,6 +585,7 @@ impl<D: Desktop> Tools<D> {
         self.frame_required = false;
         self.shown_window = None;
         self.told = Default::default();
+        self.aimed = None;
         self.behind.clear();
         self.launched = None;
         self.launch_unfocused = false;
@@ -652,7 +659,10 @@ impl<D: Desktop> Tools<D> {
             self.desktop.listen().await;
         }
         let mut result = match self.desktop_available() {
-            Ok(()) => self.call(call).await,
+            Ok(()) => {
+                self.aimed_before = self.aimed.take();
+                self.call(call).await
+            }
             Err(error) => Err(error.to_string()),
         };
         if input
@@ -1256,22 +1266,17 @@ impl<D: Desktop> Tools<D> {
         Ok((view, target))
     }
 
-    /// Wait until the window differs from the last screenshot. A frame goes back only when it
-    /// changed, so a quiet screen costs the model no image.
+    /// Wait until the window differs from the last screenshot and then holds still, or for the
+    /// limit. A frame goes back only when it changed, so a quiet screen costs the model no image.
     async fn wait(&mut self, limit: Duration) -> Result<(String, Option<Image>), String> {
-        // A launch clears the previous baseline. The first verified image is
-        // itself the change, even if the new window never repaints.
-        if self.last.is_none() && self.frame_required {
-            let image = self.look().await?.clone();
-            return Ok((
-                "Fresh view available. Inspect it before acting.".into(),
-                Some(image),
-            ));
-        }
-        let start = Instant::now();
+        // A launch clears the previous baseline: then the first verified image is itself the change.
+        let fresh = self.last.is_none() && self.frame_required;
+        let start = VerificationTime::now();
+        let end = start + limit;
         let before = match &self.last {
-            Some(view) => view.ordinary().clone(),
-            None => self.wait_frame().await?.0.image,
+            Some(view) => Some(view.ordinary().clone()),
+            None if fresh => None,
+            None => Some(self.wait_frame().await?.0.image),
         };
         let stamp = |s: &Self| {
             format!(
@@ -1280,31 +1285,71 @@ impl<D: Desktop> Tools<D> {
                 s.started.elapsed().as_secs_f64()
             )
         };
-        loop {
-            tokio::time::sleep(POLL).await;
-            let (view, target) = match self.wait_frame().await {
+        // The newest changed view that visibly moved, and when.
+        let mut moved: Option<(View, D::FrameTarget)> = None;
+        let mut since = start;
+        while VerificationTime::now() < end {
+            tokio::select! {
+                biased;
+                _ = self.supervisor.stopped() => return Err("stopped by the user".into()),
+                _ = tokio::time::sleep(POLL) => {}
+            }
+            // A blank window is still loading, however long it holds still.
+            let drawn = moved
+                .as_ref()
+                .is_some_and(|(v, _)| !v.ordinary().is_blank());
+            let next = if drawn {
+                // No new frame by the time it counts as still: nothing more was painted.
+                let until = end.min((since + LATE).max(VerificationTime::now() + STALL));
+                match timeout_at(until, self.wait_frame()).await {
+                    Ok(next) => next,
+                    Err(_) => break,
+                }
+            } else {
+                self.wait_frame().await
+            };
+            let (view, target) = match next {
                 Ok(capture) => capture,
-                // A static screen sends no new frame, which is the answer: nothing changed.
+                // A static screen sends no new frame: it holds still.
                 Err(e) if e == "acquisition_timeout" => {
-                    if start.elapsed() >= limit {
-                        return Ok((format!("no change {}; no new image", stamp(self)), None));
+                    if drawn && since.elapsed() >= LATE {
+                        break;
                     }
                     continue;
                 }
                 Err(e) => return Err(e),
             };
-            if differs(&before, view.ordinary()) {
-                self.shown_window = D::frame_window(&target);
-                self.show(target);
-                let image = view.image.clone();
-                self.last = Some(view);
-                self.watch.saw(self.shown_window, &image);
-                return Ok((format!("changed {}", stamp(self)), Some(image)));
-            }
-            if start.elapsed() >= limit {
-                return Ok((format!("no change {}; no new image", stamp(self)), None));
+            let image = view.ordinary();
+            let moving = match &moved {
+                Some((last, _)) => {
+                    let last = last.ordinary();
+                    last.is_blank() != image.is_blank() || last.share_changed(image) >= MOVING
+                }
+                None => before.as_ref().is_none_or(|before| differs(before, image)),
+            };
+            if moving {
+                since = VerificationTime::now();
+                moved = Some((view, target));
+            } else if drawn && since.elapsed() >= LATE {
+                moved = Some((view, target));
+                break;
             }
         }
+        if fresh {
+            let image = self.look().await?.clone();
+            return Ok((
+                "Fresh view available. Inspect it before acting.".into(),
+                Some(image),
+            ));
+        }
+        let Some((view, target)) = moved else {
+            return Ok((format!("no change {}; no new image", stamp(self)), None));
+        };
+        self.show(target);
+        let image = view.image.clone();
+        self.last = Some(view);
+        self.watch.saw(self.shown_window, &image);
+        Ok((format!("changed {}", stamp(self)), Some(image)))
     }
 
     async fn entries(&mut self) -> Result<&[open::Entry], String> {
@@ -1517,7 +1562,11 @@ impl<D: Desktop> Tools<D> {
                 }
                 _ => last = Some((now, VerificationTime::now())),
             }
-            sleep_until((VerificationTime::now() + POLL).min(deadline)).await;
+            tokio::select! {
+                biased;
+                _ = self.supervisor.stopped() => return,
+                _ = sleep_until((VerificationTime::now() + POLL).min(deadline)) => {}
+            }
         }
     }
 
@@ -1544,6 +1593,7 @@ impl<D: Desktop> Tools<D> {
         // Give new windows a chance to appear. A unique existing handler
         // still needs the same focus, identity and protected-frame checks.
         let reuse_after = VerificationTime::now() + POLL * 3;
+        let shown_by = VerificationTime::now() + LAUNCH_SHOWN;
         loop {
             // Focus first: the later window list then holds whatever had it.
             *reason = Phase::FocusUnknown;
@@ -1576,6 +1626,11 @@ impl<D: Desktop> Tools<D> {
             // Never undo a focus change to a different or ambiguous target.
             if moved {
                 *reason = Phase::FocusChanged;
+                return None;
+            }
+            // Only an app with no window yet is slow. A reused or background window is there.
+            if *reason != Phase::NoMatchingWindow && VerificationTime::now() >= shown_by {
+                self.phase(Phase::LaunchTimeout);
                 return None;
             }
             tokio::time::sleep(POLL).await;
@@ -1628,11 +1683,16 @@ impl<D: Desktop> Tools<D> {
     /// A frame of whatever is focused. Looking never refuses over which window that is.
     async fn capture(&mut self) -> Result<View, String> {
         self.observe().await?;
+        // Stage times only, for `highdive doctor`; the frame's own stages are recorded with it.
+        let started = std::time::Instant::now();
         self.await_focus().await?;
+        highdive_core::capture_stats::record("focus_wait", started.elapsed());
         let mut again = true;
         loop {
             // Numbers on the frame count as showing the ids; without an element map the frame is plain.
+            let started = std::time::Instant::now();
             let mapped = self.refresh().await.is_ok();
+            highdive_core::capture_stats::record("element_walk", started.elapsed());
             let marks = if mapped {
                 self.elements.marks()
             } else {
@@ -1777,7 +1837,7 @@ impl<D: Desktop> Tools<D> {
     /// `typing`: text goes into it.
     async fn element_for(&mut self, element: &str, typing: bool) -> Result<u32, String> {
         self.observe().await?;
-        if let Ok(id) = element.trim().parse() {
+        if let Ok(id) = element.trim().parse::<u32>() {
             self.refresh().await?;
             let named = |e: &Element| e.name.trim() == element.trim();
             let other = self.elements.resolve(id).is_ok_and(|e| !named(e));
@@ -1787,17 +1847,42 @@ impl<D: Desktop> Tools<D> {
                     e.role, e.name
                 ));
             }
-            return Ok(id);
+            // With no control shown under the number, it may be a name.
+            let unshown = matches!(self.elements.resolve(id), Err(IdError::Unknown));
+            if !unshown || !self.elements.items().iter().any(named) {
+                return Ok(id);
+            }
         }
+        // The input before may still be opening a dialog. Only two things wait for it: the control
+        // just aimed at, since "Delete" twice means the dialog's, and part of a name.
+        let late = self.input_at.map(|at| at + LATE);
         // A step before this one may still be opening what it names.
-        let until = VerificationTime::now() + APPEAR;
+        let now = VerificationTime::now();
+        let until = late.map_or(now, |late| late.max(now)) + APPEAR;
         loop {
             self.refresh().await?;
-            let alike = match self.elements.named(element, typing) {
-                Ok(id) => return Ok(id),
-                Err(alike) => alike,
-            };
-            if VerificationTime::now() >= until {
+            let now = VerificationTime::now();
+            let opening = late.is_some_and(|late| now < late);
+            let last = now >= until;
+            let mut alike = Vec::new();
+            match self.elements.named(element, typing, false) {
+                Ok(id) => {
+                    let control = self.identity(id);
+                    if !opening || typing || control != self.aimed_before {
+                        self.aimed = control;
+                        return Ok(id);
+                    }
+                }
+                Err(_) => match self.elements.named(element, typing, true) {
+                    Ok(id) if !opening => {
+                        self.aimed = self.identity(id);
+                        return Ok(id);
+                    }
+                    Ok(_) => {}
+                    Err(several) => alike = several,
+                },
+            }
+            if last {
                 return Err(if alike.is_empty() {
                     format!("no control named {element:?} appeared")
                 } else {
@@ -1815,9 +1900,18 @@ impl<D: Desktop> Tools<D> {
         }
     }
 
+    /// What tells a control from its namesake in another window.
+    fn identity(&self, id: u32) -> Option<(Option<u64>, String)> {
+        let e = self.elements.resolve(id).ok()?;
+        Some((
+            self.elements.window(),
+            format!("{} {}", e.role, e.name.trim()),
+        ))
+    }
+
     /// Tell the model the names of the controls that were not in its last view, so that it can aim
     /// by name. Nothing when the app exposes none.
-    fn name_controls(&mut self, text: &mut String) {
+    pub(crate) fn name_controls(&mut self, text: &mut String) {
         let window = self.elements.window();
         let now: Vec<String> = self
             .elements
@@ -2237,8 +2331,7 @@ impl<D: Desktop> Tools<D> {
                 self.observe().await?;
                 let last = self.last.as_ref().ok_or("take a screenshot first")?;
                 let crop = last
-                    .ordinary()
-                    .crop(&region)
+                    .zoom(&region)
                     .ok_or("the region is outside the screenshot")?;
                 let text = "Crop of the last full view. Keep using full-view coordinates.";
                 Ok((text.into(), Some(crop)))
@@ -2370,6 +2463,15 @@ impl<D: Desktop> Tools<D> {
                 let mut aimed = None;
                 // The element whose whole content the text is to become, when typing has to.
                 let mut whole = None;
+                // With nothing named, it means the content of the field that has the keyboard.
+                if replace == Some(true) && element.is_none() {
+                    // In a shell ctrl+a goes to the line start and selects nothing.
+                    if in_terminal(&Box::pin(self.desktop.input_context(None)).await) {
+                        return Err("replace does not work in a terminal, so nothing was sent: clear the line yourself, then type without replace".into());
+                    }
+                    self.press_keys(vec!["ctrl".into(), "a".into()], None)
+                        .await?;
+                }
                 if replace == Some(true)
                     && let Some(element) = &element
                 {
@@ -2383,11 +2485,10 @@ impl<D: Desktop> Tools<D> {
                     // only when the focused field is proven to be this very element. Anything
                     // less is typed the usual way.
                     let reach = match &whole {
-                        Some(reach) => Some(reach.clone()),
-                        None if plain => Some(self.reach(&element, true).await?),
-                        None => None,
+                        Some(reach) => reach.clone(),
+                        None => self.reach(&element, true).await?,
                     };
-                    if plain && let Some(reach) = reach.clone().filter(|r| r.how.edit) {
+                    if plain && reach.how.edit {
                         self.mark(&reach.item).await?;
                         let focused = self
                             .input_via(&reach, InputEvent::Click(Button::Left))
@@ -2400,14 +2501,11 @@ impl<D: Desktop> Tools<D> {
                                 .is_some_and(|(target, handle)| target.is(handle));
                         if focused {
                             on = Some(reach.on.clone());
-                            aimed = Some(reach);
+                            aimed = Some(reach.clone());
                         }
                     }
                     if aimed.is_none() {
-                        let (spot, lands) = match reach {
-                            Some(reach) => (reach.spot, Some(reach.on)),
-                            None => self.aim(None, Some(element)).await?,
-                        };
+                        let (spot, lands) = (reach.spot, Some(reach.on));
                         self.move_onto(spot, lands.clone()).await?;
                         self.input_on(
                             Target::Pointer,
@@ -2503,7 +2601,7 @@ impl<D: Desktop> Tools<D> {
                         MAX_NAME
                     };
                     matches += 1;
-                    let name: String = e.name.chars().take(limit).collect();
+                    let name: String = e.name.trim().chars().take(limit).collect();
                     text.push_str(&format!("{} {} {name:?}\n", e.id, e.role));
                 }
                 if matches == 0 {

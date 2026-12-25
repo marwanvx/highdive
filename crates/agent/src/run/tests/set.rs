@@ -171,7 +171,6 @@ fn nothing_is_typed_over_a_selection_that_was_not_confirmed() {
     let r = run(&mut t, "type_text", REPLACE);
     assert!(!r.ok && r.text.contains("nothing typed"), "{}", r.text);
     assert!(sent(&s).is_empty() && sets(&s).is_empty());
-    assert!(parse("type_text", r#"{"text":"x","replace":true}"#).is_err());
 }
 
 #[test]
@@ -179,7 +178,66 @@ fn replacing_with_no_element_named_means_the_field_that_has_the_keyboard() {
     let step = serde_json::from_str(r#"{"op":"type","text":"new","replace":true}"#).unwrap();
     let (_, calls) = crate::tools::step(&step).unwrap();
     let names: Vec<_> = calls.iter().map(|(name, _)| *name).collect();
-    assert_eq!(names, ["press_keys", "type_text"]);
+    assert_eq!(names, ["type_text"]);
+
+    let (mut t, s) = tools(false);
+    *s.context.lock().unwrap() = context("entry", "Name");
+    let r = act(&mut t, REPLACE_HERE);
+    assert!(r.ok, "{}", r.text);
+    assert!(
+        matches!(&sent(&s)[..], [InputEvent::Chord(all), InputEvent::Text(typed), InputEvent::Chord(_)]
+            if all[..] == [29, 30] && typed.text == "ls "),
+    );
+}
+
+const REPLACE_HERE: &str = r#"{"steps":[{"op":"type","text":"ls ","replace":true,"enter":true}]}"#;
+
+/// A terminal by its role, or by its window alone when no control is reported.
+fn terminals() -> [highdive_core::action::Context; 2] {
+    let mut app_only = highdive_core::action::Context::focused(1);
+    app_only.window.as_mut().unwrap().app = "org.gnome.Ptyxis".into();
+    [context("terminal", "Shell"), app_only]
+}
+
+#[test]
+fn replace_is_refused_in_a_terminal_before_anything_is_sent() {
+    for terminal in terminals() {
+        let (mut t, s) = tools(true);
+        *s.context.lock().unwrap() = terminal;
+        let r = act(&mut t, REPLACE_HERE);
+        assert!(!r.ok && r.text.contains("without replace"), "{}", r.text);
+        // Neither ctrl+a, the text nor the Enter after it.
+        assert!(sent(&s).is_empty());
+        assert_eq!(*s.approvals.lock().unwrap(), 0);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn replace_at_a_point_judges_the_focus_the_click_left() {
+    let (mut t, s) = tools(true);
+    *s.context.lock().unwrap() = context("entry", "Name");
+    t.run("1", parse("screenshot", "{}").unwrap()).await;
+    let Call::Do { steps } = parse(
+        "do",
+        r#"{"steps":[{"op":"type","at":{"x":1,"y":1},"text":"ls ","replace":true,"enter":true}]}"#,
+    )
+    .unwrap() else {
+        unreachable!()
+    };
+    let lands = async {
+        while !s
+            .events
+            .lock()
+            .unwrap()
+            .contains(&InputEvent::Click(Button::Left))
+        {
+            s.dispatched.notified().await;
+        }
+        *s.context.lock().unwrap() = context("terminal", "Shell");
+    };
+    let (r, ()) = tokio::join!(t.group("2", &steps), lands);
+    assert!(!r.ok && r.text.contains("without replace"), "{}", r.text);
+    assert_eq!(sent(&s), [InputEvent::Click(Button::Left)]);
 }
 
 #[test]

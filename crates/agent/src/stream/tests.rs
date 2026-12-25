@@ -469,3 +469,57 @@ fn the_engine_is_offered_the_catalogue_and_nothing_outside_it_runs() {
         assert!(events(&shared).is_empty(), "{}", call.0);
     }
 }
+
+const DONE: &str = r#"{"summary":"all set","success":true}"#;
+const SWITCH: &str = r#"{"steps":[{"op":"focus","app":"Editor"}]}"#;
+
+fn with_editor() -> (Tools<Fake>, Shared) {
+    let (t, s) = tools(true);
+    *s.windows.lock().unwrap() = vec![highdive_desktop::windows::Window {
+        id: 2,
+        app: "Editor".into(),
+        title: "Test".into(),
+    }];
+    (t, s)
+}
+
+#[tokio::test(start_paused = true)]
+async fn done_after_the_agents_own_window_change_counts_and_takes_no_view() {
+    let (mut tools, shared) = with_editor();
+    shot(&mut tools).await;
+    let mut batch = Batch::default();
+    assert!(batch.dispatch(&mut tools, "1", "do", SWITCH).await.ok);
+    // A look before `done` would now fail and void it.
+    *shared.capture_error.lock().unwrap() = true;
+    let done = batch.dispatch(&mut tools, "2", "done", DONE).await;
+    assert!(done.ok && tools.has_ended(), "{}", done.text);
+}
+
+#[tokio::test(start_paused = true)]
+async fn done_does_not_count_after_anything_that_did_not_happen() {
+    let fails = r#"{"steps":[{"op":"focus","app":"Missing"}]}"#;
+    let opens = r#"{"steps":[{"op":"open","target":"calculator"}]}"#;
+    for (why, first) in [
+        ("failed step", vec![("do", fails)]),
+        ("launch without focus", vec![("do", opens)]),
+        ("skipped call", vec![("do", SWITCH), ("do", CLICK)]),
+        ("correction", vec![("do", MOVE)]),
+        ("stop", vec![("do", MOVE)]),
+    ] {
+        let (mut tools, _) = with_editor();
+        shot(&mut tools).await;
+        let supervisor = tools.supervisor();
+        supervisor.open();
+        let mut batch = Batch::default();
+        for (name, args) in first {
+            batch.dispatch(&mut tools, "1", name, args).await;
+        }
+        match why {
+            "correction" => assert!(supervisor.steer("not that one")),
+            "stop" => supervisor.stop(),
+            _ => {}
+        }
+        let done = batch.dispatch(&mut tools, "2", "done", DONE).await;
+        assert!(!done.ok && !tools.has_ended(), "{why}: {}", done.text);
+    }
+}

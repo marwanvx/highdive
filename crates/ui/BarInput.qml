@@ -6,9 +6,9 @@ import QtQuick
 // puts it right under the pill, never over it: separate windows have no stacking order of their own.
 Window {
     id: box
-    property color textColor: "#f5f8ff"
-    property color background: "#161c26"
-    property color accent: "#46d4c4"
+    property color textColor: "#ffffff"
+    property color background: "#08090c"
+    property color accent: "#f2f4f8"
     required property string placeholder
     property bool reduced: false
     required property string sendLabel
@@ -49,7 +49,7 @@ Window {
         anchors.fill: parent
         radius: height / 2
         color: box.background
-        border.color: box.contrast ? "#ffffff" : box.accent
+        border.color: box.contrast ? "#ffffff" : "#4a6f9c"
         border.width: box.contrast ? 2 : 1
 
         BarButton {

@@ -14,6 +14,7 @@ use crate::{
 };
 use highdive_core::task::{Phase, Reply, TaskEvent};
 use highdive_core::{ProviderConsent, Speed, engine::EngineError};
+use highdive_desktop::coords::Limit;
 use serde_json::Value;
 use std::{
     io,
@@ -206,6 +207,46 @@ impl Provider {
             Self::Gemini => "GEMINI_API_KEY",
             Self::Compatible => "HIGHDIVE_COMPATIBLE_API_KEY",
         }
+    }
+}
+
+/// The pictures the model's server shrinks, as each provider documents it (read 2026-12-24): the
+/// vision guides of Anthropic and OpenAI. Unlisted models, Gemini (its boxes are not pixels of a
+/// shrunk picture) and compatible endpoints get none.
+fn picture_limit(provider: Provider, model: &str) -> Option<Limit> {
+    let tiles = |edge, short, patch, patches| Limit {
+        edge,
+        short,
+        patch,
+        patches,
+    };
+    match provider {
+        Provider::Anthropic => {
+            // claude-<family>-<major>[-<minor>][-<date>]; the high tier starts at 4.7.
+            let mut version = model
+                .strip_prefix("claude-")?
+                .split('-')
+                .filter(|part| part.len() <= 2)
+                .filter_map(|part| part.parse::<u32>().ok());
+            let version = (version.next()?, version.next().unwrap_or(0));
+            let (edge, patches) = if version >= (4, 7) {
+                (2576, 4784)
+            } else {
+                (1568, 1568)
+            };
+            Some(tiles(edge, edge, 28, patches))
+        }
+        // We send detail "auto". Newer models than these keep the picture's size.
+        Provider::OpenAi => match model.split("-20").next()? {
+            "gpt-5.5" => Some(tiles(6000, 6000, 32, 10_000)),
+            "gpt-5.4" | "gpt-5.4-mini" | "gpt-5.4-nano" => Some(tiles(2048, 2048, 32, 2500)),
+            "gpt-5.2" | "gpt-4.1-mini" => Some(tiles(2048, 2048, 32, 6144)),
+            "gpt-5.1" | "gpt-4.1" | "gpt-4o" | "gpt-4o-mini" => {
+                Some(tiles(2048, 768, 32, u32::MAX))
+            }
+            _ => None,
+        },
+        Provider::Gemini | Provider::Compatible => None,
     }
 }
 
@@ -585,6 +626,8 @@ pub struct Keyed {
     pub(crate) desktop_health: Option<DesktopHealth>,
     billing: Billing,
     spend: Option<Spend>,
+    /// The largest picture this model sees, for the desktop to fit its captures to.
+    pub(crate) limit: Option<Limit>,
 }
 
 impl Keyed {
@@ -650,6 +693,7 @@ impl Keyed {
             )?),
         };
         Ok(Self {
+            limit: picture_limit(provider, &model),
             billing: if provider == Provider::Compatible
                 && consent
                     .base_url

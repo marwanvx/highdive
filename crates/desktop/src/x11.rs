@@ -12,7 +12,13 @@ use std::{
 };
 use x11rb::{
     connection::Connection,
-    protocol::{randr, shm, xkb, xproto::*, xtest},
+    protocol::{
+        randr,
+        shape::{self, ConnectionExt as _},
+        shm, xkb,
+        xproto::*,
+        xtest,
+    },
     rust_connection::RustConnection,
 };
 
@@ -129,7 +135,14 @@ impl X11 {
     /// as root pixels: they never belong in a model frame. Another app's window with that title is
     /// masked too, which only hides more. A reparenting window manager wraps each managed window in
     /// a frame under the root: the title is the client's (`_NET_CLIENT_LIST`), the pixels the frame's.
+    /// Of a window that marks a part of itself as the one in use (its input shape), only that part.
     pub fn own_windows(&self) -> io::Result<Vec<crate::capture::filter::Rect>> {
+        Ok(self.own()?.into_iter().map(|[_, used]| used).collect())
+    }
+
+    /// The whole and the used part of each.
+    pub(crate) fn own(&self) -> io::Result<Vec<[crate::capture::filter::Rect; 2]>> {
+        use crate::capture::filter::Rect;
         let (name, utf8) = (self.atom(b"_NET_WM_NAME")?, self.atom(b"UTF8_STRING")?);
         let children = self
             .conn
@@ -162,6 +175,7 @@ impl X11 {
             .iter()
             .filter_map(|&(w, frame)| {
                 Some((
+                    w,
                     self.conn.get_window_attributes(w).ok()?,
                     self.conn.get_property(false, w, name, utf8, 0, 16).ok()?,
                     self.conn.get_geometry(frame).ok()?,
@@ -170,21 +184,49 @@ impl X11 {
             .collect();
         Ok(asked
             .into_iter()
-            .filter_map(|(attrs, title, geometry)| {
+            .filter_map(|(w, attrs, title, geometry)| {
                 let (attrs, title, g) = (
                     attrs.reply().ok()?,
                     title.reply().ok()?,
                     geometry.reply().ok()?,
                 );
-                (attrs.map_state == MapState::VIEWABLE && title.value.starts_with(b"Highdive"))
-                    .then(|| crate::capture::filter::Rect {
-                        x: g.x.into(),
-                        y: g.y.into(),
-                        width: g.width.into(),
-                        height: g.height.into(),
-                    })
+                if attrs.map_state != MapState::VIEWABLE || !title.value.starts_with(b"Highdive") {
+                    return None;
+                }
+                let whole = Rect {
+                    x: g.x.into(),
+                    y: g.y.into(),
+                    width: g.width.into(),
+                    height: g.height.into(),
+                };
+                Some([whole, self.used(w).unwrap_or(whole)])
             })
             .collect())
+    }
+
+    /// The part of our window that takes clicks, or `None` when that is all of it or nothing.
+    fn used(&self, w: Window) -> Option<crate::capture::filter::Rect> {
+        let size = self.conn.get_geometry(w).ok()?;
+        let at = self.conn.translate_coordinates(w, self.root, 0, 0).ok()?;
+        let input = self.conn.shape_get_rectangles(w, shape::SK::INPUT).ok()?;
+        let (size, at) = (size.reply().ok()?, at.reply().ok()?);
+        let input = input.reply().ok()?.rectangles;
+        let (mut x0, mut y0, mut x1, mut y1) = (i32::MAX, i32::MAX, 0, 0);
+        for r in &input {
+            x0 = x0.min(r.x.into());
+            y0 = y0.min(r.y.into());
+            x1 = x1.max(i32::from(r.x) + i32::from(r.width));
+            y1 = y1.max(i32::from(r.y) + i32::from(r.height));
+        }
+        let (x0, y0) = (x0.max(0), y0.max(0));
+        let (x1, y1) = (x1.min(size.width.into()), y1.min(size.height.into()));
+        let all = (x1 - x0, y1 - y0) == (size.width.into(), size.height.into());
+        (x1 > x0 && y1 > y0 && !all).then(|| crate::capture::filter::Rect {
+            x: i32::from(at.dst_x) + x0,
+            y: i32::from(at.dst_y) + y0,
+            width: x1 - x0,
+            height: y1 - y0,
+        })
     }
 
     /// The child of the root that holds `window`: itself when nothing wraps it.

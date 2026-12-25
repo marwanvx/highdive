@@ -9,10 +9,10 @@ Highdive judges every effect before it runs, whichever model proposed it. The ou
 
 ## Approvals
 
-**Settings → Controls → Approvals and guidance** has two modes. A change applies to the next task.
+**Settings → Ask before risky actions** has two modes. A change applies to the next task.
 
-- **Ask before risky actions** (the default, `approvals = "dangerous"`).
-- **Full access** (`approvals = "never"`): no approval question. A risky action is sent at once and shown in the bar, with no pause in which to stop it. Hand-backs and refusals still apply.
+- **On** (the default, `approvals = "dangerous"`).
+- **Off, full access** (`approvals = "never"`): no approval question. A risky action is sent at once and shown in the bar, with no pause in which to stop it. Hand-backs and refusals still apply.
 
 To approve, click **Allow** or type **yes** in the bar. A spoken yes never approves, and pressing push-to-talk while a task runs stops the task. You can say or type no. A prompt with no answer for 60 seconds counts as no. A no ends the request. With an API-key provider, any other text typed at a prompt also means no and goes to the task as your correction.
 

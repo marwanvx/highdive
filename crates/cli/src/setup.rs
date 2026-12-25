@@ -151,6 +151,7 @@ pub fn languages(json: bool) -> Result<()> {
         "unserved": now.unserved,
         "languages": rows,
         "whisper": whisper_report(&settings.whisper_model, &now.code),
+        "speaker_missing": highdive_voice::speech::missing_program(),
     });
     if json {
         println!("{report}");

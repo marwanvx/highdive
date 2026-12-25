@@ -1,6 +1,6 @@
 use crate::tools::Region;
 use highdive_core::engine::Image as WireImage;
-use highdive_desktop::capture::{bgr_to_jpeg, bgr_to_png, differing};
+use highdive_desktop::capture::{bgr_to_jpeg, bgr_to_png, differing, shrink};
 
 /// What the model sees: packed BGR rows, no padding, nothing but the focused window.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -26,6 +26,15 @@ impl Image {
                 .checked_mul(self.height as usize)
                 .and_then(|pixels| pixels.checked_mul(3))
                 == Some(self.bgr.len())
+    }
+
+    /// The image shrunk to this size: `sharp` for the model to read, else cheaply, to compare.
+    pub(crate) fn sized(&self, (width, height): (u32, u32), sharp: bool) -> std::io::Result<Image> {
+        Ok(Image {
+            bgr: shrink(self.width, self.height, &self.bgr, (width, height), sharp)?,
+            width,
+            height,
+        })
     }
 
     #[cfg(target_os = "linux")]

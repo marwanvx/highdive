@@ -26,7 +26,8 @@ pub(crate) fn runtime_dir() -> io::Result<PathBuf> {
 pub const WORKER_STACK: usize = 16 << 20;
 
 /// Say a reply in the language in effect (a catalog code): text, language, cancelled, started.
-pub type Speak = fn(&str, &str, &dyn Fn() -> bool, &dyn Fn());
+/// No text prepares the voice for a coming reply; empty text drops what was prepared.
+pub type Speak = fn(Option<&str>, &str, &dyn Fn() -> bool, &dyn Fn());
 
 /// Runs the daemon in `$XDG_RUNTIME_DIR/highdive`. `worker` runs on its own thread and takes the
 /// agent tasks that arrive on the control socket.
@@ -103,6 +104,9 @@ async fn start(
         _ = interrupt.recv() => Ok(()),
         result = crate::control::serve(listener, jobs, supervisor,speech) => result,
     };
+    if let Some(speak) = speech {
+        speak(Some(""), "", &|| true, &|| {});
+    }
     std::fs::remove_file(path)?;
     result
 }

@@ -9,7 +9,6 @@ pub(super) struct Mark {
     pub bottom: usize,
 }
 
-const SCALE: usize = 2;
 const RED: [u8; 3] = [0, 0, 255];
 const WHITE: [u8; 3] = [255, 255, 255];
 /// 3x5 digits, one row per byte, bit 2 is the left column.
@@ -28,6 +27,8 @@ const FONT: [[u8; 5]; 10] = [
 
 pub(super) fn draw(bgr: &mut [u8], width: usize, marks: &[Mark]) {
     let height = bgr.len() / 3 / width;
+    // Twice as large above 1080p: such a frame is shrunk before the model sees it.
+    let scale = 2 * width.max(height).div_ceil(1920);
     let mut put = |x: usize, y: usize, color: [u8; 3]| {
         if x < width && y < height {
             bgr[(y * width + x) * 3..][..3].copy_from_slice(&color);
@@ -47,7 +48,7 @@ pub(super) fn draw(bgr: &mut [u8], width: usize, marks: &[Mark]) {
                 .bytes()
                 .map(|b| usize::from(b - b'0'))
                 .collect();
-        let (label_w, label_h) = ((digits.len() * 4 + 1) * SCALE, 7 * SCALE);
+        let (label_w, label_h) = ((digits.len() * 4 + 1) * scale, 7 * scale);
         // Top-left corner; a box smaller than its label spills over, and the number stays legible.
         let (x0, y0) = (m.left, m.top);
         for y in y0..y0 + label_h {
@@ -59,10 +60,10 @@ pub(super) fn draw(bgr: &mut [u8], width: usize, marks: &[Mark]) {
             for (row, bits) in FONT[*d].iter().enumerate() {
                 for col in 0..3 {
                     if bits >> (2 - col) & 1 == 1 {
-                        for (dx, dy) in (0..SCALE).flat_map(|a| (0..SCALE).map(move |b| (a, b))) {
+                        for (dx, dy) in (0..scale).flat_map(|a| (0..scale).map(move |b| (a, b))) {
                             put(
-                                x0 + (i * 4 + 1 + col) * SCALE + dx,
-                                y0 + (1 + row) * SCALE + dy,
+                                x0 + (i * 4 + 1 + col) * scale + dx,
+                                y0 + (1 + row) * scale + dy,
                                 WHITE,
                             );
                         }

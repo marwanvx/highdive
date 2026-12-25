@@ -23,13 +23,13 @@ The time limits on this page are base values. Slow machines stretch them up to 4
 
 The stream worker keeps only the newest frame. Demand and event pacing were tried and gave no gain.
 
-- A frame is usable for 100 ms after its producer timestamp. A still desktop may send no new frame.
+- A frame is usable for 100 ms after its producer timestamp. A still desktop sends no new frame, so each GNOME capture asks the extension (version 8) to repaint once while it waits. With an older one the capture waits for something on screen to change and fails at its time limit.
 - Shared memory is offered first; DMA-BUF only as single-plane linear. A failed negotiation or import retries with shared memory alone.
 - A failed stream restarts after 500 ms. No frame for 2 s counts as a failed start. An all-black frame is valid (a locked screen).
 
 ## Frames for models
 
-A model never gets a raw frame. On GNOME Wayland, [`filter.rs`](../../crates/desktop/src/capture/filter.rs) reads the scene (window geometry), takes a frame presented after that, filters it and reads the scene again. A changed scene discards the frame. One capture has 4.1 s and up to three attempts; Stop cancels it, and capture never resends input.
+A model never gets a raw frame. On GNOME Wayland, [`filter.rs`](../../crates/desktop/src/capture/filter.rs) reads the scene (window geometry), takes a frame presented after that, filters it and reads the scene again. A changed scene discards the frame. Password fields are scanned only for the first reading, so the second compares geometry, focus, overlays and banners. One capture has 4.1 s and up to three attempts; Stop cancels it, and capture never resends input.
 
 The frame is cropped to the focused window, and these are blacked out:
 
@@ -68,9 +68,10 @@ On GNOME Wayland, frames also carry numbered boxes for the ids, drawn under the 
 | `Snapshot`, `Changed` | geometry, focus, monitors, banners; no titles |
 | `Windows`, `Activate` | list and focus windows. Titles stay on the machine; application names can reach the model |
 | `Annotate`, `ClearAnnotations`, `Overlays` | drawings and where they are |
+| `Redraw` | one repaint, so that a still screen sends a frame |
 | `PointerAt`, `PointerRelease`, `PointerPosition`, `PointerTakeover` | pointer restore and takeover |
 | `EscapePressed` | double-Escape stop |
-| `Version` | the daemon needs 4 or later; pointer restore needs 7 |
+| `Version` | the daemon needs 4 or later; pointer restore needs 7, `Redraw` 8 |
 
 It answers only the owner of the bus name `io.github.marwanvx.Highdive`, which the daemon claims without replacement, and sends signals only there. Any software running as the same user could claim that name, so this is not a wall against it. GNOME loads a new extension version only after you log in again.
 
@@ -79,6 +80,8 @@ When adding an actor, pass only chrome options that every supported Shell knows:
 ## Drawings
 
 The agent can draw up to four circles, arrows, highlights or labels (80 characters) for at most 60 s. They never take clicks and are kept out of model frames.
+
+They draw themselves in half a second, or appear at once when the desktop asks for less motion.
 
 - **GNOME:** the extension draws them. They also disappear when a watched window moves, resizes, minimizes or closes, or the daemon goes away. If the daemon cannot learn where they are, the frame fails.
 - **X11:** the bar process draws them in its own window ([`Overlay.qml`](../../crates/ui/Overlay.qml)). It needs a compositor, or the area shows black, and assumes a device pixel ratio of 1.

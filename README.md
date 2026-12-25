@@ -4,7 +4,7 @@ Highdive is a desktop assistant for Linux. You type or say a request, and it loo
 
 It is an early project with no installer: you run it from a checkout. It runs tasks on native X11 and on GNOME 45 to 50 Wayland; KDE and other Wayland desktops cannot run tasks yet. See [compatibility](docs/COMPATIBILITY.md).
 
-![The bar showing a task plan](docs/screenshots/bar/en/04-route.png)
+![The bar hearing a request, working, asking first, and a reply](docs/screenshots/bar.png)
 
 ## Install and run (Ubuntu)
 
@@ -51,10 +51,10 @@ It is an early project with no installer: you run it from a checkout. It runs ta
 
 ## First task
 
-1. The first start opens Settings at **Provider**. Choose one:
+1. The first start opens Settings. Click **AI** and choose who answers:
    - **Codex**: install the `codex` command line tool and run `codex login` with a ChatGPT account.
-   - **OpenAI, Claude or Gemini**: save your API key.
-   - **OpenAI-compatible**: enter the endpoint address and the ID of a model that accepts images and tools, plus a key if the endpoint needs one.
+   - **OpenAI, Claude or Gemini**: paste your API key and press **Connect**, then pick a model.
+   - **Another server** (OpenAI-compatible): enter the endpoint address and the ID of a model that accepts images and tools, plus a key if the endpoint needs one.
 2. API use is capped at $5 a day by default. See [what the cap covers](docs/CONFIGURATION.md) before relying on it.
 3. Open an empty document in a text editor and keep it focused.
 4. Click the keyboard button on the bar, type `Type hello in this empty document and check the text. Leave it unsaved.` and press Enter.

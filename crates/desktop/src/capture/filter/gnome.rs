@@ -136,6 +136,9 @@ fn overlay_error(e: zbus::Error) -> io::Error {
     io::Error::other(e)
 }
 
+/// The first extension version that repaints a still screen on request.
+const REDRAW_VERSION: u32 = 8;
+
 /// The first extension version that draws annotations.
 const OVERLAY_VERSION: u32 = 4;
 
@@ -378,6 +381,17 @@ impl Shell {
         }
     }
 
+    /// Ask for one repaint, so that a still screen sends a frame. An older bridge cannot, and a
+    /// failure is not an error: the capture then waits for the screen to change by itself.
+    pub async fn redraw(&self) {
+        if self.2 >= REDRAW_VERSION && self.status().is_ok() {
+            let _ = self
+                .0
+                .call_method(Some(SHELL), PATH, Some(IFACE), "Redraw", &())
+                .await;
+        }
+    }
+
     async fn read_snapshot(&self) -> Result<Reply, (BridgeError, &'static str)> {
         self.status().map_err(|e| (e, "snapshot_unavailable"))?;
         let response = bounded(|| async {
@@ -412,6 +426,29 @@ impl Shell {
         self.read_snapshot().await.map_err(|(_, code)| denied(code))
     }
 
+    /// The windows, with each of our own (XWayland) windows cut down to the part it uses: the Shell knows only the
+    /// whole. Without an X server or a match the whole window counts, which only hides more.
+    async fn scenery(&self) -> io::Result<Reply> {
+        let mut reply = self.reply().await?;
+        if reply
+            .4
+            .iter()
+            .any(|w| !w.6 && highdive_core::is_client(w.1))
+        {
+            let own = crate::x11::X11::connect()
+                .and_then(|x| x.own())
+                .unwrap_or_default();
+            for w in &mut reply.4 {
+                if highdive_core::is_client(w.1)
+                    && let Some(r) = own.iter().find_map(|o| used_part(w.4, o))
+                {
+                    w.4 = r;
+                }
+            }
+        }
+        Ok(reply)
+    }
+
     /// `transforms` are the granted portal streams, one per monitor; the focused window's monitor picks
     /// its own. `overlays` are Highdive's own rectangles.
     pub async fn snapshot(
@@ -430,12 +467,12 @@ impl Shell {
         transforms: &[Transform],
         overlays: Vec<Rect>,
     ) -> io::Result<(Scene, Toplevel)> {
-        scene(self.reply().await?, transforms, overlays)
+        scene(self.scenery().await?, transforms, overlays)
     }
 
     /// Apply the same isolation checks to input as to a frame.
     pub async fn focused_id(&self, transforms: &[Transform]) -> io::Result<u64> {
-        scene(self.reply().await?, transforms, vec![]).map(|(scene, _)| scene.window)
+        scene(self.scenery().await?, transforms, vec![]).map(|(scene, _)| scene.window)
     }
 
     /// Draw the shapes above all windows for `seconds`, replacing an earlier drawing. Needs extension version 4.
@@ -567,6 +604,25 @@ impl Shell {
             })
             .collect())
     }
+}
+
+/// The used part in the Shell's units, when `whole` is this window: XWayland may work in bigger pixels.
+fn used_part(shell: Box4, [whole, used]: &[Rect; 2]) -> Option<Box4> {
+    let scale = f64::from(whole.width) / f64::from(shell.2.max(1));
+    let same = |x: i32, s: i32| (f64::from(x) / scale - f64::from(s)).abs() <= 2.0;
+    let (low, high) = (
+        |v: i32| (f64::from(v) / scale).floor() as i32,
+        |v: i32| (f64::from(v) / scale).ceil() as i32,
+    );
+    ((0.5..=4.0).contains(&scale)
+        && same(whole.x, shell.0)
+        && same(whole.y, shell.1)
+        && same(whole.height, shell.3))
+    .then(|| {
+        let (x, y) = (low(used.x), low(used.y));
+        let (right, bottom) = (high(used.x + used.width), high(used.y + used.height));
+        (x, y, right - x, bottom - y)
+    })
 }
 
 fn rect((x, y, width, height): Box4) -> Rect {
@@ -713,6 +769,23 @@ mod tests {
             logical: rect(MONITOR),
             rotation: Rotation::Upright,
         }
+    }
+
+    #[test]
+    fn our_window_is_cut_down_to_the_part_it_uses() {
+        let own = |s: i32| {
+            [
+                rect((300 * s, 43 * s, 636 * s, 300 * s)),
+                rect((540 * s, 43 * s, 157 * s, 76 * s)),
+            ]
+        };
+        let shell = (300, 43, 636, 300);
+        for scale in [1, 2] {
+            assert_eq!(used_part(shell, &own(scale)), Some((540, 43, 157, 76)));
+        }
+        // Another of our windows, and an empty row, match nothing.
+        assert_eq!(used_part((300, 400, 636, 300), &own(1)), None);
+        assert_eq!(used_part((0, 0, 0, 0), &own(1)), None);
     }
 
     async fn client(reply: Reply) -> Shell {

@@ -210,8 +210,12 @@ pub fn run(path: Option<&Path>) -> Result<()> {
             return Ok(());
         };
         if let Some(error) = result.error {
-            feedback(VoiceEvent::SpeechError {
-                message: error.to_string(),
+            let text = error.to_string();
+            // Noise is not a fault: the bar says it like any local result.
+            feedback(if error == highdive_voice::SpeechError::NoWords {
+                VoiceEvent::Heard { text, done: true }
+            } else {
+                VoiceEvent::SpeechError { message: text }
             });
             return Ok(());
         }
@@ -310,7 +314,6 @@ pub fn run(path: Option<&Path>) -> Result<()> {
         None => {
             // The feedback socket accepts audio events only. A shortcut diagnostic sent
             // as a task status would close it and discard the first speech events.
-            super::type_key(highdive_core::voice_settings()?.type_hotkey);
             let keys = super::talk_keys(hotkey)?;
             engine.listen_with_feedback(keys, emit, |event| {
                 if event == TalkFeedback::Push(true) {

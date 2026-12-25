@@ -150,6 +150,8 @@ pub(crate) struct Config {
     subtitle_color: String,
     subtitle_background: String,
     subtitle_size: u32,
+    /// Where the user dragged the replies to, "x y" in thousandths of the work area; empty: under the bar.
+    reply_place: String,
 }
 
 /// How long the pointer takes to travel to a target, by setting. Instant jumps.
@@ -191,6 +193,7 @@ impl Default for Config {
             subtitle_color: SubtitleStyle::default().color,
             subtitle_background: SubtitleStyle::default().background,
             subtitle_size: SubtitleStyle::default().size,
+            reply_place: String::new(),
         }
     }
 }
@@ -279,6 +282,18 @@ impl Config {
             return Err(io::Error::other("double_escape_ms must be 0 to 5000"));
         }
         config.subtitles().check().map_err(io::Error::other)?;
+        let place: Vec<_> = config
+            .reply_place
+            .split(' ')
+            .map(str::parse::<u16>)
+            .collect();
+        if !config.reply_place.is_empty()
+            && !(place.len() == 2 && place.iter().all(|v| v.as_ref().is_ok_and(|v| *v <= 1000)))
+        {
+            return Err(io::Error::other(
+                "reply_place must be empty or two numbers from 0 to 1000, such as \"500 120\"",
+            ));
+        }
         Ok(config)
     }
 }
@@ -326,6 +341,11 @@ pub fn double_escape() -> io::Result<Option<std::time::Duration>> {
 /// The subtitle style of the bar.
 pub fn subtitle_style() -> io::Result<SubtitleStyle> {
     Ok(load()?.subtitles())
+}
+
+/// Where the user dragged the replies to; empty: under the bar.
+pub fn reply_place() -> io::Result<String> {
+    Ok(load()?.reply_place)
 }
 
 /// Apply a change to the subtitle style and keep it in config.toml; the style that is now in effect.
@@ -491,7 +511,6 @@ fn settings_value(
     serde_json::json!({
         "config": shown,
         "tiers": tiers(&config.engine),
-        "palette": crate::subtitle::PALETTE,
         "environment_key_name": env_key,
         "environment_key_available": !env_key.is_empty() && env_key_present(env_key),
     })
@@ -1177,7 +1196,7 @@ mod tests {
     }
 
     #[test]
-    fn the_page_snapshot_lists_the_settings_the_engine_tiers_and_the_palette() {
+    fn the_page_snapshot_lists_the_settings_and_the_engine_tiers() {
         let page = settings_value(&Config::default(), |_| {
             panic!("no engine, no API key field")
         });
@@ -1185,7 +1204,6 @@ mod tests {
         assert_eq!(page["config"]["speed"], "faster");
         assert_eq!(page["config"]["codex_path"], "");
         assert!(page["tiers"].as_array().unwrap().is_empty());
-        assert_eq!(page["palette"][1][0], "yellow");
         assert_eq!(page["environment_key_available"], false);
     }
 
@@ -1246,6 +1264,9 @@ mod tests {
             "teach_me='yes'",
             "speed='fastest'",
             "pointer_speed='warp'",
+            "reply_place='500'",
+            "reply_place='500 1001'",
+            "reply_place='-1 5'",
             "subtitle_size=13",
             "subtitle_size=49",
             "subtitle_size=-1",

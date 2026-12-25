@@ -69,7 +69,8 @@ Keep these when changing code.
 | Choice | Reason | Rejected |
 |---|---|---|
 | `toml_edit` for saving settings | Keeps the user's comments, order and spacing | `toml`, which rewrites the file |
-| `image`, JPEG only, beside `png` | Detailed frames are a third the size as JPEG, and upload time dominates on slow lines | `jpeg-encoder`; no maintained pure-Rust lossy WebP |
+| `image`, JPEG only, beside `png` | Detailed frames are a third the size as JPEG, and upload time dominates on slow lines | Pure-Rust JPEG encoders (their SIMD needs AVX2; 1.2 to 1.5 times faster without it); `turbojpeg` (needs NASM and CMake, or a system library); no maintained pure-Rust lossy WebP |
+| `fast_image_resize` | Shrinks a frame to what the model sees in tens of milliseconds, detecting SIMD at run time | `image`'s own resize, about ten times slower |
 | `ureq` for downloads and model streams | One HTTP stack. No gzip, so Range resume offsets stay byte-exact | `reqwest`, `curl` |
 | `rustls` with `ring` | No C++ or cmake build | `aws-lc-rs`, `native-tls` |
 | `xkbcommon-dl` | Loads libxkbcommon at run time, so builds need no headers | `xkbcommon` |

@@ -15,7 +15,7 @@ import Cairo from 'gi://cairo';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
-import {bounds, clip, lifetime, paint, parse, place, MAX_MS} from './overlay.js';
+import {bounds, clip, lifetime, paint, parse, place, DRAW_MS, MAX_MS} from './overlay.js';
 import {IFACE, PATH, TRUSTED_NAME, XML, atTarget, captured, covered, find, isTrusted, listing, physicalPointer, seat, snapshot} from './windows.js';
 
 const DEBOUNCE_MS = 30;
@@ -176,13 +176,20 @@ export default class HighdiveWindows extends Extension {
             const [x, y, width, height] = rect;
             // Not reactive, so every click goes through to the window below.
             const actor = new St.DrawingArea({reactive: false, x, y, width, height});
+            const start = St.Settings.get().enable_animations ? GLib.get_monotonic_time() : 0;
+            const grown = () => Math.min(1, (GLib.get_monotonic_time() - start) / (DRAW_MS * 1000));
             actor.connect('repaint', () => {
                 const cr = actor.get_context();
-                paint(cr, shapes, [x, y]);
+                paint(cr, shapes, [x, y], grown());
                 cr.$dispose();
             });
             place(Main.layoutManager, actor);
-            this._drawing = {actor, rect, timer: GLib.timeout_add(GLib.PRIORITY_DEFAULT, lifetime(milliseconds), () => {
+            // It draws itself once, then the screen is still again.
+            const drawing = start ? GLib.timeout_add(GLib.PRIORITY_DEFAULT, 16, () => {
+                actor.queue_repaint();
+                return grown() < 1 ? GLib.SOURCE_CONTINUE : (this._drawing.drawing = 0, GLib.SOURCE_REMOVE);
+            }) : 0;
+            this._drawing = {actor, rect, drawing, timer: GLib.timeout_add(GLib.PRIORITY_DEFAULT, lifetime(milliseconds), () => {
                 this._drawing.timer = 0;
                 this._clear();
                 return GLib.SOURCE_REMOVE;
@@ -220,6 +227,14 @@ export default class HighdiveWindows extends Extension {
             invocation.return_value(new GLib.Variant('(ii)', global.get_pointer().slice(0, 2))));
     }
 
+    // Mutter's screencast sends a frame only when the stage paints, so a still screen needs one asked for.
+    RedrawAsync(_params, invocation) {
+        this._trusted(invocation, () => {
+            global.stage.queue_redraw();
+            invocation.return_value(null);
+        });
+    }
+
     ClearAnnotationsAsync(_params, invocation) {
         this._trusted(invocation, () => {
             this._clear();
@@ -236,8 +251,9 @@ export default class HighdiveWindows extends Extension {
         if (!d)
             return;
         this._drawing = null;
-        if (d.timer)
-            GLib.source_remove(d.timer);
+        for (const source of [d.timer, d.drawing])
+            if (source)
+                GLib.source_remove(source);
         Main.layoutManager.removeChrome(d.actor);
         d.actor.destroy();
     }
@@ -271,6 +287,6 @@ export default class HighdiveWindows extends Extension {
     }
 
     get Version() {
-        return 7;
+        return 8;
     }
 }

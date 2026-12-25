@@ -12,7 +12,7 @@ use highdive_core::{
 use highdive_desktop::{
     adapters::{Capture, Input},
     capture::filter::{Rect, blank},
-    coords::{self, Stream},
+    coords::{self, Limit, Stream},
     elements::{
         Element, Operability, Outcome,
         atspi::{Coords, Values},
@@ -39,6 +39,8 @@ pub struct X11Desktop {
     /// Layout generation and native client of the last frame.
     shown: Option<FrameTarget>,
     values: Values,
+    /// The largest picture the model in use sees; larger captures are shrunk to it.
+    pub limit: Option<Limit>,
 }
 
 impl X11Desktop {
@@ -48,6 +50,7 @@ impl X11Desktop {
             overlay: None,
             shown: None,
             values: Values::default(),
+            limit: None,
         }
     }
 }
@@ -65,7 +68,7 @@ impl X11Desktop {
         // The monitors the focused window touches are the frame: their box is where model points land.
         let f = scene.focused;
         let area = coords::Rect::new(f.x.into(), f.y.into(), f.width.into(), f.height.into());
-        let stream = self.x11.layout()?.root_region(area)?;
+        let stream = self.x11.layout()?.root_region(area)?.fitted(self.limit);
         let mut retries = 2;
         let frame = loop {
             let frame = self.x11.capture().await?;
@@ -207,6 +210,7 @@ impl Desktop for X11Desktop {
             other => other,
         };
         let (target, image) = self.grab(false).await.ok()?;
+        let area = area.on_buffer(&target.stream);
         let logical = target.stream.logical;
         if !self.x11.toplevels().ok()?.contains(&top) {
             return None;
@@ -218,7 +222,8 @@ impl Desktop for X11Desktop {
 
     async fn capture(&mut self, _marks: Vec<(u32, Rect)>) -> io::Result<(View, Self::FrameTarget)> {
         let (target, image) = self.grab(true).await?;
-        Ok((image.into(), target))
+        let view = View::fitted(image, None, target.stream.model, true)?;
+        Ok((view, target))
     }
 
     async fn frame(&mut self, marks: Vec<(u32, Rect)>) -> io::Result<View> {
@@ -229,7 +234,8 @@ impl Desktop for X11Desktop {
     }
 
     async fn peek(&mut self) -> io::Result<Image> {
-        Ok(self.grab(false).await?.1)
+        let (target, image) = self.grab(false).await?;
+        Ok(View::fitted(image, None, target.stream.model, false)?.image)
     }
 
     fn frame_window(target: &Self::FrameTarget) -> Option<u64> {

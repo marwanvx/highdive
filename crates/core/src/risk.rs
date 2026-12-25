@@ -456,6 +456,18 @@ fn typed_risk(text: &str, ctx: &Context, langs: &Langs) -> Risk {
     }
 }
 
+/// Typing here goes to a shell. The window speaks only when no element is reported.
+pub fn in_terminal(ctx: &Context) -> bool {
+    ctx.element
+        .as_ref()
+        .is_some_and(|e| e.role.eq_ignore_ascii_case("terminal"))
+        || (ctx.element.is_none()
+            && ctx
+                .window
+                .as_ref()
+                .is_some_and(|w| has_word(&w.app, TERMINALS)))
+}
+
 pub fn input_risk(event: &InputEvent, ctx: &Context) -> Risk {
     use InputEvent::*;
     let langs = Langs::of(ctx.element.as_ref().map_or("", |e| e.locale.as_str()));
@@ -470,16 +482,7 @@ pub fn input_risk(event: &InputEvent, ctx: &Context) -> Risk {
     {
         return Risk::Manual;
     }
-    let terminal = ctx
-        .element
-        .as_ref()
-        .is_some_and(|e| e.role.eq_ignore_ascii_case("terminal"))
-        || (ctx.element.is_none()
-            && ctx
-                .window
-                .as_ref()
-                .is_some_and(|w| has_word(&w.app, TERMINALS)));
-    if terminal
+    if in_terminal(ctx)
         && matches!(
             event,
             Text(_) | Chord(_) | Hold(_) | Element(ElementOp::Replace(_))

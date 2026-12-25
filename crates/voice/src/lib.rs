@@ -106,6 +106,8 @@ pub enum SpeechError {
     MissingKey,
     Network,
     Timeout,
+    /// The recognizer worked and there were no words in the sound.
+    NoWords,
     Decoder,
 }
 
@@ -120,6 +122,7 @@ impl std::fmt::Display for SpeechError {
             }
             Self::Network => "Deepgram connection failed. Check your network.",
             Self::Timeout => "Deepgram timed out. Try again.",
+            Self::NoWords => "I didn't hear any words.",
             Self::Decoder => "Speech recognition failed. Check Settings → Voice.",
         })
     }
@@ -152,9 +155,13 @@ enum Mode<'a> {
     Paced(Instant),
 }
 
+/// `Packet::quiet` of the packet that says the talk key went down, before any speech.
+const PRESS: usize = usize::MAX;
+
 struct Packet {
     speech_end: Instant,
     frame: Frame,
+    /// Frames since speech; `PAUSE` ends the utterance, or a hold in which nothing was said.
     quiet: usize,
     /// Audio was lost, or this is the cancellation marker for an overlong hold.
     gap: bool,
@@ -221,16 +228,14 @@ fn produce(
                             through: Instant::now(),
                         });
                     }
-                    if talking {
-                        send(Packet {
-                            speech_end,
-                            frame: [0.; FRAME_SIZE],
-                            quiet: PAUSE,
-                            gap: true,
-                            talk_timed_out: true,
-                            voiced: false,
-                        })?;
-                    }
+                    send(Packet {
+                        speech_end,
+                        frame: [0.; FRAME_SIZE],
+                        quiet: PAUSE,
+                        gap: true,
+                        talk_timed_out: true,
+                        voiced: false,
+                    })?;
                     talking = false;
                 }
                 continue;
@@ -249,7 +254,15 @@ fn produce(
                         history.clear();
                         gap = false;
                         discard_hold = false;
-                    } else if talking {
+                        send(Packet {
+                            speech_end,
+                            frame: [0.; FRAME_SIZE],
+                            quiet: PRESS,
+                            gap: false,
+                            talk_timed_out: false,
+                            voiced: false,
+                        })?;
+                    } else if !discard_hold {
                         talking = false;
                         // Release ends the utterance now instead of after the pause.
                         send(Packet {
@@ -404,7 +417,7 @@ fn deliver(
     overflowed: &std::cell::Cell<bool>,
     mut item: Option<Packet>,
 ) -> Result<()> {
-    let marker = item.as_ref().is_none_or(|p| p.quiet == PAUSE);
+    let marker = item.as_ref().is_none_or(|p| p.quiet >= PAUSE);
     if let Some(packet) = &mut item {
         packet.gap |= overflowed.replace(false);
     }
@@ -564,7 +577,29 @@ impl Recognizer {
         let requires_hold = self.engine.requires_hold();
         let mut packets = rx.into_iter();
 
-        while let Some(Some(first)) = packets.next() {
+        while let Some(Some(mut first)) = packets.next() {
+            // Local engines have nothing to open early, and a hold without speech has no text.
+            if first.quiet == PAUSE || (first.quiet == PRESS && !requires_hold) {
+                continue;
+            }
+            let mut error = None;
+            // An engine that fails spoils this utterance only: it ends as lost audio and listening goes on.
+            let mut stream = lost(self.engine.begin(), &mut error);
+            if first.quiet == PRESS {
+                // Connected while the user draws breath; no audio leaves before local speech detection.
+                let opened = Instant::now();
+                first = match packets.next() {
+                    Some(Some(p)) if p.quiet == PAUSE => continue,
+                    Some(Some(p)) => p,
+                    _ => return Ok(()),
+                };
+                // The server may hang up on a silent connection.
+                if opened.elapsed() > Duration::from_secs(5) {
+                    drop(stream);
+                    error = None;
+                    stream = lost(self.engine.begin(), &mut error);
+                }
+            }
             // A cold model has no safe estimate for a non-interruptible partial.
             let mut cost = if paced && !requires_hold {
                 self.decode_cost.unwrap_or(FRAME_TIME * PAUSE as u32)
@@ -574,11 +609,8 @@ impl Recognizer {
             let mut peak = Duration::ZERO;
             let mut speech_end = first.speech_end;
             let mut incomplete = first.gap;
-            let mut error = None;
             let mut timed_out = false;
             let mut voiced = FRAME_TIME * u32::from(first.voiced);
-            // An engine that fails spoils this utterance only: it ends as lost audio and listening goes on.
-            let mut stream = lost(self.engine.begin(), &mut error);
             feed(&mut stream, &first.frame, &mut error);
             let mut count = 1usize;
             loop {

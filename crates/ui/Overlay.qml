@@ -1,20 +1,19 @@
 pragma ComponentBehavior: Bound
 import QtQuick
-import Highdive
 
-// The agent's annotations. A window of its own (not a child of the bar, which is hidden when idle), as big as what is drawn and no bigger, above every
-// window and blind to the pointer (an empty input region), so clicks go through to the app below.
-// The shapes use global logical pixels and match gnome-extension/overlay.js.
+// The agent's drawings, in a window as big as what is drawn and no bigger, above every window and blind to the
+// pointer (an empty input region), so clicks go through to the app below. They draw themselves as a hand
+// would. The shapes use global logical pixels and match gnome-extension/overlay.js.
 Window {
     id: overlay
     title: "Highdive overlay"
     flags: Qt.FramelessWindowHint | Qt.X11BypassWindowManagerHint
          | Qt.WindowStaysOnTopHint | Qt.WindowDoesNotAcceptFocus | Qt.WindowTransparentForInput
     color: "transparent"
+    property bool reduced: false
     // Drawn shapes: {kind, x, y, w, h | tx, ty | text}. Empty hides the window.
     property var shapes: []
-    readonly property color stroke: "#ff4d45"
-    readonly property real reach: 10
+    readonly property color stroke: "#ff7a3d"
     readonly property real head: 18
     visible: shapes.length > 0
     // What the shapes cover, set with them: the window is no bigger (a transparent window is black without a compositor).
@@ -23,35 +22,46 @@ Window {
     y: area.y
     width: area.width
     height: area.height
+    property real grow: 1
+    NumberAnimation { id: drawing; target: overlay; property: "grow"; from: 0; to: 1; duration: 480; easing.type: Easing.InOutSine }
 
-    Status {
-        Component.onCompleted: subscribe(false)
-        onAnnotate: function(json, seconds) {
-            overlay.show(json, seconds)
+    // What one shape covers, the same as gnome-extension/overlay.js reports.
+    function box(s) {
+        if (s.kind === "circle") {
+            const rx = Math.ceil(23 + s.w * 0.035), ry = Math.ceil(21 + s.h * 0.035)
+            return Qt.rect(s.x - rx, s.y - ry, s.w + 2 * rx, s.h + 2 * ry)
         }
-        onDisconnected: Qt.quit()
+        if (s.kind === "highlight") return Qt.rect(s.x - 5, s.y - 2, s.w + 10, s.h + 4)
+        if (s.kind === "arrow") {
+            const pad = head + Math.ceil(0.12 * Math.hypot(s.x - s.tx, s.y - s.ty))
+            return Qt.rect(Math.min(s.x, s.tx) - pad, Math.min(s.y, s.ty) - pad, Math.abs(s.x - s.tx) + 2 * pad, Math.abs(s.y - s.ty) + 2 * pad)
+        }
+        ruler.text = s.text
+        return Qt.rect(s.x, s.y, Math.ceil(ruler.advanceWidth) + 20, 42)
     }
 
-    // The union of the shapes' boxes, the same ones gnome-extension/overlay.js reports.
-    function cover(list) {
-        var x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9
-        for (var i = 0; i < list.length; i++) {
-            var s = list[i], b
-            if (s.kind === "circle") b = [s.x - reach, s.y - reach, s.w + 2 * reach, s.h + 2 * reach]
-            else if (s.kind === "highlight") b = [s.x, s.y, s.w, s.h]
-            else if (s.kind === "arrow") b = [Math.min(s.x, s.tx) - head, Math.min(s.y, s.ty) - head,
-                                              Math.abs(s.x - s.tx) + 2 * head, Math.abs(s.y - s.ty) + 2 * head]
-            else { ruler.text = s.text; b = [s.x, s.y, Math.ceil(ruler.advanceWidth) + 20, 42] }
-            x0 = Math.min(x0, b[0]); y0 = Math.min(y0, b[1])
-            x1 = Math.max(x1, b[0] + b[2]); y1 = Math.max(y1, b[1] + b[3])
+    // The curve of a circle or an arrow as a hand would draw it, u from 0 to 1.
+    function at(s, u) {
+        if (s.kind === "circle") {
+            const g = -2.35 + u * 6.95, k = (((s.x * 7 + s.y * 13) % 97) + 97) % 97 / 97
+            const w = 1 + 0.055 * (u - 0.45) + 0.018 * Math.sin(g * 2 + k * 9) + 0.012 * Math.sin(g * 3 + k * 4)
+            return Qt.point(s.x + s.w / 2 + Math.cos(g + 0.08) * (s.w / 2 + 14) * w, s.y + s.h / 2 + Math.sin(g) * (s.h / 2 + 12) * w)
         }
-        return list.length > 0 ? Qt.rect(x0, y0, x1 - x0, y1 - y0) : Qt.rect(0, 0, 0, 0)
+        const bx = (s.x + s.tx) / 2 + (s.ty - s.y) * 0.24, by = (s.y + s.ty) / 2 - (s.tx - s.x) * 0.24, v = 1 - u
+        return Qt.point(v * v * s.x + 2 * v * u * bx + u * u * s.tx, v * v * s.y + 2 * v * u * by + u * u * s.ty)
     }
 
     function show(json, seconds) {
-        var list = JSON.parse(json)
-        area = cover(list)
+        const list = JSON.parse(json)
+        const boxes = list.map(box)
+        if (boxes.length > 0) {
+            const x0 = Math.min(...boxes.map(b => b.x)), y0 = Math.min(...boxes.map(b => b.y))
+            area = Qt.rect(x0, y0, Math.max(...boxes.map(b => b.x + b.width)) - x0, Math.max(...boxes.map(b => b.y + b.height)) - y0)
+        } else area = Qt.rect(0, 0, 0, 0)
         shapes = list
+        drawing.stop()
+        grow = 1
+        if (list.length > 0 && !reduced) drawing.start()
         if (list.length > 0 && seconds > 0) {
             clear.interval = seconds * 1000
             clear.restart()
@@ -66,84 +76,86 @@ Window {
 
     Timer {
         id: clear
-        onTriggered: overlay.shapes = []
+        onTriggered: overlay.show("[]", 0)
     }
 
-    Item {
-        id: holder
-        // Children sit at global coordinates; the window moves to where they are.
-        x: -overlay.x
-        y: -overlay.y
+    Repeater {
+        model: overlay.shapes
+        delegate: Item {
+            id: item
+            required property var modelData
+            readonly property rect place: overlay.box(modelData)
+            readonly property bool line: modelData.kind === "circle" || modelData.kind === "arrow"
+            x: place.x - overlay.area.x
+            y: place.y - overlay.area.y
+            width: place.width
+            height: place.height
 
-        Repeater {
-            model: overlay.shapes
-            delegate: Item {
-                id: item
-                required property var modelData
-                readonly property bool circle: modelData.kind === "circle"
-                readonly property bool arrow: modelData.kind === "arrow"
-                x: circle ? modelData.x - overlay.reach
-                   : arrow ? Math.min(modelData.x, modelData.tx) - overlay.head
-                   : modelData.x
-                y: circle ? modelData.y - overlay.reach
-                   : arrow ? Math.min(modelData.y, modelData.ty) - overlay.head
-                   : modelData.y
-                width: circle ? modelData.w + 2 * overlay.reach
-                     : arrow ? Math.abs(modelData.x - modelData.tx) + 2 * overlay.head
-                     : modelData.kind === "text" ? label.implicitWidth + 20
-                     : modelData.w
-                height: circle ? modelData.h + 2 * overlay.reach
-                      : arrow ? Math.abs(modelData.y - modelData.ty) + 2 * overlay.head
-                      : modelData.kind === "text" ? 42
-                      : modelData.h
+            Rectangle {
+                visible: item.modelData.kind === "highlight"
+                width: parent.width * overlay.grow
+                height: parent.height
+                color: Qt.rgba(overlay.stroke.r, overlay.stroke.g, overlay.stroke.b, 0.34)
+            }
 
-                Rectangle {
-                    anchors.fill: parent
-                    visible: item.modelData.kind === "highlight"
-                    color: "#59ffd63b"
+            Rectangle {
+                visible: item.modelData.kind === "text"
+                anchors.fill: parent
+                radius: 14
+                opacity: overlay.grow
+                color: "#f008080b"
+                Text {
+                    x: 10
+                    anchors.verticalCenter: parent.verticalCenter
+                    font.pixelSize: 22
+                    font.bold: true
+                    color: "white"
+                    textFormat: Text.PlainText
+                    text: item.modelData.text ?? ""
                 }
+            }
 
-                Rectangle {
-                    anchors.fill: parent
-                    visible: item.modelData.kind === "text"
-                    color: "#eb161c26"
-                    Text {
-                        id: label
-                        x: 10
-                        anchors.verticalCenter: parent.verticalCenter
-                        font.pixelSize: 22
-                        font.bold: true
-                        color: "white"
-                        textFormat: Text.PlainText
-                        text: item.modelData.kind === "text" ? item.modelData.text : ""
-                    }
+            Canvas {
+                id: canvas
+                anchors.fill: parent
+                visible: item.line
+                Connections {
+                    target: overlay
+                    enabled: item.line
+                    function onGrowChanged() { canvas.requestPaint() }
                 }
-
-                Canvas {
-                    anchors.fill: parent
-                    visible: item.circle || item.arrow
-                    onPaint: {
-                        var c = getContext("2d")
-                        c.clearRect(0, 0, width, height)
-                        c.strokeStyle = overlay.stroke
-                        c.lineWidth = 4
-                        c.lineCap = "round"
-                        var s = item.modelData
+                onPaint: {
+                    const c = getContext("2d"), s = item.modelData, steps = Math.max(1, Math.round(64 * overlay.grow))
+                    const point = i => { const p = overlay.at(s, i / 64); return [p.x - item.place.x, p.y - item.place.y] }
+                    c.clearRect(0, 0, width, height)
+                    c.lineCap = "round"
+                    c.lineJoin = "round"
+                    // A soft glow first: it keeps the line readable on any background.
+                    c.beginPath()
+                    c.moveTo(...point(0))
+                    for (let i = 1; i <= steps; i++) c.lineTo(...point(i))
+                    c.lineWidth = 12
+                    c.strokeStyle = Qt.rgba(overlay.stroke.r, overlay.stroke.g, overlay.stroke.b, 0.2)
+                    c.stroke()
+                    c.strokeStyle = overlay.stroke
+                    // Pressure: light at the start, full in the middle, lifted at the end.
+                    for (let i = 1; i <= steps; i++) {
+                        const u = i / 64
+                        c.lineWidth = 4 * (0.5 + 0.5 * Math.min(1, u * 4) * (u > 0.72 ? 1.4 - u * 0.55 : 1))
                         c.beginPath()
-                        if (item.circle) {
-                            c.ellipse(overlay.reach - 6, overlay.reach - 6, s.w + 12, s.h + 12)
-                        } else if (item.arrow) {
-                            var x0 = s.x - item.x, y0 = s.y - item.y, x1 = s.tx - item.x, y1 = s.ty - item.y
-                            var a = Math.atan2(y1 - y0, x1 - x0)
-                            c.moveTo(x0, y0)
-                            c.lineTo(x1, y1)
-                            for (var side = -1; side <= 1; side += 2) {
-                                c.moveTo(x1, y1)
-                                c.lineTo(x1 - overlay.head * Math.cos(a + side * 0.5), y1 - overlay.head * Math.sin(a + side * 0.5))
-                            }
-                        }
+                        c.moveTo(...point(i - 1))
+                        c.lineTo(...point(i))
                         c.stroke()
                     }
+                    if (s.kind !== "arrow" || overlay.grow < 1) return
+                    const tip = point(64), before = point(57.6), a = Math.atan2(tip[1] - before[1], tip[0] - before[0])
+                    c.lineWidth = 4
+                    c.beginPath()
+                    for (const side of [-1, 1]) {
+                        c.moveTo(...tip)
+                        c.lineTo(tip[0] - overlay.head * Math.cos(a + side * 0.5), tip[1] - overlay.head * Math.sin(a + side * 0.5))
+                    }
+                    c.stroke()
                 }
             }
         }

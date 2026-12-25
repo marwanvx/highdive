@@ -7,7 +7,6 @@ const { test } = require("node:test")
 
 const source = name => readFileSync(join(__dirname, "..", name + ".qml"), "utf8")
 const settings = source("SettingsPage")
-const provider = source("ProviderSettings")
 const tr = text => ({ toString: () => text, arg: value => text.replace("%1", value) })
 
 function evaluate(source, declaration, context) {
@@ -83,12 +82,6 @@ test("Settings detecting an environment key is not confirmation for the daemon",
     })
     assert.equal(ready, false)
     assert.match(next, /background process/i)
-    const tone = evaluate(provider, "readonly property string authChipTone:", {
-        usesKey: true,
-        controller: { keyStateKind: "missing", environmentKeyInBar: true, keyringKeySaved: false },
-        cfg: { engine: "openai" },
-    })
-    assert.notEqual(tone, "success")
 })
 
 test("changing the Codex executable invalidates the cached list", () => {
@@ -174,26 +167,27 @@ test("speech key results never settle an agent request or refresh its model list
     assert.equal(page.activeKeyRequest, "key-1")
 })
 
-test("automatic language says where it comes from and why English was used instead", () => {
+test("the language page says why English is used instead and what a language lacks", () => {
     const voice = source("VoiceSettings")
     const qs = text => Object.assign(new String(text), { arg: value => qs(text.replace(/%\d/, value)) })
     const languages = [{ code: "ko", name: "Korean" }, { code: "en", name: "English" }]
     const notes = (info, language, languageRow) => {
         const context = { cfg: { voice_language: language, voice_model: "tiny" }, qsTr: qs, languageInfo: { languages, ...info },
-            languageRow, usedSize: undefined, sizeNames: { tiny: "Tiny" } }
+            languageRow, moonshine: true }
         context.languageName = code => languages.find(l => l.code === code)?.name ?? code
         return evaluate(voice, "function languageNotes()", context).map(String)
     }
-    assert.deepEqual(notes({ language: "en", unserved: "ko" }, ""), ["Automatic: your system language (Korean) has no local speech model, so English is used."])
-    assert.deepEqual(notes({ language: "en", unserved: null }, ""), ["Automatic: English, from your system language."])
+    assert.deepEqual(notes({ language: "en", unserved: "ko" }, ""), ["There is no local speech model for your system language (Korean), so English is used."])
+    // Used as it is, the page already shows it beside "Language".
+    assert.deepEqual(notes({ language: "en", unserved: null }, ""), [])
     // A chosen language needs no explanation of where it came from.
     assert.deepEqual(notes({ language: "en", unserved: null }, "en"), [])
     // What a language lacks is said plainly.
     const korean = { name: "Korean", sizes: [], reflexes: false, voice: { published: false }, ocr: { installed: false, pinned: false } }
     const text = notes({ language: "ko" }, "ko", korean).join("\n")
-    assert.match(text, /Moonshine has no model for Korean\. Use Whisper/)
-    assert.match(text, /No local voice exists for Korean/)
-    assert.match(text, /English only for this language/)
+    assert.match(text, /Moonshine does not know Korean\. Use Whisper/)
+    assert.match(text, /There is no voice for Korean yet/)
+    assert.match(text, /say stop, cancel, yes and no in English/)
 })
 
 test("a secret field is accepted by Enter only, never by losing focus", () => {

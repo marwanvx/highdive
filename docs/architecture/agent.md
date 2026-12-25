@@ -27,17 +27,21 @@ The [batch handler](../../crates/agent/src/stream.rs) parses calls, runs them th
 
 [A group](../../crates/agent/src/run/group.rs) of `do` steps gets focus checks, a short settle and a "did the view move" check between steps, and one new view at the end. Each effect is still authorized separately. Once the view has moved (a scroll, or a large change around the target), later steps that aim at a position are skipped.
 
-Steps aim at a control by its accessible name, by its number or by a point. A view comes with the names that are new in it. A name may belong to a control that an earlier step opens: the step waits up to 2 s for it. A name that fits several controls is refused with their full forms, except that typing prefers the text box. Names hold no position, so they survive a moved view.
+Steps aim at a control by its accessible name, by its number or by a point. A view comes with the names that are new in it; the first request carries the names in its picture. A named step waits up to 2 s for a control named in full, or as the view showed it cut short. It is taken at once, except in the 500 ms after an input, which may still be opening a dialog: then the control just aimed at waits ("Delete" twice means the dialog's), and so does part of a name, which counts on whole words (scripts without letter case match anywhere). A number no control was shown under is read as a name. A name that fits several controls is refused with their full forms, except that typing prefers the text box. Names hold no position, so they survive a moved view.
 
 After a click, a key or typing, the result adds what the application announced over accessibility ([heard.rs](../../crates/desktop/src/elements/atspi/heard.rs)): which control has the keyboard now, or which field received the text. An application that announces nothing adds nothing.
 
-A failed call, a terminal reply or a window change skips the rest of the reply. The model must see a new window before it sends input there. The exception is a following `do` made only of keyboard (no element), `wait` and `note` steps, which holds no position from the old view. A failed screenshot is not retried. A Codex thread is not sent a view identical to its last one.
+A failed call, a terminal reply or a window change skips the rest of the reply. The model must see a new window before it sends input there. Two calls may follow a window an earlier `do` changed: another `do` made only of keyboard (no element), `wait` and `note` steps, which holds no position from the old view, and `done`.
+
+A `done` in the same reply as its steps ends the task with no further view or model turn. It does not count if a step failed, was refused or skipped, a launch never took focus, or a correction or Stop arrived; the model then gets the results and a view. Codex has already sent the `do` result, view included, when `done` arrives. A failed screenshot is not retried. A Codex thread is not sent a view identical to its last one.
 
 ### What success means
 
 A call fails only when its input was not sent or was refused (policy, approval, Stop, focus, unknown element, adapter or launch error), or when a selection, number or chosen value reads back wrong. A text that reads back differently is a plain fact on a successful result. A plain text reply ends the request as `done` does.
 
 A batch that acted or looked ends with a fresh view. Keyed engines keep only the newest picture and shorten older results, which is why the `note` step exists.
+
+A view larger than the chosen model sees is shrunk before it is sent, because the provider would shrink it and the model would answer in the smaller picture's pixels. The limits are Anthropic's and older OpenAI models' documented ones (`picture_limit` in [keyed.rs](../../crates/agent/src/engine/keyed.rs)); Gemini, compatible endpoints, Codex and unlisted models get the window's own size. Points, regions and element numbers all refer to the sent picture, while `zoom` and OCR read the full capture.
 
 ### Which window gets the input
 
@@ -47,11 +51,11 @@ Looking never fails because of focus: the view shows whatever has it, and that w
 
 Apps come from desktop entries. Files, folders and addresses open without a shell. Highdive picks one launcher before sending and never tries a second, so nothing opens twice: `gtk-launch` for a D-Bus-activatable app with a safe id that is first in the XDG directories, otherwise `gio launch`, and `xdg-open` for files, folders and addresses.
 
-A launch receipt only means the system accepted it. If the window takes no focus within 3 s, the result names what has focus, offers candidate windows, and nothing queued after it runs. The same open request is not sent again for 5 s.
+A launch receipt only means the system accepted it. If the window takes no focus within 3 s (10 s while the app has no window yet), the result names what has focus, offers candidate windows, and nothing queued after it runs. The same open request is not sent again for 5 s.
 
 ### Waiting and settling
 
-After input, frames are watched for up to 500 ms, ending early once the window has been still for 100 ms (a blinking caret does not count) or a new frame is late, since Wayland sends none for a still screen. Seeing no change is not an error. A launched window gets up to 3 s to draw anything, then a short time to hold still. A `wait` step lasts 1.5 s by default and at most 3 s.
+After input, frames are watched for up to 500 ms, ending early once the window has been still for 100 ms (a blinking caret does not count) or a new frame is late (a still Wayland screen sends none unless it is [asked to repaint](desktop.md#pipewire-frames)). Seeing no change is not an error. A launched window gets up to 3 s to draw anything, then a short time to hold still. A `wait` step lasts until the window has changed and then held still for 500 ms (a blinking caret does not count), for 1.5 s by default and at most 10 s; something that keeps moving ends it at that limit.
 
 ### Limits
 
@@ -59,7 +63,7 @@ There is no small action budget, because long tasks are legitimate. [Progress](.
 
 ### The conversation
 
-A keyed engine keeps one conversation across requests. A request that comes more than 15 minutes after the last activity starts a new one, unless the task before it stopped halfway, so "continue" still works. When the bar's text box opens, a running session connects to the provider ahead of the request; that connection carries no key and no content.
+A keyed engine keeps one conversation across requests. A request that comes more than 15 minutes after the last activity starts a new one, unless the task before it stopped halfway, so "continue" still works. When the bar's text box opens or the talk key goes down, a running session connects to the provider ahead of the request; that connection carries no key and no content.
 
 ### Corrections
 
@@ -77,7 +81,7 @@ A plain left click on an element id, and typing into one, use the element's acce
 
 A click calls the element's click-like action, or takes focus on an editable field. Text is inserted at the caret, replacing any selection, only once the field is proven focused. Where that is impossible (no editable-text interface, private text, newlines or tabs, no proof), the element is clicked and the text typed, without that proof. Typed text is not read back.
 
-`type` with `replace` sets the whole content, or selects all and types. Private text is never read back, and an unconfirmed selection types nothing. `set` moves a slider or spin box to a number, or picks a combo box item by name, and reads the value back. Toolkits differ: GTK 4 and Qt offer no combo choice, and Chrome has no editable-text interface ([set.rs](../../crates/desktop/tests/set.rs)). A click on a list item, tab or tree item with no click action selects it.
+`type` with `replace` sets the whole content, or selects all and types; with no element named it is refused in a terminal, where ctrl+a selects nothing. Private text is never read back, and an unconfirmed selection types nothing. `set` moves a slider or spin box to a number, or picks a combo box item by name, and reads the value back. Toolkits differ: GTK 4 and Qt offer no combo choice, and Chrome has no editable-text interface ([set.rs](../../crates/desktop/tests/set.rs)). A click on a list item, tab or tree item with no click action selects it.
 
 Everything else uses the pointer: coordinates, right, middle and double clicks, held keys, drag, scroll (accessibility has no scroll by notch) and elements with no usable action. Only accessibility-operated elements get a ring on screen. Known cover gaps: a GTK 4 popover from a sibling, and popups or dialogs in a separate window.
 

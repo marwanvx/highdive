@@ -69,6 +69,29 @@ pub fn bgr_to_jpeg(width: u32, height: u32, bgr: &[u8]) -> io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
+/// Packed BGR pixels shrunk to `to`: `sharp` keeps small text, otherwise single pixels are picked. Here for the same reason.
+pub fn shrink(
+    width: u32,
+    height: u32,
+    bgr: &[u8],
+    to: (u32, u32),
+    sharp: bool,
+) -> io::Result<Vec<u8>> {
+    use fast_image_resize as fr;
+    let from = fr::images::ImageRef::new(width, height, bgr, fr::PixelType::U8x3)
+        .map_err(io::Error::other)?;
+    let mut small = fr::images::Image::new(to.0, to.1, fr::PixelType::U8x3);
+    let how = fr::ResizeOptions::new().resize_alg(if sharp {
+        fr::ResizeAlg::Convolution(fr::FilterType::CatmullRom)
+    } else {
+        fr::ResizeAlg::Nearest
+    });
+    fr::Resizer::new()
+        .resize(&from, &mut small, &how)
+        .map_err(io::Error::other)?;
+    Ok(small.into_vec())
+}
+
 /// How many pixels of two packed BGR buffers differ by more than `noise` in any channel, outside the
 /// ignored `[left, top, right, bottom]` boxes; counting stops at `limit`. Here for the same reason.
 pub fn differing(

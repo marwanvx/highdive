@@ -100,6 +100,10 @@ fn receive(
     let value: serde_json::Value = serde_json::from_str(&text).map_err(|_| FAILED)?;
     match value["type"].as_str() {
         Some("Connected") => return Ok(None),
+        // Noise passed the local gate, but Deepgram found no words in it.
+        Some("Warning") if value["code"] == "FORCE_END_TURN_NO_ACTIVE_TURN" => {
+            return Err(SpeechError::NoWords.into());
+        }
         Some("TurnInfo") if value["turn_index"] == 0 => (),
         _ => return Err("Deepgram did not complete the turn".into()),
     }
@@ -109,7 +113,10 @@ fn receive(
             *partial = transcript.to_owned();
             Ok(None)
         }
-        Some("EndOfTurn") if value["trigger"] == "manual" && !transcript.is_empty() => {
+        Some("EndOfTurn") if value["trigger"] == "manual" => {
+            if transcript.is_empty() {
+                return Err(SpeechError::NoWords.into());
+            }
             Ok(Some(transcript.to_owned()))
         }
         _ => Err("unexpected Deepgram turn boundary".into()),
@@ -137,6 +144,8 @@ impl<'a, S: AsyncRead + AsyncWrite + Unpin> Turn<'a, S> {
                     .send(Message::Binary(bytes.into()))
                     .await
                     .map_err(|_| FAILED)?;
+                // Lets the runtime look at the network: without it no live words arrive until release.
+                tokio::task::yield_now().await;
                 while let Some(message) = self.socket.next().now_or_never() {
                     if receive(message, &mut self.partial)?.is_some() {
                         return Err("Deepgram ended before release".into());
@@ -248,6 +257,45 @@ mod tests {
             assert!(!err.to_string().contains("private"));
         }
         assert!(receive(None, &mut String::new()).is_err());
+        for silent in [
+            r#"{"type":"Warning","code":"FORCE_END_TURN_NO_ACTIVE_TURN"}"#,
+            r#"{"type":"TurnInfo","event":"EndOfTurn","turn_index":0,"trigger":"manual","transcript":""}"#,
+        ] {
+            let err = receive(Some(Ok(event(silent))), &mut String::new()).unwrap_err();
+            assert_eq!(err.downcast_ref(), Some(&SpeechError::NoWords));
+        }
+    }
+
+    #[test]
+    fn live_words_arrive_over_a_real_socket_before_release() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let (sent, ready) = std::sync::mpsc::channel();
+        let server = std::thread::spawn(move || {
+            let rt = Builder::new_current_thread().enable_all().build().unwrap();
+            rt.block_on(async {
+                let stream = listener.accept().unwrap().0;
+                stream.set_nonblocking(true).unwrap();
+                let stream = tokio::net::TcpStream::from_std(stream).unwrap();
+                let mut socket = WebSocketStream::from_raw_socket(stream, Role::Server, None).await;
+                socket.next().await.unwrap().unwrap();
+                socket.send(event(r#"{"type":"TurnInfo","turn_index":0,"event":"Update","transcript":"open"}"#)).await.unwrap();
+                sent.send(()).unwrap();
+                while let Some(Ok(_)) = socket.next().await {}
+            });
+        });
+        let rt = Builder::new_current_thread().enable_all().build().unwrap();
+        let socket = rt.block_on(async {
+            let stream = tokio::net::TcpStream::connect(address).await.unwrap();
+            WebSocketStream::from_raw_socket(stream, Role::Client, None).await
+        });
+        let mut turn = Turn::new(&rt, socket);
+        turn.feed(&[0.; CHUNK / 2]).unwrap();
+        ready.recv().unwrap();
+        turn.feed(&[0.; CHUNK / 2]).unwrap();
+        assert_eq!(turn.update().unwrap(), "open");
+        drop(turn);
+        server.join().unwrap();
     }
 
     #[test]

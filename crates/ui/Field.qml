@@ -10,13 +10,16 @@ Rectangle {
     property bool secret: false
     property bool invalid: false
     signal accepted
+    // Return only: what is typed in a search must not be applied by leaving the field.
+    signal entered
 
     implicitWidth: 300
     implicitHeight: 40
-    radius: 8
-    color: "#0b1119"
-    border.width: input.activeFocus ? 2 : 1
-    border.color: invalid ? "#ff8a8a" : input.activeFocus ? "#7ebfff" : "#33445b"
+    radius: 12
+    color: input.activeFocus ? "#08090c" : "#262a33"
+    border.width: input.activeFocus || invalid ? 2 : 0
+    border.color: invalid ? "#ff8f8a" : "#8cc4ff"
+    Behavior on color { ColorAnimation { duration: 120 } }
 
     MouseArea {
         anchors.fill: parent
@@ -29,7 +32,7 @@ Rectangle {
         x: 13
         anchors.verticalCenter: parent.verticalCenter
         text: field.prefix
-        color: "#8291a6"
+        color: "#8f96a4"
         font.pixelSize: 14
         textFormat: Text.PlainText
     }
@@ -50,7 +53,7 @@ Rectangle {
             anchors.verticalCenter: parent.verticalCenter
             width: parent.width
             text: field.placeholder
-            color: "#6d7d92"
+            color: "#7d8593"
             font: input.font
             elide: Text.ElideRight
             textFormat: Text.PlainText
@@ -61,14 +64,18 @@ Rectangle {
             anchors.fill: parent
             clip: true
             verticalAlignment: TextInput.AlignVCenter
-            font.pixelSize: 15
+            font.pixelSize: 14
             color: "#f2f6fc"
-            selectionColor: "#7ebfff"
+            selectionColor: "#8cc4ff"
             selectedTextColor: "#0b1119"
             echoMode: field.secret ? TextInput.Password : TextInput.Normal
             activeFocusOnTab: field.enabled
             Accessible.role: Accessible.EditableText
             Accessible.name: field.label
+            Keys.onPressed: function(event) {
+                if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) field.entered()
+                event.accepted = false
+            }
             // Leaving a field applies it, except a secret: half a key must not replace the saved one.
             onAccepted: if (field.secret) field.accepted()
             onEditingFinished: if (!field.secret) field.accepted()

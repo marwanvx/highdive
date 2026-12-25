@@ -17,9 +17,10 @@ Rectangle {
     height: implicitHeight
     radius: 13
     opacity: enabled ? 1 : 0.42
-    color: checked ? "#63e6be" : "#223044"
-    border.width: activeFocus ? 2 : 1
-    border.color: activeFocus ? "#ffffff" : checked ? "#63e6be" : "#3a4a60"
+    color: checked ? "#f2f4f8" : hovered ? "#333844" : "#262a33"
+    border.width: activeFocus && Window.window !== null && Window.window.byKeys === true ? 2 : 0
+    border.color: "#8cc4ff"
+    Behavior on color { ColorAnimation { duration: 140 } }
 
     activeFocusOnTab: enabled
     Accessible.role: Accessible.CheckBox
@@ -32,14 +33,16 @@ Rectangle {
     Keys.onSpacePressed: if (enabled) sw.toggled()
 
     Rectangle {
-        width: 20
+        // It stretches under the finger, like something you push.
+        width: press.pressed ? 24 : 20
         height: 20
         radius: 10
         anchors.verticalCenter: parent.verticalCenter
         x: sw.checked ? sw.width - width - 3 : 3
-        color: sw.checked ? "#081512" : sw.hovered ? "#eef4fc" : "#cfdbe9"
+        color: sw.checked ? "#0a0b0f" : "#a4abb8"
 
-        Behavior on x { NumberAnimation { duration: 120; easing.type: Easing.OutQuad } }
+        Behavior on x { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
+        Behavior on width { NumberAnimation { duration: 110 } }
         Behavior on color { ColorAnimation { duration: 120 } }
     }
 

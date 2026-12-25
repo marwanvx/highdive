@@ -1,8 +1,11 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 
-// The bar: a round pill that grows downward into a sheet with the same radius for replies, recent turns and
-// approvals. It only draws; Bar.qml owns the state and puts the pill in a window as big as the pill is.
+// The bar's body: black glass, one line of words, and light that says what Highdive is doing. A drop with
+// Stop leaves it while something runs, and it grows downward for a question. It only draws; Bar.qml owns the
+// state. Its window never moves or changes size: a moved window shows its
+// old picture in the new place for a frame or two. Only `room`, the part that takes clicks and is hidden from the
+// agent, follows the body, once per change: each change makes the agent take its picture of the screen again.
 Item {
     id: pill
     property string phase: "Idle"
@@ -10,17 +13,16 @@ Item {
     property bool reduced: false
     property bool contrast: false
     property var labels: ({})
-    // The current step, one short line.
+    // The current step, one short line, and what kind of work it is: act open read click type scroll.
+    property string step
+    property string doing: "act"
     property list<string> milestones: []
     property int current: 0
     property bool queued: false
-    property bool fullPlan: false
-    onPlannedChanged: if (!planned) fullPlan = false
-    readonly property bool planned: current > 0 && current <= milestones.length && approval === ""
-    property string step
+    // What is being heard.
     property string transcript
-    property string reply
-    property list<string> history: []
+    // Something small to say in the bar itself.
+    property string note
     // What the agent wants to do, in words; empty when nothing waits for the user.
     property string approval
     // Buttons answer only a moment after the prompt appeared, so a click meant for the app below is not an answer.
@@ -29,15 +31,10 @@ Item {
     property bool voice: false
     property bool voiceReady: false
     property bool voiceFailed: false
-    signal microphone
-    property bool open: false
-    property var samples: []
+    // How loud the voice is, 0 to 1.
     property real level: 0
-    property real maxWidth: 400
-    property color textColor: "#f5f8ff"
-    property color surfaceColor: "#161c26"
-    property int subtitleSize: 17
-    readonly property bool hovered: hover.hovered
+    property real maxWidth: 800
+    signal microphone
     signal stop
     signal type
     signal settings
@@ -45,458 +42,416 @@ Item {
     signal allow
     signal deny
 
-    readonly property color accent: contrast ? "#ffe34d" : "#46d4c4"
-    readonly property color tone: phase === "Paused" ? "#ffc247"
-        : phase === "Error" ? "#ff7a70"
-        : phase === "Done" ? "#6bdc8f" : accent
-    readonly property color ink: contrast ? "#000000" : "#0b1116"
-    readonly property color faint: Qt.rgba(textColor.r, textColor.g, textColor.b, 0.72)
-    readonly property real margin: 7 * unit
-    readonly property real headHeight: Math.round(50 * unit)
-    readonly property real sheetWidth: Math.min(maxWidth, Math.round(388 * unit))
-    readonly property bool busy: phase === "Listening" || phase === "Thinking" || phase === "Acting"
-        || phase === "Speaking" || phase === "Paused" || phase === "Waiting"
-    readonly property bool floating: open && (phase === "Acting" || phase === "Thinking")
-    readonly property real separation: floating ? 6 * unit : 0
+    readonly property bool busy: ["Listening", "Thinking", "Acting", "Speaking", "Paused", "Waiting"].includes(phase)
+    readonly property bool voiced: phase === "Listening" || phase === "Speaking"
+    readonly property bool working: phase === "Thinking" || phase === "Acting"
+    readonly property bool planned: current > 0 && current <= milestones.length
+    property color tone: contrast ? "#ffe34d"
+        : phase === "Waiting" || phase === "Paused" || phase === "Partial" ? "#ffb04f"
+        : phase === "Error" ? "#ff5a5f" : phase === "Done" ? "#74f7c0" : "#78c0ff"
+    Behavior on tone { enabled: !pill.reduced; ColorAnimation { duration: 260 } }
 
-    // The width the header needs: mark, words, buttons.
-    readonly property real headWidth: 2 * margin + orb.width + 10 * unit + words.implicitWidth
-        + 10 * unit + trailing.implicitWidth
-    readonly property real wanted: Math.min(maxWidth, Math.max(Math.round(320 * unit), headWidth,
-                                            open || typing ? sheetWidth : 0))
-    width: wanted
-    height: headHeight + separation + (open ? Math.round(body.implicitHeight + 22 * unit) : 0)
+    // The space around the body for its light, and where the drop goes. In pixels of a 100 % desktop:
+    // everything inside is scaled by `unit`.
+    readonly property real side: 14
+    readonly property real brim: 6
+    readonly property real foot: 18
+    readonly property real drop: 57
 
-    Behavior on width {
-        enabled: !pill.reduced
-        NumberAnimation { duration: 320; easing.type: Easing.OutCubic }
+    readonly property var tools: phase === "Listening" || phase === "Speaking" || phase === "Paused"
+            ? (voice ? ["mic"] : [])
+        : busy ? (voice ? ["mic"] : []).concat(queued ? [] : ["keyboard"])
+        : ["mic", "keyboard", "settings"]
+    // Quiet until you come near.
+    readonly property bool near: hover.hovered || typing
+    readonly property bool tooled: near && phase !== "Waiting" && phase !== "Speaking" && tools.length > 0
+    readonly property real most: Math.min(560, maxWidth / unit - 2 * side - drop)
+    function wide(tooled) {
+        return Math.min(most, phase === "Waiting" ? 420
+            : phase === "Speaking" ? 52
+            : phase === "Listening" ? Math.max(170, spoken.implicitWidth + 82) + (tooled ? tools.length * 34 : 0)
+            : Math.max(busy ? 150 : 140, label.wanted + 82
+                + (marks.visible ? marks.implicitWidth + 10 : 0)
+                + (phase === "Paused" ? carry.implicitWidth + 4 : 0)
+                + (tooled ? tools.length * 34 : 0)))
     }
-    Behavior on height {
-        enabled: !pill.reduced
-        NumberAnimation { duration: 320; easing.type: Easing.OutCubic }
+    readonly property real natural: wide(tooled)
+    // While a task runs the body only grows: words that come and go must not keep it moving.
+    property real floor: 0
+    onNaturalChanged: if (working) floor = Math.max(floor, natural)
+    onWorkingChanged: floor = working ? natural : 0
+    readonly property real wantW: Math.max(natural, Math.min(most, floor))
+    readonly property real wantH: phase === "Waiting" ? 60 + ask.implicitHeight + 18 : 52
+
+    readonly property real needW: wantW + (busy ? drop : 0) + 2 * side
+    readonly property real needH: brim + wantH + foot
+    property real roomW: 168
+    property real roomH: 76
+    function fit() {
+        roomW = Math.max(roomW, needW)
+        roomH = Math.max(roomH, needH)
+        shrink.restart()
     }
+    onNeedWChanged: fit()
+    onNeedHChanged: fit()
+    Component.onCompleted: fit()
+    Timer { id: shrink; interval: pill.reduced ? 1 : 480; onTriggered: { pill.roomW = pill.needW; pill.roomH = pill.needH } }
+    // The widest and tallest it can be. Even, so that the middle is on a pixel.
+    width: 2 * Math.ceil((most + drop + 2 * side) * unit / 2)
+    height: Math.ceil(300 * unit)
+    readonly property rect room: Qt.rect(Math.floor((width - roomW * unit) / 2), 0, Math.ceil(roomW * unit) + 1, Math.ceil(roomH * unit))
 
-    HoverHandler { id: hover }
+    // Springs, so an interrupted change carries its speed into the next one.
+    property real clock: 0
+    property real w: 140
+    property real h: 52
+    property real d: 0
+    property var v: ({ w: 0, h: 0, d: 0 })
+    property real lift: 0
+    property real beam: 0
+    property real flash: 0
+    property vector3d loud: Qt.vector3d(0, 0, 0)
+    // Still and settled, it stops drawing: that costs nothing.
+    property real rest: 0
+    readonly property bool lively: working || voiced || phase === "Waiting"
+    readonly property bool awake: lively || rest < 2.2
+    onPhaseChanged: { rest = 0; if (phase === "Done" && !reduced) flash = 1 }
+    onWantWChanged: rest = 0
+    onWantHChanged: rest = 0
+    // A computer that cannot keep up gets the same bar without its light.
+    property real pace: 0.016
+    property bool slow: GraphicsInfo.api === GraphicsInfo.Software
+    readonly property bool plain: contrast || slow
 
-    Rectangle {
-        id: surface
-        width: parent.width
-        height: pill.floating ? pill.headHeight : parent.height
-        // A pill while it is one line, the same radius family once it is a sheet.
-        radius: Math.min(height / 2, 25 * pill.unit)
-        color: pill.surfaceColor
-        border.color: pill.contrast ? "#ffffff" : pill.busy || pill.hovered || pill.typing ? "#76b4ed" : "#557aa3"
-        border.width: pill.contrast ? Math.max(2, Math.round(2 * pill.unit)) : Math.max(1, Math.round(1.6 * pill.unit))
-
-        // No blur is on offer to a Qt client, so the glass is a flat colour with a faint sheen and a light edge.
-        Rectangle {
-            anchors.fill: parent
-            anchors.margins: 1
-            radius: parent.radius - 1
-            visible: !pill.contrast
-            gradient: Gradient {
-                GradientStop { position: 0; color: Qt.rgba(0.51, 0.66, 1, 0.30) }
-                GradientStop { position: 0.60; color: Qt.rgba(0.51, 0.48, 1, pill.open && !pill.floating ? 0 : 0.09) }
+    // Work can take minutes: once settled, 30 frames a second are enough for its light. A timer, because a
+    // running animation makes Qt draw every frame of the screen.
+    property bool calm: false
+    FrameAnimation {
+        running: pill.awake && pill.visible && !pill.calm
+        onTriggered: {
+            if (currentFrame > 5) {
+                pill.pace += (Math.min(0.2, frameTime) - pill.pace) * 0.04
+                if (pill.pace > 0.045) pill.slow = true
             }
+            pill.advance(Math.min(0.033, frameTime))
         }
+    }
+    Timer {
+        interval: 33
+        repeat: true
+        running: pill.awake && pill.visible && pill.calm
+        onTriggered: pill.advance(0.033)
+    }
+
+    function advance(dt) {
+        calm = (working || phase === "Waiting") && Math.abs(w - wantW) + Math.abs(h - wantH) + Math.abs(d - 1) < 0.3
+        pill.rest = pill.lively ? 0 : pill.rest + dt
+        if (pill.reduced) {
+            pill.w = pill.wantW; pill.h = pill.wantH; pill.d = pill.busy ? 1 : 0
+            pill.lift = pill.voiced ? 1 : 0; pill.beam = 0; pill.flash = 0
+            pill.loud = Qt.vector3d(pill.level, pill.level * 0.6, 0)
+            return
+        }
+        pill.clock += dt
+        const spring = (now, to, key, k, c) => {
+            pill.v[key] += ((to - now) * k - pill.v[key] * c) * dt
+            return now + pill.v[key] * dt
+        }
+        pill.w = spring(pill.w, pill.wantW, "w", 210, 21)
+        pill.h = spring(pill.h, pill.wantH, "h", 230, 23)
+        pill.d = spring(pill.d, pill.busy ? 1 : 0, "d", 150, 17)
+        const ease = (now, to, rate) => now + (to - now) * (1 - Math.exp(-rate * dt))
+        pill.lift = ease(pill.lift, pill.voiced ? 1 : 0, 7)
+        pill.beam = ease(pill.beam, pill.working ? 1 : pill.phase === "Waiting" ? 0.75 : 0, 6)
+        pill.flash = ease(pill.flash, 0, 2.4)
+        // The spoken voice has no known level here, so it moves gently while it speaks.
+        const t = pill.clock, to = pill.phase === "Speaking"
+            ? 0.3 + 0.5 * Math.abs(Math.sin(t * 6)) * (0.65 + 0.35 * Math.sin(t * 2.6)) : pill.voiced ? pill.level : 0
+        // Sounds hit at once and fall away slower, the high ones quickest.
+        const hear = (now, to, fall) => ease(now, to, to > now ? 38 : fall)
+        pill.loud = Qt.vector3d(hear(pill.loud.x, to, 6), hear(pill.loud.y, to * 0.7, 9), hear(pill.loud.z, to * to * 0.8, 15))
     }
 
     Item {
-        id: head
-        width: parent.width
-        height: pill.headHeight
+        id: canvas
+        width: pill.width / pill.unit
+        height: pill.height / pill.unit
+        scale: pill.unit
+        transformOrigin: Item.TopLeft
+        readonly property real apart: Math.max(0, Math.min(1.1, pill.d))
+        readonly property real bx: Math.round((width - pill.w - Math.min(1, apart) * pill.drop) / 2 * 4) / 4
+        readonly property real dropX: bx + pill.w - 25 + apart * pill.drop
+        readonly property real dropY: pill.brim + 26
 
-        Orb {
-            id: orb
-            anchors.left: parent.left
-            anchors.leftMargin: 11 * pill.unit
-            anchors.verticalCenter: parent.verticalCenter
-            phase: pill.phase
-            tone: pill.tone
-            ink: pill.ink
-            level: pill.level
-            unit: pill.unit
-            reduced: pill.reduced
+        ShaderEffect {
+            id: skin
+            visible: !pill.plain
+            x: Math.round((canvas.width - pill.roomW) / 2)
+            width: pill.roomW
+            height: pill.roomH
+            property real clock: pill.clock
+            property real voice: pill.lift
+            property real low: pill.loud.x
+            property real mid: pill.loud.y
+            property real high: pill.loud.z
+            property real runner: pill.beam
+            property real flash: pill.flash
+            property real press: 0
+            property real apart: canvas.apart
+            property size area: Qt.size(width, height)
+            property vector4d body: Qt.vector4d(canvas.bx - x, pill.brim, pill.w, pill.h)
+            property vector4d drop: Qt.vector4d(canvas.dropX - x, canvas.dropY, 23, 0)
+            property color tone: pill.tone
+            property color under: "#000000"
+            fragmentShader: "shaders/skin.frag.qsb"
         }
 
-        // Words and the voice: the pill grows to fit them.
-        MouseArea {
-            anchors.left: parent.left
-            anchors.right: trailing.left
-            height: parent.height
-            cursorShape: Qt.PointingHandCursor
-            enabled: !pill.busy
-            onClicked: pill.type()
+        Rectangle {
+            visible: pill.plain
+            x: canvas.bx; y: pill.brim; width: pill.w; height: pill.h
+            radius: 26
+            color: pill.contrast ? "#000000" : "#08090c"
+            border.color: pill.contrast ? "#ffffff" : pill.phase === "Idle" ? "#3a4150" : pill.tone
+            border.width: pill.contrast ? 2 : 1
+        }
+        Rectangle {
+            visible: pill.plain && canvas.apart > 0.3
+            x: canvas.dropX - 23; y: canvas.dropY - 23; width: 46; height: 46; radius: 23
+            color: pill.contrast ? "#000000" : "#08090c"
+            border.color: pill.contrast ? "#ffffff" : "#3a4150"
+            border.width: pill.contrast ? 2 : 1
         }
 
-        Row {
-            id: words
-            anchors.left: orb.right
-            anchors.leftMargin: 10 * pill.unit
-            anchors.verticalCenter: parent.verticalCenter
-            spacing: 10 * pill.unit
+        // The drop: Stop is always there while something runs.
+        Rectangle {
+            x: canvas.dropX - 6; y: canvas.dropY - 6; width: 12; height: 12; radius: 3
+            color: halt.containsMouse ? "#ff6a6a" : "#f2f4f8"
+            opacity: Math.max(0, (pill.d - 0.55) / 0.45)
+            scale: halt.pressed ? 0.8 : 1
+            Accessible.role: Accessible.Button
+            Accessible.name: pill.labels.stop
+            Accessible.ignored: !pill.busy
+            Accessible.onPressAction: pill.stop()
+            Behavior on scale { enabled: !pill.reduced; SpringAnimation { spring: 6; damping: 0.3 } }
+            MouseArea {
+                id: halt
+                anchors.centerIn: parent
+                width: 46; height: 46
+                hoverEnabled: true
+                enabled: pill.busy
+                cursorShape: Qt.PointingHandCursor
+                onClicked: pill.stop()
+            }
+        }
 
-            Text {
+        Item {
+            id: inside
+            x: canvas.bx; y: pill.brim; width: pill.w; height: pill.h
+            clip: true
+            // Where its right end is going: what stands there is uncovered by the growing body, never squeezed.
+            readonly property real span: Math.max(width, pill.wantW)
+            HoverHandler { id: hover }
+
+            // The words of the idle bar open the text box.
+            MouseArea {
+                width: parent.width
+                height: 52
+                enabled: !pill.busy
+                cursorShape: Qt.PointingHandCursor
+                onClicked: pill.type()
+            }
+
+            Mind {
+                x: 4; y: 4; width: 44; height: 44
+                driven: true
+                clock: pill.clock
+                busy: pill.lively
+                reduced: pill.reduced
+                low: pill.loud.x
+                mid: pill.loud.y
+                high: pill.loud.z
+                light: pill.tone
+                shape: pill.voiced ? "listen"
+                    : pill.phase === "Thinking" ? "think"
+                    : pill.phase === "Acting" ? pill.doing
+                    : pill.phase === "Waiting" || pill.phase === "Paused" || pill.phase === "Question" ? "ask"
+                    : pill.phase === "Done" || pill.phase === "Partial" ? "done"
+                    : pill.phase === "Error" ? "wrong"
+                    : pill.voice && pill.voiceReady ? "listen" : "idle"
+            }
+
+            // What you say, word by word.
+            Row {
+                id: spoken
+                readonly property bool rtl: /[\u0590-\u08ff]/.test(pill.transcript)
+                readonly property real rightEdge: inside.span - 24 - (pill.tooled ? pill.tools.length * 34 : 0)
+                // Long speech shows its newest words.
+                readonly property var words: pill.transcript === "" ? [] : pill.transcript.split(/\s+/).slice(-60)
+                LayoutMirroring.enabled: rtl
+                x: rtl ? 56 : Math.min(56, rightEdge - implicitWidth)
+                height: 52
+                spacing: 4.5
+                opacity: pill.phase === "Listening" ? 1 : 0
+                visible: opacity > 0
+                Accessible.role: Accessible.StaticText
+                Accessible.name: pill.transcript || (pill.labels.listening ?? "")
+                Behavior on opacity { enabled: !pill.reduced; NumberAnimation { duration: 160 } }
+                Repeater {
+                    // A fixed number of places, so a new word never redraws the ones before it.
+                    model: 60
+                    delegate: Text {
+                        required property int index
+                        readonly property bool said: index < spoken.words.length
+                        property real rise: said ? 0 : 10
+                        visible: said
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.verticalCenterOffset: rise
+                        text: spoken.words[index] ?? ""
+                        textFormat: Text.PlainText
+                        color: "#ffffff"
+                        opacity: said ? 1 : 0
+                        font { pixelSize: 15; weight: Font.Medium; letterSpacing: -0.1 }
+                        Behavior on rise { enabled: !pill.reduced; SpringAnimation { spring: 4; damping: 0.36 } }
+                        Behavior on opacity { enabled: !pill.reduced; NumberAnimation { duration: 220 } }
+                    }
+                }
+                Text {
+                    visible: spoken.words.length === 0
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: pill.labels.listening ?? ""
+                    color: "#aab2c0"
+                    font { pixelSize: 15; weight: Font.Medium }
+                }
+            }
+
+            Line {
                 id: label
-                anchors.verticalCenter: parent.verticalCenter
-                width: Math.min(implicitWidth, Math.max(0, pill.width - trailing.width - orb.width - 2 * pill.margin - 24 * pill.unit))
-                text: pill.phase === "Listening" ? pill.labels.listening
+                x: 56; y: 26 - height / 2
+                width: Math.max(0, inside.span - 56 - (pill.tooled ? pill.tools.length * 34 + 14
+                    : pill.phase === "Paused" ? carry.width + 18
+                    : marks.visible ? marks.implicitWidth + 26 : 16))
+                text: pill.phase === "Waiting" ? pill.labels.allowTitle
                     : pill.phase === "Thinking" ? pill.labels.thinking
-                    : pill.phase === "Acting" ? (pill.step || pill.labels.working)
-                    : pill.phase === "Speaking" ? pill.labels.speaking
+                    : pill.phase === "Acting" ? (pill.note !== "" ? pill.note : pill.planned ? pill.milestones[pill.current - 1] : pill.step || pill.labels.working)
+                        + (pill.queued ? "  ·  " + pill.labels.queued : "")
                     : pill.phase === "Paused" ? pill.labels.paused
                     : pill.phase === "Error" ? pill.labels.error
                     : pill.phase === "Partial" ? pill.labels.partialResult
                     : pill.phase === "Done" ? pill.labels.done
                     : pill.phase === "Question" ? pill.labels.answer
-                    : pill.phase === "Waiting" ? pill.labels.waiting
+                    : pill.note !== "" ? pill.note
                     : pill.voice ? (pill.voiceReady ? pill.labels.micOn : pill.labels.micStarting)
                     : pill.voiceFailed ? pill.labels.micError
-                    : pill.labels.ask
-                textFormat: Text.PlainText
-                elide: Text.ElideRight
-                color: pill.phase === "Idle" ? pill.faint : pill.textColor
-                font.pixelSize: Math.round(14 * pill.unit)
-                font.weight: Font.Medium
-                Accessible.role: Accessible.StaticText
-                Accessible.name: text
-
-                SequentialAnimation on opacity {
-                    running: pill.phase === "Thinking" && !pill.reduced && pill.visible
-                    loops: Animation.Infinite
-                    NumberAnimation { from: 1; to: 0.5; duration: 650; easing.type: Easing.InOutSine }
-                    NumberAnimation { from: 0.5; to: 1; duration: 650; easing.type: Easing.InOutSine }
-                    onStopped: label.opacity = 1
-                }
-                // One short shake when something went wrong, then still.
-                transform: Translate { id: nudge }
-                SequentialAnimation {
-                    id: shake
-                    NumberAnimation { target: nudge; property: "x"; to: -4 * pill.unit; duration: 60 }
-                    NumberAnimation { target: nudge; property: "x"; to: 4 * pill.unit; duration: 90 }
-                    NumberAnimation { target: nudge; property: "x"; to: 0; duration: 60 }
-                }
+                    : "Highdive"
+                color: pill.contrast || pill.phase !== "Idle" || pill.note !== "" ? "#ffffff" : "#b6bdca"
+                shimmer: pill.phase === "Thinking" && !pill.reduced
+                reduced: pill.reduced
+                clock: pill.clock
+                opacity: pill.voiced ? 0 : 1
+                Behavior on opacity { enabled: !pill.reduced; NumberAnimation { duration: 160 } }
             }
 
-            Waveform {
-                anchors.verticalCenter: parent.verticalCenter
-                visible: pill.phase === "Listening" || pill.phase === "Speaking"
-                samples: pill.samples
-                color: pill.tone
-                unit: pill.unit
-                reduced: pill.reduced
+            // How far along it is: short marks of light, not a list.
+            Row {
+                id: marks
+                x: inside.span - 20 - width
+                y: 24.5
+                spacing: 4
+                visible: pill.phase === "Acting" && pill.planned && !pill.tooled
+                Accessible.role: Accessible.StaticText
+                Accessible.name: pill.current + " / " + pill.milestones.length
+                Repeater {
+                    model: pill.milestones.length
+                    delegate: Rectangle {
+                        required property int index
+                        readonly property bool now: index + 1 === pill.current
+                        width: now ? 14 : 5; height: 3; radius: 1.5
+                        color: index < pill.current ? "#ffffff" : "#4a5263"
+                        opacity: now ? 0.65 + 0.35 * Math.sin(pill.clock * 5) : 1
+                        Behavior on color { enabled: !pill.reduced; ColorAnimation { duration: 250 } }
+                    }
+                }
             }
 
             BarButton {
-                anchors.verticalCenter: parent.verticalCenter
+                id: carry
+                x: inside.span - 9 - width
+                y: 9
                 visible: pill.phase === "Paused"
                 label: pill.labels.carryOn
                 strong: true
-                tone: pill.tone
-                ink: pill.ink
-                textColor: pill.textColor
-                unit: pill.unit
                 reduced: pill.reduced
                 onClicked: pill.carryOn()
             }
-        }
 
-        Row {
-            id: trailing
-            anchors.right: parent.right
-            anchors.rightMargin: pill.margin
-            anchors.verticalCenter: parent.verticalCenter
-            spacing: 6 * pill.unit
-
-            BarButton {
-                visible: !pill.busy
-                glyph: "settings"
-                label: ""
-                Accessible.name: pill.labels.settings
-                textColor: pill.textColor
-                unit: pill.unit
-                reduced: pill.reduced
-                onClicked: pill.settings()
-            }
-
-            BarButton {
-                visible: !pill.busy || (pill.phase === "Acting" || pill.phase === "Thinking"
-                    || pill.phase === "Waiting") && !pill.queued
-                glyph: pill.typing ? "close" : "keyboard"
-                Accessible.name: pill.labels.type
-                textColor: pill.textColor
-                unit: pill.unit
-                reduced: pill.reduced
-                onClicked: pill.type()
-            }
-
-            BarButton {
-                visible: !pill.busy || pill.voice
-                glyph: "mic"
-                strong: pill.voice
-                tone: pill.accent
-                ink: pill.ink
-                textColor: pill.textColor
-                unit: pill.unit
-                reduced: pill.reduced
-                Accessible.name: pill.voice ? pill.labels.endMic : pill.labels.startMic
-                onClicked: pill.microphone()
-            }
-
-            BarButton {
-                visible: pill.busy
-                glyph: "stop"
-                label: ""
-                Accessible.name: pill.labels.stop
-                strong: true
-                tone: pill.textColor
-                ink: pill.surfaceColor
-                textColor: pill.textColor
-                unit: pill.unit
-                reduced: pill.reduced
-                onClicked: pill.stop()
-            }
-        }
-    }
-
-    onPhaseChanged: if (phase === "Error" && !reduced) shake.restart()
-
-    Item {
-        id: sheet
-        y: pill.headHeight + pill.separation
-        width: parent.width
-        height: Math.max(0, parent.height - y)
-        opacity: pill.open ? 1 : 0
-        visible: opacity > 0.01
-        Behavior on opacity {
-            enabled: !pill.reduced
-            NumberAnimation { duration: 200; easing.type: Easing.OutQuad }
-        }
-
-        Rectangle {
-            visible: pill.floating
-            anchors.fill: parent
-            radius: 17 * pill.unit
-            color: pill.surfaceColor
-            border.color: pill.contrast ? pill.textColor : "#45516a"
-        }
-
-        Rectangle {
-            visible: !pill.floating
-            x: pill.margin * 2
-            width: parent.width - 4 * pill.margin
-            height: 1
-            color: Qt.rgba(pill.textColor.r, pill.textColor.g, pill.textColor.b, 0.14)
-        }
-
-        Column {
-            id: body
-            x: pill.margin * 2
-            y: 12 * pill.unit
-            width: parent.width - 4 * pill.margin
-            spacing: 8 * pill.unit
-
-            Repeater {
-                model: !pill.busy && pill.approval === "" ? pill.history : []
-                delegate: Text {
-                    required property string modelData
-                    width: body.width
-                    text: modelData
-                    color: pill.faint
-                    font.pixelSize: Math.round(13 * pill.unit)
-                    textFormat: Text.PlainText
-                    elide: Text.ElideRight
-                    maximumLineCount: 1
-                }
-            }
-
-            Text {
-                visible: pill.approval === "" && text.length > 0
-                width: body.width
-                text: pill.transcript
-                textFormat: Text.PlainText
-                color: pill.textColor
-                opacity: 0.8
-                font.pixelSize: Math.round(pill.subtitleSize * pill.unit)
-                elide: Text.ElideLeft
-                maximumLineCount: 1
-            }
-
-            Text {
-                visible: pill.approval === "" && text.length > 0
-                width: body.width
-                text: pill.reply
-                textFormat: Text.PlainText
-                color: pill.textColor
-                font.pixelSize: Math.round(pill.subtitleSize * pill.unit)
-                wrapMode: Text.Wrap
-                maximumLineCount: 4
-                elide: Text.ElideRight
-            }
-
-            Column {
-                visible: pill.planned
-                width: body.width
-                spacing: 7 * pill.unit
-
-                Row {
-                    width: parent.width
-                    spacing: 4 * pill.unit
-                    Repeater {
-                        model: pill.planned ? pill.milestones.length : 0
-                        delegate: Rectangle {
-                            required property int index
-                            width: (body.width + 4 * pill.unit) / Math.max(1, pill.milestones.length) - 4 * pill.unit
-                            height: 3 * pill.unit
-                            radius: height / 2
-                            color: index < pill.current ? pill.tone : pill.faint
-                            opacity: index < pill.current ? 1 : 0.28
-                        }
-                    }
-                }
-                Item {
-                    width: parent.width
-                    height: Math.max(26 * pill.unit, planLabel.implicitHeight)
-                    Accessible.role: Accessible.Button
-                    Accessible.name: pill.labels.planDetails
-                    Accessible.onPressAction: pill.fullPlan = !pill.fullPlan
-                    Text {
-                        id: planLabel
-                        anchors.left: parent.left
-                        anchors.verticalCenter: parent.verticalCenter
-                        width: parent.width - 26 * pill.unit
-                        text: pill.planned ? pill.current + " / " + pill.milestones.length + "   ·   " + pill.milestones[pill.current - 1] : ""
-                        color: pill.tone
-                        font.pixelSize: Math.round(14 * pill.unit)
-                        font.weight: Font.DemiBold
-                        textFormat: Text.PlainText
-                        wrapMode: Text.Wrap
-                        maximumLineCount: 2
-                        elide: Text.ElideRight
-                    }
-                    Glyph {
-                        anchors.right: parent.right
-                        anchors.verticalCenter: parent.verticalCenter
-                        kind: "expand"
-                        color: pill.tone
-                        size: 18 * pill.unit
-                        rotation: pill.fullPlan ? 180 : 0
-                        Behavior on rotation {
-                            enabled: !pill.reduced
-                            NumberAnimation { duration: 160; easing.type: Easing.OutQuad }
-                        }
-                    }
-                    MouseArea {
-                        anchors.fill: parent
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: pill.fullPlan = !pill.fullPlan
-                    }
-                }
+            Row {
+                x: Math.max(pill.wide(true), pill.wantW) - 9 - width
+                y: 9
+                spacing: 0
+                opacity: pill.tooled ? 1 : 0
+                visible: opacity > 0 && pill.phase !== "Paused"
+                Behavior on opacity { enabled: !pill.reduced; NumberAnimation { duration: 180 } }
                 Repeater {
-                    model: pill.planned && pill.fullPlan ? pill.milestones : []
-                    delegate: Text {
-                        required property int index
+                    model: pill.tools
+                    delegate: BarButton {
                         required property string modelData
-                        width: body.width
-                        text: (index + 1) + "   " + modelData
-                        textFormat: Text.PlainText
-                        color: index + 1 === pill.current ? pill.tone : pill.textColor
-                        font.pixelSize: Math.round(14 * pill.unit)
-                        wrapMode: Text.Wrap
-                        maximumLineCount: 2
-                        elide: Text.ElideRight
+                        glyph: modelData === "keyboard" && pill.typing ? "close" : modelData
+                        strong: modelData === "mic" && pill.voice
+                        quiet: true
+                        reduced: pill.reduced
+                        Accessible.name: modelData === "settings" ? pill.labels.settings
+                            : modelData === "keyboard" ? pill.labels.type
+                            : pill.voice ? pill.labels.endMic : pill.labels.startMic
+                        onClicked: modelData === "settings" ? pill.settings() : modelData === "mic" ? pill.microphone() : pill.type()
                     }
                 }
             }
 
-            Text {
-                visible: pill.queued && pill.approval === ""
-                text: pill.labels.queued
-                color: pill.faint
-                font.pixelSize: Math.round(13 * pill.unit)
-                textFormat: Text.PlainText
-            }
-
-            // The question: what is about to happen, the exact words, the way out first.
+            // The question, inside the same body grown taller: what is about to happen, the way out first.
             Column {
                 id: ask
-                visible: pill.approval !== ""
-                width: body.width
-                spacing: 8 * pill.unit
-
+                x: 20; y: 56
+                width: 380
+                spacing: 14
+                opacity: pill.phase === "Waiting" ? Math.max(0, Math.min(1, (pill.h - 90) / 40)) : 0
+                visible: pill.phase === "Waiting"
+                // Whatever is on screen is untrusted: plain text, never markup.
                 Text {
-                    width: ask.width
-                    text: pill.labels.allowTitle
+                    width: parent.width
+                    text: pill.approval
                     textFormat: Text.PlainText
-                    color: pill.textColor
-                    font.pixelSize: Math.round(16 * pill.unit)
-                    font.weight: Font.DemiBold
+                    wrapMode: Text.Wrap
+                    maximumLineCount: 5
+                    elide: Text.ElideRight
+                    color: pill.contrast ? "#ffffff" : "#d5dae3"
+                    lineHeight: 1.2
+                    font.pixelSize: 15
                 }
-
-                Rectangle {
-                    width: ask.width
-                    height: detail.implicitHeight + 18 * pill.unit
-                    radius: 12 * pill.unit
-                    color: Qt.rgba(pill.textColor.r, pill.textColor.g, pill.textColor.b, 0.08)
-                    // Whatever is on screen is untrusted: plain text, never markup.
-                    Text {
-                        id: detail
-                        x: 10 * pill.unit
-                        y: 9 * pill.unit
-                        width: parent.width - 20 * pill.unit
-                        text: pill.approval
-                        textFormat: Text.PlainText
-                        wrapMode: Text.Wrap
-                        maximumLineCount: 5
-                        elide: Text.ElideRight
-                        color: pill.textColor
-                        font.pixelSize: Math.round(14 * pill.unit)
-                    }
-                }
-
                 Row {
-                    spacing: 8 * pill.unit
-                    readonly property real each: (ask.width - spacing) / 2
+                    spacing: 10
                     BarButton {
-                        width: parent.each
+                        width: 185; height: 38
                         label: pill.labels.deny
-                        ringed: true
+                        ringed: pill.contrast
                         ready: pill.armed
-                        textColor: pill.textColor
-                        unit: pill.unit
                         reduced: pill.reduced
                         onClicked: pill.deny()
                     }
                     BarButton {
-                        width: parent.each
+                        width: 185; height: 38
                         label: pill.labels.allow
                         strong: true
-                        tone: pill.accent
-                        ink: pill.ink
                         ready: pill.armed
-                        textColor: pill.textColor
-                        unit: pill.unit
                         reduced: pill.reduced
                         onClicked: pill.allow()
                     }
                 }
-
-                Row {
+                Text {
                     visible: pill.voice && pill.voiceReady
-                    spacing: 6 * pill.unit
-                    Glyph {
-                        anchors.verticalCenter: parent.verticalCenter
-                        kind: "mic"
-                        size: 14 * pill.unit
-                        color: pill.faint
-                    }
-                    Text {
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: pill.labels.hint
-                        textFormat: Text.PlainText
-                        color: pill.faint
-                        font.pixelSize: Math.round(13 * pill.unit)
-                    }
+                    text: pill.labels.hint
+                    textFormat: Text.PlainText
+                    color: "#aab2c0"
+                    font.pixelSize: 13
                 }
             }
         }

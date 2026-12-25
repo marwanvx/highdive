@@ -325,7 +325,8 @@ async fn start_keyed(
     engine.link = Some(link.clone());
     let spend = spend.map_err(|e| e.to_string())?;
     if let Some(shell) = shell {
-        let desktop = portal(&link, shell).await?;
+        let mut desktop = portal(&link, shell).await?;
+        desktop.limit = engine.limit;
         let health = desktop.health();
         engine.desktop_health = Some(health.clone());
         let agent = Agent::new(engine, link.tools(desktop)).with_spend(spend);
@@ -334,7 +335,9 @@ async fn start_keyed(
             health,
         ));
     }
-    let tools = link.tools(x11(&link)?);
+    let mut desktop = x11(&link)?;
+    desktop.limit = engine.limit;
+    let tools = link.tools(desktop);
     let agent = Agent::new(engine, tools).with_spend(spend);
     Ok(Live::KeyX11(Box::new(KeySession { agent, identity })))
 }

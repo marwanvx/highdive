@@ -3,7 +3,7 @@
 #![cfg(target_os = "linux")]
 use highdive_agent::{run::Tools, tools::parse, x11::X11Desktop};
 use highdive_core::action::{Action, Effect, InputEvent, Risk, Target};
-use highdive_desktop::{keymap::Keymap, x11::X11};
+use highdive_desktop::{coords::Limit, keymap::Keymap, x11::X11};
 use x11rb::{
     connection::Connection,
     protocol::{Event, xproto::*},
@@ -399,4 +399,91 @@ async fn a_point_is_refused_once_its_window_moved_or_another_covers_it() {
     let why = reaches().await.unwrap_err();
     assert!(why.contains("moved"), "{why}");
     c.destroy_window(target).unwrap().check().unwrap();
+}
+
+/// A model that sees at most two fifths of the screen's width gets a smaller picture, and its points
+/// still land where it saw them; a zoom reads the full capture.
+#[tokio::test]
+#[ignore = "injects input, run only inside a dedicated xvfb-run"]
+async fn points_of_a_shrunk_picture_land_where_the_model_saw_them() {
+    let _server = SERVER.lock().await;
+    assert_eq!(std::env::var("HIGHDIVE_TEST_XVFB").as_deref(), Ok("1"));
+    let (c, screen) = retry(|| x11rb::connect(None));
+    let root = &c.setup().roots[screen];
+    let (width, height) = (
+        u32::from(root.width_in_pixels),
+        u32::from(root.height_in_pixels),
+    );
+    // A window in the lower right part, where a scale mistake is far off.
+    let (left, top) = (width as i16 * 3 / 5, height as i16 * 3 / 5);
+    let win = c.generate_id().unwrap();
+    c.create_window(
+        0,
+        win,
+        root.root,
+        left,
+        top,
+        200,
+        120,
+        0,
+        WindowClass::INPUT_OUTPUT,
+        0,
+        &CreateWindowAux::new()
+            .background_pixel(0x123456u32)
+            .event_mask(EventMask::BUTTON_PRESS),
+    )
+    .unwrap()
+    .check()
+    .unwrap();
+    c.map_window(win).unwrap().check().unwrap();
+    c.set_input_focus(InputFocus::PARENT, win, 0u32)
+        .unwrap()
+        .check()
+        .unwrap();
+
+    let mut desktop = X11Desktop::new(retry(X11::connect));
+    let edge = width * 2 / 5;
+    let limit = Limit {
+        edge,
+        short: edge,
+        patch: 28,
+        patches: u32::MAX,
+    };
+    desktop.limit = Some(limit);
+    let mut tools = Tools::new(desktop, |_| std::future::ready(false));
+    tools.set_glide(std::time::Duration::ZERO);
+    let shot = tools.run("1", parse("screenshot", "{}").unwrap()).await;
+    let shot = shot.image.unwrap();
+    assert_eq!((shot.width, shot.height), limit.size(width, height));
+    let scale = f64::from(width) / f64::from(shot.width);
+    // The window's middle as the model sees it.
+    let x = (f64::from(left) + 100.) / scale;
+    let y = (f64::from(top) + 60.) / scale;
+    let at = (y as usize * shot.width as usize + x as usize) * 3;
+    assert_eq!(shot.bgr[at..at + 3], [0x56, 0x34, 0x12]);
+
+    let zoom = format!(r#"{{"region":{{"x":{},"y":{},"w":20,"h":10}}}}"#, x, y);
+    let zoom = tools.run("2", parse("zoom", &zoom).unwrap()).await;
+    let zoom = zoom.image.unwrap();
+    assert!(
+        f64::from(zoom.width) >= (20. * scale).floor(),
+        "a crop of the full capture, {}",
+        zoom.width
+    );
+    assert_eq!(zoom.bgr[..3], [0x56, 0x34, 0x12]);
+
+    let click = format!(r#"{{"at":{{"x":{x},"y":{y}}}}}"#);
+    let _ = tools.run("3", parse("click", &click).unwrap()).await;
+    c.get_input_focus().unwrap().reply().unwrap();
+    let pressed = std::iter::from_fn(|| c.poll_for_event().unwrap())
+        .find_map(|event| match event {
+            Event::ButtonPress(e) => Some((e.event_x, e.event_y)),
+            _ => None,
+        })
+        .expect("the click arrived");
+    assert!(
+        (99..=101).contains(&pressed.0) && (59..=61).contains(&pressed.1),
+        "{pressed:?}"
+    );
+    c.destroy_window(win).unwrap().check().unwrap();
 }

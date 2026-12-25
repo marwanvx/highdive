@@ -114,8 +114,13 @@ impl Supervisor {
     pub fn compose(&self, open: bool) {
         self.typed().composing = open.then(|| Instant::now() + COMPOSING);
         if open {
-            self.3.notify_one();
+            self.expect();
         }
+    }
+
+    /// A request is likely to follow: the text box opened or the talk key went down.
+    pub fn expect(&self) {
+        self.3.notify_one();
     }
 
     /// Stop only the running task (its client hung up); requests queued behind it still run.
@@ -142,7 +147,7 @@ impl Supervisor {
         }
     }
 
-    /// The user opened the text box: a request is likely to follow.
+    /// Ready when a request is likely to follow (see [`Supervisor::expect`]).
     pub async fn opened(&self) {
         self.3.notified().await;
     }

@@ -48,7 +48,7 @@ impl Default for SubtitleStyle {
         Self {
             color: "#f5f8ff".into(),
             background: "#161c26".into(),
-            size: 17,
+            size: 24,
         }
     }
 }

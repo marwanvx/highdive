@@ -29,6 +29,12 @@ mod ffi {
         #[cxx_name = "voiceRunning"]
         fn voice_running(self: &Status) -> bool;
 
+        /// The text-box shortcut, for as long as the bar runs, whether or not the microphone is on. Again: with the
+        /// shortcut the settings hold now.
+        #[qinvokable]
+        #[cxx_name = "typeKey"]
+        fn type_key(self: &Status);
+
         /// The text box: a typed request goes the way a spoken one does, on a thread of its own.
         #[qinvokable]
         fn submit(self: Pin<&mut Status>, text: QString, prompt: u64);
@@ -36,6 +42,12 @@ mod ffi {
         /// The text box opened or closed; a running task holds its actions while it is open.
         #[qinvokable]
         fn composing(self: &Status, open: bool);
+
+        /// Tell the X server which part of our window `title` is in use: only that takes clicks and is hidden from
+        /// the agent (`X11::own_windows`); a width of 0 leaves the whole window. What a resize uncovers is
+        /// transparent from then on, not black.
+        #[qinvokable]
+        fn settle(self: &Status, title: &QString, x: i32, y: i32, width: i32, height: i32);
 
         #[qsignal]
         fn listening(self: Pin<&mut Status>, active: bool);
@@ -61,9 +73,16 @@ mod ffi {
         #[qsignal]
         fn status(self: Pin<&mut Status>, text: QString, state: QString);
 
-        /// The subtitle look from config.toml: colour and background as `#rrggbb`, size in pixels.
+        /// The look of the replies from config.toml: colour and background as `#rrggbb`, size in pixels, and
+        /// where the user put them (`reply_place`).
         #[qsignal]
-        fn style(self: Pin<&mut Status>, color: QString, background: QString, size: u32);
+        fn style(
+            self: Pin<&mut Status>,
+            color: QString,
+            background: QString,
+            size: u32,
+            place: QString,
+        );
 
         /// The desktop's text scale, high contrast and animations.
         #[qsignal]
@@ -106,6 +125,27 @@ mod ffi {
 #[derive(Default)]
 pub struct StatusRust {
     voice: std::sync::Mutex<Option<std::process::Child>>,
+    keys: std::sync::Mutex<Option<std::process::Child>>,
+}
+
+/// A `highdive` that lives as long as the pipe to it: it ends with the bar, even if Qt crashes.
+fn helper(args: &[&str]) -> Option<std::process::Child> {
+    use std::process::{Command, Stdio};
+    let exe = std::env::current_exe().ok()?;
+    Command::new(exe.with_file_name("highdive"))
+        .args(args)
+        .stdin(Stdio::piped())
+        .spawn()
+        .ok()
+}
+
+fn end(child: Option<std::process::Child>) {
+    if let Some(mut child) = child {
+        drop(child.stdin.take());
+        std::thread::spawn(move || {
+            let _ = child.wait();
+        });
+    }
 }
 
 /// The work area the desktop publishes on the root window (`_NET_WORKAREA` of the current desktop): the
@@ -134,7 +174,98 @@ fn work_area() -> Option<(i32, i32, i32, i32)> {
     Some((a[0] as i32, a[1] as i32, a[2] as i32, a[3] as i32))
 }
 
+/// Our mapped or unmapped window with this title: another program may use the same one.
+fn own_window(
+    conn: &x11rb::rust_connection::RustConnection,
+    root: u32,
+    title: &str,
+) -> Option<u32> {
+    use x11rb::protocol::xproto::{AtomEnum, ConnectionExt};
+    let atom = |name: &[u8]| Some(conn.intern_atom(false, name).ok()?.reply().ok()?.atom);
+    let (name, pid, any) = (atom(b"_NET_WM_NAME")?, atom(b"_NET_WM_PID")?, AtomEnum::ANY);
+    // A window manager may have put it in a frame, so it is not always a child of the root.
+    let clients = conn
+        .get_property(
+            false,
+            root,
+            atom(b"_NET_CLIENT_LIST")?,
+            AtomEnum::WINDOW,
+            0,
+            4096,
+        )
+        .ok()?
+        .reply()
+        .ok()?;
+    let children = conn.query_tree(root).ok()?.reply().ok()?.children;
+    let asked: Vec<_> = clients
+        .value32()
+        .into_iter()
+        .flatten()
+        .chain(children)
+        .filter_map(|w| {
+            Some((
+                w,
+                conn.get_property(false, w, name, any, 0, 64).ok()?,
+                conn.get_property(false, w, pid, any, 0, 1).ok()?,
+            ))
+        })
+        .collect();
+    asked.into_iter().find_map(|(w, name, pid)| {
+        let ours = pid.reply().ok()?.value32()?.next()? == std::process::id();
+        (ours && name.reply().ok()?.value == title.as_bytes()).then_some(w)
+    })
+}
+
+/// See `Status::settle`.
+fn settle(title: &str, area: x11rb::protocol::xproto::Rectangle) -> Option<()> {
+    use x11rb::connection::Connection as _;
+    use x11rb::protocol::{
+        shape::{ConnectionExt as _, SK, SO},
+        xproto::{ChangeWindowAttributesAux, ClipOrdering, ConnectionExt as _},
+    };
+    let (conn, screen) = x11rb::connect(None).ok()?;
+    let window = own_window(&conn, conn.setup().roots[screen].root, title)?;
+    let clear = ChangeWindowAttributesAux::new().background_pixel(0);
+    conn.change_window_attributes(window, &clear).ok()?;
+    if area.width > 0 {
+        let name = format!("_NET_WM_CM_S{screen}");
+        let compositor = conn
+            .intern_atom(false, name.as_bytes())
+            .ok()?
+            .reply()
+            .ok()?;
+        let owner = conn
+            .get_selection_owner(compositor.atom)
+            .ok()?
+            .reply()
+            .ok()?;
+        // Without a compositor what is transparent shows black, so there the rest is cut off.
+        let kinds: &[SK] = if owner.owner == 0 {
+            &[SK::INPUT, SK::BOUNDING]
+        } else {
+            &[SK::INPUT]
+        };
+        for &kind in kinds {
+            conn.shape_rectangles(SO::SET, kind, ClipOrdering::UNSORTED, window, 0, 0, &[area])
+                .ok()?;
+        }
+    }
+    // Before the next frame is drawn, not some time after it.
+    conn.get_input_focus().ok()?.reply().ok()?;
+    Some(())
+}
+
 impl ffi::Status {
+    fn settle(&self, title: &ffi::QString, x: i32, y: i32, width: i32, height: i32) {
+        let area = x11rb::protocol::xproto::Rectangle {
+            x: x as i16,
+            y: y as i16,
+            width: width as u16,
+            height: height as u16,
+        };
+        settle(&title.to_string(), area);
+    }
+
     fn voice_running(&self) -> bool {
         let mut slot = self.voice.lock().unwrap();
         if slot
@@ -148,28 +279,21 @@ impl ffi::Status {
     }
 
     fn microphone(&self, enabled: bool) -> bool {
-        use std::process::{Command, Stdio};
         let mut slot = self.voice.lock().unwrap();
         if !enabled {
-            if let Some(mut child) = slot.take() {
-                drop(child.stdin.take());
-                std::thread::spawn(move || {
-                    let _ = child.wait();
-                });
-            }
+            end(slot.take());
             return false;
         }
         if slot.is_none() {
-            *slot = std::env::current_exe()
-                .and_then(|exe| {
-                    Command::new(exe.with_file_name("highdive"))
-                        .args(["listen", "--bar"])
-                        .stdin(Stdio::piped())
-                        .spawn()
-                })
-                .ok();
+            *slot = helper(&["listen", "--bar"]);
         }
         slot.is_some()
+    }
+
+    fn type_key(&self) {
+        let mut slot = self.keys.lock().unwrap();
+        end(slot.take());
+        *slot = helper(&["type-key"]);
     }
 
     fn answer(self: std::pin::Pin<&mut Self>, id: u64, yes: bool) {
@@ -230,11 +354,13 @@ impl ffi::Status {
             // The style is read again at request boundaries, so a change by the agent shows on its next reply.
             let show_style = |gui: &cxx_qt::CxxQtThread<ffi::Status>| {
                 if let Ok(s) = highdive_core::subtitle_style() {
+                    let place = highdive_core::reply_place().unwrap_or_default();
                     let _ = gui.queue(move |status| {
                         status.style(
                             s.color.as_str().into(),
                             s.background.as_str().into(),
                             s.size,
+                            place.as_str().into(),
                         )
                     });
                 }

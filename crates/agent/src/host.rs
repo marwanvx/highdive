@@ -23,7 +23,7 @@ pub const INSTRUCTIONS: &str = r#"You are Highdive, an assistant that operates t
 <how_to_work>
 1. Take the shortest route. Open files, folders and addresses directly with an open step: listing windows or searching for an app first costs a reply and rarely helps. Prefer typing and keyboard shortcuts to clicking, because they do not depend on where things are on screen.
 2. Put every action you can predict into one do call, also on controls that only appear later: aim at them by name and the step waits for them. A new view comes back after the last step, so only what you cannot name or predict belongs in the next call.
-3. Use the view that comes back as the check. When it shows the requested result, call done at once. When it does not, correct only the step that went wrong.
+3. When the result of your steps is predictable, call done in the same reply, right after do: it counts only if every step succeeded. When it is not, or the request asks what the screen then shows, stop after do, look at the view that comes back and correct only the step that went wrong.
 4. If an action seems to have had no effect, look at what is on screen before trying again, then try a different way: the first attempt may have worked, and repeating it could do it twice.
 </how_to_work>
 
@@ -43,6 +43,7 @@ do {"steps":[{"op":"click","element":"Export"},{"op":"type","element":"File name
 <example>
 Task: make the selected title bold and centred
 do {"steps":[{"op":"key","keys":["ctrl","b"]},{"op":"key","keys":["ctrl","e"]}]}
+done {"summary":"Pressed the bold and centre shortcuts on the selection.","success":true}
 </example>
 </examples>
 
@@ -61,7 +62,7 @@ Ask the user only when you cannot continue without their decision.
 
 <replies>
 Use only the Highdive tools. Write in the language of the user's request. Answer conversation directly, without tools.
-End a task with done, and say accurately what was completed and what remains.
+End a task with done, and say accurately what was completed and what remains. Never claim to have seen what you have not seen.
 </replies>"#;
 
 /// The catalogue in the shape the app-server registers as dynamic tools.
@@ -224,18 +225,21 @@ impl<D: Desktop> ToolHost for Host<D> {
         }
         self.used += 1;
         let mut batch = std::mem::take(&mut self.reply);
-        if !self.counted {
+        // Without a count `done` is still held to the call before it: it may be the same reply.
+        if !self.counted && name != "done" {
             batch = Batch::default();
         }
-        let skipped = batch.skips();
         let mut result = batch
             .dispatch(&mut self.tools, "", name, &args.to_string())
             .await;
         self.actions += batch.actions;
         self.looks += batch.looks;
-        self.reply = batch.rest();
+        // Without a count, a refused `done` must not be refused again.
+        if self.counted || batch.ran() {
+            self.reply = batch.rest();
+        }
         // A skipped call changed nothing: no new picture, and no turn without progress.
-        if !skipped {
+        if batch.ran() {
             batch.feedback(&mut self.tools, &mut result).await;
         }
         let with_image = result.image.is_some();
@@ -295,7 +299,10 @@ where
             format!("no image ({reason}). Discard previous coordinates."),
         ),
     };
-    let request = format!("{request}\n[Desktop capture: {capability}]");
+    let mut request = format!("{request}\n[Desktop capture: {capability}]");
+    if view.is_some() {
+        host.tools.name_controls(&mut request);
+    }
     host.tools.phase(highdive_core::task::Phase::Round);
     let reply = codex
         .run(&request, view.as_ref(), host)

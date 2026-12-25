@@ -63,29 +63,33 @@ use highdive_core::capture_stats::record;
 use tokio::time::Instant;
 
 impl ScreenStream {
+    /// `snapshot(false)` describes the screen before the frame and `snapshot(true)` after it; the two
+    /// must be equal. `redraw` runs while the frame is awaited, to get one out of a still screen.
     pub async fn capture_for_model(
         &mut self,
-        snapshot: impl AsyncFnMut() -> io::Result<Scene>,
+        snapshot: impl AsyncFnMut(bool) -> io::Result<Scene>,
+        redraw: impl AsyncFn(),
     ) -> io::Result<ModelFrame> {
-        self.capture_with(snapshot, Scene::filter_fitting).await
+        self.capture_with(snapshot, redraw, Scene::filter_fitting)
+            .await
     }
 
     async fn capture_with(
         &mut self,
-        mut snapshot: impl AsyncFnMut() -> io::Result<Scene>,
+        mut snapshot: impl AsyncFnMut(bool) -> io::Result<Scene>,
+        redraw: impl AsyncFn(),
         filter: fn(&Scene, &Frame) -> io::Result<ModelFrame>,
     ) -> io::Result<ModelFrame> {
         let deadline = Instant::now() + super::startup() * 2 + super::max_age();
         for attempt in 1..=3 {
             let result = async {
-                let before = timed("before", deadline, "before_timeout", snapshot()).await?;
+                let before = timed("before", deadline, "before_timeout", snapshot(false)).await?;
                 let start = pixels::now().map_err(|_| denied("clock"))?;
-                let frame = timed(
-                    "acquire",
-                    deadline,
-                    "acquisition_timeout",
-                    self.capture_matching(|f| f.timestamp >= start),
-                )
+                // The repaint is asked for after `start`, so the frame it makes passes the check.
+                let wait = self.capture_matching(|f| f.timestamp >= start);
+                let frame = timed("acquire", deadline, "acquisition_timeout", async {
+                    tokio::join!(redraw(), wait).1
+                })
                 .await
                 .map_err(|err| match err.kind() {
                     io::ErrorKind::BrokenPipe => denied("stream_closed"),
@@ -105,7 +109,7 @@ impl ScreenStream {
                 })
                 .await?;
                 record("age_filtered", pixels::now()?.saturating_sub(pts));
-                let after = timed("after", deadline, "after_timeout", snapshot()).await?;
+                let after = timed("after", deadline, "after_timeout", snapshot(true)).await?;
                 if self.frames.has_changed().is_err() {
                     return Err(denied("stream_closed"));
                 }

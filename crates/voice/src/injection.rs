@@ -518,3 +518,44 @@ fn speech_errors_preserve_the_category_without_remote_content() {
     lost::<()>(Err("private".into()), &mut failure);
     assert_eq!(failure, Some(SpeechError::Decoder));
 }
+
+#[test]
+fn a_cloud_stream_opens_on_the_press_and_a_silent_hold_says_nothing() {
+    struct Cloud(Arc<AtomicUsize>, Arc<AtomicUsize>);
+    impl Engine for Cloud {
+        fn requires_hold(&self) -> bool {
+            true
+        }
+        fn begin(&mut self) -> Result<Box<dyn Utterance + '_>> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Ok(Box::new(FakeStream(self.1.clone())))
+        }
+    }
+    let (opened, finished) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+    let (mut engine, _) = fake();
+    engine.engine = Box::new(Cloud(opened.clone(), finished.clone()));
+    let silent = [vec![Input::Key(true)], quiet(5), vec![Input::Key(false)]].concat();
+    let mut spoken = utterance(true, false).into_iter();
+    let press = spoken.next().unwrap();
+    assert!(matches!(press, Input::Key(true)));
+    // Nothing follows the press until the stream is open.
+    let wait = std::iter::once_with(|| {
+        let start = Instant::now();
+        while opened.load(Ordering::SeqCst) < 2 {
+            assert!(start.elapsed() < Duration::from_secs(5), "not opened");
+            thread::sleep(Duration::from_millis(1));
+        }
+        Input::Frame([0.; FRAME_SIZE])
+    });
+    let inputs = silent.into_iter().chain([press]).chain(wait).chain(spoken);
+    let mut out = Vec::new();
+    engine
+        .run(inputs.map(Ok), Mode::Microphone(&mut |_| {}), true, |f| {
+            out.push(f.text);
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(out, ["scroll down"]);
+    assert_eq!(opened.load(Ordering::SeqCst), 2);
+    assert_eq!(finished.load(Ordering::SeqCst), 1);
+}

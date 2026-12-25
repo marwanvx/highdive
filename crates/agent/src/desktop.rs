@@ -1,6 +1,6 @@
 //! What the tools need from a desktop. Coordinates and frames are the backend's job, so the model
 //! only ever sees points of the last image it was given.
-use crate::image::Image;
+use crate::{image::Image, tools::Region};
 use highdive_core::{
     action::{Action, Authorized, Context, Control, Display, Effect, InputEvent, Target},
     overlay::Shape,
@@ -17,8 +17,11 @@ use std::io;
 
 pub struct View {
     pub image: Image,
-    /// Same capture and masks, without the accessibility marks drawn for the model.
+    /// Same capture and masks, without the accessibility marks drawn for the model, to compare with
+    /// later frames. Its pixels are picked, not blended, when `image` was shrunk.
     pub unmarked: Option<Image>,
+    /// The unmarked capture at full size, when `image` was shrunk to what the model sees.
+    pub full: Option<Image>,
 }
 
 impl From<Image> for View {
@@ -26,13 +29,51 @@ impl From<Image> for View {
         Self {
             image,
             unmarked: None,
+            full: None,
         }
     }
 }
 
 impl View {
+    /// The capture at the model's size, shrunk here when the frame is larger. A frame that is not
+    /// `sent` is only compared with others: its pixels are picked, not blended, which is far cheaper.
+    pub(crate) fn fitted(
+        image: Image,
+        unmarked: Option<Image>,
+        model: (u32, u32),
+        sent: bool,
+    ) -> io::Result<Self> {
+        if (image.width, image.height) == model {
+            return Ok(Self {
+                image,
+                unmarked,
+                full: None,
+            });
+        }
+        if !sent {
+            return Ok(image.sized(model, false)?.into());
+        }
+        let small = image.sized(model, true)?;
+        let full = unmarked.unwrap_or(image);
+        Ok(Self {
+            image: small,
+            unmarked: Some(full.sized(model, false)?),
+            full: Some(full),
+        })
+    }
+
     pub(crate) fn ordinary(&self) -> &Image {
         self.unmarked.as_ref().unwrap_or(&self.image)
+    }
+
+    /// A region given in the model's picture, cut from the full capture.
+    pub(crate) fn zoom(&self, region: &Region) -> Option<Image> {
+        match &self.full {
+            Some(full) => {
+                full.crop(&region.scaled(f64::from(full.width) / f64::from(self.image.width)))
+            }
+            None => self.ordinary().crop(region),
+        }
     }
 }
 

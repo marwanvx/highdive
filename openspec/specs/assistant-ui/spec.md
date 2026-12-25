@@ -21,13 +21,13 @@ The bar SHALL show Stop while the assistant is hearing a request, working, speak
 - **THEN** the task ends
 
 ### Requirement: Type or talk
-The user SHALL be able to type or speak in the same conversation. Typed text during a task SHALL correct that task with an API-key provider and queue behind it with Codex; speech queues. Stop, pause and yes or no behave the same typed or spoken, except that only a typed yes approves.
+The user SHALL be able to type or speak in the same conversation, and open the text box with a shortcut whether or not the microphone is on. Typed text during a task SHALL correct that task with an API-key provider and queue behind it with Codex; speech queues. Stop, pause and yes or no behave the same typed or spoken, except that only a typed yes approves.
 
 #### Scenario: Typed stop
 - **WHEN** the user types "stop" while the agent works
 - **THEN** the task stops
 
-### Requirement: Status orb
+### Requirement: Status shape
 The bar SHALL show distinct states for idle, listening (following voice level), thinking, acting, paused, done and error, and respect reduced motion.
 
 #### Scenario: Thinking
@@ -42,7 +42,11 @@ An action through accessibility SHALL ring its element. The agent SHALL be able 
 - **THEN** no input is sent and the next model frame does not show the arrow
 
 ### Requirement: Subtitles
-Text replies SHALL appear as subtitles whose colour, background and size the user can change in Settings or by asking, within size (14 to 48 px) and contrast (4.5:1) limits.
+Text replies SHALL appear on the screen, apart from the bar, in a colour, background and size the user can change in Settings or by asking, within size (14 to 48 px) and contrast (4.5:1) limits. The user SHALL be able to drag a reply; later replies appear at that place.
+
+#### Scenario: Move a reply
+- **WHEN** the user drags a reply and another one follows
+- **THEN** the next one appears where the first was left
 
 #### Scenario: Unreadable style
 - **WHEN** the requested colours have too little contrast

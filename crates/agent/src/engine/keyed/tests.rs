@@ -1848,3 +1848,36 @@ async fn opening_the_text_box_connects_without_a_key_or_content() {
     engine.warm();
     assert!(origins.recv_timeout(Duration::from_millis(100)).is_err());
 }
+
+#[test]
+fn a_picture_limit_is_the_models_documented_one() {
+    let size = |provider, model| picture_limit(provider, model).map(|limit| limit.size(3840, 2160));
+    for (provider, model, sent) in [
+        (Provider::Anthropic, "claude-sonnet-5-5", Some((2576, 1449))),
+        (Provider::Anthropic, "claude-opus-4-7", Some((2576, 1449))),
+        (Provider::Anthropic, "claude-opus-5", Some((2576, 1449))),
+        (Provider::Anthropic, "claude-sonnet-4-6", Some((1456, 819))),
+        (
+            Provider::Anthropic,
+            "claude-haiku-4-5-20251001",
+            Some((1456, 819)),
+        ),
+        (
+            Provider::Anthropic,
+            "claude-opus-4-20250514",
+            Some((1456, 819)),
+        ),
+        (Provider::Anthropic, "claude-mythos-preview", None),
+        (Provider::OpenAi, "gpt-6.2-sol", None),
+        (Provider::OpenAi, "gpt-5.5", None),
+        (Provider::OpenAi, "gpt-5.4-2026-03-05", Some((2048, 1152))),
+        (Provider::Gemini, "gemini-3.8-flash", None),
+        (Provider::Compatible, "claude-sonnet-5-5", None),
+    ] {
+        assert_eq!(
+            size(provider, model).filter(|&s| s != (3840, 2160)),
+            sent,
+            "{model}"
+        );
+    }
+}

@@ -33,7 +33,7 @@ What the daily cap covers:
 | `teach_me` | `false` | Highdive points and explains but does not act. |
 | `pointer_speed` | `"instant"` | `instant`, `fast` (0.2 s), `normal` (0.6 s) or `slow` (1.5 s). |
 | `double_escape_ms` | `600` | Two Escape presses this close together stop the task. `0` turns it off; at most `5000`. |
-| `type_hotkey` | `"Ctrl+Alt+Return"` | Opens the text box. Bound only while the microphone is on, and needs the desktop's GlobalShortcuts portal. `highdive type` works from any desktop shortcut. |
+| `type_hotkey` | `"Ctrl+Alt+Return"` | Opens the text box while Highdive runs. Needs the desktop's GlobalShortcuts portal. `highdive type` works from any desktop shortcut. |
 
 ### Voice
 
@@ -50,9 +50,10 @@ What the daily cap covers:
 
 | Key | Default | Values and effect |
 |---|---|---|
-| `subtitle_color` | `"#f5f8ff"` | Bar text colour, `#rrggbb`. |
+| `subtitle_color` | `"#f5f8ff"` | Colour of replies on the screen, `#rrggbb`. |
 | `subtitle_background` | `"#161c26"` | Its background. Contrast with the text must be at least 4.5:1. |
-| `subtitle_size` | `17` | 14 to 48 pixels. |
+| `subtitle_size` | `24` | 14 to 48 pixels. Rolling the wheel over a reply changes it. |
+| `reply_place` | `""` | Where you dragged the replies: "x y" in thousandths of the screen area without panels. Empty: under the bar. |
 
 ## Commands
 

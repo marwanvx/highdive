@@ -4,20 +4,61 @@ import Highdive
 
 // Settings is a separate window. Every choice is saved through the core, which keeps the comments
 // in config.toml; API keys go to the system keyring and never into the file. This window is the
-// controller and shell for the five destinations; each destination lives in its own QML file.
+// controller. Its home page lists what there is and what is set now; each row opens one small page, in a QML file of
+// its own.
 Window {
     id: page
     title: "Highdive settings"
-    width: Math.min(Screen.width - 80, 1120)
-    height: Math.min(Screen.height - 100, 860)
-    minimumWidth: 560
-    minimumHeight: 520
-    color: "#0b121b"
+    width: Math.min(Screen.width - 80, Math.round(480 * textScale))
+    height: Math.min(Screen.height - 100, Math.round(640 * textScale))
+    minimumWidth: 400
+    minimumHeight: 420
+    color: "#07080b"
     visible: false
+    // The desktop asked for less motion.
+    property bool reduced: false
+    property real textScale: 1
 
-    property string destination: "provider"
+    // The page shown: "" is the home page.
+    property string view: ""
+    readonly property var titles: ({
+        ai: qsTr("AI"), providers: qsTr("Who answers"), voice: qsTr("Voice"), languages: qsTr("Language"),
+        model: qsTr("Model"), speech: qsTr("Speech model"), replies: qsTr("Replies"), controls: qsTr("Pointer and shortcuts")
+    })
 
-    // The settings as the core reads them, the engine's speed tiers and the subtitle colours.
+    // Focus is outlined only for someone who moves it with the keyboard.
+    property bool byKeys: false
+    property double pressed: 0
+
+    function go(to) {
+        problem = ""
+        // Leaving a field saves it; if that is refused, stay and show why.
+        start.forceActiveFocus()
+        if (problem !== "") return
+        const from = view, deeper = to !== "" && above(from) !== to
+        view = to
+        scroller.contentY = 0
+        const row = ({ ai: aiRow, providers: aiRow, voice: voiceRow, replies: repliesRow, controls: controlsRow })[from]
+        const target = to === "" ? row : above(from) === to ? ({ model: aiPage.modelItem, speech: voicePage.modelItem, languages: voicePage.languageItem })[from] || backButton
+            : backButton
+        if (target) target.forceActiveFocus()
+        if (!reduced && from !== to) { slide.from = deeper ? 28 : -28; arrive.restart() }
+    }
+    function above(of) {
+        return ({ languages: "voice", speech: "voice", model: "ai", providers: chosen ? "ai" : "" })[of] || ""
+    }
+    function back() {
+        if (view === "") visible = false
+        else go(above(view))
+    }
+    // How high a list may be to fit the page without a second scroll bar.
+    readonly property real room: scroller.height - 24
+
+    function sizeText(bytes) {
+        return bytes >= 1e9 ? qsTr("%1 GB").arg((bytes / 1e9).toFixed(1)) : qsTr("%1 MB").arg(Math.max(1, Math.round(bytes / 1e6)))
+    }
+
+    // The settings as the core reads them, the engine's speed tiers.
     // Placeholders until the first read, which are the config.toml defaults.
     property var config: ({
         engine: "", speed: "faster", model: "", base_url: "", codex_path: "", pointer_speed: "instant",
@@ -25,10 +66,9 @@ Window {
         talk_hotkey: "Super+Alt+Space", type_hotkey: "Ctrl+Alt+Return",
         teach_me: false, approvals: "dangerous", spoken_replies: true, double_escape_ms: 600,
         daily_spend_cap_cents: 500, subtitle_color: "#f5f8ff",
-        subtitle_background: "#161c26", subtitle_size: 17
+        subtitle_background: "#161c26", subtitle_size: 24
     })
     property var tiers: []
-    property var palette: []
     // Why the last change was refused, or a field validation message.
     property string problem: ""
 
@@ -59,7 +99,6 @@ Window {
         && /^https?:\/\/(localhost|127(\.\d{1,3}){3}|\[::1\])(:\d*)?([\/?#]|$)/.test(String(config.base_url).trim())
     readonly property bool capped: usesKey && !localEndpoint
     readonly property bool modelsLoading: modelState === "loading"
-    readonly property bool compact: width < 780
     readonly property string providerTitle: providerName(config.engine)
     property string envKey: ""
     // The bar can be started separately from the daemon that sends requests.
@@ -69,26 +108,12 @@ Window {
     // The engine literal tokens are checked by a source test: every real engine appears once,
     // and the invented "claude" name never does.
     property var providers: [
-        ["codex", qsTr("ChatGPT plan (Codex)"), qsTr("The Codex already signed in on this computer.")],
-        ["openai", "OpenAI", qsTr("Your OpenAI API key, paid per token.")],
-        ["anthropic", "Anthropic", qsTr("Your Claude API key, paid per token.")],
-        ["gemini", "Google Gemini", qsTr("Your Gemini API key, paid per token.")],
-        ["compatible", qsTr("OpenAI-compatible endpoint"), qsTr("OpenRouter, a local model or another server.")]
+        ["codex", qsTr("ChatGPT plan"), qsTr("Through the Codex you signed in to on this computer.")],
+        ["openai", "OpenAI", qsTr("With an API key. You pay for what you use.")],
+        ["anthropic", "Anthropic", qsTr("Claude, with an API key. You pay for what you use.")],
+        ["gemini", "Google Gemini", qsTr("With an API key. You pay for what you use.")],
+        ["compatible", qsTr("Another server"), qsTr("OpenRouter, DeepSeek, a model on this computer: anything that speaks the OpenAI API.")]
     ]
-
-    property var destinations: [
-        { id: "provider", label: qsTr("Provider"), glyph: "provider", title: qsTr("Provider"), description: qsTr("Choose who answers, sign in and pick the model.") },
-        { id: "voice", label: qsTr("Voice"), glyph: "mic", title: qsTr("Voice"), description: qsTr("Control how Highdive listens, recognizes speech and reads replies aloud.") },
-        { id: "controls", label: qsTr("Controls"), glyph: "controls", title: qsTr("Controls"), description: qsTr("Set approval policy, guidance mode, pointer travel and stop shortcuts.") },
-        { id: "appearance", label: qsTr("Appearance"), glyph: "appearance", title: qsTr("Appearance"), description: qsTr("Style on-screen subtitles with a live preview and contrast checks.") },
-        { id: "advanced", label: qsTr("Advanced"), glyph: "advanced", title: qsTr("Advanced"), description: qsTr("Where settings and keys are stored.") }
-    ]
-
-    readonly property var currentDest: {
-        for (let i = 0; i < destinations.length; ++i)
-            if (destinations[i].id === destination) return destinations[i]
-        return destinations[0]
-    }
 
     // What is true right now, before reading the rest of the page.
     readonly property bool setupComplete: {
@@ -103,22 +128,22 @@ Window {
         if (!chosen)
             return qsTr("Choose a provider to get started. Nothing is sent until you do.")
         if (config.engine === "compatible" && config.base_url.trim() === "")
-            return qsTr("Enter your endpoint address under Connection.")
+            return qsTr("Enter the address of your server.")
         if (usesKey && config.engine !== "compatible" && !keyringKeySaved && !environmentKeyInBar) {
             if (keyStateKind === "checking" || keyStateKind === "idle")
-                return qsTr("Checking the system keyring for an API key…")
+                return qsTr("Checking for a saved key…")
             if (keyStateKind === "unavailable")
-                return qsTr("The keyring could not be read. Set %1 for Highdive or fix the keyring.").arg(envKey)
+                return qsTr("Your saved keys could not be opened. Unlock the keyring and try again.")
             if (keyStateKind === "missing")
-                return qsTr("Save an API key in the keyring, or set %1 for Highdive.").arg(envKey)
+                return qsTr("Paste your key to connect.")
         }
         if (config.engine === "compatible" && config.model.trim() === "")
-            return qsTr("Choose or enter a model ID that accepts images and tool calls.")
+            return qsTr("Choose a model that can see images.")
         if (capped && config.daily_spend_cap_cents === 0)
             return qsTr("Set a daily spend cap above $0. Requests are blocked while it is $0.")
         if (!usesKey) {
             if (modelState === "error")
-                return qsTr("%1 could not list models. Check the error under Model and retry.").arg(providerTitle)
+                return qsTr("%1 could not list models. Check the error and retry.").arg(providerTitle)
             if (modelState === "empty")
                 return qsTr("%1 listed no model that reads images. Check its setup and retry.").arg(providerTitle)
             if (modelState !== "ready")
@@ -129,7 +154,43 @@ Window {
             return qsTr("%1 is set for Settings. Make sure the Highdive background process also has it before trying a request.").arg(envKey)
         return qsTr("Settings are in place. Try a request to check that the selected model works.")
     }
-    readonly property string stepTone: setupComplete ? "success" : "warning"
+    // The same in a word or two, beside the model on the home page.
+    readonly property string modelText: {
+        if (!chosen) return qsTr("Choose one")
+        if (setupComplete) return config.model !== "" ? config.model : qsTr("Default model")
+        if (working) return qsTr("Checking…")
+        if (config.engine === "compatible" && config.base_url.trim() === "") return qsTr("Needs an address")
+        if (usesKey && config.engine !== "compatible" && !keyringKeySaved && !environmentKeyInBar) return qsTr("Needs a key")
+        if (config.engine === "compatible" && config.model.trim() === "") return qsTr("Choose a model")
+        if (capped && config.daily_spend_cap_cents === 0) return qsTr("Daily limit is $0")
+        if (usesKey) return config.model !== "" ? config.model : qsTr("Default model")
+        return qsTr("Not connected")
+    }
+
+    // What the dots in the corner show, and the word beside them: the last save, work in
+    // progress, else rest.
+    property bool justSaved: false
+    Timer { id: savedFor; interval: 1500; onTriggered: page.justSaved = false }
+    function celebrate() { justSaved = true; savedFor.restart() }
+    property string lastKeyState: ""
+    onKeyStateKindChanged: {
+        if (lastKeyState === "missing" && keyStateKind === "saved") celebrate()
+        lastKeyState = keyStateKind
+    }
+    readonly property bool working: modelsLoading || keyBusy || keyStateKind === "checking"
+    readonly property string mood: problem !== "" ? "wrong"
+        : justSaved ? "done"
+        : working ? "think"
+        : "idle"
+    readonly property string moodText: problem !== "" ? qsTr("Not saved")
+        : justSaved ? qsTr("Saved")
+        : modelsLoading ? qsTr("Checking models")
+        : working ? qsTr("Checking the key")
+        : !setupComplete ? qsTr("Needs setup")
+        : voicePage.missing !== "" ? qsTr("Voice is not ready yet") : qsTr("Ready")
+    readonly property color moodColor: problem !== "" ? "#ff8f8a"
+        : justSaved ? "#7fe0b0"
+        : !working && (!setupComplete || voicePage.missing !== "") ? "#ffbe6b" : "#8f96a4"
 
     signal reloaded()
     signal keySettled()
@@ -147,7 +208,7 @@ Window {
             return host.length > 28 ? host.slice(0, 27) + "…" : host
         }
         return {
-            codex: qsTr("ChatGPT plan (Codex)"),
+            codex: qsTr("ChatGPT plan"),
             openai: "OpenAI",
             anthropic: "Anthropic",
             gemini: "Google Gemini"
@@ -187,24 +248,20 @@ Window {
                 Math.max(0, scroller.contentHeight - scroller.height),
                 scroller.contentY + bottom - scroller.height + padding)
     }
-    onActiveFocusItemChanged: revealFocus()
-
-    function selectDestination(id) {
-        if (destination === id) return
-        destination = id
-        problem = ""
-        scroller.contentY = 0
+    onActiveFocusItemChanged: {
+        byKeys = Date.now() - pressed > 400
+        revealFocus()
     }
 
-    function openSettings() {
-        if (!visible) destination = "provider"
+    function openSettings(section) {
+        // Asked for again while it is open, it stays where the user is.
+        if (!visible || section) { view = section || ""; start.forceActiveFocus(); scroller.contentY = 0 }
         problem = ""
         keyProblem = ""
         keyCheckedFor = ""
         listedFor = ""
-        reload()
-        scroller.contentY = 0
         visible = true
+        reload()
         raise()
         requestActivate()
     }
@@ -219,9 +276,11 @@ Window {
         envKey = snapshot.environment_key_name
         environmentKeyInBar = snapshot.environment_key_available
         tiers = snapshot.tiers
-        palette = snapshot.palette
-        syncKeyState()
-        syncModels()
+        // Hidden, it asks neither the keyring nor the provider for anything.
+        if (visible) {
+            syncKeyState()
+            syncModels()
+        }
         reloaded()
         return true
     }
@@ -234,6 +293,7 @@ Window {
             return false
         }
         problem = ""
+        celebrate()
         return reload()
     }
 
@@ -352,7 +412,7 @@ Window {
 
     Shortcut {
         sequence: "Escape"
-        onActivated: page.visible = false
+        onActivated: page.back()
     }
 
     Status {
@@ -404,359 +464,237 @@ Window {
     }
 
     // ---------------------------------------------------------------------------------------------
-    // Shell: destination sidebar on a wide window, wrapped destination chips on a narrow one.
-
-    Rectangle {
-        anchors.fill: parent
-        color: "#0b121b"
-    }
-
-    Rectangle {
-        id: sidebar
-        visible: !page.compact
-        width: 246
-        anchors.left: parent.left
-        anchors.top: parent.top
-        anchors.bottom: parent.bottom
-        color: "#101a27"
-
-        Rectangle {
-            width: 1
-            anchors.right: parent.right
-            anchors.top: parent.top
-            anchors.bottom: parent.bottom
-            color: "#203044"
-        }
-
-        Column {
-            x: 18
-            y: 22
-            width: parent.width - 36
-            spacing: 26
-
-            Row {
-                spacing: 11
-
-                Rectangle {
-                    width: 38
-                    height: 38
-                    radius: 11
-                    color: "#173449"
-                    border.color: "#2b5a76"
-
-                    Glyph {
-                        anchors.centerIn: parent
-                        kind: "dive"
-                        size: 23
-                        color: "#63e6be"
-                    }
-                }
-
-                Column {
-                    anchors.verticalCenter: parent.verticalCenter
-                    spacing: 1
-
-                    Text {
-                        text: "Highdive"
-                        color: "#ffffff"
-                        font.pixelSize: 18
-                        font.weight: Font.DemiBold
-                        textFormat: Text.PlainText
-                    }
-
-                    Text {
-                        text: qsTr("Settings")
-                        color: "#8fa2b9"
-                        font.pixelSize: 12
-                        textFormat: Text.PlainText
-                    }
-                }
-            }
-
-            Column {
-                width: parent.width
-                spacing: 10
-
-                Text {
-                    x: 12
-                    text: qsTr("SETTINGS")
-                    color: "#6f849c"
-                    font.pixelSize: 11
-                    font.weight: Font.DemiBold
-                    font.letterSpacing: 1.1
-                    textFormat: Text.PlainText
-                    Accessible.role: Accessible.Heading
-                    Accessible.name: qsTr("Settings sections")
-                }
-
-                Column {
-                    width: parent.width
-                    spacing: 4
-
-                    Repeater {
-                        model: page.destinations
-
-                        delegate: NavItem {
-                            required property var modelData
-                            width: parent ? parent.width : 210
-                            label: modelData.label
-                            glyph: modelData.glyph
-                            selected: page.destination === modelData.id
-                            onPicked: page.selectDestination(modelData.id)
-                        }
-                    }
-                }
-            }
-        }
-
-        Rectangle {
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.bottom: parent.bottom
-            anchors.leftMargin: 16
-            anchors.rightMargin: 16
-            anchors.bottomMargin: 18
-            height: privacyText.implicitHeight + 24
-            radius: 10
-            color: "#0c1622"
-            border.color: "#1f3247"
-
-            Column {
-                id: privacyText
-                x: 12
-                y: 12
-                width: parent.width - 24
-                spacing: 5
-
-                Row {
-                    spacing: 7
-
-                    Glyph {
-                        anchors.verticalCenter: parent.verticalCenter
-                        kind: "privacy"
-                        size: 15
-                        color: "#63e6be"
-                    }
-
-                    Text {
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: qsTr("Private by default")
-                        color: "#d8e5f3"
-                        font.pixelSize: 12
-                        font.weight: Font.DemiBold
-                        textFormat: Text.PlainText
-                    }
-                }
-
-                Text {
-                    width: parent.width
-                    text: qsTr("Screen content and transcripts are not kept on disk.")
-                    color: "#8296ad"
-                    font.pixelSize: 11
-                    lineHeight: 1.16
-                    wrapMode: Text.WordWrap
-                    textFormat: Text.PlainText
-                }
-            }
-        }
-    }
-
-    Rectangle {
-        id: compactHeader
-        visible: page.compact
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.top: parent.top
-        height: compactColumn.implicitHeight + 28
-        color: "#101a27"
-
-        Rectangle {
-            height: 1
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.bottom: parent.bottom
-            color: "#203044"
-        }
-
-        Column {
-            id: compactColumn
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.top: parent.top
-            anchors.leftMargin: 20
-            anchors.rightMargin: 20
-            anchors.topMargin: 14
-            spacing: 12
-
-            Row {
-                spacing: 9
-
-                Rectangle {
-                    width: 30
-                    height: 30
-                    radius: 9
-                    color: "#173449"
-                    border.color: "#2b5a76"
-
-                    Glyph {
-                        anchors.centerIn: parent
-                        kind: "dive"
-                        size: 19
-                        color: "#63e6be"
-                    }
-                }
-
-                Text {
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: qsTr("Highdive Settings")
-                    color: "#ffffff"
-                    font.pixelSize: 16
-                    font.weight: Font.DemiBold
-                    textFormat: Text.PlainText
-                }
-            }
-
-            Flow {
-                width: parent.width
-                spacing: 6
-
-                Repeater {
-                    model: page.destinations
-
-                    delegate: NavItem {
-                        required property var modelData
-                        compact: true
-                        label: modelData.label
-                        glyph: modelData.glyph
-                        selected: page.destination === modelData.id
-                        onPicked: page.selectDestination(modelData.id)
-                    }
-                }
-            }
-        }
-    }
+    // Shell: the dots and one word about how things are, or the way back; below it the page.
 
     Item {
-        id: mainArea
-        anchors.left: page.compact ? parent.left : sidebar.right
-        anchors.right: parent.right
-        anchors.top: page.compact ? compactHeader.bottom : parent.top
-        anchors.bottom: parent.bottom
-        anchors.leftMargin: page.compact ? 20 : 34
-        anchors.rightMargin: page.compact ? 20 : 34
-        anchors.topMargin: page.compact ? 18 : 24
+        // The desktop's text size makes all of it bigger, not only the words.
+        width: page.width / page.textScale
+        height: page.height / page.textScale
+        scale: page.textScale
+        transformOrigin: Item.TopLeft
 
         Item {
-            id: column
-            width: Math.min(mainArea.width, 920)
-            anchors.horizontalCenter: parent.horizontalCenter
-            anchors.top: parent.top
-            anchors.bottom: parent.bottom
+            id: start
+            focus: true
+        }
+
+        // Sees every press and takes none.
+        Item {
+            anchors.fill: parent
+            z: 9
+            PointHandler { onActiveChanged: { page.pressed = Date.now(); if (active) page.byKeys = false } }
+        }
+
+        Item {
+            id: header
+            x: 20
+            y: 16
+            width: parent.width - 40
+            height: 48
+
+            Row {
+                visible: page.view === ""
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: 12
+
+                Mind {
+                    width: 48
+                    height: 48
+                    shape: page.mood
+                    busy: page.working
+                    reduced: page.reduced
+                    light: page.mood === "done" || page.mood === "wrong" ? page.moodColor : "#a9d2ff"
+                }
+                Column {
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: 2
+                    Text {
+                        text: "Highdive"
+                        color: "#f2f4f8"
+                        font.pixelSize: 17
+                        font.weight: Font.DemiBold
+                        textFormat: Text.PlainText
+                    }
+                    Text {
+                        text: page.moodText
+                        color: page.moodColor
+                        font.pixelSize: 13
+                        textFormat: Text.PlainText
+                        Accessible.role: Accessible.StaticText
+                        Accessible.name: text
+                    }
+                }
+            }
+
+            SettingsButton {
+                id: backButton
+                visible: page.view !== ""
+                x: -2
+                width: 36
+                anchors.verticalCenter: parent.verticalCenter
+                glyph: "back"
+                kind: "ghost"
+                Accessible.name: qsTr("Back")
+                onClicked: page.back()
+            }
+            Text {
+                visible: page.view !== ""
+                x: 44
+                anchors.verticalCenter: parent.verticalCenter
+                text: page.titles[page.view] || ""
+                color: "#f2f4f8"
+                font.pixelSize: 17
+                font.weight: Font.DemiBold
+                textFormat: Text.PlainText
+                Accessible.role: Accessible.Heading
+                Accessible.name: text
+            }
+            Text {
+                visible: page.view !== "" && (page.justSaved || page.working || page.problem !== "")
+                x: parent.width - width - 16
+                anchors.verticalCenter: parent.verticalCenter
+                text: page.moodText
+                color: page.moodColor
+                font.pixelSize: 13
+                textFormat: Text.PlainText
+            }
+        }
+
+        Notice {
+            id: refusal
+            visible: page.problem !== ""
+            x: 20
+            y: header.y + header.height + 12
+            width: parent.width - 40
+            tone: "danger"
+            title: qsTr("Not saved")
+            text: page.problem
+        }
+
+        Flickable {
+            id: scroller
+            x: 20
+            y: refusal.visible ? refusal.y + refusal.height + 12 : header.y + header.height + 12
+            width: parent.width - 40
+            height: parent.height - y
+            contentWidth: width
+            contentHeight: body.implicitHeight + 24
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+            flickableDirection: Flickable.VerticalFlick
 
             Column {
-                id: mainHeader
-                width: parent.width
-                spacing: 8
-
-                Row {
-                    width: parent.width
-                    spacing: 12
-
-                    Column {
-                        width: parent.width
-                        spacing: 4
-
-                        Text {
-                            width: parent.width
-                            text: page.currentDest.title
-                            color: "#ffffff"
-                            font.pixelSize: 25
-                            font.weight: Font.DemiBold
-                            wrapMode: Text.Wrap
-                            textFormat: Text.PlainText
-                            Accessible.role: Accessible.Heading
-                            Accessible.name: text
-                        }
-
-                        Text {
-                            width: parent.width
-                            text: page.currentDest.description
-                            color: "#93a6bd"
-                            font.pixelSize: 13
-                            lineHeight: 1.16
-                            wrapMode: Text.WordWrap
-                            textFormat: Text.PlainText
-                        }
-                    }
-                }
-
-                Notice {
-                    visible: page.problem !== ""
-                    width: parent.width
-                    tone: "danger"
-                    title: qsTr("Setting not saved")
-                    text: page.problem
-                }
-            }
-
-            Flickable {
-                id: scroller
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.top: mainHeader.bottom
-                anchors.bottom: parent.bottom
-                anchors.topMargin: 18
-                anchors.rightMargin: 22
-                contentWidth: width
-                contentHeight: body.implicitHeight + 40
-                clip: true
-                boundsBehavior: Flickable.StopAtBounds
-                flickableDirection: Flickable.VerticalFlick
+                id: body
+                width: scroller.width
 
                 Column {
-                    id: body
-                    width: scroller.width
-                    spacing: 26
+                    visible: page.view === ""
+                    width: parent.width
+                    spacing: 22
 
-                    ProviderSettings {
-                        visible: page.destination === "provider"
+                    SettingsSection {
                         width: parent.width
-                        controller: page
+
+                        NavRow {
+                            id: aiRow
+                            glyph: "spark"
+                            title: qsTr("AI")
+                            hint: page.chosen ? page.providerTitle : ""
+                            value: page.modelText
+                            wanting: !page.setupComplete && !page.working
+                            onOpened: page.go(page.chosen ? "ai" : "providers")
+                        }
+                        NavRow {
+                            id: voiceRow
+                            glyph: "mic"
+                            title: qsTr("Voice")
+                            value: voicePage.summary
+                            wanting: voicePage.missing !== ""
+                            onOpened: page.go("voice")
+                        }
+                        NavRow {
+                            id: repliesRow
+                            glyph: "bubble"
+                            title: qsTr("Replies")
+                            value: page.config.spoken_replies && voicePage.canSpeak ? qsTr("On screen and spoken") : qsTr("On screen")
+                            onOpened: page.go("replies")
+                        }
+                        NavRow {
+                            id: controlsRow
+                            glyph: "keyboard"
+                            title: qsTr("Pointer and shortcuts")
+                            onOpened: page.go("controls")
+                        }
                     }
 
-                    VoiceSettings {
-                        id: voicePage
-                        visible: page.destination === "voice"
+                    SettingsSection {
                         width: parent.width
-                        controller: page
-                    }
 
-                    ControlsSettings {
-                        visible: page.destination === "controls"
-                        width: parent.width
-                        controller: page
+                        SwitchRow {
+                            readonly property bool asks: page.config.approvals === "dangerous"
+                            title: qsTr("Ask before risky actions")
+                            hint: asks ? qsTr("Sending, deleting and buying wait for your yes.")
+                                : qsTr("Off: it sends, deletes and buys without asking. Passwords and payment fields are still left to you.")
+                            hintColor: asks ? "#8f96a4" : "#ffbe6b"
+                            checked: asks
+                            onToggled: page.apply({ approvals: asks ? "never" : "dangerous" })
+                        }
+                        SwitchRow {
+                            title: qsTr("Teach me")
+                            hint: qsTr("It shows you where to click instead of clicking.")
+                            checked: page.config.teach_me
+                            onToggled: page.apply({ teach_me: page.config.teach_me ? "false" : "true" })
+                        }
                     }
+                }
 
-                    AppearanceSettings {
-                        visible: page.destination === "appearance"
-                        width: parent.width
-                        controller: page
-                    }
-
-                    AdvancedSettings {
-                        visible: page.destination === "advanced"
-                        width: parent.width
-                        controller: page
-                    }
+                ProviderSettings {
+                    id: aiPage
+                    width: parent.width
+                    controller: page
+                }
+                VoiceSettings {
+                    id: voicePage
+                    width: parent.width
+                    controller: page
+                }
+                AppearanceSettings {
+                    width: parent.width
+                    controller: page
+                    voice: voicePage
+                }
+                ControlsSettings {
+                    width: parent.width
+                    controller: page
                 }
             }
 
-            SettingsScrollBar {
-                x: scroller.width + 8
-                y: scroller.y
-                height: scroller.height
-                target: scroller
+            // A page comes from the side it lies on.
+            ParallelAnimation {
+                id: arrive
+                NumberAnimation { id: slide; target: body; property: "x"; to: 0; duration: 200; easing.type: Easing.OutCubic }
+                NumberAnimation { target: body; property: "opacity"; from: 0; to: 1; duration: 160 }
             }
+        }
+
+        // What scrolls away fades out instead of being cut.
+        Rectangle {
+            x: scroller.x
+            y: scroller.y
+            width: scroller.width
+            height: 18
+            opacity: Math.min(1, scroller.contentY / 18)
+            gradient: Gradient {
+                GradientStop { position: 0; color: "#07080b" }
+                GradientStop { position: 1; color: "#0007080b" }
+            }
+        }
+
+        SettingsScrollBar {
+            x: parent.width - width - 5
+            y: scroller.y
+            height: scroller.height - 12
+            target: scroller
         }
     }
 }

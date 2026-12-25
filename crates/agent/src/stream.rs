@@ -4,6 +4,7 @@ use crate::{
     desktop::Desktop,
     engine::{Chunk, Engine, Input, ToolResult},
     run::{CORRECTED, Tools},
+    supervisor::State,
     tools::{Call, GROUP, Policy, Reject, parse_offered, step},
 };
 use std::{
@@ -67,6 +68,8 @@ pub(crate) struct Batch {
     failed: Option<String>,
     /// The call that changed the window; queued calls never retarget to it.
     changed_target: Option<String>,
+    /// A call was skipped for the changed window, so `done` would claim work that never ran.
+    skipped: bool,
     refresh: bool,
     /// What this turn asked for and what came back, to tell progress from going in circles.
     calls: String,
@@ -116,9 +119,9 @@ fn keyboard_only(name: &str, args: &str) -> bool {
 }
 
 impl Batch {
-    /// Whether an earlier call of this reply already rules out the next one.
-    pub(crate) fn skips(&self) -> bool {
-        self.failed.is_some() || self.changed_target.is_some()
+    /// Whether a call of this batch got past the reply's skip rules.
+    pub(crate) fn ran(&self) -> bool {
+        !self.calls.is_empty()
     }
 
     /// A fresh batch for the next call of the same reply that still skips what this one would.
@@ -126,6 +129,7 @@ impl Batch {
         Self {
             failed: self.failed.clone(),
             changed_target: self.changed_target.clone(),
+            skipped: self.skipped,
             ..Default::default()
         }
     }
@@ -148,9 +152,13 @@ impl Batch {
                 ),
             );
         }
+        // The window this reply's own `do` opened needs no look before `done`; after input, it does.
+        let done = name == "done";
         if let Some(by) = &self.changed_target
-            && !(by == GROUP && keyboard_only(name, args))
+            && !(by == GROUP
+                && (done && !self.skipped && !tools.launch_unfocused || keyboard_only(name, args)))
         {
+            self.skipped = true;
             return ToolResult::failed(
                 id,
                 format!(
@@ -164,9 +172,13 @@ impl Batch {
         if supervisor.has_steer() {
             return ToolResult::failed(id, format!("skipped: {CORRECTED}."));
         }
+        if done && supervisor.state() == State::Stopped {
+            return ToolResult::failed(id, "skipped: the user stopped the task.".into());
+        }
         self.calls.extend([name, args]);
         // Keys that follow need the new window shown first, as between two steps of one call.
         if self.changed_target.is_some()
+            && !done
             && let Err(why) = tools.between_steps(true, None, false).await
         {
             self.failed = Some(name.to_owned());
@@ -261,10 +273,7 @@ impl Batch {
     }
 
     pub(crate) async fn feedback<D: Desktop>(self, tools: &mut Tools<D>, last: &mut ToolResult) {
-        if tools.has_ended()
-            || tools.limited
-            || tools.supervisor().state() != crate::supervisor::State::Running
-        {
+        if tools.has_ended() || tools.limited || tools.supervisor().state() != State::Running {
             return;
         }
         if self.refresh {
