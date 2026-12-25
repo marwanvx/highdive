@@ -54,7 +54,7 @@ pub use control::{
     stop, subscribe, timing,
 };
 #[cfg(windows)]
-pub use windows::job::end_with_highdive;
+pub use windows::{job::end_with_highdive, security::elevated};
 pub mod action;
 pub mod appearance;
 #[cfg(any(target_os = "linux", windows))]
