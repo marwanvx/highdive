@@ -159,6 +159,28 @@ pub(super) fn operability(s: &mut Session, element: &Element) -> io::Result<Oper
     let c = check(s, element, false)?;
     let edit = takes_text(s, &c, element.role);
     let range = pattern::<IUIAutomationRangeValuePattern>(&c.now, UIA_RangeValuePatternId);
+    eprintln!(
+        "DIAG {} reach {} enabled {} range {} value {}",
+        control_type(&c.now),
+        c.reachable,
+        c.enabled,
+        range.is_some(),
+        value_pattern(&c).is_some()
+    );
+    for p in lineage(s, &c.now) {
+        eprintln!("DIAG up {} {:?}", control_type(&p), name(&p));
+    }
+    let r = bounds(&c.now);
+    let at = POINT {
+        x: r.x + r.width / 2,
+        y: r.y + r.height / 2,
+    };
+    // SAFETY: the session's own.
+    if let Ok(hit) = unsafe { s.uia.ElementFromPointBuildCache(at, &s.acting) } {
+        for p in lineage(s, &hit) {
+            eprintln!("DIAG hit {} {:?}", control_type(&p), name(&p));
+        }
+    }
     Ok(Operability {
         activate: !edit && press(&c).is_some(),
         edit,
