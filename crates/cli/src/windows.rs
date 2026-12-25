@@ -3,6 +3,7 @@
 use std::{
     io,
     os::windows::process::CommandExt,
+    path::Path,
     process::{Command, Stdio},
 };
 use windows::{
@@ -23,8 +24,9 @@ pub fn alone_in_its_console() -> bool {
     unsafe { GetConsoleProcessList(&mut processes) == 1 }
 }
 
-pub fn start_in_background() -> io::Result<()> {
-    Command::new(std::env::current_exe()?)
+/// Starts `highdive`, the program at this path, with no console.
+pub fn start_in_background(highdive: &Path) -> io::Result<()> {
+    Command::new(highdive)
         .arg(BACKGROUND)
         .creation_flags(CREATE_NO_WINDOW.0)
         .stdin(Stdio::null())
