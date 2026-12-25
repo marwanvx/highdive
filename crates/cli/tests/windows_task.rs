@@ -325,20 +325,15 @@ impl Rig {
         let request = request.to_owned();
         let (seen, events) = channel();
         let end = thread::spawn(move || {
-            let runtime = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .unwrap();
-            runtime
-                .block_on(highdive_core::ask(
-                    &request,
-                    |event| {
-                        let _ = seen.send(event.clone());
-                    },
-                    // The prompt is the bar's to answer.
-                    |_| None,
-                ))
-                .expect("the daemon answers")
+            highdive_core::ask(
+                &request,
+                |event| {
+                    let _ = seen.send(event.clone());
+                },
+                // The prompt is the bar's to answer.
+                |_| None,
+            )
+            .expect("the daemon answers")
         });
         Task { events, end }
     }
