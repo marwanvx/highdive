@@ -235,7 +235,9 @@ impl Link {
                             format!("{action} in {window:?}")
                         }
                     }
-                    Effect::Files(_) => format!("Running: {}", prompt(preview)),
+                    Effect::Files(_) | Effect::Network(_) => {
+                        format!("Running: {}", prompt(preview))
+                    }
                     _ => format!("Starting {}", prompt(preview)),
                 };
                 announce.event(TaskEvent::Risky { text: clip(&text) });
@@ -295,6 +297,9 @@ pub(crate) fn prompt(preview: &Preview) -> String {
         Effect::Open(Open::Folder(path)) => format!("open the folder {path}"),
         Effect::Control(control) => format!("{control:?}"),
         Effect::ClipboardRead => "read the clipboard".into(),
+        Effect::Network(path) => {
+            format!("reach {path} over the network, which signs you in to that computer")
+        }
         Effect::Files(files) => {
             let count = files.paths.len();
             let mut what = format!("{} {count} item", files.verb);

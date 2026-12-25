@@ -64,7 +64,7 @@ impl<D: Daemon> Router<D> {
     pub fn partial(&self, text: &str, speech_end: Instant) {
         if let Some(r) = self.phrases.reflex(text).filter(|r| r.is_halt()) {
             self.daemon.halt(r == Reflex::Pause);
-            eprintln!(
+            highdive_core::note!(
                 "{r:?} from a partial, {:.0?} after the end of speech",
                 speech_end.elapsed()
             );

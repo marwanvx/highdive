@@ -8,10 +8,7 @@ use highdive_core::action::{Authorized, Control, Effect, InputEvent, Open, Targe
 use highdive_desktop::{
     capture::filter::Rect as Bounds,
     coords::{Layout, ModelPoint, Rect, Stream},
-    elements::{
-        Element, Operability, Outcome,
-        atspi::{FieldQuery, FieldSample, FieldTarget},
-    },
+    elements::{Element, FieldQuery, FieldSample, FieldTarget, Operability, Outcome},
     open_windows::Window,
 };
 use std::{

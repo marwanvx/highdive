@@ -1,25 +1,7 @@
-use crate::{supervisor::Supervisor, task::Jobs};
-use std::{
-    env,
-    fs::{DirBuilder, File, Permissions, TryLockError},
-    io,
-    os::unix::fs::{DirBuilderExt, PermissionsExt},
-    path::{Path, PathBuf},
-};
-use tokio::signal::unix::{SignalKind, signal};
+use crate::{ipc, supervisor::Supervisor, task::Jobs};
+use std::{io, path::Path};
 
-pub(crate) fn runtime_dir() -> io::Result<PathBuf> {
-    let runtime = env::var_os("XDG_RUNTIME_DIR")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .ok_or_else(|| io::Error::other("XDG_RUNTIME_DIR must be an absolute path"))?;
-    let dir = runtime.join("highdive");
-    DirBuilder::new().recursive(true).mode(0o700).create(&dir)?;
-    if !dir.symlink_metadata()?.is_dir() {
-        return Err(io::Error::other("expected a runtime directory"));
-    }
-    Ok(dir)
-}
+pub(crate) use ipc::runtime_dir;
 
 /// Unoptimized builds put about a megabyte of async frames on this thread, past the 2 MiB default.
 /// Stack pages are only backed once used, so the spare room costs nothing.
@@ -29,7 +11,7 @@ pub const WORKER_STACK: usize = 16 << 20;
 /// No text prepares the voice for a coming reply; empty text drops what was prepared.
 pub type Speak = fn(Option<&str>, &str, &dyn Fn() -> bool, &dyn Fn());
 
-/// Runs the daemon in `$XDG_RUNTIME_DIR/highdive`. `worker` runs on its own thread and takes the
+/// Runs the daemon in the user's runtime directory (`$XDG_RUNTIME_DIR/highdive` on Linux). `worker` runs on its own thread and takes the
 /// agent tasks that arrive on the control socket.
 pub fn run_with_speech(worker: impl FnOnce(Jobs) + Send + 'static, speak: Speak) -> io::Result<()> {
     start(&runtime_dir()?, worker, Some(speak), None)
@@ -49,6 +31,9 @@ async fn bar_exit(bar: Option<std::process::Command>) -> io::Result<()> {
         return std::future::pending().await;
     };
     let mut child = command.spawn()?;
+    #[cfg(windows)]
+    crate::end_with_highdive(std::os::windows::io::AsRawHandle::as_raw_handle(&child))
+        .inspect_err(|_| drop(child.kill()))?;
     loop {
         if let Some(status) = child.try_wait()? {
             return if status.success() {
@@ -74,19 +59,11 @@ async fn start(
     speech: Option<Speak>,
     bar: Option<std::process::Command>,
 ) -> io::Result<()> {
-    let mut terminate = signal(SignalKind::terminate())?;
-    let mut interrupt = signal(SignalKind::interrupt())?;
-    // Lock the directory itself so a stale lock file never needs removal.
-    let lock = File::open(dir)?;
-    match lock.try_lock() {
-        Ok(()) => (),
-        Err(TryLockError::WouldBlock) => return Err(io::Error::other("already running")),
-        Err(TryLockError::Error(err)) => return Err(err),
-    }
-    lock.set_permissions(Permissions::from_mode(0o700))?;
+    let shutdown = ipc::shutdown()?;
+    let _lock = ipc::lock(dir)?;
     let _config = crate::config::load()?;
     let path = dir.join("control.sock");
-    let listener = crate::control::bind(&path)?;
+    let listener = ipc::Listener::bind(&path)?;
     let (jobs, queue) = tokio::sync::mpsc::unbounded_channel();
     let supervisor = Supervisor::default();
     let jobs_for_worker = Jobs {
@@ -97,16 +74,118 @@ async fn start(
         .name("highdive-agent".into())
         .stack_size(WORKER_STACK)
         .spawn(move || worker(jobs_for_worker))?;
-    eprintln!("highdive ready");
+    crate::note!("highdive ready");
     let result = tokio::select! {
         result = bar_exit(bar) => result,
-        _ = terminate.recv() => Ok(()),
-        _ = interrupt.recv() => Ok(()),
+        () = shutdown => Ok(()),
         result = crate::control::serve(listener, jobs, supervisor,speech) => result,
     };
     if let Some(speak) = speech {
         speak(Some(""), "", &|| true, &|| {});
     }
-    std::fs::remove_file(path)?;
+    ipc::unbind(&path)?;
     result
+}
+
+/// The named pipe that stands for a control path on Windows, where a path is not a socket.
+#[cfg(any(windows, test))]
+pub(crate) fn pipe_name(path: &Path) -> String {
+    // FNV-1a, which is the same in every build. Windows paths do not differ by letter case.
+    let hash = path
+        .to_string_lossy()
+        .to_lowercase()
+        .bytes()
+        .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+            (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+        });
+    format!(r"\\.\pipe\highdive-{hash:016x}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::task::{EndKind, Ended, TaskEvent};
+    use std::{
+        io::Read,
+        process::{Command, Stdio},
+        time::{Duration, Instant},
+    };
+
+    /// Echoes each request, after writing to the error output as the agent does.
+    fn talkative(mut jobs: Jobs) {
+        while let Some(job) = jobs.queue.blocking_recv() {
+            crate::note!("working on {}", job.request);
+            let _ = job.events.send(TaskEvent::End(Ended {
+                kind: EndKind::Done,
+                text: job.request,
+                success: true,
+            }));
+        }
+    }
+
+    /// Ends the daemon it holds, so a failed test leaves none behind.
+    struct Child(std::process::Child);
+
+    impl Drop for Child {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    #[test]
+    fn the_daemon_outlives_whatever_read_its_messages() {
+        const DIR: &str = "HIGHDIVE_TEST_DEAF_DAEMON";
+        const TEST: &str = "daemon::tests::the_daemon_outlives_whatever_read_its_messages";
+        if let Some(dir) = std::env::var_os(DIR) {
+            // Nothing is written before the reading end is gone.
+            let _ = std::io::stdin().read(&mut [0]);
+            run_in(Path::new(&dir), talkative).unwrap();
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let mut daemon = Child(
+            Command::new(std::env::current_exe().unwrap())
+                // Uncaptured, so it writes to the real error output.
+                .args(["--exact", TEST, "--nocapture"])
+                .env(DIR, dir.path())
+                .env("XDG_CONFIG_HOME", dir.path())
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap(),
+        );
+        drop(daemon.0.stderr.take());
+        drop(daemon.0.stdin.take());
+        let path = dir.path().join("control.sock");
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let until = Instant::now() + Duration::from_secs(30);
+        let said = loop {
+            let ended = runtime.block_on(crate::ask_at(&path, "héllo", |_| {}, |_| None));
+            match ended {
+                Ok(end) => break end.text,
+                Err(error) => {
+                    assert!(daemon.0.try_wait().unwrap().is_none(), "the daemon died");
+                    assert!(Instant::now() < until, "no answer: {error}");
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+            }
+        };
+        assert_eq!(said, "héllo");
+    }
+
+    #[test]
+    fn a_control_path_names_one_pipe_whatever_its_letter_case() {
+        let name = pipe_name(Path::new("/Users/Zoë/run/control.sock"));
+        assert_eq!(name, pipe_name(Path::new("/users/zoë/RUN/control.sock")));
+        assert_ne!(name, pipe_name(Path::new("/users/zoe/run/control.sock")));
+        assert!(
+            name.starts_with(r"\\.\pipe\highdive-") && name.len() == 34,
+            "{name}"
+        );
+    }
 }

@@ -3,6 +3,7 @@
 //! so the agent's own injected Escape (the XTEST device) never counts. Wayland offers a normal client
 //! no such stream; on GNOME the Highdive Shell extension reports each fresh Escape press instead
 //! (`Shell::escapes`) and [`watch_presses`] applies the same rule to it.
+use crate::keys::EscapeTwice;
 use futures_util::{Stream, StreamExt};
 use std::{
     collections::VecDeque,
@@ -25,51 +26,6 @@ const KEYSYM_ESCAPE: u32 = 0xff1b;
 
 fn other(e: impl std::error::Error + Send + Sync + 'static) -> Error {
     Error::other(e)
-}
-
-/// Spots two Escape presses within `window`. Any other key in between breaks the pair.
-pub struct EscapeTwice {
-    window: Duration,
-    last: Option<Instant>,
-}
-
-impl EscapeTwice {
-    pub fn new(window: Duration) -> Self {
-        Self { window, last: None }
-    }
-
-    fn press_if_on(
-        &mut self,
-        escape: bool,
-        at: Instant,
-        window: &impl Fn() -> Option<Duration>,
-    ) -> bool {
-        // Only Escape needs the setting; other keys must not read it.
-        if !escape {
-            return self.press(false, at);
-        }
-        let Some(window) = window() else {
-            self.last = None;
-            return false;
-        };
-        self.window = window;
-        self.press(true, at)
-    }
-
-    /// True on the second press.
-    pub fn press(&mut self, escape: bool, at: Instant) -> bool {
-        if !escape {
-            self.last = None;
-            return false;
-        }
-        match self.last.take() {
-            Some(first) if at.saturating_duration_since(first) <= self.window => true,
-            _ => {
-                self.last = Some(at);
-                false
-            }
-        }
-    }
 }
 
 /// The Escape presses the agent itself injected. On Wayland the Shell extension reports those like
@@ -330,20 +286,5 @@ mod tests {
             !injected.explains(at(1500)),
             "its report never came; too late to be it"
         );
-    }
-
-    #[test]
-    fn two_presses_inside_the_window_stop_and_one_does_not() {
-        let start = Instant::now();
-        let at = |ms| start + Duration::from_millis(ms);
-        let mut d = EscapeTwice::new(Duration::from_millis(600));
-        assert!(!d.press(true, at(0)), "a single Escape closes a menu");
-        assert!(d.press(true, at(599)));
-        assert!(!d.press(true, at(700)), "the pair was used up");
-        assert!(!d.press(true, at(1301)), "too slow");
-        assert!(d.press(true, at(1500)));
-        assert!(!d.press(true, at(2000)));
-        assert!(!d.press(false, at(2100)), "another key breaks the pair");
-        assert!(!d.press(true, at(2200)));
     }
 }

@@ -1,10 +1,10 @@
 use crate::{
     commands::Reflex,
+    ipc,
     supervisor::Supervisor,
     task::{Answer, Ended, Job, Phase, TaskEvent, clip},
     timeline::Timeline,
 };
-use rustix::process::geteuid;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::VecDeque,
@@ -14,10 +14,9 @@ use std::{
     },
 };
 
-use std::{fs, io, os::unix::fs::FileTypeExt, path::Path, time::Duration};
+use std::{io, path::Path, time::Duration};
 use tokio::{
-    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
-    net::{UnixListener, UnixStream},
+    io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader},
     sync::{broadcast, mpsc, oneshot},
     time::timeout,
 };
@@ -82,9 +81,10 @@ impl Trace {
             self.marks.pop_front();
         }
         let ms = elapsed.as_millis() as u64;
-        eprintln!(
+        crate::note!(
             "task={} round={} elapsed_ms={ms} phase={label}",
-            self.task, self.round
+            self.task,
+            self.round
         );
         self.marks.push_back((ms, self.round, label));
     }
@@ -281,27 +281,8 @@ pub enum Page {
     Text,
 }
 
-pub(crate) fn bind(path: &Path) -> io::Result<UnixListener> {
-    // The session lock excludes another live daemon during crash recovery.
-    if path
-        .symlink_metadata()
-        .is_ok_and(|m| m.file_type().is_socket())
-    {
-        fs::remove_file(path)?;
-    }
-    UnixListener::bind(path)
-}
-
-fn check_uid(peer: u32) -> io::Result<()> {
-    if peer == geteuid().as_raw() {
-        Ok(())
-    } else {
-        Err(io::ErrorKind::PermissionDenied.into())
-    }
-}
-
 pub(crate) async fn serve(
-    listener: UnixListener,
+    mut listener: ipc::Listener,
     jobs: mpsc::UnboundedSender<Job>,
     supervisor: Supervisor,
     speak: Option<crate::daemon::Speak>,
@@ -319,14 +300,8 @@ pub(crate) async fn serve(
     });
     let history = Arc::new(Mutex::new(History::default()));
     loop {
-        let (stream, _) = listener.accept().await?;
-        let Ok(cred) = stream.peer_cred() else {
-            continue;
-        };
-        if check_uid(cred.uid()).is_err() {
-            continue;
-        }
-        let client = cred.pid().map(Client::new);
+        let (stream, pid) = listener.accept().await?;
+        let client = pid.map(Client::new);
         let (history, events, jobs) = (history.clone(), events.clone(), jobs.clone());
         tokio::spawn(async move {
             let _client = client;
@@ -348,8 +323,7 @@ pub fn is_client(pid: u32) -> bool {
 struct Client(u32);
 
 impl Client {
-    fn new(pid: i32) -> Self {
-        let pid = pid.unsigned_abs();
+    fn new(pid: u32) -> Self {
         CLIENTS.lock().unwrap().push(pid);
         Self(pid)
     }
@@ -365,12 +339,12 @@ impl Drop for Client {
 }
 
 async fn handle(
-    mut stream: UnixStream,
+    stream: impl AsyncRead + AsyncWrite + Send,
     history: Arc<Mutex<History>>,
     events: Arc<VoiceBus>,
     jobs: mpsc::UnboundedSender<Job>,
 ) -> io::Result<()> {
-    let (reader, mut writer) = stream.split();
+    let (reader, mut writer) = tokio::io::split(stream);
     let mut reader = BufReader::new(reader);
     loop {
         let line = timeout(Duration::from_secs(30), read_line(&mut reader)).await??;
@@ -489,9 +463,19 @@ fn as_end(reply: &'static str) -> &'static str {
     }
 }
 
+/// A client's end of the daemon's channel.
+#[cfg(target_os = "linux")]
+pub type Channel = tokio::net::UnixStream;
+#[cfg(windows)]
+pub type Channel = tokio::net::windows::named_pipe::NamedPipeClient;
+
+/// Connect to the daemon at `path`, for a client that speaks the protocol itself.
+pub async fn connect(path: &Path) -> io::Result<Channel> {
+    ipc::connect(path).await
+}
+
 async fn exchange(path: &Path, request: Request) -> io::Result<Vec<u8>> {
-    let mut stream = UnixStream::connect(path).await?;
-    check_uid(stream.peer_cred()?.uid())?;
+    let mut stream = ipc::connect(path).await?;
     let mut line = serde_json::to_vec(&request)?;
     line.push(b'\n');
     stream.write_all(&line).await?;
@@ -1117,23 +1101,11 @@ impl VoiceEvent {
     }
 }
 
-pub struct VoiceSession(std::os::unix::net::UnixStream);
+pub struct VoiceSession(ipc::Writer);
 
 impl VoiceSession {
-    #[tokio::main(flavor = "current_thread")]
-    async fn start_at(path: &Path) -> io::Result<Self> {
-        Self::connect(path).await
-    }
-
-    async fn connect(path: &Path) -> io::Result<Self> {
-        let mut stream = timeout(Duration::from_secs(2), UnixStream::connect(path)).await??;
-        check_uid(stream.peer_cred()?.uid())?;
-        stream.write_all(b"{\"command\":\"listen\"}\n").await?;
-        let stream = stream.into_std()?;
-        // A daemon that stops reading must cost one second, not hang the recognizer.
-        stream.set_nonblocking(false)?;
-        stream.set_write_timeout(Some(Duration::from_secs(1)))?;
-        Ok(Self(stream))
+    fn start_at(path: &Path) -> io::Result<Self> {
+        ipc::writer(path, b"{\"command\":\"listen\"}\n").map(Self)
     }
 
     pub fn feedback(&mut self, event: VoiceEvent) -> io::Result<()> {
@@ -1193,8 +1165,7 @@ impl Default for Feedback {
 #[tokio::main(flavor = "current_thread")]
 pub async fn subscribe(mut emit: impl FnMut(VoiceEvent) -> bool) -> io::Result<()> {
     let path = crate::daemon::runtime_dir()?.join("control.sock");
-    let mut stream = UnixStream::connect(path).await?;
-    check_uid(stream.peer_cred()?.uid())?;
+    let mut stream = ipc::connect(&path).await?;
     stream.write_all(b"{\"command\":\"subscribe\"}\n").await?;
     let mut reader = BufReader::new(stream);
     if read_line(&mut reader).await? != RUNNING.as_bytes() {
@@ -1284,8 +1255,7 @@ pub async fn ask_at(
     mut on_event: impl FnMut(&TaskEvent),
     mut approve: impl FnMut(&str) -> Option<bool>,
 ) -> io::Result<Ended> {
-    let mut stream = UnixStream::connect(path).await?;
-    check_uid(stream.peer_cred()?.uid())?;
+    let mut stream = ipc::connect(path).await?;
     let mut line = serde_json::to_vec(&Request::Ask {
         request: request.into(),
     })?;
@@ -1344,8 +1314,7 @@ pub async fn say_from(text: &str, context: InputContext) -> io::Result<Said> {
 }
 
 async fn say_from_at(path: &Path, text: &str, context: InputContext) -> io::Result<Said> {
-    let mut stream = UnixStream::connect(path).await?;
-    check_uid(stream.peer_cred()?.uid())?;
+    let mut stream = ipc::connect(path).await?;
     let mut line = serde_json::to_vec(&Request::Say {
         text: text.into(),
         context,
@@ -1416,37 +1385,73 @@ mod tests {
 
     #[test]
     fn a_client_counts_as_ours_only_while_connected() {
-        let pid: i32 = 4_000_001;
-        assert!(!is_client(pid.unsigned_abs()));
+        let pid = 4_000_001;
+        assert!(!is_client(pid));
         let client = Client::new(pid);
-        assert!(is_client(pid.unsigned_abs()));
+        assert!(is_client(pid));
         drop(client);
-        assert!(!is_client(pid.unsigned_abs()), "gone with its connection");
+        assert!(!is_client(pid), "gone with its connection");
+    }
+
+    /// A daemon's end of the channel, driven by hand from a test that is not async.
+    struct Daemon {
+        listener: ipc::Listener,
+        runtime: tokio::runtime::Runtime,
+        path: std::path::PathBuf,
+    }
+
+    impl Daemon {
+        fn at(path: &Path) -> Self {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            let _guard = runtime.enter();
+            let listener = ipc::Listener::bind(path).unwrap();
+            drop(_guard);
+            Self {
+                listener,
+                runtime,
+                path: path.into(),
+            }
+        }
+
+        /// The connection waiting to be taken, if one is.
+        fn accept(&mut self) -> Option<impl Sized> {
+            let wait = Duration::from_millis(200);
+            self.runtime
+                .block_on(async { timeout(wait, self.listener.accept()).await })
+                .ok()
+                .map(Result::unwrap)
+        }
+
+        fn end(self) {
+            let _guard = self.runtime.enter();
+            drop(self.listener);
+            let _ = ipc::unbind(&self.path);
+        }
     }
 
     #[test]
     fn feedback_finds_a_daemon_that_starts_late_or_restarts_but_knocks_once_a_second() {
-        use std::os::unix::net::UnixListener;
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("control.sock");
         let mut feedback = Feedback::at(Some(path.clone()));
         feedback.send(VoiceEvent::Idle);
         assert!(feedback.session.is_none(), "no daemon yet");
 
-        let daemon = UnixListener::bind(&path).unwrap();
-        daemon.set_nonblocking(true).unwrap();
+        let mut daemon = Daemon::at(&path);
         feedback.send(VoiceEvent::Idle);
         assert!(
-            daemon.accept().is_err() && feedback.session.is_none(),
+            daemon.accept().is_none() && feedback.session.is_none(),
             "a second try within the second"
         );
         std::thread::sleep(Duration::from_millis(1100));
         feedback.send(VoiceEvent::Idle);
-        assert!(daemon.accept().is_ok() && feedback.session.is_some());
+        assert!(daemon.accept().is_some() && feedback.session.is_some());
 
         // The daemon goes away: a failed write drops the connection.
-        drop(daemon);
-        std::fs::remove_file(&path).unwrap();
+        daemon.end();
         for _ in 0..50 {
             feedback.send(VoiceEvent::Idle);
             if feedback.session.is_none() {
@@ -1457,17 +1462,17 @@ mod tests {
         assert!(feedback.session.is_none(), "the dead connection was kept");
 
         // A new one at the same place is found again.
-        let daemon = UnixListener::bind(&path).unwrap();
+        let mut daemon = Daemon::at(&path);
         std::thread::sleep(Duration::from_millis(1100));
         feedback.send(VoiceEvent::Idle);
-        assert!(daemon.accept().is_ok() && feedback.session.is_some());
+        assert!(daemon.accept().is_some() && feedback.session.is_some());
     }
 
     #[test]
     fn feedback_to_a_daemon_that_stopped_reading_fails_instead_of_hanging() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("control.sock");
-        let daemon = std::os::unix::net::UnixListener::bind(&path).unwrap();
+        let mut daemon = Daemon::at(&path);
         let mut feedback = Feedback::at(Some(path));
         let big = || VoiceEvent::Heard {
             text: "x".repeat(2000),
@@ -1475,7 +1480,7 @@ mod tests {
         };
         feedback.send(big());
         // The daemon takes the connection and never reads: its buffer fills, then a write times out.
-        let _held = daemon.accept().unwrap();
+        let _held = daemon.accept().expect("no connection");
         let start = std::time::Instant::now();
         while feedback.session.is_some() && start.elapsed() < Duration::from_secs(10) {
             feedback.send(big());
@@ -1543,7 +1548,7 @@ mod tests {
     async fn timing_alone_can_read_a_long_trace_and_never_returns_task_content() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("control.sock");
-        let listener = bind(&path).unwrap();
+        let mut listener = ipc::Listener::bind(&path).unwrap();
         let mut history = History::default();
         let trace = &mut history.1;
         trace.start();
@@ -1619,6 +1624,7 @@ mod tests {
         assert!(cause(&"x ".repeat(500)).len() <= 120);
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn oversized_transcript_is_never_partially_sent() {
         let (sender, mut reader) = std::os::unix::net::UnixStream::pair().unwrap();
@@ -1792,9 +1798,9 @@ mod tests {
         jobs: mpsc::UnboundedSender<Job>,
         text: &str,
     ) -> (Vec<u8>, tokio::task::JoinHandle<io::Result<()>>) {
-        let (client, server) = UnixStream::pair().unwrap();
+        let (client, server) = tokio::io::duplex(64 * 1024);
         let task = tokio::spawn(handle(server, Arc::default(), events.clone(), jobs));
-        let (reader, mut writer) = client.into_split();
+        let (reader, mut writer) = tokio::io::split(client);
         let mut line = serde_json::to_vec(&Request::Say {
             text: text.into(),
             context: events.context(),
@@ -1811,9 +1817,9 @@ mod tests {
         let events = bus();
         let (jobs, _worker) = mpsc::unbounded_channel();
         let ask = async |page| {
-            let (client, server) = UnixStream::pair().unwrap();
+            let (client, server) = tokio::io::duplex(64 * 1024);
             tokio::spawn(handle(server, Arc::default(), events.clone(), jobs.clone()));
-            let (reader, mut writer) = client.into_split();
+            let (reader, mut writer) = tokio::io::split(client);
             let mut line = serde_json::to_vec(&Request::Open { page }).unwrap();
             line.push(b'\n');
             writer.write_all(&line).await.unwrap();
@@ -1892,9 +1898,9 @@ mod tests {
         // Blank text is refused, longer sentences go to the agent and stream until the task ends.
         let (reply, _) = typed(&events, jobs.clone(), "   ").await;
         assert!(String::from_utf8(reply).unwrap().contains("error"));
-        let (client, server) = UnixStream::pair().unwrap();
+        let (client, server) = tokio::io::duplex(64 * 1024);
         let task = tokio::spawn(handle(server, Arc::default(), events.clone(), jobs));
-        let (reader, mut writer) = client.into_split();
+        let (reader, mut writer) = tokio::io::split(client);
         writer
             .write_all(b"{\"command\":\"say\",\"text\":\"yes please open the settings\"}\n")
             .await
@@ -1924,9 +1930,9 @@ mod tests {
 
         // One task in flight: a new request is accepted and waits for it.
         events.running.store(1, Ordering::SeqCst);
-        let (client, server) = UnixStream::pair().unwrap();
+        let (client, server) = tokio::io::duplex(64 * 1024);
         let waiting = tokio::spawn(handle(server, Arc::default(), events.clone(), jobs.clone()));
-        let (reader, mut writer) = client.into_split();
+        let (reader, mut writer) = tokio::io::split(client);
         writer
             .write_all(b"{\"command\":\"say\",\"text\":\"while you work\"}\n")
             .await
@@ -1963,14 +1969,5 @@ mod tests {
             "a refused request is not queued"
         );
         refused.abort();
-    }
-
-    #[test]
-    fn refuses_different_uid() {
-        let other = geteuid().as_raw() ^ 1;
-        assert_eq!(
-            check_uid(other).unwrap_err().kind(),
-            io::ErrorKind::PermissionDenied
-        );
     }
 }

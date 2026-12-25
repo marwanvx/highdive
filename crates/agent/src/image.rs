@@ -29,6 +29,7 @@ impl Image {
     }
 
     /// The image shrunk to this size: `sharp` for the model to read, else cheaply, to compare.
+    #[cfg_attr(windows, allow(dead_code))] // For the Windows desktop adapter.
     pub(crate) fn sized(&self, (width, height): (u32, u32), sharp: bool) -> std::io::Result<Image> {
         Ok(Image {
             bgr: shrink(self.width, self.height, &self.bgr, (width, height), sharp)?,
@@ -37,13 +38,11 @@ impl Image {
         })
     }
 
-    #[cfg(target_os = "linux")]
     pub(crate) fn url(&self) -> std::io::Result<String> {
         Ok(self.encoded()?.data_url())
     }
 
     /// The frame as the model gets it: whichever of PNG and JPEG uploads faster.
-    #[cfg(target_os = "linux")]
     pub(crate) fn encoded(&self) -> std::io::Result<WireImage> {
         let png = self.to_png()?;
         if png.len() > SMALL_PNG {

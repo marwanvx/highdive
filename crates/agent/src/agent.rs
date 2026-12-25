@@ -205,5 +205,5 @@ impl<E: Engine, D: Desktop> Agent<E, D> {
     }
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
 mod tests;

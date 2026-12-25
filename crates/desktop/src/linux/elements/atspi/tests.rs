@@ -1,4 +1,5 @@
 use super::*;
+use crate::elements::{FieldQuery, FieldTarget};
 use std::os::unix::net::UnixStream;
 use zbus::{connection::Builder, interface};
 

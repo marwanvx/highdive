@@ -189,7 +189,7 @@ impl<D: Desktop> ToolHost for Host<D> {
         if let Some(spend) = &self.spend
             && let Err(error) = spend.record(&Billing::Plan, Tokens::default())
         {
-            eprintln!("highdive: usage is not counted: {error}");
+            highdive_core::note!("highdive: usage is not counted: {error}");
         }
     }
 

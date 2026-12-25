@@ -6,10 +6,7 @@ use highdive_voice::{Result, library, models};
 fn chosen(code: Option<&str>) -> Result<&'static Language> {
     let code = match code {
         Some(code) => code.to_owned(),
-        #[cfg(target_os = "linux")]
         None => highdive_core::voice_settings()?.language().code,
-        #[cfg(not(target_os = "linux"))]
-        None => "en".to_owned(),
     };
     language::find(&code).ok_or_else(|| {
         let known: Vec<_> = language::languages().iter().map(|l| l.code).collect();
@@ -94,7 +91,25 @@ pub fn ocr(language: Option<&str>, json: bool) -> Result<()> {
     if !json {
         println!("{n} file(s) downloaded and checked against their SHA-256");
     }
+    // Linux names its package; Windows users have nothing that would tell them.
+    #[cfg(windows)]
+    if !tesseract_runs() {
+        return Err("the data is downloaded, but Tesseract, the program that reads it, is not installed. Install it with `winget install UB-Mannheim.TesseractOCR` or from https://github.com/tesseract-ocr/tesseract/releases".into());
+    }
     Ok(())
+}
+
+#[cfg(windows)]
+fn tesseract_runs() -> bool {
+    use std::{os::windows::process::CommandExt, process::Stdio};
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    std::process::Command::new(models::tesseract())
+        .arg("--version")
+        .creation_flags(CREATE_NO_WINDOW)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
 }
 
 /// `setup library`: the Moonshine library for this CPU.
@@ -107,7 +122,6 @@ pub fn library(json: bool) -> Result<()> {
 }
 
 /// `setup voice languages [--json]`: what each language has, and what is installed.
-#[cfg(target_os = "linux")]
 pub fn languages(json: bool) -> Result<()> {
     use serde_json::json;
     let settings = highdive_core::voice_settings()?;
@@ -151,7 +165,7 @@ pub fn languages(json: bool) -> Result<()> {
         "unserved": now.unserved,
         "languages": rows,
         "whisper": whisper_report(&settings.whisper_model, &now.code),
-        "speaker_missing": highdive_voice::speech::missing_program(),
+        "speaker_missing": speaker_missing(),
     });
     if json {
         println!("{report}");
@@ -209,7 +223,6 @@ pub fn languages(json: bool) -> Result<()> {
 }
 
 /// What `setup ocr download` would fetch for this language, English included.
-#[cfg(target_os = "linux")]
 fn ocr_bytes(id: &str) -> u64 {
     let ids: &[&str] = if id == "eng" { &["eng"] } else { &[id, "eng"] };
     ids.iter()
@@ -219,7 +232,6 @@ fn ocr_bytes(id: &str) -> u64 {
 }
 
 /// The Whisper sizes, what each still needs, and why the saved choice cannot be used.
-#[cfg(target_os = "linux")]
 fn whisper_report(model: &str, language: &str) -> serde_json::Value {
     use highdive_voice::whisper;
     use serde_json::json;
@@ -245,4 +257,16 @@ fn whisper_report(model: &str, language: &str) -> serde_json::Value {
         "error": program.err().map(|e| e.to_string()),
     });
     json!({"model": model, "sizes": sizes, "program": program, "error": error})
+}
+
+/// The program spoken replies need and lack.
+#[cfg(target_os = "linux")]
+fn speaker_missing() -> Option<&'static str> {
+    highdive_voice::speech::missing_program()
+}
+
+/// Windows plays sound itself.
+#[cfg(windows)]
+fn speaker_missing() -> Option<&'static str> {
+    None
 }

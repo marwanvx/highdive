@@ -7,7 +7,6 @@ use highdive_core::task::Reply;
 use std::io;
 use tokio::sync::mpsc::Sender;
 
-#[cfg(target_os = "linux")]
 pub mod keyed;
 
 /// A tool call exactly as the model wrote it.
@@ -28,7 +27,6 @@ pub struct ToolResult {
 }
 
 /// Added only by the adapter that actually sends the pixels, so it never outlives them.
-#[cfg(target_os = "linux")]
 pub(crate) fn image_caption(width: u32, height: u32) -> String {
     format!("Image attached ({width}x{height}).")
 }

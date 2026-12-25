@@ -1,6 +1,6 @@
 //! Coverage of the element map over every open window, for `highdive debug elements`.
-use super::{Element, Toplevel, atspi};
 use crate::capture::filter::{gnome::Shell, x11::toplevels as x11_toplevels};
+use crate::elements::{Element, Toplevel, atspi};
 use std::{
     io,
     time::{Duration, Instant},

@@ -919,6 +919,8 @@ dependencies = [
  "tempfile",
  "tokio",
  "ureq",
+ "windows",
+ "windows-core",
  "x11rb",
  "zbus",
 ]
@@ -944,6 +946,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
+ "windows",
 ]
 
 [[package]]
@@ -957,6 +960,7 @@ dependencies = [
  "tokio",
  "toml",
  "toml_edit",
+ "windows",
  "zbus",
 ]
 
@@ -1006,6 +1010,7 @@ dependencies = [
  "earshot",
  "flate2",
  "futures-util",
+ "highdive-core",
  "hound",
  "libloading 0.9.1",
  "rustls",
@@ -1015,6 +1020,7 @@ dependencies = [
  "tokio",
  "tokio-tungstenite",
  "ureq",
+ "windows",
 ]
 
 [[package]]

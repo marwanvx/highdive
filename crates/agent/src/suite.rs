@@ -1,5 +1,7 @@
 //! What the app suite ([`apps`]) shares with its runner: how one request is driven on this session's X
 //! server, how a run is judged to have ended, and the report.
+// A harness that reports to the person running it, not part of the daemon.
+#![allow(clippy::print_stderr)]
 use crate::{
     agent::{Agent, Outcome},
     engine::Engine,

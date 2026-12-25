@@ -6,32 +6,57 @@ license.workspace = true
 
 [dependencies]
 highdive-core = { version = "0.1.0", path = "../core" }
+highdive-desktop = { version = "0.1.0", path = "../desktop" }
+highdive-voice = { version = "0.1.0", path = "../voice" }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 tempfile = "3.27.0"
-tokio = { version = "1.54.2", features = ["sync"] }
-
-[target.'cfg(target_os = "linux")'.dependencies]
+tokio = { version = "1.54.2", features = ["sync", "io-util", "macros", "process", "rt", "time"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 ureq = { version = "3.6.0", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
-tokio = { version = "1.54.2", features = ["io-util", "macros", "process", "rt", "time"] }
-highdive-voice = { version = "0.1.0", path = "../voice" }
-highdive-desktop = { version = "0.1.0", path = "../desktop" }
-zbus = { version = "6.6.0", default-features = false, features = ["tokio"] }
-x11rb = "0.14.0"
 # The `script` tool. no_module: no `import`, so a script cannot load files as code. no_closure: a
 # chain of captured variables has no size limit and overflows the stack, which kills the process.
 rhai = { version = "1.27.0", features = ["no_closure", "no_module", "no_time", "serde"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = { version = "6.6.0", default-features = false, features = ["tokio"] }
+x11rb = "0.14.0"
 # Rename without replacing (`script`'s move); already in the tree through tempfile.
 rustix = { version = "1.1.6", features = ["fs"] }
 
+[target.'cfg(windows)'.dependencies]
+# Already in the tree; `implement` needs the core crate by name.
+windows-core = "0.62.2"
+windows = { version = "0.62.2", features = [
+    "Media_Control",
+    "Media_SpeechSynthesis",
+    "Wdk_System_SystemServices",
+    "Win32_Foundation",
+    "Win32_Media_Audio",
+    "Win32_Media_Audio_Endpoints",
+    "Win32_Security",
+    "Win32_Storage_EnhancedStorage",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_DataExchange",
+    "Win32_System_Memory",
+    "Win32_System_Ole",
+    "Win32_System_Registry",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_System_Variant",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_PropertiesSystem",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
 [dev-dependencies]
 png = "0.18.1"
+highdive-bench = { version = "0.1.0", path = "../bench" }
 highdive-core = { path = "../core", features = ["live-codex-test"] }
-tokio = { version = "1.54.2", features = ["rt"] }
+tokio = { version = "1.54.2", features = ["rt", "test-util"] }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
-tokio = { version = "1.54.2", features = ["test-util"] }
-highdive-bench = { version = "0.1.0", path = "../bench" }
 x11rb = { version = "0.14.0", features = ["shape", "xtest"] }
 zbus = { version = "6.6.0", default-features = false, features = ["tokio", "p2p"] }

@@ -14,9 +14,38 @@ fn writable() -> io::Result<()> {
     fs::remove_file(path)
 }
 
+/// An error for people to paste: no user name in it.
+fn redacted(error: &io::Error) -> String {
+    let text = error.to_string();
+    #[cfg(windows)]
+    if let Some(home) = std::env::home_dir().and_then(|h| h.to_str().map(str::to_owned)) {
+        return text.replace(&home, "~");
+    }
+    text
+}
+
+#[cfg(windows)]
+const FIXES: [&str; 2] = [
+    r"Correct the setting in %APPDATA%\highdive\config.toml, or delete the file to start over.",
+    "Sign out of Windows and in again, then retry.",
+];
+#[cfg(not(windows))]
+const FIXES: [&str; 2] = [
+    "Correct the setting in highdive/config.toml under XDG_CONFIG_HOME (default ~/.config).",
+    "Set XDG_RUNTIME_DIR to an absolute, private directory you can write to.",
+];
+
 async fn running() -> io::Result<()> {
     let path = runtime_dir()?.join("control.sock");
-    timeout(Duration::from_secs(2), control::probe(&path)).await?
+    let probed = timeout(Duration::from_secs(2), control::probe(&path)).await?;
+    probed.map_err(|error| {
+        // A missing pipe reads as a missing file, which tells nobody anything.
+        if cfg!(windows) && error.kind() == io::ErrorKind::NotFound {
+            io::Error::other("it is not running")
+        } else {
+            error
+        }
+    })
 }
 
 /// Counts and total time per capture stage (fixed codes, no content) from the running daemon.
@@ -35,12 +64,12 @@ pub async fn doctor() -> bool {
         Check {
             name: "Config valid",
             result: config::load().map(drop),
-            fix: "Correct the setting in highdive/config.toml under XDG_CONFIG_HOME (default ~/.config).",
+            fix: FIXES[0],
         },
         Check {
             name: "Runtime directory writable",
             result: writable(),
-            fix: "Set XDG_RUNTIME_DIR to an absolute, private directory you can write to.",
+            fix: FIXES[1],
         },
         Check {
             name: "Daemon running",
@@ -55,7 +84,12 @@ pub async fn doctor() -> bool {
             Ok(()) => println!("PASS  {}", check.name),
             Err(err) => {
                 healthy = false;
-                println!("FAIL  {}: {err}\n      {}", check.name, check.fix);
+                println!(
+                    "FAIL  {}: {}\n      {}",
+                    check.name,
+                    redacted(&err),
+                    check.fix
+                );
             }
         }
     }
