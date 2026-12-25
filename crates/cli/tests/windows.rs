@@ -120,7 +120,9 @@ fn doctor_reports_without_names() {
         "Windows voice",
         "OCR",
         "INFO  Session",
-        "INFO  Screen capture",
+        "Seeing the screen",
+        "Watching for double Escape",
+        "Reading an app's controls",
     ] {
         assert!(text.contains(expected), "{expected}: {text}");
     }
@@ -407,6 +409,10 @@ fn message_of(process: u32) -> String {
                     let mut text = [0u16; 1024];
                     // 0xFFFF is where a message box keeps its text.
                     let length = GetDlgItemTextW(window, 0xFFFF, &mut text);
+                    // The window can be found before its words are in it.
+                    if length == 0 {
+                        return false;
+                    }
                     words = String::from_utf16_lossy(&text[..length as usize]);
                     PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0)).unwrap();
                     return true;
