@@ -440,15 +440,16 @@ async fn buttons_wheels_and_drags_arrive_as_sent() {
     move_to(&mut desktop, window.center("list")).await;
     let since = window.mark();
     {
+        let reader = desktop;
         // SAFETY: diagnostics only.
-        let describe = || unsafe {
+        let describe = move || unsafe {
             use windows::Win32::UI::WindowsAndMessaging::*;
             let mut p = POINT::default();
             let _ = GetCursorPos(&mut p);
             let under = WindowFromPoint(p);
             let mut class = [0u16; 128];
             let n = GetClassNameW(under, &mut class) as usize;
-            let first = desktop
+            let first = reader
                 .tops()
                 .unwrap()
                 .into_iter()
