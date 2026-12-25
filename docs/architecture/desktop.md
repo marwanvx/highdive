@@ -25,9 +25,14 @@ The time limits on this page are base values. Slow machines stretch them up to 4
 
 **Key watch** ([keywatch.rs](../../crates/desktop/src/windows/keywatch.rs)): one thread with low-level keyboard and mouse hooks reports double Escape, the talk key and the user taking the mouse. Highdive's own input carries a random mark; anything else, including other programs' input, counts as the user. Windows removes a slow hook silently, so before each input a harmless movement and key release must come back through both. While a window with higher rights has the keyboard the hooks of an ordinary program see nothing: double Escape does not work then, no input is sent, and Stop remains.
 
+Controls come from UI Automation ([`windows/elements.rs`](../../crates/desktop/src/windows/elements.rs)) on a thread of its own: one cached read of the focused window and its program's pop-ups within a time limit, cut where the time ran out. A call that never returns leaves that thread behind and starts another, at most four. Actions use the patterns a control reports and are read back; a password field is never listed or read, only masked. `InputEvent::Text` on a listed element is unsupported: UI Automation replaces a whole value and cannot insert at the caret.
+
 Traps, each found on the CI desktop:
 
 - `SetForegroundWindow` returns, and the window counts as foreground, before its thread has raised it. `focus` waits until nothing ordinary covers it and then for one composition; input sent earlier lands on the window behind.
+- UI Automation's click on a native button sends it and waits: a dialog it opens holds the program inside that call and cannot be read until closed. Buttons of Windows' own class are clicked with a posted `BM_CLICK`.
+- A Win32 track bar reports its position in percent and takes a number in the same unit; a WinForms drop-down list reports no expand pattern and is chosen by setting its value.
+- Chromium builds a page's tree only once asked. The first list waits for it within its limit; a browser just started can take longer.
 - Of wheel events sent in the same instant Windows loses some: a scroll is one event per axis with all its notches.
 - A mouse movement by nothing never reaches a low-level hook, and the mouse hook reports only the low 32 bits of `dwExtraInfo`.
 - Windows keeps an injected key or button down when the process that pressed it is killed.

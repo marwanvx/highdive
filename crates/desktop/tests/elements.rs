@@ -424,7 +424,10 @@ async fn winforms_controls_are_set_and_a_dialog_does_not_block() {
     );
     let too_far = values.set(volume, &ElementOp::Number(700.)).await;
     println!("slider to 700: {too_far:?}");
-    assert!(!matches!(too_far, Outcome::Confirmed(_)));
+    assert!(
+        matches!(&too_far, Outcome::NotSent(why) if why.kind() == ErrorKind::InvalidInput),
+        "{too_far:?}"
+    );
 
     let open = find(&map, "button", "Open question");
     let start = Instant::now();
@@ -534,11 +537,18 @@ async fn a_page_in_edge_is_listed_with_its_passwords_masked() {
     let id = window_titled(&desktop, "Highdive page");
     desktop.focus(id).await.unwrap();
     let start = Instant::now();
-    let first = values.map(id).await;
-    let first = first.unwrap();
+    // A browser builds a page's tree only once asked. The first list waits for it as long as it may; a browser
+    // that has just started can take longer still.
+    let mut lists = 1;
+    let mut first = values.map(id).await.unwrap();
     println!("first list after {:?}:", start.elapsed());
     print(&first);
-    assert!(first.iter().any(|e| e.name == "Send"), "the page at once");
+    while !first.iter().any(|e| e.name == "Send") {
+        assert!(start.elapsed() < budget::scaled(Duration::from_secs(3)));
+        first = values.map(id).await.unwrap();
+        lists += 1;
+    }
+    println!("the page in list {lists}, after {:?}", start.elapsed());
     let map = mapped(
         &mut values,
         id,

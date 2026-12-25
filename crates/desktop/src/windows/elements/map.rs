@@ -235,6 +235,7 @@ pub(super) fn map(
 ) -> io::Result<()> {
     live(window)?;
     loop {
+        let start = Instant::now();
         s.found.clear();
         // The read before is only replaced once there is time for another.
         out.lock().unwrap().clear();
@@ -242,7 +243,8 @@ pub(super) fn map(
         // Chromium builds a page's tree only once somebody asks, and answers the first time without it. A window
         // that has no page at all is waited for once.
         let waiting = pages.chromium && !pages.built && !s.settled.contains(&window);
-        if !waiting || Instant::now() + RETRY * 3 >= deadline {
+        // Another read takes about as long as this one did.
+        if !waiting || Instant::now() + RETRY + start.elapsed() >= deadline {
             if pages.chromium {
                 s.settled.insert(window);
             }

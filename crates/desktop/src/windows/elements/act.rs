@@ -4,7 +4,13 @@
 use super::{map::*, *};
 use crate::control_types::{self as kind, clean};
 use ::windows::{
-    Win32::{Foundation::POINT, UI::Input::KeyboardAndMouse::IsWindowEnabled},
+    Win32::{
+        Foundation::{HWND, LPARAM, POINT, WPARAM},
+        UI::{
+            Input::KeyboardAndMouse::IsWindowEnabled,
+            WindowsAndMessaging::{BM_CLICK, PostMessageW, RealGetWindowClassW},
+        },
+    },
     core::{BSTR, Interface},
 };
 use highdive_core::action::Button;
@@ -229,33 +235,59 @@ pub(super) fn operate(s: &mut Session, element: &Element, event: &InputEvent) ->
     if !matches!(event, InputEvent::Click(Button::Left)) {
         return Err(unsupported());
     }
+    let text = takes_text(s, &c, element.role);
+    let press = if text { None } else { press(&c) };
+    if !text && press.is_none() {
+        return Err(unsupported());
+    }
+    let unfolded = match &press {
+        // SAFETY: a live property of the pattern.
+        Some(Press::Unfold(p)) => {
+            unsafe { p.CurrentExpandCollapseState() }.map_err(failed)?
+                == ExpandCollapseState_Expanded
+        }
+        _ => false,
+    };
+    if let Some(Press::Invoke(_) | Press::Toggle(_) | Press::Select(_)) = press
+        && let Some(button) = native_button(&c.now)
+    {
+        // Asked through the pattern, a button that opens a dialog holds its program inside our call, and it
+        // answers nothing until the dialog is closed. Posted, the click is the program's own business.
+        // SAFETY: a message without pointers to a window just read.
+        return unsafe { PostMessageW(Some(button), BM_CLICK, WPARAM(0), LPARAM(0)) }
+            .map_err(failed);
+    }
+    // SAFETY: a setting of the session's own connection.
+    unsafe { s.uia.SetTransactionTimeout(PRESS) }.map_err(failed)?;
     // SAFETY: calls on patterns and the element just read.
     let done = unsafe {
-        if takes_text(s, &c, element.role) {
-            c.now.SetFocus()
-        } else {
-            match press(&c).ok_or_else(unsupported)? {
-                Press::Invoke(p) => p.Invoke(),
-                Press::Toggle(p) => p.Toggle(),
-                Press::Select(p) => p.Select(),
-                Press::Unfold(p) => {
-                    if p.CurrentExpandCollapseState().map_err(failed)?
-                        == ExpandCollapseState_Expanded
-                    {
-                        p.Collapse()
-                    } else {
-                        p.Expand()
-                    }
-                }
-            }
+        match press {
+            None => c.now.SetFocus(),
+            Some(Press::Invoke(p)) => p.Invoke(),
+            Some(Press::Toggle(p)) => p.Toggle(),
+            Some(Press::Select(p)) => p.Select(),
+            Some(Press::Unfold(p)) if unfolded => p.Collapse(),
+            Some(Press::Unfold(p)) => p.Expand(),
         }
     };
+    // SAFETY: as above.
+    let _ = unsafe { s.uia.SetTransactionTimeout(TRANSACTION) };
     match done {
         Ok(()) => Ok(()),
         // Done a second time it might do it twice.
         Err(why) if timed_out(&why) => Ok(()),
         Err(why) => Err(failed(why)),
     }
+}
+
+/// The window of an element that is one of Windows' own buttons, however a toolkit has dressed it up.
+fn native_button(element: &IUIAutomationElement) -> Option<HWND> {
+    // SAFETY: a cached property.
+    let window = unsafe { element.CachedNativeWindowHandle() }.ok()?;
+    let mut class = [0u16; 8];
+    // SAFETY: a handle, which may be of a closed window, and a buffer of the length passed.
+    let n = unsafe { RealGetWindowClassW(window, &mut class) } as usize;
+    (!window.is_invalid() && String::from_utf16_lossy(&class[..n]) == "Button").then_some(window)
 }
 
 /// Look until the result shows or the program has had its time; what was last read is kept in `seen`.
