@@ -65,6 +65,12 @@ isolated cargo test --locked -p highdive-agent --test ui -- --ignored
 
 [windows.yml](../.github/workflows/windows.yml) builds the bar with Qt and runs [screen.ps1](../crates/ui/tests/windows/screen.ps1), which clicks, types, changes accessibility settings and uploads screenshots as the `windows-bar` artifact. It takes over the screen, so run it only on a throwaway machine. The `test-driver` feature lets [Drive.qml](../crates/ui/tests/windows/Drive.qml) stand in for the daemon; never ship a build with it. The last part of the test runs the real daemon and bar, with [stand_in_daemon.rs](../crates/core/examples/stand_in_daemon.rs) in place of the agent.
 
+## The Windows package
+
+[windows-package.yml](../.github/workflows/windows-package.yml) runs on demand, on `v*` tags and when packaging files change. [package.ps1](../packaging/windows/package.ps1) makes the release build and the portable zip with Qt, the Visual C++ runtime, licences and a SHA-256 file, and fails if an imported DLL is missing or a program holds a path of the building machine. A second job tries the zip on a machine that did not build it: as a new standard user under a Unicode path, and in a Windows container without the runtime. Those scripts change accounts and Defender settings, so run them only on a throwaway machine. A person with a Windows PC follows [WINDOWS-CHECK.md](WINDOWS-CHECK.md).
+
+Processors without AVX are not emulated: [windows-package-cpu.ps1](../.github/windows-package-cpu.ps1) reads the disassembly instead and fails when a function that is not named for a processor feature uses newer instructions.
+
 ## Other ignored tests (not in CI)
 
 | Covers | Command | Needs |

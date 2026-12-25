@@ -1,0 +1,69 @@
+Highdive @VERSION@ for Windows: untested preview
+=============================================
+
+Highdive is a desktop assistant. You type or say what you want, and it does it with your mouse
+and keyboard, using an AI provider that you choose.
+
+UNTESTED PREVIEW. It has been built and checked only on a server copy of Windows. Nobody has yet
+tried it on an ordinary Windows 10 or 11 computer. Do not use it for anything that matters, and
+watch it while it works.
+
+Needs: Windows 10 (version 2004 or newer) or Windows 11, on a 64-bit Intel or AMD processor.
+It needs no administrator rights and installs nothing.
+
+
+HOW TO START
+  1. Extract the whole zip first: right-click it, choose "Extract All". Running it from inside
+     the zip does not work.
+  2. Open the new folder and double-click "Start Highdive".
+  3. The first time, Settings opens. Choose an AI provider. You need your own account or key, and
+     the provider may charge you. Speaking to it is optional.
+  A small black bar appears at the top of the screen. Point at it for its buttons.
+
+
+WHAT WINDOWS MAY WARN ABOUT
+  * "Windows protected your PC" or "unknown publisher": the programs are not signed. If you got the
+    zip from where you meant to, choose "More info", then "Run anyway". To check that the download
+    is whole and unchanged, compare this with the .sha256 file published beside the zip
+    (in PowerShell):   Get-FileHash .\Highdive-@VERSION@-windows-x64.zip
+    To stop the warnings before extracting: right-click the zip, Properties, tick "Unblock".
+  * Antivirus software may warn about or block it: it is unsigned and it moves the mouse and types,
+    which is its job. If you are not comfortable with that, do not run it.
+  * Speaking to it needs the microphone: Settings, Privacy & security, Microphone.
+
+
+WHAT IT SENDS
+  With a provider chosen, what you ask and pictures of the window you are working in go to that
+  provider. With none chosen, nothing is sent. Downloads of speech or text-reading files happen only
+  when you press Download.
+
+
+HOW TO STOP IT
+  * Stop a task: the round Stop button beside the bar, or press Escape twice.
+  * Close Highdive completely: point at the bar, open Settings, then "Quit Highdive".
+
+
+WHAT IT CANNOT DO
+  It cannot act in programs run as administrator, on permission prompts or on the lock screen.
+  It hands those back to you.
+
+
+WHERE YOUR FILES ARE   (paste a line into the File Explorer address bar)
+  Settings:                 %APPDATA%\highdive
+  Log, usage, downloads:    %LOCALAPPDATA%\highdive      (log: highdive-ui.log)
+  Speech models:            %LOCALAPPDATA%\moonshine_voice
+  API keys:                 Control Panel, Credential Manager, Windows Credentials,
+                            entries whose name starts with "highdive/"
+
+
+HOW TO REMOVE EVERYTHING
+  1. Quit Highdive (above).
+  2. Delete the folder you extracted, and the zip.
+  3. Delete the three folders under "Where your files are".
+  4. Remove the "highdive/" entries in Credential Manager.
+  Highdive adds no service and nothing that starts with Windows.
+
+
+LICENCES
+  Highdive is free software under Apache-2.0 or MIT, at your choice. It includes Qt (LGPL-3.0),
+  Rust libraries and the Microsoft Visual C++ runtime. See the "licenses" folder.

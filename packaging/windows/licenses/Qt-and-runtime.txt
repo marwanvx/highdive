@@ -1,0 +1,20 @@
+Qt @QT@
+
+This folder's programs use the Qt libraries (the Qt6*.dll files and the plugin and QML folders
+beside them) under the GNU Lesser General Public License version 3: LGPL-3.0.txt, which adds to
+GPL-3.0.txt. Qt is copyright The Qt Company Ltd. and other contributors. Highdive does not modify it.
+
+The source code of exactly this version of Qt is at:
+  https://download.qt.io/archive/qt/@QTSERIES@/@QT@/submodules/
+
+Qt is linked dynamically. You may replace any Qt file here with your own build of a compatible
+version, and you may reverse engineer Highdive as far as needed to debug such a change.
+
+The files Qt-*.spdx list the third-party code inside those libraries, with its copyright notices
+and licences, as Qt publishes them.
+
+Microsoft Visual C++ runtime
+
+vcruntime140*.dll, msvcp140*.dll and any other such files here are Microsoft's, copied unchanged
+from the Visual Studio redistributable folder and distributed with this program under the Visual
+Studio licence terms for distributable code.
