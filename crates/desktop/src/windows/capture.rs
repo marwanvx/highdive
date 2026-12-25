@@ -15,6 +15,7 @@ use ::windows::Win32::{
     Devices::Display::*,
     Foundation::{COLORREF, ERROR_SUCCESS, POINT, RECT},
     Graphics::{Dwm::DwmFlush, Gdi::*},
+    Storage::Xps::{PRINT_WINDOW_FLAGS, PrintWindow},
     System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency},
     UI::{Input::KeyboardAndMouse::IsWindowEnabled, WindowsAndMessaging::*},
 };
@@ -41,69 +42,118 @@ impl Win32 {
             width,
             height,
         } = area;
-        if width <= 0 || height <= 0 {
-            return Err(io::ErrorKind::InvalidInput.into());
-        }
-        let len = (width as usize)
-            .checked_mul(height as usize)
-            .and_then(|n| n.checked_mul(4))
-            .ok_or(io::ErrorKind::InvalidInput)?;
-        let info = BITMAPINFO {
-            bmiHeader: BITMAPINFOHEADER {
-                biSize: size_of::<BITMAPINFOHEADER>() as u32,
-                biWidth: width,
-                // Negative: the top row first.
-                biHeight: -height,
-                biPlanes: 1,
-                biBitCount: 32,
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        let mut bits = std::ptr::null_mut();
-        let failed = |error: ::windows::core::Error| {
+        let pixels = bitmap(width, height, |memory, screen| {
+            // CAPTUREBLT: layered windows too, so the picture is what the user sees.
+            // SAFETY: both are live device contexts.
+            unsafe {
+                BitBlt(
+                    memory,
+                    0,
+                    0,
+                    width,
+                    height,
+                    Some(screen),
+                    x,
+                    y,
+                    SRCCOPY | CAPTUREBLT,
+                )
+            }
+        })
+        .map_err(|error| {
             io::Error::other(format!(
-                "Windows did not let Highdive take a picture of the screen: {}",
-                error.message()
+                "Windows did not let Highdive take a picture of the screen: {error}"
             ))
-        };
-        // SAFETY: every object made here is released once; the bits belong to the bitmap and are copied out while it
-        // lives, after GdiFlush has finished the drawing.
-        let pixels = unsafe {
-            let screen = GetDC(None);
-            let memory = CreateCompatibleDC(Some(screen));
-            let copied = CreateDIBSection(Some(memory), &info, DIB_RGB_COLORS, &mut bits, None, 0)
-                .and_then(|bitmap| {
-                    let before = SelectObject(memory, bitmap.into());
-                    // CAPTUREBLT: layered windows too, so the picture is what the user sees.
-                    let drawn = BitBlt(
-                        memory,
-                        0,
-                        0,
-                        width,
-                        height,
-                        Some(screen),
-                        x,
-                        y,
-                        SRCCOPY | CAPTUREBLT,
-                    );
-                    let _ = GdiFlush();
-                    let copied =
-                        drawn.map(|()| std::slice::from_raw_parts(bits.cast::<u8>(), len).into());
-                    SelectObject(memory, before);
-                    let _ = DeleteObject(bitmap.into());
-                    copied
-                });
-            let _ = DeleteDC(memory);
-            ReleaseDC(None, screen);
-            copied.map_err(failed)?
-        };
+        })?;
         Ok(Frame {
             width: width as u32,
             height: height as u32,
-            pixels,
+            pixels: pixels.into(),
             timestamp: now(),
         })
+    }
+
+    /// Takes out of `frame`, a picture of `monitor`, whatever shows through a window that draws its own transparency.
+    /// Its own drawing, which Windows gives without anything behind it, stands in wherever it is not opaque.
+    fn unveil(&self, frame: &mut Frame, monitor: Rect, window: u64) -> io::Result<()> {
+        let mut at = RECT::default();
+        // SAFETY: the pointer is to a local.
+        unsafe { GetWindowRect(hwnd(window), &mut at) }.map_err(|_| Unseen::NoWindow)?;
+        let own = Rect {
+            x: at.left - monitor.x,
+            y: at.top - monitor.y,
+            width: at.right - at.left,
+            height: at.bottom - at.top,
+        };
+        let drawing = bitmap(own.width, own.height, |memory, _| {
+            // SAFETY: a live device context; a closed window only makes the call fail.
+            unsafe {
+                PrintWindow(
+                    hwnd(window),
+                    memory,
+                    PRINT_WINDOW_FLAGS(PW_RENDERFULLCONTENT),
+                )
+                .ok()
+            }
+        })
+        .map_err(|_| Unseen::SeeThrough)?;
+        let mut pixels = frame.pixels.to_vec();
+        stack::unveil(
+            &mut pixels,
+            frame.width as i32,
+            frame.height as i32,
+            &drawing,
+            own,
+        );
+        frame.pixels = pixels.into();
+        Ok(())
+    }
+}
+
+/// The pixels of a new bitmap, packed BGRA with the top row first, after `draw` has drawn on it. It starts all zero.
+fn bitmap(
+    width: i32,
+    height: i32,
+    draw: impl FnOnce(HDC, HDC) -> ::windows::core::Result<()>,
+) -> io::Result<Vec<u8>> {
+    if width <= 0 || height <= 0 {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let len = (width as usize)
+        .checked_mul(height as usize)
+        .and_then(|n| n.checked_mul(4))
+        .ok_or(io::ErrorKind::InvalidInput)?;
+    let info = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: width,
+            // Negative: the top row first.
+            biHeight: -height,
+            biPlanes: 1,
+            biBitCount: 32,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let mut bits = std::ptr::null_mut();
+    // SAFETY: every object made here is released once; the bits belong to the bitmap and are copied out while it
+    // lives, after GdiFlush has finished the drawing.
+    unsafe {
+        let screen = GetDC(None);
+        let memory = CreateCompatibleDC(Some(screen));
+        let copied = CreateDIBSection(Some(memory), &info, DIB_RGB_COLORS, &mut bits, None, 0)
+            .and_then(|bitmap| {
+                let before = SelectObject(memory, bitmap.into());
+                let drawn = draw(memory, screen);
+                let _ = GdiFlush();
+                let copied =
+                    drawn.map(|()| std::slice::from_raw_parts(bits.cast::<u8>(), len).to_vec());
+                SelectObject(memory, before);
+                let _ = DeleteObject(bitmap.into());
+                copied
+            });
+        let _ = DeleteDC(memory);
+        ReleaseDC(None, screen);
+        copied.map_err(|error| io::Error::other(error.message()))
     }
 }
 
@@ -235,8 +285,8 @@ fn nature(window: u64) -> (bool, Opacity, Reach) {
     let opacity = if !layered {
         Opacity::Solid
     } else if !read {
-        // Drawn with its own transparency per pixel, which nothing tells.
-        Opacity::Translucent
+        // Drawn with its own transparency per pixel, which only its own drawing tells.
+        Opacity::PerPixel
     } else if how.contains(LWA_ALPHA) && alpha == 0 {
         Opacity::Invisible
     } else if how.contains(LWA_COLORKEY) || (how.contains(LWA_ALPHA) && alpha < 255) {
@@ -287,8 +337,8 @@ fn layer(top: &Top, ours: &impl Fn(u32) -> bool, focused: u64) -> Layer {
 }
 
 impl Win32 {
-    /// Whether this window is in the way at a point of the screen, the one rule for pictures and input: a window
-    /// that lets the pointer through, or a hole of an overlay, is not there.
+    /// Whether this window is in the way at a point of the screen, as pictures judge it: a window that lets the
+    /// pointer through, or a hole of an overlay, is not there.
     pub fn over(&self, window: u64, x: i32, y: i32) -> bool {
         let Some(top) = super::list::describe(hwnd(window)) else {
             return false;
@@ -443,7 +493,11 @@ impl Screen {
         for attempt in 1.. {
             let (mut before, monitor) = self.scene(&ours)?;
             add(&mut before, false)?;
-            let frame = self.grab(&monitor)?;
+            let mut frame = self.grab(&monitor)?;
+            if nature(before.window).1 == Opacity::PerPixel {
+                self.desktop
+                    .unveil(&mut frame, monitor.rect, before.window)?;
+            }
             let (mut after, _) = self.scene(&ours)?;
             add(&mut after, true)?;
             for mask in &after.occluders {

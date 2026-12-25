@@ -9,6 +9,8 @@ pub enum Opacity {
     #[default]
     Solid,
     Translucent,
+    /// With its own transparency in each pixel, which a picture of the window alone tells. It may be opaque all over.
+    PerPixel,
     Invisible,
 }
 
@@ -229,6 +231,36 @@ pub fn shared(a: Rect, b: Rect) -> Option<Rect> {
     })
 }
 
+/// Puts `own`, a window's drawing of itself (BGRA, premultiplied, `at` in the screen's pixels), into `screen` wherever it
+/// is not opaque, so that nothing behind the window is left there. Opaque pixels keep what the screen shows.
+pub fn unveil(screen: &mut [u8], width: i32, height: i32, own: &[u8], at: Rect) {
+    let Some(area) = shared(
+        at,
+        Rect {
+            x: 0,
+            y: 0,
+            width,
+            height,
+        },
+    ) else {
+        return;
+    };
+    for y in area.y..area.y + area.height {
+        let from = (((y - at.y) * at.width + area.x - at.x) * 4) as usize;
+        let to = ((y * width + area.x) * 4) as usize;
+        let length = (area.width * 4) as usize;
+        let row = screen[to..to + length].as_chunks_mut::<4>().0;
+        for (pixel, mine) in row
+            .iter_mut()
+            .zip(own[from..from + length].as_chunks::<4>().0)
+        {
+            if mine[3] != 255 {
+                *pixel = *mine;
+            }
+        }
+    }
+}
+
 /// The monitor that shows most of `window`.
 pub fn monitor(window: Rect, monitors: &[Rect]) -> Option<usize> {
     let area =
@@ -262,7 +294,7 @@ pub fn scene(
     if focused.hidden {
         return Err(Unseen::Hidden.into());
     }
-    if focused.opacity != Opacity::Solid {
+    if matches!(focused.opacity, Opacity::Translucent | Opacity::Invisible) {
         return Err(Unseen::SeeThrough.into());
     }
     let (mut overlays, mut occluders) = (vec![], vec![]);
@@ -504,6 +536,15 @@ mod tests {
         // One that takes the pointer everywhere covers, and its edges stay exact.
         assert_eq!(unseen(over(|_, _| true)), Unseen::Covered("app.exe".into()));
         assert_eq!(parts(rect(3, 5, 50, 20), |_, _| true), [rect(3, 5, 50, 20)]);
+    }
+
+    #[test]
+    fn only_what_shows_through_is_replaced() {
+        // Two by two, one column of it off the left edge of a screen two wide.
+        let mut screen = [9u8; 16];
+        let own = [[1, 1, 1, 255], [2, 2, 2, 255], [3, 3, 3, 0], [4, 4, 4, 128]].concat();
+        unveil(&mut screen, 2, 2, &own, rect(-1, 0, 2, 2));
+        assert_eq!(screen, [9, 9, 9, 9, 9, 9, 9, 9, 4, 4, 4, 128, 9, 9, 9, 9]);
     }
 
     #[test]
