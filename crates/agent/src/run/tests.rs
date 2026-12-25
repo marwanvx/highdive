@@ -836,6 +836,7 @@ fn win(id: u64, app: &str, title: &str) -> Window {
         id,
         app: app.into(),
         title: title.into(),
+        package: String::new(),
     }
 }
 

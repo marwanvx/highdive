@@ -455,12 +455,14 @@ async fn recovery_returns_safe_handles_without_reopening_or_sharing_the_wrong_wi
                 id: 1,
                 app: "Unrelated".into(),
                 title: "private title".into(),
+                package: String::new(),
             });
             *s.activation_does_not_focus.lock().unwrap() = true;
             *s.appears.lock().unwrap() = Some(Window {
                 id: 2,
                 app: "org.gnome.Calculator".into(),
                 title: "private title".into(),
+                package: String::new(),
             });
         },
     )
@@ -519,6 +521,7 @@ async fn catalogue_trials_enforce_the_same_tools_on_both_routes() {
             id: 2,
             app: "org.gnome.Settings".into(),
             title: "private".into(),
+            package: String::new(),
         });
         let mut host = Host::new(tools);
         ask(&mut codex, &mut host, "click once and open Settings")

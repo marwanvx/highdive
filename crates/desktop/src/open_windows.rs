@@ -6,6 +6,8 @@ pub struct Window {
     /// Window class or application id, e.g. `firefox` or `org.gnome.Nautilus`.
     pub app: String,
     pub title: String,
+    /// The package family name of a packaged Windows app; empty otherwise.
+    pub package: String,
 }
 
 /// What a system that lists every surface says about one, to tell which the user can switch to.
@@ -79,6 +81,7 @@ mod tests {
             id,
             app: app.into(),
             title: title.into(),
+            package: String::new(),
         }
     }
 

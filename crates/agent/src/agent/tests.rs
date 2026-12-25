@@ -426,16 +426,19 @@ async fn a_window_handoff_publishes_one_view_and_never_dispatches_an_old_target(
                 id: 1,
                 app: "Source".into(),
                 title: "Original".into(),
+                package: String::new(),
             },
             Window {
                 id: 2,
                 app: "Viewer".into(),
                 title: "Intended".into(),
+                package: String::new(),
             },
             Window {
                 id: 3,
                 app: "Other".into(),
                 title: "Unrelated".into(),
+                package: String::new(),
             },
         ];
         let next_focus = shared.context.clone();
@@ -482,11 +485,13 @@ async fn a_refused_window_activation_shows_the_focused_window_as_it_is() {
             id: 1,
             app: "Source".into(),
             title: "Original".into(),
+            package: String::new(),
         },
         Window {
             id: 2,
             app: "Viewer".into(),
             title: "Intended".into(),
+            package: String::new(),
         },
     ];
     *shared.activation_does_not_focus.lock().unwrap() = true;

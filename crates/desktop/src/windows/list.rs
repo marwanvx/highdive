@@ -211,10 +211,14 @@ impl Win32 {
             .tops()?
             .into_iter()
             .filter(|top| open_windows::switchable(top.surface))
-            .map(|top| Window {
-                id: top.id,
-                app: program(app_pid(&top)).0,
-                title: top.title,
+            .map(|top| {
+                let (app, package) = program(app_pid(&top));
+                Window {
+                    id: top.id,
+                    app,
+                    title: top.title,
+                    package,
+                }
             })
             .collect())
     }
@@ -236,6 +240,19 @@ impl Win32 {
                 .collect(),
             ..Default::default()
         })
+    }
+
+    /// The process that owns a window on screen.
+    pub fn owner(&self, id: u64) -> Option<u32> {
+        describe(hwnd(id)).map(|top| top.pid)
+    }
+
+    /// Where the pointer is.
+    pub fn cursor(&self) -> io::Result<(i32, i32)> {
+        let mut at = Default::default();
+        // SAFETY: the pointer is to a local.
+        unsafe { GetCursorPos(&mut at) }?;
+        Ok((at.x, at.y))
     }
 
     /// The window that has the keyboard.
