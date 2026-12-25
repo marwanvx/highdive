@@ -88,13 +88,13 @@ Applies to every change:
 Found while reviewing the documentation:
 
 - [ ] Approval questions say in plain words what will happen, not internal names such as `Click(Left)`; a choice in a list names the choice.
-- [ ] Spoken "scroll up" and "scroll down" work on Windows.
+- [ ] Built-in spoken commands are only stop, cancel, pause, yes and no. Scroll, volume, mute and play/pause go to the model like any other request; their code and phrases are removed in every language.
+- [ ] The recorded voice clips used by the speech tests and by `highdive setup voice` are replaced with computer-made ones.
 
 ## Public release
 
 - [ ] All checks above pass; the history and files are scanned for secrets and personal data.
 - [ ] Continuous integration passes on Linux and Windows. **Blocked:** GitHub refuses to start jobs while the repository is private (billing).
-- [ ] The origin of the recorded voice clips in `crates/voice/tests/fixtures` is confirmed, or they are replaced.
 - [ ] The repository is made public only after these, with private vulnerability reporting turned on at the same time, because [SECURITY.md](SECURITY.md) depends on it.
 
 ## First release
@@ -122,7 +122,8 @@ Carried over from the earlier plans. Pending, in no fixed order.
 - [ ] KDE Wayland; the bar on KDE and wlroots.
 - [ ] Keyboard access to Allow, Deny and Stop; a provider indicator, sound cues and today's spend.
 - [ ] More `doctor` checks; pin the Moonshine Small model or stop offering it.
-- [ ] Later: ChatGPT sign-in without Codex, live audio, opt-in replay of verified tasks.
+- [ ] Live voice: with a provider that offers it, the model hears speech as it is spoken, so simple requests start sooner. Optional, beside today's speech-to-text, because many providers cannot take live audio. Needs its own privacy text and a cost limit, since audio leaves the computer.
+- [ ] Later: ChatGPT sign-in without Codex, opt-in replay of verified tasks.
 
 **Release engineering**
 - [ ] Signed AppImage and tarball with a verifying installer, run on a CPU without AVX2.
@@ -141,6 +142,7 @@ Carried over from the earlier plans. Pending, in no fixed order.
 
 | Date | Decision | Why |
 |---|---|---|
+| 2026-12-25 | The model handles every spoken request except stop, cancel, pause, yes and no. | One path that works in any app and language; spoken scroll worked on one desktop only. The cost: these commands are no longer instant, free or offline. Stopping never waits for a model. |
 | 2026-12-25 | This file replaces the separate planning folders. | One place for direction; two plans drift apart. |
 | 2026-12-25 | Memory is off until the user turns it on. | Saving information about someone needs their consent. |
 | 2026-12-25 | Custom instructions and memory never change the approval policy, which runs in code after the model. | A prompt cannot be a security boundary. |
