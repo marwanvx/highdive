@@ -246,9 +246,39 @@ mod tests {
     fn installed_voices_make_audio_of_plausible_length() {
         let voices = voices();
         assert!(!voices.is_empty(), "this Windows has no voice at all");
-        let text = "Done. I opened the file you asked for and saved your changes.";
+        let english = "Done. I opened the file you asked for and saved your changes.";
+        let sentences = [
+            (
+                "de",
+                "Fertig. Ich habe die Datei geöffnet und die Änderungen gespeichert.",
+            ),
+            (
+                "es",
+                "Listo. He abierto el archivo que pediste y guardado los cambios.",
+            ),
+            (
+                "fr",
+                "Voilà. J'ai ouvert le fichier demandé et enregistré vos modifications.",
+            ),
+            (
+                "ar",
+                "تم. فتحت الملف الذي طلبته وحفظت التغييرات التي أجريتها.",
+            ),
+            (
+                "ja",
+                "完了しました。ご依頼のファイルを開いて、変更を保存しました。",
+            ),
+        ];
         let mut spoken = Vec::new();
         for (tag, voice) in &voices {
+            let language = tag.split('-').next().unwrap();
+            // The language a reply is in chooses a voice of that language.
+            let chosen = voice_for(language).unwrap().Language().unwrap().to_string();
+            assert_eq!(chosen.split('-').next(), Some(language), "{tag}");
+            let text = sentences
+                .iter()
+                .find(|(l, _)| *l == language)
+                .map_or(english, |(_, text)| text);
             let began = Instant::now();
             let wav = synthesize(voice, text, &|| false).unwrap().unwrap();
             let took = began.elapsed();
@@ -264,7 +294,6 @@ mod tests {
                 spec.sample_rate,
                 spec.channels,
             );
-            // Other languages read the English words slower or spell them out.
             assert!((1.5..20.0).contains(&seconds), "{tag}: {seconds} s");
             assert!(loud > 2000, "{tag}: silence");
             spoken.push(samples);
