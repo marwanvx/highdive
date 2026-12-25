@@ -24,6 +24,7 @@ $said = & "$app\highdive.exe" stop 2>&1
 "daemon says: $said"; if ("$said" -notmatch 'idle') { $failed = 1 }
 # No one sees a window here, and Server Core lacks parts of the desktop that Qt calls: this only shows
 # that Qt loads from the folder. Its ending is reported, not judged; the other test judges the bar.
+$env:QT_LOGGING_RULES = 'qt.qpa.*=true;qt.scenegraph.general=true'
 $bar = Start-Process "$app\highdive-ui.exe" -PassThru -RedirectStandardError C:\hd\bar.err
 Start-Sleep 15
 if ($bar.HasExited) { "bar: ended with $($bar.ExitCode)" } else {
@@ -31,7 +32,9 @@ if ($bar.HasExited) { "bar: ended with $($bar.ExitCode)" } else {
     $bar.Kill()
 }
 $daemon.Kill()
-Get-Content C:\hd\daemon.err, C:\hd\bar.err -ErrorAction SilentlyContinue
+Get-Content C:\hd\daemon.err -ErrorAction SilentlyContinue
+Get-Content C:\hd\bar.err -Tail 40 -ErrorAction SilentlyContinue
+Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Id = 1000 } -ErrorAction SilentlyContinue | ForEach-Object Message
 exit $failed
 '@
 # Some runner images come with the service stopped.

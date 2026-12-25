@@ -50,6 +50,12 @@ function Describe([IntPtr]$w) {
     $id = 0; [void][Win]::GetWindowThreadProcessId($w, [ref]$id)
     "$((Get-Process -Id $id -ErrorAction SilentlyContinue).Name) | $([Win]::Class($w)) | $([Win]::Title($w))"
 }
+# What a dialog says, as a screen reader would read it.
+function Words([IntPtr]$w) {
+    $all = [System.Windows.Automation.AutomationElement]::FromHandle($w).FindAll(
+        [System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+    (@($all | ForEach-Object { $_.Current.Name }) -ne '') -join ' / '
+}
 function Shot([string]$name) {
     $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
     $bitmap = [System.Drawing.Bitmap]::new($screen.Width, $screen.Height)
@@ -108,10 +114,10 @@ $opener = Start-Process pwsh -ArgumentList '-NoProfile', '-EncodedCommand', ([Co
 Start-Sleep -Seconds 15
 $told = if (Test-Path $answer) { (Get-Content $answer -Raw).Trim() } else { 'still waiting for an answer' }
 Say "the shell's answer to opening it: $told; processes: $((Get-Process highdive, highdive-ui, 'Start Highdive' -ErrorAction SilentlyContinue).Name -join ', ')"
-$new = @([Win]::Visible() | Where-Object {
-        $id = 0; [void][Win]::GetWindowThreadProcessId($_, [ref]$id)
-        $_ -notin $before -and $id -ne $opener.Id -and (Get-Process -Id $id -ErrorAction SilentlyContinue).Name -notin 'conhost', 'WindowsTerminal', 'OpenConsole' })
+# The shell's warning belongs to the program that asked, so only consoles are left out.
+$new = @([Win]::Visible() | Where-Object { $_ -notin $before -and [Win]::Class($_) -notmatch 'Console|CASCADIA' })
 Say "opening the marked program from the shell shows: $(if ($new) { ($new | ForEach-Object { Describe $_ }) -join '; ' } else { 'no window' })"
+$new | ForEach-Object { Say "  it says: $(Words $_)" }
 Say "SmartScreen setting of this machine: $((Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer' -ErrorAction SilentlyContinue).SmartScreenEnabled)"
 Shot 'opened-marked'
 $new | ForEach-Object { [void][Win]::PostMessageW($_, 0x10, [IntPtr]::Zero, [IntPtr]::Zero) }
@@ -119,6 +125,20 @@ Start-Sleep 2
 Stop-Process -Id $opener.Id -Force -ErrorAction SilentlyContinue
 Get-Process highdive, highdive-ui, 'Start Highdive' -ErrorAction SilentlyContinue | Stop-Process -Force
 Start-Sleep 2
+
+# ---- Run from inside the zip, Explorer extracts the one program clicked: it must say what to do.
+$alone = Join-Path $folder 'alone'
+New-Item $alone -ItemType Directory | Out-Null
+Copy-Item $start $alone
+Unblock-File (Join-Path $alone 'Start Highdive.exe')
+$single = Start-Process (Join-Path $alone 'Start Highdive.exe') -PassThru
+$box = Await { [Win]::Visible() | Where-Object {
+        $id = 0; [void][Win]::GetWindowThreadProcessId($_, [ref]$id)
+        $id -eq $single.Id -and [Win]::Class($_) -eq '#32770' } | Select-Object -First 1 } 15
+$said = if ($box) { Words $box }
+Check ($said -match 'Extract All') "started on its own, it asks for the whole zip to be extracted: $said"
+Stop-Process -Id $single.Id -Force -ErrorAction SilentlyContinue
+[void]$single.WaitForExit(5000)
 
 # ---- A new standard user.
 $name = 'Zoë Мир'
