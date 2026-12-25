@@ -31,6 +31,9 @@ WHAT WINDOWS MAY WARN ABOUT
     is whole and unchanged, compare this with the .sha256 file published beside the zip
     (in PowerShell):   Get-FileHash .\Highdive-@VERSION@-windows-x64.zip
     To stop the warnings before extracting: right-click the zip, Properties, tick "Unblock".
+  * "Smart App Control blocked an app" (some Windows 11 PCs): Windows then runs no unsigned program
+    it does not know, and has no way to allow just one. Highdive cannot run on that PC for now. Do
+    not turn this protection off only to try it. Windows in S mode cannot run it either.
   * Antivirus software may warn about or block it: it is unsigned and it moves the mouse and types,
     which is its job. If you are not comfortable with that, do not run it.
   * Speaking to it needs the microphone: Settings, Privacy & security, Microphone.
