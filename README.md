@@ -139,4 +139,4 @@ If Highdive is useful to you, star the repository so others can find it, or buy 
 
 ## License
 
-[Apache-2.0](LICENSE). Copyright (c) 2026 highdive contributors The above copyright notice and this permission notice shall be included in all AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER.
+[Apache-2.0](LICENSE). Copyright 2026 Highdive contributors.
