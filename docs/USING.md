@@ -50,7 +50,7 @@ Before a risky action, the bar shows **Allow this?** with the action and its tar
 - A spoken "yes" never approves. A spoken "no" declines.
 - With push-to-talk, pressing the talk key while a prompt is open stops the task.
 - No answer in 60 seconds counts as no.
-- "No" ends the request. Typing what to do instead also counts as no, and with an API-key provider the task continues with your words.
+- "No" ends the request. With an API-key provider, typing what to do instead also counts as no, and the task continues with your words. With Codex, such words wait as the next request, so answer no first.
 
 Turning off **Ask before risky actions** in Settings removes the prompts (full access). Risky actions are then sent at once and shown on the bar, with no pause in which to stop them. Credential and payment fields are still handed back to you. [Safety](SAFETY.md) has the full policy.
 
@@ -58,7 +58,7 @@ Turning off **Ask before risky actions** in Settings removes the prompts (full a
 
 To stop, use any of these:
 
-- the square button on the bar
+- the Stop button beside the bar
 - Escape twice (Windows, GNOME Wayland and X11; can be turned off)
 - say or type "stop" or "cancel"
 - `./run stop`, which builds first; `target/debug/highdive stop` does not, and suits a desktop shortcut

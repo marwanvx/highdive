@@ -27,7 +27,7 @@ Messages are one JSON object per line. A request line must fit in 4096 bytes and
 
 ## Tasks
 
-`ask` streams `call`, `result`, `risky` (a risky action sent without a question), `approve` and finally `end` with `kind`, `text` and `success`. The kinds are `done`, `partial`, `asked`, `said`, `paused`, `stopped`, `refused` (spend cap) and `failed`.
+`ask` streams `call`, `result`, `risky` (a risky action sent without a question), `approve` and finally `end` with `kind`, `text` and `success`. The kinds are `done`, `partial`, `asked`, `said`, `paused`, `stopped`, `refused` (spend cap, or the provider changed) and `failed`.
 
 One task runs and one request may wait behind it. A further one ends as `failed` with "The agent is busy", so background noise cannot queue stale commands. A client that hangs up stops its own task only. A queued request whose client hangs up never runs.
 
@@ -42,7 +42,7 @@ One task runs and one request may wait behind it. A further one ends as `failed`
 
 Each utterance carries the stop count and prompt id from when it began. Text begun before a stop is discarded, and a yes can only answer the prompt that was open then.
 
-An open or focused text box holds the running task's actions, so keystrokes do not land in the app an action focuses. The hold ends 60 s after the last keystroke, in case the bar dies with the box open.
+While the text box has the keyboard, the running task's actions wait, so keystrokes do not land in the app an action focuses. The hold ends at most 60 s after the last keystroke, in case the bar dies with the box open.
 
 ## Approvals
 

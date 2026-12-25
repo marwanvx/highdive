@@ -19,15 +19,15 @@ The schemas are closed: unknown tools and fields are rejected.
 
 The `do` steps are `click`, `hover`, `drag`, `type`, `key`, `scroll`, `set`, `open`, `focus`, `wait`, `copy`, `paste_read`, `media`, `volume`, `show` and `note`. All share one flat object, because providers handle unions badly. A call holds up to 20 steps that expand to at most 60 actions (`type` with `at` and `enter` is three). All are validated before any runs.
 
-An `open` step that matches no app lists apps that declare the word as a role or file type. A `focus` step that matches no window, or several, lists the open ones with handles. Handles are opaque and last one request. System window ids are not sent to the model.
+An `open` step that matches no app lists apps that declare the word as a role or file type. A `focus` step that matches no window, or several, lists the open ones with handles. Handles are opaque and last until the next request, window switch or launch. System window ids are not sent to the model.
 
 ## The loop
 
 The [batch handler](../../crates/agent/src/stream.rs) parses calls, runs them through the executor and decides when to attach a new view. A keyed engine's reply can hold up to 8 calls, each run as soon as its arguments are complete. Codex delivers one call at a time, and the calls of one reply follow the same rules.
 
-[A group](../../crates/agent/src/run/group.rs) of `do` steps gets focus checks, a short settle and a "did the view move" check between steps, and one new view at the end. Each effect is still authorized separately. Once the view has moved (a scroll, or a large change around the target), later steps that aim at a position are skipped.
+[A group](../../crates/agent/src/run/group.rs) of `do` steps gets focus checks, a short settle and a "did the view move" check between steps, and one new view at the end. Each effect is still authorized separately. Once the view has moved (a scroll, a change of over a fifth of the view, or a large change around the target), later steps that aim at a position are skipped.
 
-Steps aim at a control by its accessible name, by its number or by a point. A view comes with the names that are new in it; the first request carries the names in its picture. A named step waits up to 2 s for a control named in full, or as the view showed it cut short. It is taken at once, except in the 500 ms after an input, which may still be opening a dialog: then the control just aimed at waits ("Delete" twice means the dialog's), and so does part of a name, which counts on whole words (scripts without letter case match anywhere). A number no control was shown under is read as a name. A name that fits several controls is refused with their full forms, except that typing prefers the text box. Names hold no position, so they survive a moved view.
+Steps aim at a control by its accessible name, by its number or by a point. A view comes with the names that are new in it; the first request carries the names in its picture. A named step waits up to 2 s for a control named in full, or as the view showed it cut short. It is taken at once, except in the 500 ms after an input, which may still be opening a dialog: then the control just aimed at waits ("Delete" twice means the dialog's; typing does not wait for it), and so does part of a name, which counts on whole words (scripts without letter case match anywhere). A number no control was shown under is read as a name. A name that fits several controls is refused with their full forms, except that typing prefers the text box. Names hold no position, so they survive a moved view.
 
 After a click, a key or typing, the result adds what the application announced over accessibility ([heard.rs](../../crates/desktop/src/linux/elements/atspi/heard.rs)): which control has the keyboard now, or which field received the text. An application that announces nothing adds nothing.
 
@@ -37,9 +37,9 @@ A `done` in the same reply as its steps ends the task with no further view or mo
 
 ### What success means
 
-A call fails only when its input was not sent or was refused (policy, approval, Stop, focus, unknown element, adapter or launch error), or when a selection, number or chosen value reads back wrong. A text that reads back differently is a plain fact on a successful result. A plain text reply ends the request as `done` does.
+A call fails when its input was not sent or was refused (policy, approval, Stop, focus, unknown element, adapter or launch error), when Stop interrupts it or a window switch cannot be verified, or when a selection, number or chosen value reads back wrong. A text that reads back differently is a plain fact on a successful result. A plain text reply ends the request as `done` does.
 
-A batch that acted or looked ends with a fresh view. Keyed engines keep only the newest picture and shorten older results, which is why the `note` step exists.
+A batch that sent input, opened something or took a screenshot ends with a fresh view; reading elements or text and styling subtitles do not. Keyed engines keep only the newest picture and shorten older results, which is why the `note` step exists.
 
 A view larger than the chosen model sees is shrunk before it is sent, because the provider would shrink it and the model would answer in the smaller picture's pixels. The limits are Anthropic's and older OpenAI models' documented ones (`picture_limit` in [keyed.rs](../../crates/agent/src/engine/keyed.rs)); Gemini, compatible endpoints, Codex and unlisted models get the window's own size. Points, regions and element numbers all refer to the sent picture, while `zoom` and OCR read the full capture.
 
@@ -59,7 +59,7 @@ After input, frames are watched for up to 500 ms, ending early once the window h
 
 ### Limits
 
-There is no small action budget, because long tasks are legitimate. [Progress](../../crates/agent/src/run/progress.rs) pauses a task after 8 model turns that change no view and say nothing new, or when the same acting calls arrive 4 times with no visible change. The safety ceiling is 200 actions (planning, notes and ending are free) and 200 model turns. A new request resets both.
+There is no small action budget, because long tasks are legitimate. [Progress](../../crates/agent/src/run/progress.rs) pauses a task after 8 model turns that change no view and say nothing new, or when the same acting calls arrive 4 times with no visible change. The safety ceiling is 200 actions (planning, notes and ending are free) and 200 model turns (with Codex, 401 tool calls). A new request resets both.
 
 ### The conversation
 
@@ -77,7 +77,7 @@ A plain left click on an element id, and typing into one, use the element's acce
 - **Same executor path as pointer input.** Approval for send, delete and pay, hand-back for password and payment fields, the focus check, stale-id refusal and settling all apply.
 - **Check for cover first** ([cover.rs](../../crates/desktop/src/linux/elements/atspi/act/cover.rs)), because accessibility can reach what a person cannot. The element must be enabled up to its window, be returned by the window's hit test at its centre, and have no later sibling over it or modal. Unsure means covered.
 - **Web documents are different.** A busy browser guesses hit tests, so only the enabled check applies. In exchange, no click action and no tab or list selection runs there, since either would run the page's handler on a covered element. Text, focus, numbers and combo items are still sent.
-- **Fall back only when nothing was sent.** A refused action or a missed 500 ms budget goes to the pointer. A sent but unconfirmed value is reported and never retried, because it could apply twice.
+- **Fall back only when nothing was sent.** A refused action, or a lookup that misses its 500 ms budget, goes to the pointer. On Linux an action that times out fails the call, because it may still apply. A sent but unconfirmed value is reported and never retried, because it could apply twice.
 
 A click calls the element's click-like action, or takes focus on an editable field. Text is inserted at the caret, replacing any selection, only once the field is proven focused. Where that is impossible (no editable-text interface, private text, newlines or tabs, no proof), the element is clicked and the text typed, without that proof. Typed text is not read back.
 
@@ -87,7 +87,7 @@ Everything else uses the pointer: coordinates, right, middle and double clicks, 
 
 ## Reading text
 
-`read_text` returns the accessibility text of the smallest text element under the centre of the element or region. A password field is never read, and nothing behind it stands in. If there is no value, or with `ocr: true` on a region, local Tesseract reads only that crop, in the voice language and English ([ocr.rs](../../crates/agent/src/ocr.rs)). The crop must fit inside the focused window, be smaller than it and be at most 4096x256. Language data comes from `highdive setup ocr download` or the system's Tesseract packages. A missing engine yields no value.
+`read_text` returns the accessibility text of the smallest text element under the centre of the element or region. A password field is never read, and nothing behind it stands in. If there is no value, or with `ocr: true`, local Tesseract reads only that crop, in the voice language and English ([ocr.rs](../../crates/agent/src/ocr.rs)). The crop must fit inside the focused window, be smaller than it and be at most 4096x256. Language data comes from `highdive setup ocr download` or the system's Tesseract packages. A missing engine yields no value.
 
 ## Scripts
 
@@ -97,7 +97,7 @@ Everything else uses the pointer: coordinates, right, middle and double clicks, 
 
 A session (engine and desktop) is built on the first request and reused while engine, model, endpoint, key and Codex path are unchanged. It is dropped after an error or forced stop. Before each send, the keyed engines check again that the provider and endpoint are still the chosen ones, and Codex checks that Codex still is. A model change applies from the next request.
 
-`speed` sets reasoning effort. For Codex, faster is `low` and smarter is `high`. For keyed engines, faster asks for the least thinking the model is documented to accept and smarter sends nothing. The lists sit beside each request builder in [keyed/](../../crates/agent/src/engine/keyed/); an unlisted model gets no setting, because it may refuse an unknown field. A new model needs a line there.
+`speed` sets reasoning effort. For Codex, faster is `low` and smarter is `high`. For keyed engines, faster asks for little or no thinking, as each model documents, and smarter sends nothing. The lists sit beside each request builder in [keyed/](../../crates/agent/src/engine/keyed/); an unlisted model gets no setting, because it may refuse an unknown field. A new model needs a line there.
 
 ### Key-based engines
 
@@ -123,14 +123,14 @@ Codex is a general coding agent, so it must be cut down to Highdive's catalogue.
 
 Codex's permission and environment text is hidden, because the model reads "read-only" as a limit on Highdive's tools. The sandbox itself stays on.
 
-Some of these keys are undocumented and another CLI version may reject them. Then Codex's own tools return but can do nothing: no execution environment, a read-only sandbox and no MCP server. At run time, a call outside the catalogue is rejected, and any approval request or item other than a message or catalogue call interrupts the turn. After a Codex upgrade run `cargo test installed_codex -- --ignored`, which checks both cases without calling a model.
+Some of these keys are undocumented and another CLI version may reject them. Then Codex's own tools return but can do nothing: no execution environment, a read-only sandbox and no MCP server. At run time, a call outside the catalogue is rejected, and any approval request, or any item that could change the computer, interrupts the turn. After a Codex upgrade run `cargo test installed_codex -- --ignored`, which checks both cases without calling a model.
 
 [host.rs](../../crates/agent/src/host.rs) connects the thread to the same tools and loop rules as the keyed engines. A silent turn is retried once, with a note not to redo what already ran.
 
 ## Spend
 
-[spend.rs](../../crates/agent/src/spend.rs) counts usage in integer nano-USD from checked-in rates, not live quotes.
+[spend.rs](../../crates/agent/src/spend.rs) counts usage in integer nano-USD from checked-in rates, not live quotes (for a compatible endpoint, the cost it reports).
 
-- What the daily cap covers is in [configuration](../CONFIGURATION.md). A new model needs a price row.
+- What the daily cap covers is in [configuration](../CONFIGURATION.md). A model without a price row is counted at its provider's highest listed rates, so add a row for a new one.
 - Nothing is reserved, so requests in flight can overshoot the cap. Stopping does not cancel a charge; a cancelled reply is still drained for its usage.
 - The ledger holds daily totals only. A damaged ledger refuses paid requests instead of resetting to zero.

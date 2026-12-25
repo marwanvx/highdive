@@ -22,8 +22,6 @@ gjs -m gnome-extension/test.js
 
 `gjs` tests the extension's logic with fake objects. It is not a live GNOME Shell test.
 
-Specifications live in [openspec/](../openspec/). Check them with `npx -y @fission-ai/openspec@latest validate --all --strict`; CI does not.
-
 ## Isolate desktop tests
 
 Tests marked `#[ignore]` open windows, move the pointer, type or change the keyboard layout. Run them only in a private session: your desktop session bus, keyring, settings and Wayland display must not be reachable. Define this once per shell, from the checkout:
@@ -207,6 +205,7 @@ cargo test --locked -p highdive-bench --lib -- --ignored --nocapture
 - **Ubuntu**: script tests, format, clippy, `cargo test`, replay budgets.
 - **X11**: the X11 suites above.
 - **Sandy Bridge**: a release CLI under QEMU without AVX2 (start, `doctor`, Tesseract on an English image, Moonshine transcription of a file). Not a packaged install, microphone or desktop test.
-A pull request that changes only `docs/`, `openspec/` or top-level Markdown skips the product checks, except when it changes `docs/PRIVACY.md`, which a test reads. Skipped is not passed. macOS is not built.
+
+A pull request that changes only `docs/` or top-level Markdown skips the product checks, except when it changes `docs/PRIVACY.md`, which a test reads. Skipped is not passed. macOS is not built.
 
 Evidence from Xvfb, a fake adapter, a nested Shell and a real desktop are different things. After an input or capture change, check the effect by read-back in the apps it can affect, and record the desktop and backend.

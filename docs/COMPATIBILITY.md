@@ -18,7 +18,7 @@ Evidence levels: **CI** means automated tests in isolated sessions, **checked on
 
 On an unsupported Wayland desktop the agent refuses to start and names it, and `highdive doctor` fails with the same message. A Wayland session that names no desktop is tried as GNOME. The choice follows the session type (`XDG_SESSION_TYPE`, then `WAYLAND_DISPLAY`, then `DISPLAY`) and `XDG_CURRENT_DESKTOP`.
 
-The bar runs through X11 or XWayland on every desktop, so that it does not take focus.
+The bar runs through X11 or XWayland on every Linux desktop, so that it does not take focus.
 
 ## Windows
 
@@ -33,6 +33,7 @@ CI on Windows Server 2025 runs whole tasks through the real daemon with a script
 - Double Escape does nothing while an administrator window is in front; use Stop. Highdive cannot act in that window, on a permission prompt or on the lock screen, and waits until you leave it.
 - On Windows 10, a window that draws its own see-through parts gives no picture.
 - A terminal that a program draws itself is [not recognised](SAFETY.md#known-gaps).
+- Spoken "scroll up" and "scroll down" fail.
 - The download is not signed, so Windows or antivirus software may warn about it or block it.
 
 ## Native X11
@@ -68,7 +69,7 @@ Rotation and multiple monitors are tested with fake layouts only. **No physical 
 
 ## Slow machines
 
-Time limits for accessibility, the GNOME extension, frames and `doctor` checks are multiplied by 1 to 4, measured by a short CPU test (`HIGHDIVE_TIME_FACTOR` overrides it). If the password-field scan or the terminal check still times out, it is skipped and the next tool result says so; the action is not refused. What a skipped password scan exposes is in [Privacy](PRIVACY.md).
+Time limits for accessibility, the GNOME extension, frames and `doctor` checks are multiplied by 1 to 4, measured by a short CPU test (`HIGHDIVE_TIME_FACTOR` overrides it). On Linux, if the password-field scan or the terminal check still times out, it is skipped and the next tool result says so; the action is not refused. On Windows, a password search that does not finish gives no picture. What a skipped password scan exposes is in [Privacy](PRIVACY.md).
 
 CI also runs a release command-line build on an emulated CPU without AVX2, with one OCR image and one English speech file. That does not test a real old machine, a microphone or the desktop.
 
@@ -98,10 +99,12 @@ One `voice_language` setting (**Settings → Voice**) drives speech recognition,
 
 All of these have screen-text reading (Tesseract) and spoken controls.
 
+Highdive ships no speech model or voice. Each download keeps its publisher's licence: the Korean voice, for example, is for non-commercial use (CC BY-NC-SA 4.0). Check the voice's model card in [piper-voices](https://huggingface.co/rhasspy/piper-voices) before commercial use.
+
 - **Without a Moonshine model**, choose Whisper (multilingual; an English-only `.en` model is refused) or type. Accuracy has not been measured outside English.
 - **Deepgram Flux** (cloud) is English only.
-- **Moonshine library**: x86-64 with glibc 2.34 or newer, or aarch64 with glibc 2.31 or newer. On other CPUs local Moonshine needs `HIGHDIVE_MOONSHINE_LIB` pointing at a build you trust.
-- **Spoken replies** need `piper` and `aplay` installed. A voice reads only its own script; without one the reply stays on screen. Japanese, Korean and Chinese voices need a Piper build with their phonemizer, which has not been verified.
+- **Moonshine library**: Linux x86-64 (glibc 2.34 or newer) or aarch64 (glibc 2.31 or newer), and Windows x86-64. Elsewhere local Moonshine needs `HIGHDIVE_MOONSHINE_LIB` pointing at a build you trust.
+- **Spoken replies** need `piper` and `aplay` on Linux; Windows uses its own voices. A voice reads only its own script; without one the reply stays on screen. Japanese, Korean and Chinese voices need a Piper build with their phonemizer, which has not been verified.
 - **Screen text** needs Tesseract installed. Highdive's downloaded data is preferred, else Tesseract's own.
 - **Spoken controls** (stop, cancel, pause, scroll, volume, play/pause, yes, no) work in English and the voice language; a spoken yes [never approves](SAFETY.md). The non-English phrases have had no native-speaker review.
 - **Agent replies** are requested in the language of your request; quality depends on the model.

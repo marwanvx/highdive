@@ -3,6 +3,9 @@ name = "highdive-agent"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+description = "Tools, agent loop and provider engines of Highdive"
+repository.workspace = true
+readme.workspace = true
 
 [dependencies]
 highdive-core = { version = "0.1.0", path = "../core" }

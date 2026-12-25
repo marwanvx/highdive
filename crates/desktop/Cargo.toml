@@ -3,6 +3,9 @@ name = "highdive-desktop"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+description = "Screen capture, input and accessibility for Highdive"
+repository.workspace = true
+readme.workspace = true
 
 [dependencies]
 highdive-core = { version = "0.1.0", path = "../core" }

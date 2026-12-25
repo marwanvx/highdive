@@ -15,7 +15,7 @@ Choose it in **Settings → AI**. Codex goes through the signed-in Codex program
 - clipboard text, if a read is allowed;
 - whatever a [script](SAFETY.md) prints, which can include file names and file contents.
 
-The screen-sharing session can stay open between tasks, so your desktop's sharing indicator is not a record of when images are sent. The provider receives **no microphone audio**. Listing models also contacts it, and so does opening the bar's text box or pressing the talk key after a first request, which opens a connection by sending a request with no key and no content.
+The screen-sharing session can stay open between tasks, so your desktop's sharing indicator is not a record of when images are sent. The provider receives **no microphone audio**. Listing models also contacts it, and, with an API-key provider, so does opening the bar's text box or pressing the talk key after a first request, which opens a connection by sending a request with no key and no content.
 
 ## Deepgram Flux (cloud speech)
 
@@ -57,6 +57,7 @@ Each service has its own terms. Check them for your account before sharing.
 ## What stays on your computer
 
 - API keys saved in Settings are in the system keyring (Secret Service; Credential Manager on Windows), never in the config file.
+- Screen images, audio and transcripts are not written to disk.
 - Conversations are kept in memory. The spending ledger on disk holds daily cost and counts, and the timing view records event names, not prompts.
 - `highdive ask` prints raw tool results in your terminal, and `HIGHDIVE_BENCH_TRACE` can save screenshots to a folder. Treat both outputs as sensitive.
 
