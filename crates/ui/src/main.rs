@@ -42,6 +42,9 @@ fn main() -> std::io::Result<()> {
     }
     #[cfg(windows)]
     {
+        if windows::another_bar() {
+            return Ok(());
+        }
         windows::keep_errors();
         // Qt would otherwise keep its warnings for a debugger.
         windows::set_env("QT_FORCE_STDERR_LOGGING", "1");

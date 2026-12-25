@@ -3,7 +3,7 @@
 //! for errors to go in a program without a console.
 use ::windows::{
     Win32::{
-        Foundation::{HANDLE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
+        Foundation::{HANDLE, HWND, LPARAM, LRESULT, POINT, RECT, WAIT_TIMEOUT, WPARAM},
         Graphics::{
             Dxgi::{CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, IDXGIFactory1},
             Gdi::{
@@ -16,7 +16,10 @@ use ::windows::{
             Console::{GetStdHandle, STD_ERROR_HANDLE, SetStdHandle},
             LibraryLoader::GetModuleHandleW,
             Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW},
-            Threading::{AttachThreadInput, GetCurrentProcessId, GetCurrentThreadId},
+            Threading::{
+                AttachThreadInput, CreateMutexW, GetCurrentProcessId, GetCurrentThreadId,
+                WaitForSingleObject,
+            },
         },
         UI::{
             Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW, HWINEVENTHOOK, SetWinEventHook},
@@ -42,6 +45,16 @@ static LAST: AtomicIsize = AtomicIsize::new(0);
 static LOGGING: AtomicBool = AtomicBool::new(false);
 type Changed = Box<dyn Fn() + Send>;
 static CHANGED: OnceLock<Mutex<Changed>> = OnceLock::new();
+
+/// Whether another bar runs in this session, as after Highdive was opened twice while it loads. One
+/// that is just ending gets a moment to do so. The handle stays open: it is what the next one finds.
+pub fn another_bar() -> bool {
+    // SAFETY: the name is a constant string, and the handle is the one just returned.
+    unsafe {
+        CreateMutexW(None, false, w!("Local\\highdive-ui"))
+            .is_ok_and(|mutex| WaitForSingleObject(mutex, 2000) == WAIT_TIMEOUT)
+    }
+}
 
 fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain([0]).collect()
