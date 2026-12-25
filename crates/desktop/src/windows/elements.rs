@@ -542,5 +542,6 @@ mod tests {
             }
         }
         let _ = child.kill();
+        let _ = child.wait();
     }
 }
