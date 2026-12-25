@@ -342,7 +342,17 @@ pub(super) fn holds(
 }
 
 pub(super) fn dialog(s: &mut Session, window: u64) -> io::Result<String> {
-    let root = element_of(s, live(window)?, &s.acting)?;
+    let start = Instant::now();
+    let handle = live(window);
+    eprintln!("DIAG live {:?} {}", start.elapsed(), handle.is_ok());
+    let root = element_of(s, handle?, &s.acting);
+    eprintln!(
+        "DIAG element_of {:?} {:?}",
+        start.elapsed(),
+        root.as_ref().err()
+    );
+    let root = root?;
+    eprintln!("DIAG is_dialog {}", is_dialog(&root));
     let dialog = if is_dialog(&root) {
         root
     } else {
@@ -355,6 +365,12 @@ pub(super) fn dialog(s: &mut Session, window: u64) -> io::Result<String> {
         }
     };
     let mut message = name(&dialog);
+    eprintln!("DIAG name {:?} {:?}", message, start.elapsed());
+    eprintln!(
+        "DIAG texts {} {:?}",
+        holds(s, &dialog, &[kind::TEXT]).len(),
+        start.elapsed()
+    );
     for text in holds(s, &dialog, &[kind::TEXT])
         .into_iter()
         .take(DIALOG_TEXTS as usize)

@@ -316,7 +316,7 @@ impl Values {
 
     /// The message of a dialog in front, for [`action::Window::dialog`]; empty when there is none.
     pub async fn dialog(&mut self, window: u64) -> String {
-        self.run(budget::scaled(BUDGET), move |s| map::dialog(s, window))
+        self.run(Duration::from_secs(20), move |s| map::dialog(s, window))
             .await
             .inspect_err(|why| eprintln!("DIAG dialog: {why}"))
             .unwrap_or_default()
