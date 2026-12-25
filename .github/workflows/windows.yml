@@ -73,7 +73,7 @@ jobs:
         env:
           HIGHDIVE_TEST_DESKTOP: 1
           HIGHDIVE_SHOTS: ${{ runner.temp }}\shots
-        run: cargo test --locked -p highdive-desktop --test windows_input -- --ignored --test-threads=1 --nocapture
+        run: cargo test --locked -p highdive-desktop --test windows_diag -- --ignored --nocapture; cargo test --locked -p highdive-desktop --test windows_input -- --ignored --test-threads=1 --nocapture
 
       - name: Keep the screenshots of failed tests
         if: failure()

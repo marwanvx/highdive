@@ -4,13 +4,13 @@ use super::{KeyWatch, Win32, guard, hwnd, id, input};
 use crate::{
     adapters::{HeldButton, Input, InputEvent},
     capture::filter::Rect,
-    keys::{self, Stroke},
+    keys,
     typing::{self, Arrival},
 };
 use ::windows::Win32::{
     Foundation::{LPARAM, POINT, WPARAM},
     UI::{
-        Input::KeyboardAndMouse::{GetAsyncKeyState, INPUT},
+        Input::KeyboardAndMouse::GetAsyncKeyState,
         WindowsAndMessaging::*,
     },
 };
