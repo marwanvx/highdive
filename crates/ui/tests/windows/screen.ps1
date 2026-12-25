@@ -461,7 +461,8 @@ class Stub {
         Check ([bool](Await { (Front) -eq "Highdive input" })) "and the text box has the keyboard (in front: $(Front))"
         Keys "$text{ENTER}"
     }
-    $served = Start-Process $Daemon -ArgumentList ('"' + $Exe + '"') -PassThru -RedirectStandardError $log
+    # Hidden: a console of its own would take the keyboard from the app.
+    $served = Start-Process $Daemon -ArgumentList ('"' + $Exe + '"') -PassThru -RedirectStandardError $log -WindowStyle Hidden
     $bar = The-Bar
     $w = WaitWindow $bar "Highdive"
     Start-Sleep -Seconds 3
@@ -506,18 +507,38 @@ class Stub {
     Check ([bool](Await { (Running).Count -eq 0 } 10)) "nothing is left running ($((Running).Name -join ', '))"
 
     # Then the real program, opened as by a double click: it starts again, with its own bar.
-    Start-Process $cli
-    $bar = The-Bar
-    $back = $bar -and [bool](Await { (Window $bar "Highdive") -ne [IntPtr]::Zero })
-    Check $back "after that, highdive starts again with a bar"
-    if ($back) {
+    function Start-Highdive {
+        Start-Process $cli
+        $script:bar = The-Bar
+        $script:bar -and [bool](Await { (Window $script:bar "Highdive") -ne [IntPtr]::Zero })
+    }
+    if (Start-Highdive) {
+        Check $true "after that, highdive starts again with a bar"
         $said = & $cli stop
         Check ("$said" -eq "idle") "and its daemon answers ($said)"
         Start-Sleep -Seconds 3
         Shot "daemon-real"
-        # Quitting: the bar ends, and the daemon and every helper with it.
+
+        # The bar alone dies: the daemon says so and ends.
         $bar.Kill()
-        Check ([bool](Await { (Running).Count -eq 0 } 10)) "quitting leaves no process behind ($((Running).Name -join ', '))"
+        $box = Await {
+            Get-Process highdive -ErrorAction SilentlyContinue | ForEach-Object { [Win]::Windows($_.Id) } |
+                Where-Object { [Win]::Class($_) -eq "#32770" } | Select-Object -First 1
+        }
+        Check ($null -ne $box) "a bar that dies is reported"
+        if ($box) {
+            Start-Sleep -Milliseconds 500
+            Shot "daemon-bar-died"
+            [void][Win]::PostMessageW($box, 0x10, [IntPtr]::Zero, [IntPtr]::Zero)
+        }
+        Check ([bool](Await { (Running).Count -eq 0 } 10)) "then nothing is left running ($((Running).Name -join ', '))"
+
+        # Quitting, as by ending Highdive: the bar and every helper go with it.
+        Check (Start-Highdive) "and highdive starts once more"
+        Get-Process highdive -ErrorAction SilentlyContinue | Stop-Process -Force
+        Check ([bool](Await { (Running).Count -eq 0 } 10)) "ending Highdive leaves no process behind ($((Running).Name -join ', '))"
+    } else {
+        Check $false "after that, highdive starts again with a bar"
     }
 } catch {
     Check $false "the test stopped: $_ $($_.ScriptStackTrace)"
