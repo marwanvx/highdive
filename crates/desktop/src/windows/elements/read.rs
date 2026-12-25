@@ -24,10 +24,7 @@ const CUT: usize = 40;
 /// environment the policy reads it from.
 fn language(element: &IUIAutomationElement) -> String {
     // SAFETY: a cached property.
-    let culture = unsafe { element.GetCachedPropertyValue(UIA_CulturePropertyId) }
-        .ok()
-        .and_then(|v| i32::try_from(&v).ok())
-        .unwrap_or(0);
+    let culture = unsafe { element.CachedCulture() }.unwrap_or(0);
     let mut name = [0u16; 85];
     // SAFETY: the buffers are as long as said.
     unsafe {
@@ -138,8 +135,7 @@ pub(super) fn target(
             .iter()
             .any(|a| matches!(control_type(a), kind::EDIT | kind::COMBO_BOX) || editable(a));
         // SAFETY: a cached property.
-        let says =
-            unsafe { dialog.GetCachedPropertyValue(UIA_AriaRolePropertyId) }.map(|v| v.to_string());
+        let says = unsafe { dialog.CachedAriaRole() };
         // A question the program wants answered: it offers nothing but its answers.
         structure.alert = asks.is_empty() || says.is_ok_and(|role| role == "alertdialog");
     }

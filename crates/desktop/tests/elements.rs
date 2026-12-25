@@ -6,10 +6,7 @@
 mod support;
 
 use highdive_core::{
-    action::{
-        Action, Button, Context, Effect, ElementOp, Executor, InputEvent, Risk, Target, Text,
-        Window,
-    },
+    action::{Action, Button, Context, Effect, ElementOp, InputEvent, Risk, Target, Text, Window},
     budget,
 };
 use highdive_desktop::{
