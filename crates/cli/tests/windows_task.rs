@@ -435,6 +435,16 @@ impl Rig {
             .output()
             .unwrap();
         eprintln!("{}", String::from_utf8_lossy(&out.stdout));
+        // What the daemon spent in each stage of its captures.
+        let out = Command::new(env!("CARGO_BIN_EXE_highdive"))
+            .arg("doctor")
+            .output()
+            .unwrap();
+        for line in String::from_utf8_lossy(&out.stdout).lines() {
+            if line.contains("apture") {
+                eprintln!("{line}");
+            }
+        }
     }
 }
 
