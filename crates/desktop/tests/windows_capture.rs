@@ -279,6 +279,16 @@ async fn a_picture_shows_what_was_drawn_just_before() {
         println!("{method:?}: {stale} of 100 pictures missed what was just drawn");
         assert_eq!(stale, 0, "{method:?}");
     }
+    // What waiting for the compositor buys.
+    let mut stale = 0;
+    for _ in 0..100 {
+        assert!(window.command("paint"));
+        magenta = !magenta;
+        let frame = desktop.bitblt(monitor.rect).unwrap();
+        let want = if magenta { MAGENTA } else { GREY };
+        stale += usize::from(pixel(&frame, probe.0, probe.1) != want);
+    }
+    println!("without waiting for the compositor: {stale} of 100 missed it");
 
     // A still screen: no window changes, and a picture still comes, at once.
     let before = screen.grab_with(Method::Gdi, &monitor).unwrap().timestamp;
@@ -389,13 +399,18 @@ async fn capture_speed_and_memory() {
 }
 
 /// Ends the programs a test started, also when it fails.
-struct Ends(Vec<&'static str>, Vec<Child>);
+struct Ends(Vec<&'static str>, Vec<Child>, Vec<u32>);
 
 impl Drop for Ends {
     fn drop(&mut self) {
         for name in &self.0 {
             let _ = Command::new("taskkill")
                 .args(["/f", "/t", "/im", name])
+                .output();
+        }
+        for pid in &self.2 {
+            let _ = Command::new("taskkill")
+                .args(["/f", "/t", "/pid", &pid.to_string()])
                 .output();
         }
         for child in &mut self.1 {
@@ -420,7 +435,7 @@ async fn both_methods_show_ordinary_programs() {
         "<title>HighdiveEdge</title><body style='background:#38a'>Highdive",
     )
     .unwrap();
-    let mut ends = Ends(vec!["notepad.exe", "msedge.exe"], vec![]);
+    let mut ends = Ends(vec!["notepad.exe", "msedge.exe"], vec![], vec![]);
 
     ends.1
         .push(Command::new("notepad.exe").arg(&text).spawn().unwrap());
@@ -443,13 +458,12 @@ async fn both_methods_show_ordinary_programs() {
         .arg(&page)
         .spawn()
         .unwrap();
-    ends.1.push(
-        Command::new("cmd.exe")
-            .args(["/k", "title HighdiveConsole & echo Highdive sees this"])
-            .creation_flags(CREATE_NEW_CONSOLE.0)
-            .spawn()
-            .unwrap(),
-    );
+    // Through `start`, which gives the console its own input: with the test's closed one, cmd would end at once.
+    let started = Command::new("cmd.exe")
+        .raw_arg(r#"/c start "HighdiveConsole" cmd.exe /k echo Highdive sees this"#)
+        .status()
+        .unwrap();
+    assert!(started.success());
     let test = TestWindow::open(&["--title", "HighdiveTest"]);
     let monitor = primary(&desktop);
 
@@ -470,6 +484,12 @@ async fn both_methods_show_ordinary_programs() {
         // Programs draw their contents a while after their window.
         std::thread::sleep(Duration::from_secs(3));
         let area = rect_of(&desktop, found.id);
+        if name == "HighdiveConsole" {
+            // Not a child of ours: ended by the process that owns its window.
+            let tops = desktop.tops().unwrap();
+            let owner = tops.iter().find(|t| t.id == found.id).unwrap().pid;
+            ends.2.push(owner);
+        }
         let [graphics, gdi] = METHODS.map(|m| screen.grab_with(m, &monitor).unwrap());
         let (mut count, mut dark, mut differ) = (0, [0, 0], 0);
         for y in area.y.max(0)..(area.y + area.height).min(monitor.rect.height) {
