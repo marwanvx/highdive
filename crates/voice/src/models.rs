@@ -182,11 +182,33 @@ pub struct Ocr {
     pub languages: String,
 }
 
+/// The Tesseract program: on `PATH`, else where its Windows installers put it, which they do not
+/// add to `PATH`.
+pub fn tesseract() -> PathBuf {
+    #[cfg(windows)]
+    {
+        let on_path = std::env::var_os("PATH").is_some_and(|path| {
+            std::env::split_paths(&path).any(|dir| dir.join("tesseract.exe").is_file())
+        });
+        let installed = [("ProgramFiles", ""), ("LOCALAPPDATA", "Programs")]
+            .iter()
+            .filter_map(|(base, under)| {
+                let base = PathBuf::from(std::env::var_os(base)?);
+                Some(base.join(under).join(r"Tesseract-OCR\tesseract.exe"))
+            })
+            .find(|exe| exe.is_file());
+        if let Some(exe) = installed.filter(|_| !on_path) {
+            return exe;
+        }
+    }
+    "tesseract".into()
+}
+
 /// The languages Tesseract itself has installed (`tesseract --list-langs`), asked once.
 fn system_ocr() -> &'static [String] {
     static LANGS: OnceLock<Vec<String>> = OnceLock::new();
     LANGS.get_or_init(|| {
-        let mut child = match std::process::Command::new("tesseract")
+        let mut child = match std::process::Command::new(tesseract())
             .arg("--list-langs")
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::null())
