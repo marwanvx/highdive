@@ -1,5 +1,5 @@
 //! The installed Codex CLI against a model provider on this computer that records what it is
-//! sent. No model is called and the owner's Codex folder is not read:
+//! sent. No model is called and the user's Codex folder is not read:
 //! cargo test installed_codex -- --ignored
 use super::*;
 use tokio::{
@@ -7,7 +7,6 @@ use tokio::{
     net::TcpListener,
 };
 
-/// Answers each request for a turn with the next item and keeps what was asked.
 async fn provider(
     listener: TcpListener,
     mut replies: Vec<Value>,

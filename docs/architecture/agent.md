@@ -40,7 +40,7 @@ A `done` in the same reply as its steps ends the task with no further view or mo
 
 A call fails when its input was not sent or was refused (policy, approval, Stop, focus, unknown element, adapter or launch error), when Stop interrupts it or a window switch cannot be verified, or when a selection, number or chosen value reads back wrong. A text that reads back differently is a plain fact on a successful result. A plain text reply ends the request as `done` does.
 
-A batch that sent input, opened something or took a screenshot ends with a fresh view; reading elements or text and styling subtitles do not. Keyed engines keep only the newest picture and shorten older results, which is why the `note` step exists.
+A batch that sent input, opened something or took a screenshot ends with a fresh view; reading elements or text and styling subtitles do not. Keyed engines keep only the newest picture, until a newer one arrives, and shorten older results, which is why the `note` step exists.
 
 A view larger than the chosen model sees is shrunk before it is sent, because the provider would shrink it and the model would answer in the smaller picture's pixels. The limits are Anthropic's and older OpenAI models' documented ones (`picture_limit` in [keyed.rs](../../crates/agent/src/engine/keyed.rs)); Gemini, compatible endpoints, Codex and unlisted models get the window's own size. Points, regions and element numbers all refer to the sent picture, while `zoom` and OCR read the full capture.
 
@@ -114,7 +114,7 @@ A session (engine and desktop) is built on the first request and reused while en
 
 They send text and still images, never microphone audio, so there is no text-only path: a model that cannot see pictures cannot be used. Model lists differ by service; the ones a listing marks as unable to see or call tools are left out, newest first where it gives dates. History is trimmed at a request boundary, and returned reasoning items are sent back, except Anthropic's thinking blocks.
 
-A call that arrived only partly never runs. A failed connection, a 502, 503 or 529, or a stream cut before its first event is retried a few times. A provider that does not start answering, or goes silent, is asked once more. Nothing is repeated once data arrived. Timeouts grow on slow machines.
+A call that arrived only partly never runs. A failed connection, a 502, 503 or 529, or a stream cut before its first event is retried a few times. A provider that does not start answering, or goes silent, is asked once more. If it stays silent the task pauses with its conversation kept, so "continue" tries again. Nothing is repeated once data arrived. Timeouts grow on slow machines.
 
 The [fixtures](../../crates/agent/src/engine/keyed/fixtures/) prove request shapes, not behaviour of a live account.
 
@@ -136,7 +136,7 @@ Codex's permission and environment text is hidden, because the model reads "read
 
 Some of these keys are undocumented and another CLI version may reject them. Then Codex's own tools return but can do nothing: no execution environment, a read-only sandbox and no MCP server. At run time, a call outside the catalogue is rejected, and any approval request, or any item that could change the computer, interrupts the turn. After a Codex upgrade run `cargo test installed_codex -- --ignored`, which checks both cases without calling a model.
 
-[host.rs](../../crates/agent/src/host.rs) connects the thread to the same tools and loop rules as the keyed engines. A silent turn is retried once, with a note not to redo what already ran.
+[host.rs](../../crates/agent/src/host.rs) connects the thread to the same tools and loop rules as the keyed engines. A silent turn is retried once, with a note not to redo what already ran. A pause interrupts the turn, as `done` does.
 
 ## Spend
 

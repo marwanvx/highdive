@@ -90,7 +90,6 @@ const PATIENCE: Duration = if cfg!(windows) {
     Duration::MAX
 };
 
-/// The default microphone, started.
 #[cfg(not(windows))]
 fn open(tx: SyncSender<Item>, hiccup: Arc<AtomicBool>) -> Result<cpal::Stream> {
     let device = cpal::default_host()
@@ -99,7 +98,6 @@ fn open(tx: SyncSender<Item>, hiccup: Arc<AtomicBool>) -> Result<cpal::Stream> {
     start(&device, tx, hiccup, None)
 }
 
-/// The default microphone, started. Each way it cannot be has its own `SpeechError`.
 #[cfg(windows)]
 fn open(tx: SyncSender<Item>, hiccup: Arc<AtomicBool>) -> Result<cpal::Stream> {
     use crate::windows::microphone_blocked;
@@ -177,7 +175,6 @@ fn queue_key(tx: &SyncSender<Item>, lost: &AtomicBool, edge: Option<bool>) -> bo
     tx.send(Ok(edge.map_or(Input::Cancel, Input::Key))).is_ok()
 }
 
-/// Errors the stream survives.
 fn recoverable(kind: ErrorKind) -> bool {
     matches!(
         kind,
@@ -185,7 +182,7 @@ fn recoverable(kind: ErrorKind) -> bool {
     )
 }
 
-/// Errors after which samples are missing: the utterance in flight is spoiled.
+/// After these the utterance in flight is spoiled.
 fn loses_audio(kind: ErrorKind) -> bool {
     matches!(kind, ErrorKind::Xrun | ErrorKind::DeviceChanged)
 }
@@ -352,7 +349,7 @@ fn a_moved_device_is_reopened_on_windows_and_a_dead_stream_ends_listening() {
             Some(&super::SpeechError::NoMicrophone)
         );
     } else {
-        // Elsewhere both errors end listening, as before.
+        // Elsewhere both errors end listening.
         assert!(first.is_err() && second.is_err());
     }
     assert!(matches!(inputs.next(), Some(Ok(Input::Key(true)))));

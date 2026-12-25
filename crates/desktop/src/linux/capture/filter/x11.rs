@@ -1,6 +1,6 @@
 //! Native X11 root captures only. XWayland cannot enumerate Wayland surfaces.
 use super::{Rect, Rotation, Scene, Transform, denied};
-use crate::elements::Toplevel;
+use crate::{capture::stack::shared, elements::Toplevel};
 use std::io;
 use x11rb::{
     connection::Connection,
@@ -114,7 +114,7 @@ pub fn snapshot(conn: &impl Connection, generation: u64, overlays: Vec<Rect>) ->
                     return Err(denied("x11_opacity"));
                 }
                 focused = Some(match focused {
-                    Some(inner) => intersect(inner, rect),
+                    Some(inner) => shared(inner, rect).ok_or_else(|| denied("invalid_rect"))?,
                     None => rect,
                 });
             } else if !attrs.override_redirect || pid.is_none() || pid_of(conn, pid_atom, id) != pid
@@ -263,21 +263,7 @@ pub fn toplevels(conn: &impl Connection, root: u32) -> io::Result<Vec<Toplevel>>
 /// Changes outside the outgoing view cannot affect its pixels. In particular,
 /// resizing the task bar over a different window must not interrupt verification.
 pub(crate) fn clip_masks(focused: Rect, masks: &mut Vec<Rect>) {
-    masks.retain_mut(|r| {
-        *r = intersect(focused, *r);
-        r.width > 0 && r.height > 0
-    });
-}
-
-fn intersect(a: Rect, b: Rect) -> Rect {
-    let x = a.x.max(b.x);
-    let y = a.y.max(b.y);
-    Rect {
-        x,
-        y,
-        width: (a.x + a.width).min(b.x + b.width) - x,
-        height: (a.y + a.height).min(b.y + b.height) - y,
-    }
+    *masks = masks.iter().filter_map(|r| shared(focused, *r)).collect();
 }
 
 #[cfg(test)]
@@ -392,7 +378,6 @@ mod tests {
             id
         }
 
-        /// Make `owner` (or no one) the compositing manager of screen 0.
         fn set_compositor(&self, owner: u32) {
             let atom = self
                 .conn
@@ -683,7 +668,6 @@ mod tests {
         assert_eq!((model.width, model.height), (300, 200));
         assert!(has_colour(&model.bgr, RED));
 
-        // A compositing manager owns the selection: refuse exactly as before.
         let manager = desktop.window(rect(0, 0, 1, 1), BLUE, true);
         desktop.set_compositor(manager);
         let Err(err) = snapshot(&desktop.conn, 2, vec![]) else {
@@ -691,7 +675,6 @@ mod tests {
         };
         assert_eq!(crate::capture::filter::reason(&err), "x11_opacity");
 
-        // It exits: the window can be captured again.
         desktop.set_compositor(0);
         assert!(snapshot(&desktop.conn, 3, vec![]).is_ok());
     }

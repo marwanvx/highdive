@@ -236,7 +236,6 @@ fn caret(element: &IUIAutomationElement, text: &str) -> Option<Range<usize>> {
     }
 }
 
-/// Takes text: a field, or a document that can be written.
 fn field(element: &IUIAutomationElement) -> bool {
     !password(element)
         && match control_type(element) {
@@ -324,7 +323,6 @@ pub(super) fn field_bounds(s: &mut Session, window: u64) -> io::Result<Option<Re
     Ok(focused_field(s, Some(window))?.map(|e| bounds(&e)))
 }
 
-/// Who had the keyboard before an input, and what it held.
 pub(super) struct Before {
     object: String,
     text: Option<String>,

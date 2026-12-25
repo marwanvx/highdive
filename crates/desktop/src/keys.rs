@@ -43,7 +43,6 @@ const NAMES: [(&str, char); 35] = [
     ("asciitilde", '~'),
 ];
 
-/// The character a standard XKB key name stands for, e.g. `slash` or `bracketleft`.
 pub fn key_char(name: &str) -> Option<char> {
     let ascii = NAMES.iter().find(|(n, _)| n.eq_ignore_ascii_case(name));
     let found = ascii.map(|&(_, c)| c);
@@ -81,7 +80,6 @@ pub fn scan_code(code: u32) -> Option<(u16, bool)> {
     Some((extended, true))
 }
 
-/// The evdev key of a PC scan code, the other way round from [`scan_code`].
 pub fn evdev(scan: u16, extended: bool) -> Option<u32> {
     (1..128).find(|&code| scan_code(code) == Some((scan, extended)))
 }
@@ -92,7 +90,6 @@ pub struct Shortcut {
     pub ctrl: bool,
     pub alt: bool,
     pub shift: bool,
-    /// The Windows or Super key.
     pub logo: bool,
     pub key: ShortcutKey,
 }
@@ -105,7 +102,6 @@ pub enum ShortcutKey {
     Escape,
     Tab,
     Function(u8),
-    /// The key that types this character.
     Char(char),
 }
 
@@ -165,7 +161,7 @@ pub fn strokes(text: &str) -> Option<Vec<Stroke>> {
     Some(strokes)
 }
 
-/// Spots two Escape presses within `window`. Any other key in between breaks the pair.
+/// Any other key in between breaks the pair.
 pub struct EscapeTwice {
     window: Duration,
     last: Option<Instant>,

@@ -8,7 +8,7 @@ use zbus::{connection::Builder, interface};
 
 const APP: &str = ":1.7";
 const ON: u32 = SHOWING_AND_VISIBLE | ENABLED;
-/// "Hello, world" in Hebrew, then an emoji outside the basic plane.
+/// Accented Latin, Hebrew, and an emoji outside the basic plane.
 const MIXED: &str = "h\u{e9} \u{5e9}\u{5dc}\u{5d5}\u{5dd} \u{1f98a}";
 
 #[derive(Clone, Copy, PartialEq)]
@@ -137,15 +137,6 @@ impl Component {
             "/o" => (10, self.0.lock().unwrap().top, 50, 10),
             _ => (0, 0, 200, 100),
         }
-    }
-    async fn scroll_to(&self, _kind: u32) -> bool {
-        hang(&self.0).await;
-        let mut s = self.0.lock().unwrap();
-        let (apply, answer) = s.take("scroll".into());
-        if apply {
-            s.top = 40;
-        }
-        answer
     }
     fn grab_focus(&self) -> bool {
         self.0.lock().unwrap().take("focus".into()).1
@@ -521,24 +512,6 @@ async fn a_combo_box_that_selects_for_itself_takes_an_item_by_name() {
     let lies = state(11, ON, &["Component", "Selection"], Toolkit::Lies);
     let (done, _) = run(&lies, "combobox", choose_item(hebrew)).await;
     assert_eq!(shape(&done), ("unknown", Some("Red")));
-}
-
-#[tokio::test]
-async fn an_element_is_brought_into_view_even_when_no_longer_showing() {
-    let away = tab(Toolkit::Works);
-    away.lock().unwrap().states[0] = VISIBLE | ENABLED;
-    let (done, log) = run(&away, "tab", ElementOp::Reveal).await;
-    assert_eq!((shape(&done).0, log), ("confirmed", vec!["scroll".into()]));
-    let (done, log) = run(&away, "tab", ElementOp::Reveal).await;
-    assert_eq!((shape(&done).0, log.len()), ("confirmed", 0));
-    for (how, want) in [
-        (Toolkit::Refuses, "not sent"),
-        (Toolkit::Lies, "unknown"),
-        (Toolkit::Hangs, "unknown"),
-    ] {
-        let (done, _) = run(&tab(how), "tab", ElementOp::Reveal).await;
-        assert_eq!(shape(&done).0, want);
-    }
 }
 
 #[test]

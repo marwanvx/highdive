@@ -196,9 +196,7 @@ pub(crate) struct Config {
     daily_spend_cap_cents: i64,
     /// Two Escape presses this close together stop the agent; 0 turns the shortcut off.
     double_escape_ms: u64,
-    /// Which model tier the engine uses: faster or smarter.
     speed: String,
-    /// How the pointer travels to a target: instant, fast, normal or slow.
     pointer_speed: String,
     /// The agent shows with annotations and never acts: the executor refuses every input, open and control.
     teach_me: bool,
@@ -217,7 +215,6 @@ pub(crate) struct Config {
     show_guide: bool,
 }
 
-/// How long the pointer takes to travel to a target, by setting. Instant jumps.
 pub const POINTER_SPEEDS: [(&str, Duration); 4] = [
     ("instant", Duration::ZERO),
     ("fast", Duration::from_millis(200)),
@@ -371,7 +368,6 @@ impl Config {
     }
 }
 
-/// What the user told Highdive about themselves, as the settings hold it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Personal {
     pub custom_instructions: String,
@@ -426,7 +422,6 @@ pub fn double_escape() -> io::Result<Option<std::time::Duration>> {
     Ok((ms > 0).then(|| std::time::Duration::from_millis(ms)))
 }
 
-/// The subtitle style of the bar.
 pub fn subtitle_style() -> io::Result<SubtitleStyle> {
     Ok(load()?.subtitles())
 }
@@ -510,7 +505,9 @@ fn write_values<'a>(
     }
     let text = doc.to_string();
     let config = Config::parse(&text)?;
-    let mut tmp = tempfile::NamedTempFile::new_in(&dir)?;
+    // A link, as into a dotfiles folder, stays a link: the file it names is replaced.
+    let file = while_held(|| fs::canonicalize(&file))?;
+    let mut tmp = tempfile::NamedTempFile::new_in(file.parent().unwrap_or(&dir))?;
     tmp.write_all(text.as_bytes())?;
     tmp.as_file()
         .set_permissions(while_held(|| fs::metadata(&file))?.permissions())?;
@@ -549,7 +546,6 @@ pub fn while_held<T>(mut op: impl FnMut() -> io::Result<T>) -> io::Result<T> {
     }
 }
 
-/// The model tier the user chose for the engine.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Speed {
     #[default]
@@ -601,8 +597,7 @@ pub fn request_settings() -> io::Result<RequestSettings> {
     Ok(load()?.request_settings())
 }
 
-/// The engines that take the speed preference. A keyed model with no documented thinking setting
-/// ignores it.
+/// The speed choices of a provider. A keyed model with no documented thinking setting ignores them.
 pub fn tiers(engine: &str) -> &'static [&'static str] {
     match providers::find(engine) {
         Some(_) => &["faster", "smarter"],
@@ -610,7 +605,6 @@ pub fn tiers(engine: &str) -> &'static [&'static str] {
     }
 }
 
-/// The settings page's view of config.toml: every key, as JSON.
 pub fn settings_json() -> io::Result<String> {
     serde_json::to_string(&settings_value(&load()?, |name| {
         env::var(name).is_ok_and(|value| !value.trim().is_empty())
@@ -708,7 +702,6 @@ pub fn provider_consent() -> io::Result<Option<ProviderConsent>> {
     }))
 }
 
-/// `engine codex model default`, for the timing log.
 pub(crate) fn engine_label() -> String {
     let Ok(c) = load() else {
         return "engine unreadable".into();
@@ -721,7 +714,6 @@ pub(crate) fn engine_label() -> String {
     )
 }
 
-/// The configured engine name.
 pub fn engine_name() -> io::Result<String> {
     Ok(load()?.engine)
 }
@@ -735,7 +727,6 @@ pub struct VoiceSettings {
     pub language_setting: String,
     /// The push-to-talk shortcut; `None` means hands-free.
     pub talk_hotkey: Option<String>,
-    /// The shortcut that opens the text box from idle.
     pub type_hotkey: String,
 }
 
@@ -758,7 +749,7 @@ impl VoiceSettings {
     }
 }
 
-/// The reflex phrases for the language in effect. An unreadable config leaves English only.
+/// An unreadable config leaves English only.
 pub fn phrases() -> crate::commands::Phrases {
     voice_settings().map_or_else(
         |_| crate::commands::Phrases::english(),
@@ -896,7 +887,7 @@ mod tests {
     fn a_new_install_listens_hands_free_and_never_binds_a_key_other_apps_own() {
         let config = Config::default();
         assert_eq!(config.voice_activation, "hands-free");
-        // Taken by the Claude app on the owner's desktop.
+        // Taken by the Claude app on the user's desktop.
         assert_ne!(config.talk_hotkey, "Ctrl+Alt+Space");
         config
             .talk_hotkey
@@ -1103,6 +1094,7 @@ mod tests {
             "http://localhost:11434/v1",
             "https://127.0.0.1/v1",
             "http://[::1]:8080",
+            "http://[0:0:0:0:0:0:0:1]/v1",
         ] {
             assert!(is_loopback(yes), "{yes}");
         }
@@ -1277,7 +1269,6 @@ mod tests {
             assert_eq!(fs::read_to_string(&file).unwrap(), kept);
         }
         assert!(!home.path().join("highdive/config.toml.tmp").exists());
-        // A later partial change keeps the rest of the style.
         let bigger = StylePatch {
             size: Some(40),
             ..StylePatch::default()
@@ -1471,6 +1462,27 @@ mod tests {
         ] {
             assert!(Config::parse(text).is_err(), "{text}");
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_config_stays_a_link_and_its_target_gets_the_change() {
+        let (home, dotfiles) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (link, real) = (
+            home.path().join("highdive/config.toml"),
+            dotfiles.path().join("highdive.toml"),
+        );
+        fs::create_dir(home.path().join("highdive")).unwrap();
+        fs::write(&real, "# mine\n").unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        change_settings_in(home.path(), &[("teach_me".into(), "true".into())]).unwrap();
+        assert!(link.is_symlink());
+        let text = fs::read_to_string(&real).unwrap();
+        assert!(
+            text.contains("# mine") && text.contains("teach_me = true"),
+            "{text}"
+        );
+        assert!(load_from(home.path()).unwrap().teach_me);
     }
 
     /// Another program holds config.toml without sharing it, as a virus scanner does.

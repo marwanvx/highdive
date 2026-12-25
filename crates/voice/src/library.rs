@@ -29,7 +29,7 @@ fn platform(os: &str, arch: &str) -> Option<&'static str> {
 }
 
 fn root() -> Result<PathBuf> {
-    Ok(models::data_home()?.join("highdive/moonshine"))
+    Ok(highdive_core::folders::data_home()?.join("highdive/moonshine"))
 }
 
 /// `HIGHDIVE_MOONSHINE_LIB` (an absolute path to a trusted library), else the one setup installed.
@@ -43,7 +43,6 @@ pub(crate) fn path() -> Result<PathBuf> {
     Ok(lib.components().collect())
 }
 
-/// Fetch and unpack the wheel for this machine. Returns the library path.
 pub fn download(progress: &mut models::Progress) -> Result<PathBuf> {
     download_for(env::consts::OS, env::consts::ARCH, progress)
 }
@@ -100,7 +99,6 @@ fn wanted(name: &str) -> bool {
         && !name.contains('\\')
 }
 
-/// A wanted member keeps its path.
 fn member(name: &str) -> Option<&str> {
     wanted(name).then_some(name)
 }
@@ -226,7 +224,7 @@ pub(crate) fn unpack(
 mod tests {
     use super::*;
 
-    /// A zip with one stored and one deflated member, plus one the unpacker must ignore.
+    /// A zip of these members, deflated where the flag says so, else stored.
     fn zip(members: &[(&str, &[u8], bool)]) -> Vec<u8> {
         let mut out = Vec::new();
         let mut dir = Vec::new();

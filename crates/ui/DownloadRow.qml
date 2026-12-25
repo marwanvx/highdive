@@ -5,7 +5,7 @@ import QtQuick
 SettingRow {
     id: row
     property string name
-    // Said before the size: why it is worth it.
+    // Why it is worth it, shown before the size.
     property string why
     property double bytes: 0
     // The arguments after `highdive setup`, and what is known about that download now.

@@ -33,7 +33,6 @@ Rectangle {
     Keys.onSpacePressed: if (enabled) sw.toggled()
 
     Rectangle {
-        // It stretches under the finger, like something you push.
         width: press.pressed ? 24 : 20
         height: 20
         radius: 10

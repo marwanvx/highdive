@@ -45,7 +45,6 @@ impl ToolResult {
 pub enum Input {
     /// The user's final request, once.
     Request(String),
-    /// What the previous calls did, so the model can decide the next round.
     Results(Vec<ToolResult>),
 }
 

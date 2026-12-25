@@ -12,7 +12,7 @@ use highdive_core::task::{Phase, Reply};
 use std::io;
 
 /// A safety ceiling on actions and on model turns, far above ordinary work: what normally ends a
-/// task that goes nowhere is the progress check. A separate round permits a final metered response.
+/// task that goes nowhere is the progress check.
 pub const DEFAULT_ROUNDS: usize = 200;
 
 pub(crate) const STUCK: &str =
@@ -20,7 +20,6 @@ pub(crate) const STUCK: &str =
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Outcome {
-    /// The model called `done`.
     Done {
         summary: String,
         success: bool,
@@ -30,12 +29,16 @@ pub enum Outcome {
     Partial(String),
     /// The model ended its turn with text and no `done`. Nothing says the task succeeded.
     Said(String),
-    /// The round limit or the user's pause; the engine keeps its context and a new request carries on.
+    /// The task stopped early; the engine keeps its context and a new request carries on.
     Paused(String),
     Stopped,
     /// Sharing or spending rules prevent the agent from sending anything further.
     Refused(String),
 }
+
+const HANDED_BACK: &str =
+    "Paused: fill in the password or payment field yourself, then say continue.";
+const NO_ANSWER: &str = "Paused: the provider did not answer. Say continue to try again.";
 
 fn interruption(state: State) -> Option<Outcome> {
     match state {
@@ -52,11 +55,15 @@ impl<D: Desktop> Tools<D> {
             Some(End::Done { summary, success }) => Some(Outcome::Done { summary, success }),
             Some(End::Partial(text)) => Some(Outcome::Partial(text)),
             Some(End::Asked(question)) => Some(Outcome::Asked(question)),
-            None => interruption(self.supervisor().state()),
+            None => match interruption(self.supervisor().state()) {
+                Some(Outcome::Paused(_)) if self.handed_back => {
+                    Some(Outcome::Paused(HANDED_BACK.into()))
+                }
+                end => end,
+            },
         }
     }
 
-    /// A text reply ends the request: the model's answer, with nothing added to it.
     pub(crate) fn reply(&mut self, text: String) -> Outcome {
         self.closed = true;
         Outcome::Said(text)
@@ -149,7 +156,17 @@ impl<E: Engine, D: Desktop> Agent<E, D> {
             self.tools.phase(Phase::Round);
             let turn = run_batch(&mut self.engine, &mut self.tools, input).await;
             let billed = self.bill(turn.is_err());
-            let (mut results, batch) = turn.inspect_err(|_| self.tools.invalidate_view())?;
+            let turn = turn.inspect_err(|_| self.tools.invalidate_view());
+            // The conversation stays, so a provider that is silent for a while costs little work.
+            if turn
+                .as_ref()
+                .is_err_and(|e| e.kind() == io::ErrorKind::TimedOut)
+            {
+                // A call that already ran may have ended or paused the task itself.
+                let end = self.tools.outcome();
+                return Ok(end.unwrap_or_else(|| Outcome::Paused(NO_ANSWER.into())));
+            }
+            let (mut results, batch) = turn?;
             self.tools.phase(Phase::Reply(Reply {
                 actions: batch.actions,
                 looks: batch.looks,

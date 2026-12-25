@@ -330,15 +330,14 @@ impl Win32 {
     }
 }
 
-/// A way to take a picture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Method {
     Graphics,
     Gdi,
 }
 
-/// Takes the pictures. Keep one for a task: a graphics device, where one is needed, is made once. Every call blocks for as long as the
-/// picture takes (milliseconds), so keep it off a thread that has to stay responsive.
+/// Takes the pictures. Keep one for a task: a graphics device, where needed, is made once. Every call blocks while
+/// the picture is taken (milliseconds), so keep it off a thread that has to stay responsive.
 pub struct Screen {
     desktop: Win32,
     /// Made when first needed.

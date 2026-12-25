@@ -30,7 +30,6 @@ pub struct Structure {
 pub struct Element {
     /// Accessible role such as "push button", "entry", "password text".
     pub role: String,
-    /// Accessible name or label.
     pub name: String,
     /// The language the toolkit reports for it (AT-SPI GetLocale, a POSIX or BCP 47 tag); empty
     /// when unknown. The session's locale is read as well.
@@ -61,7 +60,6 @@ pub struct Context {
 }
 
 impl Context {
-    /// A window identified by the compositor, even when accessibility metadata is absent.
     pub fn focused(id: u64) -> Self {
         Self {
             window: Some(Window {
@@ -413,6 +411,8 @@ fn key(codes: &[u32]) -> Option<Key> {
         28 | 96 if ctrl => Some(Key::CtrlEnter),
         57 if mods.is_empty() => Some(Key::Space),
         111 if mods.is_empty() || shift => Some(Key::Delete),
+        // A browser presses the focused button whatever else is held.
+        28 | 96 | 57 => Some(Key::Space),
         _ => None,
     }
 }
@@ -495,13 +495,10 @@ pub fn input_risk(event: &InputEvent, ctx: &Context) -> Risk {
 fn risk_on(event: &InputEvent, ctx: &Context, windows: bool) -> Risk {
     use InputEvent::*;
     let langs = Langs::of(ctx.element.as_ref().map_or("", |e| e.locale.as_str()));
-    let writes = matches!(event, Element(op) if !matches!(op, ElementOp::Reveal));
-    if (writes
-        || matches!(
-            event,
-            Click(_) | DoubleClick(_) | Text(_) | Chord(_) | Hold(_)
-        ))
-        && !matches!(event, Chord(codes) | Hold(codes) if navigation(codes))
+    if matches!(
+        event,
+        Element(_) | Click(_) | DoubleClick(_) | Text(_) | Chord(_) | Hold(_)
+    ) && !matches!(event, Chord(codes) | Hold(codes) if navigation(codes))
         && manual_field(ctx)
     {
         return Risk::Manual;

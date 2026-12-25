@@ -11,6 +11,8 @@ fn run(tools: &mut Tools<Fake>, name: &str, args: &str) -> ToolResult {
     let call = parse(name, args).unwrap();
     tokio::runtime::Builder::new_current_thread()
         .enable_time()
+        // Waits for a window or a repaint take no real time.
+        .start_paused(true)
         .build()
         .unwrap()
         .block_on(tools.run("1", call))
@@ -150,7 +152,6 @@ fn ordinary_input_needs_no_approval_but_commits_do_and_a_refusal_stops_them() {
     assert!(events(&s).is_empty());
     assert_eq!(*s.approvals.lock().unwrap(), 2);
 
-    // Approved, the same click goes through.
     let (mut t, s) = tools(true);
     run(&mut t, "screenshot", "{}");
     *s.context.lock().unwrap() = context("push button", "送信");
@@ -237,7 +238,6 @@ fn stale_and_outside_points_are_refused() {
     let r = run(&mut t, "click", r#"{"at":{"x":100,"y":60}}"#);
     assert!(!r.ok && r.text.contains("Stale"), "{}", r.text);
     assert!(events(&s).is_empty());
-    // A new screenshot makes points valid again.
     run(&mut t, "screenshot", "{}");
     assert!(run(&mut t, "click", r#"{"at":{"x":100,"y":60}}"#).ok);
 }
@@ -262,7 +262,6 @@ fn read_text_returns_the_value_under_the_region_centre_and_says_when_there_is_no
         !run(&mut t, "read_text", r#"{"element":"3"}"#).ok,
         "no element map offered"
     );
-    // An element id reads at the element's centre.
     offer(&s, vec![named("label", "Total", 100)]);
     run(&mut t, "elements", "");
     let r = run(&mut t, "read_text", r#"{"element":"1"}"#);
@@ -335,7 +334,6 @@ async fn input_that_changes_nothing_is_ok_within_the_cap() {
         t.show_screen(&mut r).await;
         assert!(r.image.is_some(), "{name}: {}", r.text);
     }
-    // A screen still changing after the click is watched until it holds still.
     *s.fixture.lock().unwrap() = None;
     *s.animating.lock().unwrap() = 6;
     let r = run_async(&mut t, "click", r#"{"at":{"x":100,"y":60}}"#).await;
@@ -379,9 +377,9 @@ async fn a_stop_during_the_settle_ends_it_and_reports_that_the_input_was_sent() 
             supervisor.stop();
         }
     );
-    // The supervisor's 5 ms polling can see Stop on this tick or the next.
-    assert!(
-        began.elapsed() <= Duration::from_millis(205),
+    assert_eq!(
+        began.elapsed(),
+        Duration::from_millis(200),
         "{}",
         result.text
     );
@@ -536,7 +534,6 @@ fn an_id_follows_its_element_until_that_is_gone() {
     let (mut t, s) = tools(true);
     offer(&s, vec![button("Save", 100)]);
     run(&mut t, "elements", "");
-    // Something else appeared and it moved: the click lands where it is now.
     offer(&s, vec![button("New", 100), button("Save", 300)]);
     assert!(run(&mut t, "click", r#"{"element":"1"}"#).ok);
     assert_eq!(events(&s)[0], InputEvent::Move { x: 320., y: 70. });
@@ -636,7 +633,6 @@ fn clicking_a_send_element_asks_and_other_elements_do_not() {
         );
         assert_eq!(*s.approvals.lock().unwrap(), 1);
     }
-    // Once the user approves, the click goes through.
     let (mut t, s) = tools(true);
     offer(&s, vec![named("button", "Send", 100)]);
     run(&mut t, "elements", "");
@@ -685,7 +681,6 @@ fn typing_into_a_password_or_card_field_is_handed_back() {
             "{name}: nothing was typed"
         );
     }
-    // An ordinary field takes text without a prompt.
     let (mut t, s) = tools(false);
     offer(&s, vec![named("textbox", "Search", 100)]);
     *s.field.lock().unwrap() = Some(String::new());
@@ -783,8 +778,8 @@ fn temp_file(name: &str, mode: u32) -> String {
     p.to_str().unwrap().to_owned()
 }
 
-#[test]
-fn only_code_and_installers_ask_before_opening() {
+#[tokio::test(start_paused = true)]
+async fn only_code_and_installers_ask_before_opening() {
     let sample = format!("{}/tests/fixtures/sample.txt", env!("CARGO_MANIFEST_DIR"));
     let folder = format!("{}/tests/fixtures", env!("CARGO_MANIFEST_DIR"));
     let plain = [
@@ -819,7 +814,6 @@ fn only_code_and_installers_ask_before_opening() {
         ("open_file", format!(r#"{{"path":{desktop:?}}}"#)),
         ("open_file", format!(r#"{{"path":{appimage:?}}}"#)),
     ];
-    // Refusing every prompt: the plain ones still go through, the asked ones start nothing.
     let (mut t, s) = tools(false);
     *s.windows.lock().unwrap() = vec![
         win(1, "Calculator", ""),
@@ -827,12 +821,12 @@ fn only_code_and_installers_ask_before_opening() {
         win(3, "TextEditor", ""),
     ];
     for (tool, args) in &plain {
-        assert!(run(&mut t, tool, args).ok, "{tool} {args}");
+        assert!(run_async(&mut t, tool, args).await.ok, "{tool} {args}");
     }
     assert_eq!(opened(&s).len(), plain.len());
     assert_eq!(*s.approvals.lock().unwrap(), 0);
     for (tool, args) in &asked {
-        let r = run(&mut t, tool, args);
+        let r = run_async(&mut t, tool, args).await;
         assert!(
             !r.ok && r.text.contains("did not approve"),
             "{tool} {args}: {}",
@@ -841,13 +835,12 @@ fn only_code_and_installers_ask_before_opening() {
     }
     assert!(opened(&s).is_empty());
     assert_eq!(*s.approvals.lock().unwrap(), asked.len() as u32);
-    // Approved, each asked launch runs once.
     let (mut t, s) = tools(true);
     *s.windows.lock().unwrap() = vec![win(2, "firefox", "")];
     for (tool, args) in &asked {
         // Two of them are the same file; within one request the second would not start again.
         t.begin_request(10);
-        assert!(run(&mut t, tool, args).ok, "{tool} {args}");
+        assert!(run_async(&mut t, tool, args).await.ok, "{tool} {args}");
     }
     assert_eq!(opened(&s).len(), asked.len());
     std::fs::remove_dir_all(std::path::Path::new(&script).parent().unwrap()).unwrap();
@@ -1128,7 +1121,6 @@ fn a_quiet_wait_times_out_without_an_image_and_a_change_returns_a_stamped_frame(
         "{}",
         r.text
     );
-    // The screen changes while the wait is running.
     let tint = s.tint.clone();
     std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_millis(250));
@@ -1147,7 +1139,6 @@ fn a_quiet_wait_times_out_without_an_image_and_a_change_returns_a_stamped_frame(
         "returns before the requested five seconds: {}",
         r.text
     );
-    // The screen stays as it is now: quiet again.
     let r = run(&mut t, "wait_for_change", r#"{"timeout_ms":200}"#);
     assert!(r.image.is_none(), "{}", r.text);
 }
@@ -1353,7 +1344,7 @@ fn only_an_accessibility_action_is_marked_and_the_marker_is_a_ring_not_a_pointer
     offer(&s, vec![reachable("button", "   ", 100)]);
     run(&mut t, "screenshot", "{}");
     run(&mut t, "elements", "");
-    // A pointer action, by point or because the element offers nothing else: the owner's native
+    // A pointer action, by point or because the element offers nothing else: the user's native
     // pointer shows it, and nothing is drawn.
     assert!(run(&mut t, "click", r#"{"at":{"x":100,"y":60}}"#).ok);
     assert!(run(&mut t, "click", r#"{"element":"1"}"#).ok);
@@ -1433,21 +1424,20 @@ fn an_element_click_goes_through_accessibility_without_touching_the_pointer() {
 }
 
 /// The model names a control that the step before it opens.
-#[test]
-fn a_named_control_is_waited_for_and_a_missing_one_is_said() {
+#[tokio::test(start_paused = true)]
+async fn a_named_control_is_waited_for_and_a_missing_one_is_said() {
     let (mut t, s) = tools(true);
     operable(&s, true, false);
     offer(&s, vec![reachable("button", "New", 100)]);
-    run(&mut t, "screenshot", "");
+    run_async(&mut t, "screenshot", "{}").await;
     let shared = s.clone();
-    let opens = std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(300));
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(300)).await;
         offer(&shared, vec![reachable("button", "Create", 100)]);
     });
-    let r = run(&mut t, "click", r#"{"element":"create"}"#);
-    opens.join().unwrap();
+    let r = run_async(&mut t, "click", r#"{"element":"create"}"#).await;
     assert!(r.ok && r.text == "clicked button \"Create\"", "{}", r.text);
-    let r = run(&mut t, "click", r#"{"element":"Delete"}"#);
+    let r = run_async(&mut t, "click", r#"{"element":"Delete"}"#).await;
     assert!(!r.ok && r.text.contains("no control named"), "{}", r.text);
 }
 
@@ -1584,7 +1574,6 @@ fn only_a_plain_left_click_on_an_element_that_can_be_pressed_skips_the_pointer()
     offer(&s, vec![reachable("button", "Save", 100)]);
     run(&mut t, "screenshot", "{}");
     run(&mut t, "elements", "");
-    // Nothing to press: the pointer does it, as before.
     assert!(run(&mut t, "click", r#"{"element":"1"}"#).ok);
     assert_eq!(events(&s).len(), 2);
     operable(&s, true, false);
@@ -1689,7 +1678,7 @@ fn text_goes_through_accessibility_into_the_proven_field() {
 }
 
 #[test]
-fn pointer_actions_give_the_owners_pointer_back_and_a_hover_waits_for_the_next_action() {
+fn pointer_actions_give_the_users_pointer_back_and_a_hover_waits_for_the_next_action() {
     let (mut t, s) = tools(true);
     run(&mut t, "screenshot", "{}");
     let released = || *s.pointer_released.lock().unwrap();
@@ -1718,7 +1707,6 @@ fn pointer_actions_give_the_owners_pointer_back_and_a_hover_waits_for_the_next_a
     run(&mut t, "elements", "");
     assert!(run(&mut t, "type_text", r#"{"element":"1","text":"x"}"#).ok);
     assert_eq!(released(), 4);
-    // Finishing gives back a hover that was left.
     assert!(run(&mut t, "move", r#"{"at":{"x":100,"y":60}}"#).ok);
     assert!(*s.pointer_session.lock().unwrap());
     assert!(run(&mut t, "done", r#"{"summary":"ok","success":true}"#).ok);
@@ -1737,8 +1725,8 @@ fn a_refused_pointer_action_gives_the_pointer_back_too() {
 }
 
 #[test]
-fn the_owner_moving_his_mouse_stops_pointer_actions_but_not_accessibility_actions() {
-    // Through accessibility the agent never uses the owner's pointer, so his mouse is his own.
+fn the_user_moving_the_mouse_stops_pointer_actions_but_not_accessibility_actions() {
+    // Through accessibility the agent never uses the user's pointer, so the mouse stays free.
     let (mut t, s) = tools(true);
     operable(&s, true, true);
     *s.owner_moves_during.lock().unwrap() = Some(true);
@@ -1833,7 +1821,6 @@ fn teach_me_refuses_every_act_and_still_shows() {
     assert!(opened(&s).is_empty(), "nothing was opened");
     assert!(s.controls.lock().unwrap().is_empty());
     assert_eq!(*s.approvals.lock().unwrap(), 0, "refused, not asked");
-    // Showing and looking go on.
     assert!(
         run(
             &mut t,
@@ -1845,7 +1832,6 @@ fn teach_me_refuses_every_act_and_still_shows() {
     assert!(drawn(&s).is_some());
     assert!(run(&mut t, "screenshot", "{}").ok);
     assert!(run(&mut t, "elements", "").ok);
-    // Off again: the same click runs.
     t.set_teach_me(false);
     assert!(run(&mut t, "click", r#"{"element":"1"}"#).ok);
     assert_eq!(events(&s).len(), 2);
@@ -1861,7 +1847,6 @@ fn subtitle_style_changes_what_it_names_and_unreadable_or_out_of_range_styles_ar
     );
     assert!(r.ok, "{}", r.text);
     assert!(r.text.contains("#ffe14d on #000000, 32 px"), "{}", r.text);
-    // Only what is named changes.
     let r = run(&mut t, "set_subtitle_style", r#"{"size":40}"#);
     assert!(
         r.ok && r.text.contains("#ffe14d on #000000, 40 px"),
@@ -1869,7 +1854,7 @@ fn subtitle_style_changes_what_it_names_and_unreadable_or_out_of_range_styles_ar
         r.text
     );
     assert_eq!(*s.styled.lock().unwrap(), 2);
-    // Yellow on white cannot be read: refused, and the style stays.
+    // Yellow on white cannot be read.
     let r = run(&mut t, "set_subtitle_style", r#"{"background":"white"}"#);
     assert!(!r.ok && r.text.contains("hard to read"), "{}", r.text);
     assert_eq!(s.style.lock().unwrap().background, "#000000");
@@ -1938,17 +1923,25 @@ fn moves(s: &Shared) -> Vec<(f64, f64)> {
         .collect()
 }
 
-#[test]
-fn a_slow_pointer_glides_to_the_target_in_the_configured_time_and_instant_jumps() {
+#[tokio::test(start_paused = true)]
+async fn a_slow_pointer_glides_to_the_target_in_the_configured_time_and_instant_jumps() {
     let (mut t, s) = tools(true);
-    run(&mut t, "screenshot", "{}");
+    run_async(&mut t, "screenshot", "{}").await;
     // This fake has no native pointer position until the first move.
     t.set_glide(Duration::from_millis(320));
-    assert!(run(&mut t, "move", r#"{"at":{"x":0,"y":0}}"#).ok);
+    assert!(
+        run_async(&mut t, "move", r#"{"at":{"x":0,"y":0}}"#)
+            .await
+            .ok
+    );
     assert_eq!(moves(&s), [(100., 50.)]);
 
-    let began = Instant::now();
-    assert!(run(&mut t, "move", r#"{"at":{"x":400,"y":200}}"#).ok);
+    let began = VerificationTime::now();
+    assert!(
+        run_async(&mut t, "move", r#"{"at":{"x":400,"y":200}}"#)
+            .await
+            .ok
+    );
     let took = began.elapsed();
     let path = moves(&s);
     assert!(
@@ -1957,7 +1950,6 @@ fn a_slow_pointer_glides_to_the_target_in_the_configured_time_and_instant_jumps(
     );
     assert_eq!(path.last(), Some(&(300., 150.)), "ends on the target");
     assert!(path.len() >= 10, "{} steps", path.len());
-    // An eased line from where it was: every step is further along, and the pointer stays on the line.
     assert!(
         path.windows(2).all(|w| w[1].0 > w[0].0 && w[1].1 > w[0].1),
         "{path:?}"
@@ -1967,10 +1959,13 @@ fn a_slow_pointer_glides_to_the_target_in_the_configured_time_and_instant_jumps(
             .all(|&(x, y)| ((y - 50.) * 200. - (x - 100.) * 100.).abs() < 1e-6)
     );
 
-    // Instant: the same move is one event and takes no time, and the result is the same.
     t.set_glide(Duration::ZERO);
-    let began = Instant::now();
-    assert!(run(&mut t, "move", r#"{"at":{"x":0,"y":0}}"#).ok);
+    let began = VerificationTime::now();
+    assert!(
+        run_async(&mut t, "move", r#"{"at":{"x":0,"y":0}}"#)
+            .await
+            .ok
+    );
     assert_eq!(moves(&s), [(100., 50.)]);
     assert!(began.elapsed() < Duration::from_millis(100));
 }
@@ -2221,7 +2216,6 @@ mod covered {
         at_frame: Option<Vec<Shape>>,
         /// The Shell refuses to take drawings down (a clear that timed out after taking effect).
         stubborn: bool,
-        /// The window's controls, for element ids.
         items: Vec<highdive_desktop::elements::Element>,
         events: Arc<Mutex<Vec<InputEvent>>>,
         screen: Arc<Mutex<u8>>,
@@ -2519,9 +2513,8 @@ mod covered {
 
     #[test]
     fn a_drawing_from_the_last_frame_still_blocks_a_point_under_it() {
-        // Failure proof for the guard the marker fix keeps: a drawing that was up when the last
-        // screenshot was taken is masked in it, so the model never saw those pixels. A clear the
-        // Shell refuses leaves it up, and a click aimed there is blind and must not be sent.
+        // A drawing that was up at the last screenshot is masked in it, so the model never saw those
+        // pixels. A clear the Shell refuses leaves it up, and a click aimed there must not be sent.
         let (mut desktop, events) = Covered::new();
         desktop.stubborn = true;
         let mut t = Tools::new(desktop, |_| std::future::ready(true))
@@ -2535,8 +2528,6 @@ mod covered {
             )
             .ok
         );
-        // The screenshot masks the drawing: from now on the frame the model acts on never showed
-        // the pixels under it.
         assert!(run_on(&mut t, "screenshot", "{}").ok);
         let r = run_on(&mut t, "click", r#"{"at":{"x":100,"y":60}}"#);
         assert!(!r.ok, "a blind click was sent: {}", r.text);
@@ -2874,7 +2865,8 @@ async fn unique_existing_handler_does_not_consume_the_launch_timeout() {
     let start = VerificationTime::now();
     let r = run_async(&mut t, "open_url", r#"{"url":"https://example.org/tides"}"#).await;
     assert!(r.text.contains("focused Firefox"));
-    assert!(start.elapsed() < Duration::from_secs(1));
+    // The paused clock still runs while a file lookup is on its own thread.
+    assert!(start.elapsed() < LAUNCH_SHOWN);
     assert!(controls(&s).is_empty());
     assert_eq!(opened(&s).len(), 1);
 }
@@ -2979,15 +2971,13 @@ async fn the_only_new_focused_window_is_the_launched_one_and_no_other_is() {
 
 fn flat(patch: Option<(u32, u32)>) -> Image {
     let (width, height) = (1280u32, 720u32);
-    let bgr = (0..height)
-        .flat_map(|y| {
-            (0..width).flat_map(move |x| {
-                let dialog =
-                    patch.is_some_and(|(px, py)| x.abs_diff(px) < 100 && y.abs_diff(py) < 100);
-                [if dialog { 200 } else { 30 }; 3]
-            })
-        })
-        .collect();
+    let mut bgr = vec![30; (width * height * 3) as usize];
+    if let Some((x, y)) = patch {
+        for row in y.saturating_sub(99)..(y + 100).min(height) {
+            let at = |x| ((row * width + x) * 3) as usize;
+            bgr[at(x.saturating_sub(99))..at((x + 100).min(width))].fill(200);
+        }
+    }
     Image { width, height, bgr }
 }
 
@@ -3058,7 +3048,6 @@ async fn a_window_that_holds_still_while_loading_is_waited_for() {
     assert!(started.elapsed() < Duration::from_millis(1200));
 }
 
-/// The frame `flat(patch)` with a text caret drawn on it.
 fn with_caret(patch: Option<(u32, u32)>) -> Image {
     let mut image = flat(patch);
     for row in 0..20 {
@@ -3112,7 +3101,6 @@ async fn settling_ignores_a_caret_and_gives_up_on_an_endless_animation() {
 
 #[tokio::test(start_paused = true)]
 async fn a_new_window_is_not_held_by_a_caret_nor_past_the_cap() {
-    // Drawn late, then only a caret blinks.
     let (mut t, s) = tools(true);
     animate(&s, |n| match n {
         0..20 => flat(None),
@@ -3133,9 +3121,8 @@ async fn a_new_window_is_not_held_by_a_caret_nor_past_the_cap() {
 }
 
 /// Shows each frame from its time on, in milliseconds.
-fn play(s: &Shared, frames: impl IntoIterator<Item = (u64, Image)> + Send + 'static) {
-    let s = s.clone();
-    let frames: Vec<_> = frames.into_iter().collect();
+fn play(s: &Shared, frames: impl IntoIterator<Item = (u64, Image), IntoIter: Send + 'static>) {
+    let (s, frames) = (s.clone(), frames.into_iter());
     tokio::spawn(async move {
         let began = VerificationTime::now();
         for (at, frame) in frames {
@@ -3168,7 +3155,8 @@ async fn a_wait_outlasts_a_splash_and_ends_at_its_limit_or_a_stop() {
     assert!(began.elapsed() < Duration::from_millis(1100));
 
     // Something that never holds still ends at the limit, with the view it has.
-    let endless = |n: u64| (n * 40, flat(Some((200 + 300 * (n as u32 % 3), 300))));
+    let places = [200, 500, 800].map(|x| flat(Some((x, 300))));
+    let endless = move |n: u64| (n * 40, places[n as usize % 3].clone());
     play(&s, (0..400).map(endless));
     let began = VerificationTime::now();
     let r = run_async(&mut t, "wait_for_change", r#"{"timeout_ms":30000}"#).await;
@@ -3279,7 +3267,7 @@ fn notes_are_bounded_per_request_and_never_shown() {
 fn a_mouse_answer_neither_stops_the_task_nor_redirects_the_click() {
     let (desktop, s) = crate::fake::desktop();
     let owner = s.clone();
-    // The owner reaches for the mouse to answer.
+    // The user reaches for the mouse to answer.
     let mut t = Tools::new(desktop, move |_| {
         owner.physical_motion();
         std::future::ready(true)

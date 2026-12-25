@@ -36,7 +36,6 @@ fn tables() -> &'static BTreeMap<String, Table> {
     })
 }
 
-/// Languages that have a table, for tests and docs.
 #[cfg(test)]
 pub fn languages() -> impl Iterator<Item = &'static str> {
     tables().keys().map(String::as_str)
@@ -105,7 +104,6 @@ pub fn contains(text: &str, key: &str) -> bool {
         })
 }
 
-/// The languages detected for one control: the control's own locale and the session's.
 pub struct Langs {
     tables: Vec<&'static Table>,
     /// A language was detected that has no table here: ask more instead of trusting the words.
@@ -173,7 +171,6 @@ impl Langs {
         Self::from_tags(std::iter::once(element_locale).chain(session().iter().map(String::as_str)))
     }
 
-    /// Whether a detected language has a table, so that its labels can be read.
     pub fn known(&self) -> bool {
         !self.tables.is_empty()
     }

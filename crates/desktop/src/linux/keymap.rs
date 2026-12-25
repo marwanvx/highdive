@@ -2,6 +2,7 @@
 //! physical keys, modifiers and layout group that produce it, so AZERTY, QWERTZ, alternate groups and dead
 //! keys type what was meant. Characters the keymap cannot produce are an error, never a guess.
 use std::{
+    cell::OnceCell,
     collections::HashMap,
     ffi::{CString, c_char},
     io, ptr,
@@ -83,7 +84,9 @@ pub struct Keymap {
     state: *mut xkb_state,
     /// xkb modifier masks for Shift and the level-three chooser (AltGr).
     masks: [u32; 2],
-    compose: Option<(&'static XkbCommonCompose, *mut xkb_compose_table)>,
+    /// Read when first needed: parsing the table takes longer than compiling the keymap, and most text
+    /// and every shortcut does without it.
+    compose: OnceCell<Option<(&'static XkbCommonCompose, *mut xkb_compose_table)>>,
 }
 
 fn unsupported(why: &str) -> io::Error {
@@ -152,7 +155,6 @@ impl Composer {
         }
     }
 
-    /// The single character a complete sequence of keysyms composes to.
     fn compose(&mut self, syms: &[u32]) -> Option<char> {
         if let Some(lib) = self.lib.filter(|_| !self.state.is_null()) {
             unsafe { (lib.xkb_compose_state_reset)(self.state) };
@@ -210,22 +212,13 @@ impl Keymap {
                 i => 1 << i,
             };
             let masks = [mask(b"Shift\0"), mask(b"Mod5\0")];
-            // Dead-key sequences come from the standard en_US table, the same in every locale.
-            let compose = xkbcommon_compose_option().and_then(|c| {
-                let table = (c.xkb_compose_table_new_from_locale)(
-                    ctx,
-                    c"en_US.UTF-8".as_ptr(),
-                    xkb_compose_compile_flags::XKB_COMPOSE_COMPILE_NO_FLAGS,
-                );
-                (!table.is_null()).then_some((c, table))
-            });
             Ok(Self {
                 lib,
                 ctx,
                 map,
                 state,
                 masks,
-                compose,
+                compose: OnceCell::new(),
             })
         }
     }
@@ -271,7 +264,19 @@ impl Keymap {
     }
 
     fn composer(&self) -> Composer {
-        match self.compose {
+        // Dead-key sequences come from the standard en_US table, the same in every locale.
+        let table = self.compose.get_or_init(|| {
+            let lib = xkbcommon_compose_option()?;
+            let table = unsafe {
+                (lib.xkb_compose_table_new_from_locale)(
+                    self.ctx,
+                    c"en_US.UTF-8".as_ptr(),
+                    xkb_compose_compile_flags::XKB_COMPOSE_COMPILE_NO_FLAGS,
+                )
+            };
+            (!table.is_null()).then_some((lib, table))
+        });
+        match *table {
             Some((lib, table)) => Composer {
                 lib: Some(lib),
                 state: unsafe {
@@ -296,7 +301,6 @@ impl Keymap {
         unsafe { (self.lib.xkb_state_key_get_one_sym)(self.state, keycode) }
     }
 
-    /// Every key, layout group and Shift/AltGr combination with what it produces.
     fn index(&self, locked: u32) -> Index {
         let (min, max) = unsafe {
             (
@@ -352,7 +356,7 @@ impl Keymap {
         ix: &Index,
         c: char,
         active: Active,
-        comp: &mut Composer,
+        comp: &mut Option<Composer>,
     ) -> Option<Vec<Stroke>> {
         let best = |keep: &dyn Fn(&Stroke) -> bool| {
             let mut v: Vec<Stroke> = ix.strokes.iter().filter(|s| keep(s)).copied().collect();
@@ -364,6 +368,7 @@ impl Keymap {
         }
         let space = *best(&|s| s.ch == Some(' ')).first()?;
         let dead = best(&|s| DEAD.contains(&s.sym));
+        let comp = comp.get_or_insert_with(|| self.composer());
         for d in &dead {
             if comp.compose(&[d.sym, SPACE]) == Some(c) {
                 return Some(vec![*d, space]);
@@ -406,7 +411,6 @@ impl Keymap {
         Ok(())
     }
 
-    /// Key events that type text exactly under the active layout, or why they cannot.
     pub fn plan(&self, text: &str, active: Active) -> io::Result<Vec<Step>> {
         if active.ime {
             return Err(unsupported(
@@ -418,7 +422,7 @@ impl Keymap {
             return Err(io::ErrorKind::InvalidInput.into());
         }
         let ix = self.index(active.locked);
-        let mut comp = self.composer();
+        let mut comp = None;
         let mut steps = Vec::new();
         let mut group = active.group;
         for c in text.chars() {
@@ -485,7 +489,7 @@ impl Keymap {
 impl Drop for Keymap {
     fn drop(&mut self) {
         unsafe {
-            if let Some((lib, table)) = self.compose {
+            if let Some(&Some((lib, table))) = self.compose.get() {
                 (lib.xkb_compose_table_unref)(table);
             }
             (self.lib.xkb_state_unref)(self.state);

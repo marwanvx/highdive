@@ -6,7 +6,7 @@ import QtQuick
 Column {
     id: root
     property var controller
-    // It knows what a spoken reply still needs.
+    // The VoiceSettings page, which knows what a spoken reply still needs.
     property var voice
     readonly property var cfg: controller.config
     readonly property var pairs: [
@@ -30,7 +30,7 @@ Column {
     width: parent ? parent.width : 640
     spacing: 22
 
-    // As big as on the screen, so there is nothing to imagine.
+    // As big as it will be on the screen.
     Rectangle {
         width: parent.width
         height: 132

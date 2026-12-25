@@ -56,17 +56,19 @@ fn gone(e: &std::io::Error) -> bool {
 }
 
 impl Daemon for Socket {
-    fn halt(&self, pause: bool) {
+    fn halt(&self, pause: bool) -> bool {
         let sent = if pause {
             highdive_core::pause()
         } else {
             highdive_core::stop()
         };
-        if let Err(e) = sent
-            && !gone(&e)
-        {
-            highdive_core::note!("could not stop the agent: {e}");
-        }
+        sent.unwrap_or_else(|e| {
+            if !gone(&e) {
+                highdive_core::note!("could not stop the agent: {e}");
+            }
+            // Unknown: the rest of the sentence must not run.
+            true
+        })
     }
 
     fn say(&self, text: &str, context: highdive_core::InputContext) -> Option<Ended> {
@@ -83,7 +85,6 @@ impl Daemon for Socket {
     }
 }
 
-/// Run `open` on each press of the type shortcut (the release edge does nothing), on a thread of its own.
 #[cfg(any(target_os = "linux", test))]
 pub fn open_text_on_press(
     keys: std::sync::mpsc::Receiver<Option<bool>>,
@@ -118,6 +119,16 @@ impl Feedback {
     fn begin(&self) {
         let start = Instant::now();
         *self.turn.lock().unwrap() = highdive_core::input_context().ok().map(|ctx| (start, ctx));
+    }
+
+    /// The utterance itself moved the stop count, so its final must not count as superseded. Any
+    /// other stop since it began, such as one its own first words caused, still ends it.
+    fn renew(&self, current: Option<highdive_core::InputContext>) {
+        if let (Some((_, ctx)), Some(current)) = (&mut *self.turn.lock().unwrap(), current)
+            && current.stops <= ctx.stops.map(|n| n + 1)
+        {
+            *ctx = current;
+        }
     }
 
     fn final_context(&self, end: Instant) -> Option<highdive_core::InputContext> {
@@ -183,7 +194,9 @@ pub fn run(path: Option<&Path>) -> Result<()> {
     let early = router.clone();
     engine.on_partial(move |text, end| {
         partial.route_partial(end, || {
-            early.partial(text, end);
+            if early.partial(text, end) {
+                partial.renew(highdive_core::input_context().ok());
+            }
             partial.partial(text, end);
         });
     });
@@ -247,7 +260,8 @@ pub fn run(path: Option<&Path>) -> Result<()> {
             match routed {
                 _ if retry.is_some() => "retry",
                 Routed::Halted => "halted",
-                _ => "ignored",
+                Routed::Agent => "agent",
+                Routed::Nothing => "ignored",
             }
         );
         if routed != Routed::Agent
@@ -294,6 +308,13 @@ mod tests {
         assert!(voice.validate(start, Some(snapshot(4))).is_none());
         assert!(voice.validate(start, None).is_none());
         assert!(voice.validate(start, Some(snapshot(3))).is_some());
+        // "Stop the music" with nothing running: its own early stop does not drop the sentence.
+        voice.renew(Some(snapshot(4)));
+        assert!(voice.validate(start, Some(snapshot(4))).is_some());
+        assert!(voice.validate(start, Some(snapshot(5))).is_none());
+        // Two stops: one of them ended a task, so the sentence was a stop.
+        voice.renew(Some(snapshot(6)));
+        assert!(voice.validate(start, Some(snapshot(6))).is_none());
         *voice.turn.lock().unwrap() = Some((start + Duration::from_secs(1), snapshot(4)));
         assert!(voice.validate(start, Some(snapshot(4))).is_none());
     }
@@ -347,7 +368,6 @@ mod tests {
         for edge in [true, false, true, false] {
             edges.send(Some(edge)).unwrap();
         }
-        // Two presses, two opens; the two releases opened nothing.
         for _ in 0..2 {
             finished.recv_timeout(Duration::from_secs(3)).unwrap();
         }

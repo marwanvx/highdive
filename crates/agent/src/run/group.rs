@@ -63,7 +63,6 @@ pub(super) const STOPPED: &str = "stopped or paused by the user";
 pub(crate) const CORRECTED: &str = "the user sent a correction, which follows these results";
 
 impl<D: Desktop> Tools<D> {
-    /// Whether this step may run now. Err: why not.
     pub(super) async fn ready(
         &mut self,
         call: &Call,
@@ -123,7 +122,6 @@ impl<D: Desktop> Tools<D> {
             Ok(steps) => steps,
             Err(reject) => return ToolResult::failed(id, reject.to_string()),
         };
-        // Every action in order, named by the step it came from.
         let steps: Vec<(String, Call)> = expanded
             .into_iter()
             .enumerate()

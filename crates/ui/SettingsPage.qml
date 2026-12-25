@@ -99,8 +99,7 @@ Window {
         return bytes >= 1e9 ? qsTr("%1 GB").arg((bytes / 1e9).toFixed(1)) : qsTr("%1 MB").arg(Math.max(1, Math.round(bytes / 1e6)))
     }
 
-    // The settings as the core reads them, the engine's speed tiers.
-    // Placeholders until the first read, which are the config.toml defaults.
+    // Until the first read, the config.toml defaults.
     property var config: ({
         engine: "", speed: "faster", model: "", base_url: "", codex_path: "", pointer_speed: "instant",
         voice_activation: "hands-free", voice_model: "", voice_language: "", whisper_model: "base",
@@ -114,7 +113,6 @@ Window {
     // Why the last change was refused, or a field validation message.
     property string problem: ""
 
-    // Keyring state for the active key-based provider.
     property int keySeq: 0
     property string activeKeyRequest: ""
     property string keyOp: ""
@@ -124,7 +122,6 @@ Window {
     property string keyProblem: ""
     readonly property bool keyBusy: keyOp === "save" || keyOp === "remove"
 
-    // Model listing state for the active destination.
     property int modelSeq: 0
     property string activeModelRequest: ""
     // blocked · idle · loading · ready · empty · error
@@ -146,8 +143,7 @@ Window {
     // Without a default model, one has to be picked.
     readonly property bool needsModel: usesKey && !provider.model
     // A server on this computer bills nothing, so the spend cap does not apply to it.
-    readonly property bool localEndpoint: custom
-        && /^https?:\/\/(localhost|127(\.\d{1,3}){3}|\[::1\])(:\d*)?([\/?#]|$)/.test(String(config.base_url).trim())
+    readonly property bool localEndpoint: custom && prefs.isLoopback(String(config.base_url))
     readonly property bool capped: usesKey && !localEndpoint
     readonly property bool modelsLoading: modelState === "loading"
     readonly property string providerTitle: providerName(config.engine)
@@ -319,7 +315,8 @@ Window {
             problem = snapshot.error
             return false
         }
-        providers = snapshot.providers
+        // The table never changes, and a new array would build every row again.
+        if (providers.length === 0) providers = snapshot.providers
         config = snapshot.config
         envKey = snapshot.environment_key_name
         environmentKeyInBar = snapshot.environment_key_available
@@ -334,7 +331,7 @@ Window {
         return true
     }
 
-    // Commit a setting through the core. All named keys are written together or not at all.
+    // All named keys are written together or not at all.
     function apply(changes) {
         const why = prefs.change(JSON.stringify(changes))
         if (why !== "") {
@@ -346,7 +343,7 @@ Window {
         return reload()
     }
 
-    // Each destination owns its result, both use the same request lifecycle.
+    // `target` holds the state of the request: this page for the provider's key, the voice page for Deepgram's.
     function requestKey(target, provider, operation, value) {
         const request = "key-" + (++keySeq)
         target.activeKeyRequest = request
@@ -472,18 +469,6 @@ Window {
         onActivated: page.back()
     }
 
-    Status {
-        Component.onCompleted: subscribe(false)
-        onOpened: function(which) {
-            if (which === "settings") page.openSettings()
-        }
-        onDisconnected: {
-            page.shuttingDown = true
-            page.visible = false
-            Qt.quit()
-        }
-    }
-
     Preferences {
         id: prefs
         onKeyState: function(request, provider, saved, why) {
@@ -522,9 +507,7 @@ Window {
         }
     }
 
-    // ---------------------------------------------------------------------------------------------
-    // Shell: the dots and one word about how things are, or the way back; below it the page.
-
+    // The dots and one word about how things are, or the way back; below it the page.
     Item {
         // The desktop's text size makes all of it bigger, not only the words.
         width: page.width / page.textScale

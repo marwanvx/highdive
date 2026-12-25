@@ -1,15 +1,15 @@
 //! Pinned model files: resumable download with a SHA-256 check, per language.
 //!
 //! Every file comes from the data manifests next to this module (`sha256 size path`): Moonshine
-//! speech models (`models.sha256`), Piper voices (`piper.sha256`), Tesseract data (`ocr.sha256`)
-//! the Moonshine library wheels (`wheels.sha256`) and Whisper models (`whisper.sha256`). A hash is pinned per published file; the
-//! vendors' own size and CRC-32C listings were checked against each one when it was added.
+//! speech models (`models.sha256`), Piper voices (`piper.sha256`), Tesseract data (`ocr.sha256`),
+//! the Moonshine library wheels (`wheels.sha256`) and Whisper models (`whisper.sha256`). A hash is pinned
+//! per published file; the vendors' own size and CRC-32C listings were checked against each one when it was
+//! added.
 //! Everything lives under the XDG cache and data directories.
 use crate::Result;
+use highdive_core::folders::cache_home;
 use sha2::{Digest, Sha256};
 use std::{
-    env,
-    ffi::OsString,
     fs::{self, File, OpenOptions},
     io::{self, Read},
     path::{Path, PathBuf},
@@ -30,48 +30,15 @@ const WHISPER_BASE: &str =
 /// Moonshine's streaming sizes, smallest first.
 const SIZES: [&str; 3] = ["tiny", "small", "medium"];
 
-/// The XDG variable wins on Windows too, so one isolated setup covers both systems. There, both
-/// cache and data are otherwise the user's local AppData.
-fn xdg(var: &str, under_home: &str) -> Result<PathBuf> {
-    #[cfg(windows)]
-    {
-        let _ = under_home;
-        match xdg_from(env::var_os(var), None, under_home) {
-            Some(dir) => Ok(dir),
-            None => crate::windows::local_app_data(),
-        }
-    }
-    #[cfg(not(windows))]
-    xdg_from(env::var_os(var), env::var_os("HOME"), under_home)
-        .ok_or_else(|| format!("set {var} or HOME to an absolute path").into())
-}
-
-/// An XDG base directory: the variable when it is an absolute path, else `under_home`.
-fn xdg_from(var: Option<OsString>, home: Option<OsString>, under_home: &str) -> Option<PathBuf> {
-    let absolute = |p: OsString| Some(PathBuf::from(p)).filter(|p| p.is_absolute());
-    var.and_then(absolute)
-        .or_else(|| home.and_then(absolute).map(|h| h.join(under_home)))
-}
-
-pub(crate) fn cache_home() -> Result<PathBuf> {
-    xdg("XDG_CACHE_HOME", ".cache")
-}
-
-pub(crate) fn data_home() -> Result<PathBuf> {
-    xdg("XDG_DATA_HOME", ".local/share")
-}
-
 struct Entry<'a> {
     sha256: &'a str,
     size: u64,
     path: &'a str,
 }
 
-/// The lines of a manifest whose path starts with `prefix`.
 /// Hears the file name, the bytes done and the bytes of everything being fetched.
 pub type Progress<'a> = dyn FnMut(&str, u64, u64) + 'a;
 
-/// One pinned file and where it goes.
 pub(crate) struct Item {
     pub name: String,
     pub url: String,
@@ -115,9 +82,6 @@ fn manifest(text: &'static str, prefix: &str) -> Result<Vec<Entry<'static>>> {
         .collect()
 }
 
-// Tesseract data
-
-/// `$XDG_CACHE_HOME/highdive/tessdata`, where `highdive setup ocr download` puts verified files.
 fn ocr_dir() -> Result<PathBuf> {
     Ok(cache_home()?.join("highdive/tessdata"))
 }
@@ -127,7 +91,6 @@ fn ocr_entry(id: &str) -> Option<Entry<'static>> {
     manifest(OCR, "").ok()?.into_iter().find(|e| e.path == name)
 }
 
-/// Tesseract identifiers with a pinned download, such as `eng` or `ara`.
 pub fn ocr_pinned() -> Vec<&'static str> {
     manifest(OCR, "")
         .unwrap_or_default()
@@ -136,7 +99,6 @@ pub fn ocr_pinned() -> Vec<&'static str> {
         .collect()
 }
 
-/// Fetch the files for these Tesseract identifiers that are missing or fail their checksum.
 /// Only setup can initiate a network request. Inference stays offline.
 pub fn download_ocr(ids: &[&str], progress: &mut Progress) -> Result<usize> {
     let dir = ocr_dir()?;
@@ -179,12 +141,12 @@ pub fn ocr_installed(id: &str) -> bool {
     ocr_dir().is_ok_and(|dir| ocr_entry(id).is_some_and(|e| len(&dir.join(e.path)) == e.size))
 }
 
-/// Whether Tesseract can read this language here, from verified pinned data or its own.
+/// Whether Tesseract has data for this language here, pinned or its own. Sizes only, so that a list of
+/// all languages stays cheap: [`ocr_plan`] checks the hash when a file is used.
 pub fn ocr_ready(id: &str) -> bool {
-    ocr_plan(id).is_some_and(|p| p.languages.split('+').any(|l| l == id))
+    ocr_installed(id) || system_ocr().iter().any(|l| l == id)
 }
 
-/// How to run Tesseract for one language.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Ocr {
     /// `--tessdata-dir`; None is Tesseract's own installed data.
@@ -219,7 +181,6 @@ pub fn tesseract() -> PathBuf {
     "tesseract".into()
 }
 
-/// The languages Tesseract itself has installed (`tesseract --list-langs`), asked once.
 fn system_ocr() -> &'static [String] {
     static LANGS: OnceLock<Vec<String>> = OnceLock::new();
     LANGS.get_or_init(|| {
@@ -306,8 +267,6 @@ fn plan(id: &str, dir: Option<&Path>, system: &[String]) -> Option<Ocr> {
     })
 }
 
-// Moonshine speech models
-
 /// Moonshine's cache layout, shared with its own Python package.
 pub(crate) fn root() -> Result<PathBuf> {
     Ok(cache_home()?.join("moonshine_voice/download.moonshine.ai/model"))
@@ -324,7 +283,6 @@ pub fn moonshine_sizes(language: &str) -> Vec<&'static str> {
         .collect()
 }
 
-/// Languages with at least one pinned Moonshine model, sorted.
 pub fn moonshine_languages() -> Vec<&'static str> {
     let mut all: Vec<&str> = manifest(MOONSHINE, "")
         .unwrap_or_default()
@@ -461,8 +419,6 @@ pub fn size(model: &str, language: &str) -> u64 {
     entries(model, language).map_or(0, |e| e.iter().map(|e| e.size).sum())
 }
 
-// Whisper models
-
 fn whisper_entry(size: &str) -> Result<Entry<'static>> {
     // The files are quantized: ggml-<size>-q5_<n>.bin.
     let prefix = format!("ggml-{size}-q5_");
@@ -511,13 +467,10 @@ pub(crate) fn whisper_item(size: &str) -> Result<Item> {
     })
 }
 
-// Piper voices
-
 fn piper_dir() -> Result<PathBuf> {
     Ok(cache_home()?.join("highdive/piper"))
 }
 
-/// Languages with a pinned Piper voice, sorted.
 pub fn tts_languages() -> Vec<&'static str> {
     let mut all: Vec<&str> = manifest(PIPER, "")
         .unwrap_or_default()
@@ -545,7 +498,9 @@ pub(crate) fn piper_model(language: &str) -> Option<PathBuf> {
     static CHECKED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
     let trusted = CHECKED.lock().ok()?.iter().any(|l| l == language);
     let model = installed(&piper_dir().ok()?, entries("tts", language).ok()?, trusted)?;
-    CHECKED.lock().ok()?.push(language.to_owned());
+    if !trusted {
+        CHECKED.lock().ok()?.push(language.to_owned());
+    }
     Some(model)
 }
 
@@ -576,7 +531,6 @@ pub(crate) struct Wheel {
     pub size: u64,
 }
 
-/// The pinned moonshine-voice wheel with this platform tag.
 pub(crate) fn wheel(tag: &str) -> Result<Wheel> {
     let e = manifest(WHEELS, "")?
         .into_iter()
@@ -1002,32 +956,10 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(not(target_os = "linux"), ignore = "uses Unix paths")]
-    fn caches_follow_xdg_and_ignore_relative_paths() {
-        let os = |s: &str| Some(OsString::from(s));
-        assert_eq!(
-            xdg_from(os("/xdg/cache"), os("/home/u"), ".cache"),
-            Some("/xdg/cache".into())
-        );
-        assert_eq!(
-            xdg_from(os("relative"), os("/home/u"), ".cache"),
-            Some("/home/u/.cache".into())
-        );
-        assert_eq!(
-            xdg_from(None, os("/home/u"), ".local/share"),
-            Some("/home/u/.local/share".into())
-        );
-        assert_eq!(xdg_from(None, os("home"), ".cache"), None);
-        assert_eq!(xdg_from(None, None, ".cache"), None);
-    }
-
-    #[test]
     fn ocr_uses_the_users_language_first_then_english() {
         let dir = tempfile::tempdir().unwrap();
         let system = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        // Nothing installed anywhere.
         assert_eq!(plan("ara", Some(dir.path()), &[]), None);
-        // Tesseract's own data: both languages, user's first.
         let own = plan("ara", Some(dir.path()), &system(&["eng", "ara", "osd"])).unwrap();
         assert_eq!((own.dir, own.languages.as_str()), (None, "ara+eng"));
         // Only English there: English alone is better than nothing.

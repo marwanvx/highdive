@@ -140,7 +140,7 @@ async fn each_media_control_calls_its_mpris_method_and_reports_the_state() {
     assert_eq!(calls.lock().unwrap().len(), 3);
 }
 
-/// Reads only: never changes the owner's volume or playback. Run by hand on a real session.
+/// Reads only: never changes the user's volume or playback. Run by hand on a real session.
 #[tokio::test]
 #[ignore = "reads the live audio state"]
 async fn live_state_is_readable() {

@@ -17,7 +17,6 @@ use std::{
 
 const SECRET: &str = "sk-test-key-123";
 
-/// The calls in the first fixture round: a move, then a screenshot.
 const MOVE: &str = r#"{"at":{"x":100,"y":60}}"#;
 
 struct Provider1 {
@@ -94,7 +93,6 @@ struct Hold {
 /// Address, headers and body of one request.
 type Sent = (String, Vec<(String, String)>, Value);
 
-/// Plays recorded event streams and remembers what was sent.
 #[derive(Default)]
 struct Replay {
     rounds: Mutex<VecDeque<String>>,
@@ -179,7 +177,6 @@ fn keyed(p: &Provider1, http: Arc<dyn Post>) -> Keyed {
     Keyed::with_transport(&consent, Key::new(SECRET), "Use the tools.", http).unwrap()
 }
 
-/// One streamed round, collected.
 async fn stream(engine: &mut Keyed, input: Input) -> io::Result<Vec<Chunk>> {
     let (tx, mut rx) = mpsc::channel(64);
     let mut chunks = vec![];
@@ -199,7 +196,6 @@ fn start(index: usize, id: &str, name: &str) -> Chunk {
     }
 }
 
-/// The text of each call's argument fragments, in call order.
 fn args(chunks: &[Chunk]) -> Vec<String> {
     let mut all = vec![String::new(); 3];
     for c in chunks {
@@ -288,7 +284,6 @@ async fn every_provider_streams_its_calls_and_replays_the_conversation() {
             "{name}: usage is taken once"
         );
 
-        // What went out: where, with the key in its header only, the whole catalogue, the request.
         {
             let sent = http.sent.lock().unwrap();
             let (url, headers, body) = &sent[0];
@@ -579,7 +574,6 @@ fn provider_specific_requests_follow_the_vendor_formats() {
     assert_eq!(b[1].to_string().matches("Image attached (").count(), 1);
 }
 
-/// The bodies of a tool round and the round answering it, for one engine, model and tier.
 async fn thinking_bodies(engine: &str, model: &str, base: &str, speed: Speed) -> Vec<Value> {
     let all = providers();
     let p = all.iter().find(|p| p.engine == engine).unwrap();
@@ -948,7 +942,7 @@ async fn a_cap_of_zero_sends_nothing_to_a_reporting_endpoint() {
     assert!(http.bodies().is_empty());
 }
 
-/// What the owner sets for OpenRouter: engine, base_url, a model id and a key.
+/// What the user sets for OpenRouter: engine, base_url, a model id and a key.
 #[tokio::test]
 async fn openrouter_gets_the_chat_request_with_the_key_the_model_and_the_frame() {
     let all = providers();
@@ -1400,7 +1394,6 @@ fn only_the_catalogue_is_offered_and_nothing_is_sent_until_a_round_starts() {
     }
 }
 
-/// The top-level fields of each provider's request, and nothing else.
 fn allowed_fields(engine: &str) -> &'static [&'static str] {
     match engine {
         "openai" => &[
@@ -1426,7 +1419,6 @@ fn allowed_fields(engine: &str) -> &'static [&'static str] {
     }
 }
 
-/// Every image in a request, as base64.
 fn images(v: &Value, found: &mut Vec<String>) {
     match v {
         Value::String(s) if s.starts_with("data:image/") || frames(s) == 1 => {
@@ -1576,7 +1568,7 @@ fn each_provider_can_check_a_fresh_key_without_sending_or_logging_it() {
 /// for each provider whose key is stored or in the environment (a compatible endpoint also needs
 /// HIGHDIVE_LIVE_BASE_URL and HIGHDIVE_LIVE_MODEL). It costs a few cents and sends no screenshot.
 #[tokio::test]
-#[ignore = "sends a real request with the owner's key"]
+#[ignore = "sends a real request with the user's key"]
 async fn live_keys_call_a_catalogue_tool() {
     assert!(
         std::env::var_os("HIGHDIVE_LIVE_KEYS").is_some(),
@@ -1809,6 +1801,30 @@ fn compatible_initial_image_is_only_advertised_on_a_request_with_pixels() {
     }
 }
 
+#[test]
+fn only_claude_through_openrouter_gets_a_cache_mark() {
+    let request = |model: &str, base: &str| {
+        let chat = compat::Chat::new(model, None, "rules", base).unwrap();
+        chat.request(catalogue(), &[], Speed::Smarter)
+    };
+    let session = |r: &Request| r.headers.iter().any(|(name, _)| *name == "x-session-id");
+    let router = "https://openrouter.ai/api/v1";
+    let claude = request("anthropic/claude-sonnet-5", router);
+    let system = &claude.body["messages"][0]["content"];
+    assert_eq!(
+        *system,
+        json!([{"type": "text", "text": "rules", "cache_control": {"type": "ephemeral"}}])
+    );
+    assert!(session(&claude));
+    // Others may refuse a field they do not know.
+    let other = request("qwen/qwen4", router);
+    assert_eq!(other.body["messages"][0]["content"], "rules");
+    assert!(session(&other));
+    let own = request("anthropic/claude-sonnet-5", "http://localhost:9000");
+    assert_eq!(own.body["messages"][0]["content"], "rules");
+    assert!(!session(&own));
+}
+
 /// Times out without a byte, as often as asked, then plays the recording.
 struct Silent(AtomicU32, Arc<Replay>);
 
@@ -1840,6 +1856,31 @@ async fn a_silent_provider_is_asked_once_more_and_then_given_up_on() {
                 !answered && e.to_string().contains("did not answer, twice"),
                 "{e}"
             ),
+        }
+    }
+}
+
+#[tokio::test]
+async fn results_without_a_picture_leave_the_last_one_in_the_conversation() {
+    for p in providers() {
+        let round = || p.rounds[0].to_owned();
+        let http = Replay::new([round(), round(), round(), round()]);
+        let mut engine = keyed(&p, http.clone());
+        engine.set_view(Some(frame(0))).unwrap();
+        let results = |image| Input::Results(vec![result(p.ids[0], None), result(p.ids[1], image)]);
+        // The request's own view, then a click's view, then text only, then a newer view.
+        for input in [
+            Input::Request("test".into()),
+            results(Some(frame(10))),
+            results(None),
+            results(Some(frame(20))),
+        ] {
+            stream(&mut engine, input).await.unwrap();
+        }
+        let shown = [0, 10, 10, 20].map(|n| base64(&frame(n).url().unwrap()).to_owned());
+        for (body, picture) in http.bodies().iter().map(Value::to_string).zip(shown) {
+            assert_eq!(frames(&body), 1, "{}", p.engine);
+            assert!(body.contains(&picture), "{}", p.engine);
         }
     }
 }
@@ -2182,6 +2223,11 @@ async fn a_finished_conversation_ends_after_a_quiet_time_and_an_unfinished_one_d
         state.used = Some(Instant::now() - FRESH - Duration::from_secs(1));
         ask(&mut state, "much later");
         assert_eq!(known(&state), kept, "after {last}");
+        // Silence left that request without an answer, so "continue" is about it.
+        state.used = Some(Instant::now() - FRESH - Duration::from_secs(1));
+        ask(&mut state, "continue");
+        let unanswered = |m: &Msg| matches!(m, Msg::User(t, _) if t.starts_with("much later"));
+        assert!(state.history.iter().any(unanswered));
     }
 }
 

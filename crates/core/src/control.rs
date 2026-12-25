@@ -96,64 +96,13 @@ impl Trace {
                     self.round += 1;
                     "prepare"
                 }
-                Phase::CallbackReceived => "callback_received",
-                Phase::CallValidated => "call_validated",
-                Phase::DispatchFinished => "dispatch_finished",
-                Phase::PngReady => "png_ready",
-                Phase::EncodeFailed => "encode_failed",
-                Phase::ResponseFlushed => "response_flushed",
-                Phase::FirstInbound => "first_inbound",
-                Phase::LaunchTimeout => "launch_timeout",
-                Phase::InventoryUnavailable => "inventory_unavailable",
-                Phase::HandlerUnknown => "handler_unknown",
-                Phase::NoMatchingWindow => "no_matching_window",
-                Phase::AmbiguousWindows => "ambiguous_windows",
-                Phase::ActivationFailed => "activation_failed",
-                Phase::ActivationUnconfirmed => "activation_unconfirmed",
-                Phase::FrameMismatch => "frame_mismatch",
-                Phase::Capture => "capture",
-                Phase::BrowserReuse => "browser_reuse",
-                Phase::BrowserLaunch => "browser_launch",
-                Phase::FocusConfirmed => "focus_confirmed",
-                Phase::FrameUnchanged => "frame_unchanged",
-                Phase::CaptureOk => "capture_ok",
-                Phase::CaptureFailed => "capture_failed",
-                Phase::CaptureTimeout => "capture_timeout",
-                Phase::CaptureStreamClosed => "capture_stream_closed",
-                Phase::CaptureMaskFailed => "capture_mask_failed",
-                Phase::CaptureFocusBlocked => "capture_focus_blocked",
-                Phase::FocusChanged => "focus_changed",
-                Phase::FocusUnknown => "focus_unknown",
-                Phase::ActionLimit => "action_limit",
-                Phase::ApprovalDeclined => "approval_declined",
-                Phase::Correction => "correction",
-                Phase::PolicyDenied => "policy_denied",
-                Phase::UserHandoff => "user_handoff",
-                Phase::VisualChanging => "visual_changing",
-                Phase::VisualUnchanged => "visual_unchanged",
-                Phase::AgentReportedFailure => "agent_reported_failure",
-                Phase::UnknownTool => "unknown_tool",
-                Phase::InvalidToolArguments => "invalid_tool_arguments",
-                Phase::LaunchAlreadySent => "launch_already_sent",
-                Phase::EngineLaunchFailed => "engine_launch_failed",
-                Phase::SignInRequired => "sign_in_required",
-                Phase::ForbiddenTool => "forbidden_tool",
-                Phase::ProtocolError => "protocol_error",
-                Phase::EngineFailed => "engine_failed",
-                Phase::DesktopUnavailable => "desktop_unavailable",
-                Phase::SharingDenied => "sharing_denied",
-                Phase::SessionStartFailed => "session_start_failed",
-                Phase::Verify => "verify",
-                Phase::OpenUnresolved => "open_unresolved",
-                Phase::LaunchFocus => "launch_focus",
-                Phase::FocusUnconfirmed => "focus_unconfirmed",
                 Phase::Wait => "wait_for_change",
-                Phase::Headers => "headers",
-                Phase::Send => "send",
-                Phase::FirstData => "first_data",
-                Phase::StreamEnd => "stream_end",
-                Phase::Model => "model",
                 Phase::Reply(reply) => return self.mark(reply.to_string(), elapsed),
+                // The rest are logged under their wire names.
+                phase => match serde_json::to_value(phase) {
+                    Ok(serde_json::Value::String(name)) => return self.mark(name, elapsed),
+                    _ => return,
+                },
             },
             TaskEvent::Call { text } => {
                 // A fixed vocabulary prevents model-controlled names or arguments entering diagnostics.
@@ -255,7 +204,6 @@ enum Request {
     /// again and the stop hotkey all send this. It touches the supervisor and nothing else.
     Stop {},
     Pause {},
-    /// The bar's text box opened or closed.
     Composing {
         open: bool,
     },
@@ -274,7 +222,6 @@ enum Request {
     },
 }
 
-/// Windows of the bar that can be opened from outside it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Page {
@@ -320,7 +267,6 @@ pub fn is_client(pid: u32) -> bool {
     CLIENTS.lock().unwrap().contains(&pid)
 }
 
-/// Registered while its connection lasts.
 struct Client(u32);
 
 impl Client {
@@ -464,7 +410,6 @@ fn as_end(reply: &'static str) -> &'static str {
     }
 }
 
-/// A client's end of the daemon's channel.
 #[cfg(target_os = "linux")]
 pub type Channel = tokio::net::UnixStream;
 #[cfg(windows)]
@@ -561,7 +506,6 @@ pub enum VoiceEvent {
         shapes: Vec<crate::overlay::Shape>,
         seconds: u32,
     },
-    /// Show this window of the bar.
     Open {
         page: Page,
     },
@@ -633,7 +577,6 @@ struct VoiceBus {
     /// Tasks that were asked for and have not ended: the agent is acting.
     running: AtomicUsize,
     foreground: tokio::sync::Mutex<()>,
-    /// The one prompt that is waiting for the user: its id and where the answer goes.
     prompt: Mutex<Option<(u64, mpsc::UnboundedSender<Answer>)>>,
 }
 
@@ -667,7 +610,6 @@ impl Drop for Running<'_> {
     }
 }
 
-/// What typed text turned out to be.
 enum Routed {
     Reply(&'static str),
     Request,
@@ -749,7 +691,6 @@ impl VoiceBus {
         sender.is_some_and(|(_, to)| to.send(Answer { id, yes }).is_ok())
     }
 
-    /// Tell the bar to open a window; the reply says whether a bar was there to hear it.
     fn open(&self, page: Page) -> &'static str {
         if self.tx.send(VoiceEvent::Open { page }).is_ok() {
             OPENED
@@ -758,7 +699,6 @@ impl VoiceBus {
         }
     }
 
-    /// Stop or pause the running task, if there is one; the reply says whether there was.
     fn halt(&self, pause: bool) -> &'static str {
         if let Some(s) = &self.speech {
             s.interrupt();
@@ -792,7 +732,12 @@ impl VoiceBus {
             tokio::select! {
                 _ = reader.fill_buf() => return Ok(()),
                 event = subscriber.recv() => {
-                    let Ok(event) = event else { return Ok(()) };
+                    let event = match event {
+                        Ok(event) => event,
+                        // Ending here would close the bar, and with it the daemon.
+                        Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                        Err(broadcast::error::RecvError::Closed) => return Ok(()),
+                    };
                     timeout(Duration::from_secs(2), writer.write_all(&event.frame()?)).await??;
                 }
             }
@@ -809,9 +754,8 @@ impl VoiceBus {
         jobs: &mpsc::UnboundedSender<Job>,
         history: &Mutex<History>,
     ) -> io::Result<()> {
-        // One request may wait behind the running task; more are refused with an end of their
-        // own, so noise or a fast talker cannot line up a queue of stale commands. Admission is
-        // one atomic step, and the reply is written before anything is claimed as heard.
+        // Admission (see `MAX_RUNNING`) is one atomic step, and a refusal is written before anything
+        // is claimed as heard.
         let stops = started.unwrap_or_else(|| self.supervisor.stops());
         if self.running.fetch_add(1, Ordering::SeqCst) >= MAX_RUNNING {
             self.running.fetch_sub(1, Ordering::SeqCst);
@@ -992,7 +936,6 @@ impl VoiceBus {
         }
     }
 
-    /// The bar's one-line view of a task event.
     fn show(&self, event: &TaskEvent) {
         use crate::task::EndKind::*;
         let (state, text) = match event {
@@ -1288,18 +1231,15 @@ pub async fn ask_at(
     }
 }
 
-/// What the daemon did with typed text.
 #[derive(Debug)]
 pub enum Said {
     /// A stop, cancel or pause: whether a task was running to halt.
     Halted(bool),
     /// A yes or no for the open prompt: whether it was taken.
     Answered(bool),
-    /// A request for the agent, and how it ended.
     Ended(Ended),
 }
 
-/// Type a request into the running daemon, as the bar's text box does.
 pub async fn say_at(path: &Path, text: &str) -> io::Result<Said> {
     say_from_at(path, text, InputContext::default()).await
 }
@@ -1417,7 +1357,6 @@ mod tests {
             }
         }
 
-        /// The connection waiting to be taken, if one is.
         fn accept(&mut self) -> Option<impl Sized> {
             let wait = Duration::from_millis(200);
             self.runtime
@@ -1462,7 +1401,6 @@ mod tests {
         }
         assert!(feedback.session.is_none(), "the dead connection was kept");
 
-        // A new one at the same place is found again.
         let mut daemon = Daemon::at(&path);
         std::thread::sleep(Duration::from_millis(1100));
         feedback.send(VoiceEvent::Idle);
@@ -1712,6 +1650,36 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_bar_that_falls_behind_misses_events_and_stays_subscribed() {
+        let events = bus();
+        // Too small for the first line, so the bar stands still until it is read.
+        let (server, client) = tokio::io::duplex(8);
+        let (reader, writer) = tokio::io::split(server);
+        let bus = events.clone();
+        let serving =
+            tokio::spawn(async move { bus.forward(BufReader::new(reader), writer).await });
+        while events.tx.receiver_count() == 0 {
+            tokio::task::yield_now().await;
+        }
+        for _ in 0..200 {
+            let _ = events.tx.send(VoiceEvent::Level { percent: 1 });
+        }
+        let _ = events.tx.send(VoiceEvent::Speaking { active: true });
+        let mut lines = BufReader::new(client).lines();
+        let last = async {
+            while !lines
+                .next_line()
+                .await
+                .unwrap()
+                .unwrap()
+                .contains("speaking")
+            {}
+        };
+        timeout(Duration::from_secs(5), last).await.unwrap();
+        assert!(!serving.is_finished());
+    }
+
+    #[tokio::test]
     async fn speech_is_interrupted_even_after_the_agent_has_finished() {
         let mut events = bus();
         let (queue, _) = std::sync::mpsc::channel();
@@ -1793,7 +1761,6 @@ mod tests {
         }
     }
 
-    /// Send one typed line through `handle` and read the first line back.
     async fn typed(
         events: &Arc<VoiceBus>,
         jobs: mpsc::UnboundedSender<Job>,
@@ -1827,7 +1794,6 @@ mod tests {
             std::mem::forget(writer);
             read_line(&mut BufReader::new(reader)).await.unwrap()
         };
-        // Nobody subscribed: the bar is not running, and the caller is told so.
         assert_eq!(ask(Page::Text).await, NOT_OPENED.as_bytes());
         let (mut bar, mut overlay) = (events.tx.subscribe(), events.tx.subscribe());
         assert_eq!(ask(Page::Settings).await, OPENED.as_bytes());
@@ -1871,7 +1837,6 @@ mod tests {
         let events = bus();
         let (jobs, mut worker) = mpsc::unbounded_channel();
 
-        // Stop halts the running task and never reaches the agent; with nothing running it is idle.
         let (reply, _) = typed(&events, jobs.clone(), "Stop").await;
         assert_eq!(reply, IDLE.as_bytes());
         events.running.store(1, Ordering::SeqCst);
@@ -1882,7 +1847,6 @@ mod tests {
         events.running.store(0, Ordering::SeqCst);
         assert!(worker.try_recv().is_err(), "a reflex is not a request");
 
-        // Yes answers the prompt that is open, once; with no prompt it is an ordinary request.
         let (answers, mut taken) = mpsc::unbounded_channel();
         *events.prompt.lock().unwrap() = Some((7, answers));
         let (reply, _) = typed(&events, jobs.clone(), "yes").await;
@@ -1896,7 +1860,6 @@ mod tests {
         assert_eq!(reply, ANSWERED.as_bytes());
         assert!(events.prompt.lock().unwrap().is_none());
 
-        // Blank text is refused, longer sentences go to the agent and stream until the task ends.
         let (reply, _) = typed(&events, jobs.clone(), "   ").await;
         assert!(String::from_utf8(reply).unwrap().contains("error"));
         let (client, server) = tokio::io::duplex(64 * 1024);
@@ -1929,7 +1892,6 @@ mod tests {
         let events = bus();
         let (jobs, mut worker) = mpsc::unbounded_channel();
 
-        // One task in flight: a new request is accepted and waits for it.
         events.running.store(1, Ordering::SeqCst);
         let (client, server) = tokio::io::duplex(64 * 1024);
         let waiting = tokio::spawn(handle(server, Arc::default(), events.clone(), jobs.clone()));

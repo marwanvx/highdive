@@ -80,7 +80,6 @@ Window {
     }
     width: drawn ? pill.width : 1
     height: drawn ? pill.height : 1
-    // Always on screen, like the assistant it is: idle it shows it is ready to listen.
     visible: true
 
     property bool typing: false
@@ -101,14 +100,14 @@ Window {
     property int peak: 0
     property string transcript
     property string note
-    // What the pill shows: a prompt waiting for the user outranks what the agent was doing.
+    // A prompt waiting for the user outranks what the agent was doing.
     readonly property string shown: approvalId !== 0 ? "Waiting" : phase
 
-    // The prompt waiting for the user: Allow and Deny answer this one action, and only while it is open.
+    // The open prompt, or 0: Allow and Deny answer only this one.
     property real approvalId: 0
     property string approvalText
     property bool armed: false
-    // The look of the replies from config.toml, kept up to date by the daemon's status lines.
+    // From config.toml, kept up to date by the daemon's status lines.
     property color subtitleColor: "#f5f8ff"
     property color subtitleBackground: "#161c26"
     property int subtitleSize: 24
@@ -129,7 +128,6 @@ Window {
         retry: qsTr("Please repeat that"),
         talkTimedOut: qsTr("Time limit reached. Release and press again to retry.")
     })
-    // One short line for a tool call, never the typed text or an address: "open_app {"name":"Discord"}".
     // What kind of work a tool is, for the dots.
     readonly property var kinds: ({
         screenshot: "read", zoom: "read", elements: "read", read_text: "read", clipboard_read: "read", wait_for_change: "read",
@@ -168,6 +166,7 @@ Window {
         memory: qsTr("Updating memory")
     })
 
+    // `call` is a tool and its arguments, `open_app {"name":"Discord"}`. The line never shows typed text or an address.
     function stepLine(call) {
         const space = call.indexOf(" ")
         const name = space < 0 ? call : call.slice(0, space)
@@ -238,6 +237,12 @@ Window {
         phase = next
     }
 
+    function quit() {
+        // Qt gives up quitting when a window refuses to close, as Settings otherwise does.
+        preferencesWindow.shuttingDown = true
+        Qt.quit()
+    }
+
     Pill {
         id: pill
         phase: bar.shown
@@ -262,6 +267,8 @@ Window {
         maxWidth: bar.work.width - 32
         onMicrophone: {
             const start = !bar.voice
+            // A voice model chosen outside Settings since then counts too.
+            if (start) preferencesWindow.reload()
             const config = preferencesWindow.config
             if (start && !config.voice_model) {
                 preferencesWindow.openSettings("voice")
@@ -272,11 +279,7 @@ Window {
         onType: if (bar.typing) bar.closeBox()
                 else bar.typing = true
         onSettings: preferencesWindow.openSettings()
-        onQuit: {
-            // Qt gives up quitting when a window refuses to close, as Settings otherwise does.
-            preferencesWindow.shuttingDown = true
-            Qt.quit()
-        }
+        onQuit: bar.quit()
         onStop: {
             if (bar.voice && !bar.inFlight && ["Listening", "Thinking"].includes(bar.phase)) {
                 bar.voice = daemon.microphone(false)
@@ -340,7 +343,7 @@ Window {
         under: Qt.point(bar.work.x + bar.work.width / 2,
                         bar.y + Math.round((pill.brim + pill.wantH) * bar.textScale) + (bar.typing ? box.height + Math.round(18 * bar.textScale) : 0))
         talking: bar.phase === "Speaking"
-        // Kept in config.toml with the other settings, so they are where the user left them tomorrow.
+        // Saved in config.toml, so they are still there after a restart.
         onMoved: spot => bar.keep({ reply_place: spot })
         onResized: size => { bar.subtitleSize = size; keepSize.restart() }
     }
@@ -365,13 +368,14 @@ Window {
     Status {
         id: daemon
         Component.onCompleted: {
-            subscribe(true)
+            subscribe()
             bar.locate()
         }
-        onDisconnected: Qt.quit()
+        onDisconnected: bar.quit()
         // The type shortcut (or `highdive type`) opens the box from idle: the bar comes up with it.
         onOpened: function(page) {
             if (page === "text") bar.typing = true
+            else preferencesWindow.openSettings()
         }
         onListening: function(active) {
             bar.voiceReady = active && bar.voice

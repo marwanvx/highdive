@@ -8,12 +8,12 @@ use std::{
 };
 use tempfile::NamedTempFile;
 
-/// Symlinks and `..` resolved as the system would; what does not exist yet stays as written.
 /// No path here makes the system sign in to another computer by being looked at.
 pub(crate) fn network(_path: &Path) -> Option<String> {
     None
 }
 
+/// Symlinks and `..` resolved as the system would; what does not exist yet stays as written.
 pub(crate) fn resolve(path: &Path) -> Result<PathBuf, String> {
     let mut real = PathBuf::new();
     for part in path.components() {
@@ -62,7 +62,6 @@ pub(crate) fn hidden(path: &Path) -> bool {
         .any(|c| matches!(c, Component::Normal(name) if name.as_encoded_bytes().starts_with(b".")))
 }
 
-/// A temporary file to fill and then put in place of another in `folder`.
 pub(crate) fn temp_in(folder: &Path) -> io::Result<NamedTempFile> {
     tempfile::Builder::new()
         .prefix(".highdive-")

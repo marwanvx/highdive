@@ -26,8 +26,13 @@ Column {
     property int languageRequest: 0
     property string languageProblem: ""
 
+    // The settings the report is about. Others change nothing in it, and it takes a process to make.
+    readonly property string languagesOf: [cfg.voice_language, cfg.voice_model, cfg.whisper_model].join("\n")
+    property string languagesListedOf: ""
+
     function refreshLanguages() {
         if (!controller.visible) return
+        languagesListedOf = languagesOf
         languageRequest += 1
         voiceInfo.listVoiceLanguages(String(languageRequest))
     }
@@ -155,8 +160,10 @@ Column {
         target: root.controller
         function onReloaded() {
             root.syncFields()
-            root.refreshLanguages()
+            if (root.languagesListedOf !== root.languagesOf) root.refreshLanguages()
         }
+        // Something may be installed while the window is closed.
+        function onVisibleChanged() { root.languagesListedOf = "" }
     }
 
     Component.onCompleted: syncFields()
@@ -167,6 +174,7 @@ Column {
             if (request !== String(root.languageRequest)) return
             root.languageProblem = report === "" ? why || qsTr("No answer") : ""
             if (report !== "") root.languageInfo = JSON.parse(report)
+            else root.languagesListedOf = ""
         }
         onDownloadProgress: function(id, done, total) {
             root.setJob(id, { running: true, done: done, total: total })

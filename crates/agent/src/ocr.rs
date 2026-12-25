@@ -1,4 +1,4 @@
-//! Single-line OCR. Only a bounded, in-memory crop crosses the process boundary.
+//! OCR of a small region. Only a bounded, in-memory crop crosses the process boundary.
 use crate::{image::Image, tools::Region};
 use highdive_desktop::{capture::filter::Rect, coords};
 use highdive_voice::models::Ocr;
@@ -59,13 +59,7 @@ pub(crate) fn crop(
 }
 
 pub(crate) async fn read(field: Image) -> Option<String> {
-    if field
-        .bgr
-        .as_chunks::<3>()
-        .0
-        .windows(2)
-        .all(|p| p[0] == p[1])
-    {
+    if field.is_blank() {
         return None;
     }
     // The user's language beside English: pinned data first, Tesseract's own as a fallback.

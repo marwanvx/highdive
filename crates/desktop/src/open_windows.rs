@@ -18,7 +18,6 @@ pub struct Surface {
     pub tool: bool,
     /// Asks to be on the switcher although it is a tool.
     pub listed: bool,
-    /// The desktop itself.
     pub desktop: bool,
 }
 

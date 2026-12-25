@@ -62,7 +62,6 @@ const MAX_STUCK: usize = 4;
 /// Threads given up on that have not returned yet.
 static STUCK: AtomicUsize = AtomicUsize::new(0);
 
-/// What a job and the caller waiting for it tell each other.
 #[derive(Default)]
 struct Flags {
     /// The caller stopped waiting: by Stop, or because it ran out of time.
@@ -145,9 +144,7 @@ struct Session {
     win32: Win32,
     uia: IUIAutomation2,
     walker: IUIAutomationTreeWalker,
-    /// Everything [`map`](map::map) reads, in one cached answer.
     listing: IUIAutomationCacheRequest,
-    /// Everything an action or a lookup reads about one element.
     acting: IUIAutomationCacheRequest,
     listed: IUIAutomationCondition,
     /// The elements of the last map, by their handle, with the window each was found under.
@@ -206,7 +203,6 @@ impl Session {
                 UIA_ExpandCollapsePatternId,
                 UIA_ValuePatternId,
                 UIA_RangeValuePatternId,
-                UIA_ScrollItemPatternId,
                 UIA_TextPatternId,
             ] {
                 acting.AddPattern(pattern)?;
@@ -268,7 +264,6 @@ impl Thread {
     }
 }
 
-/// The accessibility side of the Windows desktop, with the thread it runs on.
 pub struct Values {
     win32: Win32,
     thread: Option<Thread>,
@@ -374,8 +369,7 @@ impl Values {
         let limit = budget::scaled(LIST_BUDGET);
         let found = Arc::new(Mutex::new(Vec::new()));
         let filled = found.clone();
-        // The thread stops itself between the parts; the longer wait is for one part that hangs.
-        // One call may begin just before the time is up and take as long as UI Automation lets it.
+        // The thread stops itself between parts; a call begun just before the limit may take TRANSACTION.
         let outer = limit + Duration::from_millis(u64::from(TRANSACTION) + 500);
         let done = self
             .run(outer, move |s| {
@@ -438,7 +432,6 @@ impl Values {
         }
     }
 
-    /// Perform an authorized [`ElementOp`] on the element, and say what reading it back shows.
     pub async fn set(&mut self, element: &Element, op: &ElementOp) -> Outcome {
         let (element, op) = (element.clone(), op.clone());
         let flags = Arc::<Flags>::default();
@@ -508,7 +501,6 @@ impl Values {
     }
 }
 
-/// The window handle of an id, checked to answer.
 fn live(window: u64) -> io::Result<HWND> {
     let window = hwnd(window);
     answering(window)?;

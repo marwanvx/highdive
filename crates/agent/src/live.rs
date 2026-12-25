@@ -6,11 +6,10 @@ use crate::{
         Engine,
         keyed::{self, Key, Keyed, Models},
     },
-    host::{Host, INSTRUCTIONS, ask, instructions, tool_specs_offering},
-    run::memory::Remembering,
+    host::{Host, ask, instructions, tool_specs_offering},
+    run::{Tools, memory::Remembering},
     serve::{Link, Session, Sharing, worker_with_startup_sharing},
     spend::Spend,
-    supervisor::Supervisor,
 };
 use highdive_core::engine::{
     EngineError, NO_PROVIDER,
@@ -27,6 +26,7 @@ use tokio::{
 use {
     crate::{
         portal::{DesktopHealth, Gnome, PortalDesktop},
+        supervisor::Supervisor,
         x11::X11Desktop,
     },
     highdive_core::Backend,
@@ -75,12 +75,33 @@ fn about_current(custom: &str, memory_current: impl FnOnce(bool) -> bool) -> boo
         .is_ok_and(|now| now.custom_instructions == custom && memory_current(now.memory))
 }
 
-/// Codex, the registry and one desktop.
 pub struct CodexSession<D> {
     codex: Codex<ChildStdout, ChildStdin>,
     consent: Consent,
     host: Host<D>,
     custom: String,
+}
+
+impl<D: Desktop> CodexSession<D> {
+    fn new(
+        codex: Codex<ChildStdout, ChildStdin>,
+        consent: Consent,
+        tools: Tools<D>,
+        sharing: Sharing,
+        spend: Option<Spend>,
+        about: About,
+    ) -> Self {
+        let mut host = Host::new(tools);
+        host.sharing = Some(sharing);
+        host.spend = spend;
+        host.set_memory(about.memory);
+        Self {
+            codex,
+            consent,
+            host,
+            custom: about.custom,
+        }
+    }
 }
 
 impl<D: Desktop> Session for CodexSession<D> {
@@ -95,11 +116,7 @@ impl<D: Desktop> Session for CodexSession<D> {
             .map_err(io::Error::other)
     }
 
-    fn supervisor(&self) -> Supervisor {
-        self.host.supervisor()
-    }
-
-    fn current(&self) -> bool {
+    async fn reusable(&self) -> bool {
         highdive_core::codex_consent().is_ok_and(|current| current.as_ref() == Some(&self.consent))
             && about_current(&self.custom, |on| self.host.memory_current(on))
     }
@@ -113,11 +130,28 @@ impl<D: Desktop> Session for CodexSession<D> {
     }
 }
 
-/// A key-based engine (OpenAI, Claude, Gemini, OpenAI-compatible) and one desktop.
 struct KeySession<D> {
     agent: Agent<Keyed, D>,
     identity: KeyedIdentity,
     custom: String,
+}
+
+impl<D: Desktop> KeySession<D> {
+    fn new(
+        engine: Keyed,
+        tools: Tools<D>,
+        identity: KeyedIdentity,
+        spend: Spend,
+        about: About,
+    ) -> Self {
+        let mut agent = Agent::new(engine, tools).with_spend(spend);
+        agent.tools.set_memory(about.memory);
+        Self {
+            agent,
+            identity,
+            custom: about.custom,
+        }
+    }
 }
 
 impl<D: Desktop> Session for KeySession<D> {
@@ -126,10 +160,6 @@ impl<D: Desktop> Session for KeySession<D> {
         self.agent.engine.set_speed(settings.speed);
         apply_request_settings(&mut self.agent, settings)?;
         self.agent.run_admitted(request).await
-    }
-
-    fn supervisor(&self) -> Supervisor {
-        self.agent.tools.supervisor()
     }
 
     fn steerable(&self) -> bool {
@@ -198,7 +228,6 @@ async fn interrupt_key_agent<E: Engine, D: Desktop>(agent: &mut Agent<E, D>) {
     let _ = agent.bill(true);
 }
 
-/// One engine on one desktop.
 enum One<D> {
     Codex(Box<CodexSession<D>>),
     Key(Box<KeySession<D>>),
@@ -219,13 +248,6 @@ impl<D: Desktop> Session for One<D> {
         }
     }
 
-    fn supervisor(&self) -> Supervisor {
-        match self {
-            Self::Codex(s) => s.supervisor(),
-            Self::Key(s) => s.supervisor(),
-        }
-    }
-
     fn steerable(&self) -> bool {
         match self {
             Self::Codex(s) => s.steerable(),
@@ -235,7 +257,7 @@ impl<D: Desktop> Session for One<D> {
 
     async fn reusable(&self) -> bool {
         match self {
-            Self::Codex(s) => s.current(),
+            Self::Codex(s) => s.reusable().await,
             Self::Key(s) => s.reusable().await,
         }
     }
@@ -280,13 +302,6 @@ impl Session for Live {
         }
     }
 
-    fn supervisor(&self) -> Supervisor {
-        match self {
-            Self::X11(s) => s.supervisor(),
-            Self::Portal(s, _) => s.supervisor(),
-        }
-    }
-
     fn steerable(&self) -> bool {
         match self {
             Self::X11(s) => s.steerable(),
@@ -297,7 +312,8 @@ impl Session for Live {
     async fn reusable(&self) -> bool {
         match self {
             Self::X11(s) => s.reusable().await,
-            Self::Portal(s, _) => s.reusable().await,
+            // GNOME turns extensions off on the lock screen, and sharing can end between requests.
+            Self::Portal(s, health) => health.check().is_ok() && s.reusable().await,
         }
     }
 
@@ -353,7 +369,6 @@ fn backend() -> Result<Backend, String> {
         .map_err(|e| e.to_string())
 }
 
-/// The key-based engine of config.toml.
 fn keyed_config(name: &str) -> Result<(&'static Provider, ProviderConsent), String> {
     if name.is_empty() {
         return Err(NO_PROVIDER.into());
@@ -394,7 +409,7 @@ fn keyed_setup(
 ) -> Result<(Keyed, KeyedIdentity), String> {
     if key.is_none() && !provider.custom() {
         return Err(format!(
-            "no API key for {}: save it in Settings (it goes to your system keyring) or set {}",
+            "no API key for {}: save it in Settings (it goes to your system keyring), unlock the keyring, or set {}",
             provider.id, provider.env_key
         ));
     }
@@ -403,17 +418,6 @@ fn keyed_setup(
     Ok((engine, KeyedIdentity { consent }))
 }
 
-pub fn keyed_engine(name: &str) -> Result<Keyed, String> {
-    let (provider, consent) = keyed_config(name)?;
-    let sharing = keyed_sharing(&consent);
-    let key = Key::read(provider, consent.base_url.as_deref());
-    let (mut engine, _) = keyed_setup(provider, consent, key, sharing, INSTRUCTIONS)?;
-    let settings = highdive_core::request_settings().map_err(|e| e.to_string())?;
-    engine.set_speed(settings.speed);
-    Ok(engine)
-}
-
-#[cfg(target_os = "linux")]
 async fn start_keyed(
     link: Link,
     name: &str,
@@ -424,80 +428,42 @@ async fn start_keyed(
     let (provider, consent) = keyed_config(name)?;
     let sharing = keyed_sharing(&consent);
     let _ = startup.send(sharing.clone());
+    #[cfg(target_os = "linux")]
     let shell = if backend()? == Backend::GnomeWayland {
         Some(Shell::connect_ready().await.map_err(|e| e.to_string())?)
     } else {
         None
     };
-    let About {
-        custom,
-        instructions,
-        memory,
-    } = about;
     let key = Key::read_async(provider, consent.base_url.as_deref()).await;
-    let (mut engine, identity) = keyed_setup(provider, consent, key, sharing, &instructions)?;
+    let (mut engine, identity) = keyed_setup(provider, consent, key, sharing, &about.instructions)?;
     engine.link = Some(link.clone());
+    // The first request then finds the connection open: the desktop takes about as long to start.
+    engine.warm();
     let spend = spend.map_err(|e| e.to_string())?;
-    if let Some(shell) = shell {
-        let mut desktop = portal(&link, shell).await?;
+    #[cfg(target_os = "linux")]
+    {
+        if let Some(shell) = shell {
+            let mut desktop = portal(&link, shell).await?;
+            desktop.limit = engine.limit;
+            let health = desktop.health();
+            engine.desktop_health = Some(health.clone());
+            let session = KeySession::new(engine, link.tools(desktop), identity, spend, about);
+            return Ok(Live::Portal(One::Key(Box::new(session)), health));
+        }
+        let mut desktop = x11(&link)?;
         desktop.limit = engine.limit;
-        let health = desktop.health();
-        engine.desktop_health = Some(health.clone());
-        let mut agent = Agent::new(engine, link.tools(desktop)).with_spend(spend);
-        agent.tools.set_memory(memory);
-        return Ok(Live::Portal(
-            One::Key(Box::new(KeySession {
-                agent,
-                identity,
-                custom,
-            })),
-            health,
-        ));
+        let session = KeySession::new(engine, link.tools(desktop), identity, spend, about);
+        Ok(Live::X11(One::Key(Box::new(session))))
     }
-    let mut desktop = x11(&link)?;
-    desktop.limit = engine.limit;
-    let tools = link.tools(desktop);
-    let mut agent = Agent::new(engine, tools).with_spend(spend);
-    agent.tools.set_memory(memory);
-    Ok(Live::X11(One::Key(Box::new(KeySession {
-        agent,
-        identity,
-        custom,
-    }))))
+    #[cfg(windows)]
+    {
+        let mut desktop = crate::windows::desktop::connect(&link)?;
+        desktop.limit = engine.limit;
+        let session = KeySession::new(engine, link.tools(desktop), identity, spend, about);
+        Ok(One::Key(Box::new(session)))
+    }
 }
 
-#[cfg(windows)]
-async fn start_keyed(
-    link: Link,
-    name: &str,
-    startup: oneshot::Sender<Sharing>,
-    spend: io::Result<Spend>,
-    about: About,
-) -> Result<Live, String> {
-    let (provider, consent) = keyed_config(name)?;
-    let sharing = keyed_sharing(&consent);
-    let _ = startup.send(sharing.clone());
-    let About {
-        custom,
-        instructions,
-        memory,
-    } = about;
-    let key = Key::read_async(provider, consent.base_url.as_deref()).await;
-    let (mut engine, identity) = keyed_setup(provider, consent, key, sharing, &instructions)?;
-    engine.link = Some(link.clone());
-    let spend = spend.map_err(|e| e.to_string())?;
-    let mut desktop = crate::windows::desktop::connect(&link)?;
-    desktop.limit = engine.limit;
-    let mut agent = Agent::new(engine, link.tools(desktop)).with_spend(spend);
-    agent.tools.set_memory(memory);
-    Ok(One::Key(Box::new(KeySession {
-        agent,
-        identity,
-        custom,
-    })))
-}
-
-/// The models of the engine in config.toml, for the settings page to offer.
 pub async fn models() -> Result<Models, String> {
     let engine = highdive_core::engine_name().map_err(|e| e.to_string())?;
     if engine == "codex" {
@@ -519,7 +485,6 @@ pub async fn models() -> Result<Models, String> {
         .map_err(|e| e.to_string())
 }
 
-/// Codex, while it is the engine the config names.
 fn codex_allowed() -> Result<Consent, String> {
     let engine = highdive_core::engine_name().map_err(|e| e.to_string())?;
     if engine != "codex" {
@@ -559,52 +524,34 @@ async fn on_desktop(
     spend: Option<Spend>,
     about: About,
 ) -> Result<Live, String> {
-    let About {
-        custom,
-        instructions,
-        memory,
-    } = about;
-    let specs = tool_specs_offering(memory.is_some());
+    let specs = tool_specs_offering(about.memory.is_some());
     if backend()? == Backend::GnomeWayland {
         let shell = Shell::connect_ready().await.map_err(|e| e.to_string())?;
-        let mut desktop = portal(&link, shell).await?;
-        let health = desktop.health();
-        let codex = health
-            .during(async {
-                desktop.ready().await?;
-                Codex::spawn(&consent, &specs, &instructions)
+        // Each takes a good part of a second and neither needs the other; one that fails ends both.
+        let (desktop, codex) = tokio::try_join!(
+            async {
+                let mut desktop = portal(&link, shell).await?;
+                let health = desktop.health();
+                let ready = health.during(desktop.ready()).await;
+                ready.map(|()| desktop).map_err(|e| e.to_string())
+            },
+            async {
+                Codex::spawn(&consent, &specs, &about.instructions)
                     .await
-                    .map_err(io::Error::other)
-            })
-            .await
-            .map_err(|e| e.to_string())?;
-        let mut host = Host::new(link.tools(desktop));
-        host.sharing = Some(sharing);
-        host.spend = spend;
-        host.set_memory(memory);
-        return Ok(Live::Portal(
-            One::Codex(Box::new(CodexSession {
-                codex,
-                consent,
-                host,
-                custom,
-            })),
-            health,
-        ));
+                    .map_err(|e| e.to_string())
+            },
+        )?;
+        desktop.check_available().map_err(|e| e.to_string())?;
+        let health = desktop.health();
+        let session = CodexSession::new(codex, consent, link.tools(desktop), sharing, spend, about);
+        return Ok(Live::Portal(One::Codex(Box::new(session)), health));
     }
-    let codex = Codex::spawn(&consent, &specs, &instructions)
+    let codex = Codex::spawn(&consent, &specs, &about.instructions)
         .await
         .map_err(|e| e.to_string())?;
-    let mut host = Host::new(link.tools(x11(&link)?));
-    host.sharing = Some(sharing);
-    host.spend = spend;
-    host.set_memory(memory);
-    Ok(Live::X11(One::Codex(Box::new(CodexSession {
-        codex,
-        consent,
-        host,
-        custom,
-    }))))
+    let tools = link.tools(x11(&link)?);
+    let session = CodexSession::new(codex, consent, tools, sharing, spend, about);
+    Ok(Live::X11(One::Codex(Box::new(session))))
 }
 
 #[cfg(windows)]
@@ -615,26 +562,13 @@ async fn on_desktop(
     spend: Option<Spend>,
     about: About,
 ) -> Result<Live, String> {
-    let About {
-        custom,
-        instructions,
-        memory,
-    } = about;
     let desktop = crate::windows::desktop::connect(&link)?;
-    let specs = tool_specs_offering(memory.is_some());
-    let codex = Codex::spawn(&consent, &specs, &instructions)
+    let specs = tool_specs_offering(about.memory.is_some());
+    let codex = Codex::spawn(&consent, &specs, &about.instructions)
         .await
         .map_err(|e| e.to_string())?;
-    let mut host = Host::new(link.tools(desktop));
-    host.sharing = Some(sharing);
-    host.spend = spend;
-    host.set_memory(memory);
-    Ok(One::Codex(Box::new(CodexSession {
-        codex,
-        consent,
-        host,
-        custom,
-    })))
+    let session = CodexSession::new(codex, consent, link.tools(desktop), sharing, spend, about);
+    Ok(One::Codex(Box::new(session)))
 }
 
 /// The Escape window in effect now. An unreadable config keeps the stop on.
@@ -643,7 +577,7 @@ pub(crate) fn double_escape() -> Option<std::time::Duration> {
 }
 
 #[cfg(target_os = "linux")]
-/// Double Escape stops the agent on X11, where the session shows physical keys (Wayland: see `start`).
+/// Double Escape stops the agent on X11, where the session shows physical keys (Wayland: see `portal`).
 /// Says so when it cannot.
 fn watch_escape(supervisor: Supervisor) {
     if keys::unavailable().is_some() {

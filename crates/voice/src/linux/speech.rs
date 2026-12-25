@@ -17,7 +17,6 @@ impl Drop for Process {
     }
 }
 
-/// The voice's own sample rate, from the `audio.sample_rate` of its `.onnx.json`.
 fn sample_rate(model: &std::path::Path) -> Option<u32> {
     let mut config = model.as_os_str().to_owned();
     config.push(".json");
@@ -68,7 +67,7 @@ impl Piper {
         }
     }
 
-    /// Send the text and close the input, so Piper speaks it and ends.
+    /// Closing the input makes Piper speak the text and end.
     fn say(&mut self, text: &str) -> io::Result<()> {
         let stdin = self.process.0.stdin.take();
         stdin
@@ -96,7 +95,6 @@ fn play(
     Ok(())
 }
 
-/// The first program spoken replies need that is not on PATH.
 pub fn missing_program() -> Option<&'static str> {
     let path = std::env::var_os("PATH").unwrap_or_default();
     ["piper", "aplay"]

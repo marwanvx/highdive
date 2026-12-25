@@ -14,8 +14,7 @@ use ::windows::{
             },
         },
         UI::Shell::{
-            FOLDERID_CommonPrograms, FOLDERID_LocalAppData, FOLDERID_Programs, KF_FLAG_DEFAULT,
-            SHGetKnownFolderPath,
+            FOLDERID_CommonPrograms, FOLDERID_Programs, KF_FLAG_DEFAULT, SHGetKnownFolderPath,
         },
     },
     core::{BOOL, GUID, HSTRING, PCSTR, PCWSTR, w},
@@ -38,12 +37,6 @@ fn known_folder(id: &GUID) -> Result<PathBuf> {
     }
 }
 
-/// Where downloaded engines and models stay: the part of AppData that does not roam.
-pub(crate) fn local_app_data() -> Result<PathBuf> {
-    known_folder(&FOLDERID_LocalAppData)
-}
-
-/// The user's and everyone's Start menu.
 pub(crate) fn start_menus() -> impl Iterator<Item = PathBuf> {
     [&FOLDERID_Programs, &FOLDERID_CommonPrograms]
         .into_iter()
@@ -76,7 +69,6 @@ pub(crate) fn tesseract_dirs() -> impl Iterator<Item = PathBuf> {
         })
 }
 
-/// Start a program without a console window flashing up.
 pub(crate) fn hidden(command: &mut Command) -> &mut Command {
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     command.creation_flags(CREATE_NO_WINDOW)

@@ -12,23 +12,13 @@ pub struct Image {
 
 impl Image {
     pub fn data_url(&self) -> String {
-        const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        use base64::{Engine, prelude::BASE64_STANDARD};
         let mut out = format!("data:{};base64,", self.mime);
-        for c in self.bytes.chunks(3) {
-            let n = c
-                .iter()
-                .enumerate()
-                .fold(0u32, |n, (i, b)| n | u32::from(*b) << (16 - 8 * i));
-            for i in 0..=c.len() {
-                out.push(char::from(A[(n >> (18 - 6 * i) & 63) as usize]));
-            }
-            out.extend(std::iter::repeat_n('=', 2 - (c.len() - 1)));
-        }
+        BASE64_STANDARD.encode_string(&self.bytes, &mut out);
         out
     }
 }
 
-/// One catalogue tool: fixed name and JSON schema.
 #[derive(Clone)]
 pub struct ToolSpec {
     pub name: String,
@@ -56,7 +46,6 @@ pub trait ToolHost {
     /// The provider accepted the turn. Accounting must not depend on it finishing.
     fn turn_started(&mut self) {}
 
-    /// Whether the local desktop can still safely provide a turn or tool result.
     fn desktop_ready(&mut self) -> impl Future<Output = Result<(), EngineError>> {
         async { Ok(()) }
     }
@@ -73,17 +62,6 @@ pub trait ToolHost {
     }
 }
 
-pub trait Engine {
-    /// One request on the warm thread; returns the agent's final text.
-    fn run(
-        &mut self,
-        request: &str,
-        frame: Option<&Image>,
-        host: &mut impl ToolHost,
-    ) -> impl Future<Output = Result<String, EngineError>>;
-}
-
-/// What every surface says while no provider is chosen.
 pub const NO_PROVIDER: &str = "Choose a provider in Settings → Provider. Nothing was sent.";
 
 #[derive(Debug)]

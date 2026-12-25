@@ -8,5 +8,5 @@ repository.workspace = true
 readme.workspace = true
 
 [dependencies]
-highdive-core = { version = "0.1.0", path = "../core" }
-highdive-voice = { version = "0.1.0", path = "../voice" }
+highdive-core.workspace = true
+highdive-voice.workspace = true

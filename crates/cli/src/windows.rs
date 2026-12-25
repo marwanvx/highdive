@@ -22,14 +22,12 @@ pub const RUN: &str = "--run-watched";
 /// How the watched process ends when it has already said what went wrong.
 pub const TOLD: u8 = 3;
 
-/// Whether this process has a console only it uses.
 pub fn alone_in_its_console() -> bool {
     let mut processes = [0; 2];
     // SAFETY: the call writes no more than the slice it is given.
     unsafe { GetConsoleProcessList(&mut processes) == 1 }
 }
 
-/// Starts `highdive`, the program at this path, with no console.
 pub fn start_in_background(highdive: &Path) -> io::Result<()> {
     Command::new(highdive)
         .arg(BACKGROUND)

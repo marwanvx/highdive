@@ -1,5 +1,5 @@
 //! Windows keeps a key or button down when the process that pressed it is killed. A second small process
-//! outlives that: it is told what is held, and releases it when its input closes before "nothing".
+//! outlives that: it is told what is held, and releases it when its input closes.
 use super::input;
 use crate::adapters::Button;
 use std::io::BufRead;

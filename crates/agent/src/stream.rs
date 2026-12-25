@@ -71,6 +71,8 @@ pub(crate) struct Batch {
     /// A call was skipped for the changed window, so `done` would claim work that never ran.
     skipped: bool,
     refresh: bool,
+    /// The newest picture in this batch was taken after its last action.
+    current: bool,
     /// What this turn asked for and what came back, to tell progress from going in circles.
     calls: String,
     said: Vec<String>,
@@ -81,7 +83,6 @@ pub(crate) struct Batch {
     pub(crate) looks: u32,
 }
 
-/// How many actions one call asks for, and how many of them only look or wait.
 fn actions(name: &str, args: &str) -> (u32, u32) {
     let look = matches!(name, "screenshot" | "zoom" | "elements" | "read_text");
     if name != GROUP {
@@ -184,6 +185,7 @@ impl Batch {
             self.failed = Some(name.to_owned());
             return ToolResult::failed(id, why);
         }
+        let acted = std::mem::take(&mut self.acted);
         let result = match parse_offered(tools.offered(), name, args) {
             Ok(Call::Do { steps }) => {
                 tools.phase(highdive_core::task::Phase::CallValidated);
@@ -245,6 +247,12 @@ impl Batch {
                 ToolResult::failed(id, reject.to_string())
             }
         };
+        if result.image.is_some() {
+            self.current = true;
+        } else if self.acted || name == "screenshot" {
+            self.current = false;
+        }
+        self.acted |= acted;
         // Times and handles in a result are not news.
         if result.ok {
             self.said.push(
@@ -262,14 +270,21 @@ impl Batch {
     /// Keyed providers send only the last image. A skipped tail cannot
     /// supersede a fresh observation that itself caused the batch to stop.
     pub(crate) fn keep_final_observation(&self, results: &mut [ToolResult]) {
-        if self.changed_target.is_some()
-            && self.failed.is_none()
-            && let Some((last, older)) = results.split_last_mut()
-            && last.image.is_none()
-            && let Some(observation) = older.iter_mut().rev().find(|r| r.ok)
-        {
-            last.image = observation.image.take();
+        let Some((last, older)) = results.split_last_mut() else {
+            return;
+        };
+        if last.image.is_some() {
+            return;
         }
+        let seen = if self.current && !self.refresh {
+            // No new view follows.
+            older.iter_mut().rev().find(|r| r.image.is_some())
+        } else if self.changed_target.is_some() && self.failed.is_none() {
+            older.iter_mut().rev().find(|r| r.ok)
+        } else {
+            None
+        };
+        last.image = seen.and_then(|r| r.image.take());
     }
 
     pub(crate) async fn feedback<D: Desktop>(self, tools: &mut Tools<D>, last: &mut ToolResult) {

@@ -278,7 +278,6 @@ fn main() -> ExitCode {
             }
         };
     }
-    // Opens the settings page on the running bar, for a launcher or a shell.
     if args.as_slice() == ["settings"] {
         return open(highdive_core::Page::Settings);
     }
@@ -498,7 +497,6 @@ fn main() -> ExitCode {
     ExitCode::SUCCESS
 }
 
-/// `highdive memory` lists what is remembered; `highdive memory clear` deletes all of it.
 fn memory(clear: bool) -> io::Result<()> {
     let store = highdive_core::memory::Store::user()?;
     if clear {
@@ -518,7 +516,7 @@ fn memory(clear: bool) -> io::Result<()> {
     Ok(())
 }
 
-/// Ask the bar to open one of its windows (`highdive settings`, `highdive type`). Exit 0: opened; 1: the bar is not running; 2: no daemon.
+/// Exit 0: opened; 1: the bar is not running; 2: no daemon.
 fn open(page: highdive_core::Page) -> ExitCode {
     match highdive_core::open(page) {
         Ok(true) => ExitCode::SUCCESS,

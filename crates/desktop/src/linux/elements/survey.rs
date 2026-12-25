@@ -6,7 +6,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// Windows of the running session: the GNOME extension on Wayland, X11 geometry otherwise.
 async fn toplevels() -> io::Result<Vec<Toplevel>> {
     if highdive_core::DesktopSession::current().wayland {
         return Shell::connect().await?.toplevels().await;
@@ -16,7 +15,6 @@ async fn toplevels() -> io::Result<Vec<Toplevel>> {
     x11_toplevels(&conn, root)
 }
 
-/// One open window and what the walker found in it.
 pub struct Surveyed {
     pub app: String,
     pub focused: bool,
@@ -25,11 +23,11 @@ pub struct Surveyed {
     pub outcome: Result<(Vec<Element>, bool), String>,
 }
 
-/// Walk every open window. Counts and timings only unless the caller prints the elements.
+/// Counts and timings only unless the caller prints the elements.
 pub async fn survey() -> io::Result<Vec<Surveyed>> {
     let tops = toplevels().await?;
     let bus = atspi::connect().await.map_err(io::Error::other)?;
-    let windows = atspi::windows(&bus).await?;
+    let windows = atspi::windows(&bus, None).await?;
     let mut rows = Vec::new();
     for top in tops {
         let start = Instant::now();

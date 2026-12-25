@@ -4,16 +4,18 @@
 use std::{
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
-        atomic::{AtomicU8, AtomicU64, Ordering},
+        atomic::{AtomicU64, Ordering},
     },
     time::{Duration, Instant},
 };
+use tokio::sync::{Notify, watch};
 
 /// How long an open text box holds actions back, in case the bar dies with it open.
 const COMPOSING: Duration = Duration::from_secs(60);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum State {
+    #[default]
     Running,
     Paused,
     Stopped,
@@ -21,10 +23,10 @@ pub enum State {
 
 #[derive(Clone, Debug, Default)]
 pub struct Supervisor(
-    Arc<AtomicU8>,
+    watch::Sender<State>,
     Arc<AtomicU64>,
     Arc<Mutex<Typed>>,
-    Arc<tokio::sync::Notify>,
+    Arc<Notify>,
 );
 
 /// What the user types while a task runs.
@@ -38,24 +40,26 @@ struct Typed {
 
 impl Supervisor {
     pub fn state(&self) -> State {
-        match self.0.load(Ordering::SeqCst) {
-            0 => State::Running,
-            1 => State::Paused,
-            _ => State::Stopped,
-        }
+        *self.0.borrow()
+    }
+
+    fn change(&self, from: State, to: State) {
+        self.0.send_if_modified(|state| {
+            let applies = *state == from;
+            if applies {
+                *state = to;
+            }
+            applies
+        });
     }
 
     /// A stopped task stays stopped: only a new request ([`Supervisor::reset`]) runs again.
     pub fn pause(&self) {
-        let _ = self
-            .0
-            .compare_exchange(0, 1, Ordering::SeqCst, Ordering::SeqCst);
+        self.change(State::Running, State::Paused);
     }
 
     pub fn resume(&self) {
-        let _ = self
-            .0
-            .compare_exchange(1, 0, Ordering::SeqCst, Ordering::SeqCst);
+        self.change(State::Paused, State::Running);
     }
 
     /// Stop the running task and every request already queued behind it: a request remembers
@@ -63,7 +67,7 @@ impl Supervisor {
     /// moves before the state, so a worker that resets and then compares never misses a stop.
     pub fn stop(&self) {
         self.1.fetch_add(1, Ordering::SeqCst);
-        self.0.store(2, Ordering::SeqCst);
+        self.0.send_replace(State::Stopped);
         *self.typed() = Typed::default();
     }
 
@@ -125,7 +129,7 @@ impl Supervisor {
 
     /// Stop only the running task (its client hung up); requests queued behind it still run.
     pub fn stop_current(&self) {
-        self.0.store(2, Ordering::SeqCst);
+        self.0.send_replace(State::Stopped);
     }
 
     /// How many times [`Supervisor::stop`] was called: the token a queued request carries.
@@ -134,17 +138,23 @@ impl Supervisor {
     }
 
     pub fn reset(&self) {
-        self.0.store(0, Ordering::SeqCst);
+        self.0.send_replace(State::Running);
     }
 }
 
 #[cfg(any(target_os = "linux", windows))]
 impl Supervisor {
-    /// Ready once stopped. A stop is an atomic store, not an event, so this looks every 5 ms.
     pub async fn stopped(&self) {
-        while self.state() != State::Stopped {
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
+        self.reached(|state| state == State::Stopped).await;
+    }
+
+    pub async fn interrupted(&self) {
+        self.reached(|state| state != State::Running).await;
+    }
+
+    async fn reached(&self, wanted: impl Fn(State) -> bool) {
+        // An error means every sender is gone, and this holds one.
+        let _ = self.0.subscribe().wait_for(|state| wanted(*state)).await;
     }
 
     /// Ready when a request is likely to follow (see [`Supervisor::expect`]).
@@ -182,6 +192,28 @@ mod tests {
         assert_eq!(s.state(), State::Stopped);
         s.reset();
         assert_eq!(s.state(), State::Running);
+    }
+
+    /// On a paused clock a poll would need the time to move; an event does not.
+    #[tokio::test(start_paused = true)]
+    async fn a_stop_or_pause_from_another_thread_wakes_who_waits_at_once() {
+        let s = Supervisor::default();
+        let began = tokio::time::Instant::now();
+        let other = s.clone();
+        let (stopped, interrupted) = (s.stopped(), s.interrupted());
+        tokio::pin!(stopped);
+        tokio::select! {
+            biased;
+            () = &mut stopped => panic!("only paused"),
+            () = interrupted => {}
+            () = async {
+                std::thread::spawn(move || other.pause()).join().unwrap();
+                std::future::pending().await
+            } => {}
+        }
+        s.stop();
+        stopped.await;
+        assert_eq!(began.elapsed(), Duration::ZERO);
     }
 
     #[test]

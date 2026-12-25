@@ -73,7 +73,6 @@ impl Listener {
     }
 }
 
-/// Remove the socket of a daemon that ends.
 pub(crate) fn unbind(path: &Path) -> io::Result<()> {
     fs::remove_file(path)
 }

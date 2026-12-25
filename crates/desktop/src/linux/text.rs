@@ -3,7 +3,6 @@
 use crate::keymap::{Active, Keymap, Step};
 use std::io;
 
-/// Type text under the active layout, resolved now. send injects key steps.
 pub fn type_text(
     keymap: &Keymap,
     active: Active,

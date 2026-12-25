@@ -33,7 +33,6 @@ mod openai;
 
 pub use http::{Key, Post, Request, Ureq};
 
-/// The provider of an engine name that is spoken to with a key.
 pub(crate) fn provider(engine: &str) -> Option<&'static Provider> {
     providers::find(engine).filter(|p| p.protocol != Protocol::Codex)
 }
@@ -75,7 +74,6 @@ pub struct Models {
     pub unknown: bool,
 }
 
-/// The models the provider lists for the saved key, for the user to pick from.
 pub(crate) fn models(consent: &ProviderConsent) -> io::Result<Models> {
     let transport = Ureq::new();
     models_with(
@@ -291,7 +289,6 @@ pub(crate) enum Msg {
     Model(Model),
 }
 
-/// What one round has produced so far.
 #[derive(Default)]
 pub(crate) struct Round {
     pub calls: Vec<RawCall>,
@@ -300,7 +297,6 @@ pub(crate) struct Round {
     pub done: bool,
     /// The reply was cut off; reported once the usage that follows has been read.
     pub cut: Option<io::Error>,
-    /// The token counts the provider sent.
     pub counts: Reply,
 }
 
@@ -342,11 +338,9 @@ impl Round {
     }
 }
 
-/// One provider's request and event formats.
 pub(crate) trait Wire: Send {
     /// Compare a fresh setting-service lookup without copying the held key into the session.
     fn matches_key(&self, key: Option<&Key>) -> bool;
-    /// Forget what the last round left behind.
     fn reset(&mut self);
     /// The whole conversation as one request. [`Speed::Faster`] asks for the least thinking the model
     /// is documented to accept; an unknown model or endpoint, and [`Speed::Smarter`], send no setting.
@@ -385,7 +379,6 @@ pub(crate) fn failure(v: &Value) -> io::Error {
     io::Error::other(format!("{text}{}", http::hint(status, &code, text)))
 }
 
-/// The type a data URL names.
 pub(crate) fn mime(data_url: &str) -> &str {
     data_url
         .strip_prefix("data:")
@@ -393,7 +386,6 @@ pub(crate) fn mime(data_url: &str) -> &str {
         .map_or("image/png", |(mime, _)| mime)
 }
 
-/// The base64 part of a data URL.
 pub(crate) fn base64(data_url: &str) -> &str {
     data_url.split_once(',').map_or(data_url, |(_, b)| b)
 }
@@ -402,10 +394,8 @@ struct State {
     wire: Box<dyn Wire>,
     history: Vec<Msg>,
     round: Round,
-    /// The picture that goes with the next request.
     view: Option<View>,
     speed: Speed,
-    /// Numbers of the last finished reply.
     reply: Reply,
     /// A correction that goes after the next results.
     steer: Option<String>,
@@ -416,6 +406,10 @@ struct State {
 impl State {
     /// Whether the last task ended by itself. "continue" may still follow any other end.
     fn finished(&self) -> bool {
+        // A request the provider never answered.
+        if matches!(self.history.last(), Some(Msg::User(..))) {
+            return false;
+        }
         let last = self.history.iter().rev().find_map(|m| match m {
             Msg::Model(m) => Some(m),
             _ => None,
@@ -429,13 +423,13 @@ impl State {
         let newer = !matches!(&input, Input::Results(rs) if rs.iter().all(|r| r.image.is_none()));
         for old in &mut self.history {
             match old {
-                Msg::Results(rs) => {
+                // Results without a picture supersede nothing: the model still needs the last one.
+                Msg::Results(rs) if newer => {
                     for r in rs {
                         r.image = None;
                         r.text.truncate(r.receipt_len);
                     }
                 }
-                // The request keeps its view until a newer one arrives.
                 Msg::User(_, view) if newer => *view = None,
                 _ => {}
             }
@@ -563,7 +557,7 @@ fn answered(
                 if last {
                     return Err(io::Error::new(
                         io::ErrorKind::TimedOut,
-                        "the provider did not answer, twice. Try again, or say continue.",
+                        "the provider did not answer, twice",
                     ));
                 }
                 last = true;
@@ -751,7 +745,6 @@ impl Keyed {
         })
     }
 
-    /// The thinking tier of the next requests.
     pub fn set_speed(&mut self, speed: Speed) {
         self.state
             .lock()

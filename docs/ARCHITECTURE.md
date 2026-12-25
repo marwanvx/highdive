@@ -37,7 +37,7 @@ They talk over a same-user Unix socket (a named pipe on Windows). The key-based 
 | [ui](../crates/ui/) | The `highdive-ui` binary (QML through cxx-qt) |
 | [bench](../crates/bench/src/) | Replay latency budgets and the voice model benchmark |
 
-`core` depends on no other workspace crate, and `voice` only on `core`, on Windows. The toolchain is pinned in [rust-toolchain.toml](../rust-toolchain.toml).
+`core` depends on no other workspace crate, and `voice` only on `core`. The toolchain is pinned in [rust-toolchain.toml](../rust-toolchain.toml).
 
 ## Path of a request
 
@@ -70,6 +70,7 @@ Keep these when changing code, with the product rules in the [contributor guidel
 |---|---|---|
 | `toml_edit` for saving settings | Keeps the user's comments, order and spacing | `toml`, which rewrites the file |
 | `image`, JPEG only, beside `png` | Detailed frames are a third the size as JPEG, and upload time dominates on slow lines | Pure-Rust JPEG encoders (their SIMD needs AVX2; 1.2 to 1.5 times faster without it); `turbojpeg` (needs NASM and CMake, or a system library); no maintained pure-Rust lossy WebP |
+| `base64` | Encodes a picture for every request, 45 times faster in a dev build than our own loop. `ureq` already brings it in | A loop of our own |
 | `fast_image_resize` | Shrinks a frame to what the model sees in tens of milliseconds, detecting SIMD at run time | `image`'s own resize, about ten times slower |
 | `ureq` for downloads and model streams | One HTTP stack. No gzip, so Range resume offsets stay byte-exact | `reqwest`, `curl` |
 | `rustls` with `ring` | No C++ or cmake build | `aws-lc-rs`, `native-tls` |
@@ -88,4 +89,4 @@ Keep these when changing code, with the product rules in the [contributor guidel
 
 Other programs used at run time on Linux (Windows needs none of these but `codex` and, for OCR, Tesseract): `codex`, `xclip` or `wl-clipboard`, `wpctl` (volume), `gtk-launch`, `gio` and `xdg-utils` (opening things), and `gsettings` (GNOME text size, contrast and animation settings for the bar).
 
-The dev profile in [Cargo.toml](../Cargo.toml) optimizes the pixel and D-Bus crates because `./run` is a dev build and unoptimized they cost hundreds of milliseconds per action. Build and test commands are in [DEVELOPMENT.md](DEVELOPMENT.md).
+The dev profile in [Cargo.toml](../Cargo.toml) optimizes the pixel, D-Bus and request-encoding crates because `./run` is a dev build and unoptimized they cost hundreds of milliseconds per action. The release profile uses thin LTO and one codegen unit: the program is a third smaller, for a build about a quarter longer. Build and test commands are in [DEVELOPMENT.md](DEVELOPMENT.md).

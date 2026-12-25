@@ -25,7 +25,6 @@ use support::{PATIENCE, TestWindow, desktop, wait_until};
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-/// A program and its children, ended when dropped.
 struct App(Child);
 
 impl Drop for App {
@@ -45,7 +44,6 @@ fn folder() -> PathBuf {
     folder
 }
 
-/// Edge with a profile of its own, showing `page`.
 fn edge(page: &std::path::Path, profile: &str) -> App {
     let edge = [
         std::env::var("ProgramFiles(x86)"),
@@ -199,7 +197,6 @@ fn find<'a>(map: &'a [Element], role: &str, name: &str) -> &'a Element {
         })
 }
 
-/// How long a list of this window takes, over a number of goes.
 async fn measure(values: &mut Values, window: u64, app: &str) {
     let mut times = Vec::new();
     let mut counts = Vec::new();
@@ -224,7 +221,6 @@ fn centre(e: &Element) -> (f64, f64) {
     )
 }
 
-/// How risky the policy finds a click on what is at this point.
 async fn risk(values: &mut Values, desktop: &Win32, window: u64, element: &Element) -> Risk {
     let target = values.target(window, Some(centre(element))).await;
     println!("  target of {:?}: {target:?}", element.name);
@@ -496,7 +492,6 @@ async fn winforms_controls_are_set_and_a_dialog_does_not_block() {
     click(&mut values, no).await.unwrap();
 }
 
-/// The dialog that opened over `window`.
 fn window_titled_front(desktop: &Win32, window: u64) -> u64 {
     wait_until("the dialog", || {
         desktop.focused().filter(|&front| front != window)
@@ -1017,7 +1012,6 @@ async fn heavy_windows_are_searched_for_passwords_in_time() {
     tokio::time::sleep(Duration::from_secs(2)).await;
 }
 
-/// What Windows PowerShell prints for `code`.
 fn powershell(code: &str) -> String {
     let done = Command::new("powershell.exe")
         .args(["-NoProfile", "-STA", "-Command", code])

@@ -1,4 +1,4 @@
-//! Setting a result in one step: a whole value, a number, a selection, a scroll into view. A
+//! Setting a result in one step: a whole value, a number, or a selection. A
 //! toolkit's "done" is never taken as proof; the outcome comes from reading the element back.
 use super::super::value::{Read, read};
 use super::*;
@@ -11,10 +11,7 @@ const SELECTED: u32 = 1 << 23;
 /// How long a sent change may take to show in what the element reports.
 const SETTLE: Duration = Duration::from_millis(200);
 const POLL: Duration = Duration::from_millis(20);
-/// Component.ScrollTo "anywhere": the least movement that shows the element.
-const SCROLL_ANYWHERE: u32 = 6;
 const MAX_CHOICES: usize = 500;
-const MAX_DEPTH: usize = 40;
 const SELECTABLE_ROLES: [&str; 3] = ["listitem", "tab", "treeitem"];
 
 type Object = (String, OwnedObjectPath);
@@ -205,7 +202,6 @@ async fn select_text(at: &At<'_>, progress: &mut Progress) -> io::Result<bool> {
         .await
         .map_err(io::Error::other)?;
     let (start, end) = (0, count);
-    // Nothing to select in an empty text.
     if start == end {
         return Ok(true);
     }
@@ -473,86 +469,6 @@ async fn choose(at: &At<'_>, wanted: &str, progress: &mut Progress) -> io::Resul
     Ok(shown)
 }
 
-async fn extents(at: &At<'_>, path: &str) -> io::Result<Extents> {
-    async {
-        zbus::Result::Ok(call!(
-            at.bus,
-            at.app,
-            path,
-            "Component",
-            "GetExtents",
-            &(WINDOW_COORDS,)
-        ))
-    }
-    .await
-    .map_err(io::Error::other)
-}
-
-/// Whether the element's centre is inside every box around it, up to its window.
-async fn in_view(at: &At<'_>) -> io::Result<bool> {
-    let (x, y, width, height) = extents(at, at.path).await?;
-    if width <= 0 || height <= 0 || x == i32::MIN || y == i32::MIN {
-        return Ok(false);
-    }
-    let (cx, cy) = (x.saturating_add(width / 2), y.saturating_add(height / 2));
-    let mut path = at.path.to_owned();
-    for _ in 0..MAX_DEPTH {
-        path = parent(at, &path).await?;
-        let role: u32 = async {
-            zbus::Result::Ok(call!(
-                at.bus,
-                at.app,
-                path.as_str(),
-                "Accessible",
-                "GetRole",
-                &()
-            ))
-        }
-        .await
-        .map_err(io::Error::other)?;
-        // Boxes the toolkit does not size (or does not have) clip nothing.
-        if let Ok((px, py, pw, ph)) = extents(at, &path).await
-            && pw > 0
-            && ph > 0
-            && px != i32::MIN
-            && py != i32::MIN
-            && (cx < px || cy < py || cx >= px.saturating_add(pw) || cy >= py.saturating_add(ph))
-        {
-            return Ok(false);
-        }
-        if [FRAME, DIALOG, WINDOW].contains(&role) {
-            return Ok(true);
-        }
-    }
-    Err(unsupported())
-}
-
-async fn reveal(at: &At<'_>, progress: &mut Progress) -> io::Result<bool> {
-    if in_view(at).await? {
-        return Ok(true);
-    }
-    progress.sent = true;
-    let scrolled: zbus::Result<bool> = async {
-        Ok(call!(
-            at.bus,
-            at.app,
-            at.path,
-            "Component",
-            "ScrollTo",
-            &(SCROLL_ANYWHERE,)
-        ))
-    }
-    .await;
-    // Toolkits without ScrollTo may still scroll to what takes focus.
-    if !scrolled.unwrap_or(false) && focus(at.bus, at.app, at.path).await.is_err() {
-        progress.sent = false;
-        return Err(refused());
-    }
-    Ok(settled!(progress, async {
-        io::Result::Ok((in_view(at).await?, None))
-    }))
-}
-
 impl Values {
     /// Perform an authorized [`ElementOp`] on the element, and say what reading it back shows.
     pub async fn set(&mut self, element: &Element, op: &ElementOp) -> Outcome {
@@ -562,8 +478,7 @@ impl Values {
         let mut progress = Progress::default();
         let done = timeout(ACT_BUDGET, async {
             let bus = self.bus().await?;
-            let away = matches!(op, ElementOp::Reveal);
-            let exposed = check(&bus, handle, element, away).await?;
+            let exposed = check(&bus, handle, element).await?;
             let how = exposed.operability();
             let at = At {
                 bus: &bus,
@@ -585,7 +500,6 @@ impl Values {
                 ElementOp::Choose(item) if choosable(element, &exposed) => {
                     choose(&at, &item.text, p).await
                 }
-                ElementOp::Reveal if how.reveal => reveal(&at, p).await,
                 _ => Err(unsupported()),
             }
         })

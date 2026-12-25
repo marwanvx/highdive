@@ -8,7 +8,6 @@ use tempfile::TempDir;
 struct Bench {
     tools: Tools<Fake>,
     desk: Desk,
-    /// Every prompt the user was shown, in words.
     asked: Arc<Mutex<Vec<String>>>,
     dir: TempDir,
 }
@@ -44,7 +43,6 @@ fn bench(yes: bool) -> Bench {
 }
 
 impl Bench {
-    /// Run `code` with `$D` standing for the temporary folder.
     fn script(&mut self, code: &str) -> ToolResult {
         // Forward slashes: a backslash is an escape in a script's string.
         let dir = self.dir.path().display().to_string().replace('\\', "/");
@@ -457,7 +455,6 @@ mod windows_spellings {
         }
     }
 
-    /// The 8.3 name the system gave a file, such as `PROTEC~1`.
     fn short(path: &Path) -> String {
         let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
         let mut out = vec![0u16; 1024];

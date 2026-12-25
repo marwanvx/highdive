@@ -50,7 +50,6 @@ pub fn store(provider: &str, key: &str) -> io::Result<()> {
     unsafe { CredWriteW(&credential, 0) }.map_err(failed)
 }
 
-/// A credential Windows allocated, freed with it.
 struct Credential(*mut CREDENTIALW);
 
 impl Drop for Credential {
@@ -71,7 +70,6 @@ fn read(provider: &str) -> io::Result<Option<Credential>> {
     }
 }
 
-/// The saved key for this provider.
 pub fn find(provider: &str) -> io::Result<Option<String>> {
     let Some(credential) = read(provider)? else {
         return Ok(None);
@@ -93,7 +91,6 @@ pub async fn find_async(provider: &str) -> io::Result<Option<String>> {
     find(provider)
 }
 
-/// Whether a key is saved for this provider.
 pub fn has(provider: &str) -> io::Result<bool> {
     Ok(read(provider)?.is_some())
 }

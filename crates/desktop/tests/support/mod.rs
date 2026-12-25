@@ -26,7 +26,7 @@ pub fn desktop() -> Win32 {
     Win32::connect().unwrap()
 }
 
-/// Asks until the answer is there. For states no event announces.
+/// For states no event announces.
 pub fn wait_until<T>(what: &str, mut ask: impl FnMut() -> Option<T>) -> T {
     let end = Instant::now() + PATIENCE;
     loop {
@@ -109,7 +109,6 @@ pub fn testwin() -> PathBuf {
 
 type Log = Arc<(Mutex<(Vec<Value>, bool)>, Condvar)>;
 
-/// One running test window, ended when dropped.
 pub struct TestWindow {
     child: Child,
     input: ChildStdin,
@@ -123,7 +122,6 @@ impl TestWindow {
         Self::start(&testwin(), args)
     }
 
-    /// As [`open`](Self::open), running a copy of the window program.
     pub fn start(program: &Path, args: &[&str]) -> Self {
         let mut child = Command::new(program)
             .args(args)
@@ -185,7 +183,6 @@ impl TestWindow {
         self.log.0.lock().unwrap().0[since..].to_vec()
     }
 
-    /// The first event from `since` on that `wanted` accepts, waiting for it to arrive.
     pub fn wait(&self, since: usize, what: &str, wanted: impl Fn(&Value) -> bool) -> Value {
         let (events, changed) = &*self.log;
         let end = Instant::now() + PATIENCE;
@@ -206,7 +203,6 @@ impl TestWindow {
         }
     }
 
-    /// Waits until the events from `since` on, taken together, satisfy `wanted`.
     pub fn until_events(&self, since: usize, what: &str, wanted: impl Fn(&[Value]) -> bool) {
         let end = Instant::now() + PATIENCE;
         while !wanted(&self.events(since)) {
@@ -234,7 +230,6 @@ impl TestWindow {
         format!("last input it got:\n{}", last.join("\n"))
     }
 
-    /// Sends a command without waiting for it.
     pub fn send(&mut self, command: &str) {
         writeln!(self.input, "{command}").unwrap();
     }
@@ -256,7 +251,6 @@ impl TestWindow {
         self.wait(since, "the state", |e| e["kind"] == "state")
     }
 
-    /// Waits until the window's state satisfies `wanted`.
     pub fn until_state(&mut self, what: &str, wanted: impl Fn(&Value) -> bool) -> Value {
         let end = Instant::now() + PATIENCE;
         loop {

@@ -1,5 +1,5 @@
 //! `highdive ask "<request>"`: one task through the running daemon, shown in the terminal.
-use highdive_core::task::{EndKind, Ended, TaskEvent};
+use highdive_core::task::{EndKind, TaskEvent};
 use std::io::{self, BufRead, Write};
 
 fn line() -> Option<String> {
@@ -41,13 +41,7 @@ fn approve(what: &str) -> Option<bool> {
     Some(matches!(line().as_deref(), Some("y" | "Y" | "yes")))
 }
 
-/// Whether the request got what it asked for: a task that finished well, or a reply to a question
-/// (the model answered in words and had nothing to do).
-fn succeeded(end: &Ended) -> bool {
-    end.succeeded()
-}
-
-/// True when the request was met (see `succeeded`). The agent's questions are answered on stdin.
+/// True when the request was met (see [`Ended::succeeded`](highdive_core::task::Ended::succeeded)). The agent's questions are answered on stdin.
 pub fn run(request: &str) -> io::Result<bool> {
     let mut request = request.to_owned();
     loop {
@@ -69,7 +63,7 @@ pub fn run(request: &str) -> io::Result<bool> {
             }
             EndKind::Done | EndKind::Said => {
                 println!("{}", plain(&end.text));
-                return Ok(succeeded(&end));
+                return Ok(end.succeeded());
             }
             kind => {
                 eprintln!("{kind:?}: {}", plain(&end.text));
@@ -82,6 +76,7 @@ pub fn run(request: &str) -> io::Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use highdive_core::task::Ended;
 
     fn end(kind: EndKind, text: &str, success: bool) -> Ended {
         Ended {
@@ -93,11 +88,11 @@ mod tests {
 
     #[test]
     fn a_spoken_reply_is_a_success_and_silence_or_a_failure_is_not() {
-        assert!(succeeded(&end(EndKind::Done, "Opened.", true)));
-        assert!(succeeded(&end(EndKind::Said, "It is sunny.", false)));
-        assert!(!succeeded(&end(EndKind::Done, "Could not.", false)));
-        assert!(!succeeded(&end(EndKind::Said, "", false)));
-        assert!(!succeeded(&end(EndKind::Failed, "no", false)));
+        assert!(end(EndKind::Done, "Opened.", true).succeeded());
+        assert!(end(EndKind::Said, "It is sunny.", false).succeeded());
+        assert!(!end(EndKind::Done, "Could not.", false).succeeded());
+        assert!(!end(EndKind::Said, "", false).succeeded());
+        assert!(!end(EndKind::Failed, "no", false).succeeded());
     }
 
     #[test]

@@ -3,7 +3,6 @@ use std::{collections::BTreeSet, env, ffi::CString, fs};
 // Recognition hints only; the decoder's vocabulary never authorizes an action.
 const COMMAND_TERMS: &str = include_str!("keyterms.txt");
 
-/// Whether a desktop entry key such as `Name[pt_BR]` is a name in English or in `language`.
 fn wanted_key(key: &str, language: &str) -> bool {
     match key.strip_prefix("Name") {
         Some("") => true,
@@ -53,7 +52,7 @@ fn usable(name: &str) -> bool {
         && !name.chars().any(char::is_control)
 }
 
-/// The app names in a Windows Start menu: its shortcuts, named in the user's language.
+/// Start menu shortcuts are the app names, in the user's language.
 #[cfg(any(windows, test))]
 fn shortcut_names(menu: &std::path::Path, depth: u8, names: &mut BTreeSet<String>) {
     let Ok(entries) = fs::read_dir(menu) else {
@@ -79,7 +78,7 @@ fn shortcut_names(menu: &std::path::Path, depth: u8, names: &mut BTreeSet<String
 /// Hints for the recognizer in `language`: the English command words only for English (their
 /// spelling means nothing to another language's tokenizer), and visible app names in English or that language.
 pub fn collect(language: &str) -> Result<CString, std::ffi::NulError> {
-    let home = crate::models::data_home().ok();
+    let home = highdive_core::folders::data_home().ok();
     let dirs = env::var_os("XDG_DATA_DIRS")
         .filter(|dirs| !dirs.is_empty())
         .unwrap_or_else(|| "/usr/local/share:/usr/share".into());

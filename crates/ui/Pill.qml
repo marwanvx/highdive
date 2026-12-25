@@ -3,9 +3,9 @@ import QtQuick
 
 // The bar's body: black glass, one line of words, and light that says what Highdive is doing. A drop with
 // Stop leaves it while something runs, and it grows downward for a question. It only draws; Bar.qml owns the
-// state. Its window never moves or changes size: a moved window shows its
-// old picture in the new place for a frame or two. Only `room`, the part that takes clicks and is hidden from the
-// agent, follows the body, once per change: each change makes the agent take its picture of the screen again.
+// state. Its window never moves or changes size: a moved window shows its old picture in the new place for a
+// frame or two. Only `room`, the part that takes clicks and is hidden from the agent, follows the body, once
+// per change: each change makes the agent take its picture of the screen again.
 Item {
     id: pill
     property string phase: "Idle"
@@ -19,9 +19,8 @@ Item {
     property list<string> milestones: []
     property int current: 0
     property bool queued: false
-    // What is being heard.
     property string transcript
-    // Something small to say in the bar itself.
+    // A few words shown in the bar itself for a moment.
     property string note
     // What the agent wants to do, in words; empty when nothing waits for the user.
     property string approval
@@ -31,7 +30,7 @@ Item {
     property bool voice: false
     property bool voiceReady: false
     property bool voiceFailed: false
-    // How loud the voice is, 0 to 1.
+    // Loudness of the voice, 0 to 1.
     property real level: 0
     property real maxWidth: 800
     signal microphone

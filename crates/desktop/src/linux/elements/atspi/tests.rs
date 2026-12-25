@@ -667,19 +667,26 @@ async fn a_hung_application_hides_only_itself() {
     let (_server, bus) = tokio::join!(server.build(), Builder::unix_stream(b).p2p().build());
     let bus = bus.unwrap();
     let limit = Duration::from_secs(1);
-    let (found, silent) = tokio::time::timeout(Duration::from_secs(10), listed(&bus, limit, None))
-        .await
-        .expect("one hung application must not hold the list")
-        .unwrap();
+    let (found, silent) =
+        tokio::time::timeout(Duration::from_secs(10), listed(&bus, None, Some(limit)))
+            .await
+            .expect("one hung application must not hold the list")
+            .unwrap();
     assert_eq!(found.iter().map(|w| w.pid).collect::<Vec<_>>(), [7]);
     assert_eq!(silent, [8]);
     // The application the caller needs is waited for past that limit.
-    let wanted = listed(&bus, Duration::from_millis(10), Some(8));
     assert!(
-        tokio::time::timeout(Duration::from_millis(200), wanted)
+        tokio::time::timeout(Duration::from_millis(200), listed(&bus, Some(8), None))
             .await
             .is_err()
     );
+    // And no other is asked: the hung one costs a caller that wants the first nothing.
+    let (found, silent) =
+        tokio::time::timeout(Duration::from_secs(10), listed(&bus, Some(7), None))
+            .await
+            .expect("the hung application is not asked")
+            .unwrap();
+    assert_eq!((found.len(), silent.len()), (1, 0));
 }
 
 /// What an application sends when the focus or a text changes.

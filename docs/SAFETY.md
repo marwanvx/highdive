@@ -73,7 +73,7 @@ In a dialog that warns that changes will be lost, every button asks except cance
 
 **Scripts without letter case** (Arabic, Hebrew, CJK, Thai, Devanagari): pressing almost any labelled control asks, including links, tabs and even Cancel. Text fields, list and tree items, table cells, icons and labels are exempt.
 
-**Enter and typed text.** Enter in a field asks only when something says it sends, pays or deletes: the field's name, the dialog's message, a window title naming a checkout, payment or chat, or a field label nobody can read. Asking on every Enter would teach you to say yes unread. Ctrl+Enter asks in every field except search, address and filter fields and document bodies. Delete outside a text field removes whatever is selected, so it always asks. A typed line break counts as Enter, and a typed space on a button as Space. A space or line break typed right after a Tab asks.
+**Enter and typed text.** Enter in a field asks only when something says it sends, pays or deletes: the field's name, the dialog's message, a window title naming a checkout, payment or chat, or a field label nobody can read. Asking on every Enter would teach you to say yes unread. Ctrl+Enter asks in every field except search, address and filter fields and document bodies. Delete outside a text field removes whatever is selected, so it always asks. A typed line break counts as Enter, and a typed space on a button as Space. Holding Shift does not change how a button is judged. A space or line break typed right after a Tab asks.
 
 A control that cannot be identified does not otherwise ask by itself.
 

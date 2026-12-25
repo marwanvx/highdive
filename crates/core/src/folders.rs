@@ -17,6 +17,10 @@ pub fn data_home() -> io::Result<PathBuf> {
     base("XDG_DATA_HOME", ".local/share", false)
 }
 
+pub fn cache_home() -> io::Result<PathBuf> {
+    base("XDG_CACHE_HOME", ".cache", false)
+}
+
 fn absolute(var: &str) -> Option<PathBuf> {
     env::var_os(var)
         .map(PathBuf::from)
@@ -59,7 +63,8 @@ mod tests {
         let out = Command::new(env::current_exe().unwrap())
             .args(["--exact", TEST])
             .env_remove("HOME")
-            .env_remove("XDG_STATE_HOME")
+            // A relative path counts as unset.
+            .env("XDG_STATE_HOME", "relative")
             .output()
             .unwrap();
         assert!(out.status.success(), "{out:?}");

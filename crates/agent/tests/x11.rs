@@ -140,7 +140,6 @@ async fn real_click_type_drag_and_scroll_through_the_executor() {
     c.destroy_window(other).unwrap().check().unwrap();
     let root_size = c.setup().roots[screen].width_in_pixels;
     assert_eq!(shot.width, u32::from(root_size));
-    // The window's own pixel, as the model sees it.
     let offset = (35 * shot.width as usize + 45) * 3;
     assert_eq!(shot.bgr[offset..offset + 3], [0x56, 0x34, 0x12]);
 
@@ -157,7 +156,6 @@ async fn real_click_type_drag_and_scroll_through_the_executor() {
     run("clipboard_write", r#"{"text":"ordinary text"}"#).await;
     assert_eq!(run("clipboard_read", "{}").await.text, "ordinary text");
     run("press_keys", r#"{"keys":["enter"]}"#).await;
-    // One stroke round a corner, with another button, and a click with a key held down.
     run(
         "drag",
         r#"{"from":{"x":60,"y":50},"path":[{"x":60,"y":100}],"to":{"x":140,"y":100},"button":"middle"}"#,
@@ -225,7 +223,6 @@ async fn real_click_type_drag_and_scroll_through_the_executor() {
     );
 }
 
-/// Pointer positions the server reports while `go` runs, each distinct one once, with when it first showed.
 async fn watched<F: Future>(go: F) -> (F::Output, Vec<(i16, i16)>, std::time::Duration) {
     let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let seen = {

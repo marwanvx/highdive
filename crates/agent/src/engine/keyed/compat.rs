@@ -14,6 +14,7 @@ pub(super) struct Chat {
     session: String,
     direct: bool,
     deepseek: bool,
+    openrouter: bool,
     /// The provider's call index to our position in the round.
     calls: HashMap<u64, usize>,
 }
@@ -29,6 +30,7 @@ impl Chat {
             model: model.into(),
             direct: nvidia_qwen(model, base),
             deepseek: providers::at(base).is_some_and(|p| p.id == "deepseek"),
+            openrouter: providers::at(base).is_some_and(|p| p.id == "openrouter"),
             calls: HashMap::new(),
             key,
             instructions: instructions.into(),
@@ -53,6 +55,13 @@ impl Wire for Chat {
 
     fn request(&self, tools: &[ToolSpec], history: &[Msg], speed: Speed) -> Request {
         let mut messages = vec![json!({"role": "system", "content": self.instructions})];
+        // openrouter.ai/docs/guides/best-practices/prompt-caching: Claude caches only what is marked. The
+        // tools come before the system message, so this covers them too.
+        if self.openrouter && self.model.starts_with("anthropic/") {
+            messages[0]["content"] = json!([
+                {"type": "text", "text": self.instructions, "cache_control": {"type": "ephemeral"}},
+            ]);
+        }
         for msg in history {
             match msg {
                 Msg::User(text, view) => {
@@ -116,6 +125,12 @@ impl Wire for Chat {
                 .iter()
                 .map(|k| ("authorization", format!("Bearer {}", k.reveal())))
                 .chain([("x-opencode-session", self.session.clone())])
+                // Keeps a conversation at the provider that has it cached. Without it OpenRouter goes by
+                // the first message, which changes when its picture is dropped.
+                .chain(
+                    self.openrouter
+                        .then(|| ("x-session-id", self.session.clone())),
+                )
                 .collect(),
             body: json!({
                 "model": self.model,

@@ -84,7 +84,6 @@ fn sessions() -> io::Result<Sessions> {
         .map_err(failed)
 }
 
-/// What a player is doing: its status and the title of the current track.
 fn state(session: &Session) -> io::Result<String> {
     let status = session
         .GetPlaybackInfo()

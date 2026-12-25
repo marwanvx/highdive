@@ -80,12 +80,6 @@ test("the spend cap holds back a paid provider and not a server on this computer
     const zero = { engine: "compatible", base_url: "http://localhost:8080/v1", model: "m", daily_spend_cap_cents: 0 }
     assert.equal(setup("compatible", "ready", { config: zero, capped: true })[0], false)
     assert.equal(setup("compatible", "ready", { config: zero, capped: false })[0], true)
-    const pattern = settings.match(/&& (\/\^https\?.*\/)\.test\(String\(config\.base_url\)/)[1]
-    const local = Function("return " + pattern)()
-    for (const url of ["http://localhost:11434/v1", "https://127.0.0.1", "http://[::1]:8/v1"])
-        assert.ok(local.test(url), url)
-    for (const url of ["https://api.example.com/v1", "http://localhost.evil.com", "http://localhost@evil.com"])
-        assert.ok(!local.test(url), url)
 })
 
 test("Settings detecting an environment key is not confirmation for the daemon", () => {

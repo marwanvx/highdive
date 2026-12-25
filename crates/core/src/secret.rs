@@ -103,7 +103,6 @@ pub async fn store_on(bus: &Connection, provider: &str, key: &str) -> io::Result
     Ok(())
 }
 
-/// The saved key for this provider.
 pub async fn find_on(bus: &Connection, provider: &str) -> io::Result<Option<String>> {
     let service = service(bus).await?;
     let Some(item) = items(&service, provider).await?.into_iter().next() else {

@@ -24,8 +24,6 @@ $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $env:USER
 $env:RUSTFLAGS = "--remap-path-prefix=$cargoHome=cargo --remap-path-prefix=$repo=highdive " +
     '-Clink-arg=/Brepro -Clink-arg=/PDBALTPATH:%_PDB%'
 $env:CFLAGS = $env:CXXFLAGS = "/Brepro /d1trimfile:$cargoHome\ /d1trimfile:$repo\"
-$env:CARGO_PROFILE_RELEASE_LTO = 'thin'
-$env:CARGO_PROFILE_RELEASE_CODEGEN_UNITS = '1'
 $env:CARGO_PROFILE_RELEASE_DEBUG = 'line-tables-only'
 $env:CARGO_PROFILE_RELEASE_STRIP = 'none'
 cargo build --locked --release -p highdive-cli -p highdive-ui
@@ -103,7 +101,7 @@ while ($queue.Count) {
 $idle = @(Get-ChildItem $stage -Filter Qt6*.dll | Where-Object { -not $needed[$_.Name] })
 if ($idle) { throw "nothing uses $($idle.Name -join ', ')" }
 
-# Words.
+# Text files get Windows line ends and a BOM.
 $crlf = { param($from, $to, $with) $text = Get-Content $from -Raw
     foreach ($key in $with.Keys) { $text = $text.Replace($key, $with[$key]) }
     Set-Content $to ($text -replace "`r?`n", "`r`n") -NoNewline -Encoding utf8BOM }

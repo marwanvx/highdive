@@ -13,10 +13,7 @@ use crate::{
     tools::{catalogue, offering},
 };
 use highdive_core::engine::{EngineError, ToolHost, ToolOutput, ToolSpec as WireSpec};
-use highdive_core::{
-    engine::{Engine as _, codex::Codex},
-    memory::Entry,
-};
+use highdive_core::{engine::codex::Codex, memory::Entry};
 use serde_json::Value;
 use tokio::io::{AsyncRead, AsyncWrite};
 
@@ -97,7 +94,6 @@ pub fn tool_specs() -> Vec<WireSpec> {
     specs_for(catalogue())
 }
 
-/// The same, with the memory tool while the user has memory on.
 pub(crate) fn tool_specs_offering(memory: bool) -> Vec<WireSpec> {
     specs_for(offering(memory))
 }
@@ -172,17 +168,14 @@ impl<D: Desktop> Host<D> {
         self.tools.memory_current(on)
     }
 
-    /// Teach-me mode for the tasks that follow.
     pub fn set_teach_me(&mut self, on: bool) {
         self.tools.set_teach_me(on);
     }
 
-    /// How long pointer moves take for the tasks that follow.
     pub fn set_glide(&mut self, glide: std::time::Duration) {
         self.tools.set_glide(glide);
     }
 
-    /// Take down what the task drew.
     pub async fn clear_overlay(&mut self) {
         self.tools.clear_overlay().await;
     }
@@ -221,7 +214,10 @@ impl<D: Desktop> ToolHost for Host<D> {
     }
 
     fn finished(&self) -> bool {
-        self.tools.has_ended() || self.tools.stuck
+        // After a pause every call is refused, so more of the turn only costs time and quota.
+        self.tools.has_ended()
+            || self.tools.stuck
+            || self.tools.supervisor().state() == State::Paused
     }
 
     fn turn_started(&mut self) {

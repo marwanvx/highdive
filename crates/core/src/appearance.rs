@@ -12,7 +12,6 @@ pub struct Appearance {
     /// Text scaling factor, kept within what the bar's layout can hold.
     pub text_scale: f64,
     pub high_contrast: bool,
-    /// False when the user turned animations off.
     pub animations: bool,
 }
 
@@ -95,13 +94,15 @@ fn get(schema: &'static str, key: &'static str) -> String {
     run(command, Duration::from_secs(1))
 }
 
-/// The settings now in effect.
 pub fn read() -> Appearance {
-    parse(
-        &get("org.gnome.desktop.interface", "text-scaling-factor"),
-        &get("org.gnome.desktop.a11y.interface", "high-contrast"),
-        &get("org.gnome.desktop.interface", "enable-animations"),
-    )
+    thread::scope(|scope| {
+        let ask = |schema, key| scope.spawn(move || get(schema, key));
+        let text = ask("org.gnome.desktop.interface", "text-scaling-factor");
+        let contrast = ask("org.gnome.desktop.a11y.interface", "high-contrast");
+        let animations = ask("org.gnome.desktop.interface", "enable-animations");
+        let said = |answer: thread::ScopedJoinHandle<'_, String>| answer.join().unwrap_or_default();
+        parse(&said(text), &said(contrast), &said(animations))
+    })
 }
 
 #[cfg(test)]

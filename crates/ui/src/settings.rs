@@ -26,6 +26,11 @@ mod ffi {
         #[qinvokable]
         fn snapshot(self: &Preferences) -> QString;
 
+        /// Whether a server address is on this computer, where nothing is billed.
+        #[qinvokable]
+        #[cxx_name = "isLoopback"]
+        fn is_loopback(self: &Preferences, url: QString) -> bool;
+
         /// `{"setting": "value", ...}`: saved together or not at all. Empty on success, else why not.
         #[qinvokable]
         fn change(self: &Preferences, changes: QString) -> QString;
@@ -125,7 +130,6 @@ mod ffi {
             problem: QString,
         );
 
-        /// A keyring answer: whether a key is saved, and what went wrong when something did.
         #[qsignal]
         #[cxx_name = "keyState"]
         fn key_state(
@@ -229,6 +233,10 @@ impl ffi::Preferences {
         }
         .as_str()
         .into()
+    }
+
+    fn is_loopback(&self, url: ffi::QString) -> bool {
+        highdive_core::is_loopback(&url.to_string())
     }
 
     fn change(&self, changes: ffi::QString) -> ffi::QString {

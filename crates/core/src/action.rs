@@ -54,21 +54,15 @@ pub enum InputEvent {
     Element(ElementOp),
 }
 
-/// What to do to an element in one step.
 #[derive(Clone, PartialEq)]
 pub enum ElementOp {
-    /// Replace the whole value of an editable text field.
     Replace(Text),
-    /// The value of a slider or spin button.
     Number(f64),
-    /// Select all of a text.
     SelectText,
     /// Make a list item, tab or tree item the selected one.
     Select,
     /// Select the item with this name in a combo box, without opening it.
     Choose(Text),
-    /// Scroll the element into view.
-    Reveal,
 }
 
 // A value is typed content: shape only, like `Text`.
@@ -80,7 +74,6 @@ impl std::fmt::Debug for ElementOp {
             Self::SelectText => f.write_str("SelectText"),
             Self::Select => f.write_str("Select"),
             Self::Choose(t) => write!(f, "Choose({t:?})"),
-            Self::Reveal => f.write_str("Reveal"),
         }
     }
 }
@@ -107,15 +100,17 @@ impl std::fmt::Debug for Text {
 /// What a launch opens, already resolved, so the prompt shows what really starts.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Open {
-    /// An installed application: its display name and desktop entry file.
-    App { name: String, entry: String },
+    /// `entry` is the desktop entry file, or on Windows the app id.
+    App {
+        name: String,
+        entry: String,
+    },
     /// Any address with a scheme; http, https and mailto are the web and mail, the rest start a handler.
     Url(String),
     /// An existing file that cannot run code, by absolute path.
     File(String),
     /// An existing file that can run code (executable, script, desktop entry, AppImage, installer).
     Program(String),
-    /// An existing folder by absolute path.
     Folder(String),
 }
 
@@ -246,7 +241,6 @@ impl Action {
 }
 
 impl Action {
-    /// With nothing known about the target.
     pub fn risk(&self) -> Risk {
         self.risk_in(&Context::default())
     }
@@ -315,6 +309,20 @@ pub struct Executor {
     intent: Effect,
     state: State,
     teach_me: bool,
+}
+
+impl Effect {
+    /// Whether teach-me mode allows this: it looks, draws or notes, and leaves the doing to the user.
+    pub fn teaches(&self) -> bool {
+        matches!(
+            self,
+            Self::Observe
+                | Self::ClipboardRead
+                | Self::Display(_)
+                | Self::Memory(_)
+                | Self::Files(Files { writes: false, .. })
+        )
+    }
 }
 
 impl Executor {
@@ -396,16 +404,7 @@ impl Executor {
         }
         // Every attempt consumes any previous approval, even on dispatch failure.
         let prior = std::mem::replace(&mut self.state, State::Ready);
-        if self.teach_me
-            && !matches!(
-                action.effect,
-                Effect::Observe
-                    | Effect::ClipboardRead
-                    | Effect::Display(_)
-                    | Effect::Memory(_)
-                    | Effect::Files(Files { writes: false, .. })
-            )
-        {
+        if self.teach_me && !action.effect.teaches() {
             return Err(Blocked::Deny);
         }
         if matches!(action.effect, Effect::Input(_)) && context.window.is_none() {

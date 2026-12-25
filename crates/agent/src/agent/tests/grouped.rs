@@ -23,7 +23,6 @@ fn click(x: u32) -> serde_json::Value {
     serde_json::json!({"op": "click", "at": {"x": x, "y": 60}})
 }
 
-/// Run one group and return what came back to the model, with the desktop it ran on.
 async fn group(
     steps: serde_json::Value,
     approve: bool,
@@ -226,7 +225,7 @@ async fn a_stop_between_steps_runs_nothing_more_and_releases_the_pointer() {
     let steps = serde_json::json!([text("a"), text("b"), text("c")]);
     let (mut tools, shared) = crate::fake::tools(true);
     assert!(tools.run("s", parse("screenshot", "{}").unwrap()).await.ok);
-    // The owner takes over while the first step is being sent.
+    // The user takes over while the first step is being sent.
     *shared.pointer_session.lock().unwrap() = true;
     *shared.owner_moves_during.lock().unwrap() = Some(false);
     let outcome = Agent::new(Rounds::new(vec![act(steps)]), tools)

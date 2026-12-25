@@ -19,11 +19,15 @@ use std::{
     io,
     os::fd::OwnedFd,
     rc::Rc,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
     time::{Duration, Instant},
 };
 use tokio::sync::watch;
 
-// Base limits, stretched for slow machines by `highdive_core::budget` (never shortened).
+// MAX_AGE and STARTUP stretch on slow machines (`highdive_core::budget`), never shrink.
 const MAX_AGE: Duration = Duration::from_millis(100);
 const STARTUP: Duration = Duration::from_secs(2);
 const RESTART: Duration = Duration::from_millis(500);
@@ -36,8 +40,28 @@ fn startup() -> Duration {
     highdive_core::budget::scaled(STARTUP)
 }
 
+/// How long frames are still copied after a capture: the next one of a series starts from the newest.
+const LINGER: Duration = Duration::from_secs(1);
+
+/// Until when, on the monotonic clock in milliseconds, someone wants frames. The stream outlives the
+/// task, and copying each frame of a moving screen for nobody is hundreds of megabytes a second.
+#[derive(Clone, Default)]
+struct Wanted(Arc<AtomicU64>);
+
+impl Wanted {
+    fn within(&self, now: Duration, time: Duration) {
+        self.0
+            .store((now + time).as_millis() as u64, Ordering::Relaxed);
+    }
+
+    fn at(&self, now: Duration) -> bool {
+        now.as_millis() as u64 <= self.0.load(Ordering::Relaxed)
+    }
+}
+
 pub struct ScreenStream {
     frames: watch::Receiver<Option<Frame>>,
+    wanted: Wanted,
 }
 
 impl ScreenStream {
@@ -57,13 +81,17 @@ impl ScreenStream {
             return Err(io::ErrorKind::InvalidInput.into());
         }
         let (tx, frames) = watch::channel(None);
+        // The first frames are read at once, so a buffer that cannot be shows before a task needs one.
+        let wanted = Wanted::default();
+        wanted.within(pixels::now()?, startup());
+        let asked = wanted.clone();
         std::thread::Builder::new()
             .name("screen-capture".into())
             .spawn(move || {
                 // Dropping the sender invalidates even a recent frame on disconnect.
-                let _ = run(remote, node, tx);
+                let _ = run(remote, node, tx, asked);
             })?;
-        Ok(Self { frames })
+        Ok(Self { frames, wanted })
     }
 
     /// Require a known visual effect when one is expected. Static content alone
@@ -72,7 +100,9 @@ impl ScreenStream {
         &mut self,
         matches: impl Fn(&Frame) -> bool + Send,
     ) -> io::Result<Frame> {
-        tokio::time::timeout(startup() * 2 + max_age(), async {
+        let limit = startup() * 2 + max_age();
+        self.wanted.within(pixels::now()?, limit);
+        let frame = tokio::time::timeout(limit, async {
             loop {
                 self.frames
                     .has_changed()
@@ -92,7 +122,9 @@ impl ScreenStream {
             }
         })
         .await
-        .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "no fresh matching screen frame"))?
+        .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "no fresh matching screen frame"))?;
+        self.wanted.within(pixels::now()?, LINGER);
+        frame
     }
 }
 
@@ -109,12 +141,14 @@ impl Capture for ScreenStream {
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-fn run(remote: OwnedFd, node: u32, tx: watch::Sender<Option<Frame>>) -> Result<()> {
+fn run(remote: OwnedFd, node: u32, tx: watch::Sender<Option<Frame>>, wanted: Wanted) -> Result<()> {
     pw::init();
     let main = pw::main_loop::MainLoopRc::new(None)?;
     let context = pw::context::ContextRc::new(&main, None)?;
     let core = context.connect_fd_rc(remote, None)?;
-    keep_streaming(&tx, RESTART, |dma| listen(&main, &core, node, &tx, dma));
+    keep_streaming(&tx, RESTART, |dma| {
+        listen(&main, &core, node, &tx, &wanted, dma)
+    });
     Ok(())
 }
 
@@ -156,6 +190,7 @@ fn listen(
     core: &pw::core::Core,
     node: u32,
     tx: &watch::Sender<Option<Frame>>,
+    wanted: &Wanted,
     allow_dma: bool,
 ) -> Result<()> {
     let stream = StreamBox::new(
@@ -174,6 +209,7 @@ fn listen(
     let alive = heard.clone();
     let output = tx.clone();
     let reset = tx.clone();
+    let wanted = wanted.clone();
     let mut previous = Duration::ZERO;
     let _listener = stream
         .add_local_listener_with_user_data(None::<VideoInfoRaw>)
@@ -195,6 +231,12 @@ fn listen(
                 return;
             };
             let Some(format) = *format else { return };
+            if pixels::now().is_ok_and(|now| !wanted.at(now)) {
+                alive.set(true);
+                // What was copied before is no longer the newest.
+                output.send_if_modified(|frame| frame.take().is_some());
+                return;
+            }
             match pixels::read(&mut buf, format, previous) {
                 Ok(Some(frame)) => {
                     alive.set(true);
@@ -225,7 +267,7 @@ fn listen(
     while !tx.is_closed() {
         if main
             .loop_()
-            .iterate(pw::loop_::Timeout::Finite(Duration::from_millis(25)))
+            .iterate(pw::loop_::Timeout::Finite(Duration::from_millis(250)))
             < 0
             || failed.get()
             || matches!(
@@ -245,7 +287,6 @@ fn listen(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Arc;
 
     fn red() -> Frame {
         Frame {
@@ -283,7 +324,6 @@ mod tests {
         let mut starts = 0;
         keep_streaming(&tx, Duration::ZERO, |_| {
             starts += 1;
-            // Every try fails (a bad frame, a stream that never started); the reader leaves at the sixth.
             if starts >= 6 {
                 rx.take();
             }
@@ -333,8 +373,17 @@ mod tests {
             .unwrap()
             .block_on(async {
                 let (tx, frames) = watch::channel(Some(red()));
-                let mut stream = ScreenStream { frames };
+                let mut stream = ScreenStream {
+                    frames,
+                    wanted: Wanted::default(),
+                };
+                assert!(
+                    !stream.wanted.at(pixels::now().unwrap()),
+                    "nobody asked yet"
+                );
                 assert!(stream.capture().await.is_ok());
+                let now = pixels::now().unwrap();
+                assert!(stream.wanted.at(now) && !stream.wanted.at(now + LINGER * 2));
                 let expected_blue = stream.capture_matching(|frame| frame.pixels[0] == 255);
                 assert!(
                     tokio::time::timeout(Duration::from_millis(10), expected_blue)

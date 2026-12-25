@@ -240,7 +240,6 @@ fn consoles() -> std::collections::HashSet<isize> {
     found
 }
 
-/// Watch for a console window that was not there before, while `work` runs and a moment after.
 fn new_consoles_during(work: impl FnOnce()) -> usize {
     use std::sync::atomic::{AtomicBool, Ordering};
     let before = consoles();

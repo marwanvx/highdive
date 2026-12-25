@@ -14,13 +14,31 @@ const LIMIT: i32 = 100_000;
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Shape {
     /// An ellipse around the rectangle.
-    Circle { x: i32, y: i32, w: i32, h: i32 },
-    /// A translucent fill over the rectangle.
-    Highlight { x: i32, y: i32, w: i32, h: i32 },
+    Circle {
+        x: i32,
+        y: i32,
+        w: i32,
+        h: i32,
+    },
+    Highlight {
+        x: i32,
+        y: i32,
+        w: i32,
+        h: i32,
+    },
     /// From the tail (x, y) to the tip (tx, ty).
-    Arrow { x: i32, y: i32, tx: i32, ty: i32 },
+    Arrow {
+        x: i32,
+        y: i32,
+        tx: i32,
+        ty: i32,
+    },
     /// A short label with its top-left corner at (x, y).
-    Text { x: i32, y: i32, text: String },
+    Text {
+        x: i32,
+        y: i32,
+        text: String,
+    },
 }
 
 impl Shape {
@@ -41,7 +59,6 @@ impl Shape {
     }
 }
 
-/// A drawing a renderer may be given: one to `MAX_SHAPES` sane shapes.
 pub fn check(shapes: &[Shape]) -> Result<(), String> {
     if shapes.is_empty() || shapes.len() > MAX_SHAPES {
         return Err(format!("1 to {MAX_SHAPES} shapes"));

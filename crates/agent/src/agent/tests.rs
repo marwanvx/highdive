@@ -59,14 +59,13 @@ async fn each_reply_is_reported_with_the_actions_it_asked_for() {
 
 struct Rounds {
     script: VecDeque<Vec<RawCall>>,
-    /// Played when the script runs out.
     endless: Option<Vec<RawCall>>,
     seen: Arc<Mutex<Vec<String>>>,
     paid: Option<(Billing, Tokens)>,
-    /// The text a reply carries.
     says: String,
     /// Runs at the start of every round, like a user pressing pause while the model writes.
     hook: Option<Box<dyn FnMut(usize) + Send>>,
+    silent_at: Option<usize>,
 }
 
 impl Rounds {
@@ -78,6 +77,7 @@ impl Rounds {
             paid: None,
             says: String::new(),
             hook: None,
+            silent_at: None,
         }
     }
 }
@@ -111,6 +111,9 @@ impl Engine for Rounds {
         if let Some(hook) = &mut self.hook {
             hook(round);
         }
+        if self.silent_at == Some(round) {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
         Ok(self
             .script
             .pop_front()
@@ -143,7 +146,6 @@ async fn a_batch_is_cut_at_eight_and_ends_with_a_fresh_frame() {
         }
     );
     assert_eq!(events(&shared).len(), 8, "calls 9 and 10 never ran");
-    // 10 results came back, 8 ok, and the last carries the frame the next round starts from.
     assert_eq!(
         *seen.lock().unwrap(),
         ["request go", "results 10 ok 8 image true"]
@@ -170,7 +172,7 @@ async fn done_and_ask_user_end_the_task_and_cancel_the_rest_of_the_batch() {
     assert_eq!(agent.run("go").await.unwrap(), Outcome::Said(String::new()));
 }
 
-#[tokio::test(flavor = "current_thread")]
+#[tokio::test(start_paused = true)]
 async fn work_that_changes_the_screen_runs_on_to_the_ceiling_and_continue_carries_on() {
     let mut engine = Rounds::new(vec![]);
     engine.endless = Some(moves(1));
@@ -196,13 +198,79 @@ async fn work_that_changes_the_screen_runs_on_to_the_ceiling_and_continue_carrie
     );
 }
 
-/// The user acts while the model is still writing round 1.
 fn during_round_one(engine: &mut Rounds, act: impl Fn() + Send + 'static) {
     engine.hook = Some(Box::new(move |round| {
         if round == 1 {
             act();
         }
     }));
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_picture_followed_by_a_reading_in_one_reply_still_reaches_the_model() {
+    let looks = vec![
+        call(0, "screenshot", "{}"),
+        call(1, "plan", r#"{"steps":["one","two"],"current":1}"#),
+    ];
+    let engine = Rounds::new(vec![moves(1), looks, done()]);
+    let seen = engine.seen.clone();
+    let (tools, _) = setup().await;
+    Agent::new(engine, tools).run("go").await.unwrap();
+    assert_eq!(
+        *seen.lock().unwrap(),
+        [
+            "request go",
+            "results 1 ok 1 image true",
+            "results 2 ok 2 image true"
+        ]
+    );
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_provider_that_stays_silent_pauses_the_task_and_keeps_the_conversation() {
+    let mut engine = Rounds::new(vec![moves(1), done()]);
+    engine.silent_at = Some(2);
+    let seen = engine.seen.clone();
+    let (tools, _) = setup().await;
+    let mut agent = Agent::new(engine, tools);
+    let end = agent.run("go").await.unwrap();
+    assert_eq!(end, Outcome::Paused(NO_ANSWER.into()));
+    assert!(matches!(
+        agent.run("continue").await.unwrap(),
+        Outcome::Done { .. }
+    ));
+    // The next request says that the first one may have acted.
+    let last = seen.lock().unwrap().last().unwrap().clone();
+    assert!(last.starts_with("request continue\n[Previous request ended before done."));
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_password_field_pauses_and_says_what_the_user_has_to_do() {
+    let keys = || vec![call(0, "press_keys", r#"{"keys":["a"]}"#)];
+    let (tools, shared) = setup().await;
+    let mut secret = highdive_core::action::Context::focused(1);
+    secret.element = Some(highdive_core::action::Element {
+        role: "password text".into(),
+        ..Default::default()
+    });
+    *shared.context.lock().unwrap() = secret;
+    let supervisor = tools.supervisor();
+    let mut engine = Rounds::new(vec![keys(), moves(1), done()]);
+    engine.hook = Some(Box::new(move |round| {
+        if round == 2 {
+            supervisor.pause();
+        }
+    }));
+    let mut agent = Agent::new(engine, tools);
+    assert_eq!(
+        agent.run("go").await.unwrap(),
+        Outcome::Paused(HANDED_BACK.into())
+    );
+    // A pause of the user's own in the next request is an ordinary one again.
+    assert_eq!(
+        agent.run("continue").await.unwrap(),
+        Outcome::Paused("Paused. Say continue.".into())
+    );
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -307,7 +375,6 @@ async fn paid_requests_stop_at_the_cap() {
     assert_eq!(spend.today().paid_requests, 3);
 }
 
-/// An engine whose round is sent, billed and then fails.
 struct Broken(Rounds);
 
 impl Engine for Broken {
@@ -570,7 +637,6 @@ const SEND: &str = r#"{"steps":[{"op":"click","at":{"x":100,"y":60}}]}"#;
 async fn done_in_the_reply_of_its_steps_ends_the_task_only_when_they_succeeded() {
     let done = r#"{"summary":"all set","success":true}"#;
     let together = |steps| vec![call(0, "do", steps), call(1, "done", done)];
-    // Success: one model turn.
     let engine = Rounds::new(vec![together(SEND)]);
     let seen = engine.seen.clone();
     let (tools, _) = setup().await;
@@ -578,7 +644,6 @@ async fn done_in_the_reply_of_its_steps_ends_the_task_only_when_they_succeeded()
     assert!(matches!(outcome, Outcome::Done { success: true, .. }));
     assert_eq!(seen.lock().unwrap().len(), 1);
 
-    // A failed step: the model gets the results and a view.
     let fails = r#"{"steps":[{"op":"focus","app":"Missing"}]}"#;
     let engine = Rounds::new(vec![together(fails)]);
     let seen = engine.seen.clone();

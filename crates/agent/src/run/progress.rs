@@ -12,7 +12,6 @@ const SAME_AGAIN: u32 = 3;
 
 #[derive(Default)]
 pub(crate) struct Progress {
-    /// The last full view, and the window it showed.
     pub(super) frame: Option<(Option<u64>, Image)>,
     moved: bool,
     results: HashSet<u64>,

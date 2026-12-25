@@ -155,7 +155,6 @@ async fn click_edit(injector: &mut Injector, window: &TestWindow) {
         .unwrap();
 }
 
-/// The child window that holds a window's text: an edit control of any kind.
 fn edit_of(window: u64) -> Option<HWND> {
     unsafe extern "system" fn find(child: HWND, found: LPARAM) -> BOOL {
         let mut name = [0u16; 64];
@@ -964,7 +963,7 @@ fn describe(desktop: &Win32, window: u64) -> String {
     )
 }
 
-/// Task 2.3: what is typed into the Start menu or its search is asked about first, however it was opened.
+/// What is typed into the Start menu or its search is asked about first, however it was opened.
 #[tokio::test]
 #[ignore = "takes over the screen"]
 async fn typing_in_the_start_menu_and_search_asks_first() {
@@ -1075,7 +1074,7 @@ struct App {
     name: &'static str,
     window: u64,
     arrived: Arrived,
-    /// The content of the field, where it can be read back.
+    /// The field's window handle, where its text can be read back.
     edit: Option<isize>,
 }
 
@@ -1090,7 +1089,6 @@ fn within(patience: Duration, mut ask: impl FnMut() -> bool) -> bool {
     true
 }
 
-/// Where what arrived first differs from what was typed.
 fn differs(typed: &str, held: Option<&str>) {
     let Some(held) = held else {
         return println!("  the field could not be read");

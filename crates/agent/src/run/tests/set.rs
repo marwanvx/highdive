@@ -3,7 +3,6 @@ use super::*;
 use highdive_core::action::ElementOp;
 use highdive_desktop::elements::Outcome;
 
-/// A desktop whose listed elements offer `how`, with the model already shown them.
 fn offering(approve: bool, how: Operability, items: Vec<Element>) -> (Tools<Fake>, Shared) {
     let (mut t, s) = tools(approve);
     *s.operable.lock().unwrap() = how;

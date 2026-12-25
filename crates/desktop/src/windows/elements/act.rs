@@ -18,7 +18,6 @@ use ::windows::{
 };
 use highdive_core::action::Button;
 
-/// How long a sent change may take to show in what the element reports.
 const SETTLE: Duration = Duration::from_millis(250);
 const POLL: Duration = Duration::from_millis(10);
 /// Parents looked at between an element and what a hit test or a container check finds.
@@ -83,7 +82,6 @@ fn timed_out(error: &Error) -> bool {
     error.code().0 as u32 == UIA_E_TIMEOUT
 }
 
-/// `element` and its ancestors, the nearest first.
 pub(super) fn lineage(s: &Session, element: &IUIAutomationElement) -> Vec<IUIAutomationElement> {
     let mut up = vec![element.clone()];
     while up.len() < CLIMB {
@@ -97,7 +95,6 @@ pub(super) fn lineage(s: &Session, element: &IUIAutomationElement) -> Vec<IUIAut
     up
 }
 
-/// One element of the last map, read again.
 struct Checked {
     now: IUIAutomationElement,
     enabled: bool,
@@ -109,8 +106,7 @@ struct Checked {
 }
 
 /// The element must still be what the map showed: a stale number never reaches a different control.
-/// `scrolled_away` allows one that is no longer on screen, to bring it back.
-fn check(s: &Session, element: &Element, scrolled_away: bool) -> io::Result<Checked> {
+fn check(s: &Session, element: &Element) -> io::Result<Checked> {
     let handle = element.handle.as_ref().ok_or_else(unsupported)?;
     let (cached, window) = s.found.get(&handle.object).ok_or_else(changed)?;
     let window = live(*window)?;
@@ -119,7 +115,8 @@ fn check(s: &Session, element: &Element, scrolled_away: bool) -> io::Result<Chec
     let away = flag(&now, UIA_IsOffscreenPropertyId);
     if role(&now) != Some(element.role)
         || name(&now) != element.name
-        || (!scrolled_away && (away || bounds(&now) != element.rect))
+        || away
+        || bounds(&now) != element.rect
     {
         return Err(changed());
     }
@@ -133,7 +130,7 @@ fn check(s: &Session, element: &Element, scrolled_away: bool) -> io::Result<Chec
             // SAFETY: a cached property.
             && unsafe { a.CachedFrameworkId() }.is_ok_and(|f| f == "Chrome")
     });
-    let reachable = enabled && !scrolled_away && (web || uncovered(s, &now));
+    let reachable = enabled && (web || uncovered(s, &now));
     Ok(Checked {
         now,
         enabled,
@@ -142,7 +139,6 @@ fn check(s: &Session, element: &Element, scrolled_away: bool) -> io::Result<Chec
     })
 }
 
-/// Whether a hit test at the element's centre finds it or a part of it.
 fn uncovered(s: &Session, element: &IUIAutomationElement) -> bool {
     let r = bounds(element);
     let at = POINT {
@@ -210,7 +206,7 @@ fn selectable(c: &Checked, role: &str) -> Option<IUIAutomationSelectionItemPatte
 }
 
 pub(super) fn operability(s: &mut Session, element: &Element) -> io::Result<Operability> {
-    let c = check(s, element, false)?;
+    let c = check(s, element)?;
     let edit = takes_text(s, &c, element.role);
     let range = pattern::<IUIAutomationRangeValuePattern>(&c.now, UIA_RangeValuePatternId);
     Ok(Operability {
@@ -235,13 +231,11 @@ pub(super) fn operability(s: &mut Session, element: &Element) -> io::Result<Oper
                     UIA_ExpandCollapsePatternId,
                 )
                 .is_some()),
-        reveal: pattern::<IUIAutomationScrollItemPattern>(&c.now, UIA_ScrollItemPatternId)
-            .is_some(),
     })
 }
 
 pub(super) fn operate(s: &mut Session, element: &Element, event: &InputEvent) -> io::Result<()> {
-    let c = check(s, element, false)?;
+    let c = check(s, element)?;
     if !matches!(event, InputEvent::Click(Button::Left)) {
         return Err(unsupported());
     }
@@ -314,7 +308,6 @@ fn native_button(element: &IUIAutomationElement) -> Option<HWND> {
     (!window.is_invalid() && String::from_utf16_lossy(&class[..n]) == "Button").then_some(window)
 }
 
-/// Look until the result shows or the program has had its time; what was last read is kept in `seen`.
 fn settled(
     seen: &mut Option<String>,
     mut look: impl FnMut() -> io::Result<(bool, Option<String>)>,
@@ -342,7 +335,6 @@ fn value_of(value: &IUIAutomationValuePattern) -> io::Result<String> {
         .map_err(failed)
 }
 
-/// The name of the selected item of a combo box, or what its field holds.
 fn chosen(s: &Session, combo: &IUIAutomationElement) -> Option<String> {
     let value = pattern::<IUIAutomationValuePattern>(combo, UIA_ValuePatternId)
         .and_then(|v| value_of(&v).ok())
@@ -365,7 +357,7 @@ fn change(
     op: &ElementOp,
     seen: &mut Option<String>,
 ) -> io::Result<bool> {
-    let c = check(s, element, matches!(op, ElementOp::Reveal))?;
+    let c = check(s, element)?;
     let flags = s.flags.clone();
     match op {
         ElementOp::Replace(text) if takes_text(s, &c, element.role) => {
@@ -456,25 +448,10 @@ fn change(
                 write_value(&value, &item.text, same, ignored, &flags, seen)
             }
         }
-        ElementOp::Reveal => {
-            let scroll = pattern::<IUIAutomationScrollItemPattern>(&c.now, UIA_ScrollItemPatternId)
-                .ok_or_else(unsupported)?;
-            if !flag(&c.now, UIA_IsOffscreenPropertyId) {
-                return Ok(true);
-            }
-            // SAFETY: a call on the pattern.
-            send(&flags, || unsafe { scroll.ScrollIntoView() })?;
-            settled(&mut None, || {
-                // SAFETY: the request is the session's own.
-                let now = unsafe { c.now.BuildUpdatedCache(&s.acting) }.map_err(failed)?;
-                Ok((!flag(&now, UIA_IsOffscreenPropertyId), None))
-            })
-        }
         _ => Err(unsupported()),
     }
 }
 
-/// Opens the box, selects the one item of that name, and closes it again.
 fn choose(
     s: &Session,
     combo: &IUIAutomationElement,

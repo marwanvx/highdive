@@ -7,10 +7,9 @@ use highdive_core::{
 };
 use std::{sync::Arc, time::Instant};
 
-/// The daemon as the voice client sees it.
 pub trait Daemon: Send + Sync + 'static {
-    /// Stop (or pause) the task that is running. The daemon ignores it when nothing is.
-    fn halt(&self, pause: bool);
+    /// Stop (or pause) the task that is running, and say whether one was.
+    fn halt(&self, pause: bool) -> bool;
     /// What was said, routed by the daemon as it routes typed text: a yes or no answers the open
     /// prompt, anything else is a request for the agent. Returns when the task ends.
     fn say(&self, text: &str, context: highdive_core::InputContext) -> Option<Ended>;
@@ -18,9 +17,7 @@ pub trait Daemon: Send + Sync + 'static {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Routed {
-    /// A stop reflex went to the supervisor.
     Halted,
-    /// Everything else goes to the agent.
     Agent,
     Nothing,
 }
@@ -30,7 +27,6 @@ pub struct Router<D> {
     /// Whether a key is held while the user talks. Hands-free hears whatever the microphone catches,
     /// so there a spoken yes never allows anything: the Allow button or a typed yes does.
     push_to_talk: bool,
-    /// English and the voice language's own reflex phrases.
     phrases: Arc<Phrases>,
 }
 
@@ -58,18 +54,20 @@ impl<D: Daemon> Router<D> {
         }
     }
 
-    /// Text of an utterance that is still going. Only a stop reflex acts on it.
-    pub fn partial(&self, text: &str, speech_end: Instant) {
-        if let Some(r) = self.phrases.reflex(text) {
-            self.daemon.halt(r == Reflex::Pause);
-            highdive_core::note!(
-                "{r:?} from a partial, {:.0?} after the end of speech",
-                speech_end.elapsed()
-            );
-        }
+    /// Text of an utterance that is still going. Only a stop reflex acts on it. True when that had
+    /// nothing to stop: then it may be the start of a sentence, such as "stop the music".
+    pub fn partial(&self, text: &str, speech_end: Instant) -> bool {
+        let Some(r) = self.phrases.reflex(text) else {
+            return false;
+        };
+        let acting = self.daemon.halt(r == Reflex::Pause);
+        highdive_core::note!(
+            "{r:?} from a partial, {:.0?} after the end of speech",
+            speech_end.elapsed()
+        );
+        !acting
     }
 
-    /// A finished utterance.
     #[cfg(test)]
     pub fn heard(&self, text: &str) -> Routed {
         self.route(text, Default::default(), |_| {})

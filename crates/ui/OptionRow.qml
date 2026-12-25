@@ -6,7 +6,7 @@ Item {
     id: row
     property string title
     property string subtitle
-    // Said at the right: a size, a state.
+    // Shown at the right: a size or a state.
     property string detail
     property bool selected
     // A provider's mark beside its name, or its initial where the mark may not be shown.

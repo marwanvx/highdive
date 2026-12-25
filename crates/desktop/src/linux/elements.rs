@@ -4,7 +4,6 @@ use crate::capture::filter::Rect;
 pub mod atspi;
 pub mod survey;
 
-/// A top-level window as the window system reports it: the GNOME extension or X11.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Toplevel {
     pub pid: Option<u32>,

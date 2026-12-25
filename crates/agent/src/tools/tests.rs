@@ -168,6 +168,15 @@ fn malformed_arguments_are_rejected() {
 }
 
 #[test]
+fn a_length_limit_counts_characters_in_every_script() {
+    let typed = |n| {
+        let text = "字".repeat(n);
+        parse("type_text", &format!(r#"{{"text":"{text}"}}"#)).is_ok()
+    };
+    assert!(typed(MAX_TEXT) && !typed(MAX_TEXT + 1));
+}
+
+#[test]
 fn forms_with_one_meaning_are_accepted() {
     for args in [
         r#"{"direction":"down","amount":500}"#,
@@ -185,7 +194,6 @@ fn forms_with_one_meaning_are_accepted() {
     .unwrap();
 }
 
-/// The tool names and arguments one step stands for.
 fn expanded(one: &str) -> Vec<(&'static str, Call)> {
     step(&serde_json::from_str(one).unwrap()).unwrap().1
 }

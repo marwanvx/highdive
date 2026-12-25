@@ -126,7 +126,6 @@ mod tests {
         ping
     }
 
-    /// The first line that holds `mark`, without it.
     fn after(mark: &str, from: impl std::io::Read) -> String {
         BufReader::new(from)
             .lines()

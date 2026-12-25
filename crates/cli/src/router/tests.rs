@@ -1,26 +1,44 @@
 //! A scripted voice stream against a fake daemon.
 use super::*;
-use highdive_core::commands::{Phrases, reflex};
-use std::{sync::Mutex, time::Duration};
+use highdive_core::commands::Phrases;
+use std::{
+    sync::{Condvar, Mutex},
+    time::Duration,
+};
 
 #[derive(Default)]
 struct Fake {
     halts: Mutex<Vec<bool>>,
     asks: Mutex<Vec<String>>,
+    asked: Condvar,
+    acting: bool,
+}
+
+impl Fake {
+    /// Requests run on their own thread, which a busy machine may start late.
+    fn wait_for(&self, asks: usize) {
+        let _ = self
+            .asked
+            .wait_timeout_while(self.asks.lock().unwrap(), Duration::from_secs(10), |a| {
+                a.len() < asks
+            })
+            .unwrap();
+    }
 }
 
 impl Daemon for Arc<Fake> {
-    fn halt(&self, pause: bool) {
+    fn halt(&self, pause: bool) -> bool {
         self.halts.lock().unwrap().push(pause);
+        self.acting
     }
 
     fn say(&self, text: &str, _: highdive_core::InputContext) -> Option<Ended> {
         self.asks.lock().unwrap().push(text.into());
+        self.asked.notify_all();
         None
     }
 }
 
-/// What the recognizer says, in order: partials while a phrase is spoken, then its final.
 enum Heard {
     Partial(&'static str),
     Final(&'static str),
@@ -33,7 +51,7 @@ fn play(script: &[Heard]) -> (Vec<Routed>, Arc<Fake>) {
 fn play_as(push_to_talk: bool, script: &[Heard]) -> (Vec<Routed>, Arc<Fake>) {
     let fake = Arc::new(Fake::default());
     let router = Router::new(fake.clone(), push_to_talk);
-    let routed = script
+    let routed: Vec<_> = script
         .iter()
         .filter_map(|heard| match heard {
             Heard::Partial(text) => {
@@ -43,20 +61,7 @@ fn play_as(push_to_talk: bool, script: &[Heard]) -> (Vec<Routed>, Arc<Fake>) {
             Heard::Final(text) => Some(router.heard(text)),
         })
         .collect();
-    // Requests run on their own thread.
-    for _ in 0..100 {
-        if fake.asks.lock().unwrap().len()
-            == script
-                .iter()
-                .filter(
-                    |h| matches!(h, Heard::Final(t) if reflex(t).is_none() && !t.trim().is_empty()),
-                )
-                .count()
-        {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    fake.wait_for(routed.iter().filter(|r| **r == Routed::Agent).count());
     (routed, fake)
 }
 
@@ -70,6 +75,21 @@ fn a_spoken_stop_reaches_the_supervisor_and_never_the_agent() {
             fake.asks.lock().unwrap().is_empty(),
             "{text} reached the agent"
         );
+    }
+}
+
+#[test]
+fn a_partial_stop_that_stopped_nothing_may_start_a_sentence() {
+    for acting in [false, true] {
+        let router = Router::new(
+            Arc::new(Fake {
+                acting,
+                ..Default::default()
+            }),
+            true,
+        );
+        assert_eq!(router.partial("stop", Instant::now()), !acting);
+        assert!(!router.partial("stop the music", Instant::now()));
     }
 }
 
@@ -129,12 +149,7 @@ fn spoken_scroll_and_volume_are_ordinary_requests() {
         let router = Router::with_phrases(fake.clone(), true, Phrases::for_language(code));
         router.partial(text, Instant::now());
         assert_eq!(router.heard(text), Routed::Agent, "{code} {text}");
-        for _ in 0..100 {
-            if !fake.asks.lock().unwrap().is_empty() {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        fake.wait_for(1);
         assert_eq!(*fake.asks.lock().unwrap(), [text], "{code}");
         assert!(fake.halts.lock().unwrap().is_empty(), "{code} {text}");
     }

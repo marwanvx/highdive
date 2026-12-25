@@ -192,7 +192,6 @@ impl Win32 {
         }))
     }
 
-    /// Where a window on screen is drawn.
     pub(super) fn rect(&self, id: u64) -> Option<Rect> {
         describe(hwnd(id)).map(|top| top.rect)
     }
@@ -247,7 +246,6 @@ impl Win32 {
         describe(hwnd(id)).map(|top| top.pid)
     }
 
-    /// Where the pointer is.
     pub fn cursor(&self) -> io::Result<(i32, i32)> {
         let mut at = Default::default();
         // SAFETY: the pointer is to a local.
@@ -255,7 +253,6 @@ impl Win32 {
         Ok((at.x, at.y))
     }
 
-    /// The window that has the keyboard.
     pub fn focused(&self) -> Option<u64> {
         // SAFETY: takes no pointer.
         let window = unsafe { GetForegroundWindow() };
@@ -292,7 +289,7 @@ impl Win32 {
         };
         // SAFETY: as above.
         if !unsafe { SetForegroundWindow(hwnd(target)) }.as_bool() {
-            // Windows lets the process that sent the last input take the foreground. A move by nothing is one.
+            // Windows lets the process that sent the last input take the foreground.
             input::nudge()?;
             // SAFETY: as above.
             let _ = unsafe { SetForegroundWindow(hwnd(target)) };

@@ -84,11 +84,10 @@ pub trait SceneSource: Send + Sync + 'static {
         async { Ok(()) }
     }
     /// The agent's input is about to move the pointer to this point. A source that can put the
-    /// owner's pointer back notes where it was and watches for the owner's own motion.
+    /// user's pointer back notes where it was and watches for the user's own motion.
     fn pointer_at(&self, _x: f64, _y: f64) -> impl Future<Output = io::Result<()>> + Send {
         async { Ok(()) }
     }
-    /// The agent is done with the pointer.
     fn release_pointer(&self) -> impl Future<Output = io::Result<()>> + Send {
         async { Ok(()) }
     }
@@ -113,7 +112,6 @@ pub struct PortalDesktop<S> {
     refocus_window: Option<u64>,
     focus_handoff: bool,
     values: Values,
-    /// The largest picture the model in use sees; larger captures are shrunk to it.
     pub(crate) limit: Option<Limit>,
     /// The granted session must outlive the streams and the input device.
     _session: Option<PortalSession>,
@@ -848,7 +846,7 @@ impl<S: SceneSource> Desktop for PortalDesktop<S> {
     }
 
     async fn release_pointer(&mut self) {
-        // Nothing the owner needs back if the bridge is gone.
+        // Nothing the user needs back if the bridge is gone.
         let _ = self.scenes.release_pointer().await;
     }
 
@@ -857,7 +855,7 @@ impl<S: SceneSource> Desktop for PortalDesktop<S> {
         authorized: Authorized,
     ) -> io::Result<Option<highdive_desktop::adapters::HeldButton>> {
         self.check_available()?;
-        // The seat has one pointer, the owner's: tell the bridge first, so it knows where he left it.
+        // The seat has one pointer, the user's: tell the bridge first, so it knows where they left it.
         if let Effect::Input(InputEvent::Move { x, y }) = authorized.action().effect {
             self.scenes.pointer_at(x, y).await?;
         }
@@ -976,6 +974,7 @@ mod tests {
         );
         let error = error.unwrap().unwrap_err();
         assert!(error.to_string().contains("isn't loaded"));
+        assert!(guard.check().is_err(), "and its session is not reused");
         let next =
             guard.during::<()>(async { panic!("a lost session must not admit another request") });
         assert!(next.await.is_err());

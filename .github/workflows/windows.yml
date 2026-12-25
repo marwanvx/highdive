@@ -40,8 +40,6 @@ jobs:
           key: ${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', '**/Cargo.toml', '.github/workflows/windows.yml') }}
 
       # One command per step: PowerShell reports only the last one's exit code.
-      - run: rustup component add clippy
-
       # The bar needs Qt: it has its own job below, so this one stays fast.
       - name: Clippy
         run: cargo clippy --locked --workspace --exclude highdive-ui --all-targets --keep-going -- -D warnings
@@ -195,8 +193,6 @@ jobs:
           version: 6.8.3
           arch: win64_msvc2022_64
           cache: true
-
-      - run: rustup component add clippy
 
       - name: Clippy
         run: cargo clippy --locked -p highdive-ui --all-targets --features test-driver -- -D warnings

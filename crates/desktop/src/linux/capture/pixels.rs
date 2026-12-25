@@ -13,14 +13,7 @@ use pipewire::{
 use std::{io, os::fd::RawFd, time::Duration};
 
 pub(super) fn now() -> io::Result<Duration> {
-    let mut time = libc::timespec {
-        tv_sec: 0,
-        tv_nsec: 0,
-    };
-    // SAFETY: time is writable and clock_gettime initializes it on success.
-    if unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut time) } != 0 {
-        return Err(io::Error::last_os_error());
-    }
+    let time = rustix::time::clock_gettime(rustix::time::ClockId::Monotonic);
     Ok(Duration::new(time.tv_sec as u64, time.tv_nsec as u32))
 }
 

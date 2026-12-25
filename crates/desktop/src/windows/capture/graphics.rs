@@ -45,8 +45,9 @@ fn failed(what: &'static str) -> impl Fn(::windows::core::Error) -> io::Error {
     move |error| io::Error::other(format!("{what}: {}", error.message()))
 }
 
-/// Why pictures cannot be taken this way without drawing a yellow border round the screen. Asks the system what it has and allows; never the version number. The session's own property is no
-/// answer: without the access it reads back as set while the border stays.
+/// Why pictures cannot be taken this way without drawing a yellow border round the screen. Asks the system what
+/// it has and allows, never the version number. The session's own property is no answer: without the access it
+/// reads back as set while the border stays.
 pub(super) fn borderless() -> io::Result<()> {
     let asked = failed("Windows Graphics Capture");
     let session = HSTRING::from("Windows.Graphics.Capture.GraphicsCaptureSession");

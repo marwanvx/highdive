@@ -10,7 +10,6 @@ use std::{
     process::{Command, Stdio},
 };
 
-/// The whisper.cpp release setup installs.
 const RELEASE: &str = "b5907";
 
 const PROGRAM: &str = if cfg!(windows) {
@@ -49,7 +48,9 @@ fn build(os: &str, arch: &str) -> Option<(&'static str, &'static str, u64)> {
 }
 
 fn install_dir() -> Result<PathBuf> {
-    Ok(models::data_home()?.join("highdive/whisper").join(RELEASE))
+    Ok(highdive_core::folders::data_home()?
+        .join("highdive/whisper")
+        .join(RELEASE))
 }
 
 /// The `whisper-cli` to run: `HIGHDIVE_WHISPER_CLI`, else the build setup installed, else PATH.
@@ -90,7 +91,6 @@ pub fn program_size() -> u64 {
     }
 }
 
-/// The model file for the `whisper_model` setting; `HIGHDIVE_WHISPER_MODEL` overrides it.
 fn model_file(setting: &str) -> Result<PathBuf> {
     match env::var_os("HIGHDIVE_WHISPER_MODEL") {
         Some(path) => Ok(path.into()),

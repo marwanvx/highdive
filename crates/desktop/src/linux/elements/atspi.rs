@@ -87,7 +87,6 @@ pub async fn connect() -> zbus::Result<Connection> {
     Builder::address(address.as_str()).build().await
 }
 
-/// A top-level accessible window of one application.
 #[derive(Clone, Debug)]
 pub struct Win {
     app: String,
@@ -103,17 +102,18 @@ pub struct Win {
 /// How long one application may take to list its windows, well inside every caller's budget.
 pub(crate) const APP_BUDGET: Duration = Duration::from_millis(200);
 
-pub async fn windows(bus: &Connection) -> io::Result<Vec<Win>> {
+/// The windows of the process `only`, or of every application.
+pub async fn windows(bus: &Connection, only: Option<u32>) -> io::Result<Vec<Win>> {
     let limit = highdive_core::budget::scaled(APP_BUDGET);
-    Ok(listed(bus, limit, None).await?.0)
+    Ok(listed(bus, only, Some(limit)).await?.0)
 }
 
-/// The windows, and the processes of the applications that did not answer in `limit`. The process
-/// `wanted` has no such limit: the caller needs its answer and sets its own.
+/// The windows, and the processes of the applications that did not answer in `limit`. With `only`, no
+/// other application is asked: a desktop has dozens, and this runs several times for every action.
 pub(crate) async fn listed(
     bus: &Connection,
-    limit: Duration,
-    wanted: Option<u32>,
+    only: Option<u32>,
+    limit: Option<Duration>,
 ) -> io::Result<(Vec<Win>, Vec<u32>)> {
     let apps: zbus::Result<Objects> =
         async { Ok(call!(bus, REGISTRY, ROOT, "Accessible", "GetChildren", &())) }.await;
@@ -131,11 +131,13 @@ pub(crate) async fn listed(
             .await?
             .body()
             .deserialize()?;
+        if only.is_some_and(|only| only != pid) {
+            return Ok((pid, Ok(Ok(vec![]))));
+        }
         let wins = app_windows(bus, app, pid);
-        let wins = if wanted == Some(pid) {
-            Ok(wins.await)
-        } else {
-            tokio::time::timeout(limit, wins).await
+        let wins = match limit {
+            Some(limit) => tokio::time::timeout(limit, wins).await,
+            None => Ok(wins.await),
         };
         zbus::Result::Ok((pid, wins))
     }))
@@ -164,10 +166,14 @@ async fn app_windows(bus: &Connection, app: &str, pid: u32) -> zbus::Result<Vec<
                 if ![FRAME, DIALOG, WINDOW].contains(&role) {
                     return zbus::Result::Ok(None);
                 }
-                let local: Extents =
-                    call!(bus, app, path, "Component", "GetExtents", &(WINDOW_COORDS,));
-                let screen: Extents = call!(bus, app, path, "Component", "GetExtents", &(0u32,));
-                let states: Vec<u32> = call!(bus, app, path, "Accessible", "GetState", &());
+                let extents = async |coords: u32| -> zbus::Result<Extents> {
+                    Ok(call!(bus, app, path, "Component", "GetExtents", &(coords,)))
+                };
+                let states = async || -> zbus::Result<Vec<u32>> {
+                    Ok(call!(bus, app, path, "Accessible", "GetState", &()))
+                };
+                let (local, screen, states) =
+                    tokio::try_join!(extents(WINDOW_COORDS), extents(0), states())?;
                 Ok(Some(Win {
                     app: app.to_owned(),
                     path: path.to_owned(),
@@ -319,7 +325,6 @@ pub async fn walk(
     Ok((found.into_iter().map(|(_, e)| e).collect(), complete))
 }
 
-/// Showing, interactive objects under `window`, asked of the toolkit in one call.
 async fn matches(
     bus: &Connection,
     app: &str,
@@ -434,7 +439,6 @@ async fn breadth_first(
     found
 }
 
-/// The name as the map shows it: no control characters, cut short.
 fn clean(name: &str) -> String {
     name.chars()
         .filter(|c| !c.is_control())

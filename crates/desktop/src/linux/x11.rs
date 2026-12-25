@@ -247,7 +247,6 @@ impl X11 {
         Err(Error::other("window nested too deep"))
     }
 
-    /// Native X11 focus and occlusion at the model boundary.
     pub fn model_scene(&self, generation: u64) -> io::Result<crate::capture::filter::Scene> {
         use crate::capture::filter::x11::{clip_masks, snapshot};
         let mut scene = snapshot(self.conn.as_ref(), generation, self.own_windows()?)?;
@@ -445,7 +444,6 @@ impl X11 {
         Ok((keymap, active))
     }
 
-    /// The key that types this character under the keymap in effect now.
     pub fn key_code(&self, c: char) -> io::Result<u32> {
         let (keymap, active) = self.keyboard()?;
         let codes = keymap.shortcut(&[], c, active)?;

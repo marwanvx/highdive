@@ -60,7 +60,7 @@ Column {
     }
     Connections {
         target: root.controller
-        function onReloaded() { root.load() }
+        function onReloaded() { if (root.visible) root.load() }
         // A task may have saved one while this window was behind.
         function onActiveChanged() { if (root.visible && root.controller.active) root.load() }
     }

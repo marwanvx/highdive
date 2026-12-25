@@ -24,7 +24,6 @@ pub const DATA_ITEM: i32 = 50029;
 pub const DOCUMENT: i32 = 50030;
 pub const SPLIT_BUTTON: i32 = 50031;
 
-/// The control types that can be in the element map.
 pub const LISTED: [i32; 15] = [
     BUTTON,
     CHECK_BOX,
@@ -58,8 +57,7 @@ pub const ASKS_FOR_INPUT: [i32; 11] = [
     DOCUMENT,
 ];
 
-/// The role as the element map and the policy name it on Linux. A document counts only when it takes text: a
-/// page that is only read is not a control.
+/// Roles are named as on Linux. A document counts only when it takes text: a page only read is not a control.
 pub fn role(control: i32, editable: bool) -> Option<&'static str> {
     Some(match control {
         BUTTON | SPLIT_BUTTON => "button",
@@ -79,7 +77,6 @@ pub fn role(control: i32, editable: bool) -> Option<&'static str> {
     })
 }
 
-/// A name as the map shows it: no control characters, cut short.
 pub fn clean(name: &str) -> String {
     name.chars()
         .filter(|c| !c.is_control())

@@ -75,7 +75,6 @@ pub fn whisper(size: &str, json: bool) -> Result<()> {
     Ok(())
 }
 
-/// `setup ocr download [language]`: the language and English.
 pub fn ocr(language: Option<&str>, json: bool) -> Result<()> {
     let l = chosen(language)?;
     let ids: Vec<_> = [l.tesseract, "eng"].into_iter().collect();
@@ -121,7 +120,6 @@ pub fn library(json: bool) -> Result<()> {
     Ok(())
 }
 
-/// `setup voice languages [--json]`: what each language has, and what is installed.
 pub fn languages(json: bool) -> Result<()> {
     use serde_json::json;
     let settings = highdive_core::voice_settings()?;
@@ -222,7 +220,6 @@ pub fn languages(json: bool) -> Result<()> {
     Ok(())
 }
 
-/// What `setup ocr download` would fetch for this language, English included.
 fn ocr_bytes(id: &str) -> u64 {
     let ids: &[&str] = if id == "eng" { &["eng"] } else { &[id, "eng"] };
     ids.iter()
@@ -231,7 +228,6 @@ fn ocr_bytes(id: &str) -> u64 {
         .sum()
 }
 
-/// The Whisper sizes, what each still needs, and why the saved choice cannot be used.
 fn whisper_report(model: &str, language: &str) -> serde_json::Value {
     use highdive_voice::whisper;
     use serde_json::json;

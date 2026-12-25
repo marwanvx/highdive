@@ -72,6 +72,12 @@ fn only_reviewed_network_paths_can_reach_the_internet() {
         files(&krate.join("tests"), &mut found);
         found.push(krate.join("Cargo.toml"));
     }
+    // A crate names what it inherits, so a renamed package would hide there.
+    let shared = fs::read_to_string(root.join("Cargo.toml")).unwrap();
+    assert!(
+        !shared.contains("package = "),
+        "a renamed shared dependency"
+    );
     let mut leaks = vec![];
     for path in found.iter().filter(|p| p.exists()) {
         let relative = path
