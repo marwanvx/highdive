@@ -62,7 +62,7 @@ fn process(window: HWND) -> u32 {
 
 /// None for what is not on screen: hidden, or kept hidden by the system (cloaked: another virtual desktop, a
 /// suspended app).
-fn describe(window: HWND) -> Option<Top> {
+pub(super) fn describe(window: HWND) -> Option<Top> {
     let mut cloaked = 0u32;
     let mut title = [0u16; 512];
     let mut bounds = RECT::default();
@@ -135,7 +135,7 @@ fn hosted(frame: HWND) -> Option<u32> {
 }
 
 /// The program's file name and, for a packaged app, its package family name; empty when Windows does not tell.
-fn program(pid: u32) -> (String, String) {
+pub(super) fn program(pid: u32) -> (String, String) {
     // SAFETY: the handle is owned; each buffer is as long as the length passed with it.
     unsafe {
         let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
@@ -169,7 +169,7 @@ fn program(pid: u32) -> (String, String) {
     }
 }
 
-fn app_pid(top: &Top) -> u32 {
+pub(super) fn app_pid(top: &Top) -> u32 {
     hosted(hwnd(top.id)).unwrap_or(top.pid)
 }
 

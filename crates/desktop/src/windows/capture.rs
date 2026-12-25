@@ -1,9 +1,22 @@
-//! Pictures through GDI.
-use super::Win32;
-use crate::capture::{Frame, filter::Rect};
+//! Pictures of the screen: Windows Graphics Capture, and GDI where that cannot be used or is faster. A model only
+//! gets the focused window of them, through the filter every system shares.
+mod graphics;
+
+use super::{Monitor, Top, Win32, hwnd};
+use crate::{
+    capture::{
+        Frame,
+        filter::{ModelFrame, Rect, Scene},
+        stack::{self, Layer, Opacity, Reach, Traits, Unseen},
+    },
+    coords::Layout,
+};
 use ::windows::Win32::{
-    Graphics::Gdi::*,
+    Devices::Display::*,
+    Foundation::{COLORREF, ERROR_SUCCESS, POINT, RECT},
+    Graphics::{Dwm::DwmFlush, Gdi::*},
     System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency},
+    UI::{Input::KeyboardAndMouse::IsWindowEnabled, WindowsAndMessaging::*},
 };
 use std::{io, time::Duration};
 
@@ -91,5 +104,362 @@ impl Win32 {
             pixels,
             timestamp: now(),
         })
+    }
+}
+
+/// What counts as white, in scRGB units, on a monitor in HDR or advanced colour; `None` on an ordinary one, and where
+/// Windows does not tell.
+fn hdr_white(monitor: &Monitor) -> Option<f32> {
+    let mut info = MONITORINFOEXW::default();
+    info.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
+    // SAFETY: every structure says its own size, and the arrays are as long as the counts given with them.
+    unsafe {
+        let monitor = HMONITOR(monitor.handle as *mut _);
+        if !GetMonitorInfoW(monitor, (&raw mut info).cast()).as_bool() {
+            return None;
+        }
+        let (mut paths, mut modes) = (0, 0);
+        if GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut paths, &mut modes)
+            != ERROR_SUCCESS
+        {
+            return None;
+        }
+        let mut path = vec![DISPLAYCONFIG_PATH_INFO::default(); paths as usize];
+        let mut mode = vec![DISPLAYCONFIG_MODE_INFO::default(); modes as usize];
+        if QueryDisplayConfig(
+            QDC_ONLY_ACTIVE_PATHS,
+            &mut paths,
+            path.as_mut_ptr(),
+            &mut modes,
+            mode.as_mut_ptr(),
+            None,
+        ) != ERROR_SUCCESS
+        {
+            return None;
+        }
+        for path in &path[..paths as usize] {
+            let mut name = DISPLAYCONFIG_SOURCE_DEVICE_NAME {
+                header: DISPLAYCONFIG_DEVICE_INFO_HEADER {
+                    r#type: DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME,
+                    size: size_of::<DISPLAYCONFIG_SOURCE_DEVICE_NAME>() as u32,
+                    adapterId: path.sourceInfo.adapterId,
+                    id: path.sourceInfo.id,
+                },
+                ..Default::default()
+            };
+            if DisplayConfigGetDeviceInfo(&mut name.header) != 0
+                || name.viewGdiDeviceName != info.szDevice
+            {
+                continue;
+            }
+            let mut colour = DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO {
+                header: DISPLAYCONFIG_DEVICE_INFO_HEADER {
+                    r#type: DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO,
+                    size: size_of::<DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO>() as u32,
+                    adapterId: path.targetInfo.adapterId,
+                    id: path.targetInfo.id,
+                },
+                ..Default::default()
+            };
+            // The second bit says it is switched on.
+            let advanced = DisplayConfigGetDeviceInfo(&mut colour.header) == 0
+                && colour.Anonymous.value & 2 != 0;
+            let mut level = DISPLAYCONFIG_SDR_WHITE_LEVEL {
+                header: DISPLAYCONFIG_DEVICE_INFO_HEADER {
+                    r#type: DISPLAYCONFIG_DEVICE_INFO_GET_SDR_WHITE_LEVEL,
+                    size: size_of::<DISPLAYCONFIG_SDR_WHITE_LEVEL>() as u32,
+                    adapterId: path.targetInfo.adapterId,
+                    id: path.targetInfo.id,
+                },
+                ..Default::default()
+            };
+            // 1000 is 80 nits, scRGB's 1.0.
+            let white = if DisplayConfigGetDeviceInfo(&mut level.header) == 0 {
+                (level.SDRWhiteLevel as f32 / 1000.0).max(1.0)
+            } else {
+                1.0
+            };
+            return (advanced || white > 1.0).then_some(white);
+        }
+    }
+    None
+}
+
+/// The windows above the desktop's ordinary bands (notifications, the Start menu), which the list of windows
+/// leaves out. All of them are of this one system class.
+fn immersive() -> Vec<Top> {
+    let mut found = Vec::new();
+    let mut after = None;
+    // Bounded, in case the windows are restacked under the walk.
+    for _ in 0..64 {
+        // SAFETY: a class name that lives for the program; a closed window only ends the walk.
+        let next = unsafe {
+            FindWindowExW(
+                None,
+                after,
+                ::windows::core::w!("Windows.UI.Core.CoreWindow"),
+                None,
+            )
+        };
+        let Ok(window) = next else { break };
+        after = Some(window);
+        found.extend(super::list::describe(window));
+    }
+    found
+}
+
+/// Whether the system would hand the pointer at this point to the window or to something inside it.
+fn takes(window: u64, x: i32, y: i32) -> bool {
+    // SAFETY: a point and handles, which may be of closed windows.
+    let hit = unsafe { GetAncestor(WindowFromPoint(POINT { x, y }), GA_ROOT) };
+    hit == hwnd(window)
+}
+
+/// What a window's own settings say of how it is drawn and hit: whether the pointer goes through it, how much
+/// shows through it, and where it is in the way.
+fn nature(window: u64) -> (bool, Opacity, Reach) {
+    let window = hwnd(window);
+    let mut alpha = 255u8;
+    let (mut key, mut how) = (COLORREF::default(), LAYERED_WINDOW_ATTRIBUTES_FLAGS(0));
+    // SAFETY: the pointers are to locals; a closed window only makes the calls fail. None waits for the app.
+    let (style, read, region, enabled) = unsafe {
+        (
+            WINDOW_EX_STYLE(GetWindowLongPtrW(window, GWL_EXSTYLE) as u32),
+            GetLayeredWindowAttributes(window, Some(&mut key), Some(&mut alpha), Some(&mut how))
+                .is_ok(),
+            GetWindowRgnBox(window, &mut RECT::default()) != RGN_ERROR,
+            IsWindowEnabled(window).as_bool(),
+        )
+    };
+    let layered = style.contains(WS_EX_LAYERED);
+    let opacity = if !layered {
+        Opacity::Solid
+    } else if !read {
+        // Drawn with its own transparency per pixel, which nothing tells.
+        Opacity::Translucent
+    } else if how.contains(LWA_ALPHA) && alpha == 0 {
+        Opacity::Invisible
+    } else if how.contains(LWA_COLORKEY) || (how.contains(LWA_ALPHA) && alpha < 255) {
+        Opacity::Translucent
+    } else {
+        Opacity::Solid
+    };
+    // What the system itself passes clicks through: both styles together, not either alone.
+    let click_through = style.contains(WS_EX_TRANSPARENT | WS_EX_LAYERED);
+    let reach = stack::reach(Traits {
+        click_through,
+        opacity,
+        layered,
+        shaped: region,
+        disabled: !enabled,
+        topmost: style.contains(WS_EX_TOPMOST),
+    });
+    (click_through, opacity, reach)
+}
+
+fn layer(top: &Top, ours: &impl Fn(u32) -> bool, focused: u64) -> Layer {
+    let window = hwnd(top.id);
+    let mut affinity = 0u32;
+    // SAFETY: the pointer is to a local; a closed window only makes the calls fail.
+    let owned = unsafe {
+        let _ = GetWindowDisplayAffinity(window, &mut affinity);
+        let mut owner = window;
+        std::iter::from_fn(|| {
+            owner = GetWindow(owner, GW_OWNER).ok()?;
+            Some(owner)
+        })
+        .take(16)
+        .any(|owner| owner == hwnd(focused))
+    };
+    let (click_through, opacity, reach) = nature(top.id);
+    Layer {
+        id: top.id,
+        rect: top.rect,
+        pid: top.pid,
+        ours: ours(top.pid),
+        owned,
+        switchable: crate::open_windows::switchable(top.surface),
+        hidden: affinity != WDA_NONE.0,
+        click_through,
+        opacity,
+        reach,
+    }
+}
+
+impl Win32 {
+    /// Whether this window is in the way at a point of the screen, the one rule for pictures and input: a window
+    /// that lets the pointer through, or a hole of an overlay, is not there.
+    pub fn over(&self, window: u64, x: i32, y: i32) -> bool {
+        let Some(top) = super::list::describe(hwnd(window)) else {
+            return false;
+        };
+        let point = Rect {
+            x,
+            y,
+            width: 1,
+            height: 1,
+        };
+        stack::shared(top.rect, point).is_some()
+            && match nature(window).2 {
+                Reach::Nowhere => false,
+                Reach::Whole => true,
+                Reach::Parts => takes(window, x, y),
+            }
+    }
+}
+
+/// A way to take a picture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Method {
+    Graphics,
+    Gdi,
+}
+
+/// Takes the pictures. Keep one for a task: a graphics device, where one is needed, is made once. Every call blocks for as long as the
+/// picture takes (milliseconds), so keep it off a thread that has to stay responsive.
+pub struct Screen {
+    desktop: Win32,
+    /// Made when first needed.
+    graphics: Option<graphics::Graphics>,
+    layout: Layout,
+}
+
+impl Screen {
+    pub fn new(desktop: Win32) -> Self {
+        Self {
+            desktop,
+            graphics: None,
+            layout: Layout::default(),
+        }
+    }
+
+    /// One monitor as it is shown now, without the pointer: everything drawn before the call is in it. BitBlt takes
+    /// it, and Windows Graphics Capture on a monitor in HDR or advanced colour; each stands in where the other fails.
+    pub fn grab(&mut self, monitor: &Monitor) -> io::Result<Frame> {
+        let (first, then) = match hdr_white(monitor) {
+            Some(_) => (Method::Graphics, Method::Gdi),
+            None => (Method::Gdi, Method::Graphics),
+        };
+        self.grab_unmarked(first, monitor)
+            .or_else(|error| self.grab_unmarked(then, monitor).map_err(|_| error))
+    }
+
+    /// Windows Graphics Capture only where it draws no border.
+    fn grab_unmarked(&mut self, method: Method, monitor: &Monitor) -> io::Result<Frame> {
+        if method == Method::Graphics {
+            graphics::borderless()?;
+        }
+        self.grab_with(method, monitor)
+    }
+
+    /// As [`grab`](Self::grab), one way only; [`Method::Graphics`] even where it draws its border, to measure it.
+    pub fn grab_with(&mut self, method: Method, monitor: &Monitor) -> io::Result<Frame> {
+        if let Some(block) = self.desktop.blocked(None) {
+            return Err(block.into());
+        }
+        // What was drawn just before is on screen once the compositor has had its turn.
+        // SAFETY: takes no pointer. It only fails without composition, where there is nothing to wait for.
+        let _ = unsafe { DwmFlush() };
+        match method {
+            Method::Gdi => self.desktop.bitblt(monitor.rect),
+            Method::Graphics => self.graphics(monitor, hdr_white(monitor)),
+        }
+    }
+
+    /// Windows Graphics Capture through linear half floats, as on an HDR screen, with `white` in scRGB units
+    /// shown as white. An ordinary screen's white is 1.
+    pub fn grab_hdr(&mut self, monitor: &Monitor, white: f32) -> io::Result<Frame> {
+        self.graphics(monitor, Some(white))
+    }
+
+    fn graphics(&mut self, monitor: &Monitor, white: Option<f32>) -> io::Result<Frame> {
+        let graphics = match self.graphics.take() {
+            Some(graphics) => graphics,
+            None => graphics::Graphics::new()?,
+        };
+        let frame = graphics.grab(monitor, white)?;
+        // Dropped on failure: a lost device (driver update, remote session) is made anew next time.
+        self.graphics = Some(graphics);
+        Ok(frame)
+    }
+
+    /// The focused window and what of it may be shown, and the monitor to take. `ours` says which processes are
+    /// Highdive's. Password fields and marks are for the caller to add.
+    pub fn scene(&mut self, ours: impl Fn(u32) -> bool) -> io::Result<(Scene, Monitor)> {
+        if let Some(block) = self.desktop.blocked(None) {
+            return Err(block.into());
+        }
+        let id = self.desktop.focused().ok_or(Unseen::NoWindow)?;
+        let tops = self.desktop.tops()?;
+        let listed = tops.iter().position(|top| top.id == id);
+        // A window of the upper bands is in front of every listed one.
+        let top = match listed {
+            Some(at) => tops[at].clone(),
+            None => super::list::describe(hwnd(id)).ok_or(Unseen::NoWindow)?,
+        };
+        if top.minimized {
+            return Err(Unseen::Minimized.into());
+        }
+        let monitors = self.desktop.monitors()?;
+        let streams = monitors.iter().map(Monitor::stream);
+        self.layout.replace(streams.collect::<Result<_, _>>()?);
+        let rects: Vec<Rect> = monitors.iter().map(|m| m.rect).collect();
+        let monitor = monitors[stack::monitor(top.rect, &rects).ok_or(Unseen::OffScreen)?];
+        let higher = immersive();
+        let above: Vec<Layer> = tops[..listed.unwrap_or(0)]
+            .iter()
+            .chain(higher.iter().filter(|w| {
+                w.id != id && listed.is_some() && tops.iter().all(|top| top.id != w.id)
+            }))
+            .filter(|w| !w.minimized)
+            .map(|w| layer(w, &ours, id))
+            .collect();
+        // A packaged app is drawn by its own process inside the frame host's window: both make it up.
+        let apps = [top.pid, super::list::app_pid(&top)];
+        let scene = stack::scene(
+            self.layout.generation(),
+            monitor.rect,
+            layer(&top, &ours, id),
+            &apps,
+            &above,
+            takes,
+            |pid| {
+                let drawn = tops.iter().find(|top| top.pid == pid);
+                super::list::program(drawn.map_or(pid, super::list::app_pid)).0
+            },
+        )?;
+        Ok((scene, monitor))
+    }
+
+    /// A picture of the focused window for a model, with what may not be shown blacked out, and the scene it was
+    /// cut by. `add` completes each of the two scenes taken around the picture (false before, true after). They
+    /// must agree, except that what covered the window in either is blacked out: an overlay that animates would
+    /// otherwise never let a picture through.
+    pub fn capture_for_model(
+        &mut self,
+        ours: impl Fn(u32) -> bool,
+        mut add: impl FnMut(&mut Scene, bool) -> io::Result<()>,
+    ) -> io::Result<(ModelFrame, Scene)> {
+        for attempt in 1.. {
+            let (mut before, monitor) = self.scene(&ours)?;
+            add(&mut before, false)?;
+            let frame = self.grab(&monitor)?;
+            let (mut after, _) = self.scene(&ours)?;
+            add(&mut after, true)?;
+            for mask in &after.occluders {
+                if !before.occluders.contains(mask) {
+                    before.occluders.push(*mask);
+                }
+            }
+            after.occluders.clone_from(&before.occluders);
+            if before.validate(&after).is_ok() {
+                return Ok((before.filter_fitting(&frame)?, before));
+            }
+            if attempt == 3 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(15));
+        }
+        Err(Unseen::Restless.into())
     }
 }

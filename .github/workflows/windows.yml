@@ -65,7 +65,7 @@ jobs:
         env:
           HIGHDIVE_TEST_DESKTOP: 1
           HIGHDIVE_SHOTS: ${{ runner.temp }}\shots
-        run: cargo test --locked -p highdive-desktop --test windows -- --ignored --test-threads=1 --nocapture
+        run: cargo test --locked -p highdive-desktop --test windows --test windows_capture -- --ignored --test-threads=1 --nocapture
 
       - name: Input and key watch tests
         if: ${{ !cancelled() }}

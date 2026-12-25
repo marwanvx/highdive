@@ -2,12 +2,16 @@ use highdive_desktop::{Win32, capture::filter::Rect};
 use serde_json::{Value, json};
 use std::{
     io::{BufRead, Write},
-    sync::{Mutex, OnceLock, mpsc},
+    sync::{
+        Mutex, OnceLock,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     time::{SystemTime, UNIX_EPOCH},
 };
 use windows::{
     Win32::{
-        Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
+        Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM},
         Graphics::Gdi::*,
         System::LibraryLoader::GetModuleHandleW,
         UI::{
@@ -24,6 +28,11 @@ const STATE: u32 = WM_APP + 2;
 const HIDE: u32 = WM_APP + 3;
 const MINIMIZE: u32 = WM_APP + 4;
 const ENABLE: u32 = WM_APP + 5;
+const PAINT: u32 = WM_APP + 6;
+const FADE: u32 = WM_APP + 7;
+const MENU: u32 = WM_APP + 8;
+
+static PAINTED: AtomicBool = AtomicBool::new(false);
 
 /// The colours of the outermost pixels of the client area, as `0x00BBGGRR`: top red, bottom green, left blue,
 /// right yellow.
@@ -167,7 +176,14 @@ fn paint(window: HWND) {
             FillRect(dc, &r, brush);
             let _ = DeleteObject(brush.into());
         };
-        fill(area, 0xE0E0E0);
+        fill(
+            area,
+            if PAINTED.load(Ordering::Relaxed) {
+                0xFF00FF
+            } else {
+                0xE0E0E0
+            },
+        );
         fill(RECT { bottom: 1, ..area }, EDGES[0]);
         fill(
             RECT {
@@ -281,6 +297,33 @@ unsafe extern "system" fn procedure(
                 emit(json!({"kind": "done", "command": command, "ok": true}));
                 return LRESULT(0);
             }
+            PAINT => {
+                PAINTED.fetch_xor(true, Ordering::Relaxed);
+                let _ = InvalidateRect(Some(window), None, false);
+                let _ = UpdateWindow(window);
+                emit(json!({"kind": "done", "command": "paint", "ok": true}));
+                return LRESULT(0);
+            }
+            FADE => {
+                let style = GetWindowLongPtrW(window, GWL_EXSTYLE);
+                SetWindowLongPtrW(window, GWL_EXSTYLE, style | WS_EX_LAYERED.0 as isize);
+                let alpha = if wparam.0 != 0 { 128 } else { 255 };
+                let ok = SetLayeredWindowAttributes(window, COLORREF(0), alpha, LWA_ALPHA).is_ok();
+                let command = if wparam.0 != 0 { "fade" } else { "solid" };
+                emit(json!({"kind": "done", "command": command, "ok": ok}));
+                return LRESULT(0);
+            }
+            MENU => {
+                // Opens the Test menu as Alt+T does. Its loop runs until the menu is closed.
+                emit(json!({"kind": "done", "command": "menu", "ok": true}));
+                SendMessageW(
+                    window,
+                    WM_SYSCOMMAND,
+                    Some(WPARAM(SC_KEYMENU as usize)),
+                    Some(LPARAM(isize::from(b't'))),
+                );
+                return LRESULT(0);
+            }
             WM_DESTROY => {
                 PostQuitMessage(0);
                 return LRESULT(0);
@@ -300,6 +343,22 @@ struct Options {
     borderless: bool,
     topmost: bool,
     tool: bool,
+    overlay: Overlay,
+}
+
+/// The ways overlays are made. Any of them leaves out the controls and the menu.
+#[derive(Default)]
+struct Overlay {
+    bare: bool,
+    no_activate: bool,
+    click_through: bool,
+    disabled: bool,
+    composition: bool,
+    alpha: Option<u8>,
+    color_key: bool,
+    /// Layered with its own transparency per pixel: opaque magenta in the top-left of this size, nothing elsewhere.
+    per_pixel: Option<(i32, i32)>,
+    region: Option<(i32, i32)>,
 }
 
 fn options() -> Options {
@@ -321,6 +380,15 @@ fn options() -> Options {
             "--borderless" => options.borderless = true,
             "--topmost" => options.topmost = true,
             "--tool" => options.tool = true,
+            "--bare" => options.overlay.bare = true,
+            "--no-activate" => options.overlay.no_activate = true,
+            "--click-through" => options.overlay.click_through = true,
+            "--disabled" => options.overlay.disabled = true,
+            "--composition" => options.overlay.composition = true,
+            "--alpha" => options.overlay.alpha = Some(number(next()) as u8),
+            "--color-key" => options.overlay.color_key = true,
+            "--per-pixel" => options.overlay.per_pixel = Some((number(next()), number(next()))),
+            "--region" => options.overlay.region = Some((number(next()), number(next()))),
             other => panic!("unknown option {other}"),
         }
     }
@@ -357,11 +425,15 @@ fn create(options: &Options, monitor: Rect) -> windows::core::Result<HWND> {
                 ..Default::default()
             });
         }
-        let style = if options.borderless {
+        let overlay = &options.overlay;
+        let mut style = if options.borderless {
             WS_POPUP
         } else {
             WS_OVERLAPPEDWINDOW
         };
+        if overlay.disabled {
+            style |= WS_DISABLED;
+        }
         let mut extended = WINDOW_EX_STYLE(0);
         if options.topmost {
             extended |= WS_EX_TOPMOST;
@@ -369,7 +441,19 @@ fn create(options: &Options, monitor: Rect) -> windows::core::Result<HWND> {
         if options.tool {
             extended |= WS_EX_TOOLWINDOW;
         }
-        let menu = if options.borderless {
+        if overlay.no_activate {
+            extended |= WS_EX_NOACTIVATE;
+        }
+        if overlay.click_through {
+            extended |= WS_EX_LAYERED | WS_EX_TRANSPARENT;
+        }
+        if overlay.alpha.is_some() || overlay.color_key || overlay.per_pixel.is_some() {
+            extended |= WS_EX_LAYERED;
+        }
+        if overlay.composition {
+            extended |= WS_EX_NOREDIRECTIONBITMAP;
+        }
+        let menu = if options.borderless || overlay.bare {
             None
         } else {
             let bar = CreateMenu()?;
@@ -434,7 +518,9 @@ fn create(options: &Options, monitor: Rect) -> windows::core::Result<HWND> {
                 [216, 172, width - 224, height - 180],
             ),
         ];
-        for (name, class, label, bits, [x, y, w, h]) in children {
+        for (name, class, label, bits, [x, y, w, h]) in
+            children.into_iter().filter(|_| !overlay.bare)
+        {
             let child = CreateWindowExW(
                 WINDOW_EX_STYLE(0),
                 class,
@@ -464,7 +550,7 @@ fn create(options: &Options, monitor: Rect) -> windows::core::Result<HWND> {
                 SetWindowLongPtrW(child, GWLP_WNDPROC, subclass as *const () as isize);
             }
         }
-        for n in 0..100 {
+        for n in (0..100).filter(|_| !overlay.bare) {
             let item = HSTRING::from(format!("Item {n}"));
             SendMessageW(
                 control("list"),
@@ -473,11 +559,87 @@ fn create(options: &Options, monitor: Rect) -> windows::core::Result<HWND> {
                 Some(LPARAM(item.as_ptr() as isize)),
             );
         }
-        let _ = ShowWindow(main, SW_SHOW);
-        let _ = UpdateWindow(main);
-        let _ = SetForegroundWindow(main);
-        let _ = SetFocus(Some(control("edit")));
+        if let Some((w, h)) = overlay.region {
+            SetWindowRgn(main, Some(CreateRectRgn(0, 0, w, h)), false);
+        }
+        // Layered windows are not shown until one of these two says how they look.
+        if let Some(block) = overlay.per_pixel {
+            per_pixel(main, (width, height), block)?;
+        } else if overlay.color_key {
+            SetLayeredWindowAttributes(main, COLORREF(0xE0E0E0), 0, LWA_COLORKEY)?;
+        } else if let Some(alpha) = overlay.alpha.or(overlay.click_through.then_some(255)) {
+            SetLayeredWindowAttributes(main, COLORREF(0), alpha, LWA_ALPHA)?;
+        }
+        if overlay.no_activate || overlay.disabled {
+            let _ = ShowWindow(main, SW_SHOWNOACTIVATE);
+            let _ = UpdateWindow(main);
+        } else {
+            let _ = ShowWindow(main, SW_SHOW);
+            let _ = UpdateWindow(main);
+            let _ = SetForegroundWindow(main);
+            let _ = SetFocus(Some(control("edit")));
+        }
         Ok(main)
+    }
+}
+
+/// Hands the window a picture with its own transparency: premultiplied, so what is not drawn is all zero.
+fn per_pixel(
+    window: HWND,
+    (width, height): (i32, i32),
+    block: (i32, i32),
+) -> windows::core::Result<()> {
+    let info = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: width,
+            biHeight: -height,
+            biPlanes: 1,
+            biBitCount: 32,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    // SAFETY: the bits are as large as the bitmap just described; every object made here is released once.
+    unsafe {
+        let memory = CreateCompatibleDC(None);
+        let mut bits = std::ptr::null_mut();
+        let bitmap = CreateDIBSection(Some(memory), &info, DIB_RGB_COLORS, &mut bits, None, 0)?;
+        let pixels =
+            std::slice::from_raw_parts_mut(bits.cast::<u32>(), width as usize * height as usize);
+        for (i, pixel) in pixels.iter_mut().enumerate() {
+            let (x, y) = (i as i32 % width, i as i32 / width);
+            *pixel = if x < block.0 && y < block.1 {
+                0xFFFF00FF
+            } else {
+                0
+            };
+        }
+        let before = SelectObject(memory, bitmap.into());
+        let blend = BLENDFUNCTION {
+            BlendOp: AC_SRC_OVER as u8,
+            SourceConstantAlpha: 255,
+            AlphaFormat: AC_SRC_ALPHA as u8,
+            ..Default::default()
+        };
+        let shown = UpdateLayeredWindow(
+            window,
+            None,
+            None,
+            Some(&SIZE {
+                cx: width,
+                cy: height,
+            }),
+            Some(memory),
+            Some(&POINT::default()),
+            COLORREF(0),
+            Some(&blend),
+            ULW_ALPHA,
+        );
+        SelectObject(memory, before);
+        let _ = DeleteObject(bitmap.into());
+        let _ = DeleteDC(memory);
+        shown
     }
 }
 
@@ -496,6 +658,12 @@ fn commands(main: isize, thaw: mpsc::Sender<()>) {
             "minimize" => (MINIMIZE, 0),
             "disable" => (ENABLE, 0),
             "enable" => (ENABLE, 1),
+            "paint" => (PAINT, 0),
+            "fade" => (FADE, 1),
+            "solid" => (FADE, 0),
+            "menu" => (MENU, 0),
+            // Closes an open menu.
+            "cancel" => (WM_CANCELMODE, 0),
             "close" => (WM_CLOSE, 0),
             other => {
                 emit(json!({"kind": "done", "command": other, "ok": false}));

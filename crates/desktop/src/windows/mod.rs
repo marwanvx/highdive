@@ -10,6 +10,7 @@ mod list;
 mod monitors;
 mod rights;
 
+pub use capture::{Method, Screen};
 pub use guard::release_guard;
 pub use injector::{Injector, ReadBack};
 pub use keywatch::{KeyWatch, Notice};
