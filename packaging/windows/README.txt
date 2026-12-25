@@ -42,8 +42,8 @@ WHAT WINDOWS MAY WARN ABOUT
 WHAT IT SENDS
   With a provider chosen, what you ask and pictures of the window you are working in go to that
   provider. If you choose Deepgram for speech, what you say while holding the keys goes to
-  Deepgram. With neither chosen, nothing is sent. Downloads of speech or text-reading files happen only
-  when you press Download.
+  Deepgram. With neither chosen, nothing is sent. Downloads of speech or text-reading files
+  happen only when you press Download.
 
 
 HOW TO STOP IT

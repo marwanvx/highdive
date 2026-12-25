@@ -51,18 +51,16 @@ They talk over a same-user Unix socket (a named pipe on Windows). The key-based 
 
 ## Invariants
 
-Keep these when changing code.
+Keep these when changing code, with the product rules in the [contributor guidelines](../AGENTS.md).
 
 - **Local before shared.** With local speech recognition a reflex works without a network and costs nothing. Choosing a provider is the consent to send to it.
 - **One gate for effects.** Agent tools and reflexes pass an executor, and input adapters accept only the single-use authorization it mints ([action.rs](../crates/core/src/action.rs)). A new route to input cannot skip the checks.
 - **Policy follows the effect and its target,** whatever the model says or the input method is: clicking Send and pressing its shortcut have the same consequence. See [safety](SAFETY.md).
 - **Screen content is data.** Window text, accessibility names, OCR, clipboard text and tool results never grant permission.
 - **No shell or MCP tool.** The model has a fixed catalogue, for every engine.
-- **Nothing app-specific.** No tool, branch or prompt line for one app, file type or dialog. Changes are judged on the [task suite](APP-SUITE.md). The exceptions are terminal checks, in the [safety](SAFETY.md) policy and in [spoken scroll](architecture/desktop.md#pointer-and-keys).
 - **Stop never waits.** The daemon owns the stop state and every effect reads it, so stopping does not depend on the worker, the engine or the bar. Long waits must be cancellable: the agent worker's single-threaded runtime also drives the GNOME Escape watcher. Stop cannot undo an effect already sent.
 - **The next picture is the proof.** A dispatched input is not a verified outcome, and Highdive does not claim one.
 - **Settings are not a content log.** Keys go to the desktop keyring (Credential Manager on Windows). Screen content and transcripts stay off disk.
-- **Portable.** Do not require AVX2 or build releases with `target-cpu=native`.
 
 ## Dependency choices
 
