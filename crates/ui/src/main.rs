@@ -3,6 +3,8 @@
 #[cfg(any(target_os = "linux", windows))]
 mod settings;
 #[cfg(any(target_os = "linux", windows))]
+// Without the control channel nothing on Windows raises the daemon's signals.
+#[cfg_attr(windows, allow(dead_code))]
 mod status;
 #[cfg(windows)]
 mod windows;
