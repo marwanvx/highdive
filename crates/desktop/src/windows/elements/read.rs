@@ -110,6 +110,19 @@ fn terminal(s: &Session, window: u64) -> bool {
     })
 }
 
+/// Whether Windows runs what is typed into the element `up` starts with: the box of the Run dialog, which Task
+/// Manager's "Run new task" shares, and the address bar of File Explorer and of the file dialogs. Told by class
+/// and automation id, which no language changes. The name field of a file dialog has neither.
+fn runs_typed(up: &[IUIAutomationElement]) -> bool {
+    let explorer = up.iter().any(|a| class(a) == "CabinetWClass");
+    up.iter()
+        .any(|a| match (class(a).as_str(), automation_id(a).as_str()) {
+            ("ComboBox", "12298") | ("Edit", "41477") => true,
+            (_, "PART_AutoSuggestBox") => explorer,
+            _ => false,
+        })
+}
+
 pub(super) fn target(
     s: &mut Session,
     window: u64,
@@ -146,6 +159,7 @@ pub(super) fn target(
     };
     let mut structure = action::Structure {
         default: state(UIA_LegacyIAccessibleStatePropertyId) & DEFAULT != 0,
+        runs_typed: runs_typed(&up[i..]),
         ..Default::default()
     };
     if let Some(dialog) = up[i + 1..].iter().find(|a| is_dialog(a)) {

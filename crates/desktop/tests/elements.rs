@@ -868,14 +868,16 @@ while ($e -and $e -ne [Windows.Automation.AutomationElement]::RootElement) {
 }
 "#;
 
-/// The first window of a class, brought to the front.
-async fn of_class(desktop: &Win32, class: &str) -> u64 {
-    let id = wait_until(class, || {
+/// The window of a class whose title holds `title`, brought to the front. The machine may have others open.
+async fn window_of(desktop: &Win32, class: &str, title: &str) -> u64 {
+    let id = wait_until(title, || {
         desktop
             .windows()
             .unwrap()
             .into_iter()
-            .find(|w| desktop.identity(w.id).is_some_and(|i| i.class == class))
+            .find(|w| {
+                w.title.contains(title) && desktop.identity(w.id).is_some_and(|i| i.class == class)
+            })
             .map(|w| w.id)
     });
     desktop.focus(id).await.unwrap();
@@ -914,7 +916,7 @@ async fn what_is_typed_into_a_run_box_or_an_address_bar_asks_first() {
 
     // The dialog that Run in the menu of the Start button opens, which explorer.exe hosts.
     powershell("(New-Object -ComObject Shell.Application).FileRun()");
-    let run = of_class(&desktop, "#32770").await;
+    let run = window_of(&desktop, "#32770", "Run").await;
     found.push((
         "Run",
         asks(&mut values, &desktop, run, "Run").await,
@@ -923,7 +925,7 @@ async fn what_is_typed_into_a_run_box_or_an_address_bar_asks_first() {
     press("{ESC}");
 
     let _explorer = App(Command::new("explorer.exe").arg(folder()).spawn().unwrap());
-    let explorer = of_class(&desktop, "CabinetWClass").await;
+    let explorer = window_of(&desktop, "CabinetWClass", "Highdive controls").await;
     tokio::time::sleep(Duration::from_secs(2)).await;
     press("%d");
     let address = asks(&mut values, &desktop, explorer, "address bar").await;
@@ -939,16 +941,21 @@ async fn what_is_typed_into_a_run_box_or_an_address_bar_asks_first() {
         let _dialog = script(
             "dialog.ps1",
             &format!(
-                "Add-Type -AssemblyName System.Windows.Forms\n$null = (New-Object Windows.Forms.{kind}).ShowDialog()"
+                "Add-Type -AssemblyName System.Windows.Forms\n$d = New-Object Windows.Forms.{kind}\n\
+                 $d.Title = 'Highdive {kind}'\n$null = $d.ShowDialog()"
             ),
         );
-        let dialog = of_class(&desktop, "#32770").await;
+        let dialog = window_of(&desktop, "#32770", kind).await;
         let name = asks(&mut values, &desktop, dialog, kind).await;
         found.push((kind, name, [false, false]));
+        // The dialog's own address bar runs what is typed there, as Explorer's does.
+        press("%d");
+        let address = asks(&mut values, &desktop, dialog, "dialog address bar").await;
+        found.push(("dialog address bar", address, [true, true]));
     }
 
     let _manager = App(Command::new("taskmgr.exe").spawn().unwrap());
-    of_class(&desktop, "TaskManagerWindow").await;
+    window_of(&desktop, "TaskManagerWindow", "Task Manager").await;
     tokio::time::sleep(Duration::from_secs(3)).await;
     powershell(
         r#"
@@ -959,7 +966,7 @@ $button = $window.FindFirst('Descendants', (New-Object Windows.Automation.Proper
 $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
 "#,
     );
-    let task = of_class(&desktop, "#32770").await;
+    let task = window_of(&desktop, "#32770", "Create new task").await;
     found.push((
         "Run new task",
         asks(&mut values, &desktop, task, "Run new task").await,

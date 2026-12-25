@@ -86,6 +86,11 @@ pub(super) fn class(element: &IUIAutomationElement) -> String {
     unsafe { element.CachedClassName() }.map_or_else(|_| String::new(), |c| c.to_string())
 }
 
+pub(super) fn automation_id(element: &IUIAutomationElement) -> String {
+    // SAFETY: a cached property of the acting request.
+    unsafe { element.CachedAutomationId() }.map_or_else(|_| String::new(), |id| id.to_string())
+}
+
 pub(super) fn name(element: &IUIAutomationElement) -> String {
     // SAFETY: as above.
     unsafe { element.CachedName() }.map_or_else(|_| String::new(), |n| clean(&n.to_string()))
