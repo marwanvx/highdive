@@ -62,6 +62,7 @@ pub mod budget;
 pub mod commands;
 pub mod language;
 pub mod overlay;
+pub mod providers;
 pub mod risk;
 #[cfg(any(target_os = "linux", windows))]
 // The same functions over each system's key store.

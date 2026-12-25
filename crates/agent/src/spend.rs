@@ -40,10 +40,11 @@ const fn p(provider: &'static str, model: &'static str, i: u64, c: u64, o: u64) 
 /// - OpenAI: <https://developers.openai.com/api/docs/pricing> (short context is up to 272K tokens)
 /// - Anthropic: <https://platform.claude.com/docs/en/about-claude/pricing>
 /// - Google: <https://ai.google.dev/gemini-api/docs/pricing> (now <https://aistudio.google.com/docs/pricing>)
+/// - DeepSeek, read on 2026-12-25: <https://api-docs.deepseek.com/quick_start/pricing>
 ///
 /// A model that is not listed is metered at its provider's highest listed rates (see [`price`]), so
-/// any model works and the cap still holds; its cost is an estimate. An OpenAI-compatible endpoint has no rows here: it is billed
-/// by the cost it reports for each request ([`Billing::Reported`]).
+/// any model works and the cap still holds; its cost is an estimate. The other providers and the user's own server have no
+/// rows here: they are billed by the cost a reply reports ([`Billing::Reported`]).
 pub const PRICES: &[ModelPrice] = &[
     // $8 in, $0.40 cached, $40 out per million tokens.
     p("openai", "gpt-6.3-astra", 8_000, 400, 40_000),
@@ -80,6 +81,10 @@ pub const PRICES: &[ModelPrice] = &[
     p("google", "gemini-3.8-flash", 1_500, 150, 7_500),
     // $0.30, $0.03, $2.50.
     p("google", "gemini-3.5-flash-lite", 300, 30, 2_500),
+    // DeepSeek's peak rates; off peak they are half. $0.30, $0.006, $1.20.
+    p("deepseek", "deepseek-flash", 300, 6, 1_200),
+    // $1.32, $0.044, $3.96.
+    p("deepseek", "deepseek-v4-pro", 1_320, 44, 3_960),
 ];
 
 /// The listed rates of the model, else the highest listed rate of each token kind for its

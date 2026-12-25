@@ -13,6 +13,7 @@ use crate::{
     serve::Sharing,
     spend::{Billing, Spend, Tokens},
 };
+use highdive_core::providers::{self, Protocol, Provider};
 use highdive_core::task::{Phase, Reply, TaskEvent};
 use highdive_core::{ProviderConsent, Speed, engine::EngineError};
 use highdive_desktop::coords::Limit;
@@ -32,8 +33,50 @@ mod openai;
 
 pub use http::{Key, Post, Request, Ureq};
 
+/// The provider of an engine name that is spoken to with a key.
+pub(crate) fn provider(engine: &str) -> Option<&'static Provider> {
+    providers::find(engine).filter(|p| p.protocol != Protocol::Codex)
+}
+
+/// Where this consent sends: the table's address for a listed provider, never one from config.toml.
+fn address<'a>(provider: &Provider, consent: &'a ProviderConsent) -> &'a str {
+    if provider.custom() {
+        consent.base_url.as_deref().unwrap_or_default()
+    } else {
+        provider.address
+    }
+}
+
+/// `{base}{path}`. The key travels in a header, so a plain-http address must be this machine.
+fn endpoint(base: &str, path: &str) -> io::Result<String> {
+    providers::origin(base).ok_or_else(|| {
+        invalid(
+            "set base_url in config.toml to the server's https:// address (plain http only for localhost)",
+        )
+    })?;
+    Ok(format!("{}{path}", base.trim().trim_end_matches('/')))
+}
+
+/// A stable id per conversation, which routers use to keep one conversation on one cache
+/// (OpenCode Go refuses requests without it). Random, so it says nothing about the user.
+fn session() -> String {
+    let nanos = std::time::SystemTime::UNIX_EPOCH
+        .elapsed()
+        .unwrap_or_default()
+        .as_nanos();
+    format!("ses_highdive{}{nanos}", std::process::id())
+}
+
+/// The models a provider offers, and whether it left out for any of them if it can see pictures
+/// and use tools.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Models {
+    pub ids: Vec<String>,
+    pub unknown: bool,
+}
+
 /// The models the provider lists for the saved key, for the user to pick from.
-pub(crate) fn models(consent: &ProviderConsent) -> io::Result<Vec<String>> {
+pub(crate) fn models(consent: &ProviderConsent) -> io::Result<Models> {
     let transport = Ureq::new();
     models_with(
         consent,
@@ -46,10 +89,10 @@ pub(crate) fn models(consent: &ProviderConsent) -> io::Result<Vec<String>> {
 fn models_with(
     consent: &ProviderConsent,
     read_consent: impl Fn() -> io::Result<Option<ProviderConsent>>,
-    read_key: impl FnOnce(Provider) -> Option<Key>,
+    read_key: impl FnOnce(&Provider, Option<&str>) -> Option<Key>,
     get_json: impl FnOnce(&str, &[(&'static str, String)]) -> io::Result<Value>,
-) -> io::Result<Vec<String>> {
-    let provider = Provider::parse(&consent.engine)
+) -> io::Result<Models> {
+    let provider = provider(&consent.engine)
         .ok_or_else(|| io::Error::other(format!("unknown engine {:?}", consent.engine)))?;
     let check_sharing = || {
         if read_consent()?.is_some_and(|current| {
@@ -64,72 +107,101 @@ fn models_with(
         }
     };
     check_sharing()?;
-    let key = read_key(provider);
-    let secret = || {
-        key.as_ref()
-            .map(|k| k.reveal().to_owned())
-            .ok_or_else(|| io::Error::other("save a key first"))
-    };
-    let bearer = |k: Option<&Key>| {
-        k.map(|k| ("authorization", format!("Bearer {}", k.reveal())))
-            .into_iter()
-            .collect::<Vec<_>>()
-    };
-    let (url, headers) = match provider {
-        Provider::OpenAi => (
-            "https://api.openai.com/v1/models".to_owned(),
-            vec![("authorization", format!("Bearer {}", secret()?))],
-        ),
-        Provider::Compatible => {
-            let chat = compat::endpoint(consent.base_url.as_deref().unwrap_or_default())?;
-            let base = chat.strip_suffix("/chat/completions").unwrap_or(&chat);
-            (format!("{base}/models"), bearer(key.as_ref()))
+    let key = read_key(provider, consent.base_url.as_deref());
+    if key.is_none() && !provider.custom() {
+        return Err(io::Error::other("save a key first"));
+    }
+    let key = key.as_ref().map(Key::reveal);
+    let header = |name, value: Option<String>| value.map(|v| (name, v)).into_iter().collect();
+    let base = address(provider, consent);
+    let (url, headers): (String, Vec<_>) = match provider.protocol {
+        Protocol::Anthropic => {
+            let mut headers: Vec<_> = header("x-api-key", key.map(str::to_owned));
+            headers.push(("anthropic-version", anthropic::VERSION.to_owned()));
+            let url = endpoint(anthropic::root(base), "/v1/models?limit=1000")?;
+            (url, headers)
         }
-        Provider::Anthropic => (
-            "https://api.anthropic.com/v1/models?limit=1000".to_owned(),
-            vec![
-                ("x-api-key", secret()?),
-                ("anthropic-version", "2023-06-01".to_owned()),
-            ],
+        Protocol::Gemini => (
+            endpoint(base, "/models?pageSize=1000")?,
+            header("x-goog-api-key", key.map(str::to_owned)),
         ),
-        Provider::Gemini => (
-            "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000".to_owned(),
-            vec![("x-goog-api-key", secret()?)],
+        _ => (
+            endpoint(base, "/models")?,
+            header("authorization", key.map(|k| format!("Bearer {k}"))),
         ),
     };
     // Secret Service lookup can block while Settings changes the approved destination.
     check_sharing()?;
-    Ok(model_ids(&get_json(&url, &headers)?))
+    Ok(listed(&get_json(&url, &headers)?))
 }
 
 /// Ids of a model listing (`data` of OpenAI, Anthropic and compatible endpoints, `models` of
-/// Gemini), without the ones the listing itself says cannot read an image, call tools or chat.
-fn model_ids(listing: &Value) -> Vec<String> {
+/// Gemini), newest first where the listing dates them, without the ones it says cannot read an
+/// image, call tools or chat. Each service words this its own way.
+fn listed(listing: &Value) -> Models {
+    // None: the listing does not say.
     let lists = |field: &Value, want: &str| {
-        field
-            .as_array()
-            .is_none_or(|all| all.iter().any(|v| v == want))
+        field.as_array().map(|all| {
+            all.iter()
+                .any(|v| v.as_str().is_some_and(|v| v.starts_with(want)))
+        })
     };
-    let mut ids: Vec<String> = listing["data"]
+    // Release date or listing time: one listing uses one field, so the text sorts as dates do.
+    let date = |m: &Value| {
+        ["released", "release_date", "created_at", "created"]
+            .iter()
+            .find_map(|field| match &m[field] {
+                Value::String(date) => Some(date.clone()),
+                Value::Number(time) => time.as_u64().map(|time| format!("{time:020}")),
+                _ => None,
+            })
+            .unwrap_or_default()
+    };
+    let mut found = vec![];
+    let mut unknown = false;
+    for m in listing["data"]
         .as_array()
         .or(listing["models"].as_array())
         .into_iter()
         .flatten()
-        .filter(|m| {
-            lists(&m["architecture"]["input_modalities"], "image")
-                && lists(&m["supported_parameters"], "tools")
-                && lists(&m["supportedGenerationMethods"], "generateContent")
-        })
-        .filter_map(|m| {
-            m["id"]
-                .as_str()
-                .or_else(|| m["name"].as_str()?.strip_prefix("models/"))
-        })
-        .map(str::to_owned)
-        .collect();
-    ids.sort();
+    {
+        let sees = lists(&m["architecture"]["input_modalities"], "image")
+            .or_else(|| lists(&m["input_modalities"], "image"))
+            .or_else(|| lists(&m["modalities"]["input"], "image"))
+            .or_else(|| m["capabilities"]["image_input"]["supported"].as_bool());
+        let calls = lists(&m["supported_parameters"], "tools")
+            .or_else(|| m["capabilities"]["tools"]["supported"].as_bool());
+        let chats = lists(&m["supportedGenerationMethods"], "generateContent") != Some(false)
+            && !matches!(
+                m["type"].as_str(),
+                Some(
+                    "decision"
+                        | "embedding"
+                        | "evaluation"
+                        | "image"
+                        | "realtime"
+                        | "reranking"
+                        | "speech"
+                        | "transcription"
+                        | "video"
+                )
+            );
+        let id = m["id"]
+            .as_str()
+            .or_else(|| m["name"].as_str()?.strip_prefix("models/"));
+        if let Some(id) = id
+            && chats
+            && sees != Some(false)
+            && calls != Some(false)
+        {
+            unknown |= sees.is_none() || calls.is_none();
+            found.push((std::cmp::Reverse(date(m)), id.to_owned()));
+        }
+    }
+    found.sort();
+    let mut ids: Vec<_> = found.into_iter().map(|(_, id)| id).collect();
     ids.dedup();
-    ids
+    Models { ids, unknown }
 }
 
 /// Past this many messages, a new request drops the older ones, keeping at least this many.
@@ -154,75 +226,18 @@ pub(crate) fn request_text(text: &str, view: &Option<View>) -> String {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Provider {
-    OpenAi,
-    Anthropic,
-    Gemini,
-    Compatible,
-}
-
-impl Provider {
-    /// The `engine` names of config.toml.
-    pub fn parse(engine: &str) -> Option<Self> {
-        Some(match engine {
-            "openai" => Self::OpenAi,
-            "anthropic" => Self::Anthropic,
-            "gemini" => Self::Gemini,
-            "compatible" => Self::Compatible,
-            _ => return None,
-        })
-    }
-
-    pub fn engine(self) -> &'static str {
-        match self {
-            Self::OpenAi => "openai",
-            Self::Anthropic => "anthropic",
-            Self::Gemini => "gemini",
-            Self::Compatible => "compatible",
-        }
-    }
-
-    /// The provider name in [`crate::spend::PRICES`].
-    pub fn priced_as(self) -> &'static str {
-        match self {
-            Self::Gemini => "google",
-            other => other.engine(),
-        }
-    }
-
-    /// The ids of the price table, read from each vendor's pricing page on 2026-12-16.
-    pub fn default_model(self) -> &'static str {
-        match self {
-            Self::OpenAi => "gpt-6.2-sol",
-            Self::Anthropic => "claude-sonnet-5-5",
-            Self::Gemini => "gemini-3.8-flash",
-            Self::Compatible => "",
-        }
-    }
-
-    pub fn env_key(self) -> &'static str {
-        match self {
-            Self::OpenAi => "OPENAI_API_KEY",
-            Self::Anthropic => "ANTHROPIC_API_KEY",
-            Self::Gemini => "GEMINI_API_KEY",
-            Self::Compatible => "HIGHDIVE_COMPATIBLE_API_KEY",
-        }
-    }
-}
-
 /// The pictures the model's server shrinks, as each provider documents it (read 2026-12-24): the
 /// vision guides of Anthropic and OpenAI. Unlisted models, Gemini (its boxes are not pixels of a
 /// shrunk picture) and compatible endpoints get none.
-fn picture_limit(provider: Provider, model: &str) -> Option<Limit> {
+fn picture_limit(provider: &Provider, model: &str) -> Option<Limit> {
     let tiles = |edge, short, patch, patches| Limit {
         edge,
         short,
         patch,
         patches,
     };
-    match provider {
-        Provider::Anthropic => {
+    match provider.id {
+        "anthropic" => {
             // claude-<family>-<major>[-<minor>][-<date>]; the high tier starts at 4.7.
             let mut version = model
                 .strip_prefix("claude-")?
@@ -238,7 +253,7 @@ fn picture_limit(provider: Provider, model: &str) -> Option<Limit> {
             Some(tiles(edge, edge, 28, patches))
         }
         // We send detail "auto". Newer models than these keep the picture's size.
-        Provider::OpenAi => match model.split("-20").next()? {
+        "openai" => match model.split("-20").next()? {
             "gpt-5.5" => Some(tiles(6000, 6000, 32, 10_000)),
             "gpt-5.4" | "gpt-5.4-mini" | "gpt-5.4-nano" => Some(tiles(2048, 2048, 32, 2500)),
             "gpt-5.2" | "gpt-4.1-mini" => Some(tiles(2048, 2048, 32, 6144)),
@@ -247,7 +262,7 @@ fn picture_limit(provider: Provider, model: &str) -> Option<Limit> {
             }
             _ => None,
         },
-        Provider::Gemini | Provider::Compatible => None,
+        _ => None,
     }
 }
 
@@ -357,8 +372,17 @@ pub(crate) fn event_json(data: &str) -> io::Result<Value> {
 /// The message of an in-stream error object, whatever the provider calls the fields.
 pub(crate) fn failure(v: &Value) -> io::Error {
     let e = &v["error"];
-    let text = e["message"].as_str().or_else(|| v["message"].as_str());
-    io::Error::other(text.unwrap_or("the provider reported an error").to_owned())
+    let text = e["message"]
+        .as_str()
+        .or_else(|| v["message"].as_str())
+        .unwrap_or("the provider reported an error");
+    // OpenRouter gives the status as `code`; others name only a kind.
+    let status = e["code"]
+        .as_u64()
+        .and_then(|code| u16::try_from(code).ok())
+        .unwrap_or(0);
+    let code = format!("{} {}", e["code"], e["type"]);
+    io::Error::other(format!("{text}{}", http::hint(status, &code, text)))
 }
 
 /// The type a data URL names.
@@ -649,17 +673,17 @@ impl Keyed {
         instructions: &str,
         http: Arc<dyn Post>,
     ) -> io::Result<Self> {
-        let provider = Provider::parse(&consent.engine)
+        let provider = provider(&consent.engine)
             .ok_or_else(|| invalid(format!("{:?} is not a key-based engine", consent.engine)))?;
         let model = consent
             .model
             .clone()
-            .unwrap_or_else(|| provider.default_model().into());
+            .unwrap_or_else(|| provider.model.into());
         // The model is part of Gemini's address, so there it cannot reach another path.
-        let extra = if provider == Provider::Compatible {
-            "._-:/"
-        } else {
+        let extra = if provider.protocol == Protocol::Gemini {
             "._-"
+        } else {
+            "._-:/~"
         };
         if model.is_empty()
             || model.contains("..")
@@ -671,47 +695,39 @@ impl Keyed {
                 "set model in config.toml to the provider's model id",
             ));
         }
-        let missing = || invalid(format!("no API key for {}", provider.engine()));
-        let wire: Box<dyn Wire> = match provider {
-            Provider::OpenAi => Box::new(openai::Responses::new(
-                &model,
-                key.ok_or_else(missing)?,
-                instructions,
-            )),
-            Provider::Anthropic => Box::new(anthropic::Messages::new(
-                &model,
-                key.ok_or_else(missing)?,
-                instructions,
-            )),
-            Provider::Gemini => Box::new(gemini::Generate::new(
-                &model,
-                key.ok_or_else(missing)?,
-                instructions,
-            )),
-            Provider::Compatible => Box::new(compat::Chat::new(
+        // Only a server of the user's own may need no key.
+        if key.is_none() && !provider.custom() {
+            return Err(invalid(format!("no API key for {}", provider.id)));
+        }
+        let base = address(provider, consent);
+        let wire: Box<dyn Wire> = match (provider.protocol, key) {
+            (Protocol::Responses, Some(key)) => {
+                Box::new(openai::Responses::new(&model, key, instructions))
+            }
+            (Protocol::Gemini, Some(key)) => {
+                Box::new(gemini::Generate::new(&model, key, instructions))
+            }
+            (Protocol::Anthropic, key) => Box::new(anthropic::Messages::new(
                 &model,
                 key,
                 instructions,
-                consent.base_url.as_deref().unwrap_or_default(),
+                base,
+                provider.custom(),
             )?),
+            (_, key) => Box::new(compat::Chat::new(&model, key, instructions, base)?),
         };
         Ok(Self {
             limit: picture_limit(provider, &model),
-            billing: if provider == Provider::Compatible
-                && consent
-                    .base_url
-                    .as_deref()
-                    .is_some_and(highdive_core::is_loopback)
-            {
-                // Nothing is billed by a server on this computer, so the cap does not apply.
+            // Nothing is billed by a server on this computer, so the cap does not apply.
+            billing: if provider.custom() && highdive_core::is_loopback(base) {
                 Billing::Plan
-            } else if provider == Provider::Compatible {
+            } else if provider.prices.is_empty() {
                 Billing::Reported {
                     model: model.clone(),
                 }
             } else {
                 Billing::Paid {
-                    provider: provider.priced_as().into(),
+                    provider: provider.prices.into(),
                     model,
                 }
             },

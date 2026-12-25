@@ -5,7 +5,13 @@ use highdive_core::Speed;
 use serde_json::{Value, json};
 use std::{collections::HashMap, io};
 
-const URL: &str = "https://api.anthropic.com/v1/messages";
+pub(super) const VERSION: &str = "2023-06-01";
+
+/// An Anthropic client's base address, which may or may not be written with its `/v1`.
+pub(super) fn root(base: &str) -> &str {
+    let base = base.trim().trim_end_matches('/');
+    base.strip_suffix("/v1").unwrap_or(base)
+}
 /// Thinking counts against it too. Every model in the price table allows 128k and the older ones
 /// still served at least 32k; this bounds a runaway answer.
 const MAX_TOKENS: u32 = 32_000;
@@ -39,8 +45,12 @@ fn takes_effort(model: &str) -> bool {
 
 pub(super) struct Messages {
     model: String,
-    key: Key,
+    key: Option<Key>,
     instructions: String,
+    url: String,
+    /// The conversation's id, only for a server of the user's own: Anthropic itself takes what it
+    /// documents, such as the effort setting, and a compatible server may refuse it.
+    own: Option<String>,
     /// Content block index -> the call it carries.
     calls: HashMap<u64, usize>,
     /// Calls that received argument text, so a call with none still gets an empty object.
@@ -48,20 +58,32 @@ pub(super) struct Messages {
 }
 
 impl Messages {
-    pub fn new(model: &str, key: Key, instructions: &str) -> Self {
-        Self {
+    pub fn new(
+        model: &str,
+        key: Option<Key>,
+        instructions: &str,
+        base: &str,
+        own: bool,
+    ) -> io::Result<Self> {
+        Ok(Self {
             model: model.into(),
             key,
             instructions: instructions.into(),
+            url: super::endpoint(root(base), "/v1/messages")?,
+            own: own.then(super::session),
             calls: HashMap::new(),
             fed: vec![],
-        }
+        })
     }
 }
 
 impl Wire for Messages {
     fn matches_key(&self, key: Option<&Key>) -> bool {
-        key.is_some_and(|key| self.key.same_secret(key))
+        match (self.key.as_ref(), key) {
+            (Some(current), Some(expected)) => current.same_secret(expected),
+            (None, None) => true,
+            _ => false,
+        }
     }
 
     fn reset(&mut self) {
@@ -130,11 +152,14 @@ impl Wire for Messages {
             )
             .collect();
         let mut request = Request {
-            url: URL.into(),
-            headers: vec![
-                ("x-api-key", self.key.reveal().into()),
-                ("anthropic-version", "2023-06-01".into()),
-            ],
+            url: self.url.clone(),
+            headers: self
+                .key
+                .iter()
+                .map(|k| ("x-api-key", k.reveal().into()))
+                .chain([("anthropic-version", VERSION.into())])
+                .chain(self.own.iter().map(|id| ("x-opencode-session", id.clone())))
+                .collect(),
             body: json!({
                 "model": self.model,
                 "max_tokens": MAX_TOKENS,
@@ -144,7 +169,7 @@ impl Wire for Messages {
                 "stream": true,
             }),
         };
-        if speed == Speed::Faster && takes_effort(&self.model) {
+        if speed == Speed::Faster && self.own.is_none() && takes_effort(&self.model) {
             request.body["output_config"] = json!({"effort": "low"});
             // The models that may skip up-front thinking and would otherwise think. Opus 5 may too,
             // but then can write a tool call into its text.
@@ -220,8 +245,12 @@ impl Wire for Messages {
                 // Cumulative for the message, sent once at its end.
                 usage.output += get(&v["usage"]["output_tokens"]);
                 round.counts.output = v["usage"]["output_tokens"].as_u64();
-                if v["delta"]["stop_reason"] == "max_tokens" {
-                    return Err(io::Error::other("the response was cut off (max_tokens)"));
+                if let Some(reason @ ("max_tokens" | "model_context_window_exceeded")) =
+                    v["delta"]["stop_reason"].as_str()
+                {
+                    return Err(io::Error::other(format!(
+                        "the response was cut off ({reason})"
+                    )));
                 }
             }
             "message_stop" => round.done = true,

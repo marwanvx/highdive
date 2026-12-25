@@ -4,7 +4,7 @@ use crate::{
     desktop::Desktop,
     engine::{
         Engine,
-        keyed::{Key, Keyed, Provider},
+        keyed::{self, Key, Keyed, Models},
     },
     host::{Host, INSTRUCTIONS, ask, tool_specs},
     serve::{Link, Session, Sharing, worker_with_startup_sharing},
@@ -15,6 +15,7 @@ use highdive_core::engine::{
     EngineError, NO_PROVIDER,
     codex::{Codex, Consent},
 };
+use highdive_core::providers::{PROVIDERS, Provider};
 use highdive_core::{ProviderConsent, RequestSettings};
 use std::{io, sync::Arc};
 use tokio::{
@@ -128,10 +129,10 @@ async fn keyed_identity_current(identity: &KeyedIdentity, keyed: &Keyed) -> bool
     if !identity.matches(&engine, consent.as_ref()) {
         return false;
     }
-    let Some(provider) = Provider::parse(&identity.consent.engine) else {
+    let Some(provider) = keyed::provider(&identity.consent.engine) else {
         return false;
     };
-    let key = Key::read_async(provider).await;
+    let key = Key::read_async(provider, identity.consent.base_url.as_deref()).await;
     keyed.matches_key(key.as_ref())
 }
 
@@ -307,13 +308,15 @@ fn backend() -> Result<Backend, String> {
 }
 
 /// The key-based engine of config.toml.
-fn keyed_config(name: &str) -> Result<(Provider, ProviderConsent), String> {
+fn keyed_config(name: &str) -> Result<(&'static Provider, ProviderConsent), String> {
     if name.is_empty() {
         return Err(NO_PROVIDER.into());
     }
-    let provider = Provider::parse(name).ok_or_else(|| {
+    let provider = keyed::provider(name).ok_or_else(|| {
+        let ids: Vec<_> = PROVIDERS.iter().map(|p| p.id).collect();
         format!(
-            "engine {name:?} is not available; use codex, openai, anthropic, gemini or compatible in config.toml"
+            "engine {name:?} is not available; use one of {} in config.toml",
+            ids.join(", ")
         )
     })?;
     let consent = highdive_core::provider_consent()
@@ -337,16 +340,15 @@ fn keyed_sharing(consent: &ProviderConsent) -> Sharing {
 }
 
 fn keyed_setup(
-    provider: Provider,
+    provider: &Provider,
     consent: ProviderConsent,
     key: Option<Key>,
     sharing: Sharing,
 ) -> Result<(Keyed, KeyedIdentity), String> {
-    if key.is_none() && provider != Provider::Compatible {
+    if key.is_none() && !provider.custom() {
         return Err(format!(
             "no API key for {}: save it in Settings (it goes to your system keyring) or set {}",
-            provider.engine(),
-            provider.env_key()
+            provider.id, provider.env_key
         ));
     }
     let mut engine = Keyed::new(&consent, key, INSTRUCTIONS).map_err(|e| e.to_string())?;
@@ -357,7 +359,8 @@ fn keyed_setup(
 pub fn keyed_engine(name: &str) -> Result<Keyed, String> {
     let (provider, consent) = keyed_config(name)?;
     let sharing = keyed_sharing(&consent);
-    let (mut engine, _) = keyed_setup(provider, consent, Key::read(provider), sharing)?;
+    let key = Key::read(provider, consent.base_url.as_deref());
+    let (mut engine, _) = keyed_setup(provider, consent, key, sharing)?;
     let settings = highdive_core::request_settings().map_err(|e| e.to_string())?;
     engine.set_speed(settings.speed);
     Ok(engine)
@@ -378,8 +381,8 @@ async fn start_keyed(
     } else {
         None
     };
-    let (mut engine, identity) =
-        keyed_setup(provider, consent, Key::read_async(provider).await, sharing)?;
+    let key = Key::read_async(provider, consent.base_url.as_deref()).await;
+    let (mut engine, identity) = keyed_setup(provider, consent, key, sharing)?;
     engine.link = Some(link.clone());
     let spend = spend.map_err(|e| e.to_string())?;
     if let Some(shell) = shell {
@@ -413,8 +416,8 @@ async fn start_keyed(
     let (provider, consent) = keyed_config(name)?;
     let sharing = keyed_sharing(&consent);
     let _ = startup.send(sharing.clone());
-    let (mut engine, identity) =
-        keyed_setup(provider, consent, Key::read_async(provider).await, sharing)?;
+    let key = Key::read_async(provider, consent.base_url.as_deref()).await;
+    let (mut engine, identity) = keyed_setup(provider, consent, key, sharing)?;
     engine.link = Some(link.clone());
     let spend = spend.map_err(|e| e.to_string())?;
     let mut desktop = crate::windows::desktop::connect(&link)?;
@@ -424,17 +427,22 @@ async fn start_keyed(
 }
 
 /// The models of the engine in config.toml, for the settings page to offer.
-pub async fn models() -> Result<Vec<String>, String> {
+pub async fn models() -> Result<Models, String> {
     let engine = highdive_core::engine_name().map_err(|e| e.to_string())?;
     if engine == "codex" {
         let consent = codex_allowed()?;
-        return Codex::models(&consent).await.map_err(|e| e.to_string());
+        // Codex lists only models that can do what Highdive asks of them.
+        let ids = Codex::models(&consent).await.map_err(|e| e.to_string())?;
+        return Ok(Models {
+            ids,
+            unknown: false,
+        });
     }
     let consent = highdive_core::provider_consent()
         .map_err(|e| e.to_string())?
         .filter(|c| c.engine == engine)
         .ok_or_else(|| NO_PROVIDER.to_owned())?;
-    tokio::task::spawn_blocking(move || crate::engine::keyed::models(&consent))
+    tokio::task::spawn_blocking(move || keyed::models(&consent))
         .await
         .map_err(|e| e.to_string())?
         .map_err(|e| e.to_string())

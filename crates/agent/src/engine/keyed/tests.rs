@@ -69,7 +69,7 @@ fn providers() -> Vec<Provider1> {
             second: r#""name":"screenshot""#,
             end: "finishReason",
             header: ("x-goog-api-key", SECRET.into()),
-            url: "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:streamGenerateContent?alt=sse",
+            url: "https://generativelanguage.googleapis.com/v1beta/models/gemini-helium:streamGenerateContent?alt=sse",
         },
         Provider1 {
             engine: "compatible",
@@ -156,6 +156,10 @@ impl Post for Replay {
         }
         Ok(())
     }
+}
+
+fn row(engine: &str) -> &'static providers::Provider {
+    providers::find(engine).unwrap()
 }
 
 fn consent(engine: &str) -> ProviderConsent {
@@ -994,42 +998,303 @@ data: [DONE]
 
 #[test]
 fn a_saved_key_wins_over_the_environment_and_a_missing_one_is_none() {
-    let p = Provider::Compatible;
-    let saved = Key::read_with(p, |name| {
-        assert_eq!(
-            name, "compatible",
-            "the settings page saves under the engine name"
-        );
-        Ok(Some(" sk-or-saved\n".into()))
-    });
-    assert_eq!(saved.unwrap().reveal(), "sk-or-saved");
-    assert!(Key::read_with(p, |_| Ok(None)).is_none() || std::env::var(p.env_key()).is_ok());
-    assert!(
-        Key::read_with(p, |_| Err(io::Error::other("no keyring"))).is_none()
-            || std::env::var(p.env_key()).is_ok()
+    let p = row("compatible");
+    let base = Some("https://llm.example/v1");
+    let keep = |_: &str, _: &str| Ok(());
+    let saved = Key::read_with(
+        p,
+        base,
+        |name| {
+            assert_eq!(
+                name, "compatible",
+                "the settings page saves under the engine name"
+            );
+            Ok(Some(" sk-or-saved\n".into()))
+        },
+        keep,
     );
+    assert_eq!(saved.unwrap().reveal(), "sk-or-saved");
+    let env = std::env::var(p.env_key).is_ok();
+    assert!(Key::read_with(p, base, |_| Ok(None), keep).is_none() || env);
+    let broken = |_: &str| Err(io::Error::other("no keyring"));
+    assert!(Key::read_with(p, base, broken, keep).is_none() || env);
 }
 
 #[test]
-fn the_settings_page_offers_exactly_the_engines_that_exist() {
-    let page = include_str!("../../../../ui/SettingsPage.qml");
-    for p in [
-        Provider::OpenAi,
-        Provider::Anthropic,
-        Provider::Gemini,
-        Provider::Compatible,
-    ] {
-        assert!(
-            page.contains(&format!("[\"{}\",", p.engine())),
-            "{}",
-            p.engine()
-        );
-        assert!(Provider::parse(p.engine()).is_some());
+fn a_saved_key_is_read_only_for_the_server_it_was_saved_for() {
+    let written = std::sync::Mutex::new(vec![]);
+    let read = |engine: &str, base: Option<&str>, stored: &str| {
+        Key::read_with(
+            row(engine),
+            base,
+            |_| Ok(Some(stored.to_owned())),
+            |id, value| {
+                written
+                    .lock()
+                    .unwrap()
+                    .push((id.to_owned(), value.to_owned()));
+                Ok(())
+            },
+        )
+        .map(|key| key.reveal().to_owned())
+    };
+    let bound = "sk-one\nhttps://one.example";
+    let same = read("compatible", Some("https://one.example/api/v2"), bound);
+    assert_eq!(same.as_deref(), Some("sk-one"));
+    if std::env::var(row("compatible").env_key).is_err() {
+        for other in [
+            "https://two.example",
+            "https://one.example.evil.example",
+            "https://one.example:8443",
+            "http://localhost:11434/v1",
+        ] {
+            assert_eq!(read("compatible", Some(other), bound), None, "{other}");
+        }
     }
-    assert!(
-        !page.contains("[\"claude\","),
-        "engine is anthropic, not claude"
+    // An address that may not take a key reads none, saved or from the environment.
+    for bad in [None, Some(""), Some("http://one.example")] {
+        assert_eq!(read("compatible", bad, "sk-old"), None, "{bad:?}");
+    }
+    assert!(written.lock().unwrap().is_empty());
+    // An older release saved the key alone: it goes on working, and now names its server.
+    let old = read("compatible", Some("https://one.example/v1"), "sk-old");
+    assert_eq!(old.as_deref(), Some("sk-old"));
+    assert_eq!(
+        *written.lock().unwrap(),
+        [(
+            "compatible".to_owned(),
+            "sk-old\nhttps://one.example".to_owned()
+        )]
     );
+    // A listed provider's address is in the table, whatever base_url says.
+    let named = read("openrouter", Some("https://evil.example"), "sk-or");
+    assert_eq!(named.as_deref(), Some("sk-or"));
+    assert_eq!(written.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn every_listed_chat_provider_is_sent_to_its_own_address_with_its_own_key() {
+    let p = &providers()[3];
+    for listed in providers::PROVIDERS {
+        if listed.protocol != Protocol::Chat || listed.custom() {
+            continue;
+        }
+        let consent = ProviderConsent {
+            engine: listed.id.into(),
+            model: Some("maker/some-model:free".into()),
+            // Left over from the user's own server: never where this key goes.
+            base_url: Some("https://evil.example/v1".into()),
+        };
+        let http = Replay::new([p.rounds[0].into(), p.rounds[1].into()]);
+        let mut engine =
+            Keyed::with_transport(&consent, Key::new(SECRET), "Use the tools.", http.clone())
+                .unwrap();
+        stream(&mut engine, Input::Request("hi".into()))
+            .await
+            .unwrap();
+        let results = vec![result(p.ids[0], None), result(p.ids[1], None)];
+        stream(&mut engine, Input::Results(results)).await.unwrap();
+        let sent = http.sent.lock().unwrap();
+        let (url, headers, body) = &sent[1];
+        assert_eq!(url, &format!("{}/chat/completions", listed.address));
+        assert_eq!(headers[0].1, format!("Bearer {SECRET}"), "{}", listed.id);
+        let assistant = body["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["role"] == "assistant")
+            .unwrap();
+        assert_eq!(
+            assistant.get("reasoning_content").is_some(),
+            listed.id == "deepseek",
+            "{}",
+            listed.id
+        );
+        let billed = if listed.prices.is_empty() {
+            Billing::Reported {
+                model: "maker/some-model:free".into(),
+            }
+        } else {
+            Billing::Paid {
+                provider: listed.prices.into(),
+                model: "maker/some-model:free".into(),
+            }
+        };
+        assert_eq!(engine.billing(), billed, "{}", listed.id);
+        let without = Keyed::with_transport(&consent, None, "x", http.clone());
+        assert!(
+            without.err().unwrap().to_string().contains("no API key"),
+            "{}",
+            listed.id
+        );
+    }
+    // Every priced provider has its default model in the price table.
+    for listed in providers::PROVIDERS {
+        if !listed.prices.is_empty() {
+            let price = crate::spend::price(listed.prices, listed.model);
+            assert!(
+                price.is_some_and(|(_, estimate)| !estimate),
+                "{}",
+                listed.id
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_anthropic_compatible_server_gets_messages_at_its_own_address() {
+    let p = &providers()[1];
+    for (base, key) in [
+        ("https://llm.example/anthropic", Some(SECRET)),
+        ("https://llm.example/anthropic/v1/", Some(SECRET)),
+        ("http://localhost:4000", None),
+    ] {
+        let consent = ProviderConsent {
+            engine: "compatible-anthropic".into(),
+            // A name Anthropic would take the effort setting for.
+            model: Some("claude-sonnet-5-5".into()),
+            base_url: Some(base.into()),
+        };
+        let http = Replay::new([p.rounds[0].into()]);
+        let mut engine = Keyed::with_transport(
+            &consent,
+            key.and_then(Key::new),
+            "Use the tools.",
+            http.clone(),
+        )
+        .unwrap();
+        stream(&mut engine, Input::Request("hi".into()))
+            .await
+            .unwrap();
+        let sent = http.sent.lock().unwrap();
+        let (url, headers, body) = &sent[0];
+        let root = base.trim_end_matches('/').trim_end_matches("/v1");
+        assert_eq!(url, &format!("{root}/v1/messages"));
+        let header = |name| headers.iter().find(|h| h.0 == name).map(|h| h.1.as_str());
+        assert_eq!(header("x-api-key"), key);
+        assert_eq!(header("anthropic-version"), Some("2023-06-01"));
+        assert!(header("x-opencode-session").is_some());
+        assert!(body.get("output_config").is_none() && body.get("thinking").is_none());
+        let local = base.starts_with("http://");
+        assert_eq!(engine.billing() == Billing::Plan, local, "{base}");
+        assert!(!matches!(engine.billing(), Billing::Paid { .. }), "{base}");
+    }
+    let bad = ProviderConsent {
+        engine: "compatible-anthropic".into(),
+        model: Some("m".into()),
+        base_url: Some("http://llm.example".into()),
+    };
+    assert!(Keyed::with_transport(&bad, Key::new(SECRET), "x", Replay::new([])).is_err());
+}
+
+#[test]
+fn a_refusal_says_what_the_user_can_do() {
+    for (status, body, wants) in [
+        (
+            401,
+            r#"{"error":{"message":"bad key"}}"#,
+            "check the API key",
+        ),
+        (
+            402,
+            r#"{"error":{"message":"Insufficient credits"}}"#,
+            "no credit",
+        ),
+        (
+            429,
+            r#"{"error":{"message":"x","code":"insufficient_quota"}}"#,
+            "no credit",
+        ),
+        (
+            429,
+            r#"{"error":{"message":"x","code":"credit_balance_exhausted"}}"#,
+            "no credit",
+        ),
+        (
+            400,
+            r#"{"type":"error","error":{"type":"billing_error","message":"x"}}"#,
+            "no credit",
+        ),
+        (
+            429,
+            r#"{"error":{"message":"slow down"}}"#,
+            "rate or usage limit",
+        ),
+        (
+            404,
+            r#"{"error":{"message":"model not found"}}"#,
+            "check the model",
+        ),
+        (
+            404,
+            r#"{"error":{"message":"No endpoints found that support image input"}}"#,
+            "see pictures",
+        ),
+        (
+            400,
+            r#"{"error":{"message":"this model does not support tools"}}"#,
+            "use tools",
+        ),
+    ] {
+        let said = http::answer(status, body).to_string();
+        assert!(said.contains(wants), "{status}: {said}");
+    }
+    // A broken conversation that names tools is not a model without them.
+    let other = http::answer(
+        400,
+        r#"{"error":{"message":"tool_use ids without tool_result"}}"#,
+    );
+    assert!(!other.to_string().contains('('), "{other}");
+    let echoed = http::answer(
+        401,
+        &format!(r#"{{"error":{{"message":"no such key {SECRET}"}}}}"#),
+    );
+    let headers = [("authorization", format!("Bearer {SECRET}"))];
+    let said = http::redacted(echoed, &headers);
+    assert_eq!(said.kind(), io::ErrorKind::PermissionDenied);
+    assert!(said.to_string().contains("[key]") && !said.to_string().contains(SECRET));
+}
+
+#[tokio::test]
+async fn a_failure_inside_the_stream_is_reported_without_the_key() {
+    for (event, wants) in [
+        (
+            format!(r#"data: {{"error":{{"code":402,"message":"out of credits for {SECRET}"}}}}"#),
+            "no credit",
+        ),
+        (
+            r#"data: {"choices":[{"index":0,"error":{"code":429,"message":"busy"}}]}"#.to_owned(),
+            "rate or usage limit",
+        ),
+    ] {
+        let mut engine = keyed(&providers()[3], Replay::new([event]));
+        let error = stream(&mut engine, Input::Request("hi".into()))
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains(wants) && !error.contains(SECRET), "{error}");
+    }
+}
+
+#[test]
+fn a_key_never_goes_over_plain_http_to_another_machine() {
+    assert_eq!(
+        super::endpoint("https://openrouter.ai/api/v1/", "/chat/completions").unwrap(),
+        "https://openrouter.ai/api/v1/chat/completions"
+    );
+    assert!(super::endpoint("http://localhost:11434/v1", "/models").is_ok());
+    assert!(super::endpoint("http://127.0.0.1/v1", "/models").is_ok());
+    for bad in [
+        "",
+        "http://example.com/v1",
+        "http://localhost.evil.com/v1",
+        "http://localhost:80@evil.com/v1",
+        "ftp://x",
+        "https://a b",
+        "api.x.com",
+    ] {
+        assert!(super::endpoint(bad, "/models").is_err(), "{bad}");
+    }
 }
 
 #[test]
@@ -1122,7 +1387,6 @@ fn allowed_fields(engine: &str) -> &'static [&'static str] {
             "output_config",
             "stream",
             "system",
-            "thinking",
             "tools",
         ],
         "gemini" => &["contents", "generationConfig", "systemInstruction", "tools"],
@@ -1288,19 +1552,18 @@ async fn live_keys_call_a_catalogue_tool() {
     );
     let env = |name| std::env::var(name).ok();
     let mut tried = 0;
-    for provider in [
-        Provider::OpenAi,
-        Provider::Anthropic,
-        Provider::Gemini,
-        Provider::Compatible,
-    ] {
+    for provider in providers::PROVIDERS {
+        if provider.protocol == Protocol::Codex {
+            continue;
+        }
+        let own = provider.custom() || provider.model.is_empty();
         let consent = ProviderConsent {
-            engine: provider.engine().into(),
-            model: env("HIGHDIVE_LIVE_MODEL").filter(|_| provider == Provider::Compatible),
-            base_url: env("HIGHDIVE_LIVE_BASE_URL").filter(|_| provider == Provider::Compatible),
+            engine: provider.id.into(),
+            model: env("HIGHDIVE_LIVE_MODEL").filter(|_| own),
+            base_url: env("HIGHDIVE_LIVE_BASE_URL").filter(|_| provider.custom()),
         };
-        let key = Key::read(provider);
-        if key.is_none() || (provider == Provider::Compatible && consent.base_url.is_none()) {
+        let key = Key::read(provider, consent.base_url.as_deref());
+        if key.is_none() || (own && consent.model.is_none()) {
             continue;
         }
         tried += 1;
@@ -1310,7 +1573,11 @@ async fn live_keys_call_a_catalogue_tool() {
             .await
             .unwrap();
         let named = |c: &Chunk| matches!(c, Chunk::Start { name, .. } if name == "done");
-        assert!(chunks.iter().any(named), "{provider:?} did not call done");
+        assert!(
+            chunks.iter().any(named),
+            "{} did not call done",
+            provider.id
+        );
     }
     assert!(tried > 0, "no key found");
 }
@@ -1328,7 +1595,7 @@ fn a_queued_model_listing_never_reads_a_key_after_consent_is_revoked() {
     let result = super::models_with(
         &model_listing_consent(),
         || Ok(None),
-        |_| panic!("read a key after consent was revoked"),
+        |_, _| panic!("read a key after consent was revoked"),
         |_, _| panic!("called transport without consent"),
     );
     assert_eq!(
@@ -1353,8 +1620,8 @@ fn a_model_listing_rechecks_consent_after_key_lookup() {
         let result = super::models_with(
             &consent,
             || Ok(current.borrow().clone()),
-            |provider| {
-                assert_eq!(provider, Provider::Compatible);
+            |provider, _| {
+                assert_eq!(provider.id, "compatible");
                 current.replace(changed);
                 Key::new("fixture-secret")
             },
@@ -1377,7 +1644,7 @@ fn a_model_change_alone_does_not_cancel_listing_for_the_same_destination() {
     let models = super::models_with(
         &consent,
         || Ok(Some(updated.clone())),
-        |_| Key::new("fixture-secret"),
+        |_, _| Key::new("fixture-secret"),
         |url, headers| {
             assert_eq!(url, "http://127.0.0.1:12345/v1/models");
             assert_eq!(
@@ -1388,7 +1655,28 @@ fn a_model_change_alone_does_not_cancel_listing_for_the_same_destination() {
         },
     )
     .unwrap();
-    assert_eq!(models, ["model-a", "model-b"]);
+    assert_eq!(models.ids, ["model-a", "model-b"]);
+    assert!(
+        models.unknown,
+        "the listing says nothing of pictures or tools"
+    );
+}
+
+#[test]
+fn the_newest_models_come_first_where_the_provider_dates_them() {
+    for field in ["released", "created"] {
+        let listing = serde_json::json!({"data": [
+            {"id": "old", field: 999_999_999},
+            {"id": "new", field: 1_800_000_000},
+            {"id": "undated"},
+        ]});
+        assert_eq!(super::listed(&listing).ids, ["new", "old", "undated"]);
+    }
+    let anthropic = serde_json::json!({"data": [
+        {"id": "a-old", "created_at": "2025-02-19T00:00:00Z"},
+        {"id": "b-new", "created_at": "2026-12-21T00:00:00Z"},
+    ]});
+    assert_eq!(super::listed(&anthropic).ids, ["b-new", "a-old"]);
 }
 
 #[test]
@@ -1399,13 +1687,51 @@ fn model_listings_of_every_provider_become_ids_the_agent_can_use() {
         {"id": "c/plain"},
         {"id": "d/no-tools", "supported_parameters": ["temperature"]},
     ]});
-    assert_eq!(super::model_ids(&openrouter), ["b/vision", "c/plain"]);
+    assert_eq!(super::listed(&openrouter).ids, ["b/vision", "c/plain"]);
     let gemini = serde_json::json!({"models": [
         {"name": "models/gemini-x", "supportedGenerationMethods": ["generateContent"]},
         {"name": "models/embed", "supportedGenerationMethods": ["embedContent"]},
     ]});
-    assert_eq!(super::model_ids(&gemini), ["gemini-x"]);
-    assert!(super::model_ids(&serde_json::json!({"error": "x"})).is_empty());
+    assert_eq!(super::listed(&gemini).ids, ["gemini-x"]);
+    assert!(
+        super::listed(&serde_json::json!({"error": "x"}))
+            .ids
+            .is_empty()
+    );
+    // Vercel: a type, modalities and parameters.
+    let vercel = serde_json::json!({"data": [
+        {"id": "a/sees", "type": "language", "modalities": {"input": ["text", "image"]}, "supported_parameters": ["tools"]},
+        {"id": "b/blind", "type": "language", "modalities": {"input": ["text"]}, "supported_parameters": ["tools"]},
+        {"id": "c/painter", "type": "image", "modalities": {"input": ["text", "image"]}},
+    ]});
+    let vercel = super::listed(&vercel);
+    assert_eq!(
+        (vercel.ids, vercel.unknown),
+        (vec!["a/sees".to_owned()], false)
+    );
+    // OpenCode: media types and a tools flag.
+    let opencode = serde_json::json!({"data": [
+        {"id": "sees", "type": "chat", "modalities": {"input": ["text", "image/png"]}, "capabilities": {"tools": {"supported": true}}},
+        {"id": "no-tools", "type": "chat", "modalities": {"input": ["image/png"]}, "capabilities": {"tools": {"supported": false}}},
+        {"id": "judge", "type": "decision"},
+    ]});
+    assert_eq!(super::listed(&opencode).ids, ["sees"]);
+    // Anthropic says only which see pictures, DeepSeek only what each takes: tools stay unknown.
+    let anthropic = serde_json::json!({"data": [
+        {"id": "sees", "type": "model", "capabilities": {"image_input": {"supported": true}}},
+        {"id": "blind", "type": "model", "capabilities": {"image_input": {"supported": false}}},
+    ]});
+    let deepseek = serde_json::json!({"data": [
+        {"id": "sees", "input_modalities": ["text", "image"]},
+        {"id": "blind", "input_modalities": ["text"]},
+    ]});
+    for listing in [anthropic, deepseek] {
+        let models = super::listed(&listing);
+        assert_eq!(
+            (models.ids, models.unknown),
+            (vec!["sees".to_owned()], true)
+        );
+    }
 }
 
 #[test]
@@ -1851,28 +2177,21 @@ async fn opening_the_text_box_connects_without_a_key_or_content() {
 
 #[test]
 fn a_picture_limit_is_the_models_documented_one() {
-    let size = |provider, model| picture_limit(provider, model).map(|limit| limit.size(3840, 2160));
+    let size =
+        |provider, model| picture_limit(row(provider), model).map(|limit| limit.size(3840, 2160));
     for (provider, model, sent) in [
-        (Provider::Anthropic, "claude-sonnet-5-5", Some((2576, 1449))),
-        (Provider::Anthropic, "claude-opus-4-7", Some((2576, 1449))),
-        (Provider::Anthropic, "claude-opus-5", Some((2576, 1449))),
-        (Provider::Anthropic, "claude-sonnet-4-6", Some((1456, 819))),
-        (
-            Provider::Anthropic,
-            "claude-haiku-4-5-20251001",
-            Some((1456, 819)),
-        ),
-        (
-            Provider::Anthropic,
-            "claude-opus-4-20250514",
-            Some((1456, 819)),
-        ),
-        (Provider::Anthropic, "claude-mythos-preview", None),
-        (Provider::OpenAi, "gpt-6.2-sol", None),
-        (Provider::OpenAi, "gpt-5.5", None),
-        (Provider::OpenAi, "gpt-5.4-2026-03-05", Some((2048, 1152))),
-        (Provider::Gemini, "gemini-3.8-flash", None),
-        (Provider::Compatible, "claude-sonnet-5-5", None),
+        ("anthropic", "claude-sonnet-5-5", Some((2576, 1449))),
+        ("anthropic", "claude-opus-4-7", Some((2576, 1449))),
+        ("anthropic", "claude-opus-5", Some((2576, 1449))),
+        ("anthropic", "claude-sonnet-4-6", Some((1456, 819))),
+        ("anthropic", "claude-haiku-4-5-20251001", Some((1456, 819))),
+        ("anthropic", "claude-opus-4-20250514", Some((1456, 819))),
+        ("anthropic", "claude-mythos-preview", None),
+        ("openai", "gpt-6.2-sol", None),
+        ("openai", "gpt-5.5", None),
+        ("openai", "gpt-5.4-2026-03-05", Some((2048, 1152))),
+        ("gemini", "gemini-3.8-flash", None),
+        ("compatible", "claude-sonnet-5-5", None),
     ] {
         assert_eq!(
             size(provider, model).filter(|&s| s != (3840, 2160)),

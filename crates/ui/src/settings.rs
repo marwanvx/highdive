@@ -1,5 +1,5 @@
 use cxx_qt::{CxxQtType, Threading};
-use highdive_core::secret;
+use highdive_core::{providers, secret};
 use std::{
     collections::HashMap,
     io::{BufRead, BufReader, Read},
@@ -88,7 +88,7 @@ mod ffi {
         #[cxx_name = "gnomeBridgeChecked"]
         fn gnome_bridge_checked(self: Pin<&mut Preferences>, report: QString);
 
-        /// One id per line, or why the engine could not list them.
+        /// One id per line and a note about the list, or no ids and why they could not be listed.
         #[qsignal]
         #[cxx_name = "modelsListed"]
         fn models_listed(
@@ -132,6 +132,23 @@ struct Download {
     child: Mutex<Child>,
     /// Windows has no signal to tell a cancelled child from a failed one.
     cancelled: AtomicBool,
+}
+
+/// The server a key of this provider is kept for: the address set for the user's own server, and
+/// none for a listed one, whose address is fixed.
+fn server(provider: &str) -> std::io::Result<Option<String>> {
+    if !providers::find(provider).is_some_and(providers::Provider::custom) {
+        return Ok(None);
+    }
+    highdive_core::provider_consent()?
+        .filter(|chosen| chosen.engine == provider)
+        .and_then(|chosen| providers::origin(&chosen.base_url?))
+        .map(Some)
+        .ok_or_else(|| {
+            std::io::Error::other(
+                "set the server address first: a key is saved for that server only",
+            )
+        })
 }
 
 fn setup_child(args: &str) -> std::io::Result<Child> {
@@ -213,8 +230,11 @@ impl ffi::Preferences {
         let name = provider.to_string();
         let request = request.to_string();
         std::thread::spawn(move || {
+            // Without a usable address, a custom server has no key that would be sent.
+            let saved =
+                || server(&name).map_or(Ok(false), |s| providers::key_saved(&name, s.as_deref()));
             let (saved, problem) = match call(&name) {
-                Ok(()) => match secret::has(&name) {
+                Ok(()) => match saved() {
                     Ok(saved) => (saved, String::new()),
                     Err(e) => (false, e.to_string()),
                 },
@@ -242,7 +262,8 @@ impl ffi::Preferences {
             if key.trim().is_empty() {
                 return Err(std::io::Error::other("paste the key first"));
             }
-            secret::store(name, key.trim())
+            let server = server(name)?;
+            secret::store(name, &providers::stored_key(key.trim(), server.as_deref()))
         });
     }
 
@@ -356,10 +377,16 @@ impl ffi::Preferences {
         std::thread::spawn(move || {
             let run = crate::highdive().and_then(|mut command| command.arg("models").output());
             let (ids, problem) = match run {
-                Ok(out) if out.status.success() => (
-                    String::from_utf8_lossy(&out.stdout).into_owned(),
-                    String::new(),
-                ),
+                Ok(out) if out.status.success() => {
+                    let said = String::from_utf8_lossy(&out.stderr);
+                    let note = said
+                        .lines()
+                        .find_map(|line| line.strip_prefix("highdive: models: "));
+                    (
+                        String::from_utf8_lossy(&out.stdout).into_owned(),
+                        note.unwrap_or_default().to_owned(),
+                    )
+                }
                 Ok(out) => {
                     let why = String::from_utf8_lossy(&out.stderr);
                     let why = why.trim().trim_start_matches("highdive: models: ");

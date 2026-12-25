@@ -1,5 +1,5 @@
 //! The one HTTPS transport (ureq with rustls, as the model downloads use) and the API key.
-use super::Provider;
+use highdive_core::providers::{self, Provider};
 use serde_json::Value;
 use std::{
     fmt,
@@ -34,31 +34,79 @@ impl Key {
     }
 
     /// The key the settings page saved in the Secret Service (attributes `application highdive`,
-    /// `provider <engine>`), then the provider's usual environment variable. None when neither holds one.
-    pub fn read(provider: Provider) -> Option<Self> {
-        Self::read_with(provider, highdive_core::secret::find)
+    /// `provider <engine>`), then the provider's usual environment variable. None when neither holds
+    /// one. `base_url` is the address of the user's own server: a key saved for another is not read.
+    pub fn read(provider: &Provider, base_url: Option<&str>) -> Option<Self> {
+        Self::read_with(
+            provider,
+            base_url,
+            highdive_core::secret::find,
+            highdive_core::secret::store,
+        )
     }
 
     pub(super) fn read_with(
-        provider: Provider,
+        provider: &Provider,
+        base_url: Option<&str>,
         find: impl FnOnce(&str) -> io::Result<Option<String>> + Send,
+        store: impl FnOnce(&str, &str) -> io::Result<()> + Send,
     ) -> Option<Self> {
-        // The lookup runs its own runtime, which must not start inside the daemon's.
-        let stored = std::thread::scope(|s| s.spawn(|| find(provider.engine())).join().ok())
-            .and_then(Result::ok)
-            .flatten();
-        Self::stored_or_env(provider, stored)
+        let server = server(provider, base_url)?;
+        // The keyring calls run their own runtime, which must not start inside the daemon's.
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                let stored = find(provider.id).ok().flatten();
+                let (key, rebind) = Self::choose(provider, server.as_deref(), stored);
+                if let Some(value) = rebind {
+                    // If this fails the key still works, and the next read tries again.
+                    let _ = store(provider.id, &value);
+                }
+                key
+            })
+            .join()
+            .ok()
+            .flatten()
+        })
     }
 
-    pub(crate) async fn read_async(provider: Provider) -> Option<Self> {
-        let stored = highdive_core::secret::find_async(provider.engine()).await;
-        Self::stored_or_env(provider, stored.ok().flatten())
+    pub(crate) async fn read_async(provider: &Provider, base_url: Option<&str>) -> Option<Self> {
+        let server = server(provider, base_url)?;
+        let stored = highdive_core::secret::find_async(provider.id).await;
+        let (key, rebind) = Self::choose(provider, server.as_deref(), stored.ok().flatten());
+        if let Some(value) = rebind {
+            let id = provider.id;
+            let _ =
+                tokio::task::spawn_blocking(move || highdive_core::secret::store(id, &value)).await;
+        }
+        key
     }
 
-    fn stored_or_env(provider: Provider, stored: Option<String>) -> Option<Self> {
-        stored
+    /// The key to use, and the value to keep instead of one saved before keys named their server.
+    fn choose(
+        provider: &Provider,
+        server: Option<&str>,
+        stored: Option<String>,
+    ) -> (Option<Self>, Option<String>) {
+        let (key, adopt) = stored
+            .as_deref()
+            .map_or((None, false), |stored| providers::key_for(stored, server));
+        let rebind = key
+            .filter(|_| adopt)
+            .map(|key| providers::stored_key(key, server));
+        let key = key
             .and_then(Self::new)
-            .or_else(|| Self::new(std::env::var(provider.env_key()).ok()?))
+            .or_else(|| Self::new(std::env::var(provider.env_key).ok()?));
+        (key, rebind)
+    }
+}
+
+/// What a key is checked against: nothing for a listed provider, the origin of the user's server
+/// otherwise. None: that address may not be sent a key.
+fn server(provider: &Provider, base_url: Option<&str>) -> Option<Option<String>> {
+    if provider.custom() {
+        providers::origin(base_url?).map(Some)
+    } else {
+        Some(None)
     }
 }
 
@@ -116,6 +164,8 @@ impl Ureq {
                 .http_status_as_error(false)
                 // A redirect would carry the key and the screen to a server nobody chose.
                 .max_redirects(0)
+                // OpenCode asks clients to name themselves.
+                .user_agent(concat!("highdive/", env!("CARGO_PKG_VERSION")))
                 .build(),
         ))
     }
@@ -148,19 +198,52 @@ impl Default for Ureq {
 }
 
 pub(super) fn answer(status: u16, body: &str) -> io::Error {
-    let message = serde_json::from_str::<Value>(body)
-        .ok()
-        .and_then(|v| {
-            let e = v.get("error").unwrap_or(&v);
-            e.get("message").and_then(Value::as_str).map(str::to_owned)
-        })
+    let parsed = serde_json::from_str::<Value>(body).ok();
+    let error = parsed.as_ref().map(|v| v.get("error").unwrap_or(v));
+    let message = error
+        .and_then(|e| e.get("message").and_then(Value::as_str).map(str::to_owned))
         .unwrap_or_else(|| body.chars().take(200).collect());
+    let code = error.map_or_else(String::new, |e| format!("{} {}", e["code"], e["type"]));
     let kind = match status {
         401 | 403 => io::ErrorKind::PermissionDenied,
         502 | 503 | 529 => UNREACHABLE,
         _ => io::ErrorKind::Other,
     };
-    io::Error::new(kind, format!("the provider answered {status}: {message}"))
+    io::Error::new(
+        kind,
+        format!(
+            "the provider answered {status}: {message}{}",
+            hint(status, &code, &message)
+        ),
+    )
+}
+
+/// What the user can do about a refusal, from the status and, since providers differ, its wording.
+pub(super) fn hint(status: u16, code: &str, message: &str) -> &'static str {
+    let message = message.to_ascii_lowercase();
+    let says = |words: &[&str]| words.iter().any(|word| message.contains(word));
+    let unsupported = matches!(status, 400 | 404 | 422) && says(&["support"]);
+    if status == 402
+        || ["insufficient_quota", "credit_balance", "billing_error"]
+            .iter()
+            .any(|c| code.contains(c))
+    {
+        " (no credit left with this provider: add some or raise its limit)"
+    } else if unsupported && says(&["image", "vision", "multimodal"]) {
+        " (choose a model that can see pictures)"
+    } else if unsupported && says(&["tool", "function call"]) {
+        " (choose a model that can use tools)"
+    } else {
+        match status {
+            300..=399 => {
+                " (redirects are not followed, so the key stays where you saved it: set the server's final address)"
+            }
+            401 => " (check the API key)",
+            404 => " (check the model and the server address)",
+            429 => " (rate or usage limit: wait, or check your plan)",
+            _ => "",
+        }
+    }
 }
 
 /// A server may quote the key back; it must not reach the screen or a log.
@@ -300,6 +383,7 @@ mod tests {
                     seen.push(byte[0]);
                 }
                 let head = String::from_utf8_lossy(&seen).to_ascii_lowercase();
+                assert!(head.contains("user-agent: highdive/"), "{head}");
                 let length = head
                     .lines()
                     .find_map(|l| l.strip_prefix("content-length: "))
@@ -323,7 +407,7 @@ mod tests {
         let posted = http.post(&request, &mut |_| panic!("no events"));
         server.join().unwrap();
         for error in [listed.unwrap_err(), posted.unwrap_err()] {
-            assert!(error.to_string().contains("307"), "{error}");
+            assert!(error.to_string().contains("redirect"), "{error}");
         }
         assert_eq!(
             elsewhere.accept().unwrap_err().kind(),

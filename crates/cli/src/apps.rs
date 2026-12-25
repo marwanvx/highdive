@@ -3,7 +3,7 @@
 //! settings, and one task's apps cannot disturb the next. This process only sets sessions up and collects
 //! their rows; the task itself runs in a child of the same program (`--one`). See docs/APP-SUITE.md.
 use highdive_agent::{
-    engine::keyed::{Key, Keyed, Provider},
+    engine::keyed::{Key, Keyed},
     host::INSTRUCTIONS,
     suite::{
         CodexDrive, Options,
@@ -171,17 +171,27 @@ fn compatible(speed: Speed) -> std::io::Result<Keyed> {
     Ok(engine)
 }
 
-/// The user's own endpoint with `model`, as the session's config.toml.
-fn compatible_config(model: &str) -> Result<String, String> {
+/// The address of the user's own OpenAI-compatible server, also while another provider is chosen.
+fn compatible_address() -> Result<String, String> {
     let settings: Value = highdive_core::settings_json()
         .map_err(|e| e.to_string())
         .and_then(|s| serde_json::from_str(&s).map_err(|e| e.to_string()))?;
-    match settings["config"]["base_url"].as_str() {
-        Some(url) if !url.is_empty() => Ok(format!(
-            "engine = \"compatible\"\nbase_url = {url:?}\nmodel = {model:?}\n"
-        )),
-        _ => Err("set base_url in config.toml first".into()),
-    }
+    let config = &settings["config"];
+    let saved = config["saved_addresses"]["compatible"].as_str();
+    saved
+        .filter(|_| config["engine"] != "compatible")
+        .or(config["base_url"].as_str())
+        .filter(|url| !url.is_empty())
+        .map(str::to_owned)
+        .ok_or_else(|| "set base_url in config.toml first".into())
+}
+
+/// The user's own endpoint with `model`, as the session's config.toml.
+fn compatible_config(model: &str) -> Result<String, String> {
+    let url = compatible_address()?;
+    Ok(format!(
+        "engine = \"compatible\"\nbase_url = {url:?}\nmodel = {model:?}\n"
+    ))
 }
 
 fn on_path(program: &str) -> Option<PathBuf> {
@@ -546,7 +556,10 @@ pub fn run_apps(args: &[OsString]) -> ExitCode {
         return ExitCode::SUCCESS;
     }
     let key = (parsed.engine == "compatible")
-        .then(|| Key::read(Provider::Compatible))
+        .then(|| {
+            let provider = highdive_core::providers::find("compatible")?;
+            Key::read(provider, compatible_address().ok().as_deref())
+        })
         .flatten();
     let exe = env::current_exe().expect("the path of this program");
     let (began, fake) = (Instant::now(), parsed.engine == "fake");
