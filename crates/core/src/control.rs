@@ -186,6 +186,7 @@ impl Trace {
                     "set_subtitle_style",
                     "script",
                     "ask_user",
+                    "memory",
                     "done",
                 ];
                 let name = SAFE
@@ -941,7 +942,7 @@ impl VoiceBus {
                     TaskEvent::Call { text } => {
                         review = !matches!(
                             text.split_whitespace().next(),
-                            Some("done" | "ask_user" | "plan" | "note")
+                            Some("done" | "ask_user" | "plan" | "note" | "memory")
                         );
                     }
                     TaskEvent::Result { ok, .. } if std::mem::take(&mut review) => {

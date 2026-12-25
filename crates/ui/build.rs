@@ -37,6 +37,10 @@ fn main() {
         "VoiceSettings.qml",
         "ControlsSettings.qml",
         "AppearanceSettings.qml",
+        "TextBox.qml",
+        "ConfirmRow.qml",
+        "InstructionsSettings.qml",
+        "MemorySettings.qml",
     ]))
     .qrc_resources([
         "shaders/mind.vert.qsb",

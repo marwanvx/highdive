@@ -28,7 +28,8 @@ Window {
     property string view: ""
     readonly property var titles: ({
         ai: qsTr("AI"), providers: qsTr("Who answers"), voice: qsTr("Voice"), languages: qsTr("Language"),
-        model: qsTr("Model"), speech: qsTr("Speech model"), replies: qsTr("Replies"), controls: qsTr("Pointer and shortcuts")
+        model: qsTr("Model"), speech: qsTr("Speech model"), replies: qsTr("Replies"), controls: qsTr("Pointer and shortcuts"),
+        instructions: qsTr("Custom instructions"), memory: qsTr("Memory")
     })
 
     // Focus is outlined only for someone who moves it with the keyboard.
@@ -43,7 +44,8 @@ Window {
         const from = view, deeper = to !== "" && above(from) !== to
         view = to
         scroller.contentY = 0
-        const row = ({ ai: aiRow, providers: aiRow, voice: voiceRow, replies: repliesRow, controls: controlsRow })[from]
+        const row = ({ ai: aiRow, providers: aiRow, voice: voiceRow, replies: repliesRow, controls: controlsRow,
+            instructions: instructionsRow, memory: memoryRow })[from]
         const target = to === "" ? row : above(from) === to ? ({ model: aiPage.modelItem, speech: voicePage.modelItem, languages: voicePage.languageItem })[from] || backButton
             : backButton
         if (target) target.forceActiveFocus()
@@ -70,10 +72,11 @@ Window {
         voice_activation: "hands-free", voice_model: "", voice_language: "", whisper_model: "base",
         talk_hotkey: "Super+Alt+Space", type_hotkey: "Ctrl+Alt+Return",
         teach_me: false, approvals: "dangerous", spoken_replies: true, double_escape_ms: 600,
-        daily_spend_cap_cents: 500, subtitle_color: "#f5f8ff",
+        daily_spend_cap_cents: 500, subtitle_color: "#f5f8ff", custom_instructions: "", memory: false,
         subtitle_background: "#161c26", subtitle_size: 24
     })
     property var tiers: []
+    property int maxInstructions: 4000
     // Why the last change was refused, or a field validation message.
     property string problem: ""
 
@@ -287,6 +290,7 @@ Window {
         envKey = snapshot.environment_key_name
         environmentKeyInBar = snapshot.environment_key_available
         tiers = snapshot.tiers
+        maxInstructions = snapshot.max_instructions
         // Hidden, it asks neither the keyring nor the provider for anything.
         if (visible) {
             syncKeyState()
@@ -644,6 +648,25 @@ Window {
                     SettingsSection {
                         width: parent.width
 
+                        NavRow {
+                            id: instructionsRow
+                            glyph: "pencil"
+                            title: qsTr("Custom instructions")
+                            value: page.config.custom_instructions.trim() !== "" ? qsTr("Set") : qsTr("None")
+                            onOpened: page.go("instructions")
+                        }
+                        NavRow {
+                            id: memoryRow
+                            glyph: "bookmark"
+                            title: qsTr("Memory")
+                            value: page.config.memory ? qsTr("On") : qsTr("Off")
+                            onOpened: page.go("memory")
+                        }
+                    }
+
+                    SettingsSection {
+                        width: parent.width
+
                         SwitchRow {
                             readonly property bool asks: page.config.approvals === "dangerous"
                             title: qsTr("Ask before risky actions")
@@ -691,6 +714,14 @@ Window {
                     voice: voicePage
                 }
                 ControlsSettings {
+                    width: parent.width
+                    controller: page
+                }
+                InstructionsSettings {
+                    width: parent.width
+                    controller: page
+                }
+                MemorySettings {
                     width: parent.width
                     controller: page
                 }

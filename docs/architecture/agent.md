@@ -14,6 +14,7 @@ The schemas are closed: unknown tools and fields are rejected.
 | `read_text` | Read an element or a region |
 | `script` | Run a sandboxed script over files and data |
 | `set_subtitle_style` | Change the subtitle look (saved to the config) |
+| `memory` | Save, replace or forget a fact about the user; offered only while memory is on |
 | `plan` | Show the user a short plan |
 | `ask_user`, `done` | End with a question or an answer |
 
@@ -64,6 +65,12 @@ There is no small action budget, because long tasks are legitimate. [Progress](.
 ### The conversation
 
 A keyed engine keeps one conversation across requests. A request that comes more than 15 minutes after the last activity starts a new one, unless the task before it stopped halfway, so "continue" still works. When the bar's text box opens or the talk key goes down, a running session connects to the provider ahead of the request; that connection carries no key and no content.
+
+### Instructions and memories
+
+[`instructions`](../../crates/agent/src/host.rs) builds one system prompt per conversation: the app's own, then the user's custom instructions and the [memories](../../crates/core/src/memory.rs), each in a delimited block. It is Codex's `baseInstructions` and the keyed engines' system prompt, so it does not change between the steps of a request and provider caches keep working. A session is replaced when the instructions, the memory setting or the file no longer match what it was told, so edited and deleted text is not sent again. A memory the conversation saved itself is already in it.
+
+Every [memory change](../../crates/agent/src/run/memory.rs) passes the executor as an effect that is always asked about. Nothing is sent and the tool is not offered while memory is off. The reply's end text carries what was remembered or forgotten.
 
 ### Corrections
 

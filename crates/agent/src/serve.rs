@@ -9,9 +9,9 @@ use crate::{
     supervisor::{State, Supervisor},
 };
 use highdive_core::{
-    action::{Effect, Open, Preview},
+    action::{Effect, MemoryChange, Open, Preview},
     engine::EngineError,
-    task::{Answer, EndKind, Ended, Job, Jobs, Phase, TaskEvent, clip},
+    task::{Answer, EndKind, Ended, Job, Jobs, MAX_LINE_TEXT, Phase, TaskEvent, clip},
 };
 use std::{
     io,
@@ -102,6 +102,8 @@ pub struct Link {
     active: Arc<Mutex<Option<Active>>>,
     /// Reset by the serial worker per job. Only its tools can mark adapter entry.
     text_attempted: Arc<AtomicBool>,
+    /// What this job remembered or forgot, for its reply to say.
+    remembered: Arc<Mutex<Vec<String>>>,
     /// The daemon's own, so a stop from the socket reaches the tools without this thread.
     pub(crate) supervisor: Supervisor,
     wait: Duration,
@@ -114,6 +116,7 @@ impl Link {
         Self {
             active: Arc::default(),
             text_attempted: Arc::default(),
+            remembered: Arc::default(),
             supervisor,
             wait: APPROVAL_WAIT,
             prompts: Arc::default(),
@@ -167,7 +170,14 @@ impl Link {
                 end.text
             );
         }
+        let remembered = std::mem::take(&mut *self.remembered.lock().unwrap()).join("\n");
         end.text = clip(&end.text);
+        if !remembered.is_empty() {
+            // Room for the notice first, so a long reply cannot cut it off.
+            let room = MAX_LINE_TEXT.saturating_sub(remembered.chars().count() + 1);
+            let text: String = end.text.chars().take(room).collect();
+            end.text = clip(&format!("{text}\n{remembered}"));
+        }
         end
     }
 
@@ -210,11 +220,13 @@ impl Link {
         let (approve, observe) = (self.clone(), self.clone());
         let progress = self.clone();
         let announce = self.clone();
+        let remembered = self.remembered.clone();
         let attempted = self.text_attempted.clone();
         Tools::new(desktop, move |preview| approve.approve(preview))
             .with_progress(move |phase| progress.event(TaskEvent::Progress { phase }))
             .with_text_dispatch(move || attempted.store(true, Ordering::Relaxed))
             .with_marker()
+            .with_memory_notice(move |line| remembered.lock().unwrap().push(line))
             .with_supervisor(self.supervisor.clone())
             .with_announcement(move |preview| {
                 let text = match &preview.action().effect {
@@ -322,6 +334,12 @@ pub(crate) fn prompt(preview: &Preview) -> String {
             }
             what
         }
+        Effect::Memory(MemoryChange::Save(text)) => format!("remember “{text}”"),
+        // The new text first: the end of a long question is what a screen cuts off.
+        Effect::Memory(MemoryChange::Replace { from, to }) => {
+            format!("remember “{to}” in place of “{from}”")
+        }
+        Effect::Memory(MemoryChange::Forget(text)) => format!("forget “{text}”"),
         _ => "an action".into(),
     };
     let context = preview.context();
@@ -506,6 +524,7 @@ async fn serve_with_startup_sharing<S, F>(
             continue;
         }
         link.text_attempted.store(false, Ordering::Relaxed);
+        link.remembered.lock().unwrap().clear();
         *link.active.lock().unwrap() = Some(Active {
             events: events.clone(),
             answers: Arc::new(AsyncMutex::new(answers)),
