@@ -152,7 +152,11 @@ fn roots(s: &Session, window: u64) -> Vec<u64> {
         && let Some(at) = tops.iter().position(|top| top.id == window)
     {
         let pid = tops[at].pid;
-        let over = tops[..at].iter().filter(|t| t.pid == pid && !t.minimized);
+        // The taskbar is Explorer's too and always on top, yet no pop-up of a folder's window.
+        let bar = |class: &str| matches!(class, "Shell_TrayWnd" | "Shell_SecondaryTrayWnd");
+        let over = tops[..at]
+            .iter()
+            .filter(|t| t.pid == pid && !t.minimized && !bar(&t.class));
         roots.extend(over.map(|t| t.id));
     }
     roots.push(window);
