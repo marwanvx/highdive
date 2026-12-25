@@ -293,7 +293,7 @@ impl Win32 {
             }
             if Instant::now() >= end {
                 return Err(io::Error::other(
-                    "Windows did not let Highdive bring that window to the front; click it, then ask again",
+                    "Windows did not let Highdive bring that window to the front; close the Start menu or another open menu (Escape), or click the window",
                 ));
             }
             tokio::time::sleep(Duration::from_millis(10)).await;

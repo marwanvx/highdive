@@ -2,8 +2,10 @@
 
 use std::time::Duration;
 
-/// Between two characters typed into a field that cannot be read back. Chosen from the measurement in
-/// `tests/windows_input.rs`.
+/// Between two characters typed into a field that cannot be read back. Measured with `tests/windows_input.rs` on
+/// Windows Server 2025: of 30 times 500 mixed characters none was lost at 2 ms in a test window, Notepad, Edge,
+/// Windows Terminal or the classic console, nor of 5 times 500 at 0 or 1 ms. It stays at 2 ms as room for the
+/// Windows 11 apps that are reported to drop characters and could not be measured.
 pub const PAUSE: Duration = Duration::from_millis(2);
 /// Characters sent at once into a field that can be read back; the next go when these have arrived.
 pub const GROUP: usize = 32;
