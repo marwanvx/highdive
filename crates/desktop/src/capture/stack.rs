@@ -231,18 +231,17 @@ pub fn shared(a: Rect, b: Rect) -> Option<Rect> {
     })
 }
 
-/// Puts `own`, a window's drawing of itself (BGRA, premultiplied, `at` in the screen's pixels), into `screen` wherever it
-/// is not opaque, so that nothing behind the window is left there. Opaque pixels keep what the screen shows.
-pub fn unveil(screen: &mut [u8], width: i32, height: i32, own: &[u8], at: Rect) {
-    let Some(area) = shared(
-        at,
-        Rect {
-            x: 0,
-            y: 0,
-            width,
-            height,
-        },
-    ) else {
+/// Puts `own`, a window's drawing of itself without anything behind it (BGRx, `at` in the screen's pixels), in place of
+/// what the screen shows of the window, except under `popups`. Windows does not tell where such a drawing is opaque,
+/// so all of it is taken.
+pub fn unveil(screen: &mut [u8], width: i32, height: i32, own: &[u8], at: Rect, popups: &[Rect]) {
+    let whole = Rect {
+        x: 0,
+        y: 0,
+        width,
+        height,
+    };
+    let Some(area) = shared(at, whole) else {
         return;
     };
     for y in area.y..area.y + area.height {
@@ -250,11 +249,12 @@ pub fn unveil(screen: &mut [u8], width: i32, height: i32, own: &[u8], at: Rect) 
         let to = ((y * width + area.x) * 4) as usize;
         let length = (area.width * 4) as usize;
         let row = screen[to..to + length].as_chunks_mut::<4>().0;
-        for (pixel, mine) in row
-            .iter_mut()
-            .zip(own[from..from + length].as_chunks::<4>().0)
-        {
-            if mine[3] != 255 {
+        let mine = own[from..from + length].as_chunks::<4>().0;
+        for (x, (pixel, mine)) in (area.x..).zip(row.iter_mut().zip(mine)) {
+            let under = |p: &Rect| {
+                (p.x..p.x + p.width).contains(&x) && (p.y..p.y + p.height).contains(&y)
+            };
+            if !popups.iter().any(under) {
                 *pixel = *mine;
             }
         }
@@ -273,6 +273,11 @@ pub fn monitor(window: Rect, monitors: &[Rect]) -> Option<usize> {
         // The first of equals, which is the primary.
         .max_by_key(|&(area, i)| (area, std::cmp::Reverse(i)))
         .map(|(_, i)| i)
+}
+
+/// Whether a window is a menu, dialog or other pop-up of the focused window's program: part of what is looked at.
+pub fn popup(layer: &Layer, apps: &[u32]) -> bool {
+    layer.owned || (!layer.switchable && apps.contains(&layer.pid))
 }
 
 /// The scene of `focused` on `monitor`, in screen pixels. `above` are the windows stacked over it, in any order,
@@ -311,8 +316,7 @@ pub fn scene(
             }
             &mut overlays
         } else {
-            let popup = layer.owned || (!layer.switchable && apps.contains(&layer.pid));
-            if layer.reach == Reach::Nowhere || (popup && !layer.hidden) {
+            if layer.reach == Reach::Nowhere || (popup(layer, apps) && !layer.hidden) {
                 continue;
             }
             &mut occluders
@@ -539,12 +543,74 @@ mod tests {
     }
 
     #[test]
-    fn only_what_shows_through_is_replaced() {
+    fn a_windows_own_drawing_replaces_it_but_for_its_popups() {
         // Two by two, one column of it off the left edge of a screen two wide.
         let mut screen = [9u8; 16];
         let own = [[1, 1, 1, 255], [2, 2, 2, 255], [3, 3, 3, 0], [4, 4, 4, 128]].concat();
         unveil(&mut screen, 2, 2, &own, rect(-1, 0, 2, 2));
         assert_eq!(screen, [9, 9, 9, 9, 9, 9, 9, 9, 4, 4, 4, 128, 9, 9, 9, 9]);
+    }
+
+    #[test]
+    fn what_cannot_be_shown_is_named() {
+        let monitor = rect(0, 0, 1000, 800);
+        let window = layer(rect(100, 100, 600, 500), 1);
+        let refused = |focused: Layer, above: &[Layer]| unseen(seen(focused, above, monitor));
+        let with = |change: fn(&mut Layer)| {
+            let mut l = window;
+            change(&mut l);
+            l
+        };
+        assert_eq!(refused(with(|l| l.hidden = true), &[]), Unseen::Hidden);
+        assert_eq!(refused(with(|l| l.ours = true), &[]), Unseen::Own);
+        assert_eq!(
+            refused(with(|l| l.opacity = Opacity::Translucent), &[]),
+            Unseen::SeeThrough
+        );
+        assert_eq!(refused(with(|l| l.rect.x = 5000), &[]), Unseen::OffScreen);
+        assert_eq!(
+            refused(window, &[layer(monitor, 2)]),
+            Unseen::Covered("app2.exe".into())
+        );
+        // Two that only together cover it; the one with the larger share is named.
+        let halves = [
+            layer(rect(0, 0, 500, 800), 2),
+            layer(rect(500, 0, 500, 800), 4),
+        ];
+        assert_eq!(refused(window, &halves), Unseen::Covered("app2.exe".into()));
+    }
+
+    #[test]
+    fn a_window_on_a_monitor_left_of_the_primary_is_cut_to_the_pixel() {
+        // Primary 4x3, and a taller monitor left of and above it, at another scale as far as pixels go.
+        let monitors = [rect(0, 0, 4, 3), rect(-6, -2, 6, 5)];
+        let window = rect(-5, -1, 6, 3);
+        assert_eq!(monitor(window, &monitors), Some(1));
+        assert_eq!(monitor(rect(-2, 0, 4, 2), &monitors), Some(0), "a tie");
+        assert_eq!(monitor(rect(50, 0, 4, 2), &monitors), None);
+        let cover = layer(rect(-2, 0, 1, 1), 2);
+        let scene = seen(layer(window, 1), &[cover], monitors[1]).unwrap();
+        // Each pixel holds its own column and row.
+        let frame = Frame {
+            width: 6,
+            height: 5,
+            pixels: (0..5u8)
+                .flat_map(|y| (0..6u8).flat_map(move |x| [x, y, 9, 0]))
+                .collect(),
+            timestamp: Duration::ZERO,
+        };
+        let cut = scene.filter_fitting(&frame).unwrap();
+        // The part on this monitor: columns 1 to 5, rows 1 to 3 of its picture.
+        assert_eq!((cut.width, cut.height), (5, 3));
+        assert_eq!(cut.bgr[..3], [1, 1, 9]);
+        assert_eq!(cut.bgr[cut.bgr.len() - 3..], [5, 3, 9]);
+        let at = |x: usize, y: usize| cut.bgr[(y * 5 + x) * 3..][..3].to_vec();
+        assert_eq!(at(3, 1), [0, 0, 0], "the covering window");
+        assert_eq!(at(2, 1), [3, 2, 9]);
+    }
+}        let own = [[1; 4], [2; 4], [3; 4], [4; 4]].concat();
+        unveil(&mut screen, 2, 2, &own, rect(-1, 0, 2, 2), &[rect(0, 0, 1, 1)]);
+        assert_eq!(screen, [9, 9, 9, 9, 9, 9, 9, 9, 4, 4, 4, 4, 9, 9, 9, 9]);
     }
 
     #[test]

@@ -72,9 +72,15 @@ impl Win32 {
         })
     }
 
-    /// Takes out of `frame`, a picture of `monitor`, whatever shows through a window that draws its own transparency.
-    /// Its own drawing, which Windows gives without anything behind it, stands in wherever it is not opaque.
-    fn unveil(&self, frame: &mut Frame, monitor: Rect, window: u64) -> io::Result<()> {
+    /// Takes out of `frame`, a picture of `monitor`, whatever shows through a window that draws its own transparency:
+    /// Windows gives its drawing without anything behind it. `popups` are on the virtual screen.
+    fn unveil(
+        &self,
+        frame: &mut Frame,
+        monitor: Rect,
+        window: u64,
+        popups: &[Rect],
+    ) -> io::Result<()> {
         let mut at = RECT::default();
         // SAFETY: the pointer is to a local.
         unsafe { GetWindowRect(hwnd(window), &mut at) }.map_err(|_| Unseen::NoWindow)?;
@@ -97,13 +103,16 @@ impl Win32 {
         })
         .map_err(|_| Unseen::SeeThrough)?;
         let mut pixels = frame.pixels.to_vec();
-        stack::unveil(
-            &mut pixels,
-            frame.width as i32,
-            frame.height as i32,
-            &drawing,
-            own,
-        );
+        let popups: Vec<Rect> = popups
+            .iter()
+            .map(|p| Rect {
+                x: p.x - monitor.x,
+                y: p.y - monitor.y,
+                ..*p
+            })
+            .collect();
+        let (width, height) = (frame.width as i32, frame.height as i32);
+        stack::unveil(&mut pixels, width, height, &drawing, own, &popups);
         frame.pixels = pixels.into();
         Ok(())
     }
@@ -436,6 +445,15 @@ impl Screen {
     /// The focused window and what of it may be shown, and the monitor to take. `ours` says which processes are
     /// Highdive's. Password fields and marks are for the caller to add.
     pub fn scene(&mut self, ours: impl Fn(u32) -> bool) -> io::Result<(Scene, Monitor)> {
+        self.stacked(ours)
+            .map(|(scene, monitor, _)| (scene, monitor))
+    }
+
+    /// [`scene`](Self::scene), and where the window's pop-ups are.
+    fn stacked(
+        &mut self,
+        ours: impl Fn(u32) -> bool,
+    ) -> io::Result<(Scene, Monitor, Vec<Rect>)> {
         if let Some(block) = self.desktop.blocked(None) {
             return Err(block.into());
         }
@@ -478,7 +496,13 @@ impl Screen {
                 super::list::program(drawn.map_or(pid, super::list::app_pid)).0
             },
         )?;
-        Ok((scene, monitor))
+        let popups = above
+            .iter()
+            .filter(|layer| !layer.ours && !layer.hidden && layer.reach != Reach::Nowhere)
+            .filter(|layer| stack::popup(layer, &apps))
+            .map(|layer| layer.rect)
+            .collect();
+        Ok((scene, monitor, popups))
     }
 
     /// A picture of the focused window for a model, with what may not be shown blacked out, and the scene it was
@@ -491,12 +515,12 @@ impl Screen {
         mut add: impl FnMut(&mut Scene, bool) -> io::Result<()>,
     ) -> io::Result<(ModelFrame, Scene)> {
         for attempt in 1.. {
-            let (mut before, monitor) = self.scene(&ours)?;
+            let (mut before, monitor, popups) = self.stacked(&ours)?;
             add(&mut before, false)?;
             let mut frame = self.grab(&monitor)?;
             if nature(before.window).1 == Opacity::PerPixel {
                 self.desktop
-                    .unveil(&mut frame, monitor.rect, before.window)?;
+                    .unveil(&mut frame, monitor.rect, before.window, &popups)?;
             }
             let (mut after, _) = self.scene(&ours)?;
             add(&mut after, true)?;
