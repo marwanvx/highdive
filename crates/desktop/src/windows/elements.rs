@@ -329,10 +329,9 @@ impl Values {
     /// replace a whole value, not insert at the caret.
     pub async fn operate(&mut self, element: &Element, event: &InputEvent) -> io::Result<()> {
         let (element, event) = (element.clone(), event.clone());
-        self.run(
-            budget::scaled(BUDGET) + Duration::from_millis(500),
-            move |s| act::operate(s, &element, &event),
-        )
+        self.run(Duration::from_secs(20), move |s| {
+            act::operate(s, &element, &event)
+        })
         .await
     }
 

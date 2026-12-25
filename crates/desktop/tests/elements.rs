@@ -428,11 +428,12 @@ async fn winforms_controls_are_set_and_a_dialog_does_not_block() {
 
     let open = find(&map, "button", "Open question");
     let start = Instant::now();
-    click(&mut values, open).await.unwrap();
+    let clicked = click(&mut values, open).await;
     println!(
-        "invoke that opens a dialog returned in {:?}",
+        "invoke that opens a dialog returned in {:?}: {clicked:?}",
         start.elapsed()
     );
+    clicked.unwrap();
     assert!(start.elapsed() < budget::scaled(Duration::from_secs(2)));
     let dialog = window_titled_front(&desktop, id);
     let message = values.dialog(dialog).await;
