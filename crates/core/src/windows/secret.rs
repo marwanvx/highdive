@@ -5,7 +5,7 @@ use ::windows::{
         Foundation::ERROR_NOT_FOUND,
         Security::Credentials::{
             CRED_MAX_CREDENTIAL_BLOB_SIZE, CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC,
-            CREDENTIALW, CredDeleteW, CredFree, CredReadW, CredWriteW,
+            CREDENTIALW, CredDeleteW, CredEnumerateW, CredFree, CredReadW, CredWriteW,
         },
     },
     core::{HRESULT, HSTRING, PWSTR},
@@ -106,6 +106,27 @@ pub fn forget(provider: &str) -> io::Result<()> {
         Err(e) if !missing(&e) => Err(failed(e)),
         _ => Ok(()),
     }
+}
+
+/// Delete every saved key, for an uninstall that removes the user's data too.
+pub fn forget_all() -> io::Result<()> {
+    let (mut count, mut found) = (0, ptr::null_mut());
+    let filter = HSTRING::from(target("*"));
+    // SAFETY: `filter` is NUL-terminated; the other two receive the allocation and its length.
+    match unsafe { CredEnumerateW(&filter, None, &mut count, &mut found) } {
+        Err(e) if missing(&e) => return Ok(()),
+        other => other.map_err(failed)?,
+    }
+    // SAFETY: `found` points to `count` credentials, valid until freed below.
+    let listed = unsafe { slice::from_raw_parts(found, count as usize) };
+    let done = listed.iter().try_for_each(|&credential| {
+        // SAFETY: each is a credential with a NUL-terminated name, from the same allocation.
+        let name = unsafe { (*credential).TargetName.to_string() }.map_err(io::Error::other)?;
+        name.strip_prefix(&target("")).map_or(Ok(()), forget)
+    });
+    // SAFETY: the pointer came from a successful CredEnumerateW and is freed only here.
+    unsafe { CredFree(found.cast_const().cast()) };
+    done
 }
 
 #[cfg(test)]

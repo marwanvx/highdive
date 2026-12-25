@@ -95,6 +95,7 @@ Nothing installs `highdive` on your `PATH`. From a checkout, use `./run <command
 | `doctor` | Read-only health check. Opens no permission dialog. |
 | `doctor --gnome-bridge` | Check the GNOME extension. |
 | `setup screen` | Ask GNOME Wayland for screen, pointer and keyboard access. |
+| `forget-keys` | Windows only: delete every saved key. The uninstaller uses it. |
 | `setup voice` | Benchmark the installed English Moonshine models and recommend one. |
 | `setup voice download <tiny\|medium\|tts> [language]` | Download a Moonshine model or a reply voice. |
 | `setup voice languages [--json]` | List voice languages and what is installed. |

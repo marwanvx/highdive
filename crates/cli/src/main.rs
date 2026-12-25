@@ -249,6 +249,17 @@ fn main() -> ExitCode {
         }
         return ExitCode::SUCCESS;
     }
+    // For the Windows uninstaller, when the user has it remove their data too.
+    #[cfg(windows)]
+    if args.as_slice() == ["forget-keys"] {
+        return match highdive_core::secret::forget_all() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(err) => {
+                eprintln!("highdive: forget-keys: {err}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     // For a desktop shortcut: the stop hotkey, or the start shortcut pressed again while the agent
     // acts (`highdive stop || <start listening>`). Exit 0: a task was stopped; 1: none was running.
     if args.as_slice() == ["stop"] {
@@ -460,13 +471,15 @@ fn main() -> ExitCode {
                 Ok(())
             }),
         _ => {
-            let linux = if cfg!(target_os = "linux") {
+            let own = if cfg!(target_os = "linux") {
                 "doctor --gnome-bridge | setup screen | debug elements [--list] | "
+            } else if cfg!(windows) {
+                "forget-keys | "
             } else {
                 ""
             };
             eprintln!(
-                "Usage: highdive --version | daemon | ask <request> | stop | settings | models | type | timing | doctor | memory [clear] | bench [replay] | bench --apps [options] | setup voice | setup voice languages [--json] | setup voice download <tiny|small|medium|tts> [language] | setup whisper download <size> | setup ocr download [language] | setup library | {linux}listen | debug voice-commands [wav] | debug transcribe <wav> | debug listen"
+                "Usage: highdive --version | daemon | ask <request> | stop | settings | models | type | timing | doctor | memory [clear] | bench [replay] | bench --apps [options] | setup voice | setup voice languages [--json] | setup voice download <tiny|small|medium|tts> [language] | setup whisper download <size> | setup ocr download [language] | setup library | {own}listen | debug voice-commands [wav] | debug transcribe <wav> | debug listen"
             );
             return ExitCode::from(2);
         }
