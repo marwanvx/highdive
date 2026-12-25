@@ -1,4 +1,4 @@
-//! Pictures of one monitor through Windows Graphics Capture. A still screen sends no second frame, so each picture
+//! Pictures of one monitor or window through Windows Graphics Capture. A still screen sends no second frame, so each picture
 //! is asked for with a session of its own, whose first frame is the screen as it is now.
 use super::Monitor;
 use crate::capture::{Frame, hdr};
@@ -13,7 +13,7 @@ use ::windows::{
     },
     Security::Authorization::AppCapabilityAccess::AppCapabilityAccessStatus,
     Win32::{
-        Foundation::HMODULE,
+        Foundation::{HMODULE, HWND},
         Graphics::{
             Direct3D::{D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP},
             Direct3D11::*,
@@ -124,13 +124,28 @@ impl Graphics {
         if (size.Width, size.Height) != (monitor.rect.width, monitor.rect.height) {
             return Err(io::Error::other("the screen changed while capturing"));
         }
+        self.take(&item, white)
+    }
+
+    /// One window's own drawing, with nothing behind or above it, without sending it anything.
+    pub(super) fn window(&self, window: HWND, white: Option<f32>) -> io::Result<Frame> {
+        let no = failed("Windows did not take the picture");
+        let interop = factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>().map_err(&no)?;
+        // SAFETY: a window handle; one that is gone only makes the call fail.
+        let item: GraphicsCaptureItem = unsafe { interop.CreateForWindow(window) }.map_err(&no)?;
+        self.take(&item, white)
+    }
+
+    fn take(&self, item: &GraphicsCaptureItem, white: Option<f32>) -> io::Result<Frame> {
+        let no = failed("Windows did not take the picture");
+        let size = item.Size().map_err(&no)?;
         let format = match white {
             Some(_) => DirectXPixelFormat::R16G16B16A16Float,
             None => DirectXPixelFormat::B8G8R8A8UIntNormalized,
         };
         let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(&self.shared, format, 1, size)
             .map_err(&no)?;
-        let session = pool.CreateCaptureSession(&item).map_err(&no)?;
+        let session = pool.CreateCaptureSession(item).map_err(&no)?;
         let frame = (|| {
             session.SetIsCursorCaptureEnabled(false).map_err(&no)?;
             // Refused or ignored where [`borderless`] says no, and then only a measurement comes here.
@@ -140,7 +155,7 @@ impl Graphics {
             loop {
                 // Fails while no frame has arrived.
                 if let Ok(frame) = pool.TryGetNextFrame() {
-                    return self.read(&frame, monitor, white);
+                    return self.read(&frame, (size.Width, size.Height), white);
                 }
                 if Instant::now() >= end {
                     return Err(io::Error::new(
@@ -159,7 +174,7 @@ impl Graphics {
     fn read(
         &self,
         frame: &Direct3D11CaptureFrame,
-        monitor: &Monitor,
+        (width, height): (i32, i32),
         white: Option<f32>,
     ) -> io::Result<Frame> {
         let no = failed("Windows did not hand over the picture");
@@ -171,7 +186,7 @@ impl Graphics {
         let mut desc = D3D11_TEXTURE2D_DESC::default();
         // SAFETY: the pointer is to a local.
         unsafe { texture.GetDesc(&mut desc) };
-        let (width, height) = (monitor.rect.width as u32, monitor.rect.height as u32);
+        let (width, height) = (width as u32, height as u32);
         if (desc.Width, desc.Height) != (width, height) {
             return Err(io::Error::other("the screen changed while capturing"));
         }

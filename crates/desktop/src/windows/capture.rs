@@ -41,69 +41,82 @@ impl Win32 {
             width,
             height,
         } = area;
-        if width <= 0 || height <= 0 {
-            return Err(io::ErrorKind::InvalidInput.into());
-        }
-        let len = (width as usize)
-            .checked_mul(height as usize)
-            .and_then(|n| n.checked_mul(4))
-            .ok_or(io::ErrorKind::InvalidInput)?;
-        let info = BITMAPINFO {
-            bmiHeader: BITMAPINFOHEADER {
-                biSize: size_of::<BITMAPINFOHEADER>() as u32,
-                biWidth: width,
-                // Negative: the top row first.
-                biHeight: -height,
-                biPlanes: 1,
-                biBitCount: 32,
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        let mut bits = std::ptr::null_mut();
-        let failed = |error: ::windows::core::Error| {
+        let pixels = bitmap(width, height, |memory, screen| {
+            // CAPTUREBLT: layered windows too, so the picture is what the user sees.
+            // SAFETY: both are live device contexts.
+            unsafe {
+                BitBlt(
+                    memory,
+                    0,
+                    0,
+                    width,
+                    height,
+                    Some(screen),
+                    x,
+                    y,
+                    SRCCOPY | CAPTUREBLT,
+                )
+            }
+        })
+        .map_err(|error| {
             io::Error::other(format!(
-                "Windows did not let Highdive take a picture of the screen: {}",
-                error.message()
+                "Windows did not let Highdive take a picture of the screen: {error}"
             ))
-        };
-        // SAFETY: every object made here is released once; the bits belong to the bitmap and are copied out while it
-        // lives, after GdiFlush has finished the drawing.
-        let pixels = unsafe {
-            let screen = GetDC(None);
-            let memory = CreateCompatibleDC(Some(screen));
-            let copied = CreateDIBSection(Some(memory), &info, DIB_RGB_COLORS, &mut bits, None, 0)
-                .and_then(|bitmap| {
-                    let before = SelectObject(memory, bitmap.into());
-                    // CAPTUREBLT: layered windows too, so the picture is what the user sees.
-                    let drawn = BitBlt(
-                        memory,
-                        0,
-                        0,
-                        width,
-                        height,
-                        Some(screen),
-                        x,
-                        y,
-                        SRCCOPY | CAPTUREBLT,
-                    );
-                    let _ = GdiFlush();
-                    let copied =
-                        drawn.map(|()| std::slice::from_raw_parts(bits.cast::<u8>(), len).into());
-                    SelectObject(memory, before);
-                    let _ = DeleteObject(bitmap.into());
-                    copied
-                });
-            let _ = DeleteDC(memory);
-            ReleaseDC(None, screen);
-            copied.map_err(failed)?
-        };
+        })?;
         Ok(Frame {
             width: width as u32,
             height: height as u32,
-            pixels,
+            pixels: pixels.into(),
             timestamp: now(),
         })
+    }
+}
+
+/// The pixels of a new bitmap, packed BGRA with the top row first, after `draw` has drawn on it. It starts all zero.
+fn bitmap(
+    width: i32,
+    height: i32,
+    draw: impl FnOnce(HDC, HDC) -> ::windows::core::Result<()>,
+) -> io::Result<Vec<u8>> {
+    if width <= 0 || height <= 0 {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let len = (width as usize)
+        .checked_mul(height as usize)
+        .and_then(|n| n.checked_mul(4))
+        .ok_or(io::ErrorKind::InvalidInput)?;
+    let info = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: width,
+            // Negative: the top row first.
+            biHeight: -height,
+            biPlanes: 1,
+            biBitCount: 32,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let mut bits = std::ptr::null_mut();
+    // SAFETY: every object made here is released once; the bits belong to the bitmap and are copied out while it
+    // lives, after GdiFlush has finished the drawing.
+    unsafe {
+        let screen = GetDC(None);
+        let memory = CreateCompatibleDC(Some(screen));
+        let copied = CreateDIBSection(Some(memory), &info, DIB_RGB_COLORS, &mut bits, None, 0)
+            .and_then(|bitmap| {
+                let before = SelectObject(memory, bitmap.into());
+                let drawn = draw(memory, screen);
+                let _ = GdiFlush();
+                let copied =
+                    drawn.map(|()| std::slice::from_raw_parts(bits.cast::<u8>(), len).to_vec());
+                SelectObject(memory, before);
+                let _ = DeleteObject(bitmap.into());
+                copied
+            });
+        let _ = DeleteDC(memory);
+        ReleaseDC(None, screen);
+        copied.map_err(|error| io::Error::other(error.message()))
     }
 }
 
@@ -235,8 +248,8 @@ fn nature(window: u64) -> (bool, Opacity, Reach) {
     let opacity = if !layered {
         Opacity::Solid
     } else if !read {
-        // Drawn with its own transparency per pixel, which nothing tells.
-        Opacity::Translucent
+        // Drawn with its own transparency per pixel, which only its own drawing tells.
+        Opacity::PerPixel
     } else if how.contains(LWA_ALPHA) && alpha == 0 {
         Opacity::Invisible
     } else if how.contains(LWA_COLORKEY) || (how.contains(LWA_ALPHA) && alpha < 255) {
@@ -287,8 +300,8 @@ fn layer(top: &Top, ours: &impl Fn(u32) -> bool, focused: u64) -> Layer {
 }
 
 impl Win32 {
-    /// Whether this window is in the way at a point of the screen, the one rule for pictures and input: a window
-    /// that lets the pointer through, or a hole of an overlay, is not there.
+    /// Whether this window is in the way at a point of the screen, as pictures judge it: a window that lets the
+    /// pointer through, or a hole of an overlay, is not there.
     pub fn over(&self, window: u64, x: i32, y: i32) -> bool {
         let Some(top) = super::list::describe(hwnd(window)) else {
             return false;
@@ -362,30 +375,85 @@ impl Screen {
         let _ = unsafe { DwmFlush() };
         match method {
             Method::Gdi => self.desktop.bitblt(monitor.rect),
-            Method::Graphics => self.graphics(monitor, hdr_white(monitor)),
+            Method::Graphics => {
+                let white = hdr_white(monitor);
+                self.graphics(|graphics| graphics.grab(monitor, white))
+            }
         }
     }
 
     /// Windows Graphics Capture through linear half floats, as on an HDR screen, with `white` in scRGB units
     /// shown as white. An ordinary screen's white is 1.
     pub fn grab_hdr(&mut self, monitor: &Monitor, white: f32) -> io::Result<Frame> {
-        self.graphics(monitor, Some(white))
+        self.graphics(|graphics| graphics.grab(monitor, Some(white)))
     }
 
-    fn graphics(&mut self, monitor: &Monitor, white: Option<f32>) -> io::Result<Frame> {
+    fn graphics(
+        &mut self,
+        take: impl FnOnce(&graphics::Graphics) -> io::Result<Frame>,
+    ) -> io::Result<Frame> {
         let graphics = match self.graphics.take() {
             Some(graphics) => graphics,
             None => graphics::Graphics::new()?,
         };
-        let frame = graphics.grab(monitor, white)?;
+        let frame = take(&graphics)?;
         // Dropped on failure: a lost device (driver update, remote session) is made anew next time.
         self.graphics = Some(graphics);
         Ok(frame)
     }
 
+    /// Takes out of `frame`, a picture of `monitor`, whatever shows through a window that draws its own transparency:
+    /// Windows Graphics Capture gives its drawing without anything behind it, and asks nothing of its program.
+    /// (`PrintWindow` does ask: it waits for a hung one and can leave such a window blank.) `popups` are on the
+    /// virtual screen.
+    fn unveil(
+        &mut self,
+        frame: &mut Frame,
+        monitor: &Monitor,
+        window: u64,
+        popups: &[Rect],
+    ) -> io::Result<()> {
+        let mut at = RECT::default();
+        // SAFETY: the pointer is to a local.
+        unsafe { GetWindowRect(hwnd(window), &mut at) }.map_err(|_| Unseen::NoWindow)?;
+        // Where Windows cannot do this without its border, the window stays unseen.
+        graphics::borderless().map_err(|_| Unseen::SeeThrough)?;
+        let drawing =
+            self.graphics(|graphics| graphics.window(hwnd(window), hdr_white(monitor)))?;
+        let monitor = monitor.rect;
+        let own = Rect {
+            x: at.left - monitor.x,
+            y: at.top - monitor.y,
+            width: at.right - at.left,
+            height: at.bottom - at.top,
+        };
+        if (drawing.width as i32, drawing.height as i32) != (own.width, own.height) {
+            return Err(Unseen::SeeThrough.into());
+        }
+        let popups: Vec<Rect> = popups
+            .iter()
+            .map(|p| Rect {
+                x: p.x - monitor.x,
+                y: p.y - monitor.y,
+                ..*p
+            })
+            .collect();
+        let mut pixels = frame.pixels.to_vec();
+        let (width, height) = (frame.width as i32, frame.height as i32);
+        stack::unveil(&mut pixels, width, height, &drawing.pixels, own, &popups);
+        frame.pixels = pixels.into();
+        Ok(())
+    }
+
     /// The focused window and what of it may be shown, and the monitor to take. `ours` says which processes are
     /// Highdive's. Password fields and marks are for the caller to add.
     pub fn scene(&mut self, ours: impl Fn(u32) -> bool) -> io::Result<(Scene, Monitor)> {
+        self.stacked(ours)
+            .map(|(scene, monitor, _)| (scene, monitor))
+    }
+
+    /// [`scene`](Self::scene), and where the window's pop-ups are.
+    fn stacked(&mut self, ours: impl Fn(u32) -> bool) -> io::Result<(Scene, Monitor, Vec<Rect>)> {
         if let Some(block) = self.desktop.blocked(None) {
             return Err(block.into());
         }
@@ -428,7 +496,13 @@ impl Screen {
                 super::list::program(drawn.map_or(pid, super::list::app_pid)).0
             },
         )?;
-        Ok((scene, monitor))
+        let popups = above
+            .iter()
+            .filter(|layer| !layer.ours && !layer.hidden && layer.reach != Reach::Nowhere)
+            .filter(|layer| stack::popup(layer, &apps))
+            .map(|layer| layer.rect)
+            .collect();
+        Ok((scene, monitor, popups))
     }
 
     /// A picture of the focused window for a model, with what may not be shown blacked out, and the scene it was
@@ -441,9 +515,12 @@ impl Screen {
         mut add: impl FnMut(&mut Scene, bool) -> io::Result<()>,
     ) -> io::Result<(ModelFrame, Scene)> {
         for attempt in 1.. {
-            let (mut before, monitor) = self.scene(&ours)?;
+            let (mut before, monitor, popups) = self.stacked(&ours)?;
             add(&mut before, false)?;
-            let frame = self.grab(&monitor)?;
+            let mut frame = self.grab(&monitor)?;
+            if nature(before.window).1 == Opacity::PerPixel {
+                self.unveil(&mut frame, &monitor, before.window, &popups)?;
+            }
             let (mut after, _) = self.scene(&ours)?;
             add(&mut after, true)?;
             for mask in &after.occluders {

@@ -435,6 +435,116 @@ fn near(frame: &Frame, want: [u8; 3]) -> usize {
         .count()
 }
 
+/// A WPF window with its own transparency, as launchers and chat programs have: 200 wide opaque magenta, 100 half
+/// transparent green, 100 nothing.
+const WPF: &str = "Add-Type -AssemblyName PresentationFramework
+$window = New-Object Windows.Window -Property @{ Title = 'HighdiveWpf'; WindowStyle = 'None'; AllowsTransparency = $true;
+  Background = 'Transparent'; Left = 100; Top = 100; Width = 400; Height = 300 }
+$canvas = New-Object Windows.Controls.Canvas
+foreach ($bar in @(@(0, 200, '#FFFF00FF'), @(200, 100, '#8000FF00'))) {
+  $shape = New-Object Windows.Shapes.Rectangle -Property @{ Width = $bar[1]; Height = 300; Fill = $bar[2] }
+  [Windows.Controls.Canvas]::SetLeft($shape, $bar[0])
+  [void]$canvas.Children.Add($shape)
+}
+$window.Content = $canvas
+# A menu over where the window shows nothing.
+$menu = New-Object Windows.Controls.ContextMenu -Property @{ PlacementTarget = $window; Placement = 'Relative';
+  HorizontalOffset = 310; VerticalOffset = 20; StaysOpen = $true }
+[void]$menu.Items.Add('Highdive')
+$window.Add_ContentRendered({ $menu.IsOpen = $true })
+[void]$window.ShowDialog()";
+
+#[tokio::test]
+#[ignore = "takes over the screen"]
+async fn a_window_with_its_own_transparency_shows_nothing_behind_it() {
+    let desktop = desktop();
+    let mut screen = Screen::new(desktop);
+    let _behind = TestWindow::open(&["--title", "Highdive behind", "--at", "20", "60"]);
+    let mut ends = Ends(vec![], vec![]);
+    ends.1.push(
+        Command::new("powershell.exe")
+            .args(["-NoProfile", "-STA", "-Command", WPF])
+            .spawn()
+            .unwrap(),
+    );
+    let wpf = wait_until("the WPF window", || {
+        desktop
+            .windows()
+            .unwrap()
+            .into_iter()
+            .find(|w| w.title == "HighdiveWpf")
+    });
+    desktop.focus(wpf.id).await.unwrap();
+    std::thread::sleep(Duration::from_secs(2));
+    let area = rect_of(&desktop, wpf.id);
+    let columns = [100, 250, 350].map(|x| (area.x + x, area.y + 150));
+    let monitor = primary(&desktop);
+    let shown = screen.grab(&monitor).unwrap();
+    println!("on screen {:?}", columns.map(|(x, y)| pixel(&shown, x, y)));
+    let start = Instant::now();
+    let model = look(&mut screen, 0).unwrap();
+    let seen = columns.map(|p| at(&model, area, p));
+    println!(
+        "WPF at {area:?}: a model sees {seen:?} after {:?}",
+        start.elapsed()
+    );
+    assert_eq!(seen[0], MAGENTA);
+    assert!(
+        seen[1][0] == 0 && seen[1][2] == 0 && seen[1][1].abs_diff(128) <= 2,
+        "something behind shows: {:?}",
+        seen[1]
+    );
+    assert_eq!(seen[2], BLACK);
+    look_until(&mut screen, 0, "its menu kept", |f| {
+        at(f, area, (area.x + 330, area.y + 32)) != BLACK
+    });
+    // Asking for its drawing leaves the window as it was.
+    let after = screen.grab(&monitor).unwrap();
+    assert_eq!(
+        columns.map(|(x, y)| pixel(&after, x, y)),
+        columns.map(|(x, y)| pixel(&shown, x, y))
+    );
+    drop(ends);
+
+    // The test window's kind: handed to Windows as one bitmap.
+    let mut own = TestWindow::open(&[
+        "--borderless",
+        "--at",
+        "100",
+        "100",
+        "--per-pixel",
+        "320",
+        "240",
+        // Without its controls, which such a window does not show either.
+        "--bare",
+    ]);
+    desktop.focus(own.id()).await.unwrap();
+    let area = rect_of(&desktop, own.id());
+    let points = [(area.x + 10, area.y + 10), (area.x + 500, area.y + 400)];
+    let on_screen = |screen: &mut Screen| {
+        std::thread::sleep(Duration::from_secs(1));
+        let shown = screen.grab(&monitor).unwrap();
+        points.map(|(x, y)| pixel(&shown, x, y))
+    };
+    let before = on_screen(&mut screen);
+    assert_eq!(before[0], MAGENTA);
+    look_until(&mut screen, 0, "the per-pixel window", |f| {
+        points.map(|p| at(f, area, p)) == [MAGENTA, BLACK]
+    });
+    assert_eq!(on_screen(&mut screen), before, "looking changed the window");
+    // Asking it for its drawing must not wait for it.
+    own.command("freeze");
+    let start = Instant::now();
+    let seen = look(&mut screen, 0);
+    println!(
+        "frozen per-pixel window: {:?}, {:?}",
+        start.elapsed(),
+        seen.map(|_| "picture").map_err(|e| e.to_string())
+    );
+    assert!(start.elapsed() < Duration::from_secs(2));
+    own.send("thaw");
+}
+
 /// Ends the programs a test started, also when it fails.
 struct Ends(Vec<&'static str>, Vec<Child>);
 

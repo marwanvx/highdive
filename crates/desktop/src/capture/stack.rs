@@ -9,6 +9,8 @@ pub enum Opacity {
     #[default]
     Solid,
     Translucent,
+    /// With its own transparency in each pixel, which a picture of the window alone tells. It may be opaque all over.
+    PerPixel,
     Invisible,
 }
 
@@ -229,6 +231,35 @@ pub fn shared(a: Rect, b: Rect) -> Option<Rect> {
     })
 }
 
+/// Puts `own`, a window's drawing of itself without anything behind it (BGRx, `at` in the screen's pixels), in place of
+/// what the screen shows of the window, except under `popups`. Windows does not tell where such a drawing is opaque,
+/// so all of it is taken.
+pub fn unveil(screen: &mut [u8], width: i32, height: i32, own: &[u8], at: Rect, popups: &[Rect]) {
+    let whole = Rect {
+        x: 0,
+        y: 0,
+        width,
+        height,
+    };
+    let Some(area) = shared(at, whole) else {
+        return;
+    };
+    for y in area.y..area.y + area.height {
+        let from = (((y - at.y) * at.width + area.x - at.x) * 4) as usize;
+        let to = ((y * width + area.x) * 4) as usize;
+        let length = (area.width * 4) as usize;
+        let row = screen[to..to + length].as_chunks_mut::<4>().0;
+        let mine = own[from..from + length].as_chunks::<4>().0;
+        for (x, (pixel, mine)) in (area.x..).zip(row.iter_mut().zip(mine)) {
+            let under =
+                |p: &Rect| (p.x..p.x + p.width).contains(&x) && (p.y..p.y + p.height).contains(&y);
+            if !popups.iter().any(under) {
+                *pixel = *mine;
+            }
+        }
+    }
+}
+
 /// The monitor that shows most of `window`.
 pub fn monitor(window: Rect, monitors: &[Rect]) -> Option<usize> {
     let area =
@@ -241,6 +272,11 @@ pub fn monitor(window: Rect, monitors: &[Rect]) -> Option<usize> {
         // The first of equals, which is the primary.
         .max_by_key(|&(area, i)| (area, std::cmp::Reverse(i)))
         .map(|(_, i)| i)
+}
+
+/// Whether a window is a menu, dialog or other pop-up of the focused window's program: part of what is looked at.
+pub fn popup(layer: &Layer, apps: &[u32]) -> bool {
+    layer.owned || (!layer.switchable && apps.contains(&layer.pid))
 }
 
 /// The scene of `focused` on `monitor`, in screen pixels. `above` are the windows stacked over it, in any order,
@@ -262,7 +298,7 @@ pub fn scene(
     if focused.hidden {
         return Err(Unseen::Hidden.into());
     }
-    if focused.opacity != Opacity::Solid {
+    if matches!(focused.opacity, Opacity::Translucent | Opacity::Invisible) {
         return Err(Unseen::SeeThrough.into());
     }
     let (mut overlays, mut occluders) = (vec![], vec![]);
@@ -279,8 +315,7 @@ pub fn scene(
             }
             &mut overlays
         } else {
-            let popup = layer.owned || (!layer.switchable && apps.contains(&layer.pid));
-            if layer.reach == Reach::Nowhere || (popup && !layer.hidden) {
+            if layer.reach == Reach::Nowhere || (popup(layer, apps) && !layer.hidden) {
                 continue;
             }
             &mut occluders
@@ -504,6 +539,22 @@ mod tests {
         // One that takes the pointer everywhere covers, and its edges stay exact.
         assert_eq!(unseen(over(|_, _| true)), Unseen::Covered("app.exe".into()));
         assert_eq!(parts(rect(3, 5, 50, 20), |_, _| true), [rect(3, 5, 50, 20)]);
+    }
+
+    #[test]
+    fn a_windows_own_drawing_replaces_it_but_for_its_popups() {
+        // Two by two, one column of it off the left edge of a screen two wide.
+        let mut screen = [9u8; 16];
+        let own = [[1; 4], [2; 4], [3; 4], [4; 4]].concat();
+        unveil(
+            &mut screen,
+            2,
+            2,
+            &own,
+            rect(-1, 0, 2, 2),
+            &[rect(0, 0, 1, 1)],
+        );
+        assert_eq!(screen, [9, 9, 9, 9, 9, 9, 9, 9, 4, 4, 4, 4, 9, 9, 9, 9]);
     }
 
     #[test]

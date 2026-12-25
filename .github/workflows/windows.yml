@@ -96,6 +96,12 @@ jobs:
           "screen: $([Windows.Forms.SystemInformation]::VirtualScreen)"
           # The runner starts at 1024x768. The tests print the monitor they then find.
           Set-DisplayResolution -Width 1920 -Height 1080 -Force | Out-Null
+          # Lets programs capture without the yellow border, as the privacy setting of a Windows 11 PC does.
+          $consent = 'Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\graphicsCaptureWithoutBorder'
+          foreach ($key in "HKLM:\$consent", "HKCU:\$consent", "HKCU:\$consent\NonPackaged") {
+            New-Item -Path $key -Force | Out-Null
+            Set-ItemProperty -Path $key -Name Value -Value Allow
+          }
 
       - name: Build the test window
         if: ${{ !cancelled() }}
