@@ -31,8 +31,11 @@ const ENABLE: u32 = WM_APP + 5;
 const PAINT: u32 = WM_APP + 6;
 const FADE: u32 = WM_APP + 7;
 const MENU: u32 = WM_APP + 8;
+const DEAF: u32 = WM_APP + 9;
 
 static PAINTED: AtomicBool = AtomicBool::new(false);
+/// Set by `deaf`: the window still takes messages, and hangs when accessibility asks about it.
+static DEAFENED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// The colours of the outermost pixels of the client area, as `0x00BBGGRR`: top red, bottom green, left blue,
 /// right yellow.
@@ -240,6 +243,15 @@ unsafe extern "system" fn procedure(
     // SAFETY: the calls take the window and message just received.
     unsafe {
         match message {
+            DEAF => {
+                DEAFENED.store(true, std::sync::atomic::Ordering::SeqCst);
+                emit(json!({"kind": "done", "command": "deaf", "ok": true}));
+                return LRESULT(0);
+            }
+            WM_GETOBJECT if DEAFENED.swap(false, std::sync::atomic::Ordering::SeqCst) => {
+                let _ = THAW.get().map(|thaw| thaw.lock().unwrap().recv());
+                emit(json!({"kind": "done", "command": "thaw", "ok": true}));
+            }
             WM_PAINT if name == "main" => {
                 paint(window);
                 return LRESULT(0);
@@ -648,6 +660,7 @@ fn commands(main: isize, thaw: mpsc::Sender<()>) {
         let Ok(line) = line else { break };
         let (message, wparam) = match line.trim() {
             "freeze" => (FREEZE, 0),
+            "deaf" => (DEAF, 0),
             "thaw" => {
                 let _ = thaw.send(());
                 continue;
