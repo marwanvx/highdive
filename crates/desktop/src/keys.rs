@@ -57,7 +57,8 @@ pub fn key_char(name: &str) -> Option<char> {
 /// the keys added to the keyboard later have an extended code.
 pub fn scan_code(code: u32) -> Option<(u16, bool)> {
     let extended = match code {
-        1..=83 | 86..=88 => return Some((code as u16, false)),
+        1..=68 | 70..=83 | 86..=88 => return Some((code as u16, false)),
+        69 => 0x45,  // Num Lock: without the prefix its code is Pause
         96 => 0x1c,  // keypad Enter
         97 => 0x1d,  // right Ctrl
         98 => 0x35,  // keypad /
@@ -79,6 +80,67 @@ pub fn scan_code(code: u32) -> Option<(u16, bool)> {
         _ => return None,
     };
     Some((extended, true))
+}
+
+/// The evdev key of a PC scan code, the other way round from [`scan_code`].
+pub fn evdev(scan: u16, extended: bool) -> Option<u32> {
+    (1..128).find(|&code| scan_code(code) == Some((scan, extended)))
+}
+
+/// A global shortcut as the settings write it, e.g. `Super+Alt+Space`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Shortcut {
+    pub ctrl: bool,
+    pub alt: bool,
+    pub shift: bool,
+    /// The Windows or Super key.
+    pub logo: bool,
+    pub key: ShortcutKey,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ShortcutKey {
+    #[default]
+    Space,
+    Enter,
+    Escape,
+    Tab,
+    Function(u8),
+    /// The key that types this character.
+    Char(char),
+}
+
+impl Shortcut {
+    /// None for a name no key has.
+    pub fn parse(text: &str) -> Option<Self> {
+        let mut parts: Vec<&str> = text.split('+').map(str::trim).collect();
+        let name = parts.pop()?.to_ascii_lowercase();
+        let mut shortcut = Self::default();
+        for part in parts {
+            match part.to_ascii_lowercase().as_str() {
+                "ctrl" | "control" => shortcut.ctrl = true,
+                "alt" => shortcut.alt = true,
+                "shift" => shortcut.shift = true,
+                "super" | "meta" | "win" | "logo" => shortcut.logo = true,
+                _ => return None,
+            }
+        }
+        let mut chars = name.chars();
+        shortcut.key = match name.as_str() {
+            "space" => ShortcutKey::Space,
+            "return" | "enter" => ShortcutKey::Enter,
+            "esc" | "escape" => ShortcutKey::Escape,
+            "tab" => ShortcutKey::Tab,
+            _ => match (chars.next()?, chars.as_str()) {
+                ('f', number) if !number.is_empty() => {
+                    ShortcutKey::Function(number.parse().ok().filter(|n| (1..=24).contains(n))?)
+                }
+                (c, "") => ShortcutKey::Char(c),
+                _ => ShortcutKey::Char(key_char(&name)?),
+            },
+        };
+        Some(shortcut)
+    }
 }
 
 /// One key stroke of typed text, where a system takes characters directly.
@@ -180,9 +242,29 @@ mod tests {
         assert_eq!(scan_code(88), Some((0x58, false)));
         assert_eq!(scan_code(105), Some((0x4b, true)), "Left, not keypad 4");
         assert_eq!(scan_code(97), Some((0x1d, true)), "right Ctrl");
+        assert_eq!(scan_code(69), Some((0x45, true)), "Num Lock, not Pause");
+        for code in (1..128).filter(|&code| scan_code(code).is_some()) {
+            let (scan, extended) = scan_code(code).unwrap();
+            assert_eq!(evdev(scan, extended), Some(code));
+        }
         assert_eq!(scan_code(0), None);
         assert_eq!(scan_code(84), None);
         assert_eq!(scan_code(200), None);
+    }
+
+    #[test]
+    fn shortcuts_are_read_as_the_settings_write_them() {
+        let talk = Shortcut::parse("Super+Alt+Space").unwrap();
+        assert!(talk.logo && talk.alt && !talk.ctrl && !talk.shift);
+        assert_eq!(talk.key, ShortcutKey::Space);
+        let key = |text| Shortcut::parse(text).map(|s| s.key);
+        assert_eq!(key("F9"), Some(ShortcutKey::Function(9)));
+        assert_eq!(key("Ctrl+f"), Some(ShortcutKey::Char('f')));
+        assert_eq!(key("Ctrl+slash"), Some(ShortcutKey::Char('/')));
+        assert_eq!(key("Ctrl+Alt+Return"), Some(ShortcutKey::Enter));
+        assert_eq!(key("F25"), None);
+        assert_eq!(key("Hyper+a"), None);
+        assert_eq!(key("Ctrl+"), None);
     }
 
     #[test]

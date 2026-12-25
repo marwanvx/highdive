@@ -192,6 +192,11 @@ impl Win32 {
         }))
     }
 
+    /// Where a window on screen is drawn.
+    pub(super) fn rect(&self, id: u64) -> Option<Rect> {
+        describe(hwnd(id)).map(|top| top.rect)
+    }
+
     /// Every window on screen, the front one first.
     pub fn tops(&self) -> io::Result<Vec<Top>> {
         let mut found: Vec<HWND> = Vec::new();
@@ -214,8 +219,8 @@ impl Win32 {
             .collect())
     }
 
-    /// What the approval policy needs to know about a window. The dialog's message and the Run shortcut's keys are
-    /// for the accessibility and input parts to add.
+    /// What the approval policy needs to know about a window. The dialog's message is for the accessibility part
+    /// to add.
     pub fn identity(&self, id: u64) -> Option<action::Window> {
         let top = describe(hwnd(id))?;
         let (app, package) = program(app_pid(&top));
@@ -225,6 +230,10 @@ impl Win32 {
             package,
             class: top.class,
             title: top.title,
+            run_keys: ['r', 'x']
+                .into_iter()
+                .filter_map(|c| self.key_code(c, id).ok())
+                .collect(),
             ..Default::default()
         })
     }

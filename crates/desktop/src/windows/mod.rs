@@ -2,6 +2,7 @@
 //! per-monitor-v2 DPI aware; [`Win32::connect`] sees to that, so every call hangs off the value it returns.
 mod capture;
 mod input;
+mod layout;
 mod list;
 mod monitors;
 mod rights;
