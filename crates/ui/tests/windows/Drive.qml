@@ -29,7 +29,6 @@ QtObject {
             } else if (state === "error") {
                 daemon.status("Could not find the Save button.", "failed")
             } else if (state === "listening") {
-                drive.bar.voice = true
                 daemon.push(true)
                 daemon.level(60)
                 daemon.partial("Öffne die Datei von gestern…")

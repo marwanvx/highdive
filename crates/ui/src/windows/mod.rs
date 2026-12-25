@@ -78,6 +78,7 @@ pub fn keep_errors() {
             mode: *const u16,
             stream: *mut core::ffi::c_void,
         ) -> *mut core::ffi::c_void;
+        fn setvbuf(stream: *mut core::ffi::c_void, buffer: *mut u8, mode: i32, size: usize) -> i32;
     }
     // SAFETY: the handle is only asked for its kind.
     let kept = unsafe { GetStdHandle(STD_ERROR_HANDLE) }
@@ -95,7 +96,10 @@ pub fn keep_errors() {
     let name = wide(&path.to_string_lossy());
     // SAFETY: both strings end in NUL and stream 2 is the C runtime's standard error, which Qt writes to.
     unsafe {
-        _wfreopen(name.as_ptr(), w!("a").as_ptr(), __acrt_iob_func(2));
+        let stream = __acrt_iob_func(2);
+        _wfreopen(name.as_ptr(), w!("a").as_ptr(), stream);
+        // _IONBF: a buffer would be lost when the process exits early.
+        setvbuf(stream, core::ptr::null_mut(), 4, 0);
         // Rust's eprintln asks Windows for the handle each time.
         let _ = SetStdHandle(STD_ERROR_HANDLE, HANDLE(file.into_raw_handle()));
     }
@@ -172,6 +176,7 @@ unsafe extern "system" fn shown(
 ) {
     // SAFETY: the window is one the event named; a stale one makes the calls fail.
     if object == OBJID_WINDOW.0 && child == 0 && unsafe { GetAncestor(window, GA_ROOT) } == window {
+        never_activate(window);
         hide_from_capture(window);
         dark_title(window);
     }
@@ -187,6 +192,17 @@ unsafe extern "system" fn focused(
     _: u32,
 ) {
     LAST.store(window.0 as isize, Ordering::Relaxed);
+}
+
+/// Qt's tool windows still take focus when clicked. All of ours but the text box must not.
+fn never_activate(window: HWND) {
+    // SAFETY: our own window.
+    unsafe {
+        let style = GetWindowLongPtrW(window, GWL_EXSTYLE);
+        if style & WS_EX_TOOLWINDOW.0 as isize != 0 && title(window) != "Highdive input" {
+            SetWindowLongPtrW(window, GWL_EXSTYLE, style | WS_EX_NOACTIVATE.0 as isize);
+        }
+    }
 }
 
 /// The model must never see the bar. Where Windows refuses (before version 2004), it is said, and the
@@ -237,14 +253,27 @@ fn dark_title(window: HWND) {
     );
     let dark = BOOL::from(light == Some(0));
     // SAFETY: a BOOL of the size given. Older Windows refuses, and keeps its own title bar.
-    let _ = unsafe {
-        DwmSetWindowAttribute(
+    unsafe {
+        if DwmSetWindowAttribute(
             window,
             DWMWA_USE_IMMERSIVE_DARK_MODE,
             (&raw const dark).cast(),
             size_of::<BOOL>() as u32,
         )
-    };
+        .is_ok()
+        {
+            // The title bar of a window already shown is only redrawn when its frame changes.
+            let _ = SetWindowPos(
+                window,
+                None,
+                0,
+                0,
+                0,
+                0,
+                SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+        }
+    }
 }
 
 /// Text size, high contrast and animations as Windows has them now.
@@ -269,11 +298,16 @@ pub fn appearance() -> Appearance {
             SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
         );
     }
+    let text_percent = dword(
+        w!("Software\\Microsoft\\Accessibility"),
+        w!("TextScaleFactor"),
+    );
+    eprintln!(
+        "DEBUG text {text_percent:?} contrast {:?}",
+        contrast.dwFlags
+    );
     highdive_core::appearance::windows(
-        dword(
-            w!("Software\\Microsoft\\Accessibility"),
-            w!("TextScaleFactor"),
-        ),
+        text_percent,
         contrast.dwFlags.contains(HCF_HIGHCONTRASTON),
         animations.as_bool(),
     )
@@ -357,13 +391,17 @@ fn each_window(mut with: impl FnMut(HWND)) {
     list.into_iter().for_each(&mut with);
 }
 
-fn titled(title: &str) -> Option<HWND> {
+fn title(window: HWND) -> String {
+    let mut text = [0u16; 64];
+    // SAFETY: the buffer's length goes with it.
+    let length = unsafe { GetWindowTextW(window, &mut text) };
+    String::from_utf16_lossy(&text[..length.max(0) as usize])
+}
+
+fn titled(wanted: &str) -> Option<HWND> {
     let mut found = None;
     each_window(|window| {
-        let mut text = [0u16; 64];
-        // SAFETY: the buffer's length goes with it.
-        let length = unsafe { GetWindowTextW(window, &mut text) };
-        if String::from_utf16_lossy(&text[..length.max(0) as usize]) == title {
+        if title(window) == wanted {
             found = Some(window);
         }
     });
@@ -391,6 +429,7 @@ pub fn settle(title: &str, x: i32, y: i32, width: i32, height: i32) {
 /// process heard: Windows then lets us only while we share the input of the window in front.
 pub fn take_keyboard(title: &str) {
     let Some(window) = titled(title) else {
+        eprintln!("highdive-ui: there is no window '{title}' to type in");
         return;
     };
     // SAFETY: plain window calls; the input queues are detached again at once.

@@ -3,7 +3,7 @@ fn main() {
     #[cfg(windows)]
     resources();
     use cxx_qt_build::{CxxQtBuilder, QmlModule};
-    CxxQtBuilder::new_qml_module(QmlModule::new("Highdive").qml_files([
+    let builder = CxxQtBuilder::new_qml_module(QmlModule::new("Highdive").qml_files([
         "Bar.qml",
         "Pill.qml",
         "Line.qml",
@@ -43,8 +43,16 @@ fn main() {
         "shaders/pen.frag.qsb",
     ])
     .qt_module("Quick")
-    .files(["src/status.rs", "src/settings.rs"])
-    .build();
+    .files(["src/status.rs", "src/settings.rs"]);
+    // The generated QML code holds the interface's words in UTF-8; MSVC would read its own code page.
+    #[cfg(windows)]
+    // SAFETY: the flag changes only how source text is read.
+    let builder = unsafe {
+        builder.cc_builder(|cc| {
+            cc.flag("/utf-8");
+        })
+    };
+    builder.build();
 }
 
 /// The icon and the version Explorer shows for highdive-ui.exe, compiled with the Windows SDK's rc.

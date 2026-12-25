@@ -128,7 +128,10 @@ function Start-Bar([string]$state, [hashtable]$set = @{}, [string]$binary = $Exe
     foreach ($k in $set.Keys) { $old[$k] = [Environment]::GetEnvironmentVariable($k); [Environment]::SetEnvironmentVariable($k, $set[$k]) }
     $script:runs++
     $process = Start-Process $binary -ArgumentList $state -PassThru -RedirectStandardError (Join-Path $work "$script:runs-$state.log")
-    foreach ($k in $set.Keys) { [Environment]::SetEnvironmentVariable($k, $old[$k]) }
+    # Remove what was not there: an empty variable still counts as set.
+    foreach ($k in $set.Keys) {
+        if ($null -eq $old[$k]) { Remove-Item "env:$k" } else { Set-Item "env:$k" $old[$k] }
+    }
     return $process
 }
 function Stop-Bar($process) {
@@ -181,7 +184,7 @@ try {
         foreach ($state in $states) {
             $bar = Start-Bar $state ($see + $look.set)
             [void](WaitWindow $bar "Highdive")
-            Start-Sleep -Milliseconds 3500
+            Start-Sleep -Milliseconds 4500
             Shot "$($look.name)-$state" $(if ($state -eq "drawing") { 0 } else { 420 })
             Stop-Bar $bar
         }

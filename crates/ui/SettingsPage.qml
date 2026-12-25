@@ -257,6 +257,11 @@ Window {
     function openSettings(section) {
         // Asked for again while it is open, it stays where the user is.
         if (!visible || section) { view = section || ""; start.forceActiveFocus(); scroller.contentY = 0 }
+        // Windows leaves a new window in a corner; X11's window managers place it.
+        if (!visible && Qt.platform.os === "windows") {
+            x = Screen.virtualX + Math.round((Screen.width - width) / 2)
+            y = Screen.virtualY + Math.round((Screen.height - height) / 2)
+        }
         problem = ""
         keyProblem = ""
         keyCheckedFor = ""

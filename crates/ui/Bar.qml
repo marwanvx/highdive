@@ -290,7 +290,8 @@ Window {
             if (visible) {
                 startedPrompt = bar.approvalId
                 sent = false
-                if (bar.windows) daemon.takeKeyboard(title)
+                // Later: Qt says visible before Windows shows the window.
+                if (bar.windows) Qt.callLater(daemon.takeKeyboard, title)
                 daemon.composing(true)
             } else if (!sent) {
                 // Sent text ends the hold in the daemon instead, once it has arrived.
