@@ -196,8 +196,9 @@ fn listening_uses_the_voice_settings_and_tells_the_bar_why_it_cannot() {
             highdive_core::VoiceEvent::SpeechError { message } => Some(message),
             _ => None,
         });
+    // None at all, or one that Windows' privacy settings refuse: the runner's settings decide.
     assert!(
-        said.as_deref().is_some_and(|m| m.contains("No microphone")),
+        said.as_deref().is_some_and(|m| m.contains("microphone")),
         "{said:?}: {text}"
     );
 }
