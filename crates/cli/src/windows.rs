@@ -13,8 +13,12 @@ use windows::{
     core::{HSTRING, w},
 };
 
-/// What `highdive` is started with to run with no console of its own.
+/// What `highdive` is started with to run with no console of its own. It only watches the Highdive
+/// it runs, so that a crash is not a silent disappearance.
 pub const BACKGROUND: &str = "--background";
+pub const RUN: &str = "--run-watched";
+/// How the watched process ends when it has already said what went wrong.
+pub const TOLD: u8 = 3;
 
 /// Whether this process has a console only it uses.
 pub fn alone_in_its_console() -> bool {
@@ -32,6 +36,22 @@ pub fn start_in_background() -> io::Result<()> {
         .stderr(Stdio::null())
         .spawn()
         .map(drop)
+}
+
+/// `false`: it could not be started, so nothing has run.
+pub fn watch() -> io::Result<bool> {
+    let status = Command::new(std::env::current_exe()?)
+        .arg(RUN)
+        .creation_flags(CREATE_NO_WINDOW.0)
+        .status()?;
+    let quiet = status.success() || status.code() == Some(TOLD.into());
+    if !quiet {
+        alert(&format!(
+            "Highdive stopped unexpectedly and has closed. Open it again.\n\nIf this keeps happening, \
+             run `highdive doctor` in a terminal and report this with it: {status}"
+        ));
+    }
+    Ok(quiet)
 }
 
 /// With no console there is nowhere else to say why Highdive did not start.
