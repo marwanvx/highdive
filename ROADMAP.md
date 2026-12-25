@@ -104,11 +104,11 @@ Applies to every change:
 - User settings, provider configuration, custom instructions and memory kept clearly separate.
 - No hardcoded personal preferences or assumptions about one owner.
 
-Found while reviewing the documentation:
+Also done, found while reviewing the documentation:
 
-- [ ] Approval questions say in plain words what will happen, not internal names such as `Click(Left)`; a choice in a list names the choice.
-- [ ] Built-in spoken commands are only stop, cancel, pause, yes and no. Scroll, volume, mute and play/pause go to the model like any other request; their code and phrases are removed in every language.
-- [ ] The recorded voice clips used by the speech tests and by `highdive setup voice` are replaced with computer-made ones.
+- [x] Approval questions say in plain words what will happen, not internal names such as `Click(Left)`; a choice in a list names the choice.
+- [x] Built-in spoken commands are only stop, cancel, pause, yes and no. Scroll, volume, mute and play/pause go to the model like any other request; their code and phrases are removed in every language.
+- [x] The recorded voice clips used by the speech tests and by `highdive setup voice` are replaced with computer-made ones.
 
 ## Public release
 

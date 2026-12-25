@@ -850,8 +850,8 @@ fn the_settings_page_saves_choices_by_keyboard_and_keeps_comments() {
     // A shortcut is pressed, not spelled: Escape keeps the old one and does not leave the page.
     type_keys(&c, &[TAB, RETURN, ESCAPE, RETURN, F9]);
     has(&ui, "the shortcut", "type_hotkey = \"F9\"");
-    // Then "Ask before risky actions".
-    type_keys(&c, &[ESCAPE, TAB]);
+    // Then Custom instructions, Memory and "Ask before risky actions".
+    type_keys(&c, &[ESCAPE, TAB, TAB, TAB]);
     type_keys(&c, &text_keys(" "));
     has(&ui, "full access", r#"approvals = "never""#);
     let saved = ui.config_text();
