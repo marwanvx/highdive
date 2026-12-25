@@ -667,6 +667,8 @@ impl Host {
         let mut pairs = Vec::with_capacity(from.len());
         let mut items = Vec::with_capacity(from.len());
         let (mut sources, mut targets) = (HashSet::new(), HashSet::new());
+        // Files that only change the spelling of their own name.
+        let mut renamed = HashSet::new();
         for (i, from) in from.iter().enumerate() {
             let source = if moving { entry(from)? } else { follow(from)? };
             let meta = source.symlink_metadata().map_err(io_error(&source))?;
@@ -703,6 +705,9 @@ impl Host {
             item.program = code_name(&target) || code_file(&source);
             item.protected |= moving && self.holds_protected(&source);
             items.push(item);
+            if itself {
+                renamed.insert(files::key(&target));
+            }
             sources.insert(files::key(&source));
             if !targets.insert(files::key(&target)) {
                 return Err(fail(format!("two files would become {}", target.display())));
@@ -710,7 +715,10 @@ impl Host {
             pairs.push((source, target, replaces, meta));
         }
         // A chain (a to b, b to c) would lose a file half way.
-        if let Some(both) = targets.intersection(&sources).next() {
+        if let Some(both) = targets
+            .intersection(&sources)
+            .find(|t| !renamed.contains(*t))
+        {
             return Err(fail(format!(
                 "{} is both a source and a destination; do it in separate calls",
                 both.display()

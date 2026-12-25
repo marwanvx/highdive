@@ -695,7 +695,7 @@ fn local_launch_never_opens_a_site_and_explicit_urls_still_work() {
     };
     assert_eq!(name, "Calculator");
     assert!(
-        entry.ends_with("applications/org.gnome.Calculator.desktop"),
+        std::path::Path::new(entry).ends_with("applications/org.gnome.Calculator.desktop"),
         "{entry}"
     );
     let r = run(&mut t, "open_url", r#"{"url":"https://youtube.com"}"#);
@@ -732,8 +732,12 @@ fn open_url_file_and_folder_launch_only_what_they_resolve_to() {
     assert!(run(&mut t, "open_folder", &format!(r#"{{"path":{folder:?}}}"#)).ok);
     let got = opened(&s);
     assert_eq!(got[0], Open::Url("https://example.com/a".into()));
-    assert!(matches!(&got[1], Open::File(p) if p.ends_with("fixtures/sample.txt")));
-    assert!(matches!(&got[2], Open::Folder(p) if p.ends_with("tests/fixtures")));
+    assert!(
+        matches!(&got[1], Open::File(p) if std::path::Path::new(p).ends_with("fixtures/sample.txt"))
+    );
+    assert!(
+        matches!(&got[2], Open::Folder(p) if std::path::Path::new(p).ends_with("tests/fixtures"))
+    );
     for (tool, args) in [
         ("open_url", r#"{"url":"--help"}"#),
         ("open_file", r#"{"path":"relative.txt"}"#),

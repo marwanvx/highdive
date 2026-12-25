@@ -54,6 +54,12 @@ fn start(home: &TempDir) -> Daemon {
     );
     let mut lines = BufReader::new(daemon.0.stderr.take().unwrap()).lines();
     assert!(lines.any(|line| line.unwrap().trim() == "highdive ready"));
+    // Shown when a test fails, and read so that the daemon never blocks on a full pipe.
+    std::thread::spawn(move || {
+        lines
+            .map_while(Result::ok)
+            .for_each(|line| eprintln!("daemon: {line}"))
+    });
     daemon
 }
 
@@ -127,11 +133,12 @@ fn arguments_and_output_are_unicode_in_an_old_console() {
     const CREATE_NEW_CONSOLE: u32 = 0x10;
     let home = home();
     let shown = home.path().join("screen.txt");
+    // Written to CON, the console itself: otherwise this test's own pipes are inherited.
     let script = format!(
-        "chcp 437 > $null; & '{}' setup ocr download 'خلدون'; \
-         $ui = $Host.UI.RawUI; \
-         $area = New-Object Management.Automation.Host.Rectangle 0, 0, ($ui.BufferSize.Width - 1), $ui.CursorPosition.Y; \
-         $text = -join ($ui.GetBufferContents($area) | ForEach-Object Character); \
+        "chcp 437 > $null; cmd /d /c '{} setup ocr download خلدون >CON 2>CON'; \\
+         $ui = $Host.UI.RawUI; \\
+         $area = New-Object Management.Automation.Host.Rectangle 0, 0, ($ui.BufferSize.Width - 1), $ui.CursorPosition.Y; \\
+         $text = -join ($ui.GetBufferContents($area) | ForEach-Object Character); \\
          [IO.File]::WriteAllText('{}', $text)",
         env!("CARGO_BIN_EXE_highdive"),
         shown.display()
