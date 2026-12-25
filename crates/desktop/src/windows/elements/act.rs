@@ -229,27 +229,34 @@ pub(super) fn operate(s: &mut Session, element: &Element, event: &InputEvent) ->
     if !matches!(event, InputEvent::Click(Button::Left)) {
         return Err(unsupported());
     }
+    let text = takes_text(s, &c, element.role);
+    let press = if text { None } else { press(&c) };
+    if !text && press.is_none() {
+        return Err(unsupported());
+    }
+    let unfolded = match &press {
+        // SAFETY: a live property of the pattern.
+        Some(Press::Unfold(p)) => {
+            unsafe { p.CurrentExpandCollapseState() }.map_err(failed)?
+                == ExpandCollapseState_Expanded
+        }
+        _ => false,
+    };
+    // SAFETY: a setting of the session's own connection.
+    unsafe { s.uia.SetTransactionTimeout(PRESS) }.map_err(failed)?;
     // SAFETY: calls on patterns and the element just read.
     let done = unsafe {
-        if takes_text(s, &c, element.role) {
-            c.now.SetFocus()
-        } else {
-            match press(&c).ok_or_else(unsupported)? {
-                Press::Invoke(p) => p.Invoke(),
-                Press::Toggle(p) => p.Toggle(),
-                Press::Select(p) => p.Select(),
-                Press::Unfold(p) => {
-                    if p.CurrentExpandCollapseState().map_err(failed)?
-                        == ExpandCollapseState_Expanded
-                    {
-                        p.Collapse()
-                    } else {
-                        p.Expand()
-                    }
-                }
-            }
+        match press {
+            None => c.now.SetFocus(),
+            Some(Press::Invoke(p)) => p.Invoke(),
+            Some(Press::Toggle(p)) => p.Toggle(),
+            Some(Press::Select(p)) => p.Select(),
+            Some(Press::Unfold(p)) if unfolded => p.Collapse(),
+            Some(Press::Unfold(p)) => p.Expand(),
         }
     };
+    // SAFETY: as above.
+    let _ = unsafe { s.uia.SetTransactionTimeout(TRANSACTION) };
     match done {
         Ok(()) => Ok(()),
         // Done a second time it might do it twice.

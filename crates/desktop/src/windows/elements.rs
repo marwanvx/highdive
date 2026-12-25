@@ -8,7 +8,7 @@ use crate::{
 };
 use ::windows::{
     Win32::{
-        Foundation::{ERROR_TIMEOUT, GetLastError, HWND, LPARAM, WPARAM},
+        Foundation::{E_INVALIDARG, ERROR_TIMEOUT, GetLastError, HWND, LPARAM, WPARAM},
         System::Com::{
             CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
             CoUninitialize,
@@ -50,6 +50,8 @@ const CONNECT: u32 = 1000;
 const TRANSACTION: u32 = 1500;
 /// How long the window has to answer a message before it counts as not responding.
 const PROBE: u32 = 500;
+/// How long a click is waited for: one that opens a dialog may not return until the dialog is closed.
+const PRESS: u32 = 500;
 /// Threads still waiting inside an app that never answered. Past this no more are made until one returns.
 const MAX_STUCK: usize = 4;
 
@@ -59,6 +61,10 @@ static STUCK: AtomicUsize = AtomicUsize::new(0);
 fn failed(error: Error) -> io::Error {
     if error.code().0 as u32 == UIA_E_TIMEOUT {
         return silent();
+    }
+    if error.code() == E_INVALIDARG {
+        let why = "the control does not accept that value";
+        return io::Error::new(io::ErrorKind::InvalidInput, why);
     }
     io::Error::other(format!(
         "Windows accessibility failed: {} (0x{:08X})",
@@ -312,6 +318,7 @@ impl Values {
     pub async fn dialog(&mut self, window: u64) -> String {
         self.run(budget::scaled(BUDGET), move |s| map::dialog(s, window))
             .await
+            .inspect_err(|why| eprintln!("DIAG dialog: {why}"))
             .unwrap_or_default()
     }
 
@@ -329,10 +336,10 @@ impl Values {
     /// replace a whole value, not insert at the caret.
     pub async fn operate(&mut self, element: &Element, event: &InputEvent) -> io::Result<()> {
         let (element, event) = (element.clone(), event.clone());
-        self.run(Duration::from_secs(20), move |s| {
-            act::operate(s, &element, &event)
-        })
-        .await
+        // Longer than a call may take, so that a program busy with what the click opened is not given up on.
+        let limit = budget::scaled(BUDGET) + Duration::from_millis(u64::from(TRANSACTION));
+        self.run(limit, move |s| act::operate(s, &element, &event))
+            .await
     }
 
     /// Perform an authorized [`ElementOp`] on the element, and say what reading it back shows.

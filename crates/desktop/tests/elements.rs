@@ -424,7 +424,10 @@ async fn winforms_controls_are_set_and_a_dialog_does_not_block() {
     );
     let too_far = values.set(volume, &ElementOp::Number(700.)).await;
     println!("slider to 700: {too_far:?}");
-    assert!(!matches!(too_far, Outcome::Confirmed(_)));
+    assert!(
+        matches!(&too_far, Outcome::NotSent(why) if why.kind() == ErrorKind::InvalidInput),
+        "{too_far:?}"
+    );
 
     let open = find(&map, "button", "Open question");
     let start = Instant::now();
@@ -436,6 +439,12 @@ async fn winforms_controls_are_set_and_a_dialog_does_not_block() {
     clicked.unwrap();
     assert!(start.elapsed() < budget::scaled(Duration::from_secs(2)));
     let dialog = window_titled_front(&desktop, id);
+    let listed = desktop
+        .windows()
+        .unwrap()
+        .into_iter()
+        .find(|w| w.id == dialog);
+    println!("DIAG front {listed:?}");
     let message = values.dialog(dialog).await;
     println!("dialog: {message:?}");
     assert!(message.contains("rapport été 文件"), "{message:?}");
