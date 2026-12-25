@@ -551,3 +551,5 @@ class Stub {
     Get-ChildItem $work -Filter *.log | ForEach-Object { if ($_.Length) { Write-Host "--- $($_.Name)"; Get-Content $_.FullName -TotalCount 15 -Encoding utf8 | Out-Host } }
 }
 if ($script:failed) { Write-Host "$($script:failed.Count) failed:"; $script:failed | ForEach-Object { Write-Host "  $_" }; exit 1 }
+# Said outright: the step would otherwise end with the last program's exit code.
+exit 0
