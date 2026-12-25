@@ -1,6 +1,6 @@
 # Desktops and languages
 
-Highdive is an early Linux project. Run `./run` from a checkout: there is no release, package or installer.
+Highdive is an early project that runs on Linux so far. Run `./run` from a checkout: there is no release, package or installer.
 
 ## Desktops
 

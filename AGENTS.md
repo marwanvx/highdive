@@ -1,6 +1,6 @@
 # Working on Highdive
 
-Highdive is a Linux desktop assistant in Rust and Qt. The user types or speaks a request, the provider they chose proposes tool calls, and Highdive authorizes and runs them in any app. The [architecture overview](docs/ARCHITECTURE.md) maps the code and links to the detail for each area; read the part you are changing.
+Highdive is a desktop assistant in Rust and Qt. It runs on Linux today. The user types or speaks a request, the provider they chose proposes tool calls, and Highdive authorizes and runs them in any app. The [architecture overview](docs/ARCHITECTURE.md) maps the code and links to the detail for each area; read the part you are changing.
 
 ## Where things are written
 
@@ -19,7 +19,7 @@ If two sources disagree, find out which is wrong from the code, tests and git hi
 - **Any app, generic tools.** Add no tool, branch or prompt line that helps one app, file type, dialog or task. Special cases make demos pass while unfamiliar screens still fail. Judge agent changes by the [app suite](docs/APP-SUITE.md), not by one app working. (The only exceptions are terminal checks: the approval policy in `crates/core/src/risk.rs` and Shift for spoken scroll.)
 - **Any supported machine.** Detect capabilities at run time and keep a fallback. Do not tune for one computer, require AVX2 or build releases with `target-cpu=native`: older x86-64 machines must run it.
 - **A thin harness.** The model does the thinking; Highdive lets it see, act and be stopped. Keep the approval policy, but add a check only for a measured gain or a real incident. A check that cannot confirm a result reports that; it does not fail the task.
-- **Linux first**, then Windows, possibly macOS. Keep platform code behind the existing adapters.
+- **Linux first**, then Windows, possibly macOS. Keep platform code behind the existing adapters and in a folder named after the system (`crates/desktop/src/linux/`, `crates/agent/src/linux/`).
 - The interface is English. User text, names and paths are any Unicode: never translate, restrict or ASCII-fold them.
 
 ## Easy to break

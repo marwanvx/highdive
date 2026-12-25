@@ -11,7 +11,7 @@ use highdive_desktop::{
         Element, Operability, Outcome, Toplevel,
         atspi::{FieldQuery, FieldSample, Values},
     },
-    windows::Window,
+    open_windows::Window,
 };
 use std::io;
 

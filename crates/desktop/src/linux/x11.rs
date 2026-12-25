@@ -333,7 +333,7 @@ impl X11 {
 
     /// Managed windows, topmost first, for switching. Needs a window manager that sets
     /// `_NET_CLIENT_LIST_STACKING`; without one the list is empty.
-    pub fn windows(&self) -> io::Result<Vec<crate::windows::Window>> {
+    pub fn windows(&self) -> io::Result<Vec<crate::open_windows::Window>> {
         let list = self
             .conn
             .get_property(
@@ -374,7 +374,7 @@ impl X11 {
                     .nth(1)
                     .map(<[u8]>::to_vec)
                     .map(text);
-                crate::windows::Window {
+                crate::open_windows::Window {
                     id: id.into(),
                     app: app.unwrap_or_default(),
                     title,

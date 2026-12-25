@@ -331,7 +331,7 @@ fn after_a_window_switch_only_keyboard_steps_of_the_same_reply_follow() {
         ),
     ] {
         let (mut t, s) = tools(true);
-        *s.windows.lock().unwrap() = vec![highdive_desktop::windows::Window {
+        *s.windows.lock().unwrap() = vec![highdive_desktop::open_windows::Window {
             id: 2,
             app: "Editor".into(),
             title: "Test".into(),
@@ -475,7 +475,7 @@ const SWITCH: &str = r#"{"steps":[{"op":"focus","app":"Editor"}]}"#;
 
 fn with_editor() -> (Tools<Fake>, Shared) {
     let (t, s) = tools(true);
-    *s.windows.lock().unwrap() = vec![highdive_desktop::windows::Window {
+    *s.windows.lock().unwrap() = vec![highdive_desktop::open_windows::Window {
         id: 2,
         app: "Editor".into(),
         title: "Test".into(),

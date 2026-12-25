@@ -17,13 +17,13 @@ pub mod host;
 #[cfg(target_os = "linux")]
 pub mod image;
 #[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
 pub mod live;
 #[cfg(target_os = "linux")]
 pub mod ocr;
 #[cfg(target_os = "linux")]
 pub mod open;
-#[cfg(target_os = "linux")]
-pub mod portal;
 #[cfg(target_os = "linux")]
 pub mod run;
 #[cfg(target_os = "linux")]
@@ -36,4 +36,4 @@ pub mod suite;
 pub mod supervisor;
 pub mod tools;
 #[cfg(target_os = "linux")]
-pub mod x11;
+pub use linux::{portal, x11};

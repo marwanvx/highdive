@@ -17,7 +17,7 @@ use highdive_desktop::{
         Element, Operability, Outcome,
         atspi::{Coords, Values},
     },
-    windows::Window,
+    open_windows::Window,
     x11::X11,
 };
 use std::io;

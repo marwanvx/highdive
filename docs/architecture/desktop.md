@@ -29,7 +29,7 @@ The stream worker keeps only the newest frame. Demand and event pacing were trie
 
 ## Frames for models
 
-A model never gets a raw frame. On GNOME Wayland, [`filter.rs`](../../crates/desktop/src/capture/filter.rs) reads the scene (window geometry), takes a frame presented after that, filters it and reads the scene again. A changed scene discards the frame. Password fields are scanned only for the first reading, so the second compares geometry, focus, overlays and banners. One capture has 4.1 s and up to three attempts; Stop cancels it, and capture never resends input.
+A model never gets a raw frame. On GNOME Wayland, [`filter.rs`](../../crates/desktop/src/linux/capture/filter.rs) reads the scene (window geometry), takes a frame presented after that, filters it and reads the scene again. A changed scene discards the frame. Password fields are scanned only for the first reading, so the second compares geometry, focus, overlays and banners. One capture has 4.1 s and up to three attempts; Stop cancels it, and capture never resends input.
 
 The frame is cropped to the focused window, and these are blacked out:
 
@@ -41,7 +41,7 @@ There is no full-screen fallback. The frame is refused when focus is not exactly
 
 A password field that is found but cannot be masked blocks the frame, as do accessibility errors such as a lost bus or a full result page. An application with no accessibility tree, an unmatched window or a scan longer than 400 ms leaves fields unmasked; the result says the check was skipped.
 
-**X11** ([`agent/src/x11.rs`](../../crates/agent/src/x11.rs); focus, masking and refusal rules in [`filter/x11.rs`](../../crates/desktop/src/capture/filter/x11.rs)) copies the visible pixels of the focused window onto a black canvas the size of the monitors it touches, and masks windows above it (again keeping its own menus) and Highdive's windows. It has **no password or notification masks** and no element numbers. It refuses a frame without real focus, with shaped or unmapped ancestors, with a 32-bit window while a compositor runs (the server could blend in what is behind), or when Highdive's windows cannot be listed. A change in what covers the window is retried twice.
+**X11** ([`agent/src/linux/x11.rs`](../../crates/agent/src/linux/x11.rs); focus, masking and refusal rules in [`filter/x11.rs`](../../crates/desktop/src/linux/capture/filter/x11.rs)) copies the visible pixels of the focused window onto a black canvas the size of the monitors it touches, and masks windows above it (again keeping its own menus) and Highdive's windows. It has **no password or notification masks** and no element numbers. It refuses a frame without real focus, with shaped or unmapped ancestors, with a 32-bit window while a compositor runs (the server could blend in what is behind), or when Highdive's windows cannot be listed. A change in what covers the window is retried twice.
 
 Pointer input is refused on a masked point, when the window or its size differs from the last frame shown, and, on X11, when the window moved. A target marker drawn after the frame does not block the click.
 
@@ -49,7 +49,7 @@ Pointer input is refused on a masked point, when the window or its size differs 
 
 ## Element map
 
-[`elements/atspi.rs`](../../crates/desktop/src/elements/atspi.rs) lists the visible controls of one window: role, name and rectangle. Password fields are never listed. Names are untrusted text, cut to 100 characters.
+[`elements/atspi.rs`](../../crates/desktop/src/linux/elements/atspi.rs) lists the visible controls of one window: role, name and rectangle. Password fields are never listed. Names are untrusted text, cut to 100 characters.
 
 - At most 150 controls, within 250 ms. A cut-off list is marked partial.
 - Chrome, Electron and other toolkits with AT-SPI `Collection` are asked for 60 matches: Chrome walks its whole tree when it has fewer matches than requested. GTK4 and Qt are walked breadth-first, at most 2000 nodes.

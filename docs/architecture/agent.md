@@ -29,7 +29,7 @@ The [batch handler](../../crates/agent/src/stream.rs) parses calls, runs them th
 
 Steps aim at a control by its accessible name, by its number or by a point. A view comes with the names that are new in it; the first request carries the names in its picture. A named step waits up to 2 s for a control named in full, or as the view showed it cut short. It is taken at once, except in the 500 ms after an input, which may still be opening a dialog: then the control just aimed at waits ("Delete" twice means the dialog's), and so does part of a name, which counts on whole words (scripts without letter case match anywhere). A number no control was shown under is read as a name. A name that fits several controls is refused with their full forms, except that typing prefers the text box. Names hold no position, so they survive a moved view.
 
-After a click, a key or typing, the result adds what the application announced over accessibility ([heard.rs](../../crates/desktop/src/elements/atspi/heard.rs)): which control has the keyboard now, or which field received the text. An application that announces nothing adds nothing.
+After a click, a key or typing, the result adds what the application announced over accessibility ([heard.rs](../../crates/desktop/src/linux/elements/atspi/heard.rs)): which control has the keyboard now, or which field received the text. An application that announces nothing adds nothing.
 
 A failed call, a terminal reply or a window change skips the rest of the reply. The model must see a new window before it sends input there. Two calls may follow a window an earlier `do` changed: another `do` made only of keyboard (no element), `wait` and `note` steps, which holds no position from the old view, and `done`.
 
@@ -75,7 +75,7 @@ A plain left click on an element id, and typing into one, use the element's acce
 
 - **Decide from what the element exposes now, never from the app.** Its role and name must still match what the model saw, or the call fails with "look again".
 - **Same executor path as pointer input.** Approval for send, delete and pay, hand-back for password and payment fields, the focus check, stale-id refusal and settling all apply.
-- **Check for cover first** ([cover.rs](../../crates/desktop/src/elements/atspi/act/cover.rs)), because accessibility can reach what a person cannot. The element must be enabled up to its window, be returned by the window's hit test at its centre, and have no later sibling over it or modal. Unsure means covered.
+- **Check for cover first** ([cover.rs](../../crates/desktop/src/linux/elements/atspi/act/cover.rs)), because accessibility can reach what a person cannot. The element must be enabled up to its window, be returned by the window's hit test at its centre, and have no later sibling over it or modal. Unsure means covered.
 - **Web documents are different.** A busy browser guesses hit tests, so only the enabled check applies. In exchange, no click action and no tab or list selection runs there, since either would run the page's handler on a covered element. Text, focus, numbers and combo items are still sent.
 - **Fall back only when nothing was sent.** A refused action or a missed 500 ms budget goes to the pointer. A sent but unconfirmed value is reported and never retried, because it could apply twice.
 

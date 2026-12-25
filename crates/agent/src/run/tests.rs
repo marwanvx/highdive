@@ -4,7 +4,7 @@ use highdive_core::action::{Button, Control, Open, Text};
 use highdive_desktop::{
     capture::filter::Rect,
     elements::{Element, Operability},
-    windows::Window,
+    open_windows::Window,
 };
 
 fn run(tools: &mut Tools<Fake>, name: &str, args: &str) -> ToolResult {

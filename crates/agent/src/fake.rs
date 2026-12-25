@@ -12,7 +12,7 @@ use highdive_desktop::{
         Element, Operability, Outcome,
         atspi::{FieldQuery, FieldSample, FieldTarget},
     },
-    windows::Window,
+    open_windows::Window,
 };
 use std::{
     collections::VecDeque,

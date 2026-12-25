@@ -27,7 +27,7 @@ use highdive_desktop::elements::atspi::{FieldQuery, FieldTarget};
 use highdive_desktop::{
     capture::filter::Rect as Bounds,
     elements::{Element, Elements, IdError, MAX_NAME, Operability, Outcome, TOLD_NAME},
-    windows::Window,
+    open_windows::Window,
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -2684,7 +2684,7 @@ impl<D: Desktop> Tools<D> {
                 let all = tokio::time::timeout(LIST_WINDOWS_DEADLINE, self.current_windows())
                     .await
                     .map_err(|_| "window inventory timed out")??;
-                match highdive_desktop::windows::pick(&all, app.as_deref(), title.as_deref()) {
+                match highdive_desktop::open_windows::pick(&all, app.as_deref(), title.as_deref()) {
                     Ok(w) => self.focus_window(None, w.clone()).await,
                     Err(why) => {
                         let focused = self.focused_window_id().await?;

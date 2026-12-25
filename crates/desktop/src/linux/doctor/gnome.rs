@@ -204,7 +204,7 @@ mod tests {
 
     #[test]
     fn the_declared_range_is_the_one_the_extension_ships() {
-        let metadata = include_str!("../../../../gnome-extension/metadata.json");
+        let metadata = include_str!("../../../../../gnome-extension/metadata.json");
         let declared: Vec<u32> = metadata
             .split("\"shell-version\"")
             .nth(1)
