@@ -78,7 +78,7 @@ Keep these when changing code.
 | `pipewire` (0.3.65 or newer) | Raw ScreenCast buffers and timestamps | GStreamer `pipewiresrc` |
 | `zbus` | One client for accessibility, the Shell extension, media and the keyring | A client crate per service |
 | `rhai` for `script` | Pure Rust with operation and size limits and no file, process or network access unless registered. `no_module` stops scripts loading files as code. `no_closure` because captured-variable chains have no size limit and overflow the stack | Lua (C, library set to strip), `rquickjs` and `boa` (larger), a shell or Python (whole system), WASM (needs a compiler) |
-| `windows` (Microsoft's own bindings, already needed by `cpal`) | Known folders, Credential Manager, pipe security and job objects have no standard library call | `windows-sys` (no owned types); a crate per service, such as `keyring` |
+| `windows` (Microsoft's own bindings, already needed by `cpal`) | Known folders, Credential Manager, pipe security, job objects, the shell (apps, file types, Recycle Bin), the clipboard, Core Audio, the media session and speech voices have no standard library call. `implement` needs `windows-core` by name | `windows-sys` (no owned types); a crate per service, such as `keyring` |
 | `flate2` for the Moonshine wheel | A minimal system may lack `unzip` and Python | Shelling out |
 | Qt Quick with `cxx-qt` | Unicode text rendering | Slint |
 | Tesseract program for OCR | Runs offline, fed a crop over stdin | `ocrs`; PaddleOCR (second inference runtime) |
