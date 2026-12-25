@@ -7,7 +7,10 @@ use crate::{
 };
 use ::windows::Win32::{
     Foundation::{ERROR_PIPE_BUSY, HANDLE},
-    System::Pipes::GetNamedPipeClientProcessId,
+    System::{
+        Pipes::GetNamedPipeClientProcessId, RemoteDesktop::ProcessIdToSessionId,
+        Threading::GetCurrentProcessId,
+    },
 };
 use std::{
     io,
@@ -27,6 +30,20 @@ pub(crate) fn runtime_dir() -> io::Result<PathBuf> {
     let dir = crate::folders::base("XDG_RUNTIME_DIR", "", false)?.join("highdive");
     std::fs::create_dir_all(&dir)?;
     Ok(dir)
+}
+
+fn session() -> io::Result<u32> {
+    let mut session = 0;
+    // SAFETY: `session` receives the number.
+    unsafe { ProcessIdToSessionId(GetCurrentProcessId(), &mut session) }
+        .map_err(io::Error::other)?;
+    Ok(session)
+}
+
+/// The pipe of the daemon in this session. Remote Desktop and Windows Server can sign one account
+/// in more than once, and each sign-in has a desktop of its own to be operated.
+fn name_of(path: &Path) -> io::Result<String> {
+    Ok(format!("{}-{}", pipe_name(path), session()?))
 }
 
 pub(crate) struct Lock;
@@ -54,7 +71,7 @@ fn instance(name: &str, access: &Descriptor, first: bool) -> io::Result<NamedPip
 
 impl Listener {
     pub(crate) fn bind(path: &Path) -> io::Result<Self> {
-        let name = pipe_name(path);
+        let name = name_of(path)?;
         let user = security::current_user()?;
         let only_this_user = Descriptor::parse(&format!("O:{user}D:P(A;;GA;;;{user})"))?;
         let next = instance(&name, &only_this_user, true).map_err(|error| {
@@ -99,7 +116,7 @@ pub(crate) fn unbind(_path: &Path) -> io::Result<()> {
 /// Connect, and check who owns the pipe before anything is sent. The server is not allowed to
 /// act as us: tokio asks for identification only.
 pub(crate) async fn connect(path: &Path) -> io::Result<NamedPipeClient> {
-    let name = pipe_name(path);
+    let name = name_of(path)?;
     let until = Instant::now() + Duration::from_secs(2);
     let pipe = loop {
         match ClientOptions::new().open(&name) {
@@ -215,6 +232,9 @@ mod tests {
         let runtime = runtime();
         let _guard = runtime.enter();
         let listener = Listener::bind(&path).unwrap();
+        // One account signed in twice has two daemons.
+        let this = format!("-{}", session().unwrap());
+        assert!(listener.name.ends_with(&this), "{}", listener.name);
         let described = security::describe(listener.next.as_raw_handle()).unwrap();
         println!("pipe: {described}");
         // One entry, and it names the owner.
@@ -235,7 +255,7 @@ mod tests {
         runtime().block_on(async {
             // Owned by the Administrators group, not by this user, and open to everyone.
             let theirs = Descriptor::parse("O:BAD:(A;;GA;;;WD)").unwrap();
-            let mut squatter = instance(&pipe_name(&path), &theirs, true)
+            let mut squatter = instance(&name_of(&path).unwrap(), &theirs, true)
                 .expect("needs an elevated test run, as on CI");
             let heard = async {
                 squatter.connect().await.unwrap();
