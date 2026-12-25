@@ -1,0 +1,57 @@
+name: Windows
+
+on:
+  push:
+    branches: [feat/windows-build]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+
+jobs:
+  desktop:
+    name: Desktop probe
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - name: Type into Notepad and take a picture
+        shell: powershell
+        run: |
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing, UIAutomationClient, UIAutomationTypes
+          "session $((Get-Process -Id $PID).SessionId), interactive $([Environment]::UserInteractive), screen $([Windows.Forms.SystemInformation]::VirtualScreen)"
+          (Get-CimInstance Win32_OperatingSystem).Caption
+          Start-Process notepad
+          Start-Sleep 5
+          Get-Process | Where-Object MainWindowTitle | Format-Table Id, ProcessName, MainWindowTitle
+          "focused: $([Windows.Automation.AutomationElement]::FocusedElement.Current.ControlType.ProgrammaticName) / $([Windows.Automation.AutomationElement]::FocusedElement.Current.ClassName)"
+          [Windows.Forms.SendKeys]::SendWait("hello from highdive")
+          Start-Sleep 1
+          $e = [Windows.Automation.AutomationElement]::FocusedElement
+          $p = $null
+          if ($e.TryGetCurrentPattern([Windows.Automation.TextPattern]::Pattern, [ref]$p)) { "text: $($p.DocumentRange.GetText(100))" }
+          elseif ($e.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern, [ref]$p)) { "value: $($p.Current.Value)" }
+          else { "no text pattern on $($e.Current.ClassName)" }
+          $s = [Windows.Forms.SystemInformation]::VirtualScreen
+          $b = New-Object Drawing.Bitmap $s.Width, $s.Height
+          [Drawing.Graphics]::FromImage($b).CopyFromScreen($s.Location, [Drawing.Point]::Empty, $s.Size)
+          $b.Save("$env:RUNNER_TEMP\screen.png")
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: screen
+          path: ${{ runner.temp }}\screen.png
+
+  build:
+    name: Build and test
+    runs-on: windows-2025
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: cargo check --locked --all-targets --keep-going
+      - if: always()
+        run: cargo test --locked --no-fail-fast
