@@ -4,8 +4,8 @@ Highdive @VERSION@ for Windows: untested preview
 Highdive is a desktop assistant. You type or say what you want, and it does it with your mouse
 and keyboard, using an AI provider that you choose.
 
-UNTESTED PREVIEW. It has been built and checked only on a server copy of Windows. Nobody has yet
-tried it on an ordinary Windows 10 or 11 computer. Do not use it for anything that matters, and
+UNTESTED PREVIEW. Never run on a Windows 10 or 11 PC: it has been built and checked only on a
+server copy of Windows. Do not use it for anything that matters, and
 watch it while it works.
 
 Needs: Windows 10 (version 2004 or newer) or Windows 11, on a 64-bit Intel or AMD processor.
@@ -18,7 +18,11 @@ HOW TO START
   2. Open the new folder and double-click "Start Highdive".
   3. The first time, Settings opens. Choose an AI provider. You need your own account or key, and
      the provider may charge you. Speaking to it is optional.
-  A small black bar appears at the top of the screen. Point at it for its buttons.
+  A small black bar appears at the top of the screen. Point at it for its buttons: microphone,
+  type and Settings. Ctrl+Alt+Enter opens the text box from anywhere.
+  To talk: choose speech in Settings > Voice, download it, and press the microphone button.
+  With "Hold keys" chosen, hold Windows+Alt+Space while you speak.
+  Reading text inside pictures needs Tesseract (winget install UB-Mannheim.TesseractOCR).
 
 
 WHAT WINDOWS MAY WARN ABOUT
@@ -39,13 +43,17 @@ WHAT IT SENDS
 
 
 HOW TO STOP IT
-  * Stop a task: the round Stop button beside the bar, or press Escape twice.
+  * Stop a task: the round Stop button beside the bar, or press Escape twice, or move the mouse
+    while Highdive is using it. Double Escape does not work while an administrator window is in
+    front: use the Stop button.
   * Close Highdive completely: point at the bar, open Settings, then "Quit Highdive".
 
 
 WHAT IT CANNOT DO
   It cannot act in programs run as administrator, on permission prompts or on the lock screen.
-  It hands those back to you.
+  It waits until you are back in another window.
+  On Windows 10 it gets no picture of some windows that have see-through parts.
+  It may not recognise a terminal that a program draws itself, and then types there without asking.
 
 
 WHERE YOUR FILES ARE   (paste a line into the File Explorer address bar)

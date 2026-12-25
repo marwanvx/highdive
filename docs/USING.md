@@ -1,6 +1,6 @@
 # Using Highdive
 
-This starts after [installation and the first task](../README.md). Commands are run from the checkout; all of them are listed in [Settings and commands](CONFIGURATION.md).
+This starts after [installation and the first task](../README.md). It is written for Linux, where commands are run from the checkout; [Windows](#windows) lists what differs. All commands are in [Settings and commands](CONFIGURATION.md).
 
 ## The bar
 
@@ -59,11 +59,11 @@ Turning off **Ask before risky actions** in Settings removes the prompts (full a
 To stop, use any of these:
 
 - the square button on the bar
-- Escape twice (GNOME Wayland and X11; can be turned off)
+- Escape twice (Windows, GNOME Wayland and X11; can be turned off)
 - say or type "stop" or "cancel"
 - `./run stop`, which builds first; `target/debug/highdive stop` does not, and suits a desktop shortcut
 - press the talk key while the task runs (push-to-talk)
-- on GNOME Wayland, move or click the mouse while Highdive is using the pointer
+- on Windows and GNOME Wayland, move the mouse while Highdive is using the pointer
 
 Stop ends the task but cannot undo what was already done. Typing on the keyboard does not take over. Stopping does not turn the microphone off.
 
@@ -100,6 +100,21 @@ Replies are spoken if the `piper` program (from the PyPI package `piper-tts`) an
 ## Teach me
 
 Turn on **Teach me** in Settings to have Highdive point at what you should do without doing it. It reads and draws but does not click, type, launch or change files. It does not cover your own spoken commands: "scroll down" or "volume up" still act.
+
+## Windows
+
+An [untested preview](COMPATIBILITY.md#windows). Extract the whole zip, then double-click **Start Highdive**; the first start opens Settings. To quit, use **Quit Highdive** at the bottom of Settings. `README.txt` in the folder says what Windows may warn about and how to remove everything.
+
+What differs from the rest of this page:
+
+- Run a command as `highdive <command>` in a terminal opened in that folder (`.\highdive` in PowerShell). There is no `./run`, no extension and no `setup screen`.
+- The type shortcut is Ctrl+Alt+Enter and the talk key Windows+Alt+Space. The talk key works with **Hold keys** chosen and the microphone button pressed.
+- While an administrator window, a permission prompt or the lock screen is in front, the bar says it is waiting. The task goes on when you are back in another window. Double Escape does not work over an administrator window; use Stop.
+- Highdive does not act on a picture taken before you last typed or clicked; it looks again.
+- Spoken replies use the voices Windows has (Settings > Time & language > Speech), with no Piper. Deleted files go to the Recycle Bin.
+- Reading text inside pictures needs Tesseract (`winget install UB-Mannheim.TesseractOCR`), then `highdive setup ocr download`.
+
+Start troubleshooting with `highdive doctor`. The bar's log is `%LOCALAPPDATA%\highdive\highdive-ui.log`.
 
 ## Troubleshooting
 

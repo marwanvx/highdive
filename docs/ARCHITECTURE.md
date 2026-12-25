@@ -28,7 +28,7 @@ They talk over a same-user Unix socket (a named pipe on Windows). The key-based 
 | Crate | Owns |
 |---|---|
 | [core](../crates/core/src/) | Configuration, control socket, daemon, supervisor, action policy, reflex phrases, keyring, Codex client; the system calls in [linux](../crates/core/src/linux/) and [windows](../crates/core/src/windows/) |
-| [desktop](../crates/desktop/src/) | Screen capture and input, accessibility elements, shortcuts; shared types at the crate root, X11 and GNOME Wayland in [linux](../crates/desktop/src/linux/), the first Windows pieces in [windows](../crates/desktop/src/windows/) |
+| [desktop](../crates/desktop/src/) | Screen capture and input, accessibility elements, shortcuts; shared types at the crate root, X11 and GNOME Wayland in [linux](../crates/desktop/src/linux/), Windows in [windows](../crates/desktop/src/windows/) |
 | [agent](../crates/agent/src/) | Tool catalogue, executor, agent loop, key-based engines, spend, task suite |
 | [voice](../crates/voice/src/) | Audio, recognizers, text-to-speech, pinned downloads |
 | [cli](../crates/cli/src/) | The `highdive` binary and the listener |
@@ -87,6 +87,6 @@ Keep these when changing code.
 | `gio trash` for script deletes | Fails rather than delete permanently | `trash` crate (unmaintained) |
 | Official `whisper-cli` build, downloaded on request | Picks CPU code at run time, and the user compiles nothing | Building from source |
 
-Other programs used at run time: `codex`, `xclip` or `wl-clipboard`, `wpctl` (volume), `gtk-launch`, `gio` and `xdg-utils` (opening things), and `gsettings` (GNOME text size, contrast and animation settings for the bar).
+Other programs used at run time on Linux (Windows needs none of these but `codex` and, for OCR, Tesseract): `codex`, `xclip` or `wl-clipboard`, `wpctl` (volume), `gtk-launch`, `gio` and `xdg-utils` (opening things), and `gsettings` (GNOME text size, contrast and animation settings for the bar).
 
 The dev profile in [Cargo.toml](../Cargo.toml) optimizes the pixel and D-Bus crates because `./run` is a dev build and unoptimized they cost hundreds of milliseconds per action. Build and test commands are in [DEVELOPMENT.md](DEVELOPMENT.md).

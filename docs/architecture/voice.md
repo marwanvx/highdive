@@ -16,6 +16,8 @@ A full queue never blocks the microphone. A dropped frame, overrun or device swi
 
 The key comes from the XDG GlobalShortcuts portal (GNOME 48+, KDE), which needs the installed `io.github.marwanvx.highdive` desktop entry. A refused shortcut is an error and the microphone does not start. A lost portal session is registered again after 1 s, doubling to 30 s. Pressing the key while a task runs stops the task and does not listen.
 
+On Windows the listener holds the talk key with the low-level keyboard hook described in [desktop.md](desktop.md#windows), and the daemon speaks with Windows' own voices ([windows/speech.rs](../../crates/voice/src/windows/speech.rs)) instead of the Linux routes on this page.
+
 ## Decoders
 
 | Engine | Where | Activation |
@@ -46,7 +48,7 @@ Only setup commands and Settings buttons download; the daemon and recognizer nev
 
 Locations are in [configuration](../CONFIGURATION.md#files-and-keyring). Moonshine models use the folder layout of Moonshine's own Python package, so copies it fetched are found.
 
-The Moonshine library comes from the official Linux wheel for x86-64 or aarch64. `HIGHDIVE_MOONSHINE_LIB` points at another trusted build.
+The Moonshine library comes from the official wheel: Linux x86-64 or aarch64, Windows x86-64. `HIGHDIVE_MOONSHINE_LIB` points at another trusted build.
 
 `highdive setup voice` replays six English clips on each installed Moonshine model and recommends the most accurate one whose 90th-percentile time from end of speech to text is within 1 s. If none is that fast, it recommends the fastest. It only advises and never writes the configuration.
 

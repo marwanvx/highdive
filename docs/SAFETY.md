@@ -45,7 +45,7 @@ An approval covers one action on the window and control it was asked about. If e
 | Click, typing or keys in a password, PIN, one-time-code or payment-card field | Hand back | Hand back |
 | Typing or keys into a terminal | Ask | Run, shown |
 | Windows: typing or keys into the Start menu or search, the Run box or an address bar, which run what is typed | Ask | Run, shown |
-| The launcher keys Alt+F2 and Alt+Space | Refuse | Refuse |
+| The launcher keys Alt+F2 and Alt+Space, and on Windows also Win+R and Win+X | Refuse | Refuse |
 | `javascript:`, `data:`, `vbscript:`, `blob:` and `about:` URLs | Refuse | Refuse |
 | Clipboard content marked sensitive; unknown or malformed tool calls | Refuse | Refuse |
 | `script`: change Highdive's config or state folder; anything under `/proc`, `/sys`, `/dev` | Refuse | Refuse |
@@ -85,6 +85,8 @@ A control that cannot be identified does not otherwise ask by itself.
 - A password or card field in a language without a word table is recognised only if the toolkit marks it as a password. Korean, Hebrew, Thai and Persian have password and card words only.
 - A terminal is recognised by its accessibility role, or, when accessibility reports no control at all, by a short list of app ids. Any other terminal is not recognised, and typing there does not ask.
 - On Windows a terminal is recognised by its window class or package, by a list of program names, and inside another program only when it is built on xterm.js, as VS Code's is. A terminal a program draws itself is not recognised. If accessibility reports no control, neither is an xterm.js one, a Run box or an address bar.
+- On Windows, double Escape does nothing while an administrator window is in front, because Windows hides the keys from ordinary programs. Highdive sends no input there; the Stop button still works.
+- The Windows download is not signed: check its SHA-256 against the one published with it.
 - **The assistant can run code.** Under Full access it can use a terminal, with your account's rights and without a question. In every mode it can also write a program and run it from an app that runs code, such as a Python editor, where the run key is an ordinary key and does not ask.
 
 ## Scripts
@@ -94,7 +96,7 @@ A control that cannot be identified does not otherwise ask by itself.
 - It can reach any path your account can, except `/proc`, `/sys` and `/dev`. There is no folder list. **A private file without a hidden name is read without asking, and whatever the script prints goes to your provider.**
 - It has no shell, processes, network, environment variables or imports. It can call other tools, which are checked as usual.
 - An approval covers the files of that one call. A refusal or Stop ends the script.
-- Delete moves to the trash (`gio trash`) and fails rather than remove permanently. **Overwritten content is gone.** No function makes a file executable.
+- Delete moves to the trash (`gio trash`; the Recycle Bin on Windows) and fails rather than remove permanently. **Overwritten content is gone.** No function makes a file executable.
 
 ## Clipboard
 

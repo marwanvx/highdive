@@ -4,7 +4,7 @@ Most settings are in the Settings window (the gear on the bar, or `./run setting
 
 ## Config file
 
-`$XDG_CONFIG_HOME/highdive/config.toml` (`~/.config/highdive/config.toml` by default). It is created with all defaults the first time Highdive reads a setting. Saving from Settings keeps your comments. An unknown key or a bad value makes the whole file invalid, and Highdive does not overwrite an invalid file.
+`$XDG_CONFIG_HOME/highdive/config.toml` (`~/.config/highdive/config.toml` by default; on Windows `%APPDATA%\highdive\config.toml`). It is created with all defaults the first time Highdive reads a setting. Saving from Settings keeps your comments. An unknown key or a bad value makes the whole file invalid, and Highdive does not overwrite an invalid file.
 
 ### Provider and spending
 
@@ -57,7 +57,7 @@ What the daily cap covers:
 
 ## Commands
 
-Nothing installs `highdive` on your `PATH`. From a checkout, use `./run <command>` (builds, then runs) or `target/debug/highdive <command>`.
+Nothing installs `highdive` on your `PATH`. From a checkout, use `./run <command>` (builds, then runs) or `target/debug/highdive <command>`; on Windows, `highdive <command>` in its folder. `doctor --gnome-bridge` and `setup screen` are Linux only.
 
 | Command | Effect |
 |---|---|
@@ -109,4 +109,13 @@ The usual `XDG_*` directories and the locale variables (`LC_ALL`, `LC_MESSAGES`,
 | `$XDG_RUNTIME_DIR/highdive/control.sock` | Control socket, open to your user only. |
 | System keyring (Secret Service) | API keys and the Deepgram key, under `application=highdive`. |
 
-The paths under `~` follow `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, `XDG_CACHE_HOME` and `XDG_DATA_HOME`. [Privacy](PRIVACY.md) says what leaves your computer.
+On Windows:
+
+| Where | Contents |
+|---|---|
+| `%APPDATA%\highdive\config.toml` | Settings. |
+| `%LOCALAPPDATA%\highdive\` | Today's spend, the bar's log, and downloaded speech and screen-text files. |
+| `%LOCALAPPDATA%\moonshine_voice\` | Moonshine models. |
+| Credential Manager, names starting `highdive/` | API keys and the Deepgram key. |
+
+The control channel there is a named pipe. The paths under `~` follow `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, `XDG_CACHE_HOME` and `XDG_DATA_HOME`. [Privacy](PRIVACY.md) says what leaves your computer.
