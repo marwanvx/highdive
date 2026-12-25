@@ -890,10 +890,18 @@ async fn window_of(desktop: &Win32, class: &str, title: &str) -> u64 {
 
 /// Whether Enter and typing on what has the keyboard are asked about.
 async fn asks(values: &mut Values, desktop: &Win32, window: u64, what: &str) -> [bool; 2] {
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    // The keyboard moves some time after the key that moves it.
+    let end = Instant::now() + PATIENCE;
+    let element = loop {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let element = values.target(window, None).await;
+        if element.as_ref().is_some_and(|e| e.role == "textbox") || Instant::now() >= end {
+            break element;
+        }
+    };
     let ctx = Context {
         window: desktop.identity(window),
-        element: values.target(window, None).await,
+        element,
     };
     println!(
         "{what}: {:?} {:?}\n{}",
