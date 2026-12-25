@@ -7,16 +7,16 @@ use crate::{
     capture::{
         Frame,
         filter::{ModelFrame, Rect, Scene},
-        stack::{self, Layer, Opacity, Unseen},
+        stack::{self, Layer, Opacity, Reach, Unseen},
     },
     coords::Layout,
 };
 use ::windows::Win32::{
     Devices::Display::*,
-    Foundation::{COLORREF, ERROR_SUCCESS},
+    Foundation::{COLORREF, ERROR_SUCCESS, POINT, RECT},
     Graphics::{Dwm::DwmFlush, Gdi::*},
     System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency},
-    UI::WindowsAndMessaging::*,
+    UI::{Input::KeyboardAndMouse::IsWindowEnabled, WindowsAndMessaging::*},
 };
 use std::{io, time::Duration};
 
@@ -193,27 +193,31 @@ fn immersive() -> Vec<Top> {
     found
 }
 
-fn layer(top: &Top, ours: &impl Fn(u32) -> bool, focused: u64) -> Layer {
-    let window = hwnd(top.id);
-    let (mut affinity, mut alpha) = (0u32, 255u8);
+/// Whether the system would hand the pointer at this point to the window or to something inside it.
+fn takes(window: u64, x: i32, y: i32) -> bool {
+    // SAFETY: a point and handles, which may be of closed windows.
+    let hit = unsafe { GetAncestor(WindowFromPoint(POINT { x, y }), GA_ROOT) };
+    hit == hwnd(window)
+}
+
+/// What a window's own settings say of how it is drawn and hit: whether the pointer goes through it, how much
+/// shows through it, and where it is in the way.
+fn nature(window: u64) -> (bool, Opacity, Reach) {
+    let window = hwnd(window);
+    let mut alpha = 255u8;
     let (mut key, mut how) = (COLORREF::default(), LAYERED_WINDOW_ATTRIBUTES_FLAGS(0));
     // SAFETY: the pointers are to locals; a closed window only makes the calls fail. None waits for the app.
-    let (style, read, owned) = unsafe {
-        let style = WINDOW_EX_STYLE(GetWindowLongPtrW(window, GWL_EXSTYLE) as u32);
-        let _ = GetWindowDisplayAffinity(window, &mut affinity);
-        let read =
+    let (style, read, region, enabled) = unsafe {
+        (
+            WINDOW_EX_STYLE(GetWindowLongPtrW(window, GWL_EXSTYLE) as u32),
             GetLayeredWindowAttributes(window, Some(&mut key), Some(&mut alpha), Some(&mut how))
-                .is_ok();
-        let mut owner = window;
-        let owned = std::iter::from_fn(|| {
-            owner = GetWindow(owner, GW_OWNER).ok()?;
-            Some(owner)
-        })
-        .take(16)
-        .any(|owner| owner == hwnd(focused));
-        (style, read, owned)
+                .is_ok(),
+            GetWindowRgnBox(window, &mut RECT::default()) != RGN_ERROR,
+            IsWindowEnabled(window).as_bool(),
+        )
     };
-    let opacity = if !style.contains(WS_EX_LAYERED) {
+    let layered = style.contains(WS_EX_LAYERED);
+    let opacity = if !layered {
         Opacity::Solid
     } else if !read {
         // Drawn with its own transparency per pixel, which nothing tells.
@@ -225,15 +229,60 @@ fn layer(top: &Top, ours: &impl Fn(u32) -> bool, focused: u64) -> Layer {
     } else {
         Opacity::Solid
     };
+    // What the system itself passes clicks through: both styles together, not either alone.
+    let click_through = style.contains(WS_EX_TRANSPARENT | WS_EX_LAYERED);
+    let reach = stack::reach(click_through, opacity, layered || region, !enabled);
+    (click_through, opacity, reach)
+}
+
+fn layer(top: &Top, ours: &impl Fn(u32) -> bool, focused: u64) -> Layer {
+    let window = hwnd(top.id);
+    let mut affinity = 0u32;
+    // SAFETY: the pointer is to a local; a closed window only makes the calls fail.
+    let owned = unsafe {
+        let _ = GetWindowDisplayAffinity(window, &mut affinity);
+        let mut owner = window;
+        std::iter::from_fn(|| {
+            owner = GetWindow(owner, GW_OWNER).ok()?;
+            Some(owner)
+        })
+        .take(16)
+        .any(|owner| owner == hwnd(focused))
+    };
+    let (click_through, opacity, reach) = nature(top.id);
     Layer {
+        id: top.id,
         rect: top.rect,
         pid: top.pid,
         ours: ours(top.pid),
         owned,
         switchable: crate::open_windows::switchable(top.surface),
         hidden: affinity != WDA_NONE.0,
-        click_through: style.contains(WS_EX_TRANSPARENT | WS_EX_LAYERED),
+        click_through,
         opacity,
+        reach,
+    }
+}
+
+impl Win32 {
+    /// Whether this window is in the way at a point of the screen, the one rule for pictures and input: a window
+    /// that lets the pointer through, or a hole of an overlay, is not there.
+    pub fn over(&self, window: u64, x: i32, y: i32) -> bool {
+        let Some(top) = super::list::describe(hwnd(window)) else {
+            return false;
+        };
+        let point = Rect {
+            x,
+            y,
+            width: 1,
+            height: 1,
+        };
+        stack::shared(top.rect, point).is_some()
+            && match nature(window).2 {
+                Reach::Nowhere => false,
+                Reach::Whole => true,
+                Reach::Parts => takes(window, x, y),
+            }
     }
 }
 
@@ -392,19 +441,24 @@ impl Screen {
         // A packaged app is drawn by its own process inside the frame host's window: both make it up.
         let apps = [top.pid, super::list::app_pid(&top)];
         let scene = stack::scene(
-            id,
             self.layout.generation(),
             monitor.rect,
             layer(&top, &ours, id),
             &apps,
             &above,
+            takes,
+            |pid| {
+                let drawn = tops.iter().find(|top| top.pid == pid);
+                super::list::program(drawn.map_or(pid, super::list::app_pid)).0
+            },
         )?;
         Ok((scene, monitor))
     }
 
     /// A picture of the focused window for a model, with what may not be shown blacked out, and the scene it was
-    /// cut by. `add` completes each of the two scenes taken around the picture (false before, true after); they
-    /// must be equal, so that nothing moved into the picture while it was taken.
+    /// cut by. `add` completes each of the two scenes taken around the picture (false before, true after). They
+    /// must agree, except that what covered the window in either is blacked out: an overlay that animates would
+    /// otherwise never let a picture through.
     pub fn capture_for_model(
         &mut self,
         ours: impl Fn(u32) -> bool,
@@ -414,11 +468,16 @@ impl Screen {
             let (mut before, monitor) = self.scene(&ours)?;
             add(&mut before, false)?;
             let frame = self.grab(&monitor)?;
-            let image = before.filter_fitting(&frame)?;
             let (mut after, _) = self.scene(&ours)?;
             add(&mut after, true)?;
+            for mask in &after.occluders {
+                if !before.occluders.contains(mask) {
+                    before.occluders.push(*mask);
+                }
+            }
+            after.occluders.clone_from(&before.occluders);
             if before.validate(&after).is_ok() {
-                return Ok((image, before));
+                return Ok((before.filter_fitting(&frame)?, before));
             }
             if attempt == 3 {
                 break;

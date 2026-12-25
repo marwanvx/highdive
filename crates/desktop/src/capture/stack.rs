@@ -12,8 +12,124 @@ pub enum Opacity {
     Invisible,
 }
 
+/// Where a window is in the way, by how the system hit-tests it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Reach {
+    /// All of its rectangle.
+    #[default]
+    Whole,
+    /// Nowhere: the pointer goes through it, or nothing of it is drawn.
+    Nowhere,
+    /// Parts that only asking the system point by point can tell.
+    Parts,
+}
+
+/// Overlays (of graphics drivers, chat and recording programs) cover the screen and show little or nothing of it. A
+/// window that lets clicks through is see-through by design. A layered or shaped one may have holes, which take no
+/// click. A disabled window is never an answer to the system's hit test, so it cannot be asked.
+pub fn reach(click_through: bool, opacity: Opacity, shaped: bool, disabled: bool) -> Reach {
+    if click_through || opacity == Opacity::Invisible {
+        Reach::Nowhere
+    } else if shaped && !disabled {
+        Reach::Parts
+    } else {
+        Reach::Whole
+    }
+}
+
+/// The side of a square asked about with one point; what is drawn smaller than this may be missed.
+const CELL: i32 = 16;
+
+/// The parts of `area` where `there` finds the window, rounded outwards to whole squares.
+fn parts(area: Rect, there: impl Fn(i32, i32) -> bool) -> Vec<Rect> {
+    let cells = |length: i32| (length + CELL - 1) / CELL;
+    let (columns, rows) = (cells(area.width), cells(area.height));
+    // The middle of a square, which the last of a row or column may hold less of.
+    let middle =
+        |start: i32, length: i32, i: i32| start + (i * CELL + (length - i * CELL).min(CELL) / 2);
+    let found: Vec<bool> = (0..rows)
+        .flat_map(|row| (0..columns).map(move |column| (column, row)))
+        .map(|(column, row)| {
+            there(
+                middle(area.x, area.width, column),
+                middle(area.y, area.height, row),
+            )
+        })
+        .collect();
+    let at = |column: i32, row: i32| {
+        (0..columns).contains(&column)
+            && (0..rows).contains(&row)
+            && found[(row * columns + column) as usize]
+    };
+    // With its neighbours, so that an edge running through a square is inside.
+    let near =
+        |column: i32, row: i32| (-1..=1).any(|dx| (-1..=1).any(|dy| at(column + dx, row + dy)));
+    let mut rects: Vec<Rect> = Vec::new();
+    for row in 0..rows {
+        let mut column = 0;
+        while column < columns {
+            let start = column;
+            while column < columns && near(column, row) {
+                column += 1;
+            }
+            if column == start {
+                column += 1;
+                continue;
+            }
+            let run = Rect {
+                x: area.x + start * CELL,
+                y: area.y + row * CELL,
+                width: (column * CELL).min(area.width) - start * CELL,
+                height: ((row + 1) * CELL).min(area.height) - row * CELL,
+            };
+            // The same run in the row above grows downwards.
+            match rects
+                .iter_mut()
+                .find(|r| r.x == run.x && r.width == run.width && r.y + r.height == run.y)
+            {
+                Some(above) => above.height += run.height,
+                None => rects.push(run),
+            }
+        }
+    }
+    rects
+}
+
+/// Whether `rects` together leave nothing of `area`.
+fn covers(rects: &[Rect], area: Rect) -> bool {
+    let edges = |start: i32, length: i32, sides: fn(&Rect) -> (i32, i32)| {
+        let mut all: Vec<i32> = rects
+            .iter()
+            .flat_map(|r| {
+                let (from, size) = sides(r);
+                [from, from.saturating_add(size)]
+            })
+            .filter(|&edge| edge > start && edge < start + length)
+            .chain([start])
+            .collect();
+        all.sort_unstable();
+        all.dedup();
+        all
+    };
+    let ys = edges(area.y, area.height, |r| (r.y, r.height));
+    edges(area.x, area.width, |r| (r.x, r.width))
+        .iter()
+        .all(|&x| {
+            ys.iter().all(|&y| {
+                let pixel = Rect {
+                    x,
+                    y,
+                    width: 1,
+                    height: 1,
+                };
+                rects.iter().any(|&r| shared(r, pixel).is_some())
+            })
+        })
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Layer {
+    pub id: u64,
     pub rect: Rect,
     pub pid: u32,
     /// Highdive's own.
@@ -27,10 +143,11 @@ pub struct Layer {
     /// The pointer goes through it.
     pub click_through: bool,
     pub opacity: Opacity,
+    pub reach: Reach,
 }
 
 /// Why there is no picture of the focused window.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Unseen {
     NoWindow,
     Minimized,
@@ -38,13 +155,25 @@ pub enum Unseen {
     Own,
     Hidden,
     SeeThrough,
-    Covered,
+    /// By the named program, when the system tells.
+    Covered(String),
     Restless,
 }
 
 impl fmt::Display for Unseen {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
+            Self::Covered(program) => {
+                let program = if program.is_empty() {
+                    "another program"
+                } else {
+                    program
+                };
+                return write!(
+                    f,
+                    "{program} has a window over the whole of the focused window; close or move it, then try again"
+                );
+            }
             Self::NoWindow => "no window has the keyboard, so there is nothing to look at",
             Self::Minimized => "the focused window is minimized",
             Self::OffScreen => "the focused window is not on any screen",
@@ -55,7 +184,6 @@ impl fmt::Display for Unseen {
             Self::SeeThrough => {
                 "this window is see-through, so a picture of it would show what is behind it"
             }
-            Self::Covered => "another window covers the whole of the focused window",
             Self::Restless => "the window kept changing while Highdive looked at it; try again",
         })
     }
@@ -99,14 +227,16 @@ pub fn monitor(window: Rect, monitors: &[Rect]) -> Option<usize> {
 }
 
 /// The scene of `focused` on `monitor`, in screen pixels. `above` are the windows stacked over it, in any order,
-/// and `apps` the processes that make up its program.
+/// and `apps` the processes that make up its program. `there` asks the system whether a window takes the pointer
+/// at a point, and `program` names a process's program.
 pub fn scene(
-    window: u64,
     generation: u64,
     monitor: Rect,
     focused: Layer,
     apps: &[u32],
     above: &[Layer],
+    there: impl Fn(u64, i32, i32) -> bool,
+    program: impl Fn(u32) -> String,
 ) -> io::Result<Scene> {
     let visible = shared(focused.rect, monitor).ok_or(Unseen::OffScreen)?;
     if focused.ours {
@@ -119,30 +249,46 @@ pub fn scene(
         return Err(Unseen::SeeThrough.into());
     }
     let (mut overlays, mut occluders) = (vec![], vec![]);
+    // How much of the window each process's windows mask.
+    let mut culprits: Vec<(i64, u32)> = vec![];
     for layer in above {
-        if shared(layer.rect, visible).is_none() || layer.opacity == Opacity::Invisible {
+        let Some(overlap) = shared(layer.rect, visible) else {
             continue;
-        }
-        // Our marks over the screen: not in the picture, and the pointer goes through them.
-        if layer.ours && layer.hidden && layer.click_through {
-            continue;
-        }
-        let popup = layer.owned || (!layer.switchable && apps.contains(&layer.pid));
+        };
+        // Our own are masked wherever they are, but for marks that are neither in a picture nor in the way.
         let masks = if layer.ours {
+            if layer.hidden && layer.click_through {
+                continue;
+            }
             &mut overlays
-        } else if popup && !layer.hidden {
-            continue;
         } else {
+            let popup = layer.owned || (!layer.switchable && apps.contains(&layer.pid));
+            if layer.reach == Reach::Nowhere || (popup && !layer.hidden) {
+                continue;
+            }
             &mut occluders
         };
-        if shared(layer.rect, visible) == Some(visible) {
-            return Err(Unseen::Covered.into());
-        }
-        masks.push(layer.rect);
+        let rects = if !layer.ours && layer.reach == Reach::Parts {
+            parts(overlap, |x, y| there(layer.id, x, y))
+        } else {
+            vec![layer.rect]
+        };
+        let area: i64 = rects
+            .iter()
+            .filter_map(|&r| shared(r, visible))
+            .map(|r| i64::from(r.width) * i64::from(r.height))
+            .sum();
+        culprits.push((area, layer.pid));
+        masks.extend(rects);
+    }
+    let all: Vec<Rect> = overlays.iter().chain(&occluders).copied().collect();
+    if covers(&all, visible) {
+        let worst = culprits.iter().max().map_or(0, |&(_, pid)| pid);
+        return Err(Unseen::Covered(program(worst)).into());
     }
     Ok(Scene {
         generation,
-        window,
+        window: focused.id,
         transform: Transform {
             logical: monitor,
             rotation: Rotation::Upright,
@@ -182,13 +328,33 @@ mod tests {
 
     fn unseen(result: io::Result<Scene>) -> Unseen {
         let error = result.err().expect("refused");
-        *error.get_ref().unwrap().downcast_ref().unwrap()
+        error
+            .get_ref()
+            .unwrap()
+            .downcast_ref::<Unseen>()
+            .unwrap()
+            .clone()
+    }
+
+    fn seen(focused: Layer, above: &[Layer], monitor: Rect) -> io::Result<Scene> {
+        scene(
+            3,
+            monitor,
+            focused,
+            &[1],
+            above,
+            |_, _, _| true,
+            |pid| format!("app{pid}.exe"),
+        )
     }
 
     #[test]
     fn other_windows_and_ours_are_masked_and_the_apps_own_popups_kept() {
         let monitor = rect(0, 0, 1000, 800);
-        let focused = layer(rect(100, 100, 600, 500), 1);
+        let focused = Layer {
+            id: 7,
+            ..layer(rect(100, 100, 600, 500), 1)
+        };
         let other = layer(rect(600, 500, 200, 200), 2);
         let ours = Layer {
             ours: true,
@@ -216,17 +382,18 @@ mod tests {
             ours: true,
             hidden: true,
             click_through: true,
+            reach: Reach::Nowhere,
             ..layer(monitor, 3)
         };
         let ghost = Layer {
-            opacity: Opacity::Invisible,
+            reach: Reach::Nowhere,
             ..layer(monitor, 4)
         };
         let away = layer(rect(800, 0, 100, 100), 2);
         let above = [
             other, ours, menu, dialog, second, tip, secret, marks, ghost, away,
         ];
-        let scene = scene(7, 3, monitor, focused, &[1], &above).unwrap();
+        let scene = seen(focused, &above, monitor).unwrap();
         assert_eq!(scene.overlays, [ours.rect]);
         assert_eq!(
             scene.occluders,
@@ -236,11 +403,64 @@ mod tests {
     }
 
     #[test]
+    fn an_overlay_blocks_only_what_of_it_takes_the_pointer() {
+        assert_eq!(reach(true, Opacity::Solid, true, false), Reach::Nowhere);
+        assert_eq!(
+            reach(false, Opacity::Invisible, true, false),
+            Reach::Nowhere
+        );
+        assert_eq!(
+            reach(false, Opacity::Translucent, true, false),
+            Reach::Parts
+        );
+        assert_eq!(reach(false, Opacity::Translucent, true, true), Reach::Whole);
+        assert_eq!(reach(false, Opacity::Solid, false, false), Reach::Whole);
+
+        let monitor = rect(0, 0, 1000, 800);
+        let focused = layer(rect(100, 100, 600, 500), 1);
+        let overlay = Layer {
+            id: 9,
+            reach: Reach::Parts,
+            ..layer(monitor, 2)
+        };
+        let over = |there: fn(i32, i32) -> bool| {
+            scene(
+                0,
+                monitor,
+                focused,
+                &[1],
+                &[overlay],
+                |id, x, y| id == 9 && there(x, y),
+                |_| "app.exe".into(),
+            )
+        };
+        assert!(over(|_, _| false).unwrap().occluders.is_empty());
+        // A badge 100 by 40 in the window's corner: all of it black, and little around it.
+        let badge = |x, y| (100..200).contains(&x) && (100..140).contains(&y);
+        let masks = over(badge).unwrap().occluders;
+        for point in [(100, 100), (199, 139)] {
+            assert!(
+                masks
+                    .iter()
+                    .any(|&m| shared(m, rect(point.0, point.1, 1, 1)).is_some())
+            );
+        }
+        assert!(
+            masks
+                .iter()
+                .all(|m| m.x + m.width <= 228 && m.y + m.height <= 164),
+            "{masks:?}"
+        );
+        // One that takes the pointer everywhere covers, and its edges stay exact.
+        assert_eq!(unseen(over(|_, _| true)), Unseen::Covered("app.exe".into()));
+        assert_eq!(parts(rect(3, 5, 50, 20), |_, _| true), [rect(3, 5, 50, 20)]);
+    }
+
+    #[test]
     fn what_cannot_be_shown_is_named() {
         let monitor = rect(0, 0, 1000, 800);
         let window = layer(rect(100, 100, 600, 500), 1);
-        let refused =
-            |focused: Layer, above: &[Layer]| unseen(scene(1, 0, monitor, focused, &[1], above));
+        let refused = |focused: Layer, above: &[Layer]| unseen(seen(focused, above, monitor));
         let with = |change: fn(&mut Layer)| {
             let mut l = window;
             change(&mut l);
@@ -253,7 +473,16 @@ mod tests {
             Unseen::SeeThrough
         );
         assert_eq!(refused(with(|l| l.rect.x = 5000), &[]), Unseen::OffScreen);
-        assert_eq!(refused(window, &[layer(monitor, 2)]), Unseen::Covered);
+        assert_eq!(
+            refused(window, &[layer(monitor, 2)]),
+            Unseen::Covered("app2.exe".into())
+        );
+        // Two that only together cover it; the one with the larger share is named.
+        let halves = [
+            layer(rect(0, 0, 500, 800), 2),
+            layer(rect(500, 0, 500, 800), 4),
+        ];
+        assert_eq!(refused(window, &halves), Unseen::Covered("app2.exe".into()));
     }
 
     #[test]
@@ -265,7 +494,7 @@ mod tests {
         assert_eq!(monitor(rect(-2, 0, 4, 2), &monitors), Some(0), "a tie");
         assert_eq!(monitor(rect(50, 0, 4, 2), &monitors), None);
         let cover = layer(rect(-2, 0, 1, 1), 2);
-        let scene = scene(1, 0, monitors[1], layer(window, 1), &[1], &[cover]).unwrap();
+        let scene = seen(layer(window, 1), &[cover], monitors[1]).unwrap();
         // Each pixel holds its own column and row.
         let frame = Frame {
             width: 6,

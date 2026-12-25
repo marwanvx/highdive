@@ -135,7 +135,7 @@ fn hosted(frame: HWND) -> Option<u32> {
 }
 
 /// The program's file name and, for a packaged app, its package family name; empty when Windows does not tell.
-fn program(pid: u32) -> (String, String) {
+pub(super) fn program(pid: u32) -> (String, String) {
     // SAFETY: the handle is owned; each buffer is as long as the length passed with it.
     unsafe {
         let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
