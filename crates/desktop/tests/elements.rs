@@ -439,12 +439,6 @@ async fn winforms_controls_are_set_and_a_dialog_does_not_block() {
     clicked.unwrap();
     assert!(start.elapsed() < budget::scaled(Duration::from_secs(2)));
     let dialog = window_titled_front(&desktop, id);
-    let listed = desktop
-        .windows()
-        .unwrap()
-        .into_iter()
-        .find(|w| w.id == dialog);
-    println!("DIAG front {listed:?}");
     let message = values.dialog(dialog).await;
     println!("dialog: {message:?}");
     assert!(message.contains("rapport été 文件"), "{message:?}");
@@ -543,11 +537,18 @@ async fn a_page_in_edge_is_listed_with_its_passwords_masked() {
     let id = window_titled(&desktop, "Highdive page");
     desktop.focus(id).await.unwrap();
     let start = Instant::now();
-    let first = values.map(id).await;
-    let first = first.unwrap();
+    // A browser builds a page's tree only once asked. The first list waits for it as long as it may; a browser
+    // that has just started can take longer still.
+    let mut lists = 1;
+    let mut first = values.map(id).await.unwrap();
     println!("first list after {:?}:", start.elapsed());
     print(&first);
-    assert!(first.iter().any(|e| e.name == "Send"), "the page at once");
+    while !first.iter().any(|e| e.name == "Send") {
+        assert!(start.elapsed() < budget::scaled(Duration::from_secs(3)));
+        first = values.map(id).await.unwrap();
+        lists += 1;
+    }
+    println!("the page in list {lists}, after {:?}", start.elapsed());
     let map = mapped(
         &mut values,
         id,
