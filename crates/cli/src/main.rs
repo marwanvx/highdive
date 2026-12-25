@@ -208,11 +208,24 @@ fn main() -> ExitCode {
             }
         }
         if args.as_slice() == [windows::BACKGROUND] {
+            match windows::watch() {
+                Ok(true) => return ExitCode::SUCCESS,
+                Ok(false) => return ExitCode::FAILURE,
+                // Running unwatched is better than not running.
+                Err(_) => {}
+            }
+        }
+        if args.as_slice() == [windows::BACKGROUND] || args.as_slice() == [windows::RUN] {
             return match launch() {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(err) => {
-                    windows::alert(&format!("Highdive could not start: {err}"));
-                    ExitCode::FAILURE
+                    // The bar stopping is the one error that comes after Highdive has started.
+                    windows::alert(&if err.kind() == io::ErrorKind::ConnectionAborted {
+                        err.to_string()
+                    } else {
+                        format!("Highdive could not start: {err}")
+                    });
+                    ExitCode::from(windows::TOLD)
                 }
             };
         }

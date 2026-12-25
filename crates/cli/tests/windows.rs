@@ -203,6 +203,9 @@ fn listening_uses_the_voice_settings_and_tells_the_bar_why_it_cannot() {
     );
 }
 
+/// Held by a test that looks for console windows or opens one, as they share the screen.
+static SCREEN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// The visible console windows, the old ones and Windows Terminal's.
 fn consoles() -> std::collections::HashSet<isize> {
     use windows::{
@@ -262,6 +265,7 @@ fn new_consoles_during(work: impl FnOnce()) -> usize {
 fn nothing_started_for_the_window_program_opens_a_console() {
     use std::os::windows::process::CommandExt;
     use windows::Win32::System::Threading::{CREATE_NEW_CONSOLE, CREATE_NO_WINDOW};
+    let _screen = SCREEN.lock().unwrap_or_else(|e| e.into_inner());
     // The control: the watcher sees a console when one does appear.
     assert_ne!(
         new_consoles_during(|| {
@@ -297,17 +301,11 @@ fn nothing_started_for_the_window_program_opens_a_console() {
     assert_eq!(seen, 0, "a console window appeared");
 }
 
-/// A double click on `highdive.exe` gives it a console; Highdive leaves it at once and runs on
-/// without one. A program that stays stands in for the bar.
-#[test]
-fn a_double_click_leaves_no_console_window_behind() {
-    use std::os::windows::process::CommandExt;
-    use windows::Win32::System::Threading::CREATE_NEW_CONSOLE;
-    let home = home();
+/// A copy of Highdive in a folder of its own, with a program that stays standing in for the bar.
+fn installed(home: &tempfile::TempDir) -> std::path::PathBuf {
     let folder = home.path().join("Highdive Zoë");
     std::fs::create_dir(&folder).unwrap();
-    let exe = folder.join("highdive.exe");
-    std::fs::copy(env!("CARGO_BIN_EXE_highdive"), &exe).unwrap();
+    std::fs::copy(env!("CARGO_BIN_EXE_highdive"), folder.join("highdive.exe")).unwrap();
     let system = std::env::var("SystemRoot").unwrap();
     std::fs::copy(
         format!(r"{system}\System32\notepad.exe"),
@@ -321,27 +319,159 @@ fn a_double_click_leaves_no_console_window_behind() {
         folder.join(r"en-US\highdive-ui.exe.mui"),
     )
     .unwrap();
-    let mut command = Command::new(&exe);
-    for (name, value) in cli(&home, &[]).get_envs() {
+    folder
+}
+
+fn installed_command(home: &tempfile::TempDir, folder: &std::path::Path) -> Command {
+    let mut command = Command::new(folder.join("highdive.exe"));
+    for (name, value) in cli(home, &[]).get_envs() {
         command.env(name, value.unwrap());
     }
-    let mut started = command
+    command
+}
+
+/// End the processes of this copy whose name matches, as Task Manager would.
+fn end(folder: &std::path::Path, name: &str, only: &str) {
+    let script = format!(
+        "Get-CimInstance Win32_Process -Filter \"Name='{name}'\" | Where-Object {{ $_.ExecutablePath -like '{}*' -and $_.CommandLine -like '*{only}*' }} | ForEach-Object {{ Stop-Process -Id $_.ProcessId -Force }}",
+        folder.display()
+    );
+    Command::new("powershell")
+        .args(["-NoProfile", "-Command", &script])
+        .status()
+        .unwrap();
+}
+
+fn until(what: &str, mut done: impl FnMut() -> bool) {
+    let limit = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while !done() {
+        assert!(std::time::Instant::now() < limit, "{what}");
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}
+
+/// A double click on `highdive.exe` gives it a console; Highdive leaves it at once and runs on
+/// without one.
+#[test]
+fn a_double_click_leaves_no_console_window_behind() {
+    use std::os::windows::process::CommandExt;
+    use windows::Win32::System::Threading::CREATE_NEW_CONSOLE;
+    let _screen = SCREEN.lock().unwrap_or_else(|e| e.into_inner());
+    let home = home();
+    let folder = installed(&home);
+    // The machine that runs this may have consoles of its own on screen.
+    let before = consoles();
+    let mut started = installed_command(&home, &folder)
         .creation_flags(CREATE_NEW_CONSOLE.0)
         .spawn()
         .unwrap();
     assert!(started.wait().unwrap().success());
     std::thread::sleep(std::time::Duration::from_secs(3));
-    let left = consoles();
+    let left: Vec<String> = consoles().difference(&before).map(|&w| title(w)).collect();
     // It runs on: its own daemon answers.
     let stopped = run(&home, &["stop"]);
-    let end = format!(
-        "Get-Process highdive, highdive-ui -ErrorAction SilentlyContinue | Where-Object Path -like '{}*' | Stop-Process -Force",
-        folder.display()
-    );
-    Command::new("powershell")
-        .args(["-NoProfile", "-Command", &end])
-        .status()
-        .unwrap();
+    end(&folder, "highdive.exe", "");
+    end(&folder, "highdive-ui.exe", "");
     assert_eq!(stopped, (Some(1), "idle\n".into()));
-    assert!(left.is_empty(), "a console window stayed");
+    assert!(left.is_empty(), "a console window stayed: {left:?}");
+}
+
+fn title(window: isize) -> String {
+    use windows::Win32::{Foundation::HWND, UI::WindowsAndMessaging::GetWindowTextW};
+    let mut text = [0u16; 512];
+    // SAFETY: the call writes no more than the buffer it is given.
+    let length = unsafe { GetWindowTextW(HWND(window as *mut _), &mut text) };
+    String::from_utf16_lossy(&text[..length.max(0) as usize])
+}
+
+/// The words of the message box the process shows, which is then closed.
+fn message_of(process: u32) -> String {
+    use windows::{
+        Win32::{
+            Foundation::{LPARAM, WPARAM},
+            UI::WindowsAndMessaging::{
+                FindWindowExW, GetDlgItemTextW, GetWindowThreadProcessId, PostMessageW, WM_CLOSE,
+            },
+        },
+        core::w,
+    };
+    let mut words = String::new();
+    until("no message was shown", || {
+        let mut after = None;
+        // SAFETY: the calls take window handles, which may be stale, and buffers of ours.
+        unsafe {
+            while let Ok(window) = FindWindowExW(None, after, w!("#32770"), w!("Highdive")) {
+                let mut owner = 0;
+                GetWindowThreadProcessId(window, Some(&mut owner));
+                if owner == process {
+                    let mut text = [0u16; 1024];
+                    // 0xFFFF is where a message box keeps its text.
+                    let length = GetDlgItemTextW(window, 0xFFFF, &mut text);
+                    words = String::from_utf16_lossy(&text[..length as usize]);
+                    PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0)).unwrap();
+                    return true;
+                }
+                after = Some(window);
+            }
+        }
+        false
+    });
+    words
+}
+
+/// With no console, a crash of Highdive or of its bar would otherwise be a silent disappearance.
+#[test]
+fn a_crash_is_said_on_screen() {
+    use std::os::windows::process::CommandExt;
+    use windows::Win32::System::Threading::CREATE_NO_WINDOW;
+    let home = home();
+    let folder = installed(&home);
+    for (name, only, said) in [
+        (
+            "highdive.exe",
+            "--run-watched",
+            "Highdive stopped unexpectedly",
+        ),
+        ("highdive-ui.exe", "", "bar stopped unexpectedly"),
+    ] {
+        let mut watcher = installed_command(&home, &folder)
+            .arg("--background")
+            .creation_flags(CREATE_NO_WINDOW.0)
+            .spawn()
+            .unwrap();
+        until("Highdive did not start", || {
+            run(&home, &["stop"]).0 == Some(1)
+        });
+        end(&folder, name, only);
+        // The crash of the daemon is told by the watcher, the end of the bar by the daemon.
+        let teller = if only.is_empty() {
+            let mut pid = 0;
+            until("no daemon", || {
+                pid = child_of(watcher.id());
+                pid != 0
+            });
+            pid
+        } else {
+            watcher.id()
+        };
+        let words = message_of(teller);
+        assert!(words.contains(said), "{words}");
+        assert!(!words.contains("could not start"), "{words}");
+        assert!(!watcher.wait().unwrap().success());
+    }
+    end(&folder, "highdive-ui.exe", "");
+}
+
+fn child_of(parent: u32) -> u32 {
+    let script = format!(
+        "(Get-CimInstance Win32_Process -Filter \"Name='highdive.exe' and ParentProcessId={parent}\").ProcessId"
+    );
+    let out = Command::new("powershell")
+        .args(["-NoProfile", "-Command", &script])
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&out.stdout)
+        .trim()
+        .parse()
+        .unwrap_or(0)
 }
