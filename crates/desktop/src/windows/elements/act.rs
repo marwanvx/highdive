@@ -8,7 +8,10 @@ use ::windows::{
         Foundation::{HWND, LPARAM, POINT, WPARAM},
         UI::{
             Input::KeyboardAndMouse::IsWindowEnabled,
-            WindowsAndMessaging::{BM_CLICK, PostMessageW, RealGetWindowClassW},
+            WindowsAndMessaging::{
+                BM_CLICK, GA_ROOT, GetAncestor, GetForegroundWindow, PostMessageW,
+                RealGetWindowClassW,
+            },
         },
     },
     core::{BSTR, Interface},
@@ -251,6 +254,12 @@ pub(super) fn operate(s: &mut Session, element: &Element, event: &InputEvent) ->
     if let Some(Press::Invoke(_) | Press::Toggle(_) | Press::Select(_)) = press
         && let Some(button) = native_button(&c.now)
     {
+        // Windows may drop a posted click while the button's window is not the active one, and says
+        // nothing: the pointer does it then, with every check of an input.
+        // SAFETY: handles just read; both calls accept a null or closed one.
+        if unsafe { GetForegroundWindow() != GetAncestor(button, GA_ROOT) } {
+            return Err(unsupported());
+        }
         // Asked through the pattern, a button that opens a dialog holds its program inside our call, and it
         // answers nothing until the dialog is closed. Posted, the click is the program's own business.
         // SAFETY: a message without pointers to a window just read.

@@ -337,7 +337,6 @@ impl Values {
     pub async fn dialog(&mut self, window: u64) -> String {
         self.run(budget::scaled(BUDGET), move |s| map::dialog(s, window))
             .await
-            .inspect_err(|why| eprintln!("DIAG dialog: {why}"))
             .unwrap_or_default()
     }
 
