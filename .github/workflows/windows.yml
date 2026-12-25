@@ -43,3 +43,28 @@ jobs:
       - name: Test workspace
         if: ${{ !cancelled() }}
         run: cargo test --locked --no-fail-fast
+
+      # The official installer, by its hash, into a folder of our own choosing with a space and a
+      # letter outside ASCII, so that it is found by what it wrote in the registry and not by PATH.
+      - name: Install Tesseract
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          $setup = Join-Path $env:RUNNER_TEMP 'tesseract-setup.exe'
+          Invoke-WebRequest 'https://github.com/tesseract-ocr/tesseract/releases/download/5.5.6/tesseract-ocr-w64-setup-5.5.6.20261219.exe' -OutFile $setup
+          if ((Get-FileHash $setup).Hash -ne '094084a2c183be3b2d834ae5e15a942ebb85695ea164b1364e50d650c931d7e8') { throw 'not the pinned installer' }
+          Start-Process $setup -ArgumentList '/S /D=C:\Tools Zoë\Tesseract-OCR' -Wait
+
+      - name: Read text in real images with it
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          $env:XDG_DATA_HOME = Join-Path $env:RUNNER_TEMP 'ocr Zoë'
+          cargo run --locked -p highdive-cli -- setup ocr download en
+          if ($LASTEXITCODE) { exit 1 }
+          cargo test --locked -p highdive-agent --lib recognizes_english_fields -- --ignored --nocapture
+          if ($LASTEXITCODE) { exit 1 }
+          $report = cargo run --locked -p highdive-cli -- doctor
+          $report
+          if (-not ($report -match 'PASS  Reading text from the screen')) { throw 'doctor does not see it' }
+          exit 0

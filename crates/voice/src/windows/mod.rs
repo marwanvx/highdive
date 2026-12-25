@@ -6,13 +6,19 @@ use ::windows::{
     Win32::{
         Globalization::{CP_ACP, CP_UTF8, GetACP, WC_NO_BEST_FIT_CHARS, WideCharToMultiByte},
         Storage::FileSystem::GetShortPathNameW,
-        System::Com::CoTaskMemFree,
+        System::{
+            Com::CoTaskMemFree,
+            Registry::{
+                HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RRF_SUBKEY_WOW6464KEY,
+                RegGetValueW,
+            },
+        },
         UI::Shell::{
             FOLDERID_CommonPrograms, FOLDERID_LocalAppData, FOLDERID_Programs, KF_FLAG_DEFAULT,
             SHGetKnownFolderPath,
         },
     },
-    core::{BOOL, GUID, HSTRING, PCSTR, PCWSTR},
+    core::{BOOL, GUID, HSTRING, PCSTR, PCWSTR, w},
 };
 use std::{
     ffi::{CString, OsString},
@@ -42,6 +48,32 @@ pub(crate) fn start_menus() -> impl Iterator<Item = PathBuf> {
     [&FOLDERID_Programs, &FOLDERID_CommonPrograms]
         .into_iter()
         .filter_map(|id| known_folder(id).ok())
+}
+
+/// The folders Tesseract's installer says it installed to: for this user, then for everyone.
+pub(crate) fn tesseract_dirs() -> impl Iterator<Item = PathBuf> {
+    [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE]
+        .into_iter()
+        .filter_map(|hive| {
+            let mut value = [0u16; 1024];
+            let mut bytes = size_of_val(&value) as u32;
+            // SAFETY: the size is that of the buffer, and the call ends the string with zero.
+            unsafe {
+                RegGetValueW(
+                    hive,
+                    w!(r"SOFTWARE\Tesseract-OCR"),
+                    w!("InstallDir"),
+                    RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY,
+                    None,
+                    Some(value.as_mut_ptr().cast()),
+                    Some(&mut bytes),
+                )
+            }
+            .ok()
+            .ok()?;
+            let length = value.iter().position(|unit| *unit == 0)?;
+            (length > 0).then(|| OsString::from_wide(&value[..length]).into())
+        })
 }
 
 /// Start a program without a console window flashing up.

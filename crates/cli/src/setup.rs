@@ -91,7 +91,25 @@ pub fn ocr(language: Option<&str>, json: bool) -> Result<()> {
     if !json {
         println!("{n} file(s) downloaded and checked against their SHA-256");
     }
+    // Linux names its package; Windows users have nothing that would tell them.
+    #[cfg(windows)]
+    if !tesseract_runs() {
+        return Err("the data is downloaded, but Tesseract, the program that reads it, is not installed. Install it with `winget install UB-Mannheim.TesseractOCR` or from https://github.com/tesseract-ocr/tesseract/releases".into());
+    }
     Ok(())
+}
+
+#[cfg(windows)]
+fn tesseract_runs() -> bool {
+    use std::{os::windows::process::CommandExt, process::Stdio};
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    std::process::Command::new(models::tesseract())
+        .arg("--version")
+        .creation_flags(CREATE_NO_WINDOW)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
 }
 
 /// `setup library`: the Moonshine library for this CPU.

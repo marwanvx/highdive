@@ -201,12 +201,16 @@ pub fn tesseract() -> PathBuf {
         let on_path = std::env::var_os("PATH").is_some_and(|path| {
             std::env::split_paths(&path).any(|dir| dir.join("tesseract.exe").is_file())
         });
-        let installed = [("ProgramFiles", ""), ("LOCALAPPDATA", "Programs")]
+        // The installer records its folder, which the user may have chosen; the usual ones follow.
+        let usual = [("ProgramFiles", ""), ("LOCALAPPDATA", "Programs")]
             .iter()
             .filter_map(|(base, under)| {
                 let base = PathBuf::from(std::env::var_os(base)?);
-                Some(base.join(under).join(r"Tesseract-OCR\tesseract.exe"))
-            })
+                Some(base.join(under).join("Tesseract-OCR"))
+            });
+        let installed = crate::windows::tesseract_dirs()
+            .chain(usual)
+            .map(|dir| dir.join("tesseract.exe"))
             .find(|exe| exe.is_file());
         if let Some(exe) = installed.filter(|_| !on_path) {
             return exe;
