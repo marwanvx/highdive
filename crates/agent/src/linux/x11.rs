@@ -256,9 +256,9 @@ impl Desktop for X11Desktop {
 
     async fn field_text(
         &mut self,
-        query: highdive_desktop::elements::atspi::FieldQuery<'_>,
-    ) -> io::Result<Option<highdive_desktop::elements::atspi::FieldSample>> {
-        use highdive_desktop::elements::atspi::FieldQuery;
+        query: highdive_desktop::elements::FieldQuery<'_>,
+    ) -> io::Result<Option<highdive_desktop::elements::FieldSample>> {
+        use highdive_desktop::elements::FieldQuery;
         if matches!(query, FieldQuery::After(None)) {
             return self.values.focused(None, query).await;
         }

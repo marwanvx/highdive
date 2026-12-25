@@ -25,7 +25,7 @@ impl<D: Desktop> Tools<D> {
                     let mut chars = key.chars();
                     let c = match (chars.next(), chars.next()) {
                         (Some(c), None) => Some(c),
-                        _ => highdive_desktop::keymap::key_char(&key.to_lowercase()),
+                        _ => highdive_desktop::keys::key_char(&key.to_lowercase()),
                     };
                     let text = c.ok_or(why)?.into();
                     InputEvent::Text(Text {

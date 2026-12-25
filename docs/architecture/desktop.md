@@ -29,7 +29,7 @@ The stream worker keeps only the newest frame. Demand and event pacing were trie
 
 ## Frames for models
 
-A model never gets a raw frame. On GNOME Wayland, [`filter.rs`](../../crates/desktop/src/linux/capture/filter.rs) reads the scene (window geometry), takes a frame presented after that, filters it and reads the scene again. A changed scene discards the frame. Password fields are scanned only for the first reading, so the second compares geometry, focus, overlays and banners. One capture has 4.1 s and up to three attempts; Stop cancels it, and capture never resends input.
+A model never gets a raw frame. On GNOME Wayland, [`filter.rs`](../../crates/desktop/src/linux/capture/filter.rs) (cropping and masking are in the shared [`capture/filter.rs`](../../crates/desktop/src/capture/filter.rs)) reads the scene (window geometry), takes a frame presented after that, filters it and reads the scene again. A changed scene discards the frame. Password fields are scanned only for the first reading, so the second compares geometry, focus, overlays and banners. One capture has 4.1 s and up to three attempts; Stop cancels it, and capture never resends input.
 
 The frame is cropped to the focused window, and these are blacked out:
 
