@@ -50,7 +50,7 @@ Locations are in [configuration](../CONFIGURATION.md#files-and-keyring). Moonshi
 
 The Moonshine library comes from the official wheel: Linux x86-64 or aarch64, Windows x86-64. `HIGHDIVE_MOONSHINE_LIB` points at another trusted build.
 
-`highdive setup voice` replays six English clips on each installed Moonshine model and recommends the most accurate one whose 90th-percentile time from end of speech to text is within 1 s. If none is that fast, it recommends the fastest. It only advises and never writes the configuration.
+`highdive setup voice` replays two computer-made English clips on each installed Moonshine model and recommends the most accurate one whose 90th-percentile time from end of speech to text is within 1 s. If none is that fast, it recommends the fastest. It only advises and never writes the configuration.
 
 ## Spoken replies
 

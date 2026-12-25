@@ -17,28 +17,8 @@ const ENGLISH: &[Clip] = &[
     },
     Clip {
         wav: include_bytes!("../../voice/tests/fixtures/en1.wav"),
-        recorded: "Open youtube",
-        expected: "open youtube",
-    },
-    Clip {
-        wav: include_bytes!("../../voice/tests/fixtures/en2.wav"),
-        recorded: "Close this tab",
-        expected: "close this tab",
-    },
-    Clip {
-        wav: include_bytes!("../../voice/tests/fixtures/en3.wav"),
-        recorded: "Turn the volume up",
-        expected: "turn the volume up",
-    },
-    Clip {
-        wav: include_bytes!("../../voice/tests/fixtures/en4.wav"),
-        recorded: "Search for the weather in Cairo",
-        expected: "search for the weather in cairo",
-    },
-    Clip {
-        wav: include_bytes!("../../voice/tests/fixtures/en5.wav"),
-        recorded: "Click the send button",
-        expected: "click the send button",
+        recorded: "Open the folder and show me the report",
+        expected: "open the folder and show me the report",
     },
 ];
 

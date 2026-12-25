@@ -1,6 +1,6 @@
 name: Windows voice
 
-# The speech engines on the recorded clips, on both systems, and what only Windows has. Slow, as it
+# The speech engines on the test clips, on both systems, and what only Windows has. Slow, as it
 # downloads the engines, so it runs only when speech changes. windows.yml checks every change.
 on:
   push:
@@ -58,10 +58,10 @@ jobs:
       - name: Download the engines with Highdive's pinned downloader
         run: cargo test --locked -p highdive-voice download_the_engines -- --ignored --nocapture
 
-      - name: Unit tests and Moonshine on the recorded clips
+      - name: Unit tests and Moonshine on the test clips
         run: cargo test --locked -p highdive-voice -- --nocapture --test-threads=1
 
-      - name: Whisper on the recorded clips
+      - name: Whisper on the test clips
         if: ${{ !cancelled() }}
         run: cargo test --locked -p highdive-voice whisper_hears -- --ignored --nocapture
 

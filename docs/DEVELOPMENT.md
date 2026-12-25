@@ -188,7 +188,7 @@ A running daemon is reused even after you rebuild. Quit the bar and its daemon b
 
 ## Replay benchmark
 
-`highdive bench` (or `bench replay`) runs six recorded English commands through the speech gate and router against a fake desktop: no microphone, desktop or network. With the English Moonshine model installed it also scores transcripts; otherwise it uses recorded results and says accuracy is unavailable. It is unpaced, so it does not predict live latency. A running daemon receives the timelines.
+`highdive bench` (or `bench replay`) runs two computer-made [English clips](../crates/voice/tests/fixtures/README.md) through the speech gate and router against a fake desktop: no microphone, desktop or network. With the English Moonshine model installed it also scores transcripts; otherwise it uses recorded results and says accuracy is unavailable. It is unpaced, so it does not predict live latency. A running daemon receives the timelines.
 
 CI checks the stage times against [budgets.rs](../crates/bench/src/budgets.rs); a median more than 20% over fails:
 

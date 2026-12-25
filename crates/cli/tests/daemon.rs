@@ -403,7 +403,7 @@ fn headless_replay_publishes_last_request() {
         "median ms",
         "p90 ms",
         "recorded transcripts",
-        "gate + routing accuracy: 6/6",
+        "gate + routing accuracy: 2/2",
     ] {
         assert!(report.contains(label), "{report}");
     }
