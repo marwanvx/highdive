@@ -506,6 +506,27 @@ fn a_field_that_runs_what_is_typed_asks_first() {
 }
 
 #[test]
+fn a_window_that_can_run_what_is_typed_asks_when_no_control_is_known() {
+    for (app, class) in [
+        ("explorer.exe", "CabinetWClass"),
+        ("Explorer.EXE", "#32770"),
+        ("Taskmgr.exe", "#32770"),
+    ] {
+        let mut ctx = on_windows(app, class, "");
+        // A known control says itself whether it runs anything.
+        assert_eq!(risk_on(&text("cmd"), &ctx, true), Reversible, "{app}");
+        ctx.element = None;
+        for event in [text("cmd"), chord(ENTER)] {
+            assert_eq!(risk_on(&event, &ctx, true), Irreversible, "{app}");
+        }
+        assert_eq!(risk_on(&text("cmd"), &ctx, false), Reversible, "{app}");
+    }
+    let mut other = on_windows("notepad.exe", "#32770", "");
+    other.element = None;
+    assert_eq!(risk_on(&text("cmd"), &other, true), Reversible);
+}
+
+#[test]
 fn typing_in_the_windows_start_menu_and_search_asks_first() {
     for app in [
         "StartMenuExperienceHost.exe",

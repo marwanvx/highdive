@@ -241,6 +241,14 @@ pub(super) fn launcher_window(window: &Window) -> bool {
         .any(|program| window.app.eq_ignore_ascii_case(program))
 }
 
+/// A window with a box that runs what is typed, for when nothing says which control has the keyboard:
+/// File Explorer's address bar, the Run dialog and Task Manager's "Run new task".
+pub(super) fn may_run_typed(window: &Window) -> bool {
+    let app = |name| window.app.eq_ignore_ascii_case(name);
+    window.class.eq_ignore_ascii_case("CabinetWClass")
+        || window.class == "#32770" && (app("explorer.exe") || app("taskmgr.exe"))
+}
+
 /// Win+R (run a command) and Win+X (system menu). Evdev: Win 125/126, R 19 and X 45 where a US
 /// layout has them; `layout` adds where the target's own layout has them.
 pub(super) fn run_chord(codes: &[u32], layout: &[u32]) -> bool {

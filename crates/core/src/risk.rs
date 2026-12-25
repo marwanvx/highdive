@@ -507,7 +507,10 @@ fn risk_on(event: &InputEvent, ctx: &Context, windows: bool) -> Risk {
         return Risk::Manual;
     }
     let runs_typed = windows && ctx.window.as_ref().is_some_and(win::launcher_window)
-        || ctx.element.as_ref().is_some_and(|e| e.structure.runs_typed);
+        || match &ctx.element {
+            Some(element) => element.structure.runs_typed,
+            None => windows && ctx.window.as_ref().is_some_and(win::may_run_typed),
+        };
     // In the Start menu, a run box or an address bar, moving about and Escape run nothing.
     let moving = matches!(event, Chord(codes) | Hold(codes) if navigation(codes));
     if (runs_typed && !moving || terminal_on(ctx, windows))
