@@ -1,5 +1,5 @@
 use super::*;
-use std::{process::Command, thread::sleep, time::Instant};
+use std::{io::Write, process::Command, thread::sleep, time::Instant};
 
 fn wait_for(what: &str, ready: impl Fn() -> bool) {
     let until = Instant::now() + Duration::from_secs(30);
@@ -23,7 +23,7 @@ fn running(image: &str) -> bool {
 fn the_start_menu_is_listed_and_an_app_in_it_opens() {
     let apps = on_sta(apps).unwrap().unwrap();
     let names: Vec<&str> = apps.iter().map(|a| a.name.as_str()).collect();
-    eprintln!("{} apps: {names:?}", apps.len());
+    writeln!(std::io::stderr(), "{} apps: {names:?}", apps.len()).unwrap();
     assert!(!apps.iter().any(|a| a.id.eq_ignore_ascii_case(REFUSED)));
     let notepad = apps
         .iter()
@@ -89,7 +89,7 @@ fn the_system_says_what_opens_what_and_what_runs() {
         Some("notepad".into())
     );
     let browser = opener(ASSOCF_IS_PROTOCOL, "https");
-    eprintln!("default browser: {browser:?}");
+    writeln!(std::io::stderr(), "default browser: {browser:?}").unwrap();
     assert!(browser.is_some());
 
     let dir = tempfile::tempdir().unwrap();

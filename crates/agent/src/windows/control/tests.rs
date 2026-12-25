@@ -1,4 +1,5 @@
 use super::*;
+use std::io::Write;
 
 /// A build machine may have no sound device and no player: then the reason must say so.
 #[tokio::test]
@@ -13,14 +14,19 @@ async fn volume_and_media_answer_or_say_why_not() {
             assert_eq!(endpoint(Some(Control::ToggleMute)).unwrap().1, up.1);
             endpoint(Some(Control::VolumeSet(percent))).unwrap();
             assert_eq!(endpoint(None).unwrap(), (percent, muted));
-            eprintln!("volume: checked on a real device");
+            report("volume: checked on a real device");
         }
         Err(why) => {
-            eprintln!("volume: {why}");
+            report(&format!("volume: {why}"));
             assert_eq!(why.to_string(), "there is no audio output device");
         }
     }
     // The system's media session is there with or without a player.
     let players = read_media().await.unwrap();
-    eprintln!("media players: {players:?}");
+    report(&format!("media players: {players:?}"));
+}
+
+/// Past the test harness's capture, so that a passing run shows what this machine had.
+fn report(line: &str) {
+    writeln!(std::io::stderr(), "{line}").unwrap();
 }

@@ -2,8 +2,7 @@
 #![cfg(windows)]
 
 use std::{
-    io::{BufRead, BufReader},
-    os::windows::process::CommandExt,
+    io::{BufRead, BufReader, Write},
     process::{Child, Command, Output, Stdio},
 };
 use tempfile::TempDir;
@@ -110,6 +109,8 @@ fn the_commands_reach_the_daemon_and_say_plainly_when_they_cannot() {
 fn doctor_reports_without_names() {
     let home = home();
     let (_, text) = run(&home, &["doctor"]);
+    // Past the test harness's capture, so that a passing run still shows the report.
+    writeln!(std::io::stderr(), "{text}").unwrap();
     for expected in [
         "Config valid",
         "Daemon running",
@@ -130,23 +131,29 @@ fn doctor_reports_without_names() {
 /// A console of its own, set to an old code page: what is typed and what is shown stay Unicode.
 #[test]
 fn arguments_and_output_are_unicode_in_an_old_console() {
-    const CREATE_NEW_CONSOLE: u32 = 0x10;
     let home = home();
     let shown = home.path().join("screen.txt");
-    // Written to CON, the console itself: otherwise this test's own pipes are inherited.
-    let script = format!(
-        "chcp 437 > $null; cmd /d /c '{} setup ocr download خلدون >CON 2>CON'; \\
-         $ui = $Host.UI.RawUI; \\
-         $area = New-Object Management.Automation.Host.Rectangle 0, 0, ($ui.BufferSize.Width - 1), $ui.CursorPosition.Y; \\
-         $text = -join ($ui.GetBufferContents($area) | ForEach-Object Character); \\
-         [IO.File]::WriteAllText('{}', $text)",
+    // A script file, started in a console of its own: nothing of this test's pipes is inherited.
+    let script = home.path().join("run.ps1");
+    let body = format!(
+        "chcp 437 > $null
+& '{}' setup ocr download 'خلدون'
+$ui = $Host.UI.RawUI
+$area = New-Object Management.Automation.Host.Rectangle 0, 0, ($ui.BufferSize.Width - 1), $ui.CursorPosition.Y
+[IO.File]::WriteAllText('{}', -join ($ui.GetBufferContents($area) | ForEach-Object Character))
+",
         env!("CARGO_BIN_EXE_highdive"),
         shown.display()
     );
+    // The mark tells Windows PowerShell that the file is UTF-8.
+    std::fs::write(&script, format!("\u{feff}{body}")).unwrap();
+    let start = format!(
+        "Start-Process powershell -Wait -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File','\"{}\"'",
+        script.display()
+    );
     let status = Command::new("powershell")
-        .args(["-NoProfile", "-Command", &script])
+        .args(["-NoProfile", "-Command", &start])
         .env("XDG_CONFIG_HOME", home.path())
-        .creation_flags(CREATE_NEW_CONSOLE)
         .status()
         .unwrap();
     assert!(status.success());

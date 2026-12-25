@@ -16,7 +16,7 @@ use highdive_core::engine::{
     codex::{Codex, Consent},
 };
 use highdive_core::{ProviderConsent, RequestSettings};
-use std::{io, sync::Arc, time::Duration};
+use std::{io, sync::Arc};
 use tokio::{
     process::{ChildStdin, ChildStdout},
     sync::oneshot,
@@ -29,6 +29,7 @@ use {
     },
     highdive_core::Backend,
     highdive_desktop::{capture::filter::gnome::Shell, keys, x11::X11},
+    std::time::Duration,
 };
 
 /// Codex, the registry and one desktop.
