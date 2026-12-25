@@ -160,3 +160,44 @@ $area = New-Object Management.Automation.Host.Rectangle 0, 0, ($ui.BufferSize.Wi
     let text = std::fs::read_to_string(shown).unwrap();
     assert!(text.contains("unknown language 'خلدون'"), "{text}");
 }
+
+/// The speech engine is fetched by the command a user runs, the saved settings choose it, and a
+/// failure to listen reaches the bar. The runner has no microphone. Downloads, so it runs where the
+/// voice engines are tested.
+#[test]
+#[ignore = "downloads the speech engine"]
+fn listening_uses_the_voice_settings_and_tells_the_bar_why_it_cannot() {
+    let home = home();
+    let runtime = home.path().join("XDG_RUNTIME_DIR");
+    // SAFETY: the one test of its run, so nothing else reads the environment.
+    unsafe { std::env::set_var("XDG_RUNTIME_DIR", &runtime) };
+    let config = home.path().join("XDG_CONFIG_HOME").join("highdive");
+    std::fs::create_dir_all(&config).unwrap();
+    std::fs::write(config.join("config.toml"), "voice_model = 'tiny'\n").unwrap();
+    let (code, text) = run(&home, &["setup", "voice", "download", "tiny"]);
+    assert_eq!(code, Some(0), "{text}");
+    let clip = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        r"\..\voice\tests\fixtures\en0.wav"
+    );
+    let (code, text) = run(&home, &["debug", "transcribe", clip]);
+    assert_eq!(code, Some(0), "{text}");
+    assert!(text.to_lowercase().contains("scroll"), "{text}");
+
+    let _daemon = start(&home);
+    let (seen, events) = std::sync::mpsc::channel();
+    std::thread::spawn(move || highdive_core::subscribe(|event| seen.send(event).is_ok()));
+    // The subscription is in place before the client that reports to it starts.
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    let (code, text) = run(&home, &["listen"]);
+    assert_eq!(code, Some(1), "{text}");
+    let said = std::iter::from_fn(|| events.recv_timeout(std::time::Duration::from_secs(10)).ok())
+        .find_map(|event| match event {
+            highdive_core::VoiceEvent::SpeechError { message } => Some(message),
+            _ => None,
+        });
+    assert!(
+        said.as_deref().is_some_and(|m| m.contains("No microphone")),
+        "{said:?}: {text}"
+    );
+}

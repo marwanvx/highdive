@@ -1007,6 +1007,7 @@ dependencies = [
  "earshot",
  "flate2",
  "futures-util",
+ "highdive-core",
  "hound",
  "libloading 0.9.1",
  "rustls",

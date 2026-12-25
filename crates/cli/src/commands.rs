@@ -1,16 +1,20 @@
 use crate::router::{Daemon, Routed, Router};
+#[cfg(target_os = "linux")]
+use highdive_core::action::{Target, instant_scroll};
 use highdive_core::{
     Said, VoiceEvent,
-    action::{Control, Target, instant_control, instant_scroll},
+    action::{Control, instant_control},
     commands::Reflex,
     task::Ended,
     timeline::{RequestTimer, Stage},
 };
+#[cfg(target_os = "linux")]
 use highdive_desktop::Desktop;
 use highdive_voice::{Final, Result, TalkFeedback};
 use std::{path::Path, sync::Mutex, time::Instant};
 
 /// Per-window element counts; with `list` also role, rectangle and name of every element, to stdout only.
+#[cfg(target_os = "linux")]
 #[tokio::main(flavor = "current_thread")]
 pub async fn elements(list: bool) -> Result<()> {
     for row in highdive_desktop::elements::survey::survey().await? {
@@ -86,6 +90,7 @@ impl Daemon for Socket {
 }
 
 /// Run `open` on each press of the type shortcut (the release edge does nothing), on a thread of its own.
+#[cfg(any(target_os = "linux", test))]
 pub fn open_text_on_press(
     keys: std::sync::mpsc::Receiver<Option<bool>>,
     open: impl Fn() + Send + 'static,
@@ -184,6 +189,7 @@ pub fn run(path: Option<&Path>) -> Result<()> {
         .build()?;
     // Speech and typed agent requests do not need a second remote desktop session.
     // Only the local scroll reflex uses this connection.
+    #[cfg(target_os = "linux")]
     let mut desktop = None;
     let voice = std::sync::Arc::new(Feedback::default());
     let session = voice.clone();
@@ -237,6 +243,11 @@ pub fn run(path: Option<&Path>) -> Result<()> {
         };
         timer.mark(Stage::RouteDecision);
         match routed {
+            #[cfg(windows)]
+            Routed::Reflex(Reflex::Scroll(_)) => feedback(VoiceEvent::SpeechError {
+                message: "Spoken scrolling is not available on Windows yet.".into(),
+            }),
+            #[cfg(target_os = "linux")]
             Routed::Reflex(Reflex::Scroll(direction)) => {
                 // A reflex that fails is said and forgotten: an error out of here would end listening.
                 match instant_scroll(Target::Focused, direction, |action| action) {
@@ -326,14 +337,14 @@ pub fn run(path: Option<&Path>) -> Result<()> {
             })
         }
     };
+    #[cfg(target_os = "linux")]
     if let Some(desktop) = desktop {
         let closed = runtime.block_on(desktop.close());
         result?;
         closed?;
-    } else {
-        result?;
+        return Ok(());
     }
-    Ok(())
+    result
 }
 
 #[cfg(test)]

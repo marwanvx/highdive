@@ -25,6 +25,8 @@ tokio = { version = "1.54.2", features = ["io-util"] }
 tempfile = "3.27.0"
 
 [target.'cfg(windows)'.dependencies]
+# Its helper programs join the job object that ends with Highdive.
+highdive-core = { version = "0.1.0", path = "../core" }
 windows = { version = "0.62.2", features = [
     "Media_Core",
     "Media_SpeechSynthesis",

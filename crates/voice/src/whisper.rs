@@ -343,6 +343,11 @@ impl Utterance for Recording<'_> {
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()?;
+        #[cfg(windows)]
+        {
+            use std::os::windows::io::AsRawHandle;
+            highdive_core::end_with_highdive(child.as_raw_handle())?;
+        }
         let sent = child
             .stdin
             .take()

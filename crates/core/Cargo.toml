@@ -19,6 +19,7 @@ zbus = { version = "6.6.0", default-features = false, features = ["tokio", "prox
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62.2", features = [
     "Win32_Foundation",
+    "Win32_Globalization",
     "Win32_Security_Authorization",
     "Win32_Security_Credentials",
     "Win32_System_Com",
