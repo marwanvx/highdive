@@ -417,7 +417,7 @@ async fn metadata_does_not_trigger_a_screenshot() {
 #[tokio::test(start_paused = true)]
 async fn a_window_handoff_publishes_one_view_and_never_dispatches_an_old_target() {
     use highdive_core::action::Context;
-    use highdive_desktop::windows::Window;
+    use highdive_desktop::open_windows::Window;
 
     for user_switched in [false, true] {
         let (tools, shared) = setup().await;
@@ -475,7 +475,7 @@ async fn a_window_handoff_publishes_one_view_and_never_dispatches_an_old_target(
 
 #[tokio::test(start_paused = true)]
 async fn a_refused_window_activation_shows_the_focused_window_as_it_is() {
-    use highdive_desktop::windows::Window;
+    use highdive_desktop::open_windows::Window;
     let (tools, shared) = setup().await;
     *shared.windows.lock().unwrap() = vec![
         Window {

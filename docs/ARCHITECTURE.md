@@ -28,7 +28,7 @@ They talk over a same-user Unix socket. The key-based engines call the provider 
 | Crate | Owns |
 |---|---|
 | [core](../crates/core/src/) | Configuration, control socket, daemon, supervisor, action policy, reflex phrases, keyring, Codex client |
-| [desktop](../crates/desktop/src/) | X11 and GNOME Wayland capture and input, accessibility elements, shortcuts |
+| [desktop](../crates/desktop/src/) | Screen capture and input, accessibility elements, shortcuts; in [linux](../crates/desktop/src/linux/) for X11 and GNOME Wayland |
 | [agent](../crates/agent/src/) | Tool catalogue, executor, agent loop, key-based engines, spend, task suite |
 | [voice](../crates/voice/src/) | Audio, recognizers, text-to-speech, pinned downloads |
 | [cli](../crates/cli/src/) | The `highdive` binary and the listener |

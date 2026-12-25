@@ -524,7 +524,7 @@ mod tests {
     #[test]
     #[ignore = "requires a remembered desktop grant"]
     fn restore_combined_live() -> io::Result<()> {
-        if !crate::live_portal_enabled() {
+        if !crate::linux::live_portal_enabled() {
             return Ok(());
         }
         run(async {
@@ -539,7 +539,7 @@ mod tests {
     #[test]
     #[ignore = "requires a remembered input grant"]
     fn restore_input_live() -> io::Result<()> {
-        if !crate::live_portal_enabled() {
+        if !crate::linux::live_portal_enabled() {
             return Ok(());
         }
         run(async {

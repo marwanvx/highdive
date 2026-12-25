@@ -2,7 +2,7 @@
 //! GNOME refuses `org.gnome.Shell.Introspect.GetWindows` to normal clients, so the
 //! extension answers only the process that owns [`BUS_NAME`]; [`Shell::connect`] takes it.
 use super::{Rect, Scene, Transform, denied};
-use crate::{elements::Toplevel, windows};
+use crate::{elements::Toplevel, open_windows};
 use futures_util::{Stream, StreamExt};
 use std::{collections::HashMap, fmt, io, time::Duration};
 use tokio::{sync::watch, task::JoinHandle, time::timeout};
@@ -571,7 +571,7 @@ impl Shell {
     }
 
     /// Every window of every workspace, most recently used first, for switching.
-    pub async fn windows(&self) -> io::Result<Vec<windows::Window>> {
+    pub async fn windows(&self) -> io::Result<Vec<open_windows::Window>> {
         let rows: Vec<(u64, String, String)> = self
             .call("Windows", None)
             .await?
@@ -580,7 +580,7 @@ impl Shell {
             .map_err(|_| io::Error::other(self.mark_lost(BridgeError::Incompatible)))?;
         Ok(rows
             .into_iter()
-            .map(|(id, app, title)| windows::Window { id, app, title })
+            .map(|(id, app, title)| open_windows::Window { id, app, title })
             .collect())
     }
 
@@ -1063,7 +1063,7 @@ mod tests {
         let listed = shell.windows().await.unwrap();
         assert_eq!(
             listed,
-            [windows::Window {
+            [open_windows::Window {
                 id: 5,
                 app: "firefox".into(),
                 title: "Inbox".into()

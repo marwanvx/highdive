@@ -1,4 +1,4 @@
-# Linux roadmap
+# Roadmap
 
 What Highdive does now is in [specs](specs/); what is not done is in [changes](changes/). Tested desktops are in [compatibility](../docs/COMPATIBILITY.md).
 
@@ -9,6 +9,8 @@ An interface for the computer that turns natural language into actions: speak or
 Highdive works from screenshots and accessibility information, because no model available to it understands live video of the screen. That is not equivalent to continuous vision. Live video can be added when a suitable model exists; nothing else waits for it.
 
 ## Order
+
+Linux comes first because it is the system Highdive is developed on.
 
 | Order | Change | Outcome |
 |---|---|---|

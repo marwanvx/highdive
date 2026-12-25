@@ -2,8 +2,8 @@
 mod gnome;
 
 use crate::{
-    TokenStore,
     capture::filter::gnome::{IFACE, MIN_BRIDGE_VERSION, PATH},
+    linux::TokenStore,
     x11::X11,
 };
 use ashpd::desktop::{

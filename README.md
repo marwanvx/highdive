@@ -1,6 +1,6 @@
 # Highdive
 
-Highdive is a desktop assistant for Linux. You type or say a request, and it looks at the focused window and uses the mouse, keyboard and files to do it. A provider you choose plans the steps: Codex, OpenAI, Claude, Gemini or an OpenAI-compatible endpoint. Choosing it is your permission to send it requests and screenshots; with none chosen, nothing is sent. Simple spoken commands such as "stop" and "scroll down" run on your computer. The interface is English; speech can use [other languages](docs/COMPATIBILITY.md).
+Highdive is a desktop assistant. It runs on Linux today, and Windows is planned. You type or say a request, and it looks at the focused window and uses the mouse, keyboard and files to do it. A provider you choose plans the steps: Codex, OpenAI, Claude, Gemini or an OpenAI-compatible endpoint. Choosing it is your permission to send it requests and screenshots; with none chosen, nothing is sent. Simple spoken commands such as "stop" and "scroll down" run on your computer. The interface is English; speech can use [other languages](docs/COMPATIBILITY.md).
 
 It is an early project with no installer: you run it from a checkout. It runs tasks on native X11 and on GNOME 45 to 50 Wayland; KDE and other Wayland desktops cannot run tasks yet. See [compatibility](docs/COMPATIBILITY.md).
 

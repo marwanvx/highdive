@@ -442,7 +442,7 @@ async fn plan_and_final_summary_do_not_spend_the_action_budget() {
 
 #[tokio::test(start_paused = true)]
 async fn recovery_returns_safe_handles_without_reopening_or_sharing_the_wrong_window() {
-    use highdive_desktop::windows::Window;
+    use highdive_desktop::open_windows::Window;
     let r = run(
         vec![
             ("open_app", json!({"name":"calculator"})),
@@ -515,7 +515,7 @@ async fn catalogue_trials_enforce_the_same_tools_on_both_routes() {
         let mut codex = Codex::attach(client_rx, client_tx, &specs_for(specs), instructions)
             .await
             .unwrap();
-        *desktop.appears.lock().unwrap() = Some(highdive_desktop::windows::Window {
+        *desktop.appears.lock().unwrap() = Some(highdive_desktop::open_windows::Window {
             id: 2,
             app: "org.gnome.Settings".into(),
             title: "private".into(),

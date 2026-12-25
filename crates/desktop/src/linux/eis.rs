@@ -526,7 +526,7 @@ mod tests {
             io::{BufRead, BufReader},
             process::{Command, Stdio},
         };
-        if !crate::live_portal_enabled() {
+        if !crate::linux::live_portal_enabled() {
             return Ok(());
         }
         fn authorize(event: InputEvent) -> highdive_core::action::Authorized {

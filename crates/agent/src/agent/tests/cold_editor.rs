@@ -2,7 +2,7 @@
 //! not an evaluation of which action any particular live model would choose.
 use super::*;
 use highdive_core::action::{Control, Element, Open};
-use highdive_desktop::windows::Window;
+use highdive_desktop::open_windows::Window;
 use serde_json::json;
 
 const NOTE: &str = "Shopping list\nCafé, eggs & milk.";

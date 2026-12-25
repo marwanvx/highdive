@@ -99,7 +99,7 @@ HIGHDIVE_LIVE_PORTAL=1 node crates/desktop/tests/manual/chrome.mjs              
 
 ## Nested GNOME Shell check
 
-Two tests in [filter/gnome.rs](../crates/desktop/src/capture/filter/gnome.rs) draw, move the pointer and read the focused window through the real extension. **Never run them with `cargo test` from your desktop terminal**: they talk to whatever Shell is on the session bus. Build the test binary first, then run it only inside the private session below, which has its own bus, runtime folder and settings file.
+Two tests in [filter/gnome.rs](../crates/desktop/src/linux/capture/filter/gnome.rs) draw, move the pointer and read the focused window through the real extension. **Never run them with `cargo test` from your desktop terminal**: they talk to whatever Shell is on the session bus. Build the test binary first, then run it only inside the private session below, which has its own bus, runtime folder and settings file.
 
 ```sh
 cargo test --locked -p highdive-desktop --lib --no-run     # prints "Executable ... (target/debug/.../highdive_desktop-HASH)"

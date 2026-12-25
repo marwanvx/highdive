@@ -24,8 +24,8 @@ use highdive_desktop::{
         atspi::{self, Coords, Values},
     },
     keys,
+    open_windows::Window,
     portal::{Authorization, PortalSession},
-    windows::Window,
 };
 use std::{
     fmt, io,
