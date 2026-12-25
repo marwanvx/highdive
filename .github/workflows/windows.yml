@@ -1,0 +1,45 @@
+name: Windows
+
+on:
+  pull_request:
+    # What ci.yml treats as documentation only. A Rust test reads docs/PRIVACY.md.
+    paths: ["**", "!docs/**", "!openspec/**", "!*.md", "docs/PRIVACY.md"]
+  push:
+    branches: [main, "feat/windows-**"]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+
+jobs:
+  windows:
+    name: Windows
+    runs-on: windows-2025
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Cache Cargo downloads and build output
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', '**/Cargo.toml', '.github/workflows/windows.yml') }}
+
+      # One command per step: PowerShell reports only the last one's exit code.
+      - run: rustup component add clippy
+
+      - name: Clippy
+        run: cargo clippy --locked --all-targets --keep-going -- -D warnings
+
+      - name: Test workspace
+        if: ${{ !cancelled() }}
+        run: cargo test --locked --no-fail-fast

@@ -66,7 +66,7 @@ fn recognizer(live: bool) -> highdive_voice::Result<(highdive_voice::Recognizer,
     #[cfg(not(target_os = "linux"))]
     let (model, hotkey, language) = {
         let _ = live;
-        (String::new(), None, "en")
+        (String::new(), None, "en".to_owned())
     };
     Ok((
         highdive_voice::Recognizer::configured(&model, &language)?,

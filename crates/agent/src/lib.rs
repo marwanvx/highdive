@@ -34,6 +34,7 @@ pub mod stream;
 #[cfg(target_os = "linux")]
 pub mod suite;
 pub mod supervisor;
+#[cfg(target_os = "linux")]
 pub mod tools;
 #[cfg(target_os = "linux")]
 pub use linux::{portal, x11};

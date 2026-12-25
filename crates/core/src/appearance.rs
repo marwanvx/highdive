@@ -111,6 +111,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(target_os = "linux"), ignore = "needs sh and /proc")]
     fn a_command_that_outlives_its_limit_is_killed_and_says_nothing() {
         let dir = tempfile::tempdir().unwrap();
         let pid = dir.path().join("pid");
