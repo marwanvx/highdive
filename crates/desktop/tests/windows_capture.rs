@@ -20,11 +20,13 @@ use std::{
 use support::{TestWindow, desktop, wait_until};
 use windows::{
     Win32::{
+        Foundation::{HWND, LPARAM, WPARAM},
         Graphics::Gdi::*,
         System::{
             ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX},
             Threading::GetCurrentProcess,
         },
+        UI::WindowsAndMessaging::{PostMessageW, WM_CLOSE},
     },
     core::PCWSTR,
 };
@@ -410,18 +412,13 @@ async fn capture_speed_and_memory() {
 }
 
 /// Ends the programs a test started, also when it fails.
-struct Ends(Vec<&'static str>, Vec<Child>, Vec<u32>);
+struct Ends(Vec<&'static str>, Vec<Child>);
 
 impl Drop for Ends {
     fn drop(&mut self) {
         for name in &self.0 {
             let _ = Command::new("taskkill")
                 .args(["/f", "/t", "/im", name])
-                .output();
-        }
-        for pid in &self.2 {
-            let _ = Command::new("taskkill")
-                .args(["/f", "/t", "/pid", &pid.to_string()])
                 .output();
         }
         for child in &mut self.1 {
@@ -446,7 +443,7 @@ async fn both_methods_show_ordinary_programs() {
         "<title>HighdiveEdge</title><body style='background:#38a'>Highdive",
     )
     .unwrap();
-    let mut ends = Ends(vec!["notepad.exe", "msedge.exe"], vec![], vec![]);
+    let mut ends = Ends(vec!["notepad.exe", "msedge.exe"], vec![]);
 
     ends.1
         .push(Command::new("notepad.exe").arg(&text).spawn().unwrap());
@@ -497,12 +494,6 @@ async fn both_methods_show_ordinary_programs() {
         // Programs draw their contents a while after their window.
         std::thread::sleep(Duration::from_secs(3));
         let area = rect_of(&desktop, found.id);
-        if name == "HighdiveConsole" {
-            // Not a child of ours: ended by the process that owns its window.
-            let tops = desktop.tops().unwrap();
-            let owner = tops.iter().find(|t| t.id == found.id).unwrap().pid;
-            ends.2.push(owner);
-        }
         let [graphics, gdi] = METHODS.map(|m| screen.grab_with(m, &monitor).unwrap());
         let (mut count, mut dark, mut differ) = (0, [0, 0], 0);
         for y in area.y.max(0)..(area.y + area.height).min(monitor.rect.height) {
@@ -528,6 +519,20 @@ async fn both_methods_show_ordinary_programs() {
             );
         }
         model.unwrap();
+        if name == "HighdiveConsole" {
+            // Its window only: the process that draws it may be a terminal that holds other consoles, the test's
+            // own among them.
+            // SAFETY: a message with no pointer.
+            unsafe {
+                PostMessageW(
+                    Some(HWND(found.id as usize as *mut _)),
+                    WM_CLOSE,
+                    WPARAM(0),
+                    LPARAM(0),
+                )
+            }
+            .unwrap();
+        }
     }
     drop(test);
     drop(ends);
