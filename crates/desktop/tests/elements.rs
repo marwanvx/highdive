@@ -416,6 +416,7 @@ async fn winforms_controls_are_set_and_a_dialog_does_not_block() {
     });
     assert!(matches!(values.set(size, &none).await, Outcome::NotSent(_)));
     let volume = find(&map, "slider", "Volume");
+    println!("slider: {:?}", values.operability(volume).await);
     assert_eq!(
         confirmed(values.set(volume, &ElementOp::Number(7.)).await).as_deref(),
         Some("7")
