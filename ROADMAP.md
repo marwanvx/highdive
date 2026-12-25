@@ -16,9 +16,10 @@ Status: **done**, **in progress**, **blocked** (with the reason), **pending**, *
 | 6 | [Provider icons](#provider-icons) | in progress |
 | 7 | [Custom instructions](#custom-instructions) | done; not yet tried with a real provider |
 | 8 | [Memory](#memory) | done; not yet tried with a real provider |
-| 9 | [Integration: review, tests, regressions](#production-readiness) | pending |
-| 10 | [Public-release checks, then make the repository public](#public-release) | pending |
-| 11 | [First release](#first-release) | on hold: the last step, started only when the maintainer asks |
+| 9 | [Live voice](#live-voice) | pending: next after the current work is merged |
+| 10 | [Integration: review, tests, regressions](#production-readiness) | pending |
+| 11 | [Public-release checks, then make the repository public](#public-release) | pending |
+| 12 | [First release](#first-release) | on hold: the last step, started only when the maintainer asks |
 | | macOS | on hold: no work until it is explicitly requested |
 
 ## How the work is done
@@ -73,6 +74,24 @@ Providers to investigate and support: DeepSeek, OpenCode (Zen and Go), OpenRoute
 - [x] Privacy, consent, retention, storage security and separation between users are designed in. No sensitive information is stored without need.
 - [x] Memory is managed separately from custom instructions.
 
+## Live voice
+
+An optional spoken conversation in which the user and the assistant can talk at the same time (full duplex), beside today's speech-to-text, which stays the default and needs no live service.
+
+Design: the live service is only the ears and the mouth. It hands each task to Highdive's own agent, so the user's chosen provider still does the work and every action still passes the approval policy. OpenAI documents this as *client delegation*; Gemini offers asynchronous function calls.
+
+- [ ] One interface for live services: start, audio in and out, transcripts, hand over a task, report progress and result, interrupt, end.
+- [ ] OpenAI [GPT-Live](https://developers.openai.com/api/docs/guides/live) first, over WebSocket, which needs no new media library.
+- [ ] Gemini [Live Duplex](https://ai.google.dev/gemini-api/docs/models/gemini-live-duplex-1) second: it is a beta and tuned for English, so check whether Gemini Live 1 serves other languages better.
+- [ ] A spoken yes never approves a risky action. The live service cannot act, approve or change settings; it can only hand over a request.
+- [ ] Stop works at once by button, Escape and, where local speech recognition is installed, by voice, without waiting for the service.
+- [ ] The assistant does not hear itself: echo cancellation on Linux and Windows, tested with speakers and with headphones.
+- [ ] Off until chosen. Always visible while listening, ends by itself after a period of silence, counts in the daily spending cap, and shows the price per minute before it is turned on.
+- [ ] Privacy text: audio leaves the computer for the whole session, and what each service keeps. Free Gemini use may be used to improve Google's products.
+- [ ] Tested against recorded or simulated services in CI. A real check needs a paid key and agreement.
+
+Prices published on 2026-12-25, without the cost of the agent's own work: GPT-Live $0.05 per minute active and $0.02 on standby; Gemini Live Duplex $0.09 active and $0.02 on standby.
+
 ## Production readiness
 
 Applies to every change:
@@ -122,7 +141,6 @@ Carried over from the earlier plans. Pending, in no fixed order.
 - [ ] KDE Wayland; the bar on KDE and wlroots.
 - [ ] Keyboard access to Allow, Deny and Stop; a provider indicator, sound cues and today's spend.
 - [ ] More `doctor` checks; pin the Moonshine Small model or stop offering it.
-- [ ] Live voice: with a provider that offers it, the model hears speech as it is spoken, so simple requests start sooner. Optional, beside today's speech-to-text, because many providers cannot take live audio. Needs its own privacy text and a cost limit, since audio leaves the computer.
 - [ ] Later: ChatGPT sign-in without Codex, opt-in replay of verified tasks.
 
 **Release engineering**
@@ -142,6 +160,7 @@ Carried over from the earlier plans. Pending, in no fixed order.
 
 | Date | Decision | Why |
 |---|---|---|
+| 2026-12-25 | Live voice is a front end to Highdive's agent, not a second agent. | Any provider can still do the work, and there is one approval policy and one Stop. |
 | 2026-12-25 | The model handles every spoken request except stop, cancel, pause, yes and no. | One path that works in any app and language; spoken scroll worked on one desktop only. The cost: these commands are no longer instant, free or offline. Stopping never waits for a model. |
 | 2026-12-25 | This file replaces the separate planning folders. | One place for direction; two plans drift apart. |
 | 2026-12-25 | Memory is off until the user turns it on, and every save, change or forget shows the exact text and asks. Nothing is collected in the background. | Saving information about someone needs their consent, and a page must not be able to plant a memory. |
