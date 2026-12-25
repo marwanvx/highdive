@@ -11,7 +11,7 @@ Highdive is an open-source desktop assistant. You type or say a request, and it 
 - **macOS:** not supported.
 - **Voice:** optional, recognized on your computer or by Deepgram, in [several languages](docs/COMPATIBILITY.md#voice-languages). The interface is English.
 
-It is an early project with no release or installer.
+It is an early project with no release yet.
 
 ## Safety and limits
 

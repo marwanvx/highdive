@@ -116,7 +116,11 @@ The same page lists every memory with its date, and edits or deletes them one at
 
 ## Windows
 
-An [untested preview](COMPATIBILITY.md#windows). Extract the whole zip, then double-click **Start Highdive**; the first start opens the setup guide. **Quit Highdive** is also at the bottom of Settings. `README.txt` in the folder says what Windows may warn about and how to remove everything.
+An [untested preview](COMPATIBILITY.md#windows). Run `Highdive-<version>-windows-x64-setup.exe`: it installs for your account only, without administrator rights, in `%LOCALAPPDATA%\Programs\Highdive`, and adds a Start menu entry. Starting with Windows is off unless you tick it. A newer installer upgrades in place. The portable zip instead installs nothing: extract all of it, then double-click **Start Highdive**.
+
+Neither is signed, so Windows SmartScreen warns about an unknown publisher. Check the file against its `.sha256` before you run it.
+
+The first start opens the setup guide. **Quit Highdive** is also at the bottom of Settings. To remove an installed Highdive, uninstall it in Windows Settings; your settings and saved keys stay unless you answer that they should go. `README.txt` in its folder says what Windows may warn about and how to remove a zip copy.
 
 What differs from the rest of this page:
 

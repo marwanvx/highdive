@@ -1,6 +1,7 @@
-# Builds the portable Windows zip and its SHA-256 file in target\package.
-# Needs the MSVC build tools and Qt, with qmake and windeployqt on PATH. CI runs it (windows-package.yml);
-# it downloads the speech engines once, to see which runtime files they need.
+# Builds the Windows downloads in target\package: the portable zip and, from the same files, the
+# installer, each with its SHA-256 file. Needs the MSVC build tools, Inno Setup 6 and Qt, with qmake
+# and windeployqt on PATH. CI runs it (windows-package.yml); it downloads the speech engines once, to
+# see which runtime files they need.
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 $repo = (Resolve-Path "$PSScriptRoot\..\..").Path
@@ -155,8 +156,13 @@ try {
         try { $from.CopyTo($to) } finally { $from.Dispose(); $to.Dispose() }
     }
 } finally { $zip.Dispose() }
-"$((Get-FileHash $zipPath -Algorithm SHA256).Hash.ToLower())  $name.zip" | Set-Content "$zipPath.sha256"
+& "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Qp "/DVersion=$version" "/DNumbers=$($version -replace '[-+].*$')" `
+    "/DStage=$stage" "/O$out" packaging\windows\installer.iss | Out-Host
+foreach ($file in "$name.zip", "$name-setup.exe") {
+    "$((Get-FileHash (Join-Path $out $file) -Algorithm SHA256).Hash.ToLower())  $file" | Set-Content (Join-Path $out "$file.sha256")
+}
 
 $all = Get-ChildItem $stage -Recurse -File
+Write-Host ("installer {0:n1} MB" -f ((Get-Item (Join-Path $out "$name-setup.exe")).Length / 1MB))
 Write-Host ("zip {0:n1} MB, unpacked {1:n1} MB in {2} files" -f ((Get-Item $zipPath).Length / 1MB), (($all | Measure-Object Length -Sum).Sum / 1MB), $all.Count)
 $all | Sort-Object Length -Descending | ForEach-Object { '{0,9:n0} KB  {1}' -f ($_.Length / 1KB), $_.FullName.Substring($stage.Length + 1) }
