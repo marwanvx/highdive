@@ -64,49 +64,43 @@ function EndHighdive: Boolean;
 var
   Wmi, Found, Process: Variant;
   Folder, Path, Line: String;
-  Round, I, Left: Integer;
-  Now: Boolean;
+  Pass, I, Remaining: Integer;
+  Ends: Boolean;
 begin
   Result := False;
-  Folder := Lowercase(ExpandConstant('{app}\'));
+  Folder := ExpandConstant('{app}\');
   try
     Wmi := CreateOleObject('WbemScripting.SWbemLocator');
     Wmi := Wmi.ConnectServer('.', 'root\cimv2');
-    for Round := 0 to 60 do
+    for Pass := 0 to 60 do
     begin
       Found := Wmi.ExecQuery('SELECT * FROM Win32_Process');
-      Left := 0;
+      Remaining := 0;
       for I := 0 to Found.Count - 1 do
       begin
         Process := Found.ItemIndex(I);
-        Path := Process.Name;
-        if (Round = 0) and (Pos('highdive', Lowercase(Path)) > 0) then
+        Path := '';
+        if not VarIsNull(Process.ExecutablePath) then
+          Path := Process.ExecutablePath;
+        if Pos('highdive', Lowercase(Path)) > 0 then
+          Log('pass ' + IntToStr(Pass) + ': ' + Path + ' at ' +
+            IntToStr(Pos(Lowercase(Folder), Lowercase(Path))) + ', ' + IntToStr(CompareText(Copy(Path, 1, Length(Folder)), Folder)));
+        if CompareText(Copy(Path, 1, Length(Folder)), Folder) = 0 then
         begin
-          if VarIsNull(Process.ExecutablePath) then
-            Log('seen: ' + Path + ', no path')
+          Remaining := Remaining + 1;
+          Line := '';
+          if not VarIsNull(Process.CommandLine) then
+            Line := Process.CommandLine;
+          if Pass = 0 then
+            Ends := Pos(' --background', Line) > 0
           else
-          begin
-            Path := Process.ExecutablePath;
-            Log('seen: ' + Path + ' in ' + Folder);
-          end;
+            Ends := (Pass >= 40) or (Pos(' release-guard', Line) = 0);
+          if Ends then
+            Log('ending ' + Line + ': ' + IntToStr(Process.Terminate()));
         end;
-        if VarIsNull(Process.ExecutablePath) then
-          continue;
-        Path := Process.ExecutablePath;
-        if Pos(Folder, Lowercase(Path)) <> 1 then
-          continue;
-        Left := Left + 1;
-        Line := '';
-        if not VarIsNull(Process.CommandLine) then
-          Line := Process.CommandLine;
-        if Round = 0 then
-          Now := Pos(' --background', Line) > 0
-        else
-          Now := (Round >= 40) or (Pos(' release-guard', Line) = 0);
-        if Now then
-          Process.Terminate();
       end;
-      if Left = 0 then
+      Log('pass ' + IntToStr(Pass) + ': ' + IntToStr(Remaining) + ' of ' + IntToStr(Found.Count) + ' left in ' + Folder);
+      if Remaining = 0 then
       begin
         Result := True;
         exit;
