@@ -44,6 +44,7 @@ An approval covers one action on the window and control it was asked about. If e
 | `script`: read or write a path with a hidden (dot) name; write a program, script, desktop entry or installer | Ask | Run, shown |
 | Click, typing or keys in a password, PIN, one-time-code or payment-card field | Hand back | Hand back |
 | Typing or keys into a terminal | Ask | Run, shown |
+| Windows: typing or keys into the Start menu or search, the Run box or an address bar, which run what is typed | Ask | Run, shown |
 | The launcher keys Alt+F2 and Alt+Space | Refuse | Refuse |
 | `javascript:`, `data:`, `vbscript:`, `blob:` and `about:` URLs | Refuse | Refuse |
 | Clipboard content marked sensitive; unknown or malformed tool calls | Refuse | Refuse |
@@ -83,6 +84,7 @@ A control that cannot be identified does not otherwise ask by itself.
 - A message box with no name, in a window whose title names no message or chat, is not recognised: **Enter there sends without a question.**
 - A password or card field in a language without a word table is recognised only if the toolkit marks it as a password. Korean, Hebrew, Thai and Persian have password and card words only.
 - A terminal is recognised by its accessibility role, or, when accessibility reports no control at all, by a short list of app ids. Any other terminal is not recognised, and typing there does not ask.
+- On Windows a terminal is recognised by its window class or package, by a list of program names, and inside another program only when it is built on xterm.js, as VS Code's is. A terminal a program draws itself is not recognised. If accessibility reports no control, neither is an xterm.js one, a Run box or an address bar.
 - **The assistant can run code.** Under Full access it can use a terminal, with your account's rights and without a question. In every mode it can also write a program and run it from an app that runs code, such as a Python editor, where the run key is an ordinary key and does not ask.
 
 ## Scripts
