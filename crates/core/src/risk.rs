@@ -22,6 +22,8 @@ pub struct Structure {
     pub alert: bool,
     /// That container has editable fields: its buttons submit a form.
     pub dialog_input: bool,
+    /// What is typed into it is run on Enter: a run box or an address bar.
+    pub runs_typed: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -504,8 +506,9 @@ fn risk_on(event: &InputEvent, ctx: &Context, windows: bool) -> Risk {
     {
         return Risk::Manual;
     }
-    let runs_typed = windows && ctx.window.as_ref().is_some_and(win::launcher_window);
-    // In the Start menu, moving about and Escape run nothing.
+    let runs_typed = windows && ctx.window.as_ref().is_some_and(win::launcher_window)
+        || ctx.element.as_ref().is_some_and(|e| e.structure.runs_typed);
+    // In the Start menu, a run box or an address bar, moving about and Escape run nothing.
     let moving = matches!(event, Chord(codes) | Hold(codes) if navigation(codes));
     if (runs_typed && !moving || terminal_on(ctx, windows))
         && matches!(
