@@ -379,10 +379,10 @@ pub fn settle(title: &str, x: i32, y: i32, width: i32, height: i32) {
     // SAFETY: our window. On success Windows owns the region.
     unsafe {
         let region = (width > 0).then(|| CreateRectRgn(x, y, x + width, y + height));
-        if SetWindowRgn(window, region, true) == 0 {
-            if let Some(region) = region {
-                let _ = DeleteObject(region.into());
-            }
+        if SetWindowRgn(window, region, true) == 0
+            && let Some(region) = region
+        {
+            let _ = DeleteObject(region.into());
         }
     }
 }

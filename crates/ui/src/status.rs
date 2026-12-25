@@ -3,6 +3,8 @@ use cxx_qt::Threading;
 use highdive_core::VoiceEvent;
 
 #[cxx_qt::bridge]
+// Without the control channel nothing raises the daemon's signals here.
+#[cfg_attr(windows, allow(dead_code))]
 mod ffi {
     unsafe extern "C++" {
         include!("cxx-qt-lib/qstring.h");
