@@ -49,7 +49,11 @@ mod progress;
 mod script;
 mod set;
 
-const UNKNOWN_FOCUS: &str = "focused window unknown or changed since the last screenshot: take a new screenshot before acting again (on GNOME Wayland, focus comes from the Highdive extension)";
+const UNKNOWN_FOCUS: &str = if cfg!(windows) {
+    "focused window unknown or changed since the last screenshot: take a new screenshot before acting again"
+} else {
+    "focused window unknown or changed since the last screenshot: take a new screenshot before acting again (on GNOME Wayland, focus comes from the Highdive extension)"
+};
 
 /// How long a step waits for the control it names.
 const APPEAR: Duration = Duration::from_secs(2);
