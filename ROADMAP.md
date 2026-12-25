@@ -10,7 +10,7 @@ Status: **done**, **in progress**, **blocked** (with the reason), **pending**, *
 |---|---|---|
 | 1 | Inspect the repository and its architecture | done |
 | 2 | Save this roadmap | done |
-| 3 | [Project rules for any contributor](#project-rules) | in progress |
+| 3 | [Project rules for any contributor](#project-rules) | done |
 | 4 | [Open-source structure and clean-up](#open-source-structure) | in progress |
 | 5 | [AI providers](#ai-providers) | in progress |
 | 6 | [Provider icons](#provider-icons) | in progress |
@@ -28,15 +28,15 @@ Status: **done**, **in progress**, **blocked** (with the reason), **pending**, *
 
 ## Project rules
 
-- [ ] Review all rules, agent instructions and development guidelines; remove wording, assumptions, preferences and workflows that belong to one person.
-- [ ] Rewrite them as professional guidelines for any developer, contributor, maintainer or coding agent, understandable without knowing the project's history.
-- [ ] Set clear standards for architecture, code quality, testing, security, documentation, pull requests, compatibility and maintenance.
-- [ ] Keep them practical and suited to the technology used.
+- [x] Review all rules, agent instructions and development guidelines; remove wording, assumptions, preferences and workflows that belong to one person.
+- [x] Rewrite them as professional guidelines for any developer, contributor, maintainer or coding agent, understandable without knowing the project's history.
+- [x] Set clear standards for architecture, code quality, testing, security, documentation, pull requests, compatibility and maintenance.
+- [x] Keep them practical and suited to the technology used.
 
 ## Open-source structure
 
-- [ ] Remove internal, outdated, redundant and unnecessary documents. Keep what is needed to understand, build, use or maintain the project.
-- [ ] Have what a professional project needs: README, licence, contributing guide, security policy, code of conduct, and the configuration, build and development files.
+- [x] Remove internal, outdated, redundant and unnecessary documents. Keep what is needed to understand, build, use or maintain the project.
+- [x] Have what a professional project needs: README, licence, contributing guide, security policy, code of conduct, and the configuration, build and development files.
 - [ ] Review cleanliness, dependencies, configuration, secrets, environment files and release readiness.
 - [ ] Expose no credentials, API keys, personal information, private configuration or internal material, in the files or in the git history.
 
@@ -85,11 +85,17 @@ Applies to every change:
 - User settings, provider configuration, custom instructions and memory kept clearly separate.
 - No hardcoded personal preferences or assumptions about one owner.
 
+Found while reviewing the documentation:
+
+- [ ] Approval questions say in plain words what will happen, not internal names such as `Click(Left)`; a choice in a list names the choice.
+- [ ] Spoken "scroll up" and "scroll down" work on Windows.
+
 ## Public release
 
 - [ ] All checks above pass; the history and files are scanned for secrets and personal data.
 - [ ] Continuous integration passes on Linux and Windows. **Blocked:** GitHub refuses to start jobs while the repository is private (billing).
-- [ ] The repository is made public only after these.
+- [ ] The origin of the recorded voice clips in `crates/voice/tests/fixtures` is confirmed, or they are replaced.
+- [ ] The repository is made public only after these, with private vulnerability reporting turned on at the same time, because [SECURITY.md](SECURITY.md) depends on it.
 
 ## First release
 
@@ -99,6 +105,37 @@ Always the last step. Everything else, including features still to be requested,
 - [ ] First-start guide: choose a provider, see what it receives, grant permissions, choose voice or typing, try one safe task. Every step can be skipped.
 - [ ] Metadata, version, and signed packages for Linux and Windows.
 - [ ] One real-provider run and a check on a real Windows 11 PC.
+
+## Known unfinished work
+
+Carried over from the earlier plans. Pending, in no fixed order.
+
+**Evidence on real systems**
+- [ ] An [app suite](docs/APP-SUITE.md) baseline for Codex and each key-based provider, then the choice of default.
+- [ ] Safety: allow and deny matrix, a run on a hostile page, stale targets, every way to stop within 200 ms.
+- [ ] Desktops: GNOME portal input, keyboard layouts, common toolkits and sandboxed apps, second and rotated monitors.
+- [ ] Voice: noise, device changes, accents, offline use, live Deepgram, interruption of spoken replies, phrases checked by native speakers.
+- [ ] Accessibility and hardware: keyboard and screen-reader use, large text and contrast, GPU and capture fallbacks.
+
+**Linux**
+- [ ] X11: spoken scroll, password masks, element numbers, drawings that follow windows.
+- [ ] KDE Wayland; the bar on KDE and wlroots.
+- [ ] Keyboard access to Allow, Deny and Stop; a provider indicator, sound cues and today's spend.
+- [ ] More `doctor` checks; pin the Moonshine Small model or stop offering it.
+- [ ] Later: ChatGPT sign-in without Codex, live audio, opt-in replay of verified tasks.
+
+**Release engineering**
+- [ ] Signed AppImage and tarball with a verifying installer, run on a CPU without AVX2.
+- [ ] Release tests on the real voice path; a published matrix of distributions and suite results.
+- [ ] Signed updates with rollback and key rotation; a local, redacted crash summary with no telemetry.
+
+**Windows, testable in CI**
+- [ ] Administrator windows, opening apps and files, clipboard, Recycle Bin, text scale and contrast, speech engines.
+- [ ] The command line on a CPU without AVX2.
+
+**Windows, needs a real PC** ([one-hour check](docs/WINDOWS-CHECK.md))
+- [ ] Permission prompt and lock screen, volume and media, live microphone and voices, screen reader.
+- [ ] GPUs, HDR, mixed scaling and antivirus programs. Windows stays a preview until this is recorded.
 
 ## Decisions
 
