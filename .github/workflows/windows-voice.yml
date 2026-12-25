@@ -57,23 +57,6 @@ jobs:
       - name: Unit tests and Moonshine on the recorded clips
         run: cargo test --locked -p highdive-voice -- --nocapture --test-threads=1
 
-      - name: TEMPORARY whisper diagnostics
-        if: ${{ !cancelled() && runner.os == 'Windows' }}
-        shell: pwsh
-        continue-on-error: true
-        run: |
-          $data = $env:XDG_DATA_HOME -replace '/','\'; $cache = $env:XDG_CACHE_HOME -replace '/','\'
-          $wav = (Resolve-Path crates/voice/tests/fixtures/en0.wav).Path
-          $dir = "$data\highdive\whisper\b5907"; Get-ChildItem $dir | % Name
-          function run($exe, $model) {
-            Set-Content "$env:TEMP\d.args" ((@('-m',$model,'-l','en','-t','1','-nt','-otxt','-of','-','-f',$wav)) -join "`n") -Encoding utf8NoBOM
-            Push-Location $env:TEMP; & $exe '@d.args' 2>&1 | Select-Object -Last 25; "exit $LASTEXITCODE"; Pop-Location
-          }
-          "== where setup put it"; run "$dir\whisper-cli.exe" "$cache\highdive\whisper\ggml-base-q5_1.bin"
-          Copy-Item $dir C:\ascii-whisper -Recurse; Copy-Item "$cache\highdive\whisper\ggml-base-q5_1.bin" C:\ascii-whisper\m.bin
-          "== ascii program, unicode model"; run C:\ascii-whisper\whisper-cli.exe "$cache\highdive\whisper\ggml-base-q5_1.bin"
-          "== all ascii"; run C:\ascii-whisper\whisper-cli.exe C:\ascii-whisper\m.bin
-
       - name: Whisper on the recorded clips
         if: ${{ !cancelled() }}
         run: cargo test --locked -p highdive-voice whisper_hears -- --ignored --nocapture
@@ -96,14 +79,13 @@ jobs:
           Set-ItemProperty $store Value Deny
           cargo test --locked -p highdive-voice a_blocked_microphone_is_named -- --ignored --nocapture
 
-      # Server ships English voices only. Windows Update sometimes never answers, hence the limit.
-      - name: Add German and Japanese voices if Windows will
-        if: ${{ false }}
+      # Server ships English voices only. Windows Update can take many minutes, or never answer.
+      - name: Add a German voice if Windows will
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
         continue-on-error: true
         timeout-minutes: 15
         shell: powershell
-        run: |
-          foreach ($l in 'de-DE','ja-JP') { Add-WindowsCapability -Online -Name "Language.TextToSpeech~~~$l~0.0.1.0" }
+        run: Add-WindowsCapability -Online -Name 'Language.TextToSpeech~~~de-DE~0.0.1.0'
 
       - name: Speak with every installed voice
         if: ${{ !cancelled() && runner.os == 'Windows' }}
