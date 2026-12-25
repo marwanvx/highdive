@@ -350,7 +350,6 @@ try {
     [void](Said-AsUser 'cmdkey /generic:another-program/token /user:other /pass:not-a-key')
     $keys = Keys-Listed
     Check ($keys -match 'target=highdive/openai' -and $keys -match 'target=another-program/token') "test keys are saved"
-    Say "as this user sees them: $(Said-AsUser 'powershell -NoProfile -Command "Get-CimInstance Win32_Process -Filter \\"Name like ''highdive%''\\" | ForEach-Object { $_.ProcessId; $_.ExecutablePath; $_.CommandLine }"')"
     $log = Join-Path $root 'remove.log'
     [void](Start-Process $remover -ArgumentList "/LOG=`"$log`"" -Credential $credential -LoadUserProfile -UseNewEnvironment -WorkingDirectory $root -PassThru)
     Press 'remove' 'Yes' 'uninstall-confirm'
@@ -382,7 +381,7 @@ try {
     [void](Said-AsUser 'cmdkey /generic:highdive/openai /user:highdive /pass:not-a-key')
     $before = @(Ours | ForEach-Object Id)
     Open-AsUser $setup
-    Press 'additional tasks' 'Install' 'upgrade-options'
+    Press 'additional tasks' 'Next' 'upgrade-options'
     Press 'finished|Completing' 'Finish' 'upgrade-finished'
     Check ($before.Count -gt 1 -and -not (Get-Process -Id $before -ErrorAction SilentlyContinue)) "the upgrade ended the $($before.Count) running processes"
     Check ($null -ne (Await { Bar-Window 'Highdive' } 60)) "the installer starts the new version at its end"

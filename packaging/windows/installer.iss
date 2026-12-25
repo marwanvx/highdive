@@ -74,7 +74,8 @@ begin
     Wmi := Wmi.ConnectServer('.', 'root\cimv2');
     for Pass := 0 to 60 do
     begin
-      Found := Wmi.ExecQuery('SELECT * FROM Win32_Process');
+      // By name first, to read the path of a few processes only; the path decides.
+      Found := Wmi.ExecQuery('SELECT * FROM Win32_Process WHERE Name LIKE "%highdive%"');
       Remaining := 0;
       for I := 0 to Found.Count - 1 do
       begin
@@ -82,9 +83,6 @@ begin
         Path := '';
         if not VarIsNull(Process.ExecutablePath) then
           Path := Process.ExecutablePath;
-        if Pos('highdive', Lowercase(Path)) > 0 then
-          Log('pass ' + IntToStr(Pass) + ': ' + Path + ' at ' +
-            IntToStr(Pos(Lowercase(Folder), Lowercase(Path))) + ', ' + IntToStr(CompareText(Copy(Path, 1, Length(Folder)), Folder)));
         if CompareText(Copy(Path, 1, Length(Folder)), Folder) = 0 then
         begin
           Remaining := Remaining + 1;
@@ -96,10 +94,15 @@ begin
           else
             Ends := (Pass >= 40) or (Pos(' release-guard', Line) = 0);
           if Ends then
-            Log('ending ' + Line + ': ' + IntToStr(Process.Terminate()));
+            try
+              Log('Ending ' + Line);
+              Process.Terminate();
+            except
+              // It ended by itself meanwhile, as the bar does when the daemon goes.
+              Log(GetExceptionMessage);
+            end;
         end;
       end;
-      Log('pass ' + IntToStr(Pass) + ': ' + IntToStr(Remaining) + ' of ' + IntToStr(Found.Count) + ' left in ' + Folder);
       if Remaining = 0 then
       begin
         Result := True;
