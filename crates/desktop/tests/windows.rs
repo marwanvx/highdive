@@ -438,51 +438,43 @@ async fn buttons_wheels_and_drags_arrive_as_sent() {
     desktop.focus(window.id()).await.unwrap();
 
     move_to(&mut desktop, window.center("list")).await;
-    let since = window.mark();
-    {
-        let reader = desktop;
-        // SAFETY: diagnostics only.
-        let describe = move || unsafe {
-            use windows::Win32::UI::WindowsAndMessaging::*;
-            let mut p = POINT::default();
-            let _ = GetCursorPos(&mut p);
-            let under = WindowFromPoint(p);
-            let mut class = [0u16; 128];
-            let n = GetClassNameW(under, &mut class) as usize;
-            let first = reader
-                .tops()
-                .unwrap()
-                .into_iter()
-                .find(|t| !t.topmost)
-                .map(|t| t.class);
-            let now = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_micros();
-            format!(
-                "t {now} at {},{} under {:x} {} first {first:?} fg {:x}",
-                p.x,
-                p.y,
-                under.0 as usize,
-                String::from_utf16_lossy(&class[..n]),
-                GetForegroundWindow().0 as usize
+    for round in 0..16u64 {
+        let pause = [0, 0, 5, 30][(round % 4) as usize];
+        let notches = if round < 8 { 1 } else { 3 };
+        std::thread::sleep(std::time::Duration::from_millis(if round % 2 == 0 {
+            300
+        } else {
+            0
+        }));
+        let since = window.mark();
+        for _ in 0..4 {
+            send(
+                &mut desktop,
+                InputEvent::Scroll {
+                    dx: 0,
+                    dy: if round % 2 == 0 { notches } else { -notches },
+                },
             )
-        };
-        println!("DIAG before: {}", describe());
-        for n in 0..3 {
-            send(&mut desktop, InputEvent::Scroll { dx: 0, dy: 1 }).await;
-            println!("DIAG after notch {n}: {}", describe());
+            .await;
+            std::thread::sleep(std::time::Duration::from_millis(pause));
         }
-        std::thread::sleep(std::time::Duration::from_millis(500));
-        println!("DIAG later: {}", describe());
-        for e in window
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let got: Vec<i64> = window
             .events(since)
             .iter()
-            .filter(|e| e["kind"] != "message")
-        {
-            println!("DIAG event: {e}");
-        }
+            .filter(|e| mouse("list", "wheel")(e))
+            .map(|e| e["delta"].as_i64().unwrap())
+            .collect();
+        println!(
+            "DIAG round {round} pause {pause}ms: sent {} got {} {got:?} top {}",
+            4 * notches,
+            got.len(),
+            window.state()["top"]
+        );
     }
+
+    let since = window.mark();
+    send(&mut desktop, InputEvent::Scroll { dx: 0, dy: 3 }).await;
     window.until_events(since, "three notches at the list", |events| {
         events.iter().filter(|e| mouse("list", "wheel")(e)).count() == 3
     });
