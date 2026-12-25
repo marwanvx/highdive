@@ -74,11 +74,24 @@ begin
     Wmi := Wmi.ConnectServer('.', 'root\cimv2');
     for Round := 0 to 60 do
     begin
-      Found := Wmi.ExecQuery('SELECT * FROM Win32_Process WHERE ExecutablePath IS NOT NULL');
+      Found := Wmi.ExecQuery('SELECT * FROM Win32_Process');
       Left := 0;
       for I := 0 to Found.Count - 1 do
       begin
         Process := Found.ItemIndex(I);
+        Path := Process.Name;
+        if (Round = 0) and (Pos('highdive', Lowercase(Path)) > 0) then
+        begin
+          if VarIsNull(Process.ExecutablePath) then
+            Log('seen: ' + Path + ', no path')
+          else
+          begin
+            Path := Process.ExecutablePath;
+            Log('seen: ' + Path + ' in ' + Folder);
+          end;
+        end;
+        if VarIsNull(Process.ExecutablePath) then
+          continue;
         Path := Process.ExecutablePath;
         if Pos(Folder, Lowercase(Path)) <> 1 then
           continue;

@@ -350,11 +350,14 @@ try {
     [void](Said-AsUser 'cmdkey /generic:another-program/token /user:other /pass:not-a-key')
     $keys = Keys-Listed
     Check ($keys -match 'target=highdive/openai' -and $keys -match 'target=another-program/token') "test keys are saved"
-    Open-AsUser $remover
+    Say "as this user sees them: $(Said-AsUser 'powershell -NoProfile -Command "Get-CimInstance Win32_Process -Filter \\"Name like ''highdive%''\\" | ForEach-Object { $_.ProcessId; $_.ExecutablePath; $_.CommandLine }"')"
+    $log = Join-Path $root 'remove.log'
+    [void](Start-Process $remover -ArgumentList "/LOG=`"$log`"" -Credential $credential -LoadUserProfile -UseNewEnvironment -WorkingDirectory $root -PassThru)
     Press 'remove' 'Yes' 'uninstall-confirm'
     Press 'saved API keys' 'Yes' 'uninstall-remove-data'
     Press 'removed' 'OK' 'uninstall-done'
     Removed 'removal of everything'
+    Copy-Item $log $Report -ErrorAction SilentlyContinue
     Check (-not (Test-Path $settingsFolder) -and -not (Test-Path $data)) "settings and data are gone when asked"
     $keys = Keys-Listed
     Check ($keys -notmatch 'target=highdive/') "Highdive's saved keys are gone when asked"
