@@ -38,9 +38,42 @@ fn wait_for<T>(what: &str, mut ask: impl FnMut() -> Option<T>) -> T {
         if let Some(found) = ask() {
             return found;
         }
-        assert!(Instant::now() < end, "timed out waiting for {what}");
+        if Instant::now() >= end {
+            dump();
+            panic!("timed out waiting for {what}");
+        }
         thread::sleep(Duration::from_millis(10));
     }
+}
+
+/// What is on the screen when something did not happen: one run then explains the failure.
+fn dump() {
+    if let Ok(desktop) = Win32::connect() {
+        let front = desktop.focused();
+        for top in desktop.tops().unwrap_or_default() {
+            let mark = if Some(top.id) == front { '*' } else { ' ' };
+            eprintln!(
+                "{mark} {} {:?} {:?} {:?}",
+                top.pid, top.class, top.title, top.rect
+            );
+        }
+    }
+    let shots = std::env::var("HIGHDIVE_SHOTS").unwrap_or_else(|_| ".".into());
+    let _ = std::fs::create_dir_all(&shots);
+    let at = std::time::UNIX_EPOCH
+        .elapsed()
+        .unwrap_or_default()
+        .as_secs();
+    let shot = format!(
+        "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; \
+         $b = [Windows.Forms.SystemInformation]::VirtualScreen; \
+         $p = New-Object Drawing.Bitmap $b.Width, $b.Height; \
+         [Drawing.Graphics]::FromImage($p).CopyFromScreen($b.Location, [Drawing.Point]::Empty, $b.Size); \
+         $p.Save('{shots}\\{at}.png')"
+    );
+    let _ = Command::new("powershell")
+        .args(["-NoProfile", "-Command", &shot])
+        .status();
 }
 
 // ---- the model ----
@@ -334,10 +367,10 @@ impl Rig {
     }
 
     fn turn(&self) -> Turn {
-        let turn = self
-            .turns
-            .recv_timeout(PATIENCE)
-            .expect("the model was not asked");
+        let turn = self.turns.recv_timeout(PATIENCE).unwrap_or_else(|_| {
+            dump();
+            panic!("the model was not asked")
+        });
         let results = turn.results();
         eprintln!(
             "model is told: {}",
@@ -376,11 +409,11 @@ impl Rig {
     /// The next prompt on the bar.
     fn prompt(&self) -> (u64, String) {
         loop {
-            match self
-                .bar
-                .recv_timeout(PATIENCE)
-                .expect("no prompt reached the bar")
-            {
+            let event = self.bar.recv_timeout(PATIENCE).unwrap_or_else(|_| {
+                dump();
+                panic!("no prompt reached the bar")
+            });
+            match event {
                 VoiceEvent::Approval { id, text } if id != 0 => return (id, text),
                 _ => {}
             }
@@ -981,7 +1014,10 @@ fn whole_tasks() {
         ("killed_while_dragging", killed_while_dragging),
     ];
     let mut failed = Vec::new();
-    for (name, task) in tasks.into_iter().filter(|(name, _)| name.contains(&only)) {
+    for (name, task) in tasks
+        .into_iter()
+        .filter(|(name, _)| only.split(',').any(|one| name.contains(one)))
+    {
         eprintln!("==== {name}");
         let began = Instant::now();
         let passed = catch_unwind(AssertUnwindSafe(|| task(&rig))).is_ok();
