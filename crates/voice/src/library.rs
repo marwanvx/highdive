@@ -34,10 +34,13 @@ fn root() -> Result<PathBuf> {
 
 /// `HIGHDIVE_MOONSHINE_LIB` (an absolute path to a trusted library), else the one setup installed.
 pub(crate) fn path() -> Result<PathBuf> {
-    match env::var_os("HIGHDIVE_MOONSHINE_LIB") {
-        Some(lib) => Ok(PathBuf::from(lib)),
-        None => Ok(root()?.join(LIBRARY)),
-    }
+    let lib = match env::var_os("HIGHDIVE_MOONSHINE_LIB") {
+        Some(lib) => PathBuf::from(lib),
+        None => root()?.join(LIBRARY),
+    };
+    // Rebuilt with the system's separator: given a `/`, Windows does not search the library's own
+    // folder, and loads the much older onnxruntime.dll in System32, which crashes.
+    Ok(lib.components().collect())
 }
 
 /// Fetch and unpack the wheel for this machine. Returns the library path.
