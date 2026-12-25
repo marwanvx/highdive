@@ -253,7 +253,8 @@ impl Scene {
                 let b = self.transform.project(*rect, frame, true).ok()?;
                 let (left, top) = (b.left.max(crop.left), b.top.max(crop.top));
                 let (right, bottom) = (b.right.min(crop.right), b.bottom.min(crop.bottom));
-                (left < right && top < bottom).then_some(marks::Mark {
+                // Lazy: for a control outside the window the differences would underflow.
+                (left < right && top < bottom).then(|| marks::Mark {
                     id: *id,
                     left: left - crop.left,
                     top: top - crop.top,

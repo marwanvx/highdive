@@ -120,7 +120,7 @@ fn doctor_reports_without_names() {
         "Windows voice",
         "OCR",
         "INFO  Session",
-        "INFO  Screen capture",
+        "Seeing the screen",
     ] {
         assert!(text.contains(expected), "{expected}: {text}");
     }

@@ -45,8 +45,10 @@ try {
     foreach ($test in $tests) {
         $label = "$($test.target.name)-$($test.target.kind[0])"
         # These need what an account that never signed in at the desktop lacks: the media service,
-        # its Start menu apps, and (the last) administrator rights to pose as another owner.
-        $skip = 'volume_and_media_answer', 'an_app_in_it_opens', 'a_pipe_another_owner' |
+        # its Start menu apps, and (the last three) administrator rights: another owner to pose as, the drive's admin share, and an
+        # elevated daemon.
+        $skip = 'volume_and_media_answer', 'an_app_in_it_opens', 'a_pipe_another_owner',
+            'recycle_bin_cannot_take', 'runs_as_administrator' |
             ForEach-Object { '--skip', $_ }
         $code = Invoke-AsUser $label $test.executable (@('--test-threads=4') + $skip)
         Write-Host "== $label as $name -> $code"

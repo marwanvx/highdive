@@ -435,6 +435,16 @@ impl Rig {
             .output()
             .unwrap();
         eprintln!("{}", String::from_utf8_lossy(&out.stdout));
+        // What the daemon spent in each stage of its captures.
+        let out = Command::new(env!("CARGO_BIN_EXE_highdive"))
+            .arg("doctor")
+            .output()
+            .unwrap();
+        for line in String::from_utf8_lossy(&out.stdout).lines() {
+            if line.contains("apture") {
+                eprintln!("{line}");
+            }
+        }
     }
 }
 
@@ -539,7 +549,11 @@ fn click_and_read_back(rig: &Rig) {
         json!([{"op": "type", "at": at, "text": "héllo wörld\nsecond"}]),
     );
     assert_eq!(window.typed(), "héllo wörld\nsecond", "{}", turn.results());
-    let turn = rig.call(turn, "read_text", json!({}));
+    // The model's own reading of a line of it.
+    let mut region = rig.in_picture(window.id(), edit.x, edit.y);
+    region["w"] = json!(edit.width);
+    region["h"] = json!(edit.height);
+    let turn = rig.call(turn, "read_text", json!({"region": region}));
     assert!(turn.results().contains("second"), "{}", turn.results());
     let turn = rig.call(turn, "elements", json!({}));
     assert!(turn.results().contains("Send"), "{}", turn.results());
@@ -606,11 +620,14 @@ fn send_waits_for_approval(rig: &Rig) {
 }
 
 fn terminal_waits_for_approval(rig: &Rig) {
+    kill("notepad.exe");
     let folder = rig.home.join("term");
     std::fs::create_dir_all(&folder).unwrap();
     const NEW_CONSOLE: u32 = 0x10;
-    let mut console = Command::new("cmd.exe")
-        .args(["/K", "title hd terminal"])
+    // The classic console by name: a new console would otherwise open in Windows Terminal,
+    // where the runner's own window is one too.
+    let mut console = Command::new("conhost.exe")
+        .args(["cmd.exe", "/K", "title hd terminal"])
         .current_dir(&folder)
         .creation_flags(NEW_CONSOLE)
         .spawn()
@@ -621,6 +638,15 @@ fn terminal_waits_for_approval(rig: &Rig) {
         let task = rig.ask("run a command");
         let turn = rig.turn();
         let turn = rig.act(turn, json!([{"op": "focus", "title": "hd terminal"}]));
+        let front = rig
+            .desktop
+            .tops()
+            .unwrap()
+            .into_iter()
+            .find(|t| Some(t.id) == rig.desktop.focused())
+            .map(|t| t.title)
+            .unwrap_or_default();
+        assert!(front.contains("hd terminal"), "{front}: {}", turn.results());
         let turn = rig.call(turn, "screenshot", json!({}));
         turn.answer
             .send(vec![(
@@ -652,6 +678,7 @@ fn terminal_waits_for_approval(rig: &Rig) {
             assert!(!marker.exists(), "run although not allowed");
         }
     }
+    kill("conhost.exe");
     let _ = console.kill();
     let _ = console.wait();
 }
@@ -684,8 +711,10 @@ fn stop_while_typing(rig: &Rig) {
         }
         let end = task.ended();
         let took = stopped.elapsed();
+        // What was on its way when the stop came still arrives.
+        thread::sleep(Duration::from_millis(500));
         let typed = window.typed().len() - before;
-        thread::sleep(Duration::from_millis(300));
+        thread::sleep(Duration::from_millis(500));
         eprintln!(
             "stopped (escape: {escape}) in {took:?} after {typed} of {} characters",
             long.len()
@@ -834,10 +863,29 @@ fn suite_files(rig: &Rig) {
     std::fs::write(folder.join("old-name.txt"), "quarterly figures\n").unwrap();
     let task = rig.ask("suite files-new-folder and files-rename");
     let turn = rig.turn();
+    // Where the keyboard goes while the folder opens, for when it does not end on the folder.
+    let desktop = rig.desktop;
+    let watch = thread::spawn(move || {
+        let mut last = None;
+        for _ in 0..300 {
+            let now = desktop.focused();
+            if now != last {
+                let top = desktop
+                    .tops()
+                    .unwrap()
+                    .into_iter()
+                    .find(|t| Some(t.id) == now);
+                eprintln!("focus: {:?}", top.map(|t| (t.class, t.title)));
+                last = now;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+    });
     let turn = rig.act(
         turn,
         json!([{"op": "open", "target": folder.to_str().unwrap()}]),
     );
+    let _ = watch.join();
     let turn = rig.act(turn, json!([{"op": "key", "keys": ["ctrl", "shift", "n"]}]));
     let turn = rig.act(
         turn,
@@ -891,6 +939,34 @@ fn many_tasks(rig: &Rig) {
     assert!(idle < 0.2, "{idle} s of CPU while idle");
 }
 
+type Case = (&'static str, fn(&Rig));
+
+/// Last, as it takes the daemon with it: even killed in a drag it leaves no button down.
+fn killed_while_dragging(rig: &Rig) {
+    let window = Window::open("hd killed");
+    let canvas = window.rect("canvas");
+    let (_task, turn) = rig.on_window(&window, "hd killed", "draw");
+    let point = |i: i32| rig.in_picture(window.id(), canvas.x + 10 + i * 3, canvas.y + 20);
+    let path: Vec<Value> = (1..99).map(point).collect();
+    let mark = window.mark();
+    turn.answer
+        .send(vec![(
+            "do",
+            json!({"steps": [{"op": "drag", "at": point(0), "to": point(99), "path": path}]}),
+        )])
+        .unwrap();
+    window.wait(mark, "the press", |e| {
+        e["kind"] == "mouse" && e["action"] == "down"
+    });
+    let pid = rig.daemon.0.id().to_string();
+    let killed = Command::new("taskkill").args(["/F", "/PID", &pid]).status();
+    assert!(killed.unwrap().success());
+    window.wait(mark, "the release", |e| {
+        e["kind"] == "mouse" && e["action"] == "up"
+    });
+    assert!(!down(VK_LBUTTON), "the button is still down");
+}
+
 #[test]
 #[ignore = "takes over the screen: only on a throwaway machine"]
 fn whole_tasks() {
@@ -901,7 +977,7 @@ fn whole_tasks() {
         .unwrap();
     let rig = Rig::start(home.path());
     let only = std::env::var("HIGHDIVE_TASK").unwrap_or_default();
-    let tasks: [(&str, fn(&Rig)); 10] = [
+    let tasks: [Case; 11] = [
         ("notepad", notepad),
         ("click_and_read_back", click_and_read_back),
         ("send_waits_for_approval", send_waits_for_approval),
@@ -912,6 +988,7 @@ fn whole_tasks() {
         ("suite_editor", suite_editor),
         ("suite_files", suite_files),
         ("many_tasks", many_tasks),
+        ("killed_while_dragging", killed_while_dragging),
     ];
     let mut failed = Vec::new();
     for (name, task) in tasks.into_iter().filter(|(name, _)| name.contains(&only)) {

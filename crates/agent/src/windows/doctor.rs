@@ -4,9 +4,7 @@ use super::{control::endpoint, on_sta, version};
 use ::windows::{
     Media::SpeechSynthesis::SpeechSynthesizer,
     Win32::{
-        Foundation::{CloseHandle, HANDLE},
-        Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation},
-        System::Threading::{CREATE_NO_WINDOW, GetCurrentProcess, OpenProcessToken},
+        System::Threading::CREATE_NO_WINDOW,
         UI::WindowsAndMessaging::{GetSystemMetrics, SM_REMOTESESSION},
     },
 };
@@ -17,27 +15,6 @@ struct Check {
     name: String,
     result: Result<(), String>,
     fix: &'static str,
-}
-
-/// Whether this process runs as administrator.
-fn elevated() -> Option<bool> {
-    let mut token = HANDLE::default();
-    let mut elevation = TOKEN_ELEVATION::default();
-    let mut length = 0;
-    // SAFETY: the token is closed once; the structure is as long as the length passed with it.
-    unsafe {
-        OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token).ok()?;
-        let read = GetTokenInformation(
-            token,
-            TokenElevation,
-            Some((&raw mut elevation).cast()),
-            size_of::<TOKEN_ELEVATION>() as u32,
-            &mut length,
-        );
-        let _ = CloseHandle(token);
-        read.ok()?;
-    }
-    Some(elevation.TokenIsElevated != 0)
 }
 
 fn has_voice(language: &str) -> ::windows::core::Result<bool> {
@@ -126,7 +103,7 @@ pub fn doctor() -> bool {
         },
         Check {
             name: "Runs with normal rights".into(),
-            result: match elevated() {
+            result: match highdive_core::elevated() {
                 Some(false) => Ok(()),
                 Some(true) => Err("running as administrator".into()),
                 None => Err("Windows did not say".into()),

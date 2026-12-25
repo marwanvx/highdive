@@ -54,6 +54,18 @@ pub fn end_with_highdive(process: RawHandle) -> io::Result<()> {
             JOB.get_or_init(|| new)
         }
     };
+    assign(job, process)
+}
+
+/// A job of its own for one helper, inside Highdive's: dropping it ends the helper and whatever it
+/// started, which ending the helper alone does not.
+pub(crate) fn job_of_its_own(process: RawHandle) -> io::Result<OwnedHandle> {
+    let job = create()?;
+    assign(&job, process)?;
+    Ok(job)
+}
+
+fn assign(job: &OwnedHandle, process: RawHandle) -> io::Result<()> {
     // SAFETY: both are open handles; a wrong one makes the call fail.
     let assigned =
         unsafe { AssignProcessToJobObject(HANDLE(job.as_raw_handle()), HANDLE(process)) };

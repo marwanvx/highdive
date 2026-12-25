@@ -58,16 +58,46 @@ pub fn system_language() -> Option<String> {
     system_language_in(|name| std::env::var(name).ok())
 }
 
-/// The language of the user's Windows locale.
+/// The language Windows shows the user.
 #[cfg(windows)]
 pub fn system_language() -> Option<String> {
-    use ::windows::Win32::Globalization::GetUserDefaultLocaleName;
+    windows_languages().into_iter().next()
+}
+
+/// The display languages Windows shows the user, the preferred one first, then the language of
+/// their formats (dates and numbers), which can be another.
+#[cfg(windows)]
+pub(crate) fn windows_languages() -> Vec<String> {
+    use ::windows::{
+        Win32::Globalization::{
+            GetUserDefaultLocaleName, GetUserPreferredUILanguages, MUI_LANGUAGE_NAME,
+        },
+        core::PWSTR,
+    };
+    let (mut count, mut length) = (0, 0);
+    let mut display = Vec::new();
+    // SAFETY: the first call only says how long the list is; the second writes no more than that.
+    unsafe {
+        if GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &mut count, None, &mut length).is_ok() {
+            display = vec![0u16; length as usize];
+            let buffer = Some(PWSTR(display.as_mut_ptr()));
+            if GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &mut count, buffer, &mut length)
+                .is_err()
+            {
+                display.clear();
+            }
+        }
+    }
     // LOCALE_NAME_MAX_LENGTH
-    let mut name = [0u16; 85];
+    let mut format = [0u16; 85];
     // SAFETY: the call writes no more than the slice it is given.
-    let length = unsafe { GetUserDefaultLocaleName(&mut name) };
-    let name = name.get(..usize::try_from(length).ok()?.checked_sub(1)?)?;
-    primary(&String::from_utf16_lossy(name))
+    let length = unsafe { GetUserDefaultLocaleName(&mut format) };
+    let format = &format[..usize::try_from(length).unwrap_or(0).saturating_sub(1)];
+    display
+        .split(|&unit| unit == 0)
+        .chain([format])
+        .filter_map(|name| primary(&String::from_utf16_lossy(name)))
+        .collect()
 }
 
 #[cfg(any(not(windows), test))]
@@ -186,6 +216,15 @@ mod tests {
     #[test]
     fn the_language_is_the_users_windows_locale() {
         assert_eq!(system_language().as_deref(), Some("en"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "needs German date and number formats on an English Windows, as windows.yml sets"]
+    fn german_formats_do_not_make_the_desktop_german() {
+        assert_eq!(system_language().as_deref(), Some("en"));
+        let all = windows_languages();
+        assert!(all.iter().any(|l| l == "de"), "{all:?}");
     }
 
     #[test]
