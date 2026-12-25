@@ -161,6 +161,8 @@ pub(crate) struct Config {
     reply_place: String,
     /// The user's own words on how to work and answer, sent with every conversation.
     custom_instructions: String,
+    /// Whether memories are saved, sent and offered to the model.
+    memory: bool,
 }
 
 /// How long the pointer takes to travel to a target, by setting. Instant jumps.
@@ -204,6 +206,7 @@ impl Default for Config {
             subtitle_size: SubtitleStyle::default().size,
             reply_place: String::new(),
             custom_instructions: String::new(),
+            memory: false,
         }
     }
 }
@@ -317,12 +320,14 @@ impl Config {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Personal {
     pub custom_instructions: String,
+    pub memory: bool,
 }
 
 pub fn personal_settings() -> io::Result<Personal> {
     let c = load()?;
     Ok(Personal {
         custom_instructions: c.custom_instructions,
+        memory: c.memory,
     })
 }
 
@@ -397,14 +402,14 @@ fn change_subtitle_style_in(home: &Path, patch: &StylePatch) -> io::Result<Subti
 
 /// Config is edited on the GUI or task thread. Give another save a short chance to finish,
 /// but a suspended writer must not freeze either caller indefinitely.
-fn edit_lock(dir: &Path) -> io::Result<fs::File> {
+pub(crate) fn edit_lock(dir: &Path, name: &str) -> io::Result<fs::File> {
     let mut options = fs::File::options();
     options.read(true).write(true).create(true).truncate(false);
     #[cfg(unix)]
     options.mode(0o600);
-    let lock = options.open(dir.join("config.lock"))?;
+    let lock = options.open(dir.join(name))?;
     if !lock.metadata()?.is_file() {
-        return Err(io::Error::other("expected a regular settings lock file"));
+        return Err(io::Error::other("expected a regular lock file"));
     }
     let until = Instant::now() + Duration::from_millis(50);
     loop {
@@ -433,7 +438,7 @@ fn write_values<'a>(
 ) -> io::Result<Config> {
     let dir = home.join("highdive");
     fs::create_dir_all(&dir)?;
-    let _lock = edit_lock(&dir)?;
+    let _lock = edit_lock(&dir, "config.lock")?;
     let file = dir.join("config.toml");
     let text = config_text(&dir)?;
     Config::parse(&text)?; // An invalid user file must not be overwritten.
@@ -787,10 +792,10 @@ mod tests {
     }
 
     #[test]
-    fn custom_instructions_keep_any_text_within_the_limit() {
+    fn custom_instructions_keep_any_text_within_the_limit_and_memory_starts_off() {
         let home = tempfile::tempdir().unwrap();
         let read = || load_from(home.path()).unwrap();
-        assert!(read().custom_instructions.is_empty());
+        assert!(!read().memory && read().custom_instructions.is_empty());
         let save =
             |v: &str| change_settings_in(home.path(), &[("custom_instructions".into(), v.into())]);
         let text =
@@ -865,7 +870,7 @@ mod tests {
     fn a_busy_writer_never_blocks_readers_or_overwrites_the_current_file() {
         let home = tempfile::tempdir().unwrap();
         let original = load_from(home.path()).unwrap();
-        let lock = edit_lock(&home.path().join("highdive")).unwrap();
+        let lock = edit_lock(&home.path().join("highdive"), "config.lock").unwrap();
         assert_eq!(load_from(home.path()).unwrap(), original);
         let change = [("teach_me".into(), "true".into())];
         assert_eq!(

@@ -425,10 +425,13 @@ Item {
                 // Whatever is on screen is untrusted: plain text, never markup.
                 Text {
                     width: parent.width
+                    // A long question shrinks to fit the window: what is about to be done or kept stays readable.
+                    height: Math.min(implicitHeight, 127)
                     text: pill.approval
                     textFormat: Text.PlainText
                     wrapMode: Text.Wrap
-                    maximumLineCount: 5
+                    fontSizeMode: Text.VerticalFit
+                    minimumPixelSize: 10
                     elide: Text.ElideRight
                     color: pill.contrast ? "#ffffff" : "#d5dae3"
                     lineHeight: 1.2

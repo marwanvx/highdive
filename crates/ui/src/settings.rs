@@ -1,5 +1,5 @@
 use cxx_qt::{CxxQtType, Threading};
-use highdive_core::secret;
+use highdive_core::{memory::Store, secret};
 use std::{
     collections::HashMap,
     io::{BufRead, BufReader, Read},
@@ -29,6 +29,23 @@ mod ffi {
         /// `{"setting": "value", ...}`: saved together or not at all. Empty on success, else why not.
         #[qinvokable]
         fn change(self: &Preferences, changes: QString) -> QString;
+
+        /// `{memories: [{id, text, saved}], problem, file, max_chars}`.
+        #[qinvokable]
+        fn memories(self: &Preferences) -> QString;
+
+        /// The next three answer empty on success, else why nothing changed.
+        #[qinvokable]
+        #[cxx_name = "editMemory"]
+        fn edit_memory(self: &Preferences, id: i32, text: QString) -> QString;
+
+        #[qinvokable]
+        #[cxx_name = "deleteMemory"]
+        fn delete_memory(self: &Preferences, id: i32) -> QString;
+
+        #[qinvokable]
+        #[cxx_name = "clearMemories"]
+        fn clear_memories(self: &Preferences) -> QString;
 
         /// Put a key in the system keyring (never in config.toml), on a thread of its own.
         /// The request id comes back with `keyState`, so a late answer can be ignored.
@@ -180,6 +197,13 @@ fn follow(download: &Download, mut progress: impl FnMut(f64, f64)) -> String {
     }
 }
 
+fn on_memory(change: impl FnOnce(&Store) -> std::io::Result<()>) -> ffi::QString {
+    Store::user()
+        .and_then(|store| change(&store))
+        .err()
+        .map_or_else(Default::default, |e| e.to_string().as_str().into())
+}
+
 impl ffi::Preferences {
     fn snapshot(&self) -> ffi::QString {
         match highdive_core::settings_json() {
@@ -199,6 +223,40 @@ impl ffi::Preferences {
         outcome
             .err()
             .map_or_else(Default::default, |e| e.to_string().as_str().into())
+    }
+
+    fn memories(&self) -> ffi::QString {
+        let store = Store::user();
+        let file = store
+            .as_ref()
+            .map(|s| s.path().display().to_string())
+            .unwrap_or_default();
+        let (memories, problem) = match store.and_then(|s| s.list()) {
+            Ok(list) => (list, String::new()),
+            Err(e) => (vec![], e.to_string()),
+        };
+        serde_json::json!({
+            "memories": memories,
+            "problem": problem,
+            "file": file,
+            "max_chars": highdive_core::memory::MAX_CHARS,
+        })
+        .to_string()
+        .as_str()
+        .into()
+    }
+
+    fn edit_memory(&self, id: i32, text: ffi::QString) -> ffi::QString {
+        let text = text.to_string();
+        on_memory(|store| store.replace(id as u32, &text).map(drop))
+    }
+
+    fn delete_memory(&self, id: i32) -> ffi::QString {
+        on_memory(|store| store.remove(id as u32))
+    }
+
+    fn clear_memories(&self) -> ffi::QString {
+        on_memory(Store::clear)
     }
 
     /// Run a keyring call off the GUI thread and report the state it leaves. A failed call does

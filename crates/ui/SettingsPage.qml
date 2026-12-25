@@ -29,7 +29,7 @@ Window {
     readonly property var titles: ({
         ai: qsTr("AI"), providers: qsTr("Who answers"), voice: qsTr("Voice"), languages: qsTr("Language"),
         model: qsTr("Model"), speech: qsTr("Speech model"), replies: qsTr("Replies"), controls: qsTr("Pointer and shortcuts"),
-        instructions: qsTr("Custom instructions")
+        instructions: qsTr("Custom instructions"), memory: qsTr("Memory")
     })
 
     // Focus is outlined only for someone who moves it with the keyboard.
@@ -45,7 +45,7 @@ Window {
         view = to
         scroller.contentY = 0
         const row = ({ ai: aiRow, providers: aiRow, voice: voiceRow, replies: repliesRow, controls: controlsRow,
-            instructions: instructionsRow })[from]
+            instructions: instructionsRow, memory: memoryRow })[from]
         const target = to === "" ? row : above(from) === to ? ({ model: aiPage.modelItem, speech: voicePage.modelItem, languages: voicePage.languageItem })[from] || backButton
             : backButton
         if (target) target.forceActiveFocus()
@@ -72,7 +72,7 @@ Window {
         voice_activation: "hands-free", voice_model: "", voice_language: "", whisper_model: "base",
         talk_hotkey: "Super+Alt+Space", type_hotkey: "Ctrl+Alt+Return",
         teach_me: false, approvals: "dangerous", spoken_replies: true, double_escape_ms: 600,
-        daily_spend_cap_cents: 500, subtitle_color: "#f5f8ff", custom_instructions: "",
+        daily_spend_cap_cents: 500, subtitle_color: "#f5f8ff", custom_instructions: "", memory: false,
         subtitle_background: "#161c26", subtitle_size: 24
     })
     property var tiers: []
@@ -655,6 +655,13 @@ Window {
                             value: page.config.custom_instructions.trim() !== "" ? qsTr("Set") : qsTr("None")
                             onOpened: page.go("instructions")
                         }
+                        NavRow {
+                            id: memoryRow
+                            glyph: "bookmark"
+                            title: qsTr("Memory")
+                            value: page.config.memory ? qsTr("On") : qsTr("Off")
+                            onOpened: page.go("memory")
+                        }
                     }
 
                     SettingsSection {
@@ -711,6 +718,10 @@ Window {
                     controller: page
                 }
                 InstructionsSettings {
+                    width: parent.width
+                    controller: page
+                }
+                MemorySettings {
                     width: parent.width
                     controller: page
                 }

@@ -6,7 +6,8 @@ use crate::{
         Engine,
         keyed::{Key, Keyed, Provider},
     },
-    host::{Host, INSTRUCTIONS, ask, instructions, tool_specs},
+    host::{Host, INSTRUCTIONS, ask, instructions, tool_specs_offering},
+    run::memory::Remembering,
     serve::{Link, Session, Sharing, worker_with_startup_sharing},
     spend::Spend,
     supervisor::Supervisor,
@@ -15,7 +16,7 @@ use highdive_core::engine::{
     EngineError, NO_PROVIDER,
     codex::{Codex, Consent},
 };
-use highdive_core::{ProviderConsent, RequestSettings};
+use highdive_core::{ProviderConsent, RequestSettings, memory::Store};
 use std::{io, sync::Arc};
 use tokio::{
     process::{ChildStdin, ChildStdout},
@@ -36,24 +37,41 @@ use {
 struct About {
     custom: String,
     instructions: String,
+    memory: Option<Remembering>,
+}
+
+/// Read when a change is made, so that turning memory off holds at once.
+fn memory_on() -> bool {
+    highdive_core::personal_settings().is_ok_and(|p| p.memory)
 }
 
 impl About {
     fn read() -> Result<Self, String> {
-        let custom = highdive_core::personal_settings()
-            .map_err(|e| e.to_string())?
-            .custom_instructions;
-        Ok(Self {
-            instructions: instructions(&custom),
+        let settings = highdive_core::personal_settings().map_err(|e| e.to_string())?;
+        let memory = if settings.memory {
+            let store = Store::user().map_err(|e| e.to_string())?;
+            Some(Remembering::new(store, memory_on))
+        } else {
+            None
+        };
+        Ok(Self::new(settings.custom_instructions, memory))
+    }
+
+    fn new(custom: String, memory: Option<Remembering>) -> Self {
+        let entries = memory.as_ref().and_then(|m| m.known.as_deref());
+        Self {
+            instructions: instructions(&custom, entries.unwrap_or_default()),
             custom,
-        })
+            memory,
+        }
     }
 }
 
 /// Whether a conversation started with `custom` still matches the settings: a change applies from
 /// the next request, which then starts a new conversation.
-fn about_current(custom: &str) -> bool {
-    highdive_core::personal_settings().is_ok_and(|now| now.custom_instructions == custom)
+fn about_current(custom: &str, memory_current: impl FnOnce(bool) -> bool) -> bool {
+    highdive_core::personal_settings()
+        .is_ok_and(|now| now.custom_instructions == custom && memory_current(now.memory))
 }
 
 /// Codex, the registry and one desktop.
@@ -82,7 +100,7 @@ impl<D: Desktop> Session for CodexSession<D> {
 
     fn current(&self) -> bool {
         highdive_core::codex_consent().is_ok_and(|current| current.as_ref() == Some(&self.consent))
-            && about_current(&self.custom)
+            && about_current(&self.custom, |on| self.host.memory_current(on))
     }
 
     fn sharing(&self) -> Option<Sharing> {
@@ -118,7 +136,7 @@ impl<D: Desktop> Session for KeySession<D> {
     }
 
     async fn reusable(&self) -> bool {
-        about_current(&self.custom)
+        about_current(&self.custom, |on| self.agent.tools.memory_current(on))
             && keyed_identity_current(&self.identity, &self.agent.engine).await
     }
 
@@ -417,6 +435,7 @@ async fn start_keyed(
     let About {
         custom,
         instructions,
+        memory,
     } = about;
     let key = Key::read_async(provider).await;
     let (mut engine, identity) = keyed_setup(provider, consent, key, sharing, &instructions)?;
@@ -427,7 +446,8 @@ async fn start_keyed(
         desktop.limit = engine.limit;
         let health = desktop.health();
         engine.desktop_health = Some(health.clone());
-        let agent = Agent::new(engine, link.tools(desktop)).with_spend(spend);
+        let mut agent = Agent::new(engine, link.tools(desktop)).with_spend(spend);
+        agent.tools.set_memory(memory);
         return Ok(Live::Portal(
             One::Key(Box::new(KeySession {
                 agent,
@@ -440,7 +460,8 @@ async fn start_keyed(
     let mut desktop = x11(&link)?;
     desktop.limit = engine.limit;
     let tools = link.tools(desktop);
-    let agent = Agent::new(engine, tools).with_spend(spend);
+    let mut agent = Agent::new(engine, tools).with_spend(spend);
+    agent.tools.set_memory(memory);
     Ok(Live::X11(One::Key(Box::new(KeySession {
         agent,
         identity,
@@ -462,6 +483,7 @@ async fn start_keyed(
     let About {
         custom,
         instructions,
+        memory,
     } = about;
     let key = Key::read_async(provider).await;
     let (mut engine, identity) = keyed_setup(provider, consent, key, sharing, &instructions)?;
@@ -469,7 +491,8 @@ async fn start_keyed(
     let spend = spend.map_err(|e| e.to_string())?;
     let mut desktop = crate::windows::desktop::connect(&link)?;
     desktop.limit = engine.limit;
-    let agent = Agent::new(engine, link.tools(desktop)).with_spend(spend);
+    let mut agent = Agent::new(engine, link.tools(desktop)).with_spend(spend);
+    agent.tools.set_memory(memory);
     Ok(One::Key(Box::new(KeySession {
         agent,
         identity,
@@ -537,7 +560,9 @@ async fn on_desktop(
     let About {
         custom,
         instructions,
+        memory,
     } = about;
+    let specs = tool_specs_offering(memory.is_some());
     if backend()? == Backend::GnomeWayland {
         let shell = Shell::connect_ready().await.map_err(|e| e.to_string())?;
         let mut desktop = portal(&link, shell).await?;
@@ -545,7 +570,7 @@ async fn on_desktop(
         let codex = health
             .during(async {
                 desktop.ready().await?;
-                Codex::spawn(&consent, &tool_specs(), &instructions)
+                Codex::spawn(&consent, &specs, &instructions)
                     .await
                     .map_err(io::Error::other)
             })
@@ -554,6 +579,7 @@ async fn on_desktop(
         let mut host = Host::new(link.tools(desktop));
         host.sharing = Some(sharing);
         host.spend = spend;
+        host.set_memory(memory);
         return Ok(Live::Portal(
             One::Codex(Box::new(CodexSession {
                 codex,
@@ -564,12 +590,13 @@ async fn on_desktop(
             health,
         ));
     }
-    let codex = Codex::spawn(&consent, &tool_specs(), &instructions)
+    let codex = Codex::spawn(&consent, &specs, &instructions)
         .await
         .map_err(|e| e.to_string())?;
     let mut host = Host::new(link.tools(x11(&link)?));
     host.sharing = Some(sharing);
     host.spend = spend;
+    host.set_memory(memory);
     Ok(Live::X11(One::Codex(Box::new(CodexSession {
         codex,
         consent,
@@ -589,14 +616,17 @@ async fn on_desktop(
     let About {
         custom,
         instructions,
+        memory,
     } = about;
     let desktop = crate::windows::desktop::connect(&link)?;
-    let codex = Codex::spawn(&consent, &tool_specs(), &instructions)
+    let specs = tool_specs_offering(memory.is_some());
+    let codex = Codex::spawn(&consent, &specs, &instructions)
         .await
         .map_err(|e| e.to_string())?;
     let mut host = Host::new(link.tools(desktop));
     host.sharing = Some(sharing);
     host.spend = spend;
+    host.set_memory(memory);
     Ok(One::Codex(Box::new(CodexSession {
         codex,
         consent,

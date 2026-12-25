@@ -164,7 +164,8 @@ Window {
         read_text: qsTr("Reading"),
         clipboard_read: qsTr("Reading the clipboard"),
         clipboard_write: qsTr("Using the clipboard"),
-        script: qsTr("Running a script")
+        script: qsTr("Running a script"),
+        memory: qsTr("Updating memory")
     })
 
     function stepLine(call) {

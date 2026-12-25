@@ -62,6 +62,8 @@ pub mod appearance;
 pub mod budget;
 pub mod commands;
 pub mod language;
+#[cfg(any(target_os = "linux", windows))]
+pub mod memory;
 pub mod overlay;
 pub mod risk;
 #[cfg(any(target_os = "linux", windows))]

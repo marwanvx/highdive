@@ -185,6 +185,14 @@ pub enum Display {
     Subtitles(crate::subtitle::StylePatch),
 }
 
+/// What the model wants to do to what Highdive remembers about the user.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MemoryChange {
+    Save(String),
+    Replace { from: String, to: String },
+    Forget(String),
+}
+
 #[derive(Clone, PartialEq)]
 pub enum Effect {
     /// Read the screen. Nothing changes, but a paused or out-of-scope task still cannot look.
@@ -201,6 +209,8 @@ pub enum Effect {
     /// Look at a path on another computer. Windows signs the user in to that server by looking, so
     /// this goes out like data does and is asked before anything looks.
     Network(String),
+    /// It outlives the task, so a page the model read must not be able to plant it: always asked.
+    Memory(MemoryChange),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -230,7 +240,7 @@ impl Action {
             Effect::Files(f) if f.writes && f.protected => Risk::Forbidden,
             Effect::Files(f) if f.destroys > 0 || f.hidden || f.program => Risk::Irreversible,
             Effect::Files(_) => Risk::Reversible,
-            Effect::Network(_) => Risk::Irreversible,
+            Effect::Network(_) | Effect::Memory(_) => Risk::Irreversible,
             Effect::Control(_) | Effect::Display(_) => Risk::Reversible,
         }
     }
@@ -351,6 +361,7 @@ impl Executor {
             (Effect::Display(a), Effect::Display(b)) => a == b,
             (Effect::Files(a), Effect::Files(b)) => a == b,
             (Effect::Network(a), Effect::Network(b)) => a == b,
+            (Effect::Memory(a), Effect::Memory(b)) => a == b,
             _ => false,
         }
     }
@@ -382,6 +393,7 @@ impl Executor {
                 Effect::Observe
                     | Effect::ClipboardRead
                     | Effect::Display(_)
+                    | Effect::Memory(_)
                     | Effect::Files(Files { writes: false, .. })
             )
         {

@@ -332,6 +332,17 @@ fn main() -> ExitCode {
             }
         };
     }
+    if args.first().is_some_and(|a| a == "memory")
+        && (args.len() == 1 || args.len() == 2 && args[1] == "clear")
+    {
+        return match memory(args.len() == 2) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(err) => {
+                eprintln!("highdive: memory: {err}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     // The bar's own helper: holds the text-box shortcut until the bar's pipe closes.
     if args.as_slice() == ["type-key"] {
         match highdive_core::voice_settings() {
@@ -462,7 +473,7 @@ fn main() -> ExitCode {
                 "debug scroll down|up | "
             };
             eprintln!(
-                "Usage: highdive --version | daemon | ask <request> | stop | settings | models | type | timing | doctor | bench [replay] | bench --apps [options] | setup voice | setup voice languages [--json] | setup voice download <tiny|small|medium|tts> [language] | setup whisper download <size> | setup ocr download [language] | setup library | {linux}listen | debug voice-commands [wav] | debug transcribe <wav> | debug listen"
+                "Usage: highdive --version | daemon | ask <request> | stop | settings | models | type | timing | doctor | memory [clear] | bench [replay] | bench --apps [options] | setup voice | setup voice languages [--json] | setup voice download <tiny|small|medium|tts> [language] | setup whisper download <size> | setup ocr download [language] | setup library | {linux}listen | debug voice-commands [wav] | debug transcribe <wav> | debug listen"
             );
             return ExitCode::from(2);
         }
@@ -472,6 +483,26 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
     ExitCode::SUCCESS
+}
+
+/// `highdive memory` lists what is remembered; `highdive memory clear` deletes all of it.
+fn memory(clear: bool) -> io::Result<()> {
+    let store = highdive_core::memory::Store::user()?;
+    if clear {
+        store.clear()?;
+        println!("deleted all memories");
+        return Ok(());
+    }
+    let memories = store.list()?;
+    if memories.is_empty() {
+        println!("nothing is remembered");
+    }
+    for m in memories {
+        // A text edited into the file by hand must not drive the terminal.
+        let text: String = m.text.chars().filter(|c| !c.is_control()).collect();
+        println!("{}\t{text}", m.id);
+    }
+    Ok(())
 }
 
 /// Ask the bar to open one of its windows (`highdive settings`, `highdive type`). Exit 0: opened; 1: the bar is not running; 2: no daemon.

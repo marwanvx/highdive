@@ -214,7 +214,10 @@ impl<D: Desktop> Tools<D> {
         shared: &Shared,
     ) -> Result<String, String> {
         // A script's calls are not in the conversation, so a note taken there would be lost.
-        if matches!(name, "script" | "do" | "done" | "ask_user" | "note") {
+        if matches!(
+            name,
+            "script" | "do" | "done" | "ask_user" | "note" | "memory"
+        ) {
             return Err(format!("a script cannot call {name}"));
         }
         let offered = self.offered();

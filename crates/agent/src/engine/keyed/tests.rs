@@ -464,7 +464,12 @@ async fn each_request_starts_with_the_one_before_it() {
 
 #[tokio::test]
 async fn every_provider_is_told_the_users_own_words_as_part_of_its_instructions() {
-    let told = crate::host::instructions("أجب باختصار");
+    let memory = highdive_core::memory::Entry {
+        id: 1,
+        text: "écrit en français".into(),
+        saved: 0,
+    };
+    let told = crate::host::instructions("أجب باختصار", &[memory]);
     fn holds(v: &Value, text: &str) -> bool {
         match v {
             Value::String(s) => s == text,

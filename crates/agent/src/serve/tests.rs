@@ -181,6 +181,45 @@ async fn a_request_runs_through_the_socket_and_every_call_is_reported_and_shown_
 }
 
 #[tokio::test]
+async fn a_memory_is_shown_whole_when_asked_and_the_reply_says_it_was_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = highdive_core::memory::Store::at(dir.path().join("memory.json"));
+    let path = dir.path().join("control.sock");
+    let rounds: Vec<Vec<RawCall>> = vec![
+        vec![RawCall {
+            id: "m".into(),
+            name: "memory".into(),
+            args: r#"{"action":"save","text":"likes tea"}"#.into(),
+        }],
+        vec![done()],
+    ];
+    let (root, kept) = (dir.path().to_owned(), store.clone());
+    let mut parts = Some((desktop().0, Script(rounds.into())));
+    let worker = worker(move |link: Link| {
+        let parts = parts.take();
+        let kept = kept.clone();
+        async move {
+            let (fake, engine) = parts.ok_or("one session per daemon")?;
+            let mut tools = link.tools(fake);
+            tools.set_memory(Some(crate::run::memory::Remembering::new(kept, || true)));
+            Ok::<_, String>(Agent::new(engine, tools))
+        }
+    });
+    std::thread::spawn(move || run_in(&root, worker).unwrap());
+    wait_for_daemon(&path);
+    let (events, end, prompts) = ask(&path, "remember that I like tea", true).await;
+    assert_eq!(prompts.len(), 1);
+    assert!(prompts[0].contains("remember “likes tea”"), "{prompts:?}");
+    assert_eq!(end.text, "all set\nRemembered: likes tea");
+    // The history keeps the tool's name, not the text.
+    assert!(
+        texts(&events).contains(&"call memory".to_string()),
+        "{events:?}"
+    );
+    assert_eq!(store.list().unwrap().len(), 1);
+}
+
+#[tokio::test]
 async fn an_approval_goes_to_the_client_and_a_no_keeps_the_key_from_the_desktop() {
     let enter = || vec![call("press_keys", r#"{"keys":["ctrl","enter"]}"#)];
     let rounds = vec![enter(), enter(), vec![done()]];
