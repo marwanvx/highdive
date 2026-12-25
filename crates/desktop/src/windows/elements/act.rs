@@ -28,6 +28,41 @@ fn no_such_item() -> io::Error {
     )
 }
 
+fn numeric(role: &str) -> bool {
+    matches!(role, "slider" | "spinbutton")
+}
+
+/// Writes a choice or a number as text, for controls that offer nothing else, and reads it back.
+fn write_value(
+    value: &IUIAutomationValuePattern,
+    wanted: &str,
+    same: impl Fn(&str) -> bool,
+    send: impl Fn(::windows::core::Result<()>) -> io::Result<()>,
+    sent: &Mutex<bool>,
+    seen: &mut Option<String>,
+) -> io::Result<bool> {
+    let before = value_of(value)?;
+    if same(&before) {
+        *seen = Some(before);
+        return Ok(true);
+    }
+    // SAFETY: a call on the pattern with a string that outlives it.
+    let done = send(unsafe { value.SetValue(&BSTR::from(wanted)) });
+    let shown = settled(seen, || {
+        let now = value_of(value)?;
+        Ok((same(&now), Some(now)))
+    })?;
+    if !shown && seen.as_deref() == Some(before.as_str()) {
+        // Nothing changed: it does not take that.
+        *sent.lock().unwrap() = false;
+        return Err(match done {
+            Err(why) => why,
+            Ok(()) => no_such_item(),
+        });
+    }
+    done.map(|()| shown)
+}
+
 fn unsupported() -> io::Error {
     io::ErrorKind::Unsupported.into()
 }
@@ -159,35 +194,17 @@ pub(super) fn operability(s: &mut Session, element: &Element) -> io::Result<Oper
     let c = check(s, element, false)?;
     let edit = takes_text(s, &c, element.role);
     let range = pattern::<IUIAutomationRangeValuePattern>(&c.now, UIA_RangeValuePatternId);
-    eprintln!(
-        "DIAG {} reach {} enabled {} range {} value {}",
-        control_type(&c.now),
-        c.reachable,
-        c.enabled,
-        range.is_some(),
-        value_pattern(&c).is_some()
-    );
-    for p in lineage(s, &c.now) {
-        eprintln!("DIAG up {} {:?}", control_type(&p), name(&p));
-    }
-    let r = bounds(&c.now);
-    let at = POINT {
-        x: r.x + r.width / 2,
-        y: r.y + r.height / 2,
-    };
-    // SAFETY: the session's own.
-    if let Ok(hit) = unsafe { s.uia.ElementFromPointBuildCache(at, &s.acting) } {
-        for p in lineage(s, &hit) {
-            eprintln!("DIAG hit {} {:?}", control_type(&p), name(&p));
-        }
-    }
     Ok(Operability {
         activate: !edit && press(&c).is_some(),
         edit,
         replace: edit && value_pattern(&c).is_some(),
-        // SAFETY: a live property of the pattern.
+        // A slider of an old toolkit has no range, only its value as text.
         number: c.reachable
-            && range.is_some_and(|r| unsafe { r.CurrentIsReadOnly() }.is_ok_and(|b| !b.as_bool())),
+            && match range {
+                // SAFETY: a live property of the pattern.
+                Some(r) => unsafe { r.CurrentIsReadOnly() }.is_ok_and(|b| !b.as_bool()),
+                None => numeric(element.role) && value_pattern(&c).is_some(),
+            },
         select_text: pattern::<IUIAutomationTextPattern>(&c.now, UIA_TextPatternId).is_some(),
         select: selectable(&c, element.role).is_some(),
         choose: element.role == "combobox"
@@ -312,8 +329,13 @@ fn change(
             })
         }
         ElementOp::Number(wanted) if c.reachable => {
-            let range = pattern::<IUIAutomationRangeValuePattern>(&c.now, UIA_RangeValuePatternId)
-                .ok_or_else(unsupported)?;
+            let range = pattern::<IUIAutomationRangeValuePattern>(&c.now, UIA_RangeValuePatternId);
+            let Some(range) = range else {
+                let value = value_pattern(&c).filter(|_| numeric(element.role));
+                let value = value.ok_or_else(unsupported)?;
+                let same = |now: &str| now.trim().parse() == Ok(*wanted);
+                return write_value(&value, &wanted.to_string(), same, send, sent, seen);
+            };
             // SAFETY: live properties and a call on the pattern.
             let (min, max) = unsafe {
                 (
@@ -377,23 +399,7 @@ fn change(
             } else {
                 // A drop-down list that only reports its value takes the name of one of its items as that.
                 let value = value_pattern(&c).ok_or_else(unsupported)?;
-                let before = value_of(&value)?;
-                if before == item.text {
-                    *seen = Some(before);
-                    return Ok(true);
-                }
-                // SAFETY: a call on the pattern with a string that outlives it.
-                let done = send(unsafe { value.SetValue(&BSTR::from(item.text.as_str())) });
-                let shown = settled(seen, || {
-                    let now = value_of(&value)?;
-                    Ok((now == item.text, Some(now)))
-                })?;
-                if !shown && seen.as_deref() == Some(before.as_str()) {
-                    // Nothing changed: it has no item of that name.
-                    *sent.lock().unwrap() = false;
-                    return Err(no_such_item());
-                }
-                done.map(|()| shown)
+                write_value(&value, &item.text, |now| now == item.text, send, sent, seen)
             }
         }
         ElementOp::Reveal => {
