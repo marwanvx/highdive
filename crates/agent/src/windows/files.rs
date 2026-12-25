@@ -36,6 +36,60 @@ fn wide(path: &Path) -> HSTRING {
     }
 }
 
+/// The network path that looking at `path` would reach, if any, found without contacting it: by its
+/// spelling, then link by link, each read from this computer. The share the user's own profile is on
+/// is already signed in to.
+pub(crate) fn network(path: &Path) -> Option<String> {
+    let profile = std::env::home_dir()
+        .and_then(|home| home.to_str().map(str::to_owned))
+        .filter(|home| winpath::network(home))
+        .map(|home| winpath::share(&home));
+    let mut next = path.as_os_str().to_string_lossy().replace('/', r"\");
+    // Windows gives up on a longer chain of links too.
+    'links: for _ in 0..64 {
+        if winpath::network(&next) {
+            return (profile != Some(winpath::share(&next))).then_some(next);
+        }
+        let mut walked = PathBuf::new();
+        let collapsed = collapse(Path::new(&winpath::plain(&next)));
+        let mut parts = collapsed.components();
+        while let Some(part) = parts.next() {
+            walked.push(part);
+            if !matches!(part, Component::Normal(_)) {
+                continue;
+            }
+            let Ok(meta) = walked.symlink_metadata() else {
+                return None;
+            };
+            if meta.is_symlink()
+                && let Ok(to) = fs::read_link(&walked)
+            {
+                let mut to = walked.parent()?.join(to);
+                to.extend(parts);
+                next = to.to_string_lossy().into_owned();
+                continue 'links;
+            }
+        }
+        return None;
+    }
+    None
+}
+
+/// Windows applies `..` to the text before it follows any link.
+fn collapse(path: &Path) -> PathBuf {
+    let mut plain = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::ParentDir => {
+                plain.pop();
+            }
+            Component::CurDir => {}
+            other => plain.push(other),
+        }
+    }
+    plain
+}
+
 /// What a path leads to: every link, junction and short name resolved, in the file's own letter case.
 /// What does not exist yet stays as written, under its nearest existing folder. A spelling Windows
 /// would read as something else, and a path that cannot be followed, are refused.
@@ -45,17 +99,7 @@ pub(crate) fn resolve(path: &Path) -> Result<PathBuf, String> {
         .ok_or_else(|| format!("{} is not text", path.display()))?
         .replace('/', r"\");
     winpath::check(&text)?;
-    // Windows applies `..` to the text before it follows any link.
-    let mut plain = PathBuf::new();
-    for part in Path::new(&winpath::plain(&text)).components() {
-        match part {
-            Component::ParentDir => {
-                plain.pop();
-            }
-            Component::CurDir => {}
-            other => plain.push(other),
-        }
-    }
+    let plain = collapse(Path::new(&winpath::plain(&text)));
     let mut missing = Vec::new();
     let mut there = plain.as_path();
     while let Err(error) = there.symlink_metadata() {

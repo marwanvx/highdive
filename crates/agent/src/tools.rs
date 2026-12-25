@@ -734,7 +734,10 @@ fn open_target(target: String) -> (&'static str, &'static str, String) {
     });
     // Paths first: `C:\notes.txt` would pass for an address with the scheme `C`.
     if crate::open::is_path(&target) {
-        if crate::open::folder(&target).is_ok() {
+        // A network path is not looked at before the user approves, so what it is stays open.
+        if crate::open::network(&target).is_ok_and(|n| n.is_none())
+            && crate::open::folder(&target).is_ok()
+        {
             ("open_folder", "path", target)
         } else {
             ("open_file", "path", target)

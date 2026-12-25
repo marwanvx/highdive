@@ -599,3 +599,103 @@ mod windows_spellings {
         }
     }
 }
+
+/// Looking at a network path signs the user in to that server, so before the user agrees nothing may
+/// even look up its name. Windows' own name cache shows whether anything did.
+#[cfg(windows)]
+#[test]
+fn nothing_contacts_a_network_path_before_the_user_agrees() {
+    use std::{os::windows::fs::symlink_dir, process::Command};
+    let looked_up = |name: &str| {
+        let out = Command::new("ipconfig")
+            .arg("/displaydns")
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout)
+            .to_lowercase()
+            .contains(name)
+    };
+    let name = |tag: &str| format!("hd-{tag}-{}.invalid", std::process::id());
+
+    let server = name("refused");
+    let links = tempfile::Builder::new()
+        .prefix("hd-link-")
+        .tempdir_in(std::env::home_dir().unwrap())
+        .unwrap();
+    let link = links.path().join("link");
+    let unc = format!(r"\\{server}\share");
+    // Creating a link takes a right that a standard account may not have.
+    let linked = symlink_dir(&unc, &link).is_ok();
+    let link = link.display().to_string().replace('\\', "/");
+    let mut paths = vec![
+        format!("//{server}/share/a.txt"),
+        format!("//?/UNC/{server}/share/a.txt"),
+        format!("//{server}@SSL/DavWWWRoot/a.txt"),
+    ];
+    if linked {
+        paths.push(link.clone());
+        paths.push(format!("{link}/a.txt"));
+    }
+    let mut codes = Vec::new();
+    for p in &paths {
+        for call in ["list", "read", "info", "mkdir", "delete"] {
+            codes.push(format!(r#"{call}("{p}");"#));
+        }
+        codes.push(format!(r#"write("{p}", "x");"#));
+        codes.push(format!(r#"copy("{p}", "$D/in");"#));
+        codes.push(format!(r#"move("$D/mine", "{p}");"#));
+        codes.push(format!(r#"tool("open", #{{target: "{p}"}});"#));
+    }
+    codes.push(format!(
+        r#"tool("open", #{{target: "file://{server}/share/a.txt"}});"#
+    ));
+    if linked {
+        codes.push(format!(
+            r#"tool("open", #{{target: "file:///{link}/a.txt"}});"#
+        ));
+    }
+    for code in codes {
+        let mut b = bench(false);
+        b.put("mine", "x");
+        let text = b.fails(&code);
+        // The address of another server is refused outright.
+        if !code.contains("file://hd-") {
+            assert!(text.contains("did not approve"), "{code}: {text}");
+            assert!(b.asked()[0].contains("over the network"), "{code}");
+        }
+        assert_eq!(b.text("mine").as_deref(), Some("x"));
+    }
+    assert!(!looked_up(&server), "{server} was looked up");
+    // A folder holding such a link is listed without following it.
+    if linked {
+        let mut b = bench(false);
+        let dir = links.path().display().to_string().replace('\\', "/");
+        assert_eq!(b.ok(&format!(r#"print(list("{dir}"));"#)), "[\"link\"]\n");
+        assert!(b.asked().is_empty());
+        assert!(!looked_up(&server), "{server} was looked up");
+    }
+    // The control: an approved path is looked up, so the check above can see it.
+    let server = name("approved");
+    let mut b = bench(true);
+    b.fails(&format!(r#"read("//{server}/share/a.txt");"#));
+    assert_eq!(b.asked().len(), 1);
+    assert!(looked_up(&server), "the control saw no lookup of {server}");
+}
+
+/// Highdive's own files under another computer's spelling of this one stay out of reach.
+#[cfg(windows)]
+#[test]
+fn a_loopback_spelling_of_a_protected_file_is_not_written() {
+    let mut b = bench(true);
+    b.put("config/highdive/config.toml", "mine");
+    let file = b.dir.path().join("config/highdive/config.toml");
+    let file = file.display().to_string().replace('\\', "/");
+    for host in ["localhost", "127.0.0.1"] {
+        let admin = file.replacen(':', "$", 1);
+        b.fails(&format!(r#"write("//{host}/{admin}", "theirs");"#));
+    }
+    assert_eq!(
+        b.text("config/highdive/config.toml").as_deref(),
+        Some("mine")
+    );
+}

@@ -38,6 +38,7 @@ An approval covers one action on the window and control it was asked about. If e
 | Open a program, script, desktop entry or installer file; run or install software | Ask | Run, shown |
 | `open_url` with any other scheme, which starts another program | Ask | Run, shown |
 | Read the clipboard, even plain text | Ask | Run, shown |
+| Windows: `open` or `script` reaching a network path, directly or through a link (looking at one signs you in to that computer) | Ask, before anything looks | Run, shown |
 | `script`: list and read; create, append, copy or move to a free name | Run | Run |
 | `script`: overwrite or delete (one question covers all files of one call) | Ask | Run, shown |
 | `script`: read or write a path with a hidden (dot) name; write a program, script, desktop entry or installer | Ask | Run, shown |

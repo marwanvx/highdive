@@ -152,10 +152,7 @@ pub fn url(url: &str) -> Result<Open, String> {
         && url.len() <= MAX_URL
         && !url.chars().any(|c| c.is_whitespace() || c.is_control());
     if ok && scheme == "file" {
-        let path = url[5..].strip_prefix("//").unwrap_or(&url[5..]);
-        let path = crate::system::open::url_path(path)
-            .filter(|path| !path.contains(['%', '?', '#']))
-            .ok_or("open the decoded local path instead")?;
+        let path = file_url(url).ok_or("open the decoded local path instead")?;
         return if Path::new(path).is_dir() {
             folder(path)
         } else {
@@ -167,6 +164,36 @@ pub fn url(url: &str) -> Result<Open, String> {
     } else {
         Err(bad())
     }
+}
+
+/// The network path that looking at `path` would reach. It is decided before any file call, because
+/// the reaching is what needs the user's approval. A spelling that is no file is refused here.
+pub(crate) fn network(path: &str) -> Result<Option<String>, String> {
+    let Some(to) = crate::system::files::network(&expand(path)?) else {
+        return Ok(None);
+    };
+    #[cfg(windows)]
+    crate::winpath::check(&to)?;
+    Ok(Some(to))
+}
+
+/// What one approval of a network path covers: its server and share.
+pub(crate) fn share(path: &str) -> String {
+    #[cfg(windows)]
+    return crate::winpath::share(path);
+    #[cfg(not(windows))]
+    path.to_owned()
+}
+
+/// The local path of a `file:` address, without looking at it.
+pub(crate) fn file_url(url: &str) -> Option<&str> {
+    let url = url.trim();
+    let rest = url
+        .get(..5)
+        .filter(|s| s.eq_ignore_ascii_case("file:"))
+        .map(|_| &url[5..])?;
+    crate::system::open::url_path(rest.strip_prefix("//").unwrap_or(rest))
+        .filter(|path| !path.contains(['%', '?', '#']))
 }
 
 /// An absolute path, `~` expanded.

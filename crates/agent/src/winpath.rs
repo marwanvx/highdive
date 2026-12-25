@@ -12,6 +12,31 @@ pub(crate) fn plain(path: &str) -> String {
     }
 }
 
+/// Whether a path names another computer, by its spelling alone: nothing is looked at. Reaching one
+/// makes Windows send the user's sign-in to that server, so every other form starting with two
+/// separators counts (UNC, WebDAV, device and NT spellings) and only a drive or a volume does not.
+pub(crate) fn network(path: &str) -> bool {
+    let path = path.replace('/', r"\");
+    match [r"\\?\", r"\\.\", r"\??\"]
+        .iter()
+        .find_map(|p| path.strip_prefix(p))
+    {
+        Some(rest) => {
+            let local = matches!(rest.as_bytes(), [letter, b':', ..] if letter.is_ascii_alphabetic())
+                || rest.starts_with("Volume{");
+            !local
+        }
+        None => path.starts_with(r"\\"),
+    }
+}
+
+/// The server and share of a network path, in one letter case: `\\server\share`.
+pub(crate) fn share(path: &str) -> String {
+    let path = plain(&path.replace('/', r"\"));
+    let names: Vec<&str> = path.split('\\').filter(|n| !n.is_empty()).take(2).collect();
+    names.join(r"\").to_lowercase()
+}
+
 /// `C:\`, the start of a path from a drive's root.
 fn drive(path: &str) -> bool {
     matches!(path.as_bytes(), [letter, b':', b'\\', ..] if letter.is_ascii_alphabetic())
@@ -127,6 +152,44 @@ mod tests {
         ] {
             assert!(check(bad).is_err(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn another_computer_is_told_from_the_spelling_alone() {
+        for yes in [
+            r"\\server\share\x",
+            "//server/share",
+            r"\/server\share",
+            r"/\server",
+            r"\\server@SSL\DavWWWRoot\a",
+            r"\\server@8080\DavWWWRoot",
+            r"\\?\UNC\server\share",
+            r"\\.\UNC\server\share",
+            "//?/UNC/server/share",
+            r"\??\UNC\server\share",
+            r"\\?\GLOBALROOT\Device\Mup\server\share",
+            r"\\localhost\C$\x",
+            r"\\127.0.0.1\C$\x",
+            r"\\[::1]\share",
+        ] {
+            assert!(network(yes), "{yes}");
+        }
+        for no in [
+            r"C:\x",
+            r"C:\\x",
+            "C://x",
+            r"\\?\C:\x",
+            r"\\.\C:",
+            r"\??\C:\x",
+            r"\\?\Volume{0000}\x",
+            "~/x",
+            "/home/x",
+            "",
+        ] {
+            assert!(!network(no), "{no}");
+        }
+        assert_eq!(share(r"\\?\UNC\Server\Share\a\b"), r"server\share");
+        assert_eq!(share("//server/share"), r"server\share");
     }
 
     #[test]

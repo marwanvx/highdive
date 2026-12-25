@@ -716,6 +716,7 @@ impl<D: Desktop> Tools<D> {
                 | Effect::ClipboardWrite(_)
                 | Effect::Display(Display::Subtitles(_))
                 | Effect::Files(_)
+                | Effect::Network(_)
         ) || matches!(&effect, Effect::Control(c) if !matches!(c, Control::Focus { .. }));
         let action = Action {
             target: target.clone(),
@@ -1411,6 +1412,17 @@ impl<D: Desktop> Tools<D> {
         };
         self.phase(Phase::BrowserLaunch);
         self.open(Ok(target)).await
+    }
+
+    /// Ask before a tool looks at a network path: looking already signs in to that server. Whether
+    /// `path` was one.
+    async fn approve_network(&mut self, path: &str) -> Result<bool, String> {
+        let Some(to) = open::network(path)? else {
+            return Ok(false);
+        };
+        self.gate(Target::Focused, Effect::Network(to), Context::default())
+            .await?;
+        Ok(true)
     }
 
     /// Resolved targets are what the prompt shows and what starts, never the model's own words.
@@ -2668,9 +2680,24 @@ impl<D: Desktop> Tools<D> {
                 });
                 self.open(target).await
             }
-            Call::OpenUrl { url } => self.open(open::url(&url)).await,
-            Call::OpenFile { path } => self.open(open::file(&path)).await,
-            Call::OpenFolder { path } => self.open(open::folder(&path)).await,
+            Call::OpenUrl { url } => {
+                if let Some(path) = open::file_url(&url) {
+                    self.approve_network(path).await?;
+                }
+                self.open(open::url(&url)).await
+            }
+            Call::OpenFile { path } => {
+                let network = self.approve_network(&path).await?;
+                let mut target = open::file(&path);
+                if network && target.is_err() {
+                    target = open::folder(&path).or(target);
+                }
+                self.open(target).await
+            }
+            Call::OpenFolder { path } => {
+                self.approve_network(&path).await?;
+                self.open(open::folder(&path)).await
+            }
             Call::FocusWindow { handle } => {
                 let Some(expected) = self.window_handles.get(&handle).cloned() else {
                     return Err("unknown or stale window handle: a focus step without one lists the windows again".into());

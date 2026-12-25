@@ -68,6 +68,8 @@ type Answer<T> = mpsc::SyncSender<Result<T, String>>;
 /// What the script's thread needs from the worker.
 enum Ask {
     Gate(Files, Answer<()>),
+    /// A network path about to be looked at.
+    Reach(String, Answer<()>),
     Tool(String, serde_json::Value, Answer<String>),
     Done {
         output: String,
@@ -141,6 +143,7 @@ impl<D: Desktop> Tools<D> {
             wall: self.files.wall,
             waited: self.waited.clone(),
             waited_before: self.waited.load(Ordering::SeqCst),
+            reached: Default::default(),
         };
         drop(tx);
         let code = code.to_owned();
@@ -174,6 +177,15 @@ impl<D: Desktop> Tools<D> {
                     footing.stale |= self.asked;
                     self.acted |= writes && allowed.is_ok();
                     ran.acted |= writes && allowed.is_ok();
+                    let _ = answer.send(allowed);
+                }
+                Some(Ask::Reach(to, answer)) => {
+                    self.asked = false;
+                    let allowed = self
+                        .gate(Target::Focused, Effect::Network(to), Context::default())
+                        .await
+                        .map(drop);
+                    footing.stale |= self.asked;
                     let _ = answer.send(allowed);
                 }
                 Some(Ask::Tool(name, args, answer)) => {
@@ -406,6 +418,8 @@ struct Host {
     wall: Duration,
     waited: Arc<AtomicU64>,
     waited_before: u64,
+    /// Network shares the user let this script reach.
+    reached: RefCell<HashSet<String>>,
 }
 
 /// One path of a call, and why it may need asking.
@@ -430,26 +444,8 @@ fn strings(value: Dynamic) -> Result<(Vec<String>, bool), Fail> {
     }
 }
 
-fn expand(path: &str) -> Result<PathBuf, Fail> {
-    crate::open::expand(path).map_err(fail)
-}
-
 fn resolve(path: &Path) -> Result<PathBuf, Fail> {
     files::resolve(path).map_err(fail)
-}
-
-/// The file or folder a path leads to.
-fn follow(path: &str) -> Result<PathBuf, Fail> {
-    resolve(&expand(path)?)
-}
-
-/// The name itself, a link included: what a move or a delete acts on.
-fn entry(path: &str) -> Result<PathBuf, Fail> {
-    let path = expand(path)?;
-    match (path.parent(), path.file_name()) {
-        (Some(parent), Some(name)) => Ok(resolve(parent)?.join(name)),
-        _ => Err(fail(format!("{} does not name a file", path.display()))),
-    }
 }
 
 fn code_file(path: &Path) -> bool {
@@ -505,6 +501,33 @@ impl Host {
         match self.halted(false) {
             Some(why) => Err(end(why)),
             None => Ok(answer),
+        }
+    }
+
+    /// The path as written, `~` expanded. Every path of a call comes through here before anything
+    /// looks at it, so a network path is asked about first.
+    fn expand(&self, path: &str) -> Result<PathBuf, Fail> {
+        if let Some(to) = crate::open::network(path).map_err(fail)? {
+            let share = crate::open::share(&to);
+            if !self.reached.borrow().contains(&share) {
+                self.ask(|answer| Ask::Reach(to, answer))?;
+                self.reached.borrow_mut().insert(share);
+            }
+        }
+        crate::open::expand(path).map_err(fail)
+    }
+
+    /// The file or folder a path leads to.
+    fn follow(&self, path: &str) -> Result<PathBuf, Fail> {
+        resolve(&self.expand(path)?)
+    }
+
+    /// The name itself, a link included: what a move or a delete acts on.
+    fn entry(&self, path: &str) -> Result<PathBuf, Fail> {
+        let path = self.expand(path)?;
+        match (path.parent(), path.file_name()) {
+            (Some(parent), Some(name)) => Ok(resolve(parent)?.join(name)),
+            _ => Err(fail(format!("{} does not name a file", path.display()))),
         }
     }
 
@@ -569,13 +592,16 @@ impl Host {
     }
 
     fn list(&self, path: &str) -> Result<Array, Fail> {
-        let folder = follow(path)?;
+        let folder = self.follow(path)?;
         self.gate("list", false, vec![self.item(folder.clone())])?;
         let mut names = Vec::new();
         for found in fs::read_dir(&folder).map_err(io_error(&folder))? {
             let found = found.map_err(io_error(&folder))?;
             let mut name = found.file_name().to_string_lossy().into_owned();
-            if found.path().is_dir() {
+            // Following a link to another computer would sign in to it.
+            let away = found.file_type().is_ok_and(|t| t.is_symlink())
+                && files::network(&found.path()).is_some();
+            if !away && found.path().is_dir() {
                 name.push('/');
             }
             names.push(name);
@@ -588,7 +614,7 @@ impl Host {
     }
 
     fn read(&self, path: &str) -> Result<String, Fail> {
-        let file = follow(path)?;
+        let file = self.follow(path)?;
         self.gate("read", false, vec![self.item(file.clone())])?;
         let meta = fs::metadata(&file).map_err(io_error(&file))?;
         // A pipe or a socket would never end.
@@ -602,7 +628,7 @@ impl Host {
     }
 
     fn info(&self, path: &str) -> Result<Dynamic, Fail> {
-        let file = follow(path)?;
+        let file = self.follow(path)?;
         self.gate("look at", false, vec![self.item(file.clone())])?;
         let meta = match fs::metadata(&file) {
             Ok(meta) => meta,
@@ -622,7 +648,7 @@ impl Host {
     }
 
     fn write(&self, path: &str, text: &str, append: bool) -> Result<(), Fail> {
-        let file = follow(path)?;
+        let file = self.follow(path)?;
         let old = fs::metadata(&file).ok();
         if old.as_ref().is_some_and(|m| !m.is_file()) {
             return Err(fail(format!("{} is not a file", file.display())));
@@ -648,7 +674,7 @@ impl Host {
     }
 
     fn mkdir(&self, path: &str) -> Result<(), Fail> {
-        let folder = follow(path)?;
+        let folder = self.follow(path)?;
         if folder.is_dir() {
             return Ok(());
         }
@@ -670,7 +696,11 @@ impl Host {
         // Files that only change the spelling of their own name.
         let mut renamed = HashSet::new();
         for (i, from) in from.iter().enumerate() {
-            let source = if moving { entry(from)? } else { follow(from)? };
+            let source = if moving {
+                self.entry(from)?
+            } else {
+                self.follow(from)?
+            };
             let meta = source.symlink_metadata().map_err(io_error(&source))?;
             if !moving && !meta.is_file() {
                 return Err(fail(format!(
@@ -679,7 +709,7 @@ impl Host {
                 )));
             }
             let to = &to[if each { i } else { 0 }];
-            let mut target = entry(to)?;
+            let mut target = self.entry(to)?;
             // Else it would become a file of that name, and the next one would replace it.
             if to.ends_with(std::path::is_separator) && !target.is_dir() {
                 return Err(fail(format!("{to:?} is not a folder; mkdir it first")));
@@ -756,7 +786,7 @@ impl Host {
         let mut found = Vec::new();
         let mut items = Vec::new();
         for path in strings(paths)?.0 {
-            let path = entry(&path)?;
+            let path = self.entry(&path)?;
             path.symlink_metadata().map_err(io_error(&path))?;
             let mut item = self.item(path.clone());
             item.destroys = true;
