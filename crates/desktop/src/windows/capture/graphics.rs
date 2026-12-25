@@ -116,6 +116,7 @@ impl Graphics {
     /// `white` asks for linear half floats, as an HDR screen has, and says what counts as white in them.
     pub(super) fn grab(&self, monitor: &Monitor, white: Option<f32>) -> io::Result<Frame> {
         let no = failed("Windows did not take the picture");
+        let t0 = Instant::now();
         let interop = factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>().map_err(&no)?;
         // SAFETY: a monitor handle; one that is gone only makes the call fail.
         let item: GraphicsCaptureItem =
@@ -131,6 +132,8 @@ impl Graphics {
         let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(&self.shared, format, 1, size)
             .map_err(&no)?;
         let session = pool.CreateCaptureSession(&item).map_err(&no)?;
+        eprintln!("TIMING create {:?}", t0.elapsed());
+        let setup = Instant::now();
         let frame = (|| {
             session.SetIsCursorCaptureEnabled(false).map_err(&no)?;
             // Refused or ignored where [`borderless`] says no, and then only a measurement comes here.
@@ -140,6 +143,12 @@ impl Graphics {
             loop {
                 // Fails while no frame has arrived.
                 if let Ok(frame) = pool.TryGetNextFrame() {
+                    eprintln!("TIMING started-to-frame {:?}", setup.elapsed());
+                    let t = Instant::now();
+                    let r = self.read(&frame, monitor, white);
+                    eprintln!("TIMING read {:?}", t.elapsed());
+                    return r;
+                    #[allow(unreachable_code)]
                     return self.read(&frame, monitor, white);
                 }
                 if Instant::now() >= end {
