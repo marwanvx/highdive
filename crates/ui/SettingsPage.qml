@@ -660,6 +660,15 @@ Window {
                             onToggled: page.apply({ teach_me: page.config.teach_me ? "false" : "true" })
                         }
                     }
+
+                    // Windows has no terminal or session to end it from: the bar leaving ends the daemon too.
+                    SettingsButton {
+                        visible: Qt.platform.os === "windows"
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        kind: "danger"
+                        label: qsTr("Quit Highdive")
+                        onClicked: Qt.quit()
+                    }
                 }
 
                 ProviderSettings {
