@@ -146,6 +146,7 @@ impl Moonshine {
                     dll::LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | dll::LOAD_LIBRARY_SEARCH_DEFAULT_DIRS,
                 )
                 .map_err(|error| {
+                    use std::io::Write as _;
                     let _ = writeln!(
                         std::io::stderr(),
                         "highdive: Moonshine did not load: {error}"
