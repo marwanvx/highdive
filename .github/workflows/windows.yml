@@ -44,6 +44,11 @@ jobs:
         if: ${{ !cancelled() }}
         run: cargo test --locked --no-fail-fast
 
+      - name: As a standard user with a Unicode name
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: ./.github/windows-standard-user.ps1
+
       # The official installer, by its hash, into a folder of our own choosing with a space and a
       # letter outside ASCII, so that it is found by what it wrote in the registry and not by PATH.
       - name: Install Tesseract
