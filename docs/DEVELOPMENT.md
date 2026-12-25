@@ -177,6 +177,16 @@ cargo test --locked -p highdive-bench --lib -- --ignored --nocapture
 - **Sandy Bridge**: a release CLI under QEMU without AVX2 (start, `doctor`, Tesseract on an English image, Moonshine transcription of a file). Not a packaged install, microphone or desktop test.
 A pull request that changes only `docs/`, `openspec/` or top-level Markdown skips the product checks, except when it changes `docs/PRIVACY.md`, which a test reads. Skipped is not passed. macOS is not built.
 
-The [Windows workflow](../.github/workflows/windows.yml) runs Clippy and `cargo test` on Windows Server 2025, with the same documentation-only filter on pull requests. It covers only the code that compiles for Windows: most of the desktop, agent and daemon code is Linux-only, and some tests are marked ignored there. It is not a desktop test, and Windows is not supported.
+The [Windows workflow](../.github/workflows/windows.yml) runs Clippy and `cargo test` on Windows Server 2025, with the same documentation-only filter on pull requests. It covers only the code that compiles for Windows: the agent and much of the daemon are Linux-only. Windows is not supported.
+
+The workflow then runs the [desktop tests](../crates/desktop/tests/windows.rs) on the runner's own desktop, set to 1920x1080, and keeps a screenshot of each failure. They move the pointer and type, so run them only on a throwaway Windows machine:
+
+```powershell
+cargo build -p highdive-desktop --example testwin
+$env:HIGHDIVE_TEST_DESKTOP=1
+cargo test -p highdive-desktop --test windows -- --ignored --test-threads=1 --nocapture
+```
+
+[testwin](../crates/desktop/examples/testwin/main.rs) is the window they act on: it writes down every message it gets and can freeze, hide from capture, disable or minimize on command. Tests drive it through [support](../crates/desktop/tests/support/mod.rs), which waits for conditions instead of sleeping. [normal_user](../crates/desktop/tests/normal_user/mod.rs) reruns a test with a standard user's rights, because the runner is elevated.
 
 Evidence from Xvfb, a fake adapter, a nested Shell and a real desktop are different things. After an input or capture change, check the effect by read-back in the apps it can affect, and record the desktop and backend.

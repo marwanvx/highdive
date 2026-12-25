@@ -13,7 +13,7 @@ Evidence levels: **CI** means automated tests in isolated sessions, **checked on
 | GNOME 45 to 49 Wayland | Declared | Code only; see [GNOME Shell versions](#gnome-shell-versions) |
 | KDE Plasma Wayland | No | Highdive has no source of window positions and focus there |
 | Sway, Hyprland, River, labwc, Wayfire, niri, COSMIC and other Wayland desktops | No | Same reason |
-| Windows | No | Planned. CI compiles and tests only the portable parts; no task runs there |
+| Windows | No | Planned. CI tests the portable parts and the first desktop pieces on Windows Server 2025; no task runs there |
 | macOS | No | Not supported; maybe later |
 
 On an unsupported Wayland desktop the agent refuses to start and names it, and `highdive doctor` fails with the same message. A Wayland session that names no desktop is tried as GNOME. The choice follows the session type (`XDG_SESSION_TYPE`, then `WAYLAND_DISPLAY`, then `DISPLAY`) and `XDG_CURRENT_DESKTOP`.
