@@ -853,6 +853,7 @@ async fn asks(values: &mut Values, desktop: &Win32, window: u64, what: &str) -> 
         InputEvent::Chord(vec![28]),
         InputEvent::Text(Text {
             text: "C:\\Windows".into(),
+            sensitive: false,
         }),
     ]
     .map(|event| input_risk(&event, &ctx) == Risk::Irreversible)
@@ -901,7 +902,7 @@ async fn what_is_typed_into_a_run_box_or_an_address_bar_asks_first() {
     }
 
     let _manager = App(Command::new("taskmgr.exe").spawn().unwrap());
-    let manager = of_class(&desktop, "TaskManagerWindow").await;
+    of_class(&desktop, "TaskManagerWindow").await;
     tokio::time::sleep(Duration::from_secs(3)).await;
     powershell(
         r#"
