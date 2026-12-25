@@ -198,9 +198,27 @@ impl TestWindow {
             seen = guard.0.len();
             let left = end.saturating_duration_since(Instant::now());
             assert!(!guard.1, "the test window ended while waiting for {what}");
-            assert!(!left.is_zero(), "timed out waiting for {what}");
+            if left.is_zero() {
+                drop(guard);
+                panic!("timed out waiting for {what}\n{}", self.recent());
+            }
             guard = changed.wait_timeout(guard, left).unwrap().0;
         }
+    }
+
+    /// The last input events, to say what did arrive when what was waited for did not.
+    fn recent(&self) -> String {
+        let events = self.log.0.lock().unwrap();
+        let mut last: Vec<String> = events
+            .0
+            .iter()
+            .filter(|e| e["kind"] != "message" && e["kind"] != "state" && e["action"] != "move")
+            .rev()
+            .take(20)
+            .map(Value::to_string)
+            .collect();
+        last.reverse();
+        format!("last input it got:\n{}", last.join("\n"))
     }
 
     /// Sends a command without waiting for it.
@@ -235,7 +253,8 @@ impl TestWindow {
             }
             assert!(
                 Instant::now() < end,
-                "timed out waiting for {what}: {state}"
+                "timed out waiting for {what}: {state}\n{}",
+                self.recent()
             );
             std::thread::sleep(Duration::from_millis(5));
         }
