@@ -221,8 +221,23 @@ async fn input_is_refused_when_the_frame_no_longer_holds() {
     act(&mut injector, text("first")).await.unwrap();
     let note = injector.take_note().unwrap();
     assert!(note.contains("not confirmed"), "no read back: {note}");
-    injector.read_back(Box::new(move || content(edit)));
+    println!(
+        "DIAG edit {edit:#x} holds {:?}, state {}",
+        content(edit),
+        window.state()
+    );
+    injector.read_back(Box::new(move || {
+        let now = content(edit);
+        println!("DIAG read {now:?}");
+        now
+    }));
     act(&mut injector, text(" second")).await.unwrap();
+    std::thread::sleep(Duration::from_millis(500));
+    println!(
+        "DIAG after holds {:?}, state {}",
+        content(edit),
+        window.state()
+    );
     assert_eq!(injector.take_note(), None, "read back and complete");
     window.until_state("both texts", |s| s["edit"] == "first second");
 
@@ -1137,6 +1152,7 @@ t.oninput=()=>document.title='HDTYPE '+t.value.length+' '+h(t.value);t.focus();d
         // Edge and the console take a moment after their window is there.
         std::thread::sleep(Duration::from_secs(2));
         if app.name == "Edge" {
+            injector.saw(app.window);
             act(&mut injector, chord(&[29, 30])).await.unwrap();
         }
         let select_all: &[u32] = &[29, 30];

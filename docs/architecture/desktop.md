@@ -17,12 +17,18 @@ The time limits on this page are base values. Slow machines stretch them up to 4
 
 ## Windows
 
-[`desktop/src/windows/`](../../crates/desktop/src/windows/) has the first pieces; no task runs on Windows yet. Every call hangs off `Win32::connect`, which declares per-monitor-v2 DPI awareness and refuses a process already declared otherwise, so all numbers are physical pixels of the virtual screen. A window is identified by program file name, class and package family name, looking behind the frame host of a packaged app. Pictures are taken with BitBlt. Input goes through `SendInput` and is refused, with the reason, at a window with a higher integrity level (an unreadable one counts as higher), on a protected screen or in a locked session.
+[`desktop/src/windows/`](../../crates/desktop/src/windows/) has the first pieces; no task runs on Windows yet. Every call hangs off `Win32::connect`, which declares per-monitor-v2 DPI awareness and refuses a process already declared otherwise, so all numbers are physical pixels of the virtual screen. A window is identified by program file name, class and package family name, looking behind the frame host of a packaged app. Pictures are taken with BitBlt.
+
+**Input** ([injector.rs](../../crates/desktop/src/windows/injector.rs)) goes through `SendInput` and is refused, with the reason, at a window with a higher integrity level (an unreadable one counts as higher), on a protected screen or in a locked session. It is also refused when the window of the last frame is no longer in front or has moved, another program's window covers the point, a key or button is held, or the user has used the keyboard or mouse since the frame. Shortcuts are looked up in the keyboard layout of the target window; a character that needs Shift, AltGr or a dead key there is typed as text. Text is sent as Unicode characters: in groups where the field can be read back, each waiting for the last, otherwise one at a time with a pause ([typing.rs](../../crates/desktop/src/typing.rs)). Typing stops when the user presses something or another window comes to the front, and what nothing shows to have arrived is reported as not confirmed and never retyped. A second small process releases held keys and buttons if Highdive is killed ([guard.rs](../../crates/desktop/src/windows/guard.rs)).
+
+**Key watch** ([keywatch.rs](../../crates/desktop/src/windows/keywatch.rs)): one thread with low-level keyboard and mouse hooks reports double Escape, the talk key and the user taking the mouse. Highdive's own input carries a random mark; anything else, including other programs' input, counts as the user. Windows removes a slow hook silently, so before each input a harmless movement and key release must come back through both.
 
 Traps, each found on the CI desktop:
 
 - `SetForegroundWindow` returns, and the window counts as foreground, before its thread has raised it. `focus` waits until nothing ordinary covers it and then for one composition; input sent earlier lands on the window behind.
 - Of wheel events sent in the same instant Windows loses some: a scroll is one event per axis with all its notches.
+- A mouse movement by nothing never reaches a low-level hook, and the mouse hook reports only the low 32 bits of `dwExtraInfo`.
+- Windows keeps an injected key or button down when the process that pressed it is killed.
 - A process started with a lowered token cannot open even its own pipes unless the token's default DACL lets it (tests only).
 
 ## Portal session
