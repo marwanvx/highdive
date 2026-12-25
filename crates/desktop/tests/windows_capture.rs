@@ -23,7 +23,7 @@ use windows::{
         Graphics::Gdi::*,
         System::{
             ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX},
-            Threading::{CREATE_NEW_CONSOLE, GetCurrentProcess},
+            Threading::GetCurrentProcess,
         },
     },
     core::PCWSTR,
@@ -119,6 +119,16 @@ async fn a_model_gets_the_focused_window_exact_to_its_edges() {
         (f.width, f.height) == (401, 303) && edges.iter().all(|&(p, c)| at(f, client, p) == c)
     });
     assert_eq!(frame.bgr.len(), 401 * 303 * 3);
+    // Whichever is chosen here, the filter cuts the other's picture at the same pixels.
+    for method in METHODS {
+        let (scene, monitor) = screen.scene(|_| false).unwrap();
+        let picture = screen.grab_with(method, &monitor).unwrap();
+        let cut = scene.filter_fitting(&picture).unwrap();
+        assert_eq!((cut.width, cut.height), (401, 303), "{method:?}");
+        for (point, colour) in edges {
+            assert_eq!(at(&cut, client, point), colour, "{method:?} at {point:?}");
+        }
+    }
     drop(window);
 
     // With a frame and title: what is drawn of it, not the invisible resize borders.
@@ -337,6 +347,7 @@ fn timed(label: &str, count: usize, mut take: impl FnMut() -> io::Result<()>) {
 
 #[tokio::test]
 #[ignore = "takes over the screen"]
+// Short enough for every push; raise the counts to choose between the methods again.
 async fn capture_speed_and_memory() {
     let desktop = desktop();
     let monitor = primary(&desktop);
@@ -355,14 +366,14 @@ async fn capture_speed_and_memory() {
         );
     }
     for method in METHODS {
-        timed(&format!("{method:?}"), 200, || {
+        timed(&format!("{method:?}"), 50, || {
             screen.grab_with(method, &monitor).map(drop)
         });
     }
-    timed("Graphics through half floats", 200, || {
+    timed("Graphics through half floats", 50, || {
         screen.grab_hdr(&monitor, 1.0).map(drop)
     });
-    timed("BitBlt without waiting for the compositor", 200, || {
+    timed("BitBlt without waiting for the compositor", 50, || {
         desktop.bitblt(monitor.rect).map(drop)
     });
     timed("the whole model picture", 50, || {
@@ -374,11 +385,11 @@ async fn capture_speed_and_memory() {
             screen.grab_with(method, &monitor).unwrap();
         }
         let before = private_bytes();
-        for _ in 0..1000 {
+        for _ in 0..200 {
             screen.grab_with(method, &monitor).unwrap();
         }
         let grown = private_bytes().saturating_sub(before);
-        println!("{method:?}: {grown} bytes more after 1000 pictures");
+        println!("{method:?}: {grown} bytes more after 200 pictures");
         assert!(grown < 32 << 20, "{method:?} keeps memory");
     }
 
@@ -445,19 +456,21 @@ async fn both_methods_show_ordinary_programs() {
         .map(|root| std::path::Path::new(&root).join("Microsoft/Edge/Application/msedge.exe"))
         .find(|path| path.is_file())
         .expect("Edge");
-    Command::new(edge)
-        .arg(format!(
-            "--user-data-dir={}",
-            folder.join("profile").display()
-        ))
-        .args([
-            "--no-first-run",
-            "--no-default-browser-check",
-            "--new-window",
-        ])
-        .arg(&page)
-        .spawn()
-        .unwrap();
+    ends.1.push(
+        Command::new(edge)
+            .arg(format!(
+                "--user-data-dir={}",
+                folder.join("profile").display()
+            ))
+            .args([
+                "--no-first-run",
+                "--no-default-browser-check",
+                "--new-window",
+            ])
+            .arg(&page)
+            .spawn()
+            .unwrap(),
+    );
     // Through `start`, which gives the console its own input: with the test's closed one, cmd would end at once.
     let started = Command::new("cmd.exe")
         .raw_arg(r#"/c start "HighdiveConsole" cmd.exe /k echo Highdive sees this"#)
@@ -644,16 +657,18 @@ fn yellow(frame: &Frame) -> usize {
 
 #[tokio::test]
 #[ignore = "takes over the screen"]
-async fn the_chosen_method_draws_no_border() {
+async fn capture_draws_no_border() {
     let desktop = desktop();
     let monitor = primary(&desktop);
+    // The CI machine allows capture without the border; see the workflow.
+    let method = Method::Graphics;
     let before = yellow(&desktop.bitblt(monitor.rect).unwrap());
     let stop = std::sync::atomic::AtomicBool::new(false);
     let worst = std::thread::scope(|scope| {
         scope.spawn(|| {
             let mut screen = screen(desktop);
             while !stop.load(std::sync::atomic::Ordering::Relaxed) {
-                screen.grab(&monitor).unwrap();
+                screen.grab_with(method, &monitor).unwrap();
             }
         });
         let end = Instant::now() + Duration::from_secs(3);
