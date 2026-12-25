@@ -182,6 +182,14 @@ fn press(c: &Checked) -> Option<Press> {
         return None;
     }
     let now = &c.now;
+    // Invoking an item that can also be selected opens it, as a double click does: a click is the
+    // pointer's to give.
+    if role(now).is_some_and(|role| SELECTABLE.contains(&role))
+        && pattern::<IUIAutomationInvokePattern>(now, UIA_InvokePatternId).is_some()
+        && pattern::<IUIAutomationSelectionItemPattern>(now, UIA_SelectionItemPatternId).is_some()
+    {
+        return None;
+    }
     pattern(now, UIA_InvokePatternId)
         .map(Press::Invoke)
         .or_else(|| pattern(now, UIA_TogglePatternId).map(Press::Toggle))
