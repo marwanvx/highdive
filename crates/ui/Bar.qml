@@ -125,7 +125,7 @@ Window {
         error: qsTr("That did not work"), done: qsTr("Done"), partialResult: qsTr("Partly done"),
         allowTitle: qsTr("Allow this?"), allow: qsTr("Allow"), deny: qsTr("Don't allow"),
         carryOn: qsTr("Carry on"), hint: qsTr("Or say “no”"), stop: qsTr("Stop"),
-        type: qsTr("Type"), settings: qsTr("Settings"), placeholder: qsTr("Type a request…"),
+        type: qsTr("Type"), settings: qsTr("Settings"), quit: qsTr("Quit Highdive"), placeholder: qsTr("Type a request…"),
         retry: qsTr("Please repeat that"),
         talkTimedOut: qsTr("Time limit reached. Release and press again to retry.")
     })
@@ -272,6 +272,11 @@ Window {
         onType: if (bar.typing) bar.closeBox()
                 else bar.typing = true
         onSettings: preferencesWindow.openSettings()
+        onQuit: {
+            // Qt gives up quitting when a window refuses to close, as Settings otherwise does.
+            preferencesWindow.shuttingDown = true
+            Qt.quit()
+        }
         onStop: {
             if (bar.voice && !bar.inFlight && ["Listening", "Thinking"].includes(bar.phase)) {
                 bar.voice = daemon.microphone(false)

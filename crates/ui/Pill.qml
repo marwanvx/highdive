@@ -38,9 +38,13 @@ Item {
     signal stop
     signal type
     signal settings
+    signal quit
     signal carryOn
     signal allow
     signal deny
+
+    // The right-click menu, in the body grown taller like a question. A question takes its place.
+    property bool menu: false
 
     readonly property bool busy: ["Listening", "Thinking", "Acting", "Speaking", "Paused", "Waiting"].includes(phase)
     readonly property bool voiced: phase === "Listening" || phase === "Speaking"
@@ -80,8 +84,8 @@ Item {
     property real floor: 0
     onNaturalChanged: if (working) floor = Math.max(floor, natural)
     onWorkingChanged: floor = working ? natural : 0
-    readonly property real wantW: Math.max(natural, Math.min(most, floor))
-    readonly property real wantH: phase === "Waiting" ? 60 + ask.implicitHeight + 18 : 52
+    readonly property real wantW: Math.max(natural, Math.min(most, floor), menu ? 200 : 0)
+    readonly property real wantH: phase === "Waiting" ? 60 + ask.implicitHeight + 18 : menu ? 52 + choices.implicitHeight + 10 : 52
 
     readonly property real needW: wantW + (busy ? drop : 0) + 2 * side
     readonly property real needH: brim + wantH + foot
@@ -115,7 +119,7 @@ Item {
     property real rest: 0
     readonly property bool lively: working || voiced || phase === "Waiting"
     readonly property bool awake: lively || rest < 2.2
-    onPhaseChanged: { rest = 0; if (phase === "Done" && !reduced) flash = 1 }
+    onPhaseChanged: { rest = 0; if (phase === "Waiting") menu = false; if (phase === "Done" && !reduced) flash = 1 }
     onWantWChanged: rest = 0
     onWantHChanged: rest = 0
     // A computer that cannot keep up gets the same bar without its light.
@@ -251,6 +255,18 @@ Item {
             // Where its right end is going: what stands there is uncovered by the growing body, never squeezed.
             readonly property real span: Math.max(width, pill.wantW)
             HoverHandler { id: hover }
+            MouseArea {
+                anchors.fill: parent
+                z: 1
+                acceptedButtons: Qt.RightButton
+                onClicked: pill.menu = !pill.menu && pill.phase !== "Waiting"
+            }
+            // The bar never has the focus, so it cannot see a click elsewhere: leaving it closes the menu.
+            Timer {
+                interval: 1500
+                running: pill.menu && !hover.hovered
+                onTriggered: pill.menu = false
+            }
 
             // The words of the idle bar open the text box.
             MouseArea {
@@ -411,6 +427,29 @@ Item {
                             : pill.voice ? pill.labels.endMic : pill.labels.startMic
                         onClicked: modelData === "settings" ? pill.settings() : modelData === "mic" ? pill.microphone() : pill.type()
                     }
+                }
+            }
+
+            Column {
+                id: choices
+                x: 10; y: 52
+                width: pill.wantW - 20
+                spacing: 4
+                opacity: Math.max(0, Math.min(1, (pill.h - 80) / 40))
+                visible: pill.menu
+                BarButton {
+                    width: parent.width; height: 38
+                    label: pill.labels.settings
+                    ringed: pill.contrast
+                    reduced: pill.reduced
+                    onClicked: { pill.menu = false; pill.settings() }
+                }
+                BarButton {
+                    width: parent.width; height: 38
+                    label: pill.labels.quit
+                    ringed: pill.contrast
+                    reduced: pill.reduced
+                    onClicked: pill.quit()
                 }
             }
 
