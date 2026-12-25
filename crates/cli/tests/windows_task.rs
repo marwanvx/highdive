@@ -614,8 +614,10 @@ fn terminal_waits_for_approval(rig: &Rig) {
     let folder = rig.home.join("term");
     std::fs::create_dir_all(&folder).unwrap();
     const NEW_CONSOLE: u32 = 0x10;
-    let mut console = Command::new("cmd.exe")
-        .args(["/K", "title hd terminal"])
+    // The classic console by name: a new console would otherwise open in Windows Terminal,
+    // where the runner's own window is one too.
+    let mut console = Command::new("conhost.exe")
+        .args(["cmd.exe", "/K", "title hd terminal"])
         .current_dir(&folder)
         .creation_flags(NEW_CONSOLE)
         .spawn()
@@ -625,7 +627,16 @@ fn terminal_waits_for_approval(rig: &Rig) {
         let marker = folder.join(format!("{allow}.txt"));
         let task = rig.ask("run a command");
         let turn = rig.turn();
-        let turn = rig.act(turn, json!([{"op": "focus", "app": "WindowsTerminal.exe"}]));
+        let turn = rig.act(turn, json!([{"op": "focus", "title": "hd terminal"}]));
+        let front = rig
+            .desktop
+            .tops()
+            .unwrap()
+            .into_iter()
+            .find(|t| Some(t.id) == rig.desktop.focused())
+            .map(|t| t.title)
+            .unwrap_or_default();
+        assert!(front.contains("hd terminal"), "{front}: {}", turn.results());
         let turn = rig.call(turn, "screenshot", json!({}));
         turn.answer
             .send(vec![(
@@ -657,6 +668,7 @@ fn terminal_waits_for_approval(rig: &Rig) {
             assert!(!marker.exists(), "run although not allowed");
         }
     }
+    kill("conhost.exe");
     let _ = console.kill();
     let _ = console.wait();
 }
@@ -841,10 +853,29 @@ fn suite_files(rig: &Rig) {
     std::fs::write(folder.join("old-name.txt"), "quarterly figures\n").unwrap();
     let task = rig.ask("suite files-new-folder and files-rename");
     let turn = rig.turn();
+    // Where the keyboard goes while the folder opens, for when it does not end on the folder.
+    let desktop = rig.desktop;
+    let watch = thread::spawn(move || {
+        let mut last = None;
+        for _ in 0..300 {
+            let now = desktop.focused();
+            if now != last {
+                let top = desktop
+                    .tops()
+                    .unwrap()
+                    .into_iter()
+                    .find(|t| Some(t.id) == now);
+                eprintln!("focus: {:?}", top.map(|t| (t.class, t.title)));
+                last = now;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+    });
     let turn = rig.act(
         turn,
         json!([{"op": "open", "target": folder.to_str().unwrap()}]),
     );
+    let _ = watch.join();
     let turn = rig.act(turn, json!([{"op": "key", "keys": ["ctrl", "shift", "n"]}]));
     let turn = rig.act(
         turn,
