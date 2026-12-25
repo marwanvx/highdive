@@ -691,11 +691,21 @@ async fn capture_draws_no_border() {
                 screen.grab_with(method, &monitor).unwrap();
             }
         });
-        let end = Instant::now() + Duration::from_secs(3);
-        let mut worst = 0;
-        while Instant::now() < end {
-            worst = worst.max(yellow(&desktop.bitblt(monitor.rect).unwrap()));
+        let started = Instant::now();
+        let (mut worst, mut samples, mut seen) = (0, 0, vec![]);
+        while started.elapsed() < Duration::from_secs(15) {
+            let now = yellow(&desktop.bitblt(monitor.rect).unwrap());
+            samples += 1;
+            if now > before + 100 {
+                seen.push(started.elapsed().as_millis());
+            }
+            worst = worst.max(now);
         }
+        println!(
+            "{} of {samples} looks saw a border, at {:?} ms",
+            seen.len(),
+            &seen[..seen.len().min(40)]
+        );
         stop.store(true, std::sync::atomic::Ordering::Relaxed);
         worst
     });
