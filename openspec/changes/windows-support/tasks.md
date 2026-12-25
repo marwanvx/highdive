@@ -36,7 +36,7 @@ Evidence is marked **Linux** (unit or private-display test), **CI** (`windows-20
 
 ## 6. A whole task
 
-- [ ] 6.1 Windows `Desktop` complete and `highdive ask` working with a key provider, console approval and stop. CI: the app suite's tasks that have a Windows app pass with the fake engine; the others are listed, not skipped silently.
+- [x] 6.1 Windows `Desktop` complete and `highdive ask` working with a key provider, console approval and stop. CI: the app suite's tasks that have a Windows app pass with the fake engine; the others are listed, not skipped silently.
 - [ ] 6.2 Opening apps, files, folders and sites; clipboard with sensitive entries refused; Recycle Bin; volume; media. CI: each effect checked itself; volume and media need a sound device, so PC.
 - [ ] 6.3 One real provider run on CI or PC, with the user's agreement because it costs money.
 
