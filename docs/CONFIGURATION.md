@@ -93,7 +93,7 @@ Nothing installs `highdive` on your `PATH`. From a checkout, use `./run <command
 | `ask <request>` | Send a request to the running service and print tool calls, results and questions. |
 | `listen` | Run the voice client in the terminal. It uses the microphone. |
 | `doctor` | Read-only health check. Opens no permission dialog. |
-| `doctor --gnome-bridge` | Check the GNOME extension. |
+| `doctor --gnome-bridge` | Check the GNOME extension and the saved screen access. |
 | `setup screen` | Ask GNOME Wayland for screen, pointer and keyboard access. |
 | `setup voice` | Benchmark the installed English Moonshine models and recommend one. |
 | `setup voice download <tiny\|medium\|tts> [language]` | Download a Moonshine model or a reply voice. |

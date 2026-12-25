@@ -94,18 +94,17 @@ fn version(binary: &str) -> String {
         .unwrap_or_else(|| "unknown".into())
 }
 
-/// Local GNOME setup report only: leaves the daemon, provider and portal untouched.
+/// Local GNOME setup report only, extension and saved screen grant: no daemon, provider or portal session.
 #[tokio::main(flavor = "current_thread")]
 pub async fn gnome_bridge() -> bool {
     let session = DesktopSession::current();
-    let status = if session.gnome_wayland() {
-        gnome::check().await
-    } else {
-        gnome::Status::NotApplicable
-    };
-    let (ok, message) = status.report();
+    if !session.gnome_wayland() {
+        println!("{}", gnome::Status::NotApplicable.report().1);
+        return true;
+    }
+    let (ok, message) = gnome::check().await.report();
     println!("{message}");
-    ok
+    grant_report().await && ok
 }
 
 #[tokio::main(flavor = "current_thread")]
@@ -159,25 +158,31 @@ pub async fn check() -> bool {
             "FAIL  ScreenCast or RemoteDesktop unavailable\n      Install the GNOME portal backend with monitor capture and RemoteDesktop v2, then sign in again."
         );
     }
+    let granted = grant_report().await;
+    granted && bridge && portal.is_some()
+}
+
+/// Whether the saved screen grant is there, read without opening a session.
+async fn grant_report() -> bool {
     match tokio::time::timeout(budget::scaled(Duration::from_secs(3)), saved_grant())
         .await
         .unwrap_or(Err("unverifiable"))
     {
+        Ok(()) => {
+            println!(
+                "PASS  Screen and input access is saved. The desktop confirms it when Highdive first looks."
+            );
+            true
+        }
         Err("unverifiable") => {
             println!(
-                "FAIL  Cannot check the portal restore token\n      Check the desktop permission store and session bus, then run doctor again."
+                "FAIL  Cannot check the saved screen and input access.\n      Check the desktop permission store and session bus, then check again."
             );
             false
         }
-        Ok(()) => {
-            println!(
-                "PASS  Portal restore token present in the permission store. Final access depends on restore."
-            );
-            bridge && portal.is_some()
-        }
         Err(reason) => {
             println!(
-                "FAIL  Portal restore token {reason}\n      Re-authorize screen and input access in the desktop portal."
+                "FAIL  Screen and input access is not allowed: portal restore token {reason}.\n      Press Allow in Settings, or run highdive setup screen."
             );
             false
         }
