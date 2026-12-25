@@ -716,6 +716,7 @@ impl<D: Desktop> Tools<D> {
                 | Effect::ClipboardWrite(_)
                 | Effect::Display(Display::Subtitles(_))
                 | Effect::Files(_)
+                | Effect::Network(_)
         ) || matches!(&effect, Effect::Control(c) if !matches!(c, Control::Focus { .. }));
         let action = Action {
             target: target.clone(),
@@ -1378,10 +1379,7 @@ impl<D: Desktop> Tools<D> {
             .default_browser()
             .await
             .ok_or("no default browser found; ask which browser to use")?;
-        let id = handler
-            .strip_suffix(".desktop")
-            .filter(|id| !id.is_empty() && !id.contains('/'))
-            .ok_or("invalid default browser entry")?;
+        let id = open::handler_id(&handler).ok_or("invalid default browser entry")?;
         let windows = tokio::time::timeout(LIST_WINDOWS_DEADLINE, self.current_windows())
             .await
             .map_err(|_| "browser window inventory timed out")??;
@@ -1406,7 +1404,7 @@ impl<D: Desktop> Tools<D> {
             .entries()
             .await?
             .iter()
-            .find(|e| e.id == id)
+            .find(|e| open::handles(e, id))
             .ok_or("default browser desktop entry unavailable; ask which browser to use")?;
         let target = Open::App {
             name: entry.name.clone(),
@@ -1414,6 +1412,17 @@ impl<D: Desktop> Tools<D> {
         };
         self.phase(Phase::BrowserLaunch);
         self.open(Ok(target)).await
+    }
+
+    /// Ask before a tool looks at a network path: looking already signs in to that server. Whether
+    /// `path` was one.
+    async fn approve_network(&mut self, path: &str) -> Result<bool, String> {
+        let Some(to) = open::network(path)? else {
+            return Ok(false);
+        };
+        self.gate(Target::Focused, Effect::Network(to), Context::default())
+            .await?;
+        Ok(true)
     }
 
     /// Resolved targets are what the prompt shows and what starts, never the model's own words.
@@ -1586,7 +1595,8 @@ impl<D: Desktop> Tools<D> {
                 Open::App { entry, .. } => e.path.as_os_str() == entry.as_str(),
                 _ => handler
                     .as_deref()
-                    .is_some_and(|h| h.strip_suffix(".desktop") == Some(&e.id)),
+                    .and_then(open::handler_id)
+                    .is_some_and(|id| open::handles(e, id)),
             });
             launch.classes = started.map(|e| e.classes.clone()).unwrap_or_default();
         }
@@ -2072,7 +2082,7 @@ impl<D: Desktop> Tools<D> {
     pub(crate) async fn release_marks(&mut self) {
         self.release_pointer().await;
         if std::mem::take(&mut self.ring) && self.desktop.clear_annotations().await.is_err() {
-            eprintln!("highdive: could not clear the agent marker");
+            highdive_core::note!("highdive: could not clear the agent marker");
         }
     }
 
@@ -2670,9 +2680,24 @@ impl<D: Desktop> Tools<D> {
                 });
                 self.open(target).await
             }
-            Call::OpenUrl { url } => self.open(open::url(&url)).await,
-            Call::OpenFile { path } => self.open(open::file(&path)).await,
-            Call::OpenFolder { path } => self.open(open::folder(&path)).await,
+            Call::OpenUrl { url } => {
+                if let Some(path) = open::file_url(&url) {
+                    self.approve_network(path).await?;
+                }
+                self.open(open::url(&url)).await
+            }
+            Call::OpenFile { path } => {
+                let network = self.approve_network(&path).await?;
+                let mut target = open::file(&path);
+                if network && target.is_err() {
+                    target = open::folder(&path).or(target);
+                }
+                self.open(target).await
+            }
+            Call::OpenFolder { path } => {
+                self.approve_network(&path).await?;
+                self.open(open::folder(&path)).await
+            }
             Call::FocusWindow { handle } => {
                 let Some(expected) = self.window_handles.get(&handle).cloned() else {
                     return Err("unknown or stale window handle: a focus step without one lists the windows again".into());
@@ -2778,5 +2803,5 @@ impl<D: Desktop> Tools<D> {
     }
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
 mod tests;

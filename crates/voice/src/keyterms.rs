@@ -38,16 +38,42 @@ fn desktop_names<'a>(entry: &'a str, language: &str) -> Vec<&'a str> {
             continue;
         };
         let name = value.trim();
-        if wanted_key(key, language)
-            && !name.is_empty()
-            && name.len() <= 96
-            && !name.contains([',', '\\'])
-            && !name.chars().any(char::is_control)
-        {
+        if wanted_key(key, language) && usable(name) {
             names.push(name);
         }
     }
     if app { names } else { Vec::new() }
+}
+
+/// Whether a name can be one hint in the recognizer's comma-separated list.
+fn usable(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 96
+        && !name.contains([',', '\\'])
+        && !name.chars().any(char::is_control)
+}
+
+/// The app names in a Windows Start menu: its shortcuts, named in the user's language.
+#[cfg(any(windows, test))]
+fn shortcut_names(menu: &std::path::Path, depth: u8, names: &mut BTreeSet<String>) {
+    let Ok(entries) = fs::read_dir(menu) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if entry.file_type().is_ok_and(|t| t.is_dir()) {
+            if depth > 0 {
+                shortcut_names(&path, depth - 1, names);
+            }
+        } else if path
+            .extension()
+            .is_some_and(|x| x.eq_ignore_ascii_case("lnk"))
+            && let Some(name) = path.file_stem().and_then(|n| n.to_str())
+            && usable(name)
+        {
+            names.insert(name.to_owned());
+        }
+    }
 }
 
 /// Hints for the recognizer in `language`: the English command words only for English (their
@@ -84,6 +110,10 @@ pub fn collect(language: &str) -> Result<CString, std::ffi::NulError> {
             }
         }
     }
+    #[cfg(windows)]
+    for menu in crate::windows::start_menus() {
+        shortcut_names(&menu, 3, &mut names);
+    }
     let commands = if language == "en" { COMMAND_TERMS } else { "" };
     let terms = commands
         .lines()
@@ -117,4 +147,18 @@ fn reads_only_safe_visible_app_names() {
             .is_empty()
         );
     }
+}
+
+#[test]
+fn start_menu_shortcuts_are_app_names() {
+    let dir = tempfile::tempdir().unwrap();
+    let sub = dir.path().join("Tools");
+    fs::create_dir(&sub).unwrap();
+    for file in ["Caf\u{e9} Editor.lnk", "desktop.ini", "a, b.lnk"] {
+        fs::write(dir.path().join(file), "").unwrap();
+    }
+    fs::write(sub.join("Paint.LNK"), "").unwrap();
+    let mut names = BTreeSet::new();
+    shortcut_names(dir.path(), 1, &mut names);
+    assert_eq!(Vec::from_iter(names), ["Caf\u{e9} Editor", "Paint"]);
 }

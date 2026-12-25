@@ -1,3 +1,4 @@
-# sha256 size url: the moonshine-voice 0.1.6 Linux wheels as published on PyPI (hashes from PyPI's own listing).
+# sha256 size url: the moonshine-voice 0.1.6 Linux and Windows wheels as published on PyPI (hashes from PyPI's own listing).
 16589b0e86e4a66fbbb7bb1429deaa56a47f33fdc1cd0aef4b781ccbf49c95df 18607530 https://files.pythonhosted.org/packages/3f/ad/f6cad5893e822303fed6c0931127274e7bfc19ebdad5aaa7af87888d242b/moonshine_voice-0.1.6-py3-none-manylinux_2_31_aarch64.whl
 04e438f393af3f963ac7988204f379d04a9c8949801595cab4bd68a7ceedf6c7 20020861 https://files.pythonhosted.org/packages/54/47/20993e0676642cf05273b6b2fed13076a5b4028156c938dd86136bb71797/moonshine_voice-0.1.6-py3-none-manylinux_2_34_x86_64.whl
+29a54f9249d41735db62b1f97272905cf114554f293c166f0f4f81655a4a2cfc 16616460 https://files.pythonhosted.org/packages/7f/07/aafde753e2819bc5dca333b45a90f3dad475a41da2c97ddd60ccc6e37479/moonshine_voice-0.1.6-py3-none-win_amd64.whl

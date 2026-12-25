@@ -5,7 +5,8 @@
 //! `tool` is an ordinary step through [`Tools::run`].
 use super::{group::*, *};
 use crate::{
-    open::{CODE_EXTENSIONS, runs_code},
+    open::{code_name, runs_code},
+    system::files,
     tools::{GROUP, OPS, parse_offered, step},
 };
 use rhai::{Array, Dynamic, Engine, EvalAltResult, Map, Position};
@@ -13,12 +14,12 @@ use std::{
     cell::RefCell,
     fs::{self, File},
     io::Write,
-    os::unix::fs::PermissionsExt,
-    path::{Component, Path},
+    path::Path,
     rc::Rc,
     sync::{Mutex, atomic::AtomicBool, mpsc},
     time::UNIX_EPOCH,
 };
+use tempfile::NamedTempFile;
 use tokio::sync::mpsc::UnboundedSender;
 
 /// Time a script may run, not counting the user's time at an approval prompt.
@@ -41,23 +42,15 @@ pub(super) struct Places {
 
 impl Default for Places {
     fn default() -> Self {
-        let dir = |var: &str, under_home: &str| {
-            std::env::var_os(var)
-                .map(PathBuf::from)
-                .filter(|p| p.is_absolute())
-                .or_else(|| std::env::home_dir().map(|home| home.join(under_home)))
-                .map(|p| p.join("highdive"))
-        };
+        use highdive_core::folders::{config_home, state_home};
         Self {
-            protected: [
-                dir("XDG_CONFIG_HOME", ".config"),
-                dir("XDG_STATE_HOME", ".local/state"),
-            ]
-            .into_iter()
-            .flatten()
-            .collect(),
+            protected: [config_home(), state_home()]
+                .into_iter()
+                .filter_map(Result::ok)
+                .map(|p| p.join("highdive"))
+                .collect(),
             // A test that forgets to name a trash gets an error, never the real one.
-            trash_home: cfg!(test).then(|| "/proc/no-trash-in-tests".into()),
+            trash_home: cfg!(test).then(files::no_trash),
             wall: WALL,
         }
     }
@@ -75,6 +68,8 @@ type Answer<T> = mpsc::SyncSender<Result<T, String>>;
 /// What the script's thread needs from the worker.
 enum Ask {
     Gate(Files, Answer<()>),
+    /// A network path about to be looked at.
+    Reach(String, Answer<()>),
     Tool(String, serde_json::Value, Answer<String>),
     Done {
         output: String,
@@ -148,6 +143,7 @@ impl<D: Desktop> Tools<D> {
             wall: self.files.wall,
             waited: self.waited.clone(),
             waited_before: self.waited.load(Ordering::SeqCst),
+            reached: Default::default(),
         };
         drop(tx);
         let code = code.to_owned();
@@ -181,6 +177,15 @@ impl<D: Desktop> Tools<D> {
                     footing.stale |= self.asked;
                     self.acted |= writes && allowed.is_ok();
                     ran.acted |= writes && allowed.is_ok();
+                    let _ = answer.send(allowed);
+                }
+                Some(Ask::Reach(to, answer)) => {
+                    self.asked = false;
+                    let allowed = self
+                        .gate(Target::Focused, Effect::Network(to), Context::default())
+                        .await
+                        .map(drop);
+                    footing.stale |= self.asked;
                     let _ = answer.send(allowed);
                 }
                 Some(Ask::Tool(name, args, answer)) => {
@@ -413,6 +418,8 @@ struct Host {
     wall: Duration,
     waited: Arc<AtomicU64>,
     waited_before: u64,
+    /// Network shares the user let this script reach.
+    reached: RefCell<HashSet<String>>,
 }
 
 /// One path of a call, and why it may need asking.
@@ -437,66 +444,26 @@ fn strings(value: Dynamic) -> Result<(Vec<String>, bool), Fail> {
     }
 }
 
-fn expand(path: &str) -> Result<PathBuf, Fail> {
-    crate::open::expand(path).map_err(fail)
-}
-
-/// Symlinks and `..` resolved as the system would; what does not exist yet stays as written.
 fn resolve(path: &Path) -> Result<PathBuf, Fail> {
-    let mut real = PathBuf::new();
-    for part in path.components() {
-        match part {
-            Component::ParentDir => {
-                real.pop();
-            }
-            Component::CurDir => {}
-            other => {
-                real.push(other);
-                if real.symlink_metadata().is_ok_and(|m| m.is_symlink()) {
-                    real = real
-                        .canonicalize()
-                        .map_err(|e| fail(format!("{}: {e}", real.display())))?;
-                }
-            }
-        }
-    }
-    // Process memory and environment, devices and kernel switches are not files.
-    if ["/proc", "/sys", "/dev"]
-        .iter()
-        .any(|d| real.starts_with(d))
-    {
-        return Err(fail(format!("{} is not a file", real.display())));
-    }
-    Ok(real)
-}
-
-/// The file or folder a path leads to.
-fn follow(path: &str) -> Result<PathBuf, Fail> {
-    resolve(&expand(path)?)
-}
-
-/// The name itself, a link included: what a move or a delete acts on.
-fn entry(path: &str) -> Result<PathBuf, Fail> {
-    let path = expand(path)?;
-    match (path.parent(), path.file_name()) {
-        (Some(parent), Some(name)) => Ok(resolve(parent)?.join(name)),
-        _ => Err(fail(format!("{} does not name a file", path.display()))),
-    }
-}
-
-fn hidden(path: &Path) -> bool {
-    path.components()
-        .any(|c| matches!(c, Component::Normal(name) if name.as_encoded_bytes().starts_with(b".")))
-}
-
-fn code_name(path: &Path) -> bool {
-    path.extension()
-        .is_some_and(|e| CODE_EXTENSIONS.contains(&e.to_string_lossy().to_lowercase().as_str()))
+    files::resolve(path).map_err(fail)
 }
 
 fn code_file(path: &Path) -> bool {
     path.metadata()
         .is_ok_and(|m| m.is_file() && runs_code(path, &m))
+}
+
+fn not_moved(source: &Path, target: &Path, error: &std::io::Error) -> String {
+    let (source, target) = (source.display(), target.display());
+    if error.kind() == std::io::ErrorKind::CrossesDevices {
+        format!(
+            "{source} was left in place: move cannot take it to another drive or file system, where \
+             {target} is. Copy it there with copy, then remove it with delete; copy a folder's files \
+             one by one"
+        )
+    } else {
+        format!("move {source} to {target}: {error}")
+    }
 }
 
 fn io_error(path: &Path) -> impl Fn(std::io::Error) -> Fail {
@@ -550,49 +517,60 @@ impl Host {
         }
     }
 
+    /// The path as written, `~` expanded. Every path of a call comes through here before anything
+    /// looks at it, so a network path is asked about first.
+    fn expand(&self, path: &str) -> Result<PathBuf, Fail> {
+        if let Some(to) = crate::open::network(path).map_err(fail)? {
+            let share = crate::open::share(&to);
+            if !self.reached.borrow().contains(&share) {
+                self.ask(|answer| Ask::Reach(to, answer))?;
+                self.reached.borrow_mut().insert(share);
+            }
+        }
+        crate::open::expand(path).map_err(fail)
+    }
+
+    /// The file or folder a path leads to.
+    fn follow(&self, path: &str) -> Result<PathBuf, Fail> {
+        resolve(&self.expand(path)?)
+    }
+
+    /// The name itself, a link included: what a move or a delete acts on.
+    fn entry(&self, path: &str) -> Result<PathBuf, Fail> {
+        let path = self.expand(path)?;
+        match (path.parent(), path.file_name()) {
+            (Some(parent), Some(name)) => Ok(resolve(parent)?.join(name)),
+            _ => Err(fail(format!("{} does not name a file", path.display()))),
+        }
+    }
+
     /// Write beside the target, then rename over it. Without `replace` a file that appeared
-    /// meanwhile is left alone. An existing file keeps its permissions; a new one gets `mode`.
+    /// meanwhile is left alone. An existing file keeps its permissions; a new one gets those of
+    /// `like`, the file it copies.
     fn put(
         &self,
         target: &Path,
         replace: bool,
-        mode: Option<u32>,
-        fill: impl FnOnce(&mut File) -> std::io::Result<()>,
+        like: Option<&fs::Metadata>,
+        fill: impl FnOnce(&mut NamedTempFile) -> std::io::Result<()>,
     ) -> Result<(), Fail> {
         let error = io_error(target);
         let folder = target.parent().ok_or_else(|| fail("no folder"))?;
-        let mut temp = tempfile::Builder::new()
-            .prefix(".highdive-")
-            .permissions(fs::Permissions::from_mode(0o666))
-            .tempfile_in(folder)
-            .map_err(&error)?;
-        let permissions = match fs::metadata(target) {
-            Ok(old) if replace => Some(old.permissions()),
-            _ => mode.map(fs::Permissions::from_mode),
-        };
+        let mut temp = files::temp_in(folder).map_err(&error)?;
         // Before the text goes in, so a private file is never readable on the way.
-        if let Some(permissions) = permissions {
-            temp.as_file()
-                .set_permissions(permissions)
-                .map_err(&error)?;
-        }
-        fill(temp.as_file_mut()).map_err(&error)?;
+        files::permit(&temp, target, replace, like).map_err(&error)?;
+        fill(&mut temp).map_err(&error)?;
         // A long copy may have outlived a Stop.
         if let Some(why) = self.halted(false) {
             return Err(end(why));
         }
-        if replace {
-            temp.persist(target).map_err(|e| error(e.error))?;
-        } else {
-            temp.persist_noclobber(target).map_err(|e| error(e.error))?;
-        }
-        Ok(())
+        files::commit(temp, target, replace).map_err(&error)
     }
 
     fn item(&self, path: PathBuf) -> Item {
         Item {
-            hidden: hidden(&path),
-            protected: self.protected.iter().any(|d| path.starts_with(d)),
+            hidden: files::hidden(&path),
+            protected: self.protected.iter().any(|d| files::within(&path, d)),
             path,
             ..Default::default()
         }
@@ -602,7 +580,7 @@ impl Host {
     fn holds_protected(&self, path: &Path) -> bool {
         self.protected
             .iter()
-            .any(|d| d.starts_with(path) || path.starts_with(d))
+            .any(|d| files::within(d, path) || files::within(path, d))
     }
 
     /// One question, if any, for the whole call.
@@ -627,13 +605,16 @@ impl Host {
     }
 
     fn list(&self, path: &str) -> Result<Array, Fail> {
-        let folder = follow(path)?;
+        let folder = self.follow(path)?;
         self.gate("list", false, vec![self.item(folder.clone())])?;
         let mut names = Vec::new();
         for found in fs::read_dir(&folder).map_err(io_error(&folder))? {
             let found = found.map_err(io_error(&folder))?;
             let mut name = found.file_name().to_string_lossy().into_owned();
-            if found.path().is_dir() {
+            // Following a link to another computer would sign in to it.
+            let away = found.file_type().is_ok_and(|t| t.is_symlink())
+                && files::network(&found.path()).is_some();
+            if !away && found.path().is_dir() {
                 name.push('/');
             }
             names.push(name);
@@ -646,7 +627,7 @@ impl Host {
     }
 
     fn read(&self, path: &str) -> Result<String, Fail> {
-        let file = follow(path)?;
+        let file = self.follow(path)?;
         self.gate("read", false, vec![self.item(file.clone())])?;
         let meta = fs::metadata(&file).map_err(io_error(&file))?;
         // A pipe or a socket would never end.
@@ -660,7 +641,7 @@ impl Host {
     }
 
     fn info(&self, path: &str) -> Result<Dynamic, Fail> {
-        let file = follow(path)?;
+        let file = self.follow(path)?;
         self.gate("look at", false, vec![self.item(file.clone())])?;
         let meta = match fs::metadata(&file) {
             Ok(meta) => meta,
@@ -680,7 +661,7 @@ impl Host {
     }
 
     fn write(&self, path: &str, text: &str, append: bool) -> Result<(), Fail> {
-        let file = follow(path)?;
+        let file = self.follow(path)?;
         let old = fs::metadata(&file).ok();
         if old.as_ref().is_some_and(|m| !m.is_file()) {
             return Err(fail(format!("{} is not a file", file.display())));
@@ -697,16 +678,16 @@ impl Host {
         self.gate(verb, true, vec![item])?;
         self.put(&file, exists, None, |out| {
             if append && exists {
-                std::io::copy(&mut File::open(&file)?, out)?;
+                std::io::copy(&mut File::open(&file)?, out.as_file_mut())?;
             }
-            out.write_all(text.as_bytes())
+            out.as_file_mut().write_all(text.as_bytes())
         })?;
         self.shared.did(format!("{done} {}", file.display()));
         Ok(())
     }
 
     fn mkdir(&self, path: &str) -> Result<(), Fail> {
-        let folder = follow(path)?;
+        let folder = self.follow(path)?;
         if folder.is_dir() {
             return Ok(());
         }
@@ -725,8 +706,14 @@ impl Host {
         let mut pairs = Vec::with_capacity(from.len());
         let mut items = Vec::with_capacity(from.len());
         let (mut sources, mut targets) = (HashSet::new(), HashSet::new());
+        // Files that only change the spelling of their own name.
+        let mut renamed = HashSet::new();
         for (i, from) in from.iter().enumerate() {
-            let source = if moving { entry(from)? } else { follow(from)? };
+            let source = if moving {
+                self.entry(from)?
+            } else {
+                self.follow(from)?
+            };
             let meta = source.symlink_metadata().map_err(io_error(&source))?;
             if !moving && !meta.is_file() {
                 return Err(fail(format!(
@@ -735,9 +722,9 @@ impl Host {
                 )));
             }
             let to = &to[if each { i } else { 0 }];
-            let mut target = entry(to)?;
+            let mut target = self.entry(to)?;
             // Else it would become a file of that name, and the next one would replace it.
-            if to.ends_with('/') && !target.is_dir() {
+            if to.ends_with(std::path::is_separator) && !target.is_dir() {
                 return Err(fail(format!("{to:?} is not a folder; mkdir it first")));
             }
             if target.is_dir() {
@@ -745,7 +732,9 @@ impl Host {
                 target = resolve(&target)?.join(name);
             }
             let old = target.symlink_metadata().ok();
-            if old.as_ref().is_some_and(|m| m.is_dir()) || source == target {
+            // Another spelling of the source: a move renames it, a copy has nothing to do.
+            let itself = files::same(&source, &target);
+            if old.as_ref().is_some_and(|m| m.is_dir()) || source == target || itself && !moving {
                 return Err(fail(format!(
                     "{} is a folder or the source itself",
                     target.display()
@@ -753,54 +742,42 @@ impl Host {
             }
             let mut item = self.item(target.clone());
             item.from = Some(source.clone());
-            item.destroys = old.is_some();
-            item.hidden |= hidden(&source);
+            let replaces = old.is_some() && !itself;
+            item.destroys = replaces;
+            item.hidden |= files::hidden(&source);
             item.program = code_name(&target) || code_file(&source);
             item.protected |= moving && self.holds_protected(&source);
             items.push(item);
-            sources.insert(source.clone());
-            if !targets.insert(target.clone()) {
+            if itself {
+                renamed.insert(files::key(&target));
+            }
+            sources.insert(files::key(&source));
+            if !targets.insert(files::key(&target)) {
                 return Err(fail(format!("two files would become {}", target.display())));
             }
-            pairs.push((source, target, old.is_some(), meta.permissions().mode()));
+            pairs.push((source, target, replaces, meta));
         }
         // A chain (a to b, b to c) would lose a file half way.
-        if let Some(both) = targets.intersection(&sources).next() {
+        if let Some(both) = targets
+            .intersection(&sources)
+            .find(|t| !renamed.contains(*t))
+        {
             return Err(fail(format!(
                 "{} is both a source and a destination; do it in separate calls",
                 both.display()
             )));
         }
         self.gate(if moving { "move" } else { "copy" }, true, items)?;
-        for (source, target, replace, mode) in pairs {
+        for (source, target, replace, meta) in pairs {
             if let Some(why) = self.halted(false) {
                 return Err(end(why));
             }
             if moving {
-                let moved = if replace {
-                    fs::rename(&source, &target)
-                } else {
-                    rustix::fs::renameat_with(
-                        rustix::fs::CWD,
-                        &source,
-                        rustix::fs::CWD,
-                        &target,
-                        rustix::fs::RenameFlags::NOREPLACE,
-                    )
-                    .map_err(Into::into)
-                };
-                // shortcut: no move across disks (copy, then delete), until someone needs it.
-                moved.map_err(|e| {
-                    fail(format!(
-                        "move {} to {}: {e}",
-                        source.display(),
-                        target.display()
-                    ))
-                })?;
+                files::rename(&source, &target, replace)
+                    .map_err(|e| fail(not_moved(&source, &target, &e)))?;
             } else {
-                // Who may read it stays as it was; it is never made executable.
-                self.put(&target, replace, Some(mode & 0o666), |out| {
-                    std::io::copy(&mut File::open(&source)?, out).map(drop)
+                self.put(&target, replace, Some(&meta), |out| {
+                    files::copy_into(&source, out)
                 })?;
             }
             let done = if moving { "moved" } else { "copied" };
@@ -817,7 +794,7 @@ impl Host {
         let mut found = Vec::new();
         let mut items = Vec::new();
         for path in strings(paths)?.0 {
-            let path = entry(&path)?;
+            let path = self.entry(&path)?;
             path.symlink_metadata().map_err(io_error(&path))?;
             let mut item = self.item(path.clone());
             item.destroys = true;
@@ -839,27 +816,13 @@ impl Host {
         Ok(())
     }
 
-    /// The desktop's trash, or nothing: never a permanent removal.
     fn trash(&self, path: &Path) -> Result<(), Fail> {
-        let mut gio = std::process::Command::new("gio");
-        gio.args(["trash", "--"]).arg(path);
-        if let Some(home) = &self.trash_home {
-            gio.env("HOME", home).env("XDG_DATA_HOME", home);
-        }
-        let failed = |why: String| {
+        files::trash(path, self.trash_home.as_deref()).map_err(|why| {
             fail(format!(
                 "{} could not be moved to the trash and was left in place: {why}",
                 path.display()
             ))
-        };
-        let out = gio.output().map_err(|e| failed(format!("gio: {e}")))?;
-        if out.status.success() {
-            Ok(())
-        } else {
-            Err(failed(
-                String::from_utf8_lossy(&out.stderr).trim().to_owned(),
-            ))
-        }
+        })
     }
 
     fn tool(&self, name: &str, args: Map) -> Result<String, Fail> {
@@ -868,5 +831,5 @@ impl Host {
     }
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
 mod tests;

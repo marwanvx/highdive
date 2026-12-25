@@ -13,16 +13,33 @@ use std::{
 /// The whisper.cpp release setup installs.
 const RELEASE: &str = "b5907";
 
-/// The official Linux build for a CPU architecture: file, SHA-256, size. It picks its CPU backend
-/// when it starts, so it also runs without AVX2; it needs glibc 2.34 and libgomp.
-fn build(arch: &str) -> Option<(&'static str, &'static str, u64)> {
-    match arch {
-        "x86_64" => Some((
+const PROGRAM: &str = if cfg!(windows) {
+    "whisper-cli.exe"
+} else {
+    "whisper-cli"
+};
+
+/// The official build for a system and CPU architecture: file, SHA-256, size. The x86-64 ones pick
+/// their CPU backend when they start, so they also run without AVX2. Linux needs glibc 2.34 and
+/// libgomp; Windows needs the Visual C++ runtime.
+fn build(os: &str, arch: &str) -> Option<(&'static str, &'static str, u64)> {
+    match (os, arch) {
+        ("windows", "x86_64") => Some((
+            "whisper-bin-x64.zip",
+            "ecca07b277d943e9b9f4712856a144b857271a6b333104e511e1988e80db582b",
+            9_168_428,
+        )),
+        ("windows", "aarch64") => Some((
+            "whisper-bin-win-cpu-arm64.zip",
+            "4e522946827dcbc517d3cd7ee8d6cfe760e8143076924ac8513622694aa3ccfd",
+            4_379_517,
+        )),
+        ("linux", "x86_64") => Some((
             "whisper-bin-ubuntu-x64.tar.gz",
             "a6199027fe5b4239c84171d2bca4c0ff44ec86a515494d5a39b237b212d429bd",
             10_413_708,
         )),
-        "aarch64" => Some((
+        ("linux", "aarch64") => Some((
             "whisper-bin-ubuntu-arm64.tar.gz",
             "da2e86ac058e1db0281167355428665b82c0d92e4506d186a3894bec55ceefef",
             4_623_550,
@@ -58,7 +75,7 @@ fn find(
         .into_iter()
         .chain(path.into_iter().flat_map(env::split_paths))
         .filter(|dir| dir.is_absolute())
-        .map(|dir| dir.join("whisper-cli"))
+        .map(|dir| dir.join(PROGRAM))
         .find(|p| p.is_file())
         .ok_or_else(|| {
             "whisper-cli is not installed. Press Download in Settings → Voice, or install whisper.cpp so that whisper-cli is on PATH".into()
@@ -67,7 +84,7 @@ fn find(
 
 /// What setup still has to fetch for the program, in bytes: 0 when one is found or none is published.
 pub fn program_size() -> u64 {
-    match build(env::consts::ARCH) {
+    match build(env::consts::OS, env::consts::ARCH) {
         Some((_, _, size)) if program().is_err() => size,
         _ => 0,
     }
@@ -101,6 +118,9 @@ pub fn check_model(setting: &str, language: &str) -> Result<()> {
     if File::open(&path)?.read_exact(&mut magic).is_err() || &magic != b"lmgg" {
         return Err(format!("{shown} is not a whisper.cpp ggml model").into());
     }
+    // Said here, where Settings shows it, not when the first words are lost.
+    #[cfg(windows)]
+    crate::windows::ascii_file(&path)?;
     multilingual(&path, language)
 }
 
@@ -114,7 +134,7 @@ pub fn download(size: &str, progress: &mut models::Progress) -> Result<usize> {
     let missing = program().is_err();
     let dir = install_dir()?;
     let mut archive = None;
-    if missing && let Some((name, sha256, bytes)) = build(env::consts::ARCH) {
+    if missing && let Some((name, sha256, bytes)) = build(env::consts::OS, env::consts::ARCH) {
         let dest = dir.with_file_name(name);
         items.push(models::Item {
             name: name.into(),
@@ -146,13 +166,24 @@ fn install(archive: &Path, dir: &Path) -> Result<()> {
     let part = dir.with_extension("part");
     let _ = fs::remove_dir_all(&part);
     fs::create_dir_all(&part)?;
-    unpack(flate2::read::GzDecoder::new(File::open(archive)?), &part)?;
-    if !part.join("whisper-cli").is_file() {
+    if archive.extension().is_some_and(|x| x == "zip") {
+        crate::library::unpack(archive, &part, windows_member)?;
+    } else {
+        unpack(flate2::read::GzDecoder::new(File::open(archive)?), &part)?;
+    }
+    if !part.join("whisper-cli").is_file() && !part.join("whisper-cli.exe").is_file() {
         return Err("the archive has no whisper-cli".into());
     }
     let _ = fs::remove_dir_all(dir);
     fs::rename(part, dir)?;
     Ok(())
+}
+
+/// `whisper-cli.exe` and the libraries beside it in the Windows zip's one folder, without it.
+fn windows_member(name: &str) -> Option<&str> {
+    let (_, file) = name.split_once(['/', '\\'])?;
+    let wanted = file == "whisper-cli.exe" || file.ends_with(".dll");
+    (wanted && !file.contains(['/', '\\', ':'])).then_some(file)
 }
 
 /// A tar of one folder of files and links between them, unpacked into `dest` without the folder.
@@ -295,17 +326,28 @@ impl Utterance for Recording<'_> {
         }
         writer.finalize()?;
         // whisper.cpp reads WAV from stdin and writes plain text to stdout.
-        let mut child = Command::new(&self.engine.cli)
-            .arg("-m")
-            .arg(&self.engine.model)
-            .args(["-l", &self.engine.language])
-            .args([
-                "-t", "1", "-bs", "1", "-bo", "1", "-np", "-nt", "-otxt", "-of", "-", "-f", "-",
-            ])
+        let mut command = Command::new(&self.engine.cli);
+        #[cfg(not(windows))]
+        command.arg("-m").arg(&self.engine.model);
+        #[cfg(windows)]
+        {
+            let (folder, name) = crate::windows::ascii_file(&self.engine.model)?;
+            command.current_dir(folder).args(["-m", &name]);
+            crate::windows::with_our_libraries(crate::windows::hidden(&mut command))?;
+        }
+        command.args(["-l", &self.engine.language]).args([
+            "-t", "1", "-bs", "1", "-bo", "1", "-np", "-nt", "-otxt", "-of", "-", "-f", "-",
+        ]);
+        let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()?;
+        #[cfg(windows)]
+        {
+            use std::os::windows::io::AsRawHandle;
+            highdive_core::end_with_highdive(child.as_raw_handle())?;
+        }
         let sent = child
             .stdin
             .take()
@@ -314,9 +356,15 @@ impl Utterance for Recording<'_> {
         let result = child.wait_with_output()?;
         sent?;
         if !result.status.success() {
+            // STATUS_DLL_NOT_FOUND: Windows could not even start it.
+            if cfg!(windows) && result.status.code() == Some(0xC000_0135_u32 as i32) {
+                return Err(crate::SpeechError::Runtime.into());
+            }
             return Err(format!("whisper-cli failed: {}", result.status).into());
         }
-        Ok(String::from_utf8_lossy(&result.stdout).trim().to_owned())
+        let text = String::from_utf8_lossy(&result.stdout);
+        // The same text on every system.
+        Ok(text.trim().replace("\r\n", "\n"))
     }
 }
 
@@ -369,11 +417,11 @@ fn the_program_is_the_override_then_the_installed_build_then_path() {
     let make = |name: &str| {
         let folder = dir.path().join(name);
         fs::create_dir(&folder).unwrap();
-        fs::write(folder.join("whisper-cli"), "").unwrap();
+        fs::write(folder.join(PROGRAM), "").unwrap();
         folder
     };
     let (chosen, installed, path) = (make("chosen"), make("installed"), make("path"));
-    let chosen = chosen.join("whisper-cli").into_os_string();
+    let chosen = chosen.join(PROGRAM).into_os_string();
     let look = |chosen: Option<OsString>, installed: &Path| {
         find(chosen, Some(installed.into()), Some(path.as_os_str()))
     };
@@ -381,16 +429,16 @@ fn the_program_is_the_override_then_the_installed_build_then_path() {
         look(Some(chosen.clone()), &installed).unwrap(),
         PathBuf::from(chosen)
     );
-    assert_eq!(
-        look(None, &installed).unwrap(),
-        installed.join("whisper-cli")
-    );
-    assert_eq!(look(None, dir.path()).unwrap(), path.join("whisper-cli"));
+    assert_eq!(look(None, &installed).unwrap(), installed.join(PROGRAM));
+    assert_eq!(look(None, dir.path()).unwrap(), path.join(PROGRAM));
     // A wrong override is reported, not silently replaced.
     assert!(look(Some("/nowhere/whisper-cli".into()), &installed).is_err());
     let none = find(None, None, None).unwrap_err().to_string();
     assert!(none.contains("PATH"), "{none}");
-    assert!(build("x86_64").is_some() && build("aarch64").is_some() && build("riscv64").is_none());
+    for os in ["linux", "windows"] {
+        assert!(build(os, "x86_64").is_some() && build(os, "aarch64").is_some());
+        assert!(build(os, "riscv64").is_none());
+    }
 }
 
 #[test]
@@ -416,6 +464,21 @@ fn an_own_model_must_be_a_ggml_file_that_speaks_the_language() {
         assert!(models::whisper_size(size) > 30_000_000, "{size}");
     }
     assert_eq!(models::whisper_size("huge"), 0);
+}
+
+#[test]
+fn only_the_program_and_its_libraries_leave_the_windows_zip() {
+    for (name, to) in [
+        ("Release/whisper-cli.exe", Some("whisper-cli.exe")),
+        ("Release\\ggml-cpu-x64.dll", Some("ggml-cpu-x64.dll")),
+        ("Release/main.exe", None),
+        ("whisper-cli.exe", None),
+        ("Release/../evil.dll", None),
+        ("Release/deep/evil.dll", None),
+        ("Release/C:evil.dll", None),
+    ] {
+        assert_eq!(windows_member(name), to, "{name}");
+    }
 }
 
 #[cfg(test)]

@@ -37,12 +37,43 @@ jobs:
       # One command per step: PowerShell reports only the last one's exit code.
       - run: rustup component add clippy
 
+      # The bar needs Qt: it has its own job below, so this one stays fast.
       - name: Clippy
-        run: cargo clippy --locked --all-targets --keep-going -- -D warnings
+        run: cargo clippy --locked --workspace --exclude highdive-ui --all-targets --keep-going -- -D warnings
 
       - name: Test workspace
         if: ${{ !cancelled() }}
-        run: cargo test --locked --no-fail-fast
+        run: cargo test --locked --workspace --exclude highdive-ui --no-fail-fast
+
+      - name: As a standard user with a Unicode name
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: ./.github/windows-standard-user.ps1
+
+      # The official installer, by its hash, into a folder of our own choosing with a space and a
+      # letter outside ASCII, so that it is found by what it wrote in the registry and not by PATH.
+      - name: Install Tesseract
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          $setup = Join-Path $env:RUNNER_TEMP 'tesseract-setup.exe'
+          Invoke-WebRequest 'https://github.com/tesseract-ocr/tesseract/releases/download/5.5.6/tesseract-ocr-w64-setup-5.5.6.20261219.exe' -OutFile $setup
+          if ((Get-FileHash $setup).Hash -ne '094084a2c183be3b2d834ae5e15a942ebb85695ea164b1364e50d650c931d7e8') { throw 'not the pinned installer' }
+          Start-Process $setup -ArgumentList '/S /D=C:\Tools Zoë\Tesseract-OCR' -Wait
+
+      - name: Read text in real images with it
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          $env:XDG_DATA_HOME = Join-Path $env:RUNNER_TEMP 'ocr Zoë'
+          cargo run --locked -p highdive-cli -- setup ocr download en
+          if ($LASTEXITCODE) { exit 1 }
+          cargo test --locked -p highdive-agent --lib recognizes_english_fields -- --ignored --nocapture
+          if ($LASTEXITCODE) { exit 1 }
+          $report = cargo run --locked -p highdive-cli -- doctor
+          $report
+          if (-not ($report -match 'PASS  Reading text from the screen')) { throw 'doctor does not see it' }
+          exit 0
 
       # The tests below move the pointer and type: only ever on a throwaway machine like this one.
       - name: Prepare the desktop
@@ -82,3 +113,66 @@ jobs:
           name: desktop-screens
           path: ${{ runner.temp }}\shots
           if-no-files-found: ignore
+
+  bar:
+    name: Bar (Qt)
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Cache Cargo downloads and build output
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', '**/Cargo.toml', '.github/workflows/windows.yml') }}
+
+      # Linux CI builds with 6.4, whose headers current MSVC rejects (stdext): the long-term release
+      # that builds, from Qt's public mirrors.
+      - name: Install Qt
+        uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4.5.0
+        with:
+          version: 6.8.3
+          arch: win64_msvc2022_64
+          cache: true
+
+      - run: rustup component add clippy
+
+      - name: Clippy
+        run: cargo clippy --locked -p highdive-ui --all-targets --features test-driver -- -D warnings
+
+      - name: Clippy without the test driver
+        run: cargo clippy --locked -p highdive-ui --all-targets -- -D warnings
+
+      - name: Build
+        run: cargo build --locked -p highdive-ui --features test-driver
+
+      # What the screen test runs beside the bar: the command line, and the daemon with a stand-in worker.
+      - name: Build the command line
+        run: cargo build --locked -p highdive-cli
+
+      - name: Build the stand-in daemon
+        id: build
+        run: cargo build --locked -p highdive-core --example stand_in_daemon
+
+      - name: Test Settings readiness
+        run: node --test crates/ui/tests/settings-readiness.test.cjs
+
+      - name: Drive the bar on the desktop
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 20
+        run: ./crates/ui/tests/windows/screen.ps1 -Shots shots
+
+      - name: Keep the screenshots
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-bar
+          path: shots
+          retention-days: 14

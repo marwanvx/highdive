@@ -81,9 +81,10 @@ impl Trace {
             self.marks.pop_front();
         }
         let ms = elapsed.as_millis() as u64;
-        eprintln!(
+        crate::note!(
             "task={} round={} elapsed_ms={ms} phase={label}",
-            self.task, self.round
+            self.task,
+            self.round
         );
         self.marks.push_back((ms, self.round, label));
     }
@@ -462,6 +463,17 @@ fn as_end(reply: &'static str) -> &'static str {
     }
 }
 
+/// A client's end of the daemon's channel.
+#[cfg(target_os = "linux")]
+pub type Channel = tokio::net::UnixStream;
+#[cfg(windows)]
+pub type Channel = tokio::net::windows::named_pipe::NamedPipeClient;
+
+/// Connect to the daemon at `path`, for a client that speaks the protocol itself.
+pub async fn connect(path: &Path) -> io::Result<Channel> {
+    ipc::connect(path).await
+}
+
 async fn exchange(path: &Path, request: Request) -> io::Result<Vec<u8>> {
     let mut stream = ipc::connect(path).await?;
     let mut line = serde_json::to_vec(&request)?;
@@ -475,14 +487,12 @@ async fn exchange(path: &Path, request: Request) -> io::Result<Vec<u8>> {
     }
 }
 
-#[cfg(target_os = "linux")]
 pub(crate) async fn capture_stats(path: &Path) -> io::Result<String> {
     Ok(serde_json::from_slice(
         &exchange(path, Request::Capture {}).await?,
     )?)
 }
 
-#[cfg(target_os = "linux")]
 pub(crate) async fn probe(path: &Path) -> io::Result<()> {
     if exchange(path, Request::Status {}).await? != RUNNING.as_bytes() {
         return Err(io::Error::other("unexpected status reply"));

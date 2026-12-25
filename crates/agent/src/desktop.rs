@@ -2,12 +2,12 @@
 //! only ever sees points of the last image it was given.
 use crate::{image::Image, tools::Region};
 use highdive_core::{
-    action::{Action, Authorized, Context, Control, Display, Effect, InputEvent, Target},
+    action::{Authorized, Context, Control, Display, Effect},
     overlay::Shape,
 };
 use highdive_desktop::{
     capture::filter::{Rect, Scene},
-    elements::{Element, FieldQuery, FieldSample, Operability, Outcome, Toplevel, atspi::Values},
+    elements::{Element, FieldQuery, FieldSample, Operability, Outcome},
     open_windows::Window,
 };
 use std::io;
@@ -34,6 +34,7 @@ impl From<Image> for View {
 impl View {
     /// The capture at the model's size, shrunk here when the frame is larger. A frame that is not
     /// `sent` is only compared with others: its pixels are picked, not blended, which is far cheaper.
+    #[cfg_attr(windows, allow(dead_code))] // For the Windows desktop adapter.
     pub(crate) fn fitted(
         image: Image,
         unmarked: Option<Image>,
@@ -74,14 +75,9 @@ impl View {
     }
 }
 
-pub(crate) fn field_toplevel(toplevels: Vec<Toplevel>) -> Option<Toplevel> {
-    let mut focused = toplevels.into_iter().filter(|top| top.focused);
-    let top = focused.next()?;
-    (top.pid.is_some() && focused.next().is_none()).then_some(top)
-}
-
 /// Whether a point hides from the model: under a notification or another window now, or under
 /// a drawing that was already up (`seen`) when the last frame was taken and is still up.
+#[cfg_attr(windows, allow(dead_code))] // For the Windows desktop adapter.
 pub(crate) fn covered(scene: &Scene, seen: &[Rect], x: f64, y: f64) -> bool {
     let inside = |r: &Rect| {
         (f64::from(r.x)..f64::from(r.x) + f64::from(r.width)).contains(&x)
@@ -234,7 +230,8 @@ pub trait Desktop: Send {
     fn windows(&mut self) -> impl Future<Output = io::Result<Vec<Window>>> + Send;
     /// Raise and focus the window an authorized `Control::Focus` names.
     fn activate(&mut self, authorized: Authorized) -> impl Future<Output = io::Result<()>> + Send;
-    /// Change the system volume as authorized; the answer says the level now. The same on every backend.
+    /// Change the system volume as authorized; the answer says the level now. The same on every
+    /// backend of a system.
     fn volume(
         &mut self,
         authorized: Authorized,
@@ -271,7 +268,8 @@ pub trait Desktop: Send {
     ) -> impl Future<Output = Option<String>> + Send {
         crate::open::handler(target)
     }
-    /// Start an authorized app, URL, file or folder. The same on every backend, so it has a default.
+    /// Start an authorized app, URL, file or folder. The same on every backend of a system, so it has
+    /// a default.
     fn launch(&mut self, authorized: Authorized) -> impl Future<Output = io::Result<()>> + Send {
         crate::open::launch(authorized)
     }
@@ -285,49 +283,10 @@ pub fn drawing(authorized: Authorized) -> io::Result<(Vec<Shape>, u32)> {
     }
 }
 
-/// An authorized element input, performed through the element's accessibility interfaces.
-pub async fn operation(
-    values: &mut Values,
-    authorized: Authorized,
-    element: &Element,
-) -> io::Result<()> {
-    match authorized.into_action() {
-        Action {
-            target: Target::Element,
-            effect: Effect::Input(event),
-        } => values.operate(element, &event).await,
-        _ => Err(io::ErrorKind::InvalidInput.into()),
-    }
-}
-
-/// An authorized [`ElementOp`](highdive_core::action::ElementOp) through the same interfaces.
-pub async fn set_value(values: &mut Values, authorized: Authorized, element: &Element) -> Outcome {
-    match authorized.into_action() {
-        Action {
-            target: Target::Element,
-            effect: Effect::Input(InputEvent::Element(op)),
-        } => values.set(element, &op).await,
-        _ => Outcome::NotSent(io::ErrorKind::InvalidInput.into()),
-    }
-}
-
 /// The window an authorized focus control names.
 pub fn focus_id(authorized: Authorized) -> io::Result<u64> {
     match authorized.into_action().effect {
         Effect::Control(Control::Focus { id, .. }) => Ok(id),
         _ => Err(io::ErrorKind::InvalidInput.into()),
     }
-}
-
-/// The element map of the focused one of the windows the window system reports.
-pub async fn focused_elements(
-    values: &mut Values,
-    tops: Vec<Toplevel>,
-) -> io::Result<Vec<Element>> {
-    let top = tops
-        .iter()
-        .rev()
-        .find(|t| t.focused)
-        .ok_or_else(|| io::Error::other("no focused window"))?;
-    values.map(top).await
 }

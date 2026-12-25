@@ -21,7 +21,7 @@ Window {
     property double renewed: 0
 
     title: "Highdive input"
-    flags: Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
+    flags: Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | (Qt.platform.os === "windows" ? Qt.Tool : 0)
     color: "transparent"
     height: Math.round(50 * unit)
 

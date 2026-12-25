@@ -3,9 +3,11 @@ use highdive_core::secret;
 use std::{
     collections::HashMap,
     io::{BufRead, BufReader, Read},
-    os::unix::process::ExitStatusExt,
-    process::{Child, Command, Stdio},
-    sync::{Arc, Mutex},
+    process::{Child, Stdio},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 #[cxx_qt::bridge]
@@ -123,12 +125,18 @@ mod ffi {
 
 #[derive(Default)]
 pub struct PreferencesRust {
-    downloads: HashMap<String, Arc<Mutex<Child>>>,
+    downloads: HashMap<String, Arc<Download>>,
+}
+
+struct Download {
+    child: Mutex<Child>,
+    /// Windows has no signal to tell a cancelled child from a failed one.
+    cancelled: AtomicBool,
 }
 
 fn setup_child(args: &str) -> std::io::Result<Child> {
     let args: Vec<String> = serde_json::from_str(args)?;
-    Command::new(std::env::current_exe()?.with_file_name("highdive"))
+    crate::highdive()?
         .arg("setup")
         .args(args)
         .arg("--json-progress")
@@ -139,7 +147,8 @@ fn setup_child(args: &str) -> std::io::Result<Child> {
 }
 
 /// Pass on the progress lines; then why it failed, or nothing when it finished or was cancelled.
-fn follow(child: &Mutex<Child>, mut progress: impl FnMut(f64, f64)) -> String {
+fn follow(download: &Download, mut progress: impl FnMut(f64, f64)) -> String {
+    let child = &download.child;
     let (out, err) = {
         let mut child = child.lock().unwrap();
         (child.stdout.take(), child.stderr.take())
@@ -157,9 +166,11 @@ fn follow(child: &Mutex<Child>, mut progress: impl FnMut(f64, f64)) -> String {
     if let Some(mut err) = err {
         let _ = err.read_to_string(&mut why);
     }
-    match child.lock().unwrap().wait() {
-        // Killed by Cancel.
-        Ok(status) if status.success() || status.signal().is_some() => String::new(),
+    let status = child.lock().unwrap().wait();
+    match status {
+        Ok(status) if status.success() || download.cancelled.load(Ordering::Relaxed) => {
+            String::new()
+        }
         Ok(status) => why
             .lines()
             .last()
@@ -249,7 +260,10 @@ impl ffi::Preferences {
             return;
         }
         let child = match setup_child(&args.to_string()) {
-            Ok(child) => Arc::new(Mutex::new(child)),
+            Ok(child) => Arc::new(Download {
+                child: Mutex::new(child),
+                cancelled: AtomicBool::new(false),
+            }),
             Err(e) => {
                 let why = e.to_string();
                 return self.download_finished(id, why.as_str().into());
@@ -274,25 +288,24 @@ impl ffi::Preferences {
     }
 
     fn cancel_download(&self, id: ffi::QString) {
-        if let Some(child) = self.downloads.get(&id.to_string()) {
-            let _ = child.lock().unwrap().kill();
+        if let Some(download) = self.downloads.get(&id.to_string()) {
+            download.cancelled.store(true, Ordering::Relaxed);
+            let _ = download.child.lock().unwrap().kill();
         }
     }
 
     fn is_gnome_wayland(&self) -> bool {
-        highdive_core::DesktopSession::current().gnome_wayland()
+        #[cfg(target_os = "linux")]
+        return highdive_core::DesktopSession::current().gnome_wayland();
+        #[cfg(not(target_os = "linux"))]
+        false
     }
 
     fn check_gnome_bridge(self: std::pin::Pin<&mut Self>) {
         let gui = self.qt_thread();
         std::thread::spawn(move || {
-            let report = std::env::current_exe()
-                .map(|exe| exe.with_file_name("highdive"))
-                .and_then(|exe| {
-                    std::process::Command::new(exe)
-                        .args(["doctor", "--gnome-bridge"])
-                        .output()
-                })
+            let report = crate::highdive()
+                .and_then(|mut command| command.args(["doctor", "--gnome-bridge"]).output())
                 .ok()
                 // Exit 1 can still be a useful diagnostic result. Never echo subprocess stderr.
                 .filter(|out| !out.stdout.is_empty())
@@ -310,13 +323,11 @@ impl ffi::Preferences {
         let gui = self.qt_thread();
         let request = request.to_string();
         std::thread::spawn(move || {
-            let run = std::env::current_exe()
-                .map(|exe| exe.with_file_name("highdive"))
-                .and_then(|exe| {
-                    std::process::Command::new(exe)
-                        .args(["setup", "voice", "languages", "--json"])
-                        .output()
-                });
+            let run = crate::highdive().and_then(|mut command| {
+                command
+                    .args(["setup", "voice", "languages", "--json"])
+                    .output()
+            });
             let (report, problem) = match run {
                 Ok(out) if out.status.success() => (
                     String::from_utf8_lossy(&out.stdout).into_owned(),
@@ -343,9 +354,7 @@ impl ffi::Preferences {
         let gui = self.qt_thread();
         let request = request.to_string();
         std::thread::spawn(move || {
-            let run = std::env::current_exe()
-                .map(|exe| exe.with_file_name("highdive"))
-                .and_then(|exe| std::process::Command::new(exe).arg("models").output());
+            let run = crate::highdive().and_then(|mut command| command.arg("models").output());
             let (ids, problem) = match run {
                 Ok(out) if out.status.success() => (
                     String::from_utf8_lossy(&out.stdout).into_owned(),

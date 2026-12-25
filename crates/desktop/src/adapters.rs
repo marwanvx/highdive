@@ -31,6 +31,8 @@ impl std::fmt::Debug for HeldButton {
 }
 
 impl HeldButton {
+    // Called by each system's input, which not every system has yet.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     pub(crate) fn new(release: impl FnOnce() -> io::Result<()> + Send + 'static) -> Self {
         Self(Some(Box::new(release)))
     }

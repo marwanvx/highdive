@@ -6,9 +6,10 @@
 //! [`crate::stream::run_turn`] while the model is still writing. Only the newest screenshot stays in
 //! the conversation. Nothing is sent until a round starts, and a [`ProviderConsent`] is needed to build one.
 use super::{Chunk, Engine, Input, RawCall, ToolResult};
+#[cfg(target_os = "linux")]
+use crate::portal::DesktopHealth;
 use crate::tools::ToolSpec;
 use crate::{
-    portal::DesktopHealth,
     serve::Sharing,
     spend::{Billing, Spend, Tokens},
 };
@@ -623,10 +624,12 @@ pub struct Keyed {
     http: Arc<dyn Post>,
     pub(crate) link: Option<crate::serve::Link>,
     pub(crate) sharing: Option<Sharing>,
+    #[cfg(target_os = "linux")]
     pub(crate) desktop_health: Option<DesktopHealth>,
     billing: Billing,
     spend: Option<Spend>,
     /// The largest picture this model sees, for the desktop to fit its captures to.
+    #[cfg_attr(windows, allow(dead_code))] // For the Windows desktop adapter.
     pub(crate) limit: Option<Limit>,
 }
 
@@ -724,6 +727,7 @@ impl Keyed {
             })),
             link: None,
             sharing: None,
+            #[cfg(target_os = "linux")]
             desktop_health: None,
             spend: None,
             usage: Arc::default(),
@@ -854,6 +858,7 @@ impl Engine for Keyed {
         let events = self.link.as_ref().and_then(crate::serve::Link::task_sender);
         let meter = self.usage.clone();
         let (state, http, sharing) = (self.state.clone(), self.http.clone(), self.sharing.clone());
+        #[cfg(target_os = "linux")]
         let desktop_health = self.desktop_health.clone();
         let account = self
             .spend
@@ -894,6 +899,7 @@ impl Engine for Keyed {
                     if out.is_closed() {
                         return Err(io::Error::from(io::ErrorKind::BrokenPipe));
                     }
+                    #[cfg(target_os = "linux")]
                     if let Some(health) = &desktop_health {
                         health.check()?;
                     }
@@ -912,7 +918,7 @@ impl Engine for Keyed {
                     .unwrap_or_else(PoisonError::into_inner);
                 if used != Tokens::default() || (result.is_ok() && !out.is_closed()) {
                     spend.record(&billing, used).inspect_err(|e| {
-                        eprintln!("highdive: usage could not be saved: {e}");
+                        highdive_core::note!("highdive: usage could not be saved: {e}");
                     })
                 } else {
                     Ok(())

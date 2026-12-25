@@ -53,10 +53,24 @@ fn primary(locale: &str) -> Option<String> {
 }
 
 /// The language the user's session is in, from the usual locale variables in their order of precedence.
+#[cfg(not(windows))]
 pub fn system_language() -> Option<String> {
     system_language_in(|name| std::env::var(name).ok())
 }
 
+/// The language of the user's Windows locale.
+#[cfg(windows)]
+pub fn system_language() -> Option<String> {
+    use ::windows::Win32::Globalization::GetUserDefaultLocaleName;
+    // LOCALE_NAME_MAX_LENGTH
+    let mut name = [0u16; 85];
+    // SAFETY: the call writes no more than the slice it is given.
+    let length = unsafe { GetUserDefaultLocaleName(&mut name) };
+    let name = name.get(..usize::try_from(length).ok()?.checked_sub(1)?)?;
+    primary(&String::from_utf16_lossy(name))
+}
+
+#[cfg(any(not(windows), test))]
 fn system_language_in(var: impl Fn(&str) -> Option<String>) -> Option<String> {
     // LANGUAGE only counts when the locale is not C or POSIX, as in gettext.
     let locale = ["LC_ALL", "LC_MESSAGES", "LANG"]
@@ -165,6 +179,13 @@ mod tests {
         ] {
             assert_eq!(system_language_in(env(vars)).as_deref(), want, "{vars:?}");
         }
+    }
+
+    /// The runners' Windows is set to American English.
+    #[cfg(windows)]
+    #[test]
+    fn the_language_is_the_users_windows_locale() {
+        assert_eq!(system_language().as_deref(), Some("en"));
     }
 
     #[test]

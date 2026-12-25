@@ -61,6 +61,10 @@ isolated cargo test --locked -p highdive-agent --test ui -- --ignored
 
 [APP-SUITE.md](APP-SUITE.md) describes the multi-app suite and its paid real-model runs.
 
+## The bar on Windows
+
+[windows.yml](../.github/workflows/windows.yml) builds the bar with Qt and runs [screen.ps1](../crates/ui/tests/windows/screen.ps1), which clicks, types, changes accessibility settings and uploads screenshots as the `windows-bar` artifact. It takes over the screen, so run it only on a throwaway machine. The `test-driver` feature lets [Drive.qml](../crates/ui/tests/windows/Drive.qml) stand in for the daemon; never ship a build with it. The last part of the test runs the real daemon and bar, with [stand_in_daemon.rs](../crates/core/examples/stand_in_daemon.rs) in place of the agent.
+
 ## Other ignored tests (not in CI)
 
 | Covers | Command | Needs |
@@ -177,7 +181,7 @@ cargo test --locked -p highdive-bench --lib -- --ignored --nocapture
 - **Sandy Bridge**: a release CLI under QEMU without AVX2 (start, `doctor`, Tesseract on an English image, Moonshine transcription of a file). Not a packaged install, microphone or desktop test.
 A pull request that changes only `docs/`, `openspec/` or top-level Markdown skips the product checks, except when it changes `docs/PRIVACY.md`, which a test reads. Skipped is not passed. macOS is not built.
 
-The [Windows workflow](../.github/workflows/windows.yml) runs Clippy and `cargo test` on Windows Server 2025, with the same documentation-only filter on pull requests. It covers only the code that compiles for Windows: the agent and much of the daemon are Linux-only. Windows is not supported.
+The [Windows workflow](../.github/workflows/windows.yml) runs Clippy and `cargo test` on Windows Server 2025, with the same documentation-only filter on pull requests. It covers only the code that compiles for Windows: the voice and bar side are partial, and some tests are marked ignored. The agent's Windows tests really use the runner's clipboard, Start menu, Recycle Bin and, where it has one, sound device, so run them only on a machine where that is acceptable. Windows is not supported.
 
 The workflow then runs the [desktop tests](../crates/desktop/tests/windows.rs) and the [input and key watch tests](../crates/desktop/tests/windows_input.rs) (`--test windows_input`; `HIGHDIVE_TYPING_RUNS=30` repeats the typing measurement in full) on the runner's own desktop, set to 1920x1080, and keeps a screenshot of each failure. They move the pointer and type, so run them only on a throwaway Windows machine:
 

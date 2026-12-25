@@ -919,6 +919,8 @@ dependencies = [
  "tempfile",
  "tokio",
  "ureq",
+ "windows",
+ "windows-core",
  "x11rb",
  "zbus",
 ]
@@ -944,6 +946,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
+ "windows",
 ]
 
 [[package]]
@@ -989,12 +992,14 @@ dependencies = [
 name = "highdive-ui"
 version = "0.1.0"
 dependencies = [
+ "cc",
  "cxx",
  "cxx-qt",
  "cxx-qt-build",
  "cxx-qt-lib",
  "highdive-core",
  "serde_json",
+ "windows",
  "x11rb",
 ]
 
@@ -1006,6 +1011,7 @@ dependencies = [
  "earshot",
  "flate2",
  "futures-util",
+ "highdive-core",
  "hound",
  "libloading 0.9.1",
  "rustls",
@@ -1015,6 +1021,7 @@ dependencies = [
  "tokio",
  "tokio-tungstenite",
  "ureq",
+ "windows",
 ]
 
 [[package]]

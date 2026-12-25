@@ -7,22 +7,29 @@ use crate::{
         keyed::{Key, Keyed, Provider},
     },
     host::{Host, INSTRUCTIONS, ask, tool_specs},
-    portal::{DesktopHealth, Gnome, PortalDesktop},
     serve::{Link, Session, Sharing, worker_with_startup_sharing},
     spend::Spend,
     supervisor::Supervisor,
-    x11::X11Desktop,
 };
 use highdive_core::engine::{
     EngineError, NO_PROVIDER,
     codex::{Codex, Consent},
 };
-use highdive_core::{Backend, ProviderConsent, RequestSettings};
-use highdive_desktop::{capture::filter::gnome::Shell, keys, x11::X11};
-use std::{io, sync::Arc, time::Duration};
+use highdive_core::{ProviderConsent, RequestSettings};
+use std::{io, sync::Arc};
 use tokio::{
     process::{ChildStdin, ChildStdout},
     sync::oneshot,
+};
+#[cfg(target_os = "linux")]
+use {
+    crate::{
+        portal::{DesktopHealth, Gnome, PortalDesktop},
+        x11::X11Desktop,
+    },
+    highdive_core::Backend,
+    highdive_desktop::{capture::filter::gnome::Shell, keys, x11::X11},
+    std::time::Duration,
 };
 
 /// Codex, the registry and one desktop.
@@ -144,28 +151,85 @@ async fn interrupt_key_agent<E: Engine, D: Desktop>(agent: &mut Agent<E, D>) {
     let _ = agent.bill(true);
 }
 
-enum Live {
-    X11(Box<CodexSession<X11Desktop>>),
-    Portal(Box<CodexSession<PortalDesktop<Gnome>>>, DesktopHealth),
-    KeyX11(Box<KeySession<X11Desktop>>),
-    KeyPortal(Box<KeySession<PortalDesktop<Gnome>>>, DesktopHealth),
+/// One engine on one desktop.
+enum One<D> {
+    Codex(Box<CodexSession<D>>),
+    Key(Box<KeySession<D>>),
 }
 
-impl Session for Live {
+impl<D: Desktop> Session for One<D> {
     async fn ask(&mut self, request: &str) -> io::Result<Outcome> {
         match self {
-            Self::X11(s) => s.ask(request).await,
-            Self::Portal(s, health) => health.during(s.ask(request)).await,
-            Self::KeyX11(s) => s.ask(request).await,
-            Self::KeyPortal(s, health) => health.during(s.ask(request)).await,
+            Self::Codex(s) => s.ask(request).await,
+            Self::Key(s) => s.ask(request).await,
         }
     }
 
     fn warm(&self) {
         match self {
-            Self::X11(_) | Self::Portal(..) => {}
-            Self::KeyX11(s) => s.warm(),
-            Self::KeyPortal(s, _) => s.warm(),
+            Self::Codex(_) => {}
+            Self::Key(s) => s.warm(),
+        }
+    }
+
+    fn supervisor(&self) -> Supervisor {
+        match self {
+            Self::Codex(s) => s.supervisor(),
+            Self::Key(s) => s.supervisor(),
+        }
+    }
+
+    fn steerable(&self) -> bool {
+        match self {
+            Self::Codex(s) => s.steerable(),
+            Self::Key(s) => s.steerable(),
+        }
+    }
+
+    async fn reusable(&self) -> bool {
+        match self {
+            Self::Codex(s) => s.current(),
+            Self::Key(s) => s.reusable().await,
+        }
+    }
+
+    fn sharing(&self) -> Option<Sharing> {
+        match self {
+            Self::Codex(s) => s.sharing(),
+            Self::Key(s) => s.sharing(),
+        }
+    }
+
+    async fn interrupted(&mut self) {
+        match self {
+            Self::Codex(s) => s.interrupted().await,
+            Self::Key(s) => s.interrupted().await,
+        }
+    }
+}
+
+#[cfg(windows)]
+type Live = One<crate::windows::desktop::Screen>;
+
+#[cfg(target_os = "linux")]
+enum Live {
+    X11(One<X11Desktop>),
+    Portal(One<PortalDesktop<Gnome>>, DesktopHealth),
+}
+
+#[cfg(target_os = "linux")]
+impl Session for Live {
+    async fn ask(&mut self, request: &str) -> io::Result<Outcome> {
+        match self {
+            Self::X11(s) => s.ask(request).await,
+            Self::Portal(s, health) => health.during(s.ask(request)).await,
+        }
+    }
+
+    fn warm(&self) {
+        match self {
+            Self::X11(s) => s.warm(),
+            Self::Portal(s, _) => s.warm(),
         }
     }
 
@@ -173,8 +237,6 @@ impl Session for Live {
         match self {
             Self::X11(s) => s.supervisor(),
             Self::Portal(s, _) => s.supervisor(),
-            Self::KeyX11(s) => s.supervisor(),
-            Self::KeyPortal(s, _) => s.supervisor(),
         }
     }
 
@@ -182,17 +244,13 @@ impl Session for Live {
         match self {
             Self::X11(s) => s.steerable(),
             Self::Portal(s, _) => s.steerable(),
-            Self::KeyX11(s) => s.steerable(),
-            Self::KeyPortal(s, _) => s.steerable(),
         }
     }
 
     async fn reusable(&self) -> bool {
         match self {
-            Self::X11(s) => s.current(),
-            Self::Portal(s, _) => s.current(),
-            Self::KeyX11(s) => s.reusable().await,
-            Self::KeyPortal(s, _) => s.reusable().await,
+            Self::X11(s) => s.reusable().await,
+            Self::Portal(s, _) => s.reusable().await,
         }
     }
 
@@ -200,8 +258,6 @@ impl Session for Live {
         match self {
             Self::X11(s) => s.sharing(),
             Self::Portal(s, _) => s.sharing(),
-            Self::KeyX11(s) => s.sharing(),
-            Self::KeyPortal(s, _) => s.sharing(),
         }
     }
 
@@ -209,12 +265,11 @@ impl Session for Live {
         match self {
             Self::X11(s) => s.interrupted().await,
             Self::Portal(s, _) => s.interrupted().await,
-            Self::KeyX11(s) => s.interrupted().await,
-            Self::KeyPortal(s, _) => s.interrupted().await,
         }
     }
 }
 
+#[cfg(target_os = "linux")]
 /// The portal desktop with the double Escape stop; GNOME shows a Wayland client no physical keys,
 /// so the Shell extension reports Escape.
 async fn portal(link: &Link, shell: Shell) -> Result<PortalDesktop<Gnome>, String> {
@@ -229,17 +284,19 @@ async fn portal(link: &Link, shell: Shell) -> Result<PortalDesktop<Gnome>, Strin
     .await
     .unwrap_or_else(|_| Err(io::ErrorKind::TimedOut.into()));
     if let Err(error) = watching {
-        eprintln!("highdive: double Escape stop is unavailable: {error}");
+        highdive_core::note!("highdive: double Escape stop is unavailable: {error}");
     }
     desktop.check_available().map_err(|e| e.to_string())?;
     Ok(desktop)
 }
 
+#[cfg(target_os = "linux")]
 fn x11(link: &Link) -> Result<X11Desktop, String> {
     let x11 = X11::connect().map_err(|e| e.to_string())?;
     Ok(X11Desktop::new(x11).with_overlay(link.clone()))
 }
 
+#[cfg(target_os = "linux")]
 /// The backend for this session, from the session detector (not from `WAYLAND_DISPLAY`, which
 /// XWayland and stale variables set on X11 too); a session nothing can drive is refused here, naming
 /// what is missing, before any engine starts.
@@ -306,6 +363,7 @@ pub fn keyed_engine(name: &str) -> Result<Keyed, String> {
     Ok(engine)
 }
 
+#[cfg(target_os = "linux")]
 async fn start_keyed(
     link: Link,
     name: &str,
@@ -330,8 +388,8 @@ async fn start_keyed(
         let health = desktop.health();
         engine.desktop_health = Some(health.clone());
         let agent = Agent::new(engine, link.tools(desktop)).with_spend(spend);
-        return Ok(Live::KeyPortal(
-            Box::new(KeySession { agent, identity }),
+        return Ok(Live::Portal(
+            One::Key(Box::new(KeySession { agent, identity })),
             health,
         ));
     }
@@ -339,7 +397,29 @@ async fn start_keyed(
     desktop.limit = engine.limit;
     let tools = link.tools(desktop);
     let agent = Agent::new(engine, tools).with_spend(spend);
-    Ok(Live::KeyX11(Box::new(KeySession { agent, identity })))
+    Ok(Live::X11(One::Key(Box::new(KeySession {
+        agent,
+        identity,
+    }))))
+}
+
+#[cfg(windows)]
+async fn start_keyed(
+    link: Link,
+    name: &str,
+    startup: oneshot::Sender<Sharing>,
+    spend: io::Result<Spend>,
+) -> Result<Live, String> {
+    let (provider, consent) = keyed_config(name)?;
+    let sharing = keyed_sharing(&consent);
+    let _ = startup.send(sharing.clone());
+    let (mut engine, identity) =
+        keyed_setup(provider, consent, Key::read_async(provider).await, sharing)?;
+    engine.link = Some(link.clone());
+    let spend = spend.map_err(|e| e.to_string())?;
+    let desktop = crate::windows::desktop::connect(&link)?;
+    let agent = Agent::new(engine, link.tools(desktop)).with_spend(spend);
+    Ok(One::Key(Box::new(KeySession { agent, identity })))
 }
 
 /// The models of the engine in config.toml, for the settings page to offer.
@@ -382,11 +462,21 @@ async fn start(
     let consent = codex_allowed()?;
     // Plan turns are only counted, never refused: a damaged spend file must not keep Codex from starting.
     let spend = spend
-        .inspect_err(|e| eprintln!("highdive: usage is not counted: {e}"))
+        .inspect_err(|e| highdive_core::note!("highdive: usage is not counted: {e}"))
         .ok();
     let sharing: Sharing =
         Arc::new(|| highdive_core::codex_consent().is_ok_and(|current| current.is_some()));
     let _ = startup.send(sharing.clone());
+    on_desktop(link, consent, sharing, spend).await
+}
+
+#[cfg(target_os = "linux")]
+async fn on_desktop(
+    link: Link,
+    consent: Consent,
+    sharing: Sharing,
+    spend: Option<Spend>,
+) -> Result<Live, String> {
     if backend()? == Backend::GnomeWayland {
         let shell = Shell::connect_ready().await.map_err(|e| e.to_string())?;
         let mut desktop = portal(&link, shell).await?;
@@ -404,11 +494,11 @@ async fn start(
         host.sharing = Some(sharing);
         host.spend = spend;
         return Ok(Live::Portal(
-            Box::new(CodexSession {
+            One::Codex(Box::new(CodexSession {
                 codex,
                 consent,
                 host,
-            }),
+            })),
             health,
         ));
     }
@@ -418,18 +508,41 @@ async fn start(
     let mut host = Host::new(link.tools(x11(&link)?));
     host.sharing = Some(sharing);
     host.spend = spend;
-    Ok(Live::X11(Box::new(CodexSession {
+    Ok(Live::X11(One::Codex(Box::new(CodexSession {
+        codex,
+        consent,
+        host,
+    }))))
+}
+
+#[cfg(windows)]
+async fn on_desktop(
+    link: Link,
+    consent: Consent,
+    sharing: Sharing,
+    spend: Option<Spend>,
+) -> Result<Live, String> {
+    let desktop = crate::windows::desktop::connect(&link)?;
+    let codex = Codex::spawn(&consent, &tool_specs(), INSTRUCTIONS)
+        .await
+        .map_err(|e| e.to_string())?;
+    let mut host = Host::new(link.tools(desktop));
+    host.sharing = Some(sharing);
+    host.spend = spend;
+    Ok(One::Codex(Box::new(CodexSession {
         codex,
         consent,
         host,
     })))
 }
 
+#[cfg(target_os = "linux")]
 /// The Escape window in effect now. An unreadable config keeps the stop on.
 fn double_escape() -> Option<Duration> {
     highdive_core::double_escape().unwrap_or(Some(Duration::from_millis(600)))
 }
 
+#[cfg(target_os = "linux")]
 /// Double Escape stops the agent on X11, where the session shows physical keys (Wayland: see `start`).
 /// Says so when it cannot.
 fn watch_escape(supervisor: Supervisor) {
@@ -437,7 +550,7 @@ fn watch_escape(supervisor: Supervisor) {
         return;
     }
     if let Err(e) = keys::watch(double_escape, false, move || supervisor.stop()) {
-        eprintln!("highdive: double Escape stop is unavailable: {e}");
+        highdive_core::note!("highdive: double Escape stop is unavailable: {e}");
     }
 }
 
@@ -457,7 +570,8 @@ pub fn live() -> impl FnOnce(highdive_core::task::Jobs) + Send {
     let work = worker_with_startup_sharing(move |link, startup| {
         start(link, startup, shared_spend_for_session(&mut shared_spend))
     });
-    move |jobs| {
+    move |jobs: highdive_core::task::Jobs| {
+        #[cfg(target_os = "linux")]
         watch_escape(jobs.supervisor());
         work(jobs)
     }

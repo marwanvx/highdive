@@ -1,3 +1,15 @@
+// The daemon runs this code, and must survive an error output that nothing reads any more.
+#![cfg_attr(not(test), deny(clippy::print_stderr))]
+/// A line for whoever reads our error output. The daemon outlives its terminal, journal or starter,
+/// so a line that cannot be written is dropped where `eprintln!` would panic.
+#[macro_export]
+macro_rules! note {
+    ($($arg:tt)*) => {{
+        let line = format!($($arg)*);
+        let _ = std::io::Write::write_all(&mut std::io::stderr(), format!("{line}\n").as_bytes());
+    }};
+}
+
 #[cfg(any(target_os = "linux", windows))]
 mod config;
 // The control channel: a Unix socket or a named pipe.
@@ -17,7 +29,7 @@ pub mod capture_stats;
 mod desktop_session;
 #[cfg(target_os = "linux")]
 pub use desktop_session::{Backend, BackendUnavailable, DesktopSession};
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 mod doctor;
 #[cfg(any(target_os = "linux", windows))]
 pub use config::{
@@ -26,7 +38,7 @@ pub use config::{
     double_escape, engine_name, is_loopback, phrases, provider_consent, reply_place,
     request_settings, settings_json, subtitle_style, tiers, voice_settings,
 };
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 pub use doctor::doctor;
 #[cfg(any(target_os = "linux", windows))]
 pub mod engine;
@@ -37,9 +49,9 @@ pub mod timeline;
 mod windows;
 #[cfg(any(target_os = "linux", windows))]
 pub use control::{
-    Feedback, InputContext, Page, Said, VoiceEvent, answer, answer_at, ask, ask_at, composing,
-    halt_at, input_context, is_client, open, pause, publish, say_at, say_from, stop, subscribe,
-    timing,
+    Channel, Feedback, InputContext, Page, Said, VoiceEvent, answer, answer_at, ask, ask_at,
+    composing, connect, halt_at, input_context, is_client, open, pause, publish, say_at, say_from,
+    stop, subscribe, timing,
 };
 #[cfg(windows)]
 pub use windows::job::end_with_highdive;

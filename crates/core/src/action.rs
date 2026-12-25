@@ -198,6 +198,9 @@ pub enum Effect {
     Control(Control),
     Display(Display),
     Files(Files),
+    /// Look at a path on another computer. Windows signs the user in to that server by looking, so
+    /// this goes out like data does and is asked before anything looks.
+    Network(String),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -227,6 +230,7 @@ impl Action {
             Effect::Files(f) if f.writes && f.protected => Risk::Forbidden,
             Effect::Files(f) if f.destroys > 0 || f.hidden || f.program => Risk::Irreversible,
             Effect::Files(_) => Risk::Reversible,
+            Effect::Network(_) => Risk::Irreversible,
             Effect::Control(_) | Effect::Display(_) => Risk::Reversible,
         }
     }
@@ -346,6 +350,7 @@ impl Executor {
             (Effect::Control(a), Effect::Control(b)) => a == b,
             (Effect::Display(a), Effect::Display(b)) => a == b,
             (Effect::Files(a), Effect::Files(b)) => a == b,
+            (Effect::Network(a), Effect::Network(b)) => a == b,
             _ => false,
         }
     }

@@ -1,6 +1,6 @@
-//! The Moonshine library (`libmoonshine.so` and its ONNX Runtime) comes from the vendor's Linux
-//! wheel for this CPU. A wheel is a zip file: setup verifies its pinned SHA-256 and unpacks the two
-//! directories Moonshine loads from, under `$XDG_DATA_HOME/highdive/moonshine`.
+//! The Moonshine library and its ONNX Runtime come from the vendor's wheel for this system and
+//! CPU. A wheel is a zip file: setup verifies its pinned SHA-256 and unpacks what Moonshine loads,
+//! under `$XDG_DATA_HOME/highdive/moonshine` (on Windows, the user's local AppData).
 use crate::{Result, models};
 use std::{
     env,
@@ -9,12 +9,21 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// The wheel's platform tag for a CPU architecture (`std::env::consts::ARCH`). The aarch64 build for
-/// glibc 2.31 also runs on newer systems; x86-64 is published for glibc 2.34 and later only.
-fn platform(arch: &str) -> Option<&'static str> {
-    match arch {
-        "x86_64" => Some("manylinux_2_34_x86_64"),
-        "aarch64" => Some("manylinux_2_31_aarch64"),
+/// Where the library is inside the wheel, and so under the install folder.
+const LIBRARY: &str = if cfg!(windows) {
+    "moonshine_voice/moonshine.dll"
+} else {
+    "moonshine_voice/libmoonshine.so"
+};
+
+/// The wheel's platform tag for a system and CPU architecture (`std::env::consts`). The Linux
+/// aarch64 build for glibc 2.31 also runs on newer systems; x86-64 is published for glibc 2.34 and
+/// later only. Windows has an x86-64 build only.
+fn platform(os: &str, arch: &str) -> Option<&'static str> {
+    match (os, arch) {
+        ("linux", "x86_64") => Some("manylinux_2_34_x86_64"),
+        ("linux", "aarch64") => Some("manylinux_2_31_aarch64"),
+        ("windows", "x86_64") => Some("win_amd64"),
         _ => None,
     }
 }
@@ -25,15 +34,18 @@ fn root() -> Result<PathBuf> {
 
 /// `HIGHDIVE_MOONSHINE_LIB` (an absolute path to a trusted library), else the one setup installed.
 pub(crate) fn path() -> Result<PathBuf> {
-    match env::var_os("HIGHDIVE_MOONSHINE_LIB") {
-        Some(lib) => Ok(PathBuf::from(lib)),
-        None => Ok(root()?.join("moonshine_voice/libmoonshine.so")),
-    }
+    let lib = match env::var_os("HIGHDIVE_MOONSHINE_LIB") {
+        Some(lib) => PathBuf::from(lib),
+        None => root()?.join(LIBRARY),
+    };
+    // Rebuilt with the system's separator: given a `/`, Windows does not search the library's own
+    // folder, and loads the much older onnxruntime.dll in System32, which crashes.
+    Ok(lib.components().collect())
 }
 
 /// Fetch and unpack the wheel for this machine. Returns the library path.
 pub fn download(progress: &mut models::Progress) -> Result<PathBuf> {
-    download_for(env::consts::ARCH, progress)
+    download_for(env::consts::OS, env::consts::ARCH, progress)
 }
 
 pub fn installed() -> bool {
@@ -45,14 +57,14 @@ pub fn installed() -> bool {
 
 /// The bytes of the download for this CPU; 0 when there is none.
 pub fn size() -> u64 {
-    platform(env::consts::ARCH)
+    platform(env::consts::OS, env::consts::ARCH)
         .and_then(|tag| models::wheel(tag).ok())
         .map_or(0, |w| w.size)
 }
 
-fn download_for(arch: &str, progress: &mut models::Progress) -> Result<PathBuf> {
-    let tag = platform(arch).ok_or_else(|| {
-        format!("Moonshine publishes Linux libraries for x86_64 and aarch64 only, not {arch}")
+fn download_for(os: &str, arch: &str, progress: &mut models::Progress) -> Result<PathBuf> {
+    let tag = platform(os, arch).ok_or_else(|| {
+        format!("Moonshine publishes libraries for Linux x86_64 and aarch64 and Windows x86_64 only, not {os} {arch}")
     })?;
     let wheel = models::wheel(tag)?;
     let dir = root()?;
@@ -71,14 +83,26 @@ fn download_for(arch: &str, progress: &mut models::Progress) -> Result<PathBuf> 
     install(&file, &dir)?;
     // The wheel is only the way in; the library is what runs.
     let _ = fs::remove_file(&file);
-    Ok(dir.join("moonshine_voice/libmoonshine.so"))
+    Ok(dir.join(LIBRARY))
 }
 
 fn wanted(name: &str) -> bool {
-    (name == "moonshine_voice/libmoonshine.so" || name.starts_with("moonshine_voice.libs/"))
+    // The Windows wheel keeps both libraries beside each other. Each system's wheel has only its
+    // own names.
+    (matches!(
+        name,
+        "moonshine_voice/libmoonshine.so"
+            | "moonshine_voice/moonshine.dll"
+            | "moonshine_voice/onnxruntime.dll"
+    ) || name.starts_with("moonshine_voice.libs/"))
         && !name.ends_with('/')
         && !name.contains("..")
         && !name.contains('\\')
+}
+
+/// A wanted member keeps its path.
+fn member(name: &str) -> Option<&str> {
+    wanted(name).then_some(name)
 }
 
 fn le16(b: &[u8], at: usize) -> usize {
@@ -91,7 +115,7 @@ fn le32(b: &[u8], at: usize) -> u64 {
 
 /// Older versions unpacked in place and removed the wheel last: one still there means unfinished.
 fn complete(root: &Path) -> bool {
-    root.join("moonshine_voice/libmoonshine.so").is_file()
+    root.join(LIBRARY).is_file()
         && !fs::read_dir(root).is_ok_and(|entries| {
             entries
                 .flatten()
@@ -103,8 +127,8 @@ fn complete(root: &Path) -> bool {
 fn install(wheel: &Path, root: &Path) -> Result<()> {
     let part = root.with_extension("part");
     let _ = fs::remove_dir_all(&part);
-    unpack(wheel, &part)?;
-    if !part.join("moonshine_voice/libmoonshine.so").is_file() {
+    unpack(wheel, &part, member)?;
+    if !part.join(LIBRARY).is_file() {
         return Err("the wheel has no Moonshine library".into());
     }
     let _ = fs::remove_dir_all(root);
@@ -112,8 +136,13 @@ fn install(wheel: &Path, root: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Extract the wanted members of a zip file (stored or deflated, no zip64) under `dest`.
-fn unpack(zip: &Path, dest: &Path) -> Result<usize> {
+/// Extract members of a zip file (stored or deflated, no zip64) under `dest`. `keep` gives the
+/// relative path a member goes to, or None to leave it.
+pub(crate) fn unpack(
+    zip: &Path,
+    dest: &Path,
+    keep: impl Fn(&str) -> Option<&str>,
+) -> Result<usize> {
     let mut f = File::open(zip)?;
     let total = f.metadata()?.len();
     let tail = total.min(66_000);
@@ -123,7 +152,7 @@ fn unpack(zip: &Path, dest: &Path) -> Result<usize> {
     let at = end
         .windows(4)
         .rposition(|w| w == b"PK\x05\x06")
-        .ok_or("the wheel is not a zip file")?;
+        .ok_or("the archive is not a zip file")?;
     let (count, size, offset) = (
         le16(&end, at + 10),
         le32(&end, at + 12),
@@ -153,9 +182,9 @@ fn unpack(zip: &Path, dest: &Path) -> Result<usize> {
         let local = le32(&dir, pos + 42);
         let name = String::from_utf8_lossy(&dir[pos + 46..pos + 46 + name_len]).into_owned();
         pos += 46 + name_len + extra + comment;
-        if !wanted(&name) {
+        let Some(to) = keep(&name) else {
             continue;
-        }
+        };
         let mut head = [0; 30];
         f.seek(SeekFrom::Start(local))?;
         f.read_exact(&mut head)?;
@@ -179,7 +208,7 @@ fn unpack(zip: &Path, dest: &Path) -> Result<usize> {
         if bytes.len() as u64 != unpacked {
             return Err(format!("{name}: size differs from the zip directory").into());
         }
-        let target = dest.join(&name);
+        let target = dest.join(to);
         fs::create_dir_all(target.parent().ok_or("member without a directory")?)?;
         let mut part = target.clone().into_os_string();
         part.push(".part");
@@ -188,7 +217,7 @@ fn unpack(zip: &Path, dest: &Path) -> Result<usize> {
         written += 1;
     }
     if written == 0 {
-        return Err("the wheel has no Moonshine library".into());
+        return Err("the archive has nothing that is needed".into());
     }
     Ok(written)
 }
@@ -263,7 +292,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("w.whl");
         fs::write(&file, wheel).unwrap();
-        assert_eq!(unpack(&file, dir.path()).unwrap(), 2);
+        assert_eq!(unpack(&file, dir.path(), member).unwrap(), 2);
         assert_eq!(
             fs::read(dir.path().join("moonshine_voice/libmoonshine.so")).unwrap(),
             big
@@ -275,21 +304,21 @@ mod tests {
         assert!(!dir.path().join("moonshine_voice/__init__.py").exists());
         assert!(!dir.path().join("moonshine_voice.libs/../escape").exists());
         fs::write(&file, b"not a zip at all").unwrap();
-        assert!(unpack(&file, dir.path()).is_err());
+        assert!(unpack(&file, dir.path(), member).is_err());
     }
 
     #[test]
     fn a_failed_update_leaves_the_install_and_a_half_unpacked_one_does_not_count() {
         let dir = tempfile::tempdir().unwrap();
         let (root, file) = (dir.path().join("moonshine"), dir.path().join("w.whl"));
-        let lib = root.join("moonshine_voice/libmoonshine.so");
-        let good = |data: &[u8]| zip(&[("moonshine_voice/libmoonshine.so", data, false)]);
+        let lib = root.join(LIBRARY);
+        let good = |data: &[u8]| zip(&[(LIBRARY, data, false)]);
         fs::write(&file, good(b"old")).unwrap();
         install(&file, &root).unwrap();
         assert!(complete(&root));
         // The second member cannot be unpacked: nothing of the new wheel is taken.
         let mut broken = zip(&[
-            ("moonshine_voice/libmoonshine.so", b"new", false),
+            (LIBRARY, b"new", false),
             (
                 "moonshine_voice.libs/libonnxruntime.so.1",
                 b"runtime",
@@ -313,8 +342,12 @@ mod tests {
 
     #[test]
     fn every_supported_cpu_has_a_pinned_wheel_and_others_get_a_clear_refusal() {
-        for arch in ["x86_64", "aarch64"] {
-            let tag = platform(arch).unwrap();
+        for (os, arch) in [
+            ("linux", "x86_64"),
+            ("linux", "aarch64"),
+            ("windows", "x86_64"),
+        ] {
+            let tag = platform(os, arch).unwrap();
             let w = models::wheel(tag).unwrap();
             assert!(
                 w.url.starts_with("https://files.pythonhosted.org/")
@@ -322,7 +355,7 @@ mod tests {
             );
             assert!(w.size > 1_000_000 && w.sha256.len() == 64);
         }
-        let err = download_for("riscv64", &mut |_, _, _| {})
+        let err = download_for("linux", "riscv64", &mut |_, _, _| {})
             .unwrap_err()
             .to_string();
         assert!(err.contains("riscv64") && err.contains("aarch64"), "{err}");

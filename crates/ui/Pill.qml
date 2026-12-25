@@ -280,47 +280,54 @@ Item {
                     : pill.voice && pill.voiceReady ? "listen" : "idle"
             }
 
-            // What you say, word by word.
-            Row {
-                id: spoken
-                readonly property bool rtl: /[\u0590-\u08ff]/.test(pill.transcript)
-                readonly property real rightEdge: inside.span - 24 - (pill.tooled ? pill.tools.length * 34 : 0)
-                // Long speech shows its newest words.
-                readonly property var words: pill.transcript === "" ? [] : pill.transcript.split(/\s+/).slice(-60)
-                LayoutMirroring.enabled: rtl
-                x: rtl ? 56 : Math.min(56, rightEdge - implicitWidth)
+            // What you say, word by word. It is cut where the words would run over what stands beside them.
+            Item {
+                x: 56
+                width: Math.max(0, spoken.rightEdge - x)
                 height: 52
-                spacing: 4.5
-                opacity: pill.phase === "Listening" ? 1 : 0
-                visible: opacity > 0
-                Accessible.role: Accessible.StaticText
-                Accessible.name: pill.transcript || (pill.labels.listening ?? "")
-                Behavior on opacity { enabled: !pill.reduced; NumberAnimation { duration: 160 } }
-                Repeater {
-                    // A fixed number of places, so a new word never redraws the ones before it.
-                    model: 60
-                    delegate: Text {
-                        required property int index
-                        readonly property bool said: index < spoken.words.length
-                        property real rise: said ? 0 : 10
-                        visible: said
-                        anchors.verticalCenter: parent.verticalCenter
-                        anchors.verticalCenterOffset: rise
-                        text: spoken.words[index] ?? ""
-                        textFormat: Text.PlainText
-                        color: "#ffffff"
-                        opacity: said ? 1 : 0
-                        font { pixelSize: 15; weight: Font.Medium; letterSpacing: -0.1 }
-                        Behavior on rise { enabled: !pill.reduced; SpringAnimation { spring: 4; damping: 0.36 } }
-                        Behavior on opacity { enabled: !pill.reduced; NumberAnimation { duration: 220 } }
+                clip: true
+                Bidi { id: bidi }
+                Row {
+                    id: spoken
+                    readonly property bool rtl: bidi.direction(pill.transcript) === "R"
+                    readonly property real rightEdge: inside.span - 24 - (pill.tooled ? pill.tools.length * 34 : 0)
+                    // Long speech shows its newest words.
+                    readonly property var words: pill.transcript === "" ? [] : pill.transcript.split(/\s+/).slice(-60)
+                    LayoutMirroring.enabled: rtl
+                    x: rtl ? 0 : Math.min(0, parent.width - implicitWidth)
+                    height: 52
+                    spacing: 4.5
+                    opacity: pill.phase === "Listening" ? 1 : 0
+                    visible: opacity > 0
+                    Accessible.role: Accessible.StaticText
+                    Accessible.name: pill.transcript || (pill.labels.listening ?? "")
+                    Behavior on opacity { enabled: !pill.reduced; NumberAnimation { duration: 160 } }
+                    Repeater {
+                        // A fixed number of places, so a new word never redraws the ones before it.
+                        model: 60
+                        delegate: Text {
+                            required property int index
+                            readonly property bool said: index < spoken.words.length
+                            property real rise: said ? 0 : 10
+                            visible: said
+                            anchors.verticalCenter: parent.verticalCenter
+                            anchors.verticalCenterOffset: rise
+                            text: spoken.words[index] ?? ""
+                            textFormat: Text.PlainText
+                            color: "#ffffff"
+                            opacity: said ? 1 : 0
+                            font { pixelSize: 15; weight: Font.Medium; letterSpacing: -0.1 }
+                            Behavior on rise { enabled: !pill.reduced; SpringAnimation { spring: 4; damping: 0.36 } }
+                            Behavior on opacity { enabled: !pill.reduced; NumberAnimation { duration: 220 } }
+                        }
                     }
-                }
-                Text {
-                    visible: spoken.words.length === 0
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: pill.labels.listening ?? ""
-                    color: "#aab2c0"
-                    font { pixelSize: 15; weight: Font.Medium }
+                    Text {
+                        visible: spoken.words.length === 0
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: pill.labels.listening ?? ""
+                        color: "#aab2c0"
+                        font { pixelSize: 15; weight: Font.Medium }
+                    }
                 }
             }
 

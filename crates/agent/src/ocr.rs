@@ -84,7 +84,10 @@ pub(crate) async fn read(field: Image) -> Option<String> {
 }
 
 async fn recognize(field: Image, plan: Ocr) -> Option<String> {
-    let mut command = Command::new("tesseract");
+    let mut command = Command::new(highdive_voice::models::tesseract());
+    // No console window flashes up.
+    #[cfg(windows)]
+    command.creation_flags(0x0800_0000);
     command.args(["stdin", "stdout"]);
     if let Some(dir) = &plan.dir {
         command.arg("--tessdata-dir").arg(dir);
@@ -98,6 +101,8 @@ async fn recognize(field: Image, plan: Ocr) -> Option<String> {
         .kill_on_drop(true)
         .spawn()
         .ok()?;
+    #[cfg(windows)]
+    highdive_core::end_with_highdive(child.raw_handle()?).ok()?;
     let mut pgm = format!("P5\n{} {}\n255\n", field.width, field.height).into_bytes();
     pgm.extend(field.bgr.as_chunks::<3>().0.iter().map(|p| {
         ((29 * u32::from(p[0]) + 150 * u32::from(p[1]) + 77 * u32::from(p[2])) >> 8) as u8

@@ -5,7 +5,8 @@ const { join } = require("node:path")
 const assert = require("node:assert/strict")
 const { test } = require("node:test")
 
-const source = name => readFileSync(join(__dirname, "..", name + ".qml"), "utf8")
+// A Windows checkout has CRLF line ends.
+const source = name => readFileSync(join(__dirname, "..", name + ".qml"), "utf8").replaceAll("\r\n", "\n")
 const settings = source("SettingsPage")
 const tr = text => ({ toString: () => text, arg: value => text.replace("%1", value) })
 
@@ -171,8 +172,8 @@ test("the language page says why English is used instead and what a language lac
     const voice = source("VoiceSettings")
     const qs = text => Object.assign(new String(text), { arg: value => qs(text.replace(/%\d/, value)) })
     const languages = [{ code: "ko", name: "Korean" }, { code: "en", name: "English" }]
-    const notes = (info, language, languageRow) => {
-        const context = { cfg: { voice_language: language, voice_model: "tiny" }, qsTr: qs, languageInfo: { languages, ...info },
+    const notes = (info, language, languageRow, os = "linux") => {
+        const context = { Qt: { platform: { os } }, cfg: { voice_language: language, voice_model: "tiny" }, qsTr: qs, languageInfo: { languages, ...info },
             languageRow, moonshine: true }
         context.languageName = code => languages.find(l => l.code === code)?.name ?? code
         return evaluate(voice, "function languageNotes()", context).map(String)
@@ -188,6 +189,32 @@ test("the language page says why English is used instead and what a language lac
     assert.match(text, /Moonshine does not know Korean\. Use Whisper/)
     assert.match(text, /There is no voice for Korean yet/)
     assert.match(text, /say stop, cancel, yes and no in English/)
+    // Windows has voices of its own, whatever Highdive publishes.
+    assert.doesNotMatch(notes({ language: "ko" }, "ko", korean, "windows").join("\n"), /no voice/)
+})
+
+test("a reply's lines run by their first strong character, and words of the other direction stay together", () => {
+    const code = source("Bidi")
+    const run = (declaration, context) => (...values) => {
+        const name = declaration.match(/\((\w+)\)/)[1]
+        return evaluate(code, declaration, { ...context, [name]: values[0] })
+    }
+    const direction = run("function direction(text)", {})
+    const paragraphs = run("function paragraphs(all)", { direction })
+    const lines = text => paragraphs(text).map(l => [l.rtl, l.words.join("|").replace(/\u200e/g, ">").replace(/\u200f/g, "<")])
+
+    assert.equal(direction("12 📝 €. "), "")
+    // English with one Arabic word stays left to right.
+    assert.deepEqual(lines("€. The مرحبا total"), [[false, "€.|The|>مرحبا|total"]])
+    // Arabic with English in it runs right to left; the English words keep their order, digits after them too.
+    assert.deepEqual(lines("تم حفظ Annual Report 2026 الآن."), [[true, "تم|حفظ|<Annual Report 2026|الآن."]])
+    // Digits or emoji first say nothing about the direction.
+    assert.deepEqual(lines("📝 12 ملفات")[0][0], true)
+    assert.deepEqual(lines("12 apps, שלום")[0][0], false)
+    // Digits between two words of the other direction go with them.
+    assert.deepEqual(lines("Say مرحبا 5 أيام now"), [[false, "Say|>مرحبا 5 أيام|now"]])
+    // Each line by itself, and every word counted once, a line break as one.
+    assert.deepEqual(paragraphs("one two\n\nשלום").map(p => [p.rtl, p.from]), [[false, 0], [false, 3], [true, 4]])
 })
 
 test("a secret field is accepted by Enter only, never by losing focus", () => {
