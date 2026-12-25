@@ -70,6 +70,12 @@ pub const PRICES: &[ModelPrice] = &[
     p("anthropic", "claude-sonnet-4-6", 3_000, 300, 15_000),
     // Prompts over 100K tokens: $0.50, $0.05, $2.50 (up to 100K it is $0.10, $0.01, $0.50).
     p("anthropic", "claude-haiku-5-5", 500, 50, 2_500),
+    // Gemini 4, read on 2026-12-25. From 2027-01-12 a cache write costs 1.25x the input rate, which
+    // is what input is metered at here: $4, $3, $1.50 and $1.50 in, then cached and out.
+    p("google", "gemini-4-carbon", 5_000, 200, 20_000),
+    p("google", "gemini-4-neon", 3_750, 150, 15_000),
+    p("google", "gemini-helium", 1_875, 75, 7_500),
+    p("google", "gemini-4-hydrogen", 1_875, 75, 7_500),
     // From 2027-01-01: $1.50, $0.15, $7.50 (until 2026-12-31 it is $0.75, $0.075, $3.75).
     p("google", "gemini-3.8-flash", 1_500, 150, 7_500),
     // $0.30, $0.03, $2.50.
