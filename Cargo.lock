@@ -979,6 +979,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
+ "windows",
  "x11rb",
  "xkbcommon-dl",
  "zbus",
