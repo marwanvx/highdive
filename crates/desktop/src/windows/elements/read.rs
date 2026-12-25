@@ -20,6 +20,9 @@ const WHOLE: usize = 16384;
 /// STATE_SYSTEM_DEFAULT of the older accessibility interface, which UI Automation passes on.
 const DEFAULT: i32 = 0x100;
 const CUT: usize = 40;
+/// The class of the hidden field xterm.js takes its keys through: the terminal of VS Code and other editors,
+/// which UI Automation otherwise reports as any text field.
+const XTERM: &str = "xterm-helper-textarea";
 
 /// The language tag of a locale the element reports, else the user's own, which Windows does not put in the
 /// environment the policy reads it from.
@@ -131,7 +134,7 @@ pub(super) fn target(
     let element = &up[i];
     // As the policy knows it from Linux.
     let role = match role {
-        "textbox" if console => "terminal",
+        "textbox" if console || class(element) == XTERM => "terminal",
         other => other,
     };
     let state = |p| {
@@ -255,7 +258,12 @@ pub(super) fn focused(
     };
     // Proof needs the window, the whole text and a field whose value is its text.
     let target = window
-        .filter(|&w| complete && control_type(&element) != kind::COMBO_BOX && !terminal(s, w))
+        .filter(|&w| {
+            complete
+                && control_type(&element) != kind::COMBO_BOX
+                && class(&element) != XTERM
+                && !terminal(s, w)
+        })
         .zip(runtime_id(&element))
         .map(|(window, object)| {
             FieldTarget::new(
