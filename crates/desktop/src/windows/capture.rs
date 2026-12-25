@@ -35,14 +35,16 @@ impl Win32 {
             .checked_mul(height as usize)
             .and_then(|n| n.checked_mul(4))
             .ok_or(io::ErrorKind::InvalidInput)?;
-        let mut info = BITMAPINFO::default();
-        info.bmiHeader = BITMAPINFOHEADER {
-            biSize: size_of::<BITMAPINFOHEADER>() as u32,
-            biWidth: width,
-            // Negative: the top row first.
-            biHeight: -height,
-            biPlanes: 1,
-            biBitCount: 32,
+        let info = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: width,
+                // Negative: the top row first.
+                biHeight: -height,
+                biPlanes: 1,
+                biBitCount: 32,
+                ..Default::default()
+            },
             ..Default::default()
         };
         let mut bits = std::ptr::null_mut();

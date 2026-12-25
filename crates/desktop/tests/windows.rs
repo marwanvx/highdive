@@ -20,7 +20,8 @@ use windows::Win32::{
     Foundation::{HWND, POINT},
     UI::{
         HiDpi::{DPI_AWARENESS_CONTEXT_UNAWARE, SetProcessDpiAwarenessContext},
-        WindowsAndMessaging::{GetCursorPos, IsHungAppWindow, SwapMouseButton},
+        Input::KeyboardAndMouse::SwapMouseButton,
+        WindowsAndMessaging::{GetCursorPos, IsHungAppWindow},
     },
 };
 

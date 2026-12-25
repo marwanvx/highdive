@@ -306,7 +306,7 @@ fn options() -> Options {
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         let mut next = || args.next().expect("an option without its value");
-        let mut number = |text: String| text.parse::<i32>().expect("not a number");
+        let number = |text: String| text.parse::<i32>().expect("not a number");
         match arg.as_str() {
             "--title" => options.title = next(),
             "--at" => options.at = (number(next()), number(next())),
