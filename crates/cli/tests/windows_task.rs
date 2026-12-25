@@ -900,6 +900,32 @@ fn many_tasks(rig: &Rig) {
 
 type Case = (&'static str, fn(&Rig));
 
+/// Last, as it takes the daemon with it: even killed in a drag it leaves no button down.
+fn killed_while_dragging(rig: &Rig) {
+    let window = Window::open("hd killed");
+    let canvas = window.rect("canvas");
+    let (_task, turn) = rig.on_window(&window, "hd killed", "draw");
+    let point = |i: i32| rig.in_picture(window.id(), canvas.x + 10 + i * 3, canvas.y + 20);
+    let path: Vec<Value> = (1..99).map(point).collect();
+    let mark = window.mark();
+    turn.answer
+        .send(vec![(
+            "do",
+            json!({"steps": [{"op": "drag", "at": point(0), "to": point(99), "path": path}]}),
+        )])
+        .unwrap();
+    window.wait(mark, "the press", |e| {
+        e["kind"] == "mouse" && e["action"] == "down"
+    });
+    let pid = rig.daemon.0.id().to_string();
+    let killed = Command::new("taskkill").args(["/F", "/PID", &pid]).status();
+    assert!(killed.unwrap().success());
+    window.wait(mark, "the release", |e| {
+        e["kind"] == "mouse" && e["action"] == "up"
+    });
+    assert!(!down(VK_LBUTTON), "the button is still down");
+}
+
 #[test]
 #[ignore = "takes over the screen: only on a throwaway machine"]
 fn whole_tasks() {
@@ -910,7 +936,7 @@ fn whole_tasks() {
         .unwrap();
     let rig = Rig::start(home.path());
     let only = std::env::var("HIGHDIVE_TASK").unwrap_or_default();
-    let tasks: [Case; 10] = [
+    let tasks: [Case; 11] = [
         ("notepad", notepad),
         ("click_and_read_back", click_and_read_back),
         ("send_waits_for_approval", send_waits_for_approval),
@@ -921,6 +947,7 @@ fn whole_tasks() {
         ("suite_editor", suite_editor),
         ("suite_files", suite_files),
         ("many_tasks", many_tasks),
+        ("killed_while_dragging", killed_while_dragging),
     ];
     let mut failed = Vec::new();
     for (name, task) in tasks.into_iter().filter(|(name, _)| name.contains(&only)) {
