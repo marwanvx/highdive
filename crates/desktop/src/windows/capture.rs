@@ -275,13 +275,15 @@ impl Screen {
         let chosen = graphics::Graphics::new().and_then(|graphics| {
             let software = graphics.software;
             self.graphics = Some(graphics);
+            // Asked even where GDI is chosen: without it, a picture taken to compare the two draws the border.
+            let borderless = graphics::borderless();
             if software {
                 // Measured: there GDI takes a third of the time and shows the same pixels.
                 return Err(io::Error::other(
                     "there is no graphics card, and Windows' older way is faster without one",
                 ));
             }
-            graphics::borderless()
+            borderless
         });
         if let Err(error) = chosen {
             self.trouble = Some(error.to_string());
