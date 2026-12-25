@@ -18,7 +18,7 @@ Status: **done**, **in progress**, **blocked** (with the reason), **pending**, *
 | 8 | [Memory](#memory) | in progress |
 | 9 | [Integration: review, tests, regressions](#production-readiness) | pending |
 | 10 | [Public-release checks, then make the repository public](#public-release) | pending |
-| 11 | [First release](#first-release) | pending |
+| 11 | [First release](#first-release) | on hold: the last step, started only when the maintainer asks |
 | | macOS | on hold: no work until it is explicitly requested |
 
 ## How the work is done
@@ -93,7 +93,7 @@ Applies to every change:
 
 ## First release
 
-Found while planning; not yet started.
+Always the last step. Everything else, including features still to be requested, goes in first, so that one release covers it all. Nothing is tagged or published before the maintainer asks.
 
 - [ ] Decide the final name and logo.
 - [ ] First-start guide: choose a provider, see what it receives, grant permissions, choose voice or typing, try one safe task. Every step can be skipped.
