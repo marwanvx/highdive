@@ -1,0 +1,1194 @@
+#![cfg(windows)]
+//! Input, held keys and the key watch on the real desktop of a throwaway Windows machine; see
+//! `docs/DEVELOPMENT.md`. "The user" here is input without Highdive's mark, as from any other program.
+
+mod support;
+
+use highdive_core::action::{Action, Blocked, Context, Effect, Executor, Target, Text};
+use highdive_desktop::{
+    Injector, KeyWatch, Notice, Win32,
+    adapters::{Button, HeldButton, Input, InputEvent},
+};
+use serde_json::Value;
+use std::{
+    io::{self, BufRead, BufReader},
+    os::windows::process::CommandExt,
+    path::PathBuf,
+    process::{Command, Stdio},
+    sync::mpsc::{Receiver, channel},
+    time::{Duration, Instant},
+};
+use support::{TestWindow, desktop, testwin, wait_until};
+use windows::{
+    Win32::{
+        Foundation::{HWND, LPARAM, WPARAM},
+        UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
+    },
+    core::{BOOL, HSTRING},
+};
+
+const DOUBLE: Duration = Duration::from_millis(600);
+
+fn rig() -> (Injector, KeyWatch, Receiver<Notice>, Win32) {
+    let desktop = desktop();
+    let (notices, noticed) = channel();
+    let watch = KeyWatch::start(
+        || Some(DOUBLE),
+        move |notice| {
+            let _ = notices.send(notice);
+        },
+    )
+    .unwrap();
+    (
+        Injector::new(desktop, watch.clone()),
+        watch,
+        noticed,
+        desktop,
+    )
+}
+
+async fn act(injector: &mut Injector, event: InputEvent) -> io::Result<Option<HeldButton>> {
+    let target = match event {
+        InputEvent::Chord(_) | InputEvent::Hold(_) | InputEvent::Text(_) => Target::Focused,
+        _ => Target::Pointer,
+    };
+    let action = Action {
+        target,
+        effect: Effect::Input(event),
+    };
+    let mut executor = Executor::new(action.target.clone(), action.effect.clone());
+    let context = Context::focused(1);
+    let authorized = match executor.execute_in(action.clone(), context.clone(), |a| a) {
+        Ok(authorized) => authorized,
+        Err(Blocked::Confirm(prompt)) => {
+            executor.approve(prompt);
+            executor
+                .execute_in(action, context, |a| a)
+                .unwrap_or_else(|_| panic!("blocked test input"))
+        }
+        Err(_) => panic!("blocked test input"),
+    };
+    injector.dispatch(authorized).await
+}
+
+fn text(text: impl Into<String>) -> InputEvent {
+    InputEvent::Text(Text {
+        text: text.into(),
+        sensitive: false,
+    })
+}
+
+fn chord(codes: &[u32]) -> InputEvent {
+    InputEvent::Chord(codes.to_vec())
+}
+
+async fn move_to(injector: &mut Injector, (x, y): (f64, f64)) {
+    act(injector, InputEvent::Move { x, y }).await.unwrap();
+}
+
+// The user: the same calls as any other program makes, without the mark.
+
+fn user(events: &[INPUT]) {
+    // SAFETY: a slice of initialized events and the size of one.
+    let taken = unsafe { SendInput(events, size_of::<INPUT>() as i32) };
+    assert_eq!(taken as usize, events.len());
+}
+
+fn vk(key: VIRTUAL_KEY, down: bool) -> INPUT {
+    INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: key,
+                dwFlags: if down {
+                    Default::default()
+                } else {
+                    KEYEVENTF_KEYUP
+                },
+                ..Default::default()
+            },
+        },
+    }
+}
+
+fn tap(key: VIRTUAL_KEY) {
+    user(&[vk(key, true), vk(key, false)]);
+}
+
+fn mouse_by(dx: i32, dy: i32) {
+    user(&[INPUT {
+        r#type: INPUT_MOUSE,
+        Anonymous: INPUT_0 {
+            mi: MOUSEINPUT {
+                dx,
+                dy,
+                dwFlags: MOUSEEVENTF_MOVE,
+                ..Default::default()
+            },
+        },
+    }]);
+}
+
+fn down(key: VIRTUAL_KEY) -> bool {
+    // SAFETY: takes no pointer.
+    unsafe { GetAsyncKeyState(key.0.into()) < 0 }
+}
+
+fn handle(window: u64) -> HWND {
+    HWND(window as usize as *mut _)
+}
+
+fn key_down(vk: u64) -> impl Fn(&Value) -> bool {
+    move |e| e["kind"] == "key" && e["vk"] == vk && e["down"] == true
+}
+
+fn mouse(control: &'static str, action: &'static str) -> impl Fn(&Value) -> bool {
+    move |e| e["kind"] == "mouse" && e["control"] == control && e["action"] == action
+}
+
+/// The child window that holds a window's text: an edit control of any kind.
+fn edit_of(window: u64) -> Option<HWND> {
+    unsafe extern "system" fn find(child: HWND, found: LPARAM) -> BOOL {
+        let mut name = [0u16; 64];
+        // SAFETY: writes at most the buffer; `found` is the local below.
+        unsafe {
+            let length = GetClassNameW(child, &mut name) as usize;
+            if String::from_utf16_lossy(&name[..length]).contains("Edit") {
+                *(found.0 as *mut Option<HWND>) = Some(child);
+                return false.into();
+            }
+        }
+        true.into()
+    }
+    let mut found: Option<HWND> = None;
+    // SAFETY: the callback only uses the local while this call runs.
+    let _ = unsafe {
+        EnumChildWindows(
+            Some(handle(window)),
+            Some(find),
+            LPARAM(&raw mut found as isize),
+        )
+    };
+    found
+}
+
+fn message(window: HWND, message: u32, wparam: usize, lparam: isize) -> Option<usize> {
+    let mut result = 0;
+    // SAFETY: the pointers in the parameters outlive the call; Windows carries these messages' text across.
+    let sent = unsafe {
+        SendMessageTimeoutW(
+            window,
+            message,
+            WPARAM(wparam),
+            LPARAM(lparam),
+            SMTO_ABORTIFHUNG,
+            500,
+            Some(&mut result),
+        )
+    };
+    (sent.0 != 0).then_some(result)
+}
+
+fn content(edit: isize) -> Option<String> {
+    let edit = HWND(edit as *mut _);
+    let mut units = vec![0u16; message(edit, WM_GETTEXTLENGTH, 0, 0)? + 1];
+    let length = message(edit, WM_GETTEXT, units.len(), units.as_mut_ptr() as isize)?;
+    Some(String::from_utf16_lossy(&units[..length]))
+}
+
+fn clear(edit: isize) {
+    let empty = HSTRING::new();
+    message(HWND(edit as *mut _), WM_SETTEXT, 0, empty.as_ptr() as isize).unwrap();
+}
+
+#[tokio::test]
+#[ignore = "takes over the screen"]
+async fn input_is_refused_when_the_frame_no_longer_holds() {
+    let (mut injector, watch, _noticed, desktop) = rig();
+    let mut window = TestWindow::open(&["--title", "Highdive target"]);
+    let other = TestWindow::open(&["--title", "Highdive other", "--at", "720", "40"]);
+    desktop.focus(window.id()).await.unwrap();
+    let edit = edit_of(window.id()).unwrap().0 as isize;
+
+    async fn refused(injector: &mut Injector, event: InputEvent, why: &str) {
+        let error = act(injector, event).await.unwrap_err();
+        println!("refused: {error}");
+        assert!(error.to_string().contains(why), "{error}");
+    }
+
+    injector.saw(window.id());
+    act(&mut injector, text("first")).await.unwrap();
+    let note = injector.take_note().unwrap();
+    assert!(note.contains("not confirmed"), "no read back: {note}");
+    injector.read_back(Box::new(move || content(edit)));
+    act(&mut injector, text(" second")).await.unwrap();
+    assert_eq!(injector.take_note(), None, "read back and complete");
+    window.until_state("both texts", |s| s["edit"] == "first second");
+
+    tap(VK_SHIFT);
+    wait_until("the watch to see it", || {
+        (watch.actions() > 0).then_some(())
+    });
+    refused(&mut injector, text("no"), "keyboard or mouse was used").await;
+    injector.acknowledge();
+    act(&mut injector, text("!")).await.unwrap();
+
+    injector.saw(window.id());
+    let before = watch.touches();
+    mouse_by(5, 0);
+    wait_until("the movement to be seen", || {
+        (watch.touches() > before).then_some(())
+    });
+    refused(&mut injector, text("no"), "keyboard or mouse was used").await;
+
+    injector.saw(window.id());
+    // SAFETY: a window handle and numbers.
+    unsafe {
+        SetWindowPos(
+            handle(window.id()),
+            None,
+            80,
+            60,
+            0,
+            0,
+            SWP_NOSIZE | SWP_NOZORDER,
+        )
+        .unwrap();
+    }
+    refused(&mut injector, text("no"), "moved").await;
+
+    injector.saw(window.id());
+    desktop.focus(other.id()).await.unwrap();
+    refused(&mut injector, text("no"), "another window is in front").await;
+    desktop.focus(window.id()).await.unwrap();
+
+    user(&[vk(VK_SHIFT, true)]);
+    injector.saw(window.id());
+    // The key press may reach the watch after the frame: either refusal keeps the input back.
+    let held = act(&mut injector, text("no")).await;
+    user(&[vk(VK_SHIFT, false)]);
+    println!("refused: {}", held.unwrap_err());
+    injector.forget();
+    user(&[vk(VK_SHIFT, true)]);
+    refused(&mut injector, text("no"), "held down").await;
+    user(&[vk(VK_SHIFT, false)]);
+
+    let (x, y) = window.center("list");
+    let cover = TestWindow::open(&[
+        "--title",
+        "Highdive cover",
+        "--topmost",
+        "--borderless",
+        "--at",
+        &(x as i32 - 50).to_string(),
+        &(y as i32 - 30).to_string(),
+        "--size",
+        "200",
+        "200",
+    ]);
+    desktop.focus(window.id()).await.unwrap();
+    injector.saw(window.id());
+    move_to(&mut injector, (x + 20., y + 40.)).await;
+    refused(
+        &mut injector,
+        InputEvent::Click(Button::Left),
+        "another window is over that point",
+    )
+    .await;
+    drop(cover);
+
+    let state = window.state();
+    assert_eq!(state["edit"], "first second!", "nothing refused arrived");
+}
+
+#[tokio::test]
+#[ignore = "takes over the screen"]
+async fn a_frozen_app_gives_not_confirmed() {
+    let (mut injector, _watch, _noticed, desktop) = rig();
+    let mut window = TestWindow::open(&["--title", "Highdive freezes"]);
+    desktop.focus(window.id()).await.unwrap();
+    injector.saw(window.id());
+    assert!(window.command("freeze"));
+
+    let start = Instant::now();
+    act(&mut injector, text("short")).await.unwrap();
+    let note = injector.take_note().expect("a frozen app confirms nothing");
+    println!("{note} ({:?})", start.elapsed());
+    assert!(note.contains("not confirmed"), "{note}");
+
+    act(&mut injector, chord(&[30])).await.unwrap();
+    assert!(injector.take_note().unwrap().contains("not confirmed"));
+
+    let start = Instant::now();
+    let error = act(&mut injector, text("x".repeat(500))).await.unwrap_err();
+    println!("{error} ({:?})", start.elapsed());
+    assert!(error.to_string().contains("not confirmed"), "{error}");
+    assert!(start.elapsed() < Duration::from_secs(3));
+    window.command("thaw");
+}
+
+#[tokio::test]
+#[ignore = "takes over the screen"]
+async fn lost_text_is_reported_and_not_typed_again() {
+    let (mut injector, _watch, _noticed, desktop) = rig();
+    let mut window = TestWindow::open(&[]);
+    desktop.focus(window.id()).await.unwrap();
+    injector.saw(window.id());
+    let long: String = ('a'..='z').cycle().take(100).collect();
+
+    injector.read_back(Box::new(|| Some(String::new())));
+    let error = act(&mut injector, text(&long)).await.unwrap_err();
+    println!("{error}");
+    assert!(error.to_string().contains("did not change"), "{error}");
+
+    let mut reads = 0;
+    injector.read_back(Box::new(move || {
+        reads += 1;
+        Some(if reads == 1 {
+            String::new()
+        } else {
+            "abc".into()
+        })
+    }));
+    let error = act(&mut injector, text(&long)).await.unwrap_err();
+    println!("{error}");
+    assert!(
+        error.to_string().contains("characters are missing"),
+        "{error}"
+    );
+    // One group each time, once.
+    let group: String = long.chars().take(32).collect();
+    window.until_state("two groups", |s| s["edit"] == group.repeat(2).as_str());
+}
+
+#[tokio::test]
+#[ignore = "takes over the screen"]
+async fn typing_stops_for_the_user_and_for_a_cancel() {
+    let (mut injector, _watch, _noticed, desktop) = rig();
+    let mut window = TestWindow::open(&[]);
+    desktop.focus(window.id()).await.unwrap();
+    injector.saw(window.id());
+
+    let hands = std::thread::spawn(|| {
+        std::thread::sleep(Duration::from_millis(200));
+        tap(VK_SHIFT);
+    });
+    let error = act(&mut injector, text("a".repeat(2000)))
+        .await
+        .unwrap_err();
+    hands.join().unwrap();
+    println!("{error}");
+    assert!(error.to_string().contains("while typing"), "{error}");
+
+    let edit = edit_of(window.id()).unwrap().0 as isize;
+    clear(edit);
+    injector.saw(window.id());
+    let typing = act(&mut injector, text("b".repeat(2000)));
+    let stopped = tokio::time::timeout(Duration::from_millis(200), typing).await;
+    assert!(stopped.is_err(), "the typing was not cancelled");
+    let length = |s: &Value| s["edit"].as_str().unwrap().len();
+    std::thread::sleep(Duration::from_millis(300));
+    let first = length(&window.state());
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(length(&window.state()), first, "typed on after the cancel");
+    println!("cancelled after {first} of 2000 characters");
+    assert!(first > 0 && first < 2000);
+    assert!(!down(VK_B));
+}
+
+#[tokio::test]
+#[ignore = "takes over the screen"]
+async fn held_keys_and_buttons_are_released_on_drop_and_panic() {
+    let (mut injector, _watch, _noticed, desktop) = rig();
+    let window = TestWindow::open(&[]);
+    desktop.focus(window.id()).await.unwrap();
+    let (x, y) = window.center("canvas");
+    for panics in [false, true] {
+        move_to(&mut injector, (x, y)).await;
+        let since = window.mark();
+        let shift = act(&mut injector, InputEvent::Hold(vec![42]))
+            .await
+            .unwrap();
+        let drag = InputEvent::Drag {
+            x: x + 40.,
+            y,
+            button: Button::Left,
+        };
+        let button = act(&mut injector, drag).await.unwrap();
+        move_to(&mut injector, (x + 40., y)).await;
+        window.wait(since, "the drag", mouse("canvas", "down"));
+        assert!(down(VK_SHIFT) && down(VK_LBUTTON));
+        let held = (shift, button);
+        if panics {
+            let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+                let _held = held;
+                panic!("on purpose, while keys are held");
+            }));
+            assert!(unwound.is_err());
+        } else {
+            drop(held);
+        }
+        window.wait(since, "the button up", mouse("canvas", "up"));
+        wait_until("Shift up", || {
+            (!down(VK_SHIFT) && !down(VK_LBUTTON)).then_some(())
+        });
+    }
+}
+
+/// Holds Shift and a mouse button in a process that is then killed.
+#[tokio::test]
+#[ignore = "run by the test below"]
+async fn as_a_holder() {
+    let Ok(guarded) = std::env::var("HIGHDIVE_TEST_HOLDER") else {
+        return;
+    };
+    let (mut injector, _watch, _noticed, _) = rig();
+    if guarded == "1" {
+        let mut guard = Command::new(testwin());
+        guard.arg("--release-guard");
+        injector.guard(guard).unwrap();
+    }
+    let _shift = act(&mut injector, InputEvent::Hold(vec![42]))
+        .await
+        .unwrap();
+    let drag = InputEvent::Drag {
+        x: 0.,
+        y: 0.,
+        button: Button::Left,
+    };
+    let _button = act(&mut injector, drag).await.unwrap();
+    println!("held");
+    std::thread::sleep(Duration::from_secs(60));
+}
+
+#[tokio::test]
+#[ignore = "takes over the screen"]
+async fn killing_the_process_leaves_nothing_held() {
+    let (mut injector, _watch, _noticed, desktop) = rig();
+    let window = TestWindow::open(&[]);
+    desktop.focus(window.id()).await.unwrap();
+    for guarded in ["0", "1"] {
+        move_to(&mut injector, window.center("canvas")).await;
+        let mut holder = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "as_a_holder", "--ignored", "--nocapture"])
+            .env("HIGHDIVE_TEST_HOLDER", guarded)
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let output = BufReader::new(holder.stdout.take().unwrap());
+        assert!(
+            output
+                .lines()
+                .map_while(Result::ok)
+                .any(|l| l.ends_with("held")),
+            "the holder never held"
+        );
+        wait_until("both held", || {
+            (down(VK_SHIFT) && down(VK_LBUTTON)).then_some(())
+        });
+        holder.kill().unwrap();
+        holder.wait().unwrap();
+        if guarded == "1" {
+            wait_until("both released", || {
+                (!down(VK_SHIFT) && !down(VK_LBUTTON)).then_some(())
+            });
+        } else {
+            std::thread::sleep(Duration::from_secs(1));
+            println!(
+                "without a guard, after the kill: Shift down {}, button down {}",
+                down(VK_SHIFT),
+                down(VK_LBUTTON)
+            );
+            user(&[vk(VK_SHIFT, false)]);
+            user(&[INPUT {
+                r#type: INPUT_MOUSE,
+                Anonymous: INPUT_0 {
+                    mi: MOUSEINPUT {
+                        dwFlags: MOUSEEVENTF_LEFTUP,
+                        ..Default::default()
+                    },
+                },
+            }]);
+        }
+    }
+}
+
+/// Makes `window`'s thread use another layout, as the user's language switch does.
+fn switch_layout(window: u64, klid: &str) {
+    // SAFETY: the string outlives the call; the message carries no pointer.
+    unsafe {
+        let layout = LoadKeyboardLayoutW(&HSTRING::from(klid), KLF_NOTELLSHELL).unwrap();
+        PostMessageW(
+            Some(handle(window)),
+            WM_INPUTLANGCHANGEREQUEST,
+            WPARAM(0),
+            LPARAM(layout.0 as isize),
+        )
+        .unwrap();
+        let thread = GetWindowThreadProcessId(handle(window), None);
+        wait_until("the layout", || {
+            (GetKeyboardLayout(thread) == layout).then_some(())
+        });
+    }
+}
+
+#[tokio::test]
+#[ignore = "takes over the screen"]
+async fn shortcuts_follow_the_layout_of_the_target_window() {
+    let (mut injector, _watch, _noticed, desktop) = rig();
+    let mut window = TestWindow::open(&[]);
+    desktop.focus(window.id()).await.unwrap();
+    let edit = edit_of(window.id()).unwrap().0 as isize;
+    let layouts = [
+        ("US", "00000409"),
+        ("German", "00000407"),
+        ("French", "0000040c"),
+        ("Arabic", "00000401"),
+        ("Dvorak", "00010409"),
+    ];
+    let mixed = "@€{^´`~ éàç ß ñ مرحبا שלום 你好 🙂 e\u{301}";
+    for locks in [false, true] {
+        if locks {
+            // Caps Lock and Num Lock.
+            act(&mut injector, chord(&[58])).await.unwrap();
+            act(&mut injector, chord(&[69])).await.unwrap();
+        }
+        for (name, klid) in layouts {
+            switch_layout(window.id(), klid);
+            let mut codes = Vec::new();
+            for c in ['a', 'c', 'v', 'x', 'z', 'r', '1'] {
+                let code = desktop.key_code(c, window.id()).unwrap();
+                codes.push(code);
+                let since = window.mark();
+                act(&mut injector, chord(&[29, code])).await.unwrap();
+                let wanted = u64::from(c.to_ascii_uppercase() as u32);
+                window.wait(since, &format!("Ctrl+{c} under {name}"), key_down(wanted));
+            }
+            println!("{name} (locks {locks}): codes for a c v x z r 1 = {codes:?}");
+            let identity = desktop.identity(window.id()).unwrap();
+            let code = |c| desktop.key_code(c, window.id()).unwrap();
+            assert_eq!(identity.run_keys, [code('r'), code('x')], "{name}");
+            clear(edit);
+            act(&mut injector, text(mixed)).await.unwrap();
+            window.until_state("the same text in any layout", |s| s["edit"] == mixed);
+        }
+        // Characters that need AltGr or a dead key have no shortcut key: they are typed as text.
+        switch_layout(window.id(), "00000407");
+        for c in ['@', '€', '{', '^', '´'] {
+            let code = desktop.key_code(c, window.id());
+            assert!(code.is_err(), "German {c:?} gave {code:?}");
+        }
+        switch_layout(window.id(), "00000409");
+        // Arrows, right Ctrl and the keypad Enter are the extended keys, not the keypad's.
+        for (code, vk) in [
+            (103, 0x26),
+            (105, 0x25),
+            (106, 0x27),
+            (108, 0x28),
+            (97, 0x11),
+            (96, 0x0d),
+        ] {
+            let since = window.mark();
+            act(&mut injector, chord(&[code])).await.unwrap();
+            let pressed = window.wait(since, "an extended key", key_down(vk));
+            assert_eq!(pressed["extended"], true, "evdev {code}");
+        }
+        // SAFETY: takes no pointer.
+        let (caps, num) = unsafe {
+            (
+                GetKeyState(VK_CAPITAL.0.into()) & 1,
+                GetKeyState(VK_NUMLOCK.0.into()) & 1,
+            )
+        };
+        println!("toggles seen by the test: caps {caps}, num {num}");
+    }
+    for code in [58, 69] {
+        let since = window.mark();
+        act(&mut injector, chord(&[code])).await.unwrap();
+        let wanted = if code == 58 { 0x14 } else { 0x90 };
+        window.wait(since, "the lock key itself", key_down(wanted));
+    }
+}
+
+fn escape() {
+    tap(VK_ESCAPE);
+}
+
+fn quiet(noticed: &Receiver<Notice>, what: &str) {
+    let notice = noticed.recv_timeout(Duration::from_millis(400));
+    assert!(notice.is_err(), "{what}: {notice:?}");
+}
+
+#[tokio::test]
+#[ignore = "takes over the screen"]
+async fn double_escape_stops_at_once_and_our_own_does_not() {
+    let (mut injector, watch, noticed, desktop) = rig();
+    let mut window = TestWindow::open(&["--title", "Highdive under Escape"]);
+    desktop.focus(window.id()).await.unwrap();
+
+    escape();
+    quiet(&noticed, "one Escape");
+    std::thread::sleep(DOUBLE);
+    user(&[
+        vk(VK_ESCAPE, true),
+        vk(VK_ESCAPE, true),
+        vk(VK_ESCAPE, true),
+        vk(VK_ESCAPE, false),
+    ]);
+    quiet(&noticed, "a held Escape repeating");
+    std::thread::sleep(DOUBLE);
+    escape();
+    tap(VK_A);
+    escape();
+    quiet(&noticed, "another key in between");
+    std::thread::sleep(DOUBLE);
+    escape();
+    std::thread::sleep(DOUBLE + Duration::from_millis(100));
+    escape();
+    quiet(&noticed, "too slow");
+    std::thread::sleep(DOUBLE);
+    act(&mut injector, chord(&[1])).await.unwrap();
+    act(&mut injector, chord(&[1])).await.unwrap();
+    quiet(&noticed, "our own two");
+    escape();
+    act(&mut injector, chord(&[1])).await.unwrap();
+    quiet(&noticed, "one of the user's and one of ours");
+    std::thread::sleep(DOUBLE);
+
+    assert!(window.command("freeze"));
+    let mut times = Vec::new();
+    for _ in 0..30 {
+        escape();
+        let start = Instant::now();
+        escape();
+        let notice = noticed.recv_timeout(Duration::from_secs(2));
+        times.push(start.elapsed());
+        assert_eq!(notice, Ok(Notice::Stop));
+    }
+    times.sort();
+    println!(
+        "double Escape to Stop with a frozen app in front: median {:?}, worst {:?}",
+        times[times.len() / 2],
+        times[times.len() - 1]
+    );
+    assert!(times[times.len() - 1] < Duration::from_millis(200));
+    window.command("thaw");
+
+    // Every press counted: nothing is missed, so Raw Input is not needed here.
+    let before = watch.actions();
+    for _ in 0..1000 {
+        tap(VK_SHIFT);
+    }
+    wait_until("all 1000 presses", || {
+        (watch.actions() == before + 1000).then_some(())
+    });
+
+    let mut probes = Vec::new();
+    for _ in 0..200 {
+        let start = Instant::now();
+        watch.probe().unwrap();
+        probes.push(start.elapsed());
+    }
+    probes.sort();
+    println!(
+        "a movement and a key through the hooks and back: median {:?}, worst {:?}",
+        probes[100], probes[199]
+    );
+}
+
+#[tokio::test]
+#[ignore = "takes over the screen"]
+async fn taking_the_mouse_is_reported_and_our_own_movements_are_not() {
+    let (mut injector, watch, noticed, desktop) = rig();
+    let screen = desktop.monitors().unwrap()[0].rect;
+    let middle = (f64::from(screen.width / 2), f64::from(screen.height / 2));
+    for i in 0..20 {
+        move_to(&mut injector, (middle.0 + f64::from(i), middle.1)).await;
+    }
+    quiet(&noticed, "our own movements");
+    mouse_by(0, 0);
+    quiet(&noticed, "a movement by nothing");
+    mouse_by(30, 10);
+    assert_eq!(
+        noticed.recv_timeout(Duration::from_secs(2)),
+        Ok(Notice::TookOver)
+    );
+    mouse_by(30, 10);
+    quiet(&noticed, "told once");
+    move_to(&mut injector, middle).await;
+    injector.release_pointer();
+    mouse_by(30, 10);
+    quiet(&noticed, "the pointer was given back");
+    drop(watch);
+}
+
+#[tokio::test]
+#[ignore = "takes over the screen"]
+async fn a_removed_watch_is_noticed_before_input_goes_out() {
+    let (mut injector, watch, noticed, desktop) = rig();
+    let mut window = TestWindow::open(&[]);
+    desktop.focus(window.id()).await.unwrap();
+    injector.saw(window.id());
+    watch.remove_hooks();
+    std::thread::sleep(Duration::from_millis(50));
+    let error = act(&mut injector, text("unwatched")).await.unwrap_err();
+    println!("{error}");
+    assert_eq!(
+        noticed.recv_timeout(Duration::from_secs(2)),
+        Ok(Notice::Lost)
+    );
+    assert_eq!(window.state()["edit"], "");
+    injector.saw(window.id());
+    act(&mut injector, text("watched")).await.unwrap();
+    window.until_state("typing again", |s| s["edit"] == "watched");
+    escape();
+    escape();
+    assert_eq!(
+        noticed.recv_timeout(Duration::from_secs(2)),
+        Ok(Notice::Stop)
+    );
+}
+
+#[test]
+#[ignore = "takes over the screen"]
+fn the_talk_key_reports_both_edges_and_says_when_it_is_taken() {
+    let (_injector, watch, noticed, _) = rig();
+    println!(
+        "Super+Alt+Space, the default: {:?}",
+        watch.talk_key("Super+Alt+Space")
+    );
+    println!("Ctrl+Alt+Space: {:?}", watch.talk_key("Ctrl+Alt+Space"));
+    watch.talk_key("Ctrl+Alt+F9").unwrap();
+    let next = || noticed.recv_timeout(Duration::from_secs(2));
+
+    // Held with its repeats, released key first.
+    user(&[vk(VK_LCONTROL, true), vk(VK_LMENU, true)]);
+    user(&[vk(VK_F9, true), vk(VK_F9, true), vk(VK_F9, true)]);
+    assert_eq!(next(), Ok(Notice::Talk(true)));
+    quiet(&noticed, "repeats");
+    user(&[vk(VK_F9, false)]);
+    assert_eq!(next(), Ok(Notice::Talk(false)));
+    // Released modifier first.
+    user(&[vk(VK_F9, true)]);
+    assert_eq!(next(), Ok(Notice::Talk(true)));
+    user(&[vk(VK_LMENU, false)]);
+    assert_eq!(next(), Ok(Notice::Talk(false)));
+    user(&[vk(VK_F9, false), vk(VK_LCONTROL, false)]);
+    // Without its modifiers it is another key.
+    tap(VK_F9);
+    quiet(&noticed, "F9 alone");
+
+    // Another program's shortcut.
+    let (ready, registered) = channel();
+    let (done, finished) = channel::<()>();
+    let other = std::thread::spawn(move || {
+        // SAFETY: a hotkey of this thread, which ends with it.
+        unsafe { RegisterHotKey(None, 7, MOD_CONTROL | MOD_ALT, VK_F8.0.into()) }.unwrap();
+        ready.send(()).unwrap();
+        let _ = finished.recv();
+    });
+    registered.recv().unwrap();
+    let taken = watch.talk_key("Ctrl+Alt+F8").unwrap_err();
+    println!("{taken}");
+    assert_eq!(taken.kind(), io::ErrorKind::AddrInUse);
+    let unknown = watch.talk_key("Hyper+x").unwrap_err();
+    println!("{unknown}");
+    assert_eq!(unknown.kind(), io::ErrorKind::InvalidInput);
+    drop(done);
+    other.join().unwrap();
+}
+
+fn describe(desktop: &Win32, window: u64) -> String {
+    let mut class = [0u16; 128];
+    // SAFETY: writes at most the buffer.
+    let length = unsafe { GetClassNameW(handle(window), &mut class) } as usize;
+    let identity = desktop.identity(window);
+    format!(
+        "class {:?}, identity {:?}",
+        String::from_utf16_lossy(&class[..length]),
+        identity.map(|w| (w.app, w.package, w.title))
+    )
+}
+
+/// Task 2.3: what is typed into the Start menu or its search is asked about first, however it was opened.
+#[tokio::test]
+#[ignore = "takes over the screen"]
+async fn typing_in_the_start_menu_and_search_asks_first() {
+    let (mut injector, _watch, _noticed, desktop) = rig();
+    let window = TestWindow::open(&[]);
+    let mut seen = Vec::new();
+    // The Windows key, Win+S and Win+Q.
+    for (name, keys) in [
+        ("Win", vec![125]),
+        ("Win+S", vec![125, 31]),
+        ("Win+Q", vec![125, 16]),
+    ] {
+        desktop.focus(window.id()).await.unwrap();
+        act(&mut injector, chord(&keys)).await.unwrap();
+        let end = Instant::now() + Duration::from_secs(8);
+        let mut front = desktop.focused();
+        while Instant::now() < end && front.is_none_or(|f| f == window.id()) {
+            std::thread::sleep(Duration::from_millis(100));
+            front = desktop.focused();
+        }
+        // Search may take over from Start a moment later.
+        std::thread::sleep(Duration::from_secs(2));
+        let front = desktop.focused().filter(|&f| f != window.id());
+        match front {
+            Some(front) => {
+                println!("{name} opened {}", describe(&desktop, front));
+                seen.push((name, front, desktop.identity(front)));
+            }
+            None => println!("{name} opened nothing"),
+        }
+        // Typing a command and Enter must not be authorized without the user.
+        if let Some((_, _, Some(identity))) = seen.last().filter(|(n, ..)| *n == name) {
+            let context = Context {
+                window: Some(identity.clone()),
+                element: None,
+            };
+            for event in [text("cmd /c echo\n"), chord(&[28])] {
+                let action = Action {
+                    target: Target::Focused,
+                    effect: Effect::Input(event),
+                };
+                let mut executor = Executor::new(action.target.clone(), action.effect.clone());
+                let outcome = executor.execute_in(action, context.clone(), |a| a);
+                assert!(
+                    matches!(outcome, Err(Blocked::Confirm(_))),
+                    "{name}: typing would run unasked in {} {} {}",
+                    identity.app,
+                    identity.class,
+                    identity.package
+                );
+            }
+        }
+        act(&mut injector, chord(&[1])).await.unwrap();
+        act(&mut injector, chord(&[1])).await.unwrap();
+    }
+    for top in desktop.tops().unwrap() {
+        if top.class == "Shell_TrayWnd" {
+            println!("the taskbar: {}", describe(&desktop, top.id));
+        }
+    }
+    assert!(
+        seen.iter().any(|(.., identity)| identity.is_some()),
+        "no Start menu or search could be opened and identified here"
+    );
+}
+
+/// 500 characters of the kinds that get lost or mangled, without line ends.
+fn mixed(seed: usize) -> String {
+    const PIECES: [&str; 16] = [
+        "the quick brown fox ",
+        "JUMPS! ",
+        "0123456789 ",
+        "a+b=(c*d)/e; ",
+        "Grüße, façade, año ",
+        "e\u{301}a\u{308} ",
+        "مرحبا بالعالم ",
+        "שלום עולם ",
+        "你好，世界 ",
+        "こんにちは ",
+        "🙂🚀 ",
+        "👩\u{200d}💻 ",
+        "𝔘𝔫𝔦 ",
+        "\"quoted\" 'single' ",
+        "~`^|\\{}[]<> ",
+        "@#$%&_- ",
+    ];
+    let mut text = String::new();
+    let mut at = seed;
+    while text.chars().count() < 500 {
+        text.push_str(PIECES[at % PIECES.len()]);
+        at += 7;
+    }
+    text.chars().take(500).collect()
+}
+
+struct App {
+    name: &'static str,
+    window: u64,
+    /// Waits for the field to hold the text; false when it never does.
+    arrived: Box<dyn FnMut(&mut Injector, &str) -> bool>,
+    /// The content of the field, where it can be read back.
+    edit: Option<isize>,
+}
+
+fn within(patience: Duration, mut ask: impl FnMut() -> bool) -> bool {
+    let end = Instant::now() + patience;
+    while !ask() {
+        if Instant::now() > end {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    true
+}
+
+async fn measure(
+    injector: &mut Injector,
+    app: &mut App,
+    pause: Duration,
+    grouped: bool,
+    runs: usize,
+) -> usize {
+    let mut lost = 0;
+    let mut spent = Duration::ZERO;
+    injector.pause = pause;
+    for run in 0..runs {
+        if let Some(edit) = app.edit {
+            clear(edit);
+        }
+        let mut typed = mixed(run);
+        // A console takes a line when Enter comes.
+        if app.name == "console" {
+            typed.push('\n');
+        }
+        injector.saw(app.window);
+        if grouped {
+            let edit = app.edit.unwrap();
+            injector.read_back(Box::new(move || content(edit)));
+        }
+        let start = Instant::now();
+        let sent = act(injector, text(&typed)).await;
+        let arrived = sent.is_ok() && (app.arrived)(injector, typed.trim_end_matches('\n'));
+        spent += start.elapsed();
+        if !arrived {
+            lost += 1;
+            println!(
+                "{}: run {run} did not arrive whole ({:?})",
+                app.name,
+                sent.err()
+            );
+        }
+    }
+    println!(
+        "{}: {} {runs} runs of 500 characters, {lost} wrong, {:.0} characters/s",
+        app.name,
+        if grouped {
+            "in groups read back,".to_owned()
+        } else {
+            format!("one at a time with {pause:?},")
+        },
+        (500 * runs) as f64 / spent.as_secs_f64()
+    );
+    lost
+}
+
+fn find_window(desktop: &Win32, title: &str) -> u64 {
+    wait_until(title, || {
+        let tops = desktop.tops().unwrap();
+        tops.into_iter()
+            .find(|t| t.title.contains(title))
+            .map(|t| t.id)
+    })
+}
+
+fn folder() -> PathBuf {
+    let folder = std::env::temp_dir().join("Highdive typing مرحبا");
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    folder
+}
+
+fn units_hash(text: &str) -> u32 {
+    text.encode_utf16().fold(2_166_136_261, |v, u| {
+        (v ^ u32::from(u)).wrapping_mul(16_777_619)
+    })
+}
+
+fn end_tree(pid: u32) {
+    let _ = Command::new("taskkill")
+        .args(["/f", "/t", "/pid", &pid.to_string()])
+        .stdout(Stdio::null())
+        .status();
+}
+
+#[tokio::test]
+#[ignore = "takes over the screen"]
+async fn mixed_text_arrives_whole_in_four_apps() {
+    let (mut injector, _watch, _noticed, desktop) = rig();
+    let folder = folder();
+    let window = TestWindow::open(&["--size", "1200", "700"]);
+    let edit = edit_of(window.id()).unwrap().0 as isize;
+
+    let file = folder.join("highdive-notepad.txt");
+    std::fs::write(&file, "").unwrap();
+    let mut notepad = Command::new("notepad.exe").arg(&file).spawn().unwrap();
+    let notepad_window = find_window(&desktop, "highdive-notepad");
+    let notepad_edit = wait_until("Notepad's text", || edit_of(notepad_window)).0 as isize;
+
+    let page = folder.join("page.html");
+    std::fs::write(&page, r#"<!doctype html><meta charset="utf-8"><textarea id="t" style="width:90vw;height:80vh"></textarea>
+<script>const h=s=>{let v=2166136261;for(let i=0;i<s.length;i++){v^=s.charCodeAt(i);v=Math.imul(v,16777619)>>>0}return v};
+t.oninput=()=>document.title='HDTYPE '+t.value.length+' '+h(t.value);t.focus();document.title='HDTYPE ready';</script>"#).unwrap();
+    let url = format!(
+        "--app=file:///{}",
+        page.display().to_string().replace('\\', "/")
+    );
+    let program = ["ProgramFiles(x86)", "ProgramFiles"]
+        .iter()
+        .map(|v| {
+            PathBuf::from(std::env::var_os(v).unwrap())
+                .join(r"Microsoft\Edge\Application\msedge.exe")
+        })
+        .find(|p| p.is_file())
+        .expect("Edge is not installed");
+    let mut edge = Command::new(program)
+        .arg(format!("--user-data-dir={}", folder.join("edge").display()))
+        .args([
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--disable-sync",
+            &url,
+        ])
+        .spawn()
+        .unwrap();
+    let edge_window = find_window(&desktop, "HDTYPE");
+
+    let script = folder.join("read.ps1");
+    std::fs::write(
+        &script,
+        "$Host.UI.RawUI.WindowTitle = 'HDCONSOLE'\r\n$n = 0\r\nwhile ($true) {\r\n  $line = $Host.UI.ReadLine()\r\n  $n++\r\n  [IO.File]::WriteAllText(\"$PSScriptRoot\\line$n.tmp\", $line)\r\n  Rename-Item \"$PSScriptRoot\\line$n.tmp\" \"line$n.txt\"\r\n}\r\n",
+    )
+    .unwrap();
+    // `start` gives it a console of its own, with that console's input rather than this test's.
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    Command::new("cmd.exe")
+        .args([
+            "/c",
+            "start",
+            "",
+            "powershell.exe",
+            "-NoProfile",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+        ])
+        .arg(&script)
+        .creation_flags(CREATE_NO_WINDOW)
+        .status()
+        .unwrap();
+    let console_window = find_window(&desktop, "HDCONSOLE");
+    for (name, id) in [
+        ("Notepad", notepad_window),
+        ("Edge", edge_window),
+        ("console", console_window),
+    ] {
+        println!("{name}: {}", describe(&desktop, id));
+    }
+
+    let field = |edit: isize| {
+        move |_: &mut Injector, typed: &str| {
+            within(Duration::from_secs(5), || {
+                content(edit).as_deref() == Some(typed)
+            })
+        }
+    };
+    let lines = folder.clone();
+    let mut line = 0;
+    let mut apps = [
+        App {
+            name: "test window",
+            window: window.id(),
+            arrived: Box::new(field(edit)),
+            edit: Some(edit),
+        },
+        App {
+            name: "Notepad",
+            window: notepad_window,
+            arrived: Box::new(field(notepad_edit)),
+            edit: Some(notepad_edit),
+        },
+        App {
+            name: "Edge",
+            window: edge_window,
+            arrived: Box::new(move |_, typed| {
+                let wanted = format!(
+                    "HDTYPE {} {}",
+                    typed.encode_utf16().count(),
+                    units_hash(typed)
+                );
+                let desktop = Win32::connect().unwrap();
+                within(Duration::from_secs(5), || {
+                    desktop
+                        .identity(edge_window)
+                        .is_some_and(|w| w.title.starts_with(&wanted))
+                })
+            }),
+            edit: None,
+        },
+        App {
+            name: "console",
+            window: console_window,
+            arrived: Box::new(move |_, typed| {
+                line += 1;
+                let file = lines.join(format!("line{line}.txt"));
+                within(Duration::from_secs(5), || file.is_file())
+                    && std::fs::read_to_string(&file).unwrap() == typed
+            }),
+            edit: None,
+        },
+    ];
+
+    let mut wrong = Vec::new();
+    for app in &mut apps {
+        desktop.focus(app.window).await.unwrap();
+        // Edge and the console take a moment after their window is there.
+        std::thread::sleep(Duration::from_secs(2));
+        if app.name == "Edge" {
+            act(&mut injector, chord(&[29, 30])).await.unwrap();
+        }
+        let select_all: &[u32] = &[29, 30];
+        // A browser field has no handle to clear: select all, and the next text replaces it.
+        if app.name == "Edge" {
+            let inner = std::mem::replace(&mut app.arrived, Box::new(|_, _| true));
+            let mut inner = inner;
+            app.arrived = Box::new(move |injector, typed| {
+                let ok = inner(injector, typed);
+                let waker = std::task::Waker::noop();
+                let mut context = std::task::Context::from_waker(waker);
+                for keys in [select_all, &[111]] {
+                    injector.saw(edge_window);
+                    let sent = std::pin::pin!(act(injector, chord(keys))).poll(&mut context);
+                    assert!(sent.is_ready(), "a chord is sent at once");
+                }
+                ok
+            });
+        }
+        for pause in [0, 1] {
+            measure(&mut injector, app, Duration::from_millis(pause), false, 5).await;
+        }
+        if measure(
+            &mut injector,
+            app,
+            highdive_desktop::typing::PAUSE,
+            false,
+            30,
+        )
+        .await
+            > 0
+        {
+            wrong.push(format!("{}: one at a time", app.name));
+        }
+        if app.edit.is_some() && measure(&mut injector, app, Duration::ZERO, true, 30).await > 0 {
+            wrong.push(format!("{}: in groups", app.name));
+        }
+    }
+
+    // Closed again, whatever the outcome.
+    let pid = |window: u64| {
+        let mut pid = 0;
+        // SAFETY: the pointer is to a local.
+        unsafe { GetWindowThreadProcessId(handle(window), Some(&mut pid)) };
+        pid
+    };
+    end_tree(pid(console_window));
+    end_tree(pid(edge_window));
+    let _ = edge.kill();
+    let _ = edge.wait();
+    let _ = notepad.kill();
+    let _ = notepad.wait();
+    assert!(wrong.is_empty(), "text was lost: {wrong:?}");
+}

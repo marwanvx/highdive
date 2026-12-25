@@ -67,6 +67,14 @@ jobs:
           HIGHDIVE_SHOTS: ${{ runner.temp }}\shots
         run: cargo test --locked -p highdive-desktop --test windows -- --ignored --test-threads=1 --nocapture
 
+      - name: Input and key watch tests
+        if: ${{ !cancelled() }}
+        timeout-minutes: 15
+        env:
+          HIGHDIVE_TEST_DESKTOP: 1
+          HIGHDIVE_SHOTS: ${{ runner.temp }}\shots
+        run: cargo test --locked -p highdive-desktop --test windows_input -- --ignored --test-threads=1 --nocapture
+
       - name: Keep the screenshots of failed tests
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
