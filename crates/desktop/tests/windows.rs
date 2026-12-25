@@ -437,6 +437,33 @@ async fn buttons_wheels_and_drags_arrive_as_sent() {
     let mut window = TestWindow::open(&[]);
     desktop.focus(window.id()).await.unwrap();
 
+    for gap in [0u64, 1, 2, 5, 10, 20, 50, 100] {
+        let mut arrived = Vec::new();
+        for trial in 0..20 {
+            move_to(&mut desktop, window.center("canvas")).await;
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            move_to(&mut desktop, window.center("list")).await;
+            std::thread::sleep(std::time::Duration::from_millis(gap));
+            let since = window.mark();
+            send(
+                &mut desktop,
+                InputEvent::Scroll {
+                    dx: 0,
+                    dy: if trial % 2 == 0 { 1 } else { -1 },
+                },
+            )
+            .await;
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            arrived.push(
+                window
+                    .events(since)
+                    .iter()
+                    .filter(|e| mouse("list", "wheel")(e))
+                    .count(),
+            );
+        }
+        println!("DIAG gap {gap}ms: {arrived:?}");
+    }
     move_to(&mut desktop, window.center("list")).await;
     let since = window.mark();
     send(&mut desktop, InputEvent::Scroll { dx: 0, dy: 3 }).await;
