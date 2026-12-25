@@ -438,39 +438,62 @@ async fn buttons_wheels_and_drags_arrive_as_sent() {
     desktop.focus(window.id()).await.unwrap();
 
     move_to(&mut desktop, window.center("list")).await;
-    for round in 0..16u64 {
-        let pause = [0, 0, 5, 30][(round % 4) as usize];
-        let notches = if round < 8 { 1 } else { 3 };
-        std::thread::sleep(std::time::Duration::from_millis(if round % 2 == 0 {
-            300
-        } else {
-            0
-        }));
-        let since = window.mark();
-        for _ in 0..4 {
-            send(
-                &mut desktop,
-                InputEvent::Scroll {
-                    dx: 0,
-                    dy: if round % 2 == 0 { notches } else { -notches },
+    {
+        use windows::Win32::UI::Input::KeyboardAndMouse::*;
+        let wheel = |delta: i32| INPUT {
+            r#type: INPUT_MOUSE,
+            Anonymous: INPUT_0 {
+                mi: MOUSEINPUT {
+                    mouseData: delta as u32,
+                    dwFlags: MOUSEEVENTF_WHEEL,
+                    ..Default::default()
                 },
+            },
+        };
+        // SAFETY: diagnostics only.
+        let raw = |inputs: &[INPUT]| {
+            assert_eq!(
+                unsafe { SendInput(inputs, size_of::<INPUT>() as i32) } as usize,
+                inputs.len()
             )
-            .await;
-            std::thread::sleep(std::time::Duration::from_millis(pause));
+        };
+        let wait = |ms| std::thread::sleep(std::time::Duration::from_millis(ms));
+        for (name, gap, batch, whole) in [
+            ("separate", 0, false, false),
+            ("batch", 0, true, false),
+            ("whole", 0, false, true),
+            ("gap1", 1, false, false),
+            ("gap5", 5, false, false),
+            ("gap10", 10, false, false),
+            ("gap30", 30, false, false),
+        ] {
+            let mut sums = Vec::new();
+            for trial in 0..10 {
+                let sign = if trial % 2 == 0 { -1 } else { 1 };
+                let since = window.mark();
+                if whole {
+                    raw(&[wheel(sign * 360)]);
+                } else if batch {
+                    raw(&[wheel(sign * 120), wheel(sign * 120), wheel(sign * 120)]);
+                } else {
+                    for n in 0..3 {
+                        if n > 0 && gap > 0 {
+                            wait(gap);
+                        }
+                        raw(&[wheel(sign * 120)]);
+                    }
+                }
+                wait(200);
+                let got: Vec<i64> = window
+                    .events(since)
+                    .iter()
+                    .filter(|e| mouse("list", "wheel")(e))
+                    .map(|e| e["delta"].as_i64().unwrap() / 120)
+                    .collect();
+                sums.push(format!("{got:?}"));
+            }
+            println!("DIAG {name}: {}", sums.join(" "));
         }
-        std::thread::sleep(std::time::Duration::from_millis(300));
-        let got: Vec<i64> = window
-            .events(since)
-            .iter()
-            .filter(|e| mouse("list", "wheel")(e))
-            .map(|e| e["delta"].as_i64().unwrap())
-            .collect();
-        println!(
-            "DIAG round {round} pause {pause}ms: sent {} got {} {got:?} top {}",
-            4 * notches,
-            got.len(),
-            window.state()["top"]
-        );
     }
 
     let since = window.mark();
