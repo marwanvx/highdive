@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        sample: [1, 2, 3, 4, 5]
+        sample: [1, 2, 3, 4, 5, 6]
     runs-on: windows-2025
     timeout-minutes: 30
     steps:
@@ -36,6 +36,8 @@ jobs:
         run: |
           $env:XDG_DATA_HOME = 'C:\highdive-ci\probe\data'; $env:XDG_CACHE_HOME = 'C:\highdive-ci\probe\cache'
           cargo test --locked -p highdive-voice download_the_engines -- --ignored
+          cargo test --locked -p highdive-voice dump_gated -- --ignored --nocapture
+          Get-FileHash crates/voice/gated*.wav | % { "$(Split-Path $_.Path -Leaf) $($_.Hash.Substring(0,12))" }
       - name: The same clips through each CPU variant
         shell: pwsh
         run: |
@@ -43,6 +45,7 @@ jobs:
           $cli = (Get-ChildItem C:\highdive-ci\probe\data\highdive\whisper\*\whisper-cli.exe).Directory.FullName
           $model = 'C:\highdive-ci\probe\cache\highdive\whisper\ggml-base-q5_1.bin'
           $wavs = 0..5 | % { (Resolve-Path "crates/voice/tests/fixtures/en$_.wav").Path }
+          $gated = 0..5 | % { (Resolve-Path "crates/voice/gated$_.wav").Path }
           function hear($dir, $wav, $beam) {
             $out = & "$dir\whisper-cli.exe" -m $model -l en -t 1 -bs $beam -bo $beam -nt -ojf -of C:\probe-out -f $wav 2>&1 | Out-String
             $json = Get-Content C:\probe-out.json -Raw | ConvertFrom-Json
@@ -51,14 +54,19 @@ jobs:
             $fallbacks = if ($out -match 'fallbacks =\s*(.*)') { $Matches[1].Trim() } else { '?' }
             "[$backend] fallbacks $fallbacks | $($tokens -join ' ')"
           }
-          "== default choice, the last clip ten times"
-          1..10 | % { hear $cli $wavs[5] 1 } | Group-Object | % { "$($_.Count)x $($_.Name)" }
+          "== default choice"
+          0..5 | % { "full en$_ " + (hear $cli $wavs[$_] 1) }
+          0..5 | % { "gated en$_ " + (hear $cli $gated[$_] 1) }
+          "== gated last clip ten times"
+          1..10 | % { hear $cli $gated[5] 1 } | Group-Object | % { "$($_.Count)x $($_.Name)" }
+          "== gated last clip with beam search"
+          hear $cli $gated[5] 5
           foreach ($v in Get-ChildItem "$cli\ggml-cpu-*.dll") {
             $dir = "C:\v\$($v.BaseName)"; New-Item $dir -ItemType Directory -Force | Out-Null
             Copy-Item "$cli\*" $dir -Exclude 'ggml-cpu-*.dll'; Copy-Item $v $dir
+            "== $($v.BaseName)"
             foreach ($beam in 1, 5) {
-              "== $($v.BaseName) beam $beam"
-              try { 0..5 | % { "en$_ " + (hear $dir $wavs[$_] $beam) } } catch { "not usable on this CPU" }
+              try { "gated en5 beam $beam " + (hear $dir $gated[5] $beam) } catch { "not usable on this CPU" }
               Remove-Item C:\probe-out.json -ErrorAction SilentlyContinue
             }
           }
