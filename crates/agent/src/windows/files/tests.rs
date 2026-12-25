@@ -101,7 +101,7 @@ fn what_the_recycle_bin_cannot_take_stays() {
     fs::write(&shared, "x").unwrap();
     let real = dir.path().to_str().unwrap();
     let (drive, rest) = real.split_once(':').unwrap();
-    let unc = format!(r"\\localhost\{drive}$${rest}");
+    let unc = format!(r"\\localhost\{drive}${rest}");
     run("net", &["use", "R:", &unc]);
     let refused: Vec<(PathBuf, String)> = [
         large.clone(),
