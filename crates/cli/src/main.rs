@@ -347,12 +347,14 @@ fn main() -> ExitCode {
         return match commands::run(None) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
-                if let Some(error) = e.downcast_ref::<highdive_voice::SpeechError>() {
-                    highdive_core::Feedback::default().send(
-                        highdive_core::VoiceEvent::SpeechError {
-                            message: error.to_string(),
-                        },
-                    );
+                let message = e
+                    .downcast_ref::<highdive_voice::SpeechError>()
+                    .map(ToString::to_string)
+                    // On Windows nobody sees this helper's console: a refused talk key too is the bar's.
+                    .or_else(|| cfg!(windows).then(|| e.to_string()));
+                if let Some(message) = message {
+                    highdive_core::Feedback::default()
+                        .send(highdive_core::VoiceEvent::SpeechError { message });
                 }
                 highdive_core::note!("highdive: {e}");
                 ExitCode::FAILURE
