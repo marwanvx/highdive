@@ -42,34 +42,3 @@ no: weiger
 no: weigeren
 no: niet doen
 no: doe het niet
-scroll_down: scroll
-scroll_down: scrol
-scroll_down: scroll naar beneden
-scroll_down: naar beneden
-scroll_down: scrol omlaag
-scroll_down: scroll omlaag
-scroll_up: scroll omhoog
-scroll_up: scroll naar boven
-scroll_up: naar boven
-scroll_up: scrol omhoog
-volume_up: harder
-volume_up: volume omhoog
-volume_up: zet het volume hoger
-volume_up: verhoog het volume
-volume_down: zachter
-volume_down: volume omlaag
-volume_down: zet het volume lager
-volume_down: verlaag het volume
-mute: dempen
-mute: demp
-mute: mute
-mute: dempen opheffen
-mute: geluid uit
-mute: geluid aan
-play_pause: speel muziek
-play_pause: speel muziek af
-play_pause: muziek afspelen
-play_pause: pauzeer de muziek
-play_pause: pauzeer muziek
-play_pause: zet muziek aan
-play_pause: hervat de muziek

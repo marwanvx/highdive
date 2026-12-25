@@ -2,7 +2,7 @@
 
 Highdive has no sharing switch. **Choosing a provider is the consent** to send it your requests. Choosing Deepgram Flux and saving a key is the consent to send it speech. A new install has neither, so nothing is sent to either.
 
-Otherwise speech recognition (Moonshine or Whisper), reading text on screen and spoken controls run on your computer. Speech recognition is off on a new install.
+Otherwise speech recognition (Moonshine or Whisper), reading text on screen and the spoken controls (stop, cancel, pause, yes and no) run on your computer. Speech recognition is off on a new install.
 
 ## Your provider
 

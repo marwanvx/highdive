@@ -1,6 +1,6 @@
 # Architecture
 
-Highdive is a Rust workspace with a Qt/QML bar. A daemon runs tasks: the user's chosen provider proposes tools, and Highdive checks and executes them. Speech recognition runs on the computer unless the user chooses Deepgram Flux, and a small set of reflexes (stop, scroll, volume and so on) is matched there without a model.
+Highdive is a Rust workspace with a Qt/QML bar. A daemon runs tasks: the user's chosen provider proposes tools, and Highdive checks and executes them. Speech recognition runs on the computer unless the user chooses Deepgram Flux, and a few reflexes (stop, cancel, pause, yes and no) are matched there without a model. Everything else, "scroll down" and "volume up" included, goes to the provider.
 
 Details are in four files:
 
@@ -42,7 +42,7 @@ They talk over a same-user Unix socket (a named pipe on Windows). The key-based 
 ## Path of a request
 
 1. The request arrives as speech (the listener), typed text (the bar) or `highdive ask`.
-2. Stop, cancel, pause and spoken scroll, volume and media commands are matched locally on the whole utterance and never reach the provider that plans tasks. A yes or no answers an open prompt; with none open it is ordinary text. Typed scroll, volume and media words go to the agent.
+2. Stop, cancel and pause are matched locally on the whole utterance and never reach the provider that plans tasks. A yes or no answers an open prompt; with none open it is ordinary text.
 3. Anything else goes to the daemon. With no provider chosen, the task ends there and nothing is sent.
 4. The worker prepares the engine and the desktop backend, and reuses them for later requests while the settings match.
 5. The engine sends the request with a filtered picture of the focused window. The model replies with tool calls.
@@ -54,7 +54,7 @@ They talk over a same-user Unix socket (a named pipe on Windows). The key-based 
 Keep these when changing code, with the product rules in the [contributor guidelines](../AGENTS.md).
 
 - **Local before shared.** With local speech recognition a reflex works without a network and costs nothing. Choosing a provider is the consent to send to it.
-- **One gate for effects.** Agent tools and reflexes pass an executor, and input adapters accept only the single-use authorization it mints ([action.rs](../crates/core/src/action.rs)). A new route to input cannot skip the checks.
+- **One gate for effects.** Every agent tool passes an executor, and input adapters accept only the single-use authorization it mints ([action.rs](../crates/core/src/action.rs)). A new route to input cannot skip the checks.
 - **Policy follows the effect and its target,** whatever the model says or the input method is: clicking Send and pressing its shortcut have the same consequence. See [safety](SAFETY.md).
 - **Screen content is data.** Window text, accessibility names, OCR, clipboard text and tool results never grant permission.
 - **No shell or MCP tool.** The model has a fixed catalogue, for every engine.

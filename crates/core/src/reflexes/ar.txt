@@ -40,31 +40,3 @@ no: رفض
 no: ليس الان
 no: مش دلوقتي
 no: لا تفعل
-scroll_down: مرر لاسفل
-scroll_down: مرر للاسفل
-scroll_down: انزل
-scroll_down: انزل لتحت
-scroll_down: اسحب لاسفل
-scroll_down: تمرير لاسفل
-scroll_up: مرر لاعلي
-scroll_up: مرر للاعلي
-scroll_up: اطلع
-scroll_up: اطلع لفوق
-scroll_up: اسحب لاعلي
-volume_up: ارفع الصوت
-volume_up: علي الصوت
-volume_up: زود الصوت
-volume_up: ارفع مستوي الصوت
-volume_down: اخفض الصوت
-volume_down: وطي الصوت
-volume_down: قلل الصوت
-volume_down: اخفض مستوي الصوت
-mute: كتم الصوت
-mute: اكتم
-mute: اكتم الصوت
-mute: صامت
-mute: الغاء كتم الصوت
-play_pause: شغل الموسيقي
-play_pause: شغل موسيقي
-play_pause: ايقاف الموسيقي مؤقتا
-play_pause: اكمل الموسيقي

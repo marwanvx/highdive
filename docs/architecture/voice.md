@@ -36,7 +36,7 @@ On Windows the listener holds the talk key with the low-level keyboard hook desc
 
 Moonshine returns no probabilities, so a final is checked for plausibility ([`confidence.rs`](../../crates/voice/src/confidence.rs)): enough speech (250 ms), a believable rate of characters per second, no word dominating, few odd characters. A doubtful final does nothing, even if it is a command. The check does not catch a fluent hallucination, and any other plausible sentence goes to the agent. Use push-to-talk or turn the microphone off in noisy or private places.
 
-Reflexes are stop, cancel, pause, scroll, volume, mute, play/pause, yes and no, matched as the whole utterance against English and the voice language ([phrase tables](../../crates/core/src/reflexes)). Stop, cancel and pause also act on partial text, so a partial that equals one halts early. They never wait for a model. A spoken yes never approves; see [safety](../SAFETY.md).
+Reflexes are stop, cancel, pause, yes and no, matched as the whole utterance against English and the voice language ([phrase tables](../../crates/core/src/reflexes)). Stop, cancel and pause also act on partial text, so a partial that equals one halts early. They never wait for a model. A spoken yes never approves; see [safety](../SAFETY.md).
 
 A final is dropped if Stop was used or the pending question changed since the utterance began, so late speech cannot answer a different prompt.
 

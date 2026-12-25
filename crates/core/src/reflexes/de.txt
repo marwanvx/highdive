@@ -38,32 +38,3 @@ no: nein danke
 no: ablehnen
 no: nicht jetzt
 no: tu es nicht
-scroll_down: scrollen
-scroll_down: scroll nach unten
-scroll_down: runterscrollen
-scroll_down: nach unten
-scroll_down: nach unten scrollen
-scroll_down: scrolle nach unten
-scroll_up: scroll nach oben
-scroll_up: hochscrollen
-scroll_up: nach oben
-scroll_up: nach oben scrollen
-scroll_up: scrolle nach oben
-volume_up: lauter
-volume_up: lautstärke erhöhen
-volume_up: mach lauter
-volume_up: lauter machen
-volume_up: lautstärke hoch
-volume_down: leiser
-volume_down: lautstärke verringern
-volume_down: mach leiser
-volume_down: leiser machen
-volume_down: lautstärke runter
-mute: stumm
-mute: stummschalten
-mute: ton aus
-mute: ton an
-play_pause: musik abspielen
-play_pause: spiel musik
-play_pause: musik pausieren
-play_pause: musik fortsetzen

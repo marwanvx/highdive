@@ -1,13 +1,9 @@
 use crate::router::{Daemon, Routed, Router};
 use highdive_core::{
     Said, VoiceEvent,
-    action::{Control, Target, instant_control, instant_scroll},
-    commands::Reflex,
     task::Ended,
     timeline::{RequestTimer, Stage},
 };
-#[cfg(target_os = "linux")]
-use highdive_desktop::Desktop;
 use highdive_voice::{Final, Result, TalkFeedback};
 use std::{path::Path, sync::Mutex, time::Instant};
 
@@ -179,16 +175,6 @@ impl Feedback {
 
 pub fn run(path: Option<&Path>) -> Result<()> {
     let (mut engine, hotkey) = super::recognizer(path.is_none())?;
-    // A worker keeps the shared portal connection served while this thread blocks on the shortcut
-    // threads' registration; on a current-thread runtime both wait for each other forever.
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(1)
-        .enable_all()
-        .build()?;
-    // Speech and typed agent requests do not need a second remote desktop session.
-    // Only the local scroll reflex uses this connection.
-    #[cfg(target_os = "linux")]
-    let mut desktop = None;
     let voice = std::sync::Arc::new(Feedback::default());
     let session = voice.clone();
     let feedback = move |event| session.send(event);
@@ -240,58 +226,6 @@ pub fn run(path: Option<&Path>) -> Result<()> {
             })
         };
         timer.mark(Stage::RouteDecision);
-        match routed {
-            #[cfg(windows)]
-            Routed::Reflex(Reflex::Scroll(direction)) => {
-                match instant_scroll(Target::Focused, direction, crate::windows::scroll) {
-                    Ok(scroll) => match runtime.block_on(scroll) {
-                        Ok(()) => timer.mark(Stage::FirstAction),
-                        Err(e) => highdive_core::note!("scroll failed: {e}"),
-                    },
-                    Err(_) => highdive_core::note!("focused scroll blocked"),
-                }
-            }
-            #[cfg(target_os = "linux")]
-            Routed::Reflex(Reflex::Scroll(direction)) => {
-                // A reflex that fails is said and forgotten: an error out of here would end listening.
-                match instant_scroll(Target::Focused, direction, |action| action) {
-                    Ok(action) => match runtime.block_on(async {
-                        let connection = match &desktop {
-                            Some(connection) => connection,
-                            None => desktop.insert(Desktop::start().await?),
-                        };
-                        connection.dispatch(action).await
-                    }) {
-                        Ok(_) => timer.mark(Stage::FirstAction),
-                        Err(e) => highdive_core::note!("scroll failed: {e}"),
-                    },
-                    Err(_) => highdive_core::note!("focused scroll blocked"),
-                }
-            }
-            Routed::Reflex(reflex) => {
-                if let Some(control) = reflex.control() {
-                    // The same executor and the same functions as the agent's volume and media tools.
-                    let media = control == Control::PlayPause;
-                    match instant_control(control, |authorized| async move {
-                        if media {
-                            highdive_agent::control::media(authorized).await
-                        } else {
-                            highdive_agent::control::volume(authorized).await
-                        }
-                    }) {
-                        Ok(run) => {
-                            match runtime.block_on(run) {
-                                Ok(state) => highdive_core::note!("{reflex:?}: {state}"),
-                                Err(e) => highdive_core::note!("{reflex:?} failed: {e}"),
-                            }
-                            timer.mark(Stage::FirstAction);
-                        }
-                        Err(_) => highdive_core::note!("volume and media control blocked"),
-                    }
-                }
-            }
-            _ => {}
-        }
         let timeline = timer.finish();
         let done = routed != Routed::Agent;
         if let Some(text) = &retry {
@@ -313,8 +247,6 @@ pub fn run(path: Option<&Path>) -> Result<()> {
             match routed {
                 _ if retry.is_some() => "retry",
                 Routed::Halted => "halted",
-                Routed::Reflex(Reflex::Scroll(_)) => "portal",
-                Routed::Reflex(_) => "control",
                 _ => "ignored",
             }
         );
@@ -326,7 +258,7 @@ pub fn run(path: Option<&Path>) -> Result<()> {
         }
         Ok(())
     };
-    let result = match path {
+    match path {
         Some(path) => engine.replay(path, emit),
         // Registered only for a live session: replay needs no permission.
         None => {
@@ -340,15 +272,7 @@ pub fn run(path: Option<&Path>) -> Result<()> {
                 voice.send(voice.capture_event(event))
             })
         }
-    };
-    #[cfg(target_os = "linux")]
-    if let Some(desktop) = desktop {
-        let closed = runtime.block_on(desktop.close());
-        result?;
-        closed?;
-        return Ok(());
     }
-    result
 }
 
 #[cfg(test)]
@@ -434,22 +358,22 @@ mod tests {
 
     #[test]
     fn complete_command_is_not_retried() {
-        assert_eq!(retry(&heard("Scroll down.", false)), None);
+        assert_eq!(retry(&heard("Stop.", false)), None);
     }
 
     #[test]
     fn doubtful_text_is_shown_not_run_even_if_it_is_a_command() {
-        let mut result = heard("scroll down", false);
+        let mut result = heard("stop", false);
         result.confident = false;
-        assert_eq!(retry(&result), Some("scroll down".into()));
+        assert_eq!(retry(&result), Some("stop".into()));
     }
 
     #[test]
     fn lost_audio_never_acts_even_if_the_text_looks_like_a_command() {
-        assert_eq!(retry(&heard("scroll down", true)), Some(String::new()));
+        assert_eq!(retry(&heard("stop", true)), Some(String::new()));
     }
 
-    /// `scroll down` played backwards over noise: whatever the model makes of it, no action.
+    /// A clip played backwards over noise: whatever the model makes of it, it is no command.
     fn garbled(wav: &[u8]) -> Vec<u8> {
         let mut samples: Vec<i16> = hound::WavReader::new(wav)
             .unwrap()
@@ -478,7 +402,7 @@ mod tests {
     }
 
     #[test]
-    fn garbled_clip_through_the_real_model_runs_nothing() {
+    fn garbled_clip_through_the_real_model_is_no_command() {
         if !Recognizer::has_model("tiny", "en").unwrap() {
             eprintln!("skipping garbled clip: Moonshine tiny is not installed");
             return;
@@ -493,11 +417,9 @@ mod tests {
                 "garbled clip heard {:?} confident={}",
                 result.text, result.confident
             );
-            assert!(
-                retry(&result).is_some() || highdive_core::commands::scroll(&result.text).is_none(),
-                "{:?}",
-                result.text
-            );
+            let command = highdive_core::commands::reflex(&result.text).is_some()
+                || highdive_core::commands::answer(&result.text).is_some();
+            assert!(retry(&result).is_some() || !command, "{:?}", result.text);
         }
     }
 }

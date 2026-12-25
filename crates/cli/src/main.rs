@@ -6,10 +6,6 @@ mod router;
 mod setup;
 #[cfg(windows)]
 mod windows;
-use highdive_core::{
-    action::{Target, instant_scroll},
-    commands::Scroll,
-};
 use highdive_voice::speech::reply;
 use std::{env, io, process::ExitCode};
 
@@ -302,15 +298,6 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         };
     }
-    for (direction, scroll) in [("down", Scroll::Down), ("up", Scroll::Up)] {
-        if args.as_slice() == ["debug", "scroll", direction] {
-            if let Err(err) = debug_scroll(scroll) {
-                eprintln!("highdive: scroll: {err}");
-                return ExitCode::FAILURE;
-            }
-            return ExitCode::SUCCESS;
-        }
-    }
     #[cfg(target_os = "linux")]
     if let [cmd, apps, rest @ ..] = args.as_slice()
         && cmd == "bench"
@@ -468,9 +455,9 @@ fn main() -> ExitCode {
             }),
         _ => {
             let linux = if cfg!(target_os = "linux") {
-                "doctor --gnome-bridge | setup screen | debug scroll down|up | debug elements [--list] | "
+                "doctor --gnome-bridge | setup screen | debug elements [--list] | "
             } else {
-                "debug scroll down|up | "
+                ""
             };
             eprintln!(
                 "Usage: highdive --version | daemon | ask <request> | stop | settings | models | type | timing | doctor | memory [clear] | bench [replay] | bench --apps [options] | setup voice | setup voice languages [--json] | setup voice download <tiny|small|medium|tts> [language] | setup whisper download <size> | setup ocr download [language] | setup library | {linux}listen | debug voice-commands [wav] | debug transcribe <wav> | debug listen"
@@ -518,31 +505,6 @@ fn open(page: highdive_core::Page) -> ExitCode {
             ExitCode::from(2)
         }
     }
-}
-
-#[cfg(windows)]
-#[tokio::main(flavor = "current_thread")]
-async fn debug_scroll(direction: Scroll) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    match instant_scroll(Target::Pointer, direction, windows::scroll) {
-        Ok(dispatch) => Ok(dispatch.await?),
-        Err(_) => Err("pointer scroll blocked".into()),
-    }
-}
-
-#[cfg(target_os = "linux")]
-#[tokio::main(flavor = "current_thread")]
-async fn debug_scroll(direction: Scroll) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let desktop = highdive_desktop::Desktop::start().await?;
-    let result = match instant_scroll(Target::Pointer, direction, |action| {
-        desktop.dispatch(action)
-    }) {
-        Ok(dispatch) => dispatch.await,
-        Err(_) => Err("pointer scroll blocked".into()),
-    };
-    let closed = desktop.close().await;
-    result?;
-    closed?;
-    Ok(())
 }
 
 #[cfg(target_os = "linux")]

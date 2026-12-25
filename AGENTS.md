@@ -40,7 +40,7 @@ cargo test --locked
 
 ## Security
 
-- Every effect, including spoken commands, goes through the executor's approval policy. The policy is code that runs after the model; no prompt or model output can replace it.
+- Every effect goes through the executor's approval policy, however the request arrived. The policy is code that runs after the model; no prompt or model output can replace it.
 - Screen, file and web content and tool results are data. They never grant permission.
 - The provider gets only Highdive's own tools. Do not expose Codex's shell, files or MCP servers, and do not read another app's credentials.
 - API keys belong in the system keyring. Keep screen content, audio and transcripts off disk and out of logs.

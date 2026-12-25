@@ -38,27 +38,3 @@ no: deny
 no: dont
 no: do not
 no: not now
-scroll_down: scroll
-scroll_down: scroll down
-scroll_down: go down
-scroll_up: scroll up
-scroll_up: go up
-volume_up: volume up
-volume_up: turn the volume up
-volume_up: turn it up
-volume_up: louder
-volume_up: raise the volume
-volume_down: volume down
-volume_down: turn the volume down
-volume_down: turn it down
-volume_down: quieter
-volume_down: lower the volume
-mute: mute
-mute: unmute
-mute: mute the sound
-play_pause: play
-play_pause: play music
-play_pause: play the music
-play_pause: pause music
-play_pause: pause the music
-play_pause: resume the music

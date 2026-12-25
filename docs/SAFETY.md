@@ -117,6 +117,5 @@ Content that its owner marks as sensitive (as password managers do) is refused. 
 
 The ways to stop are in [Using Highdive](USING.md#stopping-and-pausing). A partial transcript equal to stop, cancel or pause halts early, before you finish the sentence. **Stop cannot undo anything already sent.**
 
-**Teach me** refuses the agent's clicks, typing, launches, controls, clipboard writes and file changes, even with full access. Looking, drawing and reading local files still work, and clipboard reads follow the policy above. It does not cover spoken reflexes: saying "volume up" or "play" still works.
-
+**Teach me** refuses the agent's clicks, typing, launches, controls, clipboard writes and file changes, even with full access. Looking, drawing and reading local files still work, and clipboard reads follow the policy above.
 The code is in [action.rs](../crates/core/src/action.rs) and [risk.rs](../crates/core/src/risk.rs). What leaves your computer is in [Privacy](PRIVACY.md).

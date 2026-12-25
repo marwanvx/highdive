@@ -245,14 +245,6 @@ pub async fn setup_screen() -> io::Result<usize> {
     Ok(monitors)
 }
 
-pub(super) async fn restore_desktop() -> io::Result<super::Desktop> {
-    let backend = Backend::open(Authorization::Restore).await?;
-    Ok(super::Desktop {
-        portal: backend.remote,
-        session: backend.session,
-    })
-}
-
 impl PortalSession {
     pub async fn open(mode: Authorization) -> io::Result<Self> {
         let mut backend = Backend::open(mode).await?;
@@ -533,23 +525,6 @@ mod tests {
             let remote = session.pipewire().await;
             session.close().await.map_err(io::Error::other)?;
             remote.map_err(io::Error::other)?;
-            Ok(())
-        })
-    }
-    #[test]
-    #[ignore = "requires a remembered input grant"]
-    fn restore_input_live() -> io::Result<()> {
-        if !crate::linux::live_portal_enabled() {
-            return Ok(());
-        }
-        run(async {
-            let desktop = crate::Desktop::start().await.map_err(io::Error::other)?;
-            let fd = desktop
-                .portal
-                .connect_to_eis(&desktop.session, Default::default())
-                .await;
-            desktop.close().await.map_err(io::Error::other)?;
-            fd.map_err(io::Error::other)?;
             Ok(())
         })
     }

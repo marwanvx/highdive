@@ -20,8 +20,6 @@ pub trait Daemon: Send + Sync + 'static {
 pub enum Routed {
     /// A stop reflex went to the supervisor.
     Halted,
-    /// A local control for the caller to run (scroll).
-    Reflex(Reflex),
     /// Everything else goes to the agent.
     Agent,
     Nothing,
@@ -62,7 +60,7 @@ impl<D: Daemon> Router<D> {
 
     /// Text of an utterance that is still going. Only a stop reflex acts on it.
     pub fn partial(&self, text: &str, speech_end: Instant) {
-        if let Some(r) = self.phrases.reflex(text).filter(|r| r.is_halt()) {
+        if let Some(r) = self.phrases.reflex(text) {
             self.daemon.halt(r == Reflex::Pause);
             highdive_core::note!(
                 "{r:?} from a partial, {:.0?} after the end of speech",
@@ -84,14 +82,13 @@ impl<D: Daemon> Router<D> {
         finished: impl FnOnce(&Ended) + Send + 'static,
     ) -> Routed {
         match self.phrases.reflex(text) {
-            Some(r) if r.is_halt() => {
+            Some(r) => {
                 self.daemon.halt(r == Reflex::Pause);
                 Routed::Halted
             }
             None if !self.push_to_talk && self.phrases.answer(text) == Some(true) => {
                 Routed::Nothing
             }
-            Some(r) => Routed::Reflex(r),
             None if text.trim().is_empty() => Routed::Nothing,
             None => {
                 let (daemon, request) = (self.daemon.clone(), text.to_owned());

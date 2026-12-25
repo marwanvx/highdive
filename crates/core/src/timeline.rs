@@ -9,7 +9,6 @@ pub enum Stage {
     RouteDecision,
     Capture,
     FirstModelToken,
-    FirstAction,
     Verification,
     FirstReplyText,
     RiskyAction,
@@ -23,7 +22,6 @@ impl Stage {
             Self::RouteDecision => "route_decision",
             Self::Capture => "capture",
             Self::FirstModelToken => "first_model_token",
-            Self::FirstAction => "first_action",
             Self::Verification => "verification",
             Self::RiskyAction => "risky_action",
             Self::FirstReplyText => "first_reply_text",
@@ -98,7 +96,6 @@ mod tests {
             RouteDecision,
             Capture,
             FirstModelToken,
-            FirstAction,
             Verification,
             FirstReplyText,
         ];
