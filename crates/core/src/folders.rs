@@ -35,8 +35,34 @@ pub(crate) fn base(var: &str, under_home: &str, roams: bool) -> io::Result<PathB
     #[cfg(not(windows))]
     {
         let _ = roams;
-        absolute("HOME")
+        // Without HOME, as under some service managers, the password database still says.
+        env::home_dir()
+            .filter(|home| home.is_absolute())
             .map(|home| home.join(under_home))
             .ok_or_else(|| io::Error::other(format!("set {var} or HOME to an absolute path")))
+    }
+}
+
+#[cfg(all(test, not(windows)))]
+mod tests {
+    use super::*;
+    use std::process::Command;
+
+    #[test]
+    fn a_missing_home_is_looked_up() {
+        const TEST: &str = "folders::tests::a_missing_home_is_looked_up";
+        // Only a process of its own can do without the variable.
+        if env::var_os("HOME").is_none() {
+            assert!(state_home().unwrap().ends_with(".local/state"));
+            return;
+        }
+        let out = Command::new(env::current_exe().unwrap())
+            .args(["--exact", TEST])
+            .env_remove("HOME")
+            .env_remove("XDG_STATE_HOME")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert!(String::from_utf8_lossy(&out.stdout).contains("1 passed"));
     }
 }
