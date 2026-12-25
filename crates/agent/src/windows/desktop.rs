@@ -171,6 +171,11 @@ impl WindowsDesktop {
         marks: Vec<(u32, Rect)>,
         local: bool,
     ) -> io::Result<(View, FrameTarget)> {
+        // While one window hands over to the next, as after a folder is opened, none has the keyboard.
+        let end = Instant::now() + Duration::from_secs(2);
+        while self.win32.focused().is_none() && Instant::now() < end {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
         let mut tries = 3;
         let (model, scene): (ModelFrame, Scene) = loop {
             let front = self.front()?;
