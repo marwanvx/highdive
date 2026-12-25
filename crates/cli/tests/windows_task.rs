@@ -799,8 +799,9 @@ fn stop_while_dragging(rig: &Rig) {
                 json!({"steps": [{"op": "drag", "at": point(0), "to": point(99), "path": path}]}),
             )])
             .unwrap();
+        // Soon after the press of the round before, at the same place, it counts as a double click.
         window.wait(mark, "the press", |e| {
-            e["kind"] == "mouse" && e["action"] == "down"
+            e["kind"] == "mouse" && (e["action"] == "down" || e["action"] == "double")
         });
         thread::sleep(Duration::from_millis(50));
         let stopped = Instant::now();

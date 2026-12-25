@@ -460,7 +460,11 @@ async fn buttons_wheels_and_drags_arrive_as_sent() {
     let mut window = TestWindow::open(&[]);
     desktop.focus(window.id()).await.unwrap();
 
+    // The wheel goes to the window Windows last saw the pointer over. The product's injector makes sure
+    // of that with a movement of its own; this layer below it does not.
+    let since = window.mark();
     move_to(&mut desktop, window.center("list")).await;
+    window.wait(since, "the pointer over the list", mouse("list", "move"));
     let since = window.mark();
     send(&mut desktop, InputEvent::Scroll { dx: 0, dy: 3 }).await;
     let turned = window.wait(since, "the wheel at the list", mouse("list", "wheel"));
