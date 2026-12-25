@@ -184,7 +184,7 @@ The workflow then runs the [desktop tests](../crates/desktop/tests/windows.rs) o
 ```powershell
 cargo build -p highdive-desktop --example testwin
 $env:HIGHDIVE_TEST_DESKTOP=1
-cargo test -p highdive-desktop --test windows -- --ignored --test-threads=1 --nocapture
+cargo test -p highdive-desktop --test windows --test windows_capture -- --ignored --test-threads=1 --nocapture
 ```
 
 [testwin](../crates/desktop/examples/testwin/main.rs) is the window they act on: it writes down every message it gets and can freeze, hide from capture, disable or minimize on command. Tests drive it through [support](../crates/desktop/tests/support/mod.rs), which waits for conditions instead of sleeping. [normal_user](../crates/desktop/tests/normal_user/mod.rs) reruns a test with a standard user's rights, because the runner is elevated.

@@ -17,12 +17,15 @@ The time limits on this page are base values. Slow machines stretch them up to 4
 
 ## Windows
 
-[`desktop/src/windows/`](../../crates/desktop/src/windows/) has the first pieces; no task runs on Windows yet. Every call hangs off `Win32::connect`, which declares per-monitor-v2 DPI awareness and refuses a process already declared otherwise, so all numbers are physical pixels of the virtual screen. A window is identified by program file name, class and package family name, looking behind the frame host of a packaged app. Pictures are taken with BitBlt. Input goes through `SendInput` and is refused, with the reason, at a window with a higher integrity level (an unreadable one counts as higher), on a protected screen or in a locked session.
+[`desktop/src/windows/`](../../crates/desktop/src/windows/) has the first pieces; no task runs on Windows yet. Every call hangs off `Win32::connect`, which declares per-monitor-v2 DPI awareness and refuses a process already declared otherwise, so all numbers are physical pixels of the virtual screen. A window is identified by program file name, class and package family name, looking behind the frame host of a packaged app. Input goes through `SendInput` and is refused, with the reason, at a window with a higher integrity level (an unreadable one counts as higher), on a protected screen or in a locked session.
+
+`Screen` takes a monitor and cuts it to the focused window with the shared filter; [`stack`](../../crates/desktop/src/capture/stack.rs) decides from the windows above it what is blacked out and when there is no picture at all (the window hides from capture or is see-through, or nothing of it is uncovered). Pictures come from Windows Graphics Capture, one session each because a still screen sends no second frame, and from BitBlt where that is missing, fails, cannot drop its yellow border or runs without a graphics card: on such a machine BitBlt took a third of the time and gave the same pixels. Neither has the pointer. Not covered: a monitor that is not the one showing most of the window, rounded corners (what is behind shows in them), and notifications, which no CI machine shows.
 
 Traps, each found on the CI desktop:
 
 - `SetForegroundWindow` returns, and the window counts as foreground, before its thread has raised it. `focus` waits until nothing ordinary covers it and then for one composition; input sent earlier lands on the window behind.
 - Of wheel events sent in the same instant Windows loses some: a scroll is one event per axis with all its notches.
+- Without the access for borderless capture, `IsBorderRequired` reads back as false and the border is drawn all the same.
 - A process started with a lowered token cannot open even its own pipes unless the token's default DACL lets it (tests only).
 
 ## Portal session
