@@ -51,9 +51,9 @@ jobs:
         run: |
           Add-Type -AssemblyName System.Windows.Forms
           "$((Get-CimInstance Win32_OperatingSystem).Caption), session $((Get-Process -Id $PID).SessionId), interactive $([Environment]::UserInteractive)"
-          "screen before: $([Windows.Forms.SystemInformation]::VirtualScreen)"
-          Set-DisplayResolution -Width 1920 -Height 1080 -Force
-          "screen after: $((Get-DisplayResolution | Out-String).Trim())"
+          "screen: $([Windows.Forms.SystemInformation]::VirtualScreen)"
+          # The runner starts at 1024x768. The tests print the monitor they then find.
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force | Out-Null
 
       - name: Build the test window
         if: ${{ !cancelled() }}

@@ -6,9 +6,13 @@ use windows::{
     Win32::{
         Foundation::{HANDLE, HANDLE_FLAG_INHERIT, SetHandleInformation, WAIT_OBJECT_0},
         Security::{
-            Authorization::ConvertStringSidToSidW, CreateRestrictedToken, GetLengthSid, LUA_TOKEN,
-            PSID, SID_AND_ATTRIBUTES, SetTokenInformation, TOKEN_ALL_ACCESS, TOKEN_MANDATORY_LABEL,
-            TokenIntegrityLevel,
+            Authorization::{
+                ConvertStringSecurityDescriptorToSecurityDescriptorW, ConvertStringSidToSidW,
+                SDDL_REVISION_1,
+            },
+            CreateRestrictedToken, GetLengthSid, GetSecurityDescriptorDacl, LUA_TOKEN,
+            PSECURITY_DESCRIPTOR, PSID, SID_AND_ATTRIBUTES, SetTokenInformation, TOKEN_ALL_ACCESS,
+            TOKEN_DEFAULT_DACL, TOKEN_MANDATORY_LABEL, TokenDefaultDacl, TokenIntegrityLevel,
         },
         System::Threading::{
             CreateProcessAsUserW, GetCurrentProcess, GetExitCodeProcess, OpenProcessToken,
@@ -39,6 +43,32 @@ fn standard_user_token() -> Owned<HANDLE> {
                 Attributes: 0x20,
             },
         };
+        // What an elevated process makes is open to administrators only, which this token no longer is: without
+        // another default the new process could not open even its own pipes.
+        let mut everyone = PSECURITY_DESCRIPTOR::default();
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            w!("D:(A;;GA;;;WD)"),
+            SDDL_REVISION_1,
+            &mut everyone,
+            None,
+        )
+        .unwrap();
+        let mut dacl = TOKEN_DEFAULT_DACL::default();
+        let (mut present, mut defaulted) = Default::default();
+        GetSecurityDescriptorDacl(
+            everyone,
+            &mut present,
+            &mut dacl.DefaultDacl,
+            &mut defaulted,
+        )
+        .unwrap();
+        SetTokenInformation(
+            *token,
+            TokenDefaultDacl,
+            (&raw const dacl).cast(),
+            size_of::<TOKEN_DEFAULT_DACL>() as u32,
+        )
+        .unwrap();
         SetTokenInformation(
             *token,
             TokenIntegrityLevel,

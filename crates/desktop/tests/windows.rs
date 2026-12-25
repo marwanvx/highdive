@@ -368,8 +368,20 @@ async fn keys_and_text_arrive_as_sent() {
         start.elapsed()
     );
 
-    // Ctrl+A, then new text.
+    // Ctrl+A goes down in order and up in reverse, then new text replaces the selection.
+    let since = window.mark();
     send(&mut desktop, InputEvent::Chord(vec![29, 30])).await;
+    window.wait(since, "Ctrl to rise", key(0x11, false));
+    let keys: Vec<_> = window
+        .events(since)
+        .iter()
+        .filter(|e| e["kind"] == "key")
+        .map(|e| (e["vk"].as_u64().unwrap(), e["down"] == true))
+        .collect();
+    assert_eq!(
+        keys,
+        [(0x11, true), (0x41, true), (0x41, false), (0x11, false)]
+    );
     type_text(&mut desktop, "two").await.unwrap();
     window.until_state("the replaced text", |s| s["edit"] == "two");
     assert!(type_text(&mut desktop, "bell\u{7}").await.is_err());

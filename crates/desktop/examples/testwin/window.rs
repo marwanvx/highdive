@@ -11,6 +11,7 @@ use windows::{
         Graphics::Gdi::*,
         System::LibraryLoader::GetModuleHandleW,
         UI::{
+            Controls::EM_SETSEL,
             Input::KeyboardAndMouse::{EnableWindow, SetFocus},
             WindowsAndMessaging::*,
         },
@@ -144,6 +145,11 @@ unsafe extern "system" fn subclass(
     note(window, name, message, wparam, lparam);
     // SAFETY: `proc` is the procedure this one replaced on this window.
     unsafe {
+        // Ctrl+A selects everything, as in today's edit controls; the plain one of user32 does not.
+        if message == WM_CHAR && wparam.0 == 1 {
+            SendMessageW(window, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(-1)));
+            return LRESULT(0);
+        }
         let proc: WNDPROC = std::mem::transmute::<isize, WNDPROC>(proc);
         CallWindowProcW(proc, window, message, wparam, lparam)
     }
