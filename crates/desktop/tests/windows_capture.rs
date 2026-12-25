@@ -679,7 +679,7 @@ fn yellow(frame: &Frame) -> usize {
 fn borders_during(
     desktop: Win32,
     time: Duration,
-    grab: impl Fn(&mut Screen) + Send,
+    grab: impl Fn(&mut Screen) + Sync,
 ) -> (usize, usize) {
     let monitor = primary(&desktop);
     let before = yellow(&desktop.bitblt(monitor.rect).unwrap());
@@ -717,6 +717,18 @@ async fn capture_draws_no_border() {
         screen.grab_with(Method::Graphics, &monitor).unwrap();
     });
     println!("Windows Graphics Capture: {seen} of {looks} looks saw a border");
+}
+
+/// What an overlay over the whole screen must do to the picture of the window under it.
+enum Effect {
+    /// The window shows as it is.
+    None,
+    /// The overlay's own content shows: it lets clicks through.
+    Shown,
+    /// Black where the overlay is, the window elsewhere.
+    Black(Rect),
+    /// No picture, naming the program.
+    Refused,
 }
 
 #[tokio::test]
