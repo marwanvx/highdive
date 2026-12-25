@@ -37,6 +37,7 @@ fn write_value(
     value: &IUIAutomationValuePattern,
     wanted: &str,
     same: impl Fn(&str) -> bool,
+    ignored: Option<io::Error>,
     send: impl Fn(::windows::core::Result<()>) -> io::Result<()>,
     sent: &Mutex<bool>,
     seen: &mut Option<String>,
@@ -53,12 +54,14 @@ fn write_value(
         Ok((same(&now), Some(now)))
     })?;
     if !shown && seen.as_deref() == Some(before.as_str()) {
-        // Nothing changed: it does not take that.
-        *sent.lock().unwrap() = false;
-        return Err(match done {
-            Err(why) => why,
-            Ok(()) => no_such_item(),
-        });
+        // Nothing changed, so another way of doing this cannot do it twice.
+        return match (done, ignored) {
+            (Err(why), _) | (Ok(()), Some(why)) => {
+                *sent.lock().unwrap() = false;
+                Err(why)
+            }
+            (Ok(()), None) => Ok(false),
+        };
     }
     done.map(|()| shown)
 }
@@ -334,7 +337,7 @@ fn change(
                 let value = value_pattern(&c).filter(|_| numeric(element.role));
                 let value = value.ok_or_else(unsupported)?;
                 let same = |now: &str| now.trim().parse() == Ok(*wanted);
-                return write_value(&value, &wanted.to_string(), same, send, sent, seen);
+                return write_value(&value, &wanted.to_string(), same, None, send, sent, seen);
             };
             // SAFETY: live properties and a call on the pattern.
             let (min, max) = unsafe {
@@ -399,7 +402,9 @@ fn change(
             } else {
                 // A drop-down list that only reports its value takes the name of one of its items as that.
                 let value = value_pattern(&c).ok_or_else(unsupported)?;
-                write_value(&value, &item.text, |now| now == item.text, send, sent, seen)
+                let same = |now: &str| now == item.text;
+                let ignored = Some(no_such_item());
+                write_value(&value, &item.text, same, ignored, send, sent, seen)
             }
         }
         ElementOp::Reveal => {

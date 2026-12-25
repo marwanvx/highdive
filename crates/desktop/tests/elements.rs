@@ -417,12 +417,15 @@ async fn winforms_controls_are_set_and_a_dialog_does_not_block() {
     assert!(matches!(values.set(size, &none).await, Outcome::NotSent(_)));
     let volume = find(&map, "slider", "Volume");
     assert!(values.operability(volume).await.number);
-    let seven = values.set(volume, &ElementOp::Number(7.)).await;
-    println!("slider to 7: {seven:?}");
+    // A track bar of this toolkit reports how far along it is, in percent, and takes a number in the same unit.
+    println!("slider holds {:?}", volume.value);
+    assert_eq!(
+        confirmed(values.set(volume, &ElementOp::Number(70.)).await).as_deref(),
+        Some("70")
+    );
     let too_far = values.set(volume, &ElementOp::Number(700.)).await;
     println!("slider to 700: {too_far:?}");
     assert!(!matches!(too_far, Outcome::Confirmed(_)));
-    confirmed(seven);
 
     let open = find(&map, "button", "Open question");
     let start = Instant::now();
