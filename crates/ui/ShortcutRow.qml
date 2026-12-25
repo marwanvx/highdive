@@ -10,6 +10,12 @@ SettingRow {
     property string refusal
     signal recorded(string shortcut)
 
+    // What a Windows keyboard prints where the names in config.toml differ.
+    readonly property var printed: Qt.platform.os === "windows" ? ({ "Super": "Win", "Return": "Enter", "BackSpace": "Backspace",
+        "Escape": "Esc", "Prior": "Page Up", "Page_Up": "Page Up", "Next": "Page Down", "Page_Down": "Page Down",
+        "Left": "←", "Up": "↑", "Right": "→", "Down": "↓" }) : ({})
+    function cap(name) { return printed[name.trim()] ?? name.trim() }
+
     hint: recording ? refusal !== "" ? refusal : qsTr("Press the new keys, or Escape to keep the old ones.") : ""
     hintColor: refusal !== "" ? "#ffbe6b" : "#8f96a4"
 
@@ -58,7 +64,7 @@ SettingRow {
         activeFocusOnTab: true
         Accessible.role: Accessible.Button
         Accessible.name: row.title
-        Accessible.description: row.value
+        Accessible.description: row.value.split("+").map(row.cap).join("+")
         Accessible.onPressAction: { forceActiveFocus(); row.start() }
         onActiveFocusChanged: if (!activeFocus) row.recording = false
         // While it listens, no key means anything else, not even Escape or Tab.
@@ -83,15 +89,14 @@ SettingRow {
                 model: row.recording ? row.held : row.value.split("+")
                 delegate: Rectangle {
                     required property string modelData
-                    width: Math.max(26, cap.implicitWidth + 14)
+                    width: Math.max(26, face.implicitWidth + 14)
                     height: 24
                     radius: 7
                     color: "#333844"
                     Text {
-                        id: cap
+                        id: face
                         anchors.centerIn: parent
-                        // The key config.toml calls Super has the Windows logo there.
-                        text: parent.modelData.trim() === "Super" && Qt.platform.os === "windows" ? "Win" : parent.modelData.trim()
+                        text: row.cap(parent.modelData)
                         color: "#f2f4f8"
                         font.pixelSize: 12
                         font.weight: Font.Medium
