@@ -118,6 +118,9 @@ pub fn check_model(setting: &str, language: &str) -> Result<()> {
     if File::open(&path)?.read_exact(&mut magic).is_err() || &magic != b"lmgg" {
         return Err(format!("{shown} is not a whisper.cpp ggml model").into());
     }
+    // Said here, where Settings shows it, not when the first words are lost.
+    #[cfg(windows)]
+    crate::windows::ascii_file(&path)?;
     multilingual(&path, language)
 }
 
@@ -323,25 +326,18 @@ impl Utterance for Recording<'_> {
         }
         writer.finalize()?;
         // whisper.cpp reads WAV from stdin and writes plain text to stdout.
-        const OPTIONS: [&str; 12] = [
-            "-t", "1", "-bs", "1", "-bo", "1", "-np", "-nt", "-otxt", "-of", "-", "-f",
-        ];
         let mut command = Command::new(&self.engine.cli);
         #[cfg(not(windows))]
-        command
-            .arg("-m")
-            .arg(&self.engine.model)
-            .args(["-l", &self.engine.language])
-            .args(OPTIONS)
-            .arg("-");
+        command.arg("-m").arg(&self.engine.model);
         #[cfg(windows)]
-        let _arguments = {
-            let model = self.engine.model.to_str().ok_or("invalid model path")?;
-            let mut arguments = vec!["-m", model, "-l", &self.engine.language];
-            arguments.extend(OPTIONS);
-            arguments.push("-");
-            crate::windows::response_file(&mut command, &arguments)?
-        };
+        {
+            let (folder, name) = crate::windows::ascii_file(&self.engine.model)?;
+            command.current_dir(folder).args(["-m", &name]);
+            crate::windows::with_our_libraries(crate::windows::hidden(&mut command))?;
+        }
+        command.args(["-l", &self.engine.language]).args([
+            "-t", "1", "-bs", "1", "-bo", "1", "-np", "-nt", "-otxt", "-of", "-", "-f", "-",
+        ]);
         let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

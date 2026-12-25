@@ -19,7 +19,6 @@ use std::{
     os::windows::{ffi::OsStrExt, ffi::OsStringExt, process::CommandExt},
     path::{Path, PathBuf},
     process::Command,
-    sync::atomic::{AtomicU32, Ordering},
 };
 
 fn known_folder(id: &GUID) -> Result<PathBuf> {
@@ -51,36 +50,37 @@ pub(crate) fn hidden(command: &mut Command) -> &mut Command {
     command.creation_flags(CREATE_NO_WINDOW)
 }
 
-/// An argument file that is removed when the program is done with it.
-pub(crate) struct ResponseFile(PathBuf);
-
-impl Drop for ResponseFile {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
-    }
-}
-
-/// Give whisper.cpp's program its arguments in a UTF-8 file. Its command line arrives in the
-/// system's code page, but it reads the model's path as UTF-8, so a user name outside ASCII would
-/// break it. The file holds paths and options only; the audio stays on stdin.
-pub(crate) fn response_file(command: &mut Command, arguments: &[&str]) -> Result<ResponseFile> {
-    static NEXT: AtomicU32 = AtomicU32::new(0);
-    // A relative ASCII name, so the folder's own name never reaches the command line.
-    let name = format!(
-        "highdive-whisper-{}-{}.args",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    );
-    let folder = std::env::temp_dir();
-    let file = ResponseFile(folder.join(&name));
-    std::fs::write(&file.0, arguments.join("\n"))?;
-    hidden(command).current_dir(folder).arg(format!("@{name}"));
-    // Libraries Highdive ships beside itself (the Visual C++ runtime) serve the program too.
+/// Find the libraries Highdive ships beside itself (the Visual C++ runtime) from a program it
+/// starts, too.
+pub(crate) fn with_our_libraries(command: &mut Command) -> Result<&mut Command> {
     let ours = std::env::current_exe()?;
     let path = std::env::var_os("PATH").unwrap_or_default();
     let folders = std::env::split_paths(&path).chain(ours.parent().map(Path::to_path_buf));
-    command.env("PATH", std::env::join_paths(folders)?);
-    Ok(file)
+    Ok(command.env("PATH", std::env::join_paths(folders)?))
+}
+
+/// A folder to start whisper.cpp's program in and an ASCII name for `model` there. The program
+/// looks for the file in the system's code page and then opens it as UTF-8, so only ASCII
+/// satisfies both. The folder can be named anything.
+pub(crate) fn ascii_file(model: &Path) -> Result<(PathBuf, String)> {
+    let ascii = |path: &Path| {
+        let name = path.file_name()?.to_str().filter(|name| name.is_ascii())?;
+        Some((path.parent()?.to_path_buf(), name.to_owned()))
+    };
+    ascii(model)
+        .or_else(|| ascii(&short_path(model)?))
+        .ok_or_else(|| SpeechError::ModelPath.into())
+}
+
+/// The short (8.3) name of an existing file, where the drive makes them.
+fn short_path(path: &Path) -> Option<PathBuf> {
+    let terminated: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    let mut short = vec![0; 32_768];
+    // SAFETY: the input is NUL-terminated and the output length is that of the buffer.
+    let length =
+        unsafe { GetShortPathNameW(PCWSTR(terminated.as_ptr()), Some(&mut short)) } as usize;
+    let short = short.get(..length).filter(|s| !s.is_empty())?;
+    Some(OsString::from_wide(short).into())
 }
 
 /// Whether Windows' privacy settings refuse this program the microphone. Windows before 1903
@@ -101,16 +101,11 @@ pub(crate) fn narrow_path(path: &Path) -> Result<CString> {
     if let Some(narrow) = narrow(&wide) {
         return Ok(CString::new(narrow)?);
     }
-    let terminated: Vec<u16> = wide.iter().copied().chain([0]).collect();
-    let mut short = vec![0; 32_768];
-    // SAFETY: the input is NUL-terminated and the output length is that of the buffer.
-    let length =
-        unsafe { GetShortPathNameW(PCWSTR(terminated.as_ptr()), Some(&mut short)) } as usize;
-    match short
-        .get(..length)
-        .filter(|s| !s.is_empty())
-        .and_then(narrow)
-    {
+    let short = short_path(path).and_then(|short| {
+        let wide: Vec<u16> = short.as_os_str().encode_wide().collect();
+        narrow(&wide)
+    });
+    match short {
         Some(narrow) => Ok(CString::new(narrow)?),
         // Short names can be turned off for a drive.
         None => Err(SpeechError::ModelPath.into()),
@@ -163,6 +158,20 @@ mod tests {
             // What the C++ runtime does with it: read the bytes in the system's code page.
             let back = widen(narrow.as_bytes());
             assert_eq!(std::fs::read_to_string(back).unwrap(), name);
+        }
+    }
+
+    #[test]
+    fn whisper_gets_an_ascii_name_whatever_the_folder_is_called() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("Zo\u{eb} \u{645}\u{631}");
+        std::fs::create_dir(&folder).unwrap();
+        for name in ["ggml-base.bin", "\u{646}\u{645}\u{648}\u{630}\u{62c}.bin"] {
+            let model = folder.join(name);
+            std::fs::write(&model, name).unwrap();
+            let (folder, ascii) = ascii_file(&model).unwrap();
+            assert!(ascii.is_ascii(), "{ascii}");
+            assert_eq!(std::fs::read_to_string(folder.join(ascii)).unwrap(), name);
         }
     }
 

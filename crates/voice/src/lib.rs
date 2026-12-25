@@ -117,7 +117,7 @@ pub enum SpeechError {
     NoWords,
     /// A library a local engine needs is not on this computer. Windows only.
     Runtime,
-    /// Moonshine cannot be given the path of its files. Windows only.
+    /// An engine cannot be given the path of its files. Windows only.
     ModelPath,
     Decoder,
 }
@@ -147,7 +147,7 @@ impl std::fmt::Display for SpeechError {
                 "A speech library file is missing. Install the Microsoft Visual C++ Redistributable, or download the speech engine again in Settings → Voice."
             }
             Self::ModelPath => {
-                "Moonshine cannot open files under a folder with these characters. Use Whisper or Deepgram in Settings → Voice."
+                "The speech engine cannot open a file with these characters in its name or folder. Rename it, or choose another engine in Settings → Voice."
             }
             Self::Decoder => "Speech recognition failed. Check Settings → Voice.",
         })
