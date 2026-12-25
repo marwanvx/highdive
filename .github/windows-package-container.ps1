@@ -22,7 +22,8 @@ $daemon = Start-Process "$app\highdive.exe" -ArgumentList daemon -PassThru -Redi
 Start-Sleep 5
 $said = & "$app\highdive.exe" stop 2>&1
 "daemon says: $said"; if ("$said" -notmatch 'idle') { $failed = 1 }
-# No one sees a window here; this shows whether Qt loads from the folder alone.
+# No one sees a window here, and Server Core lacks parts of the desktop that Qt calls: this only shows
+# that Qt loads from the folder. Its ending is reported, not judged; the other test judges the bar.
 $bar = Start-Process "$app\highdive-ui.exe" -PassThru -RedirectStandardError C:\hd\bar.err
 Start-Sleep 15
 if ($bar.HasExited) { "bar: ended with $($bar.ExitCode)" } else {
