@@ -628,6 +628,14 @@ fn every_windows_program_name_counts_and_the_system_only_adds() {
     ] {
         assert!(!runs(file), "{file}");
     }
+    // Named one by one: each starts code, mounts a volume or signs in to a server when opened.
+    for extension in
+        "library-ms search-ms searchconnector-ms scf theme themepack deskthemepack chm \
+                      xll wsb jnlp ws pyz pyzw vsix iso img vhd vhdx url lnk website rdp mdb"
+            .split_whitespace()
+    {
+        assert!(runs(&format!("a.{extension}")), "{extension}");
+    }
     let pathext = ".COM;.EXE; .Rb ;";
     assert!(win::runs_code("task.rB", pathext, None));
     assert!(win::runs_code("setup.msi", pathext, None));

@@ -194,6 +194,8 @@ pub struct Codex<R, W> {
     /// The model list launch::catalog wrote, kept while its threads may read it.
     catalog: Option<tempfile::TempPath>,
     _child: Option<Child>,
+    /// Ends with the session what the child itself started.
+    _tree: launch::Tree,
 }
 
 impl Codex<ChildStdout, ChildStdin> {
@@ -255,13 +257,14 @@ impl Codex<ChildStdout, ChildStdin> {
 
     async fn launch(consent: &Consent) -> Result<Self, EngineError> {
         let (mut command, catalog) = launch::command(consent.codex_path.as_deref()).await?;
-        let mut child =
+        let (mut child, tree) =
             launch::spawn(&mut command).map_err(|e| EngineError::Launch(e.to_string()))?;
         let (Some(tx), Some(rx)) = (child.stdin.take(), child.stdout.take()) else {
             return Err(EngineError::Launch("no stdio".into()));
         };
         let mut codex = Self::connect(rx, tx, Some(child));
         codex.catalog = catalog;
+        codex._tree = tree;
         Ok(codex)
     }
 }
@@ -306,6 +309,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Codex<R, W> {
             speed: crate::Speed::default(),
             catalog: None,
             _child: child,
+            _tree: Default::default(),
         }
     }
 

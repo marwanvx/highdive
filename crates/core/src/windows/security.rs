@@ -8,7 +8,8 @@ use ::windows::{
                 GetSecurityInfo, SDDL_REVISION_1, SE_KERNEL_OBJECT,
             },
             GetTokenInformation, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID,
-            SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER, TokenUser,
+            SECURITY_ATTRIBUTES, TOKEN_ELEVATION, TOKEN_QUERY, TOKEN_USER, TokenElevation,
+            TokenUser,
         },
         System::Threading::{GetCurrentProcess, OpenProcessToken},
     },
@@ -60,6 +61,29 @@ pub(crate) fn current_user() -> io::Result<String> {
     // SAFETY: on success the buffer starts with a TOKEN_USER whose SID points into it.
     let user = unsafe { &*buffer.as_ptr().cast::<TOKEN_USER>() };
     text(user.User.Sid)
+}
+
+/// Whether this process runs as administrator: `None` when Windows does not say.
+pub fn elevated() -> Option<bool> {
+    let mut token = HANDLE::default();
+    // SAFETY: the pseudo handle of this process is always valid.
+    unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) }.ok()?;
+    // SAFETY: the call succeeded, so this is an open handle that nothing else closes.
+    let token = unsafe { OwnedHandle::from_raw_handle(token.0) };
+    let mut elevation = TOKEN_ELEVATION::default();
+    let mut length = 0;
+    // SAFETY: the structure is as long as the length passed with it.
+    unsafe {
+        GetTokenInformation(
+            HANDLE(token.as_raw_handle()),
+            TokenElevation,
+            Some((&raw mut elevation).cast()),
+            size_of::<TOKEN_ELEVATION>() as u32,
+            &mut length,
+        )
+    }
+    .ok()?;
+    Some(elevation.TokenIsElevated != 0)
 }
 
 /// The SID that owns the kernel object behind `handle`. Without a special privilege nobody can

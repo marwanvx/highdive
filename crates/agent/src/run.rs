@@ -1422,10 +1422,26 @@ impl<D: Desktop> Tools<D> {
         self.open(Ok(target)).await
     }
 
+    /// A look at the disk, off the thread that watches for Stop: a drive or mount that stopped
+    /// answering holds it for minutes. The thread is left to finish by itself.
+    async fn on_disk<T: Send + 'static>(
+        &self,
+        look: impl FnOnce() -> T + Send + 'static,
+    ) -> Result<T, String> {
+        let (answer, answered) = tokio::sync::oneshot::channel();
+        std::thread::spawn(move || drop(answer.send(look())));
+        tokio::select! {
+            biased;
+            _ = self.supervisor.stopped() => Err("stopped".into()),
+            found = answered => found.map_err(|_| "the file lookup failed".into()),
+        }
+    }
+
     /// Ask before a tool looks at a network path: looking already signs in to that server. Whether
     /// `path` was one.
     async fn approve_network(&mut self, path: &str) -> Result<bool, String> {
-        let Some(to) = open::network(path)? else {
+        let asked = path.to_owned();
+        let Some(to) = self.on_disk(move || open::network(&asked)).await?? else {
             return Ok(false);
         };
         self.gate(Target::Focused, Effect::Network(to), Context::default())
@@ -2696,19 +2712,24 @@ impl<D: Desktop> Tools<D> {
                 if let Some(path) = open::file_url(&url) {
                     self.approve_network(path).await?;
                 }
-                self.open(open::url(&url)).await
+                let target = self.on_disk(move || open::url(&url)).await?;
+                self.open(target).await
             }
             Call::OpenFile { path } => {
-                let network = self.approve_network(&path).await?;
-                let mut target = open::file(&path);
-                if network && target.is_err() {
-                    target = open::folder(&path).or(target);
-                }
+                self.approve_network(&path).await?;
+                // An `open` step does not look before this, so it may name a folder.
+                let target = self
+                    .on_disk(move || {
+                        let file = open::file(&path);
+                        file.or_else(|why| open::folder(&path).map_err(|_| why))
+                    })
+                    .await?;
                 self.open(target).await
             }
             Call::OpenFolder { path } => {
                 self.approve_network(&path).await?;
-                self.open(open::folder(&path)).await
+                let target = self.on_disk(move || open::folder(&path)).await?;
+                self.open(target).await
             }
             Call::FocusWindow { handle } => {
                 let Some(expected) = self.window_handles.get(&handle).cloned() else {

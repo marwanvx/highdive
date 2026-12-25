@@ -146,9 +146,10 @@ fn session() -> &'static [String] {
         static SESSION: OnceLock<Vec<String>> = OnceLock::new();
         #[cfg(not(windows))]
         let tags = || session_tags(|k| std::env::var(k).ok());
-        // Windows says it in the user's locale, not in variables.
+        // Windows says it in the user's settings, not in variables. An app may be in the display
+        // language or follow the formats, so both count.
         #[cfg(windows)]
-        let tags = || crate::language::system_language().into_iter().collect();
+        let tags = crate::language::windows_languages;
         SESSION.get_or_init(tags)
     }
 }

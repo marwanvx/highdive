@@ -7,7 +7,10 @@ use crate::{
 };
 use ::windows::Win32::{
     Foundation::{ERROR_PIPE_BUSY, HANDLE},
-    System::Pipes::GetNamedPipeClientProcessId,
+    System::{
+        Pipes::GetNamedPipeClientProcessId, RemoteDesktop::ProcessIdToSessionId,
+        Threading::GetCurrentProcessId,
+    },
 };
 use std::{
     io,
@@ -27,6 +30,20 @@ pub(crate) fn runtime_dir() -> io::Result<PathBuf> {
     let dir = crate::folders::base("XDG_RUNTIME_DIR", "", false)?.join("highdive");
     std::fs::create_dir_all(&dir)?;
     Ok(dir)
+}
+
+fn session() -> io::Result<u32> {
+    let mut session = 0;
+    // SAFETY: `session` receives the number.
+    unsafe { ProcessIdToSessionId(GetCurrentProcessId(), &mut session) }
+        .map_err(io::Error::other)?;
+    Ok(session)
+}
+
+/// The pipe of the daemon in this session. Remote Desktop and Windows Server can sign one account
+/// in more than once, and each sign-in has a desktop of its own to be operated.
+fn name_of(path: &Path) -> io::Result<String> {
+    Ok(format!("{}-{}", pipe_name(path), session()?))
 }
 
 pub(crate) struct Lock;
@@ -54,9 +71,16 @@ fn instance(name: &str, access: &Descriptor, first: bool) -> io::Result<NamedPip
 
 impl Listener {
     pub(crate) fn bind(path: &Path) -> io::Result<Self> {
-        let name = pipe_name(path);
+        let name = name_of(path)?;
         let user = security::current_user()?;
-        let only_this_user = Descriptor::parse(&format!("O:{user}D:P(A;;GA;;;{user})"))?;
+        // An elevated daemon does what it is told with administrator rights, so only an elevated
+        // program may tell it: without the label any program of this user could.
+        let label = if security::elevated() == Some(true) {
+            "S:(ML;;NW;;;HI)"
+        } else {
+            ""
+        };
+        let only_this_user = Descriptor::parse(&format!("O:{user}D:P(A;;GA;;;{user}){label}"))?;
         let next = instance(&name, &only_this_user, true).map_err(|error| {
             if error.kind() == io::ErrorKind::PermissionDenied {
                 io::Error::other("already running")
@@ -99,7 +123,7 @@ pub(crate) fn unbind(_path: &Path) -> io::Result<()> {
 /// Connect, and check who owns the pipe before anything is sent. The server is not allowed to
 /// act as us: tokio asks for identification only.
 pub(crate) async fn connect(path: &Path) -> io::Result<NamedPipeClient> {
-    let name = pipe_name(path);
+    let name = name_of(path)?;
     let until = Instant::now() + Duration::from_secs(2);
     let pipe = loop {
         match ClientOptions::new().open(&name) {
@@ -108,6 +132,13 @@ pub(crate) async fn connect(path: &Path) -> io::Result<NamedPipeClient> {
                 if e.raw_os_error() == Some(ERROR_PIPE_BUSY.0 as i32) && Instant::now() < until =>
             {
                 sleep(Duration::from_millis(20)).await;
+            }
+            Err(e) if e.kind() == io::ErrorKind::PermissionDenied && only_readable(&name) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "Highdive is running as administrator. Close it and start it normally, or run \
+                     this as administrator too.",
+                ));
             }
             done => break done?,
         }
@@ -119,6 +150,17 @@ pub(crate) async fn connect(path: &Path) -> io::Result<NamedPipeClient> {
         ));
     }
     Ok(pipe)
+}
+
+/// Whether the pipe is this user's and may be read, not written: its daemon is elevated and this
+/// program is not.
+fn only_readable(name: &str) -> bool {
+    ClientOptions::new()
+        .write(false)
+        .open(name)
+        .is_ok_and(|pipe| {
+            security::owner(pipe.as_raw_handle()).ok() == security::current_user().ok()
+        })
 }
 
 /// A blocking connection for a caller that is not async.
@@ -171,18 +213,27 @@ mod tests {
     use super::*;
     use crate::task::{EndKind, Ended, Jobs, TaskEvent};
     use ::windows::Win32::{
-        Security::{ImpersonateAnonymousToken, RevertToSelf},
+        Security::{
+            Authorization::ConvertStringSidToSidW, DuplicateTokenEx, GetLengthSid,
+            ImpersonateAnonymousToken, ImpersonateLoggedOnUser, PSID, RevertToSelf,
+            SID_AND_ATTRIBUTES, SecurityImpersonation, SetTokenInformation, TOKEN_ADJUST_DEFAULT,
+            TOKEN_DUPLICATE, TOKEN_IMPERSONATE, TOKEN_MANDATORY_LABEL, TOKEN_QUERY,
+            TokenImpersonation, TokenIntegrityLevel,
+        },
         System::{
             Console::{
                 AttachConsole, CTRL_C_EVENT, FreeConsole, GenerateConsoleCtrlEvent,
                 SetConsoleCtrlHandler,
             },
-            Threading::{CREATE_NEW_CONSOLE, GetCurrentThread},
+            Threading::{
+                CREATE_NEW_CONSOLE, GetCurrentProcess, GetCurrentThread, OpenProcessToken,
+            },
         },
     };
+    use ::windows::core::w;
     use std::{
         fs,
-        io::{BufRead, BufReader},
+        io::{BufRead, BufReader, Write as _},
         os::windows::{fs::OpenOptionsExt, process::CommandExt},
         process::{Child, Command, Stdio},
     };
@@ -215,6 +266,9 @@ mod tests {
         let runtime = runtime();
         let _guard = runtime.enter();
         let listener = Listener::bind(&path).unwrap();
+        // One account signed in twice has two daemons.
+        let this = format!("-{}", session().unwrap());
+        assert!(listener.name.ends_with(&this), "{}", listener.name);
         let described = security::describe(listener.next.as_raw_handle()).unwrap();
         println!("pipe: {described}");
         // One entry, and it names the owner.
@@ -228,6 +282,83 @@ mod tests {
         anonymous_may_read(&open).unwrap();
     }
 
+    /// Give this thread the integrity of a program started without administrator rights.
+    fn as_a_normal_program<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
+        std::thread::spawn(move || {
+            let (mut own, mut lowered) = (HANDLE::default(), HANDLE::default());
+            let mut medium = PSID::default();
+            // SAFETY: each handle and the SID receive what the next call takes; the label is as
+            // long as the length passed with it. Only this thread changes, and it then ends.
+            unsafe {
+                OpenProcessToken(GetCurrentProcess(), TOKEN_DUPLICATE, &mut own).unwrap();
+                DuplicateTokenEx(
+                    own,
+                    TOKEN_QUERY | TOKEN_IMPERSONATE | TOKEN_ADJUST_DEFAULT,
+                    None,
+                    SecurityImpersonation,
+                    TokenImpersonation,
+                    &mut lowered,
+                )
+                .unwrap();
+                ConvertStringSidToSidW(w!("S-1-16-8192"), &mut medium).unwrap();
+                let label = TOKEN_MANDATORY_LABEL {
+                    // SE_GROUP_INTEGRITY
+                    Label: SID_AND_ATTRIBUTES {
+                        Sid: medium,
+                        Attributes: 0x20,
+                    },
+                };
+                SetTokenInformation(
+                    lowered,
+                    TokenIntegrityLevel,
+                    (&raw const label).cast(),
+                    size_of_val(&label) as u32 + GetLengthSid(medium),
+                )
+                .unwrap();
+                ImpersonateLoggedOnUser(lowered).unwrap();
+            }
+            work()
+        })
+        .join()
+        .unwrap()
+    }
+
+    #[test]
+    fn a_normal_program_is_told_that_highdive_runs_as_administrator() {
+        assert_eq!(
+            security::elevated(),
+            Some(true),
+            "needs an elevated test run"
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("control.sock");
+        let server = runtime();
+        let _guard = server.enter();
+        let listener = Listener::bind(&path).unwrap();
+        // What the label is for: without it such a program may write to the pipe.
+        let user = security::current_user().unwrap();
+        let unlabelled = Descriptor::parse(&format!("O:{user}D:P(A;;GA;;;{user})")).unwrap();
+        let open = format!("{}-unlabelled", listener.name);
+        let _other = instance(&open, &unlabelled, true).unwrap();
+        let writable = as_a_normal_program(move || {
+            fs::File::options()
+                .read(true)
+                .write(true)
+                .open(open)
+                .map(drop)
+        });
+        // Past the harness's capture, so that a passing run shows what Windows does by itself.
+        writeln!(
+            std::io::stderr(),
+            "an unlabelled pipe of an elevated daemon, written to normally: {writable:?}"
+        )
+        .unwrap();
+        let error =
+            as_a_normal_program(move || runtime().block_on(connect(&path)).map(drop).unwrap_err());
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied, "{error}");
+        assert!(error.to_string().contains("as administrator"), "{error}");
+    }
+
     #[test]
     fn a_pipe_another_owner_created_first_is_not_trusted() {
         let dir = tempfile::tempdir().unwrap();
@@ -235,7 +366,7 @@ mod tests {
         runtime().block_on(async {
             // Owned by the Administrators group, not by this user, and open to everyone.
             let theirs = Descriptor::parse("O:BAD:(A;;GA;;;WD)").unwrap();
-            let mut squatter = instance(&pipe_name(&path), &theirs, true)
+            let mut squatter = instance(&name_of(&path).unwrap(), &theirs, true)
                 .expect("needs an elevated test run, as on CI");
             let heard = async {
                 squatter.connect().await.unwrap();
