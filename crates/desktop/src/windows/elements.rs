@@ -53,6 +53,7 @@ const TRANSACTION: u32 = 1500;
 const PROBE: u32 = 500;
 /// How long a click is waited for: one that opens a dialog may not return until the dialog is closed.
 const PRESS: u32 = 500;
+const PASSWORDS: u32 = 10000;
 /// Threads still waiting inside an app that never answered. Past this no more are made until one returns.
 const MAX_STUCK: usize = 4;
 
@@ -390,8 +391,8 @@ impl Values {
     /// Where the password fields of `window` and its pop-ups are, for the masks. An error means they could not be
     /// looked for.
     pub async fn passwords(&mut self, window: u64) -> io::Result<Vec<Rect>> {
-        self.run(budget::scaled(BUDGET), move |s| map::passwords(s, window))
-            .await
+        let limit = Duration::from_millis(u64::from(PASSWORDS) + 500);
+        self.run(limit, move |s| map::passwords(s, window)).await
     }
 
     /// The message of a dialog in front, for [`action::Window::dialog`]; empty when there is none.

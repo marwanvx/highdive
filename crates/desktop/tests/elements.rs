@@ -44,6 +44,30 @@ fn folder() -> PathBuf {
     folder
 }
 
+/// Edge with a profile of its own, showing `page`.
+fn edge(page: &std::path::Path, profile: &str) -> App {
+    let edge = [
+        std::env::var("ProgramFiles(x86)"),
+        std::env::var("ProgramFiles"),
+    ]
+    .into_iter()
+    .flatten()
+    .map(|root| PathBuf::from(root).join("Microsoft/Edge/Application/msedge.exe"))
+    .find(|p| p.is_file())
+    .expect("Edge is on every supported Windows");
+    let profile = folder().join(profile);
+    App(Command::new(edge)
+        .arg(format!("--user-data-dir={}", profile.display()))
+        .args([
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--window-size=900,700",
+        ])
+        .arg(page)
+        .spawn()
+        .unwrap())
+}
+
 /// Runs a script in Windows PowerShell, which has WinForms and WPF on every Windows.
 fn script(name: &str, code: &str) -> App {
     let file = folder().join(name);
@@ -514,26 +538,7 @@ async fn a_page_in_edge_is_listed_with_its_passwords_masked() {
     let mut values = Values::new(desktop);
     let page = folder().join("page.html");
     std::fs::write(&page, PAGE).unwrap();
-    let edge = [
-        std::env::var("ProgramFiles(x86)"),
-        std::env::var("ProgramFiles"),
-    ]
-    .into_iter()
-    .flatten()
-    .map(|root| PathBuf::from(root).join("Microsoft/Edge/Application/msedge.exe"))
-    .find(|p| p.is_file())
-    .expect("Edge is on every supported Windows");
-    let profile = folder().join("edge");
-    let _app = App(Command::new(edge)
-        .arg(format!("--user-data-dir={}", profile.display()))
-        .args([
-            "--no-first-run",
-            "--no-default-browser-check",
-            "--window-size=900,700",
-        ])
-        .arg(&page)
-        .spawn()
-        .unwrap());
+    let _app = edge(&page, "edge");
     let id = window_titled(&desktop, "Highdive page");
     desktop.focus(id).await.unwrap();
     let start = Instant::now();
@@ -838,4 +843,87 @@ async fn stop_before_an_effect_leaves_the_app_untouched() {
     // Without Stop the same click lands.
     click(&mut values, &send).await.unwrap();
     window.wait(since, "Send pressed", pressed);
+}
+
+/// Times ten searches for password fields, which every picture waits for.
+async fn search(
+    values: &mut Values,
+    window: u64,
+    app: &str,
+) -> Vec<highdive_desktop::capture::filter::Rect> {
+    let mut times = Vec::new();
+    let mut masks = Vec::new();
+    for _ in 0..10 {
+        let start = Instant::now();
+        masks = values.passwords(window).await.unwrap();
+        times.push(start.elapsed());
+    }
+    times.sort();
+    println!(
+        "PASSWORDS {app}: median {:?}, max {:?}, {} found",
+        times[5],
+        times[9],
+        masks.len()
+    );
+    masks
+}
+
+#[tokio::test]
+#[ignore = "takes over the screen"]
+async fn heavy_windows_are_searched_for_passwords_in_time() {
+    let desktop = desktop();
+    let mut values = Values::new(desktop);
+    for rows in [1_000, 5_000, 20_000] {
+        let page = folder().join(format!("heavy{rows}.html"));
+        let row =
+            |i| format!("<div><a href=#x>Link {i}</a> <button>Button {i}</button> text</div>");
+        let body: String = (0..rows).map(row).collect();
+        let secret = "<input type=password value=hunter2>";
+        let html =
+            format!("<!doctype html><title>Highdive heavy {rows}</title>{secret}{body}{secret}");
+        std::fs::write(&page, html).unwrap();
+        let _app = edge(&page, &format!("heavy{rows}"));
+        let id = window_titled(&desktop, &format!("Highdive heavy {rows}"));
+        desktop.focus(id).await.unwrap();
+        mapped(&mut values, id, &[("link", "Link 0")]).await;
+        // The whole tree of a long page takes the browser a while to build.
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        search(&mut values, id, &format!("Edge, {rows} rows")).await;
+        measure(&mut values, id, &format!("Edge, {rows} rows")).await;
+    }
+
+    let big = folder().join("manyfiles");
+    std::fs::create_dir_all(&big).unwrap();
+    for i in 0..5_000 {
+        std::fs::write(big.join(format!("file {i}.txt")), "x").unwrap();
+    }
+    Command::new("explorer.exe").arg(&big).status().unwrap();
+    let id = window_titled(&desktop, "manyfiles");
+    desktop.focus(id).await.unwrap();
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    search(&mut values, id, "Explorer, 5000 files").await;
+    measure(&mut values, id, "Explorer, 5000 files").await;
+    let _close = script(
+        "close.ps1",
+        "(New-Object -ComObject Shell.Application).Windows() | ForEach-Object { $_.Quit() }",
+    );
+
+    let code = PathBuf::from("C:/Program Files/Microsoft VS Code/Code.exe");
+    if code.is_file() {
+        let _app = App(Command::new(code)
+            .arg(format!(
+                "--user-data-dir={}",
+                folder().join("code").display()
+            ))
+            .arg(folder())
+            .spawn()
+            .unwrap());
+        let id = window_titled(&desktop, "Visual Studio Code");
+        desktop.focus(id).await.unwrap();
+        tokio::time::sleep(Duration::from_secs(8)).await;
+        search(&mut values, id, "VS Code").await;
+    } else {
+        println!("PASSWORDS VS Code: not installed here");
+    }
+    tokio::time::sleep(Duration::from_secs(2)).await;
 }
