@@ -8,7 +8,9 @@ use crate::{
 use ::windows::{
     Win32::{
         Foundation::{ERROR_SUCCESS, HWND, LPARAM, RECT},
-        Graphics::Dwm::{DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute},
+        Graphics::Dwm::{
+            DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmFlush, DwmGetWindowAttribute,
+        },
         Storage::Packaging::Appx::GetPackageFamilyName,
         System::Threading::{
             OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
@@ -275,6 +277,9 @@ impl Win32 {
             // SAFETY: a handle that may be null, which the call accepts.
             let ours = front == target || unsafe { GetAncestor(front, GA_ROOTOWNER) } == window;
             if ours && self.raised(window)? {
+                // The wheel is routed by what is composed on screen, which follows a frame later.
+                // SAFETY: takes no pointer. It only fails without composition, where there is nothing to wait for.
+                let _ = unsafe { DwmFlush() };
                 return Ok(());
             }
             if Instant::now() >= end {

@@ -430,6 +430,28 @@ async fn keys_and_text_arrive_as_sent() {
     });
 }
 
+/// Each window opens behind the one in front, so each round brings one forward and acts on it at once.
+#[tokio::test]
+#[ignore = "takes over the screen"]
+async fn the_first_input_after_focusing_lands() {
+    let mut desktop = desktop();
+    for round in 0..12 {
+        let window = TestWindow::open(&[]);
+        desktop.focus(window.id()).await.unwrap();
+        move_to(&mut desktop, window.center("list")).await;
+        let since = window.mark();
+        send(&mut desktop, InputEvent::Scroll { dx: 0, dy: 1 }).await;
+        send(&mut desktop, InputEvent::Click(Button::Left)).await;
+        window.until_events(
+            since,
+            &format!("wheel and click, round {round}"),
+            |events| {
+                events.iter().any(mouse("list", "wheel")) && events.iter().any(mouse("list", "up"))
+            },
+        );
+    }
+}
+
 #[tokio::test]
 #[ignore = "takes over the screen"]
 async fn buttons_wheels_and_drags_arrive_as_sent() {
@@ -437,33 +459,6 @@ async fn buttons_wheels_and_drags_arrive_as_sent() {
     let mut window = TestWindow::open(&[]);
     desktop.focus(window.id()).await.unwrap();
 
-    for gap in [0u64, 1, 2, 5, 10, 20, 50, 100] {
-        let mut arrived = Vec::new();
-        for trial in 0..20 {
-            move_to(&mut desktop, window.center("canvas")).await;
-            std::thread::sleep(std::time::Duration::from_millis(150));
-            move_to(&mut desktop, window.center("list")).await;
-            std::thread::sleep(std::time::Duration::from_millis(gap));
-            let since = window.mark();
-            send(
-                &mut desktop,
-                InputEvent::Scroll {
-                    dx: 0,
-                    dy: if trial % 2 == 0 { 1 } else { -1 },
-                },
-            )
-            .await;
-            std::thread::sleep(std::time::Duration::from_millis(100));
-            arrived.push(
-                window
-                    .events(since)
-                    .iter()
-                    .filter(|e| mouse("list", "wheel")(e))
-                    .count(),
-            );
-        }
-        println!("DIAG gap {gap}ms: {arrived:?}");
-    }
     move_to(&mut desktop, window.center("list")).await;
     let since = window.mark();
     send(&mut desktop, InputEvent::Scroll { dx: 0, dy: 3 }).await;
