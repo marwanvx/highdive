@@ -203,7 +203,10 @@ fn main() -> ExitCode {
         }
         if args.is_empty() && windows::alone_in_its_console() {
             // Should that fail, running in the console is better than not running.
-            if windows::start_in_background().is_ok() {
+            if env::current_exe()
+                .and_then(|me| windows::start_in_background(&me))
+                .is_ok()
+            {
                 return ExitCode::SUCCESS;
             }
         }
