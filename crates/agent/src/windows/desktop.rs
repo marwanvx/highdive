@@ -7,7 +7,9 @@ use crate::{
     serve::Link,
 };
 use highdive_core::action::{Authorized, Context};
-use highdive_desktop::{Element, Rect, adapters::HeldButton, open_windows::Window};
+use highdive_desktop::{
+    adapters::HeldButton, capture::filter::Rect, elements::Element, open_windows::Window,
+};
 use std::io;
 
 /// No value of this exists, so none of it can pretend to work.
