@@ -69,8 +69,8 @@ pub fn set_env(name: &str, value: &str) {
 
 /// The log, when standard error leads nowhere: this program has no console.
 pub fn log_path() -> Option<PathBuf> {
-    let base = std::env::var_os("XDG_STATE_HOME").or_else(|| std::env::var_os("LOCALAPPDATA"))?;
-    Some(PathBuf::from(base).join("highdive").join("highdive-ui.log"))
+    let state = highdive_core::folders::state_home().ok()?;
+    Some(state.join("highdive").join("highdive-ui.log"))
 }
 
 /// True when errors go to the log file, so helpers must not inherit it.

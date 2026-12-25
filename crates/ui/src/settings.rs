@@ -1,5 +1,4 @@
 use cxx_qt::{CxxQtType, Threading};
-#[cfg(target_os = "linux")]
 use highdive_core::secret;
 use std::{
     collections::HashMap,
@@ -10,10 +9,6 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
 };
-
-// Settings and keys are not in the core on Windows yet.
-#[cfg(not(target_os = "linux"))]
-const NOT_YET: &str = "Settings cannot be read or saved on this system yet.";
 
 #[cxx_qt::bridge]
 mod ffi {
@@ -187,11 +182,7 @@ fn follow(download: &Download, mut progress: impl FnMut(f64, f64)) -> String {
 
 impl ffi::Preferences {
     fn snapshot(&self) -> ffi::QString {
-        #[cfg(target_os = "linux")]
-        let settings = highdive_core::settings_json();
-        #[cfg(not(target_os = "linux"))]
-        let settings: std::io::Result<String> = Err(std::io::Error::other(NOT_YET));
-        match settings {
+        match highdive_core::settings_json() {
             Ok(json) => json,
             Err(err) => serde_json::json!({ "error": err.to_string() }).to_string(),
         }
@@ -199,12 +190,6 @@ impl ffi::Preferences {
         .into()
     }
 
-    #[cfg(not(target_os = "linux"))]
-    fn change(&self, _: ffi::QString) -> ffi::QString {
-        NOT_YET.into()
-    }
-
-    #[cfg(target_os = "linux")]
     fn change(&self, changes: ffi::QString) -> ffi::QString {
         let outcome = serde_json::from_str::<std::collections::BTreeMap<String, String>>(
             &changes.to_string(),
@@ -216,40 +201,8 @@ impl ffi::Preferences {
             .map_or_else(Default::default, |e| e.to_string().as_str().into())
     }
 
-    #[cfg(not(target_os = "linux"))]
-    fn save_key(
-        mut self: std::pin::Pin<&mut Self>,
-        provider: ffi::QString,
-        _: ffi::QString,
-        request: ffi::QString,
-    ) {
-        self.as_mut()
-            .key_state(request, provider, false, NOT_YET.into());
-    }
-
-    #[cfg(not(target_os = "linux"))]
-    fn forget_key(
-        mut self: std::pin::Pin<&mut Self>,
-        provider: ffi::QString,
-        request: ffi::QString,
-    ) {
-        self.as_mut()
-            .key_state(request, provider, false, NOT_YET.into());
-    }
-
-    #[cfg(not(target_os = "linux"))]
-    fn check_key(
-        mut self: std::pin::Pin<&mut Self>,
-        provider: ffi::QString,
-        request: ffi::QString,
-    ) {
-        self.as_mut()
-            .key_state(request, provider, false, NOT_YET.into());
-    }
-
     /// Run a keyring call off the GUI thread and report the state it leaves. A failed call does
     /// not ask the keyring a second question, so a missing service costs one wait, not two.
-    #[cfg(target_os = "linux")]
     fn keyring(
         self: std::pin::Pin<&mut Self>,
         provider: ffi::QString,
@@ -278,7 +231,6 @@ impl ffi::Preferences {
         });
     }
 
-    #[cfg(target_os = "linux")]
     fn save_key(
         self: std::pin::Pin<&mut Self>,
         provider: ffi::QString,
@@ -294,12 +246,10 @@ impl ffi::Preferences {
         });
     }
 
-    #[cfg(target_os = "linux")]
     fn forget_key(self: std::pin::Pin<&mut Self>, provider: ffi::QString, request: ffi::QString) {
         self.keyring(provider, request, secret::forget);
     }
 
-    #[cfg(target_os = "linux")]
     fn check_key(self: std::pin::Pin<&mut Self>, provider: ffi::QString, request: ffi::QString) {
         self.keyring(provider, request, |_| Ok(()));
     }
