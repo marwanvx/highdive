@@ -43,7 +43,6 @@ cc = "1.14.0"
 
 [dev-dependencies]
 hound = "3.5.1"
-tempfile = "3.27.0"
 
 # The whole-task test plays the user, with a standard user's rights.
 [target.'cfg(windows)'.dev-dependencies]
