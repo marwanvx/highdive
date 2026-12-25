@@ -146,7 +146,10 @@ impl Moonshine {
                     dll::LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | dll::LOAD_LIBRARY_SEARCH_DEFAULT_DIRS,
                 )
                 .map_err(|error| {
-                    eprintln!("highdive: Moonshine did not load: {error}");
+                    let _ = writeln!(
+                        std::io::stderr(),
+                        "highdive: Moonshine did not load: {error}"
+                    );
                     crate::SpeechError::Runtime
                 })?
                 .into()

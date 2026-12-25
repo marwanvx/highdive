@@ -1,3 +1,5 @@
+// The daemon runs this code, and must survive an error output that nothing reads any more.
+#![cfg_attr(not(test), deny(clippy::print_stderr))]
 mod confidence;
 mod flux;
 mod keyterms;
@@ -12,6 +14,7 @@ pub mod whisper;
 mod windows;
 use earshot::{Detector, FRAME_SIZE};
 use moonshine::Moonshine;
+use std::io::Write as _;
 #[cfg(test)]
 mod injection;
 #[cfg(test)]
@@ -546,7 +549,10 @@ impl Recognizer {
         }
         let (size, changed) = models::pick_size(language, &selected)?;
         if changed {
-            eprintln!("highdive: Moonshine has no {selected} model for '{language}'; using {size}");
+            let _ = writeln!(
+                std::io::stderr(),
+                "highdive: Moonshine has no {selected} model for '{language}'; using {size}"
+            );
         }
         Self::with_model(size, language)
     }

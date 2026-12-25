@@ -81,9 +81,10 @@ impl Trace {
             self.marks.pop_front();
         }
         let ms = elapsed.as_millis() as u64;
-        eprintln!(
+        crate::note!(
             "task={} round={} elapsed_ms={ms} phase={label}",
-            self.task, self.round
+            self.task,
+            self.round
         );
         self.marks.push_back((ms, self.round, label));
     }

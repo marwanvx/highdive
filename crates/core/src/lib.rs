@@ -1,3 +1,15 @@
+// The daemon runs this code, and must survive an error output that nothing reads any more.
+#![cfg_attr(not(test), deny(clippy::print_stderr))]
+/// A line for whoever reads our error output. The daemon outlives its terminal, journal or starter,
+/// so a line that cannot be written is dropped where `eprintln!` would panic.
+#[macro_export]
+macro_rules! note {
+    ($($arg:tt)*) => {{
+        let line = format!($($arg)*);
+        let _ = std::io::Write::write_all(&mut std::io::stderr(), format!("{line}\n").as_bytes());
+    }};
+}
+
 #[cfg(any(target_os = "linux", windows))]
 mod config;
 // The control channel: a Unix socket or a named pipe.

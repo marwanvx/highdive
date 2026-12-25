@@ -74,7 +74,7 @@ async fn start(
         .name("highdive-agent".into())
         .stack_size(WORKER_STACK)
         .spawn(move || worker(jobs_for_worker))?;
-    eprintln!("highdive ready");
+    crate::note!("highdive ready");
     let result = tokio::select! {
         result = bar_exit(bar) => result,
         () = shutdown => Ok(()),
@@ -104,6 +104,79 @@ pub(crate) fn pipe_name(path: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::task::{EndKind, Ended, TaskEvent};
+    use std::{
+        io::Read,
+        process::{Command, Stdio},
+        time::{Duration, Instant},
+    };
+
+    /// Echoes each request, after writing to the error output as the agent does.
+    fn talkative(mut jobs: Jobs) {
+        while let Some(job) = jobs.queue.blocking_recv() {
+            crate::note!("working on {}", job.request);
+            let _ = job.events.send(TaskEvent::End(Ended {
+                kind: EndKind::Done,
+                text: job.request,
+                success: true,
+            }));
+        }
+    }
+
+    /// Ends the daemon it holds, so a failed test leaves none behind.
+    struct Child(std::process::Child);
+
+    impl Drop for Child {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    #[test]
+    fn the_daemon_outlives_whatever_read_its_messages() {
+        const DIR: &str = "HIGHDIVE_TEST_DEAF_DAEMON";
+        const TEST: &str = "daemon::tests::the_daemon_outlives_whatever_read_its_messages";
+        if let Some(dir) = std::env::var_os(DIR) {
+            // Nothing is written before the reading end is gone.
+            let _ = std::io::stdin().read(&mut [0]);
+            run_in(Path::new(&dir), talkative).unwrap();
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let mut daemon = Child(
+            Command::new(std::env::current_exe().unwrap())
+                // Uncaptured, so it writes to the real error output.
+                .args(["--exact", TEST, "--nocapture"])
+                .env(DIR, dir.path())
+                .env("XDG_CONFIG_HOME", dir.path())
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap(),
+        );
+        drop(daemon.0.stderr.take());
+        drop(daemon.0.stdin.take());
+        let path = dir.path().join("control.sock");
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let until = Instant::now() + Duration::from_secs(30);
+        let said = loop {
+            let ended = runtime.block_on(crate::ask_at(&path, "héllo", |_| {}, |_| None));
+            match ended {
+                Ok(end) => break end.text,
+                Err(error) => {
+                    assert!(daemon.0.try_wait().unwrap().is_none(), "the daemon died");
+                    assert!(Instant::now() < until, "no answer: {error}");
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+            }
+        };
+        assert_eq!(said, "héllo");
+    }
 
     #[test]
     fn a_control_path_names_one_pipe_whatever_its_letter_case() {

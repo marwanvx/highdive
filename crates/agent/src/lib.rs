@@ -1,4 +1,6 @@
 //! The agent: fixed tools for a model to call, and the engines that call them.
+// The daemon runs this code, and must survive an error output that nothing reads any more.
+#![cfg_attr(not(test), deny(clippy::print_stderr))]
 pub mod agent;
 mod clipboard;
 pub mod control;

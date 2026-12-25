@@ -431,7 +431,7 @@ impl PortalDesktop<Gnome> {
                         shell.watch_pointer(link.supervisor.clone()).await?,
                     ))
                 } else {
-                    eprintln!(
+                    highdive_core::note!(
                         "highdive: the active GNOME bridge cannot put your pointer back after pointer actions or report your own mouse movement during them. Sign out and back in to load extension 7."
                     );
                     None

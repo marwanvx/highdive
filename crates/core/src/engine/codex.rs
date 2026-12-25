@@ -321,7 +321,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Codex<R, W> {
         self.tx.flush().await.map_err(protocol)?;
         #[cfg(feature = "live-codex-test")]
         if let Some(start) = self.trace {
-            eprintln!(
+            crate::note!(
                 "{}ms sent {} bytes={}",
                 start.elapsed().as_millis(),
                 msg["method"].as_str().unwrap_or("tool result"),
@@ -341,7 +341,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Codex<R, W> {
         let msg: Value = serde_json::from_str(&line).map_err(protocol)?;
         #[cfg(feature = "live-codex-test")]
         if let Some(start) = self.trace {
-            eprintln!(
+            crate::note!(
                 "{}ms recv {} {}",
                 start.elapsed().as_millis(),
                 msg["method"].as_str().unwrap_or("response"),

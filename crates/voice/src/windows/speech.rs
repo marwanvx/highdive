@@ -8,6 +8,7 @@ use ::windows::{
     core::HSTRING,
 };
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use std::io::Write as _;
 use std::{
     io::Cursor,
     sync::{
@@ -44,7 +45,10 @@ pub fn reply(text: Option<&str>, language: &str, cancelled: &dyn Fn() -> bool, s
         .and_then(|wav| wav.map_or(Ok(()), |wav| play(wav, cancelled, started)));
     if let Err(error) = said {
         // The reply stays on screen. The error names no text.
-        eprintln!("highdive: could not speak the reply: {error}");
+        let _ = writeln!(
+            std::io::stderr(),
+            "highdive: could not speak the reply: {error}"
+        );
     }
 }
 

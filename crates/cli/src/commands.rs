@@ -67,7 +67,7 @@ impl Daemon for Socket {
         if let Err(e) = sent
             && !gone(&e)
         {
-            eprintln!("could not stop the agent: {e}");
+            highdive_core::note!("could not stop the agent: {e}");
         }
     }
 
@@ -78,7 +78,7 @@ impl Daemon for Socket {
             Ok(Said::Halted(_) | Said::Answered(_)) => None,
             Err(e) if gone(&e) => None,
             Err(e) => {
-                eprintln!("could not reach the agent: {e}");
+                highdive_core::note!("could not reach the agent: {e}");
                 None
             }
         }
@@ -248,9 +248,9 @@ pub fn run(path: Option<&Path>) -> Result<()> {
                         connection.dispatch(action).await
                     }) {
                         Ok(_) => timer.mark(Stage::FirstAction),
-                        Err(e) => eprintln!("scroll failed: {e}"),
+                        Err(e) => highdive_core::note!("scroll failed: {e}"),
                     },
-                    Err(_) => eprintln!("focused scroll blocked"),
+                    Err(_) => highdive_core::note!("focused scroll blocked"),
                 }
             }
             Routed::Reflex(reflex) => {
@@ -266,12 +266,12 @@ pub fn run(path: Option<&Path>) -> Result<()> {
                     }) {
                         Ok(run) => {
                             match runtime.block_on(run) {
-                                Ok(state) => eprintln!("{reflex:?}: {state}"),
-                                Err(e) => eprintln!("{reflex:?} failed: {e}"),
+                                Ok(state) => highdive_core::note!("{reflex:?}: {state}"),
+                                Err(e) => highdive_core::note!("{reflex:?} failed: {e}"),
                             }
                             timer.mark(Stage::FirstAction);
                         }
-                        Err(_) => eprintln!("volume and media control blocked"),
+                        Err(_) => highdive_core::note!("volume and media control blocked"),
                     }
                 }
             }
@@ -287,11 +287,14 @@ pub fn run(path: Option<&Path>) -> Result<()> {
                 done,
             });
         }
-        for (stage, _, elapsed) in timeline.stages() {
-            eprint!("{}={:.1}ms ", stage.name(), elapsed.as_secs_f64() * 1000.);
-        }
-        eprintln!(
-            "{}",
+        let times: String = timeline
+            .stages()
+            .map(|(stage, _, elapsed)| {
+                format!("{}={:.1}ms ", stage.name(), elapsed.as_secs_f64() * 1000.)
+            })
+            .collect();
+        highdive_core::note!(
+            "{times}{}",
             match routed {
                 _ if retry.is_some() => "retry",
                 Routed::Halted => "halted",
@@ -304,7 +307,7 @@ pub fn run(path: Option<&Path>) -> Result<()> {
             && let Err(err) = highdive_core::publish(timeline)
             && !gone(&err)
         {
-            eprintln!("could not publish timeline: {err}");
+            highdive_core::note!("could not publish timeline: {err}");
         }
         Ok(())
     };

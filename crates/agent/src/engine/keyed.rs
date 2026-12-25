@@ -918,7 +918,7 @@ impl Engine for Keyed {
                     .unwrap_or_else(PoisonError::into_inner);
                 if used != Tokens::default() || (result.is_ok() && !out.is_closed()) {
                     spend.record(&billing, used).inspect_err(|e| {
-                        eprintln!("highdive: usage could not be saved: {e}");
+                        highdive_core::note!("highdive: usage could not be saved: {e}");
                     })
                 } else {
                     Ok(())

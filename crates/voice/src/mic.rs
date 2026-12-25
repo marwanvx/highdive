@@ -111,7 +111,10 @@ fn open(tx: SyncSender<Item>, hiccup: Arc<AtomicBool>) -> Result<cpal::Stream> {
         .default_input_device()
         .ok_or(SpeechError::NoMicrophone)?;
     start(&device, tx, hiccup, Some(Duration::from_secs(10))).map_err(|error| {
-        eprintln!("highdive: the microphone did not open: {error}");
+        let _ = writeln!(
+            std::io::stderr(),
+            "highdive: the microphone did not open: {error}"
+        );
         match error.downcast_ref::<cpal::Error>().map(cpal::Error::kind) {
             _ if microphone_blocked() => SpeechError::MicrophoneBlocked,
             Some(ErrorKind::PermissionDenied) => SpeechError::MicrophoneBlocked,

@@ -126,15 +126,17 @@ fn type_key(shortcut: String) {
         Ok(keys) => commands::open_text_on_press(keys, || {
             match highdive_core::open(highdive_core::Page::Text) {
                 Ok(true) => {}
-                Ok(false) => eprintln!("highdive: the bar is not running (start highdive-ui)"),
-                Err(err) => eprintln!("highdive: could not open the text box: {err}"),
+                Ok(false) => {
+                    highdive_core::note!("highdive: the bar is not running (start highdive-ui)")
+                }
+                Err(err) => highdive_core::note!("highdive: could not open the text box: {err}"),
             }
         }),
         Err(err) => {
             let notice = format!(
                 "type shortcut unavailable ({err}); `highdive type` still opens the text box"
             );
-            eprintln!("highdive: {notice}");
+            highdive_core::note!("highdive: {notice}");
         }
     }
 }
@@ -190,7 +192,7 @@ fn main() -> ExitCode {
         return match launch() {
             Ok(()) => ExitCode::SUCCESS,
             Err(err) => {
-                eprintln!("highdive: {err}");
+                highdive_core::note!("highdive: {err}");
                 ExitCode::FAILURE
             }
         };
@@ -201,7 +203,7 @@ fn main() -> ExitCode {
     }
     if args.as_slice() == ["daemon"] {
         if let Err(err) = highdive_core::run_with_speech(highdive_agent::live::live(), reply) {
-            eprintln!("highdive: {err}");
+            highdive_core::note!("highdive: {err}");
             return ExitCode::FAILURE;
         }
         return ExitCode::SUCCESS;

@@ -284,7 +284,7 @@ async fn portal(link: &Link, shell: Shell) -> Result<PortalDesktop<Gnome>, Strin
     .await
     .unwrap_or_else(|_| Err(io::ErrorKind::TimedOut.into()));
     if let Err(error) = watching {
-        eprintln!("highdive: double Escape stop is unavailable: {error}");
+        highdive_core::note!("highdive: double Escape stop is unavailable: {error}");
     }
     desktop.check_available().map_err(|e| e.to_string())?;
     Ok(desktop)
@@ -462,7 +462,7 @@ async fn start(
     let consent = codex_allowed()?;
     // Plan turns are only counted, never refused: a damaged spend file must not keep Codex from starting.
     let spend = spend
-        .inspect_err(|e| eprintln!("highdive: usage is not counted: {e}"))
+        .inspect_err(|e| highdive_core::note!("highdive: usage is not counted: {e}"))
         .ok();
     let sharing: Sharing =
         Arc::new(|| highdive_core::codex_consent().is_ok_and(|current| current.is_some()));
@@ -550,7 +550,7 @@ fn watch_escape(supervisor: Supervisor) {
         return;
     }
     if let Err(e) = keys::watch(double_escape, false, move || supervisor.stop()) {
-        eprintln!("highdive: double Escape stop is unavailable: {e}");
+        highdive_core::note!("highdive: double Escape stop is unavailable: {e}");
     }
 }
 

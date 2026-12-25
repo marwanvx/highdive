@@ -2082,7 +2082,7 @@ impl<D: Desktop> Tools<D> {
     pub(crate) async fn release_marks(&mut self) {
         self.release_pointer().await;
         if std::mem::take(&mut self.ring) && self.desktop.clear_annotations().await.is_err() {
-            eprintln!("highdive: could not clear the agent marker");
+            highdive_core::note!("highdive: could not clear the agent marker");
         }
     }
 
