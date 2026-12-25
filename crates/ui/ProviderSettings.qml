@@ -14,7 +14,7 @@ Column {
 
     readonly property var cfg: controller.config
     readonly property bool usesKey: controller.usesKey
-    readonly property bool compatible: cfg.engine === "compatible"
+    readonly property bool custom: controller.custom
     readonly property string providerTitle: controller.providerName(cfg.engine)
     readonly property bool codexPathShown: cfg.engine === "codex"
         && (cfg.codex_path !== "" || controller.modelsProblem.indexOf("codex not found") >= 0)
@@ -23,7 +23,7 @@ Column {
     readonly property bool keyWanted: usesKey && controller.keyStateKind !== "checking"
         && (!keySaved || controller.modelState === "error")
     readonly property bool connected: controller.chosen
-        && (!usesKey || keySaved || controller.environmentKeyInBar || (compatible && cfg.base_url !== ""))
+        && (!usesKey || keySaved || controller.environmentKeyInBar || (custom && cfg.base_url !== ""))
     // Codex says it works only by listing its models.
     readonly property bool usable: connected && (usesKey ? !loading : controller.modelState === "ready")
     readonly property bool codexMissing: (controller.modelsProblem || "").indexOf("codex not found") >= 0
@@ -43,7 +43,7 @@ Column {
     readonly property bool free: cfg.engine !== "codex"
     readonly property bool loading: connected && controller.modelsLoading
     // "" is the provider's own choice.
-    readonly property var entries: (compatible ? [] : [{ id: "", label: qsTr("Default"), detail: qsTr("the provider chooses") }])
+    readonly property var entries: (controller.needsModel ? [] : [{ id: "", label: qsTr("Default"), detail: controller.provider.model || qsTr("the provider chooses") }])
         .concat((cfg.model !== "" && !controller.models.includes(cfg.model) ? [cfg.model] : []).concat(controller.models)
             .map(id => ({ id: id, label: id })))
 
@@ -123,11 +123,13 @@ Column {
             model: root.controller.providers
             delegate: OptionRow {
                 required property var modelData
-                title: modelData[1]
-                subtitle: modelData[2]
-                selected: root.cfg.engine === modelData[0]
+                title: modelData.name
+                subtitle: modelData.about
+                badged: true
+                mark: modelData.mark
+                selected: root.cfg.engine === modelData.id
                 onPicked: {
-                    root.controller.chooseEngine(modelData[0])
+                    root.controller.chooseEngine(modelData.id)
                     root.controller.go("ai")
                 }
             }
@@ -148,7 +150,7 @@ Column {
         }
 
         SettingRow {
-            visible: root.compatible
+            visible: root.custom
             stacked: true
             title: qsTr("Server address")
 
@@ -156,7 +158,7 @@ Column {
                 id: baseField
                 width: parent.width
                 label: qsTr("Server address")
-                placeholder: "https://openrouter.ai/api/v1"
+                placeholder: root.cfg.engine === "compatible-anthropic" ? "https://api.example.com" : "http://localhost:11434/v1"
                 invalid: root.controller.problem !== "" && root.controller.problem.indexOf("address") >= 0
                 onAccepted: root.commitBaseUrl()
             }
@@ -169,7 +171,8 @@ Column {
             wanted: root.keyWanted
             busy: root.controller.keyBusy
             problem: root.controller.keyProblem
-            placeholder: root.compatible ? qsTr("Only if the server needs one") : qsTr("Paste your key")
+            placeholder: root.custom ? qsTr("Only if the server needs one") : qsTr("Paste your key")
+            helpPage: root.controller.provider.key_page || ""
             onSave: key => root.controller.saveKey(key)
             onRemove: root.controller.forgetKey()
         }
@@ -216,6 +219,17 @@ Column {
         textFormat: Text.PlainText
     }
 
+    Text {
+        visible: root.controller.view === "model" && root.controller.modelsNote !== ""
+        x: 16
+        width: parent.width - 32
+        text: root.controller.modelsNote
+        color: "#8f96a4"
+        font.pixelSize: 12
+        wrapMode: Text.Wrap
+        textFormat: Text.PlainText
+    }
+
     SettingsSection {
         visible: root.controller.view === "model"
         width: parent.width
@@ -241,8 +255,8 @@ Column {
         NavRow {
             id: modelRow
             title: qsTr("Model")
-            value: root.cfg.model !== "" ? root.cfg.model : root.compatible ? qsTr("Choose one") : qsTr("Default")
-            wanting: root.compatible && root.cfg.model === ""
+            value: root.cfg.model !== "" ? root.cfg.model : root.controller.needsModel ? qsTr("Choose one") : qsTr("Default")
+            wanting: root.controller.needsModel && root.cfg.model === ""
             onOpened: root.controller.go("model")
         }
 
@@ -262,7 +276,9 @@ Column {
         SettingRow {
             visible: root.controller.capped
             title: qsTr("Daily limit")
-            hint: root.cfg.daily_spend_cap_cents === 0 ? qsTr("$0 blocks every request.") : qsTr("Highdive stops for the day at this amount.")
+            hint: root.cfg.daily_spend_cap_cents === 0 ? qsTr("$0 blocks every request.")
+                : root.controller.provider.counted ? qsTr("Highdive stops for the day at this amount.")
+                : qsTr("Counts only requests whose cost %1 reports.").arg(root.providerTitle)
             hintColor: root.cfg.daily_spend_cap_cents === 0 ? "#ffbe6b" : "#8f96a4"
 
             Field {

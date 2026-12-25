@@ -18,6 +18,8 @@ function evaluate(source, declaration, context) {
 
 function setup(engine, modelState, overrides = {}) {
     const usesKey = engine !== "codex"
+    // As the page derives them from the core's table: only the user's own server has no default model.
+    const custom = engine.startsWith("compatible")
     const context = {
         config: {
             engine,
@@ -26,6 +28,8 @@ function setup(engine, modelState, overrides = {}) {
             daily_spend_cap_cents: 100,
         },
         usesKey,
+        custom,
+        needsModel: usesKey && (custom || engine === "openrouter"),
         capped: usesKey,
         chosen: engine !== "",
         modelState,
@@ -55,6 +59,15 @@ test("Codex requires a successful nonempty model list before showing ready", () 
 test("failed optional discovery does not block a manually configured endpoint", () => {
     for (const modelState of ["loading", "error", "empty"])
         assert.equal(setup("compatible", modelState, { keyringKeySaved: false })[0], true)
+})
+
+test("a listed provider without a default model needs a key and then a model", () => {
+    const unset = { engine: "openrouter", base_url: "", model: "", daily_spend_cap_cents: 100 }
+    assert.match(setup("openrouter", "ready", { config: unset, keyringKeySaved: false, keyStateKind: "missing" })[1], /paste your key/i)
+    const [ready, next] = setup("openrouter", "ready", { config: unset })
+    assert.equal(ready, false)
+    assert.match(next, /choose a model/i)
+    assert.equal(setup("openrouter", "ready", { config: { ...unset, model: "a/b" } })[0], true)
 })
 
 test("without a chosen provider nothing is ready and the next step is to choose one", () => {

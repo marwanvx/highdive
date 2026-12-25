@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Shapes
 
 // One way to do something, out of a few that need a word of explanation: a radio button with its row.
 Item {
@@ -8,6 +9,10 @@ Item {
     // Said at the right: a size, a state.
     property string detail
     property bool selected
+    // A provider's mark beside its name, or its initial where the mark may not be shown.
+    property bool badged
+    // [view box, path, fill] of the mark.
+    property var mark
     readonly property bool ruled: true
     readonly property bool ring: activeFocus && Window.window !== null && Window.window.byKeys === true
     signal picked
@@ -55,9 +60,55 @@ Item {
         }
     }
 
+    // Decoration only: the name beside it says who this is.
+    Rectangle {
+        id: badge
+        visible: row.badged
+        x: 47
+        anchors.verticalCenter: parent.verticalCenter
+        width: 30
+        height: 30
+        radius: 9
+        color: "#191c24"
+        Accessible.ignored: true
+
+        Text {
+            visible: !row.mark
+            anchors.centerIn: parent
+            text: row.title.charAt(0)
+            color: "#cdd2dc"
+            font.pixelSize: 14
+            font.weight: Font.DemiBold
+            textFormat: Text.PlainText
+            Accessible.ignored: true
+        }
+
+        Shape {
+            id: shape
+            visible: !!row.mark
+            // left, top, width, height
+            readonly property var box: row.mark ? row.mark[0].split(" ").map(Number) : [0, 0, 1, 1]
+            readonly property real fit: 18 / Math.max(box[2], box[3])
+            transform: [
+                Translate { x: -shape.box[0]; y: -shape.box[1] },
+                Scale { xScale: shape.fit; yScale: shape.fit },
+                Translate { x: (30 - shape.box[2] * shape.fit) / 2; y: (30 - shape.box[3] * shape.fit) / 2 }
+            ]
+            // CurveRenderer needs Qt 6.6; Ubuntu 24.04 ships 6.4, where the property does not exist.
+            Component.onCompleted: if (Shape.CurveRenderer !== undefined) preferredRendererType = Shape.CurveRenderer
+
+            ShapePath {
+                strokeWidth: -1
+                fillColor: row.mark ? row.mark[2] : "transparent"
+                fillRule: ShapePath.WindingFill
+                PathSvg { path: row.mark ? row.mark[1] : "" }
+            }
+        }
+    }
+
     Column {
         id: words
-        x: 47
+        x: row.badged ? 89 : 47
         width: parent.width - x - 16 - (row.detail !== "" ? side.implicitWidth + 12 : 0)
         anchors.verticalCenter: parent.verticalCenter
         spacing: 3
