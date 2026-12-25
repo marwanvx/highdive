@@ -33,7 +33,7 @@ jobs:
         if: github.event_name == 'pull_request'
         run: |
           git diff --no-renames --name-only HEAD^1 HEAD -- . \
-            ':(exclude)docs/**' ':(exclude)openspec/**' ':(top,exclude,glob)*.md' > "$RUNNER_TEMP/changed"
+            ':(exclude)docs/**' ':(top,exclude,glob)*.md' > "$RUNNER_TEMP/changed"
           # A Rust test reads docs/PRIVACY.md, so a change to it is not docs-only.
           git diff --no-renames --name-only HEAD^1 HEAD -- docs/PRIVACY.md >> "$RUNNER_TEMP/changed"
           if [[ ! -s "$RUNNER_TEMP/changed" ]]; then

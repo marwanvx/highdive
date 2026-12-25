@@ -1,6 +1,6 @@
 //! The reflexes: a short fixed list matched against the whole utterance, offline, with no model.
 //! Anything else is a request for the agent. Adding a phrase needs a measured reason
-//! (openspec/specs/voice/spec.md).
+//! (docs/architecture/voice.md).
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scroll {

@@ -3,7 +3,7 @@ name: Windows
 on:
   pull_request:
     # What ci.yml treats as documentation only. A Rust test reads docs/PRIVACY.md.
-    paths: ["**", "!docs/**", "!openspec/**", "!*.md", "docs/PRIVACY.md"]
+    paths: ["**", "!docs/**", "!*.md", "docs/PRIVACY.md"]
   push:
     branches: [main]
 
