@@ -1,5 +1,5 @@
-//! Pictures of the screen: Windows Graphics Capture, and GDI where that cannot be used. A model only gets the
-//! focused window of them, through the filter every system shares.
+//! Pictures of the screen: Windows Graphics Capture, and GDI where that cannot be used or is faster. A model only
+//! gets the focused window of them, through the filter every system shares.
 mod graphics;
 
 use super::{Monitor, Top, Win32, hwnd};
@@ -272,8 +272,18 @@ impl Screen {
     }
 
     fn connect(&mut self) {
-        let made = graphics::Graphics::new().map(|graphics| self.graphics = Some(graphics));
-        if let Err(error) = made.and_then(|()| graphics::borderless()) {
+        let chosen = graphics::Graphics::new().and_then(|graphics| {
+            let software = graphics.software;
+            self.graphics = Some(graphics);
+            if software {
+                // Measured: there GDI takes a third of the time and shows the same pixels.
+                return Err(io::Error::other(
+                    "there is no graphics card, and Windows' older way is faster without one",
+                ));
+            }
+            graphics::borderless()
+        });
+        if let Err(error) = chosen {
             self.trouble = Some(error.to_string());
             self.failures = GIVE_UP;
         }

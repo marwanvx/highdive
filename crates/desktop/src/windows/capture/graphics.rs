@@ -17,7 +17,7 @@ use ::windows::{
         Graphics::{
             Direct3D::{D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP},
             Direct3D11::*,
-            Dxgi::IDXGIDevice,
+            Dxgi::{DXGI_ADAPTER_FLAG_SOFTWARE, IDXGIAdapter1, IDXGIDevice},
             Gdi::HMONITOR,
         },
         System::WinRT::{
@@ -39,6 +39,8 @@ pub(super) struct Graphics {
     device: ID3D11Device,
     context: ID3D11DeviceContext,
     shared: IDirect3DDevice,
+    /// Windows' renderer in software stands in for a graphics card.
+    pub(super) software: bool,
 }
 
 fn failed(what: &'static str) -> impl Fn(::windows::core::Error) -> io::Error {
@@ -106,17 +108,26 @@ impl Graphics {
         let shared = unsafe { CreateDirect3D11DeviceFromDXGIDevice(&dxgi) }
             .and_then(|made| made.cast())
             .map_err(failed("no graphics device"))?;
+        // SAFETY: a live device's adapter.
+        let adapter = unsafe {
+            dxgi.GetAdapter()
+                .and_then(|a| a.cast::<IDXGIAdapter1>()?.GetDesc1())
+        }
+        .map_err(failed("no graphics device"))?;
+        // Microsoft's Basic Render Driver does not always carry the flag.
+        let software = adapter.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 != 0
+            || (adapter.VendorId, adapter.DeviceId) == (0x1414, 0x8c);
         Ok(Self {
             device,
             context,
             shared,
+            software,
         })
     }
 
     /// `white` asks for linear half floats, as an HDR screen has, and says what counts as white in them.
     pub(super) fn grab(&self, monitor: &Monitor, white: Option<f32>) -> io::Result<Frame> {
         let no = failed("Windows did not take the picture");
-        let t0 = Instant::now();
         let interop = factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>().map_err(&no)?;
         // SAFETY: a monitor handle; one that is gone only makes the call fail.
         let item: GraphicsCaptureItem =
@@ -132,8 +143,6 @@ impl Graphics {
         let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(&self.shared, format, 1, size)
             .map_err(&no)?;
         let session = pool.CreateCaptureSession(&item).map_err(&no)?;
-        eprintln!("TIMING create {:?}", t0.elapsed());
-        let setup = Instant::now();
         let frame = (|| {
             session.SetIsCursorCaptureEnabled(false).map_err(&no)?;
             // Refused or ignored where [`borderless`] says no, and then only a measurement comes here.
@@ -143,12 +152,6 @@ impl Graphics {
             loop {
                 // Fails while no frame has arrived.
                 if let Ok(frame) = pool.TryGetNextFrame() {
-                    eprintln!("TIMING started-to-frame {:?}", setup.elapsed());
-                    let t = Instant::now();
-                    let r = self.read(&frame, monitor, white);
-                    eprintln!("TIMING read {:?}", t.elapsed());
-                    return r;
-                    #[allow(unreachable_code)]
                     return self.read(&frame, monitor, white);
                 }
                 if Instant::now() >= end {
