@@ -1090,6 +1090,23 @@ fn within(patience: Duration, mut ask: impl FnMut() -> bool) -> bool {
     true
 }
 
+/// Where what arrived first differs from what was typed.
+fn differs(typed: &str, held: Option<&str>) {
+    let Some(held) = held else {
+        return println!("  the field could not be read");
+    };
+    let (want, got): (Vec<char>, Vec<char>) = (typed.chars().collect(), held.chars().collect());
+    let at = want.iter().zip(&got).take_while(|(a, b)| a == b).count();
+    let part = |all: &[char]| -> String { all[at.min(all.len())..].iter().take(24).collect() };
+    println!(
+        "  {} characters typed, {} held; from {at}: typed {:?}, held {:?}",
+        want.len(),
+        got.len(),
+        part(&want),
+        part(&got)
+    );
+}
+
 async fn measure(
     injector: &mut Injector,
     app: &mut App,
@@ -1129,6 +1146,9 @@ async fn measure(
                 app.name,
                 sent.err()
             );
+            if let Some(edit) = app.edit {
+                differs(&typed, content(edit).as_deref());
+            }
         }
     }
     println!(
@@ -1267,9 +1287,21 @@ t.oninput=()=>document.title='HDTYPE '+t.value.length+' '+h(t.value);t.focus();d
 
     let field = |edit: isize| {
         move |_: &mut Injector, typed: &str| {
-            within(Duration::from_secs(5), || {
-                content(edit).as_deref() == Some(typed)
-            })
+            // Notepad works off a backlog of keys slowly: lost is what is missing once nothing more comes.
+            let mut last = (None, Instant::now());
+            loop {
+                let held = content(edit);
+                if held.as_deref() == Some(typed) {
+                    return true;
+                }
+                if held != last.0 {
+                    last = (held, Instant::now());
+                }
+                if last.1.elapsed() > Duration::from_secs(5) {
+                    return false;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
         }
     };
     let read_lines = |folder: PathBuf| -> Arrived {
