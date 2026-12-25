@@ -55,8 +55,8 @@ mod tests {
         );
         // With the system's white at 200 nits, what is 2.5 is white and 1.0 is a grey, not clipped.
         let table = srgb_table(2.5);
-        assert_eq!(table[usize::from(bright as u16)], 255);
-        assert_eq!(table[usize::from(one as u16)], 170);
+        assert_eq!(table[usize::from(bright)], 255);
+        assert_eq!(table[usize::from(one)], 170);
         let mut bgrx = [0; 4];
         let rgba: Vec<u8> = [one, mid, black, one]
             .iter()
