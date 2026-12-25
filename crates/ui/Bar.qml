@@ -49,7 +49,8 @@ Window {
     function locate() {
         if (windows) daemon.locate(full.x, full.y, monitor ? monitor.devicePixelRatio : Screen.devicePixelRatio)
     }
-    onFullChanged: locate()
+    // Later: asked from inside the binding that changed, the answer would loop back into it.
+    onFullChanged: Qt.callLater(locate)
     Screen.onDevicePixelRatioChanged: { again.start(); locate() }
     readonly property real gap: Math.round(9 * textScale)
     x: work.x + Math.round((work.width - pill.width) / 2)

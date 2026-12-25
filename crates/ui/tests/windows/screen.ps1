@@ -214,6 +214,28 @@ try {
     Check ($worst -lt 40) "no white flash at start (most white samples in a frame: $worst)"
     Stop-Bar $bar
 
+    # ---- A running task and a question: clicks on them leave the app in front.
+    foreach ($state in "working", "approval") {
+        Remove-Item "$typed.clicks" -ErrorAction SilentlyContinue
+        $bar = Start-Bar $state
+        $w = WaitWindow $bar "Highdive"
+        Start-Sleep -Seconds 4
+        $r = Rect $w
+        $mid = [int](($r.L + $r.R) / 2)
+        Click $mid ($r.T + 30)
+        Check ((Front) -eq "Test app") "clicking the bar ($state) leaves the app in front (now: $(Front))"
+        if ($state -eq "approval") {
+            $no = Named $w "Don't allow"
+            if ($no) {
+                $at = $no.Current.BoundingRectangle
+                Click ([int]($at.X + $at.Width / 2)) ([int]($at.Y + $at.Height / 2))
+            }
+            Check ($no -and (Front) -eq "Test app") "answering the question leaves the app in front (now: $(Front))"
+        }
+        Check (-not (Test-Path "$typed.clicks")) "clicks on the bar ($state) do not reach the app below"
+        Stop-Bar $bar
+    }
+
     # ---- As users run it: excluded from capture, never taking focus.
     $bar = Start-Bar "idle"
     $w = WaitWindow $bar "Highdive"
@@ -234,10 +256,14 @@ try {
     Check ($r.T -ge 0 -and [Math]::Abs($mid - $screen.Width / 2) -le 2) "at the top centre (window $($r.L),$($r.T) to $($r.R),$($r.B))"
     Check ((Front) -eq "Test app") "showing the bar leaves the app in front"
 
-    # Left of the middle, on the words: the buttons that appear under the pointer are to the right.
-    Click ($mid - 45) ($r.T + 30)
-    Check ((Front) -eq "Test app") "clicking the bar leaves the app in front (now: $(Front))"
+    # The words of the idle bar open the text box, as on Linux: it takes the keyboard, Escape returns it.
+    Click $mid ($r.T + 30)
+    Check ((Front) -eq "Highdive input") "clicking the idle words opens the text box (in front: $(Front))"
     Check (-not (Test-Path "$typed.clicks")) "a click on the bar does not reach the app below"
+    Keys "{ESC}"
+    Check ((Front) -eq "Test app") "and Escape returns the keyboard (in front: $(Front))"
+    [void][Win]::SetCursorPos(100, 500)
+    Start-Sleep -Seconds 2
     # Inside the window but outside the part in use.
     Click ($r.L + 8) ($r.T + 200)
     Check (Test-Path "$typed.clicks") "beside the bar, clicks go through to the app"
@@ -335,7 +361,8 @@ try {
     # Dark mode reaches the title bar of Settings.
     $theme = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"
     New-Item $theme -Force | Out-Null
-    Set-ItemProperty $theme AppsUseLightTheme 0 -Type DWord
+    reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize" /v AppsUseLightTheme /t REG_DWORD /d 0 /f | Out-Null
+    Write-Host "AppsUseLightTheme is now $((Get-ItemProperty $theme).AppsUseLightTheme)"
     $bar = Start-Bar "settings" $see
     [void](WaitWindow $bar "Highdive settings")
     Start-Sleep -Seconds 2
