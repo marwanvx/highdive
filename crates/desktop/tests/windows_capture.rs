@@ -419,6 +419,7 @@ v.srcObject = s.captureStream(30);
   flat.fillStyle = '#f80';
   flat.fillRect(0, 0, 200, 150);
   if (gl) { gl.clearColor(0, 1, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT); }
+  document.title = 'HighdiveEdge gl=' + !!gl + ' video=' + v.currentTime.toFixed(0);
   requestAnimationFrame(draw);
 })();
 </script>";
@@ -427,7 +428,9 @@ v.srcObject = s.captureStream(30);
 fn near(frame: &Frame, want: [u8; 3]) -> usize {
     frame
         .pixels
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .filter(|p| p.iter().zip(want).all(|(&a, b)| a.abs_diff(b) <= 12))
         .count()
 }
@@ -482,6 +485,7 @@ async fn both_methods_show_ordinary_programs() {
                 "--new-window",
                 // A machine without a graphics card draws WebGL only if told to.
                 "--enable-unsafe-swiftshader",
+                "--ignore-gpu-blocklist",
             ])
             .arg(&page)
             .spawn()
@@ -536,11 +540,19 @@ async fn both_methods_show_ordinary_programs() {
         );
         // What the graphics processor composes on its own: the WebGL canvas and the playing video.
         if name == "HighdiveEdge" {
-            for (what, want) in [("WebGL canvas", [0, 255, 0]), ("video", [0, 136, 255])] {
-                let [by_graphics, by_gdi] = [&graphics, &gdi].map(|frame| near(frame, want));
-                println!("  {what}: {by_graphics} pixels by Graphics, {by_gdi} by GDI");
-                assert!(by_gdi > 20_000, "{what} is missing from BitBlt's picture");
-            }
+            let title = desktop.windows().unwrap().into_iter();
+            let title = title.map(|w| w.title).find(|t| t.contains(name));
+            let seen =
+                [("WebGL canvas", [0, 255, 0]), ("video", [0, 136, 255])].map(|(what, want)| {
+                    let [by_graphics, by_gdi] = [&graphics, &gdi].map(|frame| near(frame, want));
+                    println!("  {what}: {by_graphics} pixels by Graphics, {by_gdi} by GDI");
+                    by_gdi
+                });
+            println!("  page: {title:?}");
+            assert!(
+                seen.iter().all(|&n| n > 20_000),
+                "missing from BitBlt's picture"
+            );
         }
         let model = look(&mut screen, 0);
         println!("  model: {:?}", model.as_ref().map(|f| (f.width, f.height)));
