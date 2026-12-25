@@ -4,21 +4,8 @@ name: Windows package
 # build them. A release build, so not for every change: windows.yml checks those.
 on:
   workflow_dispatch:
-  pull_request:
-    paths:
-      - packaging/**
-      - crates/*/build.rs
-      - .github/workflows/windows-package.yml
-      - .github/windows-package-*.ps1
-  push:
-    branches: [main]
-    # Tags are built whatever changed.
-    tags: ["v*"]
-    paths:
-      - packaging/**
-      - crates/*/build.rs
-      - .github/workflows/windows-package.yml
-      - .github/windows-package-*.ps1
+  # release.yml calls it for a release and when packaging files change.
+  workflow_call:
 
 permissions:
   contents: read
@@ -121,3 +108,34 @@ jobs:
           name: windows-package-report
           path: report
           retention-days: 30
+
+  arm:
+    name: Start it on Windows 11 for ARM
+    needs: package
+    if: ${{ !cancelled() }}
+    runs-on: windows-11-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: highdive-windows-x64
+          path: download
+
+      # The Intel programs, run by the emulation that Windows 11 has on ARM.
+      - shell: pwsh
+        run: |
+          Expand-Archive (Get-ChildItem download -Filter *.zip).FullName app
+          $app = (Get-ChildItem app -Directory).FullName
+          & "$app\highdive.exe" --version
+          if ($LASTEXITCODE) { exit 1 }
+          & "$app\highdive.exe" doctor
+          if ($LASTEXITCODE -notin 0, 1) { exit 1 }
+          Start-Process "$app\Start Highdive.exe"
+          Start-Sleep 25
+          $running = (Get-Process highdive*).Name
+          "running: $running"
+          if ('highdive' -notin $running -or 'highdive-ui' -notin $running) {
+              Get-Content "$env:LOCALAPPDATA\highdive\highdive-ui.log" -ErrorAction Ignore
+              throw 'Highdive did not stay open'
+          }
+          exit 0

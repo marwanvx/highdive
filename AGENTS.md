@@ -67,10 +67,11 @@ cargo test --locked
 | What users need to know | [using](docs/USING.md), [configuration](docs/CONFIGURATION.md), [safety](docs/SAFETY.md), [privacy](docs/PRIVACY.md), [compatibility](docs/COMPATIBILITY.md) |
 | What the code does and why | [architecture](docs/ARCHITECTURE.md) and `docs/architecture/` |
 | How to build, test and debug | [development](docs/DEVELOPMENT.md) |
-| What is planned | [roadmap](ROADMAP.md) |
+| What changed in each version | [changelog](CHANGELOG.md) |
 
 ## Pull requests and maintenance
 
 - One topic per commit and pull request, with [Conventional Commits](https://www.conventionalcommits.org/) messages. Mark a breaking change with `!`.
+- Add a line under `[Unreleased]` in the [changelog](CHANGELOG.md) for a change users notice.
 - Say what changed, why, and what you ran. If you could not build or test a platform your change touches, say so.
 - Keep what is pinned pinned: the Rust toolchain, `Cargo.lock`, GitHub Actions by commit hash and downloaded files by SHA-256.

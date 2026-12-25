@@ -1,6 +1,6 @@
 # Desktops and languages
 
-Highdive is an early project. On Linux, run `./run` from a checkout: there is no release or package yet. Windows is an [untested preview](#windows).
+On Linux, the release is a `.deb` for Ubuntu 24.04 and one for 26.04, on 64-bit Intel, AMD or ARM; elsewhere, [build from source](../README.md#from-source). Windows is an [untested preview](#windows).
 
 ## Desktops
 
@@ -22,18 +22,18 @@ The bar runs through X11 or XWayland on every Linux desktop, so that it does not
 
 ## Windows
 
-**Untested preview: never run on a Windows 10 or 11 PC.** It needs a 64-bit Intel or AMD processor and Windows 10 version 2004 (build 19041) or newer, and no administrator rights. There is no release yet: CI can build a per-user installer and a portable zip ([development](DEVELOPMENT.md#the-windows-package)), and [a one-hour check](WINDOWS-CHECK.md) is waiting for someone with a PC.
+**Untested preview: never run on a Windows 10 or 11 PC.** It needs a 64-bit Intel or AMD processor and Windows 10 version 2004 (build 19041) or newer, and no administrator rights. The [release](https://github.com/marwanvx/highdive/releases/latest) has a per-user installer, and [a one-hour check](WINDOWS-CHECK.md) is waiting for someone with a PC.
 
 CI on Windows Server 2025 runs whole tasks through the real daemon with a scripted model, not a real provider; it tests capture, input, controls, the key watch and the bar on that machine's one screen, and, as a new standard user, starts the packaged zip and installs, upgrades and removes the installer.
 
-**Unknown**, because CI cannot show it: real Windows 10 and 11 PCs, graphics cards, HDR, screens with different scaling, a live microphone and speakers, the permission prompt and the lock screen, screen readers, and ARM.
+**Unknown**, because CI cannot show it: real Windows 10 and 11 PCs, graphics cards, HDR, screens with different scaling, a live microphone and speakers, the permission prompt and the lock screen, screen readers, and tasks on ARM: Windows 11 on ARM runs the Intel programs by emulation, and CI only starts them there. There is no 32-bit version, because Qt 6 and the speech engine have none.
 
 **Known limits:**
 
 - Double Escape does nothing while an administrator window is in front; use Stop. Highdive cannot act in that window, on a permission prompt or on the lock screen, and waits until you leave it.
 - On Windows 10, a window that draws its own see-through parts gives no picture.
 - A terminal that a program draws itself is [not recognised](SAFETY.md#known-gaps).
-- The downloads are not signed, so Windows SmartScreen warns about them, and antivirus software may warn or block.
+- The installer is not signed, so Windows SmartScreen warns about it, and antivirus software may warn or block.
 
 ## Native X11
 

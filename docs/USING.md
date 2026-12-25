@@ -1,6 +1,6 @@
 # Using Highdive
 
-This starts after [installation and the first task](../README.md). It is written for Linux, where commands are run from the checkout; [Windows](#windows) lists what differs. All commands are in [Settings and commands](CONFIGURATION.md).
+This starts after [installation and the first task](../README.md). It is written for Linux; [Windows](#windows) lists what differs. If you run Highdive from a checkout, use `./run` in place of `highdive` in the commands here. All commands are in [Settings and commands](CONFIGURATION.md).
 
 ## First start
 
@@ -20,7 +20,7 @@ Replies are written on the screen under the bar and leave after a few seconds. T
 
 Colours and size are in Settings → Replies, or ask for others in words ("yellow text on navy").
 
-To quit, right-click the bar and choose **Quit Highdive**. Running `./run` while Highdive is already open reuses the running copy, so quit first after an update.
+To quit, right-click the bar and choose **Quit Highdive**. Starting Highdive while it is already open reuses the running copy, so quit first after an update.
 
 ## Giving a task
 
@@ -34,7 +34,7 @@ For "my browser", Highdive uses your default browser and its open window. Name a
 
 ## Typing
 
-Press Ctrl+Alt+Return in any app, click the keyboard button, or run `./run type`. The first time, your desktop may ask you to allow the shortcut. Enter or the arrow sends. Escape clears the text and closes the box. If you click elsewhere, the box stays open while it holds text. It takes up to 1000 characters.
+Press Ctrl+Alt+Return in any app, click the keyboard button, or run `highdive type`. The first time, your desktop may ask you to allow the shortcut. Enter or the arrow sends. Escape clears the text and closes the box. If you click elsewhere, the box stays open while it holds text. It takes up to 1000 characters.
 
 A typed "stop", "cancel" or "pause" acts at once. A typed "yes" or "no" answers an open approval. Everything else goes to the provider.
 
@@ -65,7 +65,7 @@ To stop, use any of these:
 - the Stop button beside the bar
 - Escape twice (Windows, GNOME Wayland and X11; can be turned off)
 - say or type "stop" or "cancel"
-- `./run stop`, which builds first; `target/debug/highdive stop` does not, and suits a desktop shortcut
+- `highdive stop`, which suits a desktop shortcut (from a checkout `target/debug/highdive stop`, because `./run` builds first)
 - press the talk key while the task runs (push-to-talk)
 - on Windows and GNOME Wayland, move the mouse while Highdive is using the pointer
 
@@ -85,11 +85,11 @@ Speech recognition is off on a new install, and the microphone never starts by i
 2. Leave **Language** on Automatic (your system language), or change it.
 3. Under **Listens**, choose **Mic on** (hands-free, the default) or **Hold keys** (push-to-talk). To change the keys, click them and press the new ones.
 
-Then press the microphone button and wait for "Mic on". In push-to-talk, hold the shortcut (default Super+Alt+Space), speak and release. Push-to-talk needs the desktop's GlobalShortcuts portal, which GNOME has from version 48 (Ubuntu 24.04 ships 46, so use hands-free there). Newer desktops also want an installed application entry before they accept the shortcut. From the checkout:
+Then press the microphone button and wait for "Mic on". In push-to-talk, hold the shortcut (default Super+Alt+Space), speak and release. Push-to-talk needs the desktop's GlobalShortcuts portal, which GNOME has from version 48 (Ubuntu 24.04 ships 46, so use hands-free there). Newer desktops also want an installed application entry before they accept the shortcut. The package has one; from a checkout, add it:
 
 ```sh
 apps="${XDG_DATA_HOME:-$HOME/.local/share}/applications"; mkdir -p "$apps"
-sed "s|^Exec=.*|Exec=$PWD/target/debug/highdive|" packaging/io.github.marwanvx.highdive.desktop \
+sed "s|^Exec=.*|Exec=$PWD/target/debug/highdive|" packaging/linux/io.github.marwanvx.highdive.desktop \
   > "$apps/io.github.marwanvx.highdive.desktop"
 ```
 
@@ -99,11 +99,12 @@ These spoken commands run locally when they are the whole sentence: stop, cancel
 
 ### Spoken replies
 
-Replies are spoken if the `piper` program (from the PyPI package `piper-tts`) and `aplay` (package `alsa-utils`) are on your PATH and a voice is downloaded with `./run setup voice download tts`. Otherwise they are only written on the screen. Settings → Replies says what is missing and can download the voice.
+Replies are spoken if the `piper` program (from the PyPI package `piper-tts`) and `aplay` (package `alsa-utils`) are on your PATH and a voice is downloaded with `highdive setup voice download tts`. Otherwise they are only written on the screen. Settings → Replies says what is missing and can download the voice.
 
 ## Teach me
 
 Turn on **Teach me** in Settings to have Highdive point at what you should do without doing it. It reads and draws but does not click, type, launch or change files.
+
 ## Custom instructions
 
 **Settings → Custom instructions** takes your own words on how it should work and answer, in any language, up to 4000 characters. Save with the button or Ctrl+Return; Clear removes them. They go to the provider you chose with every conversation, from your next request, which starts a new conversation. They rank below Highdive's own rules and never change what needs your approval.
@@ -116,15 +117,15 @@ The same page lists every memory with its date, and edits or deletes them one at
 
 ## Windows
 
-An [untested preview](COMPATIBILITY.md#windows). Run `Highdive-<version>-windows-x64-setup.exe`: it installs for your account only, without administrator rights, in `%LOCALAPPDATA%\Programs\Highdive`, and adds a Start menu entry. Starting with Windows is off unless you tick it. A newer installer upgrades in place. The portable zip instead installs nothing: extract all of it, then double-click **Start Highdive**.
+An [untested preview](COMPATIBILITY.md#windows). Run `Highdive-<version>-windows-x64-setup.exe`: it installs for your account only, without administrator rights, in `%LOCALAPPDATA%\Programs\Highdive`, and adds a Start menu entry. Starting with Windows is off unless you tick it. A newer installer upgrades in place.
 
-Neither is signed, so Windows SmartScreen warns about an unknown publisher. Check the file against its `.sha256` before you run it.
+It is not signed, so Windows SmartScreen warns about an unknown publisher. Check the file against its `.sha256` before you run it.
 
-The first start opens the setup guide. **Quit Highdive** is also at the bottom of Settings. To remove an installed Highdive, uninstall it in Windows Settings; your settings and saved keys stay unless you answer that they should go. `README.txt` in its folder says what Windows may warn about and how to remove a zip copy.
+The first start opens the setup guide. **Quit Highdive** is also at the bottom of Settings. To remove an installed Highdive, uninstall it in Windows Settings; your settings and saved keys stay unless you answer that they should go. `README.txt` in its folder says what Windows may warn about.
 
 What differs from the rest of this page:
 
-- Run a command as `highdive <command>` in a terminal opened in that folder (`.\highdive` in PowerShell). There is no `./run`, no extension and no `setup screen`.
+- Run a command as `highdive <command>` in a terminal opened in that folder (`.\highdive` in PowerShell). There is no extension and no `setup screen`.
 - The type shortcut is Ctrl+Alt+Enter and the talk key Windows+Alt+Space. The talk key works with **Hold keys** chosen and the microphone button pressed.
 - While an administrator window, a permission prompt or the lock screen is in front, the bar says it is waiting. The task goes on when you are back in another window. Double Escape does not work over an administrator window; use Stop.
 - Highdive does not act on a picture taken before you last typed or clicked; it looks again.
@@ -135,19 +136,19 @@ Start troubleshooting with `highdive doctor`. The bar's log is `%LOCALAPPDATA%\h
 
 ## Troubleshooting
 
-Start with `./run doctor`.
+Start with `highdive doctor`.
 
 | Problem | What to do |
 |---|---|
-| No bar | Start `./run` inside your desktop session. The bar needs X11 or XWayland. |
-| "Screen and input access required" | Run `./run setup screen`, or use Settings → Pointer and shortcuts → **Allow…**, and allow access with persistence. |
-| GNOME extension missing or out of date | Check with Settings → Pointer and shortcuts → **Check** or `./run doctor --gnome-bridge`. After installing or updating it, log out and in. Do not disable GNOME's version check. |
+| No bar | Start Highdive inside your desktop session. The bar needs X11 or XWayland. |
+| "Screen and input access required" | Run `highdive setup screen`, or use Settings → Pointer and shortcuts → **Allow…**, and allow access with persistence. |
+| GNOME extension missing or out of date | Check with Settings → Pointer and shortcuts → **Check** or `highdive doctor --gnome-bridge`. After installing or updating it, log out and in. Do not disable GNOME's version check. |
 | No screen picture | Focus an ordinary window and try again. A window that keeps changing focus or cannot be captured gives no picture. |
-| No reply from the model | In Settings → AI, check the sign-in or key, the model and the daily cap. `./run models` asks the provider for its model list. |
+| No reply from the model | In Settings → AI, check the sign-in or key, the model and the daily cap. `highdive models` asks the provider for its model list. |
 | Daily cap reached | Raise it in Settings → AI, or wait for the next day (UTC). |
-| Voice setup fails | Read the terminal running `./run`. `./run listen` shows diagnostics and really listens. |
-| Unclear what a task is doing | With Highdive running, `./run ask "Describe the focused window without changing anything"` prints each tool call and result. They can contain private text. |
-| A task is slow | `./run timing` lists the steps of the latest request with times, without your text or screen contents. [Development](DEVELOPMENT.md) explains the entries. |
+| Voice setup fails | Quit Highdive, start it from a terminal and read what it prints. `highdive listen` shows diagnostics and really listens. |
+| Unclear what a task is doing | With Highdive running, `highdive ask "Describe the focused window without changing anything"` prints each tool call and result. They can contain private text. |
+| A task is slow | `highdive timing` lists the steps of the latest request with times, without your text or screen contents. [Development](DEVELOPMENT.md) explains the entries. |
 
 A provider that does not answer is retried and then the request ends. A retry does not repeat a desktop action; check the screen before asking again.
 
