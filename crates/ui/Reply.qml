@@ -135,20 +135,21 @@ Window {
     visible: open
     readonly property real padX: Math.round(38 * unit)
     readonly property real padY: Math.round(28 * unit)
-    // The left and right edge of the words.
-    readonly property point extent: {
-        let left = flow.width, right = 0
-        for (let i = 0; i < built && i < rep.count; i++) {
+    // The left and right edge of the words. Measured when a line has laid its words out: bound to the lines,
+    // reading their rectangles for the first time would loop.
+    property point extent
+    function measure() {
+        let left = body.width, right = 0
+        for (let i = 0; i < rep.count; i++) {
             const words = rep.itemAt(i)?.childrenRect
             if (!words || words.width <= 0) continue
             left = Math.min(left, words.x)
             right = Math.max(right, words.x + words.width)
         }
-        return Qt.point(Math.min(left, right), right)
+        extent = Qt.point(Math.min(left, right), right)
     }
-    property int built: 0
     readonly property int wide: Math.ceil(extent.y - extent.x) + 2 * padX
-    readonly property int high: Math.ceil(flow.height) + 2 * padY
+    readonly property int high: Math.ceil(body.height) + 2 * padY
     // Until its first frame is drawn a window is a black box: one pixel is not seen.
     property bool drawn: false
     signal ready
@@ -207,7 +208,7 @@ Window {
 
     Text { id: one; visible: false; text: reply.shown; textFormat: Text.PlainText; font { pixelSize: reply.letter; weight: Font.DemiBold; letterSpacing: -0.3 } }
     Column {
-        id: flow
+        id: body
         x: reply.padX - reply.extent.x
         y: reply.padY
         spacing: 1
@@ -221,16 +222,16 @@ Window {
         Repeater {
             id: rep
             model: reply.lines
-            onItemAdded: reply.built++
-            onItemRemoved: reply.built--
+            onItemAdded: Qt.callLater(reply.measure)
             delegate: Flow {
                 id: line
                 required property var modelData
                 property alias words: inner
-                width: flow.width
+                width: body.width
                 // A second line break leaves a gap.
                 height: modelData.words.length === 0 ? reply.letter * 0.6 : implicitHeight
                 LayoutMirroring.enabled: modelData.rtl
+                onChildrenRectChanged: Qt.callLater(reply.measure)
 
                 Repeater {
                     id: inner
@@ -242,7 +243,7 @@ Window {
                         readonly property int place: line.modelData.from + index
                         readonly property bool on: place < reply.spoken && place >= reply.wiped
                         readonly property bool glued: modelData.endsWith("\u2060")
-                        width: Math.min(flow.width, t.implicitWidth + (glued || place === reply.said.length - 1 ? 0 : Math.max(5, reply.letter * 0.25)))
+                        width: Math.min(body.width, t.implicitWidth + (glued || place === reply.said.length - 1 ? 0 : Math.max(5, reply.letter * 0.25)))
                         height: Math.max(one.contentHeight / one.lineCount, t.y - t.rise + t.contentHeight)
                         Text {
                             id: t
@@ -251,7 +252,7 @@ Window {
                             // Fonts of different scripts stand on one line.
                             y: rise + one.baselineOffset - baselineOffset
                             // One long word, or a whole sentence in the other direction, wraps by itself.
-                            width: Math.min(implicitWidth, flow.width)
+                            width: Math.min(implicitWidth, body.width)
                             text: word.modelData
                             textFormat: Text.PlainText
                             wrapMode: Text.Wrap
@@ -272,12 +273,12 @@ Window {
     ShaderEffect {
         readonly property var last: reply.spoken > 0 ? reply.placed(Math.min(reply.spoken, reply.said.length) - 1) : null
         readonly property bool rtl: last ? last.rtl : !!reply.lines[0]?.rtl
-        readonly property real px: !last ? (rtl ? flow.width : 0) : rtl ? last.x - 5 : last.x + last.width
+        readonly property real px: !last ? (rtl ? body.width : 0) : rtl ? last.x - 5 : last.x + last.width
         readonly property real py: (last ? last.y : 0) + reply.letter * 0.68
         property color tone: reply.tone
         property real light: 0
         width: 44; height: 44
-        x: flow.x + px - 22; y: flow.y + py - 22
+        x: body.x + px - 22; y: body.y + py - 22
         Behavior on x { enabled: reply.sameLine; SpringAnimation { spring: 6; damping: 0.5 } }
         opacity: reply.writing && reply.spoken > 0 ? 1 : 0
         scale: opacity
