@@ -1,7 +1,10 @@
 use crate::Result;
 use libloading::Library;
+// Windows gives the model's path to the library another way; only the tests make one there.
+#[cfg(any(not(windows), test))]
+use std::ffi::CString;
 use std::{
-    ffi::{CStr, CString, c_char, c_void},
+    ffi::{CStr, c_char, c_void},
     path::PathBuf,
     ptr,
 };
@@ -125,11 +128,29 @@ impl Moonshine {
             )
             .into());
         }
+        #[cfg(not(windows))]
         let path = CString::new(model.to_str().ok_or("invalid model path")?)?;
+        #[cfg(windows)]
+        let path = crate::windows::narrow_path(&model)?;
         // Resolve all symbols before allocating handles. Api owns the library
         // until after the last stream and transcriber have been released.
         unsafe {
+            #[cfg(not(windows))]
             let lib = Library::new(lib)?;
+            // Its own folder comes before System32, which has an older onnxruntime.dll.
+            #[cfg(windows)]
+            let lib: Library = {
+                use libloading::os::windows as dll;
+                dll::Library::load_with_flags(
+                    lib,
+                    dll::LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | dll::LOAD_LIBRARY_SEARCH_DEFAULT_DIRS,
+                )
+                .map_err(|error| {
+                    eprintln!("highdive: Moonshine did not load: {error}");
+                    crate::SpeechError::Runtime
+                })?
+                .into()
+            };
             let version = lib.get::<unsafe extern "C" fn() -> i32>(b"moonshine_get_version")?;
             if version() != VERSION {
                 return Err("unsupported Moonshine ABI (expected 30000)".into());
