@@ -305,11 +305,7 @@ impl Rig {
         });
         let (heard, bar) = channel();
         thread::spawn(move || {
-            let runtime = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .unwrap();
-            let _ = runtime.block_on(highdive_core::subscribe(|event| heard.send(event).is_ok()));
+            let _ = highdive_core::subscribe(|event| heard.send(event).is_ok());
         });
         Self {
             home: home.into(),
