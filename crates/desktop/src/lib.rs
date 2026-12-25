@@ -10,6 +10,7 @@ pub mod keys;
 #[cfg(target_os = "linux")]
 mod linux;
 pub mod open_windows;
+pub mod typing;
 #[cfg(windows)]
 mod windows;
 

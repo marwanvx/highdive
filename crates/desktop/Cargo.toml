@@ -11,7 +11,7 @@ png = "0.18.1"
 image = { version = "0.25.10", default-features = false, features = ["jpeg"] }
 
 [target.'cfg(windows)'.dependencies]
-tokio = { version = "1.54.2", features = ["time"] }
+tokio = { version = "1.54.2", features = ["rt", "time"] }
 windows = { version = "0.62.2", features = [
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",

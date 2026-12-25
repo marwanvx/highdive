@@ -5,6 +5,8 @@
 //! Arguments: `--title T`, `--at X Y` and `--size W H` (client area, physical pixels), `--monitor N` (the primary
 //! is 0, the rest left to right; `--at` is then relative to it), `--borderless`, `--topmost`, `--tool`.
 //!
+//! With `--release-guard` alone it is instead the process that releases held keys after a kill.
+//!
 //! Commands: `freeze`, `thaw`, `hide` (from capture), `show`, `minimize`, `disable`, `enable`, `state`, `close`.
 #![windows_subsystem = "windows"]
 
@@ -13,5 +15,9 @@ mod window;
 
 fn main() {
     #[cfg(windows)]
-    window::run();
+    if std::env::args().nth(1).as_deref() == Some("--release-guard") {
+        highdive_desktop::release_guard();
+    } else {
+        window::run();
+    }
 }

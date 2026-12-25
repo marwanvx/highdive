@@ -1,6 +1,8 @@
 //! The Windows desktop. Everything here is in physical pixels of the virtual screen, which needs the process to be
 //! per-monitor-v2 DPI aware; [`Win32::connect`] sees to that, so every call hangs off the value it returns.
 mod capture;
+mod guard;
+mod injector;
 mod input;
 mod keywatch;
 mod layout;
@@ -8,6 +10,8 @@ mod list;
 mod monitors;
 mod rights;
 
+pub use guard::release_guard;
+pub use injector::{Injector, ReadBack};
 pub use keywatch::{KeyWatch, Notice};
 pub use list::Top;
 pub use monitors::Monitor;
