@@ -17,7 +17,7 @@ pub mod capture_stats;
 mod desktop_session;
 #[cfg(target_os = "linux")]
 pub use desktop_session::{Backend, BackendUnavailable, DesktopSession};
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 mod doctor;
 #[cfg(any(target_os = "linux", windows))]
 pub use config::{
@@ -26,7 +26,7 @@ pub use config::{
     double_escape, engine_name, is_loopback, phrases, provider_consent, reply_place,
     request_settings, settings_json, subtitle_style, tiers, voice_settings,
 };
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 pub use doctor::doctor;
 #[cfg(any(target_os = "linux", windows))]
 pub mod engine;

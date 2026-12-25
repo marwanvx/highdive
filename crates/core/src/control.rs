@@ -475,14 +475,12 @@ async fn exchange(path: &Path, request: Request) -> io::Result<Vec<u8>> {
     }
 }
 
-#[cfg(target_os = "linux")]
 pub(crate) async fn capture_stats(path: &Path) -> io::Result<String> {
     Ok(serde_json::from_slice(
         &exchange(path, Request::Capture {}).await?,
     )?)
 }
 
-#[cfg(target_os = "linux")]
 pub(crate) async fn probe(path: &Path) -> io::Result<()> {
     if exchange(path, Request::Status {}).await? != RUNNING.as_bytes() {
         return Err(io::Error::other("unexpected status reply"));
