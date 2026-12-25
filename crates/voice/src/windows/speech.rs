@@ -13,7 +13,9 @@ use std::{
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
+        mpsc::{self, RecvTimeoutError},
     },
+    thread,
     time::{Duration, Instant},
 };
 
@@ -88,30 +90,35 @@ fn synthesize(
     if cancelled() {
         return Ok(None);
     }
+    // Windows can take most of a second to take a long text, and as long to cancel it. A barge-in
+    // must not wait for either, so the work is left to finish alone on its own thread.
+    let (tx, rx) = mpsc::channel();
+    let (voice, text) = (voice.clone(), HSTRING::from(text));
+    thread::spawn(move || {
+        let _ = tx.send(render(&voice, &text).map_err(|error| error.to_string()));
+    });
+    let limit = Instant::now() + Duration::from_secs(30);
+    while Instant::now() < limit {
+        match rx.recv_timeout(Duration::from_millis(5)) {
+            Ok(wav) => return Ok(Some(wav?)),
+            Err(RecvTimeoutError::Timeout) if cancelled() => return Ok(None),
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => return Err("synthesis stopped".into()),
+        }
+    }
+    Err("Windows did not finish synthesizing".into())
+}
+
+fn render(voice: &VoiceInformation, text: &HSTRING) -> Result<Vec<u8>> {
     let synthesizer = SpeechSynthesizer::new()?;
     synthesizer.SetVoice(voice)?;
-    let operation = synthesizer.SynthesizeTextToStreamAsync(&HSTRING::from(text))?;
-    // Waiting is polled, so a reply that is cancelled never waits for Windows.
-    let limit = Instant::now() + Duration::from_secs(30);
-    // 0 is `AsyncStatus::Started`; the type is in a crate that would be a dependency for one name.
-    while operation.Status()?.0 == 0 {
-        if cancelled() {
-            operation.Cancel()?;
-            return Ok(None);
-        }
-        if Instant::now() > limit {
-            operation.Cancel()?;
-            return Err("Windows did not finish synthesizing".into());
-        }
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    let stream = operation.GetResults()?;
+    let stream = synthesizer.SynthesizeTextToStreamAsync(text)?.join()?;
     let size = u32::try_from(stream.Size()?)?;
     let reader = DataReader::CreateDataReader(&stream.GetInputStreamAt(0)?)?;
     reader.LoadAsync(size)?.join()?;
     let mut wav = vec![0; size as usize];
     reader.ReadBytes(&mut wav)?;
-    Ok(Some(wav))
+    Ok(wav)
 }
 
 fn play(wav: Vec<u8>, cancelled: &dyn Fn() -> bool, started: &dyn Fn()) -> Result<()> {
@@ -182,7 +189,7 @@ fn until_played(cancelled: &dyn Fn() -> bool, done: &dyn Fn() -> bool, limit: Du
         {
             return;
         }
-        std::thread::sleep(Duration::from_millis(10));
+        thread::sleep(Duration::from_millis(10));
     }
 }
 
