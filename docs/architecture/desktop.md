@@ -25,7 +25,7 @@ Traps, each found on the CI desktop:
 
 - `SetForegroundWindow` returns, and the window counts as foreground, before its thread has raised it. `focus` waits until nothing ordinary covers it and then for one composition; input sent earlier lands on the window behind.
 - Of wheel events sent in the same instant Windows loses some: a scroll is one event per axis with all its notches.
-- Without the access for borderless capture, `IsBorderRequired` reads back as false and the border is drawn all the same.
+- Without the access for borderless capture, `IsBorderRequired` reads back as false and the border is drawn all the same. With the access it still flashed in a few of several hundred looks while one session followed another (3 of 367, Windows Server 2025).
 - A process started with a lowered token cannot open even its own pipes unless the token's default DACL lets it (tests only).
 
 ## Portal session

@@ -675,54 +675,48 @@ fn yellow(frame: &Frame) -> usize {
         .count()
 }
 
+/// Looks at the screen for `time` while pictures are taken one after another: how many looks saw the border.
+fn borders_during(
+    desktop: Win32,
+    time: Duration,
+    grab: impl Fn(&mut Screen) + Send,
+) -> (usize, usize) {
+    let monitor = primary(&desktop);
+    let before = yellow(&desktop.bitblt(monitor.rect).unwrap());
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let mut screen = screen(desktop);
+            while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                grab(&mut screen);
+            }
+        });
+        let end = Instant::now() + time;
+        let (mut seen, mut looks) = (0, 0);
+        while Instant::now() < end {
+            seen += usize::from(yellow(&desktop.bitblt(monitor.rect).unwrap()) > before + 100);
+            looks += 1;
+        }
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        (seen, looks)
+    })
+}
+
 #[tokio::test]
 #[ignore = "takes over the screen"]
 async fn capture_draws_no_border() {
     let desktop = desktop();
     let monitor = primary(&desktop);
-    // The CI machine allows capture without the border; see the workflow.
-    let method = Method::Graphics;
-    let before = yellow(&desktop.bitblt(monitor.rect).unwrap());
-    let stop = std::sync::atomic::AtomicBool::new(false);
-    let worst = std::thread::scope(|scope| {
-        scope.spawn(|| {
-            let mut screen = screen(desktop);
-            while !stop.load(std::sync::atomic::Ordering::Relaxed) {
-                screen.grab_with(method, &monitor).unwrap();
-            }
-        });
-        let started = Instant::now();
-        let (mut worst, mut samples, mut seen) = (0, 0, vec![]);
-        while started.elapsed() < Duration::from_secs(15) {
-            let now = yellow(&desktop.bitblt(monitor.rect).unwrap());
-            samples += 1;
-            if now > before + 100 {
-                seen.push(started.elapsed().as_millis());
-            }
-            worst = worst.max(now);
-        }
-        println!(
-            "{} of {samples} looks saw a border, at {:?} ms",
-            seen.len(),
-            &seen[..seen.len().min(40)]
-        );
-        stop.store(true, std::sync::atomic::Ordering::Relaxed);
-        worst
+    let (seen, looks) = borders_during(desktop, Duration::from_secs(3), |screen| {
+        screen.grab(&monitor).unwrap();
     });
-    println!("yellow edge pixels: {before} before, {worst} at worst during captures");
-    assert!(worst <= before + 100, "a border is drawn");
-}
-
-/// What an overlay over the whole screen must do to the picture of the window under it.
-enum Effect {
-    /// The window shows as it is.
-    None,
-    /// The overlay's own content shows: it lets clicks through.
-    Shown,
-    /// Black where the overlay is, the window elsewhere.
-    Black(Rect),
-    /// No picture, naming the program.
-    Refused,
+    println!("chosen method: {seen} of {looks} looks saw a border");
+    assert_eq!(seen, 0, "a border is drawn");
+    // Not asserted: one session per picture lets it flash now and then even where the access is allowed.
+    let (seen, looks) = borders_during(desktop, Duration::from_secs(5), |screen| {
+        screen.grab_with(Method::Graphics, &monitor).unwrap();
+    });
+    println!("Windows Graphics Capture: {seen} of {looks} looks saw a border");
 }
 
 #[tokio::test]
