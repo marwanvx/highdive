@@ -2,6 +2,9 @@
 #[cfg(target_os = "linux")]
 #[path = "linux/speech.rs"]
 mod system;
+#[cfg(windows)]
+#[path = "windows/speech.rs"]
+mod system;
 
 pub use system::*;
 
