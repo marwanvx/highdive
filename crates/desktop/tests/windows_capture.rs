@@ -256,7 +256,7 @@ async fn a_window_that_cannot_be_shown_is_refused_by_name() {
         "700",
     ]);
     desktop.focus(window.id()).await.unwrap();
-    refusal(&mut screen, 0, "covers the whole");
+    refusal(&mut screen, 0, "testwin.exe has a window over the whole");
     drop(cover);
 
     desktop.focus(window.id()).await.unwrap();
@@ -701,4 +701,208 @@ async fn capture_draws_no_border() {
     });
     println!("yellow edge pixels: {before} before, {worst} at worst during captures");
     assert!(worst <= before + 100, "a border is drawn");
+}
+
+/// What an overlay over the whole screen must do to the picture of the window under it.
+enum Effect {
+    /// The window shows as it is.
+    None,
+    /// The overlay's own content shows: it lets clicks through.
+    Shown,
+    /// Black where the overlay is, the window elsewhere.
+    Black(Rect),
+    /// No picture, naming the program.
+    Refused,
+}
+
+#[tokio::test]
+#[ignore = "takes over the screen"]
+async fn overlays_that_take_no_click_do_not_blind_highdive() {
+    let desktop = desktop();
+    let mut screen = screen(desktop);
+    let window = TestWindow::open(&["--title", "Highdive target", "--at", "100", "100"]);
+    desktop.focus(window.id()).await.unwrap();
+    let client = window.rect("client");
+    let whole = rect_of(&desktop, window.id());
+    // Plain grey of the window: in the overlays' top-left part, and far from it.
+    let near = (client.x + 4, client.y + 4);
+    let far = (client.x + 4, client.y + client.height - 20);
+    let block = Rect {
+        x: 0,
+        y: 0,
+        width: 320,
+        height: 240,
+    };
+    let cases: &[(&str, &[&str], Effect)] = &[
+        (
+            "click-through, alpha 0",
+            &["--click-through", "--alpha", "0"],
+            Effect::None,
+        ),
+        (
+            "click-through, opaque pixels",
+            &["--click-through", "--per-pixel", "1920", "1080"],
+            Effect::Shown,
+        ),
+        (
+            "click-through, composition",
+            &["--click-through", "--composition"],
+            Effect::None,
+        ),
+        ("alpha 0", &["--alpha", "0"], Effect::None),
+        (
+            "per pixel, nothing drawn",
+            &["--per-pixel", "0", "0"],
+            Effect::None,
+        ),
+        (
+            "per pixel, a part drawn",
+            &["--per-pixel", "320", "240"],
+            Effect::Black(block),
+        ),
+        ("colour keyed", &["--color-key"], Effect::None),
+        ("shaped", &["--region", "320", "240"], Effect::Black(block)),
+        (
+            "per pixel, all drawn",
+            &["--per-pixel", "1920", "1080"],
+            Effect::Refused,
+        ),
+        ("half transparent", &["--alpha", "128"], Effect::Refused),
+        ("composition", &["--composition"], Effect::Refused),
+        (
+            "disabled, nothing drawn",
+            &["--per-pixel", "0", "0", "--disabled"],
+            Effect::Refused,
+        ),
+    ];
+    for (name, style, effect) in cases {
+        let mut args = vec![
+            "--title",
+            "Highdive overlay",
+            "--borderless",
+            "--topmost",
+            "--tool",
+            "--bare",
+            "--no-activate",
+            "--at",
+            "0",
+            "0",
+            "--size",
+            "1920",
+            "1080",
+        ];
+        args.extend_from_slice(style);
+        let overlay = TestWindow::open(&args);
+        wait_until("the overlay listed", || {
+            desktop
+                .tops()
+                .unwrap()
+                .iter()
+                .any(|t| t.id == overlay.id())
+                .then_some(())
+        });
+        // Its picture reaches the compositor a moment after the window exists.
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(
+            desktop.focused(),
+            Some(window.id()),
+            "{name}: the overlay took the keyboard"
+        );
+        let start = Instant::now();
+        let seen = look(&mut screen, 0);
+        let took = start.elapsed();
+        let over = [near, far].map(|(x, y)| desktop.over(overlay.id(), x, y));
+        println!(
+            "{name}: {took:?}, in the way {over:?}, {:?}",
+            seen.as_ref()
+                .map(|_| "picture")
+                .map_err(ToString::to_string)
+        );
+        match effect {
+            Effect::None => {
+                let seen = seen.unwrap();
+                assert_eq!(
+                    [near, far].map(|p| at(&seen, whole, p)),
+                    [GREY, GREY],
+                    "{name}"
+                );
+                assert_eq!(over, [false, false], "{name}");
+            }
+            Effect::Shown => {
+                let seen = seen.unwrap();
+                assert_eq!(
+                    [near, far].map(|p| at(&seen, whole, p)),
+                    [MAGENTA, MAGENTA],
+                    "{name}"
+                );
+                assert_eq!(over, [false, false], "{name}");
+            }
+            Effect::Black(part) => {
+                let seen = seen.unwrap();
+                assert_eq!(
+                    [near, far].map(|p| at(&seen, whole, p)),
+                    [BLACK, GREY],
+                    "{name}"
+                );
+                // Its last covered pixels, and the window's first well beyond them.
+                let (right, bottom) = (part.width - 1, part.height - 1);
+                assert_eq!(at(&seen, whole, (right, bottom)), BLACK, "{name}");
+                assert_ne!(at(&seen, whole, (part.width + 40, bottom)), BLACK, "{name}");
+                assert_eq!(over, [true, false], "{name}");
+            }
+            Effect::Refused => {
+                let error = seen
+                    .err()
+                    .unwrap_or_else(|| panic!("{name}: a picture"))
+                    .to_string();
+                assert!(
+                    error.starts_with("testwin.exe has a window over"),
+                    "{name}: {error}"
+                );
+                assert_eq!(over, [true, true], "{name}");
+            }
+        }
+        drop(overlay);
+        wait_until("the overlay gone", || {
+            desktop
+                .tops()
+                .unwrap()
+                .iter()
+                .all(|t| t.title != "Highdive overlay")
+                .then_some(())
+        });
+    }
+
+    // A frozen overlay must not hold up the question.
+    let mut overlay = TestWindow::open(&[
+        "--borderless",
+        "--topmost",
+        "--tool",
+        "--bare",
+        "--no-activate",
+        "--at",
+        "0",
+        "0",
+        "--size",
+        "1920",
+        "1080",
+        "--per-pixel",
+        "320",
+        "240",
+    ]);
+    std::thread::sleep(Duration::from_millis(300));
+    overlay.command("freeze");
+    // Long enough for Windows to call it hung.
+    std::thread::sleep(Duration::from_secs(6));
+    let start = Instant::now();
+    let seen = look(&mut screen, 0);
+    println!(
+        "frozen overlay: {:?}, {:?}",
+        start.elapsed(),
+        seen.as_ref()
+            .map(|_| "picture")
+            .map_err(ToString::to_string)
+    );
+    assert!(start.elapsed() < Duration::from_secs(2));
+    overlay.send("thaw");
 }
