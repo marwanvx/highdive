@@ -107,7 +107,7 @@ pub fn run(test: &str, environment: &[(&str, String)]) {
     };
     let mut process = PROCESS_INFORMATION::default();
     // SAFETY: the pointers are to locals that outlive the call, and the command line is writable and closed by zero.
-    let code = unsafe {
+    let (ended, code) = unsafe {
         SetHandleInformation(output, HANDLE_FLAG_INHERIT.0, HANDLE_FLAG_INHERIT).unwrap();
         // The child takes the foreground for its own window.
         let _ = AllowSetForegroundWindow(ASFW_ANY);
@@ -127,14 +127,13 @@ pub fn run(test: &str, environment: &[(&str, String)]) {
         .unwrap();
         let handle = Owned::new(process.hProcess);
         let _thread = Owned::new(process.hThread);
-        let ended = WaitForSingleObject(*handle, 120_000) == WAIT_OBJECT_0;
+        let ended = WaitForSingleObject(*handle, 600_000) == WAIT_OBJECT_0;
         if !ended {
             let _ = TerminateProcess(*handle, 1);
         }
         let mut code = 1;
         GetExitCodeProcess(*handle, &mut code).unwrap();
-        assert!(ended, "the lowered process did not finish");
-        code
+        (ended, code)
     };
     for (name, _) in environment {
         // SAFETY: as above.
@@ -144,5 +143,6 @@ pub fn run(test: &str, environment: &[(&str, String)]) {
     let output = std::fs::read_to_string(&log).unwrap_or_default();
     println!("--- {test} as a standard user ---\n{output}---");
     let _ = std::fs::remove_file(&log);
+    assert!(ended, "the lowered process did not finish");
     assert_eq!(code, 0, "{test} failed as a standard user");
 }

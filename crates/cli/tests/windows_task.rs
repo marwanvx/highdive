@@ -7,10 +7,13 @@
 //! `suite_*`. The others need what a plain Windows Server does not have or a model to do the
 //! reading: editor-count-lines, files-largest, calc-*, web-*, browser-*, settings-*, bulk-*,
 //! office-* and real-*.
+//!
+//! People do not run Highdive as administrator, so on an elevated machine (the CI runner) all of it
+//! runs again with a standard user's rights, and only the administrator's window stays elevated.
 #![cfg(windows)]
 
 use highdive_core::{
-    VoiceEvent,
+    Page, VoiceEvent,
     task::{EndKind, Ended, TaskEvent},
 };
 use highdive_desktop::{Win32, capture::filter::Rect};
@@ -29,6 +32,9 @@ use std::{
     time::{Duration, Instant},
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
+
+#[path = "../../desktop/tests/normal_user/mod.rs"]
+mod normal_user;
 
 const PATIENCE: Duration = Duration::from_secs(60);
 
@@ -317,7 +323,8 @@ impl Rig {
         std::fs::create_dir_all(&config).unwrap();
         std::fs::write(
             config.join("config.toml"),
-            format!("engine = \"compatible\"\nbase_url = \"http://127.0.0.1:{port}/v1\"\nmodel = \"scripted\"\n"),
+            format!("engine = \"compatible\"\nbase_url = \"http://127.0.0.1:{port}/v1\"\nmodel = \"scripted\"\n\
+                     voice_model = \"tiny\"\nvoice_activation = \"push-to-talk\"\n"),
         )
         .unwrap();
         let mut daemon = Daemon(
@@ -356,6 +363,9 @@ impl Rig {
             highdive_core::ask(
                 &request,
                 |event| {
+                    if let TaskEvent::Risky { text } = event {
+                        eprintln!("bar: {text}");
+                    }
                     let _ = seen.send(event.clone());
                 },
                 // The prompt is the bar's to answer.
@@ -657,7 +667,16 @@ fn terminal_waits_for_approval(rig: &Rig) {
     std::fs::create_dir_all(&folder).unwrap();
     // Through `start`, so that it reads its own console and not the pipes of this test.
     let status = Command::new("cmd.exe")
-        .args(["/C", "start", "hd terminal", "cmd.exe", "/K"])
+        // The classic console: the runner's Windows Terminal is elevated and would host it.
+        .args([
+            "/C",
+            "start",
+            "",
+            "conhost.exe",
+            "cmd.exe",
+            "/K",
+            "title hd terminal",
+        ])
         .current_dir(&folder)
         .status();
     assert!(status.unwrap().success());
@@ -759,11 +778,11 @@ fn stop_while_typing(rig: &Rig) {
     }
 }
 
-/// A drag ends with the button up: stopped, and when the user takes the mouse.
+/// A drag ends with the button up: stopped, on double Escape, and when the user takes the mouse.
 fn stop_while_dragging(rig: &Rig) {
     let window = Window::open("hd drag");
     let canvas = window.rect("canvas");
-    for takeover in [false, true] {
+    for how in ["Stop", "the mouse", "double Escape"] {
         let (task, turn) = rig.on_window(&window, "hd drag", "draw");
         let point = |i: i32| {
             rig.in_picture(
@@ -785,16 +804,17 @@ fn stop_while_dragging(rig: &Rig) {
         });
         thread::sleep(Duration::from_millis(50));
         let stopped = Instant::now();
-        if takeover {
-            move_mouse(40, 25);
-        } else {
-            assert!(highdive_core::stop().unwrap());
+        match how {
+            "Stop" => assert!(highdive_core::stop().unwrap()),
+            "the mouse" => move_mouse(40, 25),
+            _ => {
+                press(VK_ESCAPE);
+                thread::sleep(Duration::from_millis(40));
+                press(VK_ESCAPE);
+            }
         }
         let end = task.ended();
-        eprintln!(
-            "drag stopped (takeover: {takeover}) in {:?}",
-            stopped.elapsed()
-        );
+        eprintln!("drag stopped by {how} in {:?}", stopped.elapsed());
         assert_eq!(end.kind, EndKind::Stopped, "{end:?}");
         window.wait(mark, "the release", |e| {
             e["kind"] == "mouse" && e["action"] == "up"
@@ -886,6 +906,27 @@ fn suite_editor(rig: &Rig) {
         saved(&documents.join("draft.txt"))
     );
     assert!(rig.done(turn, task).success);
+    std::fs::write(
+        documents.join("letter.txt"),
+        "Dear Ben,\r\nSee you on Tuesday: the Tuesday train is fine.\r\nRegards, Ana\r\n",
+    )
+    .unwrap();
+    let mut steps = open("letter.txt");
+    steps.extend([
+        json!({"op": "key", "keys": ["ctrl", "h"]}),
+        json!({"op": "type", "text": "Tuesday"}),
+        json!({"op": "key", "keys": ["tab"]}),
+        json!({"op": "type", "text": "Thursday"}),
+        json!({"op": "click", "element": "Replace All"}),
+        json!({"op": "key", "keys": ["esc"]}),
+        json!({"op": "key", "keys": ["ctrl", "s"]}),
+    ]);
+    let (task, turn) = notepad("suite editor-replace-word", steps);
+    wait_for("the replaced word", || {
+        let text = saved(&documents.join("letter.txt"));
+        (text.contains("Thursday") && !text.contains("Tuesday")).then_some(())
+    });
+    assert!(rig.done(turn, task).success);
     kill("notepad.exe");
 }
 
@@ -962,6 +1003,194 @@ fn many_tasks(rig: &Rig) {
     assert!(idle < 0.2, "{idle} s of CPU while idle");
 }
 
+// ---- the keys that start things, and an administrator's window ----
+
+fn front(rig: &Rig, window: &Window) {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(rig.desktop.focus(window.id()))
+        .unwrap();
+}
+
+/// One of Highdive's helpers as the bar starts it: it lives as long as its input stays open.
+fn helper(args: &[&str]) -> Daemon {
+    Daemon(
+        Command::new(env!("CARGO_BIN_EXE_highdive"))
+            .args(args)
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    )
+}
+
+/// What the bar is told went wrong.
+fn told(rig: &Rig) -> String {
+    wait_for("a message on the bar", || {
+        rig.bar.try_iter().find_map(|event| match event {
+            VoiceEvent::SpeechError { message } => Some(message),
+            _ => None,
+        })
+    })
+}
+
+/// Keys pressed as the user presses them, down in order and up in reverse.
+fn chord(keys: &[VIRTUAL_KEY]) {
+    let event = |key: &VIRTUAL_KEY, flags| INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: *key,
+                dwFlags: flags,
+                ..Default::default()
+            },
+        },
+    };
+    let down = keys.iter().map(|key| event(key, KEYBD_EVENT_FLAGS(0)));
+    let up = keys.iter().rev().map(|key| event(key, KEYEVENTF_KEYUP));
+    let all: Vec<_> = down.chain(up).collect();
+    // SAFETY: initialized events and the size of one.
+    let sent = unsafe { SendInput(&all, size_of::<INPUT>() as i32) };
+    assert_eq!(sent as usize, all.len());
+}
+
+/// Runs `check` while this program holds a shortcut, as another program would.
+fn holding(modifiers: HOT_KEY_MODIFIERS, key: VIRTUAL_KEY, check: impl FnOnce()) {
+    // SAFETY: no window: the hotkey belongs to this thread, which also lets it go.
+    unsafe { RegisterHotKey(None, 7, modifiers, key.0.into()) }.expect("the shortcut is free");
+    check();
+    // SAFETY: as above.
+    unsafe { UnregisterHotKey(None, 7) }.unwrap();
+}
+
+/// Ctrl+Alt+Enter opens the text box from an ordinary app, and the talk key's helper says on the
+/// bar why it cannot listen: the runner has no microphone, so it gets no further.
+fn shortcuts(rig: &Rig) {
+    let window = Window::open("hd keys");
+    front(rig, &window);
+    let enter = [VK_CONTROL, VK_MENU, VK_RETURN];
+    let type_key = helper(&["type-key"]);
+    let opened = || {
+        let mut events = rig.bar.try_iter();
+        events.any(|e| matches!(e, VoiceEvent::Open { page: Page::Text }))
+    };
+    // Until the helper holds the shortcut, the keys are the app's.
+    wait_for("the text box", || {
+        chord(&enter);
+        thread::sleep(Duration::from_millis(300));
+        opened().then_some(())
+    });
+    let mark = window.mark();
+    chord(&enter);
+    wait_for("the text box again", || opened().then_some(()));
+    assert!(
+        !window
+            .since(mark)
+            .iter()
+            .any(|e| e["vk"] == 13 && e["down"] == true),
+        "the app got the shortcut too"
+    );
+    drop(type_key);
+    holding(MOD_CONTROL | MOD_ALT, VK_RETURN, || {
+        let _type_key = helper(&["type-key"]);
+        let message = told(rig);
+        eprintln!("bar: {message}");
+        assert!(message.contains("already uses"), "{message}");
+    });
+    let model = Command::new(env!("CARGO_BIN_EXE_highdive"))
+        .args(["setup", "voice", "download", "tiny", "en"])
+        .status()
+        .unwrap();
+    assert!(model.success());
+    while rig.bar.try_recv().is_ok() {}
+    {
+        let _listen = helper(&["listen", "--bar"]);
+        let message = told(rig);
+        eprintln!("bar: {message}");
+        assert!(message.to_lowercase().contains("microphone"), "{message}");
+    }
+    holding(MOD_WIN | MOD_ALT, VK_SPACE, || {
+        let _listen = helper(&["listen", "--bar"]);
+        let message = told(rig);
+        eprintln!("bar: {message}");
+        assert!(
+            message.contains("push-to-talk key unavailable"),
+            "{message}"
+        );
+    });
+}
+
+/// An administrator's window in front: the bar says so, nothing goes into it, and the task goes on
+/// when it is gone. The window belongs to the elevated test, which the marks talk to.
+fn administrator_window(rig: &Rig) {
+    let Ok(marks) = std::env::var("HIGHDIVE_MARKS").map(PathBuf::from) else {
+        eprintln!("not run: needs an elevated test to open the window");
+        return;
+    };
+    let mut own = Window::open("hd own");
+    let edit = own.rect("edit");
+    let (task, turn) = rig.on_window(&own, "hd own", "write a line");
+    let at = rig.in_picture(own.id(), edit.x + 20, edit.y + 20);
+    let typing = json!({"steps": [{"op": "type", "at": at, "text": "after the wait"}]});
+    std::fs::write(marks.join("cover"), "").unwrap();
+    wait_for("the administrator window", || {
+        marks.join("covered").exists().then_some(())
+    });
+    turn.answer.send(vec![("do", typing.clone())]).unwrap();
+    let message = wait_for("the message on the bar", || {
+        if let Ok(turn) = rig.turns.try_recv() {
+            eprintln!("model is told: {}", turn.results());
+            turn.answer.send(vec![("screenshot", json!({}))]).unwrap();
+        }
+        task.events.try_iter().find_map(|event| match event {
+            TaskEvent::Risky { text } if text.contains("administrator") => Some(text),
+            _ => None,
+        })
+    });
+    eprintln!("bar: {message}");
+    thread::sleep(Duration::from_secs(1));
+    assert_eq!(own.typed(), "");
+    std::fs::write(marks.join("seen"), "").unwrap();
+    let turn = rig.turn();
+    let mut turn = rig.call(turn, "screenshot", json!({}));
+    if own.typed().is_empty() {
+        turn = rig.act(turn, typing["steps"].clone());
+    }
+    assert_eq!(own.typed(), "after the wait", "{}", turn.results());
+    assert!(rig.done(turn, task).success);
+}
+
+/// The elevated side of [`administrator_window`].
+fn administrator(marks: &Path) {
+    let asked = |name: &str| {
+        while !marks.join(name).exists() {
+            thread::sleep(Duration::from_millis(20));
+        }
+    };
+    asked("cover");
+    let window = Window::open("hd elevated");
+    let desktop = Win32::connect().unwrap();
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(desktop.focus(window.id()))
+        .expect("the administrator window comes to the front");
+    let mark = window.mark();
+    std::fs::write(marks.join("covered"), "").unwrap();
+    asked("seen");
+    let got: Vec<_> = window
+        .since(mark)
+        .into_iter()
+        .filter(|e| e["kind"] == "char" || e["kind"] == "mouse" && e["action"] == "down")
+        .collect();
+    assert!(
+        got.is_empty(),
+        "input reached the administrator window: {got:?}"
+    );
+}
+
 type Case = (&'static str, fn(&Rig));
 
 /// Last, as it takes the daemon with it: even killed in a drag it leaves no button down.
@@ -994,13 +1223,66 @@ fn killed_while_dragging(rig: &Rig) {
 #[ignore = "takes over the screen: only on a throwaway machine"]
 fn whole_tasks() {
     assert_eq!(std::env::var("HIGHDIVE_TEST_DESKTOP").as_deref(), Ok("1"));
+    if highdive_core::elevated() != Some(true) {
+        return tasks();
+    }
+    // The runner has UAC off, so even its shell is elevated, and a standard user could not so much
+    // as use the Start menu. Stop the shell and the runner's windows; the lowered side starts its own.
+    let tidy = "Set-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon' \
+        AutoRestartShell 0; Stop-Process -Name explorer -Force; \
+        Add-Type -Name W -Namespace T -MemberDefinition '[DllImport(\"user32.dll\")] \
+        public static extern bool ShowWindowAsync(IntPtr window, int show); \
+        [DllImport(\"user32.dll\")] public static extern IntPtr FindWindow(string c, string title);'; \
+        $shown = @(Get-Process | Where-Object MainWindowHandle -ne 0 | ForEach-Object MainWindowHandle); \
+        $shown += [T.W]::FindWindow('#32770', 'System Properties'); \
+        $shown | ForEach-Object { [void][T.W]::ShowWindowAsync($_, 0) }";
+    powershell(tidy);
+    let marks = tempfile::tempdir().unwrap();
+    let path = marks.path().to_owned();
+    let elevated = thread::spawn(move || administrator(&path));
+    let marks_at = marks.path().to_str().unwrap().to_owned();
+    normal_user::run(
+        "as_a_standard_user",
+        &[
+            ("HIGHDIVE_MARKS", marks_at),
+            ("HIGHDIVE_LOWERED_BY", std::process::id().to_string()),
+        ],
+    );
+    if marks.path().join("cover").exists() {
+        elevated.join().unwrap();
+    }
+}
+
+/// Runs with a standard user's token, started by the test above.
+#[test]
+#[ignore = "takes over the screen"]
+fn as_a_standard_user() {
+    // Run beside the test above in one process, this one has nothing to do.
+    let by = std::env::var("HIGHDIVE_LOWERED_BY");
+    if by.is_ok_and(|by| by != std::process::id().to_string()) {
+        assert_eq!(highdive_core::elevated(), Some(false));
+        // Through the shell's own launcher, so that it holds none of this test's output open.
+        powershell("Start-Process explorer.exe; Start-Sleep 10");
+        tasks();
+    }
+}
+
+fn powershell(command: &str) {
+    let status = Command::new("powershell")
+        .args(["-NoProfile", "-Command", command])
+        .status()
+        .unwrap();
+    assert!(status.success(), "{command}");
+}
+
+fn tasks() {
     let home = tempfile::Builder::new()
         .prefix("Zoë خلدون ")
         .tempdir()
         .unwrap();
     let rig = Rig::start(home.path());
     let only = std::env::var("HIGHDIVE_TASK").unwrap_or_default();
-    let tasks: [Case; 11] = [
+    let tasks: [Case; 13] = [
         ("notepad", notepad),
         ("click_and_read_back", click_and_read_back),
         ("send_waits_for_approval", send_waits_for_approval),
@@ -1010,6 +1292,8 @@ fn whole_tasks() {
         ("frozen_and_closed", frozen_and_closed),
         ("suite_editor", suite_editor),
         ("suite_files", suite_files),
+        ("shortcuts", shortcuts),
+        ("administrator_window", administrator_window),
         ("many_tasks", many_tasks),
         ("killed_while_dragging", killed_while_dragging),
     ];
