@@ -1,6 +1,6 @@
 # Highdive
 
-Highdive is a desktop assistant. It runs on Linux, and on Windows as an [untested preview](docs/COMPATIBILITY.md#windows). You type or say a request, and it looks at the focused window and uses the mouse, keyboard and files to do it. A provider you choose plans the steps: Codex, OpenAI, Claude, Gemini or an OpenAI-compatible endpoint. Choosing it is your permission to send it requests and screenshots; with none chosen, nothing is sent. Simple spoken commands such as "stop" and "scroll down" run on your computer. The interface is English; speech can use [other languages](docs/COMPATIBILITY.md).
+Highdive is a desktop assistant. It runs on Linux, and on Windows as an [untested preview](docs/COMPATIBILITY.md#windows). You type or say a request, and it looks at the focused window and uses the mouse, keyboard and files to do it. A provider you choose plans the steps: Codex, a [provider with an API key](docs/CONFIGURATION.md#providers) such as OpenAI, Claude, Gemini or OpenRouter, or a server of your own. Choosing it is your permission to send it requests and screenshots; with none chosen, nothing is sent. Simple spoken commands such as "stop" and "scroll down" run on your computer. The interface is English; speech can use [other languages](docs/COMPATIBILITY.md).
 
 It is an early project with no installer: you run it from a checkout. On Linux it runs tasks on native X11 and on GNOME 45 to 50 Wayland; KDE and other Wayland desktops cannot run tasks yet. What follows is for Linux; for Windows see [using Highdive](docs/USING.md#windows). See [compatibility](docs/COMPATIBILITY.md).
 
@@ -53,8 +53,8 @@ It is an early project with no installer: you run it from a checkout. On Linux i
 
 1. The first start opens Settings. Click **AI** and choose who answers:
    - **Codex**: install the `codex` command line tool and run `codex login` with a ChatGPT account.
-   - **OpenAI, Claude or Gemini**: paste your API key and press **Connect**, then pick a model.
-   - **Another server** (OpenAI-compatible): enter the endpoint address and the ID of a model that accepts images and tools, plus a key if the endpoint needs one.
+   - **A provider with an API key** (OpenAI, Anthropic, Gemini, OpenRouter and others): paste your key and press **Connect**, then pick a model.
+   - **Your server** (OpenAI or Anthropic API): enter its address and pick a model that accepts images and tools, plus a key if the server needs one.
 2. API use is capped at $5 a day by default. See [what the cap covers](docs/CONFIGURATION.md) before relying on it.
 3. Open an empty document in a text editor and keep it focused.
 4. Click the keyboard button on the bar, type `Type hello in this empty document and check the text. Leave it unsaved.` and press Enter.

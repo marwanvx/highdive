@@ -101,7 +101,11 @@ A session (engine and desktop) is built on the first request and reused while en
 
 ### Key-based engines
 
-[keyed.rs](../../crates/agent/src/engine/keyed.rs) speaks OpenAI Responses (`store: false`), Anthropic Messages, Gemini streaming and OpenAI-compatible chat completions. A compatible endpoint needs a model id and an API root (HTTPS unless on this computer). They send text and still images, never microphone audio. History is trimmed at a request boundary, and returned reasoning items are sent back.
+[One table](../../crates/core/src/providers.rs) says what each provider is: protocol, address, key variable, default model, prices and mark. The engine, config, CLI and settings page read it, so an ordinary OpenAI-compatible service is one more row (and a mark, where [its terms allow](../../crates/core/icons/NOTICE.md)).
+
+[keyed.rs](../../crates/agent/src/engine/keyed.rs) speaks OpenAI Responses (`store: false`), Anthropic Messages, Gemini streaming and OpenAI-compatible chat completions. A listed provider's address comes from the table, never from config.toml; your own server needs a model id and an API root (HTTPS unless on this computer). The key never follows a redirect, a saved key of your own server is stored with its origin, and it is removed from error text.
+
+They send text and still images, never microphone audio, so there is no text-only path: a model that cannot see pictures cannot be used. Model lists differ by service; the ones a listing marks as unable to see or call tools are left out, newest first where it gives dates. History is trimmed at a request boundary, and returned reasoning items are sent back, except Anthropic's thinking blocks.
 
 A call that arrived only partly never runs. A failed connection, a 502, 503 or 529, or a stream cut before its first event is retried a few times. A provider that does not start answering, or goes silent, is asked once more. Nothing is repeated once data arrived. Timeouts grow on slow machines.
 
@@ -131,6 +135,6 @@ Some of these keys are undocumented and another CLI version may reject them. The
 
 [spend.rs](../../crates/agent/src/spend.rs) counts usage in integer nano-USD from checked-in rates, not live quotes.
 
-- What the daily cap covers is in [configuration](../CONFIGURATION.md). A new model needs a price row.
+- What the daily cap covers is in [configuration](../CONFIGURATION.md). A new model of a priced provider needs a price row.
 - Nothing is reserved, so requests in flight can overshoot the cap. Stopping does not cancel a charge; a cancelled reply is still drained for its usage.
 - The ledger holds daily totals only. A damaged ledger refuses paid requests instead of resetting to zero.

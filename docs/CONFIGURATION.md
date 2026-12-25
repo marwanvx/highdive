@@ -10,9 +10,10 @@ Most settings are in the Settings window (the gear on the bar, or `./run setting
 
 | Key | Default | Values and effect |
 |---|---|---|
-| `engine` | `""` | `codex`, `openai`, `anthropic`, `gemini` or `compatible`. Empty sends nothing. |
-| `model` | `""` | Model ID. Empty uses the engine's default (OpenAI `gpt-6.2-sol`, Claude `claude-sonnet-5-5`, Gemini `gemini-3.8-flash`, Codex its own). `compatible` requires one. |
-| `base_url` | `""` | `compatible` only, without `/chat/completions`. Must be `https`, or `http` on this computer (`localhost`, `127.0.0.1`, `[::1]`). |
+| `engine` | `""` | A [provider](#providers). Empty sends nothing. |
+| `model` | `""` | Model ID. Empty uses the provider's default, if it has one. |
+| `base_url` | `""` | Your own server only. Must be `https`, or `http` on this computer (`localhost`, `127.0.0.1`, `[::1]`). |
+| `saved_models`, `saved_addresses` | unset | The `model` and `base_url` of the providers not chosen now. Settings swaps them when you switch; if you edit `engine` by hand, set `model` too. |
 | `codex_path` | unset | Path to `codex`. Unset searches `PATH`, `~/.local/bin`, nvm and `/usr/local/bin`. |
 | `speed` | `"faster"` | `faster` or `smarter` (how much the model reasons). |
 | `daily_spend_cap_cents` | `500` | Daily cap for API use, in US cents, per UTC day. `0` allows no paid request. |
@@ -20,10 +21,31 @@ Most settings are in the Settings window (the gear on the bar, or `./run setting
 What the daily cap covers:
 
 - It is checked before each request against spend already recorded, so the last request can go over. Your provider's bill is the authority.
-- OpenAI, Claude and Gemini use Highdive's price list. A model that is not listed is counted at that provider's highest listed rate.
-- A `compatible` endpoint is counted only by the cost it reports. **If it reports none, the cap never stops it.** Endpoints on this computer are not capped.
+- OpenAI, Claude, Gemini and DeepSeek use Highdive's price list. A model that is not listed is counted at that provider's highest listed rate.
+- OpenRouter, Vercel AI Gateway, OpenCode and your own server are counted only by the cost a reply reports. OpenRouter and Vercel document that they report it. **A reply that reports none adds nothing, so the cap never stops it.** Servers on this computer are not capped.
 - Codex runs on your ChatGPT plan; its turns are counted but not capped.
 - Deepgram bills speech separately.
+
+### Providers
+
+| `engine` | Default model | Key variable | Protocol and address |
+|---|---|---|---|
+| `codex` | Codex's own | none | The `codex` program, on your ChatGPT plan |
+| `openai` | `gpt-6.2-sol` | `OPENAI_API_KEY` | OpenAI Responses |
+| `anthropic` | `claude-sonnet-5-6` | `ANTHROPIC_API_KEY` | Anthropic Messages |
+| `gemini` | `gemini-helium` | `GEMINI_API_KEY` | Gemini |
+| `openrouter` | pick one | `OPENROUTER_API_KEY` | Chat completions, `openrouter.ai` |
+| `vercel` | pick one | `AI_GATEWAY_API_KEY` | Chat completions, `ai-gateway.vercel.sh` |
+| `deepseek` | `deepseek-flash` | `DEEPSEEK_API_KEY` | Chat completions, `api.deepseek.com` |
+| `opencode-go` | pick one | `OPENCODE_API_KEY` | Chat completions, `opencode.ai` |
+| `opencode-zen` | pick one | `OPENCODE_API_KEY` | Chat completions, `opencode.ai` |
+| `compatible` | pick one | `HIGHDIVE_COMPATIBLE_API_KEY` | Chat completions at `base_url` + `/chat/completions` |
+| `compatible-anthropic` | pick one | `HIGHDIVE_ANTHROPIC_COMPATIBLE_API_KEY` | Anthropic Messages at `base_url` + `/v1/messages` |
+
+- The model must accept pictures and use tools. The model list leaves out those a provider says cannot, and says when a provider does not tell.
+- "Compatible" means the same request shapes, not the same behaviour. A model or server can ignore or refuse parts of a request.
+- A key saved in Settings goes only to the provider it was saved for, and a key for your own server only to that server (scheme, host and port). A key in a variable is not tied to an address: it goes to whatever `base_url` says.
+- [OpenCode describes Go](https://opencode.ai/v2/docs/console/go/) as made for coding agents and monitors its use. Check that your use is allowed before choosing it.
 
 ### Behaviour
 
@@ -88,7 +110,7 @@ The background service and the voice listener read these, so set them where you 
 
 | Variable | Effect |
 |---|---|
-| `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `HIGHDIVE_COMPATIBLE_API_KEY` | API key, used when the keyring has none. Codex ignores these. |
+| The key variables of [providers](#providers) | API key, used when the keyring has none. |
 | `HIGHDIVE_TIME_FACTOR` | `1` to `4`. Stretches desktop time limits on a slow machine instead of measuring. |
 | `HIGHDIVE_MOONSHINE_LIB` | Absolute path of your own `libmoonshine.so`. |
 | `HIGHDIVE_WHISPER_CLI` | Your own `whisper-cli` program. |

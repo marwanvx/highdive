@@ -18,7 +18,7 @@ Every final request that is not a local control or an answer to a prompt SHALL g
 - **THEN** nothing is sent and the user is told how to set one up
 
 ### Requirement: Choosing a provider is the consent
-Highdive SHALL send context only to the provider the user chose, and none is preselected. The user SHALL be able to choose the installed, signed-in Codex, or OpenAI, Claude, Gemini or an OpenAI-compatible endpoint with their own key. There SHALL be no silent fallback to another provider. Changing the provider or endpoint SHALL stop the running task and drop its session. A changed key SHALL drop the session before the next request.
+Highdive SHALL send context only to the provider the user chose, and none is preselected. The user SHALL be able to choose signed-in Codex, a listed provider with their own key, or their own compatible server. There SHALL be no silent fallback to another provider. Changing the provider or endpoint SHALL stop the running task and drop its session. A changed key SHALL drop the session before the next request.
 
 #### Scenario: Existing Codex login
 - **WHEN** Codex is installed and signed in but not chosen

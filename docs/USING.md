@@ -38,7 +38,7 @@ A typed "stop", "cancel" or "pause" acts at once. A typed "yes" or "no" answers 
 
 Type into the box while the task runs.
 
-- With OpenAI, Claude, Gemini or a compatible endpoint, the action already running finishes, the queued ones are skipped and the model reads your words next. If the task is already ending, they run as the next request.
+- With an API-key provider or your own server, the action already running finishes, the queued ones are skipped and the model reads your words next. If the task is already ending, they run as the next request.
 - With Codex, and for anything you say aloud, your words wait as the next request.
 
 While you are typing in the box, the task holds further actions so your keys do not land in another app. It carries on after a minute without typing. Stop still works.
