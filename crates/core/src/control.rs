@@ -462,6 +462,17 @@ fn as_end(reply: &'static str) -> &'static str {
     }
 }
 
+/// A client's end of the daemon's channel.
+#[cfg(target_os = "linux")]
+pub type Channel = tokio::net::UnixStream;
+#[cfg(windows)]
+pub type Channel = tokio::net::windows::named_pipe::NamedPipeClient;
+
+/// Connect to the daemon at `path`, for a client that speaks the protocol itself.
+pub async fn connect(path: &Path) -> io::Result<Channel> {
+    ipc::connect(path).await
+}
+
 async fn exchange(path: &Path, request: Request) -> io::Result<Vec<u8>> {
     let mut stream = ipc::connect(path).await?;
     let mut line = serde_json::to_vec(&request)?;

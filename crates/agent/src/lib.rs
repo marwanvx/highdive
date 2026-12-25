@@ -9,6 +9,8 @@ mod fake;
 pub mod host;
 pub mod image;
 pub mod live;
+// Its readers are the desktop adapters; Windows has none yet.
+#[cfg_attr(windows, allow(dead_code))]
 pub mod ocr;
 pub mod open;
 pub mod run;

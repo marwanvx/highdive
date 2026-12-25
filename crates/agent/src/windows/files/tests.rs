@@ -1,5 +1,4 @@
 use super::*;
-use std::os::windows::fs::OpenOptionsExt as _;
 
 /// Under the user's profile: the usual temporary folder is inside AppData, which is hidden, and on
 /// the system disk, which has short names.

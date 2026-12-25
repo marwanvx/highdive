@@ -84,12 +84,7 @@ fn daemon_of<E: Engine + 'static>(
         }
     });
     std::thread::spawn(move || run_in(&root, worker).unwrap());
-    for _ in 0..200 {
-        if path.exists() {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(25));
-    }
+    wait_for_daemon(&path);
     (dir, path, shared)
 }
 
@@ -133,7 +128,7 @@ async fn a_request_runs_through_the_socket_and_every_call_is_reported_and_shown_
     ];
     let (_dir, path, shared) = daemon(rounds, false);
     // The bar subscribes first and sees the same task as a status line.
-    let mut bar = BufReader::new(tokio::net::UnixStream::connect(&path).await.unwrap());
+    let mut bar = BufReader::new(highdive_core::connect(&path).await.unwrap());
     bar.get_mut()
         .write_all(b"{\"command\":\"subscribe\"}\n")
         .await
@@ -209,7 +204,7 @@ async fn an_approval_goes_to_the_client_and_a_no_keeps_the_key_from_the_desktop(
 async fn a_client_that_hangs_up_on_a_prompt_does_not_leave_the_worker_waiting() {
     let enter = || vec![call("press_keys", r#"{"keys":["ctrl","enter"]}"#)];
     let (_dir, path, shared) = daemon(vec![enter(), vec![done()], vec![done()]], false);
-    let mut stream = BufReader::new(tokio::net::UnixStream::connect(&path).await.unwrap());
+    let mut stream = BufReader::new(highdive_core::connect(&path).await.unwrap());
     let ask = br#"{"command":"ask","request":"submit"}"#;
     stream
         .get_mut()
@@ -237,7 +232,7 @@ async fn a_client_that_hangs_up_on_a_prompt_does_not_leave_the_worker_waiting() 
 }
 
 /// The bar subscribes and waits for the next open prompt: its id and text.
-async fn next_prompt(bar: &mut BufReader<tokio::net::UnixStream>) -> (u64, String) {
+async fn next_prompt(bar: &mut BufReader<highdive_core::Channel>) -> (u64, String) {
     loop {
         let mut line = String::new();
         bar.read_line(&mut line).await.unwrap();
@@ -249,8 +244,8 @@ async fn next_prompt(bar: &mut BufReader<tokio::net::UnixStream>) -> (u64, Strin
     }
 }
 
-async fn subscribe(path: &Path) -> BufReader<tokio::net::UnixStream> {
-    let mut bar = BufReader::new(tokio::net::UnixStream::connect(path).await.unwrap());
+async fn subscribe(path: &Path) -> BufReader<highdive_core::Channel> {
+    let mut bar = BufReader::new(highdive_core::connect(path).await.unwrap());
     bar.get_mut()
         .write_all(b"{\"command\":\"subscribe\"}\n")
         .await
@@ -351,12 +346,7 @@ fn hung_daemon(
         async move { Ok(Hung(supervisor)) }
     });
     std::thread::spawn(move || run_in(&root, worker).unwrap());
-    for _ in 0..200 {
-        if path.exists() {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(25));
-    }
+    wait_for_daemon(&path);
     (dir, path, shared)
 }
 
@@ -439,7 +429,7 @@ async fn stop_and_pause_end_an_open_prompt_at_once_and_nothing_is_pressed() {
         let enter = || vec![call("press_keys", r#"{"keys":["ctrl","enter"]}"#)];
         let (_dir, path, shared) = daemon(vec![enter(), vec![done()]], false);
         // The client leaves the prompt open: only the stop answers it.
-        let mut client = BufReader::new(tokio::net::UnixStream::connect(&path).await.unwrap());
+        let mut client = BufReader::new(highdive_core::connect(&path).await.unwrap());
         client
             .get_mut()
             .write_all(b"{\"command\":\"ask\",\"request\":\"submit\"}\n")
@@ -951,7 +941,7 @@ async fn full_access_announces_send_and_records_the_attempt() {
     assert!(events.iter().any(|e| matches!(e, TaskEvent::Risky { .. })));
     let clicked = |e: &InputEvent| matches!(e, InputEvent::Click(_));
     assert!(shared.events.lock().unwrap().iter().any(clicked));
-    let mut socket = BufReader::new(tokio::net::UnixStream::connect(&path).await.unwrap());
+    let mut socket = BufReader::new(highdive_core::connect(&path).await.unwrap());
     socket
         .get_mut()
         .write_all(b"{\"command\":\"timing\"}\n")
@@ -1346,7 +1336,7 @@ async fn an_open_text_box_holds_actions_until_it_closes_or_stop() {
             0,
         );
         let composing = async |open: bool| {
-            let mut client = BufReader::new(tokio::net::UnixStream::connect(&path).await.unwrap());
+            let mut client = BufReader::new(highdive_core::connect(&path).await.unwrap());
             let line = format!("{{\"command\":\"composing\",\"open\":{open}}}\n");
             client.get_mut().write_all(line.as_bytes()).await.unwrap();
             client.read_line(&mut String::new()).await.unwrap();
@@ -1364,4 +1354,27 @@ async fn an_open_text_box_holds_actions_until_it_closes_or_stop() {
         assert_eq!(end.kind == EndKind::Stopped, stop);
         assert_eq!(shared.events.lock().unwrap().is_empty(), stop);
     }
+}
+
+/// Until the daemon listens: a socket shows as a file, a pipe only answers.
+fn wait_for_daemon(path: &Path) {
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            for _ in 0..200 {
+                let up = if cfg!(unix) {
+                    path.exists()
+                } else {
+                    runtime.block_on(highdive_core::connect(path)).is_ok()
+                };
+                if up {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(25));
+            }
+        });
+    });
 }

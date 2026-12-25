@@ -34,6 +34,7 @@ impl From<Image> for View {
 impl View {
     /// The capture at the model's size, shrunk here when the frame is larger. A frame that is not
     /// `sent` is only compared with others: its pixels are picked, not blended, which is far cheaper.
+    #[cfg_attr(windows, allow(dead_code))] // For the Windows desktop adapter.
     pub(crate) fn fitted(
         image: Image,
         unmarked: Option<Image>,
@@ -76,6 +77,7 @@ impl View {
 
 /// Whether a point hides from the model: under a notification or another window now, or under
 /// a drawing that was already up (`seen`) when the last frame was taken and is still up.
+#[cfg_attr(windows, allow(dead_code))] // For the Windows desktop adapter.
 pub(crate) fn covered(scene: &Scene, seen: &[Rect], x: f64, y: f64) -> bool {
     let inside = |r: &Rect| {
         (f64::from(r.x)..f64::from(r.x) + f64::from(r.width)).contains(&x)

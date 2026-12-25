@@ -535,6 +535,7 @@ async fn on_desktop(
     })))
 }
 
+#[cfg(target_os = "linux")]
 /// The Escape window in effect now. An unreadable config keeps the stop on.
 fn double_escape() -> Option<Duration> {
     highdive_core::double_escape().unwrap_or(Some(Duration::from_millis(600)))

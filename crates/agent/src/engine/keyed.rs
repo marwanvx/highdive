@@ -629,6 +629,7 @@ pub struct Keyed {
     billing: Billing,
     spend: Option<Spend>,
     /// The largest picture this model sees, for the desktop to fit its captures to.
+    #[cfg_attr(windows, allow(dead_code))] // For the Windows desktop adapter.
     pub(crate) limit: Option<Limit>,
 }
 

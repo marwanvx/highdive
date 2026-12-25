@@ -29,6 +29,7 @@ impl Image {
     }
 
     /// The image shrunk to this size: `sharp` for the model to read, else cheaply, to compare.
+    #[cfg_attr(windows, allow(dead_code))] // For the Windows desktop adapter.
     pub(crate) fn sized(&self, (width, height): (u32, u32), sharp: bool) -> std::io::Result<Image> {
         Ok(Image {
             bgr: shrink(self.width, self.height, &self.bgr, (width, height), sharp)?,

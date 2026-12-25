@@ -37,9 +37,9 @@ pub mod timeline;
 mod windows;
 #[cfg(any(target_os = "linux", windows))]
 pub use control::{
-    Feedback, InputContext, Page, Said, VoiceEvent, answer, answer_at, ask, ask_at, composing,
-    halt_at, input_context, is_client, open, pause, publish, say_at, say_from, stop, subscribe,
-    timing,
+    Channel, Feedback, InputContext, Page, Said, VoiceEvent, answer, answer_at, ask, ask_at,
+    composing, connect, halt_at, input_context, is_client, open, pause, publish, say_at, say_from,
+    stop, subscribe, timing,
 };
 #[cfg(windows)]
 pub use windows::job::end_with_highdive;

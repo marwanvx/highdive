@@ -744,13 +744,16 @@ fn open_url_file_and_folder_launch_only_what_they_resolve_to() {
     assert!(opened(&s).is_empty());
 }
 
+/// `mode` is what makes a file a program on Linux; on Windows its name does.
 fn temp_file(name: &str, mode: u32) -> String {
-    use std::os::unix::fs::PermissionsExt;
     let dir = std::env::temp_dir().join(format!("highdive-run-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let p = dir.join(name);
     std::fs::write(&p, "x").unwrap();
-    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(mode)).unwrap();
+    #[cfg(unix)]
+    std::fs::set_permissions(&p, std::os::unix::fs::PermissionsExt::from_mode(mode)).unwrap();
+    #[cfg(windows)]
+    let _ = mode;
     p.to_str().unwrap().to_owned()
 }
 
@@ -763,19 +766,28 @@ fn only_code_and_installers_ask_before_opening() {
         ("open_url", r#"{"url":"https://example.com"}"#.to_string()),
         ("open_url", r#"{"url":"http://example.com"}"#.to_string()),
         ("open_url", r#"{"url":"mailto:a@example.com"}"#.to_string()),
-        ("open_url", r#"{"url":"file:///etc/hosts"}"#.to_string()),
         ("open_folder", format!(r#"{{"path":{folder:?}}}"#)),
         ("open_file", format!(r#"{{"path":{sample:?}}}"#)),
     ];
-    let script = temp_file("setup.sh", 0o644);
-    let program = temp_file("tool", 0o755);
-    let desktop = temp_file("x.desktop", 0o644);
-    let appimage = temp_file("X.AppImage", 0o644);
+    let names = if cfg!(windows) {
+        ["setup.ps1", "tool.exe", "x.lnk", "X.msi"]
+    } else {
+        ["setup.sh", "tool", "x.desktop", "X.AppImage"]
+    };
+    let script = temp_file(names[0], 0o644);
+    let program = temp_file(names[1], 0o755);
+    let desktop = temp_file(names[2], 0o644);
+    let appimage = temp_file(names[3], 0o644);
+    // A `file:` address is written with forward slashes and starts at the root.
+    let address = match script.replace('\\', "/") {
+        path if path.starts_with('/') => format!("file://{path}"),
+        path => format!("file:///{path}"),
+    };
     let asked = [
         ("open_url", r#"{"url":"steam://run/440"}"#.to_string()),
         ("open_url", r#"{"url":"apt:vim"}"#.to_string()),
         ("open_url", r#"{"url":"tel:+1234"}"#.to_string()),
-        ("open_url", format!(r#"{{"url":"file://{script}"}}"#)),
+        ("open_url", format!(r#"{{"url":"{address}"}}"#)),
         ("open_file", format!(r#"{{"path":{script:?}}}"#)),
         ("open_file", format!(r#"{{"path":{program:?}}}"#)),
         ("open_file", format!(r#"{{"path":{desktop:?}}}"#)),
