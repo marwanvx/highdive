@@ -4,7 +4,13 @@
 use super::{map::*, *};
 use crate::control_types::{self as kind, clean};
 use ::windows::{
-    Win32::{Foundation::POINT, UI::Input::KeyboardAndMouse::IsWindowEnabled},
+    Win32::{
+        Foundation::{HWND, LPARAM, POINT, WPARAM},
+        UI::{
+            Input::KeyboardAndMouse::IsWindowEnabled,
+            WindowsAndMessaging::{BM_CLICK, PostMessageW, RealGetWindowClassW},
+        },
+    },
     core::{BSTR, Interface},
 };
 use highdive_core::action::Button;
@@ -242,6 +248,15 @@ pub(super) fn operate(s: &mut Session, element: &Element, event: &InputEvent) ->
         }
         _ => false,
     };
+    if let Some(Press::Invoke(_) | Press::Toggle(_) | Press::Select(_)) = press
+        && let Some(button) = native_button(&c.now)
+    {
+        // Asked through the pattern, a button that opens a dialog holds its program inside our call, and it
+        // answers nothing until the dialog is closed. Posted, the click is the program's own business.
+        // SAFETY: a message without pointers to a window just read.
+        return unsafe { PostMessageW(Some(button), BM_CLICK, WPARAM(0), LPARAM(0)) }
+            .map_err(failed);
+    }
     // SAFETY: a setting of the session's own connection.
     unsafe { s.uia.SetTransactionTimeout(PRESS) }.map_err(failed)?;
     // SAFETY: calls on patterns and the element just read.
@@ -263,6 +278,16 @@ pub(super) fn operate(s: &mut Session, element: &Element, event: &InputEvent) ->
         Err(why) if timed_out(&why) => Ok(()),
         Err(why) => Err(failed(why)),
     }
+}
+
+/// The window of an element that is one of Windows' own buttons, however a toolkit has dressed it up.
+fn native_button(element: &IUIAutomationElement) -> Option<HWND> {
+    // SAFETY: a cached property.
+    let window = unsafe { element.CachedNativeWindowHandle() }.ok()?;
+    let mut class = [0u16; 8];
+    // SAFETY: a handle, which may be of a closed window, and a buffer of the length passed.
+    let n = unsafe { RealGetWindowClassW(window, &mut class) } as usize;
+    (!window.is_invalid() && String::from_utf16_lossy(&class[..n]) == "Button").then_some(window)
 }
 
 /// Look until the result shows or the program has had its time; what was last read is kept in `seen`.
