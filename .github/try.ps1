@@ -1,4 +1,8 @@
-cargo build --locked -p highdive-desktop --example testwin
-if ($LASTEXITCODE) { exit 1 }
-cargo test --locked -p highdive-cli --test windows_task -- --ignored --nocapture
-exit $LASTEXITCODE
+$failed = 0
+cargo test --locked --no-run -p highdive-core --test config_transactions
+foreach ($n in 1..60) {
+    cargo test --locked -q -p highdive-core --test config_transactions
+    if ($LASTEXITCODE) { $failed++ }
+}
+"settings test: $failed of 60 failed"
+exit $failed
