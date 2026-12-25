@@ -494,6 +494,29 @@ fn on_windows(app: &str, class: &str, package: &str) -> Context {
 }
 
 #[test]
+fn typing_in_the_windows_start_menu_and_search_asks_first() {
+    for app in [
+        "StartMenuExperienceHost.exe",
+        "SearchHost.exe",
+        "searchapp.exe",
+        "SearchUI.exe",
+    ] {
+        let ctx = on_windows(app, "Windows.UI.Core.CoreWindow", "");
+        for event in [text("cmd"), text("cmd\n"), chord(ENTER)] {
+            assert_eq!(risk_on(&event, &ctx, true), Irreversible, "{app}");
+        }
+        for moving in [108, 1, 15] {
+            assert_eq!(risk_on(&chord(&[moving]), &ctx, true), Reversible, "{app}");
+        }
+        // Not a terminal: scrolling there is ordinary. And nothing changes on Linux.
+        assert!(!terminal_on(&ctx, true), "{app}");
+        assert_eq!(risk_on(&text("cmd"), &ctx, false), Reversible, "{app}");
+    }
+    let ctx = on_windows("notepad.exe", "Notepad", "");
+    assert_eq!(risk_on(&text("cmd"), &ctx, true), Reversible);
+}
+
+#[test]
 fn windows_terminals_are_known_by_class_package_and_program_name() {
     for (app, class, package) in [
         // A renamed console program: only the class says what it is.

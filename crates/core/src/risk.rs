@@ -504,7 +504,10 @@ fn risk_on(event: &InputEvent, ctx: &Context, windows: bool) -> Risk {
     {
         return Risk::Manual;
     }
-    if terminal_on(ctx, windows)
+    let runs_typed = windows && ctx.window.as_ref().is_some_and(win::launcher_window);
+    // In the Start menu, moving about and Escape run nothing.
+    let moving = matches!(event, Chord(codes) | Hold(codes) if navigation(codes));
+    if (runs_typed && !moving || terminal_on(ctx, windows))
         && matches!(
             event,
             Text(_) | Chord(_) | Hold(_) | Element(ElementOp::Replace(_))

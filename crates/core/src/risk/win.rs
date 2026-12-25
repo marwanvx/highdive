@@ -31,6 +31,14 @@ const TERMINAL_PROGRAMS: &[&str] = &[
     "wezterm",
     "wezterm-gui",
 ];
+/// The Start menu and Windows search: a command typed there runs on Enter, so typing there is like typing into
+/// a terminal. Program file names of their windows, across Windows versions.
+const LAUNCHER_PROGRAMS: &[&str] = &[
+    "startmenuexperiencehost.exe",
+    "searchhost.exe",
+    "searchapp.exe",
+    "searchui.exe",
+];
 /// Extensions of files that run or install something when opened. PATHEXT and the registered
 /// handler add to these and never take away.
 pub(super) const PROGRAM_EXTENSIONS: &[&str] = &[
@@ -96,6 +104,12 @@ pub(super) fn terminal(window: &Window) -> bool {
         || one_of(&window.package, TERMINAL_PACKAGES)
         || names(&window.app)
             .any(|name| TERMINAL_PROGRAMS.contains(&name.strip_suffix(".exe").unwrap_or(&name)))
+}
+
+pub(super) fn launcher_window(window: &Window) -> bool {
+    LAUNCHER_PROGRAMS
+        .iter()
+        .any(|program| window.app.eq_ignore_ascii_case(program))
 }
 
 /// Win+R (run a command) and Win+X (system menu). Evdev: Win 125/126, R 19 and X 45 where a US
