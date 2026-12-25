@@ -539,7 +539,11 @@ fn click_and_read_back(rig: &Rig) {
         json!([{"op": "type", "at": at, "text": "héllo wörld\nsecond"}]),
     );
     assert_eq!(window.typed(), "héllo wörld\nsecond", "{}", turn.results());
-    let turn = rig.call(turn, "read_text", json!({}));
+    // The model's own reading of a line of it.
+    let mut region = rig.in_picture(window.id(), edit.x, edit.y);
+    region["w"] = json!(edit.width);
+    region["h"] = json!(edit.height);
+    let turn = rig.call(turn, "read_text", json!({"region": region}));
     assert!(turn.results().contains("second"), "{}", turn.results());
     let turn = rig.call(turn, "elements", json!({}));
     assert!(turn.results().contains("Send"), "{}", turn.results());
@@ -606,6 +610,7 @@ fn send_waits_for_approval(rig: &Rig) {
 }
 
 fn terminal_waits_for_approval(rig: &Rig) {
+    kill("notepad.exe");
     let folder = rig.home.join("term");
     std::fs::create_dir_all(&folder).unwrap();
     const NEW_CONSOLE: u32 = 0x10;
@@ -620,7 +625,7 @@ fn terminal_waits_for_approval(rig: &Rig) {
         let marker = folder.join(format!("{allow}.txt"));
         let task = rig.ask("run a command");
         let turn = rig.turn();
-        let turn = rig.act(turn, json!([{"op": "focus", "title": "hd terminal"}]));
+        let turn = rig.act(turn, json!([{"op": "focus", "app": "WindowsTerminal.exe"}]));
         let turn = rig.call(turn, "screenshot", json!({}));
         turn.answer
             .send(vec![(
@@ -684,8 +689,10 @@ fn stop_while_typing(rig: &Rig) {
         }
         let end = task.ended();
         let took = stopped.elapsed();
+        // What was on its way when the stop came still arrives.
+        thread::sleep(Duration::from_millis(500));
         let typed = window.typed().len() - before;
-        thread::sleep(Duration::from_millis(300));
+        thread::sleep(Duration::from_millis(500));
         eprintln!(
             "stopped (escape: {escape}) in {took:?} after {typed} of {} characters",
             long.len()
@@ -891,6 +898,8 @@ fn many_tasks(rig: &Rig) {
     assert!(idle < 0.2, "{idle} s of CPU while idle");
 }
 
+type Case = (&'static str, fn(&Rig));
+
 #[test]
 #[ignore = "takes over the screen: only on a throwaway machine"]
 fn whole_tasks() {
@@ -901,7 +910,7 @@ fn whole_tasks() {
         .unwrap();
     let rig = Rig::start(home.path());
     let only = std::env::var("HIGHDIVE_TASK").unwrap_or_default();
-    let tasks: [(&str, fn(&Rig)); 10] = [
+    let tasks: [Case; 10] = [
         ("notepad", notepad),
         ("click_and_read_back", click_and_read_back),
         ("send_waits_for_approval", send_waits_for_approval),
