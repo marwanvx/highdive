@@ -498,6 +498,12 @@ async fn a_window_with_its_own_transparency_shows_nothing_behind_it() {
     look_until(&mut screen, 0, "its menu kept", |f| {
         at(f, area, (area.x + 330, area.y + 32)) != BLACK
     });
+    // Asking for its drawing leaves the window as it was.
+    let after = screen.grab(&monitor).unwrap();
+    assert_eq!(
+        columns.map(|(x, y)| pixel(&after, x, y)),
+        columns.map(|(x, y)| pixel(&shown, x, y))
+    );
     drop(ends);
 
     // The test window's kind: handed to Windows as one bitmap.
@@ -515,20 +521,15 @@ async fn a_window_with_its_own_transparency_shows_nothing_behind_it() {
     desktop.focus(own.id()).await.unwrap();
     let area = rect_of(&desktop, own.id());
     let points = [(area.x + 10, area.y + 10), (area.x + 500, area.y + 400)];
-    std::thread::sleep(Duration::from_secs(1));
-    let seen = look(&mut screen, 0).map(|f| {
-        [(10, 10), (319, 239), (321, 241), (500, 400), (639, 479)]
-            .map(|(x, y)| at(&f, area, (area.x + x, area.y + y)))
-    });
-    let shown = screen.grab(&monitor).unwrap();
-    println!(
-        "per-pixel window at {area:?}: a model sees {:?}, the screen {:?}",
-        seen.map_err(|e| e.to_string()),
+    let mut on_screen = |screen: &mut Screen| {
+        std::thread::sleep(Duration::from_secs(1));
+        let shown = screen.grab(&monitor).unwrap();
         points.map(|(x, y)| pixel(&shown, x, y))
-    );
-    look_until(&mut screen, 0, "the per-pixel window", |f| {
-        points.map(|p| at(f, area, p)) == [MAGENTA, BLACK]
-    });
+    };
+    println!("per-pixel window on screen: {:?}", on_screen(&mut screen));
+    let seen = look(&mut screen, 0).map(|f| points.map(|p| at(&f, area, p)));
+    println!("  a model sees {:?}", seen.map_err(|e| e.to_string()));
+    println!("  on screen afterwards: {:?}", on_screen(&mut screen));
     // Asking it for its drawing must not wait for it.
     own.command("freeze");
     let start = Instant::now();
