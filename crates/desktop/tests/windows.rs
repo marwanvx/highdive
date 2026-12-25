@@ -135,6 +135,9 @@ async fn windows_are_listed_identified_and_brought_forward() {
         desktop.focus(window).await.unwrap();
         println!("focused in {:?}", start.elapsed());
         assert_eq!(desktop.focused(), Some(window));
+        // At once, not only eventually: the next click must not land on what was in front before.
+        let ordinary = desktop.tops().unwrap().into_iter().find(|w| !w.topmost);
+        assert_eq!(ordinary.map(|w| w.id), Some(window));
     }
     let front: Vec<_> = desktop.windows().unwrap().iter().map(|w| w.id).collect();
     assert_eq!(front.first(), Some(&first.id()), "the front one first");
@@ -432,55 +435,7 @@ async fn keys_and_text_arrive_as_sent() {
 async fn buttons_wheels_and_drags_arrive_as_sent() {
     let mut desktop = desktop();
     let mut window = TestWindow::open(&[]);
-    let at = window.center("list");
-    let describe = || {
-        // SAFETY: diagnostics only.
-        unsafe {
-            use windows::Win32::UI::WindowsAndMessaging::*;
-            let under = GetAncestor(
-                WindowFromPoint(POINT {
-                    x: at.0 as i32,
-                    y: at.1 as i32,
-                }),
-                GA_ROOT,
-            );
-            let order: Vec<String> = desktop
-                .tops()
-                .unwrap()
-                .iter()
-                .filter(|t| t.rect.width > 0)
-                .map(|t| {
-                    let top = GetWindowLongPtrW(HWND(t.id as usize as *mut _), GWL_EXSTYLE) as u32
-                        & WS_EX_TOPMOST.0;
-                    format!(
-                        "{}{}{:x} {} {:?}",
-                        if top != 0 { "T " } else { "" },
-                        if t.id == window.id() { "OURS " } else { "" },
-                        t.id,
-                        t.class,
-                        t.rect
-                    )
-                })
-                .collect();
-            format!(
-                "under {:x} fg {:x}\n  {}",
-                under.0 as usize,
-                GetForegroundWindow().0 as usize,
-                order.join("\n  ")
-            )
-        }
-    };
-    println!("DIAG before focus: {}", describe());
     desktop.focus(window.id()).await.unwrap();
-    let start = Instant::now();
-    let mut last = String::new();
-    while start.elapsed().as_millis() < 700 {
-        let now = describe();
-        if now != last {
-            println!("DIAG +{:?}: {now}", start.elapsed());
-            last = now;
-        }
-    }
 
     move_to(&mut desktop, window.center("list")).await;
     let since = window.mark();

@@ -35,6 +35,8 @@ pub struct Top {
     /// What is drawn, without the invisible resize borders.
     pub rect: Rect,
     pub surface: Surface,
+    /// Stays above ordinary windows whichever has the keyboard.
+    pub topmost: bool,
     pub minimized: bool,
 }
 
@@ -90,6 +92,7 @@ fn describe(window: HWND) -> Option<Top> {
             class: class(window),
             title: text(&title, len),
             rect: monitors::rect(bounds),
+            topmost: style.contains(WS_EX_TOPMOST),
             surface: Surface {
                 titled: len > 0,
                 tool: style.contains(WS_EX_TOOLWINDOW),
@@ -168,7 +171,25 @@ fn app_pid(top: &Top) -> u32 {
     hosted(hwnd(top.id)).unwrap_or(top.pid)
 }
 
+fn overlap(a: Rect, b: Rect) -> bool {
+    a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
+}
+
 impl Win32 {
+    /// Whether no other ordinary window still covers this one. Windows names a window as the foreground one before
+    /// that window's own thread has raised it, and until then a click lands on what was in front.
+    fn raised(&self, window: HWND) -> io::Result<bool> {
+        let tops = self.tops()?;
+        let Some(own) = tops.iter().position(|top| top.id == id(window)) else {
+            return Ok(false);
+        };
+        Ok(tops[..own].iter().all(|top| {
+            // SAFETY: a handle, which may be of a closed window. Its own dialogs belong above it.
+            let owned = unsafe { GetAncestor(hwnd(top.id), GA_ROOTOWNER) } == window;
+            owned || top.topmost || !overlap(top.rect, tops[own].rect)
+        }))
+    }
+
     /// Every window on screen, the front one first.
     pub fn tops(&self) -> io::Result<Vec<Top>> {
         let mut found: Vec<HWND> = Vec::new();
@@ -213,7 +234,7 @@ impl Win32 {
         (!window.is_invalid()).then(|| id(window))
     }
 
-    /// Brings a window to the front, restoring it if minimized, and checks that it got there: Windows may refuse.
+    /// Brings a window to the front, restoring it if minimized, and waits until it is there: Windows may refuse.
     pub async fn focus(&self, id: u64) -> io::Result<()> {
         let window = hwnd(id);
         // SAFETY: plain calls on a handle, which fail harmlessly once the window is gone. None waits for the app.
@@ -252,7 +273,8 @@ impl Win32 {
             // SAFETY: takes no pointer.
             let front = unsafe { GetForegroundWindow() };
             // SAFETY: a handle that may be null, which the call accepts.
-            if front == target || unsafe { GetAncestor(front, GA_ROOTOWNER) } == window {
+            let ours = front == target || unsafe { GetAncestor(front, GA_ROOTOWNER) } == window;
+            if ours && self.raised(window)? {
                 return Ok(());
             }
             if Instant::now() >= end {
