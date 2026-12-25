@@ -447,6 +447,11 @@ foreach ($bar in @(@(0, 200, '#FFFF00FF'), @(200, 100, '#8000FF00'))) {
   [void]$canvas.Children.Add($shape)
 }
 $window.Content = $canvas
+# A menu over where the window shows nothing.
+$menu = New-Object Windows.Controls.ContextMenu -Property @{ PlacementTarget = $window; Placement = 'Relative';
+  HorizontalOffset = 310; VerticalOffset = 20; StaysOpen = $true }
+[void]$menu.Items.Add('Highdive')
+$window.Add_ContentRendered({ $menu.IsOpen = $true })
 [void]$window.ShowDialog()";
 
 #[tokio::test]
@@ -490,6 +495,9 @@ async fn a_window_with_its_own_transparency_shows_nothing_behind_it() {
         seen[1]
     );
     assert_eq!(seen[2], BLACK);
+    look_until(&mut screen, 0, "its menu kept", |f| {
+        at(f, area, (area.x + 330, area.y + 32)) != BLACK
+    });
     drop(ends);
 
     // The test window's kind: handed to Windows as one bitmap.
@@ -501,32 +509,15 @@ async fn a_window_with_its_own_transparency_shows_nothing_behind_it() {
         "--per-pixel",
         "320",
         "240",
+        // Without its controls, which such a window does not show either.
+        "--bare",
     ]);
     desktop.focus(own.id()).await.unwrap();
     let area = rect_of(&desktop, own.id());
     let points = [(area.x + 10, area.y + 10), (area.x + 500, area.y + 400)];
-    std::thread::sleep(Duration::from_secs(1));
-    let seen = look(&mut screen, 0);
-    println!(
-        "per-pixel window at {area:?}: {:?}",
-        seen.map(|f| ((f.width, f.height), points.map(|p| at(&f, area, p))))
-            .map_err(|e| e.to_string())
-    );
     look_until(&mut screen, 0, "the per-pixel window", |f| {
         points.map(|p| at(f, area, p)) == [MAGENTA, BLACK]
     });
-    own.send("menu");
-    let menu = wait_until("the menu to open", || {
-        desktop
-            .tops()
-            .unwrap()
-            .into_iter()
-            .find(|t| t.class == "#32768")
-    });
-    look_until(&mut screen, 0, "its menu kept", |f| {
-        ![MAGENTA, BLACK].contains(&at(f, area, middle(menu.rect)))
-    });
-    own.send("cancel");
     // Asking it for its drawing must not wait for it.
     own.command("freeze");
     let start = Instant::now();
