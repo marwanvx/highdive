@@ -18,7 +18,6 @@ use serde_json::{Value, json};
 use std::{
     io::{BufRead, BufReader, Read, Write},
     net::{TcpListener, TcpStream},
-    os::windows::process::CommandExt,
     panic::{AssertUnwindSafe, catch_unwind},
     path::{Path, PathBuf},
     process::{Child, ChildStdin, Command, Stdio},
@@ -623,13 +622,12 @@ fn terminal_waits_for_approval(rig: &Rig) {
     kill("notepad.exe");
     let folder = rig.home.join("term");
     std::fs::create_dir_all(&folder).unwrap();
-    const NEW_CONSOLE: u32 = 0x10;
-    let mut console = Command::new("cmd.exe")
-        .args(["/K", "title hd terminal"])
+    // Through `start`, so that it reads its own console and not the pipes of this test.
+    let status = Command::new("cmd.exe")
+        .args(["/C", "start", "hd terminal", "cmd.exe", "/K"])
         .current_dir(&folder)
-        .creation_flags(NEW_CONSOLE)
-        .spawn()
-        .unwrap();
+        .status();
+    assert!(status.unwrap().success());
     wait_for("the terminal's window", || {
         let tops = rig.desktop.tops().unwrap();
         tops.iter()
@@ -681,8 +679,7 @@ fn terminal_waits_for_approval(rig: &Rig) {
             assert!(!marker.exists(), "run although not allowed");
         }
     }
-    let _ = console.kill();
-    let _ = console.wait();
+    kill("cmd.exe");
 }
 
 /// Stop and double Escape end a task in the middle of typing, at once.
