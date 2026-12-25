@@ -346,7 +346,7 @@ impl Rig {
         let results = turn.results();
         eprintln!(
             "model is told: {}",
-            results.chars().take(600).collect::<String>()
+            results.chars().take(2000).collect::<String>()
         );
         turn
     }
@@ -508,6 +508,15 @@ fn notepad(rig: &Rig) {
         json!([{"op": "type", "text": file.to_str().unwrap(), "enter": true}]),
     );
     assert_eq!(saved(&file), text);
+    // A dialog opened from a menu must still be readable.
+    let turn = rig.act(turn, json!([{"op": "key", "keys": ["alt", "f"]}]));
+    let turn = rig.call(turn, "elements", json!({}));
+    let turn = rig.act(turn, json!([{"op": "click", "element": "Save As..."}]));
+    let began = Instant::now();
+    let turn = rig.call(turn, "elements", json!({}));
+    eprintln!("the dialog a menu opened was read in {:?}", began.elapsed());
+    assert!(turn.results().contains("File name"), "{}", turn.results());
+    let turn = rig.act(turn, json!([{"op": "key", "keys": ["esc"]}]));
     assert!(rig.done(turn, task).success);
     rig.timing();
     kill("notepad.exe");
