@@ -967,8 +967,16 @@ async fn typing_in_the_start_menu_and_search_asks_first() {
                 );
             }
         }
-        act(&mut injector, chord(&[1])).await.unwrap();
-        act(&mut injector, chord(&[1])).await.unwrap();
+        // Switching away from an open menu must work, or say why not.
+        let back = desktop.focus(window.id()).await;
+        println!("{name}: back to the test window while it was open: {back:?}");
+        if back.is_err() {
+            act(&mut injector, chord(&[1])).await.unwrap();
+            act(&mut injector, chord(&[1])).await.unwrap();
+            wait_until("the menu to close", || {
+                desktop.focused().filter(|&f| Some(f) != front).map(drop)
+            });
+        }
     }
     for top in desktop.tops().unwrap() {
         if top.class == "Shell_TrayWnd" {

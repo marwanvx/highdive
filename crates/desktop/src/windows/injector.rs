@@ -197,6 +197,14 @@ impl Injector {
 
     fn check(&self, event: &InputEvent) -> io::Result<()> {
         self.desktop.reachable(event)?;
+        // Windows shows a lower-rights hook nothing while a window with higher rights has the keyboard, so the
+        // watch cannot be relied on then, wherever the input goes.
+        let front = foreground();
+        if front != 0
+            && let Some(block) = self.desktop.blocked(Some(front))
+        {
+            return Err(block.into());
+        }
         let holding = !self.holding.lock().unwrap().held.is_empty();
         if let Some(frame) = self.frame {
             if self.watch.touches() != frame.touches {
