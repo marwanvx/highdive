@@ -370,6 +370,10 @@ impl ffi::Status {
     }
 
     fn type_key(&self) {
+        // `highdive` holds no global shortcut on Windows yet: the helper would only print its usage.
+        if cfg!(windows) {
+            return;
+        }
         let mut slot = self.keys.lock().unwrap();
         end(slot.take());
         *slot = helper(&["type-key"]);
