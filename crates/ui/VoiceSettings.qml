@@ -38,7 +38,8 @@ Column {
     }
 
     readonly property string languageTitle: cfg.voice_language !== "" ? languageName(cfg.voice_language)
-        : qsTr("%1 (automatic)").arg(languageName(languageInfo.language))
+        // Until the list is read there is only a code, which is no language's name.
+        : languageRow ? qsTr("%1 (automatic)").arg(languageRow.name) : qsTr("Automatic")
 
     function languageOptions() {
         const options = [{ id: "", label: qsTr("Automatic"), detail: qsTr("your system language") }]
