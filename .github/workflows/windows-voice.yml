@@ -1,0 +1,67 @@
+name: Windows voice
+
+on:
+  push:
+    branches: [feat/windows-voice]
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - name: Voices, audio devices and code pages
+        shell: powershell
+        run: |
+          [void][Windows.Media.SpeechSynthesis.SpeechSynthesizer,Windows.Media,ContentType=WindowsRuntime]
+          "voices:"; [Windows.Media.SpeechSynthesis.SpeechSynthesizer]::AllVoices | % { "  $($_.Language) $($_.DisplayName)" }
+          "default: $([Windows.Media.SpeechSynthesis.SpeechSynthesizer]::DefaultVoice.DisplayName)"
+          Get-Service Audiosrv, AudioEndpointBuilder, camsvc | Format-Table -AutoSize | Out-String
+          Get-PnpDevice -Class AudioEndpoint,MEDIA -ErrorAction SilentlyContinue | Format-Table -AutoSize | Out-String
+          "ACP: $((Get-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Control\Nls\CodePage).ACP)"
+          "temp: $env:TEMP  localappdata: $env:LOCALAPPDATA"
+          fsutil 8dot3name query C:
+          fsutil 8dot3name query D:
+      - name: Microphone privacy as AppCapability reports it
+        shell: powershell
+        run: |
+          [void][Windows.Security.Authorization.AppCapabilityAccess.AppCapability,Windows.Security,ContentType=WindowsRuntime]
+          function status($when) { "$when => $([Windows.Security.Authorization.AppCapabilityAccess.AppCapability]::Create('microphone').CheckAccess())" }
+          $store = 'Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone'
+          foreach ($hive in 'HKCU:','HKLM:') { foreach ($k in "$hive\$store","$hive\$store\NonPackaged") { "$k = $((Get-ItemProperty $k -ErrorAction SilentlyContinue).Value)" } }
+          status 'as is'
+          New-Item "HKCU:\$store\NonPackaged" -Force | Out-Null
+          Set-ItemProperty "HKCU:\$store\NonPackaged" Value Deny; status 'user NonPackaged Deny'
+          Set-ItemProperty "HKCU:\$store\NonPackaged" Value Allow; status 'user NonPackaged Allow'
+          Set-ItemProperty "HKCU:\$store" Value Deny; status 'user Deny'
+          Set-ItemProperty "HKCU:\$store" Value Allow; status 'user Allow'
+          Set-ItemProperty "HKLM:\$store" Value Deny; status 'machine Deny'
+          Set-ItemProperty "HKLM:\$store" Value Allow; status 'machine Allow'
+      - name: Contents of the pinned engine archives
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $dumpbin = (Get-ChildItem "$vs\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe")[0].FullName
+          $list = @(
+            @('w.zip','ecca07b277d943e9b9f4712856a144b857271a6b333104e511e1988e80db582b','https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-x64.zip'),
+            @('m.zip','29a54f9249d41735db62b1f97272905cf114554f293c166f0f4f81655a4a2cfc','https://files.pythonhosted.org/packages/7f/07/aafde753e2819bc5dca333b45a90f3dad475a41da2c97ddd60ccc6e37479/moonshine_voice-0.1.6-py3-none-win_amd64.whl'))
+          foreach ($a in $list) {
+            Invoke-WebRequest $a[2] -OutFile $a[0]
+            if ((Get-FileHash $a[0]).Hash -ne $a[1].ToUpper()) { throw "hash of $($a[0])" }
+            "== $($a[0])"
+            [IO.Compression.ZipFile]::OpenRead("$PWD\$($a[0])").Entries | % { "  $($_.FullName) $($_.Length)" }
+            Expand-Archive $a[0] "x-$($a[0])"
+            Get-ChildItem "x-$($a[0])" -Recurse -Include *.dll,*.exe | ? { $_.Name -match 'whisper|moonshine|onnx|ggml-cpu-x64|ggml-base' } | % {
+              "-- $($_.Name) needs: " + ((& $dumpbin /nologo /dependents $_.FullName) -match '\.dll' -notmatch 'Dump of' | % { $_.Trim() }) -join ' '
+            }
+          }
+      - name: Can Windows add a voice for another language
+        shell: powershell
+        run: |
+          Get-WindowsCapability -Online -Name 'Language.TextToSpeech*' | ? { $_.Name -match 'de-DE|fr-FR|ar-SA|ar-EG|ja-JP|es-ES|en-US' } | Format-Table Name,State | Out-String
+          foreach ($l in 'de-DE','ja-JP') { $t = Measure-Command { Add-WindowsCapability -Online -Name "Language.TextToSpeech~~~$l~0.0.1.0" }; "$l added in $([int]$t.TotalSeconds) s" }
+          [void][Windows.Media.SpeechSynthesis.SpeechSynthesizer,Windows.Media,ContentType=WindowsRuntime]
+          [Windows.Media.SpeechSynthesis.SpeechSynthesizer]::AllVoices | % { "  $($_.Language) $($_.DisplayName)" }
