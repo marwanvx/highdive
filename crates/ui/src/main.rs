@@ -45,8 +45,7 @@ fn main() -> std::io::Result<()> {
     {
         windows::keep_errors();
         // Qt would otherwise keep its warnings for a debugger.
-        // SAFETY: nothing else runs yet; Qt starts its threads below.
-        unsafe { env::set_var("QT_FORCE_STDERR_LOGGING", "1") };
+        windows::set_env("QT_FORCE_STDERR_LOGGING", "1");
     }
     // No graphics card: shaders would run on the processor and take it from the task. Qt then draws the plain bar.
     #[cfg(target_os = "linux")]
@@ -57,7 +56,12 @@ fn main() -> std::io::Result<()> {
     let gpu = windows::has_gpu();
     if !gpu && env::var_os("QT_QUICK_BACKEND").is_none() {
         // SAFETY: nothing else runs yet; Qt starts its threads below.
-        unsafe { env::set_var("QT_QUICK_BACKEND", "software") };
+        #[cfg(target_os = "linux")]
+        unsafe {
+            env::set_var("QT_QUICK_BACKEND", "software")
+        };
+        #[cfg(windows)]
+        windows::set_env("QT_QUICK_BACKEND", "software");
     }
     let mut app = QGuiApplication::new();
     #[cfg(windows)]

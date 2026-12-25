@@ -10,7 +10,7 @@ Window {
     id: page
     title: "Highdive settings"
     width: Math.min(Screen.width - 80, Math.round(480 * textScale))
-    height: Math.min(Screen.height - 100, Math.round(640 * textScale))
+    height: Math.min((Qt.platform.os === "windows" ? Screen.desktopAvailableHeight : Screen.height) - 100, Math.round(640 * textScale))
     minimumWidth: 400
     minimumHeight: 420
     color: "#07080b"
@@ -260,7 +260,8 @@ Window {
         // Windows leaves a new window in a corner; X11's window managers place it.
         if (!visible && Qt.platform.os === "windows") {
             x = Screen.virtualX + Math.round((Screen.width - width) / 2)
-            y = Screen.virtualY + Math.round((Screen.height - height) / 2)
+            // Low enough that the bar does not cover the title bar.
+            y = Screen.virtualY + Math.max(Math.round((Screen.desktopAvailableHeight - height) / 2), Math.round(92 * textScale))
         }
         problem = ""
         keyProblem = ""

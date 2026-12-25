@@ -57,6 +57,17 @@ fn ours(window: HWND) -> bool {
     }
 }
 
+/// Sets an environment variable where Qt looks: `qEnvironmentVariableIntValue` reads the C runtime's
+/// copy, which `std::env::set_var` leaves as it was.
+pub fn set_env(name: &str, value: &str) {
+    unsafe extern "C" {
+        fn _wputenv_s(name: *const u16, value: *const u16) -> i32;
+    }
+    let (name, value) = (wide(name), wide(value));
+    // SAFETY: both end in NUL. Called before Qt starts its threads.
+    unsafe { _wputenv_s(name.as_ptr(), value.as_ptr()) };
+}
+
 /// The log, when standard error leads nowhere: this program has no console.
 pub fn log_path() -> Option<PathBuf> {
     let base = std::env::var_os("XDG_STATE_HOME").or_else(|| std::env::var_os("LOCALAPPDATA"))?;
@@ -254,14 +265,14 @@ fn dark_title(window: HWND) {
     let dark = BOOL::from(light == Some(0));
     // SAFETY: a BOOL of the size given. Older Windows refuses, and keeps its own title bar.
     unsafe {
-        if DwmSetWindowAttribute(
+        let set = DwmSetWindowAttribute(
             window,
             DWMWA_USE_IMMERSIVE_DARK_MODE,
             (&raw const dark).cast(),
             size_of::<BOOL>() as u32,
-        )
-        .is_ok()
-        {
+        );
+        eprintln!("DEBUG dark {light:?} '{}' {set:?}", title(window));
+        if set.is_ok() {
             // The title bar of a window already shown is only redrawn when its frame changes.
             let _ = SetWindowPos(
                 window,
@@ -301,10 +312,6 @@ pub fn appearance() -> Appearance {
     let text_percent = dword(
         w!("Software\\Microsoft\\Accessibility"),
         w!("TextScaleFactor"),
-    );
-    eprintln!(
-        "DEBUG text {text_percent:?} contrast {:?}",
-        contrast.dwFlags
     );
     highdive_core::appearance::windows(
         text_percent,

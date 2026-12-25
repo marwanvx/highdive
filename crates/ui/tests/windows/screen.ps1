@@ -30,6 +30,7 @@ public static class Win {
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowTextW(IntPtr w, StringBuilder s, int n);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassNameW(IntPtr w, StringBuilder s, int n);
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr w, out Rect r);
+    [DllImport("user32.dll")] public static extern int GetWindowRgnBox(IntPtr w, out Rect r);
     [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] public static extern IntPtr GetWindowLongPtr(IntPtr w, int i);
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] public static extern bool GetWindowDisplayAffinity(IntPtr w, out uint a);
@@ -233,7 +234,8 @@ try {
     Check ($r.T -ge 0 -and [Math]::Abs($mid - $screen.Width / 2) -le 2) "at the top centre (window $($r.L),$($r.T) to $($r.R),$($r.B))"
     Check ((Front) -eq "Test app") "showing the bar leaves the app in front"
 
-    Click $mid ($r.T + 30)
+    # Left of the middle, on the words: the buttons that appear under the pointer are to the right.
+    Click ($mid - 45) ($r.T + 30)
     Check ((Front) -eq "Test app") "clicking the bar leaves the app in front (now: $(Front))"
     Check (-not (Test-Path "$typed.clicks")) "a click on the bar does not reach the app below"
     # Inside the window but outside the part in use.
@@ -306,7 +308,8 @@ try {
     $bar = Start-Bar "approval" $see
     $w = WaitWindow $bar "Highdive"
     Start-Sleep -Seconds 3
-    function Used { $a = Named $w "Don't allow"; if ($a) { $a.Current.BoundingRectangle.Width } else { 0 } }
+    # The part in use follows the bar's size.
+    function Used { $b = [Win+Rect]::new(); [void][Win]::GetWindowRgnBox($w, [ref]$b); $b.R - $b.L }
     $before = Used
     $key = "HKCU:\Software\Microsoft\Accessibility"
     New-Item $key -Force | Out-Null
@@ -315,7 +318,7 @@ try {
     [void][Win]::SendMessageTimeoutW([IntPtr]0xffff, 0x1a, [IntPtr]::Zero, "Accessibility", 2, 2000, [ref]$none)
     Start-Sleep -Seconds 3
     $after = Used
-    Check ($before -gt 0 -and $after -ge $before * 1.35) "150 % text size is followed live (button $before to $after px)"
+    Check ($before -gt 0 -and $after -ge $before * 1.35) "150 % text size is followed live (bar $before to $after px)"
     Shot "text-size-150-approval" 560
     $contrast = [Win+HighContrast]@{ Size = [Runtime.InteropServices.Marshal]::SizeOf([type][Win+HighContrast]) }
     [void][Win]::SystemParametersInfoW(0x42, $contrast.Size, [ref]$contrast, 0)
