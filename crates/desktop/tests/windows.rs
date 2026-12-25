@@ -438,69 +438,10 @@ async fn buttons_wheels_and_drags_arrive_as_sent() {
     desktop.focus(window.id()).await.unwrap();
 
     move_to(&mut desktop, window.center("list")).await;
-    {
-        use windows::Win32::UI::Input::KeyboardAndMouse::*;
-        let wheel = |delta: i32| INPUT {
-            r#type: INPUT_MOUSE,
-            Anonymous: INPUT_0 {
-                mi: MOUSEINPUT {
-                    mouseData: delta as u32,
-                    dwFlags: MOUSEEVENTF_WHEEL,
-                    ..Default::default()
-                },
-            },
-        };
-        // SAFETY: diagnostics only.
-        let raw = |inputs: &[INPUT]| {
-            assert_eq!(
-                unsafe { SendInput(inputs, size_of::<INPUT>() as i32) } as usize,
-                inputs.len()
-            )
-        };
-        let wait = |ms| std::thread::sleep(std::time::Duration::from_millis(ms));
-        for (name, gap, batch, whole) in [
-            ("separate", 0, false, false),
-            ("batch", 0, true, false),
-            ("whole", 0, false, true),
-            ("gap1", 1, false, false),
-            ("gap5", 5, false, false),
-            ("gap10", 10, false, false),
-            ("gap30", 30, false, false),
-        ] {
-            let mut sums = Vec::new();
-            for trial in 0..10 {
-                let sign = if trial % 2 == 0 { -1 } else { 1 };
-                let since = window.mark();
-                if whole {
-                    raw(&[wheel(sign * 360)]);
-                } else if batch {
-                    raw(&[wheel(sign * 120), wheel(sign * 120), wheel(sign * 120)]);
-                } else {
-                    for n in 0..3 {
-                        if n > 0 && gap > 0 {
-                            wait(gap);
-                        }
-                        raw(&[wheel(sign * 120)]);
-                    }
-                }
-                wait(200);
-                let got: Vec<i64> = window
-                    .events(since)
-                    .iter()
-                    .filter(|e| mouse("list", "wheel")(e))
-                    .map(|e| e["delta"].as_i64().unwrap() / 120)
-                    .collect();
-                sums.push(format!("{got:?}"));
-            }
-            println!("DIAG {name}: {}", sums.join(" "));
-        }
-    }
-
     let since = window.mark();
     send(&mut desktop, InputEvent::Scroll { dx: 0, dy: 3 }).await;
-    window.until_events(since, "three notches at the list", |events| {
-        events.iter().filter(|e| mouse("list", "wheel")(e)).count() == 3
-    });
+    let turned = window.wait(since, "the wheel at the list", mouse("list", "wheel"));
+    assert_eq!(turned["delta"], -360, "every notch");
     let scrolled = window.until_state("the list scrolled down", |s| s["top"].as_i64() > Some(0));
     println!("3 notches moved the list {} items", scrolled["top"]);
     send(&mut desktop, InputEvent::Scroll { dx: 0, dy: -3 }).await;

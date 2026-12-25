@@ -187,10 +187,11 @@ impl Input for Win32 {
                 if dx.unsigned_abs().max(dy.unsigned_abs()) > 120 {
                     return Err(ErrorKind::InvalidInput.into());
                 }
-                // Windows counts up as positive, Highdive down.
+                // Windows counts up as positive, Highdive down. One event carries all the notches: of several sent in
+                // the same instant Windows loses some.
                 for (notches, wheel) in [(-dy, MOUSEEVENTF_WHEEL), (dx, MOUSEEVENTF_HWHEEL)] {
-                    for _ in 0..notches.unsigned_abs() {
-                        send(&[mouse(wheel, 0, 0, WHEEL_DELTA as i32 * notches.signum())])?;
+                    if notches != 0 {
+                        send(&[mouse(wheel, 0, 0, WHEEL_DELTA as i32 * notches)])?;
                     }
                 }
             }
