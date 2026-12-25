@@ -25,11 +25,18 @@ pub fn missing_program() -> Option<&'static str> {
 }
 
 /// Say `text` with an installed voice for `language`; quiet when there is none, or when the text
-/// is in a script that voice cannot read. No text means one is coming: nothing to start here.
+/// is in a script that voice cannot read. No text means one is coming: ready the voice now.
 pub fn reply(text: Option<&str>, language: &str, cancelled: &dyn Fn() -> bool, started: &dyn Fn()) {
-    let Some(text) = text.filter(|t| !t.trim().is_empty()) else {
+    let Some(text) = text else {
+        // A process's first synthesis takes about a second: spend it while the reply is written.
+        if let Some(voice) = voice_for(language) {
+            thread::spawn(move || drop(render(&voice, &HSTRING::from("."))));
+        }
         return;
     };
+    if text.trim().is_empty() {
+        return;
+    }
     let Some(voice) = voice_language(text, language).and_then(voice_for) else {
         return;
     };
