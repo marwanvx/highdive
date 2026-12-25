@@ -544,7 +544,12 @@ mod windows_spellings {
         }
         assert_eq!(fs::read_to_string(&settings).unwrap(), "kept");
         assert_eq!(fs::read_dir(&own).unwrap().count(), 1);
-        assert!(b.asked().is_empty(), "a refusal is not a question");
+        // Only the other computer's spelling of this one is asked about, before anything looks.
+        let asked = b.asked();
+        assert!(
+            asked.iter().all(|a| a.starts_with("reach ")),
+            "a refusal is not a question: {asked:?}"
+        );
     }
 
     #[test]
@@ -615,7 +620,8 @@ fn nothing_contacts_a_network_path_before_the_user_agrees() {
             .to_lowercase()
             .contains(name)
     };
-    let name = |tag: &str| format!("hd-{tag}-{}.invalid", std::process::id());
+    // A real domain that has no such name: `.invalid` is answered without ever asking the cache.
+    let name = |tag: &str| format!("hd-{tag}-{}.example.com", std::process::id());
 
     let server = name("refused");
     let links = tempfile::Builder::new()
@@ -679,7 +685,16 @@ fn nothing_contacts_a_network_path_before_the_user_agrees() {
     let mut b = bench(true);
     b.fails(&format!(r#"read("//{server}/share/a.txt");"#));
     assert_eq!(b.asked().len(), 1);
-    assert!(looked_up(&server), "the control saw no lookup of {server}");
+    let events = Command::new("powershell")
+        .args(["-NoProfile", "-Command"])
+        .arg("Get-WinEvent -LogName Microsoft-Windows-SmbClient/Connectivity -MaxEvents 8 | Format-List Id,Message")
+        .output()
+        .unwrap();
+    assert!(
+        looked_up(&server),
+        "the control saw no lookup of {server}; the SMB client's last events: {}",
+        String::from_utf8_lossy(&events.stdout)
+    );
 }
 
 /// Highdive's own files under another computer's spelling of this one stay out of reach.
