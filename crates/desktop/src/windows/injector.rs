@@ -123,9 +123,13 @@ fn belongs(window: u64, x: i32, y: i32) -> bool {
 }
 
 fn anything_down() -> bool {
-    // Mouse buttons and keys alike; 0 is no key.
-    // SAFETY: takes no pointer.
-    (1..255).any(|key| unsafe { GetAsyncKeyState(key) } < 0)
+    // Mouse buttons and keys alike; 0 is no key. The keys left out only switch an input method's mode (kana,
+    // kanji, Hankaku/Zenkaku, Eisu) or stand for its work, and some never report a release, so Windows would
+    // show them held for good. Caps, Num and Scroll Lock that are merely on are not down.
+    (1..255)
+        .filter(|key| !matches!(key, 0x15..=0x1A | 0x1F | 0xE5 | 0xF0..=0xF5))
+        // SAFETY: takes no pointer.
+        .any(|key| unsafe { GetAsyncKeyState(key) } < 0)
 }
 
 fn refuse(why: &'static str) -> Error {

@@ -315,6 +315,32 @@ async fn input_is_refused_when_the_frame_no_longer_holds() {
 
 #[tokio::test]
 #[ignore = "takes over the screen"]
+async fn keys_that_never_report_a_release_do_not_block_input() {
+    let (mut injector, _watch, _noticed, desktop) = rig();
+    let mut window = TestWindow::open(&[]);
+    desktop.focus(window.id()).await.unwrap();
+    click_edit(&mut injector, &window).await;
+    // As a Japanese keyboard sends Eisu, Hankaku/Zenkaku and Kana: a press and nothing after it.
+    for key in [0x15, 0x19, 0xF0, 0xF3, 0xF4].map(VIRTUAL_KEY) {
+        user(&[vk(key, true)]);
+        wait_until("the key to show as held", || down(key).then_some(()));
+        injector.forget();
+        let typed = act(&mut injector, text("a")).await;
+        user(&[vk(key, false)]);
+        typed.unwrap_or_else(|refused| panic!("{key:?}: {refused}"));
+    }
+    for lock in [VK_CAPITAL, VK_NUMLOCK, VK_SCROLL] {
+        tap(lock);
+        injector.forget();
+        let typed = act(&mut injector, text("a")).await;
+        tap(lock);
+        typed.unwrap_or_else(|refused| panic!("{lock:?} on: {refused}"));
+    }
+    window.until_state("every text", |s| s["edit"] == "a".repeat(8).as_str());
+}
+
+#[tokio::test]
+#[ignore = "takes over the screen"]
 async fn a_frozen_app_gives_not_confirmed() {
     let (mut injector, _watch, _noticed, desktop) = rig();
     let mut window = TestWindow::open(&["--title", "Highdive freezes"]);
