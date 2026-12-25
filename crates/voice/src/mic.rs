@@ -1,3 +1,5 @@
+#[cfg(windows)]
+use super::SpeechError;
 use super::{FRAME_SIZE, Final, Frame, Input, Mode, Recognizer, Result, TalkFeedback};
 use cpal::{
     ErrorKind, SampleFormat,
@@ -7,9 +9,10 @@ use std::{
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
-        mpsc::{Receiver, SyncSender, sync_channel},
+        mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel},
     },
     thread,
+    time::Duration,
 };
 
 type Item = std::result::Result<Input, cpal::Error>;
@@ -46,10 +49,6 @@ impl Recognizer {
         emit: impl FnMut(Final) -> Result<()> + Send,
         mut feedback: impl FnMut(TalkFeedback),
     ) -> Result<()> {
-        let device = cpal::default_host()
-            .default_input_device()
-            .ok_or("no default microphone")?;
-        let config = device.default_input_config()?;
         let (tx, rx) = sync_channel(64);
         let push_to_talk = keys.is_some();
         let hiccup = Arc::new(AtomicBool::new(false));
@@ -66,23 +65,104 @@ impl Recognizer {
             });
         }
 
-        let stream = match config.sample_format() {
-            SampleFormat::F32 => capture::<f32>(&device, config, tx, hiccup),
-            SampleFormat::I16 => capture::<i16>(&device, config, tx, hiccup),
-            SampleFormat::I32 => capture::<i32>(&device, config, tx, hiccup),
-            SampleFormat::U16 => capture::<u16>(&device, config, tx, hiccup),
-            format => return Err(format!("unsupported microphone format {format}").into()),
-        }?;
-        stream.play()?;
+        let open = move || open(tx.clone(), hiccup.clone());
+        let mut stream = Some(open()?);
         // Open the feedback session only once input is ready, even before speech.
         feedback(TalkFeedback::Level(0));
-        self.run(
-            rx.into_iter().map(|item| item.map_err(Into::into)),
-            Mode::Microphone(&mut feedback),
-            push_to_talk,
-            emit,
-        )
+        // `stream` outlives the inputs, so the audio thread never waits on a full queue nobody reads.
+        let inputs = follow(rx, PATIENCE, || {
+            // Its audio thread may be waiting to report a second error, so it is not joined here.
+            if let Some(old) = stream.take() {
+                thread::spawn(move || drop(old));
+            }
+            stream = Some(open()?);
+            Ok(())
+        });
+        self.run(inputs, Mode::Microphone(&mut feedback), push_to_talk, emit)
     }
+}
+
+/// How long a stream may send nothing at all. WASAPI delivers silence too, so this only passes
+/// when a stream is dead; ALSA keeps its own errors.
+const PATIENCE: Duration = if cfg!(windows) {
+    Duration::from_secs(5)
+} else {
+    Duration::MAX
+};
+
+/// The default microphone, started.
+#[cfg(not(windows))]
+fn open(tx: SyncSender<Item>, hiccup: Arc<AtomicBool>) -> Result<cpal::Stream> {
+    let device = cpal::default_host()
+        .default_input_device()
+        .ok_or("no default microphone")?;
+    start(&device, tx, hiccup, None)
+}
+
+/// The default microphone, started. Each way it cannot be has its own `SpeechError`.
+#[cfg(windows)]
+fn open(tx: SyncSender<Item>, hiccup: Arc<AtomicBool>) -> Result<cpal::Stream> {
+    use crate::windows::microphone_blocked;
+    // Asked first: a blocked microphone opens on some versions and then records only silence.
+    if microphone_blocked() {
+        return Err(SpeechError::MicrophoneBlocked.into());
+    }
+    let device = cpal::default_host()
+        .default_input_device()
+        .ok_or(SpeechError::NoMicrophone)?;
+    start(&device, tx, hiccup, Some(Duration::from_secs(10))).map_err(|error| {
+        eprintln!("highdive: the microphone did not open: {error}");
+        match error.downcast_ref::<cpal::Error>().map(cpal::Error::kind) {
+            _ if microphone_blocked() => SpeechError::MicrophoneBlocked,
+            Some(ErrorKind::PermissionDenied) => SpeechError::MicrophoneBlocked,
+            Some(ErrorKind::DeviceNotAvailable) => SpeechError::NoMicrophone,
+            _ => SpeechError::Microphone,
+        }
+        .into()
+    })
+}
+
+fn start(
+    device: &cpal::Device,
+    tx: SyncSender<Item>,
+    hiccup: Arc<AtomicBool>,
+    timeout: Option<Duration>,
+) -> Result<cpal::Stream> {
+    let config = device.default_input_config()?;
+    let stream = match config.sample_format() {
+        SampleFormat::F32 => capture::<f32>(device, config, tx, hiccup, timeout),
+        SampleFormat::I16 => capture::<i16>(device, config, tx, hiccup, timeout),
+        SampleFormat::I32 => capture::<i32>(device, config, tx, hiccup, timeout),
+        SampleFormat::U16 => capture::<u16>(device, config, tx, hiccup, timeout),
+        format => return Err(format!("unsupported microphone format {format}").into()),
+    }?;
+    stream.play()?;
+    Ok(stream)
+}
+
+/// Windows never moves a stream to another device: it says the default changed or went away, and
+/// the stream has to be opened again.
+fn moved(kind: ErrorKind) -> bool {
+    cfg!(windows)
+        && matches!(
+            kind,
+            ErrorKind::StreamInvalidated | ErrorKind::DeviceNotAvailable
+        )
+}
+
+/// What the stream and the talk key send. A moved device is reopened, with a gap where audio is
+/// missing; a stream that goes silent ends listening instead of waiting forever.
+fn follow(
+    rx: Receiver<Item>,
+    patience: Duration,
+    mut reopen: impl FnMut() -> Result<()>,
+) -> impl Iterator<Item = Result<Input>> {
+    std::iter::from_fn(move || match rx.recv_timeout(patience) {
+        Ok(Err(error)) if moved(error.kind()) => Some(reopen().map(|()| Input::Gap)),
+        Ok(item) => Some(item.map_err(Into::into)),
+        Err(RecvTimeoutError::Timeout) => Some(Err(super::SpeechError::Microphone.into())),
+        Err(RecvTimeoutError::Disconnected) => None,
+    })
 }
 
 fn queue_key(tx: &SyncSender<Item>, lost: &AtomicBool, edge: Option<bool>) -> bool {
@@ -125,6 +205,7 @@ fn capture<T: cpal::SizedSample>(
     config: cpal::SupportedStreamConfig,
     tx: SyncSender<Item>,
     hiccup: Arc<AtomicBool>,
+    timeout: Option<Duration>,
 ) -> Result<cpal::Stream>
 where
     f32: cpal::FromSample<T>,
@@ -173,7 +254,7 @@ where
                 let _ = errors.send(Err(err));
             }
         },
-        None,
+        timeout,
     )?)
 }
 
@@ -240,4 +321,64 @@ fn meter_rejects_bias_and_spikes_then_releases_smoothly() {
         meter.update(&[0.; FRAME_SIZE]);
     }
     assert_eq!(meter.update(&[0.; FRAME_SIZE]), 0);
+}
+
+#[test]
+fn a_moved_device_is_reopened_on_windows_and_a_dead_stream_ends_listening() {
+    let (tx, rx) = sync_channel(4);
+    let mut reopened = 0;
+    for kind in [ErrorKind::StreamInvalidated, ErrorKind::DeviceNotAvailable] {
+        tx.send(Err(kind.into())).unwrap();
+    }
+    tx.send(Ok(Input::Key(true))).unwrap();
+    let mut inputs = follow(rx, Duration::from_millis(20), || {
+        reopened += 1;
+        if reopened == 2 {
+            return Err(super::SpeechError::NoMicrophone.into());
+        }
+        Ok(())
+    });
+    let first = inputs.next().unwrap();
+    let second = inputs.next().unwrap();
+    if cfg!(windows) {
+        assert!(matches!(first, Ok(Input::Gap)));
+        let error = second.err().unwrap();
+        assert_eq!(
+            error.downcast_ref(),
+            Some(&super::SpeechError::NoMicrophone)
+        );
+    } else {
+        // Elsewhere both errors end listening, as before.
+        assert!(first.is_err() && second.is_err());
+    }
+    assert!(matches!(inputs.next(), Some(Ok(Input::Key(true)))));
+    let error = inputs.next().unwrap().err().unwrap();
+    assert_eq!(error.downcast_ref(), Some(&super::SpeechError::Microphone));
+    drop(inputs);
+    assert_eq!(reopened, if cfg!(windows) { 2 } else { 0 });
+}
+
+/// The error `open` gives here, which CI checks on a runner that has no microphone.
+#[cfg(all(test, windows))]
+fn refused() -> Option<super::SpeechError> {
+    let started = std::time::Instant::now();
+    let (tx, _rx) = sync_channel(64);
+    let error = open(tx, Arc::default()).err().expect("a microphone opened");
+    assert!(started.elapsed() < Duration::from_secs(15));
+    eprintln!("{error} ({:?})", started.elapsed());
+    error.downcast_ref().copied()
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "needs a machine with no microphone that Windows allows to be used"]
+fn no_microphone_is_named() {
+    assert_eq!(refused(), Some(super::SpeechError::NoMicrophone));
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "needs microphone access turned off in Windows' privacy settings"]
+fn a_blocked_microphone_is_named() {
+    assert_eq!(refused(), Some(super::SpeechError::MicrophoneBlocked));
 }

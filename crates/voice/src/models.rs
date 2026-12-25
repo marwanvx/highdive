@@ -30,7 +30,18 @@ const WHISPER_BASE: &str =
 /// Moonshine's streaming sizes, smallest first.
 const SIZES: [&str; 3] = ["tiny", "small", "medium"];
 
+/// The XDG variable wins on Windows too, so one isolated setup covers both systems. There, both
+/// cache and data are otherwise the user's local AppData.
 fn xdg(var: &str, under_home: &str) -> Result<PathBuf> {
+    #[cfg(windows)]
+    {
+        let _ = under_home;
+        match xdg_from(env::var_os(var), None, under_home) {
+            Some(dir) => Ok(dir),
+            None => crate::windows::local_app_data(),
+        }
+    }
+    #[cfg(not(windows))]
     xdg_from(env::var_os(var), env::var_os("HOME"), under_home)
         .ok_or_else(|| format!("set {var} or HOME to an absolute path").into())
 }
@@ -208,7 +219,10 @@ pub fn tesseract() -> PathBuf {
 fn system_ocr() -> &'static [String] {
     static LANGS: OnceLock<Vec<String>> = OnceLock::new();
     LANGS.get_or_init(|| {
-        let mut child = match std::process::Command::new(tesseract())
+        let mut command = std::process::Command::new(tesseract());
+        #[cfg(windows)]
+        crate::windows::hidden(&mut command);
+        let mut child = match command
             .arg("--list-langs")
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::null())
@@ -414,6 +428,9 @@ pub(super) fn file_size(path: &Path) -> io::Result<u64> {
 /// Fetch every file of `model` (tiny, small, medium or tts) for `language` that is missing or
 /// fails its checksum. Returns how many were downloaded.
 pub fn download(model: &str, language: &str, progress: &mut Progress) -> Result<usize> {
+    if cfg!(windows) && model == "tts" {
+        return Err("Windows has its own voices: add one for this language in Settings → Time & language → Speech".into());
+    }
     let (root, base) = if model == "tts" {
         (piper_dir()?, PIPER_BASE)
     } else {
@@ -432,8 +449,11 @@ pub fn download(model: &str, language: &str, progress: &mut Progress) -> Result<
     fetch_all(items, progress)
 }
 
-/// The bytes of one model or voice; 0 when none is published.
+/// The bytes of one model or voice; 0 when none is published, and for voices on Windows.
 pub fn size(model: &str, language: &str) -> u64 {
+    if cfg!(windows) && model == "tts" {
+        return 0;
+    }
     entries(model, language).map_or(0, |e| e.iter().map(|e| e.size).sum())
 }
 
@@ -505,7 +525,11 @@ pub fn tts_languages() -> Vec<&'static str> {
     all
 }
 
+/// Whether spoken replies have a voice for this language: on Windows one of Windows' own.
 pub fn tts_installed(language: &str) -> bool {
+    #[cfg(windows)]
+    return crate::speech::has_voice(language);
+    #[cfg(not(windows))]
     piper_dir().is_ok_and(|dir| {
         entries("tts", language).is_ok_and(|e| e.iter().all(|e| len(&dir.join(e.path)) == e.size))
     })
@@ -974,7 +998,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(not(target_os = "linux"), ignore = "speech has no Windows folders yet")]
+    #[cfg_attr(not(target_os = "linux"), ignore = "uses Unix paths")]
     fn caches_follow_xdg_and_ignore_relative_paths() {
         let os = |s: &str| Some(OsString::from(s));
         assert_eq!(

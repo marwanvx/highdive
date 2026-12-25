@@ -1,0 +1,92 @@
+name: Windows voice
+
+# The speech engines on the recorded clips, on both systems, and what only Windows has.
+on:
+  push:
+    branches: [feat/windows-voice]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+
+jobs:
+  voice:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2025
+            home: C:\highdive-ci
+          - os: ubuntu-24.04
+            home: /home/runner/highdive-ci
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Cache Cargo downloads, build output and speech engines
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target
+            ${{ matrix.home }}
+          key: voice-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'crates/voice/**/*.sha256', 'crates/voice/Cargo.toml') }}
+
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev
+
+      # A user name outside ASCII, partly outside the system's code page too.
+      - name: Put the engines under a folder named in three scripts
+        shell: pwsh
+        run: |
+          $user = Join-Path '${{ matrix.home }}' 'Zoë مروان'
+          "XDG_DATA_HOME=$user/data" >> $env:GITHUB_ENV
+          "XDG_CACHE_HOME=$user/cache" >> $env:GITHUB_ENV
+
+      - name: Download the engines with Highdive's pinned downloader
+        run: cargo test --locked -p highdive-voice download_the_engines -- --ignored --nocapture
+
+      - name: Unit tests and Moonshine on the recorded clips
+        run: cargo test --locked -p highdive-voice -- --nocapture --test-threads=1
+
+      - name: Whisper on the recorded clips
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p highdive-voice whisper_hears -- --ignored --nocapture
+
+      # The runner has no audio device at all.
+      - name: No microphone, then a blocked one
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        shell: pwsh
+        run: |
+          $store = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone'
+          New-Item $store -Force | Out-Null
+          Set-ItemProperty $store Value Allow
+          cargo test --locked -p highdive-voice no_microphone_is_named -- --ignored --nocapture
+          if ($LASTEXITCODE) { exit 1 }
+          New-Item "$store\NonPackaged" -Force | Out-Null
+          Set-ItemProperty "$store\NonPackaged" Value Deny
+          cargo test --locked -p highdive-voice a_blocked_microphone_is_named -- --ignored --nocapture
+          if ($LASTEXITCODE) { exit 1 }
+          Set-ItemProperty "$store\NonPackaged" Value Allow
+          Set-ItemProperty $store Value Deny
+          cargo test --locked -p highdive-voice a_blocked_microphone_is_named -- --ignored --nocapture
+
+      # Server ships English voices only. Windows Update can take many minutes, or never answer.
+      - name: Add a German voice if Windows will
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        continue-on-error: true
+        timeout-minutes: 15
+        shell: powershell
+        run: Add-WindowsCapability -Online -Name 'Language.TextToSpeech~~~de-DE~0.0.1.0'
+
+      - name: Speak with every installed voice
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        run: cargo test --locked -p highdive-voice installed_voices -- --nocapture
