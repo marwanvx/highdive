@@ -69,11 +69,11 @@ jobs:
 
       - name: Input and key watch tests
         if: ${{ !cancelled() }}
-        timeout-minutes: 15
+        timeout-minutes: 30
         env:
           HIGHDIVE_TEST_DESKTOP: 1
           HIGHDIVE_SHOTS: ${{ runner.temp }}\shots
-        run: cargo test --locked -p highdive-desktop --test windows_input -- --ignored --test-threads=1 --nocapture input_is_refused
+        run: cargo test --locked -p highdive-desktop --test windows_input -- --ignored --test-threads=1 --nocapture
 
       - name: Keep the screenshots of failed tests
         if: failure()

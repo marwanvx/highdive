@@ -146,6 +146,14 @@ fn mouse(control: &'static str, action: &'static str) -> impl Fn(&Value) -> bool
     move |e| e["kind"] == "mouse" && e["control"] == control && e["action"] == action
 }
 
+/// Gives the test window's text field the keyboard: a window brought back from behind does not have it.
+async fn click_edit(injector: &mut Injector, window: &TestWindow) {
+    move_to(injector, window.center("edit")).await;
+    act(injector, InputEvent::Click(Button::Left))
+        .await
+        .unwrap();
+}
+
 /// The child window that holds a window's text: an edit control of any kind.
 fn edit_of(window: u64) -> Option<HWND> {
     unsafe extern "system" fn find(child: HWND, found: LPARAM) -> BOOL {
@@ -217,27 +225,13 @@ async fn input_is_refused_when_the_frame_no_longer_holds() {
         assert!(error.to_string().contains(why), "{error}");
     }
 
+    click_edit(&mut injector, &window).await;
     injector.saw(window.id());
     act(&mut injector, text("first")).await.unwrap();
     let note = injector.take_note().unwrap();
     assert!(note.contains("not confirmed"), "no read back: {note}");
-    println!(
-        "DIAG edit {edit:#x} holds {:?}, state {}",
-        content(edit),
-        window.state()
-    );
-    injector.read_back(Box::new(move || {
-        let now = content(edit);
-        println!("DIAG read {now:?}");
-        now
-    }));
+    injector.read_back(Box::new(move || content(edit)));
     act(&mut injector, text(" second")).await.unwrap();
-    std::thread::sleep(Duration::from_millis(500));
-    println!(
-        "DIAG after holds {:?}, state {}",
-        content(edit),
-        window.state()
-    );
     assert_eq!(injector.take_note(), None, "read back and complete");
     window.until_state("both texts", |s| s["edit"] == "first second");
 
@@ -277,6 +271,7 @@ async fn input_is_refused_when_the_frame_no_longer_holds() {
     desktop.focus(other.id()).await.unwrap();
     refused(&mut injector, text("no"), "another window is in front").await;
     desktop.focus(window.id()).await.unwrap();
+    click_edit(&mut injector, &window).await;
 
     user(&[vk(VK_SHIFT, true)]);
     injector.saw(window.id());
@@ -1151,6 +1146,9 @@ t.oninput=()=>document.title='HDTYPE '+t.value.length+' '+h(t.value);t.focus();d
         desktop.focus(app.window).await.unwrap();
         // Edge and the console take a moment after their window is there.
         std::thread::sleep(Duration::from_secs(2));
+        if app.name == "test window" {
+            click_edit(&mut injector, &window).await;
+        }
         if app.name == "Edge" {
             injector.saw(app.window);
             act(&mut injector, chord(&[29, 30])).await.unwrap();
