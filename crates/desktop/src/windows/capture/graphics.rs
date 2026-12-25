@@ -45,15 +45,11 @@ fn failed(what: &'static str) -> impl Fn(::windows::core::Error) -> io::Error {
     move |error| io::Error::other(format!("{what}: {}", error.message()))
 }
 
-/// Why this Windows cannot take pictures this way without drawing a border round the screen or the pointer into
-/// them. Asks the system what it has; never the version number.
-fn usable() -> io::Result<()> {
+/// Why pictures cannot be taken this way without drawing a yellow border round the screen or the pointer into
+/// them. Asks the system what it has and allows; never the version number. The session's own property is no
+/// answer: without the access it reads back as set while the border stays.
+pub(super) fn borderless() -> io::Result<()> {
     let asked = failed("Windows Graphics Capture");
-    if !GraphicsCaptureSession::IsSupported().map_err(&asked)? {
-        return Err(io::Error::other(
-            "Windows Graphics Capture is not supported here",
-        ));
-    }
     let session = HSTRING::from("Windows.Graphics.Capture.GraphicsCaptureSession");
     for property in ["IsBorderRequired", "IsCursorCaptureEnabled"] {
         if !ApiInformation::IsPropertyPresent(&session, &HSTRING::from(property)).map_err(&asked)? {
@@ -73,7 +69,11 @@ fn usable() -> io::Result<()> {
 
 impl Graphics {
     pub(super) fn new() -> io::Result<Self> {
-        usable()?;
+        if !GraphicsCaptureSession::IsSupported().map_err(failed("Windows Graphics Capture"))? {
+            return Err(io::Error::other(
+                "Windows Graphics Capture is not supported here",
+            ));
+        }
         let mut device = None;
         let mut context = None;
         let mut made = Ok(());
@@ -133,7 +133,8 @@ impl Graphics {
         let session = pool.CreateCaptureSession(&item).map_err(&no)?;
         let frame = (|| {
             session.SetIsCursorCaptureEnabled(false).map_err(&no)?;
-            session.SetIsBorderRequired(false).map_err(&no)?;
+            // Refused or ignored where [`borderless`] says no, and then only a measurement comes here.
+            let _ = session.SetIsBorderRequired(false);
             session.StartCapture().map_err(&no)?;
             let end = Instant::now() + PATIENCE;
             loop {

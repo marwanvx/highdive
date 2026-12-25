@@ -272,12 +272,10 @@ impl Screen {
     }
 
     fn connect(&mut self) {
-        match graphics::Graphics::new() {
-            Ok(graphics) => self.graphics = Some(graphics),
-            Err(error) => {
-                self.trouble = Some(error.to_string());
-                self.failures = GIVE_UP;
-            }
+        let made = graphics::Graphics::new().map(|graphics| self.graphics = Some(graphics));
+        if let Err(error) = made.and_then(|()| graphics::borderless()) {
+            self.trouble = Some(error.to_string());
+            self.failures = GIVE_UP;
         }
     }
 
@@ -311,7 +309,7 @@ impl Screen {
         self.grab_with(Method::Gdi, monitor)
     }
 
-    /// As [`grab`](Self::grab), one way only.
+    /// As [`grab`](Self::grab), one way only; [`Method::Graphics`] even where it draws its border, to measure it.
     pub fn grab_with(&mut self, method: Method, monitor: &Monitor) -> io::Result<Frame> {
         if let Some(block) = self.desktop.blocked(None) {
             return Err(block.into());
