@@ -3,10 +3,15 @@
 # Screenshots land in -Shots; every failed check is listed and the exit code is 1.
 param(
     [string]$Exe = "target\debug\highdive-ui.exe",
+    # The daemon with a stand-in worker: cargo build -p highdive-core --example stand_in_daemon.
+    [string]$Daemon = "target\debug\examples\stand_in_daemon.exe",
     [string]$Shots = "shots"
 )
 $ErrorActionPreference = "Stop"
 $Exe = (Resolve-Path $Exe).Path
+$Daemon = (Resolve-Path $Daemon).Path
+# The command line, beside the bar as installed.
+$cli = (Resolve-Path (Join-Path (Split-Path $Exe) "highdive.exe")).Path
 New-Item -ItemType Directory -Force $Shots | Out-Null
 $Shots = (Resolve-Path $Shots).Path
 $work = Join-Path $env:RUNNER_TEMP "highdive-screen"
@@ -123,6 +128,10 @@ $driver = ([Uri](Resolve-Path (Join-Path $PSScriptRoot "Drive.qml")).Path).Absol
 $env:HIGHDIVE_UI_DRIVER = $driver
 $env:XDG_STATE_HOME = Join-Path $work "state"
 $env:XDG_CONFIG_HOME = Join-Path $work "config"
+$env:XDG_RUNTIME_DIR = Join-Path $work "run"
+# Something to show in Settings. Nothing is asked of a provider: there is no key.
+New-Item -ItemType Directory -Force (Join-Path $env:XDG_CONFIG_HOME "highdive"), $env:XDG_RUNTIME_DIR | Out-Null
+"engine = 'openai'`nmodel = 'gpt-5.6'`nvoice_model = 'medium'" | Set-Content (Join-Path $env:XDG_CONFIG_HOME "highdive\config.toml")
 
 $script:runs = 0
 function Start-Bar([string]$state, [hashtable]$set = @{}, [string]$binary = $Exe) {
@@ -360,12 +369,6 @@ try {
     $after = Used
     Check ($before -gt 0 -and $after -ge $before * 1.35) "150 % text size is followed live (bar $before to $after px)"
     Shot "text-size-150-approval" 560
-    $settings = Start-Bar "settings" $see
-    [void](WaitWindow $settings "Highdive settings")
-    Start-Sleep -Seconds 3
-    Shot "text-size-150-settings"
-    Check-Settings $settings "150 % text"
-    Stop-Bar $settings
     $contrast = [Win+HighContrast]@{ Size = [Runtime.InteropServices.Marshal]::SizeOf([type][Win+HighContrast]) }
     [void][Win]::SystemParametersInfoW(0x42, $contrast.Size, [ref]$contrast, 0)
     $was = $contrast.Flags
@@ -375,8 +378,14 @@ try {
     Shot "high-contrast-approval" 560
     $contrast.Flags = $was
     [void][Win]::SystemParametersInfoW(0x43, $contrast.Size, [ref]$contrast, 3)
-    Remove-ItemProperty $key TextScaleFactor
     Stop-Bar $bar
+    $settings = Start-Bar "settings" $see
+    [void](WaitWindow $settings "Highdive settings")
+    Start-Sleep -Seconds 3
+    Shot "text-size-150-settings"
+    Check-Settings $settings "150 % text"
+    Stop-Bar $settings
+    Remove-ItemProperty $key TextScaleFactor
 
     # ---- A folder with a non-English name; no console for helpers; nothing left behind.
     $home2 = Join-Path $work "Zoë 名前 Ünï"
@@ -428,11 +437,94 @@ class Stub {
     Check ((Test-Path $log) -and (Get-Content $log -Raw) -match "file\.qml") "and the reason is in the log"
     if (Test-Path $log) { Copy-Item $log (Join-Path $Shots "startup-failure.log") }
     Stop-Bar $bar
+
+    # ---- The real daemon and the real bar, with a stand-in for the agent.
+    Remove-Item env:HIGHDIVE_UI_DRIVER
+    $env:XDG_CONFIG_HOME = Join-Path $work "fresh"
+    $env:HIGHDIVE_UI_CAPTURABLE = "1"
+    function Running { @(Get-Process highdive, highdive-ui, stand_in_daemon -ErrorAction SilentlyContinue) }
+    function The-Bar { Await { Get-Process highdive-ui -ErrorAction SilentlyContinue | Select-Object -First 1 } }
+    $log = Join-Path $work "daemon.log"
+    function Said([string]$what) { [bool](Await { (Get-Content $log -Raw -ErrorAction SilentlyContinue) -match [regex]::Escape($what) }) }
+    function Click-Named([IntPtr]$window, [string]$name) {
+        $found = Named $window $name
+        if ($found) {
+            $at = $found.Current.BoundingRectangle
+            Click ([int]($at.X + $at.Width / 2)) ([int]($at.Y + $at.Height / 2))
+        }
+        return $null -ne $found
+    }
+    # `highdive type`, as a shortcut would, then the request and Enter.
+    function Submit([string]$text) {
+        & $cli type
+        Check ($LASTEXITCODE -eq 0) "highdive type reaches the bar through the daemon (exit $LASTEXITCODE)"
+        Check ([bool](Await { (Front) -eq "Highdive input" })) "and the text box has the keyboard (in front: $(Front))"
+        Keys "$text{ENTER}"
+    }
+    $served = Start-Process $Daemon -ArgumentList ('"' + $Exe + '"') -PassThru -RedirectStandardError $log
+    $bar = The-Bar
+    $w = WaitWindow $bar "Highdive"
+    Start-Sleep -Seconds 3
+
+    # Submit from the text box the idle bar opens.
+    $r = Rect $w
+    Click ([int](($r.L + $r.R) / 2)) ($r.T + 30)
+    Keys "hello from the box{ENTER}"
+    Check (Said "stand-in: request hello from the box") "a request typed in the box reaches the worker"
+    Check ($null -ne (Named $w "Stop")) "the bar shows it working, with Stop"
+    Shot "daemon-working" 420
+    $reply = WaitWindow $bar "Highdive reply"
+    Start-Sleep -Seconds 2
+    Shot "daemon-reply" 420
+    Check ($reply -ne [IntPtr]::Zero -and (Front) -eq "Test app") "the reply is shown and the app keeps the keyboard (in front: $(Front))"
+
+    # A question, answered on the bar.
+    Submit "ask me"
+    Check (Said "stand-in: request ask me") "the second request arrives"
+    Check ($null -ne (Named $w "Allow")) "the question is on the bar"
+    Start-Sleep -Seconds 2
+    Shot "daemon-question" 420
+    Check ((Click-Named $w "Allow") -and (Said "stand-in: answered True")) "Allow reaches the worker"
+
+    # Stop.
+    Start-Sleep -Seconds 2
+    Submit "long job"
+    Check (Said "stand-in: request long job") "the third request arrives"
+    Start-Sleep -Seconds 1
+    Check ((Click-Named $w "Stop") -and (Said "stand-in: stopped")) "Stop on the bar stops the worker"
+
+    # Highdive started a second time: the running one answers, no second bar.
+    $again = Start-Process $cli -PassThru -Wait
+    $settings = WaitWindow $bar "Highdive settings"
+    Start-Sleep -Seconds 2
+    Check ($again.ExitCode -eq 0 -and $settings -ne [IntPtr]::Zero) "a second start opens a window of the running bar (exit $($again.ExitCode))"
+    Check (@(Get-Process highdive-ui).Count -eq 1) "and starts no second bar"
+
+    # The daemon dies, as when it crashes or is ended in Task Manager.
+    $served.Kill()
+    Check ([bool](Await { $bar.HasExited } 10)) "the bar leaves with its daemon"
+    Check ([bool](Await { (Running).Count -eq 0 } 10)) "nothing is left running ($((Running).Name -join ', '))"
+
+    # Then the real program, opened as by a double click: it starts again, with its own bar.
+    Start-Process $cli
+    $bar = The-Bar
+    $back = $bar -and [bool](Await { (Window $bar "Highdive") -ne [IntPtr]::Zero })
+    Check $back "after that, highdive starts again with a bar"
+    if ($back) {
+        $said = & $cli stop
+        Check ("$said" -eq "idle") "and its daemon answers ($said)"
+        Start-Sleep -Seconds 3
+        Shot "daemon-real"
+        # Quitting: the bar ends, and the daemon and every helper with it.
+        $bar.Kill()
+        Check ([bool](Await { (Running).Count -eq 0 } 10)) "quitting leaves no process behind ($((Running).Name -join ', '))"
+    }
 } catch {
     Check $false "the test stopped: $_ $($_.ScriptStackTrace)"
     Shot "stopped"
 } finally {
     if ($bar) { Stop-Bar $bar }
+    Get-Process highdive, highdive-ui, stand_in_daemon -ErrorAction SilentlyContinue | Stop-Process -Force
     if ($app) { Stop-Process $app -Force -ErrorAction SilentlyContinue }
     Copy-Item (Join-Path $work "*.log") $Shots -ErrorAction SilentlyContinue
     Get-ChildItem $work -Filter *.log | ForEach-Object { if ($_.Length) { Write-Host "--- $($_.Name)"; Get-Content $_.FullName -TotalCount 15 -Encoding utf8 | Out-Host } }

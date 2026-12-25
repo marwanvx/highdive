@@ -46,14 +46,7 @@ QtObject {
             } else if (state === "microphone") {
                 drive.bar.microphone(true)
             } else if (state.startsWith("settings")) {
-                const page = drive.part("openSettings")
-                page.openSettings(state.split("-")[1])
-                // Sample values where the settings cannot be read yet.
-                if (page.problem !== "") {
-                    page.problem = ""
-                    page.config = Object.assign({}, page.config, {engine: "openai", model: "gpt-5.6", voice_model: "medium"})
-                    page.keyStateKind = "saved"
-                }
+                drive.part("openSettings").openSettings(state.split("-")[1])
             }
         }
     }

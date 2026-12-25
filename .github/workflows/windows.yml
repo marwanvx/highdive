@@ -112,8 +112,15 @@ jobs:
         run: cargo clippy --locked -p highdive-ui --all-targets -- -D warnings
 
       - name: Build
-        id: build
         run: cargo build --locked -p highdive-ui --features test-driver
+
+      # What the screen test runs beside the bar: the command line, and the daemon with a stand-in worker.
+      - name: Build the command line
+        run: cargo build --locked -p highdive-cli
+
+      - name: Build the stand-in daemon
+        id: build
+        run: cargo build --locked -p highdive-core --example stand_in_daemon
 
       - name: Test Settings readiness
         run: node --test crates/ui/tests/settings-readiness.test.cjs
