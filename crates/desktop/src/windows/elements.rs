@@ -439,4 +439,108 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
     }
+
+    #[tokio::test]
+    async fn diag_what_grows() {
+        use ::windows::Win32::{
+            System::{
+                ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX},
+                Threading::GetCurrentProcess,
+            },
+            UI::WindowsAndMessaging::FindWindowW,
+        };
+        let mem = || {
+            let mut m = PROCESS_MEMORY_COUNTERS_EX::default();
+            // SAFETY: the structure says its size.
+            unsafe {
+                let _ = K32GetProcessMemoryInfo(
+                    GetCurrentProcess(),
+                    (&raw mut m).cast(),
+                    size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32,
+                );
+            }
+            m.PrivateUsage / 1024
+        };
+        let mut child = std::process::Command::new("notepad.exe").spawn().unwrap();
+        let mut window = 0;
+        for _ in 0..400 {
+            // SAFETY: a constant class name.
+            if let Ok(w) = unsafe { FindWindowW(::windows::core::w!("Notepad"), None) } {
+                window = super::super::id(w);
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        std::thread::sleep(Duration::from_secs(2));
+        let mut values = Values::new(Win32::connect().unwrap());
+        for stage in 0..7 {
+            for round in 0..2 {
+                let before = mem();
+                let start = Instant::now();
+                let count = values
+                    .run(Duration::from_secs(120), move |s| {
+                        let mut n = 0;
+                        for _ in 0..100 {
+                            if stage == 0 {
+                                n += s.win32.tops().map_or(0, |t| t.len());
+                                continue;
+                            }
+                            if stage == 6 {
+                                let out = Mutex::new(Vec::new());
+                                map::map(s, window, Instant::now() + Duration::from_secs(1), &out)?;
+                                n += out.lock().unwrap().len();
+                                continue;
+                            }
+                            // SAFETY: the session's own objects.
+                            unsafe {
+                                let root = s
+                                    .uia
+                                    .ElementFromHandleBuildCache(hwnd(window), &s.listing)
+                                    .map_err(failed)?;
+                                n += 1;
+                                if stage == 1 {
+                                    continue;
+                                }
+                                let view = s.uia.ControlViewCondition().map_err(failed)?;
+                                let parts = root
+                                    .FindAllBuildCache(TreeScope_Children, &view, &s.listing)
+                                    .map_err(failed)?;
+                                for part in map::all(&parts) {
+                                    n += 1;
+                                    if stage == 2 {
+                                        continue;
+                                    }
+                                    let below = part
+                                        .FindAllBuildCache(
+                                            TreeScope_Descendants,
+                                            &s.listed,
+                                            &s.listing,
+                                        )
+                                        .map_err(failed)?;
+                                    for e in map::all(&below) {
+                                        n += 1;
+                                        if stage >= 4 {
+                                            n += usize::from(map::runtime_id(&e).is_some());
+                                        }
+                                        if stage == 5 {
+                                            let _ =
+                                                s.walker.GetParentElementBuildCache(&e, &s.listing);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        Ok(n)
+                    })
+                    .await
+                    .unwrap();
+                println!(
+                    "DIAG stage {stage} round {round}: {count} things, {:?}, {before} -> {} KiB",
+                    start.elapsed(),
+                    mem()
+                );
+            }
+        }
+        let _ = child.kill();
+    }
 }

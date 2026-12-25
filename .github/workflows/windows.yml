@@ -40,6 +40,9 @@ jobs:
       - name: Clippy
         run: cargo clippy --locked --all-targets --keep-going -- -D warnings
 
+      - name: Diag
+        run: cargo test --locked -p highdive-desktop --lib diag_what -- --nocapture
+
       - name: Test workspace
         if: ${{ !cancelled() }}
         run: cargo test --locked --no-fail-fast
