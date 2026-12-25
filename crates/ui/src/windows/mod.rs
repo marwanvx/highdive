@@ -338,10 +338,9 @@ unsafe extern "system" fn settings_proc(
     if matches!(
         message,
         WM_SETTINGCHANGE | WM_DISPLAYCHANGE | WM_THEMECHANGED | WM_SYSCOLORCHANGE
-    ) {
-        if let Some(changed) = CHANGED.get() {
-            changed.lock().unwrap_or_else(|e| e.into_inner())();
-        }
+    ) && let Some(changed) = CHANGED.get()
+    {
+        changed.lock().unwrap_or_else(|e| e.into_inner())();
     }
     // SAFETY: the arguments are the ones Windows gave.
     unsafe { DefWindowProcW(window, message, wparam, lparam) }
