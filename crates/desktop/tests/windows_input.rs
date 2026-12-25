@@ -906,11 +906,13 @@ fn mixed(seed: usize) -> String {
     text.chars().take(500).collect()
 }
 
+/// Waits for the field to hold the text; false when it never does.
+type Arrived = Box<dyn FnMut(&mut Injector, &str) -> bool>;
+
 struct App {
     name: &'static str,
     window: u64,
-    /// Waits for the field to hold the text; false when it never does.
-    arrived: Box<dyn FnMut(&mut Injector, &str) -> bool>,
+    arrived: Arrived,
     /// The content of the field, where it can be read back.
     edit: Option<isize>,
 }

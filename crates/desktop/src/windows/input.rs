@@ -17,11 +17,12 @@ use std::{
 };
 
 /// Every event Highdive sends carries this in `dwExtraInfo`, so that its own key watch knows it from the
-/// user's. Random per process: another program cannot know it in advance.
+/// user's. Random per process: another program cannot know it in advance. It fits 32 bits, which is all the mouse
+/// hook reports of it.
 pub(super) fn marker() -> usize {
     static MARKER: OnceLock<usize> = OnceLock::new();
     // Never zero, which is what other input carries.
-    *MARKER.get_or_init(|| RandomState::new().hash_one(std::process::id()) as usize | 1)
+    *MARKER.get_or_init(|| (RandomState::new().hash_one(std::process::id()) as u32 | 1) as usize)
 }
 
 /// Windows reports how many events it took.
@@ -65,9 +66,27 @@ fn keyboard(scan: u16, flags: KEYBD_EVENT_FLAGS) -> INPUT {
     }
 }
 
-/// A pointer move by nothing.
+/// A movement of the pointer to a point of the virtual screen.
+pub(super) fn absolute(x: f64, y: f64) -> io::Result<INPUT> {
+    // SAFETY: takes no pointer.
+    let [left, top, width, height] = [
+        SM_XVIRTUALSCREEN,
+        SM_YVIRTUALSCREEN,
+        SM_CXVIRTUALSCREEN,
+        SM_CYVIRTUALSCREEN,
+    ]
+    .map(|metric| unsafe { GetSystemMetrics(metric) });
+    Ok(mouse(
+        MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
+        coords::absolute(x, left, width)?,
+        coords::absolute(y, top, height)?,
+        0,
+    ))
+}
+
+/// Input that does nothing. A movement by nothing would not do: Windows drops it before it counts as input.
 pub(super) fn nudge() -> io::Result<()> {
-    send(&[mouse(MOUSEEVENTF_MOVE, 0, 0, 0)])
+    send(&[unused_key_up()])
 }
 
 /// The release of a key that no keyboard has: applications ignore it, the key watch sees it.
@@ -166,21 +185,6 @@ impl Win32 {
             _ => Ok(()),
         }
     }
-
-    pub(super) fn point(&self, x: f64, y: f64) -> io::Result<(i32, i32)> {
-        // SAFETY: takes no pointer.
-        let [left, top, width, height] = [
-            SM_XVIRTUALSCREEN,
-            SM_YVIRTUALSCREEN,
-            SM_CXVIRTUALSCREEN,
-            SM_CYVIRTUALSCREEN,
-        ]
-        .map(|metric| unsafe { GetSystemMetrics(metric) });
-        Ok((
-            coords::absolute(x, left, width)?,
-            coords::absolute(y, top, height)?,
-        ))
-    }
 }
 
 /// Only refuses what Windows would swallow. Tasks go through [`Injector`](super::Injector), which checks the
@@ -199,15 +203,12 @@ impl Win32 {
     /// The events of one input, unchecked.
     pub(super) fn inject(&self, event: InputEvent) -> io::Result<Option<HeldButton>> {
         match event {
-            InputEvent::Move { x, y } => {
-                let (x, y) = self.point(x, y)?;
-                let to = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
-                send(&[mouse(to, x, y, 0)])?;
-            }
+            InputEvent::Move { x, y } => send(&[absolute(x, y)?])?,
             InputEvent::Click(button) => send(&edges(button))?,
             InputEvent::DoubleClick(button) => send(&[edges(button), edges(button)].concat())?,
             InputEvent::Drag { x, y, button } => {
-                self.point(x, y)?;
+                // Refused before the press when the end is off the screen.
+                absolute(x, y)?;
                 let [down, up] = edges(button);
                 let held = HeldButton::new(move || send(&[up]));
                 send(&[down])?;

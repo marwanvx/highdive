@@ -414,8 +414,9 @@ impl KeyWatch {
         self.counts.pointer_held.store(held, SeqCst);
     }
 
-    /// Windows removes a hook that answered too late without saying so. Sends a movement by nothing and the
-    /// release of a key that does not exist, and expects to see both.
+    /// Windows removes a hook that answered too late without saying so. Sends a movement to where the pointer is
+    /// and the release of a key that does not exist, and expects to see both. A movement by nothing would not do:
+    /// it never reaches a hook.
     pub fn probe(&self) -> io::Result<()> {
         let own = || {
             [
@@ -424,8 +425,11 @@ impl KeyWatch {
             ]
         };
         let [mouse, keys] = own();
+        let mut at = POINT::default();
+        // SAFETY: the pointer is to a local.
+        unsafe { GetCursorPos(&mut at) }?;
         input::send(&[
-            input::mouse(MOUSEEVENTF_MOVE, 0, 0, 0),
+            input::absolute(at.x.into(), at.y.into())?,
             input::unused_key_up(),
         ])?;
         let end = Instant::now() + Duration::from_millis(500);
