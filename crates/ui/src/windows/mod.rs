@@ -5,7 +5,6 @@ use ::windows::{
     Win32::{
         Foundation::{HANDLE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
         Graphics::{
-            Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute},
             Dxgi::{CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, IDXGIFactory1},
             Gdi::{
                 CreateRectRgn, DeleteObject, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST,
@@ -145,8 +144,7 @@ pub fn has_gpu() -> bool {
         .any(|d| d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 == 0 && d.VendorId != 0x1414)
 }
 
-/// Every window of ours, as it appears, stays out of screen captures; and Windows' dark title bar follows
-/// the user's choice. Also remembers which other window had the keyboard. Call on the GUI thread, whose
+/// Every window of ours, as it appears, stays out of screen captures. Also remembers which other window had the keyboard. Call on the GUI thread, whose
 /// message loop delivers these.
 pub fn watch_windows() {
     // SAFETY: the callbacks live as long as the program; the hooks end with it.
@@ -189,7 +187,6 @@ unsafe extern "system" fn shown(
     if object == OBJID_WINDOW.0 && child == 0 && unsafe { GetAncestor(window, GA_ROOT) } == window {
         never_activate(window);
         hide_from_capture(window);
-        dark_title(window);
     }
 }
 
@@ -255,36 +252,6 @@ fn dword(key: PCWSTR, name: PCWSTR) -> Option<u32> {
     }
     .is_ok()
     .then_some(value)
-}
-
-fn dark_title(window: HWND) {
-    let light = dword(
-        w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"),
-        w!("AppsUseLightTheme"),
-    );
-    let dark = BOOL::from(light == Some(0));
-    // SAFETY: a BOOL of the size given. Older Windows refuses, and keeps its own title bar.
-    unsafe {
-        let set = DwmSetWindowAttribute(
-            window,
-            DWMWA_USE_IMMERSIVE_DARK_MODE,
-            (&raw const dark).cast(),
-            size_of::<BOOL>() as u32,
-        );
-        eprintln!("DEBUG dark {light:?} '{}' {set:?}", title(window));
-        if set.is_ok() {
-            // The title bar of a window already shown is only redrawn when its frame changes.
-            let _ = SetWindowPos(
-                window,
-                None,
-                0,
-                0,
-                0,
-                0,
-                SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
-            );
-        }
-    }
 }
 
 /// Text size, high contrast and animations as Windows has them now.
@@ -375,8 +342,6 @@ unsafe extern "system" fn settings_proc(
         if let Some(changed) = CHANGED.get() {
             changed.lock().unwrap_or_else(|e| e.into_inner())();
         }
-        // The title bars of our open windows follow the new theme.
-        each_window(dark_title);
     }
     // SAFETY: the arguments are the ones Windows gave.
     unsafe { DefWindowProcW(window, message, wparam, lparam) }

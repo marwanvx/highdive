@@ -80,6 +80,7 @@ Keep these when changing code.
 | `rhai` for `script` | Pure Rust with operation and size limits and no file, process or network access unless registered. `no_module` stops scripts loading files as code. `no_closure` because captured-variable chains have no size limit and overflow the stack | Lua (C, library set to strip), `rquickjs` and `boa` (larger), a shell or Python (whole system), WASM (needs a compiler) |
 | `flate2` for the Moonshine wheel | A minimal system may lack `unzip` and Python | Shelling out |
 | Qt Quick with `cxx-qt` | Unicode text rendering | Slint |
+| Microsoft's `windows` crate (with `cc` in the bar's build script) | Typed Win32 calls, already in the lock file through `cpal`; `cc` finds the SDK's resource compiler for the icon and version | Hand-written FFI declarations; a resource-compiler crate |
 | Tesseract program for OCR | Runs offline, fed a crop over stdin | `ocrs`; PaddleOCR (second inference runtime) |
 | Piper and `aplay` for speech | Cancellable child process, no temporary file | eSpeak NG alone; `pw-play` |
 | `gio trash` for script deletes | Fails rather than delete permanently | `trash` crate (unmaintained) |

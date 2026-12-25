@@ -367,6 +367,7 @@ try {
     [void](WaitWindow $bar "Highdive settings")
     Start-Sleep -Seconds 2
     Shot "dark-mode-settings"
+    Write-Host "AppsUseLightTheme after the shot: $((Get-ItemProperty $theme).AppsUseLightTheme)"
     Set-ItemProperty $theme AppsUseLightTheme 1 -Type DWord
     [void][Win]::SendMessageTimeoutW([IntPtr]0xffff, 0x1a, [IntPtr]::Zero, "ImmersiveColorSet", 2, 2000, [ref]$none)
     Start-Sleep -Seconds 2

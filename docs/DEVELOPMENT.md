@@ -61,6 +61,10 @@ isolated cargo test --locked -p highdive-agent --test ui -- --ignored
 
 [APP-SUITE.md](APP-SUITE.md) describes the multi-app suite and its paid real-model runs.
 
+## The bar on Windows
+
+[windows.yml](../.github/workflows/windows.yml) builds the bar with Qt and runs [screen.ps1](../crates/ui/tests/windows/screen.ps1), which clicks, types, changes accessibility settings and uploads screenshots as the `windows-bar` artifact. It takes over the screen, so run it only on a throwaway machine. The `test-driver` feature lets [Drive.qml](../crates/ui/tests/windows/Drive.qml) stand in for the daemon; never ship a build with it.
+
 ## Other ignored tests (not in CI)
 
 | Covers | Command | Needs |

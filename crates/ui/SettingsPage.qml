@@ -12,7 +12,8 @@ Window {
     width: Math.min(Screen.width - 80, Math.round(480 * textScale))
     height: Math.min((Qt.platform.os === "windows" ? Screen.desktopAvailableHeight : Screen.height) - 100, Math.round(640 * textScale))
     minimumWidth: 400
-    minimumHeight: 420
+    // Windows keeps a window at least this high even when the screen is lower.
+    minimumHeight: Qt.platform.os === "windows" ? Math.min(420, Screen.desktopAvailableHeight - 100) : 420
     color: "#07080b"
     visible: false
     // The desktop asked for less motion.
