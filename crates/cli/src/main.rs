@@ -4,6 +4,8 @@ mod ask;
 mod commands;
 mod router;
 mod setup;
+#[cfg(windows)]
+mod windows;
 #[cfg(target_os = "linux")]
 use highdive_core::{
     action::{Target, instant_scroll},
@@ -175,6 +177,24 @@ fn launch() -> std::io::Result<()> {
 
 fn main() -> ExitCode {
     let args: Vec<_> = env::args_os().skip(1).collect();
+    #[cfg(windows)]
+    {
+        if args.is_empty() && windows::alone_in_its_console() {
+            // Should that fail, running in the console is better than not running.
+            if windows::start_in_background().is_ok() {
+                return ExitCode::SUCCESS;
+            }
+        }
+        if args.as_slice() == [windows::BACKGROUND] {
+            return match launch() {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(err) => {
+                    windows::alert(&format!("Highdive could not start: {err}"));
+                    ExitCode::FAILURE
+                }
+            };
+        }
+    }
     if args.is_empty() {
         return match launch() {
             Ok(()) => ExitCode::SUCCESS,

@@ -202,3 +202,139 @@ fn listening_uses_the_voice_settings_and_tells_the_bar_why_it_cannot() {
         "{said:?}: {text}"
     );
 }
+
+/// The visible console windows, the old ones and Windows Terminal's.
+fn consoles() -> std::collections::HashSet<isize> {
+    use windows::{
+        Win32::{
+            Foundation::{HWND, LPARAM},
+            UI::WindowsAndMessaging::{EnumWindows, GetClassNameW, IsWindowVisible},
+        },
+        core::BOOL,
+    };
+    unsafe extern "system" fn add(window: HWND, list: LPARAM) -> BOOL {
+        let mut class = [0u16; 64];
+        // SAFETY: `list` is the set this function was given, alive for the whole enumeration.
+        let (length, shown) = unsafe {
+            (
+                GetClassNameW(window, &mut class),
+                IsWindowVisible(window).as_bool(),
+            )
+        };
+        let class = String::from_utf16_lossy(&class[..length.max(0) as usize]);
+        if shown && ["ConsoleWindowClass", "CASCADIA_HOSTING_WINDOW_CLASS"].contains(&&*class) {
+            // SAFETY: as above.
+            unsafe { &mut *(list.0 as *mut std::collections::HashSet<isize>) }
+                .insert(window.0 as isize);
+        }
+        true.into()
+    }
+    let mut found = std::collections::HashSet::new();
+    // SAFETY: the callback gets the set's address and runs only during the call.
+    unsafe { EnumWindows(Some(add), LPARAM(&raw mut found as isize)) }.unwrap();
+    found
+}
+
+/// Watch for a console window that was not there before, while `work` runs and a moment after.
+fn new_consoles_during(work: impl FnOnce()) -> usize {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let before = consoles();
+    let done = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        let watch = scope.spawn(|| {
+            let mut new = std::collections::HashSet::new();
+            while !done.load(Ordering::Relaxed) {
+                new.extend(consoles().difference(&before).copied());
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            new.len()
+        });
+        work();
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        done.store(true, Ordering::Relaxed);
+        watch.join().unwrap()
+    })
+}
+
+/// The bar, a window program, starts `highdive` with no window; nothing that then starts may show
+/// one: the daemon, and the commands Settings runs with the programs they run.
+#[test]
+fn nothing_started_for_the_window_program_opens_a_console() {
+    use std::os::windows::process::CommandExt;
+    use windows::Win32::System::Threading::{CREATE_NEW_CONSOLE, CREATE_NO_WINDOW};
+    // The control: the watcher sees a console when one does appear.
+    assert_ne!(
+        new_consoles_during(|| {
+            Command::new("cmd")
+                .args(["/d", "/c", "ping -n 3 127.0.0.1"])
+                .creation_flags(CREATE_NEW_CONSOLE.0)
+                .status()
+                .unwrap();
+        }),
+        0,
+        "this desktop shows no console windows, so the rest proves nothing"
+    );
+    let home = home();
+    let seen = new_consoles_during(|| {
+        let mut command = cli(&home, &["daemon"]);
+        command
+            .creation_flags(CREATE_NO_WINDOW.0)
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped());
+        let mut daemon = Daemon(command.spawn().unwrap());
+        let mut lines = BufReader::new(daemon.0.stderr.take().unwrap()).lines();
+        assert!(lines.any(|line| line.unwrap().trim() == "highdive ready"));
+        for args in [
+            &["setup", "voice", "languages", "--json"][..],
+            &["doctor"],
+            &["ask", "open Notepad"],
+            &["models"],
+        ] {
+            let mut command = cli(&home, args);
+            command.creation_flags(CREATE_NO_WINDOW.0).output().unwrap();
+        }
+    });
+    assert_eq!(seen, 0, "a console window appeared");
+}
+
+/// A double click on `highdive.exe` gives it a console; Highdive leaves it at once and runs on
+/// without one. A program that stays stands in for the bar.
+#[test]
+fn a_double_click_leaves_no_console_window_behind() {
+    use std::os::windows::process::CommandExt;
+    use windows::Win32::System::Threading::CREATE_NEW_CONSOLE;
+    let home = home();
+    let folder = home.path().join("Highdive Zoë");
+    std::fs::create_dir(&folder).unwrap();
+    let exe = folder.join("highdive.exe");
+    std::fs::copy(env!("CARGO_BIN_EXE_highdive"), &exe).unwrap();
+    let system = std::env::var("SystemRoot").unwrap();
+    std::fs::copy(
+        format!(r"{system}\System32\notepad.exe"),
+        folder.join("highdive-ui.exe"),
+    )
+    .unwrap();
+    let mut command = Command::new(&exe);
+    for (name, value) in cli(&home, &[]).get_envs() {
+        command.env(name, value.unwrap());
+    }
+    let mut started = command
+        .creation_flags(CREATE_NEW_CONSOLE.0)
+        .spawn()
+        .unwrap();
+    assert!(started.wait().unwrap().success());
+    std::thread::sleep(std::time::Duration::from_secs(3));
+    let left = consoles();
+    // It runs on: its own daemon answers.
+    let stopped = run(&home, &["stop"]);
+    let end = format!(
+        "Get-Process highdive, highdive-ui -ErrorAction SilentlyContinue | Where-Object Path -like '{}*' | Stop-Process -Force",
+        folder.display()
+    );
+    Command::new("powershell")
+        .args(["-NoProfile", "-Command", &end])
+        .status()
+        .unwrap();
+    assert_eq!(stopped, (Some(1), "idle\n".into()));
+    assert!(left.is_empty(), "a console window stayed");
+}
