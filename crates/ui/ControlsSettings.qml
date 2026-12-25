@@ -1,14 +1,15 @@
 import QtQuick
 import Highdive
 
-// The pointer, the keys, and the check of the GNOME extension.
+// The pointer, the keys, and what GNOME Wayland needs: the extension and screen access. The guide's "permissions"
+// step is that last part alone.
 Column {
     id: root
     property var controller
 
     width: parent ? parent.width : 640
     spacing: 22
-    visible: controller.view === "controls"
+    visible: ["controls", "permissions"].includes(controller.view)
 
     readonly property var cfg: controller.config
     readonly property bool doubleEscapeOn: cfg.double_escape_ms > 0
@@ -30,6 +31,7 @@ Column {
     Connections {
         target: root.controller
         function onReloaded() { root.syncFields() }
+        function onViewChanged() { if (root.controller.view === "permissions") root.checkBridge() }
     }
 
     Component.onCompleted: syncFields()
@@ -40,7 +42,24 @@ Column {
             root.bridgeReport = report
             root.bridgeChecking = false
         }
+        onDownloadFinished: function(id, why) {
+            root.allowing = false
+            root.allowProblem = why
+            root.checkBridge()
+        }
     }
+
+    // `highdive setup screen`: the desktop shows its own dialog, and only the user answers it.
+    property bool allowing: false
+    property string allowProblem: ""
+    function allowScreen() {
+        if (root.allowing) { desktopCheck.cancelDownload("screen"); return }
+        root.allowing = true
+        root.allowProblem = ""
+        desktopCheck.download("screen", JSON.stringify(["screen"]))
+    }
+    // The check ran and nothing in it failed.
+    readonly property bool ready: bridgeReport !== "" && !/^(FAIL|Could not)/m.test(bridgeReport)
 
     readonly property bool gnomeWayland: desktopCheck.isGnomeWayland()
     property bool bridgeChecking: false
@@ -54,6 +73,7 @@ Column {
     }
 
     SettingsSection {
+        visible: root.controller.view === "controls"
         width: parent.width
 
         SettingRow {
@@ -77,6 +97,7 @@ Column {
     }
 
     SettingsSection {
+        visible: root.controller.view === "controls"
         width: parent.width
 
         ShortcutRow {
@@ -100,14 +121,28 @@ Column {
         SettingRow {
             visible: root.gnomeWayland
             title: qsTr("GNOME Wayland setup")
-            hint: root.bridgeChecking ? qsTr("Checking…") : root.bridgeReport !== "" ? root.bridgeReport
-                : qsTr("Highdive needs its GNOME extension to see windows.")
+            hint: root.bridgeChecking ? qsTr("Checking…") : root.bridgeReport === "" ? qsTr("Highdive needs its GNOME extension to see windows.")
+                : root.bridgeReport.replace(/\n +/g, " ").replace(/^(PASS|INFO|SKIP) +/gm, "").replace(/^FAIL +/gm, qsTr("Not ready: "))
+            hintColor: root.bridgeChecking || root.bridgeReport === "" || root.ready ? "#8f96a4" : "#ffbe6b"
 
             SettingsButton {
                 label: qsTr("Check")
                 Accessible.name: qsTr("Check the GNOME extension")
                 enabled: !root.bridgeChecking
                 onClicked: root.checkBridge()
+            }
+        }
+
+        SettingRow {
+            title: qsTr("Screen and input access")
+            hint: root.allowing ? qsTr("Answer the dialog your desktop shows.") : root.allowProblem !== "" ? root.allowProblem
+                : qsTr("Your desktop asks you. Allow screen, pointer and keyboard, and let it be remembered.")
+            hintColor: !root.allowing && root.allowProblem !== "" ? "#ff8f8a" : "#8f96a4"
+
+            SettingsButton {
+                label: root.allowing ? qsTr("Cancel") : qsTr("Allow…")
+                Accessible.name: root.allowing ? qsTr("Cancel screen access") : qsTr("Allow screen and input access")
+                onClicked: root.allowScreen()
             }
         }
     }

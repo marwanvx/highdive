@@ -441,6 +441,9 @@ class Stub {
     # ---- The real daemon and the real bar, with a stand-in for the agent.
     Remove-Item env:HIGHDIVE_UI_DRIVER
     $env:XDG_CONFIG_HOME = Join-Path $work "fresh"
+    # With no config.toml this is a new install, and the setup guide would open over the app that must keep the keyboard.
+    New-Item -ItemType Directory -Force (Join-Path $env:XDG_CONFIG_HOME "highdive") | Out-Null
+    New-Item -ItemType File (Join-Path $env:XDG_CONFIG_HOME "highdive\config.toml") | Out-Null
     $env:HIGHDIVE_UI_CAPTURABLE = "1"
     function Running { @(Get-Process highdive, highdive-ui, stand_in_daemon -ErrorAction SilentlyContinue) }
     function The-Bar { Await { Get-Process highdive-ui -ErrorAction SilentlyContinue | Select-Object -First 1 } }

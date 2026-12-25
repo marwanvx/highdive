@@ -2,6 +2,10 @@
 
 This starts after [installation and the first task](../README.md). It is written for Linux, where commands are run from the checkout; [Windows](#windows) lists what differs. All commands are in [Settings and commands](CONFIGURATION.md).
 
+## First start
+
+A new install opens a short setup guide in the Settings window: choose who answers, allow screen access (GNOME Wayland only), pick voice or typing, then try one task yourself. Each step can be skipped. **Skip setup** or **Finish** ends the guide; if you only close the window, it returns at the next start, for example after the log-out the GNOME extension needs. To see it again, use **Setup guide** at the bottom of Settings. It does not appear if you had a `config.toml` before.
+
 ## The bar
 
 The bar is a small black pill that stays on top of your windows. Move the pointer to it for its buttons: microphone, type and Settings. Clicking its name also opens the text box. While Highdive is busy, a round Stop button stands beside it, and Settings is hidden.
@@ -112,7 +116,7 @@ The same page lists every memory with its date, and edits or deletes them one at
 
 ## Windows
 
-An [untested preview](COMPATIBILITY.md#windows). Extract the whole zip, then double-click **Start Highdive**; the first start opens Settings. **Quit Highdive** is also at the bottom of Settings. `README.txt` in the folder says what Windows may warn about and how to remove everything.
+An [untested preview](COMPATIBILITY.md#windows). Extract the whole zip, then double-click **Start Highdive**; the first start opens the setup guide. **Quit Highdive** is also at the bottom of Settings. `README.txt` in the folder says what Windows may warn about and how to remove everything.
 
 What differs from the rest of this page:
 
@@ -132,7 +136,7 @@ Start with `./run doctor`.
 | Problem | What to do |
 |---|---|
 | No bar | Start `./run` inside your desktop session. The bar needs X11 or XWayland. |
-| "Screen and input access required" | Run `./run setup screen` and allow access with persistence. |
+| "Screen and input access required" | Run `./run setup screen`, or use Settings → Pointer and shortcuts → **Allow…**, and allow access with persistence. |
 | GNOME extension missing or out of date | Check with Settings → Pointer and shortcuts → **Check** or `./run doctor --gnome-bridge`. After installing or updating it, log out and in. Do not disable GNOME's version check. |
 | No screen picture | Focus an ordinary window and try again. A window that keeps changing focus or cannot be captured gives no picture. |
 | No reply from the model | In Settings → AI, check the sign-in or key, the model and the daily cap. `./run models` asks the provider for its model list. |

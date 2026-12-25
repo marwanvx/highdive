@@ -106,12 +106,17 @@ impl Ui {
     }
 
     fn start_binary(config: &str, env: &[(&str, &str)], binary: PathBuf) -> Self {
-        Self::launch(config, env, binary, None)
+        Self::launch(Some(config), env, binary, None)
+    }
+
+    /// No config.toml at all, as on a computer Highdive has never run on.
+    fn new_install() -> Self {
+        Self::launch(None, &[], ui_binary(), None)
     }
 
     fn with_appearance(scale: &str, contrast: &str) -> Self {
         Self::launch(
-            "",
+            Some(""),
             &[("GSETTINGS_BACKEND", "keyfile")],
             ui_binary(),
             Some(&format!(
@@ -121,7 +126,7 @@ impl Ui {
     }
 
     fn launch(
-        config: &str,
+        config: Option<&str>,
         env: &[(&str, &str)],
         binary: PathBuf,
         appearance: Option<&str>,
@@ -138,7 +143,9 @@ impl Ui {
         let daemon = UnixListener::bind(dir.join("control.sock")).unwrap();
         let home = tempfile::tempdir().unwrap();
         std::fs::create_dir(home.path().join("highdive")).unwrap();
-        std::fs::write(home.path().join("highdive/config.toml"), config).unwrap();
+        if let Some(config) = config {
+            std::fs::write(home.path().join("highdive/config.toml"), config).unwrap();
+        }
         // The bar reads GSettings during startup, before we get its subscriptions.
         if let Some(settings) = appearance {
             let dir = home.path().join("glib-2.0/settings");
@@ -639,6 +646,28 @@ fn text_keys(text: &str) -> Vec<u32> {
 
 const RETURN: u32 = 0xff0d;
 const ESCAPE: u32 = 0xff1b;
+
+fn shift_tab(c: &RustConnection) {
+    let setup = c.setup();
+    let map = c
+        .get_keyboard_mapping(setup.min_keycode, setup.max_keycode - setup.min_keycode + 1)
+        .unwrap()
+        .reply()
+        .unwrap();
+    let shift = map
+        .keysyms
+        .chunks(usize::from(map.keysyms_per_keycode))
+        .position(|k| k[0] == 0xffe1)
+        .expect("a Shift key");
+    let shift = setup.min_keycode + shift as u8;
+    c.xtest_fake_input(KEY_PRESS_EVENT, shift, 0, 0, 0, 0, 0)
+        .unwrap();
+    type_keys(c, &[TAB]);
+    c.xtest_fake_input(KEY_RELEASE_EVENT, shift, 0, 0, 0, 0, 0)
+        .unwrap();
+    c.flush().unwrap();
+    pause(100);
+}
 
 /// The line the daemon is sent by the text box, answered as the daemon answers a reflex. The
 /// notices that the box opened or closed are answered and passed over.
@@ -1793,6 +1822,211 @@ fn an_own_whisper_file_is_saved_from_its_path_field_and_checked_at_once() {
     until("why the file cannot be used", || {
         (reddish(&screen(&c, root, w, h), w, g) > 100).then_some(())
     });
+}
+
+/// The settings window, once it is up and has drawn what it asked for.
+fn settings_window(c: &RustConnection, root: Window) -> Window {
+    let page = until("the settings window", || {
+        window(c, root, "Highdive settings")
+    });
+    pause(1200);
+    page
+}
+
+/// A picture of the settings window, kept when HIGHDIVE_SHOTS is set.
+fn shoot_page(c: &RustConnection, root: Window, page: Window, name: &str) {
+    pause(500);
+    shoot(c, root, geometry(c, page), name);
+}
+
+/// The footer of the guide: "Skip setup" in the middle, going on at the right.
+fn guide_button(c: &RustConnection, root: Window, page: Window, scale: f32, right: bool) {
+    let g = geometry(c, page);
+    let x = if right {
+        g.0 + g.2 as i16 - (45.0 * scale) as i16
+    } else {
+        g.0 + g.2 as i16 / 2
+    };
+    click(c, root, x, g.1 + g.3 as i16 - (34.0 * scale) as i16);
+    pause(900);
+}
+
+fn saved(ui: &Ui, line: &str) {
+    until(line, || ui.config_text().contains(line).then_some(()));
+}
+
+fn closed(c: &RustConnection, root: Window) {
+    until("the settings window to close", || {
+        window(c, root, "Highdive settings").is_none().then_some(())
+    });
+}
+
+/// The same config again: the bar comes up and nothing opens with it.
+fn opens_nothing(config: &str) {
+    let ui = Ui::start(config);
+    let (c, root, _, _) = connect();
+    until("the bar", || window(&c, root, "Highdive"));
+    pause(2000);
+    assert!(window(&c, root, "Highdive settings").is_none());
+    drop(ui);
+}
+
+#[test]
+#[ignore = "opens windows, run only inside a dedicated xvfb-run"]
+fn a_new_install_is_guided_and_finishing_ends_it_for_good() {
+    let ui = Ui::new_install();
+    let (c, root, _, _) = connect();
+    // Nobody asked for Settings: a first start opens it.
+    let page = settings_window(&c, root);
+    saved(&ui, "show_guide = true");
+    shoot_page(&c, root, page, "guide-1-ai");
+    // X11 has nothing to allow: AI, voice, a task. Skip, Next, Finish.
+    guide_button(&c, root, page, 1.0, true);
+    shoot_page(&c, root, page, "guide-3-voice");
+    guide_button(&c, root, page, 1.0, true);
+    shoot_page(&c, root, page, "guide-4-try");
+    assert!(ui.config_text().contains("show_guide = true"), "not yet");
+    guide_button(&c, root, page, 1.0, true);
+    closed(&c, root);
+    saved(&ui, "show_guide = false");
+    assert!(
+        ui.config_text().contains(r#"engine = """#),
+        "nothing chosen"
+    );
+    let config = ui.config_text();
+    drop(ui);
+    opens_nothing(&config);
+}
+
+#[test]
+#[ignore = "opens windows, run only inside a dedicated xvfb-run"]
+fn skip_setup_ends_the_guide_and_the_settings_page_opens_it_again() {
+    // The stub stands in for `highdive models`, so choosing Codex starts no Codex.
+    let (_dir, mut ui) = bar_with_stub("show_guide = true\n", VOICE_STUB);
+    let (c, root, _, _) = connect();
+    let page = settings_window(&c, root);
+    guide_button(&c, root, page, 1.0, false);
+    saved(&ui, "show_guide = false");
+    shoot_page(&c, root, page, "guide-after-skip-home");
+    // On the home page Shift+Tab reaches the last control, "Setup guide".
+    shift_tab(&c);
+    type_keys(&c, &[RETURN]);
+    pause(900);
+    // Open again, Escape on its first step closes the window without changing anything.
+    let before = ui.config_text();
+    type_keys(&c, &[ESCAPE]);
+    closed(&c, root);
+    assert_eq!(ui.config_text(), before);
+    // Opened by hand, it ended with its window: the gear shows the settings, whose first row is AI.
+    let page = open_settings(&mut ui, &c, root);
+    type_keys(&c, &[TAB, RETURN, TAB, RETURN]);
+    pause(300);
+    saved(&ui, r#"engine = "codex""#);
+    shoot_page(&c, root, page, "guide-by-hand-settings");
+}
+
+#[test]
+#[ignore = "opens windows, run only inside a dedicated xvfb-run"]
+fn a_guide_closed_midway_returns_and_is_driven_by_the_keyboard() {
+    let (_dir, mut ui) = bar_with_stub("show_guide = true\n", VOICE_STUB);
+    let (c, root, _, _) = connect();
+    settings_window(&c, root);
+    type_keys(&c, &[ESCAPE]);
+    closed(&c, root);
+    assert!(ui.config_text().contains("show_guide = true"));
+    // Still to be done, so the gear shows it again, at its first choice.
+    let page = open_settings(&mut ui, &c, root);
+    type_keys(&c, &[TAB, RETURN]);
+    saved(&ui, r#"engine = "codex""#);
+    pause(900);
+    shoot_page(&c, root, page, "guide-1-ai-chosen");
+    // The footer is last in the Tab order. Forward to voice, then Escape goes back one step.
+    shift_tab(&c);
+    type_keys(&c, &[RETURN]);
+    pause(900);
+    type_keys(&c, &[ESCAPE]);
+    pause(900);
+    assert!(window(&c, root, "Highdive settings").is_some());
+    // Voice again, the task, Finish: three times forward.
+    for _ in 0..3 {
+        shift_tab(&c);
+        type_keys(&c, &[RETURN]);
+        pause(900);
+    }
+    closed(&c, root);
+    saved(&ui, "show_guide = false");
+}
+
+#[test]
+#[ignore = "opens windows, run only inside a dedicated xvfb-run"]
+fn an_existing_config_is_not_guided() {
+    opens_nothing("");
+    opens_nothing("engine = 'openai'\n");
+}
+
+#[test]
+#[ignore = "opens windows with a stub highdive, only inside dedicated xvfb-run"]
+fn gnome_wayland_is_guided_through_what_it_has_to_allow() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let binary = dir.path().join("highdive-ui");
+    std::fs::copy(ui_binary(), &binary).unwrap();
+    let script = dir.path().join("highdive");
+    let cases = r#""doctor --gnome-bridge")
+    echo "INFO  Highdive GNOME bridge advertises compatible version 8."
+    if [ -e "$D/allowed" ]; then echo "PASS  Screen and input access is saved."; exit 0; fi
+    echo "FAIL  Screen and input access is not allowed: portal restore token missing."
+    printf '      Press Allow in Settings, or run highdive setup screen.\n'
+    exit 1 ;;
+"setup screen --json-progress") touch "$D/allowed" ;;
+*) exit 1 ;;"#;
+    std::fs::write(&script, VOICE_STUB.replace("*) exit 1 ;;", cases)).unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let ui = Ui::start_binary(
+        "show_guide = true\n",
+        &[
+            ("XDG_SESSION_TYPE", "wayland"),
+            ("XDG_CURRENT_DESKTOP", "ubuntu:GNOME"),
+        ],
+        binary,
+    );
+    let (c, root, _, _) = connect();
+    let page = settings_window(&c, root);
+    guide_button(&c, root, page, 1.0, true);
+    shoot_page(&c, root, page, "guide-2-permissions");
+    assert!(
+        !ui._runtime.path().join("allowed").exists(),
+        "nothing is asked for without a click"
+    );
+    // The check of the extension, then Allow.
+    type_keys(&c, &[TAB, TAB]);
+    type_keys(&c, &text_keys(" "));
+    until("setup screen to run", || {
+        ui._runtime.path().join("allowed").exists().then_some(())
+    });
+    pause(900);
+    shoot_page(&c, root, page, "guide-2-permissions-allowed");
+}
+
+#[test]
+#[ignore = "opens windows, run only inside a dedicated xvfb-run"]
+fn the_guide_follows_desktop_text_size() {
+    let ui = Ui::launch(
+        Some("show_guide = true\n"),
+        &[("GSETTINGS_BACKEND", "keyfile")],
+        ui_binary(),
+        Some(
+            "[org/gnome/desktop/interface]\ntext-scaling-factor=1.5\n\n[org/gnome/desktop/a11y/interface]\nhigh-contrast=true\n",
+        ),
+    );
+    let (c, root, _, _) = connect();
+    let page = settings_window(&c, root);
+    until("the larger page", || {
+        (geometry(&c, page).2 >= 700).then_some(())
+    });
+    shoot_page(&c, root, page, "guide-large-text");
+    guide_button(&c, root, page, 1.5, false);
+    saved(&ui, "show_guide = false");
 }
 
 #[test]
