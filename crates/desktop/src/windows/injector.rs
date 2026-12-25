@@ -9,10 +9,7 @@ use crate::{
 };
 use ::windows::Win32::{
     Foundation::{LPARAM, POINT, WPARAM},
-    UI::{
-        Input::KeyboardAndMouse::GetAsyncKeyState,
-        WindowsAndMessaging::*,
-    },
+    UI::{Input::KeyboardAndMouse::GetAsyncKeyState, WindowsAndMessaging::*},
 };
 use highdive_core::action::{Authorized, Effect};
 use std::{

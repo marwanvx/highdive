@@ -153,7 +153,8 @@ fn edit_of(window: u64) -> Option<HWND> {
         // SAFETY: writes at most the buffer; `found` is the local below.
         unsafe {
             let length = GetClassNameW(child, &mut name) as usize;
-            if String::from_utf16_lossy(&name[..length]).contains("Edit") {
+            let password = GetWindowLongPtrW(child, GWL_STYLE) as i32 & ES_PASSWORD != 0;
+            if !password && String::from_utf16_lossy(&name[..length]).contains("Edit") {
                 *(found.0 as *mut Option<HWND>) = Some(child);
                 return false.into();
             }
@@ -416,7 +417,10 @@ async fn held_keys_and_buttons_are_released_on_drop_and_panic() {
         };
         let button = act(&mut injector, drag).await.unwrap();
         move_to(&mut injector, (x + 40., y)).await;
-        window.wait(since, "the drag", mouse("canvas", "down"));
+        // A second press soon after the first one is a double click to the window.
+        window.wait(since, "the drag", |e| {
+            mouse("canvas", "down")(e) || mouse("canvas", "double")(e)
+        });
         assert!(down(VK_SHIFT) && down(VK_LBUTTON));
         let held = (shift, button);
         if panics {
@@ -593,14 +597,6 @@ async fn shortcuts_follow_the_layout_of_the_target_window() {
             let pressed = window.wait(since, "an extended key", key_down(vk));
             assert_eq!(pressed["extended"], true, "evdev {code}");
         }
-        // SAFETY: takes no pointer.
-        let (caps, num) = unsafe {
-            (
-                GetKeyState(VK_CAPITAL.0.into()) & 1,
-                GetKeyState(VK_NUMLOCK.0.into()) & 1,
-            )
-        };
-        println!("toggles seen by the test: caps {caps}, num {num}");
     }
     for code in [58, 69] {
         let since = window.mark();
@@ -1021,7 +1017,8 @@ async fn mixed_text_arrives_whole_in_four_apps() {
     let notepad_window = find_window(&desktop, "highdive-notepad");
     let notepad_edit = wait_until("Notepad's text", || edit_of(notepad_window)).0 as isize;
 
-    let page = folder.join("page.html");
+    // A name without spaces: the browser gets it inside a URL.
+    let page = std::env::temp_dir().join("highdive-typing.html");
     std::fs::write(&page, r#"<!doctype html><meta charset="utf-8"><textarea id="t" style="width:90vw;height:80vh"></textarea>
 <script>const h=s=>{let v=2166136261;for(let i=0;i<s.length;i++){v^=s.charCodeAt(i);v=Math.imul(v,16777619)>>>0}return v};
 t.oninput=()=>document.title='HDTYPE '+t.value.length+' '+h(t.value);t.focus();document.title='HDTYPE ready';</script>"#).unwrap();

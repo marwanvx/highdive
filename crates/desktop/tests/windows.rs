@@ -378,7 +378,8 @@ async fn keys_and_text_arrive_as_sent() {
     let keys: Vec<_> = window
         .events(since)
         .iter()
-        .filter(|e| e["kind"] == "key")
+        // Not the last character of the text before, which may still be arriving.
+        .filter(|e| e["kind"] == "key" && e["vk"] != 0xe7)
         .map(|e| (e["vk"].as_u64().unwrap(), e["down"] == true))
         .collect();
     assert_eq!(

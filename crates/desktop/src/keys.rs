@@ -57,8 +57,7 @@ pub fn key_char(name: &str) -> Option<char> {
 /// the keys added to the keyboard later have an extended code.
 pub fn scan_code(code: u32) -> Option<(u16, bool)> {
     let extended = match code {
-        1..=68 | 70..=83 | 86..=88 => return Some((code as u16, false)),
-        69 => 0x45,  // Num Lock: without the prefix its code is Pause
+        1..=83 | 86..=88 => return Some((code as u16, false)),
         96 => 0x1c,  // keypad Enter
         97 => 0x1d,  // right Ctrl
         98 => 0x35,  // keypad /
@@ -242,7 +241,7 @@ mod tests {
         assert_eq!(scan_code(88), Some((0x58, false)));
         assert_eq!(scan_code(105), Some((0x4b, true)), "Left, not keypad 4");
         assert_eq!(scan_code(97), Some((0x1d, true)), "right Ctrl");
-        assert_eq!(scan_code(69), Some((0x45, true)), "Num Lock, not Pause");
+        assert_eq!(scan_code(69), Some((0x45, false)), "Num Lock");
         for code in (1..128).filter(|&code| scan_code(code).is_some()) {
             let (scan, extended) = scan_code(code).unwrap();
             assert_eq!(evdev(scan, extended), Some(code));
