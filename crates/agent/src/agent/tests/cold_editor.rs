@@ -67,11 +67,13 @@ async fn launch_closed_editor_write_and_read_second_line_without_manual_setup() 
             id: 1,
             app: "browser".into(),
             title: "".into(),
+            package: String::new(),
         });
         *s.appears.lock().unwrap() = Some(Window {
             id: 2,
             app: EDITOR.into(),
             title: "Untitled".into(),
+            package: String::new(),
         });
         *s.activation_does_not_focus.lock().unwrap() = !accepts_focus;
         if !installed {

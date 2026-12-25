@@ -124,6 +124,7 @@ fn language(tag: &str) -> Option<String> {
 }
 
 /// The tags the session names: LANGUAGE (a colon list), LC_ALL, LC_MESSAGES, LANG.
+#[cfg(any(not(windows), test))]
 pub fn session_tags(get: impl Fn(&str) -> Option<String>) -> Vec<String> {
     let mut tags: Vec<String> = get("LANGUAGE")
         .map(|v| v.split(':').map(str::to_owned).collect())
@@ -143,7 +144,13 @@ fn session() -> &'static [String] {
     #[cfg(not(test))]
     {
         static SESSION: OnceLock<Vec<String>> = OnceLock::new();
-        SESSION.get_or_init(|| session_tags(|k| std::env::var(k).ok()))
+        #[cfg(not(windows))]
+        let tags = || session_tags(|k| std::env::var(k).ok());
+        // Windows says it in the user's settings, not in variables. An app may be in the display
+        // language or follow the formats, so both count.
+        #[cfg(windows)]
+        let tags = crate::language::windows_languages;
+        SESSION.get_or_init(tags)
     }
 }
 

@@ -1,8 +1,10 @@
 //! The daemon and Settings edit the same file from different processes.
-#![cfg(target_os = "linux")]
+#![cfg(any(target_os = "linux", windows))]
 
 use highdive_core::{change_settings, change_subtitle_style, subtitle::StylePatch};
-use std::{env, fs, os::unix::fs::PermissionsExt, process::Command};
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
+use std::{env, fs, process::Command};
 
 #[test]
 fn concurrent_settings_and_subtitle_edits_preserve_both_changes() {
@@ -47,6 +49,7 @@ fn concurrent_settings_and_subtitle_edits_preserve_both_changes() {
         "# private setup\nteach_me = false # keep\ndaily_spend_cap_cents = 0\n",
     )
     .unwrap();
+    #[cfg(unix)]
     fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
     let mut children = ["settings", "subtitles"].map(|role| {
         Command::new(env::current_exe().unwrap())
@@ -55,6 +58,8 @@ fn concurrent_settings_and_subtitle_edits_preserve_both_changes() {
                 "concurrent_settings_and_subtitle_edits_preserve_both_changes",
             ])
             .env_clear()
+            // Windows cannot start a program without knowing where it is installed itself.
+            .envs(env::vars_os().filter(|(name, _)| name.eq_ignore_ascii_case("SystemRoot")))
             .env(ROLE, role)
             .env("XDG_CONFIG_HOME", home.path())
             .spawn()
@@ -70,14 +75,18 @@ fn concurrent_settings_and_subtitle_edits_preserve_both_changes() {
             }
             panic!("settings writers did not finish");
         }
-        let doc = fs::read_to_string(&file)
-            .unwrap()
-            .parse::<toml::Table>()
-            .unwrap();
-        assert_eq!(
-            doc["teach_me"].as_bool().unwrap(),
-            doc["daily_spend_cap_cents"].as_integer().unwrap() % 2 != 0
-        );
+        match fs::read_to_string(&file) {
+            Ok(text) => {
+                let doc = text.parse::<toml::Table>().unwrap();
+                assert_eq!(
+                    doc["teach_me"].as_bool().unwrap(),
+                    doc["daily_spend_cap_cents"].as_integer().unwrap() % 2 != 0
+                );
+            }
+            // Windows may refuse the very instant of a replacement; Highdive's own reads retry.
+            Err(e) if cfg!(windows) && e.kind() == std::io::ErrorKind::PermissionDenied => {}
+            Err(e) => panic!("{e}"),
+        }
         if children.iter_mut().all(|c| c.try_wait().unwrap().is_some()) {
             break;
         }
@@ -91,6 +100,7 @@ fn concurrent_settings_and_subtitle_edits_preserve_both_changes() {
     assert_eq!(final_doc["daily_spend_cap_cents"].as_integer(), Some(31));
     assert_eq!(final_doc["subtitle_size"].as_integer(), Some(46));
     assert!(text.starts_with("# private setup\nteach_me = true # keep\n"));
+    #[cfg(unix)]
     assert_eq!(
         fs::metadata(file).unwrap().permissions().mode() & 0o777,
         0o600

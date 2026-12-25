@@ -1,6 +1,6 @@
 # Desktops and languages
 
-Highdive is an early project that runs on Linux so far. Run `./run` from a checkout: there is no release, package or installer.
+Highdive is an early project. On Linux, run `./run` from a checkout: there is no release or installer. Windows is an [untested preview](#windows).
 
 ## Desktops
 
@@ -13,12 +13,27 @@ Evidence levels: **CI** means automated tests in isolated sessions, **checked on
 | GNOME 45 to 49 Wayland | Declared | Code only; see [GNOME Shell versions](#gnome-shell-versions) |
 | KDE Plasma Wayland | No | Highdive has no source of window positions and focus there |
 | Sway, Hyprland, River, labwc, Wayfire, niri, COSMIC and other Wayland desktops | No | Same reason |
-| Windows | No | Not built; planned after Linux |
+| [Windows](#windows) 10 (2004 or newer) and 11 | Untested preview | CI on Windows Server 2025; never run on a Windows 10 or 11 PC |
 | macOS | No | Not supported; maybe later |
 
 On an unsupported Wayland desktop the agent refuses to start and names it, and `highdive doctor` fails with the same message. A Wayland session that names no desktop is tried as GNOME. The choice follows the session type (`XDG_SESSION_TYPE`, then `WAYLAND_DISPLAY`, then `DISPLAY`) and `XDG_CURRENT_DESKTOP`.
 
 The bar runs through X11 or XWayland on every desktop, so that it does not take focus.
+
+## Windows
+
+**Untested preview: never run on a Windows 10 or 11 PC.** It needs a 64-bit Intel or AMD processor and Windows 10 version 2004 (build 19041) or newer, and no administrator rights. There is no release yet: CI can build a portable zip ([development](DEVELOPMENT.md#the-windows-package)), and [a one-hour check](WINDOWS-CHECK.md) is waiting for someone with a PC.
+
+CI on Windows Server 2025 runs whole tasks through the real daemon with a scripted model, not a real provider; it tests capture, input, controls, the key watch and the bar on that machine's one screen, and starts the packaged zip as a new standard user.
+
+**Unknown**, because CI cannot show it: real Windows 10 and 11 PCs, graphics cards, HDR, screens with different scaling, a live microphone and speakers, the permission prompt and the lock screen, screen readers, and ARM.
+
+**Known limits:**
+
+- Double Escape does nothing while an administrator window is in front; use Stop. Highdive cannot act in that window, on a permission prompt or on the lock screen, and waits until you leave it.
+- On Windows 10, a window that draws its own see-through parts gives no picture.
+- A terminal that a program draws itself is [not recognised](SAFETY.md#known-gaps).
+- The download is not signed, so Windows or antivirus software may warn about it or block it.
 
 ## Native X11
 

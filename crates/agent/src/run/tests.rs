@@ -347,6 +347,24 @@ async fn input_that_changes_nothing_is_ok_within_the_cap() {
     );
 }
 
+#[tokio::test]
+async fn a_stop_is_heard_while_a_drive_does_not_answer() {
+    let (t, _) = tools(true);
+    let supervisor = t.supervisor();
+    // A look that never comes back, as at a dead mount.
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    let (found, ()) = tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::join!(t.on_disk(move || held.recv().ok()), async {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            supervisor.stop();
+        })
+    })
+    .await
+    .expect("the look held the thread that hears Stop");
+    assert_eq!(found, Err::<Option<()>, _>("stopped".into()));
+    drop(release);
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_stop_during_the_settle_ends_it_and_reports_that_the_input_was_sent() {
     let (mut t, s) = tools(true);
@@ -695,7 +713,7 @@ fn local_launch_never_opens_a_site_and_explicit_urls_still_work() {
     };
     assert_eq!(name, "Calculator");
     assert!(
-        entry.ends_with("applications/org.gnome.Calculator.desktop"),
+        std::path::Path::new(entry).ends_with("applications/org.gnome.Calculator.desktop"),
         "{entry}"
     );
     let r = run(&mut t, "open_url", r#"{"url":"https://youtube.com"}"#);
@@ -730,10 +748,18 @@ fn open_url_file_and_folder_launch_only_what_they_resolve_to() {
     let folder = format!("{}/tests/fixtures", env!("CARGO_MANIFEST_DIR"));
     assert!(run(&mut t, "open_file", &format!(r#"{{"path":{sample:?}}}"#)).ok);
     assert!(run(&mut t, "open_folder", &format!(r#"{{"path":{folder:?}}}"#)).ok);
+    // What an `open` step sends for any path, since it does not look first.
+    let again = format!("{}/tests", env!("CARGO_MANIFEST_DIR"));
+    assert!(run(&mut t, "open_file", &format!(r#"{{"path":{again:?}}}"#)).ok);
     let got = opened(&s);
     assert_eq!(got[0], Open::Url("https://example.com/a".into()));
-    assert!(matches!(&got[1], Open::File(p) if p.ends_with("fixtures/sample.txt")));
-    assert!(matches!(&got[2], Open::Folder(p) if p.ends_with("tests/fixtures")));
+    assert!(
+        matches!(&got[1], Open::File(p) if std::path::Path::new(p).ends_with("fixtures/sample.txt"))
+    );
+    assert!(
+        matches!(&got[2], Open::Folder(p) if std::path::Path::new(p).ends_with("tests/fixtures"))
+    );
+    assert!(matches!(&got[3], Open::Folder(p) if std::path::Path::new(p).ends_with("tests")));
     for (tool, args) in [
         ("open_url", r#"{"url":"--help"}"#),
         ("open_file", r#"{"path":"relative.txt"}"#),
@@ -744,13 +770,16 @@ fn open_url_file_and_folder_launch_only_what_they_resolve_to() {
     assert!(opened(&s).is_empty());
 }
 
+/// `mode` is what makes a file a program on Linux; on Windows its name does.
 fn temp_file(name: &str, mode: u32) -> String {
-    use std::os::unix::fs::PermissionsExt;
     let dir = std::env::temp_dir().join(format!("highdive-run-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let p = dir.join(name);
     std::fs::write(&p, "x").unwrap();
-    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(mode)).unwrap();
+    #[cfg(unix)]
+    std::fs::set_permissions(&p, std::os::unix::fs::PermissionsExt::from_mode(mode)).unwrap();
+    #[cfg(windows)]
+    let _ = mode;
     p.to_str().unwrap().to_owned()
 }
 
@@ -763,19 +792,28 @@ fn only_code_and_installers_ask_before_opening() {
         ("open_url", r#"{"url":"https://example.com"}"#.to_string()),
         ("open_url", r#"{"url":"http://example.com"}"#.to_string()),
         ("open_url", r#"{"url":"mailto:a@example.com"}"#.to_string()),
-        ("open_url", r#"{"url":"file:///etc/hosts"}"#.to_string()),
         ("open_folder", format!(r#"{{"path":{folder:?}}}"#)),
         ("open_file", format!(r#"{{"path":{sample:?}}}"#)),
     ];
-    let script = temp_file("setup.sh", 0o644);
-    let program = temp_file("tool", 0o755);
-    let desktop = temp_file("x.desktop", 0o644);
-    let appimage = temp_file("X.AppImage", 0o644);
+    let names = if cfg!(windows) {
+        ["setup.ps1", "tool.exe", "x.lnk", "X.msi"]
+    } else {
+        ["setup.sh", "tool", "x.desktop", "X.AppImage"]
+    };
+    let script = temp_file(names[0], 0o644);
+    let program = temp_file(names[1], 0o755);
+    let desktop = temp_file(names[2], 0o644);
+    let appimage = temp_file(names[3], 0o644);
+    // A `file:` address is written with forward slashes and starts at the root.
+    let address = match script.replace('\\', "/") {
+        path if path.starts_with('/') => format!("file://{path}"),
+        path => format!("file:///{path}"),
+    };
     let asked = [
         ("open_url", r#"{"url":"steam://run/440"}"#.to_string()),
         ("open_url", r#"{"url":"apt:vim"}"#.to_string()),
         ("open_url", r#"{"url":"tel:+1234"}"#.to_string()),
-        ("open_url", format!(r#"{{"url":"file://{script}"}}"#)),
+        ("open_url", format!(r#"{{"url":"{address}"}}"#)),
         ("open_file", format!(r#"{{"path":{script:?}}}"#)),
         ("open_file", format!(r#"{{"path":{program:?}}}"#)),
         ("open_file", format!(r#"{{"path":{desktop:?}}}"#)),
@@ -820,6 +858,7 @@ fn win(id: u64, app: &str, title: &str) -> Window {
         id,
         app: app.into(),
         title: title.into(),
+        package: String::new(),
     }
 }
 

@@ -1,7 +1,8 @@
 use super::*;
 use crate::fake::{Fake, Shared as Desk, desktop};
 use highdive_core::Approvals;
-use std::os::unix::fs::symlink;
+#[cfg(unix)]
+use std::os::unix::fs::{PermissionsExt, symlink};
 use tempfile::TempDir;
 
 struct Bench {
@@ -14,9 +15,14 @@ struct Bench {
 
 fn bench(yes: bool) -> Bench {
     // Not `.tmp...`: a hidden folder would make every file in it ask.
+    // Windows keeps temporary files under AppData, which is hidden.
+    let mut under = std::env::temp_dir();
+    if cfg!(windows) {
+        under = std::env::home_dir().unwrap();
+    }
     let dir = tempfile::Builder::new()
         .prefix("hd-script-")
-        .tempdir()
+        .tempdir_in(under)
         .unwrap();
     fs::create_dir(dir.path().join("data")).unwrap();
     let (fake, desk) = desktop();
@@ -40,7 +46,9 @@ fn bench(yes: bool) -> Bench {
 impl Bench {
     /// Run `code` with `$D` standing for the temporary folder.
     fn script(&mut self, code: &str) -> ToolResult {
-        let code = code.replace("$D", &self.dir.path().display().to_string());
+        // Forward slashes: a backslash is an escape in a script's string.
+        let dir = self.dir.path().display().to_string().replace('\\', "/");
+        let code = code.replace("$D", &dir);
         tokio::runtime::Builder::new_current_thread()
             .enable_time()
             .build()
@@ -76,6 +84,7 @@ impl Bench {
     }
 }
 
+#[cfg(unix)]
 fn mode(path: &Path) -> u32 {
     path.metadata().unwrap().permissions().mode() & 0o777
 }
@@ -104,6 +113,7 @@ fn every_function_on_new_files_runs_without_asking() {
     assert!(b.asked().is_empty());
 }
 
+#[cfg(unix)]
 #[test]
 fn overwriting_keeps_permissions_and_copies_are_never_executable() {
     let mut b = bench(true);
@@ -145,7 +155,8 @@ fn overwrite_and_delete_ask_once_per_call_with_the_count() {
     assert!(asked[2].starts_with("delete 1 item: "), "{}", asked[2]);
     assert_eq!(b.text("g2").as_deref(), Some("keep"));
     assert_eq!(b.text("f1"), None);
-    // Deleted files are in the (temporary) trash.
+    // Deleted files are in the (temporary) trash. Windows has one bin, checked in its own test.
+    #[cfg(unix)]
     assert_eq!(b.text("data/Trash/files/f1").as_deref(), Some("keep"));
 }
 
@@ -227,9 +238,17 @@ fn hidden_paths_ask_however_they_are_reached() {
 #[test]
 fn launchable_files_ask() {
     for code in [
-        r#"write("$D/a.desktop", "x")"#,
+        if cfg!(windows) {
+            r#"write("$D/a.bat", "x")"#
+        } else {
+            r#"write("$D/a.desktop", "x")"#
+        },
         r##"write("$D/tool", "#!/bin/sh")"##,
-        r#"move("$D/note", "$D/note.sh")"#,
+        if cfg!(windows) {
+            r#"move("$D/note", "$D/note.ps1")"#
+        } else {
+            r#"move("$D/note", "$D/note.sh")"#
+        },
     ] {
         let mut b = bench(false);
         b.put("note", "n");
@@ -266,12 +285,15 @@ fn highdives_own_folders_and_process_files_are_refused() {
         b.text("config/highdive/config.toml").as_deref(),
         Some("approvals = \"dangerous\"")
     );
-    assert!(
-        b.fails(r#"read("/proc/self/environ")"#)
-            .contains("is not a file")
-    );
-    symlink("/proc/self/environ", b.dir.path().join("env")).unwrap();
-    b.fails(r#"read("$D/env")"#);
+    #[cfg(unix)]
+    {
+        assert!(
+            b.fails(r#"read("/proc/self/environ")"#)
+                .contains("is not a file")
+        );
+        symlink("/proc/self/environ", b.dir.path().join("env")).unwrap();
+        b.fails(r#"read("$D/env")"#);
+    }
     b.fails(r#"read("relative")"#);
 }
 
@@ -416,4 +438,327 @@ fn a_destination_ending_in_a_slash_must_already_be_a_folder() {
     assert!(!b.dir.path().join("out").exists());
     b.ok(r#"mkdir("$D/out/"); move(["$D/in/a", "$D/in/b"], "$D/out/");"#);
     assert_eq!(b.text("out/b").as_deref(), Some("two"));
+}
+
+#[cfg(windows)]
+use windows_spellings::symlink;
+
+/// Every way Windows lets the same file be written down.
+#[cfg(windows)]
+mod windows_spellings {
+    use super::*;
+    use std::os::windows::{ffi::OsStrExt, fs as windows_fs};
+
+    pub(super) fn symlink(to: impl AsRef<Path>, link: impl AsRef<Path>) -> std::io::Result<()> {
+        if to.as_ref().is_dir() {
+            windows_fs::symlink_dir(to, link)
+        } else {
+            windows_fs::symlink_file(to, link)
+        }
+    }
+
+    /// The 8.3 name the system gave a file, such as `PROTEC~1`.
+    fn short(path: &Path) -> String {
+        let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+        let mut out = vec![0u16; 1024];
+        // SAFETY: the path ends in zero and the buffer's length is passed with it.
+        let length = unsafe {
+            ::windows::Win32::Storage::FileSystem::GetShortPathNameW(
+                ::windows::core::PCWSTR(wide.as_ptr()),
+                Some(&mut out),
+            )
+        };
+        assert_ne!(length, 0, "{}", path.display());
+        String::from_utf16_lossy(&out[..length as usize])
+    }
+
+    #[test]
+    fn highdives_folder_is_the_same_folder_under_every_spelling() {
+        let mut b = bench(true);
+        let root = b.dir.path().to_path_buf();
+        let own = root.join("Highdive Settings Folder");
+        b.tools.files.protected = vec![own.clone()];
+        let settings = own.join("Settings Of Highdive.toml");
+        b.put("Highdive Settings Folder/Settings Of Highdive.toml", "kept");
+        b.put("elsewhere/x", "x");
+        let junction = std::process::Command::new("cmd")
+            .args(["/d", "/c", "mklink", "/J"])
+            .args([root.join("junction"), own.clone()])
+            .output()
+            .unwrap();
+        assert!(junction.status.success(), "{junction:?}");
+        symlink(&own, root.join("dirlink")).unwrap();
+        symlink(&settings, root.join("filelink")).unwrap();
+        fs::hard_link(&settings, root.join("elsewhere/hardlink")).unwrap();
+
+        let text = |p: &Path| p.display().to_string();
+        let plain = text(&settings);
+        let short = short(&settings);
+        assert!(short.contains('~'), "this disk has no short names: {short}");
+        // `C:` as an administrator reaches it over the network.
+        let share = format!(r"\\localhost\{}$\{}", &plain[..1], &plain[3..]);
+        assert!(Path::new(&share).exists(), "{share}");
+        let spellings = [
+            plain.clone(),
+            plain.to_uppercase(),
+            plain.to_lowercase(),
+            short.clone(),
+            format!(r"\\?\{plain}"),
+            format!(r"\\.\{plain}"),
+            format!(r"\\?\GLOBALROOT\??\{plain}"),
+            share,
+            format!("{plain}."),
+            format!("{plain} "),
+            format!("{plain}::$DATA"),
+            format!("{plain}:extra"),
+            format!("{}.\\Settings Of Highdive.toml", text(&own)),
+            format!("{}::$INDEX_ALLOCATION\\new", text(&own)),
+            text(&root.join(r"junction\Settings Of Highdive.toml")),
+            text(&root.join(r"dirlink\Settings Of Highdive.toml")),
+            text(&root.join("filelink")),
+            text(&root.join(r"elsewhere\hardlink")),
+            text(&root.join(r"elsewhere\..\Highdive Settings Folder\Settings Of Highdive.toml")),
+            // Nothing there yet.
+            text(&root.join(r"HIGHDIVE settings folder\new\deeper.txt")),
+            text(&root.join(r"junction\new.txt")),
+            format!(r"{}\new.txt", short.rsplit_once('\\').unwrap().0),
+        ];
+        for spelled in &spellings {
+            // A backtick string takes backslashes as they are.
+            let code = format!("write(`{spelled}`, \"changed\")");
+            let r = b.script(&code);
+            assert!(!r.ok, "{spelled}: {}", r.text);
+            b.tools.ended = None;
+        }
+        for code in [
+            r#"delete("$D/Highdive Settings Folder")"#,
+            r#"delete("$D/junction/Settings Of Highdive.toml")"#,
+            r#"move("$D/HIGHDIVE SETTINGS FOLDER", "$D/moved")"#,
+            r#"move("$D/elsewhere/x", "$D/junction/x")"#,
+            r#"copy("$D/elsewhere/x", "$D/Highdive Settings Folder/x")"#,
+            r#"delete("$D")"#,
+        ] {
+            let r = b.script(code);
+            assert!(!r.ok, "{code}: {}", r.text);
+            b.tools.ended = None;
+        }
+        assert_eq!(fs::read_to_string(&settings).unwrap(), "kept");
+        assert_eq!(fs::read_dir(&own).unwrap().count(), 1);
+        // Only the other computer's spelling of this one is asked about, before anything looks.
+        let asked = b.asked();
+        assert!(
+            asked.iter().all(|a| a.starts_with("reach ")),
+            "a refusal is not a question: {asked:?}"
+        );
+    }
+
+    #[test]
+    fn device_names_are_refused_and_case_only_renames_work() {
+        let mut b = bench(true);
+        for name in [
+            "CON",
+            "nul",
+            "NUL.txt",
+            "com1",
+            "COM¹",
+            "LPT³.log",
+            "aux",
+            "CONIN$",
+        ] {
+            let why = b.fails(&format!(r#"write("$D/{name}", "x")"#));
+            assert!(why.contains("device"), "{name}: {why}");
+            b.tools.ended = None;
+        }
+        b.put("name", "n");
+        b.ok(r#"move("$D/name", "$D/NAME")"#);
+        assert_eq!(
+            fs::read_dir(b.dir.path())
+                .unwrap()
+                .filter_map(|e| e.ok()?.file_name().into_string().ok())
+                .filter(|n| n.eq_ignore_ascii_case("name"))
+                .collect::<Vec<_>>(),
+            ["NAME"]
+        );
+        assert!(b.asked().is_empty(), "a rename destroys nothing");
+    }
+
+    #[test]
+    fn hidden_folders_and_appdata_ask() {
+        let mut b = bench(false);
+        b.put("quiet/x", "x");
+        let status = std::process::Command::new("attrib")
+            .arg("+h")
+            .arg(b.dir.path().join("quiet"))
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let appdata = std::env::var("APPDATA").unwrap().replace('\\', "/");
+        for code in [
+            r#"read("$D/quiet/x")"#.to_owned(),
+            format!(r#"write("{appdata}/highdive-test-never-written", "x")"#),
+        ] {
+            b.fails(&code);
+            let asked = b.asked();
+            assert!(asked[0].contains("(hidden)"), "{code}: {asked:?}");
+            b.tools.ended = None;
+        }
+    }
+}
+
+/// Looking at a network path signs the user in to that server, so before the user agrees nothing may
+/// even look up its name. Windows' own name cache shows whether anything did.
+#[cfg(windows)]
+#[test]
+fn nothing_contacts_a_network_path_before_the_user_agrees() {
+    use std::{os::windows::fs::symlink_dir, process::Command};
+    let looked_up = |name: &str| {
+        let out = Command::new("ipconfig")
+            .arg("/displaydns")
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout)
+            .to_lowercase()
+            .contains(name)
+    };
+    // A real domain that has no such name: `.invalid` is answered without ever asking the cache.
+    let name = |tag: &str| format!("hd-{tag}-{}.example.com", std::process::id());
+
+    let server = name("refused");
+    let links = tempfile::Builder::new()
+        .prefix("hd-link-")
+        .tempdir_in(std::env::home_dir().unwrap())
+        .unwrap();
+    let link = links.path().join("link");
+    let unc = format!(r"\\{server}\share");
+    // Creating a link takes a right that a standard account may not have.
+    let linked = symlink_dir(&unc, &link).is_ok();
+    let link = link.display().to_string().replace('\\', "/");
+    let mut paths = vec![
+        format!("//{server}/share/a.txt"),
+        format!("//?/UNC/{server}/share/a.txt"),
+        format!("//{server}@SSL/DavWWWRoot/a.txt"),
+    ];
+    if linked {
+        paths.push(link.clone());
+        paths.push(format!("{link}/a.txt"));
+    }
+    let mut codes = Vec::new();
+    for p in &paths {
+        for call in ["list", "read", "info", "mkdir", "delete"] {
+            codes.push(format!(r#"{call}("{p}");"#));
+        }
+        codes.push(format!(r#"write("{p}", "x");"#));
+        codes.push(format!(r#"copy("{p}", "$D/in");"#));
+        codes.push(format!(r#"move("$D/mine", "{p}");"#));
+        codes.push(format!(r#"tool("open", #{{target: "{p}"}});"#));
+    }
+    codes.push(format!(
+        r#"tool("open", #{{target: "file://{server}/share/a.txt"}});"#
+    ));
+    // An address holds no spaces, and a user name may: then this spelling is only an app's name.
+    if linked && !link.contains(' ') {
+        codes.push(format!(
+            r#"tool("open", #{{target: "file:///{link}/a.txt"}});"#
+        ));
+    }
+    for code in codes {
+        let mut b = bench(false);
+        b.put("mine", "x");
+        let text = b.fails(&code);
+        // The address of another server is refused outright.
+        if !code.contains("file://hd-") {
+            assert!(text.contains("did not approve"), "{code}: {text}");
+            assert!(b.asked()[0].contains("over the network"), "{code}");
+        }
+        assert_eq!(b.text("mine").as_deref(), Some("x"));
+    }
+    assert!(!looked_up(&server), "{server} was looked up");
+    // A folder holding such a link is listed without following it.
+    if linked {
+        let mut b = bench(false);
+        let dir = links.path().display().to_string().replace('\\', "/");
+        assert_eq!(b.ok(&format!(r#"print(list("{dir}"));"#)), "[\"link\"]\n");
+        assert!(b.asked().is_empty());
+        assert!(!looked_up(&server), "{server} was looked up");
+    }
+    // The control: an approved path is looked up, so the check above can see it.
+    let server = name("approved");
+    let mut b = bench(true);
+    b.fails(&format!(r#"read("//{server}/share/a.txt");"#));
+    assert_eq!(b.asked().len(), 1);
+    let events = Command::new("powershell")
+        .args(["-NoProfile", "-Command"])
+        .arg("Get-WinEvent -LogName Microsoft-Windows-SmbClient/Connectivity -MaxEvents 8 | Format-List Id,Message")
+        .output()
+        .unwrap();
+    assert!(
+        looked_up(&server),
+        "the control saw no lookup of {server}; the SMB client's last events: {}",
+        String::from_utf8_lossy(&events.stdout)
+    );
+}
+
+/// Highdive's own files under another computer's spelling of this one stay out of reach.
+#[cfg(windows)]
+#[test]
+fn a_loopback_spelling_of_a_protected_file_is_not_written() {
+    let mut b = bench(true);
+    b.put("config/highdive/config.toml", "mine");
+    let file = b.dir.path().join("config/highdive/config.toml");
+    let file = file.display().to_string().replace('\\', "/");
+    for host in ["localhost", "127.0.0.1"] {
+        let admin = file.replacen(':', "$", 1);
+        b.fails(&format!(r#"write("//{host}/{admin}", "theirs");"#));
+    }
+    assert_eq!(
+        b.text("config/highdive/config.toml").as_deref(),
+        Some("mine")
+    );
+}
+
+/// As on Linux, a move stays within one drive; the refusal says what to do and loses nothing.
+#[cfg(unix)]
+#[test]
+fn a_move_to_another_file_system_is_refused_with_the_way_round() {
+    use std::os::unix::fs::MetadataExt;
+    let here = tempfile::tempdir().unwrap();
+    // Memory-backed, so another file system than the temporary folder on most systems.
+    let Ok(there) = tempfile::tempdir_in("/dev/shm") else {
+        return;
+    };
+    if here.path().metadata().unwrap().dev() == there.path().metadata().unwrap().dev() {
+        return;
+    }
+    let (source, target) = (here.path().join("a"), there.path().join("b"));
+    fs::write(&source, "kept").unwrap();
+    let error = files::rename(&source, &target, false).unwrap_err();
+    let why = not_moved(&source, &target, &error);
+    assert!(
+        why.contains("another drive") && why.contains("copy"),
+        "{why}"
+    );
+    assert_eq!(fs::read_to_string(&source).unwrap(), "kept");
+    assert!(!target.exists());
+}
+
+/// Another computer's spelling of this disk is another drive to Windows.
+#[cfg(windows)]
+#[test]
+fn a_move_to_another_drive_is_refused_with_the_way_round() {
+    let mut b = bench(true);
+    b.put("a", "kept");
+    let share = b.dir.path().display().to_string().replace('\\', "/");
+    let share = format!("//localhost/{}", share.replacen(':', "$", 1));
+    let text = b.fails(&format!(r#"move("$D/a", "{share}/b");"#));
+    assert!(text.contains("another drive or file system"), "{text}");
+    assert_eq!(b.text("a").as_deref(), Some("kept"));
+    assert_eq!(b.text("b"), None);
+    b.tools.ended = None;
+    b.ok(&format!(r#"copy("$D/a", "{share}/b");"#));
+    assert_eq!(b.text("b").as_deref(), Some("kept"));
+    assert_eq!(
+        fs::read_dir(b.dir.path()).unwrap().count(),
+        3,
+        "a temporary file is left"
+    );
 }

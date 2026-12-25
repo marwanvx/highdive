@@ -6,11 +6,13 @@ use highdive_core::{
     task::Ended,
     timeline::{RequestTimer, Stage},
 };
+#[cfg(target_os = "linux")]
 use highdive_desktop::Desktop;
 use highdive_voice::{Final, Result, TalkFeedback};
 use std::{path::Path, sync::Mutex, time::Instant};
 
 /// Per-window element counts; with `list` also role, rectangle and name of every element, to stdout only.
+#[cfg(target_os = "linux")]
 #[tokio::main(flavor = "current_thread")]
 pub async fn elements(list: bool) -> Result<()> {
     for row in highdive_desktop::elements::survey::survey().await? {
@@ -67,7 +69,7 @@ impl Daemon for Socket {
         if let Err(e) = sent
             && !gone(&e)
         {
-            eprintln!("could not stop the agent: {e}");
+            highdive_core::note!("could not stop the agent: {e}");
         }
     }
 
@@ -78,7 +80,7 @@ impl Daemon for Socket {
             Ok(Said::Halted(_) | Said::Answered(_)) => None,
             Err(e) if gone(&e) => None,
             Err(e) => {
-                eprintln!("could not reach the agent: {e}");
+                highdive_core::note!("could not reach the agent: {e}");
                 None
             }
         }
@@ -86,6 +88,7 @@ impl Daemon for Socket {
 }
 
 /// Run `open` on each press of the type shortcut (the release edge does nothing), on a thread of its own.
+#[cfg(any(target_os = "linux", test))]
 pub fn open_text_on_press(
     keys: std::sync::mpsc::Receiver<Option<bool>>,
     open: impl Fn() + Send + 'static,
@@ -184,6 +187,7 @@ pub fn run(path: Option<&Path>) -> Result<()> {
         .build()?;
     // Speech and typed agent requests do not need a second remote desktop session.
     // Only the local scroll reflex uses this connection.
+    #[cfg(target_os = "linux")]
     let mut desktop = None;
     let voice = std::sync::Arc::new(Feedback::default());
     let session = voice.clone();
@@ -237,6 +241,17 @@ pub fn run(path: Option<&Path>) -> Result<()> {
         };
         timer.mark(Stage::RouteDecision);
         match routed {
+            #[cfg(windows)]
+            Routed::Reflex(Reflex::Scroll(direction)) => {
+                match instant_scroll(Target::Focused, direction, crate::windows::scroll) {
+                    Ok(scroll) => match runtime.block_on(scroll) {
+                        Ok(()) => timer.mark(Stage::FirstAction),
+                        Err(e) => highdive_core::note!("scroll failed: {e}"),
+                    },
+                    Err(_) => highdive_core::note!("focused scroll blocked"),
+                }
+            }
+            #[cfg(target_os = "linux")]
             Routed::Reflex(Reflex::Scroll(direction)) => {
                 // A reflex that fails is said and forgotten: an error out of here would end listening.
                 match instant_scroll(Target::Focused, direction, |action| action) {
@@ -248,9 +263,9 @@ pub fn run(path: Option<&Path>) -> Result<()> {
                         connection.dispatch(action).await
                     }) {
                         Ok(_) => timer.mark(Stage::FirstAction),
-                        Err(e) => eprintln!("scroll failed: {e}"),
+                        Err(e) => highdive_core::note!("scroll failed: {e}"),
                     },
-                    Err(_) => eprintln!("focused scroll blocked"),
+                    Err(_) => highdive_core::note!("focused scroll blocked"),
                 }
             }
             Routed::Reflex(reflex) => {
@@ -266,12 +281,12 @@ pub fn run(path: Option<&Path>) -> Result<()> {
                     }) {
                         Ok(run) => {
                             match runtime.block_on(run) {
-                                Ok(state) => eprintln!("{reflex:?}: {state}"),
-                                Err(e) => eprintln!("{reflex:?} failed: {e}"),
+                                Ok(state) => highdive_core::note!("{reflex:?}: {state}"),
+                                Err(e) => highdive_core::note!("{reflex:?} failed: {e}"),
                             }
                             timer.mark(Stage::FirstAction);
                         }
-                        Err(_) => eprintln!("volume and media control blocked"),
+                        Err(_) => highdive_core::note!("volume and media control blocked"),
                     }
                 }
             }
@@ -287,11 +302,14 @@ pub fn run(path: Option<&Path>) -> Result<()> {
                 done,
             });
         }
-        for (stage, _, elapsed) in timeline.stages() {
-            eprint!("{}={:.1}ms ", stage.name(), elapsed.as_secs_f64() * 1000.);
-        }
-        eprintln!(
-            "{}",
+        let times: String = timeline
+            .stages()
+            .map(|(stage, _, elapsed)| {
+                format!("{}={:.1}ms ", stage.name(), elapsed.as_secs_f64() * 1000.)
+            })
+            .collect();
+        highdive_core::note!(
+            "{times}{}",
             match routed {
                 _ if retry.is_some() => "retry",
                 Routed::Halted => "halted",
@@ -304,7 +322,7 @@ pub fn run(path: Option<&Path>) -> Result<()> {
             && let Err(err) = highdive_core::publish(timeline)
             && !gone(&err)
         {
-            eprintln!("could not publish timeline: {err}");
+            highdive_core::note!("could not publish timeline: {err}");
         }
         Ok(())
     };
@@ -323,14 +341,14 @@ pub fn run(path: Option<&Path>) -> Result<()> {
             })
         }
     };
+    #[cfg(target_os = "linux")]
     if let Some(desktop) = desktop {
         let closed = runtime.block_on(desktop.close());
         result?;
         closed?;
-    } else {
-        result?;
+        return Ok(());
     }
-    Ok(())
+    result
 }
 
 #[cfg(test)]

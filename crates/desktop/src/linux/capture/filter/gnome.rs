@@ -580,7 +580,12 @@ impl Shell {
             .map_err(|_| io::Error::other(self.mark_lost(BridgeError::Incompatible)))?;
         Ok(rows
             .into_iter()
-            .map(|(id, app, title)| open_windows::Window { id, app, title })
+            .map(|(id, app, title)| open_windows::Window {
+                id,
+                app,
+                title,
+                package: String::new(),
+            })
             .collect())
     }
 
@@ -1066,7 +1071,8 @@ mod tests {
             [open_windows::Window {
                 id: 5,
                 app: "firefox".into(),
-                title: "Inbox".into()
+                title: "Inbox".into(),
+                package: String::new(),
             }]
         );
         shell.activate(5).await.unwrap();

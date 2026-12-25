@@ -9,6 +9,7 @@ Window {
     title: "Highdive overlay"
     flags: Qt.FramelessWindowHint | Qt.X11BypassWindowManagerHint
          | Qt.WindowStaysOnTopHint | Qt.WindowDoesNotAcceptFocus | Qt.WindowTransparentForInput
+         | (Qt.platform.os === "windows" ? Qt.Tool : 0)
     color: "transparent"
     property bool reduced: false
     // Drawn shapes: {kind, x, y, w, h | tx, ty | text}. Empty hides the window.

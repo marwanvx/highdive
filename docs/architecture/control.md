@@ -6,6 +6,8 @@ The daemon is the one place where requests, answers and stop signals meet. The C
 
 `$XDG_RUNTIME_DIR/highdive/control.sock`. The directory is mode 0700, a lock on it keeps a second daemon out, and daemon and client each check that the other has the same user id.
 
+On Windows the channel is a named pipe whose descriptor lets in only the current user, never from another computer. Claiming its name keeps a second daemon out, and a client sends nothing until it has checked that its own user owns the pipe. The protocol is the same ([linux/ipc.rs](../../crates/core/src/linux/ipc.rs), [windows/ipc.rs](../../crates/core/src/windows/ipc.rs)).
+
 Messages are one JSON object per line. A request line must fit in 4096 bytes and arrive within 30 s. Only the timing reply may be larger (256 KiB). An unknown command gets `{"error":"invalid request"}`.
 
 | `command` | Fields | Reply |
@@ -62,7 +64,7 @@ Every route ends in the same supervisor. Stop is final for the task. Pause keeps
 | Escape twice | Within `double_escape_ms`. See [desktop.md](desktop.md#pointer-and-keys). |
 | Push-to-talk key while a task runs | The press stops and is not recorded. Hands-free mode has no key. |
 | `highdive stop` | Bind it to a desktop shortcut |
-| Mouse used during an agent pointer action | GNOME, see [desktop.md](desktop.md) |
+| Mouse used during an agent pointer action | GNOME and Windows, see [desktop.md](desktop.md) |
 
 A task also stops when its client disconnects or the provider changes, and pauses when a password or payment field needs the user.
 
@@ -93,6 +95,8 @@ The listener may send only `heard`, `speecherror`, `retry`, `talktimedout`, `pus
 The bar ([Bar.qml](../../crates/ui/Bar.qml) holds the state, [Pill.qml](../../crates/ui/Pill.qml) draws it) is an override-redirect window that stays on top and never takes focus. It runs on X11 or XWayland even under Wayland, because GNOME lets a native Wayland window take focus. Only the text box ([BarInput.qml](../../crates/ui/BarInput.qml)) takes the keyboard. The bar ignores clicks on a new approval for 400 ms, so a click already on its way cannot allow it.
 
 Replies ([Reply.qml](../../crates/ui/Reply.qml)) have a window of their own, just larger than the words. Each window's title starts with "Highdive", which is how X11 frames mask it; on GNOME anything above the app is masked. The bar's window never moves or changes size: under XWayland a window and its new picture arrive separately, so a moved one shows its old picture in the wrong place for a frame. What it uses at the moment is its X input shape (`settle` in [status.rs](../../crates/ui/src/status.rs)): only that takes clicks and only that is masked (`own_windows` in [x11.rs](../../crates/desktop/src/linux/x11.rs); on GNOME, where the Shell knows only the whole window, the same shape is read from XWayland). GNOME cuts that shape to the window size it knows at that moment, so the bar announces it again after a resize; Xvfb does not show this, so try hover and clicks in a private GNOME session after changing it. It changes once per change of the bar, because each change discards a frame being taken. Without a compositor the rest of the window is cut off, because it would show black.
+
+On Windows the same QML gets a small native part ([ui/src/windows](../../crates/ui/src/windows/mod.rs)): the windows never take focus (except the text box) and are excluded from screen captures, and the keyboard goes back to the window that had it. **Quit Highdive** in Settings ends the bar and with it the daemon.
 
 The light is drawn by small shaders in `crates/ui/shaders` (run `bake.sh` there after editing). Nothing is drawn while the bar is idle, and long work draws 30 frames a second. Without a graphics card, with high contrast, or when frames come too slowly, the same bar is drawn plainly.
 

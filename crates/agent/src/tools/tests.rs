@@ -209,7 +209,7 @@ fn a_step_expands_into_ordinary_calls() {
     for (target, tool) in [
         ("https://example.com", "open_url"),
         ("www.example.com", "open_url"),
-        ("/", "open_folder"),
+        (if cfg!(windows) { r"C:\" } else { "/" }, "open_file"),
         ("/no/such/file.txt", "open_file"),
         ("browser", "open_app"),
         ("Text Editor", "open_app"),

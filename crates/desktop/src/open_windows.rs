@@ -6,6 +6,25 @@ pub struct Window {
     /// Window class or application id, e.g. `firefox` or `org.gnome.Nautilus`.
     pub app: String,
     pub title: String,
+    /// The package family name of a packaged Windows app; empty otherwise.
+    pub package: String,
+}
+
+/// What a system that lists every surface says about one, to tell which the user can switch to.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Surface {
+    pub titled: bool,
+    /// A palette, menu, tooltip or bar: the system leaves it off its own switcher.
+    pub tool: bool,
+    /// Asks to be on the switcher although it is a tool.
+    pub listed: bool,
+    /// The desktop itself.
+    pub desktop: bool,
+}
+
+/// Of the surfaces that are on screen at all.
+pub fn switchable(s: Surface) -> bool {
+    s.titled && !s.desktop && (s.listed || !s.tool)
 }
 
 const MAX_SHOWN: usize = 12;
@@ -62,6 +81,7 @@ mod tests {
             id,
             app: app.into(),
             title: title.into(),
+            package: String::new(),
         }
     }
 
@@ -71,6 +91,32 @@ mod tests {
             win(1, "firefox", "YouTube - Mozilla Firefox"),
             win(2, "firefox", "Inbox - Mozilla Firefox"),
         ]
+    }
+
+    #[test]
+    fn tools_untitled_surfaces_and_the_desktop_are_not_switched_to() {
+        let window = Surface {
+            titled: true,
+            ..Default::default()
+        };
+        assert!(switchable(window));
+        assert!(!switchable(Surface {
+            titled: false,
+            ..window
+        }));
+        assert!(!switchable(Surface {
+            desktop: true,
+            ..window
+        }));
+        assert!(!switchable(Surface {
+            tool: true,
+            ..window
+        }));
+        assert!(switchable(Surface {
+            tool: true,
+            listed: true,
+            ..window
+        }));
     }
 
     #[test]

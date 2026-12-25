@@ -8,7 +8,7 @@ Window {
     id: reply
     title: "Highdive reply"
     flags: Qt.FramelessWindowHint | Qt.X11BypassWindowManagerHint
-         | Qt.WindowStaysOnTopHint | Qt.WindowDoesNotAcceptFocus
+         | Qt.WindowStaysOnTopHint | Qt.WindowDoesNotAcceptFocus | (Qt.platform.os === "windows" ? Qt.Tool : 0)
     color: "transparent"
 
     property real unit: 1
@@ -42,33 +42,27 @@ Window {
     property bool sameLine: false
     readonly property color tone: contrast ? "#ffe34d" : bad ? "#ff5a5f" : "#ff7a3d"
     readonly property bool held: hand.containsMouse || hand.pressed
-    readonly property bool rtl: rtlLetter.test(text)
-    readonly property var rtlLetter: /[\u0590-\u08ff\ufb1d-\ufefc]/
 
     // Very long answers are set smaller; what does not fit a screen is cut with a mark.
     readonly property string shown: text.length > 1200 ? text.slice(0, 1200) + "…" : text
     readonly property real letter: Math.round(Math.min(size, shown.length > 600 ? 16 : shown.length > 280 ? 20 : 48) * unit)
     readonly property real most: Math.min((shown.length > 280 ? 760 : 560) * unit, work.width - 120)
-    readonly property var said: pieces(shown)
+    Bidi { id: bidi }
+    // Each line runs its own way.
+    readonly property var lines: bidi.paragraphs(shown)
+    // Every word in the order it is read; a line break is an empty one.
+    readonly property var said: lines.reduce((all, line, i) => all.concat(i > 0 ? [""] : [], line.words), [])
 
-    // The words, in the order they are read. Words of the other direction stay together, so that the text
-    // engine orders them; scripts without spaces break between letters; a line break is an empty piece.
-    function pieces(all) {
-        const out = []
-        for (const line of all.split("\n")) {
-            if (out.length > 0) out.push("")
-            let run = ""
-            for (const word of line.split(/\s+/).filter(w => w !== "")) {
-                const other = rtl ? /[A-Za-z\u00c0-\u052f]/.test(word) && !rtlLetter.test(word) || run !== "" && /^[0-9]/.test(word)
-                    : rtlLetter.test(word)
-                if (other) { run += (run ? " " : "") + word; continue }
-                if (run) { out.push(run); run = "" }
-                const parts = word.match(/[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff][\u3001\u3002\uff01\uff0c\uff1f]*|[^\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]+/g) || [word]
-                for (let i = 0; i < parts.length; i++) out.push(parts[i] + (i < parts.length - 1 ? "\u2060" : ""))
-            }
-            if (run) out.push(run)
+    // Where word `i` stands among the words, or the one before a line break; nothing before the first.
+    function placed(i) {
+        for (let p = rep.count - 1; p >= 0; p--) {
+            const line = rep.itemAt(p)
+            if (!line || line.modelData.from > i) continue
+            const word = line.words.itemAt(Math.min(i - line.modelData.from, line.words.count - 1))
+            if (word) return { x: word.x, y: line.y + word.y, width: word.width, rtl: line.modelData.rtl }
+            i = line.modelData.from - 1
         }
-        return out
+        return null
     }
 
     function say(words, wrong, waits) {
@@ -130,7 +124,7 @@ Window {
         onTriggered: {
             const word = reply.said[reply.spoken]
             if (word === undefined) { stop(); reply.rest(); return }
-            const now = rep.itemAt(reply.spoken), before = rep.itemAt(reply.spoken - 1)
+            const now = reply.placed(reply.spoken), before = reply.placed(reply.spoken - 1)
             // On a new line the pen is simply there; it does not cross the words.
             reply.sameLine = !!now && !!before && now.y === before.y
             reply.spoken++
@@ -141,8 +135,21 @@ Window {
     visible: open
     readonly property real padX: Math.round(38 * unit)
     readonly property real padY: Math.round(28 * unit)
-    readonly property int wide: Math.ceil(flow.childrenRect.width) + 2 * padX
-    readonly property int high: Math.ceil(flow.height) + 2 * padY
+    // The left and right edge of the words. Measured when a line has laid its words out: bound to the lines,
+    // reading their rectangles for the first time would loop.
+    property point extent
+    function measure() {
+        let left = body.width, right = 0
+        for (let i = 0; i < rep.count; i++) {
+            const words = rep.itemAt(i)?.childrenRect
+            if (!words || words.width <= 0) continue
+            left = Math.min(left, words.x)
+            right = Math.max(right, words.x + words.width)
+        }
+        extent = Qt.point(Math.min(left, right), right)
+    }
+    readonly property int wide: Math.ceil(extent.y - extent.x) + 2 * padX
+    readonly property int high: Math.ceil(body.height) + 2 * padY
     // Until its first frame is drawn a window is a black box: one pixel is not seen.
     property bool drawn: false
     signal ready
@@ -200,11 +207,11 @@ Window {
     }
 
     Text { id: one; visible: false; text: reply.shown; textFormat: Text.PlainText; font { pixelSize: reply.letter; weight: Font.DemiBold; letterSpacing: -0.3 } }
-    Flow {
-        id: flow
-        x: reply.padX - childrenRect.x
+    Column {
+        id: body
+        x: reply.padX - reply.extent.x
         y: reply.padY
-        LayoutMirroring.enabled: reply.rtl
+        spacing: 1
         // Even lines: never one word left alone at the end.
         readonly property int lines: Math.ceil(one.implicitWidth / reply.most)
         width: Math.ceil(lines < 2 || reply.shown.includes("\n") ? Math.min(reply.most, one.implicitWidth + 6)
@@ -214,35 +221,49 @@ Window {
 
         Repeater {
             id: rep
-            model: reply.said
-            delegate: Item {
-                id: word
-                required property string modelData
-                required property int index
-                readonly property bool on: index < reply.spoken && index >= reply.wiped
-                readonly property bool glued: modelData.endsWith("\u2060")
-                width: modelData === "" ? flow.width
-                    : Math.min(flow.width, t.implicitWidth + (glued || index === reply.said.length - 1 ? 0 : Math.max(5, reply.letter * 0.25)))
-                // A line break takes a whole row of the flow, and a second one leaves a gap.
-                height: modelData === "" ? (reply.said[index - 1] === "" ? reply.letter * 0.6 : 1)
-                    : Math.max(one.contentHeight / one.lineCount, t.y - t.rise + t.contentHeight)
-                Text {
-                    id: t
-                    property real rise: word.on ? 0 : reply.letter * 0.42
-                    x: reply.rtl ? word.width - width : 0
-                    // Fonts of different scripts stand on one line.
-                    y: rise + one.baselineOffset - baselineOffset
-                    // One long word, or a whole sentence in the other direction, wraps by itself.
-                    width: Math.min(implicitWidth, flow.width)
-                    text: word.modelData
-                    textFormat: Text.PlainText
-                    wrapMode: Text.Wrap
-                    Accessible.ignored: true
-                    color: reply.contrast ? "#ffffff" : reply.ink
-                    opacity: word.on ? 1 : 0
-                    font { pixelSize: reply.letter; weight: Font.DemiBold; letterSpacing: -0.3 }
-                    Behavior on rise { enabled: !reply.reduced; SpringAnimation { spring: 4.2; damping: 0.38 } }
-                    Behavior on opacity { enabled: !reply.reduced; NumberAnimation { duration: 170 } }
+            model: reply.lines
+            onItemAdded: Qt.callLater(reply.measure)
+            delegate: Flow {
+                id: line
+                required property var modelData
+                property alias words: inner
+                width: body.width
+                // A second line break leaves a gap.
+                height: modelData.words.length === 0 ? reply.letter * 0.6 : implicitHeight
+                LayoutMirroring.enabled: modelData.rtl
+                onChildrenRectChanged: Qt.callLater(reply.measure)
+
+                Repeater {
+                    id: inner
+                    model: line.modelData.words
+                    delegate: Item {
+                        id: word
+                        required property string modelData
+                        required property int index
+                        readonly property int place: line.modelData.from + index
+                        readonly property bool on: place < reply.spoken && place >= reply.wiped
+                        readonly property bool glued: modelData.endsWith("\u2060")
+                        width: Math.min(body.width, t.implicitWidth + (glued || place === reply.said.length - 1 ? 0 : Math.max(5, reply.letter * 0.25)))
+                        height: Math.max(one.contentHeight / one.lineCount, t.y - t.rise + t.contentHeight)
+                        Text {
+                            id: t
+                            property real rise: word.on ? 0 : reply.letter * 0.42
+                            x: line.modelData.rtl ? word.width - width : 0
+                            // Fonts of different scripts stand on one line.
+                            y: rise + one.baselineOffset - baselineOffset
+                            // One long word, or a whole sentence in the other direction, wraps by itself.
+                            width: Math.min(implicitWidth, body.width)
+                            text: word.modelData
+                            textFormat: Text.PlainText
+                            wrapMode: Text.Wrap
+                            Accessible.ignored: true
+                            color: reply.contrast ? "#ffffff" : reply.ink
+                            opacity: word.on ? 1 : 0
+                            font { pixelSize: reply.letter; weight: Font.DemiBold; letterSpacing: -0.3 }
+                            Behavior on rise { enabled: !reply.reduced; SpringAnimation { spring: 4.2; damping: 0.38 } }
+                            Behavior on opacity { enabled: !reply.reduced; NumberAnimation { duration: 170 } }
+                        }
+                    }
                 }
             }
         }
@@ -250,13 +271,14 @@ Window {
 
     // The point of light that writes.
     ShaderEffect {
-        readonly property Item last: reply.spoken > 0 ? rep.itemAt(Math.min(reply.spoken, rep.count) - 1) : null
-        readonly property real px: !last ? (reply.rtl ? flow.width : 0) : reply.rtl ? last.x - 5 : last.x + last.width
+        readonly property var last: reply.spoken > 0 ? reply.placed(Math.min(reply.spoken, reply.said.length) - 1) : null
+        readonly property bool rtl: last ? last.rtl : !!reply.lines[0]?.rtl
+        readonly property real px: !last ? (rtl ? body.width : 0) : rtl ? last.x - 5 : last.x + last.width
         readonly property real py: (last ? last.y : 0) + reply.letter * 0.68
         property color tone: reply.tone
         property real light: 0
         width: 44; height: 44
-        x: flow.x + px - 22; y: flow.y + py - 22
+        x: body.x + px - 22; y: body.y + py - 22
         Behavior on x { enabled: reply.sameLine; SpringAnimation { spring: 6; damping: 0.5 } }
         opacity: reply.writing && reply.spoken > 0 ? 1 : 0
         scale: opacity

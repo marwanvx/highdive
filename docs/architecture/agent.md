@@ -49,7 +49,7 @@ Looking never fails because of focus: the view shows whatever has it, and that w
 
 ### Opening things
 
-Apps come from desktop entries. Files, folders and addresses open without a shell. Highdive picks one launcher before sending and never tries a second, so nothing opens twice: `gtk-launch` for a D-Bus-activatable app with a safe id that is first in the XDG directories, otherwise `gio launch`, and `xdg-open` for files, folders and addresses.
+On Windows apps come from the Start menu and packaged apps, and the shell opens things ([windows/open.rs](../../crates/agent/src/windows/open.rs)). On Linux apps come from desktop entries. Files, folders and addresses open without a shell. Highdive picks one launcher before sending and never tries a second, so nothing opens twice: `gtk-launch` for a D-Bus-activatable app with a safe id that is first in the XDG directories, otherwise `gio launch`, and `xdg-open` for files, folders and addresses.
 
 A launch receipt only means the system accepted it. If the window takes no focus within 3 s (10 s while the app has no window yet), the result names what has focus, offers candidate windows, and nothing queued after it runs. The same open request is not sent again for 5 s.
 

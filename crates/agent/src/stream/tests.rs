@@ -335,6 +335,7 @@ fn after_a_window_switch_only_keyboard_steps_of_the_same_reply_follow() {
             id: 2,
             app: "Editor".into(),
             title: "Test".into(),
+            package: String::new(),
         }];
         let mut engine = Scripted::new(vec![
             start(0, "do"),
@@ -479,6 +480,7 @@ fn with_editor() -> (Tools<Fake>, Shared) {
         id: 2,
         app: "Editor".into(),
         title: "Test".into(),
+        package: String::new(),
     }];
     (t, s)
 }

@@ -49,6 +49,25 @@ mod ffi {
         #[qinvokable]
         fn settle(self: &Status, title: &QString, x: i32, y: i32, width: i32, height: i32);
 
+        /// Windows: ask for the work area of the monitor at this screen origin, answered by `workArea`.
+        #[qinvokable]
+        fn locate(self: Pin<&mut Status>, x: i32, y: i32, scale: f64);
+
+        /// Windows: the height of a title bar in the units of a screen with this scale.
+        #[qinvokable]
+        #[cxx_name = "titleBar"]
+        fn title_bar(self: &Status, scale: f64) -> i32;
+
+        /// Windows: the text box with this title takes the keyboard.
+        #[qinvokable]
+        #[cxx_name = "takeKeyboard"]
+        fn take_keyboard(self: &Status, title: &QString);
+
+        /// Windows: the keyboard returns to the window that had it.
+        #[qinvokable]
+        #[cxx_name = "giveBack"]
+        fn give_back(self: &Status);
+
         #[qsignal]
         fn listening(self: Pin<&mut Status>, active: bool);
         #[qsignal]
@@ -130,9 +149,9 @@ pub struct StatusRust {
 
 /// A `highdive` that lives as long as the pipe to it: it ends with the bar, even if Qt crashes.
 fn helper(args: &[&str]) -> Option<std::process::Child> {
-    use std::process::{Command, Stdio};
-    let exe = std::env::current_exe().ok()?;
-    Command::new(exe.with_file_name("highdive"))
+    use std::process::Stdio;
+    crate::highdive()
+        .ok()?
         .args(args)
         .stdin(Stdio::piped())
         .spawn()
@@ -150,6 +169,7 @@ fn end(child: Option<std::process::Child>) {
 
 /// The work area the desktop publishes on the root window (`_NET_WORKAREA` of the current desktop): the
 /// screen without the panel and the dock. A bar placed inside it never covers either.
+#[cfg(target_os = "linux")]
 fn work_area() -> Option<(i32, i32, i32, i32)> {
     use x11rb::{
         connection::Connection,
@@ -175,6 +195,7 @@ fn work_area() -> Option<(i32, i32, i32, i32)> {
 }
 
 /// Our mapped or unmapped window with this title: another program may use the same one.
+#[cfg(target_os = "linux")]
 fn own_window(
     conn: &x11rb::rust_connection::RustConnection,
     root: u32,
@@ -217,6 +238,7 @@ fn own_window(
 }
 
 /// See `Status::settle`.
+#[cfg(target_os = "linux")]
 fn settle(title: &str, area: x11rb::protocol::xproto::Rectangle) -> Option<()> {
     use x11rb::connection::Connection as _;
     use x11rb::protocol::{
@@ -255,7 +277,37 @@ fn settle(title: &str, area: x11rb::protocol::xproto::Rectangle) -> Option<()> {
     Some(())
 }
 
+/// Read again when a reply or a new turn starts, so a changed accessibility setting shows without a restart.
+/// On a thread of its own: gsettings is a process, and the event stream must not wait for it.
+#[cfg(target_os = "linux")]
+fn show_appearance(gui: &cxx_qt::CxxQtThread<ffi::Status>) {
+    let gui = gui.clone();
+    std::thread::spawn(move || {
+        let (x, y, w, h) = work_area().unwrap_or_default();
+        let _ = gui.queue(move |status| status.work_area(x, y, w, h));
+        let look = highdive_core::appearance::read();
+        let _ = gui.queue(move |status| {
+            status.appearance(look.text_scale, look.high_contrast, look.animations)
+        });
+    });
+}
+
+/// The work area is asked for by `locate`.
+#[cfg(windows)]
+fn show_appearance(gui: &cxx_qt::CxxQtThread<ffi::Status>) {
+    let _ = gui.queue(|status| {
+        let look = crate::windows::appearance();
+        status.appearance(look.text_scale, look.high_contrast, look.animations)
+    });
+}
+
 impl ffi::Status {
+    #[cfg(windows)]
+    fn settle(&self, title: &ffi::QString, x: i32, y: i32, width: i32, height: i32) {
+        crate::windows::settle(&title.to_string(), x, y, width, height);
+    }
+
+    #[cfg(target_os = "linux")]
     fn settle(&self, title: &ffi::QString, x: i32, y: i32, width: i32, height: i32) {
         let area = x11rb::protocol::xproto::Rectangle {
             x: x as i16,
@@ -264,6 +316,33 @@ impl ffi::Status {
             height: height as u16,
         };
         settle(&title.to_string(), area);
+    }
+
+    #[cfg_attr(not(windows), allow(unused_variables, unused_mut))]
+    fn locate(mut self: std::pin::Pin<&mut Self>, x: i32, y: i32, scale: f64) {
+        #[cfg(windows)]
+        if let Some((x, y, w, h)) = crate::windows::work_area(x, y, scale) {
+            self.as_mut().work_area(x, y, w, h);
+        }
+    }
+
+    #[cfg_attr(not(windows), allow(unused_variables))]
+    fn title_bar(&self, scale: f64) -> i32 {
+        #[cfg(windows)]
+        return crate::windows::title_bar(scale);
+        #[cfg(not(windows))]
+        0
+    }
+
+    #[cfg_attr(not(windows), allow(unused_variables))]
+    fn take_keyboard(&self, title: &ffi::QString) {
+        #[cfg(windows)]
+        crate::windows::take_keyboard(&title.to_string());
+    }
+
+    fn give_back(&self) {
+        #[cfg(windows)]
+        crate::windows::give_back();
     }
 
     fn voice_running(&self) -> bool {
@@ -350,6 +429,17 @@ impl ffi::Status {
 
     fn subscribe(self: std::pin::Pin<&mut Self>, bar: bool) {
         let gui = self.qt_thread();
+        // Windows says when a setting changes.
+        #[cfg(windows)]
+        if bar {
+            show_appearance(&gui);
+            let gui = gui.clone();
+            crate::windows::on_settings_change(move || show_appearance(&gui));
+        }
+        #[cfg(feature = "test-driver")]
+        if std::env::var_os("HIGHDIVE_UI_DRIVER").is_some() {
+            return;
+        }
         std::thread::spawn(move || {
             // The style is read again at request boundaries, so a change by the agent shows on its next reply.
             let show_style = |gui: &cxx_qt::CxxQtThread<ffi::Status>| {
@@ -364,20 +454,6 @@ impl ffi::Status {
                         )
                     });
                 }
-            };
-            // Read again when a reply or a new turn starts, so a changed accessibility setting shows
-            // without a restart.
-            // On a thread of its own: gsettings is a process, and the event stream must not wait for it.
-            let show_appearance = |gui: &cxx_qt::CxxQtThread<ffi::Status>| {
-                let gui = gui.clone();
-                std::thread::spawn(move || {
-                    let (x, y, w, h) = work_area().unwrap_or_default();
-                    let _ = gui.queue(move |status| status.work_area(x, y, w, h));
-                    let look = highdive_core::appearance::read();
-                    let _ = gui.queue(move |status| {
-                        status.appearance(look.text_scale, look.high_contrast, look.animations)
-                    });
-                });
             };
             if bar {
                 show_style(&gui);

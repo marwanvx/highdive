@@ -1,8 +1,9 @@
 //! Native X11 keeps root coordinates, but only visible focused-window pixels leave the desktop.
 use crate::serve::Link;
 use crate::{
-    desktop::{Desktop, View, covered, drawing, focus_id, focused_elements, operation, set_value},
+    desktop::{Desktop, View, covered, drawing, focus_id},
     image::Image,
+    linux::elements::{field_toplevel, focused_elements, operation, set_value},
 };
 use highdive_core::{
     action::{Authorized, Context},
@@ -256,9 +257,9 @@ impl Desktop for X11Desktop {
 
     async fn field_text(
         &mut self,
-        query: highdive_desktop::elements::atspi::FieldQuery<'_>,
-    ) -> io::Result<Option<highdive_desktop::elements::atspi::FieldSample>> {
-        use highdive_desktop::elements::atspi::FieldQuery;
+        query: highdive_desktop::elements::FieldQuery<'_>,
+    ) -> io::Result<Option<highdive_desktop::elements::FieldSample>> {
+        use highdive_desktop::elements::FieldQuery;
         if matches!(query, FieldQuery::After(None)) {
             return self.values.focused(None, query).await;
         }
@@ -268,11 +269,7 @@ impl Desktop for X11Desktop {
         {
             return Ok(None);
         }
-        let top = self
-            .x11
-            .toplevels()
-            .ok()
-            .and_then(crate::desktop::field_toplevel);
+        let top = self.x11.toplevels().ok().and_then(field_toplevel);
         let sample = self.values.focused(id.zip(top), query).await?;
         if sample.as_ref().is_some_and(|value| value.target.is_some())
             && self.focused_window().await != id

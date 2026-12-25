@@ -4,8 +4,8 @@
 //! round trip; toolkits without it (GTK4, Qt) get a breadth-first walk. Both stop at [`BUDGET`] and
 //! keep what arrived. Positions are always asked in window coordinates: GTK4 and Wayland clients cannot
 //! know screen positions, so the window-system origin is added once, after checking window sizes agree.
-use super::{Element, Handle, Toplevel};
 use crate::capture::filter::Rect;
+use crate::elements::{Element, Handle, NAME_CHARS, Toplevel};
 use futures_util::{StreamExt, future::join_all, stream::FuturesUnordered};
 use std::{collections::HashMap, io, time::Duration};
 use tokio::time::{Instant, timeout_at};
@@ -13,12 +13,11 @@ use zbus::{Connection, OwnedObjectPath, OwnedVariant, connection::Builder};
 
 /// A cap, not a wait: a map cut short costs the model a blind reply, which takes seconds.
 pub const BUDGET: Duration = Duration::from_millis(250);
-pub const MAX_ELEMENTS: usize = 150;
+pub use crate::elements::MAX_ELEMENTS;
 const MAX_NODES: usize = 2000;
 /// Chrome scans its whole tree when fewer objects match than asked for (~100 ms on a 5000-control page),
 /// and stops early at the count: a count below what a screen shows keeps big pages inside the time box.
 const MATCH_COUNT: i32 = 60;
-const NAME_CHARS: usize = 100;
 const WINDOW_COORDS: u32 = 1;
 const SIZE_SLACK: u32 = 3;
 
@@ -70,7 +69,7 @@ macro_rules! call {
 mod act;
 mod heard;
 mod value;
-pub use value::{Coords, FieldQuery, FieldSample, FieldTarget, Values};
+pub use value::{Coords, Values};
 
 pub async fn connect() -> zbus::Result<Connection> {
     let address: String = Connection::session()

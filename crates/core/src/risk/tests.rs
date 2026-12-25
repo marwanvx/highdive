@@ -19,6 +19,7 @@ fn in_window(mut c: Context, app: &str, title: &str, dialog: &str) -> Context {
         app: app.into(),
         title: title.into(),
         dialog: dialog.into(),
+        ..Default::default()
     });
     c
 }
@@ -483,6 +484,226 @@ fn launcher_chords_are_forbidden_in_any_window() {
     }
 }
 
+/// A focused control in a Windows window of this program, class and package.
+fn on_windows(app: &str, class: &str, package: &str) -> Context {
+    let mut ctx = in_window(el("document", ""), app, "", "");
+    let window = ctx.window.as_mut().unwrap();
+    window.class = class.into();
+    window.package = package.into();
+    ctx
+}
+
+#[test]
+fn a_field_that_runs_what_is_typed_asks_first() {
+    let mut ctx = el("textbox", "Adressleiste");
+    ctx.element.as_mut().unwrap().structure.runs_typed = true;
+    for event in [text("\\\\host\\tool.exe"), chord(ENTER)] {
+        assert_eq!(risk_on(&event, &ctx, true), Irreversible);
+    }
+    for moving in [1, 15, 108] {
+        assert_eq!(risk_on(&chord(&[moving]), &ctx, true), Reversible);
+    }
+}
+
+#[test]
+fn a_window_that_can_run_what_is_typed_asks_when_no_control_is_known() {
+    for (app, class) in [
+        ("explorer.exe", "CabinetWClass"),
+        ("Explorer.EXE", "#32770"),
+        ("Taskmgr.exe", "#32770"),
+    ] {
+        let mut ctx = on_windows(app, class, "");
+        // A known control says itself whether it runs anything.
+        assert_eq!(risk_on(&text("cmd"), &ctx, true), Reversible, "{app}");
+        ctx.element = None;
+        for event in [text("cmd"), chord(ENTER)] {
+            assert_eq!(risk_on(&event, &ctx, true), Irreversible, "{app}");
+        }
+        assert_eq!(risk_on(&text("cmd"), &ctx, false), Reversible, "{app}");
+    }
+    let mut other = on_windows("notepad.exe", "#32770", "");
+    other.element = None;
+    assert_eq!(risk_on(&text("cmd"), &other, true), Reversible);
+}
+
+#[test]
+fn typing_in_the_windows_start_menu_and_search_asks_first() {
+    for app in [
+        "StartMenuExperienceHost.exe",
+        "SearchHost.exe",
+        "searchapp.exe",
+        "SearchUI.exe",
+    ] {
+        let ctx = on_windows(app, "Windows.UI.Core.CoreWindow", "");
+        for event in [text("cmd"), text("cmd\n"), chord(ENTER)] {
+            assert_eq!(risk_on(&event, &ctx, true), Irreversible, "{app}");
+        }
+        for moving in [108, 1, 15] {
+            assert_eq!(risk_on(&chord(&[moving]), &ctx, true), Reversible, "{app}");
+        }
+        // Not a terminal: scrolling there is ordinary. And nothing changes on Linux.
+        assert!(!terminal_on(&ctx, true), "{app}");
+        assert_eq!(risk_on(&text("cmd"), &ctx, false), Reversible, "{app}");
+    }
+    let ctx = on_windows("notepad.exe", "Notepad", "");
+    assert_eq!(risk_on(&text("cmd"), &ctx, true), Reversible);
+}
+
+#[test]
+fn windows_terminals_are_known_by_class_package_and_program_name() {
+    for (app, class, package) in [
+        // A renamed console program: only the class says what it is.
+        ("notepad.exe", "ConsoleWindowClass", ""),
+        ("x.exe", "consolewindowclass", ""),
+        ("x.exe", "CASCADIA_HOSTING_WINDOW_CLASS", ""),
+        ("", "", "microsoft.windowsterminal_8wekyb3d8bbwe"),
+        ("", "", "Microsoft.PowerShell_8wekyb3d8bbwe"),
+        ("cmd.exe", "", ""),
+        ("CMD", "", ""),
+        ("PowerShell.EXE", "", ""),
+        ("pwsh.exe. .", "", ""),
+        ("cmd.exe::$DATA", "", ""),
+        (r"C:\Windows\System32\cmd.exe", "", ""),
+        ("WindowsTerminal.exe", "", ""),
+        ("wsl.exe", "", ""),
+        ("mintty.exe", "", ""),
+        ("ConEmu64.exe", "", ""),
+        ("cmder.exe", "", ""),
+        ("Tabby.exe", "", ""),
+        ("Hyper.exe", "", ""),
+        ("alacritty.exe", "", ""),
+        ("wezterm-gui.exe", "", ""),
+        ("kitty.exe", "", ""),
+        ("MobaXterm.exe", "", ""),
+        // Renamed, but of a known window class.
+        ("x.exe", "VirtualConsoleClass", ""),
+        ("x.exe", "mintty", ""),
+        ("x.exe", "PuTTY", ""),
+    ] {
+        let ctx = on_windows(app, class, package);
+        assert!(terminal_on(&ctx, true), "{app} {class} {package}");
+        for event in [text("dir"), chord(ENTER)] {
+            assert_eq!(risk_on(&event, &ctx, true), Irreversible, "{app} {class}");
+        }
+        // Nothing changes on Linux.
+        assert!(!terminal_on(&ctx, false), "{app} {class} {package}");
+    }
+    for (app, class, package) in [
+        ("notepad.exe", "Notepad", ""),
+        ("cmder-notes.exe", "", ""),
+        ("mycmd.exe", "", ""),
+        ("powershell-guide.pdf", "", ""),
+        ("Code.exe", "Chrome_WidgetWin_1", ""),
+        (
+            "",
+            "ApplicationFrameWindow",
+            "Microsoft.WindowsNotepad_8wekyb3d8bbwe",
+        ),
+    ] {
+        let ctx = on_windows(app, class, package);
+        assert!(!terminal_on(&ctx, true), "{app} {class} {package}");
+        assert_eq!(risk_on(&text("dir"), &ctx, true), Reversible, "{app}");
+    }
+}
+
+#[test]
+fn windows_run_shortcuts_are_refused_like_alt_f2() {
+    let page = in_window(el("entry", "Search"), "firefox.exe", "Docs", "");
+    let console = on_windows("cmd.exe", "ConsoleWindowClass", "");
+    // A Dvorak window: R and X are typed by the codes 24 and 48.
+    let mut dvorak = page.clone();
+    dvorak.window.as_mut().unwrap().run_keys = vec![24, 48];
+    for ctx in [&Context::default(), &page, &console] {
+        // Either Win key, with other modifiers too.
+        for keys in [
+            &[125, 19][..],
+            &[126, 45],
+            &[29, 125, 19],
+            &[42, 125, 45],
+            &[56, 60],
+        ] {
+            assert_eq!(risk_on(&chord(keys), ctx, true), Forbidden, "{keys:?}");
+            let held = InputEvent::Hold(keys.to_vec());
+            assert_eq!(risk_on(&held, ctx, true), Forbidden, "{keys:?}");
+        }
+    }
+    for keys in [&[125, 24][..], &[125, 48], &[125, 19]] {
+        assert_eq!(risk_on(&chord(keys), &dvorak, true), Forbidden, "{keys:?}");
+    }
+    // Other Win chords, R and X alone and with Ctrl are ordinary keys.
+    for keys in [
+        &[125, 18][..],
+        &[125][..],
+        &[19],
+        &[45],
+        &[29, 45],
+        &[125, 24],
+    ] {
+        assert_ne!(risk_on(&chord(keys), &page, true), Forbidden, "{keys:?}");
+    }
+    for keys in [&[125, 19][..], &[125, 45]] {
+        assert_eq!(risk_on(&chord(keys), &page, false), Reversible, "{keys:?}");
+    }
+}
+
+#[test]
+fn every_windows_program_name_counts_and_the_system_only_adds() {
+    let runs = |file: &str| win::runs_code(file, "", None);
+    for extension in win::PROGRAM_EXTENSIONS {
+        for file in [
+            format!("setup.{extension}"),
+            format!(r"C:\Users\a\SETUP.{}", extension.to_uppercase()),
+            format!("setup.{extension} . ."),
+            format!("setup.{extension}::$DATA"),
+            format!("notes.txt:setup.{extension}"),
+        ] {
+            assert!(runs(&file), "{file}");
+        }
+    }
+    for file in [
+        "notes.txt",
+        "report.pdf",
+        "photo.jpg",
+        "exe",
+        "my.exe.txt",
+        "bat notes",
+        "setup.exec",
+        "notes.txt::$DATA",
+        r"C:\tools.bat\notes.txt",
+    ] {
+        assert!(!runs(file), "{file}");
+    }
+    // Named one by one: each starts code, mounts a volume or signs in to a server when opened.
+    for extension in
+        "library-ms search-ms searchconnector-ms scf theme themepack deskthemepack chm \
+                      xll wsb jnlp ws pyz pyzw vsix iso img vhd vhdx url lnk website rdp mdb"
+            .split_whitespace()
+    {
+        assert!(runs(&format!("a.{extension}")), "{extension}");
+    }
+    let pathext = ".COM;.EXE; .Rb ;";
+    assert!(win::runs_code("task.rB", pathext, None));
+    assert!(win::runs_code("setup.msi", pathext, None));
+    assert!(!win::runs_code("notes.txt", pathext, None));
+    assert!(!win::runs_code("notes.", pathext, None));
+    for command in [
+        r#""%1" %*"#,
+        "%1",
+        r#""%L" /S"#,
+        r#""C:\Ruby\bin\ruby.exe" "%1" %*"#,
+    ] {
+        assert!(win::runs_code("task.xyz", "", Some(command)), "{command}");
+    }
+    for command in [
+        r"%SystemRoot%\system32\NOTEPAD.EXE %1",
+        r#""C:\a\word.exe" /n "%1""#,
+    ] {
+        assert!(!win::runs_code("task.txt", "", Some(command)), "{command}");
+        // A handler never takes a program off the list.
+        assert!(win::runs_code("task.ps1", "", Some(command)), "{command}");
+    }
+}
+
 #[test]
 fn english_risk_words_match_whole_tokens_case_insensitively() {
     assert!(has_word("Pay-now", COMMIT));
@@ -847,6 +1068,7 @@ fn discard_dialogs_are_recognised_in_other_languages() {
                 app: "editor".into(),
                 title: String::new(),
                 dialog: dialog.into(),
+                ..Default::default()
             });
             c
         };

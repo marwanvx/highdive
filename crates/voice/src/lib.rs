@@ -1,16 +1,20 @@
+// The daemon runs this code, and must survive an error output that nothing reads any more.
+#![cfg_attr(not(test), deny(clippy::print_stderr))]
 mod confidence;
-#[cfg(target_os = "linux")]
 mod flux;
 mod keyterms;
 pub mod library;
 mod mic;
 pub mod models;
 mod moonshine;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 pub mod speech;
 pub mod whisper;
+#[cfg(windows)]
+mod windows;
 use earshot::{Detector, FRAME_SIZE};
 use moonshine::Moonshine;
+use std::io::Write as _;
 #[cfg(test)]
 mod injection;
 #[cfg(test)]
@@ -106,8 +110,18 @@ pub enum SpeechError {
     MissingKey,
     Network,
     Timeout,
+    /// There is no microphone to open. This and the two below are told apart on Windows.
+    NoMicrophone,
+    /// Windows' privacy settings refuse desktop apps the microphone.
+    MicrophoneBlocked,
+    /// The microphone could not be opened, or stopped sending sound.
+    Microphone,
     /// The recognizer worked and there were no words in the sound.
     NoWords,
+    /// A library a local engine needs is not on this computer. Windows only.
+    Runtime,
+    /// An engine cannot be given the path of its files. Windows only.
+    ModelPath,
     Decoder,
 }
 
@@ -122,7 +136,22 @@ impl std::fmt::Display for SpeechError {
             }
             Self::Network => "Deepgram connection failed. Check your network.",
             Self::Timeout => "Deepgram timed out. Try again.",
+            Self::NoMicrophone => {
+                "No microphone found. Connect one, or choose it in Windows Settings → System → Sound."
+            }
+            Self::MicrophoneBlocked => {
+                "Windows is blocking the microphone. Turn it on in Settings → Privacy & security → Microphone, including access for desktop apps."
+            }
+            Self::Microphone => {
+                "The microphone stopped working. Check it in Windows Settings → System → Sound."
+            }
             Self::NoWords => "I didn't hear any words.",
+            Self::Runtime => {
+                "A speech library file is missing. Install the Microsoft Visual C++ Redistributable, or download the speech engine again in Settings → Voice."
+            }
+            Self::ModelPath => {
+                "The speech engine cannot open a file with these characters in its name or folder. Rename it, or choose another engine in Settings → Voice."
+            }
             Self::Decoder => "Speech recognition failed. Check Settings → Voice.",
         })
     }
@@ -520,7 +549,10 @@ impl Recognizer {
         }
         let (size, changed) = models::pick_size(language, &selected)?;
         if changed {
-            eprintln!("highdive: Moonshine has no {selected} model for '{language}'; using {size}");
+            let _ = writeln!(
+                std::io::stderr(),
+                "highdive: Moonshine has no {selected} model for '{language}'; using {size}"
+            );
         }
         Self::with_model(size, language)
     }

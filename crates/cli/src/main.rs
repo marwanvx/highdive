@@ -1,30 +1,38 @@
 #[cfg(target_os = "linux")]
 mod apps;
-#[cfg(target_os = "linux")]
 mod ask;
-#[cfg(target_os = "linux")]
 mod commands;
-#[cfg(target_os = "linux")]
 mod router;
 mod setup;
-#[cfg(target_os = "linux")]
+#[cfg(windows)]
+mod windows;
 use highdive_core::{
     action::{Target, instant_scroll},
     commands::Scroll,
 };
-use std::{env, process::ExitCode};
+use highdive_voice::speech::reply;
+use std::{env, io, process::ExitCode};
+
+/// An error in words: a Windows pipe that is not there says only that a file was not found.
+fn why(error: io::Error) -> String {
+    let absent = matches!(
+        error.kind(),
+        io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
+    );
+    if cfg!(windows) && absent {
+        "the daemon is not running: start it with `highdive daemon`".into()
+    } else {
+        error.to_string()
+    }
+}
 
 /// The engine and the push-to-talk shortcut from the config (`None`: hands-free).
 fn recognizer(live: bool) -> highdive_voice::Result<(highdive_voice::Recognizer, Option<String>)> {
-    #[cfg(target_os = "linux")]
     let settings = highdive_core::voice_settings()?;
-    #[cfg(target_os = "linux")]
     if live && settings.model.is_empty() {
         return Err("choose a speech model in Settings → Voice".into());
     }
-    #[cfg(target_os = "linux")]
     let language = settings.language().code;
-    #[cfg(target_os = "linux")]
     if settings.model == "deepgram-flux" {
         if language != "en" {
             return Err(format!(
@@ -54,46 +62,72 @@ fn recognizer(live: bool) -> highdive_voice::Result<(highdive_voice::Recognizer,
             settings.talk_hotkey,
         ));
     }
-    #[cfg(target_os = "linux")]
     if settings.model == "whisper" {
         return Ok((
             highdive_voice::Recognizer::whisper(&settings.whisper_model, &language)?,
             settings.talk_hotkey,
         ));
     }
-    #[cfg(target_os = "linux")]
-    let (model, hotkey) = (settings.model, settings.talk_hotkey);
-    #[cfg(not(target_os = "linux"))]
-    let (model, hotkey, language) = {
-        let _ = live;
-        (String::new(), None, "en")
-    };
     Ok((
-        highdive_voice::Recognizer::configured(&model, &language)?,
-        hotkey,
+        highdive_voice::Recognizer::configured(&settings.model, &language)?,
+        settings.talk_hotkey,
     ))
 }
 
-/// Bind the push-to-talk key. The desktop may refuse it, so fail before listening.
+/// Bind the push-to-talk key: a stream of presses (true) and releases (false), None when the
+/// session is lost. The desktop may refuse it, so fail before listening, and never fall back to an
+/// open microphone the user did not choose.
 fn talk_keys(
     hotkey: Option<String>,
 ) -> highdive_voice::Result<Option<std::sync::mpsc::Receiver<Option<bool>>>> {
+    let Some(shortcut) = hotkey else {
+        return Ok(None);
+    };
     #[cfg(target_os = "linux")]
-    if let Some(shortcut) = hotkey {
-        return highdive_desktop::hotkey::push_to_talk(
-            highdive_desktop::hotkey::PortalHotkey::new(),
-            shortcut,
-        )
-        // The start key pressed while the agent acts is a stop and never starts listening.
-        .map(|keys| Some(highdive_core::start_key::start_key(keys)))
+    let keys = highdive_desktop::hotkey::push_to_talk(
+        highdive_desktop::hotkey::PortalHotkey::new(),
+        shortcut,
+    )
+    .map_err(|err| {
+        format!("push-to-talk key unavailable ({err}); check the shortcut in Settings → Voice")
+    })?;
+    // The start key pressed while the agent acts is a stop and never starts listening.
+    #[cfg(target_os = "linux")]
+    return Ok(Some(highdive_core::start_key::start_key(keys)));
+    #[cfg(windows)]
+    {
+        let (edges, keys) = std::sync::mpsc::channel();
+        windows::hold_key(&shortcut, move |edge| {
+            let _ = edges.send(edge);
+        })
         .map_err(|err| {
-            format!("push-to-talk key unavailable ({err}); check the shortcut in Settings → Voice")
-                .into()
-        });
+            format!("push-to-talk key unavailable ({err}); change the shortcut in Settings → Voice")
+        })?;
+        Ok(Some(highdive_core::start_key::start_key(keys)))
     }
-    #[cfg(not(target_os = "linux"))]
-    let _ = hotkey;
-    Ok(None)
+}
+
+fn open_text_box() {
+    match highdive_core::open(highdive_core::Page::Text) {
+        Ok(true) => {}
+        Ok(false) => highdive_core::note!("highdive: the bar is not running (start highdive-ui)"),
+        Err(err) => highdive_core::note!("highdive: could not open the text box: {err}"),
+    }
+}
+
+/// On Windows the refusal goes to the bar: this helper has no console anyone sees.
+#[cfg(windows)]
+fn type_key(shortcut: String) {
+    if let Err(err) = windows::hold_key(&shortcut, |edge| {
+        if edge == Some(true) {
+            open_text_box();
+        }
+    }) {
+        let message =
+            format!("type shortcut unavailable ({err}); `highdive type` still opens the text box");
+        highdive_core::note!("highdive: {message}");
+        highdive_core::Feedback::default().send(highdive_core::VoiceEvent::SpeechError { message });
+    }
 }
 
 /// Bind the key that opens the text box from idle. Failure is a notice, not an error: listening still
@@ -104,33 +138,26 @@ fn type_key(shortcut: String) {
         highdive_desktop::hotkey::PortalHotkey::type_box(),
         shortcut,
     ) {
-        Ok(keys) => commands::open_text_on_press(keys, || {
-            match highdive_core::open(highdive_core::Page::Text) {
-                Ok(true) => {}
-                Ok(false) => eprintln!("highdive: the bar is not running (start highdive-ui)"),
-                Err(err) => eprintln!("highdive: could not open the text box: {err}"),
-            }
-        }),
+        Ok(keys) => commands::open_text_on_press(keys, open_text_box),
         Err(err) => {
             let notice = format!(
                 "type shortcut unavailable ({err}); `highdive type` still opens the text box"
             );
-            eprintln!("highdive: {notice}");
+            highdive_core::note!("highdive: {notice}");
         }
     }
 }
 
 /// A private pipe ties a helper's lifetime to the bar even if Qt crashes.
-#[cfg(target_os = "linux")]
 fn end_with_the_bar() -> ! {
     let _ = std::io::Read::read(&mut std::io::stdin(), &mut [0u8; 1]);
     std::process::exit(0);
 }
 
-#[cfg(target_os = "linux")]
 fn launch() -> std::io::Result<()> {
     use highdive_core as core;
-    use std::{io::ErrorKind, os::unix::process::CommandExt, process::Command};
+    use std::{io::ErrorKind, process::Command};
+    #[cfg(target_os = "linux")]
     if env::var_os("DISPLAY").is_none() {
         return Err(std::io::Error::other(
             "Highdive needs an X11 or XWayland display. Use highdive daemon for background operation.",
@@ -141,7 +168,8 @@ fn launch() -> std::io::Result<()> {
         || core::provider_consent()?
             .is_some_and(|chosen| !chosen.base_url.as_deref().is_some_and(core::is_loopback))
             && core::daily_spend_cap_cents().is_ok_and(|cap| cap == 0);
-    let mut bar = Command::new(env::current_exe()?.with_file_name("highdive-ui"));
+    let name = format!("highdive-ui{}", env::consts::EXE_SUFFIX);
+    let mut bar = Command::new(env::current_exe()?.with_file_name(name));
     if setup {
         bar.arg("--setup");
     }
@@ -152,13 +180,13 @@ fn launch() -> std::io::Result<()> {
     };
     match core::open(page) {
         Ok(true) => Ok(()),
-        Ok(false) => Err(bar.exec()),
+        // The daemon is there without its bar: become the bar, or where that cannot be, start it.
+        #[cfg(target_os = "linux")]
+        Ok(false) => Err(std::os::unix::process::CommandExt::exec(&mut bar)),
+        #[cfg(windows)]
+        Ok(false) => bar.spawn().map(drop),
         Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::ConnectionRefused) => {
-            core::run_with_bar(
-                highdive_agent::live::live(),
-                highdive_voice::speech::reply,
-                bar,
-            )
+            core::run_with_bar(highdive_agent::live::live(), reply, bar)
         }
         Err(e) => Err(e),
     }
@@ -166,12 +194,50 @@ fn launch() -> std::io::Result<()> {
 
 fn main() -> ExitCode {
     let args: Vec<_> = env::args_os().skip(1).collect();
-    #[cfg(target_os = "linux")]
+    #[cfg(windows)]
+    {
+        // Started by the daemon: releases what it held should it be killed.
+        if args.as_slice() == ["release-guard"] {
+            highdive_desktop::release_guard();
+            return ExitCode::SUCCESS;
+        }
+        if args.is_empty() && windows::alone_in_its_console() {
+            // Should that fail, running in the console is better than not running.
+            if env::current_exe()
+                .and_then(|me| windows::start_in_background(&me))
+                .is_ok()
+            {
+                return ExitCode::SUCCESS;
+            }
+        }
+        if args.as_slice() == [windows::BACKGROUND] {
+            match windows::watch() {
+                Ok(true) => return ExitCode::SUCCESS,
+                Ok(false) => return ExitCode::FAILURE,
+                // Running unwatched is better than not running.
+                Err(_) => {}
+            }
+        }
+        if args.as_slice() == [windows::BACKGROUND] || args.as_slice() == [windows::RUN] {
+            return match launch() {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(err) => {
+                    // The bar stopping is the one error that comes after Highdive has started.
+                    windows::alert(&if err.kind() == io::ErrorKind::ConnectionAborted {
+                        err.to_string()
+                    } else {
+                        format!("Highdive could not start: {err}")
+                    });
+                    ExitCode::from(windows::TOLD)
+                }
+            };
+        }
+    }
     if args.is_empty() {
         return match launch() {
             Ok(()) => ExitCode::SUCCESS,
             Err(err) => {
-                eprintln!("highdive: {err}");
+                highdive_core::note!("highdive: {err}");
                 ExitCode::FAILURE
             }
         };
@@ -180,20 +246,15 @@ fn main() -> ExitCode {
         println!("highdive {}", env!("CARGO_PKG_VERSION"));
         return ExitCode::SUCCESS;
     }
-    #[cfg(target_os = "linux")]
     if args.as_slice() == ["daemon"] {
-        if let Err(err) = highdive_core::run_with_speech(
-            highdive_agent::live::live(),
-            highdive_voice::speech::reply,
-        ) {
-            eprintln!("highdive: {err}");
+        if let Err(err) = highdive_core::run_with_speech(highdive_agent::live::live(), reply) {
+            highdive_core::note!("highdive: {err}");
             return ExitCode::FAILURE;
         }
         return ExitCode::SUCCESS;
     }
     // For a desktop shortcut: the stop hotkey, or the start shortcut pressed again while the agent
     // acts (`highdive stop || <start listening>`). Exit 0: a task was stopped; 1: none was running.
-    #[cfg(target_os = "linux")]
     if args.as_slice() == ["stop"] {
         return match highdive_core::stop() {
             Ok(true) => {
@@ -205,17 +266,15 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
             Err(err) => {
-                eprintln!("highdive: stop: {err}");
+                eprintln!("highdive: stop: {}", why(err));
                 ExitCode::from(2)
             }
         };
     }
     // Opens the settings page on the running bar, for a launcher or a shell.
-    #[cfg(target_os = "linux")]
     if args.as_slice() == ["settings"] {
         return open(highdive_core::Page::Settings);
     }
-    #[cfg(target_os = "linux")]
     if args.as_slice() == ["type"] {
         return open(highdive_core::Page::Text);
     }
@@ -235,7 +294,14 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         };
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(windows)]
+    if args.as_slice() == ["doctor"] {
+        return if highdive_core::doctor() & highdive_agent::doctor() {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        };
+    }
     for (direction, scroll) in [("down", Scroll::Down), ("up", Scroll::Up)] {
         if args.as_slice() == ["debug", "scroll", direction] {
             if let Err(err) = debug_scroll(scroll) {
@@ -252,7 +318,6 @@ fn main() -> ExitCode {
     {
         return apps::run_apps(rest);
     }
-    #[cfg(target_os = "linux")]
     if let [cmd, words @ ..] = args.as_slice()
         && cmd == "ask"
         && !words.is_empty()
@@ -268,7 +333,6 @@ fn main() -> ExitCode {
         };
     }
     // The bar's own helper: holds the text-box shortcut until the bar's pipe closes.
-    #[cfg(target_os = "linux")]
     if args.as_slice() == ["type-key"] {
         match highdive_core::voice_settings() {
             Ok(settings) => type_key(settings.type_hotkey),
@@ -276,7 +340,6 @@ fn main() -> ExitCode {
         }
         end_with_the_bar();
     }
-    #[cfg(target_os = "linux")]
     if args.as_slice() == ["listen"] || args.as_slice() == ["listen", "--bar"] {
         if args.len() == 2 {
             std::thread::spawn(|| end_with_the_bar());
@@ -284,19 +347,20 @@ fn main() -> ExitCode {
         return match commands::run(None) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
-                if let Some(error) = e.downcast_ref::<highdive_voice::SpeechError>() {
-                    highdive_core::Feedback::default().send(
-                        highdive_core::VoiceEvent::SpeechError {
-                            message: error.to_string(),
-                        },
-                    );
+                let message = e
+                    .downcast_ref::<highdive_voice::SpeechError>()
+                    .map(ToString::to_string)
+                    // On Windows nobody sees this helper's console: a refused talk key too is the bar's.
+                    .or_else(|| cfg!(windows).then(|| e.to_string()));
+                if let Some(message) = message {
+                    highdive_core::Feedback::default()
+                        .send(highdive_core::VoiceEvent::SpeechError { message });
                 }
-                eprintln!("highdive: {e}");
+                highdive_core::note!("highdive: {e}");
                 ExitCode::FAILURE
             }
         };
     }
-    #[cfg(target_os = "linux")]
     if args.len() == 1 && args[0] == "models" {
         let listed = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -335,7 +399,6 @@ fn main() -> ExitCode {
         {
             setup::whisper(size.to_str().unwrap_or_default(), json)
         }
-        #[cfg(target_os = "linux")]
         [cmd, mode, action, rest @ ..]
             if cmd == "setup"
                 && mode == "voice"
@@ -358,9 +421,7 @@ fn main() -> ExitCode {
         }
         #[cfg(target_os = "linux")]
         [cmd, mode] if cmd == "setup" && mode == "screen" => setup_screen(),
-        #[cfg(target_os = "linux")]
-        [cmd] if cmd == "timing" => highdive_core::timing().map_err(Into::into),
-        #[cfg(target_os = "linux")]
+        [cmd] if cmd == "timing" => highdive_core::timing().map_err(|e| why(e).into()),
         [debug, cmd, rest @ ..]
             if debug == "debug" && cmd == "voice-commands" && rest.len() <= 1 =>
         {
@@ -396,12 +457,12 @@ fn main() -> ExitCode {
             }),
         _ => {
             let linux = if cfg!(target_os = "linux") {
-                "daemon | listen | ask <request> | stop | settings | models | type | timing | doctor [--gnome-bridge] | setup screen | setup voice languages [--json] | debug scroll down|up | debug voice-commands [wav] | debug elements [--list] | "
+                "doctor --gnome-bridge | setup screen | debug scroll down|up | debug elements [--list] | "
             } else {
-                ""
+                "debug scroll down|up | "
             };
             eprintln!(
-                "Usage: highdive --version | bench [replay] | bench --apps [options] | setup voice | setup voice download <tiny|small|medium|tts> [language] | setup whisper download <size> | setup ocr download [language] | setup library | {linux}debug transcribe <wav> | debug listen"
+                "Usage: highdive --version | daemon | ask <request> | stop | settings | models | type | timing | doctor | bench [replay] | bench --apps [options] | setup voice | setup voice languages [--json] | setup voice download <tiny|small|medium|tts> [language] | setup whisper download <size> | setup ocr download [language] | setup library | {linux}listen | debug voice-commands [wav] | debug transcribe <wav> | debug listen"
             );
             return ExitCode::from(2);
         }
@@ -414,7 +475,6 @@ fn main() -> ExitCode {
 }
 
 /// Ask the bar to open one of its windows (`highdive settings`, `highdive type`). Exit 0: opened; 1: the bar is not running; 2: no daemon.
-#[cfg(target_os = "linux")]
 fn open(page: highdive_core::Page) -> ExitCode {
     match highdive_core::open(page) {
         Ok(true) => ExitCode::SUCCESS,
@@ -423,9 +483,18 @@ fn open(page: highdive_core::Page) -> ExitCode {
             ExitCode::FAILURE
         }
         Err(err) => {
-            eprintln!("highdive: {err}");
+            eprintln!("highdive: {}", why(err));
             ExitCode::from(2)
         }
+    }
+}
+
+#[cfg(windows)]
+#[tokio::main(flavor = "current_thread")]
+async fn debug_scroll(direction: Scroll) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    match instant_scroll(Target::Pointer, direction, windows::scroll) {
+        Ok(dispatch) => Ok(dispatch.await?),
+        Err(_) => Err("pointer scroll blocked".into()),
     }
 }
 

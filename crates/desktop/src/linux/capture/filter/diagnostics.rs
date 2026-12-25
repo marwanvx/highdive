@@ -1,30 +1,6 @@
+use crate::capture::filter::denied;
 use highdive_core::capture_stats::record;
-use std::{
-    fmt, io,
-    time::{Duration, Instant},
-};
-
-#[derive(Debug)]
-struct Denial(&'static str);
-
-impl fmt::Display for Denial {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.0)
-    }
-}
-impl std::error::Error for Denial {}
-
-pub fn denied(code: &'static str) -> io::Error {
-    record(code, Duration::ZERO);
-    io::Error::other(Denial(code))
-}
-
-pub fn reason(error: &io::Error) -> &'static str {
-    error
-        .get_ref()
-        .and_then(|e| e.downcast_ref::<Denial>())
-        .map_or("unavailable", |e| e.0)
-}
+use std::{io, time::Instant};
 
 pub(super) async fn timed<T>(
     stage: &'static str,

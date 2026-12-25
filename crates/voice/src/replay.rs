@@ -11,6 +11,43 @@ const COMMANDS: [&str; 6] = [
     "click the send button",
 ];
 
+/// Fetch the engines the tests below read, through Highdive's own pinned downloader. CI only.
+#[test]
+#[ignore = "downloads about 350 MB into the XDG or AppData folders"]
+fn download_the_engines() {
+    let mut report = |_: &str, _: u64, _: u64| {};
+    crate::library::download(&mut report).unwrap();
+    crate::models::download("medium", "en", &mut report).unwrap();
+    crate::whisper::download("base", &mut report).unwrap();
+}
+
+#[test]
+#[ignore = "needs whisper.cpp and its base model"]
+fn whisper_hears_the_english_commands() {
+    let mut engine = Recognizer::whisper("base", "en").unwrap();
+    for (i, expected) in COMMANDS.iter().enumerate() {
+        let file = format!("tests/fixtures/en{i}.wav");
+        let results = engine.transcribe(Path::new(&file)).unwrap();
+        assert_eq!(results.len(), 1, "en{i}");
+        assert_eq!(results[0].error, None, "en{i}");
+        eprintln!(
+            "en{i} whisper {:?} {:.2?}",
+            results[0].text, results[0].latency
+        );
+        let heard = normalized(&results[0].text);
+        // The base model is split on en5's article, about 0.5 each way, and whisper.cpp's kernels
+        // for different CPUs round it to different sides.
+        if heard != "click this send button" || i != 5 {
+            assert_eq!(heard, *expected, "en{i}");
+        }
+    }
+}
+
+fn normalized(text: &str) -> String {
+    text.to_lowercase()
+        .replace(|c: char| c.is_ascii_punctuation(), "")
+}
+
 #[test]
 fn english_commands() {
     if !Recognizer::installed().unwrap() {
@@ -54,10 +91,7 @@ fn english_commands() {
             start.elapsed()
         );
         for text in [&gated.text, &full] {
-            let normalized = text
-                .to_lowercase()
-                .replace(|c: char| c.is_ascii_punctuation(), "");
-            if normalized != *expected {
+            if normalized(text) != *expected {
                 errors.push((i, text.clone()));
             }
         }

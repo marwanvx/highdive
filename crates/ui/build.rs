@@ -1,11 +1,16 @@
-#[cfg(target_os = "linux")]
+include!("../../packaging/windows/resources.rs");
+
+#[cfg(any(target_os = "linux", windows))]
 fn main() {
+    #[cfg(windows)]
+    windows_resources(Some("highdive-ui"));
     use cxx_qt_build::{CxxQtBuilder, QmlModule};
-    CxxQtBuilder::new_qml_module(QmlModule::new("Highdive").qml_files([
+    let builder = CxxQtBuilder::new_qml_module(QmlModule::new("Highdive").qml_files([
         "Bar.qml",
         "Pill.qml",
         "Line.qml",
         "Reply.qml",
+        "Bidi.qml",
         "Glyph.qml",
         "Mind.qml",
         "OptionRow.qml",
@@ -41,9 +46,17 @@ fn main() {
         "shaders/pen.frag.qsb",
     ])
     .qt_module("Quick")
-    .files(["src/status.rs", "src/settings.rs"])
-    .build();
+    .files(["src/status.rs", "src/settings.rs"]);
+    // The generated QML code holds the interface's words in UTF-8; MSVC would read its own code page.
+    #[cfg(windows)]
+    // SAFETY: the flag changes only how source text is read.
+    let builder = unsafe {
+        builder.cc_builder(|cc| {
+            cc.flag("/utf-8");
+        })
+    };
+    builder.build();
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", windows)))]
 fn main() {}

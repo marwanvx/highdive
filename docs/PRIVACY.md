@@ -29,6 +29,7 @@ A frame shows the focused window, with the menus and drop-downs its app opened. 
 
 - On GNOME, password fields and notifications are masked where accessibility reports them. **If the password-field scan times out (after one longer retry), or the app exposes no accessibility information or its window cannot be matched, the screenshot still goes to the provider without password masks.** After a timeout the next tool result says the check was skipped. A password field that is found but cannot be masked blocks the frame. A password field, or a notification only accessibility reports, that appears or moves between the scan and the picture is not masked.
 - On native X11 **password fields are not masked**.
+- On Windows, password fields that the app reports are masked, and no picture is taken if the search for them does not end within 5 s. A field in an app that does not report it is not masked, nor one on a very long web page that has only just opened, until the browser reports it. Windows of other programs that cover the focused one are blacked out, but what a click-through overlay draws is in the picture, and notifications have not been checked.
 - Private text in ordinary fields and documents is visible.
 
 Use a disposable window for your first task.
@@ -55,7 +56,7 @@ Each service has its own terms. Check them for your account before sharing.
 
 ## What stays on your computer
 
-- API keys saved in Settings are in the system keyring (Secret Service), never in the config file.
+- API keys saved in Settings are in the system keyring (Secret Service; Credential Manager on Windows), never in the config file.
 - Conversations are kept in memory. The spending ledger on disk holds daily cost and counts, and the timing view records event names, not prompts.
 - `highdive ask` prints raw tool results in your terminal, and `HIGHDIVE_BENCH_TRACE` can save screenshots to a folder. Treat both outputs as sensitive.
 

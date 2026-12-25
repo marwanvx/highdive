@@ -10,9 +10,14 @@ Window {
     id: page
     title: "Highdive settings"
     width: Math.min(Screen.width - 80, Math.round(480 * textScale))
-    height: Math.min(Screen.height - 100, Math.round(640 * textScale))
+    // Windows: how far down the screen the window's own area starts, at least, so that its title bar clears the
+    // Highdive bar. It gets no higher than what is left below that.
+    property int clearOfBar: 0
+    readonly property int tallest: Qt.platform.os === "windows" ? Screen.desktopAvailableHeight - Math.max(100, clearOfBar + 12) : Screen.height - 100
+    height: Math.min(tallest, Math.round(640 * textScale))
     minimumWidth: 400
-    minimumHeight: 420
+    // Windows keeps a window at least this high even when the screen is lower.
+    minimumHeight: Qt.platform.os === "windows" ? Math.min(420, tallest) : 420
     color: "#07080b"
     visible: false
     // The desktop asked for less motion.
@@ -133,7 +138,8 @@ Window {
             if (keyStateKind === "checking" || keyStateKind === "idle")
                 return qsTr("Checking for a saved key…")
             if (keyStateKind === "unavailable")
-                return qsTr("Your saved keys could not be opened. Unlock the keyring and try again.")
+                return Qt.platform.os === "windows" ? qsTr("Your saved keys could not be opened. Try again.")
+                    : qsTr("Your saved keys could not be opened. Unlock the keyring and try again.")
             if (keyStateKind === "missing")
                 return qsTr("Paste your key to connect.")
         }
@@ -256,6 +262,11 @@ Window {
     function openSettings(section) {
         // Asked for again while it is open, it stays where the user is.
         if (!visible || section) { view = section || ""; start.forceActiveFocus(); scroller.contentY = 0 }
+        // Windows leaves a new window in a corner; X11's window managers place it.
+        if (!visible && Qt.platform.os === "windows") {
+            x = Screen.virtualX + Math.round((Screen.width - width) / 2)
+            y = Screen.virtualY + Math.max(Math.round((Screen.desktopAvailableHeight - height) / 2), clearOfBar)
+        }
         problem = ""
         keyProblem = ""
         keyCheckedFor = ""
@@ -406,6 +417,9 @@ Window {
     }
 
     Component.onCompleted: {
+        // This window is always dark, so its title bar is too, also while Windows is in light mode. Qt leaves
+        // the title bar to the system under high contrast. Set before the window exists, so it never flashes.
+        if (Qt.platform.os === "windows") Qt.styleHints.colorScheme = Qt.ColorScheme.Dark
         if (Qt.application.arguments.includes("--setup")) openSettings()
         else reload()
     }
@@ -644,6 +658,19 @@ Window {
                             hint: qsTr("It shows you where to click instead of clicking.")
                             checked: page.config.teach_me
                             onToggled: page.apply({ teach_me: page.config.teach_me ? "false" : "true" })
+                        }
+                    }
+
+                    // Windows has no terminal or session to end it from: the bar leaving ends the daemon too.
+                    SettingsButton {
+                        visible: Qt.platform.os === "windows"
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        kind: "danger"
+                        label: qsTr("Quit Highdive")
+                        // Qt gives up quitting when a window refuses to close, as this one otherwise does.
+                        onClicked: {
+                            page.shuttingDown = true
+                            Qt.quit()
                         }
                     }
                 }

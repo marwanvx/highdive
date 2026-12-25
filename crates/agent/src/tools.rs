@@ -732,16 +732,15 @@ fn open_target(target: String) -> (&'static str, &'static str, String) {
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c))
     });
-    if scheme && !target.contains(char::is_whitespace) {
+    // Paths first: `C:\notes.txt` would pass for an address with the scheme `C`.
+    if crate::open::is_path(&target) {
+        // Not looked at here: that could hang, or sign in to another computer. `open_file` opens
+        // a folder too.
+        ("open_file", "path", target)
+    } else if scheme && !target.contains(char::is_whitespace) {
         ("open_url", "url", target)
     } else if target.starts_with("www.") {
         ("open_url", "url", format!("https://{target}"))
-    } else if target.starts_with(['/', '~']) {
-        if crate::open::folder(&target).is_ok() {
-            ("open_folder", "path", target)
-        } else {
-            ("open_file", "path", target)
-        }
     } else {
         ("open_app", "name", target)
     }

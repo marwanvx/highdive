@@ -138,7 +138,7 @@ impl Supervisor {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 impl Supervisor {
     /// Ready once stopped. A stop is an atomic store, not an event, so this looks every 5 ms.
     pub async fn stopped(&self) {

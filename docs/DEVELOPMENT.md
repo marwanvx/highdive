@@ -61,6 +61,38 @@ isolated cargo test --locked -p highdive-agent --test ui -- --ignored
 
 [APP-SUITE.md](APP-SUITE.md) describes the multi-app suite and its paid real-model runs.
 
+## Windows
+
+The [Windows workflow](../.github/workflows/windows.yml) runs on Windows Server 2025, with the same documentation-only filter on pull requests, as three jobs side by side:
+
+- **Windows**: Clippy and `cargo test` without the bar, a run with German formats, the core, agent and CLI tests again as a standard user with a Unicode name ([windows-standard-user.ps1](../.github/windows-standard-user.ps1), which creates and removes a local account: CI only), and real images read with a pinned Tesseract.
+- **Desktop**: capture, input, key watch, UI Automation and whole-task tests on the runner's own desktop, set to 1920x1080.
+- **Bar (Qt)**: builds the bar and runs [screen.ps1](../crates/ui/tests/windows/screen.ps1), which clicks, types, changes accessibility settings and uploads screenshots as the `windows-bar` artifact. The `test-driver` feature lets [Drive.qml](../crates/ui/tests/windows/Drive.qml) stand in for the daemon; never ship a build with it. The last part runs the real daemon and bar, with [stand_in_daemon.rs](../crates/core/examples/stand_in_daemon.rs) in place of the agent.
+
+While fixing one Windows test, put only its commands in [try.ps1](../.github/try.ps1) and push a `try/windows-*` branch: [windows-try.yml](../.github/workflows/windows-try.yml) runs just that.
+
+The [Windows voice workflow](../.github/workflows/windows-voice.yml) runs the speech engines when `crates/voice` changes. The agent's tests really use the runner's clipboard, Start menu, Recycle Bin and sound device where there is one, and the desktop and bar tests move the pointer and type, so run them only on a throwaway Windows machine:
+
+```powershell
+cargo build -p highdive-desktop --example testwin
+$env:HIGHDIVE_TEST_DESKTOP=1
+cargo test -p highdive-desktop --test windows --test windows_capture -- --ignored --test-threads=1 --nocapture
+cargo test -p highdive-desktop --test windows_input -- --ignored --test-threads=1 --nocapture
+cargo test -p highdive-desktop --test elements -- --ignored --test-threads=1 --nocapture
+```
+
+A failed desktop test keeps a screenshot in CI; `HIGHDIVE_TYPING_RUNS=30` repeats the typing measurement in full.
+
+[testwin](../crates/desktop/examples/testwin/main.rs) is the window they act on: it writes down every message it gets and can freeze, hide from capture, disable or minimize on command. Tests drive it through [support](../crates/desktop/tests/support/mod.rs), which waits for conditions instead of sleeping. The [UI Automation tests](../crates/desktop/tests/elements.rs) also start Edge, Notepad, Settings, a console and small WinForms and WPF windows, and print list times. [normal_user](../crates/desktop/tests/normal_user/mod.rs) reruns a test with a standard user's rights, because the runner is elevated.
+
+[windows_task.rs](../crates/cli/tests/windows_task.rs) runs whole tasks through the real daemon with a scripted model on 127.0.0.1 (`cargo test -p highdive-cli --test windows_task -- --ignored --nocapture`, after building testwin; `HIGHDIVE_TASK` picks tasks by name). It names the app suite's tasks that it does not run. Run elevated, as on CI, it first stops Explorer and hides every window, then runs everything with a standard user's rights: a throwaway machine only.
+
+## The Windows package
+
+[windows-package.yml](../.github/workflows/windows-package.yml) runs on demand, on `v*` tags and when packaging files change. [package.ps1](../packaging/windows/package.ps1) makes the release build and the portable zip with Qt, the Visual C++ runtime, licences and a SHA-256 file, and fails if an imported DLL is missing or a program holds a path of the building machine. A second job tries the zip on a machine that did not build it: as a new standard user under a Unicode path, and in a Windows container without the runtime. Those scripts change accounts and Defender settings, so run them only on a throwaway machine. A person with a Windows PC follows [WINDOWS-CHECK.md](WINDOWS-CHECK.md).
+
+Processors without AVX are not emulated: [windows-package-cpu.ps1](../.github/windows-package-cpu.ps1) reads the disassembly instead and fails when a function that is not named for a processor feature uses newer instructions.
+
 ## Other ignored tests (not in CI)
 
 | Covers | Command | Needs |
@@ -175,6 +207,6 @@ cargo test --locked -p highdive-bench --lib -- --ignored --nocapture
 - **Ubuntu**: script tests, format, clippy, `cargo test`, replay budgets.
 - **X11**: the X11 suites above.
 - **Sandy Bridge**: a release CLI under QEMU without AVX2 (start, `doctor`, Tesseract on an English image, Moonshine transcription of a file). Not a packaged install, microphone or desktop test.
-A pull request that changes only `docs/`, `openspec/` or top-level Markdown skips the product checks, except when it changes `docs/PRIVACY.md`, which a test reads. Skipped is not passed. Windows and macOS are not built.
+A pull request that changes only `docs/`, `openspec/` or top-level Markdown skips the product checks, except when it changes `docs/PRIVACY.md`, which a test reads. Skipped is not passed. macOS is not built.
 
 Evidence from Xvfb, a fake adapter, a nested Shell and a real desktop are different things. After an input or capture change, check the effect by read-back in the apps it can affect, and record the desktop and backend.

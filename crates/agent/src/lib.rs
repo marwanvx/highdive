@@ -1,39 +1,41 @@
 //! The agent: fixed tools for a model to call, and the engines that call them.
-// The runtime needs a desktop backend, which only exists on Linux.
-#[cfg(target_os = "linux")]
+// The daemon runs this code, and must survive an error output that nothing reads any more.
+#![cfg_attr(not(test), deny(clippy::print_stderr))]
 pub mod agent;
-#[cfg(target_os = "linux")]
 mod clipboard;
-#[cfg(target_os = "linux")]
 pub mod control;
-#[cfg(target_os = "linux")]
 pub mod desktop;
-#[cfg(target_os = "linux")]
 pub mod engine;
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
 mod fake;
-#[cfg(target_os = "linux")]
 pub mod host;
-#[cfg(target_os = "linux")]
 pub mod image;
-#[cfg(target_os = "linux")]
-mod linux;
-#[cfg(target_os = "linux")]
 pub mod live;
-#[cfg(target_os = "linux")]
 pub mod ocr;
-#[cfg(target_os = "linux")]
 pub mod open;
-#[cfg(target_os = "linux")]
 pub mod run;
-#[cfg(target_os = "linux")]
 pub mod serve;
 pub mod spend;
-#[cfg(target_os = "linux")]
 pub mod stream;
+/// The app suite drives X11 applications and a window manager of its own.
 #[cfg(target_os = "linux")]
 pub mod suite;
 pub mod supervisor;
 pub mod tools;
+
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+pub(crate) use linux as system;
 #[cfg(target_os = "linux")]
 pub use linux::{portal, x11};
+
+#[cfg(windows)]
+mod windows;
+/// How Windows reads a path, as plain logic so that Linux tests it too.
+#[cfg(any(windows, test))]
+mod winpath;
+#[cfg(windows)]
+pub(crate) use windows as system;
+#[cfg(windows)]
+pub use windows::doctor;

@@ -17,7 +17,7 @@ SettingRow {
     function send() { if (!busy && field.text.trim() !== "") save(field.text) }
 
     title: qsTr("API key")
-    hint: problem !== "" ? problem : saved ? qsTr("Saved in your system keyring") : ""
+    hint: problem !== "" ? problem : saved ? Qt.platform.os === "windows" ? qsTr("Saved in Windows Credential Manager") : qsTr("Saved in your system keyring") : ""
     hintColor: problem !== "" ? "#ff8f8a" : "#8f96a4"
     stacked: true
 

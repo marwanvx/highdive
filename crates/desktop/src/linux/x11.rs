@@ -378,6 +378,7 @@ impl X11 {
                     id: id.into(),
                     app: app.unwrap_or_default(),
                     title,
+                    package: String::new(),
                 }
             })
             .collect())

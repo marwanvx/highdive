@@ -23,7 +23,7 @@ use highdive_core::{
     subtitle::{StylePatch, SubtitleStyle, palette},
     task::Phase,
 };
-use highdive_desktop::elements::atspi::{FieldQuery, FieldTarget};
+use highdive_desktop::elements::{FieldQuery, FieldTarget};
 use highdive_desktop::{
     capture::filter::Rect as Bounds,
     elements::{Element, Elements, IdError, MAX_NAME, Operability, Outcome, TOLD_NAME},
@@ -49,7 +49,11 @@ mod progress;
 mod script;
 mod set;
 
-const UNKNOWN_FOCUS: &str = "focused window unknown or changed since the last screenshot: take a new screenshot before acting again (on GNOME Wayland, focus comes from the Highdive extension)";
+const UNKNOWN_FOCUS: &str = if cfg!(windows) {
+    "focused window unknown or changed since the last screenshot: take a new screenshot before acting again"
+} else {
+    "focused window unknown or changed since the last screenshot: take a new screenshot before acting again (on GNOME Wayland, focus comes from the Highdive extension)"
+};
 
 /// How long a step waits for the control it names.
 const APPEAR: Duration = Duration::from_secs(2);
@@ -250,6 +254,9 @@ impl Launch {
 
     fn matches(&self, window: &Window) -> bool {
         open::matches_class(&window.app, &self.classes)
+            // A packaged app's windows carry its family, which its Start menu entry lists.
+            || (!window.package.is_empty()
+                && self.classes.iter().any(|c| c.eq_ignore_ascii_case(&window.package)))
             || match &self.target {
                 Open::App { entry, name } => open::matches_app(&window.app, entry, name),
                 _ => self
@@ -716,6 +723,7 @@ impl<D: Desktop> Tools<D> {
                 | Effect::ClipboardWrite(_)
                 | Effect::Display(Display::Subtitles(_))
                 | Effect::Files(_)
+                | Effect::Network(_)
         ) || matches!(&effect, Effect::Control(c) if !matches!(c, Control::Focus { .. }));
         let action = Action {
             target: target.clone(),
@@ -761,6 +769,7 @@ impl<D: Desktop> Tools<D> {
                         }
                         return Err("the user did not approve this action".into());
                     }
+                    self.desktop.acknowledge();
                 }
                 // The approval dialog may itself have taken focus.
                 let mut current = context;
@@ -1378,10 +1387,7 @@ impl<D: Desktop> Tools<D> {
             .default_browser()
             .await
             .ok_or("no default browser found; ask which browser to use")?;
-        let id = handler
-            .strip_suffix(".desktop")
-            .filter(|id| !id.is_empty() && !id.contains('/'))
-            .ok_or("invalid default browser entry")?;
+        let id = open::handler_id(&handler).ok_or("invalid default browser entry")?;
         let windows = tokio::time::timeout(LIST_WINDOWS_DEADLINE, self.current_windows())
             .await
             .map_err(|_| "browser window inventory timed out")??;
@@ -1406,7 +1412,7 @@ impl<D: Desktop> Tools<D> {
             .entries()
             .await?
             .iter()
-            .find(|e| e.id == id)
+            .find(|e| open::handles(e, id))
             .ok_or("default browser desktop entry unavailable; ask which browser to use")?;
         let target = Open::App {
             name: entry.name.clone(),
@@ -1414,6 +1420,33 @@ impl<D: Desktop> Tools<D> {
         };
         self.phase(Phase::BrowserLaunch);
         self.open(Ok(target)).await
+    }
+
+    /// A look at the disk, off the thread that watches for Stop: a drive or mount that stopped
+    /// answering holds it for minutes. The thread is left to finish by itself.
+    async fn on_disk<T: Send + 'static>(
+        &self,
+        look: impl FnOnce() -> T + Send + 'static,
+    ) -> Result<T, String> {
+        let (answer, answered) = tokio::sync::oneshot::channel();
+        std::thread::spawn(move || drop(answer.send(look())));
+        tokio::select! {
+            biased;
+            _ = self.supervisor.stopped() => Err("stopped".into()),
+            found = answered => found.map_err(|_| "the file lookup failed".into()),
+        }
+    }
+
+    /// Ask before a tool looks at a network path: looking already signs in to that server. Whether
+    /// `path` was one.
+    async fn approve_network(&mut self, path: &str) -> Result<bool, String> {
+        let asked = path.to_owned();
+        let Some(to) = self.on_disk(move || open::network(&asked)).await?? else {
+            return Ok(false);
+        };
+        self.gate(Target::Focused, Effect::Network(to), Context::default())
+            .await?;
+        Ok(true)
     }
 
     /// Resolved targets are what the prompt shows and what starts, never the model's own words.
@@ -1586,7 +1619,8 @@ impl<D: Desktop> Tools<D> {
                 Open::App { entry, .. } => e.path.as_os_str() == entry.as_str(),
                 _ => handler
                     .as_deref()
-                    .is_some_and(|h| h.strip_suffix(".desktop") == Some(&e.id)),
+                    .and_then(open::handler_id)
+                    .is_some_and(|id| open::handles(e, id)),
             });
             launch.classes = started.map(|e| e.classes.clone()).unwrap_or_default();
         }
@@ -1600,7 +1634,11 @@ impl<D: Desktop> Tools<D> {
             let focus = self.focused_window_id().await.ok()?;
             *reason = Phase::InventoryUnavailable;
             let windows = self.current_windows().await.ok()?;
-            let moved = focus.is_some() && focus != launch.previous_focus;
+            // Windows parks the keyboard on the taskbar or a window of no program while a
+            // folder's window opens behind: that is not the user choosing another target.
+            let moved = focus.is_some()
+                && focus != launch.previous_focus
+                && (!cfg!(windows) || windows.iter().any(|w| Some(w.id) == focus));
             let candidate = launch.candidate(
                 windows,
                 before,
@@ -2072,7 +2110,7 @@ impl<D: Desktop> Tools<D> {
     pub(crate) async fn release_marks(&mut self) {
         self.release_pointer().await;
         if std::mem::take(&mut self.ring) && self.desktop.clear_annotations().await.is_err() {
-            eprintln!("highdive: could not clear the agent marker");
+            highdive_core::note!("highdive: could not clear the agent marker");
         }
     }
 
@@ -2141,7 +2179,7 @@ impl<D: Desktop> Tools<D> {
                 Some(code) => code,
                 None => {
                     let c = single
-                        .or_else(|| highdive_desktop::keymap::key_char(&name))
+                        .or_else(|| highdive_desktop::keys::key_char(&name))
                         .ok_or_else(|| format!("unknown key {key:?}"))?;
                     self.desktop
                         .key_code(c)
@@ -2670,9 +2708,29 @@ impl<D: Desktop> Tools<D> {
                 });
                 self.open(target).await
             }
-            Call::OpenUrl { url } => self.open(open::url(&url)).await,
-            Call::OpenFile { path } => self.open(open::file(&path)).await,
-            Call::OpenFolder { path } => self.open(open::folder(&path)).await,
+            Call::OpenUrl { url } => {
+                if let Some(path) = open::file_url(&url) {
+                    self.approve_network(path).await?;
+                }
+                let target = self.on_disk(move || open::url(&url)).await?;
+                self.open(target).await
+            }
+            Call::OpenFile { path } => {
+                self.approve_network(&path).await?;
+                // An `open` step does not look before this, so it may name a folder.
+                let target = self
+                    .on_disk(move || {
+                        let file = open::file(&path);
+                        file.or_else(|why| open::folder(&path).map_err(|_| why))
+                    })
+                    .await?;
+                self.open(target).await
+            }
+            Call::OpenFolder { path } => {
+                self.approve_network(&path).await?;
+                let target = self.on_disk(move || open::folder(&path)).await?;
+                self.open(target).await
+            }
             Call::FocusWindow { handle } => {
                 let Some(expected) = self.window_handles.get(&handle).cloned() else {
                     return Err("unknown or stale window handle: a focus step without one lists the windows again".into());
@@ -2778,5 +2836,5 @@ impl<D: Desktop> Tools<D> {
     }
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
 mod tests;
