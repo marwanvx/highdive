@@ -94,15 +94,28 @@ fn child_path(codex: &Path, inherited: Option<OsString>) -> OsString {
     env::join_paths(first.chain(rest)).unwrap_or_default()
 }
 
-/// Start a helper that must not outlive Highdive.
-pub(super) fn spawn(cmd: &mut Command) -> std::io::Result<tokio::process::Child> {
+/// What a helper started, to be ended with it. npm's shim runs `node` under `cmd.exe`, and ending
+/// that alone leaves `node` running. Elsewhere the helper is the program itself.
+#[cfg(windows)]
+pub(super) type Tree = Option<std::os::windows::io::OwnedHandle>;
+#[cfg(not(windows))]
+pub(super) type Tree = ();
+
+/// Start a helper that must not outlive Highdive, nor the `Tree` given with it.
+pub(super) fn spawn(cmd: &mut Command) -> std::io::Result<(tokio::process::Child, Tree)> {
     let child = cmd.spawn()?;
     #[cfg(windows)]
-    if let Some(process) = child.raw_handle() {
+    let tree = match child.raw_handle() {
         // On failure the drop ends the child.
-        crate::end_with_highdive(process)?;
-    }
-    Ok(child)
+        Some(process) => {
+            crate::end_with_highdive(process)?;
+            Some(crate::windows::job::job_of_its_own(process)?)
+        }
+        None => None,
+    };
+    #[cfg(not(windows))]
+    let tree = ();
+    Ok((child, tree))
 }
 
 fn base(codex: &Path) -> Command {
@@ -156,7 +169,7 @@ async fn list_mcp(codex: &Path) -> Result<String, EngineError> {
     ])
     .stdin(Stdio::null())
     .stdout(Stdio::piped());
-    let child = spawn(&mut cmd).map_err(launch)?;
+    let (child, _tree) = spawn(&mut cmd).map_err(launch)?;
     let out = timeout(Duration::from_secs(30), child.wait_with_output())
         .await
         .map_err(|_| launch("codex mcp list timed out"))?
@@ -197,7 +210,7 @@ async fn catalog(codex: &Path) -> Option<TempPath> {
     ])
     .stdin(Stdio::null())
     .stdout(Stdio::piped());
-    let child = spawn(&mut cmd).ok()?;
+    let (child, _tree) = spawn(&mut cmd).ok()?;
     let out = timeout(Duration::from_secs(10), child.wait_with_output())
         .await
         .ok()?
@@ -429,9 +442,47 @@ mod tests {
         ];
         let mut cmd = base(&shim);
         cmd.args(hostile).stdout(Stdio::piped());
-        let out = spawn(&mut cmd).unwrap().wait_with_output().await.unwrap();
+        let (child, _tree) = spawn(&mut cmd).unwrap();
+        let out = child.wait_with_output().await.unwrap();
         assert!(out.status.success(), "{out:?}");
         let seen: Vec<String> = serde_json::from_slice(&out.stdout).unwrap();
         assert_eq!(seen, hostile);
+    }
+
+    /// Stopping a task drops the helper while Highdive runs on: the program behind the shim must
+    /// end with it.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn dropping_a_shimmed_helper_ends_the_program_behind_it() {
+        use tokio::io::{AsyncBufReadExt, BufReader};
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("stay.js"),
+            "console.log(process.pid); setTimeout(() => {}, 60000)",
+        )
+        .unwrap();
+        let shim = dir.path().join("codex.cmd");
+        fs::write(&shim, "@ECHO off\r\nnode \"%~dp0stay.js\"\r\n").unwrap();
+        let mut cmd = base(&shim);
+        cmd.stdout(Stdio::piped());
+        let (mut child, tree) = spawn(&mut cmd).unwrap();
+        let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+        let node = lines.next_line().await.unwrap().unwrap();
+        let running = || {
+            let out = std::process::Command::new("tasklist")
+                .args(["/fi", &format!("PID eq {node}"), "/nh"])
+                .output()
+                .unwrap();
+            String::from_utf8_lossy(&out.stdout).contains("node.exe")
+        };
+        assert!(running());
+        drop((child, tree));
+        for _ in 0..50 {
+            if !running() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        panic!("node {node} stayed");
     }
 }
