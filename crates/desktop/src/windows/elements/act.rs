@@ -317,7 +317,7 @@ fn change(
                         .and_then(|ranges| ranges.GetElement(0))
                         .and_then(|range| range.GetText(-1))
                 };
-                Ok((now.map_or(want.is_empty(), |n| n.to_string() == want), None))
+                Ok((now.map_or(want.is_empty(), |n| n == want.as_str()), None))
             })
         }
         ElementOp::Select => {

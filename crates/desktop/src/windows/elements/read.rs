@@ -10,7 +10,7 @@ use ::windows::{
         Foundation::POINT,
         Globalization::{GetUserPreferredUILanguages, LCIDToLocaleName, MUI_LANGUAGE_NAME},
     },
-    core::{BSTR, PWSTR},
+    core::PWSTR,
 };
 use std::ops::Range;
 
@@ -138,11 +138,10 @@ pub(super) fn target(
             .iter()
             .any(|a| matches!(control_type(a), kind::EDIT | kind::COMBO_BOX) || editable(a));
         // SAFETY: a cached property.
-        let says = unsafe { dialog.GetCachedPropertyValue(UIA_AriaRolePropertyId) }
-            .ok()
-            .and_then(|v| BSTR::try_from(&v).ok());
+        let says =
+            unsafe { dialog.GetCachedPropertyValue(UIA_AriaRolePropertyId) }.map(|v| v.to_string());
         // A question the program wants answered: it offers nothing but its answers.
-        structure.alert = asks.is_empty() || says.is_some_and(|role| role == "alertdialog");
+        structure.alert = asks.is_empty() || says.is_ok_and(|role| role == "alertdialog");
     }
     Ok(Some(action::Element {
         role: role.into(),
