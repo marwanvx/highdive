@@ -624,15 +624,18 @@ fn terminal_waits_for_approval(rig: &Rig) {
     let folder = rig.home.join("term");
     std::fs::create_dir_all(&folder).unwrap();
     const NEW_CONSOLE: u32 = 0x10;
-    // The classic console by name: a new console would otherwise open in Windows Terminal,
-    // where the runner's own window is one too.
-    let mut console = Command::new("conhost.exe")
-        .args(["cmd.exe", "/K", "title hd terminal"])
+    let mut console = Command::new("cmd.exe")
+        .args(["/K", "title hd terminal"])
         .current_dir(&folder)
         .creation_flags(NEW_CONSOLE)
         .spawn()
         .unwrap();
-    thread::sleep(Duration::from_secs(2));
+    wait_for("the terminal's window", || {
+        let tops = rig.desktop.tops().unwrap();
+        tops.iter()
+            .any(|t| t.title.contains("hd terminal"))
+            .then_some(())
+    });
     for allow in [false, true] {
         let marker = folder.join(format!("{allow}.txt"));
         let task = rig.ask("run a command");
@@ -678,7 +681,6 @@ fn terminal_waits_for_approval(rig: &Rig) {
             assert!(!marker.exists(), "run although not allowed");
         }
     }
-    kill("conhost.exe");
     let _ = console.kill();
     let _ = console.wait();
 }
@@ -863,29 +865,10 @@ fn suite_files(rig: &Rig) {
     std::fs::write(folder.join("old-name.txt"), "quarterly figures\n").unwrap();
     let task = rig.ask("suite files-new-folder and files-rename");
     let turn = rig.turn();
-    // Where the keyboard goes while the folder opens, for when it does not end on the folder.
-    let desktop = rig.desktop;
-    let watch = thread::spawn(move || {
-        let mut last = None;
-        for _ in 0..300 {
-            let now = desktop.focused();
-            if now != last {
-                let top = desktop
-                    .tops()
-                    .unwrap()
-                    .into_iter()
-                    .find(|t| Some(t.id) == now);
-                eprintln!("focus: {:?}", top.map(|t| (t.class, t.title)));
-                last = now;
-            }
-            thread::sleep(Duration::from_millis(10));
-        }
-    });
     let turn = rig.act(
         turn,
         json!([{"op": "open", "target": folder.to_str().unwrap()}]),
     );
-    let _ = watch.join();
     let turn = rig.act(turn, json!([{"op": "key", "keys": ["ctrl", "shift", "n"]}]));
     let turn = rig.act(
         turn,
@@ -894,12 +877,22 @@ fn suite_files(rig: &Rig) {
     wait_for("the folder", || {
         folder.join("Invoices").is_dir().then_some(())
     });
-    let turn = rig.act(turn, json!([{"op": "click", "element": "old-name.txt"}]));
+    // Explorer hides the extension unless its user said otherwise, and then keeps it on rename.
+    let turn = rig.call(turn, "elements", json!({"query": "old-name"}));
+    let ending = if turn.results().contains("old-name.txt") {
+        ".txt"
+    } else {
+        ""
+    };
+    let turn = rig.act(
+        turn,
+        json!([{"op": "click", "element": format!("old-name{ending}")}]),
+    );
     let turn = rig.act(turn, json!([{"op": "key", "keys": ["f2"]}]));
     let turn = rig.act(turn, json!([{"op": "key", "keys": ["ctrl", "a"]}]));
     let turn = rig.act(
         turn,
-        json!([{"op": "type", "text": "report-2026.txt", "enter": true}]),
+        json!([{"op": "type", "text": format!("report-2026{ending}"), "enter": true}]),
     );
     wait_for("the new name", || {
         folder.join("report-2026.txt").is_file().then_some(())
