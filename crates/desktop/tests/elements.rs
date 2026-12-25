@@ -496,7 +496,12 @@ async fn wpf_controls_are_set() {
     let mut values = Values::new(desktop);
     let _app = script("wpf.ps1", WPF);
     let id = window_titled(&desktop, "Highdive WPF");
-    desktop.focus(id).await.unwrap();
+    // A window that is still loading takes no messages yet, and is refused as hung.
+    let end = Instant::now() + PATIENCE;
+    while let Err(why) = desktop.focus(id).await {
+        assert!(Instant::now() < end, "{why}");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
     let map = mapped(
         &mut values,
         id,
@@ -895,8 +900,8 @@ async fn heavy_windows_are_searched_for_passwords_in_time() {
         let _app = edge(&page, &format!("heavy{rows}"));
         let id = window_titled(&desktop, &format!("Highdive heavy {rows}"));
         desktop.focus(id).await.unwrap();
-        mapped(&mut values, id, &[("link", "Link 0")]).await;
-        // The whole tree of a long page takes the browser a while to build.
+        // Asking turns the browser's accessibility on; the whole tree of a long page takes it a while to build.
+        let _ = values.map(id).await;
         tokio::time::sleep(Duration::from_secs(5)).await;
         let masks = search(&mut values, id, &format!("Edge, {rows} rows")).await;
         assert!(!masks.is_empty(), "the field in view");
