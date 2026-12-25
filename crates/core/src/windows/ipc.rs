@@ -233,7 +233,7 @@ mod tests {
     use ::windows::core::w;
     use std::{
         fs,
-        io::{BufRead, BufReader},
+        io::{BufRead, BufReader, Write as _},
         os::windows::{fs::OpenOptionsExt, process::CommandExt},
         process::{Child, Command, Stdio},
     };
@@ -347,7 +347,12 @@ mod tests {
                 .open(open)
                 .map(drop)
         });
-        eprintln!("an unlabelled pipe of an elevated daemon, written to normally: {writable:?}");
+        // Past the harness's capture, so that a passing run shows what Windows does by itself.
+        writeln!(
+            std::io::stderr(),
+            "an unlabelled pipe of an elevated daemon, written to normally: {writable:?}"
+        )
+        .unwrap();
         let error =
             as_a_normal_program(move || runtime().block_on(connect(&path)).map(drop).unwrap_err());
         assert_eq!(error.kind(), io::ErrorKind::PermissionDenied, "{error}");
