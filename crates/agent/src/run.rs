@@ -1618,7 +1618,11 @@ impl<D: Desktop> Tools<D> {
             let focus = self.focused_window_id().await.ok()?;
             *reason = Phase::InventoryUnavailable;
             let windows = self.current_windows().await.ok()?;
-            let moved = focus.is_some() && focus != launch.previous_focus;
+            // Windows parks the keyboard on the taskbar or a window of no program while a
+            // folder's window opens behind: that is not the user choosing another target.
+            let moved = focus.is_some()
+                && focus != launch.previous_focus
+                && (!cfg!(windows) || windows.iter().any(|w| Some(w.id) == focus));
             let candidate = launch.candidate(
                 windows,
                 before,
