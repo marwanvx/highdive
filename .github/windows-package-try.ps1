@@ -37,6 +37,7 @@ public static class Win {
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowTextW(IntPtr w, StringBuilder s, int n);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassNameW(IntPtr w, StringBuilder s, int n);
     [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr w, uint m, IntPtr wp, IntPtr lp);
+    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr w);
     [DllImport("user32.dll")] public static extern IntPtr GetWindowDpiAwarenessContext(IntPtr w);
     [DllImport("user32.dll")] public static extern bool AreDpiAwarenessContextsEqual(IntPtr a, IntPtr b);
     public static IntPtr[] Visible() {
@@ -309,13 +310,17 @@ try {
             foreach ($w in [Win]::Visible()) {
                 if ([Win]::Title($w) -notmatch 'Highdive' -or (Words $w) -notmatch $words) { continue }
                 $it = [System.Windows.Automation.AutomationElement]::FromHandle($w).FindFirst([System.Windows.Automation.TreeScope]::Descendants, $is)
-                if ($it -and $it.Current.IsEnabled) { return $it }
+                if ($it -and $it.Current.IsEnabled -and $it.Current.NativeWindowHandle) { return $w, [IntPtr]$it.Current.NativeWindowHandle }
             }
         } 90
         Shot $shot
         Check ($null -ne $found) "a window saying '$words' has '$button'"
         if (-not $found) { Say "windows: $(([Win]::Visible() | ForEach-Object { "$(Describe $_) [$(Words $_)]" }) -join '; ')"; return }
-        $found.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+        # A click message: PowerShell 7 offers no UI Automation actions on plain Win32 buttons.
+        [void][Win]::SetForegroundWindow($found[0])
+        [void][Win]::PostMessageW($found[1], 0xF5, [IntPtr]::Zero, [IntPtr]::Zero)
+        # Until it has taken effect, or the next search would find this button again.
+        [void](Await { -not [Win]::Visible().Contains($found[0]) -or (Words $found[0]) -notmatch $words } 15)
     }
     function Keys-Listed { Said-AsUser 'cmdkey /list' }
     function Removed([string]$which) {
