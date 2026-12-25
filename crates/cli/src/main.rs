@@ -92,17 +92,19 @@ fn talk_keys(
     .map_err(|err| {
         format!("push-to-talk key unavailable ({err}); check the shortcut in Settings → Voice")
     })?;
-    // The Windows desktop code has no key to hold yet; its stream of edges belongs here.
+    // The start key pressed while the agent acts is a stop and never starts listening.
+    #[cfg(target_os = "linux")]
+    return Ok(Some(highdive_core::start_key::start_key(keys)));
+    // The Windows desktop code has no key to hold yet. Its stream of edges belongs here, behind
+    // `start_key` as above.
     #[cfg(windows)]
-    let keys: std::sync::mpsc::Receiver<Option<bool>> = {
+    {
         let _ = shortcut;
-        return Err(
+        Err(
             "push-to-talk is not available on Windows yet; choose Mic on in Settings → Voice"
                 .into(),
-        );
-    };
-    // The start key pressed while the agent acts is a stop and never starts listening.
-    Ok(Some(highdive_core::start_key::start_key(keys)))
+        )
+    }
 }
 
 /// Bind the key that opens the text box from idle. Failure is a notice, not an error: listening still

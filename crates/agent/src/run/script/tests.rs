@@ -655,7 +655,8 @@ fn nothing_contacts_a_network_path_before_the_user_agrees() {
     codes.push(format!(
         r#"tool("open", #{{target: "file://{server}/share/a.txt"}});"#
     ));
-    if linked {
+    // An address holds no spaces, and a user name may: then this spelling is only an app's name.
+    if linked && !link.contains(' ') {
         codes.push(format!(
             r#"tool("open", #{{target: "file:///{link}/a.txt"}});"#
         ));

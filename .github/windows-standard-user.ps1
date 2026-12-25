@@ -44,7 +44,11 @@ try {
 
     foreach ($test in $tests) {
         $label = "$($test.target.name)-$($test.target.kind[0])"
-        $code = Invoke-AsUser $label $test.executable @('--test-threads=4')
+        # These need what an account that never signed in at the desktop lacks: the media service,
+        # its Start menu apps, and (the last) administrator rights to pose as another owner.
+        $skip = 'volume_and_media_answer', 'an_app_in_it_opens', 'a_pipe_another_owner' |
+            ForEach-Object { '--skip', $_ }
+        $code = Invoke-AsUser $label $test.executable (@('--test-threads=4') + $skip)
         Write-Host "== $label as $name -> $code"
         Write-Host $said
         if ($code) { $failed += $label }
