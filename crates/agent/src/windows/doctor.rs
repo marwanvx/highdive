@@ -10,13 +10,8 @@ use ::windows::{
         UI::WindowsAndMessaging::{GetSystemMetrics, SM_REMOTESESSION},
     },
 };
+use highdive_desktop::{KeyWatch, Screen, Win32, elements::Values};
 use std::{os::windows::process::CommandExt, process::Stdio};
-
-/// The screen and key checks belong to the desktop adapter, which fills these in.
-const DESKTOP: [&str; 2] = [
-    "Screen capture: not in this build yet",
-    "Double Escape stop: not in this build yet",
-];
 
 struct Check {
     name: String,
@@ -70,6 +65,32 @@ fn ocr(language: &str) -> Result<(), String> {
         .ok_or_else(|| "it has no data for your language".into())
 }
 
+fn picture(win32: Win32) -> Result<(), String> {
+    let monitors = win32.monitors().map_err(|e| e.to_string())?;
+    let first = monitors.first().ok_or("Windows reports no monitor")?;
+    Screen::new(win32)
+        .grab(first)
+        .map(drop)
+        .map_err(|e| e.to_string())
+}
+
+/// Sends a key release that no keyboard has, and sees it come by.
+fn watching() -> Result<(), String> {
+    KeyWatch::start(|| None, |_| {})
+        .and_then(|watch| watch.probe())
+        .map_err(|e| e.to_string())
+}
+
+fn controls(win32: Win32) -> Result<(), String> {
+    let front = win32.focused().ok_or("no window is in front")?;
+    tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .and_then(|runtime| runtime.block_on(Values::new(win32).passwords(front)))
+        .map(drop)
+        .map_err(|e| e.to_string())
+}
+
 /// Print the checks and say whether all passed.
 pub fn doctor() -> bool {
     let (major, minor, build) = version();
@@ -78,7 +99,24 @@ pub fn doctor() -> bool {
         .unwrap_or_else(|_| "en".into());
     // SAFETY: only asks.
     let remote = unsafe { GetSystemMetrics(SM_REMOTESESSION) } != 0;
+    let desktop = Win32::connect();
+    let desktop = desktop.as_ref().map_err(ToString::to_string);
     let checks = [
+        Check {
+            name: "Seeing the screen".into(),
+            result: desktop.clone().and_then(|&win32| picture(win32)),
+            fix: "Unlock the screen and run this from your own desktop, not from a service.",
+        },
+        Check {
+            name: "Watching for double Escape".into(),
+            result: desktop.clone().and_then(|_| watching()),
+            fix: "Another program may be blocking keyboard hooks, often security software: allow Highdive in it.",
+        },
+        Check {
+            name: "Reading an app's controls".into(),
+            result: desktop.and_then(|&win32| controls(win32)),
+            fix: "Without this Highdive works from the picture alone. Restart Windows if it persists.",
+        },
         Check {
             name: format!("Windows {major}.{minor} build {build}"),
             result: (build >= 19041)
@@ -124,9 +162,6 @@ pub fn doctor() -> bool {
             "this computer's screen"
         }
     );
-    for line in DESKTOP {
-        println!("INFO  {line}");
-    }
     let mut healthy = true;
     for check in checks {
         match check.result {
