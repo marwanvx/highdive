@@ -119,7 +119,8 @@ Column {
             notes.push(qsTr("Deepgram hears English only. For %1, choose “On this computer”.").arg(row.name))
         else if (moonshine && row.sizes.length === 0)
             notes.push(qsTr("Moonshine does not know %1. Use Whisper.").arg(row.name))
-        if (!row.voice.published)
+        // Windows has voices of its own: the page about replies says when one is missing.
+        if (!row.voice.published && Qt.platform.os !== "windows")
             notes.push(qsTr("There is no voice for %1 yet, so replies stay on screen.").arg(row.name))
         if (!row.ocr.installed && !row.ocr.pinned)
             notes.push(qsTr("To read %1 text on screen, install its Tesseract data with your system packages.").arg(row.name))
@@ -189,6 +190,8 @@ Column {
     readonly property bool voiceless: !!languageRow && !languageRow.voice.installed
     readonly property bool canSpeak: !voiceless && speaker === ""
     readonly property string speakingNeeds: {
+        if (Qt.platform.os === "windows")
+            return voiceless ? qsTr("Windows has no %1 voice yet.").arg(languageRow.name) : ""
         if (languageRow && !languageRow.voice.published) return qsTr("There is no voice for %1 yet.").arg(languageRow.name)
         if (speaker !== "") return qsTr("Install the package %2 first: it has the “%1” program.")
             .arg(speaker).arg(speaker === "piper" ? "piper-tts" : "alsa-utils")

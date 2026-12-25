@@ -154,6 +154,19 @@ Column {
             onToggled: root.controller.apply({ spoken_replies: root.cfg.spoken_replies ? "false" : "true" })
         }
 
+        // Windows has voices of its own, added in its settings.
+        SettingRow {
+            visible: Qt.platform.os === "windows"
+            title: qsTr("Windows voices")
+            hint: qsTr("Add one under Settings > Time & language > Speech.")
+
+            SettingsButton {
+                label: qsTr("Open")
+                Accessible.name: qsTr("Open Windows speech settings")
+                onClicked: Qt.openUrlExternally("ms-settings:speech")
+            }
+        }
+
         // Only the voice is missing: fetching it is how they are turned on.
         DownloadRow {
             id: fetch

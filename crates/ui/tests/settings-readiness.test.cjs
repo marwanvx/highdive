@@ -172,8 +172,8 @@ test("the language page says why English is used instead and what a language lac
     const voice = source("VoiceSettings")
     const qs = text => Object.assign(new String(text), { arg: value => qs(text.replace(/%\d/, value)) })
     const languages = [{ code: "ko", name: "Korean" }, { code: "en", name: "English" }]
-    const notes = (info, language, languageRow) => {
-        const context = { cfg: { voice_language: language, voice_model: "tiny" }, qsTr: qs, languageInfo: { languages, ...info },
+    const notes = (info, language, languageRow, os = "linux") => {
+        const context = { Qt: { platform: { os } }, cfg: { voice_language: language, voice_model: "tiny" }, qsTr: qs, languageInfo: { languages, ...info },
             languageRow, moonshine: true }
         context.languageName = code => languages.find(l => l.code === code)?.name ?? code
         return evaluate(voice, "function languageNotes()", context).map(String)
@@ -189,6 +189,8 @@ test("the language page says why English is used instead and what a language lac
     assert.match(text, /Moonshine does not know Korean\. Use Whisper/)
     assert.match(text, /There is no voice for Korean yet/)
     assert.match(text, /say stop, cancel, yes and no in English/)
+    // Windows has voices of its own, whatever Highdive publishes.
+    assert.doesNotMatch(notes({ language: "ko" }, "ko", korean, "windows").join("\n"), /no voice/)
 })
 
 test("a reply's lines run by their first strong character, and words of the other direction stay together", () => {
