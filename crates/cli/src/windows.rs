@@ -38,20 +38,19 @@ pub fn start_in_background() -> io::Result<()> {
         .map(drop)
 }
 
-/// `false`: it could not be started, so nothing has run.
+/// Run Highdive and report a crash; whether it ended well. An error means nothing has run.
 pub fn watch() -> io::Result<bool> {
     let status = Command::new(std::env::current_exe()?)
         .arg(RUN)
         .creation_flags(CREATE_NO_WINDOW.0)
         .status()?;
-    let quiet = status.success() || status.code() == Some(TOLD.into());
-    if !quiet {
+    if !status.success() && status.code() != Some(TOLD.into()) {
         alert(&format!(
             "Highdive stopped unexpectedly and has closed. Open it again.\n\nIf this keeps happening, \
              run `highdive doctor` in a terminal and report this with it: {status}"
         ));
     }
-    Ok(quiet)
+    Ok(status.success())
 }
 
 /// With no console there is nowhere else to say why Highdive did not start.
