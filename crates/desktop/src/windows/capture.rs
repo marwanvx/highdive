@@ -300,6 +300,15 @@ fn layer(top: &Top, ours: &impl Fn(u32) -> bool, focused: u64) -> Layer {
 }
 
 impl Win32 {
+    /// The front window that is in the way at a point, by the rule of [`over`](Self::over).
+    pub(super) fn window_at(&self, x: i32, y: i32) -> Option<u64> {
+        immersive()
+            .into_iter()
+            .chain(self.tops().ok()?)
+            .find(|top| self.over(top.id, x, y))
+            .map(|top| top.id)
+    }
+
     /// Whether this window is in the way at a point of the screen, as pictures judge it: a window that lets the
     /// pointer through, or a hole of an overlay, is not there.
     pub fn over(&self, window: u64, x: i32, y: i32) -> bool {
@@ -529,6 +538,13 @@ impl Screen {
                 }
             }
             after.occluders.clone_from(&before.occluders);
+            // Password fields may be found while the picture is taken: those of either look are masked.
+            for field in &after.passwords {
+                if !before.passwords.contains(field) {
+                    before.passwords.push(*field);
+                }
+            }
+            after.passwords.clone_from(&before.passwords);
             if before.validate(&after).is_ok() {
                 return Ok((before.filter_fitting(&frame)?, before));
             }

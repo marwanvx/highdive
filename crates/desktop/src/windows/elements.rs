@@ -309,7 +309,13 @@ impl Values {
                 let _ = answer.send(job(session));
             }
         }));
-        let unavailable = || io::Error::other("Windows accessibility is not available");
+        // Unsupported, and nothing else is: a caller may go on without accessibility.
+        let unavailable = || {
+            io::Error::new(
+                io::ErrorKind::Unsupported,
+                "Windows accessibility is not available",
+            )
+        };
         if sent.is_err() {
             self.thread = None;
             return Err(unavailable());

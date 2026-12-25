@@ -62,6 +62,25 @@ impl Camera {
     }
 }
 
+/// Where the password fields are. A search that fails twice gives no picture; where UI Automation
+/// cannot be had at all, a task works from the picture, as on Linux.
+async fn passwords(values: &mut Values, window: u64) -> io::Result<Vec<Rect>> {
+    let started = Instant::now();
+    let found = match values.passwords(window).await {
+        Err(_) => values.passwords(window).await,
+        found => found,
+    };
+    let found = match found {
+        Err(e) if e.kind() == io::ErrorKind::Unsupported => {
+            capture_stats::record("mask_unknown", Duration::ZERO);
+            Vec::new()
+        }
+        found => found?,
+    };
+    capture_stats::record("password_scan", started.elapsed());
+    Ok(found)
+}
+
 pub(crate) struct WindowsDesktop {
     win32: Win32,
     camera: Camera,
@@ -145,21 +164,6 @@ impl WindowsDesktop {
         }
     }
 
-    /// Where the password fields are. An app that does not answer gets no picture; where UI
-    /// Automation cannot be had at all, a task works from the picture, as on Linux.
-    async fn passwords(&mut self, window: u64) -> io::Result<Vec<Rect>> {
-        let started = Instant::now();
-        let found = match self.values.passwords(window).await {
-            Err(e) if e.kind() == io::ErrorKind::TimedOut => return Err(e),
-            found => found.unwrap_or_else(|_| {
-                capture_stats::record("mask_unknown", Duration::ZERO);
-                Vec::new()
-            }),
-        };
-        capture_stats::record("password_scan", started.elapsed());
-        Ok(found)
-    }
-
     /// A filtered frame of the focused window, numbered by `marks`. `local` frames are only compared
     /// here and never shared, so they skip the password scan.
     async fn grab(
@@ -170,26 +174,34 @@ impl WindowsDesktop {
         let mut tries = 3;
         let (model, scene): (ModelFrame, Scene) = loop {
             let front = self.front()?;
-            let passwords = if local {
-                Vec::new()
-            } else {
-                self.passwords(front).await?
-            };
             let marks = marks.clone();
-            let taken = self
-                .camera
-                .run(move |screen| {
-                    screen.capture_for_model(highdive_core::is_client, |scene, _| {
-                        // The password fields were looked for in that window only.
-                        if !local && scene.window != front {
-                            return Err(io::ErrorKind::Interrupted.into());
+            // The fields are looked for while the picture is taken, and waited for after it.
+            let (found, searched) = mpsc::sync_channel(1);
+            let values = &mut self.values;
+            let search = async move {
+                if !local {
+                    let _ = found.send(passwords(values, front).await);
+                }
+            };
+            let take = self.camera.run(move |screen| {
+                let mut fields = None;
+                screen.capture_for_model(highdive_core::is_client, |scene, after| {
+                    // The password fields are looked for in that window only.
+                    if !local && scene.window != front {
+                        return Err(io::ErrorKind::Interrupted.into());
+                    }
+                    if !local && after {
+                        if fields.is_none() {
+                            let gone = |_| io::Error::other("the password search stopped");
+                            fields = Some(searched.recv().map_err(gone)??);
                         }
-                        scene.passwords.extend_from_slice(&passwords);
-                        scene.marks.clone_from(&marks);
-                        Ok(())
-                    })
+                        scene.passwords.extend(fields.iter().flatten());
+                    }
+                    scene.marks.clone_from(&marks);
+                    Ok(())
                 })
-                .await;
+            });
+            let ((), taken) = tokio::join!(search, take);
             tries -= 1;
             match taken {
                 Err(e) if e.kind() == io::ErrorKind::Interrupted && tries > 0 => {
