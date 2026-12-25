@@ -206,6 +206,19 @@ impl TestWindow {
         }
     }
 
+    /// Waits until the events from `since` on, taken together, satisfy `wanted`.
+    pub fn until_events(&self, since: usize, what: &str, wanted: impl Fn(&[Value]) -> bool) {
+        let end = Instant::now() + PATIENCE;
+        while !wanted(&self.events(since)) {
+            assert!(
+                Instant::now() < end,
+                "timed out waiting for {what}\n{}",
+                self.recent()
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
     /// The last input events, to say what did arrive when what was waited for did not.
     fn recent(&self) -> String {
         let events = self.log.0.lock().unwrap();

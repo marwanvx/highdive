@@ -437,9 +437,8 @@ async fn buttons_wheels_and_drags_arrive_as_sent() {
     move_to(&mut desktop, window.center("list")).await;
     let since = window.mark();
     send(&mut desktop, InputEvent::Scroll { dx: 0, dy: 3 }).await;
-    wait_until("three notches at the list", || {
-        let events = window.events(since);
-        (events.iter().filter(|e| mouse("list", "wheel")(e)).count() == 3).then_some(())
+    window.until_events(since, "three notches at the list", |events| {
+        events.iter().filter(|e| mouse("list", "wheel")(e)).count() == 3
     });
     let scrolled = window.until_state("the list scrolled down", |s| s["top"].as_i64() > Some(0));
     println!("3 notches moved the list {} items", scrolled["top"]);
