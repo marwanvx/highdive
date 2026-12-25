@@ -2,6 +2,7 @@
 //! Input, held keys and the key watch on the real desktop of a throwaway Windows machine; see
 //! `docs/DEVELOPMENT.md`. "The user" here is input without Highdive's mark, as from any other program.
 
+mod normal_user;
 mod support;
 
 use highdive_core::action::{Action, Blocked, Context, Effect, Executor, Target, Text};
@@ -447,6 +448,103 @@ async fn held_keys_and_buttons_are_released_on_drop_and_panic() {
             (!down(VK_SHIFT) && !down(VK_LBUTTON)).then_some(())
         });
     }
+}
+
+#[tokio::test]
+#[ignore = "takes over the screen"]
+async fn clicks_follow_within_the_double_click_time_and_scroll_goes_both_ways() {
+    let (mut injector, _watch, _noticed, desktop) = rig();
+    let window = TestWindow::open(&[]);
+    desktop.focus(window.id()).await.unwrap();
+    let at = window.center("canvas");
+    move_to(&mut injector, at).await;
+    let since = window.mark();
+    act(&mut injector, InputEvent::DoubleClick(Button::Left))
+        .await
+        .unwrap();
+    act(&mut injector, InputEvent::Click(Button::Left))
+        .await
+        .unwrap();
+    let presses = |events: &[Value]| {
+        events
+            .iter()
+            .filter(|e| mouse("canvas", "down")(e) || mouse("canvas", "double")(e))
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    window.until_events(since, "three presses", |e| presses(e).len() == 3);
+    let three = presses(&window.events(since));
+    let micros = three[2]["t"].as_u64().unwrap() - three[0]["t"].as_u64().unwrap();
+    // SAFETY: takes no pointer.
+    let limit = unsafe { GetDoubleClickTime() };
+    println!("triple click in {micros} us; the system allows {limit} ms between two");
+    assert!(micros < u64::from(limit) * 1000);
+    assert!(
+        three
+            .iter()
+            .all(|e| e["x"].as_f64() == Some(at.0) && e["y"].as_f64() == Some(at.1))
+    );
+    for (dx, dy, action) in [(0, 2, "wheel"), (-2, 0, "hwheel")] {
+        let since = window.mark();
+        act(&mut injector, InputEvent::Scroll { dx, dy })
+            .await
+            .unwrap();
+        let turned = window.wait(since, action, mouse("canvas", action));
+        assert_eq!(turned["delta"], -240, "{action}");
+    }
+}
+
+/// An ordinary account's rights: the runner itself is an administrator.
+#[test]
+#[ignore = "takes over the screen"]
+fn a_standard_user_can_type_and_stop() {
+    let _desktop = desktop();
+    let higher = TestWindow::open(&["--title", "Highdive elevated", "--at", "720", "300"]);
+    normal_user::run(
+        "as_a_standard_user",
+        &[("HIGHDIVE_TEST_HIGHER", higher.id().to_string())],
+    );
+}
+
+#[tokio::test]
+#[ignore = "run by the test above"]
+async fn as_a_standard_user() {
+    let Ok(higher) = std::env::var("HIGHDIVE_TEST_HIGHER") else {
+        return;
+    };
+    let higher: u64 = higher.parse().unwrap();
+    let (mut injector, watch, noticed, desktop) = rig();
+    let mut own = TestWindow::open(&["--title", "Highdive own"]);
+    desktop.focus(own.id()).await.unwrap();
+    injector.saw(own.id());
+    act(&mut injector, text("no rights needed")).await.unwrap();
+    own.until_state("the text", |s| s["edit"] == "no rights needed");
+    escape();
+    escape();
+    assert_eq!(
+        noticed.recv_timeout(Duration::from_secs(2)),
+        Ok(Notice::Stop)
+    );
+
+    desktop.focus(higher).await.unwrap();
+    injector.forget();
+    let refused = act(&mut injector, text("must not arrive"))
+        .await
+        .unwrap_err();
+    assert_eq!(refused.kind(), io::ErrorKind::PermissionDenied, "{refused}");
+    // What the watch can see while an administrator window has the keyboard.
+    println!(
+        "with an administrator window in front, probe: {:?}",
+        watch.probe()
+    );
+    while noticed.try_recv().is_ok() {}
+    std::thread::sleep(DOUBLE);
+    escape();
+    escape();
+    println!(
+        "double Escape there: {:?}",
+        noticed.recv_timeout(Duration::from_secs(1))
+    );
 }
 
 /// Holds Shift and a mouse button in a process that is then killed.
@@ -950,7 +1048,7 @@ async fn measure(
         }
         let mut typed = mixed(run);
         // A console takes a line when Enter comes.
-        if app.name == "console" {
+        if app.name.ends_with("console") {
             typed.push('\n');
         }
         injector.saw(app.window);
@@ -1015,7 +1113,7 @@ fn end_tree(pid: u32) {
 
 #[tokio::test]
 #[ignore = "takes over the screen"]
-async fn mixed_text_arrives_whole_in_four_apps() {
+async fn mixed_text_arrives_whole_in_every_app() {
     let (mut injector, _watch, _noticed, desktop) = rig();
     let folder = folder();
     let window = TestWindow::open(&["--size", "1200", "700"]);
@@ -1080,10 +1178,27 @@ t.oninput=()=>document.title='HDTYPE '+t.value.length+' '+h(t.value);t.focus();d
         .status()
         .unwrap();
     let console_window = find_window(&desktop, "HDCONSOLE");
+    // The terminal that is the default here is Windows Terminal; the classic console is the other one.
+    let classic = folder.join("classic");
+    std::fs::create_dir_all(&classic).unwrap();
+    std::fs::copy(&script, classic.join("read.ps1")).unwrap();
+    let title = std::fs::read_to_string(classic.join("read.ps1"))
+        .unwrap()
+        .replace("HDCONSOLE", "HDCLASSIC");
+    std::fs::write(classic.join("read.ps1"), title).unwrap();
+    Command::new("cmd.exe")
+        .args(["/c", "start", "", "conhost.exe", "powershell.exe"])
+        .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
+        .arg(classic.join("read.ps1"))
+        .creation_flags(CREATE_NO_WINDOW)
+        .status()
+        .unwrap();
+    let classic_window = find_window(&desktop, "HDCLASSIC");
     for (name, id) in [
         ("Notepad", notepad_window),
         ("Edge", edge_window),
         ("console", console_window),
+        ("classic console", classic_window),
     ] {
         println!("{name}: {}", describe(&desktop, id));
     }
@@ -1095,8 +1210,15 @@ t.oninput=()=>document.title='HDTYPE '+t.value.length+' '+h(t.value);t.focus();d
             })
         }
     };
-    let lines = folder.clone();
-    let mut line = 0;
+    let read_lines = |folder: PathBuf| -> Arrived {
+        let mut line = 0;
+        Box::new(move |_, typed| {
+            line += 1;
+            let file = folder.join(format!("line{line}.txt"));
+            within(Duration::from_secs(5), || file.is_file())
+                && std::fs::read_to_string(&file).unwrap() == typed
+        })
+    };
     let mut apps = [
         App {
             name: "test window",
@@ -1131,12 +1253,13 @@ t.oninput=()=>document.title='HDTYPE '+t.value.length+' '+h(t.value);t.focus();d
         App {
             name: "console",
             window: console_window,
-            arrived: Box::new(move |_, typed| {
-                line += 1;
-                let file = lines.join(format!("line{line}.txt"));
-                within(Duration::from_secs(5), || file.is_file())
-                    && std::fs::read_to_string(&file).unwrap() == typed
-            }),
+            arrived: read_lines(folder.clone()),
+            edit: None,
+        },
+        App {
+            name: "classic console",
+            window: classic_window,
+            arrived: read_lines(classic.clone()),
             edit: None,
         },
     ];
@@ -1185,7 +1308,7 @@ t.oninput=()=>document.title='HDTYPE '+t.value.length+' '+h(t.value);t.focus();d
         {
             wrong.push(format!("{}: one at a time", app.name));
         }
-        if app.edit.is_some() && measure(&mut injector, app, Duration::ZERO, true, 30).await > 0 {
+        if app.edit.is_some() && measure(&mut injector, app, Duration::ZERO, true, runs).await > 0 {
             wrong.push(format!("{}: in groups", app.name));
         }
     }
@@ -1200,6 +1323,7 @@ t.oninput=()=>document.title='HDTYPE '+t.value.length+' '+h(t.value);t.focus();d
     // Only our own shell: the terminal's process may host other consoles too, the runner's among them.
     let shell = std::fs::read_to_string(folder.join("shell.pid")).unwrap();
     end_tree(shell.trim().parse().unwrap());
+    end_tree(pid(classic_window));
     end_tree(pid(edge_window));
     let _ = edge.kill();
     let _ = edge.wait();
