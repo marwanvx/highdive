@@ -431,6 +431,7 @@ mod tests {
         assert_eq!(none().unwrap(), newer);
         let installed = put("AppData/Local/Programs/OpenAI/Codex/bin", "codex.exe");
         assert_eq!(none().unwrap(), installed);
+        fs::remove_dir_all(h.join("AppData/Local")).unwrap();
         // The script npm writes for Unix shells cannot be started here.
         let shell = put("AppData/Roaming/npm", "codex");
         assert!(none().is_err() && find_codex(Some(&shell), None, None).is_err());
