@@ -47,9 +47,13 @@ fn folder() -> PathBuf {
 
 /// Runs a script in Windows PowerShell, which has WinForms and WPF on every Windows.
 fn script(name: &str, code: &str) -> App {
+    run_in("powershell.exe".as_ref(), name, code)
+}
+
+fn run_in(powershell: &std::path::Path, name: &str, code: &str) -> App {
     let file = folder().join(name);
     std::fs::write(&file, format!("\u{feff}{code}")).unwrap();
-    App(Command::new("powershell.exe")
+    App(Command::new(powershell)
         .args(["-NoProfile", "-STA", "-ExecutionPolicy", "Bypass", "-File"])
         .arg(file)
         .creation_flags(CREATE_NO_WINDOW)
@@ -937,8 +941,17 @@ async fn what_is_typed_into_a_run_box_or_an_address_bar_asks_first() {
         "(New-Object -ComObject Shell.Application).Windows() | ForEach-Object { $_.Quit() }",
     );
 
+    // Under another name: a dialog of powershell.exe itself counts as a terminal's.
+    let host = folder().join("dialogs.exe");
+    let system = std::env::var("SystemRoot").unwrap();
+    std::fs::copy(
+        PathBuf::from(system).join(r"System32\WindowsPowerShell\v1.0\powershell.exe"),
+        &host,
+    )
+    .unwrap();
     for kind in ["OpenFileDialog", "SaveFileDialog"] {
-        let _dialog = script(
+        let _dialog = run_in(
+            &host,
             "dialog.ps1",
             &format!(
                 "Add-Type -AssemblyName System.Windows.Forms\n$d = New-Object Windows.Forms.{kind}\n\
