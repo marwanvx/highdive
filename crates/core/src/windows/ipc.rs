@@ -229,8 +229,8 @@ mod tests {
                 CREATE_NEW_CONSOLE, GetCurrentProcess, GetCurrentThread, OpenProcessToken,
             },
         },
-        core::w,
     };
+    use ::windows::core::w;
     use std::{
         fs,
         io::{BufRead, BufReader},
