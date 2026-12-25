@@ -5,7 +5,8 @@ const { join } = require("node:path")
 const assert = require("node:assert/strict")
 const { test } = require("node:test")
 
-const source = name => readFileSync(join(__dirname, "..", name + ".qml"), "utf8")
+// A Windows checkout has CRLF line ends.
+const source = name => readFileSync(join(__dirname, "..", name + ".qml"), "utf8").replaceAll("\r\n", "\n")
 const settings = source("SettingsPage")
 const tr = text => ({ toString: () => text, arg: value => text.replace("%1", value) })
 

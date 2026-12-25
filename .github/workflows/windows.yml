@@ -81,12 +81,15 @@ jobs:
         run: cargo clippy --locked -p highdive-ui --all-targets -- -D warnings
 
       - name: Build
+        id: build
         run: cargo build --locked -p highdive-ui --features test-driver
 
       - name: Test Settings readiness
         run: node --test crates/ui/tests/settings-readiness.test.cjs
 
       - name: Drive the bar on the desktop
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 20
         run: ./crates/ui/tests/windows/screen.ps1 -Shots shots
 
       - name: Keep the screenshots
