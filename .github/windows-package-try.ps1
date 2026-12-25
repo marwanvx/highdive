@@ -103,11 +103,14 @@ $before = [Win]::Visible()
 $start = Join-Path $app 'Start Highdive.exe'
 $answer = Join-Path $Report 'opened.txt'
 $open = "try { Start-Process -FilePath '$start' -ErrorAction Stop; 'started' } catch { `$_.Exception.Message } | Set-Content -LiteralPath '$answer'"
-$opener = Start-Process pwsh -ArgumentList '-NoProfile', '-EncodedCommand', ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($open))) -PassThru -WindowStyle Hidden
+$opener = Start-Process pwsh -ArgumentList '-NoProfile', '-EncodedCommand', ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($open))) -PassThru
+# Not hidden: a warning the shell puts up would inherit that and wait unseen.
 Start-Sleep -Seconds 15
 $told = if (Test-Path $answer) { (Get-Content $answer -Raw).Trim() } else { 'still waiting for an answer' }
 Say "the shell's answer to opening it: $told; processes: $((Get-Process highdive, highdive-ui, 'Start Highdive' -ErrorAction SilentlyContinue).Name -join ', ')"
-$new = @([Win]::Visible() | Where-Object { $_ -notin $before })
+$new = @([Win]::Visible() | Where-Object {
+        $id = 0; [void][Win]::GetWindowThreadProcessId($_, [ref]$id)
+        $_ -notin $before -and $id -ne $opener.Id -and (Get-Process -Id $id -ErrorAction SilentlyContinue).Name -notin 'conhost', 'WindowsTerminal', 'OpenConsole' })
 Say "opening the marked program from the shell shows: $(if ($new) { ($new | ForEach-Object { Describe $_ }) -join '; ' } else { 'no window' })"
 Say "SmartScreen setting of this machine: $((Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer' -ErrorAction SilentlyContinue).SmartScreenEnabled)"
 Shot 'opened-marked'

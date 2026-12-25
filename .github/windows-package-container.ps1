@@ -34,6 +34,8 @@ $daemon.Kill()
 Get-Content C:\hd\daemon.err, C:\hd\bar.err -ErrorAction SilentlyContinue
 exit $failed
 '@
+# Some runner images come with the service stopped.
+Start-Service docker
 docker pull --quiet mcr.microsoft.com/windows/servercore:ltsc2025
 if ($LASTEXITCODE) { throw 'no container image' }
 docker run --rm --user ContainerUser -v "${work}:C:\hd" mcr.microsoft.com/windows/servercore:ltsc2025 `
