@@ -1,20 +1,15 @@
 //! Opening things: installed apps by name, URLs, files and folders. Resolving only reads; starting
 //! is the system folder's job and needs the executor's authorization. A target never starts with `-`.
+pub(crate) use crate::system::open::{code_name, default_browser, handler, runs_code};
+pub(crate) mod entries;
+pub use crate::system::open::{app_dirs, launch, scan};
 use highdive_core::action::Open;
 use std::{
-    collections::HashSet,
     env, fs,
-    io::Read,
-    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
 };
 
-#[cfg(target_os = "linux")]
-pub use crate::linux::open::launch;
-#[cfg(target_os = "linux")]
-pub(crate) use crate::linux::open::{default_browser, handler};
-
-/// One installed application, from its desktop entry.
+/// One installed application: its desktop entry on Linux, its Start menu entry on Windows.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Entry {
     /// File name without `.desktop`, e.g. `org.gnome.Calculator`.
@@ -24,130 +19,11 @@ pub struct Entry {
     /// Window classes the entry itself points to: StartupWMClass and the program it runs.
     pub(crate) classes: Vec<String>,
     pub(crate) dbus_activatable: bool,
-    /// The name in every language, lower case.
-    names: Vec<String>,
+    /// The name in every language the system gives, lower case.
+    pub(crate) names: Vec<String>,
     /// Generic name and keywords, lower case: weaker than a name.
-    keywords: Vec<String>,
-    capabilities: Vec<String>,
-}
-
-/// Where desktop entries live, most specific first (the XDG order).
-pub fn app_dirs() -> Vec<PathBuf> {
-    let home = env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .or_else(|| env::home_dir().map(|h| h.join(".local/share")));
-    let system = env::var("XDG_DATA_DIRS")
-        .ok()
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "/usr/local/share:/usr/share".into());
-    home.into_iter()
-        .chain(env::split_paths(&system))
-        .map(|d| d.join("applications"))
-        .collect()
-}
-
-pub(crate) fn parse(id: &str, path: &Path, text: &str) -> Option<Entry> {
-    let (mut name, mut names, mut keywords) = (None, vec![], vec![]);
-    let (mut is_app, mut has_exec, mut shown) = (false, false, true);
-    let mut dbus_activatable = false;
-    let (mut capabilities, mut classes) = (vec![], vec![]);
-    let mut in_entry = false;
-    for line in text.lines().map(str::trim) {
-        if line.starts_with('[') {
-            in_entry = line == "[Desktop Entry]";
-            continue;
-        }
-        let Some((key, value)) = line.split_once('=').filter(|_| in_entry) else {
-            continue;
-        };
-        match key.trim() {
-            "Type" => is_app = value == "Application",
-            "DBusActivatable" => dbus_activatable = value == "true",
-            "Exec" => {
-                has_exec = !value.trim().is_empty();
-                classes.extend(program(value));
-            }
-            "StartupWMClass" => classes.push(value.trim().to_owned()),
-            "NoDisplay" | "Hidden" if value == "true" => shown = false,
-            "Name" => {
-                name = Some(value.trim().to_owned());
-                names.push(value.trim().to_lowercase());
-            }
-            "Categories" | "MimeType" => capabilities.extend(
-                value
-                    .split(';')
-                    .filter(|v| !v.is_empty())
-                    .map(str::to_lowercase),
-            ),
-            "GenericName" => keywords.push(value.trim().to_lowercase()),
-            k if k.starts_with("Name[") => names.push(value.trim().to_lowercase()),
-            "Keywords" => keywords.extend(
-                value
-                    .split(';')
-                    .map(|k| k.trim().to_lowercase())
-                    .filter(|k| !k.is_empty()),
-            ),
-            _ => {}
-        }
-    }
-    (is_app && has_exec && shown).then_some(Entry {
-        id: id.to_owned(),
-        path: path.to_owned(),
-        name: name?,
-        classes,
-        dbus_activatable,
-        names,
-        keywords,
-        capabilities,
-    })
-}
-
-/// The program an Exec line runs, which toolkits use as the window class. None when it only starts
-/// something else (`sh -c ...`, `flatpak run ...`, a script), whose windows are not the launcher's.
-fn program(exec: &str) -> Option<String> {
-    let mut words = exec
-        .split_whitespace()
-        .map(|w| w.trim_matches('"'))
-        .skip_while(|w| *w == "env" || w.ends_with("/env") || w.contains('='));
-    let program = Path::new(words.next()?).file_name()?.to_str()?;
-    words
-        .all(|w| w.starts_with(['-', '%']))
-        .then(|| program.to_owned())
-}
-
-/// Entries of every directory. The first directory to define an id wins, as in the XDG spec.
-/// shortcut: nested directories are not scanned, upgrade when an app that needs them shows up.
-pub fn scan(dirs: &[PathBuf]) -> Vec<Entry> {
-    let mut found = Vec::new();
-    let mut seen = HashSet::new();
-    for dir in dirs {
-        let Ok(files) = fs::read_dir(dir) else {
-            continue;
-        };
-        let mut files: Vec<_> = files.filter_map(Result::ok).map(|f| f.path()).collect();
-        files.sort();
-        for path in files {
-            let Some(id) = path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .and_then(|n| n.strip_suffix(".desktop"))
-            else {
-                continue;
-            };
-            let Ok(text) = fs::read_to_string(&path) else {
-                continue;
-            };
-            // Claim the readable ID before filtering: a hidden entry masks lower copies.
-            if !seen.insert(id.to_owned()) {
-                continue;
-            }
-            if let Some(entry) = parse(id, &path, &text) {
-                found.push(entry);
-            }
-        }
-    }
-    found
+    pub(crate) keywords: Vec<String>,
+    pub(crate) capabilities: Vec<String>,
 }
 
 /// How well an entry answers the words the user said, 0 for not at all.
@@ -262,7 +138,9 @@ pub fn url(url: &str) -> Result<Open, String> {
     ) {
         return Err(format!("{scheme}: addresses are not opened"));
     }
+    // A single letter is a drive on Windows, not a scheme.
     let ok = scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+        && (scheme.len() > 1 || !cfg!(windows))
         && scheme
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c))
@@ -275,9 +153,9 @@ pub fn url(url: &str) -> Result<Open, String> {
         && !url.chars().any(|c| c.is_whitespace() || c.is_control());
     if ok && scheme == "file" {
         let path = url[5..].strip_prefix("//").unwrap_or(&url[5..]);
-        if !path.starts_with('/') || path.contains(['%', '?', '#']) {
-            return Err("open the decoded local path instead".into());
-        }
+        let path = crate::system::open::url_path(path)
+            .filter(|path| !path.contains(['%', '?', '#']))
+            .ok_or("open the decoded local path instead")?;
         return if Path::new(path).is_dir() {
             folder(path)
         } else {
@@ -294,9 +172,11 @@ pub fn url(url: &str) -> Result<Open, String> {
 /// An absolute path, `~` expanded.
 pub(crate) fn expand(path: &str) -> Result<PathBuf, String> {
     let expanded = match path.strip_prefix('~') {
-        Some(rest) if rest.is_empty() || rest.starts_with('/') => env::home_dir()
-            .ok_or("no home folder")?
-            .join(rest.trim_start_matches('/')),
+        Some(rest) if rest.is_empty() || rest.starts_with(std::path::is_separator) => {
+            env::home_dir()
+                .ok_or("no home folder")?
+                .join(rest.trim_start_matches(std::path::is_separator))
+        }
         _ => PathBuf::from(path),
     };
     if expanded.is_absolute() {
@@ -309,48 +189,9 @@ pub(crate) fn expand(path: &str) -> Result<PathBuf, String> {
 }
 
 fn existing(path: &str) -> Result<(PathBuf, fs::Metadata), String> {
-    let real = expand(path)?
-        .canonicalize()
-        .map_err(|e| format!("{path}: {e}"))?;
+    let real = crate::system::open::real(&expand(path)?).map_err(|e| format!("{path}: {e}"))?;
     let meta = real.metadata().map_err(|e| format!("{path}: {e}"))?;
     Ok((real, meta))
-}
-
-pub(crate) const CODE_EXTENSIONS: &[&str] = &[
-    "sh",
-    "bash",
-    "zsh",
-    "fish",
-    "py",
-    "pl",
-    "rb",
-    "js",
-    "php",
-    "run",
-    "bin",
-    "appimage",
-    "desktop",
-    "jar",
-    "deb",
-    "rpm",
-    "flatpakref",
-    "snap",
-    "bat",
-    "exe",
-    "msi",
-];
-
-/// A file that can run code when its default app or the system opens it: executable bit,
-/// script or installer extension, desktop entry, or a `#!` first line.
-pub(crate) fn runs_code(real: &Path, meta: &fs::Metadata) -> bool {
-    let mut head = [0u8; 2];
-    meta.permissions().mode() & 0o111 != 0
-        || real
-            .extension()
-            .is_some_and(|e| CODE_EXTENSIONS.contains(&e.to_string_lossy().to_lowercase().as_str()))
-        || fs::File::open(real)
-            .and_then(|mut f| f.read_exact(&mut head))
-            .is_ok_and(|()| &head == b"#!")
 }
 
 /// A regular file for its default app. One that can run code is Open::Program, which the
@@ -376,6 +217,24 @@ pub fn folder(path: &str) -> Result<Open, String> {
     Ok(Open::Folder(real.to_string_lossy().into_owned()))
 }
 
+/// Whether the words of an `open` step name a file or folder rather than an address or an app.
+pub(crate) fn is_path(target: &str) -> bool {
+    target.starts_with(['/', '~'])
+        || cfg!(windows)
+            && (target.starts_with('\\')
+                || matches!(target.as_bytes(), [drive, b':', ..] if drive.is_ascii_alphabetic()))
+}
+
+/// The launcher entry a system handler names, as [`handler`] and [`default_browser`] report it.
+pub(crate) fn handler_id(handler: &str) -> Option<&str> {
+    crate::system::open::handler_id(handler)
+}
+
+/// Whether this entry is the one a handler id names.
+pub(crate) fn handles(entry: &Entry, id: &str) -> bool {
+    crate::system::open::handles(entry, id)
+}
+
 fn normalize(s: &str) -> String {
     s.chars()
         .filter(|c| c.is_alphanumeric())
@@ -385,7 +244,7 @@ fn normalize(s: &str) -> String {
 
 /// Match application identity only. Titles can change on a tab switch but cannot identify a browser.
 pub(crate) fn matches_app(app: &str, entry: &str, name: &str) -> bool {
-    let class = normalize(app);
+    let class = normalize(crate::system::open::class(app));
     let id = Path::new(entry)
         .file_stem()
         .and_then(|s| s.to_str())
@@ -395,7 +254,7 @@ pub(crate) fn matches_app(app: &str, entry: &str, name: &str) -> bool {
 }
 
 pub(crate) fn matches_class(app: &str, classes: &[String]) -> bool {
-    let class = normalize(app);
+    let class = normalize(crate::system::open::class(app));
     !class.is_empty() && classes.iter().any(|c| normalize(c) == class)
 }
 

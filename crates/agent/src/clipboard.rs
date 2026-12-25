@@ -1,7 +1,6 @@
 //! Only text crosses the pipe. Clipboard contents never become command arguments.
 
-#[cfg(target_os = "linux")]
-pub use crate::linux::clipboard::access;
+pub use crate::system::clipboard::access;
 
 /// A long page is about this much text; the rest is cut, not refused.
 pub(crate) const MAX_READ: usize = 16 * 1024;

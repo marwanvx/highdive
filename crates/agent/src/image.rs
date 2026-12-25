@@ -37,13 +37,11 @@ impl Image {
         })
     }
 
-    #[cfg(target_os = "linux")]
     pub(crate) fn url(&self) -> std::io::Result<String> {
         Ok(self.encoded()?.data_url())
     }
 
     /// The frame as the model gets it: whichever of PNG and JPEG uploads faster.
-    #[cfg(target_os = "linux")]
     pub(crate) fn encoded(&self) -> std::io::Result<WireImage> {
         let png = self.to_png()?;
         if png.len() > SMALL_PNG {

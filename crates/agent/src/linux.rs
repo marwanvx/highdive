@@ -2,6 +2,8 @@
 //! clipboard, volume, media and launching they share.
 pub mod clipboard;
 pub mod control;
+pub(crate) mod elements;
+pub(crate) mod files;
 pub mod open;
 pub mod portal;
 pub mod x11;

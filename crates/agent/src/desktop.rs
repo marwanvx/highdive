@@ -2,12 +2,12 @@
 //! only ever sees points of the last image it was given.
 use crate::{image::Image, tools::Region};
 use highdive_core::{
-    action::{Action, Authorized, Context, Control, Display, Effect, InputEvent, Target},
+    action::{Authorized, Context, Control, Display, Effect},
     overlay::Shape,
 };
 use highdive_desktop::{
     capture::filter::{Rect, Scene},
-    elements::{Element, FieldQuery, FieldSample, Operability, Outcome, Toplevel, atspi::Values},
+    elements::{Element, FieldQuery, FieldSample, Operability, Outcome},
     open_windows::Window,
 };
 use std::io;
@@ -72,12 +72,6 @@ impl View {
             None => self.ordinary().crop(region),
         }
     }
-}
-
-pub(crate) fn field_toplevel(toplevels: Vec<Toplevel>) -> Option<Toplevel> {
-    let mut focused = toplevels.into_iter().filter(|top| top.focused);
-    let top = focused.next()?;
-    (top.pid.is_some() && focused.next().is_none()).then_some(top)
 }
 
 /// Whether a point hides from the model: under a notification or another window now, or under
@@ -287,49 +281,10 @@ pub fn drawing(authorized: Authorized) -> io::Result<(Vec<Shape>, u32)> {
     }
 }
 
-/// An authorized element input, performed through the element's accessibility interfaces.
-pub async fn operation(
-    values: &mut Values,
-    authorized: Authorized,
-    element: &Element,
-) -> io::Result<()> {
-    match authorized.into_action() {
-        Action {
-            target: Target::Element,
-            effect: Effect::Input(event),
-        } => values.operate(element, &event).await,
-        _ => Err(io::ErrorKind::InvalidInput.into()),
-    }
-}
-
-/// An authorized [`ElementOp`](highdive_core::action::ElementOp) through the same interfaces.
-pub async fn set_value(values: &mut Values, authorized: Authorized, element: &Element) -> Outcome {
-    match authorized.into_action() {
-        Action {
-            target: Target::Element,
-            effect: Effect::Input(InputEvent::Element(op)),
-        } => values.set(element, &op).await,
-        _ => Outcome::NotSent(io::ErrorKind::InvalidInput.into()),
-    }
-}
-
 /// The window an authorized focus control names.
 pub fn focus_id(authorized: Authorized) -> io::Result<u64> {
     match authorized.into_action().effect {
         Effect::Control(Control::Focus { id, .. }) => Ok(id),
         _ => Err(io::ErrorKind::InvalidInput.into()),
     }
-}
-
-/// The element map of the focused one of the windows the window system reports.
-pub async fn focused_elements(
-    values: &mut Values,
-    tops: Vec<Toplevel>,
-) -> io::Result<Vec<Element>> {
-    let top = tops
-        .iter()
-        .rev()
-        .find(|t| t.focused)
-        .ok_or_else(|| io::Error::other("no focused window"))?;
-    values.map(top).await
 }

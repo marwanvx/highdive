@@ -1,8 +1,9 @@
 //! The Wayland desktop: PipeWire frames cropped to the focused window, and EIS input. Needs the
 //! one granted portal session; nothing here opens a session of its own.
 use crate::{
-    desktop::{Desktop, View, covered, drawing, focus_id, focused_elements, operation, set_value},
+    desktop::{Desktop, View, covered, drawing, focus_id},
     image::Image,
+    linux::elements::{field_toplevel, focused_elements, operation, set_value},
 };
 use highdive_core::{
     action::{Authorized, Context, Effect, InputEvent},
@@ -825,12 +826,7 @@ impl<S: SceneSource> Desktop for PortalDesktop<S> {
         {
             return Ok(None);
         }
-        let top = self
-            .scenes
-            .toplevels()
-            .await
-            .ok()
-            .and_then(crate::desktop::field_toplevel);
+        let top = self.scenes.toplevels().await.ok().and_then(field_toplevel);
         let sample = self.values.focused(id.zip(top), query).await?;
         if sample.as_ref().is_some_and(|value| value.target.is_some())
             && self.focused_window().await != id

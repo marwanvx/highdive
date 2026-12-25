@@ -407,5 +407,5 @@ pub(crate) async fn run_batch<E: Engine, D: Desktop>(
     Ok(results)
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
 mod tests;

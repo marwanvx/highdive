@@ -1378,10 +1378,7 @@ impl<D: Desktop> Tools<D> {
             .default_browser()
             .await
             .ok_or("no default browser found; ask which browser to use")?;
-        let id = handler
-            .strip_suffix(".desktop")
-            .filter(|id| !id.is_empty() && !id.contains('/'))
-            .ok_or("invalid default browser entry")?;
+        let id = open::handler_id(&handler).ok_or("invalid default browser entry")?;
         let windows = tokio::time::timeout(LIST_WINDOWS_DEADLINE, self.current_windows())
             .await
             .map_err(|_| "browser window inventory timed out")??;
@@ -1406,7 +1403,7 @@ impl<D: Desktop> Tools<D> {
             .entries()
             .await?
             .iter()
-            .find(|e| e.id == id)
+            .find(|e| open::handles(e, id))
             .ok_or("default browser desktop entry unavailable; ask which browser to use")?;
         let target = Open::App {
             name: entry.name.clone(),
@@ -1586,7 +1583,8 @@ impl<D: Desktop> Tools<D> {
                 Open::App { entry, .. } => e.path.as_os_str() == entry.as_str(),
                 _ => handler
                     .as_deref()
-                    .is_some_and(|h| h.strip_suffix(".desktop") == Some(&e.id)),
+                    .and_then(open::handler_id)
+                    .is_some_and(|id| open::handles(e, id)),
             });
             launch.classes = started.map(|e| e.classes.clone()).unwrap_or_default();
         }
@@ -2778,5 +2776,5 @@ impl<D: Desktop> Tools<D> {
     }
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
 mod tests;

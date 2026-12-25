@@ -838,6 +838,7 @@ fn typed_secrets_never_reach_the_task_lines() {
 /// `xvfb-run -a env -u WAYLAND_DISPLAY XDG_SESSION_TYPE=x11 HIGHDIVE_TEST_XVFB=1 cargo test -p highdive-agent --lib double_escape -- --ignored --nocapture`
 #[tokio::test]
 #[ignore = "injects input, run only inside a dedicated xvfb-run"]
+#[cfg(target_os = "linux")]
 async fn double_escape_ends_a_hung_task_within_the_budget_and_one_escape_does_not() {
     use x11rb::{connection::Connection, protocol::xtest};
     assert_eq!(std::env::var("HIGHDIVE_TEST_XVFB").as_deref(), Ok("1"));

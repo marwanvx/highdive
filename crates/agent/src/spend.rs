@@ -390,14 +390,9 @@ impl Spend {
         Self(Arc::new(Mutex::new(meter)))
     }
 
-    #[cfg(target_os = "linux")]
-    /// The configured cap and `$XDG_STATE_HOME/highdive/spend.json`.
+    /// The configured cap and `highdive/spend.json` under the state folder.
     pub fn from_config() -> io::Result<Self> {
-        let state = std::env::var_os("XDG_STATE_HOME")
-            .map(PathBuf::from)
-            .filter(|p| p.is_absolute())
-            .or_else(|| std::env::home_dir().map(|home| home.join(".local/state")))
-            .ok_or_else(|| io::Error::other("cannot locate highdive state directory"))?;
+        let state = highdive_core::folders::state_home()?;
         let cap = highdive_core::daily_spend_cap_cents()?;
         let path = state.join("highdive/spend.json");
         Ok(Self::new(Meter::open(Some(path), cap, utc_day())?))
@@ -411,7 +406,6 @@ impl Spend {
         self.0.lock().unwrap().record(billing, used, utc_day())
     }
 
-    #[cfg(target_os = "linux")]
     pub(crate) fn set_cap_cents(&self, cap_cents: u64) {
         self.0.lock().unwrap().cap_cents = cap_cents;
     }

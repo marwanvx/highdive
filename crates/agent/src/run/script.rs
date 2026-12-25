@@ -5,7 +5,8 @@
 //! `tool` is an ordinary step through [`Tools::run`].
 use super::{group::*, *};
 use crate::{
-    open::{CODE_EXTENSIONS, runs_code},
+    open::{code_name, runs_code},
+    system::files,
     tools::{GROUP, OPS, parse_offered, step},
 };
 use rhai::{Array, Dynamic, Engine, EvalAltResult, Map, Position};
@@ -13,12 +14,12 @@ use std::{
     cell::RefCell,
     fs::{self, File},
     io::Write,
-    os::unix::fs::PermissionsExt,
-    path::{Component, Path},
+    path::Path,
     rc::Rc,
     sync::{Mutex, atomic::AtomicBool, mpsc},
     time::UNIX_EPOCH,
 };
+use tempfile::NamedTempFile;
 use tokio::sync::mpsc::UnboundedSender;
 
 /// Time a script may run, not counting the user's time at an approval prompt.
@@ -41,23 +42,15 @@ pub(super) struct Places {
 
 impl Default for Places {
     fn default() -> Self {
-        let dir = |var: &str, under_home: &str| {
-            std::env::var_os(var)
-                .map(PathBuf::from)
-                .filter(|p| p.is_absolute())
-                .or_else(|| std::env::home_dir().map(|home| home.join(under_home)))
-                .map(|p| p.join("highdive"))
-        };
+        use highdive_core::folders::{config_home, state_home};
         Self {
-            protected: [
-                dir("XDG_CONFIG_HOME", ".config"),
-                dir("XDG_STATE_HOME", ".local/state"),
-            ]
-            .into_iter()
-            .flatten()
-            .collect(),
+            protected: [config_home(), state_home()]
+                .into_iter()
+                .filter_map(Result::ok)
+                .map(|p| p.join("highdive"))
+                .collect(),
             // A test that forgets to name a trash gets an error, never the real one.
-            trash_home: cfg!(test).then(|| "/proc/no-trash-in-tests".into()),
+            trash_home: cfg!(test).then(files::no_trash),
             wall: WALL,
         }
     }
@@ -441,33 +434,8 @@ fn expand(path: &str) -> Result<PathBuf, Fail> {
     crate::open::expand(path).map_err(fail)
 }
 
-/// Symlinks and `..` resolved as the system would; what does not exist yet stays as written.
 fn resolve(path: &Path) -> Result<PathBuf, Fail> {
-    let mut real = PathBuf::new();
-    for part in path.components() {
-        match part {
-            Component::ParentDir => {
-                real.pop();
-            }
-            Component::CurDir => {}
-            other => {
-                real.push(other);
-                if real.symlink_metadata().is_ok_and(|m| m.is_symlink()) {
-                    real = real
-                        .canonicalize()
-                        .map_err(|e| fail(format!("{}: {e}", real.display())))?;
-                }
-            }
-        }
-    }
-    // Process memory and environment, devices and kernel switches are not files.
-    if ["/proc", "/sys", "/dev"]
-        .iter()
-        .any(|d| real.starts_with(d))
-    {
-        return Err(fail(format!("{} is not a file", real.display())));
-    }
-    Ok(real)
+    files::resolve(path).map_err(fail)
 }
 
 /// The file or folder a path leads to.
@@ -482,16 +450,6 @@ fn entry(path: &str) -> Result<PathBuf, Fail> {
         (Some(parent), Some(name)) => Ok(resolve(parent)?.join(name)),
         _ => Err(fail(format!("{} does not name a file", path.display()))),
     }
-}
-
-fn hidden(path: &Path) -> bool {
-    path.components()
-        .any(|c| matches!(c, Component::Normal(name) if name.as_encoded_bytes().starts_with(b".")))
-}
-
-fn code_name(path: &Path) -> bool {
-    path.extension()
-        .is_some_and(|e| CODE_EXTENSIONS.contains(&e.to_string_lossy().to_lowercase().as_str()))
 }
 
 fn code_file(path: &Path) -> bool {
@@ -551,48 +509,32 @@ impl Host {
     }
 
     /// Write beside the target, then rename over it. Without `replace` a file that appeared
-    /// meanwhile is left alone. An existing file keeps its permissions; a new one gets `mode`.
+    /// meanwhile is left alone. An existing file keeps its permissions; a new one gets those of
+    /// `like`, the file it copies.
     fn put(
         &self,
         target: &Path,
         replace: bool,
-        mode: Option<u32>,
-        fill: impl FnOnce(&mut File) -> std::io::Result<()>,
+        like: Option<&fs::Metadata>,
+        fill: impl FnOnce(&mut NamedTempFile) -> std::io::Result<()>,
     ) -> Result<(), Fail> {
         let error = io_error(target);
         let folder = target.parent().ok_or_else(|| fail("no folder"))?;
-        let mut temp = tempfile::Builder::new()
-            .prefix(".highdive-")
-            .permissions(fs::Permissions::from_mode(0o666))
-            .tempfile_in(folder)
-            .map_err(&error)?;
-        let permissions = match fs::metadata(target) {
-            Ok(old) if replace => Some(old.permissions()),
-            _ => mode.map(fs::Permissions::from_mode),
-        };
+        let mut temp = files::temp_in(folder).map_err(&error)?;
         // Before the text goes in, so a private file is never readable on the way.
-        if let Some(permissions) = permissions {
-            temp.as_file()
-                .set_permissions(permissions)
-                .map_err(&error)?;
-        }
-        fill(temp.as_file_mut()).map_err(&error)?;
+        files::permit(&temp, target, replace, like).map_err(&error)?;
+        fill(&mut temp).map_err(&error)?;
         // A long copy may have outlived a Stop.
         if let Some(why) = self.halted(false) {
             return Err(end(why));
         }
-        if replace {
-            temp.persist(target).map_err(|e| error(e.error))?;
-        } else {
-            temp.persist_noclobber(target).map_err(|e| error(e.error))?;
-        }
-        Ok(())
+        files::commit(temp, target, replace).map_err(&error)
     }
 
     fn item(&self, path: PathBuf) -> Item {
         Item {
-            hidden: hidden(&path),
-            protected: self.protected.iter().any(|d| path.starts_with(d)),
+            hidden: files::hidden(&path),
+            protected: self.protected.iter().any(|d| files::within(&path, d)),
             path,
             ..Default::default()
         }
@@ -602,7 +544,7 @@ impl Host {
     fn holds_protected(&self, path: &Path) -> bool {
         self.protected
             .iter()
-            .any(|d| d.starts_with(path) || path.starts_with(d))
+            .any(|d| files::within(d, path) || files::within(path, d))
     }
 
     /// One question, if any, for the whole call.
@@ -697,9 +639,9 @@ impl Host {
         self.gate(verb, true, vec![item])?;
         self.put(&file, exists, None, |out| {
             if append && exists {
-                std::io::copy(&mut File::open(&file)?, out)?;
+                std::io::copy(&mut File::open(&file)?, out.as_file_mut())?;
             }
-            out.write_all(text.as_bytes())
+            out.as_file_mut().write_all(text.as_bytes())
         })?;
         self.shared.did(format!("{done} {}", file.display()));
         Ok(())
@@ -737,7 +679,7 @@ impl Host {
             let to = &to[if each { i } else { 0 }];
             let mut target = entry(to)?;
             // Else it would become a file of that name, and the next one would replace it.
-            if to.ends_with('/') && !target.is_dir() {
+            if to.ends_with(std::path::is_separator) && !target.is_dir() {
                 return Err(fail(format!("{to:?} is not a folder; mkdir it first")));
             }
             if target.is_dir() {
@@ -745,7 +687,9 @@ impl Host {
                 target = resolve(&target)?.join(name);
             }
             let old = target.symlink_metadata().ok();
-            if old.as_ref().is_some_and(|m| m.is_dir()) || source == target {
+            // Another spelling of the source: a move renames it, a copy has nothing to do.
+            let itself = files::same(&source, &target);
+            if old.as_ref().is_some_and(|m| m.is_dir()) || source == target || itself && !moving {
                 return Err(fail(format!(
                     "{} is a folder or the source itself",
                     target.display()
@@ -753,16 +697,17 @@ impl Host {
             }
             let mut item = self.item(target.clone());
             item.from = Some(source.clone());
-            item.destroys = old.is_some();
-            item.hidden |= hidden(&source);
+            let replaces = old.is_some() && !itself;
+            item.destroys = replaces;
+            item.hidden |= files::hidden(&source);
             item.program = code_name(&target) || code_file(&source);
             item.protected |= moving && self.holds_protected(&source);
             items.push(item);
-            sources.insert(source.clone());
-            if !targets.insert(target.clone()) {
+            sources.insert(files::key(&source));
+            if !targets.insert(files::key(&target)) {
                 return Err(fail(format!("two files would become {}", target.display())));
             }
-            pairs.push((source, target, old.is_some(), meta.permissions().mode()));
+            pairs.push((source, target, replaces, meta));
         }
         // A chain (a to b, b to c) would lose a file half way.
         if let Some(both) = targets.intersection(&sources).next() {
@@ -772,25 +717,12 @@ impl Host {
             )));
         }
         self.gate(if moving { "move" } else { "copy" }, true, items)?;
-        for (source, target, replace, mode) in pairs {
+        for (source, target, replace, meta) in pairs {
             if let Some(why) = self.halted(false) {
                 return Err(end(why));
             }
             if moving {
-                let moved = if replace {
-                    fs::rename(&source, &target)
-                } else {
-                    rustix::fs::renameat_with(
-                        rustix::fs::CWD,
-                        &source,
-                        rustix::fs::CWD,
-                        &target,
-                        rustix::fs::RenameFlags::NOREPLACE,
-                    )
-                    .map_err(Into::into)
-                };
-                // shortcut: no move across disks (copy, then delete), until someone needs it.
-                moved.map_err(|e| {
+                files::rename(&source, &target, replace).map_err(|e| {
                     fail(format!(
                         "move {} to {}: {e}",
                         source.display(),
@@ -798,9 +730,8 @@ impl Host {
                     ))
                 })?;
             } else {
-                // Who may read it stays as it was; it is never made executable.
-                self.put(&target, replace, Some(mode & 0o666), |out| {
-                    std::io::copy(&mut File::open(&source)?, out).map(drop)
+                self.put(&target, replace, Some(&meta), |out| {
+                    files::copy_into(&source, out)
                 })?;
             }
             let done = if moving { "moved" } else { "copied" };
@@ -839,27 +770,13 @@ impl Host {
         Ok(())
     }
 
-    /// The desktop's trash, or nothing: never a permanent removal.
     fn trash(&self, path: &Path) -> Result<(), Fail> {
-        let mut gio = std::process::Command::new("gio");
-        gio.args(["trash", "--"]).arg(path);
-        if let Some(home) = &self.trash_home {
-            gio.env("HOME", home).env("XDG_DATA_HOME", home);
-        }
-        let failed = |why: String| {
+        files::trash(path, self.trash_home.as_deref()).map_err(|why| {
             fail(format!(
                 "{} could not be moved to the trash and was left in place: {why}",
                 path.display()
             ))
-        };
-        let out = gio.output().map_err(|e| failed(format!("gio: {e}")))?;
-        if out.status.success() {
-            Ok(())
-        } else {
-            Err(failed(
-                String::from_utf8_lossy(&out.stderr).trim().to_owned(),
-            ))
-        }
+        })
     }
 
     fn tool(&self, name: &str, args: Map) -> Result<String, Fail> {
@@ -868,5 +785,5 @@ impl Host {
     }
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
 mod tests;

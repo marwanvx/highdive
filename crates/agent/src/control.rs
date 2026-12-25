@@ -6,6 +6,8 @@ use std::io;
 pub use crate::linux::control::{
     choose, media, parse_volume, read_media, read_volume, send, volume,
 };
+#[cfg(windows)]
+pub use crate::windows::control::{media, read_media, read_volume, volume};
 
 pub(crate) fn control(authorized: Authorized) -> io::Result<Control> {
     match authorized.into_action().effect {
