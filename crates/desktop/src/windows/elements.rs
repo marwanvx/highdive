@@ -43,8 +43,9 @@ mod read;
 
 /// A cap, not a wait: a map cut short costs the model a blind reply, which takes seconds.
 const LIST_BUDGET: Duration = Duration::from_millis(1000);
-/// One lookup, action or read-back.
-const BUDGET: Duration = Duration::from_millis(1000);
+/// One lookup, action or read-back. Longer than UI Automation waits for one call, so that a thread is given up on
+/// (and its list with it) only when something is really stuck.
+const BUDGET: Duration = Duration::from_millis(TRANSACTION as u64 + 500);
 /// How long UI Automation itself may wait for another program, in milliseconds.
 const CONNECT: u32 = 1000;
 const TRANSACTION: u32 = 1500;
@@ -364,16 +365,25 @@ impl Values {
         let found = Arc::new(Mutex::new(Vec::new()));
         let filled = found.clone();
         // The thread stops itself between the parts; the longer wait is for one part that hangs.
+        // One call may begin just before the time is up and take as long as UI Automation lets it.
+        let outer = limit + Duration::from_millis(u64::from(TRANSACTION) + 500);
         let done = self
-            .run(limit + Duration::from_millis(500), move |s| {
+            .run(outer, move |s| {
                 map::map(s, window, Instant::now() + limit, &filled)
             })
             .await;
-        let found = std::mem::take(&mut *found.lock().unwrap());
+        let mut found = std::mem::take(&mut *found.lock().unwrap());
         match done {
             Ok(()) => Ok(found),
-            Err(_) if !found.is_empty() => Ok(found),
-            Err(why) => Err(why),
+            Err(why) if found.is_empty() => Err(why),
+            Err(_) => {
+                // The thread these were found on may be gone: the pointer operates them, not a number that
+                // would be refused.
+                if self.thread.is_none() {
+                    found.iter_mut().for_each(|e| e.handle = None);
+                }
+                Ok(found)
+            }
         }
     }
 
