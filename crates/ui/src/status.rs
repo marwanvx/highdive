@@ -54,6 +54,11 @@ mod ffi {
         #[qinvokable]
         fn locate(self: Pin<&mut Status>, x: i32, y: i32, scale: f64);
 
+        /// Windows: the height of a title bar in the units of a screen with this scale.
+        #[qinvokable]
+        #[cxx_name = "titleBar"]
+        fn title_bar(self: &Status, scale: f64) -> i32;
+
         /// Windows: the text box with this title takes the keyboard.
         #[qinvokable]
         #[cxx_name = "takeKeyboard"]
@@ -296,6 +301,14 @@ impl ffi::Status {
         if let Some((x, y, w, h)) = crate::windows::work_area(x, y, scale) {
             self.as_mut().work_area(x, y, w, h);
         }
+    }
+
+    #[cfg_attr(not(windows), allow(unused_variables))]
+    fn title_bar(&self, scale: f64) -> i32 {
+        #[cfg(windows)]
+        return crate::windows::title_bar(scale);
+        #[cfg(not(windows))]
+        0
     }
 
     #[cfg_attr(not(windows), allow(unused_variables))]

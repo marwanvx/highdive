@@ -10,10 +10,14 @@ Window {
     id: page
     title: "Highdive settings"
     width: Math.min(Screen.width - 80, Math.round(480 * textScale))
-    height: Math.min((Qt.platform.os === "windows" ? Screen.desktopAvailableHeight : Screen.height) - 100, Math.round(640 * textScale))
+    // Windows: how far down the screen the window's own area starts, at least, so that its title bar clears the
+    // Highdive bar. It gets no higher than what is left below that.
+    property int clearOfBar: 0
+    readonly property int tallest: Qt.platform.os === "windows" ? Screen.desktopAvailableHeight - Math.max(100, clearOfBar + 12) : Screen.height - 100
+    height: Math.min(tallest, Math.round(640 * textScale))
     minimumWidth: 400
     // Windows keeps a window at least this high even when the screen is lower.
-    minimumHeight: Qt.platform.os === "windows" ? Math.min(420, Screen.desktopAvailableHeight - 100) : 420
+    minimumHeight: Qt.platform.os === "windows" ? Math.min(420, tallest) : 420
     color: "#07080b"
     visible: false
     // The desktop asked for less motion.
@@ -261,8 +265,7 @@ Window {
         // Windows leaves a new window in a corner; X11's window managers place it.
         if (!visible && Qt.platform.os === "windows") {
             x = Screen.virtualX + Math.round((Screen.width - width) / 2)
-            // Low enough that the bar does not cover the title bar.
-            y = Screen.virtualY + Math.max(Math.round((Screen.desktopAvailableHeight - height) / 2), Math.round(92 * textScale))
+            y = Screen.virtualY + Math.max(Math.round((Screen.desktopAvailableHeight - height) / 2), clearOfBar)
         }
         problem = ""
         keyProblem = ""

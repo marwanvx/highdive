@@ -20,7 +20,7 @@ use ::windows::{
         },
         UI::{
             Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW, HWINEVENTHOOK, SetWinEventHook},
-            HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI},
+            HiDpi::{GetDpiForMonitor, GetSystemMetricsForDpi, MDT_EFFECTIVE_DPI},
             WindowsAndMessaging::*,
         },
     },
@@ -439,6 +439,17 @@ pub fn give_back() {
             eprintln!("highdive-ui: Windows would not give the keyboard back");
         }
     }
+}
+
+/// The height of an ordinary window's title bar with its frame, in Qt's units.
+pub fn title_bar(scale: f64) -> i32 {
+    let dpi = (96.0 * scale).round() as u32;
+    // SAFETY: plain numbers in and out.
+    let pixels: i32 = [SM_CYCAPTION, SM_CYSIZEFRAME, SM_CXPADDEDBORDER]
+        .into_iter()
+        .map(|metric| unsafe { GetSystemMetricsForDpi(metric, dpi) })
+        .sum();
+    (f64::from(pixels) / scale).ceil() as i32
 }
 
 /// The work area (the screen without the taskbar) of the monitor at this Qt screen origin, in Qt's

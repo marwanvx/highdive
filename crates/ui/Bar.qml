@@ -20,6 +20,8 @@ Window {
         reduced: !bar.animations
         textScale: bar.textScale
         transientParent: null
+        clearOfBar: bar.windows ? bar.y - bar.full.y + Math.ceil((pill.brim + 52 + pill.foot) * bar.textScale) + bar.gap
+            + daemon.titleBar(bar.monitor ? bar.monitor.devicePixelRatio : Screen.devicePixelRatio) : 0
     }
 
     // How the desktop wants things drawn, from the daemon's status stream.
