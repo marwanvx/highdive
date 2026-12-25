@@ -432,57 +432,59 @@ async fn keys_and_text_arrive_as_sent() {
 async fn buttons_wheels_and_drags_arrive_as_sent() {
     let mut desktop = desktop();
     let mut window = TestWindow::open(&[]);
+    let at = window.center("list");
+    let describe = || {
+        // SAFETY: diagnostics only.
+        unsafe {
+            use windows::Win32::UI::WindowsAndMessaging::*;
+            let under = GetAncestor(
+                WindowFromPoint(POINT {
+                    x: at.0 as i32,
+                    y: at.1 as i32,
+                }),
+                GA_ROOT,
+            );
+            let order: Vec<String> = desktop
+                .tops()
+                .unwrap()
+                .iter()
+                .filter(|t| t.rect.width > 0)
+                .map(|t| {
+                    let top = GetWindowLongPtrW(HWND(t.id as usize as *mut _), GWL_EXSTYLE) as u32
+                        & WS_EX_TOPMOST.0;
+                    format!(
+                        "{}{}{:x} {} {:?}",
+                        if top != 0 { "T " } else { "" },
+                        if t.id == window.id() { "OURS " } else { "" },
+                        t.id,
+                        t.class,
+                        t.rect
+                    )
+                })
+                .collect();
+            format!(
+                "under {:x} fg {:x}\n  {}",
+                under.0 as usize,
+                GetForegroundWindow().0 as usize,
+                order.join("\n  ")
+            )
+        }
+    };
+    println!("DIAG before focus: {}", describe());
     desktop.focus(window.id()).await.unwrap();
+    let start = Instant::now();
+    let mut last = String::new();
+    while start.elapsed().as_millis() < 700 {
+        let now = describe();
+        if now != last {
+            println!("DIAG +{:?}: {now}", start.elapsed());
+            last = now;
+        }
+    }
 
     move_to(&mut desktop, window.center("list")).await;
     let since = window.mark();
-    // SAFETY: diagnostics only.
-    unsafe {
-        use windows::Win32::UI::WindowsAndMessaging::*;
-        let mut at = POINT::default();
-        let _ = GetCursorPos(&mut at);
-        let under = WindowFromPoint(at);
-        let mut class = [0u16; 128];
-        let n = GetClassNameW(under, &mut class) as usize;
-        let mut pid = 0;
-        GetWindowThreadProcessId(under, Some(&mut pid));
-        let mut routing = 9u32;
-        let _ = SystemParametersInfoW(
-            SYSTEM_PARAMETERS_INFO_ACTION(0x201C),
-            0,
-            Some((&raw mut routing).cast()),
-            Default::default(),
-        );
-        let mut lines = 9u32;
-        let _ = SystemParametersInfoW(
-            SPI_GETWHEELSCROLLLINES,
-            0,
-            Some((&raw mut lines).cast()),
-            Default::default(),
-        );
-        println!(
-            "DIAG at {:?} under {under:?} {} pid {pid} ours {:x} fg {:?} routing {routing} lines {lines}",
-            (at.x, at.y),
-            String::from_utf16_lossy(&class[..n]),
-            window.id(),
-            GetForegroundWindow()
-        );
-    }
-    for n in 0..4 {
-        send(&mut desktop, InputEvent::Scroll { dx: 0, dy: 1 }).await;
-        std::thread::sleep(std::time::Duration::from_millis(if n < 2 {
-            500
-        } else {
-            5
-        }));
-        for e in window
-            .events(since)
-            .iter()
-            .filter(|e| e["kind"] != "message")
-        {
-            println!("DIAG after {n}: {e}");
-        }
-    }
+    send(&mut desktop, InputEvent::Scroll { dx: 0, dy: 3 }).await;
     window.until_events(since, "three notches at the list", |events| {
         events.iter().filter(|e| mouse("list", "wheel")(e)).count() == 3
     });
