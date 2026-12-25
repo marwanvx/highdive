@@ -125,11 +125,6 @@ pub fn doctor() -> bool {
             },
             fix: "Add one in Settings > Time & language > Speech > Manage voices.",
         },
-        Check {
-            name: "Reading text from the screen (OCR)".into(),
-            result: ocr(&language),
-            fix: "Install Tesseract (winget install UB-Mannheim.TesseractOCR), then run `highdive setup ocr download` for your language.",
-        },
     ];
     println!(
         "INFO  Session: {}",
@@ -148,6 +143,13 @@ pub fn doctor() -> bool {
                 println!("FAIL  {}: {why}\n      {}", check.name, check.fix);
             }
         }
+    }
+    // Highdive works without it, so its absence is not a failure.
+    match ocr(&language) {
+        Ok(()) => println!("PASS  Reading text from the screen (OCR)"),
+        Err(why) => println!(
+            "INFO  Optional, reading text from the screen (OCR): {why}\n      Install Tesseract (winget install UB-Mannheim.TesseractOCR), then run `highdive setup ocr download` for your language."
+        ),
     }
     healthy
 }
