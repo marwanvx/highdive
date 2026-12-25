@@ -888,7 +888,8 @@ async fn heavy_windows_are_searched_for_passwords_in_time() {
         mapped(&mut values, id, &[("link", "Link 0")]).await;
         // The whole tree of a long page takes the browser a while to build.
         tokio::time::sleep(Duration::from_secs(5)).await;
-        search(&mut values, id, &format!("Edge, {rows} rows")).await;
+        let masks = search(&mut values, id, &format!("Edge, {rows} rows")).await;
+        assert!(!masks.is_empty(), "the field in view");
         measure(&mut values, id, &format!("Edge, {rows} rows")).await;
     }
 
@@ -903,6 +904,21 @@ async fn heavy_windows_are_searched_for_passwords_in_time() {
     tokio::time::sleep(Duration::from_secs(5)).await;
     search(&mut values, id, "Explorer, 5000 files").await;
     measure(&mut values, id, "Explorer, 5000 files").await;
+    let dump = folder().join("dump.ps1");
+    std::fs::write(&dump, r#"
+Add-Type -AssemblyName UIAutomationClient, System.Windows.Forms
+[Windows.Forms.SendKeys]::SendWait('^l'); Start-Sleep -Milliseconds 800
+$e = [Windows.Automation.AutomationElement]::FocusedElement
+$w = [Windows.Automation.TreeWalker]::ControlViewWalker
+while ($e) { $c = $e.Current; "ADDRESS $($c.ControlType.ProgrammaticName) name=[$($c.Name)] id=[$($c.AutomationId)] class=[$($c.ClassName)] framework=[$($c.FrameworkId)]"; $e = $w.GetParent($e) }
+"#).unwrap();
+    Command::new("powershell.exe")
+        .args(["-NoProfile", "-STA", "-ExecutionPolicy", "Bypass", "-File"])
+        .arg(&dump)
+        .creation_flags(CREATE_NO_WINDOW)
+        .stdout(Stdio::inherit())
+        .status()
+        .unwrap();
     let _close = script(
         "close.ps1",
         "(New-Object -ComObject Shell.Application).Windows() | ForEach-Object { $_.Quit() }",

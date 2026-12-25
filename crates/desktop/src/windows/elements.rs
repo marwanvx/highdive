@@ -53,7 +53,9 @@ const TRANSACTION: u32 = 1500;
 const PROBE: u32 = 500;
 /// How long a click is waited for: one that opens a dialog may not return until the dialog is closed.
 const PRESS: u32 = 500;
-const PASSWORDS: u32 = 10000;
+/// How long a search for password fields may take: every picture waits for it, and none is taken without it. A
+/// page of 5000 rows takes Edge 0.4 s on the CI machine.
+const PASSWORDS: u32 = 5000;
 /// Threads still waiting inside an app that never answered. Past this no more are made until one returns.
 const MAX_STUCK: usize = 4;
 
