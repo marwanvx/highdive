@@ -527,7 +527,11 @@ async fn both_methods_show_ordinary_programs() {
         let model = model.unwrap();
         assert_eq!(
             (model.width as i32, model.height as i32),
-            (area.width, area.height),
+            // What of it is on the screen.
+            (
+                (area.x + area.width).min(monitor.rect.width) - area.x.max(0),
+                (area.y + area.height).min(monitor.rect.height) - area.y.max(0),
+            ),
             "{name} is the window in the picture"
         );
         if name == "HighdiveConsole" {
