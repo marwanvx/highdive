@@ -314,6 +314,13 @@ fn a_double_click_leaves_no_console_window_behind() {
         folder.join("highdive-ui.exe"),
     )
     .unwrap();
+    // A copy of a Windows program finds its words only with its language file beside it.
+    std::fs::create_dir(folder.join("en-US")).unwrap();
+    std::fs::copy(
+        format!(r"{system}\System32\en-US\notepad.exe.mui"),
+        folder.join(r"en-US\highdive-ui.exe.mui"),
+    )
+    .unwrap();
     let mut command = Command::new(&exe);
     for (name, value) in cli(&home, &[]).get_envs() {
         command.env(name, value.unwrap());
