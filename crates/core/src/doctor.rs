@@ -37,7 +37,15 @@ const FIXES: [&str; 2] = [
 
 async fn running() -> io::Result<()> {
     let path = runtime_dir()?.join("control.sock");
-    timeout(Duration::from_secs(2), control::probe(&path)).await?
+    let probed = timeout(Duration::from_secs(2), control::probe(&path)).await?;
+    probed.map_err(|error| {
+        // A missing pipe reads as a missing file, which tells nobody anything.
+        if cfg!(windows) && error.kind() == io::ErrorKind::NotFound {
+            io::Error::other("it is not running")
+        } else {
+            error
+        }
+    })
 }
 
 /// Counts and total time per capture stage (fixed codes, no content) from the running daemon.
