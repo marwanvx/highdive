@@ -203,6 +203,9 @@ fn listening_uses_the_voice_settings_and_tells_the_bar_why_it_cannot() {
     );
 }
 
+/// Held by a test that looks for console windows or opens one, as they share the screen.
+static SCREEN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// The visible console windows, the old ones and Windows Terminal's.
 fn consoles() -> std::collections::HashSet<isize> {
     use windows::{
@@ -262,6 +265,7 @@ fn new_consoles_during(work: impl FnOnce()) -> usize {
 fn nothing_started_for_the_window_program_opens_a_console() {
     use std::os::windows::process::CommandExt;
     use windows::Win32::System::Threading::{CREATE_NEW_CONSOLE, CREATE_NO_WINDOW};
+    let _screen = SCREEN.lock().unwrap_or_else(|e| e.into_inner());
     // The control: the watcher sees a console when one does appear.
     assert_ne!(
         new_consoles_during(|| {
@@ -352,6 +356,7 @@ fn until(what: &str, mut done: impl FnMut() -> bool) {
 fn a_double_click_leaves_no_console_window_behind() {
     use std::os::windows::process::CommandExt;
     use windows::Win32::System::Threading::CREATE_NEW_CONSOLE;
+    let _screen = SCREEN.lock().unwrap_or_else(|e| e.into_inner());
     let home = home();
     let folder = installed(&home);
     // The machine that runs this may have consoles of its own on screen.
