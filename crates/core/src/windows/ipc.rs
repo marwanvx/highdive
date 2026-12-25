@@ -1,8 +1,10 @@
 //! The control channel is a named pipe that only the current user can open, never from another
 //! computer. The daemon claims the name, which also keeps a second daemon out, and a client checks
 //! that the pipe belongs to its own user before it sends anything.
-use super::security::{self, Descriptor};
-use crate::daemon::pipe_name;
+use crate::{
+    daemon::pipe_name,
+    windows::security::{self, Descriptor},
+};
 use ::windows::Win32::{
     Foundation::{ERROR_PIPE_BUSY, HANDLE},
     System::Pipes::GetNamedPipeClientProcessId,

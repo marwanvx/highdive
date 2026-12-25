@@ -677,6 +677,7 @@ fn config_text(dir: &Path) -> io::Result<String> {
 fn publish_defaults(dir: &Path, file: &Path) -> io::Result<String> {
     fs::create_dir_all(dir)?;
     let defaults = toml::to_string(&Config::default()).map_err(io::Error::other)?;
+    #[cfg_attr(not(unix), allow(unused_mut))]
     let mut builder = tempfile::Builder::new();
     // Match File::create_new's usual 0666 filtered through the caller's umask.
     #[cfg(unix)]
