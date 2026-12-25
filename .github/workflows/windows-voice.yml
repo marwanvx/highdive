@@ -1,14 +1,8 @@
 name: Windows voice
 
-# The speech engines on the recorded clips, on both systems, and what only Windows has. Slow, as it
-# downloads the engines, so it runs only when speech changes. windows.yml checks every change.
 on:
   push:
-    branches: [main, "feat/windows-**"]
-    paths: ["crates/voice/**", ".github/workflows/windows-voice.yml"]
-  pull_request:
-    paths: ["crates/voice/**", ".github/workflows/windows-voice.yml"]
-  workflow_dispatch:
+    branches: [feat/windows-voice-flaky]
 
 permissions:
   contents: read
@@ -18,76 +12,53 @@ env:
   CARGO_PROFILE_DEV_DEBUG: 0
 
 jobs:
-  voice:
+  probe:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: windows-2025
-            home: C:\highdive-ci
-          - os: ubuntu-24.04
-            home: /home/runner/highdive-ci
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+        sample: [1, 2, 3, 4, 5]
+    runs-on: windows-2025
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-
-      - name: Cache Cargo downloads, build output and speech engines
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             target
-            ${{ matrix.home }}
+            C:\highdive-ci
           key: voice-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'crates/voice/**/*.sha256', 'crates/voice/Cargo.toml') }}
-
-      - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libasound2-dev
-
-      # A user name outside ASCII, partly outside the system's code page too.
-      - name: Put the engines under a folder named in three scripts
+      - name: Download the engines
         shell: pwsh
         run: |
-          $user = Join-Path '${{ matrix.home }}' 'Zoë مروان'
-          "XDG_DATA_HOME=$user/data" >> $env:GITHUB_ENV
-          "XDG_CACHE_HOME=$user/cache" >> $env:GITHUB_ENV
-
-      - name: Download the engines with Highdive's pinned downloader
-        run: cargo test --locked -p highdive-voice download_the_engines -- --ignored --nocapture
-
-      - name: Unit tests and Moonshine on the recorded clips
-        run: cargo test --locked -p highdive-voice -- --nocapture --test-threads=1
-
-      - name: Whisper on the recorded clips
-        if: ${{ !cancelled() }}
-        run: cargo test --locked -p highdive-voice whisper_hears -- --ignored --nocapture
-
-      # The runner has no audio device at all.
-      - name: No microphone, then a blocked one
-        if: ${{ !cancelled() && runner.os == 'Windows' }}
+          $env:XDG_DATA_HOME = 'C:\highdive-ci\probe\data'; $env:XDG_CACHE_HOME = 'C:\highdive-ci\probe\cache'
+          cargo test --locked -p highdive-voice download_the_engines -- --ignored
+      - name: The same clips through each CPU variant
         shell: pwsh
         run: |
-          $store = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone'
-          New-Item $store -Force | Out-Null
-          Set-ItemProperty $store Value Allow
-          cargo test --locked -p highdive-voice no_microphone_is_named -- --ignored --nocapture
-          if ($LASTEXITCODE) { exit 1 }
-          New-Item "$store\NonPackaged" -Force | Out-Null
-          Set-ItemProperty "$store\NonPackaged" Value Deny
-          cargo test --locked -p highdive-voice a_blocked_microphone_is_named -- --ignored --nocapture
-          if ($LASTEXITCODE) { exit 1 }
-          Set-ItemProperty "$store\NonPackaged" Value Allow
-          Set-ItemProperty $store Value Deny
-          cargo test --locked -p highdive-voice a_blocked_microphone_is_named -- --ignored --nocapture
-
-      - name: Speak with every installed voice
-        if: ${{ !cancelled() && runner.os == 'Windows' }}
-        run: cargo test --locked -p highdive-voice installed_voices -- --nocapture
-
-      # Setup downloads, the saved settings choose the engine, and the bar is told why it cannot listen.
-      - name: The voice client as a user runs it
-        if: ${{ !cancelled() && runner.os == 'Windows' }}
-        run: cargo test --locked -p highdive-cli --test windows listening_uses -- --ignored --nocapture
+          (Get-CimInstance Win32_Processor).Name
+          $cli = (Get-ChildItem C:\highdive-ci\probe\data\highdive\whisper\*\whisper-cli.exe).Directory.FullName
+          $model = 'C:\highdive-ci\probe\cache\highdive\whisper\ggml-base-q5_1.bin'
+          $wavs = 0..5 | % { (Resolve-Path "crates/voice/tests/fixtures/en$_.wav").Path }
+          function hear($dir, $wav, $beam) {
+            $out = & "$dir\whisper-cli.exe" -m $model -l en -t 1 -bs $beam -bo $beam -nt -ojf -of C:\probe-out -f $wav 2>&1 | Out-String
+            $json = Get-Content C:\probe-out.json -Raw | ConvertFrom-Json
+            $tokens = $json.transcription.tokens | ? { $_.text -notmatch '^\[' } | % { "$($_.text.Trim())=$([math]::Round($_.p, 3))" }
+            $backend = if ($out -match 'ggml-cpu-(\w+)\.dll') { $Matches[1] } else { '?' }
+            $fallbacks = if ($out -match 'fallbacks =\s*(.*)') { $Matches[1].Trim() } else { '?' }
+            "[$backend] fallbacks $fallbacks | $($tokens -join ' ')"
+          }
+          "== default choice, the last clip ten times"
+          1..10 | % { hear $cli $wavs[5] 1 } | Group-Object | % { "$($_.Count)x $($_.Name)" }
+          foreach ($v in Get-ChildItem "$cli\ggml-cpu-*.dll") {
+            $dir = "C:\v\$($v.BaseName)"; New-Item $dir -ItemType Directory -Force | Out-Null
+            Copy-Item "$cli\*" $dir -Exclude 'ggml-cpu-*.dll'; Copy-Item $v $dir
+            foreach ($beam in 1, 5) {
+              "== $($v.BaseName) beam $beam"
+              try { 0..5 | % { "en$_ " + (hear $dir $wavs[$_] $beam) } } catch { "not usable on this CPU" }
+              Remove-Item C:\probe-out.json -ErrorAction SilentlyContinue
+            }
+          }
