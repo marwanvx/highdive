@@ -22,9 +22,9 @@ The bar runs through X11 or XWayland on every Linux desktop, so that it does not
 
 ## Windows
 
-**Untested preview: never run on a Windows 10 or 11 PC.** It needs a 64-bit Intel or AMD processor and Windows 10 version 2004 (build 19041) or newer, and no administrator rights. There is no release yet: CI can build a portable zip ([development](DEVELOPMENT.md#the-windows-package)), and [a one-hour check](WINDOWS-CHECK.md) is waiting for someone with a PC.
+**Untested preview: never run on a Windows 10 or 11 PC.** It needs a 64-bit Intel or AMD processor and Windows 10 version 2004 (build 19041) or newer, and no administrator rights. There is no release yet: CI can build a per-user installer and a portable zip ([development](DEVELOPMENT.md#the-windows-package)), and [a one-hour check](WINDOWS-CHECK.md) is waiting for someone with a PC.
 
-CI on Windows Server 2025 runs whole tasks through the real daemon with a scripted model, not a real provider; it tests capture, input, controls, the key watch and the bar on that machine's one screen, and starts the packaged zip as a new standard user.
+CI on Windows Server 2025 runs whole tasks through the real daemon with a scripted model, not a real provider; it tests capture, input, controls, the key watch and the bar on that machine's one screen, and, as a new standard user, starts the packaged zip and installs, upgrades and removes the installer.
 
 **Unknown**, because CI cannot show it: real Windows 10 and 11 PCs, graphics cards, HDR, screens with different scaling, a live microphone and speakers, the permission prompt and the lock screen, screen readers, and ARM.
 
@@ -33,7 +33,7 @@ CI on Windows Server 2025 runs whole tasks through the real daemon with a script
 - Double Escape does nothing while an administrator window is in front; use Stop. Highdive cannot act in that window, on a permission prompt or on the lock screen, and waits until you leave it.
 - On Windows 10, a window that draws its own see-through parts gives no picture.
 - A terminal that a program draws itself is [not recognised](SAFETY.md#known-gaps).
-- The download is not signed, so Windows or antivirus software may warn about it or block it.
+- The downloads are not signed, so Windows SmartScreen warns about them, and antivirus software may warn or block.
 
 ## Native X11
 
