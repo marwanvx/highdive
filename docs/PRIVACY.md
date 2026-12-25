@@ -6,7 +6,7 @@ Otherwise speech recognition (Moonshine or Whisper), reading text on screen and 
 
 ## Your provider
 
-Choose it in **Settings → AI**. Codex goes through the signed-in Codex program on your computer; the others go to the chosen API or compatible endpoint. A request can contain:
+Choose it in **Settings → AI**. Codex goes through the signed-in Codex program on your computer; the others go to the chosen provider's API or your own server. A saved key goes only to the provider or server it was [saved for](CONFIGURATION.md#providers), and redirects are not followed. A request can contain:
 
 - what you typed or said, as text, and the conversation so far;
 - images of the focused window, control labels and text read from the screen;
@@ -53,7 +53,11 @@ Each service has its own terms. Check them for your account before sharing.
 | [OpenAI API](https://developers.openai.com/api/docs/guides/your-data) | Highdive sets `store=false` on each request. That does not govern all provider logs; check your project's data controls. |
 | [Claude API](https://privacy.claude.com/en/articles/7996866-how-long-do-you-store-my-organization-s-data) | The API retention terms and any agreement for your organization. |
 | [Gemini API](https://ai.google.dev/gemini-api/terms) | The data-use terms for your account tier and region. |
-| OpenAI-compatible endpoint | The operator's retention policy. "Compatible" describes a protocol, not a privacy policy. |
+| [OpenRouter](https://openrouter.ai/docs/guides/privacy/data-collection) | Your logging settings, and the policy of the company that hosts the chosen model. |
+| [Vercel AI Gateway](https://vercel.com/docs/ai-gateway/capabilities/zdr) | The policy of the model's host. Zero data retention has [conditions](https://vercel.com/docs/ai-gateway/capabilities/zdr). |
+| [DeepSeek](https://cdn.deepseek.com/policies/en-US/deepseek-privacy-policy.html) | Data is stored in China and may be used for training unless you opt out. |
+| [OpenCode Go and Zen](https://opencode.ai/docs/console/models/) | Retention and training differ by model, and some models train on what you send. |
+| OpenAI-compatible endpoint or Anthropic-compatible server of your own | The operator's retention policy. "Compatible" describes a protocol, not a privacy policy. |
 
 ## What stays on your computer
 

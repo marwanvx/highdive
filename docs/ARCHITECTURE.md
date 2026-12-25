@@ -29,7 +29,7 @@ They talk over a same-user Unix socket (a named pipe on Windows). The key-based 
 
 | Crate | Owns |
 |---|---|
-| [core](../crates/core/src/) | Configuration, control socket, daemon, supervisor, action policy, reflex phrases, keyring, memory store, Codex client; the system calls in [linux](../crates/core/src/linux/) and [windows](../crates/core/src/windows/) |
+| [core](../crates/core/src/) | Configuration, the provider table, control socket, daemon, supervisor, action policy, reflex phrases, keyring, memory store, Codex client; the system calls in [linux](../crates/core/src/linux/) and [windows](../crates/core/src/windows/) |
 | [desktop](../crates/desktop/src/) | Screen capture and input, accessibility elements, shortcuts; shared types at the crate root, X11 and GNOME Wayland in [linux](../crates/desktop/src/linux/), Windows in [windows](../crates/desktop/src/windows/) |
 | [agent](../crates/agent/src/) | Tool catalogue, executor, agent loop, key-based engines, spend, task suite |
 | [voice](../crates/voice/src/) | Audio, recognizers, text-to-speech, pinned downloads |

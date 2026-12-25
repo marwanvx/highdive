@@ -111,7 +111,7 @@ These use your real sign-in or keys.
 
 | Command | Sends |
 |---|---|
-| `HIGHDIVE_LIVE_KEYS=1 cargo test --locked -p highdive-agent --lib live_keys -- --ignored` | one small request per provider with a stored or environment key; a compatible endpoint also needs `HIGHDIVE_LIVE_BASE_URL` and `HIGHDIVE_LIVE_MODEL` |
+| `HIGHDIVE_LIVE_KEYS=1 cargo test --locked -p highdive-agent --lib live_keys -- --ignored` | one small request per provider with a stored or environment key; your own server also needs `HIGHDIVE_LIVE_BASE_URL`, and it or a provider without a default model `HIGHDIVE_LIVE_MODEL` |
 | `HIGHDIVE_LIVE_CODEX=1 cargo test --locked -p highdive-agent --lib live_codex -- --ignored` | a synthetic window and one request to your signed-in Codex |
 | `HIGHDIVE_LIVE_CODEX=1 cargo test --locked --lib live_model_list -- --ignored` | lists models; no model request |
 

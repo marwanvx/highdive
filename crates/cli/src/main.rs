@@ -379,9 +379,15 @@ fn main() -> ExitCode {
             .map_err(|e| e.to_string())
             .and_then(|rt| rt.block_on(highdive_agent::live::models()));
         return match listed {
-            Ok(ids) => {
-                for id in ids {
+            Ok(models) => {
+                for id in models.ids {
                     println!("{id}");
+                }
+                // The settings page shows this beside the list.
+                if models.unknown {
+                    eprintln!(
+                        "highdive: models: The provider does not say which of these can see pictures and use tools."
+                    );
                 }
                 ExitCode::SUCCESS
             }

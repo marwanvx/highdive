@@ -9,6 +9,8 @@ SettingRow {
     property bool busy: false
     property string problem
     property string placeholder: qsTr("Paste your key")
+    // Where the provider says how to get one.
+    property string helpPage
     readonly property alias text: field.text
     signal save(string key)
     signal remove
@@ -43,6 +45,17 @@ SettingRow {
             enabled: !row.busy && field.text.trim() !== ""
             onClicked: row.send()
         }
+    }
+
+    SettingsButton {
+        parent: row
+        visible: !row.saved && row.helpPage !== ""
+        x: row.width - width - 16
+        // Above the field, which is shown with it.
+        y: 6
+        height: 30
+        label: qsTr("Get a key")
+        onClicked: Qt.openUrlExternally(row.helpPage)
     }
 
     // Level with the title.

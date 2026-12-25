@@ -65,6 +65,7 @@ pub mod language;
 #[cfg(any(target_os = "linux", windows))]
 pub mod memory;
 pub mod overlay;
+pub mod providers;
 pub mod risk;
 #[cfg(any(target_os = "linux", windows))]
 // The same functions over each system's key store.
