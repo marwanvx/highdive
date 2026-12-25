@@ -6,7 +6,6 @@ mod router;
 mod setup;
 #[cfg(windows)]
 mod windows;
-#[cfg(target_os = "linux")]
 use highdive_core::{
     action::{Target, instant_scroll},
     commands::Scroll,
@@ -95,15 +94,39 @@ fn talk_keys(
     // The start key pressed while the agent acts is a stop and never starts listening.
     #[cfg(target_os = "linux")]
     return Ok(Some(highdive_core::start_key::start_key(keys)));
-    // The Windows desktop code has no key to hold yet. Its stream of edges belongs here, behind
-    // `start_key` as above.
     #[cfg(windows)]
     {
-        let _ = shortcut;
-        Err(
-            "push-to-talk is not available on Windows yet; choose Mic on in Settings → Voice"
-                .into(),
-        )
+        let (edges, keys) = std::sync::mpsc::channel();
+        windows::hold_key(&shortcut, move |edge| {
+            let _ = edges.send(edge);
+        })
+        .map_err(|err| {
+            format!("push-to-talk key unavailable ({err}); change the shortcut in Settings → Voice")
+        })?;
+        Ok(Some(highdive_core::start_key::start_key(keys)))
+    }
+}
+
+fn open_text_box() {
+    match highdive_core::open(highdive_core::Page::Text) {
+        Ok(true) => {}
+        Ok(false) => highdive_core::note!("highdive: the bar is not running (start highdive-ui)"),
+        Err(err) => highdive_core::note!("highdive: could not open the text box: {err}"),
+    }
+}
+
+/// On Windows the refusal goes to the bar: this helper has no console anyone sees.
+#[cfg(windows)]
+fn type_key(shortcut: String) {
+    if let Err(err) = windows::hold_key(&shortcut, |edge| {
+        if edge == Some(true) {
+            open_text_box();
+        }
+    }) {
+        let message =
+            format!("type shortcut unavailable ({err}); `highdive type` still opens the text box");
+        highdive_core::note!("highdive: {message}");
+        highdive_core::Feedback::default().send(highdive_core::VoiceEvent::SpeechError { message });
     }
 }
 
@@ -115,15 +138,7 @@ fn type_key(shortcut: String) {
         highdive_desktop::hotkey::PortalHotkey::type_box(),
         shortcut,
     ) {
-        Ok(keys) => commands::open_text_on_press(keys, || {
-            match highdive_core::open(highdive_core::Page::Text) {
-                Ok(true) => {}
-                Ok(false) => {
-                    highdive_core::note!("highdive: the bar is not running (start highdive-ui)")
-                }
-                Err(err) => highdive_core::note!("highdive: could not open the text box: {err}"),
-            }
-        }),
+        Ok(keys) => commands::open_text_on_press(keys, open_text_box),
         Err(err) => {
             let notice = format!(
                 "type shortcut unavailable ({err}); `highdive type` still opens the text box"
@@ -181,6 +196,11 @@ fn main() -> ExitCode {
     let args: Vec<_> = env::args_os().skip(1).collect();
     #[cfg(windows)]
     {
+        // Started by the daemon: releases what it held should it be killed.
+        if args.as_slice() == ["release-guard"] {
+            highdive_desktop::release_guard();
+            return ExitCode::SUCCESS;
+        }
         if args.is_empty() && windows::alone_in_its_console() {
             // Should that fail, running in the console is better than not running.
             if windows::start_in_background().is_ok() {
@@ -266,7 +286,6 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         };
     }
-    #[cfg(target_os = "linux")]
     for (direction, scroll) in [("down", Scroll::Down), ("up", Scroll::Up)] {
         if args.as_slice() == ["debug", "scroll", direction] {
             if let Err(err) = debug_scroll(scroll) {
@@ -298,7 +317,6 @@ fn main() -> ExitCode {
         };
     }
     // The bar's own helper: holds the text-box shortcut until the bar's pipe closes.
-    #[cfg(target_os = "linux")]
     if args.as_slice() == ["type-key"] {
         match highdive_core::voice_settings() {
             Ok(settings) => type_key(settings.type_hotkey),
@@ -423,7 +441,7 @@ fn main() -> ExitCode {
             let linux = if cfg!(target_os = "linux") {
                 "doctor --gnome-bridge | setup screen | debug scroll down|up | debug elements [--list] | "
             } else {
-                ""
+                "debug scroll down|up | "
             };
             eprintln!(
                 "Usage: highdive --version | daemon | ask <request> | stop | settings | models | type | timing | doctor | bench [replay] | bench --apps [options] | setup voice | setup voice languages [--json] | setup voice download <tiny|small|medium|tts> [language] | setup whisper download <size> | setup ocr download [language] | setup library | {linux}listen | debug voice-commands [wav] | debug transcribe <wav> | debug listen"
@@ -450,6 +468,15 @@ fn open(page: highdive_core::Page) -> ExitCode {
             eprintln!("highdive: {}", why(err));
             ExitCode::from(2)
         }
+    }
+}
+
+#[cfg(windows)]
+#[tokio::main(flavor = "current_thread")]
+async fn debug_scroll(direction: Scroll) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    match instant_scroll(Target::Pointer, direction, windows::scroll) {
+        Ok(dispatch) => Ok(dispatch.await?),
+        Err(_) => Err("pointer scroll blocked".into()),
     }
 }
 

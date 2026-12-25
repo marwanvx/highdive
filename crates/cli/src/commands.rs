@@ -1,9 +1,7 @@
 use crate::router::{Daemon, Routed, Router};
-#[cfg(target_os = "linux")]
-use highdive_core::action::{Target, instant_scroll};
 use highdive_core::{
     Said, VoiceEvent,
-    action::{Control, instant_control},
+    action::{Control, Target, instant_control, instant_scroll},
     commands::Reflex,
     task::Ended,
     timeline::{RequestTimer, Stage},
@@ -244,9 +242,15 @@ pub fn run(path: Option<&Path>) -> Result<()> {
         timer.mark(Stage::RouteDecision);
         match routed {
             #[cfg(windows)]
-            Routed::Reflex(Reflex::Scroll(_)) => feedback(VoiceEvent::SpeechError {
-                message: "Spoken scrolling is not available on Windows yet.".into(),
-            }),
+            Routed::Reflex(Reflex::Scroll(direction)) => {
+                match instant_scroll(Target::Focused, direction, crate::windows::scroll) {
+                    Ok(scroll) => match runtime.block_on(scroll) {
+                        Ok(()) => timer.mark(Stage::FirstAction),
+                        Err(e) => highdive_core::note!("scroll failed: {e}"),
+                    },
+                    Err(_) => highdive_core::note!("focused scroll blocked"),
+                }
+            }
             #[cfg(target_os = "linux")]
             Routed::Reflex(Reflex::Scroll(direction)) => {
                 // A reflex that fails is said and forgotten: an error out of here would end listening.
