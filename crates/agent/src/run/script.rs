@@ -453,6 +453,19 @@ fn code_file(path: &Path) -> bool {
         .is_ok_and(|m| m.is_file() && runs_code(path, &m))
 }
 
+fn not_moved(source: &Path, target: &Path, error: &std::io::Error) -> String {
+    let (source, target) = (source.display(), target.display());
+    if error.kind() == std::io::ErrorKind::CrossesDevices {
+        format!(
+            "{source} was left in place: move cannot take it to another drive or file system, where \
+             {target} is. Copy it there with copy, then remove it with delete; copy a folder's files \
+             one by one"
+        )
+    } else {
+        format!("move {source} to {target}: {error}")
+    }
+}
+
 fn io_error(path: &Path) -> impl Fn(std::io::Error) -> Fail {
     move |e| fail(format!("{}: {e}", path.display()))
 }
@@ -760,13 +773,8 @@ impl Host {
                 return Err(end(why));
             }
             if moving {
-                files::rename(&source, &target, replace).map_err(|e| {
-                    fail(format!(
-                        "move {} to {}: {e}",
-                        source.display(),
-                        target.display()
-                    ))
-                })?;
+                files::rename(&source, &target, replace)
+                    .map_err(|e| fail(not_moved(&source, &target, &e)))?;
             } else {
                 self.put(&target, replace, Some(&meta), |out| {
                     files::copy_into(&source, out)

@@ -25,6 +25,17 @@ use std::{
 };
 use tempfile::NamedTempFile;
 
+/// The system's own error, so that it says what `std` would and carries the same kind.
+fn io_error(error: ::windows::core::Error) -> io::Error {
+    // A system error code sits in the low half of its HRESULT.
+    let code = error.code().0;
+    if code as u32 >> 16 == 0x8007 {
+        io::Error::from_raw_os_error(code & 0xFFFF)
+    } else {
+        error.into()
+    }
+}
+
 /// The path for a Windows call, which needs the long form from 248 characters on.
 fn wide(path: &Path) -> HSTRING {
     let text = path.as_os_str();
@@ -263,17 +274,19 @@ pub(crate) fn commit(temp: NamedTempFile, target: &Path, replace: bool) -> io::R
     let (from, to) = (wide(&temp), wide(target));
     // The temporary file is marked temporary, which the finished one is not.
     // SAFETY: a path that ends in zero.
-    unsafe { SetFileAttributesW(&from, FILE_ATTRIBUTE_NORMAL) }?;
+    unsafe { SetFileAttributesW(&from, FILE_ATTRIBUTE_NORMAL) }.map_err(io_error)?;
     if replace && target.exists() {
         // SAFETY: both paths end in zero; there is no backup.
-        unsafe { ReplaceFileW(&to, &from, None, REPLACE_FILE_FLAGS(0), None, None) }?;
+        unsafe { ReplaceFileW(&to, &from, None, REPLACE_FILE_FLAGS(0), None, None) }
+            .map_err(io_error)?;
     } else {
         rename(&temp, target, replace)?;
     }
     Ok(())
 }
 
-/// shortcut: no move across disks (copy, then delete), until someone needs it.
+/// Within one drive only, as on Linux: across drives it fails with `CrossesDevices` and nothing is
+/// touched, so that the copy and the removal are asked about as what they are.
 pub(crate) fn rename(source: &Path, target: &Path, replace: bool) -> io::Result<()> {
     let flags = if replace {
         MOVEFILE_REPLACE_EXISTING
@@ -281,8 +294,7 @@ pub(crate) fn rename(source: &Path, target: &Path, replace: bool) -> io::Result<
         MOVE_FILE_FLAGS(0)
     };
     // SAFETY: both paths end in zero.
-    unsafe { MoveFileExW(&wide(source), &wide(target), flags) }?;
-    Ok(())
+    unsafe { MoveFileExW(&wide(source), &wide(target), flags) }.map_err(io_error)
 }
 
 #[cfg(test)]

@@ -714,3 +714,50 @@ fn a_loopback_spelling_of_a_protected_file_is_not_written() {
         Some("mine")
     );
 }
+
+/// As on Linux, a move stays within one drive; the refusal says what to do and loses nothing.
+#[cfg(unix)]
+#[test]
+fn a_move_to_another_file_system_is_refused_with_the_way_round() {
+    use std::os::unix::fs::MetadataExt;
+    let here = tempfile::tempdir().unwrap();
+    // Memory-backed, so another file system than the temporary folder on most systems.
+    let Ok(there) = tempfile::tempdir_in("/dev/shm") else {
+        return;
+    };
+    if here.path().metadata().unwrap().dev() == there.path().metadata().unwrap().dev() {
+        return;
+    }
+    let (source, target) = (here.path().join("a"), there.path().join("b"));
+    fs::write(&source, "kept").unwrap();
+    let error = files::rename(&source, &target, false).unwrap_err();
+    let why = not_moved(&source, &target, &error);
+    assert!(
+        why.contains("another drive") && why.contains("copy"),
+        "{why}"
+    );
+    assert_eq!(fs::read_to_string(&source).unwrap(), "kept");
+    assert!(!target.exists());
+}
+
+/// Another computer's spelling of this disk is another drive to Windows.
+#[cfg(windows)]
+#[test]
+fn a_move_to_another_drive_is_refused_with_the_way_round() {
+    let mut b = bench(true);
+    b.put("a", "kept");
+    let share = b.dir.path().display().to_string().replace('\\', "/");
+    let share = format!("//localhost/{}", share.replacen(':', "$", 1));
+    let text = b.fails(&format!(r#"move("$D/a", "{share}/b");"#));
+    assert!(text.contains("another drive or file system"), "{text}");
+    assert_eq!(b.text("a").as_deref(), Some("kept"));
+    assert_eq!(b.text("b"), None);
+    b.tools.ended = None;
+    b.ok(&format!(r#"copy("$D/a", "{share}/b");"#));
+    assert_eq!(b.text("b").as_deref(), Some("kept"));
+    assert_eq!(
+        fs::read_dir(b.dir.path()).unwrap().count(),
+        3,
+        "a temporary file is left"
+    );
+}

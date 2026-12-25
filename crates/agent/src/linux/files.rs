@@ -102,7 +102,8 @@ pub(crate) fn commit(temp: NamedTempFile, target: &Path, replace: bool) -> io::R
     Ok(())
 }
 
-/// shortcut: no move across disks (copy, then delete), until someone needs it.
+/// Within one file system only: across them it fails with `CrossesDevices` and nothing is touched,
+/// so that the copy and the removal are asked about as what they are.
 pub(crate) fn rename(source: &Path, target: &Path, replace: bool) -> io::Result<()> {
     if replace {
         return fs::rename(source, target);
