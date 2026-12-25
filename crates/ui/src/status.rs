@@ -1,4 +1,5 @@
 use cxx_qt::Threading;
+#[cfg(target_os = "linux")]
 use highdive_core::VoiceEvent;
 
 #[cxx_qt::bridge]
@@ -48,6 +49,20 @@ mod ffi {
         /// transparent from then on, not black.
         #[qinvokable]
         fn settle(self: &Status, title: &QString, x: i32, y: i32, width: i32, height: i32);
+
+        /// Windows: ask for the work area of the monitor at this screen origin, answered by `workArea`.
+        #[qinvokable]
+        fn locate(self: Pin<&mut Status>, x: i32, y: i32, scale: f64);
+
+        /// Windows: the text box with this title takes the keyboard.
+        #[qinvokable]
+        #[cxx_name = "takeKeyboard"]
+        fn take_keyboard(self: &Status, title: &QString);
+
+        /// Windows: the keyboard returns to the window that had it.
+        #[qinvokable]
+        #[cxx_name = "giveBack"]
+        fn give_back(self: &Status);
 
         #[qsignal]
         fn listening(self: Pin<&mut Status>, active: bool);
@@ -130,9 +145,9 @@ pub struct StatusRust {
 
 /// A `highdive` that lives as long as the pipe to it: it ends with the bar, even if Qt crashes.
 fn helper(args: &[&str]) -> Option<std::process::Child> {
-    use std::process::{Command, Stdio};
-    let exe = std::env::current_exe().ok()?;
-    Command::new(exe.with_file_name("highdive"))
+    use std::process::Stdio;
+    crate::highdive()
+        .ok()?
         .args(args)
         .stdin(Stdio::piped())
         .spawn()
@@ -150,6 +165,7 @@ fn end(child: Option<std::process::Child>) {
 
 /// The work area the desktop publishes on the root window (`_NET_WORKAREA` of the current desktop): the
 /// screen without the panel and the dock. A bar placed inside it never covers either.
+#[cfg(target_os = "linux")]
 fn work_area() -> Option<(i32, i32, i32, i32)> {
     use x11rb::{
         connection::Connection,
@@ -175,6 +191,7 @@ fn work_area() -> Option<(i32, i32, i32, i32)> {
 }
 
 /// Our mapped or unmapped window with this title: another program may use the same one.
+#[cfg(target_os = "linux")]
 fn own_window(
     conn: &x11rb::rust_connection::RustConnection,
     root: u32,
@@ -217,6 +234,7 @@ fn own_window(
 }
 
 /// See `Status::settle`.
+#[cfg(target_os = "linux")]
 fn settle(title: &str, area: x11rb::protocol::xproto::Rectangle) -> Option<()> {
     use x11rb::connection::Connection as _;
     use x11rb::protocol::{
@@ -256,6 +274,12 @@ fn settle(title: &str, area: x11rb::protocol::xproto::Rectangle) -> Option<()> {
 }
 
 impl ffi::Status {
+    #[cfg(windows)]
+    fn settle(&self, title: &ffi::QString, x: i32, y: i32, width: i32, height: i32) {
+        crate::windows::settle(&title.to_string(), x, y, width, height);
+    }
+
+    #[cfg(target_os = "linux")]
     fn settle(&self, title: &ffi::QString, x: i32, y: i32, width: i32, height: i32) {
         let area = x11rb::protocol::xproto::Rectangle {
             x: x as i16,
@@ -264,6 +288,25 @@ impl ffi::Status {
             height: height as u16,
         };
         settle(&title.to_string(), area);
+    }
+
+    #[cfg_attr(not(windows), allow(unused_variables, unused_mut))]
+    fn locate(mut self: std::pin::Pin<&mut Self>, x: i32, y: i32, scale: f64) {
+        #[cfg(windows)]
+        if let Some((x, y, w, h)) = crate::windows::work_area(x, y, scale) {
+            self.as_mut().work_area(x, y, w, h);
+        }
+    }
+
+    #[cfg_attr(not(windows), allow(unused_variables))]
+    fn take_keyboard(&self, title: &ffi::QString) {
+        #[cfg(windows)]
+        crate::windows::take_keyboard(&title.to_string());
+    }
+
+    fn give_back(&self) {
+        #[cfg(windows)]
+        crate::windows::give_back();
     }
 
     fn voice_running(&self) -> bool {
@@ -296,6 +339,49 @@ impl ffi::Status {
         *slot = helper(&["type-key"]);
     }
 
+    // The control channel is not on Windows yet: nothing below can reach a daemon there.
+    #[cfg(not(target_os = "linux"))]
+    fn answer(self: std::pin::Pin<&mut Self>, _: u64, _: bool) {}
+
+    #[cfg(not(target_os = "linux"))]
+    fn composing(&self, _: bool) {}
+
+    #[cfg(not(target_os = "linux"))]
+    fn submit(mut self: std::pin::Pin<&mut Self>, _: ffi::QString, _: u64) {
+        self.as_mut().status(
+            "Highdive cannot take requests on this system yet.".into(),
+            "failed".into(),
+        );
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn stop(self: std::pin::Pin<&mut Self>) {}
+
+    #[cfg(not(target_os = "linux"))]
+    fn subscribe(self: std::pin::Pin<&mut Self>, bar: bool) {
+        #[cfg(feature = "test-driver")]
+        let driven = std::env::var_os("HIGHDIVE_UI_DRIVER").is_some();
+        #[cfg(not(feature = "test-driver"))]
+        let driven = false;
+        let gui = self.qt_thread();
+        if bar {
+            let show = |gui: &cxx_qt::CxxQtThread<ffi::Status>| {
+                let _ = gui.queue(|status| {
+                    let look = crate::windows::appearance();
+                    status.appearance(look.text_scale, look.high_contrast, look.animations)
+                });
+            };
+            show(&gui);
+            let gui = gui.clone();
+            crate::windows::on_settings_change(move || show(&gui));
+        }
+        if !driven {
+            eprintln!("highdive-ui: there is no connection to Highdive on this system yet");
+            let _ = gui.queue(|status| status.disconnected());
+        }
+    }
+
+    #[cfg(target_os = "linux")]
     fn answer(self: std::pin::Pin<&mut Self>, id: u64, yes: bool) {
         std::thread::spawn(move || match highdive_core::answer(id, yes) {
             Ok(true) => {}
@@ -304,6 +390,7 @@ impl ffi::Status {
         });
     }
 
+    #[cfg(target_os = "linux")]
     fn composing(&self, open: bool) {
         std::thread::spawn(move || {
             if let Err(err) = highdive_core::composing(open) {
@@ -312,6 +399,7 @@ impl ffi::Status {
         });
     }
 
+    #[cfg(target_os = "linux")]
     fn submit(self: std::pin::Pin<&mut Self>, text: ffi::QString, prompt: u64) {
         let text = text.to_string();
         let gui = self.qt_thread();
@@ -340,6 +428,7 @@ impl ffi::Status {
         });
     }
 
+    #[cfg(target_os = "linux")]
     fn stop(self: std::pin::Pin<&mut Self>) {
         std::thread::spawn(|| {
             if let Err(err) = highdive_core::stop() {
@@ -348,7 +437,12 @@ impl ffi::Status {
         });
     }
 
+    #[cfg(target_os = "linux")]
     fn subscribe(self: std::pin::Pin<&mut Self>, bar: bool) {
+        #[cfg(feature = "test-driver")]
+        if std::env::var_os("HIGHDIVE_UI_DRIVER").is_some() {
+            return;
+        }
         let gui = self.qt_thread();
         std::thread::spawn(move || {
             // The style is read again at request boundaries, so a change by the agent shows on its next reply.

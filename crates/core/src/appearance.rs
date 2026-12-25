@@ -48,6 +48,16 @@ pub fn parse(scale: &str, contrast: &str, animations: &str) -> Appearance {
     }
 }
 
+/// What Windows says: its text size in percent (absent until the user changes it), high contrast and
+/// animations.
+pub fn windows(text_percent: Option<u32>, high_contrast: bool, animations: bool) -> Appearance {
+    Appearance {
+        text_scale: (f64::from(text_percent.unwrap_or(100)) / 100.0).clamp(MIN_SCALE, MAX_SCALE),
+        high_contrast,
+        animations,
+    }
+}
+
 /// What `command` prints, or nothing when it fails or is still running after `limit`: then it is killed
 /// and reaped, so a broken dconf leaves no process behind.
 fn run(mut command: Command, limit: Duration) -> String {
@@ -138,6 +148,14 @@ mod tests {
         quick.arg("1.25");
         assert_eq!(run(quick, Duration::from_secs(5)), "1.25\n");
         assert_eq!(run(Command::new("false"), Duration::from_secs(5)), "");
+    }
+
+    #[test]
+    fn windows_text_size_is_a_percentage_within_bounds() {
+        assert_eq!(windows(None, false, true), Appearance::default());
+        assert_eq!(windows(Some(150), true, false).text_scale, 1.5);
+        assert_eq!(windows(Some(225), false, true).text_scale, MAX_SCALE);
+        assert_eq!(windows(Some(0), false, true).text_scale, MIN_SCALE);
     }
 
     #[test]

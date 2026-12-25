@@ -8,8 +8,10 @@ import Highdive
 Window {
     id: bar
     title: "Highdive"
+    // On Windows a tool window stays out of the taskbar and Alt+Tab.
+    readonly property bool windows: Qt.platform.os === "windows"
     flags: Qt.FramelessWindowHint | Qt.X11BypassWindowManagerHint
-         | Qt.WindowStaysOnTopHint | Qt.WindowDoesNotAcceptFocus
+         | Qt.WindowStaysOnTopHint | Qt.WindowDoesNotAcceptFocus | (windows ? Qt.Tool : 0)
     color: "transparent"
 
     // The gear opens this window directly. CLI requests arrive via its subscription.
@@ -41,7 +43,14 @@ Window {
         return x1 > x0 && y1 > y0 ? Qt.rect(x0, y0, x1 - x0, y1 - y0) : full
     }
     // Some sessions report no work area: then assume the usual GNOME panel rather than sit on it.
-    readonly property real panelGuess: Math.round(34 * textScale)
+    // Windows always says, and has no top panel by default.
+    readonly property real panelGuess: windows ? 0 : Math.round(34 * textScale)
+    // Windows is asked for the work area; X11 publishes it on the status stream.
+    function locate() {
+        if (windows) daemon.locate(full.x, full.y, monitor ? monitor.devicePixelRatio : Screen.devicePixelRatio)
+    }
+    onFullChanged: locate()
+    Screen.onDevicePixelRatioChanged: { again.start(); locate() }
     readonly property real gap: Math.round(9 * textScale)
     x: work.x + Math.round((work.width - pill.width) / 2)
     y: work.y + (work.y > full.y ? 0 : panelGuess) + gap
@@ -72,6 +81,11 @@ Window {
     visible: true
 
     property bool typing: false
+    // Before the box goes, while the keyboard is still ours to hand back.
+    function closeBox() {
+        daemon.giveBack()
+        typing = false
+    }
     property bool inFlight: false
     property bool queued: false
     property list<string> milestones: []
@@ -251,7 +265,8 @@ Window {
             }
             bar.microphone(start)
         }
-        onType: bar.typing = !bar.typing
+        onType: if (bar.typing) bar.closeBox()
+                else bar.typing = true
         onSettings: preferencesWindow.openSettings()
         onStop: {
             if (bar.voice && !bar.inFlight && ["Listening", "Thinking"].includes(bar.phase)) {
@@ -275,6 +290,7 @@ Window {
             if (visible) {
                 startedPrompt = bar.approvalId
                 sent = false
+                if (bar.windows) daemon.takeKeyboard(title)
                 daemon.composing(true)
             } else if (!sent) {
                 // Sent text ends the hold in the daemon instead, once it has arrived.
@@ -291,10 +307,10 @@ Window {
         y: bar.y + Math.round(pill.needH * bar.textScale)
         onSubmitted: function(text) {
             sent = true
-            bar.typing = false
+            bar.closeBox()
             daemon.submit(text, startedPrompt)
         }
-        onDismissed: bar.typing = false
+        onDismissed: bar.closeBox()
         onComposing: function(open) { daemon.composing(open) }
     }
 
@@ -338,7 +354,10 @@ Window {
 
     Status {
         id: daemon
-        Component.onCompleted: subscribe(true)
+        Component.onCompleted: {
+            subscribe(true)
+            bar.locate()
+        }
         onDisconnected: Qt.quit()
         // The type shortcut (or `highdive type`) opens the box from idle: the bar comes up with it.
         onOpened: function(page) {
@@ -361,6 +380,8 @@ Window {
             bar.textScale = scale
             bar.highContrast = contrast
             bar.animations = animations
+            // The same Windows notice says the taskbar moved.
+            bar.locate()
         }
         onAnnotate: function(json, seconds) {
             const shapes = JSON.parse(json)

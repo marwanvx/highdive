@@ -41,7 +41,7 @@ SettingRow {
         const name = keyName(event.key)
         if (name === "") { refusal = qsTr("That key cannot be used. Try a letter, a number, Space or F1 to F12."); return }
         // On its own such a key would be taken from every app.
-        if (!/^F\d/.test(name) && !held.some(m => m !== "Shift")) { refusal = qsTr("Hold Ctrl, Alt or Super as well."); return }
+        if (!/^F\d/.test(name) && !held.some(m => m !== "Shift")) { refusal = Qt.platform.os === "windows" ? qsTr("Hold Ctrl, Alt or the Windows key as well.") : qsTr("Hold Ctrl, Alt or Super as well."); return }
         recording = false
         recorded(held.concat([name]).join("+"))
     }
@@ -90,7 +90,8 @@ SettingRow {
                     Text {
                         id: cap
                         anchors.centerIn: parent
-                        text: parent.modelData.trim()
+                        // The key config.toml calls Super has the Windows logo there.
+                        text: parent.modelData.trim() === "Super" && Qt.platform.os === "windows" ? "Win" : parent.modelData.trim()
                         color: "#f2f4f8"
                         font.pixelSize: 12
                         font.weight: Font.Medium

@@ -4,13 +4,39 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
-[target.'cfg(target_os = "linux")'.dependencies]
+[features]
+# Lets the screen tests drive the bar from QML instead of a daemon. Never in a build for users.
+test-driver = []
+
+[dependencies]
 highdive-core = { path = "../core" }
 serde_json = "1.0.157"
-x11rb = { version = "0.14.0", features = ["shape"] }
 cxx = "1.0.206"
 cxx-qt = "0.10.0"
 cxx-qt-lib = { version = "0.10.0", features = ["qt_gui", "qt_qml"] }
 
-[target.'cfg(target_os = "linux")'.build-dependencies]
+[target.'cfg(target_os = "linux")'.dependencies]
+x11rb = { version = "0.14.0", features = ["shape"] }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62.2", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Gdi",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Console",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+    "Win32_UI_Accessibility",
+    "Win32_UI_HiDpi",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[build-dependencies]
 cxx-qt-build = "0.10.0"
+
+[target.'cfg(windows)'.build-dependencies]
+cc = "1.2.56"

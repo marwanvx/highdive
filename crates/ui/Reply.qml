@@ -8,7 +8,7 @@ Window {
     id: reply
     title: "Highdive reply"
     flags: Qt.FramelessWindowHint | Qt.X11BypassWindowManagerHint
-         | Qt.WindowStaysOnTopHint | Qt.WindowDoesNotAcceptFocus
+         | Qt.WindowStaysOnTopHint | Qt.WindowDoesNotAcceptFocus | (Qt.platform.os === "windows" ? Qt.Tool : 0)
     color: "transparent"
 
     property real unit: 1

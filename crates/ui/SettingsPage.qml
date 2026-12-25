@@ -133,7 +133,8 @@ Window {
             if (keyStateKind === "checking" || keyStateKind === "idle")
                 return qsTr("Checking for a saved key…")
             if (keyStateKind === "unavailable")
-                return qsTr("Your saved keys could not be opened. Unlock the keyring and try again.")
+                return Qt.platform.os === "windows" ? qsTr("Your saved keys could not be opened. Try again.")
+                    : qsTr("Your saved keys could not be opened. Unlock the keyring and try again.")
             if (keyStateKind === "missing")
                 return qsTr("Paste your key to connect.")
         }
