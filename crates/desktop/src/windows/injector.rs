@@ -108,10 +108,13 @@ fn answers(window: u64) -> bool {
 }
 
 /// Whether the window at a point is the one of the frame: itself, or a menu or dialog of its program.
-fn belongs(window: u64, x: i32, y: i32) -> bool {
-    // SAFETY: the calls accept any point and a null or closed window; the pointers are to locals.
+fn belongs(desktop: &Win32, window: u64, x: i32, y: i32) -> bool {
+    // The same rule the pictures go by, so that what is masked and what is clicked agree.
+    let Some(there) = desktop.window_at(x, y).map(hwnd) else {
+        return false;
+    };
+    // SAFETY: the calls accept a null or closed window; the pointers are to locals.
     unsafe {
-        let there = GetAncestor(WindowFromPoint(POINT { x, y }), GA_ROOT);
         let program = |w| {
             let mut pid = 0;
             GetWindowThreadProcessId(w, Some(&mut pid));
@@ -233,7 +236,7 @@ impl Injector {
                     | InputEvent::Drag { .. } => cursor(),
                     _ => None,
                 };
-                if at.is_some_and(|at| !belongs(frame.window, at.x, at.y)) {
+                if at.is_some_and(|at| !belongs(&self.desktop, frame.window, at.x, at.y)) {
                     return Err(refuse(
                         "another window is over that point, so nothing was sent: take a new screenshot",
                     ));
