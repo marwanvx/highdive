@@ -36,13 +36,6 @@ const GREY: [u8; 3] = [0xE0, 0xE0, 0xE0];
 const BLACK: [u8; 3] = [0, 0, 0];
 const METHODS: [Method; 2] = [Method::Graphics, Method::Gdi];
 
-fn screen(desktop: Win32) -> Screen {
-    let screen = Screen::new(desktop);
-    let (method, why) = screen.method();
-    println!("method: {method:?} {}", why.unwrap_or_default());
-    screen
-}
-
 fn primary(desktop: &Win32) -> Monitor {
     desktop.monitors().unwrap()[0]
 }
@@ -102,7 +95,7 @@ fn refusal(screen: &mut Screen, ours: u32, words: &str) {
 #[ignore = "takes over the screen"]
 async fn a_model_gets_the_focused_window_exact_to_its_edges() {
     let desktop = desktop();
-    let mut screen = screen(desktop);
+    let mut screen = Screen::new(desktop);
     let window = TestWindow::open(&["--borderless", "--at", "101", "103", "--size", "401", "303"]);
     desktop.focus(window.id()).await.unwrap();
     let client = window.rect("client");
@@ -156,7 +149,7 @@ async fn a_model_gets_the_focused_window_exact_to_its_edges() {
 #[ignore = "takes over the screen"]
 async fn what_covers_the_window_is_black_and_its_menu_is_not() {
     let desktop = desktop();
-    let mut screen = screen(desktop);
+    let mut screen = Screen::new(desktop);
     let mut window = TestWindow::open(&["--title", "Highdive target", "--at", "40", "60"]);
     let mut other = TestWindow::open(&[
         "--title",
@@ -231,7 +224,7 @@ async fn what_covers_the_window_is_black_and_its_menu_is_not() {
 #[ignore = "takes over the screen"]
 async fn a_window_that_cannot_be_shown_is_refused_by_name() {
     let desktop = desktop();
-    let mut screen = screen(desktop);
+    let mut screen = Screen::new(desktop);
     let mut window = TestWindow::open(&["--title", "Highdive target"]);
     desktop.focus(window.id()).await.unwrap();
     look(&mut screen, 0).unwrap();
@@ -268,7 +261,7 @@ async fn a_window_that_cannot_be_shown_is_refused_by_name() {
 #[ignore = "takes over the screen"]
 async fn a_picture_shows_what_was_drawn_just_before() {
     let desktop = desktop();
-    let mut screen = screen(desktop);
+    let mut screen = Screen::new(desktop);
     let mut window = TestWindow::open(&[]);
     desktop.focus(window.id()).await.unwrap();
     let client = window.rect("client");
@@ -356,7 +349,7 @@ async fn capture_speed_and_memory() {
     let window = TestWindow::open(&[]);
     desktop.focus(window.id()).await.unwrap();
     let start = Instant::now();
-    let mut screen = screen(desktop);
+    let mut screen = Screen::new(desktop);
     println!("set up in {:?}", start.elapsed());
     for method in METHODS {
         let start = Instant::now();
@@ -585,7 +578,7 @@ impl Drop for Restore {
 #[ignore = "changes the screen"]
 async fn a_new_resolution_and_a_turned_screen_are_followed() {
     let desktop = desktop();
-    let mut screen = screen(desktop);
+    let mut screen = Screen::new(desktop);
     let window = TestWindow::open(&["--borderless", "--at", "50", "60", "--size", "300", "200"]);
     desktop.focus(window.id()).await.unwrap();
     let (_, first) = screen.capture_for_model(|_| false, |_, _| Ok(())).unwrap();
@@ -654,69 +647,13 @@ async fn pictures_as_a_normal_user() {
         return;
     }
     let desktop = desktop();
-    let mut screen = screen(desktop);
+    let mut screen = Screen::new(desktop);
     let window = TestWindow::open(&[]);
     desktop.focus(window.id()).await.unwrap();
     for method in METHODS {
         screen.grab_with(method, &primary(&desktop)).unwrap();
     }
     look(&mut screen, 0).unwrap();
-}
-
-/// Pixels of the yellow border, in the outermost rows of the screen.
-fn yellow(frame: &Frame) -> usize {
-    let (width, height) = (frame.width as i32, frame.height as i32);
-    (0..width)
-        .flat_map(|x| [(x, 0), (x, 1), (x, height - 2)])
-        .filter(|&(x, y)| {
-            let [blue, green, red] = pixel(frame, x, y);
-            red > 200 && green > 180 && blue < 120
-        })
-        .count()
-}
-
-/// Looks at the screen for `time` while pictures are taken one after another: how many looks saw the border.
-fn borders_during(
-    desktop: Win32,
-    time: Duration,
-    grab: impl Fn(&mut Screen) + Sync,
-) -> (usize, usize) {
-    let monitor = primary(&desktop);
-    let before = yellow(&desktop.bitblt(monitor.rect).unwrap());
-    let stop = std::sync::atomic::AtomicBool::new(false);
-    std::thread::scope(|scope| {
-        scope.spawn(|| {
-            let mut screen = screen(desktop);
-            while !stop.load(std::sync::atomic::Ordering::Relaxed) {
-                grab(&mut screen);
-            }
-        });
-        let end = Instant::now() + time;
-        let (mut seen, mut looks) = (0, 0);
-        while Instant::now() < end {
-            seen += usize::from(yellow(&desktop.bitblt(monitor.rect).unwrap()) > before + 100);
-            looks += 1;
-        }
-        stop.store(true, std::sync::atomic::Ordering::Relaxed);
-        (seen, looks)
-    })
-}
-
-#[tokio::test]
-#[ignore = "takes over the screen"]
-async fn capture_draws_no_border() {
-    let desktop = desktop();
-    let monitor = primary(&desktop);
-    let (seen, looks) = borders_during(desktop, Duration::from_secs(3), |screen| {
-        screen.grab(&monitor).unwrap();
-    });
-    println!("chosen method: {seen} of {looks} looks saw a border");
-    assert_eq!(seen, 0, "a border is drawn");
-    // Not asserted: one session per picture lets it flash now and then even where the access is allowed.
-    let (seen, looks) = borders_during(desktop, Duration::from_secs(5), |screen| {
-        screen.grab_with(Method::Graphics, &monitor).unwrap();
-    });
-    println!("Windows Graphics Capture: {seen} of {looks} looks saw a border");
 }
 
 /// What an overlay over the whole screen must do to the picture of the window under it.

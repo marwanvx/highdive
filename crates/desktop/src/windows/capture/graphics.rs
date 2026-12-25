@@ -17,7 +17,7 @@ use ::windows::{
         Graphics::{
             Direct3D::{D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP},
             Direct3D11::*,
-            Dxgi::{DXGI_ADAPTER_FLAG_SOFTWARE, IDXGIAdapter1, IDXGIDevice},
+            Dxgi::IDXGIDevice,
             Gdi::HMONITOR,
         },
         System::WinRT::{
@@ -39,24 +39,22 @@ pub(super) struct Graphics {
     device: ID3D11Device,
     context: ID3D11DeviceContext,
     shared: IDirect3DDevice,
-    /// Windows' renderer in software stands in for a graphics card.
-    pub(super) software: bool,
 }
 
 fn failed(what: &'static str) -> impl Fn(::windows::core::Error) -> io::Error {
     move |error| io::Error::other(format!("{what}: {}", error.message()))
 }
 
-/// Why pictures cannot be taken this way without drawing a yellow border round the screen or the pointer into
-/// them. Asks the system what it has and allows; never the version number. The session's own property is no
+/// Why pictures cannot be taken this way without drawing a yellow border round the screen. Asks the system what it has and allows; never the version number. The session's own property is no
 /// answer: without the access it reads back as set while the border stays.
 pub(super) fn borderless() -> io::Result<()> {
     let asked = failed("Windows Graphics Capture");
     let session = HSTRING::from("Windows.Graphics.Capture.GraphicsCaptureSession");
-    for property in ["IsBorderRequired", "IsCursorCaptureEnabled"] {
-        if !ApiInformation::IsPropertyPresent(&session, &HSTRING::from(property)).map_err(&asked)? {
-            return Err(io::Error::other(format!("this Windows has no {property}")));
-        }
+    let property = HSTRING::from("IsBorderRequired");
+    if !ApiInformation::IsPropertyPresent(&session, &property).map_err(&asked)? {
+        return Err(io::Error::other(
+            "this Windows cannot drop its yellow border",
+        ));
     }
     let access = GraphicsCaptureAccess::RequestAccessAsync(GraphicsCaptureAccessKind::Borderless)
         .and_then(|asking| asking.join())
@@ -108,20 +106,10 @@ impl Graphics {
         let shared = unsafe { CreateDirect3D11DeviceFromDXGIDevice(&dxgi) }
             .and_then(|made| made.cast())
             .map_err(failed("no graphics device"))?;
-        // SAFETY: a live device's adapter.
-        let adapter = unsafe {
-            dxgi.GetAdapter()
-                .and_then(|a| a.cast::<IDXGIAdapter1>()?.GetDesc1())
-        }
-        .map_err(failed("no graphics device"))?;
-        // Microsoft's Basic Render Driver does not always carry the flag.
-        let software = adapter.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 != 0
-            || (adapter.VendorId, adapter.DeviceId) == (0x1414, 0x8c);
         Ok(Self {
             device,
             context,
             shared,
-            software,
         })
     }
 

@@ -107,22 +107,22 @@ impl Win32 {
     }
 }
 
-/// What white is on this monitor, in scRGB units: above 1 on an HDR screen whose brightness for ordinary programs
-/// is raised. 1 when Windows does not tell, which is every ordinary screen.
-fn sdr_white(monitor: &Monitor) -> f32 {
+/// What counts as white, in scRGB units, on a monitor in HDR or advanced colour; `None` on an ordinary one, and where
+/// Windows does not tell.
+fn hdr_white(monitor: &Monitor) -> Option<f32> {
     let mut info = MONITORINFOEXW::default();
     info.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
     // SAFETY: every structure says its own size, and the arrays are as long as the counts given with them.
     unsafe {
         let monitor = HMONITOR(monitor.handle as *mut _);
         if !GetMonitorInfoW(monitor, (&raw mut info).cast()).as_bool() {
-            return 1.0;
+            return None;
         }
         let (mut paths, mut modes) = (0, 0);
         if GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut paths, &mut modes)
             != ERROR_SUCCESS
         {
-            return 1.0;
+            return None;
         }
         let mut path = vec![DISPLAYCONFIG_PATH_INFO::default(); paths as usize];
         let mut mode = vec![DISPLAYCONFIG_MODE_INFO::default(); modes as usize];
@@ -135,7 +135,7 @@ fn sdr_white(monitor: &Monitor) -> f32 {
             None,
         ) != ERROR_SUCCESS
         {
-            return 1.0;
+            return None;
         }
         for path in &path[..paths as usize] {
             let mut name = DISPLAYCONFIG_SOURCE_DEVICE_NAME {
@@ -152,7 +152,19 @@ fn sdr_white(monitor: &Monitor) -> f32 {
             {
                 continue;
             }
-            let mut white = DISPLAYCONFIG_SDR_WHITE_LEVEL {
+            let mut colour = DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO {
+                header: DISPLAYCONFIG_DEVICE_INFO_HEADER {
+                    r#type: DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO,
+                    size: size_of::<DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO>() as u32,
+                    adapterId: path.targetInfo.adapterId,
+                    id: path.targetInfo.id,
+                },
+                ..Default::default()
+            };
+            // The second bit says it is switched on.
+            let advanced = DisplayConfigGetDeviceInfo(&mut colour.header) == 0
+                && colour.Anonymous.value & 2 != 0;
+            let mut level = DISPLAYCONFIG_SDR_WHITE_LEVEL {
                 header: DISPLAYCONFIG_DEVICE_INFO_HEADER {
                     r#type: DISPLAYCONFIG_DEVICE_INFO_GET_SDR_WHITE_LEVEL,
                     size: size_of::<DISPLAYCONFIG_SDR_WHITE_LEVEL>() as u32,
@@ -161,13 +173,16 @@ fn sdr_white(monitor: &Monitor) -> f32 {
                 },
                 ..Default::default()
             };
-            if DisplayConfigGetDeviceInfo(&mut white.header) == 0 {
-                // 1000 is 80 nits, scRGB's 1.0.
-                return (white.SDRWhiteLevel as f32 / 1000.0).max(1.0);
-            }
+            // 1000 is 80 nits, scRGB's 1.0.
+            let white = if DisplayConfigGetDeviceInfo(&mut level.header) == 0 {
+                (level.SDRWhiteLevel as f32 / 1000.0).max(1.0)
+            } else {
+                1.0
+            };
+            return (advanced || white > 1.0).then_some(white);
         }
     }
-    1.0
+    None
 }
 
 /// The windows above the desktop's ordinary bands (notifications, the Start menu), which the list of windows
@@ -286,92 +301,48 @@ impl Win32 {
     }
 }
 
-/// How pictures are taken.
+/// A way to take a picture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Method {
     Graphics,
     Gdi,
 }
 
-/// Takes the pictures. Keep one for a task: the graphics device is made once. Every call blocks for as long as the
+/// Takes the pictures. Keep one for a task: a graphics device, where one is needed, is made once. Every call blocks for as long as the
 /// picture takes (milliseconds), so keep it off a thread that has to stay responsive.
 pub struct Screen {
     desktop: Win32,
+    /// Made when first needed.
     graphics: Option<graphics::Graphics>,
-    /// Why Windows Graphics Capture is not in use, and how often it has failed in a row.
-    trouble: Option<String>,
-    failures: u8,
     layout: Layout,
 }
 
-/// Failures in a row after which Windows Graphics Capture is not tried again.
-const GIVE_UP: u8 = 3;
-
 impl Screen {
     pub fn new(desktop: Win32) -> Self {
-        let mut screen = Self {
+        Self {
             desktop,
             graphics: None,
-            trouble: None,
-            failures: 0,
             layout: Layout::default(),
-        };
-        screen.connect();
-        screen
-    }
-
-    fn connect(&mut self) {
-        let chosen = graphics::Graphics::new().and_then(|graphics| {
-            let software = graphics.software;
-            self.graphics = Some(graphics);
-            // Asked even where GDI is chosen: without it, a picture taken to compare the two draws the border.
-            let borderless = graphics::borderless();
-            if software {
-                // Measured: there GDI takes a third of the time and shows the same pixels.
-                return Err(io::Error::other(
-                    "there is no graphics card, and Windows' older way is faster without one",
-                ));
-            }
-            borderless
-        });
-        if let Err(error) = chosen {
-            self.trouble = Some(error.to_string());
-            self.failures = GIVE_UP;
         }
     }
 
-    /// How the next picture will be taken, and why not through Windows Graphics Capture.
-    pub fn method(&self) -> (Method, Option<&str>) {
-        let method = if self.failures < GIVE_UP {
-            Method::Graphics
-        } else {
-            Method::Gdi
-        };
-        (method, self.trouble.as_deref())
-    }
-
-    /// One monitor as it is shown now, without the pointer: everything drawn before the call is in it.
+    /// One monitor as it is shown now, without the pointer: everything drawn before the call is in it. BitBlt takes
+    /// it, and Windows Graphics Capture on a monitor in HDR or advanced colour; each stands in where the other fails.
     pub fn grab(&mut self, monitor: &Monitor) -> io::Result<Frame> {
-        // Said here too, or a locked screen would count against Windows Graphics Capture.
-        if let Some(block) = self.desktop.blocked(None) {
-            return Err(block.into());
+        let (first, then) = match hdr_white(monitor) {
+            Some(_) => (Method::Graphics, Method::Gdi),
+            None => (Method::Gdi, Method::Graphics),
+        };
+        self.grab_unmarked(first, monitor)
+            .or_else(|error| self.grab_unmarked(then, monitor).map_err(|_| error))
+    }
+
+    /// Windows Graphics Capture only where it draws no border.
+    fn grab_unmarked(&mut self, method: Method, monitor: &Monitor) -> io::Result<Frame> {
+        if method == Method::Graphics {
+            graphics::borderless()?;
         }
-        if self.failures < GIVE_UP {
-            match self.grab_with(Method::Graphics, monitor) {
-                Ok(frame) => {
-                    self.failures = 0;
-                    self.trouble = None;
-                    return Ok(frame);
-                }
-                Err(error) => {
-                    // A lost device (driver update, remote session) is made anew next time.
-                    self.graphics = None;
-                    self.trouble = Some(error.to_string());
-                    self.failures += 1;
-                }
-            }
-        }
-        self.grab_with(Method::Gdi, monitor)
+        self.grab_with(method, monitor)
     }
 
     /// As [`grab`](Self::grab), one way only; [`Method::Graphics`] even where it draws its border, to measure it.
@@ -384,10 +355,7 @@ impl Screen {
         let _ = unsafe { DwmFlush() };
         match method {
             Method::Gdi => self.desktop.bitblt(monitor.rect),
-            Method::Graphics => {
-                let white = sdr_white(monitor);
-                self.graphics(monitor, (white > 1.0).then_some(white))
-            }
+            Method::Graphics => self.graphics(monitor, hdr_white(monitor)),
         }
     }
 
@@ -398,13 +366,14 @@ impl Screen {
     }
 
     fn graphics(&mut self, monitor: &Monitor, white: Option<f32>) -> io::Result<Frame> {
-        if self.graphics.is_none() {
-            self.graphics = Some(graphics::Graphics::new()?);
-        }
-        self.graphics
-            .as_ref()
-            .expect("made above")
-            .grab(monitor, white)
+        let graphics = match self.graphics.take() {
+            Some(graphics) => graphics,
+            None => graphics::Graphics::new()?,
+        };
+        let frame = graphics.grab(monitor, white)?;
+        // Dropped on failure: a lost device (driver update, remote session) is made anew next time.
+        self.graphics = Some(graphics);
+        Ok(frame)
     }
 
     /// The focused window and what of it may be shown, and the monitor to take. `ours` says which processes are
