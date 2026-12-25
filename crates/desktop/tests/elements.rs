@@ -8,6 +8,7 @@ mod support;
 use highdive_core::{
     action::{Action, Button, Context, Effect, ElementOp, InputEvent, Risk, Target, Text, Window},
     budget,
+    risk::input_risk,
 };
 use highdive_desktop::{
     Win32,
@@ -786,4 +787,141 @@ async fn a_frozen_app_ends_in_time_and_piles_nothing_up() {
     assert!(slowest < budget::scaled(Duration::from_secs(4)));
     assert!(timer > 50, "the runtime was never blocked");
     assert!(after.0 <= before.0 + 8 && after.1 <= before.1 + 200 && after.2 <= before.2 + 40_000);
+}
+
+/// What Windows PowerShell prints for `code`.
+fn powershell(code: &str) -> String {
+    let done = Command::new("powershell.exe")
+        .args(["-NoProfile", "-STA", "-Command", code])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .unwrap();
+    assert!(
+        done.status.success(),
+        "{}",
+        String::from_utf8_lossy(&done.stderr)
+    );
+    String::from_utf8_lossy(&done.stdout).into_owned()
+}
+
+fn press(keys: &str) {
+    powershell(&format!(
+        "Add-Type -AssemblyName System.Windows.Forms; [Windows.Forms.SendKeys]::SendWait('{keys}')"
+    ));
+}
+
+/// The focused control and what it is in, as UI Automation names them: what a failure is judged by.
+const FOCUS: &str = r#"
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+$walk = [Windows.Automation.TreeWalker]::ControlViewWalker
+$e = [Windows.Automation.AutomationElement]::FocusedElement
+while ($e -and $e -ne [Windows.Automation.AutomationElement]::RootElement) {
+    $c = $e.Current
+    "  $($c.ControlType.ProgrammaticName) id=$($c.AutomationId) class=$($c.ClassName) framework=$($c.FrameworkId) name=$($c.Name)"
+    $e = $walk.GetParent($e)
+}
+"#;
+
+/// The first window of a class, brought to the front.
+async fn of_class(desktop: &Win32, class: &str) -> u64 {
+    let id = wait_until(class, || {
+        desktop
+            .windows()
+            .unwrap()
+            .into_iter()
+            .find(|w| desktop.identity(w.id).is_some_and(|i| i.class == class))
+            .map(|w| w.id)
+    });
+    desktop.focus(id).await.unwrap();
+    id
+}
+
+/// Whether Enter and typing on what has the keyboard are asked about.
+async fn asks(values: &mut Values, desktop: &Win32, window: u64, what: &str) -> [bool; 2] {
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let ctx = Context {
+        window: desktop.identity(window),
+        element: values.target(window, None).await,
+    };
+    println!(
+        "{what}: {:?} {:?}\n{}",
+        ctx.window,
+        ctx.element,
+        powershell(FOCUS)
+    );
+    [
+        InputEvent::Chord(vec![28]),
+        InputEvent::Text(Text {
+            text: "C:\\Windows".into(),
+        }),
+    ]
+    .map(|event| input_risk(&event, &ctx) == Risk::Irreversible)
+}
+
+#[tokio::test]
+#[ignore = "takes over the screen"]
+async fn what_is_typed_into_a_run_box_or_an_address_bar_asks_first() {
+    let desktop = desktop();
+    let mut values = Values::new(desktop);
+    let mut found = Vec::new();
+
+    // The dialog that Run in the menu of the Start button opens, which explorer.exe hosts.
+    powershell("(New-Object -ComObject Shell.Application).FileRun()");
+    let run = of_class(&desktop, "#32770").await;
+    found.push((
+        "Run",
+        asks(&mut values, &desktop, run, "Run").await,
+        [true, true],
+    ));
+    press("{ESC}");
+
+    let _explorer = App(Command::new("explorer.exe").arg(folder()).spawn().unwrap());
+    let explorer = of_class(&desktop, "CabinetWClass").await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    press("%d");
+    let address = asks(&mut values, &desktop, explorer, "address bar").await;
+    found.push(("address bar", address, [true, true]));
+    press("{ESC}{ESC}^e");
+    let search = asks(&mut values, &desktop, explorer, "Explorer search").await;
+    found.push(("Explorer search", search, [false, false]));
+    powershell(
+        "(New-Object -ComObject Shell.Application).Windows() | ForEach-Object { $_.Quit() }",
+    );
+
+    for kind in ["OpenFileDialog", "SaveFileDialog"] {
+        let _dialog = script(
+            "dialog.ps1",
+            &format!(
+                "Add-Type -AssemblyName System.Windows.Forms\n$null = (New-Object Windows.Forms.{kind}).ShowDialog()"
+            ),
+        );
+        let dialog = of_class(&desktop, "#32770").await;
+        let name = asks(&mut values, &desktop, dialog, kind).await;
+        found.push((kind, name, [false, false]));
+    }
+
+    let _manager = App(Command::new("taskmgr.exe").spawn().unwrap());
+    let manager = of_class(&desktop, "TaskManagerWindow").await;
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    powershell(
+        r#"
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+$a = [Windows.Automation.AutomationElement]
+$window = $a::RootElement.FindFirst('Children', (New-Object Windows.Automation.PropertyCondition($a::ClassNameProperty, 'TaskManagerWindow')))
+$button = $window.FindFirst('Descendants', (New-Object Windows.Automation.PropertyCondition($a::NameProperty, 'Run new task')))
+$button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+"#,
+    );
+    let task = of_class(&desktop, "#32770").await;
+    found.push((
+        "Run new task",
+        asks(&mut values, &desktop, task, "Run new task").await,
+        [true, true],
+    ));
+    press("{ESC}");
+
+    for (what, asked, wanted) in &found {
+        println!("{what}: Enter and typing ask {asked:?}, wanted {wanted:?}");
+    }
+    assert!(found.iter().all(|(_, asked, wanted)| asked == wanted));
 }
