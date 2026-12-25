@@ -45,6 +45,17 @@ jobs:
         if: ${{ !cancelled() }}
         run: cargo test --locked --workspace --exclude highdive-ui --no-fail-fast
 
+      - name: German formats on an English Windows
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          $before = (Get-Culture).Name
+          Set-Culture de-DE
+          cargo test --locked -p highdive-core --lib german_formats -- --ignored
+          $failed = $LASTEXITCODE
+          Set-Culture $before
+          exit $failed
+
       - name: As a standard user with a Unicode name
         if: ${{ !cancelled() }}
         shell: pwsh
