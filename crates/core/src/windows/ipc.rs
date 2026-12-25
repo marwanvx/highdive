@@ -349,8 +349,9 @@ mod tests {
         runtime().block_on(async {
             let mut client = connect(&path).await.unwrap();
             client.write_all(&[b' '; 4096]).await.unwrap();
-            let read = timeout(Duration::from_secs(10), client.read(&mut [0]));
-            assert!(matches!(read.await.unwrap(), Ok(0) | Err(_)));
+            let mut byte = [0];
+            let read = timeout(Duration::from_secs(10), client.read(&mut byte)).await;
+            assert!(matches!(read.unwrap(), Ok(0) | Err(_)));
         });
 
         let second = daemon().output().unwrap();
