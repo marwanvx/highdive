@@ -55,7 +55,12 @@ fn marks_are_drawn_on_the_model_copy_only_and_masks_still_win() {
         notifications: vec![],
         passwords: vec![],
         occluders: vec![],
-        marks: vec![(7, rect(50, 30, 60, 40)), (12, rect(120, 60, 60, 30))],
+        marks: vec![
+            (7, rect(50, 30, 60, 40)),
+            (12, rect(120, 60, 60, 30)),
+            // Entirely outside the window: no mark, and no underflow.
+            (13, rect(300, 0, 5, 5)),
+        ],
     };
     let at = |m: &ModelFrame, x: usize, y: usize| m.bgr[(y * 200 + x) * 3..][..3].to_vec();
     let marked = s.filter(&raw).unwrap();
