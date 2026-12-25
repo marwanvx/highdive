@@ -23,6 +23,9 @@ use std::{
 /// How long a group of characters may take to show up in its field.
 const SHOWS_WITHIN: Duration = Duration::from_secs(3);
 
+/// A field that shows a rewritten text and has not changed for this long is done changing.
+const RESTS: Duration = Duration::from_millis(500);
+
 /// Reads the content of the field that has the keyboard, none when it cannot (a password field must not).
 /// It must end by itself in good time.
 pub type ReadBack = Box<dyn FnMut() -> Option<String> + Send + Sync>;
@@ -325,11 +328,13 @@ impl Injector {
         for part in text.split_inclusive(['\n', '\t']) {
             let body = part.strip_suffix(['\n', '\t']).unwrap_or(part);
             let chars: Vec<char> = body.chars().collect();
-            let before = read.as_mut().and_then(|read| read());
+            let mut before = read.as_mut().and_then(|read| read());
             if before.is_none() {
                 read = None;
             }
             let mut done = 0;
+            // From where `before` is compared: it starts anew after the field rewrote something.
+            let mut base = 0;
             while done < chars.len() {
                 self.interrupted(window, actions, sent, all)?;
                 let step = if read.is_some() {
@@ -341,7 +346,7 @@ impl Injector {
                 input::send(&input::typed(&group)?)?;
                 done += step;
                 sent += step;
-                let Some((reader, before)) = read.as_mut().zip(before.as_deref()) else {
+                let Some((reader, was)) = read.as_mut().zip(before.as_deref()) else {
                     Self::breathe(self.pause).await;
                     // Asked now and then, so that a long text stops soon after its app hangs.
                     if sent % 64 == 0 && sent < all && !answers(window) {
@@ -354,12 +359,20 @@ impl Injector {
                     }
                     continue;
                 };
-                let typed: String = chars[..done].iter().collect();
+                let typed: String = chars[base..done].iter().collect();
                 let end = Instant::now() + SHOWS_WITHIN;
+                let mut last = (String::new(), Instant::now());
                 let shown = loop {
                     let Some(now) = reader() else { break None };
-                    let arrival = typing::arrival(before, &now, &typed);
-                    if arrival == Arrival::Complete || Instant::now() >= end {
+                    let arrival = typing::arrival(was, &now, &typed);
+                    if now != last.0 {
+                        last = (now, Instant::now());
+                    }
+                    if arrival == Arrival::Complete
+                        || Instant::now() >= end
+                        // A rewrite never completes: once the field rests, waiting longer adds nothing.
+                        || arrival.rewritten(done - base) && last.1.elapsed() >= RESTS
+                    {
                         break Some(arrival);
                     }
                     Self::breathe(Duration::from_millis(2)).await;
@@ -369,10 +382,12 @@ impl Injector {
                     Some(Arrival::Complete) => {}
                     // The field went away: go on one character at a time.
                     None => read = None,
-                    Some(Arrival::Changed) => {
+                    Some(arrival) if arrival.rewritten(done - base) => {
                         self.note = Some(
-                            "not confirmed: the field shows something other than what was typed; look at it".into(),
+                            "not confirmed: the field shows something other than what was typed, as after autocorrect; look at it".into(),
                         );
+                        before = Some(last.0);
+                        base = done;
                     }
                     Some(Arrival::Short(missing)) => {
                         return Err(Error::other(format!(
@@ -382,7 +397,7 @@ impl Injector {
                     Some(Arrival::Nothing) if sent == all => {
                         self.note = Some("not confirmed: the field did not change".into());
                     }
-                    Some(Arrival::Nothing) => {
+                    Some(_) => {
                         return Err(Error::other(format!(
                             "not confirmed: the field did not change, so only {sent} of {all} characters were sent"
                         )));

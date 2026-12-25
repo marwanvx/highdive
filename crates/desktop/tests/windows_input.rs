@@ -341,6 +341,30 @@ async fn keys_that_never_report_a_release_do_not_block_input() {
 
 #[tokio::test]
 #[ignore = "takes over the screen"]
+async fn text_the_field_rewrites_is_typed_on_and_noted() {
+    let (mut injector, _watch, _noticed, desktop) = rig();
+    let mut window = TestWindow::open(&[]);
+    desktop.focus(window.id()).await.unwrap();
+    click_edit(&mut injector, &window).await;
+    let edit = edit_of(window.id()).unwrap().0 as isize;
+    injector.saw(window.id());
+    // What the field would show in an app that corrects while typing.
+    injector.read_back(Box::new(move || {
+        content(edit).map(|t| t.replace("(c)", "\u{a9}").replace("...", "\u{2026}"))
+    }));
+    let sentence = "Copyright (c) the authors, and so on... ".repeat(3);
+    let start = Instant::now();
+    act(&mut injector, text(&sentence)).await.unwrap();
+    let note = injector.take_note().expect("nothing confirmed it");
+    println!("{note} ({:?})", start.elapsed());
+    assert!(note.contains("not confirmed"), "{note}");
+    // A rewritten group is not waited for as long as a missing one.
+    assert!(start.elapsed() < Duration::from_secs(6));
+    window.until_state("all of it, once", |s| s["edit"] == sentence.as_str());
+}
+
+#[tokio::test]
+#[ignore = "takes over the screen"]
 async fn a_frozen_app_gives_not_confirmed() {
     let (mut injector, _watch, _noticed, desktop) = rig();
     let mut window = TestWindow::open(&["--title", "Highdive freezes"]);
