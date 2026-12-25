@@ -476,6 +476,7 @@ async fn a_window_with_its_own_transparency_shows_nothing_behind_it() {
     let monitor = primary(&desktop);
     let shown = screen.grab(&monitor).unwrap();
     println!("on screen {:?}", columns.map(|(x, y)| pixel(&shown, x, y)));
+    probe(wpf.id, [100, 250, 350].map(|x| (x, 150)), area);
     let start = Instant::now();
     let model = look(&mut screen, 0).unwrap();
     let seen = columns.map(|p| at(&model, area, p));
@@ -519,6 +520,52 @@ async fn a_window_with_its_own_transparency_shows_nothing_behind_it() {
     );
     assert!(start.elapsed() < Duration::from_secs(2));
     own.send("thaw");
+}
+
+fn probe(window: u64, points: [(i32, i32); 3], area: Rect) {
+    use windows::Win32::{Storage::Xps::*, UI::WindowsAndMessaging::*};
+    let window = HWND(window as usize as *mut _);
+    // SAFETY: the pointers are to locals; the bitmap is as large as said and released once.
+    unsafe {
+        let style = GetWindowLongPtrW(window, GWL_EXSTYLE);
+        let (mut key, mut alpha, mut how) = Default::default();
+        let read =
+            GetLayeredWindowAttributes(window, Some(&mut key), Some(&mut alpha), Some(&mut how));
+        println!(
+            "probe: style {style:#x}, attributes {:?} {alpha} {how:?}",
+            read.is_ok()
+        );
+        for flags in [0, 2] {
+            let info = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: area.width,
+                    biHeight: -area.height,
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let mut bits = std::ptr::null_mut();
+            let memory = CreateCompatibleDC(None);
+            let bitmap =
+                CreateDIBSection(Some(memory), &info, DIB_RGB_COLORS, &mut bits, None, 0).unwrap();
+            SelectObject(memory, bitmap.into());
+            let ok = PrintWindow(window, memory, PRINT_WINDOW_FLAGS(flags)).as_bool();
+            let _ = GdiFlush();
+            let all = std::slice::from_raw_parts(
+                bits.cast::<[u8; 4]>(),
+                (area.width * area.height) as usize,
+            );
+            println!(
+                "probe: PrintWindow {flags} {ok}: {:?}",
+                points.map(|(x, y)| all[(y * area.width + x) as usize])
+            );
+            let _ = DeleteDC(memory);
+            let _ = DeleteObject(bitmap.into());
+        }
+    }
 }
 
 /// Ends the programs a test started, also when it fails.
