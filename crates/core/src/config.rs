@@ -1,11 +1,15 @@
-use crate::subtitle::{StylePatch, SubtitleStyle};
+use crate::{
+    folders::config_home,
+    subtitle::{StylePatch, SubtitleStyle},
+};
 use serde::{Deserialize, Serialize};
+#[cfg(unix)]
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::{
     env, fs,
     io::{self, Write},
-    os::unix::fs::{OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 /// The Whisper sizes Highdive can download; `whisper_model` is one of these or a path to a ggml file.
@@ -370,21 +374,19 @@ fn change_subtitle_style_in(home: &Path, patch: &StylePatch) -> io::Result<Subti
 /// Config is edited on the GUI or task thread. Give another save a short chance to finish,
 /// but a suspended writer must not freeze either caller indefinitely.
 fn edit_lock(dir: &Path) -> io::Result<fs::File> {
-    let lock = fs::File::options()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .mode(0o600)
-        .open(dir.join("config.lock"))?;
+    let mut options = fs::File::options();
+    options.read(true).write(true).create(true).truncate(false);
+    #[cfg(unix)]
+    options.mode(0o600);
+    let lock = options.open(dir.join("config.lock"))?;
     if !lock.metadata()?.is_file() {
         return Err(io::Error::other("expected a regular settings lock file"));
     }
-    let until = std::time::Instant::now() + Duration::from_millis(50);
+    let until = Instant::now() + Duration::from_millis(50);
     loop {
         match lock.try_lock() {
             Ok(()) => return Ok(lock),
-            Err(fs::TryLockError::WouldBlock) if std::time::Instant::now() < until => {
+            Err(fs::TryLockError::WouldBlock) if Instant::now() < until => {
                 std::thread::sleep(Duration::from_millis(2));
             }
             Err(fs::TryLockError::WouldBlock) => {
@@ -422,8 +424,34 @@ fn write_values<'a>(
     tmp.write_all(text.as_bytes())?;
     tmp.as_file()
         .set_permissions(fs::metadata(&file)?.permissions())?;
-    tmp.persist(file)?;
+    let mut staged = Some(tmp);
+    while_held(|| {
+        let tmp = staged.take().expect("put back after every failure");
+        tmp.persist(&file).map(drop).map_err(|e| {
+            staged = Some(e.file);
+            e.error
+        })
+    })?;
     Ok(config)
+}
+
+/// Windows refuses to read or replace a file while another program (a virus scan, an indexer, an
+/// editor) holds it without sharing it, usually only for a moment.
+fn while_held<T>(mut op: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    let until = Instant::now() + Duration::from_millis(500);
+    loop {
+        match op() {
+            // Access denied, sharing violation, lock violation.
+            Err(e)
+                if cfg!(windows)
+                    && matches!(e.raw_os_error(), Some(5 | 32 | 33))
+                    && Instant::now() < until =>
+            {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            done => return done,
+        }
+    }
 }
 
 /// The model tier the user chose for the engine.
@@ -629,19 +657,6 @@ pub fn phrases() -> crate::commands::Phrases {
     )
 }
 
-fn config_home() -> io::Result<PathBuf> {
-    env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .or_else(|| {
-            env::var_os("HOME")
-                .map(PathBuf::from)
-                .filter(|p| p.is_absolute())
-                .map(|p| p.join(".config"))
-        })
-        .ok_or_else(|| io::Error::other("set XDG_CONFIG_HOME or HOME to an absolute path"))
-}
-
 pub(crate) fn load() -> io::Result<Config> {
     load_from(&config_home()?)
 }
@@ -652,7 +667,7 @@ fn load_from(home: &Path) -> io::Result<Config> {
 
 fn config_text(dir: &Path) -> io::Result<String> {
     let file = dir.join("config.toml");
-    match fs::read_to_string(&file) {
+    match while_held(|| fs::read_to_string(&file)) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => publish_defaults(dir, &file),
         result => result,
     }
@@ -662,10 +677,11 @@ fn config_text(dir: &Path) -> io::Result<String> {
 fn publish_defaults(dir: &Path, file: &Path) -> io::Result<String> {
     fs::create_dir_all(dir)?;
     let defaults = toml::to_string(&Config::default()).map_err(io::Error::other)?;
+    let mut builder = tempfile::Builder::new();
     // Match File::create_new's usual 0666 filtered through the caller's umask.
-    let mut tmp = tempfile::Builder::new()
-        .permissions(fs::Permissions::from_mode(0o666))
-        .tempfile_in(dir)?;
+    #[cfg(unix)]
+    builder.permissions(fs::Permissions::from_mode(0o666));
+    let mut tmp = builder.tempfile_in(dir)?;
     tmp.write_all(defaults.as_bytes())?;
     match tmp.persist_noclobber(file) {
         Ok(_) => Ok(defaults),
@@ -778,6 +794,8 @@ mod tests {
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 
+    // The daemon's lock on its directory, and the file mode, exist on Unix only.
+    #[cfg(unix)]
     #[test]
     fn config_writes_do_not_share_the_daemon_directory_lock() {
         let home = tempfile::tempdir().unwrap();
@@ -920,11 +938,12 @@ mod tests {
 
     #[test]
     fn whisper_model_is_a_known_size_or_an_absolute_path() {
-        for good in WHISPER_SIZES
-            .iter()
-            .copied()
-            .chain(["/models/ggml-mine.bin"])
-        {
+        let own = if cfg!(windows) {
+            r"C:\models\ggml-mine.bin"
+        } else {
+            "/models/ggml-mine.bin"
+        };
+        for good in WHISPER_SIZES.iter().copied().chain([own]) {
             assert!(
                 Config::parse(&format!("whisper_model = '{good}'")).is_ok(),
                 "{good}"
@@ -1275,5 +1294,56 @@ mod tests {
         ] {
             assert!(Config::parse(text).is_err(), "{text}");
         }
+    }
+
+    /// Another program holds config.toml without sharing it, as a virus scanner does.
+    #[cfg(windows)]
+    #[test]
+    fn a_file_another_program_holds_is_waited_for_and_never_damaged() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let home = tempfile::tempdir().unwrap();
+        load_from(home.path()).unwrap();
+        let file = home.path().join("highdive/config.toml");
+        let before = fs::read_to_string(&file).unwrap();
+        let held = || {
+            let mut options = fs::File::options();
+            options.read(true).share_mode(0);
+            options.open(&file).unwrap()
+        };
+        let save = || change_settings_in(home.path(), &[("teach_me".into(), "true".into())]);
+        let holder = held();
+        assert!(save().is_err(), "saved while the file was held");
+        drop(holder);
+        assert_eq!(fs::read_to_string(&file).unwrap(), before);
+        let holder = held();
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            drop(holder);
+        });
+        save().unwrap();
+        release.join().unwrap();
+        assert!(load_from(home.path()).unwrap().teach_me);
+    }
+
+    /// Held so that reading works and replacing does not.
+    #[cfg(windows)]
+    #[test]
+    fn a_file_held_open_for_reading_is_replaced_once_it_is_let_go() {
+        use std::os::windows::fs::OpenOptionsExt;
+        const SHARE_READ: u32 = 1;
+        let home = tempfile::tempdir().unwrap();
+        load_from(home.path()).unwrap();
+        let mut options = fs::File::options();
+        options.read(true).share_mode(SHARE_READ);
+        let holder = options
+            .open(home.path().join("highdive/config.toml"))
+            .unwrap();
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            drop(holder);
+        });
+        change_settings_in(home.path(), &[("teach_me".into(), "true".into())]).unwrap();
+        release.join().unwrap();
+        assert!(load_from(home.path()).unwrap().teach_me);
     }
 }

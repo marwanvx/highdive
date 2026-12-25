@@ -6,7 +6,6 @@ use std::{
     ffi::{OsStr, OsString},
     fs,
     io::Write,
-    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     process::Stdio,
     time::Duration,
@@ -18,12 +17,32 @@ fn launch(e: impl std::fmt::Display) -> EngineError {
     EngineError::Launch(e.to_string())
 }
 
+#[cfg(unix)]
 fn is_executable(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
     fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
 }
 
-/// The configured `codex_path`, else PATH, `~/.local/bin`, `~/.nvm/versions/node/*/bin` and
-/// `/usr/local/bin`: a GNOME launcher does not carry the shell's PATH.
+#[cfg(windows)]
+fn is_executable(path: &Path) -> bool {
+    path.is_file()
+        && path.extension().is_some_and(|e| {
+            ["exe", "cmd", "bat", "com"]
+                .iter()
+                .any(|x| e.eq_ignore_ascii_case(x))
+        })
+}
+
+/// What an installation is called. npm installs a `.cmd` shim on Windows.
+const NAMES: &[&str] = if cfg!(windows) {
+    &["codex.exe", "codex.cmd", "codex.bat"]
+} else {
+    &["codex"]
+};
+
+/// The configured `codex_path`, else PATH, `~/.local/bin`, then on Linux
+/// `~/.nvm/versions/node/*/bin` and `/usr/local/bin`, and on Windows npm's folder: a desktop
+/// launcher does not carry the shell's PATH.
 /// shortcut: nvm folders are compared as text, so node v9 sorts after v24; pin `codex_path` if that picks the wrong one.
 pub(super) fn find_codex(
     configured: Option<&Path>,
@@ -54,10 +73,16 @@ pub(super) fn find_codex(
             .collect();
         nvm.sort_by(|a, b| b.cmp(a));
         dirs.extend(nvm);
+        if cfg!(windows) {
+            dirs.push(home.join("AppData/Roaming/npm"));
+        }
     }
-    dirs.push("/usr/local/bin".into());
-    dirs.into_iter()
-        .map(|d| d.join("codex"))
+    // Not on Windows, where it would name a folder on the current drive that anyone may create.
+    if cfg!(unix) {
+        dirs.push("/usr/local/bin".into());
+    }
+    dirs.iter()
+        .flat_map(|d| NAMES.iter().map(|name| d.join(name)))
         .find(|f| is_executable(f))
         .ok_or_else(|| launch("codex not found; install it or set codex_path in the config"))
 }
@@ -78,6 +103,10 @@ fn base(codex: &Path) -> Command {
         .current_dir(env::temp_dir())
         .stderr(Stdio::null())
         .kill_on_drop(true);
+    #[cfg(windows)]
+    cmd.creation_flags(::windows::Win32::System::Threading::CREATE_NO_WINDOW.0)
+        // cmd.exe, which runs npm's shim, would otherwise take a `node` from the current folder.
+        .env("NoDefaultCurrentDirectoryInExePath", "1");
     cmd
 }
 
@@ -177,7 +206,11 @@ pub(super) fn app_server_args(mcp_off: &[String]) -> Vec<String> {
 pub(super) async fn command(
     configured: Option<&Path>,
 ) -> Result<(Command, Option<TempPath>), EngineError> {
-    let home = env::var_os("HOME").map(PathBuf::from);
+    let home = if cfg!(windows) {
+        env::home_dir()
+    } else {
+        env::var_os("HOME").map(PathBuf::from)
+    };
     let codex = find_codex(configured, env::var_os("PATH").as_deref(), home.as_deref())?;
     let (servers, catalog) = tokio::join!(list_mcp(&codex), catalog(&codex));
     let mcp_off = mcp_off_args(&servers?)?;
@@ -192,7 +225,9 @@ pub(super) async fn command(
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     fn script(dir: &Path, name: &str, body: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
         fs::create_dir_all(dir).unwrap();
         let file = dir.join(name);
         fs::write(&file, format!("#!/bin/sh\n{body}\n")).unwrap();
@@ -200,6 +235,7 @@ mod tests {
         file
     }
 
+    #[cfg(unix)]
     #[test]
     fn finds_codex_without_the_shell_path() {
         let home = tempfile::tempdir().unwrap();
@@ -220,6 +256,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn configured_path_wins_and_must_be_executable() {
         let dir = tempfile::tempdir().unwrap();
@@ -243,6 +280,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn child_path_starts_with_the_codex_folder() {
         let path = child_path(Path::new("/n/bin/codex"), Some("/usr/bin".into()));
@@ -297,6 +335,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn launch_lists_servers_with_plugins_off_and_passes_them_on() {
         let dir = tempfile::tempdir().unwrap();
@@ -318,5 +357,64 @@ mod tests {
         );
         let failing = script(dir.path(), "bad", "exit 2");
         assert!(command(Some(&failing)).await.is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn finds_codex_and_its_npm_shim_without_the_shell_path() {
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path();
+        let put = |dir: &str, name: &str| {
+            fs::create_dir_all(h.join(dir)).unwrap();
+            fs::write(h.join(dir).join(name), "").unwrap();
+            h.join(dir).join(name)
+        };
+        let none = || find_codex(None, Some(OsStr::new("relative")), Some(h));
+        assert!(matches!(none(), Err(EngineError::Launch(_))));
+        // The script npm writes for Unix shells cannot be started here.
+        let shell = put("AppData/Roaming/npm", "codex");
+        assert!(none().is_err() && find_codex(Some(&shell), None, None).is_err());
+        let shim = put("AppData/Roaming/npm", "codex.cmd");
+        assert_eq!(none().unwrap(), shim);
+        let on_path = put("bin", "codex.cmd");
+        let program = put("bin", "codex.exe");
+        let path = h.join("bin");
+        let found = find_codex(None, Some(path.as_os_str()), Some(h)).unwrap();
+        assert_eq!(found, program);
+        assert_eq!(find_codex(Some(&on_path), None, None).unwrap(), on_path);
+    }
+
+    /// A shim shaped like npm's, under a folder whose name has a space and a non-ASCII letter.
+    /// Each argument must arrive as it was given, whatever cmd.exe would read into it.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn arguments_pass_through_an_npm_shim_unchanged() {
+        let dir = tempfile::Builder::new()
+            .prefix("codex ü ")
+            .tempdir()
+            .unwrap();
+        fs::write(
+            dir.path().join("echo.js"),
+            "process.stdout.write(JSON.stringify(process.argv.slice(2)))",
+        )
+        .unwrap();
+        let shim = dir.path().join("codex.cmd");
+        fs::write(&shim, "@ECHO off\r\nnode \"%~dp0echo.js\" %*\r\n").unwrap();
+        let hostile = [
+            "mcp_servers.context7.enabled=false",
+            "a b",
+            "a&whoami",
+            "a|b>c<d",
+            "%PATH%",
+            "!PATH!",
+            "^caret^",
+            "say \"hi\" & exit",
+            "(x)",
+            "naïve 鍵",
+        ];
+        let out = base(&shim).args(hostile).output().await.unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let seen: Vec<String> = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(seen, hostile);
     }
 }

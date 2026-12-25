@@ -1,4 +1,4 @@
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 mod config;
 #[cfg(target_os = "linux")]
 mod control;
@@ -6,7 +6,7 @@ mod control;
 mod daemon;
 #[cfg(target_os = "linux")]
 pub use daemon::{WORKER_STACK, run_in, run_with_bar, run_with_speech};
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 pub mod capture_stats;
 #[cfg(target_os = "linux")]
 mod desktop_session;
@@ -14,7 +14,7 @@ mod desktop_session;
 pub use desktop_session::{Backend, BackendUnavailable, DesktopSession};
 #[cfg(target_os = "linux")]
 mod doctor;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 pub use config::{
     Approvals, POINTER_SPEEDS, ProviderConsent, RequestSettings, Speed, VoiceSettings,
     WHISPER_SIZES, change_settings, change_subtitle_style, codex_consent, daily_spend_cap_cents,
@@ -23,9 +23,13 @@ pub use config::{
 };
 #[cfg(target_os = "linux")]
 pub use doctor::doctor;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 pub mod engine;
+#[cfg(any(target_os = "linux", windows))]
+pub mod folders;
 pub mod timeline;
+#[cfg(windows)]
+mod windows;
 #[cfg(target_os = "linux")]
 pub use control::{
     Feedback, InputContext, Page, Said, VoiceEvent, answer, answer_at, ask, ask_at, composing,
@@ -34,17 +38,19 @@ pub use control::{
 };
 pub mod action;
 pub mod appearance;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 pub mod budget;
 pub mod commands;
 pub mod language;
 pub mod overlay;
 pub mod risk;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
+// The same functions over each system's key store.
+#[cfg_attr(windows, path = "windows/secret.rs")]
 pub mod secret;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 pub mod start_key;
 pub mod subtitle;
 pub mod supervisor;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 pub mod task;

@@ -1,3 +1,5 @@
+// Its stand-in programs are shell scripts.
+#[cfg(unix)]
 mod installed;
 
 use super::*;
