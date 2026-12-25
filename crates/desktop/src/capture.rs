@@ -1,5 +1,7 @@
 //! Frames and the model boundary, the same on every system; each system's folder gets the frames.
 pub mod filter;
+pub mod hdr;
+pub mod stack;
 
 #[cfg(target_os = "linux")]
 pub use crate::linux::capture::ScreenStream;
