@@ -404,6 +404,31 @@ async fn capture_speed_and_memory() {
     assert!(worst <= 1);
 }
 
+/// A canvas the graphics processor draws, and a video playing what a second canvas shows: green and orange, each
+/// 200 by 150.
+const PAGE: &str = "<title>HighdiveEdge</title><body style='background:#38a'>Highdive<br>
+<canvas id=g width=200 height=150></canvas><canvas id=s width=200 height=150 hidden></canvas>
+<video id=v width=200 height=150 autoplay muted></video>
+<script>
+const gl = g.getContext('webgl'), flat = s.getContext('2d');
+v.srcObject = s.captureStream(30);
+(function draw() {
+  flat.fillStyle = '#f80';
+  flat.fillRect(0, 0, 200, 150);
+  if (gl) { gl.clearColor(0, 1, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT); }
+  requestAnimationFrame(draw);
+})();
+</script>";
+
+/// Pixels of about this colour (blue, green, red): video is not exact to the last step.
+fn near(frame: &Frame, want: [u8; 3]) -> usize {
+    frame
+        .pixels
+        .chunks_exact(4)
+        .filter(|p| p.iter().zip(want).all(|(&a, b)| a.abs_diff(b) <= 12))
+        .count()
+}
+
 /// Ends the programs a test started, also when it fails.
 struct Ends(Vec<&'static str>, Vec<Child>);
 
@@ -425,17 +450,13 @@ impl Drop for Ends {
 #[ignore = "takes over the screen"]
 async fn both_methods_show_ordinary_programs() {
     let desktop = desktop();
-    let mut screen = screen(desktop);
+    let mut screen = Screen::new(desktop);
     let folder = std::env::temp_dir().join("Highdive Bilder ünï");
     std::fs::create_dir_all(&folder).unwrap();
     let text = folder.join("HighdiveNote.txt");
     std::fs::write(&text, "Highdive sees this\r\n".repeat(30)).unwrap();
     let page = folder.join("page.html");
-    std::fs::write(
-        &page,
-        "<title>HighdiveEdge</title><body style='background:#38a'>Highdive",
-    )
-    .unwrap();
+    std::fs::write(&page, PAGE).unwrap();
     let mut ends = Ends(vec!["notepad.exe", "msedge.exe"], vec![]);
 
     ends.1
@@ -456,6 +477,8 @@ async fn both_methods_show_ordinary_programs() {
                 "--no-first-run",
                 "--no-default-browser-check",
                 "--new-window",
+                // A machine without a graphics card draws WebGL only if told to.
+                "--enable-unsafe-swiftshader",
             ])
             .arg(&page)
             .spawn()
@@ -508,6 +531,14 @@ async fn both_methods_show_ordinary_programs() {
             "{name} ({}): {count} pixels, black {} by Graphics and {} by GDI, {differ} differ",
             found.app, dark[0], dark[1]
         );
+        // What the graphics processor composes on its own: the WebGL canvas and the playing video.
+        if name == "HighdiveEdge" {
+            for (what, want) in [("WebGL canvas", [0, 255, 0]), ("video", [0, 136, 255])] {
+                let [by_graphics, by_gdi] = [&graphics, &gdi].map(|frame| near(frame, want));
+                println!("  {what}: {by_graphics} pixels by Graphics, {by_gdi} by GDI");
+                assert!(by_gdi > 20_000, "{what} is missing from BitBlt's picture");
+            }
+        }
         let model = look(&mut screen, 0);
         println!("  model: {:?}", model.as_ref().map(|f| (f.width, f.height)));
         // A console is black by itself.
