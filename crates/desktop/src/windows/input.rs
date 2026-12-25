@@ -10,10 +10,22 @@ use ::windows::Win32::{
     UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
 };
 use highdive_core::action::{Authorized, Effect};
-use std::io::{self, Error, ErrorKind};
+use std::{
+    hash::{BuildHasher, RandomState},
+    io::{self, Error, ErrorKind},
+    sync::OnceLock,
+};
+
+/// Every event Highdive sends carries this in `dwExtraInfo`, so that its own key watch knows it from the
+/// user's. Random per process: another program cannot know it in advance.
+pub(super) fn marker() -> usize {
+    static MARKER: OnceLock<usize> = OnceLock::new();
+    // Never zero, which is what other input carries.
+    *MARKER.get_or_init(|| RandomState::new().hash_one(std::process::id()) as usize | 1)
+}
 
 /// Windows reports how many events it took.
-fn send(events: &[INPUT]) -> io::Result<()> {
+pub(super) fn send(events: &[INPUT]) -> io::Result<()> {
     // SAFETY: a slice of initialized events and the size of one.
     let taken = unsafe { SendInput(events, size_of::<INPUT>() as i32) };
     if taken as usize == events.len() {
@@ -23,7 +35,7 @@ fn send(events: &[INPUT]) -> io::Result<()> {
     }
 }
 
-fn mouse(flags: MOUSE_EVENT_FLAGS, dx: i32, dy: i32, data: i32) -> INPUT {
+pub(super) fn mouse(flags: MOUSE_EVENT_FLAGS, dx: i32, dy: i32, data: i32) -> INPUT {
     INPUT {
         r#type: INPUT_MOUSE,
         Anonymous: INPUT_0 {
@@ -32,6 +44,7 @@ fn mouse(flags: MOUSE_EVENT_FLAGS, dx: i32, dy: i32, data: i32) -> INPUT {
                 dy,
                 mouseData: data as u32,
                 dwFlags: flags,
+                dwExtraInfo: marker(),
                 ..Default::default()
             },
         },
@@ -45,6 +58,7 @@ fn keyboard(scan: u16, flags: KEYBD_EVENT_FLAGS) -> INPUT {
             ki: KEYBDINPUT {
                 wScan: scan,
                 dwFlags: flags,
+                dwExtraInfo: marker(),
                 ..Default::default()
             },
         },
@@ -56,8 +70,15 @@ pub(super) fn nudge() -> io::Result<()> {
     send(&[mouse(MOUSEEVENTF_MOVE, 0, 0, 0)])
 }
 
+/// The release of a key that no keyboard has: applications ignore it, the key watch sees it.
+pub(super) fn unused_key_up() -> INPUT {
+    let mut event = keyboard(0, KEYEVENTF_KEYUP);
+    event.Anonymous.ki.wVk = VIRTUAL_KEY(0xe8);
+    event
+}
+
 /// The press and the release of a button. `SendInput` names the physical buttons, which a left-handed user swaps.
-fn edges(button: Button) -> [INPUT; 2] {
+pub(super) fn edges(button: Button) -> [INPUT; 2] {
     // SAFETY: takes no pointer.
     let swapped = unsafe { GetSystemMetrics(SM_SWAPBUTTON) } != 0;
     let button = match button {
@@ -74,7 +95,7 @@ fn edges(button: Button) -> [INPUT; 2] {
 }
 
 /// The press and the release of an evdev key, by scan code so that the layout decides what it types.
-fn key(code: u32) -> io::Result<[INPUT; 2]> {
+pub(super) fn key(code: u32) -> io::Result<[INPUT; 2]> {
     let (scan, extended) = keys::scan_code(code).ok_or(ErrorKind::InvalidInput)?;
     let mut flags = KEYEVENTF_SCANCODE;
     if extended {
@@ -87,7 +108,7 @@ fn key(code: u32) -> io::Result<[INPUT; 2]> {
 }
 
 /// Presses in order and releases in reverse.
-fn chord(codes: &[u32]) -> io::Result<(Vec<INPUT>, Vec<INPUT>)> {
+pub(super) fn chord(codes: &[u32]) -> io::Result<(Vec<INPUT>, Vec<INPUT>)> {
     let mut down = Vec::new();
     let mut up = Vec::new();
     for (i, &code) in codes.iter().enumerate() {
@@ -102,7 +123,7 @@ fn chord(codes: &[u32]) -> io::Result<(Vec<INPUT>, Vec<INPUT>)> {
 }
 
 /// Text goes in as characters, so the keyboard layout does not matter.
-fn typed(text: &str) -> io::Result<Vec<INPUT>> {
+pub(super) fn typed(text: &str) -> io::Result<Vec<INPUT>> {
     let mut events = Vec::new();
     for stroke in keys::strokes(text).ok_or(ErrorKind::InvalidInput)? {
         match stroke {
@@ -118,7 +139,7 @@ fn typed(text: &str) -> io::Result<Vec<INPUT>> {
 
 impl Win32 {
     /// Refuses when Windows would swallow the event at the window it goes to.
-    fn reachable(&self, event: &InputEvent) -> io::Result<()> {
+    pub(super) fn reachable(&self, event: &InputEvent) -> io::Result<()> {
         // SAFETY: the pointer is to a local, and the calls accept any point and a null window.
         let window = unsafe {
             match event {
@@ -146,7 +167,7 @@ impl Win32 {
         }
     }
 
-    fn point(&self, x: f64, y: f64) -> io::Result<(i32, i32)> {
+    pub(super) fn point(&self, x: f64, y: f64) -> io::Result<(i32, i32)> {
         // SAFETY: takes no pointer.
         let [left, top, width, height] = [
             SM_XVIRTUALSCREEN,
@@ -162,12 +183,21 @@ impl Win32 {
     }
 }
 
+/// Only refuses what Windows would swallow. Tasks go through [`Injector`](super::Injector), which checks the
+/// frame and the user too and paces text.
 impl Input for Win32 {
     async fn dispatch(&mut self, authorized: Authorized) -> io::Result<Option<HeldButton>> {
         let Effect::Input(event) = authorized.into_action().effect else {
             return Err(ErrorKind::InvalidInput.into());
         };
         self.reachable(&event)?;
+        self.inject(event)
+    }
+}
+
+impl Win32 {
+    /// The events of one input, unchecked.
+    pub(super) fn inject(&self, event: InputEvent) -> io::Result<Option<HeldButton>> {
         match event {
             InputEvent::Move { x, y } => {
                 let (x, y) = self.point(x, y)?;
@@ -200,10 +230,12 @@ impl Input for Win32 {
             InputEvent::Element(_) => return Err(ErrorKind::Unsupported.into()),
             InputEvent::Chord(codes) => {
                 let (down, up) = chord(&codes)?;
-                // Released even when only part of the presses went in.
-                let held = HeldButton::new(move || send(&up));
-                send(&down)?;
-                held.release()?;
+                // In one call, so that no key can stay down if this process ends here. Released again when
+                // only part went in.
+                if let Err(refused) = send(&[down, up.clone()].concat()) {
+                    let _ = send(&up);
+                    return Err(refused);
+                }
             }
             InputEvent::Hold(codes) => {
                 let (down, up) = chord(&codes)?;
