@@ -221,6 +221,17 @@ impl ModelPoint {
     }
 }
 
+/// Where a pixel is on a 0 to 65535 scale over `size` pixels from `start`, for systems that take the pointer so
+/// (Windows' `SendInput`). Rounded up, so that the system's own division gives the pixel back.
+pub fn absolute(value: f64, start: i32, size: i32) -> Result<i32, CoordError> {
+    let pixel = value.round() - f64::from(start);
+    if !(pixel >= 0. && pixel < f64::from(size)) {
+        return Err(CoordError::Outside);
+    }
+    let size = i64::from(size);
+    Ok(((pixel as i64 * 65536 + size - 1) / size) as i32)
+}
+
 /// All streams plus a version that changes whenever any of them does.
 #[derive(Clone, Debug, Default)]
 pub struct Layout {
@@ -391,6 +402,19 @@ mod tests {
         // Displayed top-left lands at the buffer's top-right.
         assert_eq!(s.to_model(0.5, 0.5).unwrap(), (99.5, 0.5));
         assert_eq!(s.to_logical(99.5, 0.5).unwrap(), (0.5, 0.5));
+    }
+
+    #[test]
+    fn every_pixel_survives_the_absolute_scale() {
+        for size in [1, 768, 1024, 1366, 1920, 2560, 3840, 7680, 16384] {
+            for pixel in 0..size {
+                let sent = absolute(f64::from(pixel - 100), -100, size).unwrap();
+                assert_eq!(i64::from(sent) * i64::from(size) / 65536, i64::from(pixel));
+            }
+        }
+        for outside in [-101., 924., f64::NAN, f64::INFINITY] {
+            assert_eq!(absolute(outside, -100, 1024), Err(CoordError::Outside));
+        }
     }
 
     #[test]

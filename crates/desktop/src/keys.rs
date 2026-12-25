@@ -53,6 +53,57 @@ pub fn key_char(name: &str) -> Option<char> {
     found
 }
 
+/// The PC scan code of an evdev key code, and whether it takes the extended prefix. Up to 88 the two are the same;
+/// the keys added to the keyboard later have an extended code.
+pub fn scan_code(code: u32) -> Option<(u16, bool)> {
+    let extended = match code {
+        1..=83 | 86..=88 => return Some((code as u16, false)),
+        96 => 0x1c,  // keypad Enter
+        97 => 0x1d,  // right Ctrl
+        98 => 0x35,  // keypad /
+        99 => 0x37,  // Print Screen
+        100 => 0x38, // right Alt
+        102 => 0x47, // Home
+        103 => 0x48, // Up
+        104 => 0x49, // Page Up
+        105 => 0x4b, // Left
+        106 => 0x4d, // Right
+        107 => 0x4f, // End
+        108 => 0x50, // Down
+        109 => 0x51, // Page Down
+        110 => 0x52, // Insert
+        111 => 0x53, // Delete
+        125 => 0x5b, // left Windows key
+        126 => 0x5c, // right Windows key
+        127 => 0x5d, // Menu
+        _ => return None,
+    };
+    Some((extended, true))
+}
+
+/// One key stroke of typed text, where a system takes characters directly.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stroke {
+    /// An evdev key: line breaks and tabs are keys to applications, not characters.
+    Key(u32),
+    /// One UTF-16 code unit.
+    Unit(u16),
+}
+
+/// None for text with other control characters, which no key types.
+pub fn strokes(text: &str) -> Option<Vec<Stroke>> {
+    let mut strokes = Vec::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '\n' => strokes.push(Stroke::Key(28)),
+            '\t' => strokes.push(Stroke::Key(15)),
+            c if c.is_control() => return None,
+            c => strokes.extend(c.encode_utf16(&mut [0; 2]).iter().map(|&u| Stroke::Unit(u))),
+        }
+    }
+    Some(strokes)
+}
+
 /// Spots two Escape presses within `window`. Any other key in between breaks the pair.
 pub struct EscapeTwice {
     window: Duration,
@@ -121,6 +172,28 @@ mod tests {
         for (name, c) in NAMES {
             assert_eq!(crate::linux::keymap::named_char(name), Some(c), "{name}");
         }
+    }
+
+    #[test]
+    fn keys_added_later_take_the_extended_scan_code() {
+        assert_eq!(scan_code(30), Some((0x1e, false)));
+        assert_eq!(scan_code(88), Some((0x58, false)));
+        assert_eq!(scan_code(105), Some((0x4b, true)), "Left, not keypad 4");
+        assert_eq!(scan_code(97), Some((0x1d, true)), "right Ctrl");
+        assert_eq!(scan_code(0), None);
+        assert_eq!(scan_code(84), None);
+        assert_eq!(scan_code(200), None);
+    }
+
+    #[test]
+    fn text_becomes_characters_and_the_two_keys() {
+        use Stroke::{Key, Unit};
+        assert_eq!(
+            strokes("a\n\t\u{1f642}"),
+            Some(vec![Unit(97), Key(28), Key(15), Unit(0xd83d), Unit(0xde42)])
+        );
+        assert_eq!(strokes("a\u{7}"), None);
+        assert_eq!(strokes("a\r"), None);
     }
 
     #[test]

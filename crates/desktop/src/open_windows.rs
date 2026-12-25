@@ -8,6 +8,23 @@ pub struct Window {
     pub title: String,
 }
 
+/// What a system that lists every surface says about one, to tell which the user can switch to.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Surface {
+    pub titled: bool,
+    /// A palette, menu, tooltip or bar: the system leaves it off its own switcher.
+    pub tool: bool,
+    /// Asks to be on the switcher although it is a tool.
+    pub listed: bool,
+    /// The desktop itself.
+    pub desktop: bool,
+}
+
+/// Of the surfaces that are on screen at all.
+pub fn switchable(s: Surface) -> bool {
+    s.titled && !s.desktop && (s.listed || !s.tool)
+}
+
 const MAX_SHOWN: usize = 12;
 
 /// Only select an unambiguous match. Inventory order is not a target identity.
@@ -71,6 +88,32 @@ mod tests {
             win(1, "firefox", "YouTube - Mozilla Firefox"),
             win(2, "firefox", "Inbox - Mozilla Firefox"),
         ]
+    }
+
+    #[test]
+    fn tools_untitled_surfaces_and_the_desktop_are_not_switched_to() {
+        let window = Surface {
+            titled: true,
+            ..Default::default()
+        };
+        assert!(switchable(window));
+        assert!(!switchable(Surface {
+            titled: false,
+            ..window
+        }));
+        assert!(!switchable(Surface {
+            desktop: true,
+            ..window
+        }));
+        assert!(!switchable(Surface {
+            tool: true,
+            ..window
+        }));
+        assert!(switchable(Surface {
+            tool: true,
+            listed: true,
+            ..window
+        }));
     }
 
     #[test]

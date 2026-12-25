@@ -1,7 +1,8 @@
 //! Seeing and controlling the desktop. Each system has its own folder; its modules are used from the crate root, so
-//! callers do not name the system. Only Linux exists so far; what is not in a system's folder builds anywhere.
+//! callers do not name the system. What is not in a system's folder builds and is tested on every system.
 
 pub mod adapters;
+pub mod blocked;
 pub mod capture;
 pub mod coords;
 pub mod elements;
