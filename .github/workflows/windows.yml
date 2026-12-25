@@ -20,7 +20,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: cargo check --locked --all-targets --keep-going
+      - run: cargo clippy --locked --all-targets --keep-going -- -D warnings
       - if: always()
         run: cargo test --locked --no-fail-fast
       - name: See, click and type in Notepad
