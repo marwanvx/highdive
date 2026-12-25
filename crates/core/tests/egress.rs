@@ -33,6 +33,8 @@ const ALLOWED: &[&str] = &[
     "crates/agent/Cargo.toml",
     // An ignored test: a stand-in model provider that listens on 127.0.0.1 only.
     "crates/core/src/engine/codex/tests/installed.rs",
+    // The same, ignored too: the scripted model of the whole-task test on Windows.
+    "crates/cli/tests/windows_task.rs",
 ];
 
 fn reaches_network(text: &str) -> Vec<&'static str> {
