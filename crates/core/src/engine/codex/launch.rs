@@ -94,6 +94,17 @@ fn child_path(codex: &Path, inherited: Option<OsString>) -> OsString {
     env::join_paths(first.chain(rest)).unwrap_or_default()
 }
 
+/// Start a helper that must not outlive Highdive.
+pub(super) fn spawn(cmd: &mut Command) -> std::io::Result<tokio::process::Child> {
+    let child = cmd.spawn()?;
+    #[cfg(windows)]
+    if let Some(process) = child.raw_handle() {
+        // On failure the drop ends the child.
+        crate::end_with_highdive(process)?;
+    }
+    Ok(child)
+}
+
 fn base(codex: &Path) -> Command {
     let mut cmd = Command::new(codex);
     cmd.env("PATH", child_path(codex, env::var_os("PATH")))
@@ -143,8 +154,10 @@ async fn list_mcp(codex: &Path) -> Result<String, EngineError> {
         "list",
         "--json",
     ])
-    .stdin(Stdio::null());
-    let out = timeout(Duration::from_secs(30), cmd.output())
+    .stdin(Stdio::null())
+    .stdout(Stdio::piped());
+    let child = spawn(&mut cmd).map_err(launch)?;
+    let out = timeout(Duration::from_secs(30), child.wait_with_output())
         .await
         .map_err(|_| launch("codex mcp list timed out"))?
         .map_err(launch)?;
@@ -182,8 +195,10 @@ async fn catalog(codex: &Path) -> Option<TempPath> {
         "debug",
         "models",
     ])
-    .stdin(Stdio::null());
-    let out = timeout(Duration::from_secs(10), cmd.output())
+    .stdin(Stdio::null())
+    .stdout(Stdio::piped());
+    let child = spawn(&mut cmd).ok()?;
+    let out = timeout(Duration::from_secs(10), child.wait_with_output())
         .await
         .ok()?
         .ok()?;
@@ -412,7 +427,9 @@ mod tests {
             "(x)",
             "naïve 鍵",
         ];
-        let out = base(&shim).args(hostile).output().await.unwrap();
+        let mut cmd = base(&shim);
+        cmd.args(hostile).stdout(Stdio::piped());
+        let out = spawn(&mut cmd).unwrap().wait_with_output().await.unwrap();
         assert!(out.status.success(), "{out:?}");
         let seen: Vec<String> = serde_json::from_slice(&out.stdout).unwrap();
         assert_eq!(seen, hostile);

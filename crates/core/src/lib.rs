@@ -36,6 +36,8 @@ pub use control::{
     halt_at, input_context, is_client, open, pause, publish, say_at, say_from, stop, subscribe,
     timing,
 };
+#[cfg(windows)]
+pub use windows::job::end_with_highdive;
 pub mod action;
 pub mod appearance;
 #[cfg(any(target_os = "linux", windows))]

@@ -1,0 +1,181 @@
+//! Highdive's helper processes are kept in one job object. Windows ends a job's processes when the
+//! last handle to it closes, which happens when Highdive ends, however it ends. Apps opened for
+//! the user are never put in it.
+use ::windows::{
+    Win32::{
+        Foundation::{HANDLE, STILL_ACTIVE},
+        System::{
+            JobObjects::{
+                AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+                JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
+                SetInformationJobObject,
+            },
+            Threading::GetExitCodeProcess,
+        },
+    },
+    core::PCWSTR,
+};
+use std::{
+    io,
+    os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle},
+    sync::OnceLock,
+};
+
+fn create() -> io::Result<OwnedHandle> {
+    // SAFETY: no name and no attributes, so the handle is private and not inherited.
+    let job = unsafe { CreateJobObjectW(None, PCWSTR::null()) }.map_err(io::Error::other)?;
+    // SAFETY: the call succeeded, so this is an open handle that nothing else closes.
+    let job = unsafe { OwnedHandle::from_raw_handle(job.0) };
+    let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    // SAFETY: the pointer and size describe `limits`, the structure this class takes.
+    unsafe {
+        SetInformationJobObject(
+            HANDLE(job.as_raw_handle()),
+            JobObjectExtendedLimitInformation,
+            (&raw const limits).cast(),
+            size_of_val(&limits) as u32,
+        )
+    }
+    .map_err(io::Error::other)?;
+    Ok(job)
+}
+
+/// End this helper, and whatever it starts, when Highdive ends. `process` is the handle of a child
+/// just started.
+/// shortcut: what the helper starts before this call escapes the job; the standard library cannot
+/// yet create a process inside one.
+pub fn end_with_highdive(process: RawHandle) -> io::Result<()> {
+    static JOB: OnceLock<OwnedHandle> = OnceLock::new();
+    let job = match JOB.get() {
+        Some(job) => job,
+        None => {
+            let new = create()?;
+            JOB.get_or_init(|| new)
+        }
+    };
+    // SAFETY: both are open handles; a wrong one makes the call fail.
+    let assigned =
+        unsafe { AssignProcessToJobObject(HANDLE(job.as_raw_handle()), HANDLE(process)) };
+    assigned.or_else(|error| {
+        let mut code = 0;
+        // SAFETY: `code` receives the exit code.
+        let ended = unsafe { GetExitCodeProcess(HANDLE(process), &mut code) }.is_ok()
+            && code != STILL_ACTIVE.0 as u32;
+        // A helper that has already finished needs no job.
+        if ended {
+            Ok(())
+        } else {
+            Err(io::Error::other(error))
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ::windows::Win32::{
+        Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT},
+        System::Threading::{
+            OpenProcess, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, TerminateProcess,
+            WaitForSingleObject,
+        },
+    };
+    use std::{
+        io::{BufRead, BufReader, Write},
+        process::{Command, Stdio},
+        time::Duration,
+    };
+
+    /// Held from before the parent dies, so the id cannot be taken over by another process.
+    fn open(pid: u32) -> OwnedHandle {
+        // SAFETY: plain call; the result is owned at once.
+        unsafe {
+            let process = OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_TERMINATE, false, pid).unwrap();
+            OwnedHandle::from_raw_handle(process.0)
+        }
+    }
+
+    fn ends_within(process: &OwnedHandle, limit: Duration) -> bool {
+        // SAFETY: the handle is open and may be waited on.
+        let waited = unsafe {
+            WaitForSingleObject(HANDLE(process.as_raw_handle()), limit.as_millis() as u32)
+        };
+        assert!(
+            waited == WAIT_OBJECT_0 || waited == WAIT_TIMEOUT,
+            "{waited:?}"
+        );
+        waited == WAIT_OBJECT_0
+    }
+
+    fn sleeper() -> Command {
+        let mut ping = Command::new("ping");
+        ping.args(["-n", "60", "127.0.0.1"]).stdout(Stdio::null());
+        ping
+    }
+
+    /// The first line that holds `mark`, without it.
+    fn after(mark: &str, from: impl std::io::Read) -> String {
+        BufReader::new(from)
+            .lines()
+            .map(Result::unwrap)
+            .find_map(|line| line.split_once(mark).map(|(_, rest)| rest.to_owned()))
+            .expect("the line never came")
+    }
+
+    #[test]
+    fn helpers_end_with_highdive_and_opened_apps_stay() {
+        const ROLE: &str = "HIGHDIVE_TEST_JOB";
+        if std::env::var_os(ROLE).is_some() {
+            // The stand-in for Highdive. Its helper is a shim that starts another program, as
+            // npm's codex.cmd does.
+            let mut helper = Command::new("cmd")
+                .args([
+                    "/d",
+                    "/c",
+                    "powershell -NoProfile -Command \"'inner ' + $PID; Start-Sleep 60\"",
+                ])
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap();
+            end_with_highdive(helper.as_raw_handle()).unwrap();
+            let inner = after("inner ", helper.stdout.take().unwrap());
+            let app = sleeper().spawn().unwrap();
+            println!("pids {} {inner} {}", helper.id(), app.id());
+            std::io::stdout().flush().unwrap();
+            std::thread::sleep(Duration::from_secs(60));
+            return;
+        }
+        let mut highdive = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "windows::job::tests::helpers_end_with_highdive_and_opened_apps_stay",
+                "--nocapture",
+            ])
+            .env(ROLE, "1")
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let pids = after("pids ", highdive.stdout.take().unwrap());
+        let [helper, inner, app]: [OwnedHandle; 3] = pids
+            .split_whitespace()
+            .map(|pid| open(pid.parse().unwrap()))
+            .collect::<Vec<_>>()
+            .try_into()
+            .unwrap();
+        assert!(!ends_within(&helper, Duration::ZERO) && !ends_within(&inner, Duration::ZERO));
+        // Ended from outside, as a crash or Task Manager would: nothing of it gets to run.
+        highdive.kill().unwrap();
+        highdive.wait().unwrap();
+        let limit = Duration::from_secs(5);
+        assert!(ends_within(&helper, limit), "the helper outlived Highdive");
+        assert!(
+            ends_within(&inner, limit),
+            "what the helper started lived on"
+        );
+        let stayed = !ends_within(&app, Duration::from_secs(1));
+        // SAFETY: the handle was opened with the right to terminate.
+        unsafe { TerminateProcess(HANDLE(app.as_raw_handle()), 0) }.unwrap();
+        assert!(stayed, "the opened app was ended too");
+    }
+}
