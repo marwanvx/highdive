@@ -443,11 +443,13 @@ async fn both_methods_show_ordinary_programs() {
         .arg(&page)
         .spawn()
         .unwrap();
-    let mut console = Command::new("cmd.exe")
-        .args(["/k", "title HighdiveConsole & dir C:\\Windows"])
-        .creation_flags(CREATE_NEW_CONSOLE.0)
-        .spawn()
-        .unwrap();
+    ends.1.push(
+        Command::new("cmd.exe")
+            .args(["/k", "title HighdiveConsole & echo Highdive sees this"])
+            .creation_flags(CREATE_NEW_CONSOLE.0)
+            .spawn()
+            .unwrap(),
+    );
     let test = TestWindow::open(&["--title", "HighdiveTest"]);
     let monitor = primary(&desktop);
 
@@ -608,84 +610,40 @@ async fn pictures_as_a_normal_user() {
     look(&mut screen, 0).unwrap();
 }
 
+/// Pixels of the yellow border, in the outermost rows of the screen.
+fn yellow(frame: &Frame) -> usize {
+    let (width, height) = (frame.width as i32, frame.height as i32);
+    (0..width)
+        .flat_map(|x| [(x, 0), (x, 1), (x, height - 2)])
+        .filter(|&(x, y)| {
+            let [blue, green, red] = pixel(frame, x, y);
+            red > 200 && green > 180 && blue < 120
+        })
+        .count()
+}
+
 #[tokio::test]
-#[ignore = "diagnostic"]
-async fn diagnose_the_border() {
-    use windows::{
-        Graphics::{Capture::*, DirectX::DirectXPixelFormat},
-        Win32::{
-            Foundation::HMODULE,
-            Graphics::{Direct3D::*, Direct3D11::*, Dxgi::IDXGIDevice},
-            System::WinRT::{
-                Direct3D11::CreateDirect3D11DeviceFromDXGIDevice,
-                Graphics::Capture::IGraphicsCaptureItemInterop,
-            },
-        },
-        core::{Interface, factory},
-    };
+#[ignore = "takes over the screen"]
+async fn the_chosen_method_draws_no_border() {
     let desktop = desktop();
     let monitor = primary(&desktop);
-    let access = GraphicsCaptureAccess::RequestAccessAsync(GraphicsCaptureAccessKind::Borderless)
-        .and_then(|asking| asking.join());
-    println!("borderless access: {access:?}");
-    let shot = || desktop.bitblt(monitor.rect).unwrap();
-    // SAFETY: pointers to locals, a live device and a monitor handle.
-    unsafe {
-        let mut device = None;
-        D3D11CreateDevice(
-            None,
-            D3D_DRIVER_TYPE_WARP,
-            HMODULE::default(),
-            D3D11_CREATE_DEVICE_BGRA_SUPPORT,
-            None,
-            D3D11_SDK_VERSION,
-            Some(&mut device),
-            None,
-            None,
-        )
-        .unwrap();
-        let dxgi: IDXGIDevice = device.unwrap().cast().unwrap();
-        let shared: windows::Graphics::DirectX::Direct3D11::IDirect3DDevice =
-            CreateDirect3D11DeviceFromDXGIDevice(&dxgi)
-                .unwrap()
-                .cast()
-                .unwrap();
-        let interop = factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>().unwrap();
-        let item: GraphicsCaptureItem = interop
-            .CreateForMonitor(HMONITOR(monitor.handle as *mut _))
-            .unwrap();
-        for required in [true, false] {
-            std::thread::sleep(Duration::from_secs(1));
-            let before = shot();
-            let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(
-                &shared,
-                DirectXPixelFormat::B8G8R8A8UIntNormalized,
-                1,
-                item.Size().unwrap(),
-            )
-            .unwrap();
-            let session = pool.CreateCaptureSession(&item).unwrap();
-            let set = session.SetIsBorderRequired(required);
-            let read = session.IsBorderRequired();
-            session.StartCapture().unwrap();
-            std::thread::sleep(Duration::from_secs(1));
-            let during = shot();
-            let mut changed = 0;
-            let mut sample = None;
-            for x in 0..monitor.rect.width {
-                for y in [0, 1, 2, monitor.rect.height - 2] {
-                    if pixel(&before, x, y) != pixel(&during, x, y) {
-                        changed += 1;
-                        sample = Some(pixel(&during, x, y));
-                    }
-                }
+    let before = yellow(&desktop.bitblt(monitor.rect).unwrap());
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    let worst = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let mut screen = screen(desktop);
+            while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                screen.grab(&monitor).unwrap();
             }
-            println!(
-                "required {required}: set {set:?}, reads {read:?}, {changed} edge pixels changed, one {sample:?}, frame {}",
-                pool.TryGetNextFrame().is_ok()
-            );
-            let _ = session.Close();
-            let _ = pool.Close();
+        });
+        let end = Instant::now() + Duration::from_secs(3);
+        let mut worst = 0;
+        while Instant::now() < end {
+            worst = worst.max(yellow(&desktop.bitblt(monitor.rect).unwrap()));
         }
-    }
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        worst
+    });
+    println!("yellow edge pixels: {before} before, {worst} at worst during captures");
+    assert!(worst <= before + 100, "a border is drawn");
 }
