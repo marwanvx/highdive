@@ -14,7 +14,7 @@ use highdive_desktop::{
 use std::{
     io,
     os::windows::process::CommandExt,
-    process::Command,
+    process::{Child, Command},
     time::{Duration, Instant},
 };
 use support::{TestWindow, desktop, wait_until};
@@ -389,7 +389,7 @@ async fn capture_speed_and_memory() {
 }
 
 /// Ends the programs a test started, also when it fails.
-struct Ends(Vec<&'static str>);
+struct Ends(Vec<&'static str>, Vec<Child>);
 
 impl Drop for Ends {
     fn drop(&mut self) {
@@ -397,6 +397,10 @@ impl Drop for Ends {
             let _ = Command::new("taskkill")
                 .args(["/f", "/t", "/im", name])
                 .output();
+        }
+        for child in &mut self.1 {
+            let _ = child.kill();
+            let _ = child.wait();
         }
     }
 }
@@ -416,9 +420,10 @@ async fn both_methods_show_ordinary_programs() {
         "<title>HighdiveEdge</title><body style='background:#38a'>Highdive",
     )
     .unwrap();
-    let _ends = Ends(vec!["notepad.exe", "msedge.exe"]);
+    let mut ends = Ends(vec!["notepad.exe", "msedge.exe"], vec![]);
 
-    Command::new("notepad.exe").arg(&text).spawn().unwrap();
+    ends.1
+        .push(Command::new("notepad.exe").arg(&text).spawn().unwrap());
     let edge = ["ProgramFiles(x86)", "ProgramFiles"]
         .iter()
         .filter_map(std::env::var_os)
@@ -490,8 +495,7 @@ async fn both_methods_show_ordinary_programs() {
         model.unwrap();
     }
     drop(test);
-    let _ = console.kill();
-    let _ = console.wait();
+    drop(ends);
     let _ = std::fs::remove_dir_all(&folder);
 }
 
@@ -602,4 +606,86 @@ async fn pictures_as_a_normal_user() {
         screen.grab_with(method, &primary(&desktop)).unwrap();
     }
     look(&mut screen, 0).unwrap();
+}
+
+#[tokio::test]
+#[ignore = "diagnostic"]
+async fn diagnose_the_border() {
+    use windows::{
+        Graphics::{Capture::*, DirectX::DirectXPixelFormat},
+        Win32::{
+            Foundation::HMODULE,
+            Graphics::{Direct3D::*, Direct3D11::*, Dxgi::IDXGIDevice},
+            System::WinRT::{
+                Direct3D11::CreateDirect3D11DeviceFromDXGIDevice,
+                Graphics::Capture::IGraphicsCaptureItemInterop,
+            },
+        },
+        core::{Interface, factory},
+    };
+    let desktop = desktop();
+    let monitor = primary(&desktop);
+    let access = GraphicsCaptureAccess::RequestAccessAsync(GraphicsCaptureAccessKind::Borderless)
+        .and_then(|asking| asking.join());
+    println!("borderless access: {access:?}");
+    let shot = || desktop.bitblt(monitor.rect).unwrap();
+    // SAFETY: pointers to locals, a live device and a monitor handle.
+    unsafe {
+        let mut device = None;
+        D3D11CreateDevice(
+            None,
+            D3D_DRIVER_TYPE_WARP,
+            HMODULE::default(),
+            D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+            None,
+            D3D11_SDK_VERSION,
+            Some(&mut device),
+            None,
+            None,
+        )
+        .unwrap();
+        let dxgi: IDXGIDevice = device.unwrap().cast().unwrap();
+        let shared: windows::Graphics::DirectX::Direct3D11::IDirect3DDevice =
+            CreateDirect3D11DeviceFromDXGIDevice(&dxgi)
+                .unwrap()
+                .cast()
+                .unwrap();
+        let interop = factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>().unwrap();
+        let item: GraphicsCaptureItem = interop
+            .CreateForMonitor(HMONITOR(monitor.handle as *mut _))
+            .unwrap();
+        for required in [true, false] {
+            std::thread::sleep(Duration::from_secs(1));
+            let before = shot();
+            let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(
+                &shared,
+                DirectXPixelFormat::B8G8R8A8UIntNormalized,
+                1,
+                item.Size().unwrap(),
+            )
+            .unwrap();
+            let session = pool.CreateCaptureSession(&item).unwrap();
+            let set = session.SetIsBorderRequired(required);
+            let read = session.IsBorderRequired();
+            session.StartCapture().unwrap();
+            std::thread::sleep(Duration::from_secs(1));
+            let during = shot();
+            let mut changed = 0;
+            let mut sample = None;
+            for x in 0..monitor.rect.width {
+                for y in [0, 1, 2, monitor.rect.height - 2] {
+                    if pixel(&before, x, y) != pixel(&during, x, y) {
+                        changed += 1;
+                        sample = Some(pixel(&during, x, y));
+                    }
+                }
+            }
+            println!(
+                "required {required}: set {set:?}, reads {read:?}, {changed} edge pixels changed, one {sample:?}, frame {}",
+                pool.TryGetNextFrame().is_ok()
+            );
+            let _ = session.Close();
+            let _ = pool.Close();
+        }
+    }
 }
