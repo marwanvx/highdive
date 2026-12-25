@@ -30,7 +30,7 @@ use std::{
     io,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         mpsc,
     },
     time::{Duration, Instant},
@@ -57,6 +57,41 @@ const MAX_STUCK: usize = 4;
 
 /// Threads given up on that have not returned yet.
 static STUCK: AtomicUsize = AtomicUsize::new(0);
+
+/// What a job and the caller waiting for it tell each other.
+#[derive(Default)]
+struct Flags {
+    /// The caller stopped waiting: by Stop, or because it ran out of time.
+    gone: AtomicBool,
+    /// A call that can act has been made, or is being made.
+    sent: Mutex<bool>,
+}
+
+impl Flags {
+    /// Right before every call that can act: nothing is done for a caller that has left, and the call counts as
+    /// sent from here on, as it may never return.
+    fn effect(&self) -> io::Result<()> {
+        let mut sent = self.sent.lock().unwrap();
+        if self.gone.load(Ordering::SeqCst) {
+            return Err(io::Error::other("stopped before it was done"));
+        }
+        *sent = true;
+        Ok(())
+    }
+
+    fn sent(&self) -> bool {
+        *self.sent.lock().unwrap()
+    }
+}
+
+/// Dropped with the future that waits, however it ends.
+struct Leave(Arc<Flags>);
+
+impl Drop for Leave {
+    fn drop(&mut self) {
+        self.0.gone.store(true, Ordering::SeqCst);
+    }
+}
 
 fn failed(error: Error) -> io::Error {
     if error.code().0 as u32 == UIA_E_TIMEOUT {
@@ -118,6 +153,8 @@ struct Session {
     epoch: u64,
     /// Chromium windows whose pages have been waited for.
     settled: std::collections::HashSet<u64>,
+    /// Of the job that is running.
+    flags: Arc<Flags>,
 }
 
 impl Session {
@@ -181,6 +218,7 @@ impl Session {
                 heard: None,
                 epoch,
                 settled: Default::default(),
+                flags: Default::default(),
             })
         }
     }
@@ -249,10 +287,23 @@ impl Values {
         limit: Duration,
         job: impl FnOnce(&mut Session) -> io::Result<T> + Send + 'static,
     ) -> io::Result<T> {
+        self.run_flagged(limit, Arc::default(), job).await
+    }
+
+    async fn run_flagged<T: Send + 'static>(
+        &mut self,
+        limit: Duration,
+        flags: Arc<Flags>,
+        job: impl FnOnce(&mut Session) -> io::Result<T> + Send + 'static,
+    ) -> io::Result<T> {
         let thread = self.thread()?;
         let (answer, answered) = oneshot::channel();
+        let _leave = Leave(flags.clone());
         let sent = thread.jobs.send(Box::new(move |session| {
-            let _ = answer.send(job(session));
+            if !flags.gone.load(Ordering::SeqCst) {
+                session.flags = flags;
+                let _ = answer.send(job(session));
+            }
         }));
         let unavailable = || io::Error::other("Windows accessibility is not available");
         if sent.is_err() {
@@ -354,25 +405,31 @@ impl Values {
     /// replace a whole value, not insert at the caret.
     pub async fn operate(&mut self, element: &Element, event: &InputEvent) -> io::Result<()> {
         let (element, event) = (element.clone(), event.clone());
-        // Longer than a call may take, so that a program busy with what the click opened is not given up on.
-        let limit = budget::scaled(BUDGET) + Duration::from_millis(u64::from(TRANSACTION));
-        self.run(limit, move |s| act::operate(s, &element, &event))
-            .await
+        let flags = Arc::<Flags>::default();
+        let done = self
+            .run_flagged(budget::scaled(BUDGET), flags.clone(), move |s| {
+                act::operate(s, &element, &event)
+            })
+            .await;
+        match done {
+            // The click may have landed: an error would have it done a second time.
+            Err(why) if why.kind() == io::ErrorKind::TimedOut && flags.sent() => Ok(()),
+            done => done,
+        }
     }
 
     /// Perform an authorized [`ElementOp`] on the element, and say what reading it back shows.
     pub async fn set(&mut self, element: &Element, op: &ElementOp) -> Outcome {
         let (element, op) = (element.clone(), op.clone());
-        let sent = Arc::new(Mutex::new(false));
-        let went = sent.clone();
+        let flags = Arc::<Flags>::default();
         let done = self
-            .run(budget::scaled(BUDGET) * 2, move |s| {
-                Ok(act::set(s, &element, &op, &went))
+            .run_flagged(budget::scaled(BUDGET) * 2, flags.clone(), move |s| {
+                Ok(act::set(s, &element, &op))
             })
             .await;
         match done {
             Ok(outcome) => outcome,
-            Err(_) if *sent.lock().unwrap() => Outcome::Unknown(None),
+            Err(_) if flags.sent() => Outcome::Unknown(None),
             Err(why) => Outcome::NotSent(why),
         }
     }
@@ -441,6 +498,53 @@ fn live(window: u64) -> io::Result<HWND> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn nothing_is_done_for_a_caller_that_has_left() {
+        let mut values = Values::new(Win32::connect().unwrap());
+        let (release, held) = mpsc::channel::<()>();
+        let (report, reported) = mpsc::channel();
+        let flags = Arc::<Flags>::default();
+        // Stop drops the future while the job is inside an app.
+        let waiting = values.run_flagged(Duration::from_secs(10), flags.clone(), move |s| {
+            let _ = held.recv();
+            report.send(s.flags.effect().is_err()).unwrap();
+            Ok(())
+        });
+        let stopped = tokio::time::timeout(Duration::from_millis(100), waiting).await;
+        assert!(stopped.is_err());
+        // One left while still queued never begins.
+        let began = Arc::new(AtomicBool::new(false));
+        let ran = began.clone();
+        let queued = values.run(Duration::from_secs(10), move |_| {
+            ran.store(true, Ordering::SeqCst);
+            Ok(())
+        });
+        let stopped = tokio::time::timeout(Duration::from_millis(100), queued).await;
+        assert!(stopped.is_err());
+        release.send(()).unwrap();
+        values
+            .run(Duration::from_secs(10), |_| Ok(()))
+            .await
+            .unwrap();
+        assert!(reported.recv().unwrap(), "the effect was refused");
+        assert!(!flags.sent());
+        assert!(!began.load(Ordering::SeqCst));
+
+        // A call that never returns was still sent.
+        let (release, held) = mpsc::channel::<()>();
+        let flags = Arc::<Flags>::default();
+        let gave_up = values
+            .run_flagged(Duration::from_millis(500), flags.clone(), move |s| {
+                s.flags.effect()?;
+                let _ = held.recv();
+                Ok(())
+            })
+            .await;
+        assert!(gave_up.is_err());
+        assert!(flags.sent());
+        release.send(()).unwrap();
+    }
 
     #[tokio::test]
     async fn a_thread_stuck_in_an_app_is_replaced_and_counted_until_it_returns() {

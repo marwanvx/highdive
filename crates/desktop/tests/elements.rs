@@ -787,3 +787,55 @@ async fn a_frozen_app_ends_in_time_and_piles_nothing_up() {
     assert!(timer > 50, "the runtime was never blocked");
     assert!(after.0 <= before.0 + 8 && after.1 <= before.1 + 200 && after.2 <= before.2 + 40_000);
 }
+
+#[tokio::test]
+#[ignore = "takes over the screen"]
+async fn stop_before_an_effect_leaves_the_app_untouched() {
+    let desktop = desktop();
+    let mut values = Values::new(desktop);
+    let mut window = TestWindow::open(&["--title", "Highdive stop"]);
+    let id = window.id();
+    let map = mapped(&mut values, id, &[("button", "Send")]).await;
+    let send = find(&map, "button", "Send").clone();
+    let edit = window.rect("edit");
+    let field = map
+        .iter()
+        .find(|e| e.role == "textbox" && (e.rect.y - edit.y).abs() <= 1)
+        .unwrap()
+        .clone();
+    let pressed = |e: &serde_json::Value| e["kind"] == "command" && e["control"] == "send";
+    let since = window.mark();
+
+    // The app hangs while the control is checked, which is when Stop comes: the future is dropped.
+    for write in [false, true] {
+        assert!(window.command("deaf"));
+        let stopped = tokio::time::timeout(Duration::from_millis(300), async {
+            if write {
+                values.set(&field, &words("too late")).await;
+            } else {
+                let _ = click(&mut values, &send).await;
+            }
+        })
+        .await;
+        assert!(stopped.is_err(), "the app was asked and did not answer yet");
+        let thawed = window.mark();
+        window.send("thaw");
+        window.wait(thawed, "the thaw", |e| e["command"] == "thaw");
+        // Runs after what was left behind.
+        values.map(id).await.unwrap();
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(
+        !window.events(since).iter().any(pressed),
+        "clicked after Stop"
+    );
+    let held = values.at(centre(&field).0, centre(&field).1).await.unwrap();
+    assert!(
+        !held.unwrap_or_default().contains("too late"),
+        "written after Stop"
+    );
+
+    // Without Stop the same click lands.
+    click(&mut values, &send).await.unwrap();
+    window.wait(since, "Send pressed", pressed);
+}

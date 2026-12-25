@@ -47,8 +47,7 @@ fn write_value(
     wanted: &str,
     same: impl Fn(&str) -> bool,
     ignored: Option<io::Error>,
-    send: impl Fn(::windows::core::Result<()>) -> io::Result<()>,
-    sent: &Mutex<bool>,
+    flags: &Flags,
     seen: &mut Option<String>,
 ) -> io::Result<bool> {
     let before = value_of(value)?;
@@ -57,7 +56,7 @@ fn write_value(
         return Ok(true);
     }
     // SAFETY: a call on the pattern with a string that outlives it.
-    let done = send(unsafe { value.SetValue(&BSTR::from(wanted)) });
+    let done = send(flags, || unsafe { value.SetValue(&BSTR::from(wanted)) });
     let shown = settled(seen, || {
         let now = value_of(value)?;
         Ok((same(&now), Some(now)))
@@ -66,7 +65,7 @@ fn write_value(
         // Nothing changed, so another way of doing this cannot do it twice.
         return match (done, ignored) {
             (Err(why), _) | (Ok(()), Some(why)) => {
-                *sent.lock().unwrap() = false;
+                *flags.sent.lock().unwrap() = false;
                 Err(why)
             }
             (Ok(()), None) => Ok(false),
@@ -263,27 +262,35 @@ pub(super) fn operate(s: &mut Session, element: &Element, event: &InputEvent) ->
         // Asked through the pattern, a button that opens a dialog holds its program inside our call, and it
         // answers nothing until the dialog is closed. Posted, the click is the program's own business.
         // SAFETY: a message without pointers to a window just read.
-        return unsafe { PostMessageW(Some(button), BM_CLICK, WPARAM(0), LPARAM(0)) }
-            .map_err(failed);
+        return send(&s.flags, || unsafe {
+            PostMessageW(Some(button), BM_CLICK, WPARAM(0), LPARAM(0))
+        });
     }
     // SAFETY: a setting of the session's own connection.
     unsafe { s.uia.SetTransactionTimeout(PRESS) }.map_err(failed)?;
-    // SAFETY: calls on patterns and the element just read.
-    let done = unsafe {
-        match press {
-            None => c.now.SetFocus(),
-            Some(Press::Invoke(p)) => p.Invoke(),
-            Some(Press::Toggle(p)) => p.Toggle(),
-            Some(Press::Select(p)) => p.Select(),
-            Some(Press::Unfold(p)) if unfolded => p.Collapse(),
-            Some(Press::Unfold(p)) => p.Expand(),
+    let done = send(&s.flags, || {
+        // SAFETY: calls on patterns and the element just read.
+        unsafe {
+            match press {
+                None => c.now.SetFocus(),
+                Some(Press::Invoke(p)) => p.Invoke(),
+                Some(Press::Toggle(p)) => p.Toggle(),
+                Some(Press::Select(p)) => p.Select(),
+                Some(Press::Unfold(p)) if unfolded => p.Collapse(),
+                Some(Press::Unfold(p)) => p.Expand(),
+            }
         }
-    };
+    });
     // SAFETY: as above.
     let _ = unsafe { s.uia.SetTransactionTimeout(TRANSACTION) };
-    match done {
+    done
+}
+
+/// Makes a call that changes something. Waiting for it may run out: it may have happened, and is not made again.
+fn send(flags: &Flags, call: impl FnOnce() -> ::windows::core::Result<()>) -> io::Result<()> {
+    flags.effect()?;
+    match call() {
         Ok(()) => Ok(()),
-        // Done a second time it might do it twice.
         Err(why) if timed_out(&why) => Ok(()),
         Err(why) => Err(failed(why)),
     }
@@ -348,24 +355,17 @@ fn change(
     s: &mut Session,
     element: &Element,
     op: &ElementOp,
-    sent: &Mutex<bool>,
     seen: &mut Option<String>,
 ) -> io::Result<bool> {
     let c = check(s, element, matches!(op, ElementOp::Reveal))?;
-    let send = |done: ::windows::core::Result<()>| {
-        *sent.lock().unwrap() = true;
-        match done {
-            Ok(()) => Ok(()),
-            // It may have happened: reading back tells.
-            Err(why) if timed_out(&why) => Ok(()),
-            Err(why) => Err(failed(why)),
-        }
-    };
+    let flags = s.flags.clone();
     match op {
         ElementOp::Replace(text) if takes_text(s, &c, element.role) => {
             let value = value_pattern(&c).ok_or_else(unsupported)?;
             // SAFETY: a call on the pattern with a string that outlives it.
-            send(unsafe { value.SetValue(&BSTR::from(text.text.as_str())) })?;
+            send(&flags, || unsafe {
+                value.SetValue(&BSTR::from(text.text.as_str()))
+            })?;
             let wanted = lines(&text.text);
             settled(seen, || {
                 let now = value_of(&value)?;
@@ -378,7 +378,7 @@ fn change(
                 let value = value_pattern(&c).filter(|_| numeric(element.role));
                 let value = value.ok_or_else(unsupported)?;
                 let same = |now: &str| now.trim().parse() == Ok(*wanted);
-                return write_value(&value, &wanted.to_string(), same, None, send, sent, seen);
+                return write_value(&value, &wanted.to_string(), same, None, &flags, seen);
             };
             // SAFETY: live properties and a call on the pattern.
             let (min, max) = unsafe {
@@ -394,7 +394,7 @@ fn change(
                 ));
             }
             // SAFETY: as above.
-            send(unsafe { range.SetValue(*wanted) })?;
+            send(&flags, || unsafe { range.SetValue(*wanted) })?;
             settled(seen, || {
                 // SAFETY: as above.
                 let now = unsafe { range.CurrentValue() }.map_err(failed)?;
@@ -407,7 +407,7 @@ fn change(
             // SAFETY: calls on the pattern and its ranges.
             let all = unsafe { text.DocumentRange() }.map_err(failed)?;
             // SAFETY: as above.
-            send(unsafe { all.Select() })?;
+            send(&flags, || unsafe { all.Select() })?;
             // SAFETY: as above.
             let want = unsafe { all.GetText(-1) }.map_err(failed)?.to_string();
             settled(&mut None, || {
@@ -432,20 +432,20 @@ fn change(
                 return Ok(true);
             }
             // SAFETY: as above.
-            send(unsafe { item.Select() })?;
+            send(&flags, || unsafe { item.Select() })?;
             settled(&mut None, || Ok((selected()?, None)))
         }
         ElementOp::Choose(item) if c.reachable && !c.web && element.role == "combobox" => {
             if pattern::<IUIAutomationExpandCollapsePattern>(&c.now, UIA_ExpandCollapsePatternId)
                 .is_some()
             {
-                choose(s, &c.now, &item.text, send, seen)
+                choose(s, &c.now, &item.text, seen)
             } else {
                 // A drop-down list that only reports its value takes the name of one of its items as that.
                 let value = value_pattern(&c).ok_or_else(unsupported)?;
                 let same = |now: &str| now == item.text;
                 let ignored = Some(no_such_item());
-                write_value(&value, &item.text, same, ignored, send, sent, seen)
+                write_value(&value, &item.text, same, ignored, &flags, seen)
             }
         }
         ElementOp::Reveal => {
@@ -455,7 +455,7 @@ fn change(
                 return Ok(true);
             }
             // SAFETY: a call on the pattern.
-            send(unsafe { scroll.ScrollIntoView() })?;
+            send(&flags, || unsafe { scroll.ScrollIntoView() })?;
             settled(&mut None, || {
                 // SAFETY: the request is the session's own.
                 let now = unsafe { c.now.BuildUpdatedCache(&s.acting) }.map_err(failed)?;
@@ -471,7 +471,6 @@ fn choose(
     s: &Session,
     combo: &IUIAutomationElement,
     wanted: &str,
-    send: impl Fn(::windows::core::Result<()>) -> io::Result<()>,
     seen: &mut Option<String>,
 ) -> io::Result<bool> {
     let list = pattern::<IUIAutomationExpandCollapsePattern>(combo, UIA_ExpandCollapsePatternId)
@@ -481,7 +480,7 @@ fn choose(
         return Ok(true);
     }
     // SAFETY: a call on the pattern.
-    unsafe { list.Expand() }.map_err(failed)?;
+    send(&s.flags, || unsafe { list.Expand() })?;
     let mut items = Vec::new();
     // Some toolkits make the items only once the box is open.
     let found = settled(&mut None, || {
@@ -496,8 +495,12 @@ fn choose(
         .flatten();
     let done = match &item {
         // SAFETY: a call on the pattern.
-        Some(item) => send(unsafe { item.Select() }),
-        None => Err(no_such_item()),
+        Some(item) => send(&s.flags, || unsafe { item.Select() }),
+        None => {
+            // Opening the box chose nothing: it is still as it was.
+            *s.flags.sent.lock().unwrap() = false;
+            Err(no_such_item())
+        }
     };
     // SAFETY: as above. Left open it would cover the window.
     let _ = unsafe { list.Collapse() };
@@ -508,18 +511,13 @@ fn choose(
     })
 }
 
-pub(super) fn set(
-    s: &mut Session,
-    element: &Element,
-    op: &ElementOp,
-    sent: &Mutex<bool>,
-) -> Outcome {
+pub(super) fn set(s: &mut Session, element: &Element, op: &ElementOp) -> Outcome {
     let mut seen = None;
-    let done = change(s, element, op, sent, &mut seen);
+    let done = change(s, element, op, &mut seen);
     match done {
         Ok(true) => Outcome::Confirmed(seen),
         Ok(false) => Outcome::Unknown(seen),
-        Err(_) if *sent.lock().unwrap() => Outcome::Unknown(seen),
+        Err(_) if s.flags.sent() => Outcome::Unknown(seen),
         Err(why) => Outcome::NotSent(why),
     }
 }
