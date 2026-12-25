@@ -1,12 +1,28 @@
 # Highdive
 
-Highdive is a desktop assistant. It runs on Linux, and on Windows as an [untested preview](docs/COMPATIBILITY.md#windows). You type or say a request, and it looks at the focused window and uses the mouse, keyboard and files to do it. A provider you choose plans the steps: Codex, OpenAI, Claude, Gemini or an OpenAI-compatible endpoint. Choosing it is your permission to send it requests and screenshots; with none chosen, nothing is sent. Simple spoken commands such as "stop" and "scroll down" run on your computer. The interface is English; speech can use [other languages](docs/COMPATIBILITY.md).
+Highdive is an open-source desktop assistant. You type or say a request, and it looks at the focused window and uses the mouse, keyboard and files to do it, in any app. A provider you choose plans the steps: Codex, OpenAI, Claude, Gemini or an OpenAI-compatible endpoint.
 
-It is an early project with no installer: you run it from a checkout. On Linux it runs tasks on native X11 and on GNOME 45 to 50 Wayland; KDE and other Wayland desktops cannot run tasks yet. What follows is for Linux; for Windows see [using Highdive](docs/USING.md#windows). See [compatibility](docs/COMPATIBILITY.md).
+![The bar hearing a request, working, and a reply](docs/screenshots/bar.png)
 
-![The bar hearing a request, working, asking first, and a reply](docs/screenshots/bar.png)
+## What works
+
+- **Linux:** native X11 and GNOME Wayland (GNOME 45 to 50; only 50.1 has been run). KDE and other Wayland desktops cannot run tasks yet.
+- **Windows:** an [untested preview](docs/COMPATIBILITY.md#windows) that has never run on a Windows 10 or 11 PC.
+- **macOS:** not supported.
+- **Voice:** optional, recognized on your computer or by Deepgram, in [several languages](docs/COMPATIBILITY.md#voice-languages). The interface is English.
+
+It is an early project with no release or installer.
+
+## Safety and limits
+
+- With no provider chosen, no request or screenshot is sent. Choosing one is your permission to send it your requests and pictures of the window you are working in. See [privacy](docs/PRIVACY.md).
+- By default it asks before risky actions such as sending, deleting or buying, and it leaves password and payment fields to you. This depends on what each app reports and has [known gaps](docs/SAFETY.md#known-gaps).
+- To stop a task, press the Stop button beside the bar or press Escape twice. Stop cannot undo what was already done.
+- The model makes mistakes. Watch it, and try it on things that do not matter first.
 
 ## Install and run (Ubuntu)
+
+For Windows, see [using Highdive](docs/USING.md#windows).
 
 1. Install the packages and [rustup](https://rustup.rs) (or `sudo apt install rustup`). The pinned Rust version downloads on the first build.
 
@@ -52,22 +68,29 @@ It is an early project with no installer: you run it from a checkout. On Linux i
 ## First task
 
 1. The first start opens Settings. Click **AI** and choose who answers:
-   - **Codex**: install the `codex` command line tool and run `codex login` with a ChatGPT account.
-   - **OpenAI, Claude or Gemini**: paste your API key and press **Connect**, then pick a model.
+   - **ChatGPT plan** (Codex): install the `codex` command line tool and run `codex login` with a ChatGPT account.
+   - **OpenAI, Anthropic or Google Gemini**: paste your API key and press **Connect**, then pick a model.
    - **Another server** (OpenAI-compatible): enter the endpoint address and the ID of a model that accepts images and tools, plus a key if the endpoint needs one.
 2. API use is capped at $5 a day by default. See [what the cap covers](docs/CONFIGURATION.md) before relying on it.
 3. Open an empty document in a text editor and keep it focused.
 4. Click the keyboard button on the bar, type `Type hello in this empty document and check the text. Leave it unsaved.` and press Enter.
 5. If the bar asks **Allow this?**, check what it names before you click **Allow**.
 
-To stop a task, press the square button on the bar or press Escape twice. Stop cannot undo what was already done. The microphone is off until you turn it on.
+The microphone is off until you turn it on.
 
-## Learn more
+## Documentation
 
 - [Using Highdive](docs/USING.md): voice, corrections, approvals, troubleshooting
 - [Settings and commands](docs/CONFIGURATION.md)
-- [Safety](docs/SAFETY.md): what asks first, what is refused, known gaps
-- [Privacy](docs/PRIVACY.md): who receives what
-- [Contributing](AGENTS.md), [architecture](docs/ARCHITECTURE.md), [development](docs/DEVELOPMENT.md), [roadmap](openspec/ROADMAP.md)
+- [Safety](docs/SAFETY.md) and [privacy](docs/PRIVACY.md)
+- [Supported desktops and languages](docs/COMPATIBILITY.md)
+- [Architecture](docs/ARCHITECTURE.md) and [development](docs/DEVELOPMENT.md)
+- [Roadmap](ROADMAP.md)
 
-Licensed under [Apache-2.0](LICENSE-APACHE) or [MIT](LICENSE-MIT), at your option.
+## Contributing
+
+Bug reports, tests on real hardware and code are welcome: start with [CONTRIBUTING.md](CONTRIBUTING.md). Report security problems privately, as [SECURITY.md](SECURITY.md) says.
+
+## Licence
+
+[Apache-2.0](LICENSE-APACHE) or [MIT](LICENSE-MIT), at your option.
