@@ -40,29 +40,3 @@ no: izin verme
 no: şimdi değil
 no: yapma
 no: hayır yapma
-scroll_down: kaydır
-scroll_down: aşağı kaydır
-scroll_down: aşağı in
-scroll_down: aşağı
-scroll_up: yukarı kaydır
-scroll_up: yukarı çık
-scroll_up: yukarı
-volume_up: sesi yükselt
-volume_up: ses yukarı
-volume_up: daha yüksek
-volume_up: sesi artır
-volume_down: sesi kıs
-volume_down: sesi azalt
-volume_down: sesi düşür
-volume_down: ses aşağı
-volume_down: daha kısık
-mute: sessiz
-mute: sesi kapat
-mute: sessize al
-mute: sessizden çıkar
-play_pause: müzik çal
-play_pause: müziği çal
-play_pause: müzik aç
-play_pause: müziği duraklat
-play_pause: müzik duraklat
-play_pause: müziğe devam et

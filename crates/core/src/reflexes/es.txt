@@ -41,31 +41,3 @@ no: denegar
 no: deniega
 no: ahora no
 no: no lo hagas
-scroll_down: baja
-scroll_down: bajar
-scroll_down: desplaza
-scroll_down: desplázate hacia abajo
-scroll_down: desplaza hacia abajo
-scroll_down: ve abajo
-scroll_up: sube
-scroll_up: subir
-scroll_up: desplázate hacia arriba
-scroll_up: desplaza hacia arriba
-scroll_up: ve arriba
-volume_up: sube el volumen
-volume_up: subir volumen
-volume_up: aumenta el volumen
-volume_up: más alto
-volume_down: baja el volumen
-volume_down: bajar volumen
-volume_down: reduce el volumen
-volume_down: más bajo
-mute: silencio
-mute: silenciar
-mute: silencia
-mute: quita el silencio
-play_pause: reproducir
-play_pause: reproduce música
-play_pause: pon música
-play_pause: pausa la música
-play_pause: reanuda la música

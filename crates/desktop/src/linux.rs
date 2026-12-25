@@ -7,18 +7,9 @@ pub mod hotkey;
 pub mod keymap;
 pub mod keys;
 pub mod portal;
-mod terminal;
 pub mod text;
 pub mod x11;
 
-use ashpd::desktop::{
-    Session,
-    remote_desktop::{Axis, KeyState, NotifyPointerAxisOptions, RemoteDesktop},
-};
-use highdive_core::{
-    action::{Authorized, Effect, Target},
-    commands::Scroll,
-};
 use std::{
     env, fs,
     io::{self, Write},
@@ -79,106 +70,6 @@ impl TokenStore {
     }
 }
 
-pub struct Desktop {
-    portal: RemoteDesktop,
-    session: portal::CloseOnDrop<Session<RemoteDesktop>>,
-}
-
-// Linux evdev KEY_PAGEUP and KEY_PAGEDOWN.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Page {
-    Up = 104,
-    Down = 109,
-}
-
-#[derive(Debug, PartialEq, Eq)]
-enum Navigation {
-    Page(Page),
-    Wheel(i32),
-}
-
-fn navigation(authorized: Authorized) -> io::Result<Navigation> {
-    let action = authorized.into_action();
-    match (action.target, action.effect) {
-        (Target::Focused, Effect::Scroll(Scroll::Down)) => Ok(Navigation::Page(Page::Down)),
-        (Target::Focused, Effect::Scroll(Scroll::Up)) => Ok(Navigation::Page(Page::Up)),
-        (Target::Pointer, Effect::Scroll(Scroll::Down)) => Ok(Navigation::Wheel(3)),
-        (Target::Pointer, Effect::Scroll(Scroll::Up)) => Ok(Navigation::Wheel(-3)),
-        _ => Err(io::Error::other("unsupported desktop action")),
-    }
-}
-
-impl Desktop {
-    pub async fn start() -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
-        Ok(portal::restore_desktop().await?)
-    }
-
-    pub async fn dispatch(
-        &self,
-        authorized: Authorized,
-    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-        match navigation(authorized)? {
-            Navigation::Page(page) => self.page(page).await?,
-            Navigation::Wheel(dy) => self.scroll(0, dy).await?,
-        }
-        Ok(())
-    }
-
-    /// Wheel steps, positive to the right and down.
-    async fn scroll(&self, dx: i32, dy: i32) -> ashpd::Result<()> {
-        if dx == 0 && dy == 0 {
-            return Ok(());
-        }
-        // Fresh XWayland Chrome windows lose the first notch on GNOME 50.1.
-        // Establish the axis baseline without moving the pointer or scrolling.
-        self.portal
-            .notify_pointer_axis(
-                &self.session,
-                0.0,
-                0.0,
-                NotifyPointerAxisOptions::default().set_finish(true),
-            )
-            .await?;
-        for (axis, steps) in [(Axis::Horizontal, dx), (Axis::Vertical, dy)] {
-            if steps != 0 {
-                self.portal
-                    .notify_pointer_axis_discrete(&self.session, axis, steps, Default::default())
-                    .await?;
-            }
-        }
-        Ok(())
-    }
-
-    async fn page(&self, direction: Page) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-        const LEFT_SHIFT: i32 = 42;
-        let shift = terminal::focused().await;
-        if shift {
-            self.key(LEFT_SHIFT, KeyState::Pressed).await?;
-        }
-        let result = self.tap(direction as i32).await;
-        if shift {
-            self.key(LEFT_SHIFT, KeyState::Released).await?;
-        }
-        result?;
-        Ok(())
-    }
-
-    async fn tap(&self, code: i32) -> ashpd::Result<()> {
-        self.key(code, KeyState::Pressed).await?;
-        self.key(code, KeyState::Released).await
-    }
-
-    async fn key(&self, code: i32, state: KeyState) -> ashpd::Result<()> {
-        self.portal
-            .notify_keyboard_keycode(&self.session, code, state, Default::default())
-            .await
-    }
-
-    pub async fn close(self) -> ashpd::Result<()> {
-        self.session.close().await
-    }
-}
-
 #[cfg(test)]
 fn live_portal_enabled() -> bool {
     env::var("HIGHDIVE_LIVE_PORTAL").as_deref() == Ok("1")
@@ -187,30 +78,6 @@ fn live_portal_enabled() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn only_supported_scroll_targets_map_to_input() {
-        use highdive_core::action::instant_scroll;
-
-        for (target, direction, expected) in [
-            (Target::Focused, Scroll::Down, Navigation::Page(Page::Down)),
-            (Target::Focused, Scroll::Up, Navigation::Page(Page::Up)),
-            (Target::Pointer, Scroll::Down, Navigation::Wheel(3)),
-            (Target::Pointer, Scroll::Up, Navigation::Wheel(-3)),
-        ] {
-            assert!(
-                matches!(instant_scroll(target, direction, navigation), Ok(Ok(actual)) if actual == expected)
-            );
-        }
-        let window = Target::Window {
-            app: "editor".into(),
-            id: 1,
-        };
-        assert!(matches!(
-            instant_scroll(window, Scroll::Down, navigation),
-            Ok(Err(_))
-        ));
-    }
 
     #[test]
     fn does_not_chmod_a_symlink_target() {

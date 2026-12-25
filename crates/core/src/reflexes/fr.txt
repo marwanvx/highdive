@@ -40,31 +40,3 @@ no: pas maintenant
 no: refuse
 no: refuser
 no: ne le fais pas
-scroll_down: défile
-scroll_down: défiler
-scroll_down: défile vers le bas
-scroll_down: descends
-scroll_down: va en bas
-scroll_down: fais défiler vers le bas
-scroll_up: défile vers le haut
-scroll_up: monte
-scroll_up: va en haut
-scroll_up: remonte
-volume_up: monte le volume
-volume_up: augmente le volume
-volume_up: plus fort
-volume_up: volume plus fort
-volume_down: baisse le volume
-volume_down: diminue le volume
-volume_down: moins fort
-volume_down: plus bas
-mute: coupe le son
-mute: muet
-mute: mute
-mute: remets le son
-play_pause: joue de la musique
-play_pause: mets de la musique
-play_pause: mets la musique
-play_pause: pause musique
-play_pause: mets la musique en pause
-play_pause: reprends la musique

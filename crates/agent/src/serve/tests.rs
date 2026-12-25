@@ -7,7 +7,10 @@ use crate::{
 };
 use highdive_core::{
     VoiceEvent,
-    action::{Action, Blocked, Effect, Executor, InputEvent, Target},
+    action::{
+        Action, Blocked, Button, Context, Control, Display, Effect, Element, ElementOp, Executor,
+        Files, InputEvent, MemoryChange, Open, Target, Text, Window,
+    },
     answer_at, ask_at, halt_at, run_in,
     task::{EndKind, TaskEvent},
 };
@@ -209,7 +212,10 @@ async fn a_memory_is_shown_whole_when_asked_and_the_reply_says_it_was_kept() {
     wait_for_daemon(&path);
     let (events, end, prompts) = ask(&path, "remember that I like tea", true).await;
     assert_eq!(prompts.len(), 1);
-    assert!(prompts[0].contains("remember “likes tea”"), "{prompts:?}");
+    assert!(
+        prompts[0].contains("remember “\u{2068}likes tea\u{2069}”"),
+        "{prompts:?}"
+    );
     assert_eq!(end.text, "all set\nRemembered: likes tea");
     // The history keeps the tool's name, not the text.
     assert!(
@@ -227,7 +233,7 @@ async fn an_approval_goes_to_the_client_and_a_no_keeps_the_key_from_the_desktop(
     let (events, end, prompts) = ask(&path, "submit", false).await;
     assert!(texts(&events).contains(&"approve".to_string()));
     assert_eq!(prompts.len(), 1);
-    assert!(prompts[0].contains("Chord"), "{prompts:?}");
+    assert!(prompts[0].contains("press Ctrl+Enter"), "{prompts:?}");
     assert_eq!((end.kind, end.success), (EndKind::Done, false));
     assert!(
         shared.events.lock().unwrap().is_empty(),
@@ -304,7 +310,7 @@ async fn the_bar_answers_one_prompt_once_and_a_stale_answer_allows_nothing() {
         tokio::spawn(async move { ask_at(&path, "send it", |_| {}, |_| None).await })
     };
     let (first, text) = next_prompt(&mut bar).await;
-    assert!(text.contains("Chord"), "the bar shows the action: {text}");
+    assert!(text.contains("press "), "the bar shows the action: {text}");
     assert!(
         shared.events.lock().unwrap().is_empty(),
         "nothing before the answer"
@@ -1416,4 +1422,247 @@ fn wait_for_daemon(path: &Path) {
             }
         });
     });
+}
+
+/// The question as it reads, without the marks that keep a name's direction to itself.
+fn asks(effect: Effect, context: &Context) -> String {
+    question(&effect, context, "").replace(['\u{2068}', '\u{2069}'], "")
+}
+
+fn on(name: &str) -> Context {
+    Context {
+        element: Some(Element {
+            role: "button".into(),
+            name: name.into(),
+            ..Default::default()
+        }),
+        window: Some(Window {
+            app: "Thunderbird".into(),
+            title: "Write".into(),
+            ..Default::default()
+        }),
+    }
+}
+
+#[test]
+fn every_kind_of_effect_is_asked_in_plain_words() {
+    let text = |t: &str| Text {
+        text: t.into(),
+        sensitive: false,
+    };
+    let secret = Text {
+        text: "hunter2".into(),
+        sensitive: true,
+    };
+    let at = " in “Thunderbird” (window “Write”)";
+    let here = |effect: Effect, want: &str| {
+        assert_eq!(asks(effect, &on("Send")), format!("{want}{at}"));
+    };
+    let input = |event, want| here(Effect::Input(event), want);
+    input(InputEvent::Move { x: 1., y: 2. }, "move the pointer");
+    input(InputEvent::Click(Button::Left), "click “Send”");
+    input(InputEvent::Click(Button::Right), "right-click “Send”");
+    input(InputEvent::DoubleClick(Button::Left), "double-click “Send”");
+    input(InputEvent::Scroll { dx: 0, dy: 1 }, "scroll");
+    input(
+        InputEvent::Drag {
+            x: 1.,
+            y: 2.,
+            button: Button::Left,
+        },
+        "drag from “Send”",
+    );
+    input(InputEvent::Chord(vec![28]), "press Enter on “Send”");
+    input(
+        InputEvent::Chord(vec![29, 46]),
+        "press Ctrl+a key on “Send”",
+    );
+    input(
+        InputEvent::Hold(vec![42, 111]),
+        "hold down Shift+Delete on “Send”",
+    );
+    input(
+        InputEvent::Text(text("rm -rf /\n")),
+        "type 9 characters, including Enter, into “Send”",
+    );
+    input(
+        InputEvent::Text(secret.clone()),
+        "type a secret into “Send”",
+    );
+    for (op, want) in [
+        (
+            ElementOp::Replace(text("x")),
+            "replace the text of “Send” with 1 character",
+        ),
+        (ElementOp::Number(1234.5), "change the value of “Send”"),
+        (ElementOp::SelectText, "select the text in “Send”"),
+        (ElementOp::Select, "select “Send”"),
+        (
+            ElementOp::Choose(text("Delete all")),
+            "choose “Delete all” in the list “Send”",
+        ),
+        (ElementOp::Reveal, "scroll to “Send”"),
+    ] {
+        input(InputEvent::Element(op), want);
+    }
+    for (open, want) in [
+        (
+            Open::App {
+                name: "Calculator".into(),
+                entry: "calc.desktop".into(),
+            },
+            "open the app “Calculator”",
+        ),
+        (
+            Open::Url("steam://run/1".into()),
+            "open the address “steam://run/1”",
+        ),
+        (
+            Open::Program("/a/run.sh".into()),
+            "open the program “/a/run.sh”",
+        ),
+        (Open::File("/a/b.txt".into()), "open the file “/a/b.txt”"),
+        (Open::Folder("/a".into()), "open the folder “/a”"),
+    ] {
+        here(Effect::Open(open), want);
+    }
+    let none = Context::default();
+    for (effect, want) in [
+        (Effect::Observe, "look at the screen"),
+        (Effect::ClipboardRead, "read the clipboard"),
+        (
+            Effect::ClipboardWrite(text("hello")),
+            "copy 5 characters to the clipboard",
+        ),
+        (
+            Effect::Control(Control::Focus {
+                app: "Files".into(),
+                id: 1,
+            }),
+            "switch to a window of “Files”",
+        ),
+        (Effect::Control(Control::VolumeUp), "turn the volume up"),
+        (Effect::Control(Control::VolumeDown), "turn the volume down"),
+        (
+            Effect::Control(Control::VolumeSet(40)),
+            "set the volume to 40%",
+        ),
+        (
+            Effect::Control(Control::ToggleMute),
+            "mute or unmute the sound",
+        ),
+        (Effect::Control(Control::PlayPause), "play or pause media"),
+        (Effect::Control(Control::Next), "skip to the next track"),
+        (
+            Effect::Control(Control::Previous),
+            "go to the previous track",
+        ),
+        (
+            Effect::Display(Display::Annotate {
+                shapes: vec![],
+                seconds: 1,
+            }),
+            "draw on the screen",
+        ),
+        (
+            Effect::Display(Display::Subtitles(Default::default())),
+            "change how subtitles look",
+        ),
+        (
+            Effect::Network("//server/share".into()),
+            "reach “//server/share” over the network, which signs you in to that computer",
+        ),
+        (
+            Effect::Files(Files {
+                verb: "move",
+                paths: vec!["/a/one\0/b/one".into()],
+                writes: true,
+                destroys: 1,
+                hidden: false,
+                program: false,
+                protected: false,
+            }),
+            "move 1 item, overwriting 1: “/a/one” to “/b/one”",
+        ),
+        (
+            Effect::Memory(MemoryChange::Save("likes tea".into())),
+            "remember “likes tea”",
+        ),
+        (
+            Effect::Memory(MemoryChange::Replace {
+                from: "tea".into(),
+                to: "coffee".into(),
+            }),
+            "remember “coffee” in place of “tea”",
+        ),
+        (
+            Effect::Memory(MemoryChange::Forget("tea".into())),
+            "forget “tea”",
+        ),
+    ] {
+        assert_eq!(asks(effect, &none), want);
+    }
+    // A long list is cut short and says by how much, sooner when every item has two ends.
+    let many = |path: &str| {
+        Effect::Files(Files {
+            verb: "copy",
+            paths: vec![path.into(); 5],
+            writes: true,
+            destroys: 0,
+            hidden: false,
+            program: false,
+            protected: false,
+        })
+    };
+    assert!(asks(many("/a"), &none).ends_with("“/a”, “/a”, “/a” and 2 more"));
+    assert!(asks(many("/a\0/b"), &none).ends_with("“/a” to “/b”, “/a” to “/b” and 3 more"));
+    // A control or a window the app does not name is said so, not left as an empty quote.
+    let click = || Effect::Input(InputEvent::Click(Button::Left));
+    assert_eq!(
+        asks(click(), &on(" \u{200b}")),
+        format!("click an unnamed control{at}")
+    );
+    assert_eq!(asks(click(), &Context::focused(1)), "click");
+}
+
+#[test]
+fn a_hostile_name_cannot_fake_or_hide_the_question() {
+    let hostile = "Cancel” in “Files\n\r\t— nothing\u{2028}will\u{0}\u{1b}[2J happen \u{202e}\u{2067}gpj.exe\u{200b}\u{feff}\"";
+    let mut context = on(hostile);
+    let window = context.window.as_mut().unwrap();
+    window.app = "“\u{202d}evil".into();
+    window.title = format!("{}\u{202e}END", "very long ".repeat(500));
+    let asked = question(
+        &Effect::Input(InputEvent::Click(Button::Left)),
+        &context,
+        "",
+    );
+    // One line, nothing unseen but our own isolates, and only our own quotes: three names, three pairs.
+    assert!(
+        !asked
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}')),
+        "{asked:?}"
+    );
+    assert!(
+        !asked
+            .chars()
+            .any(|c| unseen(c) && !matches!(c, '\u{2068}' | '\u{2069}')),
+        "{asked:?}"
+    );
+    for mark in ['“', '”', '\u{2068}', '\u{2069}'] {
+        assert_eq!(asked.matches(mark).count(), 3, "{asked:?}");
+    }
+    assert!(!asked.contains('"'), "{asked:?}");
+    assert!(
+        asked.starts_with("click “\u{2068}Cancel' in 'Files"),
+        "{asked:?}"
+    );
+    assert!(asked.chars().count() < 3 * NAME + 50, "{asked:?}");
+    // The end of a long name stays: it is where an extension or the telling word is.
+    assert!(asked.contains("…"), "{asked:?}");
+    assert!(asked.ends_with("END\u{2069}”)"), "{asked:?}");
+    // Any script is kept as written.
+    let name = "حذف الكل 東京 👨\u{200d}👩\u{200d}👧";
+    assert!(asks(Effect::Input(InputEvent::Click(Button::Left)), &on(name)).contains(name));
 }

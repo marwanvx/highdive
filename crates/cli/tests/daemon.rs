@@ -403,8 +403,7 @@ fn headless_replay_publishes_last_request() {
         "median ms",
         "p90 ms",
         "recorded transcripts",
-        "gate + action accuracy: 6/6",
-        "first_action",
+        "gate + routing accuracy: 2/2",
     ] {
         assert!(report.contains(label), "{report}");
     }
@@ -417,7 +416,6 @@ fn headless_replay_publishes_last_request() {
     ] {
         assert!(timing.contains(stage), "{timing}");
     }
-    assert!(!timing.contains("first_action"));
 }
 
 #[test]

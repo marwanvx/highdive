@@ -712,7 +712,7 @@ impl VoiceBus {
             self.supervisor.compose(false);
         }
         let phrases = crate::phrases();
-        if let Some(r) = phrases.reflex(text).filter(|r| r.is_halt()) {
+        if let Some(r) = phrases.reflex(text) {
             return Routed::Reply(self.halt(r == Reflex::Pause));
         }
         if let Some(yes) = phrases.answer(text)

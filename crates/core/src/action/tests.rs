@@ -43,7 +43,7 @@ fn opening_needs_the_exact_target_and_one_confirmation() {
         Blocked::Deny
     ));
     assert!(matches!(
-        blocked(&mut executor, action(Effect::Scroll(Scroll::Down))),
+        blocked(&mut executor, action(Effect::Control(Control::VolumeDown))),
         Blocked::Deny
     ));
 }
@@ -131,14 +131,14 @@ fn controls_run_without_a_prompt_but_only_the_scoped_one() {
 fn only_the_scoped_effect_runs_and_an_approval_is_single_use() {
     let action = Action {
         target: Target::Focused,
-        effect: Effect::Scroll(Scroll::Down),
+        effect: Effect::Control(Control::VolumeDown),
     };
-    let mut executor = Executor::new(Target::Focused, Effect::Scroll(Scroll::Down));
+    let mut executor = Executor::new(Target::Focused, Effect::Control(Control::VolumeDown));
     let Ok(sent) = executor.execute(action.clone(), Authorized::into_action) else {
-        panic!("the scoped scroll runs")
+        panic!("the scoped control runs")
     };
     assert!(sent == action);
-    for effect in [Effect::Scroll(Scroll::Up), draft()] {
+    for effect in [Effect::Control(Control::VolumeUp), draft()] {
         assert!(matches!(
             blocked(
                 &mut executor,
@@ -431,44 +431,15 @@ fn observing_is_reversible_but_still_scoped_and_stoppable() {
     };
     let mut task = Executor::new(Target::Focused, Effect::Observe);
     assert!(task.execute(look.clone(), |_| ()).is_ok());
-    let mut scroll_task = Executor::new(Target::Focused, Effect::Scroll(Scroll::Down));
+    let mut volume_task = Executor::new(Target::Focused, Effect::Control(Control::VolumeDown));
     assert!(matches!(
-        blocked(&mut scroll_task, look.clone()),
+        blocked(&mut volume_task, look.clone()),
         Blocked::Deny
     ));
     let mut other = Executor::new(Target::Pointer, Effect::Observe);
     assert!(matches!(blocked(&mut other, look.clone()), Blocked::Deny));
     task.pause();
     assert!(matches!(blocked(&mut task, look), Blocked::Deny));
-}
-
-#[test]
-fn volume_and_media_reflexes_pass_the_executor_and_only_for_their_own_control() {
-    for control in [
-        Control::VolumeUp,
-        Control::VolumeDown,
-        Control::ToggleMute,
-        Control::PlayPause,
-    ] {
-        let got = instant_control(control.clone(), |a| a.into_action().effect);
-        assert!(matches!(got, Ok(Effect::Control(c)) if c == control));
-    }
-    // Failure proof: the scope is the one command. Another control, or the same command aimed at a
-    // pointer target, is denied and nothing is dispatched.
-    let mut executor = Executor::new(Target::Focused, Effect::Control(Control::VolumeUp));
-    for (target, control) in [
-        (Target::Focused, Control::VolumeDown),
-        (Target::Pointer, Control::VolumeUp),
-    ] {
-        let action = Action {
-            target,
-            effect: Effect::Control(control),
-        };
-        assert!(matches!(
-            executor.execute(action, |_| panic!("dispatched")),
-            Err(Blocked::Deny)
-        ));
-    }
 }
 
 #[test]
@@ -514,7 +485,6 @@ fn drawing_is_a_reversible_non_input_effect_and_teach_me_refuses_every_act() {
             text: "hi".into(),
             sensitive: false,
         })),
-        Effect::Scroll(Scroll::Down),
         Effect::Open(Open::Url("https://example.com".into())),
         Effect::Open(Open::Url("steam://run/440".into())),
         Effect::Control(Control::VolumeUp),

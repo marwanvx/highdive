@@ -1,7 +1,6 @@
 //! Bare `highdive` opened by a double click, not from a terminal: Windows gives it a console of its
 //! own, which would stay on screen for as long as Highdive runs.
-use highdive_core::action::Authorized;
-use highdive_desktop::{KeyWatch, Notice, Win32, adapters::Input};
+use highdive_desktop::{KeyWatch, Notice};
 use std::{
     io,
     os::windows::process::CommandExt,
@@ -88,9 +87,4 @@ pub fn hold_key(
     // Held until the process ends, which lets Windows have the key back.
     std::mem::forget(watch);
     Ok(())
-}
-
-/// A spoken or debug scroll, where the pointer is.
-pub async fn scroll(action: Authorized) -> io::Result<()> {
-    Win32::connect()?.dispatch(action).await.map(drop)
 }

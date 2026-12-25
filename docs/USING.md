@@ -32,7 +32,7 @@ For "my browser", Highdive uses your default browser and its open window. Name a
 
 Press Ctrl+Alt+Return in any app, click the keyboard button, or run `./run type`. The first time, your desktop may ask you to allow the shortcut. Enter or the arrow sends. Escape clears the text and closes the box. If you click elsewhere, the box stays open while it holds text. It takes up to 1000 characters.
 
-A typed "stop", "cancel" or "pause" acts at once. A typed "yes" or "no" answers an open approval. Everything else goes to the provider, including "scroll down" and "volume up", which run locally only when spoken.
+A typed "stop", "cancel" or "pause" acts at once. A typed "yes" or "no" answers an open approval. Everything else goes to the provider.
 
 ## Correcting a running task
 
@@ -91,7 +91,7 @@ sed "s|^Exec=.*|Exec=$PWD/target/debug/highdive|" packaging/io.github.marwanvx.h
 
 Hands-free has no echo cancellation: use headphones, and turn the mic off in noisy or private places. When Highdive is unsure what it heard it asks you to repeat, but it can still mishear fluently.
 
-These spoken commands run locally when they are the whole sentence: stop, cancel, pause, scroll up or down, volume up or down, mute, play or pause media, yes and no. They work in English and in your voice language. Stop, cancel and pause can act before you finish speaking, so a sentence that begins with one may halt the task.
+These spoken commands run locally when they are the whole sentence: stop, cancel, pause, yes and no. They work in English and in your voice language. Stop, cancel and pause can act before you finish speaking, so a sentence that begins with one may halt the task. Everything else you say, "scroll down" and "volume up" included, is a request for your provider: it needs a connection and may cost money.
 
 ### Spoken replies
 
@@ -99,8 +99,7 @@ Replies are spoken if the `piper` program (from the PyPI package `piper-tts`) an
 
 ## Teach me
 
-Turn on **Teach me** in Settings to have Highdive point at what you should do without doing it. It reads and draws but does not click, type, launch or change files. It does not cover your own spoken commands: "scroll down" or "volume up" still act.
-
+Turn on **Teach me** in Settings to have Highdive point at what you should do without doing it. It reads and draws but does not click, type, launch or change files.
 ## Custom instructions
 
 **Settings → Custom instructions** takes your own words on how it should work and answer, in any language, up to 4000 characters. Save with the button or Ctrl+Return; Clear removes them. They go to the provider you chose with every conversation, from your next request, which starts a new conversation. They rank below Highdive's own rules and never change what needs your approval.

@@ -1,5 +1,4 @@
-use highdive_core::action::{Effect, Target, instant_scroll};
-use highdive_core::commands::{Scroll, scroll};
+use highdive_core::commands::reflex;
 use highdive_core::timeline::{RequestTimer, Stage, Timeline};
 use highdive_voice::{Final, Recognizer, Result, replay_wav};
 use std::{collections::BTreeMap, time::Duration};
@@ -8,7 +7,6 @@ struct Clip {
     wav: &'static [u8],
     recorded: &'static str,
     expected: &'static str,
-    actions: &'static [Scroll],
 }
 
 const ENGLISH: &[Clip] = &[
@@ -16,49 +14,19 @@ const ENGLISH: &[Clip] = &[
         wav: include_bytes!("../../voice/tests/fixtures/en0.wav"),
         recorded: "Scroll down",
         expected: "scroll down",
-        actions: &[Scroll::Down],
     },
     Clip {
         wav: include_bytes!("../../voice/tests/fixtures/en1.wav"),
-        recorded: "Open youtube",
-        expected: "open youtube",
-        actions: &[],
-    },
-    Clip {
-        wav: include_bytes!("../../voice/tests/fixtures/en2.wav"),
-        recorded: "Close this tab",
-        expected: "close this tab",
-        actions: &[],
-    },
-    Clip {
-        wav: include_bytes!("../../voice/tests/fixtures/en3.wav"),
-        recorded: "Turn the volume up",
-        expected: "turn the volume up",
-        actions: &[],
-    },
-    Clip {
-        wav: include_bytes!("../../voice/tests/fixtures/en4.wav"),
-        recorded: "Search for the weather in Cairo",
-        expected: "search for the weather in cairo",
-        actions: &[],
-    },
-    Clip {
-        wav: include_bytes!("../../voice/tests/fixtures/en5.wav"),
-        recorded: "Click the send button",
-        expected: "click the send button",
-        actions: &[],
+        recorded: "Open the folder and show me the report",
+        expected: "open the folder and show me the report",
     },
 ];
-
-#[derive(Default)]
-struct FakeDesktop {
-    scrolls: Vec<Scroll>,
-}
 
 struct Trial {
     timeline: Timeline,
     transcript_ok: bool,
-    actions_ok: bool,
+    /// Left for the agent: none of the clips is a stop.
+    to_agent: bool,
 }
 
 fn request(input: Final, clip: &Clip) -> Trial {
@@ -68,25 +36,13 @@ fn request(input: Final, clip: &Clip) -> Trial {
         .text
         .to_lowercase()
         .replace(|c: char| c.is_ascii_punctuation(), "");
-    let direction = scroll(&input.text);
+    let to_agent = reflex(&input.text).is_none();
     timer.mark(Stage::RouteDecision);
-    let mut desktop = FakeDesktop::default();
-    let dispatched = direction.is_none_or(|direction| {
-        instant_scroll(Target::Focused, direction, |authorized| {
-            let action = authorized.into_action();
-            if let (Target::Focused, Effect::Scroll(scroll)) = (action.target, action.effect) {
-                desktop.scrolls.push(scroll);
-                timer.mark(Stage::FirstAction);
-            }
-        })
-        .is_ok()
-    });
-    let actions_ok = dispatched && desktop.scrolls == clip.actions;
     timer.mark(Stage::Verification);
     Trial {
         timeline: timer.finish(),
         transcript_ok: text.trim() == clip.expected,
-        actions_ok,
+        to_agent,
     }
 }
 
@@ -152,7 +108,7 @@ pub fn run() -> Result<()> {
         .then(Recognizer::load)
         .transpose()?;
     println!(
-        "English replay (unpaced WAVs, fake desktop, {})",
+        "English replay (unpaced WAVs, {})",
         if engine.is_some() {
             "Moonshine"
         } else {
@@ -161,14 +117,14 @@ pub fn run() -> Result<()> {
     );
     let mut samples = BTreeMap::<Stage, (Vec<Duration>, Vec<Duration>)>::new();
     let mut transcripts = 0;
-    let mut actions = 0;
+    let mut routed = 0;
     #[cfg(target_os = "linux")]
     let mut publish = std::env::var_os("XDG_RUNTIME_DIR").is_some();
     for clip in ENGLISH {
         let trials = replay(clip, engine.as_mut())?;
         if let [trial] = trials.as_slice() {
             transcripts += usize::from(trial.transcript_ok);
-            actions += usize::from(trial.actions_ok);
+            routed += usize::from(trial.to_agent);
         }
         for trial in trials {
             for (stage, delta, elapsed) in trial.timeline.stages() {
@@ -194,9 +150,7 @@ pub fn run() -> Result<()> {
     } else {
         println!("English transcription accuracy: unavailable (Moonshine missing)");
     }
-    println!(
-        "English gate + action accuracy: {actions}/{total} (one final, expected scroll or no action)"
-    );
+    println!("English gate + routing accuracy: {routed}/{total} (one final, left for the agent)");
     println!(
         "stage                 median ms      p90 ms   elapsed median ms   elapsed p90 ms    n"
     );
@@ -224,25 +178,21 @@ mod tests {
 
     #[test]
     fn replay_records_only_applicable_stages() {
-        for (i, clip) in ENGLISH.iter().enumerate() {
+        for clip in ENGLISH {
             let trials = replay(clip, None).unwrap();
             assert_eq!(trials.len(), 1);
             let trial = &trials[0];
-            assert!(trial.transcript_ok && trial.actions_ok && trial.timeline.valid());
-            let mut expected = vec![EndOfSpeech, TranscriptFinal, RouteDecision];
-            if i == 0 {
-                expected.push(FirstAction);
-            }
-            expected.push(Verification);
+            assert!(trial.transcript_ok && trial.to_agent && trial.timeline.valid());
+            let expected = [EndOfSpeech, TranscriptFinal, RouteDecision, Verification];
             assert!(trial.timeline.stages().map(|s| s.0).eq(expected));
         }
     }
 
     #[test]
-    fn wrong_direction_fails_both_scores() {
+    fn a_clip_heard_as_stop_fails_both_scores() {
         let trial = request(
             Final {
-                text: "Scroll up.".into(),
+                text: "Stop.".into(),
                 speech_end: std::time::Instant::now(),
                 incomplete: false,
                 talk_timed_out: false,
@@ -252,7 +202,7 @@ mod tests {
             },
             &ENGLISH[0],
         );
-        assert!(!trial.actions_ok && !trial.transcript_ok);
+        assert!(!trial.to_agent && !trial.transcript_ok);
     }
 
     #[test]
@@ -295,7 +245,7 @@ mod tests {
                 let trials = replay(clip, None).unwrap();
                 assert_eq!(trials.len(), 1, "en{i}");
                 let trial = &trials[0];
-                assert!(trial.actions_ok && trial.transcript_ok, "en{i}");
+                assert!(trial.to_agent && trial.transcript_ok, "en{i}");
                 for (stage, delta, _) in trial.timeline.stages() {
                     samples.entry(stage).or_default().push(delta);
                 }

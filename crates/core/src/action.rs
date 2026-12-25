@@ -1,7 +1,7 @@
 //! Task-scoped authorization. Only trusted user intent establishes scope.
 //! Screen observations and planner output may propose actions but never approve them.
+use crate::risk;
 pub use crate::risk::{Context, Element, Structure, Window};
-use crate::{commands::Scroll, risk};
 use std::sync::Arc;
 
 #[derive(Clone, PartialEq, Eq)]
@@ -200,7 +200,6 @@ pub enum Effect {
     ClipboardRead,
     ClipboardWrite(Text),
     Input(InputEvent),
-    Scroll(Scroll),
     /// Start an app or hand a URL, file or folder to its default app. Never a command line.
     Open(Open),
     Control(Control),
@@ -233,7 +232,7 @@ impl Action {
         match &self.effect {
             Effect::ClipboardWrite(text) if text.sensitive => Risk::Forbidden,
             Effect::ClipboardRead => Risk::Irreversible,
-            Effect::ClipboardWrite(_) | Effect::Observe | Effect::Scroll(_) => Risk::Reversible,
+            Effect::ClipboardWrite(_) | Effect::Observe => Risk::Reversible,
             Effect::Input(event) => risk::input_risk(event, context),
             Effect::Open(open) if open.asks() => Risk::Irreversible,
             Effect::Open(_) => Risk::Reversible,
@@ -274,7 +273,7 @@ impl Authorized {
     }
 }
 
-pub struct Preview(Arc<Request>);
+pub struct Preview(Arc<Request>, String);
 
 impl Preview {
     pub fn action(&self) -> &Action {
@@ -283,6 +282,17 @@ impl Preview {
 
     pub fn context(&self) -> &Context {
         &self.0.context
+    }
+
+    /// The keys of a chord as they were asked for, or empty. The codes alone do not say which letter
+    /// a key types on this layout.
+    pub fn keys(&self) -> &str {
+        &self.1
+    }
+
+    /// Only for the wording of the question: it is no part of what an approval covers.
+    pub fn name_keys(&mut self, keys: String) {
+        self.1 = keys;
     }
 }
 
@@ -355,7 +365,6 @@ impl Executor {
                 true
             }
             (Effect::ClipboardWrite(a), Effect::ClipboardWrite(b)) => a == b,
-            (Effect::Scroll(a), Effect::Scroll(b)) => a == b,
             (Effect::Open(a), Effect::Open(b)) => a == b,
             (Effect::Control(a), Effect::Control(b)) => a == b,
             (Effect::Display(a), Effect::Display(b)) => a == b,
@@ -413,7 +422,7 @@ impl Executor {
             {
                 let preview = Arc::new(Request { action, context });
                 self.state = State::Pending(preview.clone());
-                return Err(Blocked::Confirm(Preview(preview)));
+                return Err(Blocked::Confirm(Preview(preview, String::new())));
             }
             // Losing the label during review cannot turn an approved commit into an ordinary click.
             Risk::Reversible if matches!(&prior, State::Approved(a) if a.context != context) => {
@@ -423,32 +432,6 @@ impl Executor {
         }
         Ok(dispatch(Authorized(action)))
     }
-}
-
-/// A complete user scroll command is itself the scope for one attended step.
-pub fn instant_scroll<T>(
-    target: Target,
-    direction: Scroll,
-    dispatch: impl FnOnce(Authorized) -> T,
-) -> Result<T, Blocked> {
-    let effect = Effect::Scroll(direction);
-    Executor::new(target.clone(), effect.clone()).execute(Action { target, effect }, dispatch)
-}
-
-/// A complete volume or media command is its own scope, like a scroll: reversible, one step, the same
-/// executor and policy as the agent's `volume` and `media` steps of `do`.
-pub fn instant_control<T>(
-    control: Control,
-    dispatch: impl FnOnce(Authorized) -> T,
-) -> Result<T, Blocked> {
-    let effect = Effect::Control(control);
-    Executor::new(Target::Focused, effect.clone()).execute(
-        Action {
-            target: Target::Focused,
-            effect,
-        },
-        dispatch,
-    )
 }
 
 #[cfg(test)]

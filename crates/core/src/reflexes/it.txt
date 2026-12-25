@@ -43,30 +43,3 @@ no: rifiuta
 no: non ora
 no: non farlo
 no: negato
-scroll_down: scorri
-scroll_down: scorri giù
-scroll_down: scorri in basso
-scroll_down: vai giù
-scroll_down: scendi
-scroll_up: scorri su
-scroll_up: scorri in alto
-scroll_up: vai su
-scroll_up: sali
-volume_up: alza il volume
-volume_up: volume su
-volume_up: più forte
-volume_up: aumenta il volume
-volume_down: abbassa il volume
-volume_down: volume giù
-volume_down: più piano
-volume_down: diminuisci il volume
-mute: muto
-mute: silenzio
-mute: disattiva laudio
-mute: riattiva laudio
-play_pause: metti la musica
-play_pause: riproduci musica
-play_pause: riproduci la musica
-play_pause: pausa musica
-play_pause: metti in pausa la musica
-play_pause: riprendi la musica

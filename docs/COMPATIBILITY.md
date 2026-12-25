@@ -33,7 +33,6 @@ CI on Windows Server 2025 runs whole tasks through the real daemon with a script
 - Double Escape does nothing while an administrator window is in front; use Stop. Highdive cannot act in that window, on a permission prompt or on the lock screen, and waits until you leave it.
 - On Windows 10, a window that draws its own see-through parts gives no picture.
 - A terminal that a program draws itself is [not recognised](SAFETY.md#known-gaps).
-- Spoken "scroll up" and "scroll down" fail.
 - The download is not signed, so Windows or antivirus software may warn about it or block it.
 
 ## Native X11
@@ -43,7 +42,6 @@ Needs a 24-bit display with MIT-SHM, XTEST and XKB.
 - With a compositing manager running, **32-bit windows cannot be captured or operated**. That includes GTK4 and libadwaita apps such as Text Editor, Files and Settings. Shaped windows are always refused. Tested with a stand-in compositor only.
 - Password fields are [not masked](PRIVACY.md).
 - Screenshots carry no element numbers.
-- Spoken scroll commands do not work (code only).
 
 ## GNOME Wayland
 
@@ -106,7 +104,7 @@ Highdive ships no speech model or voice. Each download keeps its publisher's lic
 - **Moonshine library**: Linux x86-64 (glibc 2.34 or newer) or aarch64 (glibc 2.31 or newer), and Windows x86-64. Elsewhere local Moonshine needs `HIGHDIVE_MOONSHINE_LIB` pointing at a build you trust.
 - **Spoken replies** need `piper` and `aplay` on Linux; Windows uses its own voices. A voice reads only its own script; without one the reply stays on screen. Japanese, Korean and Chinese voices need a Piper build with their phonemizer, which has not been verified.
 - **Screen text** needs Tesseract installed. Highdive's downloaded data is preferred, else Tesseract's own.
-- **Spoken controls** (stop, cancel, pause, scroll, volume, play/pause, yes, no) work in English and the voice language; a spoken yes [never approves](SAFETY.md). The non-English phrases have had no native-speaker review.
+- **Spoken controls** (stop, cancel, pause, yes, no) work in English and the voice language; a spoken yes [never approves](SAFETY.md). The non-English phrases have had no native-speaker review.
 - **Agent replies** are requested in the language of your request; quality depends on the model.
 
 Approval detection covers its own [list of languages](SAFETY.md).

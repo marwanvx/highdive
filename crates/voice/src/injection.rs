@@ -360,13 +360,9 @@ fn overflow_spoils_one_command_and_listening_goes_on() {
     assert_eq!(finished.load(Ordering::SeqCst), 1);
 }
 
-const CLIPS: [&[u8]; 6] = [
+const CLIPS: [&[u8]; 2] = [
     include_bytes!("../tests/fixtures/en0.wav"),
     include_bytes!("../tests/fixtures/en1.wav"),
-    include_bytes!("../tests/fixtures/en2.wav"),
-    include_bytes!("../tests/fixtures/en3.wav"),
-    include_bytes!("../tests/fixtures/en4.wav"),
-    include_bytes!("../tests/fixtures/en5.wav"),
 ];
 
 #[test]

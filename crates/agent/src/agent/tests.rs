@@ -5,8 +5,7 @@ use crate::{
     fake::*,
     tools::{ToolSpec, parse},
 };
-use highdive_core::action::{InputEvent, Target, instant_scroll};
-use highdive_core::commands::Scroll;
+use highdive_core::action::InputEvent;
 use std::{
     collections::VecDeque,
     sync::{Arc, Mutex},
@@ -287,7 +286,7 @@ fn luna() -> Option<(Billing, Tokens)> {
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn paid_requests_stop_at_the_cap_and_reflexes_still_run() {
+async fn paid_requests_stop_at_the_cap() {
     let mut engine = Rounds::new(vec![]);
     engine.endless = Some(moves(1));
     engine.paid = luna();
@@ -306,8 +305,6 @@ async fn paid_requests_stop_at_the_cap_and_reflexes_still_run() {
     assert_eq!(seen.lock().unwrap().len(), 3, "no fourth request was made");
     assert_eq!(events(&shared).len(), 3);
     assert_eq!(spend.today().paid_requests, 3);
-    // The reflex path (an instant scroll through the executor) has no dependency on the meter.
-    assert!(instant_scroll(Target::Focused, Scroll::Down, |a| a).is_ok());
 }
 
 /// An engine whose round is sent, billed and then fails.

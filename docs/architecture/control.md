@@ -46,7 +46,7 @@ While the text box has the keyboard, the running task's actions wait, so keystro
 
 ## Approvals
 
-The worker numbers each prompt, and ids never repeat while the daemon runs. It sends `{"event":"approve","id":N,"text":...}` to the asking client and `{"event":"approval",...}` to the bar. The text names the action, the element and the window, or the resolved thing to open. Typed text is never shown. A [memory](agent.md#instructions-and-memories) prompt shows the whole new text.
+The worker numbers each prompt, and ids never repeat while the daemon runs. It sends `{"event":"approve","id":N,"text":...}` to the asking client and `{"event":"approval",...}` to the bar. The text is a plain sentence: what will happen, on which control, and in which app and window, or the resolved thing to open. Typed text is never shown, only its length. Names come from apps and the model, so each is quoted, put on one line, stripped of control and direction-override characters and cut to 40 characters (paths and addresses to 80) with the middle left out. A [memory](agent.md#instructions-and-memories) prompt shows the whole text.
 
 Either side answers with `approve`. An id works once, and an old id changes nothing, so an answer allows exactly the action previewed. The prompt closes (`approval` with id 0) on an answer, after 60 s of silence (a no), on stop or pause, or when the task ends. The executor separately binds its own authorization to the exact action and context.
 

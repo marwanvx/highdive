@@ -121,11 +121,7 @@ Automated tests use a fake portal. These opt-in checks use the real portal: they
 
 ```sh
 HIGHDIVE_LIVE_PORTAL=1 cargo test --locked -p highdive-desktop --lib _live -- --ignored        # restore the grant
-HIGHDIVE_LIVE_PORTAL=1 cargo test --locked -p highdive-desktop --lib gtk_delivery -- --ignored # input into a GTK window
-cargo build --locked -p highdive-cli
-HIGHDIVE_LIVE_PORTAL=1 python3 crates/desktop/tests/manual/scroll.py                           # scroll a GTK 4 window
-HIGHDIVE_LIVE_PORTAL=1 node crates/desktop/tests/manual/chrome.mjs                             # scroll Chrome; keep the pointer over its page
-```
+HIGHDIVE_LIVE_PORTAL=1 cargo test --locked -p highdive-desktop --lib gtk_delivery -- --ignored # input into a GTK window```
 
 ## Nested GNOME Shell check
 
@@ -188,11 +184,11 @@ A running daemon is reused even after you rebuild. Quit the bar and its daemon b
 
 ## Debug commands
 
-`highdive debug listen` prints each utterance it hears, `debug transcribe <wav>` decodes a file and `debug elements [--list]` prints the element map of the open windows. **`debug voice-commands [wav]` and `debug scroll down|up` send real input to your desktop**, and other recognized text goes to a running daemon.
+`highdive debug listen` prints each utterance it hears, `debug transcribe <wav>` decodes a file and `debug elements [--list]` prints the element map of the open windows. **`debug voice-commands [wav]` sends what it recognizes to a running daemon**, which acts on your desktop.
 
 ## Replay benchmark
 
-`highdive bench` (or `bench replay`) runs six recorded English commands through the speech gate and router against a fake desktop: no microphone, desktop or network. With the English Moonshine model installed it also scores transcripts; otherwise it uses recorded results and says accuracy is unavailable. It is unpaced, so it does not predict live latency. A running daemon receives the timelines.
+`highdive bench` (or `bench replay`) runs two computer-made [English clips](../crates/voice/tests/fixtures/README.md) through the speech gate and router against a fake desktop: no microphone, desktop or network. With the English Moonshine model installed it also scores transcripts; otherwise it uses recorded results and says accuracy is unavailable. It is unpaced, so it does not predict live latency. A running daemon receives the timelines.
 
 CI checks the stage times against [budgets.rs](../crates/bench/src/budgets.rs); a median more than 20% over fails:
 
