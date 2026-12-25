@@ -37,8 +37,8 @@ done
 for file in metadata.json extension.js overlay.js windows.js; do
     install -Dm644 -t "$root/usr/share/gnome-shell/extensions/$uuid" "gnome-extension/$file"
 done
-install -Dm644 -t "$root/usr/share/doc/highdive" LICENSE-MIT LICENSE-APACHE README.md CHANGELOG.md
-printf 'Highdive is licensed under Apache-2.0 or MIT, at your option.\nThe full texts are in LICENSE-APACHE and LICENSE-MIT in this folder.\n' >"$root/usr/share/doc/highdive/copyright"
+install -Dm644 -t "$root/usr/share/doc/highdive" LICENSE README.md CHANGELOG.md
+printf 'Copyright (c) 2026 highdive contributors The above copyright notice and this permission notice shall be included in all AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLicensed under Apache-2.0. The full text is in LICENSE in this folder.\n' >"$root/usr/share/doc/highdive/copyright"
 python3 packaging/linux/rust-licenses.py | gzip -9n >"$root/usr/share/doc/highdive/rust-licenses.gz"
 
 if grep -qaF -e "$PWD" -e "$cargo_home" "$root"/usr/lib/highdive/*; then

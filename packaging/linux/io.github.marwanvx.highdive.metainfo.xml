@@ -2,7 +2,7 @@
 <component type="desktop-application">
   <id>io.github.marwanvx.highdive</id>
   <metadata_license>CC0-1.0</metadata_license>
-  <project_license>Apache-2.0 OR MIT</project_license>
+  <project_license>Apache-2.0</project_license>
   <name>Highdive</name>
   <summary>Desktop assistant that works in any app</summary>
   <developer id="io.github.marwanvx">

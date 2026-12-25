@@ -77,5 +77,5 @@ HOW TO REMOVE IT
 
 
 LICENCES
-  Highdive is free software under Apache-2.0 or MIT, at your choice. It includes Qt (LGPL-3.0),
+  Highdive is free software under Apache-2.0. It includes Qt (LGPL-3.0),
   Rust libraries and the Microsoft Visual C++ runtime. See the "licenses" folder.

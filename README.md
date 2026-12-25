@@ -8,7 +8,7 @@
 
 [![CI](https://img.shields.io/github/actions/workflow/status/marwanvx/highdive/ci.yml?branch=main&label=CI)](https://github.com/marwanvx/highdive/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/marwanvx/highdive)](https://github.com/marwanvx/highdive/releases/latest)
-[![MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](#license)
+[![Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
 [![Support me on Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/W4Y52BT776)
 
@@ -139,4 +139,4 @@ If Highdive is useful to you, star the repository so others can find it, or buy 
 
 ## License
 
-[Apache-2.0](LICENSE-APACHE) or [MIT](LICENSE-MIT), at your option.
+[Apache-2.0](LICENSE). Copyright (c) 2026 highdive contributors The above copyright notice and this permission notice shall be included in all AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER.

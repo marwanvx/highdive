@@ -31,7 +31,7 @@ $list = foreach ($library in $libraries) {
     $contents = @($files | Sort-Object Name | ForEach-Object { (Get-Content $_.FullName -Raw).Replace("`r", '').Trim() })
     if (-not $contents) {
         if ($library.license -notmatch 'Apache-2\.0') { throw "$label ships no licence file and is $($library.license): add its text by hand" }
-        $contents = @((Get-Content "$PSScriptRoot\..\..\LICENSE-APACHE" -Raw).Replace("`r", '').Trim())
+        $contents = @((Get-Content "$PSScriptRoot\..\..\LICENSE" -Raw).Replace("`r", '').Trim())
     }
     foreach ($text in $contents) { $texts[$text] = @($texts[$text]) + $label }
     "$label | $($library.license) | $($library.authors -join ', ') | $($library.repository)"

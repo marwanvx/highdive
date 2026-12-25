@@ -24,7 +24,7 @@ fn windows_resources(program: Option<&str>) {
         ("FileDescription", Some("Highdive")),
         ("FileVersion", Some(version.as_str())),
         ("InternalName", program),
-        ("LegalCopyright", Some("Apache-2.0 OR MIT")),
+        ("LegalCopyright", Some("Apache-2.0")),
         ("OriginalFilename", file.as_deref()),
         ("ProductName", Some("Highdive")),
         ("ProductVersion", Some(version.as_str())),

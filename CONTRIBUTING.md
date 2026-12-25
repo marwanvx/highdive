@@ -25,4 +25,4 @@ Report security problems privately instead: see [SECURITY.md](SECURITY.md).
 
 ## Licence
 
-Highdive is licensed under [Apache-2.0](LICENSE-APACHE) or [MIT](LICENSE-MIT), at your option. Unless you state otherwise, a contribution you submit for inclusion, as defined in the Apache-2.0 licence, is licensed under both, without any additional terms.
+Highdive is licensed under [Apache-2.0](LICENSE). Unless you state otherwise, a contribution you submit for inclusion is licensed under it too, without any additional terms.
