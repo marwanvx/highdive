@@ -512,7 +512,7 @@ fn live(window: u64) -> io::Result<HWND> {
 mod tests {
     use super::*;
 
-    #[tokio::test]
+    /// Run by the test below: both count the threads given up on, so they take turns.
     async fn nothing_is_done_for_a_caller_that_has_left() {
         let mut values = Values::new(Win32::connect().unwrap());
         let (release, held) = mpsc::channel::<()>();
@@ -525,7 +525,7 @@ mod tests {
             Ok(())
         });
         let stopped = tokio::time::timeout(Duration::from_millis(100), waiting).await;
-        assert!(stopped.is_err());
+        assert!(stopped.is_err(), "{stopped:?}");
         // One left while still queued never begins.
         let began = Arc::new(AtomicBool::new(false));
         let ran = began.clone();
@@ -557,6 +557,9 @@ mod tests {
         assert!(gave_up.is_err());
         assert!(flags.sent());
         release.send(()).unwrap();
+        while STUCK.load(Ordering::SeqCst) != 0 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
     }
 
     #[tokio::test]
@@ -582,5 +585,6 @@ mod tests {
             assert!(start.elapsed() < Duration::from_secs(30), "never returned");
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
+        nothing_is_done_for_a_caller_that_has_left().await;
     }
 }

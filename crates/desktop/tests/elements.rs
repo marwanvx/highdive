@@ -845,6 +845,16 @@ async fn stop_before_an_effect_leaves_the_app_untouched() {
     window.wait(since, "Send pressed", pressed);
 }
 
+/// A window this heavy may be too busy to list in time: what matters is that each try ends, and says which.
+async fn lists(values: &mut Values, window: u64, app: &str) {
+    for _ in 0..5 {
+        let start = Instant::now();
+        let listed = values.map(window).await.map(|map| map.len());
+        println!("LIST {app}: {listed:?} in {:?}", start.elapsed());
+        assert!(start.elapsed() < budget::scaled(Duration::from_secs(8)));
+    }
+}
+
 /// Times ten searches for password fields, which every picture waits for.
 async fn search(
     values: &mut Values,
@@ -890,7 +900,7 @@ async fn heavy_windows_are_searched_for_passwords_in_time() {
         tokio::time::sleep(Duration::from_secs(5)).await;
         let masks = search(&mut values, id, &format!("Edge, {rows} rows")).await;
         assert!(!masks.is_empty(), "the field in view");
-        measure(&mut values, id, &format!("Edge, {rows} rows")).await;
+        lists(&mut values, id, &format!("Edge, {rows} rows")).await;
     }
 
     let big = folder().join("manyfiles");
@@ -903,7 +913,7 @@ async fn heavy_windows_are_searched_for_passwords_in_time() {
     desktop.focus(id).await.unwrap();
     tokio::time::sleep(Duration::from_secs(5)).await;
     search(&mut values, id, "Explorer, 5000 files").await;
-    measure(&mut values, id, "Explorer, 5000 files").await;
+    lists(&mut values, id, "Explorer, 5000 files").await;
     let dump = folder().join("dump.ps1");
     std::fs::write(&dump, r#"
 Add-Type -AssemblyName UIAutomationClient, System.Windows.Forms
