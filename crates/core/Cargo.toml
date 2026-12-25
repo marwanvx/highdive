@@ -19,9 +19,11 @@ zbus = { version = "6.6.0", default-features = false, features = ["tokio", "prox
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62.2", features = [
     "Win32_Foundation",
+    "Win32_Security_Authorization",
     "Win32_Security_Credentials",
     "Win32_System_Com",
     "Win32_System_JobObjects",
+    "Win32_System_Pipes",
     "Win32_System_Threading",
     "Win32_UI_Shell",
 ] }
@@ -31,6 +33,10 @@ live-codex-test = []
 
 [dev-dependencies]
 tokio = { version = "1.54.2", features = ["test-util"] }
+
+[target.'cfg(windows)'.dev-dependencies]
+# Sending Ctrl+C to the daemon under test.
+windows = { version = "0.62.2", features = ["Win32_System_Console"] }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 zbus = { version = "6.6.0", default-features = false, features = ["tokio", "proxy", "p2p", "service"] }

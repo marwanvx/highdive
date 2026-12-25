@@ -1,10 +1,15 @@
 #[cfg(any(target_os = "linux", windows))]
 mod config;
-#[cfg(target_os = "linux")]
+// The control channel: a Unix socket or a named pipe.
+#[cfg(any(target_os = "linux", windows))]
 mod control;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 mod daemon;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
+#[cfg_attr(windows, path = "windows/ipc.rs")]
+#[cfg_attr(target_os = "linux", path = "linux/ipc.rs")]
+mod ipc;
+#[cfg(any(target_os = "linux", windows))]
 pub use daemon::{WORKER_STACK, run_in, run_with_bar, run_with_speech};
 #[cfg(any(target_os = "linux", windows))]
 pub mod capture_stats;
@@ -30,7 +35,7 @@ pub mod folders;
 pub mod timeline;
 #[cfg(windows)]
 mod windows;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 pub use control::{
     Feedback, InputContext, Page, Said, VoiceEvent, answer, answer_at, ask, ask_at, composing,
     halt_at, input_context, is_client, open, pause, publish, say_at, say_from, stop, subscribe,

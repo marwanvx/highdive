@@ -21,13 +21,13 @@ Details are in four files:
 | `highdive listen` | Microphone, speech recognition and reflexes. The bar's microphone button starts it. |
 | `codex app-server` | Child of the daemon, only when the provider is Codex. |
 
-They talk over a same-user Unix socket. The key-based engines call the provider over HTTPS from the daemon.
+They talk over a same-user Unix socket (a named pipe on Windows). The key-based engines call the provider over HTTPS from the daemon.
 
 ## Crates
 
 | Crate | Owns |
 |---|---|
-| [core](../crates/core/src/) | Configuration, control socket, daemon, supervisor, action policy, reflex phrases, keyring, Codex client |
+| [core](../crates/core/src/) | Configuration, control socket, daemon, supervisor, action policy, reflex phrases, keyring, Codex client; the system calls in [linux](../crates/core/src/linux/) and [windows](../crates/core/src/windows/) |
 | [desktop](../crates/desktop/src/) | Screen capture and input, accessibility elements, shortcuts; in [linux](../crates/desktop/src/linux/) for X11 and GNOME Wayland |
 | [agent](../crates/agent/src/) | Tool catalogue, executor, agent loop, key-based engines, spend, task suite |
 | [voice](../crates/voice/src/) | Audio, recognizers, text-to-speech, pinned downloads |
@@ -59,7 +59,7 @@ Keep these when changing code.
 - **Nothing app-specific.** No tool, branch or prompt line for one app, file type or dialog. Changes are judged on the [task suite](APP-SUITE.md). The exceptions are terminal checks, in the [safety](SAFETY.md) policy and in [spoken scroll](architecture/desktop.md#pointer-and-keys).
 - **Stop never waits.** The daemon owns the stop state and every effect reads it, so stopping does not depend on the worker, the engine or the bar. Long waits must be cancellable: the daemon's current-thread runtime also drives the stop watcher. Stop cannot undo an effect already sent.
 - **The next picture is the proof.** A dispatched input is not a verified outcome, and Highdive does not claim one.
-- **Settings are not a content log.** Keys go to the desktop keyring. Screen content and transcripts stay off disk.
+- **Settings are not a content log.** Keys go to the desktop keyring (Credential Manager on Windows). Screen content and transcripts stay off disk.
 - **Portable.** Do not require AVX2 or build releases with `target-cpu=native`.
 
 ## Dependency choices
@@ -78,6 +78,7 @@ Keep these when changing code.
 | `pipewire` (0.3.65 or newer) | Raw ScreenCast buffers and timestamps | GStreamer `pipewiresrc` |
 | `zbus` | One client for accessibility, the Shell extension, media and the keyring | A client crate per service |
 | `rhai` for `script` | Pure Rust with operation and size limits and no file, process or network access unless registered. `no_module` stops scripts loading files as code. `no_closure` because captured-variable chains have no size limit and overflow the stack | Lua (C, library set to strip), `rquickjs` and `boa` (larger), a shell or Python (whole system), WASM (needs a compiler) |
+| `windows` (Microsoft's own bindings, already needed by `cpal`) | Known folders, Credential Manager, pipe security and job objects have no standard library call | `windows-sys` (no owned types); a crate per service, such as `keyring` |
 | `flate2` for the Moonshine wheel | A minimal system may lack `unzip` and Python | Shelling out |
 | Qt Quick with `cxx-qt` | Unicode text rendering | Slint |
 | Tesseract program for OCR | Runs offline, fed a crop over stdin | `ocrs`; PaddleOCR (second inference runtime) |
