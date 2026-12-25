@@ -534,6 +534,18 @@ fn windows_terminals_are_known_by_class_package_and_program_name() {
         ("WindowsTerminal.exe", "", ""),
         ("wsl.exe", "", ""),
         ("mintty.exe", "", ""),
+        ("ConEmu64.exe", "", ""),
+        ("cmder.exe", "", ""),
+        ("Tabby.exe", "", ""),
+        ("Hyper.exe", "", ""),
+        ("alacritty.exe", "", ""),
+        ("wezterm-gui.exe", "", ""),
+        ("kitty.exe", "", ""),
+        ("MobaXterm.exe", "", ""),
+        // Renamed, but of a known window class.
+        ("x.exe", "VirtualConsoleClass", ""),
+        ("x.exe", "mintty", ""),
+        ("x.exe", "PuTTY", ""),
     ] {
         let ctx = on_windows(app, class, package);
         assert!(terminal_on(&ctx, true), "{app} {class} {package}");
