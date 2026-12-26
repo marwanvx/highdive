@@ -55,7 +55,7 @@ Version: $version+$system
 Architecture: $arch
 Maintainer: Highdive contributors <marwanvx@users.noreply.github.com>
 Installed-Size: $(du -sk "$root/usr" | cut -f1)
-Depends: $libraries, xkb-data, qt6-qpa-plugins, qml6-module-qtquick, qml6-module-qtquick-window, qml6-module-qtquick-shapes, qml6-module-qtqml-workerscript, xclip, wl-clipboard
+Depends: $libraries, xkb-data, qt6-qpa-plugins, qml6-module-qtquick, qml6-module-qtquick-window, qml6-module-qtquick-shapes, qml6-module-qtqml-workerscript, qml6-module-qt-labs-platform, xclip, wl-clipboard
 Recommends: tesseract-ocr, tesseract-ocr-eng
 Section: utils
 Priority: optional

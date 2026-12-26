@@ -98,6 +98,8 @@ Replies ([Reply.qml](../../crates/ui/Reply.qml)) have a window of their own, jus
 
 On Windows the same QML gets a small native part ([ui/src/windows](../../crates/ui/src/windows/mod.rs)): the windows never take focus (except the text box) and are excluded from screen captures, and the keyboard goes back to the window that had it. **Quit Highdive** in Settings ends the bar and with it the daemon.
 
+Every way of closing the bar asks the daemon to stop the task as the bar ends ([main.rs](../../crates/ui/src/main.rs)). The tray icon ([Tray.qml](../../crates/ui/Tray.qml)) is Qt's own, loaded by the bar; without a tray, or without its QML module, the bar runs without it.
+
 The light is drawn by small shaders in `crates/ui/shaders` (run `bake.sh` there after editing). Nothing is drawn while the bar is idle, and long work draws 30 frames a second. Without a graphics card, with high contrast, or when frames come too slowly, the same bar is drawn plainly.
 
 The microphone button starts `highdive listen --bar` on a pipe held by the bar, so the listener dies with the bar even after a crash. The talk shortcut is bound by the listener, so it exists only while the microphone is on. The type shortcut is held by a second helper, `highdive type-key`, as long as the bar runs. `highdive type` works from any desktop shortcut.

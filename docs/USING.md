@@ -8,7 +8,7 @@ A new install opens a short setup guide in the Settings window: choose who answe
 
 ## The bar
 
-The bar is a small black pill that stays on top of your windows. Move the pointer to it for its buttons: microphone, type and Settings. Clicking its name also opens the text box. While Highdive is busy, a round Stop button stands beside it, and Settings is hidden.
+The bar is a small black pill that stays on top of your windows. It has buttons for the microphone, typing, Settings and closing Highdive (**X**); rest the pointer on one to see what it does. Clicking its name also opens the text box. While Highdive is busy, a round Stop button stands beside it, Settings is hidden and the buttons wait until the pointer is on the bar.
 
 While a task runs, the bar names the current step. When there is a plan, short marks show how far along it is. The plan and the reply are the model's own words. Check the result yourself when it matters.
 
@@ -20,7 +20,7 @@ Replies are written on the screen under the bar and leave after a few seconds. T
 
 Colours and size are in Settings → Replies, or ask for others in words ("yellow text on navy").
 
-To quit, right-click the bar and choose **Quit Highdive**. Starting Highdive while it is already open reuses the running copy, so quit first after an update.
+To quit, click **X**, or choose **Quit Highdive** from the right-click menu or from the Highdive icon beside the desktop's other small icons. Quitting stops a running task. The icon needs a desktop with a tray: on GNOME, the AppIndicator extension that Ubuntu turns on by default. Starting Highdive while it is already open reuses the running copy, so quit first after an update.
 
 ## Giving a task
 

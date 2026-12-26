@@ -42,6 +42,10 @@ Item {
     signal allow
     signal deny
 
+    // The button the pointer rests on, and what it does, shown under the bar.
+    property Item hinted: null
+    property string hint
+
     // The right-click menu, in the body grown taller like a question. A question takes its place.
     property bool menu: false
 
@@ -61,13 +65,14 @@ Item {
     readonly property real foot: 18
     readonly property real drop: 57
 
-    readonly property var tools: phase === "Listening" || phase === "Speaking" || phase === "Paused"
+    // Closing is always the last button, so it is in the same place in every state.
+    readonly property var tools: (phase === "Listening" || phase === "Speaking" || phase === "Paused"
             ? (voice ? ["mic"] : [])
         : busy ? (voice ? ["mic"] : []).concat(queued ? [] : ["keyboard"])
-        : ["mic", "keyboard", "settings"]
-    // Quiet until you come near.
+        : ["mic", "keyboard", "settings"]).concat(["close"])
+    // At rest the buttons are there to be found. While something runs they wait until you come near.
     readonly property bool near: hover.hovered || typing
-    readonly property bool tooled: near && phase !== "Waiting" && phase !== "Speaking" && tools.length > 0
+    readonly property bool tooled: (near || !busy) && phase !== "Waiting" && phase !== "Speaking"
     readonly property real most: Math.min(560, maxWidth / unit - 2 * side - drop)
     function wide(tooled) {
         return Math.min(most, phase === "Waiting" ? 420
@@ -87,7 +92,8 @@ Item {
     readonly property real wantH: phase === "Waiting" ? 60 + ask.implicitHeight + 18 : menu ? 52 + choices.implicitHeight + 10 : 52
 
     readonly property real needW: wantW + (busy ? drop : 0) + 2 * side
-    readonly property real needH: brim + wantH + foot
+    // A hint needs room below the body: it must be inside `room`, like everything the bar draws.
+    readonly property real needH: brim + wantH + (hint !== "" ? 36 : foot)
     property real roomW: 168
     property real roomH: 76
     function fit() {
@@ -97,6 +103,18 @@ Item {
     }
     onNeedWChanged: fit()
     onNeedHChanged: fit()
+    function hintFor(button, words) {
+        hinted = button
+        hinting.words = words
+        hinting.restart()
+    }
+    function unhint(button) {
+        if (hinted !== button) return
+        hinting.stop()
+        hinted = null
+        hint = ""
+    }
+    Timer { id: hinting; property string words; interval: 500; onTriggered: pill.hint = words }
     Component.onCompleted: fit()
     Timer { id: shrink; interval: pill.reduced ? 1 : 480; onTriggered: { pill.roomW = pill.needW; pill.roomH = pill.needH } }
     // The widest and tallest it can be. Even, so that the middle is on a pixel.
@@ -118,7 +136,7 @@ Item {
     property real rest: 0
     readonly property bool lively: working || voiced || phase === "Waiting"
     readonly property bool awake: lively || rest < 2.2
-    onPhaseChanged: { rest = 0; if (phase === "Waiting") menu = false; if (phase === "Done" && !reduced) flash = 1 }
+    onPhaseChanged: { unhint(hinted); rest = 0; if (phase === "Waiting") menu = false; if (phase === "Done" && !reduced) flash = 1 }
     onWantWChanged: rest = 0
     onWantHChanged: rest = 0
     // A computer that cannot keep up gets the same bar without its light.
@@ -175,6 +193,18 @@ Item {
         pill.loud = Qt.vector3d(hear(pill.loud.x, to, 6), hear(pill.loud.y, to * 0.7, 9), hear(pill.loud.z, to * to * 0.8, 15))
     }
 
+    Loader {
+        source: "Tray.qml"
+        onLoaded: {
+            item.labels = Qt.binding(() => pill.labels)
+            item.voice = Qt.binding(() => pill.voice)
+            item.show.connect(() => { if (!pill.typing) pill.type() })
+            item.microphone.connect(pill.microphone)
+            item.settings.connect(pill.settings)
+            item.quit.connect(pill.quit)
+        }
+    }
+
     Item {
         id: canvas
         width: pill.width / pill.unit
@@ -223,6 +253,30 @@ Item {
             color: pill.contrast ? "#000000" : "#08090c"
             border.color: pill.contrast ? "#ffffff" : "#3a4150"
             border.width: pill.contrast ? 2 : 1
+        }
+
+        Rectangle {
+            id: tip
+            readonly property real middle: pill.hinted ? pill.hinted.mapToItem(canvas, pill.hinted.width / 2, 0).x : 0
+            visible: pill.hint !== "" && pill.tooled && !pill.menu
+            // Under its button, but never wider out than the body, so it stays inside `room`.
+            x: Math.max(canvas.bx, Math.min(middle - width / 2, canvas.bx + pill.w - width))
+            y: pill.brim + pill.h + 4
+            width: tipText.implicitWidth + 20
+            height: 26
+            radius: 13
+            color: pill.contrast ? "#000000" : "#08090c"
+            border.color: pill.contrast ? "#ffffff" : "#3a4150"
+            border.width: pill.contrast ? 2 : 1
+            Accessible.ignored: true
+            Text {
+                id: tipText
+                anchors.centerIn: parent
+                text: pill.hint
+                textFormat: Text.PlainText
+                color: "#f5f8ff"
+                font.pixelSize: 13
+            }
         }
 
         // The drop: Stop is always there while something runs.
@@ -349,8 +403,9 @@ Item {
             Line {
                 id: label
                 x: 56; y: 26 - height / 2
-                width: Math.max(0, inside.span - 56 - (pill.tooled ? pill.tools.length * 34 + 14
-                    : pill.phase === "Paused" ? carry.width + 18
+                width: Math.max(0, inside.span - 56
+                    - (pill.phase === "Paused" ? carry.width + 4 + (pill.tooled ? pill.tools.length * 34 : 0) + 14
+                    : pill.tooled ? pill.tools.length * 34 + 14
                     : marks.visible ? marks.implicitWidth + 26 : 16))
                 text: pill.phase === "Waiting" ? pill.labels.allowTitle
                     : pill.phase === "Thinking" ? pill.labels.thinking
@@ -397,7 +452,7 @@ Item {
 
             BarButton {
                 id: carry
-                x: inside.span - 9 - width
+                x: inside.span - 9 - width - (pill.tooled ? pill.tools.length * 34 : 0)
                 y: 9
                 visible: pill.phase === "Paused"
                 label: pill.labels.carryOn
@@ -411,20 +466,27 @@ Item {
                 y: 9
                 spacing: 0
                 opacity: pill.tooled ? 1 : 0
-                visible: opacity > 0 && pill.phase !== "Paused"
+                visible: opacity > 0
                 Behavior on opacity { enabled: !pill.reduced; NumberAnimation { duration: 180 } }
                 Repeater {
                     model: pill.tools
                     delegate: BarButton {
                         required property string modelData
-                        glyph: modelData === "keyboard" && pill.typing ? "close" : modelData
-                        strong: modelData === "mic" && pill.voice
+                        readonly property string words: modelData === "settings" ? pill.labels.settings ?? ""
+                            : modelData === "close" ? qsTr("Close Highdive")
+                            : modelData === "keyboard" ? (pill.typing ? qsTr("Close the text box") : qsTr("Type a request"))
+                            : (pill.voice ? pill.labels.endMic : pill.labels.startMic) ?? ""
+                        glyph: modelData
+                        // Filled while what it opens is open.
+                        strong: modelData === "mic" && pill.voice || modelData === "keyboard" && pill.typing
                         quiet: true
                         reduced: pill.reduced
-                        Accessible.name: modelData === "settings" ? pill.labels.settings
-                            : modelData === "keyboard" ? pill.labels.type
-                            : pill.voice ? pill.labels.endMic : pill.labels.startMic
-                        onClicked: modelData === "settings" ? pill.settings() : modelData === "mic" ? pill.microphone() : pill.type()
+                        Accessible.name: words
+                        onHoveredChanged: hovered ? pill.hintFor(this, words) : pill.unhint(this)
+                        onWordsChanged: if (pill.hinted === this) pill.hintFor(this, words)
+                        Component.onDestruction: pill.unhint(this)
+                        onClicked: modelData === "settings" ? pill.settings() : modelData === "mic" ? pill.microphone()
+                            : modelData === "close" ? pill.quit() : pill.type()
                     }
                 }
             }
