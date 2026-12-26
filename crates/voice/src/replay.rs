@@ -159,16 +159,22 @@ fn live_gate_runs_ahead_of_stalled_decoder() {
     let input = frames
         .iter()
         .map(|f| Ok(super::Input::Frame(*f)))
+        // Silence past the longest pause, so the turn ends.
+        .chain((0..200).map(|_| Ok(super::Input::Frame([0.; super::FRAME_SIZE]))))
         .chain(std::iter::from_fn(|| {
             done.send(()).unwrap();
             None
         }));
-    super::pipeline(input, super::Mode::Live, false, move |rx| {
+    let turns = super::Turns {
+        open: true,
+        ..Default::default()
+    };
+    super::pipeline(input, super::Mode::Live, turns, move |rx| {
         wait.recv_timeout(Duration::from_secs(3))?;
         // Returning at the first pause can disconnect the producer before it sends EOF.
         let mut saw_pause = false;
         while let Some(packet) = rx.recv()? {
-            saw_pause |= packet.quiet == super::PAUSE;
+            saw_pause |= packet.kind == super::Kind::End;
         }
         assert!(saw_pause);
         Ok(())
@@ -180,22 +186,34 @@ fn live_gate_runs_ahead_of_stalled_decoder() {
 fn paced_endpoint_excludes_silence_even_when_producer_is_late() {
     use std::time::Duration;
     let wav = &include_bytes!("../tests/fixtures/en0.wav")[..];
-    let mut gate = super::Gate::default();
-    let end = super::wav_frames(wav)
+    let mut gate = super::Gate::open_ended();
+    let frames: Vec<_> = super::wav_frames(wav)
         .unwrap()
-        .position(|input| {
-            matches!(input.unwrap(), super::Input::Frame(f) if gate.push(f) == Some(super::Event::EndOfSpeech))
-        })
-        .unwrap();
+        .map(Result::unwrap)
+        .chain((0..200).map(|_| super::Input::Frame([0.; super::FRAME_SIZE])))
+        .collect();
+    let mut last_voiced = 0;
+    for (index, input) in frames.iter().enumerate() {
+        if let super::Input::Frame(frame) = input {
+            gate.push(*frame);
+            if gate.remaining == gate.hang {
+                last_voiced = index;
+            }
+        }
+    }
     let start = Instant::now() - Duration::from_secs(10);
     let mut endpoints = Vec::new();
+    let turns = super::Turns {
+        open: true,
+        ..Default::default()
+    };
     super::produce(
-        super::wav_frames(wav).unwrap(),
+        frames.into_iter().map(Ok),
         Some(start),
-        false,
+        turns,
         None,
         |packet| {
-            if packet.quiet == super::PAUSE {
+            if packet.kind == super::Kind::End {
                 endpoints.push(packet.speech_end);
             }
             Ok(())
@@ -204,7 +222,7 @@ fn paced_endpoint_excludes_silence_even_when_producer_is_late() {
     .unwrap();
     assert_eq!(
         endpoints,
-        [start + Duration::from_millis(16 * (end + 1 - super::PAUSE) as u64)]
+        [start + Duration::from_millis(16 * (last_voiced as u64 + 1))]
     );
 }
 
@@ -303,20 +321,20 @@ fn overdue_audio_reaches_one_final_without_partial_work() {
         engine: Box::new(Mock(0)),
         decode_cost: Some(std::time::Duration::ZERO),
         partial: None,
+        hints: Default::default(),
     };
     let (tx, rx) = std::sync::mpsc::channel();
     let end = Instant::now() - std::time::Duration::from_secs(2);
     for n in 0..64 + super::PAUSE {
         tx.send(Some(super::Packet {
-            speech_end: end,
             frame: [n as f32; super::FRAME_SIZE],
             quiet: n.saturating_sub(63),
-            gap: false,
-            talk_timed_out: false,
-            voiced: false,
+            ..super::Packet::marker(super::Kind::Audio, end, 1)
         }))
         .unwrap();
     }
+    tx.send(Some(super::Packet::marker(super::Kind::End, end, 1)))
+        .unwrap();
     tx.send(None).unwrap();
     let mut finals = Vec::new();
     engine
@@ -352,23 +370,21 @@ fn partial_text_reaches_the_listener_before_the_final() {
         engine: Box::new(Mock),
         decode_cost: None,
         partial: None,
+        hints: Default::default(),
     };
     let seen = log.clone();
     engine.on_partial(move |text, _| seen.lock().unwrap().push(format!("partial {text}")));
     let (tx, rx) = std::sync::mpsc::channel();
     let end = Instant::now();
     for quiet in 0..=super::PAUSE {
-        let frame = [0.; super::FRAME_SIZE];
         tx.send(Some(super::Packet {
-            speech_end: end,
-            frame,
             quiet,
-            gap: false,
-            talk_timed_out: false,
-            voiced: false,
+            ..super::Packet::marker(super::Kind::Audio, end, 1)
         }))
         .unwrap();
     }
+    tx.send(Some(super::Packet::marker(super::Kind::End, end, 1)))
+        .unwrap();
     tx.send(None).unwrap();
     let seen = log.clone();
     engine

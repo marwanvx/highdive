@@ -19,6 +19,7 @@ use std::io::Write as _;
 mod injection;
 #[cfg(test)]
 mod replay;
+mod turn;
 use std::{
     collections::VecDeque,
     path::Path,
@@ -40,9 +41,16 @@ const ATTACK: f32 = 0.5;
 /// smoothing lag must not split a mid-sentence pause.
 const HOLD: f32 = 0.5;
 const ATTACK_FRAMES: usize = 3;
-/// Bound the effect of sustained noise or a lost push-to-talk release. Hands-free may finalize
-/// at the cap; push-to-talk must not send a command without a release.
-const MAX_UTTERANCE_FRAMES: usize = 1250; // 20 s of 16 ms frames
+/// Bounds sustained noise and a lost key release; what was heard by then is sent.
+const MAX_UTTERANCE_FRAMES: usize = 18750; // 5 min of 16 ms frames
+/// Frames a busy decoder may fall behind before audio is lost (60 s, about 4 MB).
+const BACKLOG: usize = 3750;
+/// Audio kept from before the onset, so a soft first word survives: about 500 ms.
+const PRE_ROLL: usize = 31;
+/// A local engine gets a long utterance in parts, cut at a pause after the first length or
+/// anywhere at the second: whisper.rs refuses more than a minute.
+const SEGMENT: usize = 2812; // 45 s
+const SEGMENT_MAX: usize = 3437; // 55 s
 
 #[derive(Debug, PartialEq)]
 pub enum Event {
@@ -50,15 +58,36 @@ pub enum Event {
     EndOfSpeech,
 }
 
-#[derive(Default)]
 pub struct Gate {
     detector: Detector,
     remaining: usize,
     smooth: f32,
     attack: usize,
+    /// Quiet frames that end an utterance.
+    hang: usize,
+}
+
+impl Default for Gate {
+    fn default() -> Self {
+        Self {
+            detector: Detector::default(),
+            remaining: 0,
+            smooth: 0.,
+            attack: 0,
+            hang: PAUSE,
+        }
+    }
 }
 
 impl Gate {
+    /// For a caller that ends utterances itself: `remaining == hang` then says this frame is voice.
+    fn open_ended() -> Self {
+        Self {
+            hang: usize::MAX,
+            ..Self::default()
+        }
+    }
+
     pub fn push(&mut self, frame: Frame) -> Option<Event> {
         let score = self.detector.predict(frame).as_f32();
         self.smooth = SMOOTHING * score + (1. - SMOOTHING) * self.smooth;
@@ -68,7 +97,7 @@ impl Gate {
     fn advance(&mut self, attack: bool, voice: bool) -> Option<Event> {
         if self.remaining > 0 {
             if voice {
-                self.remaining = PAUSE;
+                self.remaining = self.hang;
                 return None;
             }
             self.remaining -= 1;
@@ -78,7 +107,7 @@ impl Gate {
             self.attack += 1;
             if self.attack >= ATTACK_FRAMES {
                 self.attack = 0;
-                self.remaining = PAUSE;
+                self.remaining = self.hang;
                 return Some(Event::Onset);
             }
         } else {
@@ -86,6 +115,17 @@ impl Gate {
         }
         None
     }
+}
+
+/// What the listener tells the recognizer. The microphone is wanted while either is on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Control {
+    /// Talk key down (true) or up: the hold is one utterance, sent on release.
+    Key(bool),
+    /// Microphone button: while on, turn detection decides where each request ends.
+    Open(bool),
+    /// The key session is gone, so a held utterance has no release and is dropped.
+    Lost,
 }
 
 /// Immediate capture feedback, ordered with physical talk-key edges.
@@ -157,7 +197,7 @@ pub struct Final {
     pub speech_end: Instant,
     /// Empty when `incomplete`: partials are discarded, never shown or routed.
     pub text: String,
-    /// Audio was lost or a push-to-talk hold reached the cap before release.
+    /// Audio was lost or the key session ended during a hold.
     /// The caller asks for a repeat rather than acting on a possibly truncated command.
     pub incomplete: bool,
     pub talk_timed_out: bool,
@@ -175,18 +215,42 @@ enum Mode<'a> {
     Paced(Instant),
 }
 
-/// `Packet::quiet` of the packet that says the talk key went down, before any speech.
-const PRESS: usize = usize::MAX;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind {
+    /// The talk key went down; its audio, if any, follows.
+    Press,
+    Audio,
+    /// The utterance is over. Carries no audio.
+    End,
+}
 
 struct Packet {
+    kind: Kind,
     speech_end: Instant,
     frame: Frame,
-    /// Frames since speech; `PAUSE` ends the utterance, or a hold in which nothing was said.
+    /// Which utterance this is, for the decoder's hints back to the producer.
+    turn: u64,
+    /// Frames since speech.
     quiet: usize,
-    /// Audio was lost, or this is the cancellation marker for an overlong hold.
+    /// Audio was lost, or this is the cancellation marker of a hold.
     gap: bool,
     talk_timed_out: bool,
     voiced: bool,
+}
+
+impl Packet {
+    fn marker(kind: Kind, speech_end: Instant, turn: u64) -> Self {
+        Self {
+            kind,
+            speech_end,
+            frame: [0.; FRAME_SIZE],
+            turn,
+            quiet: 0,
+            gap: false,
+            talk_timed_out: false,
+            voiced: false,
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -195,42 +259,62 @@ struct Packet {
 pub(crate) enum Input {
     Frame(Frame),
     Gap,
-    /// Talk key down (true) or up. Hands-free ignores it.
+    /// Talk key down (true) or up.
     Key(bool),
+    /// Open microphone on or off.
+    Open(bool),
     Cancel,
+}
+
+/// How the producer ends utterances. `open` is the microphone's state at the start.
+#[derive(Clone, Default)]
+struct Turns {
+    open: bool,
+    /// The engine says when an open turn is over; the local pause is only a fallback.
+    engine_ends: bool,
+    hints: turn::Hints,
+}
+
+/// One utterance in progress.
+#[derive(Default)]
+struct Turn {
+    frames: usize,
+    voiced: usize,
+    quiet: usize,
+    longest_pause: usize,
 }
 
 fn produce(
     inputs: impl Iterator<Item = Result<Input>>,
     mut due: Option<Instant>,
-    push_to_talk: bool,
+    turns: Turns,
     mut feedback: Option<&mut dyn FnMut(TalkFeedback)>,
     mut send: impl FnMut(Packet) -> Result<()>,
 ) -> Result<()> {
-    let mut gate = Gate::default();
+    let mut gate = Gate::open_ended();
     let mut history = VecDeque::new();
     let mut speech_end = Instant::now();
-    // Hands-free always listens. Push-to-talk hears only while the key is down,
-    // so playback and background speech outside it never start anything.
-    let mut held = !push_to_talk;
+    // Nothing is heard unless the key is down or the microphone is on.
+    let mut held = false;
+    let mut open = turns.open;
     let mut discard_hold = false;
-    let mut talking = false;
+    let mut talking: Option<Turn> = None;
+    let mut number = 0u64;
     let mut gap = false;
-    let mut spoken = 0usize;
     let mut meter = mic::Meter::default();
     let mut last_level = Instant::now();
+    let tell = |feedback: &mut Option<&mut dyn FnMut(TalkFeedback)>, event| {
+        if let Some(feedback) = feedback {
+            feedback(event);
+        }
+    };
     for input in inputs {
         let frame = match input? {
             Input::Frame(frame) => frame,
             Input::Gap => {
                 meter = mic::Meter::default();
-                let active = if push_to_talk {
-                    talking
-                } else {
-                    gate.remaining > 0
-                };
                 // Idle gaps only cost onset history; a spoiled utterance is marked.
-                if active {
+                if talking.is_some() {
                     gap = true;
                 } else {
                     history.clear();
@@ -238,59 +322,78 @@ fn produce(
                 continue;
             }
             Input::Cancel => {
-                if push_to_talk && held {
+                if held {
                     held = false;
-                    if let Some(feedback) = &mut feedback {
-                        feedback(TalkFeedback::TimedOut {
+                    tell(
+                        &mut feedback,
+                        TalkFeedback::TimedOut {
                             through: Instant::now(),
-                        });
-                    }
+                        },
+                    );
                     send(Packet {
-                        speech_end,
-                        frame: [0.; FRAME_SIZE],
-                        quiet: PAUSE,
                         gap: true,
                         talk_timed_out: true,
-                        voiced: false,
+                        ..Packet::marker(Kind::End, speech_end, number)
                     })?;
-                    talking = false;
+                    talking = None;
+                    gate = Gate::open_ended();
+                    history.clear();
                 }
                 continue;
             }
+            Input::Open(on) => {
+                if on == open {
+                    continue;
+                }
+                open = on;
+                if held {
+                    continue;
+                }
+                // Turning the microphone off sends what was being said.
+                if talking.take().is_some() {
+                    tell(&mut feedback, TalkFeedback::Push(false));
+                    send(Packet {
+                        gap: std::mem::take(&mut gap),
+                        ..Packet::marker(Kind::End, due.unwrap_or_else(Instant::now), number)
+                    })?;
+                }
+                gate = Gate::open_ended();
+                meter = mic::Meter::default();
+                history.clear();
+                gap = false;
+                continue;
+            }
             Input::Key(down) => {
-                if push_to_talk && down != held {
-                    held = down;
-                    meter = mic::Meter::default();
-                    if (down || !discard_hold)
-                        && let Some(feedback) = &mut feedback
-                    {
-                        feedback(TalkFeedback::Push(down));
-                    }
-                    if down {
-                        gate = Gate::default();
+                if down == held {
+                    continue;
+                }
+                held = down;
+                meter = mic::Meter::default();
+                if down || !discard_hold {
+                    tell(&mut feedback, TalkFeedback::Push(down));
+                }
+                if down {
+                    discard_hold = false;
+                    // A sentence already under way with the microphone on becomes the held one.
+                    if talking.is_none() {
+                        gate = Gate::open_ended();
                         history.clear();
                         gap = false;
-                        discard_hold = false;
+                        number += 1;
+                    }
+                    send(Packet::marker(Kind::Press, speech_end, number))?;
+                } else {
+                    if !discard_hold {
+                        talking = None;
+                        // Release ends the utterance now instead of after a pause.
                         send(Packet {
-                            speech_end,
-                            frame: [0.; FRAME_SIZE],
-                            quiet: PRESS,
-                            gap: false,
-                            talk_timed_out: false,
-                            voiced: false,
-                        })?;
-                    } else if !discard_hold {
-                        talking = false;
-                        // Release ends the utterance now instead of after the pause.
-                        send(Packet {
-                            speech_end: due.unwrap_or_else(Instant::now),
-                            frame: [0.; FRAME_SIZE],
-                            quiet: PAUSE,
                             gap: std::mem::take(&mut gap),
-                            talk_timed_out: false,
-                            voiced: false,
+                            ..Packet::marker(Kind::End, due.unwrap_or_else(Instant::now), number)
                         })?;
                     }
+                    discard_hold = false;
+                    gate = Gate::open_ended();
+                    history.clear();
                 }
                 continue;
             }
@@ -299,15 +402,11 @@ fn produce(
             *time += Duration::from_secs_f64(FRAME_SIZE as f64 / 16000.);
             thread::sleep(time.saturating_duration_since(Instant::now()));
         }
-        if !held || discard_hold {
+        let listening = if held { !discard_hold } else { open };
+        if !listening {
             continue;
         }
-        let active = if push_to_talk {
-            talking
-        } else {
-            gate.remaining > 0
-        };
-        if push_to_talk && let Some(feedback) = &mut feedback {
+        if let Some(feedback) = &mut feedback {
             let percent = meter.update(&frame);
             if last_level.elapsed().as_millis() >= 65 {
                 feedback(TalkFeedback::Level(percent));
@@ -315,73 +414,76 @@ fn produce(
             }
         }
         let event = gate.push(frame);
-        // Bind hands-free commands to the capture boundary even if decoding is backlogged.
-        if !push_to_talk
-            && let Some(hook) = &mut feedback
-            && let Some(edge) = &event
-        {
-            hook(TalkFeedback::Push(*edge == Event::Onset));
-        }
-        let voiced = gate.remaining == PAUSE;
+        let voiced = gate.remaining == gate.hang;
         if voiced {
             speech_end = due.unwrap_or_else(Instant::now);
         }
-        if active {
+        history.push_back(frame);
+        if history.len() > PRE_ROLL {
+            history.pop_front();
+        }
+        if let Some(said) = &mut talking {
+            if voiced {
+                // What the decoder thought of the words before this pause no longer holds.
+                if said.quiet > 4 {
+                    said.longest_pause = said.longest_pause.max(said.quiet);
+                    turns.hints.set(number, turn::Tail::Unknown);
+                }
+                said.quiet = 0;
+                said.voiced += 1;
+            } else {
+                said.quiet += 1;
+            }
+            said.frames += 1;
             send(Packet {
-                speech_end,
-                frame,
-                quiet: if push_to_talk {
-                    0
-                } else {
-                    PAUSE - gate.remaining
-                },
+                quiet: said.quiet,
                 gap: std::mem::take(&mut gap),
-                talk_timed_out: false,
                 voiced,
+                frame,
+                ..Packet::marker(Kind::Audio, speech_end, number)
             })?;
-            spoken += 1;
-            if spoken >= MAX_UTTERANCE_FRAMES {
-                // A timeout is not a key release. Cancel the whole hold instead of treating the
-                // prefix or its remaining speech as a command.
-                if push_to_talk && let Some(feedback) = &mut feedback {
-                    feedback(TalkFeedback::TimedOut {
-                        through: due.unwrap_or_else(Instant::now),
-                    });
+            let capped = said.frames >= MAX_UTTERANCE_FRAMES;
+            let paused = !held && {
+                let tail = turns.hints.get(number);
+                if turns.engine_ends {
+                    tail == turn::Tail::Ended || said.quiet >= turn::ENGINE_SILENT
+                } else {
+                    said.quiet >= turn::pause_frames(said.voiced, said.longest_pause, tail)
                 }
+            };
+            if capped || paused {
+                tell(&mut feedback, TalkFeedback::Push(false));
                 send(Packet {
-                    speech_end,
-                    frame: [0.; FRAME_SIZE],
-                    quiet: PAUSE,
-                    gap: std::mem::take(&mut gap) || push_to_talk,
-                    talk_timed_out: push_to_talk,
-                    voiced: false,
+                    gap: std::mem::take(&mut gap),
+                    ..Packet::marker(Kind::End, speech_end, number)
                 })?;
-                discard_hold = push_to_talk;
-                gate = Gate::default();
-                history.clear();
-                spoken = 0;
-                talking = false;
-            }
-        } else {
-            // Retain the consonants preceding a confident onset.
-            history.push_back(frame);
-            if history.len() > 16 {
-                history.pop_front();
-            }
-            if event == Some(Event::Onset) {
-                talking = true;
-                spoken = 0;
-                let onset = history.len() - 1;
-                for (index, frame) in history.drain(..).enumerate() {
-                    send(Packet {
-                        speech_end,
-                        frame,
-                        quiet: 0,
-                        gap: false,
-                        talk_timed_out: false,
-                        voiced: index == onset,
-                    })?;
+                talking = None;
+                gate = Gate::open_ended();
+                // The rest of an overlong hold is not a new command.
+                discard_hold = capped && held;
+                if capped {
+                    history.clear();
                 }
+            }
+        } else if event == Some(Event::Onset) {
+            if !held {
+                number += 1;
+                // Bind commands to the capture boundary even if decoding is backlogged.
+                tell(&mut feedback, TalkFeedback::Push(true));
+            }
+            let onset = history.len() - 1;
+            talking = Some(Turn {
+                frames: history.len(),
+                voiced: ATTACK_FRAMES,
+                ..Turn::default()
+            });
+            for (index, frame) in history.drain(..).enumerate() {
+                send(Packet {
+                    gap: std::mem::take(&mut gap),
+                    voiced: index == onset,
+                    frame,
+                    ..Packet::marker(Kind::Audio, speech_end, number)
+                })?;
             }
         }
     }
@@ -391,17 +493,12 @@ fn produce(
 fn pipeline(
     inputs: impl Iterator<Item = Result<Input>>,
     mode: Mode<'_>,
-    push_to_talk: bool,
+    turns: Turns,
     decode: impl FnOnce(mpsc::Receiver<Option<Packet>>) -> Result<()> + Send,
 ) -> Result<()> {
     // None flushes EOF. Disconnect alone must never publish a truncated command.
-    // Allow one full hold plus onset history while the keyring and connection are pending.
-    let capacity = if push_to_talk {
-        MAX_UTTERANCE_FRAMES + 17
-    } else {
-        128
-    };
-    let (tx, rx) = mpsc::sync_channel(capacity);
+    // Speech goes on while the keyring, the connection or the previous final is pending.
+    let (tx, rx) = mpsc::sync_channel(BACKLOG);
     thread::scope(|scope| {
         let worker = scope.spawn(move || decode(rx).map_err(|e| e.to_string()));
         let overflowed = std::cell::Cell::new(false);
@@ -416,10 +513,8 @@ fn pipeline(
             Mode::Microphone(feedback) => Some(feedback),
             _ => None,
         };
-        let input = produce(inputs, due, push_to_talk, feedback, |packet| {
-            send(Some(packet))
-        })
-        .and_then(|_| send(None));
+        let input = produce(inputs, due, turns, feedback, |packet| send(Some(packet)))
+            .and_then(|_| send(None));
         drop(tx);
         worker.join().map_err(|_| "voice decoder panicked")??;
         input
@@ -434,7 +529,7 @@ fn deliver(
     overflowed: &std::cell::Cell<bool>,
     mut item: Option<Packet>,
 ) -> Result<()> {
-    let marker = item.as_ref().is_none_or(|p| p.quiet >= PAUSE);
+    let marker = item.as_ref().is_none_or(|p| p.kind != Kind::Audio);
     if let Some(packet) = &mut item {
         packet.gap |= overflowed.replace(false);
     }
@@ -452,9 +547,16 @@ fn deliver(
 }
 
 trait Engine: Send {
-    fn requires_hold(&self) -> bool {
+    /// Sends audio off this computer, so only a live microphone may feed it.
+    fn cloud(&self) -> bool {
         false
     }
+    /// Says itself when an open-microphone turn is over (`Utterance::ended`).
+    fn ends_turns(&self) -> bool {
+        false
+    }
+    /// Whether the utterances that begin from now are held on the talk key.
+    fn hold(&mut self, _held: bool) {}
     fn begin(&mut self) -> Result<Box<dyn Utterance + '_>>;
 }
 
@@ -463,6 +565,20 @@ trait Utterance {
     /// What the decoder has so far: only lines it has already closed, often nothing.
     fn update(&mut self) -> Result<String>;
     fn finish(self: Box<Self>) -> Result<String>;
+    /// The talk key went down during this utterance.
+    fn hold(&mut self) {}
+    /// The engine heard the turn end (`Engine::ends_turns`).
+    fn ended(&self) -> bool {
+        false
+    }
+}
+
+fn join(mut text: String, more: &str) -> String {
+    if !text.is_empty() && !more.is_empty() {
+        text.push(' ');
+    }
+    text.push_str(more);
+    text
 }
 
 /// Keep what an engine returned; a failure is said once and marks the utterance lost.
@@ -517,6 +633,7 @@ pub struct Recognizer {
     engine: Box<dyn Engine>,
     decode_cost: Option<Duration>,
     partial: Option<Partial>,
+    hints: turn::Hints,
 }
 
 impl Recognizer {
@@ -557,6 +674,7 @@ impl Recognizer {
             engine,
             decode_cost: None,
             partial: None,
+            hints: Default::default(),
         }
     }
 
@@ -572,20 +690,24 @@ impl Recognizer {
         self.partial = Some(Box::new(f));
     }
 
+    /// `open`: the microphone starts on. A live session starts off and follows its controls.
     fn run(
         &mut self,
         inputs: impl Iterator<Item = Result<Input>>,
         mode: Mode<'_>,
-        push_to_talk: bool,
+        open: bool,
         emit: impl FnMut(Final) -> Result<()> + Send,
     ) -> Result<()> {
-        if self.engine.requires_hold() && !(push_to_talk && matches!(mode, Mode::Microphone(_))) {
-            return Err("cloud speech requires a live push-to-talk microphone".into());
+        if self.engine.cloud() && !matches!(mode, Mode::Microphone(_)) {
+            return Err("cloud speech requires a live microphone".into());
         }
         let paced = !matches!(mode, Mode::Offline);
-        pipeline(inputs, mode, push_to_talk, |rx| {
-            self.decode(rx, paced, emit)
-        })
+        let turns = Turns {
+            open,
+            engine_ends: self.engine.ends_turns(),
+            hints: self.hints.clone(),
+        };
+        pipeline(inputs, mode, turns, |rx| self.decode(rx, paced, emit))
     }
 
     fn decode(
@@ -594,23 +716,25 @@ impl Recognizer {
         paced: bool,
         mut emit: impl FnMut(Final) -> Result<()>,
     ) -> Result<()> {
-        let requires_hold = self.engine.requires_hold();
+        let (cloud, ends_turns) = (self.engine.cloud(), self.engine.ends_turns());
         let mut packets = rx.into_iter();
 
         while let Some(Some(mut first)) = packets.next() {
             // Local engines have nothing to open early, and a hold without speech has no text.
-            if first.quiet == PAUSE || (first.quiet == PRESS && !requires_hold) {
+            if first.kind == Kind::End || (first.kind == Kind::Press && !cloud) {
                 continue;
             }
+            let mut held = first.kind == Kind::Press;
+            self.engine.hold(held);
             let mut error = None;
             // An engine that fails spoils this utterance only: it ends as lost audio and listening goes on.
             let mut stream = lost(self.engine.begin(), &mut error);
-            if first.quiet == PRESS {
+            if held {
                 // Connected while the user draws breath; no audio leaves before local speech detection.
                 let opened = Instant::now();
                 first = match packets.next() {
-                    Some(Some(p)) if p.quiet == PAUSE => continue,
-                    Some(Some(p)) => p,
+                    Some(Some(p)) if p.kind == Kind::Audio => p,
+                    Some(Some(_)) => continue,
                     _ => return Ok(()),
                 };
                 // The server may hang up on a silent connection.
@@ -621,7 +745,7 @@ impl Recognizer {
                 }
             }
             // A cold model has no safe estimate for a non-interruptible partial.
-            let mut cost = if paced && !requires_hold {
+            let mut cost = if paced && !cloud {
                 self.decode_cost.unwrap_or(FRAME_TIME * PAUSE as u32)
             } else {
                 Duration::ZERO
@@ -633,69 +757,91 @@ impl Recognizer {
             let mut voiced = FRAME_TIME * u32::from(first.voiced);
             feed(&mut stream, &first.frame, &mut error);
             let mut count = 1usize;
+            // The text of the parts of a long utterance already decoded.
+            let mut earlier = String::new();
             loop {
-                match packets.next() {
+                let packet = match packets.next() {
                     None => return Ok(()),
-                    Some(None) if requires_hold => return Ok(()),
+                    Some(None) if cloud => return Ok(()),
                     Some(None) => break,
-                    Some(Some(Packet {
-                        frame,
-                        quiet,
-                        speech_end: end,
-                        gap,
-                        talk_timed_out,
-                        voiced: heard,
-                    })) => {
-                        speech_end = end;
-                        voiced += FRAME_TIME * u32::from(heard);
-                        incomplete |= gap;
-                        if quiet == PAUSE {
-                            timed_out = talk_timed_out;
-                            if !incomplete {
-                                feed(&mut stream, &frame, &mut error);
-                            }
-                            break;
+                    Some(Some(packet)) => packet,
+                };
+                speech_end = packet.speech_end;
+                voiced += FRAME_TIME * u32::from(packet.voiced);
+                incomplete |= packet.gap;
+                let quiet = packet.quiet;
+                match packet.kind {
+                    Kind::End => {
+                        timed_out = packet.talk_timed_out;
+                        break;
+                    }
+                    Kind::Press => {
+                        held = true;
+                        if let Some(stream) = &mut stream {
+                            stream.hold();
                         }
-                        if incomplete || error.is_some() {
-                            continue;
+                        continue;
+                    }
+                    Kind::Audio if incomplete || error.is_some() => continue,
+                    Kind::Audio => {}
+                }
+                if !cloud && (count >= SEGMENT_MAX || (count >= SEGMENT && quiet >= 12)) {
+                    if let Some(text) = stream.and_then(|s| lost(s.finish(), &mut error)) {
+                        earlier = join(earlier, &text);
+                    }
+                    stream = lost(self.engine.begin(), &mut error);
+                    count = 0;
+                }
+                feed(&mut stream, &packet.frame, &mut error);
+                count += 1;
+                if stream.as_ref().is_some_and(|s| s.ended()) {
+                    self.hints.set(packet.turn, turn::Tail::Ended);
+                }
+                // Compare against this frame's deadline, not the last voiced frame.
+                let lag = if paced {
+                    (speech_end + FRAME_TIME * quiet as u32).elapsed()
+                } else {
+                    Duration::ZERO
+                };
+                // Flux updates only drain already-received text. Connection and
+                // finalization latency are unrelated to the cost of a partial.
+                let due = if cloud {
+                    count.is_multiple_of(16)
+                } else {
+                    update_due(count, quiet, lag, cost)
+                };
+                if error.is_none() && due {
+                    let started = Instant::now();
+                    let heard = stream.as_mut().and_then(|s| lost(s.update(), &mut error));
+                    if let Some(heard) = heard.filter(|t| !t.is_empty()) {
+                        let text = join(earlier.clone(), &heard);
+                        if !ends_turns {
+                            self.hints.set(packet.turn, turn::tail(&text));
                         }
-                        feed(&mut stream, &frame, &mut error);
-                        count += 1;
-                        // Compare against this frame's deadline, not the last voiced frame.
-                        let lag = if paced {
-                            (end + FRAME_TIME * quiet as u32).elapsed()
-                        } else {
-                            Duration::ZERO
-                        };
-                        // Flux updates only drain already-received text. Connection and
-                        // finalization latency are unrelated to the cost of a partial.
-                        let due = if requires_hold {
-                            count.is_multiple_of(16)
-                        } else {
-                            update_due(count, quiet, lag, cost)
-                        };
-                        if error.is_none() && due {
-                            let started = Instant::now();
-                            let heard = stream.as_mut().and_then(|s| lost(s.update(), &mut error));
-                            if let (Some(partial), Some(text)) =
-                                (&mut self.partial, heard.filter(|t| !t.is_empty()))
-                            {
-                                partial(&text, speech_end);
-                            }
-                            if paced {
-                                peak = peak.max(started.elapsed());
-                                cost = cost.max(peak);
-                            }
+                        if let Some(partial) = &mut self.partial {
+                            partial(&text, speech_end);
                         }
+                    }
+                    if paced {
+                        peak = peak.max(started.elapsed());
+                        cost = cost.max(peak);
                     }
                 }
             }
             let start = Instant::now();
-            let text = if incomplete || error.is_some() {
+            let mut text = if incomplete || error.is_some() {
                 None
             } else {
                 stream.and_then(|s| lost(s.finish(), &mut error))
             };
+            // Noise on an open microphone is nothing to report.
+            if !held && error == Some(SpeechError::NoWords) {
+                if earlier.is_empty() {
+                    continue;
+                }
+                error = None;
+                text = Some(String::new());
+            }
             if incomplete || error.is_some() {
                 // Nothing transcribed from a damaged utterance may leave this thread.
                 emit(Final {
@@ -709,10 +855,10 @@ impl Recognizer {
                 })?;
                 continue;
             }
-            if paced && !requires_hold {
+            if paced && !cloud {
                 self.decode_cost = Some(peak.max(start.elapsed()));
             }
-            if let Some(text) = text.filter(|t| !t.is_empty()) {
+            if let Some(text) = text.map(|t| join(earlier, &t)).filter(|t| !t.is_empty()) {
                 emit(Final {
                     error: None,
                     speech_end,
@@ -733,7 +879,7 @@ impl Recognizer {
         self.run(
             wav_frames(std::io::BufReader::new(std::fs::File::open(path)?))?,
             Mode::Offline,
-            false,
+            true,
             |result| {
                 results.push(result);
                 Ok(())
@@ -758,10 +904,11 @@ impl Recognizer {
         emit: impl FnMut(Final) -> Result<()> + Send,
     ) -> Result<()> {
         let frames = wav_frames(wav)?;
+        // Enough silence for the longest pause a turn waits out.
         self.run(
-            frames.chain((0..PAUSE).map(|_| Ok(Input::Frame([0.; FRAME_SIZE])))),
+            frames.chain((0..=turn::UNFINISHED).map(|_| Ok(Input::Frame([0.; FRAME_SIZE])))),
             Mode::Paced(Instant::now()),
-            false,
+            true,
             emit,
         )
     }
@@ -807,7 +954,7 @@ pub fn replay_wav(
 ) -> Result<()> {
     let frames = wav_frames(wav)?;
     if let Some(engine) = engine {
-        return engine.run(frames, Mode::Offline, false, |result| {
+        return engine.run(frames, Mode::Offline, true, |result| {
             emit(result);
             Ok(())
         });
@@ -824,9 +971,13 @@ pub fn replay_wav(
             latency: Duration::ZERO,
         })
     };
-    produce(frames, None, false, None, |packet| {
+    let turns = Turns {
+        open: true,
+        ..Turns::default()
+    };
+    produce(frames, None, turns, None, |packet| {
         pending = Some(packet.speech_end);
-        if packet.quiet == PAUSE {
+        if packet.kind == Kind::End {
             finish(packet.speech_end);
             pending = None;
         }
@@ -905,15 +1056,16 @@ mod tests {
                 engine: Box::new(Flaky { stage, began: 0 }),
                 decode_cost: None,
                 partial: None,
+                hints: Default::default(),
             };
-            let silence = (0..40).map(|_| Ok(Input::Frame([0.; FRAME_SIZE])));
+            let silence = (0..200).map(|_| Ok(Input::Frame([0.; FRAME_SIZE])));
             let frames = wav_frames(clip)
                 .unwrap()
                 .chain(silence)
                 .chain(wav_frames(clip).unwrap());
             let mut heard = Vec::new();
             engine
-                .run(frames, Mode::Offline, false, |result| {
+                .run(frames, Mode::Offline, true, |result| {
                     heard.push((result.incomplete, result.text));
                     Ok(())
                 })
@@ -928,28 +1080,26 @@ mod tests {
 
     #[test]
     fn the_end_of_an_utterance_and_eof_survive_a_full_queue_but_frames_do_not() {
-        let packet = |quiet| Packet {
-            speech_end: Instant::now(),
-            frame: [0.; FRAME_SIZE],
-            quiet,
-            gap: false,
-            talk_timed_out: false,
-            voiced: true,
-        };
+        let packet = |kind| Packet::marker(kind, Instant::now(), 1);
         let (tx, rx) = mpsc::sync_channel(1);
         let reader = thread::spawn(move || {
             thread::sleep(Duration::from_millis(200));
             rx.into_iter().collect::<Vec<_>>()
         });
         let overflowed = std::cell::Cell::new(false);
-        for item in [Some(packet(0)), Some(packet(1)), Some(packet(PAUSE)), None] {
+        let items = [Kind::Audio, Kind::Audio, Kind::End].map(|k| Some(packet(k)));
+        for item in items.into_iter().chain([None]) {
             deliver(&tx, true, &overflowed, item).unwrap();
         }
         drop(tx);
         let got = reader.join().unwrap();
         // The second frame found the queue full and was lost; the marker that follows says so.
         assert_eq!(got.len(), 3);
-        assert!(got[1].as_ref().is_some_and(|p| p.quiet == PAUSE && p.gap));
+        assert!(
+            got[1]
+                .as_ref()
+                .is_some_and(|p| p.kind == Kind::End && p.gap)
+        );
         assert!(got[2].is_none());
     }
 
