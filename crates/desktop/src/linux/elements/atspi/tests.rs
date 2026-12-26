@@ -4,6 +4,7 @@ use std::os::unix::net::UnixStream;
 use zbus::{connection::Builder, interface};
 
 const APP: &str = ":1.7";
+const SELECTED: usize = crate::elements::SELECTED_CHARS;
 const SHOWN: u32 = SHOWING_AND_VISIBLE;
 
 #[derive(Clone)]
@@ -450,6 +451,105 @@ async fn the_focused_editable_field_is_read_and_a_password_field_never_is() {
     assert_eq!(value::public_bounds(&bus, APP, "/pw").await.unwrap(), None);
     let empty = self::bus(&[window(&[])], None).await;
     assert_eq!(value::focused_in(&empty, APP, "/win").await.unwrap(), None);
+}
+
+#[tokio::test]
+async fn the_control_with_the_keyboard_is_named_and_a_password_field_gives_nothing() {
+    let named = async |nodes: &[(&'static str, Node)], collection| {
+        let bus = bus(nodes, collection).await;
+        let control = user::control(&bus, APP, "/win").await.unwrap();
+        control.map(|c| format!("{} {}", c.role, c.name))
+    };
+    // A focused panel around the focused field: the innermost control wins.
+    let mut panel = node(39, "Panel", (0, 0, 400, 300));
+    panel.states |= value::FOCUSED;
+    panel.children = &["/to"];
+    let mut to = field("", (0, 0, 50, 20), value::FOCUSED);
+    to.name = "To\n";
+    let nodes = [window(&["/panel"]), ("/panel", panel), ("/to", to)];
+    assert_eq!(named(&nodes, None).await.as_deref(), Some("textbox To"));
+    // Collection answers for a page too big to walk: nothing is walked then.
+    let found = Some(vec![(APP, "/to")]);
+    assert_eq!(named(&nodes, found).await.as_deref(), Some("textbox To"));
+
+    let mut secret = field("hunter2", (0, 30, 50, 20), FOCUSED_EDITABLE);
+    (secret.role, secret.name) = (40, "Vault key");
+    let nodes = [window(&["/pw"]), ("/pw", secret)];
+    assert_eq!(named(&nodes, None).await, None);
+    let nodes = [window(&["/label"]), ("/label", node(29, "x", (0, 0, 9, 9)))];
+    assert_eq!(named(&nodes, None).await, None, "nothing has the keyboard");
+}
+
+#[tokio::test]
+async fn the_selection_is_read_where_the_keyboard_is_and_never_from_a_field_of_the_users() {
+    let read = async |nodes: &[(&'static str, Node)]| {
+        let bus = bus(nodes, None).await;
+        user::selected_in(&bus, APP, "/win").await
+    };
+    let selected = |mut node: Node, range| {
+        node.selection = Some(range);
+        node
+    };
+    let typed = selected(field("déjà 🦊 vu", (0, 0, 50, 20), value::FOCUSED), (5, 9));
+    let nodes = [window(&["/to"]), ("/to", typed.clone())];
+    assert_eq!(read(&nodes).await, Some(("🦊 vu".to_owned(), false)));
+
+    let mut password = typed.clone();
+    password.role = 40;
+    assert_eq!(read(&[window(&["/pw"]), ("/pw", password)]).await, None);
+    let mut card = typed.clone();
+    card.name = "Card number";
+    assert_eq!(read(&[window(&["/card"]), ("/card", card)]).await, None);
+    let mut unfocused = typed.clone();
+    unfocused.states = SHOWN;
+    assert_eq!(read(&[window(&["/to"]), ("/to", unfocused)]).await, None);
+
+    // A web page as Chrome exposes it: the page and a paragraph hold a mark for each child, and
+    // the text around a link is there twice.
+    let page = |states, range| {
+        let mut page = field("\u{fffc}\u{fffc}\u{fffc}", (0, 0, 400, 300), states);
+        (page.role, page.children, page.selection) = (95, &["/p", "/q", "/pw"], range);
+        page
+    };
+    let part = |role, text, range| {
+        let mut part = selected(field(text, (0, 0, 9, 9), 0), range);
+        part.role = role;
+        part
+    };
+    let mut p = part(73, "see \u{fffc} now", (0, 9));
+    p.children = &["/see", "/link", "/now"];
+    let nodes = [
+        window(&["/page"]),
+        ("/page", page(value::FOCUSED, Some((0, 3)))),
+        ("/p", p),
+        ("/see", part(116, "see ", (0, 4))),
+        ("/link", part(88, "the docs", (0, 8))),
+        ("/now", part(116, " now", (0, 4))),
+        ("/q", part(73, "then stop", (0, 4))),
+        ("/pw", part(40, "hunter2", (0, 7))),
+    ];
+    let found = read(&nodes).await.unwrap().0;
+    assert_eq!(found, "see the docs now\nthen");
+    // Nothing selected in the page: it is not walked.
+    let mut quiet = nodes.clone();
+    quiet[1].1 = page(value::FOCUSED, None);
+    assert_eq!(read(&quiet).await, None);
+
+    // A view that holds no text of its own, as a document viewer's.
+    let mut view = node(95, "", (0, 0, 400, 300));
+    view.states |= value::FOCUSED;
+    view.children = &["/q"];
+    let nodes = [
+        window(&["/view"]),
+        ("/view", view),
+        ("/q", part(73, "then stop", (5, 9))),
+    ];
+    assert_eq!(read(&nodes).await.unwrap().0, "stop");
+
+    let long: &'static str = "x".repeat(SELECTED + 500).leak();
+    let long = selected(field(long, (0, 0, 9, 9), value::FOCUSED), (0, 1400));
+    let (text, _) = read(&[window(&["/to"]), ("/to", long)]).await.unwrap();
+    assert_eq!(text.len(), SELECTED + 1, "one more than is sent");
 }
 
 #[tokio::test]

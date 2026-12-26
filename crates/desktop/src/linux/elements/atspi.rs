@@ -88,6 +88,7 @@ macro_rules! call {
 
 mod act;
 mod heard;
+mod user;
 mod value;
 pub use value::{Coords, Values};
 

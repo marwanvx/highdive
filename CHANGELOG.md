@@ -4,6 +4,9 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 
 ## [Unreleased]
 
+- Highdive is told which field you are in when you ask, so "write it here" needs no hunting.
+- Highdive is told which text you have selected when you ask, so "translate this" or "shorten this" means the selection.
+
 ## [0.2.2] - 2026-12-26
 
 - The AI model is told your computer's date, time and UTC offset with each request, so "today" or "next Friday" mean what you mean.

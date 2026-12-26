@@ -477,6 +477,14 @@ impl Values {
             .await
     }
 
+    /// The selected text where the keyboard is in `window`, never from a password field.
+    pub async fn selected_text(&mut self, window: u64) -> Option<(String, bool)> {
+        self.run(budget::scaled(BUDGET), move |s| read::selected(s, window))
+            .await
+            .ok()
+            .flatten()
+    }
+
     /// Where the focused field of `window` is, for text recognition; none for a password field.
     pub async fn field_bounds(&mut self, window: u64) -> Option<Rect> {
         self.run(budget::scaled(BUDGET), move |s| {

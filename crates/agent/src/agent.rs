@@ -142,6 +142,7 @@ impl<E: Engine, D: Desktop> Agent<E, D> {
                     && let Input::Request(text) = &mut input
                 {
                     self.tools.name_controls(text);
+                    self.tools.name_focus(text).await;
                 }
                 self.engine
                     .set_view(view)

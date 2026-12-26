@@ -98,6 +98,8 @@ pub struct Elements {
 /// Longest element name shown to the model, and the length of one named with a view.
 pub const MAX_NAME: usize = 80;
 pub const TOLD_NAME: usize = 40;
+/// How many characters of the user's selection go with a request.
+pub const SELECTED_CHARS: usize = 1000;
 
 const TEXT: [&str; 2] = ["textbox", "combobox"];
 
