@@ -3,9 +3,14 @@ name: Packages
 # Builds and tries the downloads when packaging or the version changes. release.yml publishes what this made.
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    # Saves a build cache that every pull request can use; without it each one starts from nothing.
+    paths: [rust-toolchain.toml, Cargo.lock, "**/Cargo.toml", packaging/**/package.*]
   pull_request:
     paths:
       - packaging/**
+      - rust-toolchain.toml
       - Cargo.toml
       - Cargo.lock
       - crates/*/build.rs
@@ -19,7 +24,7 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_INCREMENTAL: 0
@@ -51,14 +56,15 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - id: cargo
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             ~/.cargo/git
             target
-          key: linux-${{ matrix.arch }}-package-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', '**/Cargo.toml') }}
+          key: linux-${{ matrix.arch }}-package-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', '**/Cargo.toml', 'packaging/linux/package.sh') }}
           restore-keys: linux-${{ matrix.arch }}-package-
 
       - run: rm -rf target/package && packaging/linux/package.sh
@@ -69,6 +75,17 @@ jobs:
           path: target/package/highdive_*
           if-no-files-found: error
           retention-days: 30
+
+      # Only main saves, as in ci.yml.
+      - if: github.ref == 'refs/heads/main' && steps.cargo.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git
+            target
+          key: ${{ steps.cargo.outputs.cache-primary-key }}
 
   try-linux:
     name: Try on Ubuntu ${{ matrix.ubuntu }}, ${{ matrix.arch }}
