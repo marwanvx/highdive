@@ -34,9 +34,10 @@ pub fn pick<'a>(
     app: Option<&str>,
     title: Option<&str>,
 ) -> Result<&'a Window, String> {
-    let has = |hay: &str, needle: Option<&str>| {
-        needle.is_none_or(|n| hay.to_lowercase().contains(&n.trim().to_lowercase()))
-    };
+    // "Text Editor" is how people write gnome-text-editor.
+    let plain = |s: &str| s.trim().to_lowercase().replace(['-', '_', '.'], " ");
+    let has =
+        |hay: &str, needle: Option<&str>| needle.is_none_or(|n| plain(hay).contains(&plain(n)));
     if app.is_none() && title.is_none() {
         return Err("give an app or a title".into());
     }
@@ -129,6 +130,8 @@ mod tests {
         assert_eq!(pick(&w, None, Some("inbox")).unwrap().id, 2);
         assert_eq!(pick(&w, Some("firefox"), Some("inbox")).unwrap().id, 2);
         assert_eq!(pick(&w, Some("nautilus"), None).unwrap().id, 3);
+        let editor = [win(4, "gnome-text-editor", "notes.txt")];
+        assert_eq!(pick(&editor, Some("Text Editor"), None).unwrap().id, 4);
     }
 
     #[test]

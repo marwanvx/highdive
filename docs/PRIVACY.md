@@ -1,22 +1,28 @@
 # Who receives what
 
-Highdive has no sharing switch. **Choosing a provider is the consent** to send it your requests. Choosing Deepgram Flux and saving a key is the consent to send it speech. Choosing under Voice that your AI model hears you directly is the consent to send your provider what you say. A new install has none of these, so nothing is sent to anyone.
+**Choosing a provider is the consent** to send it your requests. Choosing Deepgram Flux and saving a key is the consent to send Deepgram your speech. Choosing under Voice that your AI model hears you directly is the consent to send your provider what you say. A new install has none of these, so no request, screenshot or speech is sent.
 
-Otherwise speech recognition (Moonshine or Whisper), reading text on screen and the spoken controls (stop, cancel, pause, yes and no) run on your computer. Speech recognition is off on a new install.
+Speech recognition with Moonshine or Whisper, reading text on screen and matching the spoken controls (stop, cancel, pause, yes and no) happen on your computer. Speech recognition is off on a new install.
 
 ## Your provider
 
 Choose it in **Settings → AI**. Codex goes through the signed-in Codex program on your computer; the others go to the chosen provider's API or your own server. A saved key goes only to the provider or server it was [saved for](CONFIGURATION.md#providers), and redirects are not followed. A request can contain:
 
 - what you typed or said, as text, and the conversation so far;
+- your computer's local date, time and UTC offset;
+- the name and version of your operating system and the name of your desktop (no computer name, user name or hardware);
+- with more than one screen, their number and sizes and which one holds the pictured window;
+- where your Documents and Downloads folders are, with your home folder written as `~` (a folder whose path holds your account name elsewhere is left out);
 - images of the focused window, control labels and text read from the screen;
+- the kind and name of the field you are in when you ask, never for a password or payment field;
+- the text you have selected there when you ask, at most 1,000 characters, never from a password or payment field;
 - tool results, and the model's notes of facts it found;
 - the names of installed and running apps (not the titles of other windows);
 - clipboard text, if a read is allowed;
 - your custom instructions, and the saved memories while memory is on;
 - whatever a [script](SAFETY.md) prints, which can include file names and file contents.
 
-The screen-sharing session can stay open between tasks, so your desktop's sharing indicator is not a record of when images are sent. The provider receives **no microphone audio**, unless you choose [to speak to it directly](#speaking-to-the-ai-model-directly). Listing models also contacts it, and, with an API-key provider, so does opening the bar's text box or pressing the talk key after a first request, which opens a connection by sending a request with no key and no content.
+The screen-sharing session can stay open between tasks, so your desktop's sharing indicator is not a record of when images are sent. The provider receives **no microphone audio**, unless you choose [to speak to it directly](#speaking-to-the-ai-model-directly). Listing models also contacts it. With an API-key provider, so does opening the bar's text box or pressing the talk key after a first request: this opens a connection with a request that has no key and no content.
 
 ## Speaking to the AI model directly
 
@@ -36,6 +42,8 @@ A frame shows the focused window, with the menus and drop-downs its app opened. 
 - On native X11 **password fields are not masked**.
 - On Windows, password fields that the app reports are masked, and no picture is taken if the search for them does not end within 5 s. A field in an app that does not report it is not masked, nor one on a very long web page that has only just opened, until the browser reports it. Windows of other programs that cover the focused one are blacked out, but what a click-through overlay draws is in the picture, and notifications have not been checked.
 - Private text in ordinary fields and documents is visible.
+
+The setting **See buttons and text in apps** makes more apps share the names of their controls and their text, and report their password fields. It turns on your desktop's accessibility support, which other programs of your account can use too. A new install on Linux turns it on; the switch in Settings turns it off.
 
 Use a disposable window for your first task.
 

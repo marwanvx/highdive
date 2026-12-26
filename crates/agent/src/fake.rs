@@ -1,6 +1,6 @@
 //! A scripted desktop shared by the tool and stream tests.
 use crate::{
-    desktop::{Desktop, View},
+    desktop::{Desktop, Screens, View},
     image::Image,
     run::Tools,
 };
@@ -29,6 +29,8 @@ pub const UNSUPPORTED: &str = "unsupported";
 
 #[derive(Clone, Default)]
 pub(crate) struct Shared {
+    /// What the desktop says about the next input.
+    pub heard: Arc<Mutex<Option<String>>>,
     pub focus_after_key: Arc<Mutex<Option<u64>>>,
     pub clipboard: Arc<Mutex<String>>,
     pub ocr_calls: Arc<Mutex<Vec<crate::ocr::Area>>>,
@@ -87,6 +89,12 @@ pub(crate) struct Shared {
     /// The accessibility text under any point, and the last point asked about.
     pub under: Arc<Mutex<Option<String>>>,
     pub asked: Arc<Mutex<Option<(f64, f64)>>>,
+    /// The control with the keyboard, the selected text, how long the app takes to say which control,
+    /// and where focus goes meanwhile.
+    pub in_focus: Arc<Mutex<Option<highdive_core::action::Element>>>,
+    pub selected: Arc<Mutex<Option<(String, bool)>>>,
+    pub focus_read_delays: Arc<Mutex<VecDeque<Duration>>>,
+    pub focus_moves_during_read: Arc<Mutex<Option<u64>>>,
     /// The drawing on the overlay now, and its lifetime in seconds.
     pub drawn: Arc<Mutex<Option<Drawing>>>,
     /// The subtitle style kept in place of the user's config.toml, and how many times it was written.
@@ -105,6 +113,8 @@ pub(crate) struct Shared {
     /// The user moves their own mouse during the next input of this kind (false: pointer events).
     pub owner_moves_during: Arc<Mutex<Option<bool>>>,
     pub supervisor: Arc<Mutex<Option<highdive_core::supervisor::Supervisor>>>,
+    /// The monitors and the shown window's place among them.
+    pub screens: Arc<Mutex<Option<Screens>>>,
     /// An accessibility action the element refuses (it changed since the map, or [`UNSUPPORTED`]).
     pub operate_error: Arc<Mutex<Option<String>>>,
 }
@@ -185,6 +195,10 @@ impl Desktop for Fake {
         self.shown = None;
     }
 
+    fn screens(&mut self) -> Option<Screens> {
+        self.shared.screens.lock().unwrap().clone()
+    }
+
     fn show_frame(&mut self, _: Self::FrameTarget) {
         let mut layout = self.shared.layout.lock().unwrap();
         layout.replace(vec![window(100.)]);
@@ -233,6 +247,18 @@ impl Desktop for Fake {
             })
             .clone();
         Ok(image)
+    }
+
+    async fn focused_control(&mut self, _: u64) -> Option<highdive_core::action::Element> {
+        wait_for_sample(&self.shared.focus_read_delays).await;
+        if let Some(id) = self.shared.focus_moves_during_read.lock().unwrap().take() {
+            *self.shared.context.lock().unwrap() = highdive_core::action::Context::focused(id);
+        }
+        self.shared.in_focus.lock().unwrap().clone()
+    }
+
+    async fn selected_text(&mut self, _: u64) -> Option<(String, bool)> {
+        self.shared.selected.lock().unwrap().clone()
     }
 
     async fn field_text(&mut self, query: FieldQuery<'_>) -> io::Result<Option<FieldSample>> {
@@ -293,6 +319,10 @@ impl Desktop for Fake {
     async fn elements(&mut self) -> io::Result<Vec<Element>> {
         (self.shared.elements.lock().unwrap().clone())
             .ok_or_else(|| io::Error::other("no accessibility bus"))
+    }
+
+    async fn heard(&mut self, _typing: bool) -> Option<String> {
+        self.shared.heard.lock().unwrap().take()
     }
 
     async fn windows(&mut self) -> io::Result<Vec<Window>> {

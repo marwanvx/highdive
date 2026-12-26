@@ -7,7 +7,7 @@ use crate::{
         keyed::{self, Key, Keyed, Models},
     },
     host::{Host, ask, instructions, tool_specs_offering},
-    run::{Tools, memory::Remembering},
+    run::{Tools, facts, memory::Remembering},
     serve::{Link, Session, Sharing, worker_with_startup_sharing},
     spend::Spend,
 };
@@ -56,7 +56,10 @@ impl About {
         } else {
             None
         };
-        Ok(Self::new(settings.custom_instructions, memory))
+        let mut about = Self::new(settings.custom_instructions, memory);
+        about.instructions.push_str(&facts::system());
+        about.instructions.push_str(&facts::save_folders());
+        Ok(about)
     }
 
     fn new(custom: String, memory: Option<Remembering>) -> Self {
@@ -678,6 +681,38 @@ mod tests {
         },
         time::Duration,
     };
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_conversation_is_told_the_system_and_where_saved_files_go() {
+        const TEST: &str =
+            "live::tests::a_conversation_is_told_the_system_and_where_saved_files_go";
+        // Folders are the user's, so this gets a process with a home of its own.
+        if std::env::var_os("HIGHDIVE_TEST_FOLDERS").is_some() {
+            let told = About::read().unwrap().instructions;
+            let (_, facts) = told.rsplit_once("\n\n").unwrap();
+            let (system, folders) = facts.split_once('\n').unwrap();
+            assert_eq!(folders, "Save folders: Documents ~/Dokumente");
+            assert!(system.starts_with("System: "), "{system}");
+            assert!(system.ends_with(", GNOME"), "{system}");
+            return;
+        }
+        let home = tempfile::tempdir().unwrap();
+        let dirs = "XDG_DOCUMENTS_DIR=\"$HOME/Dokumente\"\n";
+        std::fs::write(home.path().join("user-dirs.dirs"), dirs).unwrap();
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", TEST])
+            .env("HIGHDIVE_TEST_FOLDERS", "1")
+            .env("XDG_CURRENT_DESKTOP", "GNOME")
+            .envs(
+                ["HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"]
+                    .map(|var| (var, home.path())),
+            )
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert!(String::from_utf8_lossy(&out.stdout).contains("1 passed"));
+    }
 
     struct Script {
         calls: VecDeque<Vec<RawCall>>,

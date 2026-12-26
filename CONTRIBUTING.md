@@ -10,7 +10,8 @@ Report security problems privately instead: see [SECURITY.md](SECURITY.md).
 
 ## Change something
 
-1. For a new feature or a large change, open an issue first, so that the direction is agreed before you write code.2. Fork the repository and create a branch.
+1. For a new feature or a large change, open an issue first, so that the direction is agreed before you write code.
+2. Fork the repository and create a branch.
 3. Build and test as [DEVELOPMENT.md](docs/DEVELOPMENT.md) describes.
 4. Follow the [contributor guidelines](AGENTS.md). They apply to people and coding agents alike.
 5. Open a pull request.

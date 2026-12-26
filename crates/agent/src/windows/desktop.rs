@@ -1,7 +1,9 @@
 //! The Windows desktop: pictures of the focused window on a thread of their own, controls through UI
 //! Automation, and input that goes only where the model saw it going.
 use crate::{
-    desktop::{Desktop, FrameTarget, Shown, View, covered, drawing, focus_id, window},
+    desktop::{
+        Desktop, FrameTarget, Screens, Shown, View, drawing, focus_id, pixels, uncovered, window,
+    },
     image::Image,
     serve::Link,
 };
@@ -327,6 +329,14 @@ impl Desktop for WindowsDesktop {
         self.win32.focused()
     }
 
+    fn screens(&mut self) -> Option<Screens> {
+        self.shown.as_ref()?;
+        // The frame's stream is the part of the window on its monitor.
+        let window = pixels(self.layout.streams().first()?.logical);
+        let monitors = self.win32.monitors().ok()?;
+        Some((monitors.into_iter().map(|m| m.rect).collect(), window))
+    }
+
     fn show_frame(&mut self, target: FrameTarget) {
         self.layout.replace(vec![target.stream]);
         self.injector.saw(target.window);
@@ -337,6 +347,29 @@ impl Desktop for WindowsDesktop {
             extent: target.extent,
             overlays: target.overlays,
         });
+    }
+
+    async fn focused_control(&mut self, window: u64) -> Option<highdive_core::action::Element> {
+        // Never our own text box, nor a window whose process cannot be told.
+        if self
+            .win32
+            .owner(window)
+            .is_none_or(highdive_core::is_client)
+        {
+            return None;
+        }
+        self.values.target(window, None).await
+    }
+
+    async fn selected_text(&mut self, window: u64) -> Option<(String, bool)> {
+        if self
+            .win32
+            .owner(window)
+            .is_none_or(highdive_core::is_client)
+        {
+            return None;
+        }
+        self.values.selected_text(window).await
     }
 
     async fn field_text(&mut self, query: FieldQuery<'_>) -> io::Result<Option<FieldSample>> {
@@ -390,11 +423,7 @@ impl Desktop for WindowsDesktop {
         let (x, y) = self
             .layout
             .to_logical(&ModelPoint::new(shown.generation, 0, x, y))?;
-        if covered(&scene, &shown.overlays, x, y) {
-            return Err(io::Error::other(
-                "another window or a notification is over that point: take a new screenshot",
-            ));
-        }
+        uncovered(&scene, &shown.overlays, x, y)?;
         Ok((x, y))
     }
 

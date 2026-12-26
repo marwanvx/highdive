@@ -51,14 +51,9 @@ Download the `.deb` (`amd64` for Intel and AMD processors, `arm64` for ARM) from
 sudo apt install ./highdive_*.deb
 ```
 
-On **GNOME Wayland**, log out and back in, then turn on the extension and allow screen access once:
+Then start **Highdive** from your apps. A short guide has a button for each step.
 
-```sh
-gnome-extensions enable highdive@marwanvx.github.io
-highdive setup screen
-```
-
-In the system dialog, allow the screen, pointer and keyboard, and let it be remembered. Check everything with `highdive doctor`, then start **Highdive** from your apps.
+On **GNOME Wayland**, that includes logging out and back in once, so that GNOME loads Highdive's extension: press **Log out…** in the guide, log in and start Highdive again. Then press **Allow…**, allow the screen, pointer and keyboard in the system dialog, and let it be remembered.
 
 ### Windows (untested preview)
 
@@ -110,9 +105,9 @@ For another Ubuntu version or distribution.
 1. The first start opens a short setup guide. Choose who answers: your ChatGPT plan (install [Codex](https://github.com/openai/codex) and sign in), an API key, or your own server with a model that accepts images and tools.
 2. Open an empty document in a text editor and keep it focused.
 3. Click the keyboard button on the bar, type `Type hello in this empty document and check the text. Leave it unsaved.` and press Enter.
-4. When the bar asks **Allow this?**, check what it names before you click **Allow**.
+4. Before a risky action the bar asks **Allow this?** Check what it names before you click **Allow**.
 
-API use is capped at $5 a day by default. Read [what the cap covers](docs/CONFIGURATION.md) before you rely on it.
+API use has no daily limit by default. You can set one in Settings → AI; read [what it covers](docs/CONFIGURATION.md#provider-and-spending) before you rely on it.
 
 ## Good to know
 

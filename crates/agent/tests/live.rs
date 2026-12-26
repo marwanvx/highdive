@@ -101,7 +101,7 @@ async fn a_request_clicks_and_types_in_a_gtk_window_through_the_daemon() {
         .env_remove("WAYLAND_DISPLAY")
         .spawn()
         .unwrap();
-    // The window sits at (40, 30): the entry is at (60, 50) 240x30, the button at (60, 110) 120x40.
+    // Points count from the pictured window: the entry is at (20, 20) 240x30, the button at (20, 80) 120x40.
     let ready = dir.path().join("clicks.log.ready");
     wait_for("the GTK window", || {
         std::fs::read_to_string(&ready).is_ok_and(|id| !id.is_empty())
@@ -124,15 +124,15 @@ async fn a_request_clicks_and_types_in_a_gtk_window_through_the_daemon() {
         vec![call("screenshot", "{}")],
         vec![call(
             "do",
-            r#"{"steps":[{"op":"click","at":{"x":180,"y":65}},{"op":"type","text":"hello"}]}"#,
+            r#"{"steps":[{"op":"click","at":{"x":140,"y":35}},{"op":"type","text":"hello"}]}"#,
         )],
         vec![call(
             "read_text",
-            r#"{"region":{"x":170,"y":55,"w":20,"h":20}}"#,
+            r#"{"region":{"x":130,"y":25,"w":20,"h":20}}"#,
         )],
         vec![call(
             "do",
-            r#"{"steps":[{"op":"key","keys":["shift"]},{"op":"click","at":{"x":120,"y":130}}]}"#,
+            r#"{"steps":[{"op":"key","keys":["shift"]},{"op":"click","at":{"x":80,"y":100}}]}"#,
         )],
         vec![call("done", r#"{"summary":"greeted","success":true}"#)],
     ];

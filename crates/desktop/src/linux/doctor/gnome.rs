@@ -17,6 +17,8 @@ pub(super) enum Status {
     Changing,
     Unavailable,
     Advertised(u32),
+    /// Older than this Highdive, and so is the copy on disk: a login would load the same one.
+    OldCopy(u32),
 }
 
 impl Status {
@@ -30,13 +32,13 @@ impl Status {
             ),
             Self::Unregistered => (
                 "FAIL",
-                "GNOME has not registered the installed Highdive extension.",
-                "Sign out and back in, then enable Highdive in the GNOME Extensions app.",
+                "GNOME loads the new Highdive extension only when you log in.",
+                "Press Log out in Settings, or run highdive setup extension.",
             ),
             Self::Disabled => (
                 "FAIL",
                 "Highdive's GNOME Shell extension is disabled.",
-                "Open the GNOME Extensions app, turn on extensions if needed, then enable Highdive.",
+                "Press Turn on in Settings, or run highdive setup extension.",
             ),
             Self::Unsupported => (
                 "FAIL",
@@ -58,13 +60,29 @@ impl Status {
                 "Could not verify the Highdive extension's registration or advertised version.",
                 "Run this check inside your active GNOME desktop session. If Highdive is enabled, try signing out and back in.",
             ),
+            Self::OldCopy(version) => {
+                return (
+                    false,
+                    format!(
+                        "FAIL  The installed Highdive extension is version {version}, and this Highdive needs version {}, so some features are off.\n      Install the extension that came with this Highdive version, then log out and in.",
+                        crate::capture::filter::gnome::SHIPPED_VERSION
+                    ),
+                );
+            }
+            Self::Advertised(version)
+                if *version < crate::capture::filter::gnome::SHIPPED_VERSION =>
+            {
+                return (
+                    false,
+                    format!(
+                        "FAIL  GNOME still runs an older Highdive extension (version {version}), so some features are off.\n      Press Log out in Settings, or log out and in yourself, to load the new one."
+                    ),
+                );
+            }
             Self::Advertised(version) => {
-                let mut message = format!(
+                let message = format!(
                     "INFO  The Highdive GNOME extension is on (version {version}).\n      No screen or input was opened for this check."
                 );
-                if *version < crate::capture::filter::gnome::POINTER_RESTORE_VERSION {
-                    message.push_str("\n      This bridge cannot put your pointer back after the agent used it or report your own mouse movement during pointer actions. Sign out and back in to load the included extension.");
-                }
                 return (true, message);
             }
         };
@@ -94,7 +112,8 @@ pub(super) fn unsupported_shell(version: &str) -> Option<String> {
     })
 }
 
-fn metadata_installed() -> bool {
+/// What the installed extension says about itself. GNOME takes the first one in this order too.
+fn installed_metadata() -> Option<String> {
     let user = highdive_core::folders::data_home();
     let system = env::var_os("XDG_DATA_DIRS")
         .filter(|dirs| !dirs.is_empty())
@@ -102,11 +121,9 @@ fn metadata_installed() -> bool {
     user.into_iter()
         .chain(env::split_paths(&system))
         .filter(|dir| dir.is_absolute())
-        .any(|dir| {
-            dir.join("gnome-shell/extensions")
-                .join(UUID)
-                .join("metadata.json")
-                .is_file()
+        .find_map(|dir| {
+            let extension = dir.join("gnome-shell/extensions").join(UUID);
+            std::fs::read_to_string(extension.join("metadata.json")).ok()
         })
 }
 
@@ -152,8 +169,20 @@ fn registry_status(
     }
 }
 
-fn version_status(version: Option<u32>) -> Status {
+fn metadata_version(metadata: &str) -> Option<u32> {
+    let (_, rest) = metadata.split_once("\"version\":")?;
+    rest.split([',', '}']).next()?.trim().parse().ok()
+}
+
+fn version_status(version: Option<u32>, on_disk: impl FnOnce() -> Option<u32>) -> Status {
+    let shipped = crate::capture::filter::gnome::SHIPPED_VERSION;
     match version {
+        Some(v)
+            if (super::MIN_BRIDGE_VERSION..shipped).contains(&v)
+                && on_disk().is_some_and(|d| d < shipped) =>
+        {
+            Status::OldCopy(v)
+        }
         Some(v) if v >= super::MIN_BRIDGE_VERSION => Status::Advertised(v),
         Some(_) => Status::Unsupported,
         None => Status::Unavailable,
@@ -169,7 +198,7 @@ pub(super) async fn check() -> Status {
             .get_name_owner("org.gnome.Shell".try_into()?)
             .await?;
         let info = registry(&bus, &shell).await?;
-        if let Some(status) = registry_status(&info, metadata_installed) {
+        if let Some(status) = registry_status(&info, || installed_metadata().is_some()) {
             return Ok::<_, zbus::Error>(status);
         }
         let version = bus
@@ -183,7 +212,9 @@ pub(super) async fn check() -> Status {
             .await
             .and_then(|reply| reply.body().deserialize::<OwnedVariant>())
             .and_then(u32::try_from);
-        Ok(version_status(version.ok()))
+        Ok(version_status(version.ok(), || {
+            installed_metadata().and_then(|m| metadata_version(&m))
+        }))
     };
     tokio::time::timeout(
         highdive_core::budget::scaled(std::time::Duration::from_secs(2)),
@@ -195,8 +226,114 @@ pub(super) async fn check() -> Status {
     .unwrap_or(Status::Unavailable)
 }
 
+const SHELL_SETTINGS: &str = "org.gnome.shell";
+
+fn gsettings(args: &[&str]) -> Result<String, String> {
+    let out = std::process::Command::new("gsettings")
+        .args(args)
+        .output()
+        .map_err(|e| format!("gsettings: {e}"))?;
+    if !out.status.success() {
+        return Err(String::from_utf8_lossy(&out.stderr).trim().to_owned());
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
+}
+
+/// A list as `gsettings get` prints it, with or without our extension; none when it is so already.
+fn listed(list: &str, wanted: bool) -> Option<String> {
+    let ours = format!("'{UUID}'");
+    let mut items: Vec<&str> = list
+        .trim_start_matches("@as ")
+        .trim_matches(['[', ']'])
+        .split(", ")
+        .filter(|item| !item.is_empty())
+        .collect();
+    if items.contains(&ours.as_str()) == wanted {
+        return None;
+    }
+    items.retain(|item| *item != ours);
+    if wanted {
+        items.push(&ours);
+    }
+    Some(format!("[{}]", items.join(", ")))
+}
+
+/// GNOME follows its settings at once for an extension it knows, and at the next login for a new one,
+/// which `EnableExtension` would refuse.
+pub(super) async fn turn_on() -> Result<&'static str, String> {
+    let found = check().await;
+    if !matches!(
+        found,
+        Status::Unregistered | Status::Disabled | Status::Changing | Status::Advertised(_)
+    ) {
+        return Err(plain(&found));
+    }
+    if gsettings(&["get", SHELL_SETTINGS, "disable-user-extensions"])? == "true" {
+        // Turning them all on would start others too.
+        return Err("All GNOME extensions are switched off. Turn them on in the Extensions app, then try again.".into());
+    }
+    for (key, wanted) in [("disabled-extensions", false), ("enabled-extensions", true)] {
+        if let Some(list) = listed(&gsettings(&["get", SHELL_SETTINGS, key])?, wanted) {
+            gsettings(&["set", SHELL_SETTINGS, key, &list])?;
+        }
+    }
+    let mut now = found;
+    for _ in 0..15 {
+        if !matches!(
+            now,
+            Status::Disabled | Status::Changing | Status::Unavailable
+        ) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        now = check().await;
+    }
+    if now.report().0 {
+        return Ok("The Highdive GNOME extension is on.");
+    }
+    if !matches!(now, Status::Unregistered | Status::Advertised(_)) {
+        return Err(plain(&now));
+    }
+    let asked = async {
+        let bus = Connection::session().await?;
+        // 0: GNOME asks the user first.
+        bus.call_method(
+            Some("org.gnome.SessionManager"),
+            "/org/gnome/SessionManager",
+            Some("org.gnome.SessionManager"),
+            "Logout",
+            &(0u32,),
+        )
+        .await
+    };
+    asked
+        .await
+        .map(|_| "The Highdive GNOME extension starts at your next login.")
+        .map_err(|e| format!("Log out and in yourself to load the extension ({e})."))
+}
+
+fn plain(status: &Status) -> String {
+    let text = status.report().1.replace("\n      ", " ");
+    text.split_once("  ")
+        .map_or(text.clone(), |(_, text)| text.to_owned())
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn our_extension_is_added_to_and_taken_from_a_list_and_others_stay() {
+        let ours = format!("'{UUID}'");
+        assert_eq!(listed("@as []", true), Some(format!("[{ours}]")));
+        assert_eq!(listed("['a@b']", true), Some(format!("['a@b', {ours}]")));
+        assert_eq!(listed(&format!("['a@b', {ours}]"), true), None);
+        assert_eq!(
+            listed(&format!("[{ours}, 'a@b']"), false),
+            Some("['a@b']".into())
+        );
+        assert_eq!(listed(&format!("[{ours}]"), false), Some("[]".into()));
+        assert_eq!(listed("@as []", false), None);
+    }
+
     use super::*;
 
     #[test]
@@ -241,15 +378,28 @@ mod tests {
     #[test]
     fn report_requires_a_compatible_advertisement_and_explains_its_limit() {
         let minimum = super::super::MIN_BRIDGE_VERSION;
-        assert_eq!(version_status(None), Status::Unavailable);
-        assert_eq!(version_status(Some(minimum - 1)), Status::Unsupported);
-        let (ok, detail) = version_status(Some(minimum)).report();
+        assert_eq!(version_status(None, || None), Status::Unavailable);
+        assert_eq!(
+            version_status(Some(minimum - 1), || None),
+            Status::Unsupported
+        );
+        let shipped = crate::capture::filter::gnome::SHIPPED_VERSION;
+        let metadata = include_str!("../../../../../gnome-extension/metadata.json");
+        assert!(metadata.contains(&format!("\"version\": {shipped},")));
+        assert_eq!(metadata_version(metadata), Some(shipped));
+        for old in [minimum, shipped - 1] {
+            // The new one is installed, or cannot be read: a login loads it.
+            for on_disk in [Some(shipped), None] {
+                let (ok, detail) = version_status(Some(old), || on_disk).report();
+                assert!(!ok && detail.starts_with("FAIL") && detail.contains("Press Log out"));
+            }
+            // A login would load the old one again.
+            let (ok, detail) = version_status(Some(old), || Some(old)).report();
+            assert!(!ok && detail.starts_with("FAIL") && !detail.contains("Press"));
+        }
+        let (ok, detail) = version_status(Some(shipped), || Some(shipped)).report();
         assert!(ok && detail.starts_with("INFO"));
         assert!(detail.contains("No screen or input was opened"));
         assert!(!detail.contains("PASS"));
-        assert!(detail.contains("cannot put your pointer back"));
-        let current = crate::capture::filter::gnome::POINTER_RESTORE_VERSION;
-        let (_, detail) = version_status(Some(current)).report();
-        assert!(!detail.contains("cannot put your pointer back"));
     }
 }

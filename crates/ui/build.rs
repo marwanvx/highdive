@@ -18,6 +18,7 @@ fn main() {
         "Bidi.qml",
         "Glyph.qml",
         "Mind.qml",
+        "Welcome.qml",
         "OptionRow.qml",
         "BarButton.qml",
         "BarInput.qml",
@@ -54,7 +55,9 @@ fn main() {
         "shaders/skin.frag.qsb",
         "shaders/haze.frag.qsb",
         "shaders/pen.frag.qsb",
+        "shaders/welcome.frag.qsb",
         "tray.png",
+        "wordmark.png",
     ])
     .qt_module("Quick")
     .files(["src/status.rs", "src/settings.rs"]);

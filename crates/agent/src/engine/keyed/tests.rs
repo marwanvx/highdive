@@ -1465,11 +1465,7 @@ async fn nothing_leaves_before_a_request_is_sent_and_then_only_the_allowed_field
         let text = first.to_string();
         // The first request carries one view of the desktop, and none of the local state.
         assert_eq!(frames(&text), 1, "{}", p.engine);
-        assert!(
-            text.contains("[Desktop capture: Image attached"),
-            "{}",
-            p.engine
-        );
+        assert!(text.contains("Image attached"), "{}", p.engine);
         assert!(!text.contains("read-only"), "{}", p.engine);
         for local in ["hunter2", "text on the screen"] {
             assert!(!text.contains(local), "{} leaked {local}", p.engine);
@@ -1792,11 +1788,7 @@ fn compatible_initial_image_is_only_advertised_on_a_request_with_pixels() {
         let mut found = vec![];
         images(&body, &mut found);
         assert_eq!(found.len(), usize::from(attached));
-        assert_eq!(
-            body.to_string()
-                .contains("[Desktop capture: Image attached ("),
-            attached
-        );
+        assert_eq!(body.to_string().contains("Image attached ("), attached);
         assert!(!body.to_string().contains("read-only"));
     }
 }

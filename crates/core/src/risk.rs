@@ -381,16 +381,18 @@ fn discarding(ctx: &Context, langs: &Langs) -> bool {
 }
 
 fn manual_field(ctx: &Context) -> bool {
-    ctx.element.as_ref().is_some_and(|e| {
-        let role = e.role.to_ascii_lowercase();
-        role.contains("password")
-            || (editable(e)
-                && (has_phrase(&e.name, CREDENTIAL)
-                    || has_phrase(&e.name, PAYMENT)
-                    || words::contains(&e.name, "credential")
-                    || words::contains(&e.name, "payment")
-                    || has_word(&e.name, &["pin", "otp"])))
-    })
+    ctx.element.as_ref().is_some_and(private_field)
+}
+
+/// A password, credential or payment field: the user fills it in, and nothing about it is read for the model.
+pub fn private_field(e: &Element) -> bool {
+    e.role.to_ascii_lowercase().contains("password")
+        || (editable(e)
+            && (has_phrase(&e.name, CREDENTIAL)
+                || has_phrase(&e.name, PAYMENT)
+                || words::contains(&e.name, "credential")
+                || words::contains(&e.name, "payment")
+                || has_word(&e.name, &["pin", "otp"])))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

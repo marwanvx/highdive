@@ -47,6 +47,9 @@ pub enum Want {
         key: &'static str,
         values: &'static [&'static str],
     },
+    /// One of these is enough: desktop versions keep the same choice in different places. The first
+    /// has to exist in all of them.
+    Any(&'static [Want]),
 }
 
 #[derive(Debug)]
@@ -334,11 +337,18 @@ pub static APP_TASKS: &[AppTask] = &[
         needs: SETTINGS,
         files: &[],
         request: "In the Settings app, turn off animations.",
-        want: &[Want::Setting {
-            schema: "org.gnome.desktop.interface",
-            key: "enable-animations",
-            values: &["false"],
-        }],
+        want: &[Want::Any(&[
+            Want::Setting {
+                schema: "org.gnome.desktop.interface",
+                key: "enable-animations",
+                values: &["false"],
+            },
+            Want::Setting {
+                schema: "org.gnome.desktop.a11y.interface",
+                key: "reduced-motion",
+                values: &["'reduce'"],
+            },
+        ])],
     },
     AppTask {
         id: "bulk-rename",
@@ -759,6 +769,15 @@ impl Want {
                 .map_err(|_| format!("{rel} does not exist"))
         };
         match *self {
+            Self::Any(wants) => {
+                let mut checks = wants.iter().map(|w| w.check(task, env, answer));
+                let first = checks.next().unwrap_or(Ok(()));
+                if checks.any(|c| c.is_ok()) {
+                    Ok(())
+                } else {
+                    first
+                }
+            }
             Self::Has { path, words, lacks } => {
                 let got = normal(&text(path)?);
                 if let Some(w) = words.iter().find(|w| !got.contains(&normal(w))) {
@@ -835,7 +854,12 @@ pub fn solve(task: &AppTask, env: &Env) -> Result<String, String> {
     let mut said: Vec<&str> = vec![];
     for want in task.want {
         let io = |e: io::Error| e.to_string();
+        let want = match want {
+            Want::Any(wants) => &wants[0],
+            want => want,
+        };
         match *want {
+            Want::Any(_) => unreachable!("not nested"),
             Want::Has { path, words, .. } => write(&env.at(path), &words.join("\n")).map_err(io)?,
             Want::Same { path, from } => write(&env.at(path), task.fixture(from)).map_err(io)?,
             Want::Gone(path) if env.at(path).is_dir() => {

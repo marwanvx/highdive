@@ -535,6 +535,13 @@ async fn wpf_controls_are_set() {
     );
     let subject = find(&map, "textbox", "Subject");
     set(&mut values, subject, &words("Über uns")).await;
+    // Its text box, unlike that of WinForms, has a text pattern.
+    click(&mut values, subject).await.unwrap();
+    set(&mut values, subject, &ElementOp::SelectText).await;
+    assert_eq!(
+        values.selected_text(id).await,
+        Some(("Über uns".to_owned(), false))
+    );
     let colour = find(&map, "combobox", "Colour");
     let green = ElementOp::Choose(Text {
         text: "Green".into(),

@@ -66,10 +66,10 @@ What a daily limit covers:
 
 | Key | Default | Values and effect |
 |---|---|---|
-| `voice_model` | `""` | `""` (off), `tiny`, `small`, `medium`, `whisper`, `deepgram-flux` or `astra` (your recording goes to the AI model that does the task, which has to take audio: see [privacy](PRIVACY.md#speaking-to-the-ai-model-directly)). No `small` model is offered yet, so it loads the nearest one. Medium is English only. |
+| `voice_model` | `""` | `""` (off), `tiny`, `small`, `medium`, `whisper`, `deepgram-flux` or `astra` (your recording goes to the AI model that does the task, which has to take audio: see [privacy](PRIVACY.md#speaking-to-the-ai-model-directly)). No `small` model is published, so `small` loads the nearest size. Medium is English only. |
 | `voice_language` | `""` | Language for recognition, screen text, spoken commands and replies. Empty follows the system. Codes are in [Compatibility](COMPATIBILITY.md) and `setup voice languages`. |
 | `whisper_model` | `"base"` | `tiny`, `base`, `small`, `medium`, `large-v3-turbo`, or the absolute path of your own ggml file. |
-| `voice_activation` | `"hands-free"` | `hands-free` or `push-to-talk`. Still read so that older files load; it decides nothing. |
+| `voice_activation` | `"hands-free"` | No effect. `hands-free` or `push-to-talk` are accepted so that older files load. |
 | `talk_hotkey` | `"Super+Alt+Space"` | Hold to talk; always available beside the microphone button. |
 | `spoken_replies` | `true` | Speak replies when a voice is installed. |
 
@@ -81,10 +81,11 @@ What a daily limit covers:
 | `subtitle_background` | `"#161c26"` | Its background. Contrast with the text must be at least 4.5:1. |
 | `subtitle_size` | `24` | 14 to 48 pixels. Rolling the wheel over a reply changes it. |
 | `reply_place` | `""` | Where you dragged the replies: "x y" in thousandths of the screen area without panels. Empty: under the bar. |
+| `bar_place` | `""` | Where you dragged the bar, in the same way. Empty: at the top, in the middle. |
 
 ## Commands
 
-Run them as `highdive <command>`. From a checkout, use `./run <command>` (builds, then runs) or `target/debug/highdive <command>`; on Windows, `highdive <command>` in its folder. `doctor --gnome-bridge` and `setup screen` are Linux only.
+Run them as `highdive <command>`. From a checkout, use `./run <command>` (builds, then runs) or `target/debug/highdive <command>`; on Windows, `highdive <command>` in its folder. `doctor --gnome-bridge`, `setup extension`, `setup screen` and `setup controls` are Linux only.
 
 | Command | Effect |
 |---|---|
@@ -97,19 +98,23 @@ Run them as `highdive <command>`. From a checkout, use `./run <command>` (builds
 | `listen` | Run the voice client in the terminal. It uses the microphone. |
 | `doctor` | Read-only health check. Opens no permission dialog. |
 | `doctor --gnome-bridge` | Check the GNOME extension and the saved screen access. |
+| `setup codex` | Open Codex's own sign-in in the browser. |
+| `setup extension` | Turn on the GNOME extension. If GNOME loads it only at a login, its log out dialog opens. |
 | `setup screen` | Ask GNOME Wayland for screen, pointer and keyboard access. |
+| `setup controls [on\|off]` | Turn the desktop's accessibility support on or off, so that apps list their buttons and share their text. Without a word: print which it is. |
 | `forget-keys` | Windows only: delete every saved key. The uninstaller uses it. |
 | `setup voice` | Benchmark the installed English Moonshine models and recommend one. |
 | `setup voice download <tiny\|medium\|tts> [language]` | Download a Moonshine model or a reply voice. |
 | `setup voice languages [--json]` | List voice languages and what is installed. |
 | `setup library` | Install the Moonshine library. |
-| `setup whisper download <size>` | Download a Whisper model. |
+| `setup whisper download <size>` | Download a Whisper model, or with `program` in place of a size, the Whisper program. |
 | `setup ocr download [language]` | Download screen-text data for a language and English. |
 | `models` | Ask the chosen provider for its models. |
 | `memory [clear]` | List what is remembered, or delete all of it. |
+| `setup update check [--json]`, `setup update download`, `setup update install` | Look for a new release, download it, install it. |
 | `timing` | List the steps of the latest request with times. |
 
-Downloads happen only through `setup` commands and the Settings download buttons. `bench` and `debug` commands are in [Development](DEVELOPMENT.md).
+Models, voices and OCR data are downloaded only by `setup` commands and the Settings download buttons; releases also by [`update_automatically`](#behaviour). `bench` and `debug` commands are in [Development](DEVELOPMENT.md).
 
 ## Environment variables
 
@@ -139,6 +144,8 @@ The usual `XDG_*` directories and the locale variables (`LC_ALL`, `LC_MESSAGES`,
 | `$XDG_RUNTIME_DIR/highdive/control.sock` | Control socket, open to your user only. |
 | System keyring (Secret Service) | API keys and the Deepgram key, under `application=highdive`. If your login does not unlock that keyring, your desktop asks for its password when Highdive first needs a key. |
 
+The paths under `~` follow `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, `XDG_CACHE_HOME` and `XDG_DATA_HOME`.
+
 On Windows:
 
 | Where | Contents |
@@ -148,4 +155,4 @@ On Windows:
 | `%LOCALAPPDATA%\moonshine_voice\` | Moonshine models. |
 | Credential Manager, names starting `highdive/` | API keys and the Deepgram key. |
 
-The control channel there is a named pipe. The paths under `~` follow `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, `XDG_CACHE_HOME` and `XDG_DATA_HOME`. [Privacy](PRIVACY.md) says what leaves your computer.
+The control channel there is a named pipe. [Privacy](PRIVACY.md) says what leaves your computer.

@@ -140,6 +140,15 @@ mod ffi {
         #[cxx_name = "gnomeBridgeChecked"]
         fn gnome_bridge_checked(self: Pin<&mut Preferences>, report: QString);
 
+        /// Whether apps list their controls (`setup controls`); answered by `controlsChecked`: "on", "off" or empty.
+        #[qinvokable]
+        #[cxx_name = "checkControls"]
+        fn check_controls(self: Pin<&mut Preferences>);
+
+        #[qsignal]
+        #[cxx_name = "controlsChecked"]
+        fn controls_checked(self: Pin<&mut Preferences>, state: QString);
+
         /// One id per line and a note about the list, or no ids and why they could not be listed.
         #[qsignal]
         #[cxx_name = "modelsListed"]
@@ -431,6 +440,14 @@ impl ffi::Preferences {
         return highdive_core::DesktopSession::current().gnome_wayland();
         #[cfg(not(target_os = "linux"))]
         false
+    }
+
+    fn check_controls(self: std::pin::Pin<&mut Self>) {
+        let gui = self.qt_thread();
+        std::thread::spawn(move || {
+            let (state, _) = setup_report(&["controls"]);
+            let _ = gui.queue(move |prefs| prefs.controls_checked(state.trim().into()));
+        });
     }
 
     fn check_gnome_bridge(self: std::pin::Pin<&mut Self>) {

@@ -22,7 +22,10 @@ said=$XDG_RUNTIME_DIR/said
 highdive >"$said" 2>&1 &
 for _ in {1..60}; do
     sleep 0.5
-    if xwininfo -root -tree | grep '"Highdive settings"'; then
+    windows=$(xwininfo -root -tree)
+    [[ $windows != *'"Highdive welcome"'* ]] || logo=shown
+    if [[ $windows == *'"Highdive settings"'* ]]; then
+        [[ ${logo-} ]] || { echo "the logo of a first start did not appear"; exit 1; }
         # A missing part of Qt only leaves a hole in the bar, so it must be looked for.
         if grep -iE 'not installed|cannot load|not a type' "$said"; then exit 1; fi
         exit 0

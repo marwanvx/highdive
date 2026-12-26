@@ -20,7 +20,7 @@ node --test crates/ui/tests/settings-readiness.test.cjs
 gjs -m gnome-extension/test.js
 ```
 
-`gjs` tests the extension's logic with fake objects. It is not a live GNOME Shell test.
+`gjs` tests the extension's logic with fake objects. It is not a live GNOME Shell test. After a change to `extension.js`, run `gnome-extension/test-update.sh`: it updates the extension inside a private GNOME Shell.
 
 ## Isolate desktop tests
 
@@ -129,7 +129,8 @@ Automated tests use a fake portal. These opt-in checks use the real portal: they
 
 ```sh
 HIGHDIVE_LIVE_PORTAL=1 cargo test --locked -p highdive-desktop --lib _live -- --ignored        # restore the grant
-HIGHDIVE_LIVE_PORTAL=1 cargo test --locked -p highdive-desktop --lib gtk_delivery -- --ignored # input into a GTK window```
+HIGHDIVE_LIVE_PORTAL=1 cargo test --locked -p highdive-desktop --lib gtk_delivery -- --ignored # input into a GTK window
+```
 
 ## Nested GNOME Shell check
 
@@ -218,4 +219,4 @@ Merging does not repeat the checks: they run on `main` only when a dependency, t
 
 A pull request that changes only `docs/` or top-level Markdown skips the product checks, except when it changes `docs/PRIVACY.md`, which a test reads. Skipped is not passed. macOS is not built.
 
-Evidence from Xvfb, a fake adapter, a nested Shell and a real desktop are different things. After an input or capture change, check the effect by read-back in the apps it can affect, and record the desktop and backend.
+After an input or capture change, check the effect by read-back in the apps it can affect, and record the desktop and backend.

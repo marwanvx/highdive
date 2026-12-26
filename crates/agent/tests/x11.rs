@@ -113,7 +113,7 @@ async fn real_click_type_drag_and_scroll_through_the_executor() {
         r
     };
     // A window above the focused client crosses its edge. Neither the overlap nor
-    // the part outside the client may be included in the outgoing image.
+    // the part outside the client may be included in the outgoing image, which is the window.
     let other = c.generate_id().unwrap();
     c.create_window(
         0,
@@ -133,23 +133,20 @@ async fn real_click_type_drag_and_scroll_through_the_executor() {
     .unwrap();
     c.map_window(other).unwrap().check().unwrap();
     let shot = run("screenshot", "{}").await.image.unwrap();
-    for x in [220, 265] {
-        let start = (110 * shot.width as usize + x) * 3;
-        assert_eq!(&shot.bgr[start..start + 3], &[0; 3]);
-    }
+    assert_eq!((shot.width, shot.height), (200, 120));
+    let start = (80 * shot.width as usize + 180) * 3;
+    assert_eq!(&shot.bgr[start..start + 3], &[0; 3]);
     c.destroy_window(other).unwrap().check().unwrap();
-    let root_size = c.setup().roots[screen].width_in_pixels;
-    assert_eq!(shot.width, u32::from(root_size));
-    let offset = (35 * shot.width as usize + 45) * 3;
+    let offset = (5 * shot.width as usize + 5) * 3;
     assert_eq!(shot.bgr[offset..offset + 3], [0x56, 0x34, 0x12]);
 
-    run("click", r#"{"at":{"x":100,"y":60}}"#).await;
+    run("click", r#"{"at":{"x":60,"y":30}}"#).await;
     run("type_text", r#"{"text":"hi"}"#).await;
     run("press_keys", r#"{"keys":["ctrl","a"]}"#).await;
-    run("drag", r#"{"from":{"x":60,"y":50},"to":{"x":120,"y":90}}"#).await;
+    run("drag", r#"{"from":{"x":20,"y":20},"to":{"x":80,"y":60}}"#).await;
     run(
         "scroll",
-        r#"{"direction":"down","amount":2,"at":{"x":100,"y":60}}"#,
+        r#"{"direction":"down","pages":0.33,"at":{"x":60,"y":30}}"#,
     )
     .await;
     // Nothing in the test window says Enter would send or pay, so it does not ask.
@@ -158,10 +155,10 @@ async fn real_click_type_drag_and_scroll_through_the_executor() {
     run("press_keys", r#"{"keys":["enter"]}"#).await;
     run(
         "drag",
-        r#"{"from":{"x":60,"y":50},"path":[{"x":60,"y":100}],"to":{"x":140,"y":100},"button":"middle"}"#,
+        r#"{"from":{"x":20,"y":20},"path":[{"x":20,"y":70}],"to":{"x":100,"y":70},"button":"middle"}"#,
     )
     .await;
-    run("click", r#"{"at":{"x":100,"y":60},"keys":["ctrl"]}"#).await;
+    run("click", r#"{"at":{"x":60,"y":30},"keys":["ctrl"]}"#).await;
     drop(run);
 
     c.get_input_focus().unwrap().reply().unwrap();
@@ -192,7 +189,7 @@ async fn real_click_type_drag_and_scroll_through_the_executor() {
         "the corner of the path {drag_samples:?}"
     );
     assert_eq!(with_ctrl, [1], "Control was down for the last click only");
-    // Window origin is (40, 30): root (100, 60) is window (60, 30).
+    // The picture is the window, so its points are the window's own.
     assert_eq!(
         buttons,
         [
@@ -200,8 +197,6 @@ async fn real_click_type_drag_and_scroll_through_the_executor() {
             (false, 1, (60, 30)),
             (true, 1, (20, 20)),
             (false, 1, (80, 60)),
-            (true, 5, (60, 30)),
-            (false, 5, (60, 30)),
             (true, 5, (60, 30)),
             (false, 5, (60, 30)),
             (true, 2, (20, 20)),
@@ -289,10 +284,11 @@ async fn the_pointer_glides_for_the_configured_time_and_instant_jumps_with_the_s
         r.text
     };
 
+    // The window is at (40, 30), and points count from its corner.
     // Instant: from a known spot, the pointer is on the target at once, never seen anywhere between.
     go(&mut tools, 20, 20).await;
     let (said_instant, path, took) = watched(go(&mut tools, 250, 150)).await;
-    assert_eq!(path.last(), Some(&(250, 150)), "{path:?}");
+    assert_eq!(path.last(), Some(&(290, 180)), "{path:?}");
     assert!(
         path.len() <= 2 && took < std::time::Duration::from_millis(150),
         "{path:?} {took:?}"
@@ -301,7 +297,7 @@ async fn the_pointer_glides_for_the_configured_time_and_instant_jumps_with_the_s
     // Slow-to-watch: the same move takes the configured time and passes through many points on the way.
     tools.set_glide(std::time::Duration::from_millis(600));
     let (said_slow, path, took) = watched(go(&mut tools, 20, 20)).await;
-    assert_eq!(path.last(), Some(&(20, 20)), "{path:?}");
+    assert_eq!(path.last(), Some(&(60, 50)), "{path:?}");
     assert!(
         took >= std::time::Duration::from_millis(550)
             && took < std::time::Duration::from_millis(1500),
@@ -366,11 +362,12 @@ async fn a_point_is_refused_once_its_window_moved_or_another_covers_it() {
         .unwrap();
     let mut desktop = X11Desktop::new(retry(X11::connect));
     desktop.frame(vec![]).await.unwrap();
-    let point = (100., 60.);
+    // In the picture, and on the screen.
+    let (point, spot) = ((60., 30.), (100., 60.));
     let mut reaches = async || {
         let located = desktop.locate(point.0, point.1).await.map(drop);
         // Element ids never pass through `locate`.
-        let context = desktop.context(Some(point)).await;
+        let context = desktop.context(Some(spot)).await;
         assert_eq!(located.is_ok(), context.window.is_some(), "{located:?}");
         located.map_err(|e| e.to_string())
     };
@@ -398,7 +395,7 @@ async fn a_point_is_refused_once_its_window_moved_or_another_covers_it() {
     c.destroy_window(target).unwrap().check().unwrap();
 }
 
-/// A model that sees at most two fifths of the screen's width gets a smaller picture, and its points
+/// A model that sees at most half the window's width gets a smaller picture, and its points
 /// still land where it saw them; a zoom reads the full capture.
 #[tokio::test]
 #[ignore = "injects input, run only inside a dedicated xvfb-run"]
@@ -413,6 +410,7 @@ async fn points_of_a_shrunk_picture_land_where_the_model_saw_them() {
     );
     // A window in the lower right part, where a scale mistake is far off.
     let (left, top) = (width as i16 * 3 / 5, height as i16 * 3 / 5);
+    let (wide, high) = (width * 2 / 5, height * 2 / 5);
     let win = c.generate_id().unwrap();
     c.create_window(
         0,
@@ -420,8 +418,8 @@ async fn points_of_a_shrunk_picture_land_where_the_model_saw_them() {
         root.root,
         left,
         top,
-        200,
-        120,
+        wide as u16,
+        high as u16,
         0,
         WindowClass::INPUT_OUTPUT,
         0,
@@ -439,7 +437,7 @@ async fn points_of_a_shrunk_picture_land_where_the_model_saw_them() {
         .unwrap();
 
     let mut desktop = X11Desktop::new(retry(X11::connect));
-    let edge = width * 2 / 5;
+    let edge = wide / 2;
     let limit = Limit {
         edge,
         short: edge,
@@ -451,11 +449,11 @@ async fn points_of_a_shrunk_picture_land_where_the_model_saw_them() {
     tools.set_glide(std::time::Duration::ZERO);
     let shot = tools.run("1", parse("screenshot", "{}").unwrap()).await;
     let shot = shot.image.unwrap();
-    assert_eq!((shot.width, shot.height), limit.size(width, height));
-    let scale = f64::from(width) / f64::from(shot.width);
+    assert_eq!((shot.width, shot.height), limit.size(wide, high));
+    let scale = f64::from(wide) / f64::from(shot.width);
     // The window's middle as the model sees it.
-    let x = (f64::from(left) + 100.) / scale;
-    let y = (f64::from(top) + 60.) / scale;
+    let x = f64::from(wide / 2) / scale;
+    let y = f64::from(high / 2) / scale;
     let at = (y as usize * shot.width as usize + x as usize) * 3;
     assert_eq!(shot.bgr[at..at + 3], [0x56, 0x34, 0x12]);
 
@@ -479,8 +477,94 @@ async fn points_of_a_shrunk_picture_land_where_the_model_saw_them() {
         })
         .expect("the click arrived");
     assert!(
-        (99..=101).contains(&pressed.0) && (59..=61).contains(&pressed.1),
+        i32::from(pressed.0).abs_diff(wide as i32 / 2) <= 1
+            && i32::from(pressed.1).abs_diff(high as i32 / 2) <= 1,
         "{pressed:?}"
     );
     c.destroy_window(win).unwrap().check().unwrap();
+}
+
+#[tokio::test]
+#[ignore = "changes the server's monitors, run only inside a dedicated xvfb-run"]
+async fn the_monitors_and_the_shown_windows_place_among_them_are_known() {
+    use highdive_agent::desktop::Desktop;
+    use x11rb::protocol::randr::{self, ConnectionExt as _};
+    let _server = SERVER.lock().await;
+    let (c, screen) = retry(|| x11rb::connect(None));
+    let (root, width, height) = {
+        let screen = &c.setup().roots[screen];
+        (screen.root, screen.width_in_pixels, screen.height_in_pixels)
+    };
+    // Two monitors side by side, the first taking the server's one output with it.
+    let outputs = c
+        .randr_get_screen_resources(root)
+        .unwrap()
+        .reply()
+        .unwrap()
+        .outputs;
+    let half = width / 2;
+    let names = ["HIGHDIVE-LEFT", "HIGHDIVE-RIGHT"];
+    let monitors = names.map(|name| {
+        c.intern_atom(false, name.as_bytes())
+            .unwrap()
+            .reply()
+            .unwrap()
+            .atom
+    });
+    for (name, x, outputs) in [(monitors[0], 0, outputs), (monitors[1], half, vec![])] {
+        let monitor = randr::MonitorInfo {
+            name,
+            primary: x == 0,
+            automatic: false,
+            x: x as i16,
+            y: 0,
+            width: half,
+            height,
+            width_in_millimeters: 100,
+            height_in_millimeters: 100,
+            outputs,
+        };
+        c.randr_set_monitor(root, monitor).unwrap().check().unwrap();
+    }
+    let win = c.generate_id().unwrap();
+    let aux = CreateWindowAux::new().background_pixel(0x123456u32);
+    let x = half as i16 + 20;
+    c.create_window(
+        0,
+        win,
+        root,
+        x,
+        30,
+        100,
+        80,
+        0,
+        WindowClass::INPUT_OUTPUT,
+        0,
+        &aux,
+    )
+    .unwrap()
+    .check()
+    .unwrap();
+    c.map_window(win).unwrap().check().unwrap();
+    c.set_input_focus(InputFocus::PARENT, win, 0u32)
+        .unwrap()
+        .check()
+        .unwrap();
+
+    let mut desktop = X11Desktop::new(retry(X11::connect));
+    assert!(desktop.screens().is_none(), "no frame yet");
+    desktop.frame(vec![]).await.unwrap();
+    let began = std::time::Instant::now();
+    let (screens, window) = desktop.screens().unwrap();
+    eprintln!("screens took {:?}", began.elapsed());
+    let mut at: Vec<_> = screens.iter().map(|s| (s.x, s.width)).collect();
+    at.sort_unstable();
+    let half = i32::from(half);
+    assert_eq!(at, [(0, half), (half, half)]);
+    assert_eq!((window.x, window.width), (i32::from(x), 100));
+
+    c.destroy_window(win).unwrap().check().unwrap();
+    for name in monitors {
+        c.randr_delete_monitor(root, name).unwrap().check().unwrap();
+    }
 }

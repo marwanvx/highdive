@@ -207,6 +207,8 @@ pub(crate) struct Config {
     subtitle_size: u32,
     /// Where the user dragged the replies to, "x y" in thousandths of the work area; empty: under the bar.
     reply_place: String,
+    /// Where the user dragged the bar to, in the same way; empty: at the top, in the middle.
+    bar_place: String,
     /// The user's own words on how to work and answer, sent with every conversation.
     custom_instructions: String,
     /// Whether memories are saved, sent and offered to the model.
@@ -258,6 +260,7 @@ impl Default for Config {
             subtitle_background: SubtitleStyle::default().background,
             subtitle_size: SubtitleStyle::default().size,
             reply_place: String::new(),
+            bar_place: String::new(),
             custom_instructions: String::new(),
             memory: false,
             show_guide: false,
@@ -352,17 +355,18 @@ impl Config {
             )));
         }
         config.subtitles().check().map_err(io::Error::other)?;
-        let place: Vec<_> = config
-            .reply_place
-            .split(' ')
-            .map(str::parse::<u16>)
-            .collect();
-        if !config.reply_place.is_empty()
-            && !(place.len() == 2 && place.iter().all(|v| v.as_ref().is_ok_and(|v| *v <= 1000)))
-        {
-            return Err(io::Error::other(
-                "reply_place must be empty or two numbers from 0 to 1000, such as \"500 120\"",
-            ));
+        for (key, spot) in [
+            ("reply_place", &config.reply_place),
+            ("bar_place", &config.bar_place),
+        ] {
+            let place: Vec<_> = spot.split(' ').map(str::parse::<u16>).collect();
+            if !spot.is_empty()
+                && !(place.len() == 2 && place.iter().all(|v| v.as_ref().is_ok_and(|v| *v <= 1000)))
+            {
+                return Err(io::Error::other(format!(
+                    "{key} must be empty or two numbers from 0 to 1000, such as \"500 120\""
+                )));
+            }
         }
         Ok(config)
     }
@@ -764,6 +768,12 @@ pub fn plan_audio_models() -> io::Result<Vec<String>> {
         Err(EngineError::Launch(_) | EngineError::NotSignedIn) => Ok(Vec::new()),
         Err(e) => Err(io::Error::other(e.to_string())),
     }
+}
+
+/// Codex's own sign-in in the browser, with the program the settings name.
+pub fn sign_in_to_codex() -> io::Result<()> {
+    let path = Some(PathBuf::from(load()?.codex_path)).filter(|p| !p.as_os_str().is_empty());
+    crate::engine::codex::sign_in(path.as_deref())
 }
 
 /// An unreadable config leaves English only.
@@ -1479,6 +1489,7 @@ mod tests {
             "reply_place='500'",
             "reply_place='500 1001'",
             "reply_place='-1 5'",
+            "bar_place='500 1001'",
             "subtitle_size=13",
             "subtitle_size=49",
             "subtitle_size=-1",

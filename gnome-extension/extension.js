@@ -1,305 +1,59 @@
-// Trust model: the Shell hands window geometry to exactly one peer, the process
-// that currently owns io.github.marwanvx.Highdive on the session bus (the Highdive daemon).
-// Anyone else gets AccessDenied, and Changed is sent only to that owner, never broadcast.
-// Residual risk: another process of the same user that claims the name first.
-// PointerTakeover is the one thing seen of the mouse: physical pointer input while the agent is using
-// the one seat pointer (between PointerAt and PointerRelease), sent to that same owner only. Nothing is
-// hidden or drawn in place of the user's pointer; afterwards it goes back where the user left it.
-// EscapePressed is the one thing seen of the keyboard: a fresh Escape press, observed on the stage
-// without consuming it and sent to that same owner only. No other key is read or reported.
-// CommitText puts the agent's text into the focused text field, as the on-screen keyboard does.
-import Clutter from 'gi://Clutter';
+// GNOME keeps the code of an extension until the next login. This file only loads the real one, shell.js, and
+// loads it again when an update replaces it. Keep this file small: a change here does need a login.
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
-import Cairo from 'gi://cairo';
-import Shell from 'gi://Shell';
-import St from 'gi://St';
-import * as Main from 'resource:///org/gnome/shell/ui/main.js';
-import {bounds, clip, lifetime, paint, parse, place, DRAW_MS, MAX_MS} from './overlay.js';
-import {IFACE, PATH, TRUSTED_NAME, XML, atTarget, captured, covered, find, isTrusted, listing, physicalPointer, seat, snapshot} from './windows.js';
 
-const DEBOUNCE_MS = 30;
-// An app reads one committed text at a time: a second one sent too soon replaces the first.
-const COMMIT_MS = 30;
+// An update replaces several files: wait until it is done with them.
+const SETTLED_MS = 1000;
+const CODE = ['shell.js', 'overlay.js', 'windows.js'];
 
-export default class HighdiveWindows extends Extension {
+export default class Highdive extends Extension {
     enable() {
-        this._generation = 1;
-        this._windows = new Set();
+        this._enabled = true;
         this._timer = 0;
-        this._dbus = Gio.DBusExportedObject.wrapJSObject(XML, this);
-        this._dbus.export(Gio.DBus.session, PATH);
-
-        const changed = () => this._changed();
-        const on = (obj, ...signals) => obj.connectObject(...signals.flatMap(s => [s, changed]), this);
-        on(global.display, 'restacked', 'notify::focus-window', 'workareas-changed', 'in-fullscreen-changed');
-        on(global.backend.get_monitor_manager(), 'monitors-changed');
-        on(global.workspace_manager, 'active-workspace-changed');
-        on(Main.overview, 'showing', 'hiding', 'hidden');
-        global.display.connectObject('window-created', (_d, w) => {
-            this._watch(w);
-            this._changed();
-        }, this);
-        for (const a of global.get_window_actors())
-            this._watch(a.meta_window);
-        this._drawing = null;
-        this._pointer = null;
-        this._daemon = Gio.bus_watch_name_on_connection(Gio.DBus.session, TRUSTED_NAME,
-            Gio.BusNameWatcherFlags.NONE, null, () => {
-                this._clear();
-                this._release();
+        this._monitor = this.dir.monitor_directory(Gio.FileMonitorFlags.WATCH_MOVES, null);
+        this._monitor.connect('changed', () => {
+            if (this._timer)
+                GLib.source_remove(this._timer);
+            this._timer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, SETTLED_MS, () => {
+                this._timer = 0;
+                this._load();
+                return GLib.SOURCE_REMOVE;
             });
-        global.stage.connectObject('captured-event', (_stage, event) => {
-            // Never consume the event or restore over the user's new position.
-            if (this._pointer && physicalPointer(event, Clutter.EventType)) {
-                this._release(false);
-                this._emit('PointerTakeover', null);
-            }
-            return captured(event, Clutter, () => this._emit('EscapePressed', null));
-        }, this);
+        });
+        this._load();
     }
 
     disable() {
-        this._clear();
-        this._release();
-        Gio.bus_unwatch_name(this._daemon);
-        for (const obj of [global.display, global.backend.get_monitor_manager(), global.workspace_manager,
-            Main.overview, global.stage, ...this._windows])
-            obj.disconnectObject(this);
+        this._enabled = false;
+        this._monitor.cancel();
         if (this._timer)
             GLib.source_remove(this._timer);
-        this._dbus.unexport();
-        this._windows = this._dbus = null;
+        this._running?.disable();
+        this._monitor = this._running = this._loaded = null;
         this._timer = 0;
     }
 
-    _watch(w) {
-        if (!w || this._windows.has(w))
-            return;
-        // A drawing points at pixels of the screen: when a window moves it would point at nothing.
-        const moved = () => {
-            this._clear();
-            this._changed();
-        };
-        w.connectObject('position-changed', moved, 'size-changed', moved, 'notify::minimized', moved, 'workspace-changed', moved,
-            'unmanaged', () => {
-                // The Shell's tracker would otherwise keep the closed window alive.
-                w.disconnectObject(this);
-                this._windows.delete(w);
-                moved();
-            }, this);
-        this._windows.add(w);
-    }
-
-    _changed() {
-        this._generation++;
-        if (this._timer)
-            return;
-        this._timer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, DEBOUNCE_MS, () => {
-            this._timer = 0;
-            this._emit('Changed', GLib.Variant.new_tuple([GLib.Variant.new_uint64(this._generation)]));
-            return GLib.SOURCE_REMOVE;
-        });
-    }
-
-    // To the owner of the Highdive name only, never broadcast.
-    _emit(signal, parameters) {
-        this._owner().then(owner => owner && Gio.DBus.session.emit_signal(owner, PATH, IFACE, signal, parameters)).catch(() => {});
-    }
-
-    _owner() {
-        return new Promise(resolve => Gio.DBus.session.call(
-            'org.freedesktop.DBus', '/org/freedesktop/DBus', 'org.freedesktop.DBus', 'GetNameOwner',
-            GLib.Variant.new_tuple([GLib.Variant.new_string(TRUSTED_NAME)]), null, Gio.DBusCallFlags.NONE, 1000, null,
-            (c, res) => {
-                try {
-                    resolve(c.call_finish(res).deepUnpack()[0]);
-                } catch {
-                    resolve(null);
-                }
-            }));
-    }
-
-    SnapshotAsync(_params, invocation) {
-        this._trusted(invocation, () => {
-            const banner = Main.messageTray._banner && Main.messageTray._bannerBin;
-            const [x, y, width, height] = banner?.visible ? (e => [e.get_x(), e.get_y(), e.get_width(), e.get_height()])(banner.get_transformed_extents()) : [0, 0, 0, 0];
-            const result = snapshot({
-                display: global.display,
-                actors: global.get_window_actors(),
-                overview: covered(Main.overview.visible, Main.actionMode, Shell.ActionMode),
-                banner: width > 0 ? {x: Math.floor(x), y: Math.floor(y), width: Math.ceil(width), height: Math.ceil(height)} : null,
-                generation: this._generation,
-            });
-            invocation.return_value(new GLib.Variant('(tba(iiii)a(iiiid)a(tu(iiii)(iiii)(iiii)ibyu))', result));
-        });
-    }
-
-    WindowsAsync(_params, invocation) {
-        this._trusted(invocation, () => invocation.return_value(new GLib.Variant('(a(tss))', [listing(global.display)])));
-    }
-
-    ActivateAsync([id], invocation) {
-        this._trusted(invocation, () => {
-            const w = find(global.display, id);
-            if (!w) {
-                invocation.return_dbus_error('org.freedesktop.DBus.Error.Failed', 'no such window');
-                return;
-            }
-            Main.activateWindow(w);
-            invocation.return_value(null);
-        });
-    }
-
-    AnnotateAsync([json, milliseconds], invocation) {
-        this._trusted(invocation, () => {
-            let shapes;
-            try {
-                shapes = parse(json);
-            } catch (e) {
-                invocation.return_dbus_error('org.freedesktop.DBus.Error.InvalidArgs', String(e));
-                return;
-            }
-            this._clear();
-            // Text width needs a font; any cairo context has one.
-            const probe = new Cairo.Context(new Cairo.ImageSurface(Cairo.Format.A8, 1, 1));
-            probe.selectFontFace('Sans', 0, 1);
-            probe.setFontSize(22);
-            const whole = bounds(shapes, text => probe.textExtents(text).width).map(Math.floor);
-            probe.$dispose();
-            const rect = clip(whole, [global.stage.width, global.stage.height]);
-            if (!rect) {
-                invocation.return_dbus_error('org.freedesktop.DBus.Error.InvalidArgs', 'outside the screen');
-                return;
-            }
-            const [x, y, width, height] = rect;
-            // Not reactive, so every click goes through to the window below.
-            const actor = new St.DrawingArea({reactive: false, x, y, width, height});
-            const start = St.Settings.get().enable_animations ? GLib.get_monotonic_time() : 0;
-            const grown = () => Math.min(1, (GLib.get_monotonic_time() - start) / (DRAW_MS * 1000));
-            actor.connect('repaint', () => {
-                const cr = actor.get_context();
-                paint(cr, shapes, [x, y], grown());
-                cr.$dispose();
-            });
-            place(Main.layoutManager, actor);
-            // It draws itself once, then the screen is still again.
-            const drawing = start ? GLib.timeout_add(GLib.PRIORITY_DEFAULT, 16, () => {
-                actor.queue_repaint();
-                return grown() < 1 ? GLib.SOURCE_CONTINUE : (this._drawing.drawing = 0, GLib.SOURCE_REMOVE);
-            }) : 0;
-            this._drawing = {actor, rect, drawing, timer: GLib.timeout_add(GLib.PRIORITY_DEFAULT, lifetime(milliseconds), () => {
-                this._drawing.timer = 0;
-                this._clear();
-                return GLib.SOURCE_REMOVE;
-            })};
-            invocation.return_value(null);
-        });
-    }
-
-    // The agent is about to move the one seat pointer to (x, y). The first call of a use notes where the
-    // user's pointer is, before anything moves it. Nothing is drawn and the native pointer stays visible.
-    PointerAtAsync([x, y], invocation) {
-        this._trusted(invocation, () => {
-            const p = this._pointer ??= {original: global.get_pointer().slice(0, 2), timer: 0};
-            p.point = [x, y];
-            if (p.timer)
-                GLib.source_remove(p.timer);
-            p.timer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, MAX_MS, () => {
-                p.timer = 0;
-                this._release();
-                return GLib.SOURCE_REMOVE;
-            });
-            invocation.return_value(null);
-        });
-    }
-
-    PointerReleaseAsync(_params, invocation) {
-        this._trusted(invocation, () => {
-            this._release();
-            invocation.return_value(null);
-        });
-    }
-
-    // False when no text field that takes text this way has the focus: nothing is typed then.
-    CommitTextAsync([text], invocation) {
-        this._trusted(invocation, () => {
-            const field = !!Main.inputMethod.currentFocus;
-            if (field)
-                Main.inputMethod.commit(text);
-            GLib.timeout_add(GLib.PRIORITY_DEFAULT, field ? COMMIT_MS : 0, () => {
-                invocation.return_value(new GLib.Variant('(b)', [field]));
-                return GLib.SOURCE_REMOVE;
-            });
-        });
-    }
-
-    PointerPositionAsync(_params, invocation) {
-        this._trusted(invocation, () =>
-            invocation.return_value(new GLib.Variant('(ii)', global.get_pointer().slice(0, 2))));
-    }
-
-    // Mutter's screencast sends a frame only when the stage paints, so a still screen needs one asked for.
-    RedrawAsync(_params, invocation) {
-        this._trusted(invocation, () => {
-            global.stage.queue_redraw();
-            invocation.return_value(null);
-        });
-    }
-
-    ClearAnnotationsAsync(_params, invocation) {
-        this._trusted(invocation, () => {
-            this._clear();
-            invocation.return_value(null);
-        });
-    }
-
-    OverlaysAsync(_params, invocation) {
-        this._trusted(invocation, () => invocation.return_value(new GLib.Variant('(a(iiii))', [this._drawing ? [this._drawing.rect] : []])));
-    }
-
-    _clear() {
-        const d = this._drawing;
-        if (!d)
-            return;
-        this._drawing = null;
-        for (const source of [d.timer, d.drawing])
-            if (source)
-                GLib.source_remove(source);
-        Main.layoutManager.removeChrome(d.actor);
-        d.actor.destroy();
-    }
-
-    // Put the user's pointer back, unless the user has moved it since the agent left it.
-    _release(restore = true) {
-        const p = this._pointer;
-        if (!p)
-            return;
-        this._pointer = null;
-        if (p.timer)
-            GLib.source_remove(p.timer);
-        if (!restore || !atTarget(global.get_pointer(), p.point))
-            return;
+    async _load() {
         try {
-            seat(global.stage, Clutter).warp_pointer(...p.original);
-        } catch (error) {
-            console.error('Highdive could not restore the pointer', error);
-        }
-    }
-
-    _trusted(invocation, run) {
-        const sender = invocation.get_sender();
-        this._owner().then(owner => {
-            if (!isTrusted(sender, owner)) {
-                invocation.return_dbus_error('org.freedesktop.DBus.Error.AccessDenied', `only the owner of ${TRUSTED_NAME} may call`);
+            const version = CODE.map(name => this.dir.get_child(name)
+                .query_info('etag::value', Gio.FileQueryInfoFlags.NONE, null).get_etag()).join('-').replaceAll(':', '.');
+            if (version === this._loaded)
                 return;
-            }
-            run();
-        }).catch(e => invocation.return_dbus_error('org.freedesktop.DBus.Error.Failed', String(e)));
-    }
-
-    get Version() {
-        return 9;
+            // GJS keeps modules by their whole address, so another query is another module; the code that ran before stays in memory, unused.
+            const {default: Windows} = await import(`${this.dir.get_child(CODE[0]).get_uri()}?v=${version}`);
+            if (!this._enabled || version === this._loaded)
+                return;
+            this._running?.disable();
+            this._running = null;
+            const next = new Windows();
+            next.enable();
+            this._running = next;
+            this._loaded = version;
+        } catch (error) {
+            // A half-written or removed file: what runs keeps running.
+            console.error('Highdive could not load its extension', error);
+        }
     }
 }

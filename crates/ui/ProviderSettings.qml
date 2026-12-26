@@ -1,5 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
+import Highdive
 
 // Two pages: who answers ("providers"), and that one's connection, model and limits ("ai"). Nothing here claims a
 // connection that was not observed: models appear only after the provider really answered.
@@ -28,6 +29,23 @@ Column {
     readonly property bool usable: connected && (usesKey ? !loading : controller.modelState === "ready")
     readonly property bool codexMissing: (controller.modelsProblem || "").indexOf("codex not found") >= 0
     readonly property bool codexSignedOut: (controller.modelsProblem || "").indexOf("sign in to Codex") >= 0
+    // `highdive setup codex`: Codex's own sign-in, which the user finishes in the browser.
+    property bool signingIn: false
+    property string signInProblem: ""
+    function signIn() {
+        if (signingIn) { codexLogin.cancelDownload("codex"); return }
+        signingIn = true
+        signInProblem = ""
+        codexLogin.download("codex", JSON.stringify(["codex"]))
+    }
+    Preferences {
+        id: codexLogin
+        onDownloadFinished: function(id, why) {
+            root.signingIn = false
+            root.signInProblem = why
+            root.controller.checkModels()
+        }
+    }
     readonly property string modelsErrorTitle: {
         const why = (controller.modelsProblem || "").toLowerCase()
         if (codexMissing) return qsTr("Codex is not on this computer")
@@ -201,7 +219,8 @@ Column {
         tone: "danger"
         title: root.modelsErrorTitle
         text: root.codexMissing ? qsTr("Install it and sign in once with ChatGPT.")
-            : root.codexSignedOut ? qsTr("Run codex login in a terminal.")
+            : root.codexSignedOut ? root.signingIn ? qsTr("Finish signing in in your browser.")
+                : root.signInProblem !== "" ? root.signInProblem : qsTr("Sign in once with ChatGPT, in your browser.")
             : root.controller.modelsProblem
 
         SettingsButton {
@@ -212,6 +231,14 @@ Column {
         }
 
         SettingsButton {
+            visible: root.codexSignedOut
+            label: root.signingIn ? qsTr("Cancel") : qsTr("Sign in")
+            kind: root.signingIn ? "secondary" : "primary"
+            onClicked: root.signIn()
+        }
+
+        SettingsButton {
+            visible: !root.signingIn
             label: qsTr("Try again")
             glyph: "refresh"
             onClicked: root.controller.checkModels()

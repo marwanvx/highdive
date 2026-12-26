@@ -2,6 +2,7 @@
 //! text. An application that announces nothing gives no answer, never a guess.
 use super::value::{EDITABLE, FOCUSED};
 use super::*;
+use crate::elements::NOT_RECEIVED;
 use futures_util::stream;
 use std::sync::{Arc, Mutex};
 use zbus::{MatchRule, Message, MessageStream, message::Type};
@@ -106,9 +107,9 @@ impl Heard {
                 let on = describe(bus, &app, &path).await.ok()?;
                 return match (typing, received) {
                     (true, true) => Some(format!("it went into {on}")),
-                    (true, false) if state & EDITABLE == 0 => Some(format!(
-                        "but no text field reported receiving it: the keyboard is on {on}"
-                    )),
+                    (true, false) if state & EDITABLE == 0 => {
+                        Some(format!("{NOT_RECEIVED}: the keyboard is on {on}"))
+                    }
                     (true, false) => None,
                     (false, _) => moved.then(|| format!("the keyboard is now on {on}")),
                 };

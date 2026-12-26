@@ -28,6 +28,21 @@ pub struct Consent {
     model: Option<String>,
 }
 
+/// Let the user sign in to their Codex, in the browser. Highdive sees neither password nor token.
+pub(crate) fn sign_in(codex_path: Option<&std::path::Path>) -> std::io::Result<()> {
+    let mut login = launch::login(codex_path).map_err(std::io::Error::other)?;
+    // Take its place, so that ending this process ends the sign-in.
+    #[cfg(unix)]
+    return Err(std::os::unix::process::CommandExt::exec(&mut login));
+    #[cfg(not(unix))]
+    match login.status()? {
+        status if status.success() => Ok(()),
+        status => Err(std::io::Error::other(format!(
+            "the sign-in ended with {status}"
+        ))),
+    }
+}
+
 impl Consent {
     pub(crate) fn granted(codex_path: Option<PathBuf>, model: Option<String>) -> Self {
         Self { codex_path, model }
@@ -98,15 +113,18 @@ const HARMLESS_ITEMS: &[&str] = &[
 const PREFERRED_MODEL: &str = "gpt-6-luna";
 /// Thread config key that offers our tools to the model directly, not only inside code mode.
 const DIRECT_TOOLS: &str = "features.code_mode.direct_only_tool_namespaces";
-/// Thread config keys that take away Codex's goal, sleep, question and sub-agent tools, and skills. Like
+/// Thread config keys that take away Codex's goal, sleep, question and sub-agent tools, skills and a note. Like
 /// DIRECT_TOOLS and CATALOG, another CLI version may not take them, so none is required.
-const TOOLS_OFF: [&str; 5] = [
+const TOOLS_OFF: [&str; 6] = [
     "features.goals",
     "features.sleep_tool",
     "tools.experimental_request_user_input.enabled",
     "agents.enabled",
     // The list of the user's skills: files the model cannot open here.
     "skills.include_instructions",
+    // Every finished task ends with an interrupt, which Codex would report as the user stopping it halfway.
+    // Highdive says itself when a request really ended early.
+    "agents.interrupt_message",
 ];
 /// Thread config key that replaces Codex's model list, here by one without its built-in tools.
 const CATALOG: &str = "model_catalog_json";
@@ -128,6 +146,10 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// A model that sends nothing at all for this long, between tool calls, is not coming back.
 const NO_ANSWER: Duration = Duration::from_secs(90);
+
+/// The first try gets less: over a connection that silently died nothing ever comes, and asking
+/// again takes seconds. As for the other online providers.
+const NO_START: Duration = Duration::from_secs(30);
 
 /// How long a stopped turn gets to acknowledge its interrupt before it is left behind. Whatever
 /// the turn still sends is ignored: it is no longer the current turn.
@@ -213,6 +235,8 @@ pub struct Codex<R, W> {
     _tree: launch::Tree,
     /// The folder Codex runs from; removed after the child.
     _home: Option<tempfile::TempDir>,
+    /// Codex adds the user's AGENTS.md to the conversation.
+    coding_notes: bool,
 }
 
 impl Codex<ChildStdout, ChildStdin> {
@@ -279,7 +303,8 @@ impl Codex<ChildStdout, ChildStdin> {
     }
 
     async fn launch(consent: &Consent) -> Result<Self, EngineError> {
-        let (mut command, catalog, home) = launch::command(consent.codex_path.as_deref()).await?;
+        let (mut command, catalog, home, notes) =
+            launch::command(consent.codex_path.as_deref()).await?;
         let (mut child, tree) =
             launch::spawn(&mut command).map_err(|e| EngineError::Launch(e.to_string()))?;
         let (Some(tx), Some(rx)) = (child.stdin.take(), child.stdout.take()) else {
@@ -289,6 +314,7 @@ impl Codex<ChildStdout, ChildStdin> {
         codex.catalog = catalog;
         codex._tree = tree;
         codex._home = home;
+        codex.coding_notes = notes;
         Ok(codex)
     }
 }
@@ -337,6 +363,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Codex<R, W> {
             _child: child,
             _tree: Default::default(),
             _home: None,
+            coding_notes: false,
         }
     }
 
@@ -506,6 +533,11 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Codex<R, W> {
         instructions: &str,
         mut config: Value,
     ) -> Result<Value, EngineError> {
+        let mut instructions = instructions.to_owned();
+        if self.coding_notes {
+            instructions.push_str("\n\n");
+            instructions.push_str(launch::CODING_NOTES);
+        }
         config["web_search"] = json!("disabled");
         // Codex would tell the model its sandbox is read-only, which it reads as a limit on
         // Highdive's tools. The sandbox stays on; only the model-visible text is dropped.
@@ -750,6 +782,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Codex<R, W> {
                 reply: Reply::default(),
                 open: false,
             };
+            let patience = crate::budget::scaled(if retried { NO_ANSWER } else { NO_START });
             loop {
                 // Queued messages may predate the flush. Only mark a fresh read.
                 let msg = match self.queue.pop_front() {
@@ -768,13 +801,12 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Codex<R, W> {
                             return Ok(String::new());
                         }
                         // Every message restarts the wait; a running tool is not waited on here.
-                        () = tokio::time::sleep(crate::budget::scaled(NO_ANSWER)) => {
+                        () = tokio::time::sleep(patience) => {
                             let _ = timeout(INTERRUPT_WAIT, self.cancel(&turn)).await;
                             if retried {
-                                return Err(EngineError::Failed(format!(
-                                    "the model did not answer for {} seconds, twice. Try again.",
-                                    crate::budget::scaled(NO_ANSWER).as_secs()
-                                )));
+                                return Err(EngineError::Failed(
+                                    "the model did not answer, twice. Try again.".into(),
+                                ));
                             }
                             retried = true;
                             // The thread keeps what ran, so it must not be asked to start over.

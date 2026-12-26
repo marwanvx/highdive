@@ -3,7 +3,7 @@ members = ["crates/agent", "crates/bench", "crates/cli", "crates/core", "crates/
 resolver = "3"
 
 [workspace.package]
-version = "0.2.1"
+version = "0.2.2"
 edition = "2024"
 license = "Apache-2.0"
 repository = "https://github.com/marwanvx/highdive"
@@ -11,14 +11,15 @@ readme = "README.md"
 
 # Versions, and features every user needs; a crate adds its own features.
 [workspace.dependencies]
-highdive-agent = { version = "0.2.1", path = "crates/agent" }
-highdive-bench = { version = "0.2.1", path = "crates/bench" }
-highdive-core = { version = "0.2.1", path = "crates/core" }
-highdive-desktop = { version = "0.2.1", path = "crates/desktop" }
-highdive-voice = { version = "0.2.1", path = "crates/voice" }
+highdive-agent = { version = "0.2.2", path = "crates/agent" }
+highdive-bench = { version = "0.2.2", path = "crates/bench" }
+highdive-core = { version = "0.2.2", path = "crates/core" }
+highdive-desktop = { version = "0.2.2", path = "crates/desktop" }
+highdive-voice = { version = "0.2.2", path = "crates/voice" }
 cc = "1.14.0"
 futures-util = "0.3.34"
 hound = "3.5.1"
+libc = "0.2.191"
 png = "0.18.1"
 rustix = "1.1.6"
 # ring, not the default aws-lc-rs: no C++/cmake build and cheaper to compile.

@@ -312,10 +312,12 @@ Window {
         const afresh = !visible || !!section
         if (section) guide = ""
         if (afresh) { view = section || ""; start.forceActiveFocus(); scroller.contentY = 0 }
-        // Windows leaves a new window in a corner; X11's window managers place it.
-        if (!visible && Qt.platform.os === "windows") {
+        // In the middle, where the logo was: Windows and GNOME would leave a new window in a corner or at a side.
+        if (!visible) {
+            // On X11 the available height is that of all the screens together.
+            const high = Qt.platform.os === "windows" ? Screen.desktopAvailableHeight : Screen.height
             x = Screen.virtualX + Math.round((Screen.width - width) / 2)
-            y = Screen.virtualY + Math.max(Math.round((Screen.desktopAvailableHeight - height) / 2), clearOfBar)
+            y = Screen.virtualY + Math.max(Math.round((high - height) / 2), clearOfBar)
         }
         problem = ""
         keyProblem = ""
@@ -485,8 +487,14 @@ Window {
         // the title bar to the system under high contrast. Set before the window exists, so it never flashes.
         if (Qt.platform.os === "windows") Qt.styleHints.colorScheme = Qt.ColorScheme.Dark
         reload()
-        if (config.show_guide || Qt.application.arguments.includes("--setup")) openSettings()
+        // Once an AI is chosen this is no longer the first start, only an unfinished guide.
+        if (config.show_guide && config.engine === "") {
+            controlsPage.listControls()
+            firstStart()
+        } else if (config.show_guide || Qt.application.arguments.includes("--setup")) openSettings()
     }
+    // Nobody has used Highdive here yet: something may be shown before the guide.
+    signal firstStart
     // A guide opened by hand ends with its window; a new install's waits until it is finished or skipped.
     onVisibleChanged: if (!visible && !config.show_guide) guide = ""
 

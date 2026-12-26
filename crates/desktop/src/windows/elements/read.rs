@@ -3,7 +3,7 @@ use super::{act::lineage, map::*, *};
 use crate::{
     capture::filter::Rect,
     control_types::{self as kind, ASKS_FOR_INPUT, selection},
-    elements::FieldTarget,
+    elements::{FieldTarget, NOT_RECEIVED, SELECTED_CHARS},
 };
 use ::windows::{
     Win32::{
@@ -12,7 +12,10 @@ use ::windows::{
     },
     core::PWSTR,
 };
-use highdive_core::{action::Context, risk::in_terminal};
+use highdive_core::{
+    action::Context,
+    risk::{self, in_terminal},
+};
 use std::ops::Range;
 
 /// Longer texts are read this far.
@@ -20,6 +23,8 @@ const WHOLE: usize = 16384;
 /// STATE_SYSTEM_DEFAULT of the older accessibility interface, which UI Automation passes on.
 const DEFAULT: i32 = 0x100;
 const CUT: usize = 40;
+/// Selected ranges that are read; only an editor with several carets has more than one.
+const RANGES: i32 = 8;
 /// The class of the hidden field xterm.js takes its keys through: the terminal of VS Code and other editors,
 /// which UI Automation otherwise reports as any text field.
 const XTERM: &str = "xterm-helper-textarea";
@@ -298,6 +303,74 @@ pub(super) fn focused(
     Ok(Some(FieldSample { text, target, edit }))
 }
 
+/// The text selected in the focused element of `window`, or in the document around it, and whether there
+/// is more than was read.
+pub(super) fn selected(s: &mut Session, window: u64) -> io::Result<Option<(String, bool)>> {
+    let window = live(window)?;
+    let element = focused_element(s)?;
+    let up = lineage(s, &element);
+    if !inside(window, &up) {
+        return Ok(None);
+    }
+    for element in &up {
+        if password(element) {
+            return Ok(None);
+        }
+        // SAFETY: a cached pattern of the element.
+        let pattern =
+            unsafe { element.GetCachedPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId) };
+        let Ok(pattern) = pattern else { continue };
+        let found = selection_of(&pattern).map_err(failed)?;
+        let field = field(element);
+        if let Some((ranges, more)) = found {
+            let private = field
+                && risk::private_field(&action::Element {
+                    role: "textbox".into(),
+                    name: name(element),
+                    ..Default::default()
+                });
+            return Ok((!private && !ranges.is_empty()).then(|| (ranges.join("\n"), more)));
+        }
+        // A field with nothing selected: what is around it is not looked at.
+        if field {
+            break;
+        }
+    }
+    Ok(None)
+}
+
+/// The selected ranges' texts. None: nothing is selected. An empty list: the selection holds a
+/// password box, so none of it is read.
+fn selection_of(
+    pattern: &IUIAutomationTextPattern,
+) -> ::windows::core::Result<Option<(Vec<String>, bool)>> {
+    // SAFETY: calls on the element's text pattern and on the ranges and elements it returns.
+    unsafe {
+        // A control without selection answers with no array at all.
+        let Ok(ranges) = pattern.GetSelection() else {
+            return Ok(None);
+        };
+        let count = ranges.Length()?;
+        let mut texts = Vec::new();
+        for i in 0..count.min(RANGES) {
+            let range = ranges.GetElement(i)?;
+            // One more than is sent, so that a cut shows. A caret alone is an empty range.
+            let text = range.GetText(SELECTED_CHARS as i32 + 1)?.to_string();
+            if text.is_empty() {
+                continue;
+            }
+            let held = range.GetChildren()?;
+            for j in 0..held.Length()? {
+                if held.GetElement(j)?.CurrentIsPassword()?.as_bool() {
+                    return Ok(Some((Vec::new(), false)));
+                }
+            }
+            texts.push(text);
+        }
+        Ok((!texts.is_empty()).then_some((texts, count > RANGES)))
+    }
+}
+
 pub(super) fn text_at(s: &mut Session, x: f64, y: f64) -> io::Result<Option<String>> {
     let element = hit(s, x, y)?;
     let up = lineage(s, &element);
@@ -380,12 +453,8 @@ pub(super) fn heard(s: &mut Session, typing: bool) -> io::Result<Option<String>>
         };
         if answer.is_some() || Instant::now() >= end {
             return Ok(answer.or_else(|| {
-                (typing && !password(&element) && !field(&element)).then(|| {
-                    format!(
-                        "but no text field reported receiving it: the keyboard is on {}",
-                        said(&element)
-                    )
-                })
+                (typing && !password(&element) && !field(&element))
+                    .then(|| format!("{NOT_RECEIVED}: the keyboard is on {}", said(&element)))
             }));
         }
         std::thread::sleep(Duration::from_millis(10));

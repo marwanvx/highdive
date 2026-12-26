@@ -4,6 +4,32 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-26
+
+- Tasks finish sooner: an action and its closing answer now come in one reply of the AI model.
+- On Linux, buttons and fields on a page with many links are found by name.
+- Highdive is told which apps are open, and finds a window by the name people use for its app.
+- The very first start opens with a short logo animation, then the setup guide.
+- On Linux, Settings opens in the middle of the screen instead of where the desktop puts it.
+- Highdive checks that a file it saved or an item it added is really there before it says so.
+- When Codex does not answer, Highdive asks again after 30 seconds instead of 90.
+- Highdive looks again before it says "done" when typed text may not have reached a text field.
+- When several controls share a name, Highdive picks among them at once instead of waiting.
+- On X11, the picture sent to the AI model is only the window, without the black area around it.
+- Highdive is told which field you are in when you ask, so "write it here" needs no hunting.
+- Highdive is told which text you have selected when you ask, so "translate this" or "shorten this" means the selection.
+- The AI model is told your computer's date, time and UTC offset with each request, so "today" or "next Friday" mean what you mean.
+- The AI model is told where your Documents and Downloads folders are, also when their names are translated or you moved them. Your account name is not sent.
+- With more than one screen, the AI model is told their sizes and which one the window it sees is on.
+- The AI model is told your operating system and desktop, so it need not guess their shortcuts and app names from the picture.
+- On GNOME, an update no longer needs you to log out and in. **This one still does, once**, because the extension from 0.2.1 or older cannot replace itself.
+- Drag the bar anywhere on the screen. It stays there after a restart, and near the bottom its text box, replies and questions open upward.
+- **Check** under Settings → Pointer and shortcuts says when GNOME still runs an older extension and a log out is needed. Before, it said all was well.
+- Waiting for something slow, such as a long installation, no longer counts as being stuck.
+- No terminal needed for setup: a button turns on the GNOME extension, or opens the log out dialog when GNOME has to load it first, and **Sign in** opens Codex's sign-in in the browser.
+- **See buttons and text in apps**, a new switch in the setup guide on GNOME and in Settings → Pointer and shortcuts on Linux: Firefox and other apps then tell Highdive their buttons, links and text. A new install turns it on; after an update from an older version, turn it on yourself.
+- Reading a long page or list no longer jumps over parts of it, and a scroll that moves nothing says so instead of looking like a frozen page.
+
 ## [0.2.1] - 2026-12-26
 
 - What you say or type while a task runs now joins that task, with Codex too. The end of a sentence after a short pause no longer starts a new request.
@@ -45,7 +71,8 @@ The first release.
 - Runs on X11 and GNOME Wayland, with a `.deb` for Ubuntu 24.04 and 26.04 on Intel, AMD and ARM.
 - Includes an untested preview for Windows 10 and 11, as an installer.
 
-[Unreleased]: https://github.com/marwanvx/highdive/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/marwanvx/highdive/compare/v0.2.2...HEAD
+[0.2.2]: https://github.com/marwanvx/highdive/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/marwanvx/highdive/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/marwanvx/highdive/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/marwanvx/highdive/releases/tag/v0.1.0

@@ -101,7 +101,12 @@ async fn a_failed_step_ends_the_group_and_the_report_says_what_ran() {
     assert_eq!(typed(&shared), ["a"]);
     let r = &results[0];
     assert!(!r.ok && r.image.is_some(), "{}", r.text);
-    for part in ["Ran 2 of 3", "Stopped at step 2 key", "Not run: 3 type"] {
+    for part in [
+        "Ran 2 of 3",
+        "2 key failed: ",
+        ". Stopped at step 2 key",
+        "Not run: 3 type",
+    ] {
         assert!(r.text.contains(part), "{part}: {}", r.text);
     }
     assert!(*shared.pointer_released.lock().unwrap() > 0);
@@ -132,6 +137,40 @@ async fn positions_are_skipped_once_the_view_changed_and_keys_still_run() {
         "{}",
         results[0].text
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn done_counts_only_when_the_checked_result_is_there() {
+    let dir = tempfile::tempdir().unwrap();
+    let there = dir.path().join("there.txt");
+    std::fs::write(&there, "").unwrap();
+    let file = |path: std::path::PathBuf| serde_json::json!({"op": "check", "target": path});
+    let control = |name: &str| serde_json::json!({"op": "check", "element": name});
+    for (check, ends) in [
+        (file(there), true),
+        (file(dir.path().join("missing.txt")), false),
+        (control("Saved"), true),
+        (control("Sent"), false),
+    ] {
+        let (mut tools, shared) = crate::fake::tools(true);
+        assert!(tools.run("s", parse("screenshot", "{}").unwrap()).await.ok);
+        *shared.elements.lock().unwrap() = Some(vec![highdive_desktop::elements::Element {
+            role: "listitem",
+            name: "Saved".into(),
+            rect: highdive_desktop::capture::filter::Rect {
+                x: 10,
+                y: 10,
+                width: 40,
+                height: 20,
+            },
+            handle: None,
+        }]);
+        let mut batch = crate::stream::Batch::default();
+        let args = serde_json::json!({"steps": [key("down"), check], "done": "Saved."}).to_string();
+        let result = batch.dispatch(&mut tools, "1", "do", &args).await;
+        let text = &result.text;
+        assert_eq!((result.ok, tools.has_ended()), (ends, ends), "{text}");
+    }
 }
 
 #[tokio::test]
@@ -259,6 +298,17 @@ async fn a_task_that_changes_nothing_pauses_and_continue_resumes_it() {
     // Looking again while something loads is not repeating an action.
     let (tools, _) = setup().await;
     let mut script = vec![vec![call(0, "screenshot", "{}")]; 6];
+    script.push(done());
+    let outcome = Agent::new(Rounds::new(script), tools)
+        .run("go")
+        .await
+        .unwrap();
+    assert!(matches!(outcome, Outcome::Done { .. }), "{outcome:?}");
+    // Nor is the same wait on a screen that stays as it is, such as a long installation.
+    let (tools, shared) = setup().await;
+    *shared.inert.lock().unwrap() = true;
+    let wait = act(serde_json::json!([{"op": "wait", "ms": 20}]));
+    let mut script = vec![wait; 6];
     script.push(done());
     let outcome = Agent::new(Rounds::new(script), tools)
         .run("go")

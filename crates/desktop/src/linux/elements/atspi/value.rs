@@ -242,7 +242,7 @@ pub(super) fn focused_window<'a>(windows: &'a [Win], top: &Toplevel) -> Option<&
 }
 
 /// Showing nodes of a window, level by level, with their state word.
-async fn showing(
+pub(super) async fn showing(
     bus: &Connection,
     app: &str,
     window: &str,

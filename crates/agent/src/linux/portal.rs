@@ -1,9 +1,11 @@
 //! The Wayland desktop: PipeWire frames cropped to the focused window, and EIS input. Needs the
 //! one granted portal session; nothing here opens a session of its own.
 use crate::{
-    desktop::{Desktop, FrameTarget, Shown, View, drawing, focus_id, window},
+    desktop::{
+        Desktop, FrameTarget, Screens, Shown, View, drawing, focus_id, pixels, uncovered, window,
+    },
     image::Image,
-    linux::elements::{field_toplevel, focused_elements, operation, set_value},
+    linux::elements::{field_toplevel, focused_elements, operation, set_value, users_toplevel},
 };
 use highdive_core::{
     action::{Authorized, Context, Effect, InputEvent},
@@ -688,6 +690,14 @@ impl<S: SceneSource> Desktop for PortalDesktop<S> {
         self.scenes.focused_id().await.ok()
     }
 
+    fn screens(&mut self) -> Option<Screens> {
+        self.shown.as_ref()?;
+        let window = pixels(self.layout.streams().first()?.logical);
+        // The monitors the user shares: the others can be neither seen nor clicked.
+        let monitors = self.outputs.iter().filter_map(|o| o.logical).collect();
+        Some((monitors, window))
+    }
+
     fn show_frame(
         &mut self,
         FrameTarget {
@@ -705,6 +715,22 @@ impl<S: SceneSource> Desktop for PortalDesktop<S> {
             extent,
             overlays,
         });
+    }
+
+    async fn focused_control(&mut self, _window: u64) -> Option<highdive_core::action::Element> {
+        let top = users_toplevel(
+            self.scenes.toplevels().await.ok()?,
+            highdive_core::is_client,
+        )?;
+        self.values.focused_control(&top).await
+    }
+
+    async fn selected_text(&mut self, _window: u64) -> Option<(String, bool)> {
+        let top = users_toplevel(
+            self.scenes.toplevels().await.ok()?,
+            highdive_core::is_client,
+        )?;
+        self.values.selected_text(&top).await
     }
 
     async fn field_text(
@@ -762,11 +788,7 @@ impl<S: SceneSource> Desktop for PortalDesktop<S> {
         let (x, y) = self
             .layout
             .to_logical(&ModelPoint::new(shown.generation, 0, x, y))?;
-        if Shown::covered(self.shown.as_ref(), &scene, x, y) {
-            return Err(io::Error::other(
-                "another window or a notification is over that point: take a new screenshot",
-            ));
-        }
+        uncovered(&scene, &shown.overlays, x, y)?;
         Ok((x, y))
     }
 
@@ -1170,6 +1192,17 @@ mod tests {
             ..shown()
         };
         assert!(Shown::covered(Some(&stale), &with_ring, 20., 20.));
+        let why = |scene: &Scene| {
+            uncovered(scene, &stale.overlays, 20., 20.)
+                .unwrap_err()
+                .to_string()
+        };
+        assert!(why(&with_ring).contains("Highdive's own bar"));
+        // Another window there too: a new screenshot shows what changed.
+        let mut both = scene(7, 40);
+        both.overlays = vec![ring];
+        both.occluders = vec![ring];
+        assert!(why(&both).contains("take a new screenshot"));
         assert!(Shown::reachable(Some(&stale), Ok(7), Ok(with_ring), Some((20., 20.))).is_err());
         // The same drawing gone from the scene hides nothing.
         assert!(!Shown::covered(Some(&stale), &scene(7, 40), 20., 20.));

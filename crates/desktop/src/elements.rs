@@ -95,9 +95,20 @@ pub struct Elements {
     shown: Option<(Option<u64>, Vec<Element>)>,
 }
 
+/// What pages and lists are made of. Hundreds of these can hide the few buttons and fields.
+pub const CONTENT: [&str; 3] = ["link", "listitem", "treeitem"];
+
 /// Longest element name shown to the model, and the length of one named with a view.
 pub const MAX_NAME: usize = 80;
 pub const TOLD_NAME: usize = 40;
+/// How many characters of the user's selection go with a request.
+pub const SELECTED_CHARS: usize = 1000;
+
+/// How the answer about typed text starts when the keyboard was not in a text field.
+pub const NOT_RECEIVED: &str = "but no text field reported receiving it";
+
+/// How many controls of one name are listed when the name does not tell which is meant.
+const MAX_ALIKE: usize = 10;
 
 const TEXT: [&str; 2] = ["textbox", "combobox"];
 
@@ -169,7 +180,7 @@ impl Elements {
     }
 
     /// The number of the control with this name now, whether or not the model was shown it. Several
-    /// alike give their count. A control the app lets nobody tell apart is not guessed at.
+    /// alike are listed with theirs, from the top. A control the app lets nobody tell apart is not guessed at.
     ///
     /// `typing` says the name is for text, so a text box is meant rather than a button named alike.
     /// A name is exact as it is or as the model was shown it, cut short. `partial` also takes one
@@ -177,14 +188,14 @@ impl Elements {
     pub fn named(&mut self, name: &str, typing: bool, partial: bool) -> Result<u32, Vec<String>> {
         let want = name.trim().to_lowercase();
         // Also as the list writes it: button "Save".
+        // A control without a name is only found that way: textbox "".
         let is = |e: &Element, cut: usize| {
             let shown: String = e.name.trim().chars().take(cut).collect();
             let shown = shown.to_lowercase();
-            shown.trim() == want || format!("{} {shown:?}", e.role) == want
+            !want.is_empty() && shown.trim() == want || format!("{} {shown:?}", e.role) == want
         };
         let pick = |fits: &dyn Fn(&Element) -> bool| -> Vec<Element> {
-            let named = self.items.iter().filter(|e| !e.name.trim().is_empty());
-            named.filter(|e| fits(e)).cloned().collect()
+            self.items.iter().filter(|e| fits(e)).cloned().collect()
         };
         let mut found = pick(&|e| is(e, usize::MAX));
         if found.is_empty() {
@@ -209,21 +220,28 @@ impl Elements {
         );
         let around = |r: Rect| x >= r.x && y >= r.y && x < r.x + r.width && y < r.y + r.height;
         if !found.iter().all(|e| around(e.rect)) {
-            let forms = found
-                .iter()
-                .map(|e| format!("{} {:?}", e.role, e.name.trim()));
-            return Err(forms.collect());
+            found.sort_by_key(|e| (e.rect.y, e.rect.x));
+            let forms = found.iter().take(MAX_ALIKE);
+            return Err(forms
+                .map(|e| format!("{} {} {:?}", self.number(e), e.role, e.name.trim()))
+                .collect());
         }
+        let only = only.clone();
+        Ok(self.number(&only))
+    }
+
+    /// The number the model can call this control by from now on.
+    fn number(&mut self, control: &Element) -> u32 {
         // Numbers of another window are stale already.
         if self.shown.as_ref().is_none_or(|(of, _)| *of != self.window) {
             self.shown = Some((self.window, vec![]));
         }
         let shown = &mut self.shown.as_mut().expect("just set").1;
-        let at = shown.iter().position(|e| e == only).unwrap_or_else(|| {
-            shown.push(only.clone());
+        let at = shown.iter().position(|e| e == control).unwrap_or_else(|| {
+            shown.push(control.clone());
             shown.len() - 1
         });
-        Ok(at as u32 + 1)
+        at as u32 + 1
     }
 
     /// The controls now, without showing their numbers.
@@ -362,8 +380,9 @@ mod tests {
         m.replace(vec![field, el("Replace", 100)]);
         let id = m.named("Replace", true, true).unwrap();
         assert_eq!(m.centre(id).unwrap().0, 20.);
-        let forms = [r#"textbox "Replace""#, r#"button "Replace""#];
+        let forms = [r#"14 textbox "Replace""#, r#"15 button "Replace""#];
         assert_eq!(m.named("Replace", false, true).unwrap_err(), forms);
+        assert_eq!(m.centre(15).unwrap().0, 120., "the numbers can be used");
         // A menu button and the button inside it.
         let mut outer = el("Menu", 0);
         outer.rect.width = 60;

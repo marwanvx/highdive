@@ -549,23 +549,7 @@ fn a_reply_stays_where_the_user_drags_it_and_the_wheel_sizes_it() {
     );
 
     let to = (300, 500);
-    let pointer = |kind, detail, x, y| {
-        c.xtest_fake_input(kind, detail, 0, root, x, y, 0).unwrap();
-        c.flush().unwrap();
-        pause(30);
-    };
-    pointer(MOTION_NOTIFY_EVENT, 0, from.0, from.1);
-    pointer(BUTTON_PRESS_EVENT, 1, 0, 0);
-    for i in 1..=10 {
-        let part = |a: i16, b: i16| a + (b - a) * i / 10;
-        pointer(
-            MOTION_NOTIFY_EVENT,
-            0,
-            part(from.0, to.0),
-            part(from.1, to.1),
-        );
-    }
-    pointer(BUTTON_RELEASE_EVENT, 1, 0, 0);
+    drag(&c, root, from, to);
     until("the place in config.toml", || {
         ui.config_text().contains("reply_place = \"").then_some(())
     });
@@ -573,8 +557,7 @@ fn a_reply_stays_where_the_user_drags_it_and_the_wheel_sizes_it() {
     assert!(near_to(middle(reply)), "{:?}", middle(reply));
 
     // One notch up: 24 becomes 26, once the wheel rests.
-    pointer(BUTTON_PRESS_EVENT, 4, 0, 0);
-    pointer(BUTTON_RELEASE_EVENT, 4, 0, 0);
+    press(&c, root, to.0, to.1, 4);
     until("the size in config.toml", || {
         ui.config_text()
             .contains("subtitle_size = 26")
@@ -589,6 +572,26 @@ fn a_reply_stays_where_the_user_drags_it_and_the_wheel_sizes_it() {
     until("the reply to go", || {
         window(&c, root, "Highdive reply").is_none().then_some(())
     });
+}
+
+fn drag(c: &RustConnection, root: Window, from: (i16, i16), to: (i16, i16)) {
+    let pointer = |kind, detail, x, y| {
+        c.xtest_fake_input(kind, detail, 0, root, x, y, 0).unwrap();
+        c.flush().unwrap();
+        pause(30);
+    };
+    pointer(MOTION_NOTIFY_EVENT, 0, from.0, from.1);
+    pointer(BUTTON_PRESS_EVENT, 1, 0, 0);
+    for i in 1..=10 {
+        let part = |a: i16, b: i16| (i32::from(a) + i32::from(b - a) * i / 10) as i16;
+        pointer(
+            MOTION_NOTIFY_EVENT,
+            0,
+            part(from.0, to.0),
+            part(from.1, to.1),
+        );
+    }
+    pointer(BUTTON_RELEASE_EVENT, 1, 0, 0);
 }
 
 fn click(c: &RustConnection, root: Window, x: i16, y: i16) {
@@ -659,6 +662,100 @@ fn shift_tab(c: &RustConnection) {
         .unwrap();
     c.flush().unwrap();
     pause(100);
+}
+
+#[test]
+#[ignore = "opens windows, run only inside a dedicated xvfb-run"]
+fn the_bar_stays_where_the_user_drags_it_and_opens_upward_at_the_bottom() {
+    let mut ui = Ui::start("# mine\nsubtitle_size = 24\n");
+    let (c, root, w, h) = connect();
+    let bar = until("the bar", || window(&c, root, "Highdive"));
+    pause(500);
+    let home = whole(&c, bar);
+    // On the word that opens the text box when clicked.
+    let grab = || {
+        let g = geometry(&c, bar);
+        (g.0 + 80, g.1 + 32)
+    };
+    let inside = |g: (i16, i16, u16, u16)| {
+        g.0 >= 0 && g.1 >= 0 && g.0 + g.2 as i16 <= w as i16 + 1 && g.1 + g.3 as i16 <= h as i16
+    };
+    let aim = (300, h as i16 - 50);
+    drag(&c, root, grab(), aim);
+    until("the place in config.toml", || {
+        ui.config_text().contains("bar_place = \"").then_some(())
+    });
+    pause(700);
+    assert!(ui.config_text().starts_with("# mine\n"));
+    assert!(
+        window(&c, root, "Highdive input").is_none(),
+        "a drag is no click"
+    );
+    let low = geometry(&c, bar);
+    assert!(low.1 > h as i16 - 130 && inside(low), "{low:?}");
+    assert!(
+        aim.0 > low.0 && aim.0 < low.0 + low.2 as i16,
+        "still under the pointer: {low:?}"
+    );
+
+    ui.send(&VoiceEvent::Status {
+        state: "done".into(),
+        text: "Up here".into(),
+    });
+    let reply = until("the reply", || window(&c, root, "Highdive reply"));
+    pause(400);
+    let r = geometry(&c, reply);
+    assert!(
+        r.1 + r.3 as i16 / 2 < low.1,
+        "the reply is above the bar: {r:?} {low:?}"
+    );
+
+    let at = grab();
+    click(&c, root, at.0, at.1);
+    let input = until("the text box", || window(&c, root, "Highdive input"));
+    pause(300);
+    let (i, b) = (geometry(&c, input), geometry(&c, bar));
+    assert!(i.1 + i.3 as i16 <= b.1 && inside(i), "{i:?} {b:?}");
+    // The reply's window is larger than its words by its glow.
+    let clear =
+        |r: (i16, i16, u16, u16), of: (i16, i16, u16, u16)| r.1 + r.3 as i16 - 28 <= of.1 + 8;
+    let r = geometry(&c, reply);
+    assert!(clear(r, i), "{r:?} {i:?}");
+    shoot(&c, root, (0, h as i16 - 300, w, 300), "bar-low");
+    let at = grab();
+    click(&c, root, at.0, at.1);
+    until("the box to close", || {
+        window(&c, root, "Highdive input").is_none().then_some(())
+    });
+
+    ui.send(&VoiceEvent::Approval {
+        id: 7,
+        text: "Delete the file?".into(),
+    });
+    pause(900);
+    let g = geometry(&c, bar);
+    assert!(g.3 > 150 && inside(g), "the whole question shows: {g:?}");
+    if let Some(reply) = window(&c, root, "Highdive reply") {
+        let r = geometry(&c, reply);
+        assert!(clear(r, g), "it does not cover the question: {r:?} {g:?}");
+    }
+    shoot(&c, root, (0, h as i16 - 300, w, 300), "bar-low-question");
+    ui.send(&VoiceEvent::Approval {
+        id: 0,
+        text: String::new(),
+    });
+    pause(900);
+
+    // It grows for its buttons once the pointer is there.
+    enter(&c, root, bar);
+    let (at, g) = (grab(), geometry(&c, bar));
+    let beside = at.0 - g.0 - g.2 as i16 / 2;
+    drag(&c, root, at, (w as i16 / 2 + beside, home.1 + 40));
+    until("home again", || {
+        ui.config_text().contains("bar_place = \"\"").then_some(())
+    });
+    pause(700);
+    assert_eq!(whole(&c, bar), home);
 }
 
 /// The line the daemon is sent by the text box, answered as the daemon answers a reflex. The
@@ -1990,6 +2087,35 @@ fn a_missing_or_signed_out_codex_is_explained_on_the_ai_page() {
 
 #[test]
 #[ignore = "opens windows with a stub highdive, only inside dedicated xvfb-run"]
+fn a_signed_out_codex_is_signed_in_with_one_button() {
+    let stub = r#"#!/bin/sh
+if [ "$*" = "setup codex --json-progress" ]; then touch "$XDG_RUNTIME_DIR/signed-in"; exit 0; fi
+if [ -e "$XDG_RUNTIME_DIR/signed-in" ]; then echo gpt-test; exit 0; fi
+echo 'highdive: sign in to Codex with ChatGPT first' >&2
+exit 1
+"#;
+    let (_dir, mut ui) = bar_with_stub("engine = \"codex\"\n", stub);
+    let (c, root, w, h) = connect();
+    let page = open_settings(&mut ui, &c, root);
+    pause(750);
+    type_keys(&c, &[TAB, RETURN]);
+    let g = geometry(&c, page);
+    until("the notice", || {
+        (reddish(&screen(&c, root, w, h), w, g) > 100).then_some(())
+    });
+    shoot_page(&c, root, page, "codex-sign-in");
+    // Past "Change" to "Sign in".
+    type_keys(&c, &[TAB, TAB]);
+    type_keys(&c, &text_keys(" "));
+    let done = ui._runtime.path().join("signed-in");
+    until("the sign-in", || done.exists().then_some(()));
+    until("the notice to go", || {
+        (reddish(&screen(&c, root, w, h), w, g) < 5).then_some(())
+    });
+}
+
+#[test]
+#[ignore = "opens windows with a stub highdive, only inside dedicated xvfb-run"]
 fn an_own_whisper_file_is_saved_from_its_path_field_and_checked_at_once() {
     let (_dir, mut ui) = bar_with_stub(
         "voice_model = \"whisper\"\nvoice_language = \"en\"\n",
@@ -2068,8 +2194,13 @@ fn opens_nothing(config: &str) {
 fn a_new_install_is_guided_and_finishing_ends_it_for_good() {
     let ui = Ui::new_install();
     let (c, root, _, _) = connect();
+    // The logo first, alone; it closes by itself.
+    let logo = until("the logo", || window(&c, root, "Highdive welcome"));
+    shoot_page(&c, root, logo, "welcome");
+    assert!(window(&c, root, "Highdive settings").is_none());
     // Nobody asked for Settings: a first start opens it.
     let page = settings_window(&c, root);
+    assert!(window(&c, root, "Highdive welcome").is_none());
     saved(&ui, "show_guide = true");
     shoot_page(&c, root, page, "guide-1-ai");
     // X11 has nothing to allow: AI, voice, a task. Skip, Next, Finish.
@@ -2165,12 +2296,22 @@ fn gnome_wayland_is_guided_through_what_it_has_to_allow() {
     std::fs::copy(ui_binary(), &binary).unwrap();
     let script = dir.path().join("highdive");
     let cases = r#""doctor --gnome-bridge")
+    echo >> "$D/checks"
+    if [ ! -e "$D/extension" ]; then
+        echo "FAIL  Highdive's GNOME Shell extension is disabled."
+        printf '      Press Turn on in Settings, or run highdive setup extension.\n'
+        exit 1
+    fi
     echo "INFO  The Highdive GNOME extension is on (version 8)."
     if [ -e "$D/allowed" ]; then echo "PASS  Screen and input access is saved."; exit 0; fi
     echo "FAIL  Screen and input access is not allowed (missing)."
     printf '      Press Allow in Settings, or run highdive setup screen.\n'
     exit 1 ;;
+"setup extension --json-progress") touch "$D/extension" ;;
 "setup screen --json-progress") touch "$D/allowed" ;;
+"setup controls on --json-progress") touch "$D/listed" ;;
+"setup controls off --json-progress") rm "$D/listed" ;;
+"setup controls") if [ -e "$D/listed" ]; then echo on; else echo off; fi ;;
 *) exit 1 ;;"#;
     std::fs::write(&script, VOICE_STUB.replace("*) exit 1 ;;", cases)).unwrap();
     std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -2190,14 +2331,47 @@ fn gnome_wayland_is_guided_through_what_it_has_to_allow() {
         !ui._runtime.path().join("allowed").exists(),
         "nothing is asked for without a click"
     );
-    // The check of the extension, then Allow.
-    type_keys(&c, &[TAB, TAB]);
+    let checks = || {
+        std::fs::read_to_string(ui._runtime.path().join("checks"))
+            .unwrap_or_default()
+            .len()
+    };
+    // The first button turns the extension on, and then checks.
+    let extension = ui._runtime.path().join("extension");
+    assert!(!extension.exists());
+    type_keys(&c, &[TAB]);
+    type_keys(&c, &text_keys(" "));
+    until("the extension to be on", || {
+        extension.exists().then_some(())
+    });
+    pause(900);
+    let before = checks();
+    type_keys(&c, &text_keys(" "));
+    until("Check to run the check", || {
+        (checks() > before).then_some(())
+    });
+    pause(500);
+    let before = checks();
+    // Then Allow.
+    type_keys(&c, &[TAB]);
     type_keys(&c, &text_keys(" "));
     until("setup screen to run", || {
         ui._runtime.path().join("allowed").exists().then_some(())
     });
+    until("the check after allowing", || {
+        (checks() > before).then_some(())
+    });
     pause(900);
     shoot_page(&c, root, page, "guide-2-permissions-allowed");
+    // Then the switch for the controls of apps, which a new install turned on: off, and on again.
+    let listed = || ui._runtime.path().join("listed").exists();
+    assert!(listed());
+    type_keys(&c, &[TAB]);
+    type_keys(&c, &text_keys(" "));
+    until("the controls to be off", || (!listed()).then_some(()));
+    pause(900);
+    type_keys(&c, &text_keys(" "));
+    until("the controls to be on", || listed().then_some(()));
 }
 
 #[test]

@@ -488,6 +488,22 @@ fn main() -> ExitCode {
         {
             setup_screen()
         }
+        [cmd, mode] if cmd == "setup" && mode == "codex" => {
+            highdive_core::sign_in_to_codex().map_err(Into::into)
+        }
+        #[cfg(target_os = "linux")]
+        [cmd, mode] if cmd == "setup" && mode == "extension" => {
+            highdive_desktop::doctor::turn_on_extension()
+                .map(|done| println!("{done}"))
+                .map_err(Into::into)
+        }
+        #[cfg(target_os = "linux")]
+        [cmd, mode, rest @ ..] if cmd == "setup" && mode == "controls" => match rest {
+            [] => setup_controls(None),
+            [on] if *on == "on" => setup_controls(Some(true)),
+            [off] if *off == "off" => setup_controls(Some(false)),
+            _ => Err("setup controls takes on, off or nothing".into()),
+        },
         [cmd] if cmd == "timing" => highdive_core::timing().map_err(|e| why(e).into()),
         [debug, cmd, rest @ ..]
             if debug == "debug" && cmd == "voice-commands" && rest.len() <= 1 =>
@@ -539,7 +555,7 @@ fn main() -> ExitCode {
             }),
         _ => {
             let own = if cfg!(target_os = "linux") {
-                "doctor --gnome-bridge | setup screen | debug elements [--list] | "
+                "doctor --gnome-bridge | setup codex | setup extension | setup screen | setup controls [on|off] | debug elements [--list] | "
             } else if cfg!(windows) {
                 "forget-keys | "
             } else {
@@ -590,6 +606,17 @@ fn open(page: highdive_core::Page) -> ExitCode {
             ExitCode::from(2)
         }
     }
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::main(flavor = "current_thread")]
+async fn setup_controls(set: Option<bool>) -> highdive_voice::Result<()> {
+    let on = highdive_desktop::elements::atspi::apps_list_controls(set).await?;
+    if set.is_some_and(|wanted| wanted != on) {
+        return Err("your desktop did not keep the change".into());
+    }
+    println!("{}", if on { "on" } else { "off" });
+    Ok(())
 }
 
 #[cfg(target_os = "linux")]

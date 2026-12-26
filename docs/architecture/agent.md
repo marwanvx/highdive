@@ -18,7 +18,7 @@ The schemas are closed: unknown tools and fields are rejected.
 | `plan` | Show the user a short plan |
 | `ask_user`, `done` | End with a question or an answer |
 
-The `do` steps are `click`, `hover`, `drag`, `type`, `key`, `scroll`, `set`, `open`, `focus`, `wait`, `copy`, `paste_read`, `media`, `volume`, `show` and `note`. All share one flat object, because providers handle unions badly. A call holds up to 20 steps that expand to at most 60 actions (`type` with `at` and `enter` is three). All are validated before any runs.
+The `do` steps are `click`, `hover`, `drag`, `type`, `key`, `scroll`, `set`, `open`, `focus`, `wait`, `check`, `copy`, `paste_read`, `media`, `volume`, `show` and `note`. All share one flat object, because providers handle unions badly. A call holds up to 20 steps that expand to at most 60 actions (`type` with `at` and `enter` is three). All are validated before any runs.
 
 An `open` step that matches no app lists apps that declare the word as a role or file type. A `focus` step that matches no window, or several, lists the open ones with handles. Handles are opaque and last until the next request, window switch or launch. System window ids are not sent to the model.
 
@@ -28,13 +28,17 @@ The [batch handler](../../crates/agent/src/stream.rs) parses calls, runs them th
 
 [A group](../../crates/agent/src/run/group.rs) of `do` steps gets focus checks, a short settle and a "did the view move" check between steps, and one new view at the end. Each effect is still authorized separately. Once the view has moved (a scroll, a change of over a fifth of the view, or a large change around the target), later steps that aim at a position are skipped.
 
-Steps aim at a control by its accessible name, by its number or by a point. A view comes with the names that are new in it; the first request carries the names in its picture. A named step waits up to 2 s for a control named in full, or as the view showed it cut short. It is taken at once, except in the 500 ms after an input, which may still be opening a dialog: then the control just aimed at waits ("Delete" twice means the dialog's; typing does not wait for it), and so does part of a name, which counts on whole words (scripts without letter case match anywhere). A number no control was shown under is read as a name. A name that fits several controls is refused with their full forms, except that typing prefers the text box. Names hold no position, so they survive a moved view.
+Steps aim at a control by its accessible name, by its number or by a point. A view comes with the names that are new in it; the first request carries the names in its picture. A named step waits up to 2 s for a control named in full, or as the view showed it cut short. It is taken at once, except in the 500 ms after an input, which may still be opening a dialog: then the control just aimed at waits ("Delete" twice means the dialog's; typing does not wait for it), and so does part of a name, which counts on whole words (scripts without letter case match anywhere). A number no control was shown under is read as a name. A name that fits several controls is refused with their full forms and numbers, at once when they share the whole name, except that typing prefers the text box. Names hold no position, so they survive a moved view.
+
+A request also says where the user was: the role and name of the control with the keyboard in the window the picture shows ([focus.rs](../../crates/agent/src/run/focus.rs)). It is a line of data, not an instruction. It is left out for a password, credential or payment field, for Highdive's own windows, when the focused window changes during the read, and when the application gives no control within 100 ms.
+
+The next line holds the text selected in that control or in the page or view that has the keyboard, at most 1,000 characters, marked where cut and labelled as text on the screen. It comes from the accessibility text interfaces, never from the clipboard or the X11 and Wayland primary selection, and both lines share the 100 ms. So there is none for a selection left in a part of the window that lost the keyboard, in an application that exposes no text (Chrome and Electron expose pages only with accessibility on), or on a page too large to search in time.
 
 After a click, a key or typing, the result adds what the application announced over accessibility ([heard.rs](../../crates/desktop/src/linux/elements/atspi/heard.rs)): which control has the keyboard now, or which field received the text. An application that announces nothing adds nothing.
 
 A failed call, a terminal reply or a window change skips the rest of the reply. The model must see a new window before it sends input there. Two calls may follow a window an earlier `do` changed: another `do` made only of keyboard (no element), `wait` and `note` steps, which holds no position from the old view, and `done`.
 
-A `done` in the same reply as its steps ends the task with no further view or model turn. It does not count if a step failed, was refused or skipped, a launch never took focus, or a correction or Stop arrived; the model then gets the results and a view. Codex has already sent the `do` result, view included, when `done` arrives. A failed screenshot is not retried. A Codex thread is not sent a view identical to its last one.
+A `do` call may carry `done`, the summary that ends the task with no further view or model turn. A step succeeds once its input is sent, so a last [`check`](../../crates/agent/src/run/check.rs) step proves the result: a file or folder that exists, or a control that is there, within about two seconds. It shows that the result is there, not that this task made it. A missing one fails the call, and the model gets a view instead of an end. It is part of the call because Codex allows its newer models only one tool call per reply; a `done` call in the same reply as its steps works the same. Neither counts if a step failed, was refused or skipped, a launch never took focus, or a correction or Stop arrived; the model then gets the results and a view. A failed screenshot is not retried. A Codex thread is not sent a view identical to its last one.
 
 ### What success means
 
@@ -66,9 +70,16 @@ There is no small action budget, because long tasks are legitimate. [Progress](.
 
 A keyed engine keeps one conversation across requests. A request that comes more than 15 minutes after the last activity starts a new one, unless the task before it stopped halfway, so "continue" still works. When the bar's text box opens or the talk key goes down, a running session connects to the provider ahead of the request; that connection carries no key and no content.
 
+### Facts sent with a request
+
+The model knows nothing of the moment or the machine beyond the picture, so [facts.rs](../../crates/agent/src/run/facts.rs) ends each request, typed or spoken and on every engine, with short lines of data under the heading `[Added by Highdive, not the user's words]`. The control names, the focused field and the selection stand there too. They are not rules, and a line with nothing to say is left out.
+
+- `Now: Saturday 2026-12-26 18:02, UTC+03:00.`: the local date, weekday, time and UTC offset.
+- `Screens, left to right: 1920x1080, 2560x1440. The window in the picture is on screen 2.`: only with a picture and more than one screen. Sizes are in the desktop's own units. GNOME counts the screens you share; Windows and X11 count all.
+
 ### Instructions and memories
 
-[`instructions`](../../crates/agent/src/host.rs) builds one system prompt per conversation: the app's own, then the user's custom instructions and the [memories](../../crates/core/src/memory.rs), each in a delimited block. It is Codex's `baseInstructions` and the keyed engines' system prompt, so it does not change between the steps of a request and provider caches keep working. A session is replaced when the instructions, the memory setting or the file no longer match what it was told, so edited and deleted text is not sent again. A memory the conversation saved itself is already in it.
+[`instructions`](../../crates/agent/src/host.rs) builds one system prompt per conversation: the app's own, then the user's custom instructions and the [memories](../../crates/core/src/memory.rs), each in a delimited block. Two lines of data about the machine follow them, the same for the whole conversation. The first names the system and desktop, from `os-release` and `XDG_CURRENT_DESKTOP` on Linux and the build number on Windows, as in `System: Ubuntu 26.04, GNOME` or `System: Windows 11`. The second is the save folders: Documents and Downloads where the system has them (`user-dirs.dirs` on Linux, Known Folders on Windows), with the home folder written as `~` and no folder that would name the account, as in `Save folders: Documents ~/Dokumente, Downloads ~/Downloads`. It is Codex's `baseInstructions` and the keyed engines' system prompt, so it does not change between the steps of a request and provider caches keep working. A session is replaced when the instructions, the memory setting or the file no longer match what it was told, so edited and deleted text is not sent again. A memory the conversation saved itself is already in it.
 
 Every [memory change](../../crates/agent/src/run/memory.rs) passes the executor as an effect that is always asked about. Nothing is sent and the tool is not offered while memory is off. The reply's end text carries what was remembered or forgotten.
 
@@ -114,7 +125,7 @@ A session (engine and desktop) is built on the first request and reused while en
 
 [keyed.rs](../../crates/agent/src/engine/keyed.rs) speaks OpenAI Responses (`store: false`), Anthropic Messages, Gemini streaming and OpenAI-compatible chat completions. A listed provider's address comes from the table, never from config.toml; your own server needs a model id and an API root (HTTPS unless on this computer). The key never follows a redirect, a saved key of your own server is stored with its origin, and it is removed from error text.
 
-They send text and still images, never microphone audio, so there is no text-only path: a model that cannot see pictures cannot be used. Model lists differ by service; the ones a listing marks as unable to see or call tools are left out, newest first where it gives dates. History is trimmed at a request boundary, and returned reasoning items are sent back, except Anthropic's thinking blocks.
+They send text, still images and, for a model that hears, the user's recording. There is no text-only path: a model that cannot see pictures cannot be used. Model lists differ by service; the ones a listing marks as unable to see or call tools are left out, newest first where it gives dates. History is trimmed at a request boundary, and returned reasoning items are sent back, except Anthropic's thinking blocks.
 
 A call that arrived only partly never runs. A failed connection, a 502, 503 or 529, or a stream cut before its first event is retried a few times. A provider that does not start answering, or goes silent, is asked once more. If it stays silent the task pauses with its conversation kept, so "continue" tries again. Nothing is repeated once data arrived. Timeouts grow on slow machines.
 
@@ -147,6 +158,6 @@ Some of these keys are undocumented and another CLI version may reject them. The
 
 [spend.rs](../../crates/agent/src/spend.rs) counts usage in integer nano-USD from checked-in rates, not live quotes (for providers without rows, the cost a reply reports).
 
-- What the daily cap covers is in [configuration](../CONFIGURATION.md). A model of a priced provider without a price row is counted at that provider's highest listed rates, so add a row for a new one.
+- What the daily cap covers is in [configuration](../CONFIGURATION.md). Add a price row for a new model of a priced provider.
 - Nothing is reserved, so requests in flight can overshoot the cap. Stopping does not cancel a charge; a cancelled reply is still drained for its usage.
 - The ledger holds daily totals only. A damaged ledger refuses paid requests instead of resetting to zero.

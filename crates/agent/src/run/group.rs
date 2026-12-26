@@ -177,7 +177,8 @@ impl<D: Desktop> Tools<D> {
             let result = self.run(id, call.clone()).await;
             self.quiet = false;
             self.typing_on = false;
-            lines.push(format!("{label}: {}", result.text));
+            let failed = if result.ok { "" } else { " failed" };
+            lines.push(format!("{label}{failed}: {}", result.text));
             if !result.ok || self.has_ended() || self.limited {
                 stopped = Some(format!("Stopped at step {label}."));
                 break;
@@ -207,6 +208,9 @@ impl<D: Desktop> Tools<D> {
         let ran = lines.len();
         let ok = stopped.is_none();
         let mut text = format!("Ran {ran} of {total} actions. {}", lines.join("; "));
+        if !text.ends_with(['.', '!', '?', '\n']) {
+            text.push('.');
+        }
         if let Some(why) = stopped {
             self.release_pointer().await;
             text.push_str(&format!(" {why}"));
@@ -218,7 +222,9 @@ impl<D: Desktop> Tools<D> {
                     .collect();
                 text.push_str(&format!(" Not run: {}.", skipped.join(", ")));
             }
-            text.push_str(" Steps that ran were not undone; do not repeat them blindly.");
+            if ran > 1 {
+                text.push_str(" Steps that ran were not undone; do not repeat them blindly.");
+            }
         }
         ToolResult {
             id: id.into(),

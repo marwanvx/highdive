@@ -34,7 +34,7 @@ install -Dm644 packaging/icons/highdive.svg "$root/usr/share/icons/hicolor/scala
 for size in 48 64 128 256; do
     install -Dm644 "packaging/icons/$size.png" "$root/usr/share/icons/hicolor/${size}x$size/apps/$id.png"
 done
-for file in metadata.json extension.js overlay.js windows.js; do
+for file in metadata.json extension.js shell.js overlay.js windows.js; do
     install -Dm644 -t "$root/usr/share/gnome-shell/extensions/$uuid" "gnome-extension/$file"
 done
 install -Dm644 -t "$root/usr/share/doc/highdive" LICENSE README.md CHANGELOG.md

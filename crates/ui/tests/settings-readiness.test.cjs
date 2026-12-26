@@ -128,7 +128,7 @@ test("GNOME bridge status waits for an explicit check and clears old evidence", 
         desktopCheck: { checkGnomeBridge() { ++requests } },
     }
     assert.doesNotMatch(controls, /Component\.onCompleted:[^\n]*checkBridge/)
-    assert.match(controls, /onClicked: root\.checkBridge\(\)/)
+    assert.match(controls, /root\.extensionProblem = ""\n\s*root\.checkBridge\(\)/)
     evaluate(controls, "function checkBridge()", context)
     assert.equal(context.root.bridgeChecking, true)
     assert.equal(context.root.bridgeReport, "")

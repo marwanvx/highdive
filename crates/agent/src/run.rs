@@ -23,7 +23,7 @@ use highdive_core::{
     subtitle::{StylePatch, SubtitleStyle, palette},
     task::Phase,
 };
-use highdive_desktop::elements::{FieldQuery, FieldTarget};
+use highdive_desktop::elements::{CONTENT, FieldQuery, FieldTarget, NOT_RECEIVED};
 use highdive_desktop::{
     capture::{filter::Rect as Bounds, moved},
     elements::{Element, Elements, IdError, MAX_NAME, Operability, Outcome, TOLD_NAME},
@@ -42,6 +42,9 @@ use std::{
 };
 use tokio::time::{Instant as VerificationTime, sleep_until, timeout_at};
 
+mod check;
+pub(crate) mod facts;
+mod focus;
 mod group;
 pub(crate) use group::CORRECTED;
 mod keys;
@@ -83,7 +86,8 @@ fn differs(a: &Image, b: &Image) -> bool {
     (a.width, a.height) != (b.width, b.height) || moved(&a.bgr, &b.bgr)
 }
 
-const DEFAULT_SCROLL: u32 = 3;
+/// What a wheel notch moves a page in Chrome; other toolkits move less.
+const NOTCH: f64 = 120.;
 
 /// The longest the frames are watched after an input. An ongoing animation
 /// should trigger observation, never a repeated click.
@@ -384,6 +388,8 @@ pub struct Tools<D> {
     launched: Option<(Open, VerificationTime)>,
     /// The last call's launch never took focus: nothing queued may follow it unseen.
     pub(crate) launch_unfocused: bool,
+    /// Text was typed while the keyboard was not in a text field.
+    unreceived: bool,
     /// When the agent last sent input; only a window that takes focus soon after is adopted.
     input_at: Option<VerificationTime>,
     /// The view a group's replace must still show if it has to type after all.
@@ -457,6 +463,7 @@ impl<D: Desktop> Tools<D> {
             hit: None,
             launched: None,
             launch_unfocused: false,
+            unreceived: false,
             input_at: None,
             late: None,
             shown_window: None,
@@ -693,6 +700,7 @@ impl<D: Desktop> Tools<D> {
             && let Ok((text, _)) = &mut result
             && let Some(heard) = self.desktop.heard(typing).await
         {
+            self.unreceived |= heard.starts_with(NOT_RECEIVED);
             text.push_str(&format!(", {heard}"));
         }
         if result.is_err() {
@@ -1801,15 +1809,15 @@ impl<D: Desktop> Tools<D> {
     }
 
     /// Wait out what an input paints: until the window holds still, or the cap. The next frame
-    /// shows what happened; only a Stop or a pause makes this an error.
+    /// shows what happened; only a Stop or a pause makes this an error. False: nothing visible changed.
     async fn settle(
         &mut self,
         before: &Option<Image>,
         ignore: &[Region],
         dispatched: VerificationTime,
-    ) -> Result<(), String> {
+    ) -> Result<bool, String> {
         let Some(before) = before.as_ref() else {
-            return Ok(());
+            return Ok(true);
         };
         self.phase(Phase::Verify);
         // Always room for one sample, when a slow field readback came first.
@@ -1841,7 +1849,7 @@ impl<D: Desktop> Tools<D> {
             let now = match now {
                 Some(Some(frame)) => frame,
                 // Stalled before the cap: the screen holds still.
-                None if moved.is_some() && deadline < end => return Ok(()),
+                None if moved.is_some() && deadline < end => return Ok(true),
                 // No further frame: the cap, or nothing to compare with.
                 _ => break,
             };
@@ -1853,7 +1861,7 @@ impl<D: Desktop> Tools<D> {
                 Some((last, _)) if last.share_changed(&now) >= MOVING => {
                     moved = Some((now, VerificationTime::now()));
                 }
-                Some((_, since)) if since.elapsed() >= QUIET => return Ok(()),
+                Some((_, since)) if since.elapsed() >= QUIET => return Ok(true),
                 _ => {}
             }
             let deadline = if moved.is_some() { end } else { initial };
@@ -1870,7 +1878,7 @@ impl<D: Desktop> Tools<D> {
         } else {
             Phase::VisualUnchanged
         });
-        Ok(())
+        Ok(moved.is_some())
     }
 
     /// Re-read the map, so an id from before a change is seen as stale.
@@ -1930,6 +1938,10 @@ impl<D: Desktop> Tools<D> {
                         return Ok(id);
                     }
                 }
+                // Time will not tell two controls of one name apart.
+                Err(same) if !same.is_empty() && !opening => {
+                    return Err(Self::several(element, &same));
+                }
                 Err(_) => match self.elements.named(element, typing, true) {
                     Ok(id) if !opening => {
                         self.aimed = self.identity(id);
@@ -1943,10 +1955,7 @@ impl<D: Desktop> Tools<D> {
                 return Err(if alike.is_empty() {
                     format!("no control named {element:?} appeared")
                 } else {
-                    format!(
-                        "{element:?} fits several: {}. Write one in full, or use at",
-                        alike.join(", ")
-                    )
+                    Self::several(element, &alike)
                 });
             }
             tokio::select! {
@@ -1955,6 +1964,11 @@ impl<D: Desktop> Tools<D> {
                 _ = tokio::time::sleep(POLL) => {}
             }
         }
+    }
+
+    /// Whether typed text may have gone nowhere since this was last asked.
+    pub(crate) fn take_unreceived(&mut self) -> bool {
+        std::mem::take(&mut self.unreceived)
     }
 
     /// What tells a control from its namesake in another window.
@@ -1990,6 +2004,10 @@ impl<D: Desktop> Tools<D> {
         }
         if !fresh.is_empty() {
             let more = fresh.len().saturating_sub(TOLD);
+            if more > 0 {
+                // Buttons and fields first: a page of links would leave no room for them.
+                fresh.sort_by_key(|c| CONTENT.iter().any(|role| c.starts_with(role)));
+            }
             fresh.truncate(TOLD);
             let new = if of == window {
                 "New controls"
@@ -2006,6 +2024,13 @@ impl<D: Desktop> Tools<D> {
             text.push('.');
         }
         self.told = (window, now);
+    }
+
+    fn several(name: &str, alike: &[String]) -> String {
+        format!(
+            "{name:?} fits several, from the top down: {}. Use one's number as element, or at",
+            alike.join(", ")
+        )
     }
 
     fn id_error(e: IdError) -> String {
@@ -2064,6 +2089,28 @@ impl<D: Desktop> Tools<D> {
             _ => return Err("give either at or element".into()),
         };
         Ok((spot, on))
+    }
+
+    /// One page is most of the window, so that nothing between two views is missed.
+    async fn notches(&mut self, direction: Direction, pages: f64) -> i32 {
+        let Some((w, h)) = self.last.as_ref().map(|v| (v.image.width, v.image.height)) else {
+            return 1;
+        };
+        let corner = (f64::from(w.max(1) - 1), f64::from(h.max(1) - 1));
+        let (Ok(from), Ok(to)) = (
+            self.desktop.locate(0., 0.).await,
+            self.desktop.locate(corner.0, corner.1).await,
+        ) else {
+            return 1;
+        };
+        let length = match direction {
+            Direction::Up | Direction::Down => to.1 - from.1,
+            Direction::Left | Direction::Right => to.0 - from.0,
+        };
+        // Rounded down, for the overlap; also the largest window and page count stay small.
+        ((length * 0.8 / NOTCH).floor().max(1.) * pages)
+            .round()
+            .clamp(1., 200.) as i32
     }
 
     async fn move_onto(&mut self, spot: (f64, f64), on: Option<RiskElement>) -> Result<(), String> {
@@ -2392,12 +2439,12 @@ impl<D: Desktop> Tools<D> {
                 self.phase(Phase::FrameUnchanged);
                 if self.thread_keeps_images {
                     return said(
-                        "Fresh capture identical to the last full view. Use that view. If information is missing, inspect a region or navigate to another source.",
+                        "Identical to the last full view, so use that one. For more, zoom in or look elsewhere.",
                     );
                 }
                 // A keyed engine dropped the earlier pixels, so it gets them again, marked unchanged.
                 Ok((
-                    "Fresh full view, unchanged since the last one. If information is missing, inspect a region or navigate to another source.".into(),
+                    "Fresh full view, unchanged since the last one. For more, zoom in or look elsewhere.".into(),
                     Some(image),
                 ))
             }
@@ -2617,7 +2664,7 @@ impl<D: Desktop> Tools<D> {
             } => said(&self.set_value(&element, number, item).await?),
             Call::Scroll {
                 direction,
-                amount,
+                pages,
                 at,
                 element,
                 keys,
@@ -2637,8 +2684,7 @@ impl<D: Desktop> Tools<D> {
                     (Some(centre), None)
                 };
                 self.move_to(at, element).await?;
-                let n =
-                    i32::try_from(amount.unwrap_or(DEFAULT_SCROLL)).map_err(|e| e.to_string())?;
+                let n = self.notches(direction, pages.unwrap_or(1.)).await;
                 let (dx, dy) = match direction {
                     Direction::Up => (0, -n),
                     Direction::Down => (0, n),
@@ -2652,9 +2698,16 @@ impl<D: Desktop> Tools<D> {
                 keys::let_go(held)?;
                 let settled = self.settle(&before, &[], VerificationTime::now()).await;
                 self.release_pointer().await;
-                settled?;
-                said("scrolled")
+                // Between steps the wait is too short to tell.
+                if settled? || self.quiet {
+                    said("scrolled")
+                } else {
+                    said(
+                        "scroll sent, but nothing moved: this is probably the end in that direction, or nothing under the pointer scrolls. What you need may be above, on another page or in another part of the window.",
+                    )
+                }
             }
+            Call::Check { path, element } => self.check(path, element).await,
             Call::Elements { query } => {
                 self.observe().await?;
                 self.refresh().await?;

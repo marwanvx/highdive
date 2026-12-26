@@ -31,7 +31,10 @@ Column {
     Connections {
         target: root.controller
         function onReloaded() { root.syncFields() }
-        function onViewChanged() { if (root.controller.view === "permissions") root.checkBridge() }
+        function onViewChanged() {
+            if (root.controller.view === "permissions") root.checkBridge()
+            if (root.linux && ["permissions", "controls"].includes(root.controller.view)) desktopCheck.checkControls()
+        }
     }
 
     Component.onCompleted: syncFields()
@@ -42,11 +45,44 @@ Column {
             root.bridgeReport = report
             root.bridgeChecking = false
         }
+        onControlsChecked: state => root.controlsListed = state
         onDownloadFinished: function(id, why) {
+            if (id === "controls") {
+                root.controlsProblem = why
+                desktopCheck.checkControls()
+                return
+            }
+            if (id === "extension") {
+                root.turningOn = false
+                root.extensionProblem = why
+                root.checkBridge()
+                return
+            }
             root.allowing = false
             root.allowProblem = why
             root.checkBridge()
         }
+    }
+
+    // What the report tells the user to press for the extension: turn it on, or log out so that GNOME loads it.
+    readonly property string extensionStep: bridgeReport.includes("Press Turn on") ? qsTr("Turn on")
+        : bridgeReport.includes("Press Log out") ? qsTr("Log out…") : ""
+    property bool turningOn: false
+    property string extensionProblem: ""
+    function turnOnExtension() {
+        root.turningOn = true
+        root.extensionProblem = ""
+        desktopCheck.download("extension", JSON.stringify(["extension"]))
+    }
+
+    readonly property bool linux: Qt.platform.os === "linux"
+    // "on", "off", or empty while unknown.
+    property string controlsListed: ""
+    property string controlsProblem: ""
+
+    // A new install starts with it on; after that it is the user's choice.
+    function listControls() {
+        if (root.linux) desktopCheck.download("controls", JSON.stringify(["controls", "on"]))
     }
 
     // `highdive setup screen`: the desktop shows its own dialog, and only the user answers it.
@@ -121,15 +157,24 @@ Column {
         SettingRow {
             visible: root.gnomeWayland
             title: qsTr("GNOME Wayland setup")
-            hint: root.bridgeChecking ? qsTr("Checking…") : root.bridgeReport === "" ? qsTr("Highdive needs its GNOME extension to see windows.")
-                : root.bridgeReport.replace(/\n +/g, " ").replace(/^(PASS|INFO|SKIP) +/gm, "").replace(/^FAIL +/gm, qsTr("Not ready: "))
+            hint: root.extensionProblem !== "" ? root.extensionProblem : root.bridgeChecking ? qsTr("Checking…") : root.bridgeReport === "" ? qsTr("Highdive needs its GNOME extension to see windows.")
+                : root.bridgeReport.replace(/\n +/g, " ")
+                    // The button is right here.
+                    .replace(/Press Log out in Settings, or .*/g, qsTr("Log out and in once. Save your work first."))
+                    .replace(/ Press (Turn on|Allow) in Settings, or .*/g, "")
+                   .replace(/^(PASS|INFO|SKIP) +/gm, "").replace(/^FAIL +/gm, qsTr("Not ready: "))
             hintColor: root.bridgeChecking || root.bridgeReport === "" || root.ready ? "#8f96a4" : "#ffbe6b"
 
             SettingsButton {
-                label: qsTr("Check")
-                Accessible.name: qsTr("Check the GNOME extension")
-                enabled: !root.bridgeChecking
-                onClicked: root.checkBridge()
+                label: root.extensionStep !== "" ? root.extensionStep : qsTr("Check")
+                kind: root.extensionStep !== "" ? "primary" : "secondary"
+                Accessible.name: root.extensionStep !== "" ? root.extensionStep : qsTr("Check the GNOME extension")
+                enabled: !root.bridgeChecking && !root.turningOn
+                onClicked: {
+                    if (root.extensionStep !== "") return root.turnOnExtension()
+                    root.extensionProblem = ""
+                    root.checkBridge()
+                }
             }
         }
 
@@ -144,6 +189,20 @@ Column {
                 Accessible.name: root.allowing ? qsTr("Cancel screen access") : qsTr("Allow screen and input access")
                 onClicked: root.allowScreen()
             }
+        }
+    }
+
+    SettingsSection {
+        visible: root.linux
+        width: parent.width
+
+        SwitchRow {
+            title: qsTr("See buttons and text in apps")
+            hint: root.controlsProblem !== "" ? root.controlsProblem
+                : qsTr("Apps such as Firefox then tell Highdive what their buttons and links are called. Turns on your desktop's accessibility support. Restart open apps after it.")
+            hintColor: root.controlsProblem !== "" ? "#ff8f8a" : "#8f96a4"
+            checked: root.controlsListed === "on"
+            onToggled: desktopCheck.download("controls", JSON.stringify(["controls", checked ? "off" : "on"]))
         }
     }
 }

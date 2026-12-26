@@ -1,6 +1,6 @@
 # Architecture
 
-Highdive is a Rust workspace with a Qt/QML bar. A daemon runs tasks: the user's chosen provider proposes tools, and Highdive checks and executes them. Speech recognition runs on the computer unless the user chooses Deepgram Flux, and a few reflexes (stop, cancel, pause, yes and no) are matched there without a model. Everything else, "scroll down" and "volume up" included, goes to the provider.
+Highdive is a Rust workspace with a Qt/QML bar. A daemon runs tasks: the user's chosen provider proposes tools, and Highdive checks and executes them.
 
 Details are in four files:
 
@@ -43,7 +43,7 @@ They talk over a same-user Unix socket (a named pipe on Windows). The key-based 
 
 1. The request arrives as speech (the listener), typed text (the bar) or `highdive ask`.
 2. Stop, cancel and pause are matched locally on the whole utterance and never reach the provider that plans tasks. A yes or no answers an open prompt; with none open it is ordinary text.
-3. Anything else goes to the daemon. With no provider chosen, the task ends there and nothing is sent.
+3. Anything else, "scroll down" and "volume up" included, goes to the daemon. With no provider chosen, the task ends there and nothing is sent.
 4. The worker prepares the engine and the desktop backend, and reuses them for later requests while the settings match.
 5. The engine sends the request with a filtered picture of the focused window. The model replies with tool calls.
 6. Each call is parsed against a fixed schema. Each effect goes through the executor, which refuses it, hands it to the user, asks for approval or dispatches it.
@@ -69,11 +69,12 @@ Keep these when changing code, with the product rules in the [contributor guidel
 | Choice | Reason | Rejected |
 |---|---|---|
 | `toml_edit` for saving settings | Keeps the user's comments, order and spacing | `toml`, which rewrites the file |
-| `image`, JPEG only, beside `png` | Detailed frames are a third the size as JPEG, and upload time dominates on slow lines | Pure-Rust JPEG encoders (their SIMD needs AVX2; 1.2 to 1.5 times faster without it); `turbojpeg` (needs NASM and CMake, or a system library); no maintained pure-Rust lossy WebP |
-| `base64` | Encodes a picture for every request, 45 times faster in a dev build than our own loop. `ureq` already brings it in | A loop of our own |
-| `fast_image_resize` | Shrinks a frame to what the model sees in tens of milliseconds, detecting SIMD at run time | `image`'s own resize, about ten times slower |
+| `image`, JPEG only, beside `png` | Detailed frames are a third the size as JPEG, and upload time dominates on slow lines | Pure-Rust JPEG encoders (their SIMD needs AVX2); `turbojpeg` (needs NASM and CMake, or a system library); no maintained pure-Rust lossy WebP |
+| `base64` | Encodes a picture for every request, far faster in a dev build than a loop of our own. `ureq` already brings it in | A loop of our own |
+| `fast_image_resize` | Shrinks a frame to what the model sees in tens of milliseconds, detecting SIMD at run time | `image`'s own resize, far slower |
 | `ureq` for downloads and model streams | One HTTP stack. No gzip, so Range resume offsets stay byte-exact | `reqwest`, `curl` |
 | `rustls` with `ring` | No C++ or cmake build | `aws-lc-rs`, `native-tls` |
+| `libc` | `localtime_r` for the date sent with a request, and the screen buffers' `mmap` | `chrono` or `time`, a crate for one call |
 | `xkbcommon-dl` | Loads libxkbcommon at run time, so builds need no headers | `xkbcommon` |
 | `reis` | Pure-Rust EIS input sender | libei through FFI |
 | `pipewire` (0.3.65 or newer) | Raw ScreenCast buffers and timestamps | GStreamer `pipewiresrc` |
@@ -90,4 +91,4 @@ Keep these when changing code, with the product rules in the [contributor guidel
 
 Other programs used at run time on Linux (Windows needs none of these but `codex` and, for OCR, Tesseract): `codex`, `xclip` or `wl-clipboard`, `wpctl` (volume), `gtk-launch`, `gio` and `xdg-utils` (opening things), and `gsettings` (GNOME text size, contrast and animation settings for the bar).
 
-The dev profile in [Cargo.toml](../Cargo.toml) optimizes the pixel, D-Bus and request-encoding crates because `./run` is a dev build and unoptimized they cost hundreds of milliseconds per action. The release profile uses thin LTO and one codegen unit: the program is a third smaller, for a build about a quarter longer. Build and test commands are in [DEVELOPMENT.md](DEVELOPMENT.md).
+The dev profile in [Cargo.toml](../Cargo.toml) optimizes the pixel, D-Bus and request-encoding crates because `./run` is a dev build and unoptimized they cost hundreds of milliseconds per action. The release profile uses thin LTO and one codegen unit, trading a longer build for a smaller program. Build and test commands are in [DEVELOPMENT.md](DEVELOPMENT.md).

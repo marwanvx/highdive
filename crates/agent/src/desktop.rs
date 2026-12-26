@@ -13,6 +13,9 @@ use highdive_desktop::{
 };
 use std::io;
 
+/// The monitors, and a rectangle of the focused window among them, in one coordinate space.
+pub type Screens = (Vec<Rect>, Rect);
+
 pub struct View {
     pub image: Image,
     /// Same capture and masks, without the accessibility marks drawn for the model, to compare with
@@ -75,19 +78,32 @@ impl View {
     }
 }
 
-/// Whether a point hides from the model: under a notification or another window now, or under
-/// a drawing that was already up (`seen`) when the last frame was taken and is still up.
-pub(crate) fn covered(scene: &Scene, seen: &[Rect], x: f64, y: f64) -> bool {
-    let inside = |r: &Rect| {
+fn inside(rects: &[Rect], x: f64, y: f64) -> impl Iterator<Item = &Rect> {
+    rects.iter().filter(move |r| {
         (f64::from(r.x)..f64::from(r.x) + f64::from(r.width)).contains(&x)
             && (f64::from(r.y)..f64::from(r.y) + f64::from(r.height)).contains(&y)
-    };
-    scene
-        .notifications
-        .iter()
-        .chain(&scene.occluders)
-        .any(&inside)
-        || scene.overlays.iter().any(|o| inside(o) && seen.contains(o))
+    })
+}
+
+/// Refuses a point that hides from the model: under a notification or another window now, or under
+/// a drawing or the bar when it was already up (`seen`) in the last frame and still is. A new
+/// screenshot cannot help with the second, so the two say different things.
+pub(crate) fn uncovered(scene: &Scene, seen: &[Rect], x: f64, y: f64) -> io::Result<()> {
+    if inside(&scene.notifications, x, y)
+        .chain(inside(&scene.occluders, x, y))
+        .next()
+        .is_some()
+    {
+        return Err(io::Error::other(
+            "another window or a notification is over that point: take a new screenshot",
+        ));
+    }
+    if inside(&scene.overlays, x, y).any(|o| seen.contains(o)) {
+        return Err(io::Error::other(
+            "Highdive's own bar or drawing is over that point: scroll, or use the keyboard or the control's name",
+        ));
+    }
+    Ok(())
 }
 
 #[derive(Clone)]
@@ -118,7 +134,7 @@ impl Shown {
     }
 
     pub(crate) fn covered(shown: Option<&Self>, scene: &Scene, x: f64, y: f64) -> bool {
-        covered(scene, shown.map_or(&[], |shown| &shown.overlays), x, y)
+        uncovered(scene, shown.map_or(&[], |shown| &shown.overlays), x, y).is_err()
     }
 
     /// The focused window for input at `at`: none when the point lies under a pop-up, a
@@ -144,6 +160,16 @@ impl Shown {
             (Ok(id), _) => Context::focused(id),
             (Err(_), _) => Context::default(),
         }
+    }
+}
+
+/// A stream's place on the desktop in the whole units the system gave it in.
+pub(crate) fn pixels(r: coords::Rect) -> Rect {
+    Rect {
+        x: r.x as i32,
+        y: r.y as i32,
+        width: r.w as i32,
+        height: r.h as i32,
     }
 }
 
@@ -248,9 +274,30 @@ pub trait Desktop: Send {
     fn clear_frame(&mut self) {}
     /// Don't restore our own UI's last window between a window transition and its first frame.
     fn set_focus_handoff(&mut self, _active: bool) {}
+    /// The control of `window`, the one the picture shows, that has the keyboard: the application's
+    /// role and name for it, never its value. None when it cannot say, and always for our own windows.
+    fn focused_control(
+        &mut self,
+        _window: u64,
+    ) -> impl Future<Output = Option<highdive_core::action::Element>> + Send {
+        async { None }
+    }
+    /// The text selected where the keyboard is in `window`, and whether there is more than was read.
+    /// Never from a password field or our own windows.
+    fn selected_text(
+        &mut self,
+        _window: u64,
+    ) -> impl Future<Output = Option<(String, bool)>> + Send {
+        async { None }
+    }
     /// A focus read that never tries to restore an older window.
     fn focused_window(&mut self) -> impl Future<Output = Option<u64>> + Send {
         async { self.context(None).await.window.map(|window| window.id) }
+    }
+    /// The window as the last shown frame had it. None before a frame, or where the system does not
+    /// say.
+    fn screens(&mut self) -> Option<Screens> {
+        None
     }
     /// Make future points refer to the frame being returned to the model.
     fn show_frame(&mut self, target: Self::FrameTarget);

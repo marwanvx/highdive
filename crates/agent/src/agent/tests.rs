@@ -98,7 +98,14 @@ impl Engine for Rounds {
     async fn turn(&mut self, _: &'static [ToolSpec], input: Input) -> io::Result<Vec<RawCall>> {
         let mut seen = self.seen.lock().unwrap();
         seen.push(match input {
-            Input::Request(r) => format!("request {r}"),
+            // The clock is real here, so only say that it was told.
+            Input::Request(r) => match r.split_once("\nNow: ") {
+                Some((r, _)) => {
+                    let words = r.trim_end_matches("\n\n[Added by Highdive, not the user's words]");
+                    format!("request {words} +now")
+                }
+                None => format!("request {r}"),
+            },
             Input::Results(v) => format!(
                 "results {} ok {} image {}",
                 v.len(),
@@ -148,7 +155,7 @@ async fn a_batch_is_cut_at_eight_and_ends_with_a_fresh_frame() {
     assert_eq!(events(&shared).len(), 8, "calls 9 and 10 never ran");
     assert_eq!(
         *seen.lock().unwrap(),
-        ["request go", "results 10 ok 8 image true"]
+        ["request go +now", "results 10 ok 8 image true"]
     );
 }
 
@@ -219,7 +226,7 @@ async fn a_picture_followed_by_a_reading_in_one_reply_still_reaches_the_model() 
     assert_eq!(
         *seen.lock().unwrap(),
         [
-            "request go",
+            "request go +now",
             "results 1 ok 1 image true",
             "results 2 ok 2 image true"
         ]
@@ -457,7 +464,7 @@ async fn progress_alone_never_shares_a_picture_but_an_action_still_does() {
     assert_eq!(
         *seen.lock().unwrap(),
         [
-            "request go",
+            "request go +now",
             "results 1 ok 1 image false",
             "results 2 ok 2 image true"
         ]
@@ -634,9 +641,38 @@ async fn scenario_partial_work_reports_what_remains() {
 const SEND: &str = r#"{"steps":[{"op":"click","at":{"x":100,"y":60}}]}"#;
 
 #[tokio::test(start_paused = true)]
-async fn done_in_the_reply_of_its_steps_ends_the_task_only_when_they_succeeded() {
+async fn done_with_its_steps_ends_the_task_only_when_they_succeeded() {
     let done = r#"{"summary":"all set","success":true}"#;
-    let together = |steps| vec![call(0, "do", steps), call(1, "done", done)];
+    for in_one in [false, true] {
+        done_with_steps(in_one, &|steps: &str| match in_one {
+            true => vec![call(
+                0,
+                "do",
+                &steps.replace("]}", r#"],"done":"all set"}"#),
+            )],
+            false => vec![call(0, "do", steps), call(1, "done", done)],
+        })
+        .await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn done_waits_for_a_look_when_typed_text_went_nowhere() {
+    let steps = r#"{"steps":[{"op":"type","text":"milk"}],"done":"Added milk."}"#;
+    let engine = Rounds::new(vec![vec![call(0, "do", steps)]]);
+    let seen = engine.seen.clone();
+    let (tools, shared) = setup().await;
+    *shared.heard.lock().unwrap() = Some(format!(
+        "{}: the keyboard is on a page",
+        highdive_desktop::elements::NOT_RECEIVED
+    ));
+    let outcome = Agent::new(engine, tools).run("go").await.unwrap();
+    assert_eq!(outcome, Outcome::Said(String::new()));
+    assert_eq!(seen.lock().unwrap()[1], "results 1 ok 1 image true");
+}
+
+async fn done_with_steps(in_one: bool, together: &dyn Fn(&str) -> Vec<RawCall>) {
+    let calls = if in_one { 1 } else { 2 };
     let engine = Rounds::new(vec![together(SEND)]);
     let seen = engine.seen.clone();
     let (tools, _) = setup().await;
@@ -650,7 +686,10 @@ async fn done_in_the_reply_of_its_steps_ends_the_task_only_when_they_succeeded()
     let (tools, _) = setup().await;
     let outcome = Agent::new(engine, tools).run("go").await.unwrap();
     assert_eq!(outcome, Outcome::Said(String::new()));
-    assert_eq!(seen.lock().unwrap()[1], "results 2 ok 0 image true");
+    assert_eq!(
+        seen.lock().unwrap()[1],
+        format!("results {calls} ok 0 image true")
+    );
 
     // A refused approval ends the task as not approved, whatever the model claimed.
     let (mut tools, shared) = self::tools(false);
@@ -683,7 +722,10 @@ async fn done_in_the_reply_of_its_steps_ends_the_task_only_when_they_succeeded()
     });
     let outcome = Agent::new(engine, tools).run("go").await.unwrap();
     assert_eq!(outcome, Outcome::Said(String::new()));
-    assert_eq!(seen.lock().unwrap()[1], "results 2 ok 0 image false");
+    assert_eq!(
+        seen.lock().unwrap()[1],
+        format!("results {calls} ok 0 image false")
+    );
     assert!(events(&shared).is_empty());
 }
 
@@ -716,6 +758,12 @@ async fn the_first_request_names_the_controls_in_its_picture() {
             handle: None,
         }]);
         *shared.capture_error.lock().unwrap() = !seeing;
+        *shared.in_focus.lock().unwrap() = Some(highdive_core::action::Element {
+            role: "textbox".into(),
+            name: "To".into(),
+            ..Default::default()
+        });
+        *shared.selected.lock().unwrap() = Some(("Tuesday".into(), false));
         let engine = Rounds::new(vec![]);
         let seen = engine.seen.clone();
         Agent::new(Viewing(engine), tools)
@@ -723,8 +771,21 @@ async fn the_first_request_names_the_controls_in_its_picture() {
             .await
             .unwrap();
         let first = seen.lock().unwrap()[0].clone();
+        // The user's own words are never on a line with Highdive's.
+        let apart = first.starts_with("request export it\n\n[Added by Highdive");
+        assert_eq!(apart, seeing, "{first}");
         assert_eq!(
             first.contains(r#"Controls (the app's own names): button "Export"."#),
+            seeing,
+            "{first}"
+        );
+        assert_eq!(
+            first.contains("\nFocused: textbox \"To\"."),
+            seeing,
+            "{first}"
+        );
+        assert_eq!(
+            first.contains("\nSelected text on the screen: \"Tuesday\"."),
             seeing,
             "{first}"
         );

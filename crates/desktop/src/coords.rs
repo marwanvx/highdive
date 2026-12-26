@@ -286,10 +286,9 @@ impl Layout {
         self.stream(p)?.to_logical(p.x, p.y)
     }
 
-    /// For desktops whose logical unit is a screen pixel (X11): the bounding box of every monitor
-    /// `window` touches, as one unrotated stream with a buffer pixel per unit. A window on one
-    /// monitor gives that monitor; one across two gives both and the gap between them. Nothing
-    /// outside the window is ever copied into it, so the box only decides where points land.
+    /// For desktops whose logical unit is a screen pixel (X11): the part of `window` inside the
+    /// bounding box of the monitors it touches, as one unrotated stream with a buffer pixel per
+    /// unit. A window across two monitors is one picture, with any gap between them.
     pub fn root_region(&self, window: Rect) -> Result<Stream, CoordError> {
         let touched = self.streams.iter().map(|s| s.logical).filter(|m| {
             m.x < window.x + window.w
@@ -304,6 +303,9 @@ impl Layout {
             (left, top) = (left.min(m.x), top.min(m.y));
             (right, bottom) = (right.max(m.x + m.w), bottom.max(m.y + m.h));
         }
+        (left, top) = (left.max(window.x), top.max(window.y));
+        right = right.min(window.x + window.w);
+        bottom = bottom.min(window.y + window.h);
         if !any {
             return Err(CoordError::Outside);
         }
@@ -459,22 +461,25 @@ mod tests {
     }
 
     #[test]
-    fn a_window_gets_the_monitors_it_touches_and_points_land_in_screen_pixels() {
+    fn a_window_is_its_own_picture_and_points_land_in_screen_pixels() {
         let layout = dual();
         let right = layout
             .root_region(Rect::new(2000., 300., 400., 300.))
             .unwrap();
-        assert_eq!(right.logical, Rect::new(1920., 120., 1280., 1024.));
-        assert_eq!(right.buffer, (1280, 1024));
-        assert_eq!(right.to_logical(80., 180.).unwrap(), (2000., 300.));
-        // A window across the seam gets both monitors, and the strip above the shorter one.
+        assert_eq!(right.logical, Rect::new(2000., 300., 400., 300.));
+        assert_eq!(right.buffer, (400, 300));
+        assert_eq!(right.to_logical(80., 180.).unwrap(), (2080., 480.));
+        // A window across the seam is one picture.
         let both = layout
             .root_region(Rect::new(1800., 500., 400., 100.))
             .unwrap();
-        assert_eq!(both.logical, Rect::new(0., 0., 3200., 1144.));
-        assert_eq!(both.to_logical(1900., 520.).unwrap(), (1900., 520.));
-        let only_left = layout.root_region(Rect::new(10., 10., 100., 100.)).unwrap();
-        assert_eq!(only_left.logical, Rect::new(0., 0., 1920., 1080.));
+        assert_eq!(both.logical, Rect::new(1800., 500., 400., 100.));
+        assert_eq!(both.to_logical(150., 20.).unwrap(), (1950., 520.));
+        // What hangs off the screen is not in the picture.
+        let off_left = layout
+            .root_region(Rect::new(-50., 10., 100., 100.))
+            .unwrap();
+        assert_eq!(off_left.logical, Rect::new(0., 10., 50., 100.));
         // Off every monitor, or touching one only by an edge, is refused.
         for off in [
             Rect::new(5000., 0., 10., 10.),

@@ -14,7 +14,7 @@ Evidence levels: **CI** means automated tests in isolated sessions, **checked on
 | KDE Plasma Wayland | No | Highdive has no source of window positions and focus there |
 | Sway, Hyprland, River, labwc, Wayfire, niri, COSMIC and other Wayland desktops | No | Same reason |
 | [Windows](#windows) 10 (2004 or newer) and 11 | Untested preview | CI on Windows Server 2025; never run on a Windows 10 or 11 PC |
-| macOS | No | Not supported; maybe later |
+| macOS | No | Not supported |
 
 On an unsupported Wayland desktop the agent refuses to start and names it, and `highdive doctor` fails with the same message. A Wayland session that names no desktop is tried as GNOME. The choice follows the session type (`XDG_SESSION_TYPE`, then `WAYLAND_DISPLAY`, then `DISPLAY`) and `XDG_CURRENT_DESKTOP`.
 
@@ -22,19 +22,17 @@ The bar runs through X11 or XWayland on every Linux desktop, so that it does not
 
 ## Windows
 
-**Untested preview: never run on a Windows 10 or 11 PC.** It needs a 64-bit Intel or AMD processor and Windows 10 version 2004 (build 19041) or newer, and no administrator rights. The [release](https://github.com/marwanvx/highdive/releases/latest) has a per-user installer, and [a one-hour check](WINDOWS-CHECK.md) is waiting for someone with a PC.
+**Untested preview: never run on a Windows 10 or 11 PC.** It needs a 64-bit Intel or AMD processor and Windows 10 version 2004 (build 19041) or newer, and no administrator rights. The [release](https://github.com/marwanvx/highdive/releases/latest) has a per-user installer. If you have a PC, please run [the one-hour check](WINDOWS-CHECK.md).
 
-CI on Windows Server 2025 runs whole tasks through the real daemon with a scripted model, not a real provider; it tests capture, input, controls, the key watch and the bar on that machine's one screen, and, as a new standard user, starts the packaged zip and installs, upgrades and removes the installer.
+CI on Windows Server 2025 runs whole tasks with a scripted model, not a real provider, tests capture, input, controls, the key watch and the bar on one screen, and installs, upgrades and removes the installer.
 
 **Unknown**, because CI cannot show it: real Windows 10 and 11 PCs, graphics cards, HDR, screens with different scaling, a live microphone and speakers, the permission prompt and the lock screen, screen readers, and tasks on ARM: Windows 11 on ARM runs the Intel programs by emulation, and CI only starts them there. There is no 32-bit version, because Qt 6 and the speech engine have none.
 
 **Known limits:**
 
-- Double Escape does nothing while an administrator window is in front; use Stop. Highdive cannot act in that window, on a permission prompt or on the lock screen, and waits until you leave it.
+- Highdive cannot act in an administrator window, on a permission prompt or on the lock screen, and waits until you leave it.
 - On Windows 10, a window that draws its own see-through parts gives no picture.
-- A terminal that a program draws itself is [not recognised](SAFETY.md#known-gaps).
-- The installer is not signed, so Windows SmartScreen warns about it, and antivirus software may warn or block.
-
+- Approvals have [known gaps](SAFETY.md#known-gaps) on Windows too.
 ## Native X11
 
 Needs a 24-bit display with MIT-SHM, XTEST and XKB.
@@ -47,11 +45,11 @@ Needs a 24-bit display with MIT-SHM, XTEST and XKB.
 
 Needs:
 
-- GNOME Shell 45 to 50 with the bundled Highdive extension ([setup](../README.md)). Sign out and in after installing or updating it;
+- GNOME Shell 45 to 50 with the bundled Highdive extension ([setup](../README.md)). Log out and in once after installing it;
 - the RemoteDesktop portal (version 2 or newer, keyboard and pointer) and ScreenCast, granted once with `highdive setup screen`;
 - XWayland, for the bar.
 
-The push-to-talk and type shortcuts use the GlobalShortcuts portal, which GNOME has from version 48 (code only for older versions). The microphone button and `highdive stop` do not need it. Double Escape and stopping the task by moving your mouse during an agent pointer action work through the extension.
+The push-to-talk and type shortcuts use the GlobalShortcuts portal, which GNOME has from version 48. The microphone button and `highdive stop` do not need it. Double Escape and stopping the task by moving your mouse during an agent pointer action work through the extension.
 
 Besides an unknown focus, a frame is refused while the overview, a Shell menu or a system dialog is open, and for a translucent focused window.
 
@@ -69,7 +67,7 @@ Rotation and multiple monitors are tested with fake layouts only. **No physical 
 
 Time limits for accessibility, the GNOME extension, frames and `doctor` checks are multiplied by 1 to 4, measured by a short CPU test (`HIGHDIVE_TIME_FACTOR` overrides it). On Linux, if the password-field scan or the terminal check still times out, it is skipped and the next tool result says so; the action is not refused. On Windows, a password search that does not finish gives no picture. What a skipped password scan exposes is in [Privacy](PRIVACY.md).
 
-CI also runs a release command-line build on an emulated CPU without AVX2, with one OCR image and one English speech file. That does not test a real old machine, a microphone or the desktop.
+Processors without AVX2 are tested only by emulating one in CI, not on a real old machine.
 
 ## Voice languages
 
