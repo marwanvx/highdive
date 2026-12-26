@@ -22,6 +22,8 @@ Window {
         transientParent: null
         clearOfBar: bar.windows ? bar.y - bar.full.y + Math.ceil((pill.brim + 52 + pill.foot) * bar.textScale) + bar.gap
             + daemon.titleBar(bar.monitor ? bar.monitor.devicePixelRatio : Screen.devicePixelRatio) : 0
+        // Settings shows it too, so a busy bar need not.
+        onUpdateReady: version => { if (bar.phase === "Idle" && !bar.inFlight) said.say(bar.words.updateReady.arg(version)) }
     }
 
     // How the desktop wants things drawn, from the daemon's status stream.
@@ -126,7 +128,8 @@ Window {
         carryOn: qsTr("Carry on"), hint: qsTr("Or say “no”"), stop: qsTr("Stop"),
         type: qsTr("Type"), settings: qsTr("Settings"), quit: qsTr("Quit Highdive"), placeholder: qsTr("Type a request…"),
         retry: qsTr("Please repeat that"),
-        talkTimedOut: qsTr("Time limit reached. Release and press again to retry.")
+        talkTimedOut: qsTr("Time limit reached. Release and press again to retry."),
+        updateReady: qsTr("Highdive %1 is ready. Open Settings to install it.")
     })
     // What kind of work a tool is, for the dots.
     readonly property var kinds: ({

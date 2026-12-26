@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 const LATEST: &str = "https://api.github.com/repos/marwanvx/highdive/releases/latest";
 /// Where a release's files are. Nothing else is ever fetched or run.
 const FILES: &str = "https://github.com/marwanvx/highdive/releases/download/";
+const SOURCE: &str = "this copy was built from source: update it with `git pull`";
 /// The newest release says more than this only if something is wrong.
 const MAX_ANSWER: u64 = 1 << 20;
 
@@ -95,6 +96,14 @@ fn packaged(program: &Path) -> bool {
 
 pub fn check(as_json: bool) -> Result<()> {
     let now = env!("CARGO_PKG_VERSION");
+    if !packaged(&std::env::current_exe()?) {
+        if as_json {
+            println!("{}", json!({"current": now, "packaged": false}));
+        } else {
+            println!("Highdive {now}, {SOURCE}");
+        }
+        return Ok(());
+    }
     let release = latest()?;
     let update = newer(&release.version, now);
     let ready = update && models::matches(&stored(&release)?, &release.sha256, release.size);
@@ -103,7 +112,7 @@ pub fn check(as_json: bool) -> Result<()> {
             "{}",
             json!({
                 "current": now, "latest": release.version, "newer": update, "bytes": release.size,
-                "downloaded": ready, "packaged": packaged(&std::env::current_exe()?),
+                "downloaded": ready, "packaged": true,
             })
         );
     } else if update {
@@ -116,7 +125,7 @@ pub fn check(as_json: bool) -> Result<()> {
 
 fn fetch(progress: &mut models::Progress) -> Result<PathBuf> {
     if !packaged(&std::env::current_exe()?) {
-        return Err("this copy was built from source: update it with `git pull`".into());
+        return Err(SOURCE.into());
     }
     let release = latest()?;
     if !newer(&release.version, env!("CARGO_PKG_VERSION")) {
@@ -155,7 +164,14 @@ pub fn install(as_json: bool) -> Result<()> {
 #[cfg(target_os = "linux")]
 fn run(file: &Path) -> Result<()> {
     let done = std::process::Command::new("pkexec")
-        .args(["/usr/bin/apt-get", "install", "-y", "-q"])
+        .args([
+            "/usr/bin/apt-get",
+            "install",
+            "-y",
+            "-q",
+            "-o",
+            "DPkg::Lock::Timeout=60",
+        ])
         .arg(file)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())

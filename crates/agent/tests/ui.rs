@@ -1718,6 +1718,47 @@ echo end >> "$XDG_RUNTIME_DIR/keys"
     });
 }
 
+#[test]
+#[ignore = "opens a bar with a stub updater, only inside dedicated xvfb-run"]
+fn an_update_is_found_installed_and_started_only_when_pressed() {
+    let (_dir, mut ui) = bar_with_stub(
+        "",
+        r#"#!/bin/sh
+echo "$*" >> "$XDG_RUNTIME_DIR/calls"
+case "$*" in
+"setup update check --json")
+    echo '{"current":"0.2.0","latest":"0.3.0","newer":true,"bytes":5,"downloaded":true,"packaged":true}' ;;
+"setup update install --json-progress")
+    echo '{"done":5,"total":5}' ;;
+"setup update relaunch") ;;
+*) exit 1 ;;
+esac
+"#,
+    );
+    let (c, root, _, _) = connect();
+    let log = ui._runtime.path().join("calls");
+    let called = move |what: &str| {
+        std::fs::read_to_string(&log)
+            .unwrap_or_default()
+            .contains(what)
+    };
+    open_settings(&mut ui, &c, root);
+    assert!(!called("update"), "a start asks nothing yet");
+    // Past the rows of the home page to "Check for updates", which then is "Install".
+    type_keys(&c, &[TAB; 9]);
+    type_keys(&c, &text_keys(" "));
+    until("the check", || called("update check").then_some(()));
+    pause(500);
+    assert!(!called("update install"), "installing is the user's choice");
+    type_keys(&c, &text_keys(" "));
+    until("the new copy to be started", || {
+        called("update relaunch").then_some(())
+    });
+    until("this one to leave", || {
+        ui.child.try_wait().unwrap().map(|_| ())
+    });
+}
+
 /// A `highdive` for the Voice page: English, Moonshine Tiny not installed, and whatever
 /// `whisper_model` says does not exist.
 const VOICE_STUB: &str = r#"#!/bin/sh

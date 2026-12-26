@@ -213,6 +213,8 @@ pub(crate) struct Config {
     memory: bool,
     /// The first-start guide is still to be shown. True only in a file Highdive has just created.
     show_guide: bool,
+    /// Looks for a newer release once a day and downloads it. The user still chooses when to install.
+    update_automatically: bool,
 }
 
 pub const POINTER_SPEEDS: [(&str, Duration); 4] = [
@@ -259,6 +261,7 @@ impl Default for Config {
             custom_instructions: String::new(),
             memory: false,
             show_guide: false,
+            update_automatically: true,
         }
     }
 }

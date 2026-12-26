@@ -20,7 +20,9 @@ Replies are written on the screen under the bar and leave after a few seconds. T
 
 Colours and size are in Settings → Replies, or ask for others in words ("yellow text on navy").
 
-To quit, right-click the bar and choose **Quit Highdive**. Starting Highdive while it is already open reuses the running copy, so quit first after an update.
+To quit, right-click the bar and choose **Quit Highdive**. Starting Highdive while it is already open reuses the running copy.
+
+Highdive looks for a new version once a day, downloads it and tells you. Press **Install** in Settings when it suits you: the system asks for your password, and Highdive starts again. **Check for updates** looks at once. A copy built from source is updated with git.
 
 ## Giving a task
 
