@@ -31,7 +31,8 @@ Windows version (Start, type `winver`): `[                    ]` PC maker and mo
 | 19 | Switch on a dark or high-contrast theme, and set text size to 150% (Settings, Accessibility). | The bar and Settings stay readable and nothing is cut off. | [ ] |
 | 20 | In Settings, press **Quit Highdive**. Open Task Manager, Details, and look for `highdive`. | Nothing called highdive is left. | [ ] |
 | 21 | Start it again and time it until the bar shows. | Roughly how many seconds: | [ ] |
-| 22 | Uninstall it: Settings, Apps, Installed apps, Highdive, Uninstall. | It asks about your settings and keys, and leaves no "file in use" message. | [ ] |
+| 22 | Before uninstalling: record the whole screen (Windows key+Alt+R with Xbox Game Bar records one window only, so use Snipping Tool's **Record**), and share the screen in a video call if you have one. Ask something while recording. | The recording and the shared screen show the bar, and the task works as before. | [ ] |
+| 23 | Uninstall it: Settings, Apps, Installed apps, Highdive, Uninstall. | It asks about your settings and keys, and leaves no "file in use" message. | [ ] |
 
 ## What to send back
 

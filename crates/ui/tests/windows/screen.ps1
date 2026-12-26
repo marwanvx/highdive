@@ -189,12 +189,11 @@ function Check-Settings($process, [string]$what) {
 }
 
 $dark = "#15171c"; $light = "#f4f4f4"
-$see = @{ HIGHDIVE_UI_CAPTURABLE = "1" }
 $states = "idle", "working", "approval", "reply", "reply-mixed", "error", "listening", "listening-long", "drawing", "text"
 $app = $null
 $bar = $null
 try {
-    # ---- What people see. Capture exclusion is off here, or there would be nothing to look at.
+    # ---- What people see.
     $looks = @(
         @{ name = "dark"; color = $dark; set = @{} },
         @{ name = "light"; color = $light; set = @{} },
@@ -205,14 +204,14 @@ try {
     foreach ($look in $looks) {
         $app = Start-App $look.color
         foreach ($state in $states) {
-            $bar = Start-Bar $state ($see + $look.set)
+            $bar = Start-Bar $state $look.set
             [void](WaitWindow $bar "Highdive")
             Start-Sleep -Milliseconds 4500
             Shot "$($look.name)-$state" $(if ($state -eq "drawing") { 0 } else { 420 })
             Stop-Bar $bar
         }
         foreach ($state in "settings", "settings-voice", "settings-replies", "settings-controls") {
-            $bar = Start-Bar $state ($see + $look.set)
+            $bar = Start-Bar $state $look.set
             [void](WaitWindow $bar "Highdive settings")
             Start-Sleep -Milliseconds 2500
             Shot "$($look.name)-$state"
@@ -224,7 +223,7 @@ try {
 
     # ---- No white flash while it starts: on a dark desktop nothing near the bar turns white.
     $app = Start-App $dark
-    $bar = Start-Bar "idle" $see
+    $bar = Start-Bar "idle" 
     $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
     $worst = 0; $end = (Get-Date).AddSeconds(5)
     while ((Get-Date) -lt $end) {
@@ -259,7 +258,7 @@ try {
         Stop-Bar $bar
     }
 
-    # ---- As users run it: excluded from capture, never taking focus.
+    # ---- In recordings, never taking focus.
     $bar = Start-Bar "idle"
     $w = WaitWindow $bar "Highdive"
     Start-Sleep -Seconds 3
@@ -267,7 +266,7 @@ try {
     Check (($style -band 0x08000088) -eq 0x08000088) ("the bar is topmost, a tool window and never activates (0x{0:x})" -f $style)
     Check ([Win]::AreDpiAwarenessContextsEqual([Win]::GetWindowDpiAwarenessContext($w), [IntPtr](-4))) "per-monitor-v2 DPI aware"
     $affinity = 0; [void][Win]::GetWindowDisplayAffinity($w, [ref]$affinity)
-    Check ($affinity -eq 0x11) "excluded from capture (affinity $affinity)"
+    Check ($affinity -eq 0) "not excluded from capture (affinity $affinity)"
     $r = Rect $w
     $mid = [int](($r.L + $r.R) / 2)
     $seen = Grab ($mid - 60) ($r.T + 10) 120 40
@@ -275,7 +274,7 @@ try {
     $other = 0
     for ($x = 0; $x -lt 120; $x += 4) { for ($y = 0; $y -lt 40; $y += 4) { if ($seen.GetPixel($x, $y).ToArgb() -ne $want.ToArgb()) { $other++ } } }
     $seen.Dispose()
-    Check ($other -eq 0) "the bar is absent from a screen capture ($other samples differ from the app behind it)"
+    Check ($other -gt 0) "the bar is in a screen capture ($other samples differ from the app behind it)"
     Check ($r.T -ge 0 -and [Math]::Abs($mid - $screen.Width / 2) -le 2) "at the top centre (window $($r.L),$($r.T) to $($r.R),$($r.B))"
     Check ((Front) -eq "Test app") "showing the bar leaves the app in front"
 
@@ -321,7 +320,7 @@ try {
     Check ((Front) -eq "Highdive input") "opened without a click, the box still gets the keyboard (in front: $(Front))"
     $box = Window $bar "Highdive input"
     $affinity = 0; [void][Win]::GetWindowDisplayAffinity($box, [ref]$affinity)
-    Check ($affinity -eq 0x11) "the text box is excluded from capture"
+    Check ($affinity -eq 0) "the text box is not excluded from capture (affinity $affinity)"
     Check (([Win]::GetWindowLongPtr($box, -20).ToInt64() -band 0x80) -ne 0) "the text box is not in the taskbar"
     Keys "{ESC}"
     Check ((Front) -eq "Test app") "Escape gives the keyboard back (in front: $(Front))"
@@ -337,7 +336,7 @@ try {
     $style = [Win]::GetWindowLongPtr($o, -20).ToInt64()
     Check (($style -band 0x080000a8) -eq 0x080000a8) ("the overlay is click-through, topmost, a tool window and never activates (0x{0:x})" -f $style)
     $affinity = 0; [void][Win]::GetWindowDisplayAffinity($o, [ref]$affinity)
-    Check ($affinity -eq 0x11) "the overlay is excluded from capture"
+    Check ($affinity -eq 0) "the overlay is not excluded from capture (affinity $affinity)"
     $q = Rect $o
     Click ($q.L + 40) ($q.B - 20)
     Check ((Test-Path "$typed.clicks") -and (Front) -eq "Test app") "a click on a drawing reaches the app"
@@ -354,7 +353,7 @@ try {
     Stop-Bar $bar
 
     # ---- Accessibility settings, followed while it runs.
-    $bar = Start-Bar "approval" $see
+    $bar = Start-Bar "approval"
     $w = WaitWindow $bar "Highdive"
     Start-Sleep -Seconds 3
     # The part in use follows the bar's size.
@@ -379,7 +378,7 @@ try {
     $contrast.Flags = $was
     [void][Win]::SystemParametersInfoW(0x43, $contrast.Size, [ref]$contrast, 3)
     Stop-Bar $bar
-    $settings = Start-Bar "settings" $see
+    $settings = Start-Bar "settings"
     [void](WaitWindow $settings "Highdive settings")
     Start-Sleep -Seconds 3
     Shot "text-size-150-settings"
@@ -444,7 +443,6 @@ class Stub {
     # With no config.toml this is a new install, and the setup guide would open over the app that must keep the keyboard.
     New-Item -ItemType Directory -Force (Join-Path $env:XDG_CONFIG_HOME "highdive") | Out-Null
     New-Item -ItemType File (Join-Path $env:XDG_CONFIG_HOME "highdive\config.toml") | Out-Null
-    $env:HIGHDIVE_UI_CAPTURABLE = "1"
     function Running { @(Get-Process highdive, highdive-ui, stand_in_daemon -ErrorAction SilentlyContinue) }
     function The-Bar { Await { Get-Process highdive-ui -ErrorAction SilentlyContinue | Select-Object -First 1 } }
     $log = Join-Path $work "daemon.log"
