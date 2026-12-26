@@ -721,6 +721,7 @@ async fn the_first_request_names_the_controls_in_its_picture() {
             name: "To".into(),
             ..Default::default()
         });
+        *shared.selected.lock().unwrap() = Some(("Tuesday".into(), false));
         let engine = Rounds::new(vec![]);
         let seen = engine.seen.clone();
         Agent::new(Viewing(engine), tools)
@@ -735,6 +736,11 @@ async fn the_first_request_names_the_controls_in_its_picture() {
         );
         assert_eq!(
             first.contains("\nFocused (the app's own name): textbox \"To\"."),
+            seeing,
+            "{first}"
+        );
+        assert_eq!(
+            first.contains("no permission): \"Tuesday\"."),
             seeing,
             "{first}"
         );

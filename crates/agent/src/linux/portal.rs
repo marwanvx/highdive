@@ -715,6 +715,14 @@ impl<S: SceneSource> Desktop for PortalDesktop<S> {
         self.values.focused_control(&top).await
     }
 
+    async fn selected_text(&mut self, _window: u64) -> Option<(String, bool)> {
+        let top = users_toplevel(
+            self.scenes.toplevels().await.ok()?,
+            highdive_core::is_client,
+        )?;
+        self.values.selected_text(&top).await
+    }
+
     async fn field_text(
         &mut self,
         query: highdive_desktop::elements::FieldQuery<'_>,

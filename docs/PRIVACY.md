@@ -11,6 +11,7 @@ Choose it in **Settings → AI**. Codex goes through the signed-in Codex program
 - what you typed or said, as text, and the conversation so far;
 - images of the focused window, control labels and text read from the screen;
 - the kind and name of the field you are in when you ask, never for a password or payment field;
+- the text you have selected there when you ask, at most 1,000 characters, never from a password or payment field;
 - tool results, and the model's notes of facts it found;
 - the names of installed and running apps (not the titles of other windows);
 - clipboard text, if a read is allowed;

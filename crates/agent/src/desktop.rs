@@ -256,6 +256,14 @@ pub trait Desktop: Send {
     ) -> impl Future<Output = Option<highdive_core::action::Element>> + Send {
         async { None }
     }
+    /// The text selected where the keyboard is in `window`, and whether there is more than was read.
+    /// Never from a password field or our own windows.
+    fn selected_text(
+        &mut self,
+        _window: u64,
+    ) -> impl Future<Output = Option<(String, bool)>> + Send {
+        async { None }
+    }
     /// A focus read that never tries to restore an older window.
     fn focused_window(&mut self) -> impl Future<Output = Option<u64>> + Send {
         async { self.context(None).await.window.map(|window| window.id) }

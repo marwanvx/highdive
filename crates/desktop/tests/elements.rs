@@ -431,6 +431,11 @@ async fn winforms_controls_are_set_and_a_dialog_does_not_block() {
     let heard = values.heard(true).await;
     println!("heard: {heard:?}");
     assert!(heard.is_some_and(|h| h.contains("Recipient")));
+    confirmed(values.set(recipient, &ElementOp::SelectText).await);
+    assert_eq!(
+        values.selected_text(id).await,
+        Some(("Ada Ünï".to_owned(), false))
+    );
     let tick = find(&map, "checkbox", "Remember");
     assert!(values.operability(tick).await.activate);
     click(&mut values, tick).await.unwrap();

@@ -856,11 +856,16 @@ async fn codex_gets_the_control_names_once_with_the_first_picture() {
             name: "To".into(),
             ..Default::default()
         });
+        *s.selected.lock().unwrap() = Some(("Tuesday".into(), false));
     })
     .await;
     let request = r.seen.turn_input[1]["text"].as_str().unwrap();
     assert!(request.contains(r#"button "Export""#), "{request}");
     assert!(request.contains(r#"textbox "To"."#), "{request}");
+    assert!(
+        request.contains(r#"no permission): "Tuesday"."#),
+        "{request}"
+    );
     let after = r.seen.responses[0]["contentItems"][0]["text"]
         .as_str()
         .unwrap();
