@@ -105,10 +105,15 @@ jobs:
             target
           key: ${{ steps.cargo.outputs.cache-primary-key }}
 
+  # The tests share one screen, so they cannot run beside each other on one machine: two machines take half each.
   desktop:
-    name: Desktop
+    name: Desktop (${{ matrix.part }})
     runs-on: windows-2025
     timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [screen and input, controls and tasks]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -147,7 +152,7 @@ jobs:
         run: cargo build --locked -p highdive-desktop -p highdive-cli --example testwin
 
       - name: Desktop tests
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part == 'screen and input' }}
         timeout-minutes: 10
         env:
           HIGHDIVE_TEST_DESKTOP: 1
@@ -155,7 +160,7 @@ jobs:
         run: cargo test --locked -p highdive-desktop -p highdive-cli --test windows --test windows_capture -- --ignored --test-threads=1 --nocapture
 
       - name: Input and key watch tests
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part == 'screen and input' }}
         timeout-minutes: 10
         env:
           HIGHDIVE_TEST_DESKTOP: 1
@@ -163,7 +168,7 @@ jobs:
         run: cargo test --locked -p highdive-desktop -p highdive-cli --test windows_input -- --ignored --test-threads=1 --nocapture
 
       - name: UI Automation tests
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part == 'controls and tasks' }}
         timeout-minutes: 10
         env:
           HIGHDIVE_TEST_DESKTOP: 1
@@ -171,7 +176,7 @@ jobs:
         run: cargo test --locked -p highdive-desktop -p highdive-cli --test elements -- --ignored --test-threads=1 --nocapture
 
       - name: Whole tasks through the daemon
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part == 'controls and tasks' }}
         timeout-minutes: 15
         env:
           HIGHDIVE_TEST_DESKTOP: 1
@@ -181,12 +186,12 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: desktop-screens
+          name: desktop-screens (${{ matrix.part }})
           path: ${{ runner.temp }}\shots
           if-no-files-found: ignore
 
-      # Only main saves, as in ci.yml.
-      - if: github.ref == 'refs/heads/main' && steps.cargo.outputs.cache-hit != 'true'
+      # Only main saves, as in ci.yml. Both halves build the same.
+      - if: github.ref == 'refs/heads/main' && matrix.part == 'screen and input' && steps.cargo.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
