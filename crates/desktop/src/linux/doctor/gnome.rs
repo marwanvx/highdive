@@ -17,6 +17,8 @@ pub(super) enum Status {
     Changing,
     Unavailable,
     Advertised(u32),
+    /// Older than this Highdive, and so is the copy on disk: a login would load the same one.
+    OldCopy(u32),
 }
 
 impl Status {
@@ -58,6 +60,15 @@ impl Status {
                 "Could not verify the Highdive extension's registration or advertised version.",
                 "Run this check inside your active GNOME desktop session. If Highdive is enabled, try signing out and back in.",
             ),
+            Self::OldCopy(version) => {
+                return (
+                    false,
+                    format!(
+                        "FAIL  The installed Highdive extension is version {version}, and this Highdive needs version {}, so some features are off.\n      Install the extension that came with this Highdive version, then log out and in.",
+                        crate::capture::filter::gnome::SHIPPED_VERSION
+                    ),
+                );
+            }
             Self::Advertised(version)
                 if *version < crate::capture::filter::gnome::SHIPPED_VERSION =>
             {
@@ -101,7 +112,8 @@ pub(super) fn unsupported_shell(version: &str) -> Option<String> {
     })
 }
 
-fn metadata_installed() -> bool {
+/// What the installed extension says about itself. GNOME takes the first one in this order too.
+fn installed_metadata() -> Option<String> {
     let user = highdive_core::folders::data_home();
     let system = env::var_os("XDG_DATA_DIRS")
         .filter(|dirs| !dirs.is_empty())
@@ -109,11 +121,9 @@ fn metadata_installed() -> bool {
     user.into_iter()
         .chain(env::split_paths(&system))
         .filter(|dir| dir.is_absolute())
-        .any(|dir| {
-            dir.join("gnome-shell/extensions")
-                .join(UUID)
-                .join("metadata.json")
-                .is_file()
+        .find_map(|dir| {
+            let extension = dir.join("gnome-shell/extensions").join(UUID);
+            std::fs::read_to_string(extension.join("metadata.json")).ok()
         })
 }
 
@@ -159,8 +169,20 @@ fn registry_status(
     }
 }
 
-fn version_status(version: Option<u32>) -> Status {
+fn metadata_version(metadata: &str) -> Option<u32> {
+    let (_, rest) = metadata.split_once("\"version\":")?;
+    rest.split([',', '}']).next()?.trim().parse().ok()
+}
+
+fn version_status(version: Option<u32>, on_disk: impl FnOnce() -> Option<u32>) -> Status {
+    let shipped = crate::capture::filter::gnome::SHIPPED_VERSION;
     match version {
+        Some(v)
+            if (super::MIN_BRIDGE_VERSION..shipped).contains(&v)
+                && on_disk().is_some_and(|d| d < shipped) =>
+        {
+            Status::OldCopy(v)
+        }
         Some(v) if v >= super::MIN_BRIDGE_VERSION => Status::Advertised(v),
         Some(_) => Status::Unsupported,
         None => Status::Unavailable,
@@ -176,7 +198,7 @@ pub(super) async fn check() -> Status {
             .get_name_owner("org.gnome.Shell".try_into()?)
             .await?;
         let info = registry(&bus, &shell).await?;
-        if let Some(status) = registry_status(&info, metadata_installed) {
+        if let Some(status) = registry_status(&info, || installed_metadata().is_some()) {
             return Ok::<_, zbus::Error>(status);
         }
         let version = bus
@@ -190,7 +212,9 @@ pub(super) async fn check() -> Status {
             .await
             .and_then(|reply| reply.body().deserialize::<OwnedVariant>())
             .and_then(u32::try_from);
-        Ok(version_status(version.ok()))
+        Ok(version_status(version.ok(), || {
+            installed_metadata().and_then(|m| metadata_version(&m))
+        }))
     };
     tokio::time::timeout(
         highdive_core::budget::scaled(std::time::Duration::from_secs(2)),
@@ -354,16 +378,26 @@ mod tests {
     #[test]
     fn report_requires_a_compatible_advertisement_and_explains_its_limit() {
         let minimum = super::super::MIN_BRIDGE_VERSION;
-        assert_eq!(version_status(None), Status::Unavailable);
-        assert_eq!(version_status(Some(minimum - 1)), Status::Unsupported);
+        assert_eq!(version_status(None, || None), Status::Unavailable);
+        assert_eq!(
+            version_status(Some(minimum - 1), || None),
+            Status::Unsupported
+        );
         let shipped = crate::capture::filter::gnome::SHIPPED_VERSION;
         let metadata = include_str!("../../../../../gnome-extension/metadata.json");
         assert!(metadata.contains(&format!("\"version\": {shipped},")));
+        assert_eq!(metadata_version(metadata), Some(shipped));
         for old in [minimum, shipped - 1] {
-            let (ok, detail) = version_status(Some(old)).report();
-            assert!(!ok && detail.starts_with("FAIL") && detail.contains("Press Log out"));
+            // The new one is installed, or cannot be read: a login loads it.
+            for on_disk in [Some(shipped), None] {
+                let (ok, detail) = version_status(Some(old), || on_disk).report();
+                assert!(!ok && detail.starts_with("FAIL") && detail.contains("Press Log out"));
+            }
+            // A login would load the old one again.
+            let (ok, detail) = version_status(Some(old), || Some(old)).report();
+            assert!(!ok && detail.starts_with("FAIL") && !detail.contains("Press"));
         }
-        let (ok, detail) = version_status(Some(shipped)).report();
+        let (ok, detail) = version_status(Some(shipped), || Some(shipped)).report();
         assert!(ok && detail.starts_with("INFO"));
         assert!(detail.contains("No screen or input was opened"));
         assert!(!detail.contains("PASS"));
