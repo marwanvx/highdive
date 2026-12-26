@@ -7,6 +7,8 @@ Window {
     title: "Highdive welcome"
     property bool reduced: false
     signal ended
+    // Apart from `visible`, which a desktop may not grant: the setup opens either way.
+    property bool playing: false
 
     width: Math.round(Math.min(640, Screen.width * 0.8))
     height: Math.round(width * 540 / 960)
@@ -23,12 +25,14 @@ Window {
     function play() {
         x = Screen.virtualX + Math.round((Screen.width - width) / 2)
         y = Screen.virtualY + Math.round((Screen.height - height) / 2)
+        playing = true
         visible = true
         raise()
         requestActivate()
     }
     function end() {
-        if (!visible) return
+        if (!playing) return
+        playing = false
         visible = false
         ended()
     }
@@ -42,7 +46,7 @@ Window {
     function knock(at) { return t < at ? 0 : Math.exp(-(t - at) * 7) * Math.cos((t - at) * 22) }
 
     FrameAnimation {
-        running: splash.visible
+        running: splash.playing
         // A slow computer plays it slower instead of skipping.
         onTriggered: {
             splash.clock += Math.min(0.033, frameTime)
@@ -50,7 +54,7 @@ Window {
         }
     }
     // Where no frames come, the setup must still open.
-    Timer { interval: 9000; running: splash.visible; onTriggered: splash.end() }
+    Timer { interval: 9000; running: splash.playing; onTriggered: splash.end() }
 
     Item {
         id: stage

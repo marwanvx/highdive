@@ -490,15 +490,11 @@ Window {
         // Once an AI is chosen this is no longer the first start, only an unfinished guide.
         if (config.show_guide && config.engine === "") {
             controlsPage.listControls()
-            welcome.play()
+            firstStart()
         } else if (config.show_guide || Qt.application.arguments.includes("--setup")) openSettings()
     }
-    Welcome {
-        id: welcome
-        transientParent: null
-        reduced: page.reduced
-        onEnded: page.openSettings()
-    }
+    // Nobody has used Highdive here yet: something may be shown before the guide.
+    signal firstStart
     // A guide opened by hand ends with its window; a new install's waits until it is finished or skipped.
     onVisibleChanged: if (!visible && !config.show_guide) guide = ""
 

@@ -24,6 +24,14 @@ Window {
             + daemon.titleBar(bar.monitor ? bar.monitor.devicePixelRatio : Screen.devicePixelRatio) : 0
         // Settings shows it too, so a busy bar need not.
         onUpdateReady: version => { if (bar.phase === "Idle" && !bar.inFlight) said.say(bar.words.updateReady.arg(version)) }
+        onFirstStart: welcome.play()
+    }
+    // Not inside Settings: Qt 6.4 shows no window whose surrounding window is hidden.
+    Welcome {
+        id: welcome
+        transientParent: null
+        reduced: !bar.animations
+        onEnded: preferencesWindow.openSettings()
     }
 
     // How the desktop wants things drawn, from the daemon's status stream.
