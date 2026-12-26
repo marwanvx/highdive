@@ -74,6 +74,8 @@ for library in "$qt"/lib/*; do
     install -Dm644 "/usr/share/doc/$owner/copyright" "$root/usr/share/doc/highdive/licenses/$owner"
 done
 
+# Before the search for libraries, which only then knows the ones in here as the package's own.
+mkdir "$root/DEBIAN"
 printf 'Source: highdive\n\nPackage: highdive\nArchitecture: any\n' >"$work/debian/control"
 mapfile -t programs < <(cd "$work" && find debian/highdive/usr/lib/highdive -type f \( -name 'highdive*' -o -name '*.so*' \))
 libraries=$(cd "$work" && dpkg-shlibdeps -O --ignore-missing-info -ldebian/highdive/usr/lib/highdive/qt/lib "${programs[@]}" | sed 's/^shlibs:Depends=//')
@@ -81,7 +83,6 @@ if grep -qE 'qt6|libicu' <<<"$libraries"; then
     echo "the package still needs the system's own Qt or ICU: $libraries" >&2
     exit 1
 fi
-mkdir "$root/DEBIAN"
 cat >"$root/DEBIAN/control" <<EOF
 Package: highdive
 Version: $version
