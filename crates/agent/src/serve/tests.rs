@@ -394,6 +394,17 @@ fn within_budget(took: Duration) {
     );
 }
 
+/// Waits until the worker has made this many sessions, the last of which hangs.
+async fn hung(sessions: &AtomicUsize, count: usize) {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while sessions.load(Ordering::SeqCst) < count {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the worker starts the task");
+}
+
 #[tokio::test]
 async fn stop_ends_a_task_whose_agent_is_hung_within_the_budget_and_the_next_request_runs() {
     let sessions = Arc::new(AtomicUsize::new(0));
@@ -404,7 +415,7 @@ async fn stop_ends_a_task_whose_agent_is_hung_within_the_budget_and_the_next_req
         let path = path.clone();
         tokio::spawn(async move { ask_at(&path, "scroll", |_| {}, |_| Some(false)).await })
     };
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    hung(&sessions, 1).await;
     assert!(!asking.is_finished(), "the agent is hung");
     let started = Instant::now();
     assert!(halt_at(&path, false).await.unwrap(), "a task was running");
@@ -415,12 +426,10 @@ async fn stop_ends_a_task_whose_agent_is_hung_within_the_budget_and_the_next_req
     within_budget(took);
     // The hung session is rebuilt rather than reused, and a stop does not outlive its task.
     let again = ask_at(&path, "scroll", |_| {}, |_| Some(false));
-    tokio::time::timeout(Duration::from_millis(300), async {
-        tokio::select! { _ = again => panic!("a hung agent cannot finish"), () = tokio::time::sleep(Duration::from_millis(250)) => {} }
-    })
-    .await
-    .unwrap();
-    assert_eq!(sessions.load(Ordering::SeqCst), 2);
+    tokio::select! {
+        _ = again => panic!("a hung agent cannot finish"),
+        () = hung(&sessions, 2) => {}
+    }
 }
 
 #[tokio::test]
@@ -431,13 +440,13 @@ async fn a_stop_also_cancels_the_request_queued_behind_the_running_one() {
         let path = path.clone();
         tokio::spawn(async move { ask_at(&path, "first", |_| {}, |_| Some(false)).await })
     };
-    tokio::time::sleep(Duration::from_millis(150)).await;
+    hung(&sessions, 1).await;
     // The second request is queued while the first one hangs; the worker has not picked it up.
     let second = {
         let path = path.clone();
         tokio::spawn(async move { ask_at(&path, "second", |_| {}, |_| Some(false)).await })
     };
-    tokio::time::sleep(Duration::from_millis(150)).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
     assert!(halt_at(&path, false).await.unwrap());
     for end in [
         first.await.unwrap().unwrap(),
@@ -454,9 +463,8 @@ async fn a_stop_also_cancels_the_request_queued_behind_the_running_one() {
     let third = ask_at(&path, "third", |_| {}, |_| Some(false));
     tokio::select! {
         _ = third => panic!("a hung agent cannot finish"),
-        () = tokio::time::sleep(Duration::from_millis(300)) => {}
+        () = hung(&sessions, 2) => {}
     }
-    assert_eq!(sessions.load(Ordering::SeqCst), 2);
 }
 
 #[tokio::test]

@@ -404,6 +404,9 @@ async fn winforms_controls_are_set_and_a_dialog_does_not_block() {
             ("button", "Send"),
             ("combobox", "Size"),
             ("textbox", "Recipient"),
+            ("checkbox", "Remember"),
+            ("radio", "Express"),
+            ("slider", "Volume"),
         ],
     )
     .await;
