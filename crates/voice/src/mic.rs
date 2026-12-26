@@ -1,6 +1,6 @@
 #[cfg(windows)]
 use super::SpeechError;
-use super::{FRAME_SIZE, Final, Frame, Input, Mode, Recognizer, Result, TalkFeedback};
+use super::{Control, FRAME_SIZE, Final, Frame, Input, Mode, Recognizer, Result, TalkFeedback};
 use cpal::{
     ErrorKind, SampleFormat,
     traits::{DeviceTrait, HostTrait, StreamTrait},
@@ -34,34 +34,32 @@ impl Meter {
 }
 
 impl Recognizer {
-    /// Push-to-talk when `keys` is given (true = key down), hands-free otherwise.
     pub fn listen(
         &mut self,
-        keys: Option<Receiver<Option<bool>>>,
+        controls: Receiver<Control>,
         emit: impl FnMut(Final) -> Result<()> + Send,
     ) -> Result<()> {
-        self.listen_with_feedback(keys, emit, |_| {})
+        self.listen_with_feedback(controls, emit, |_| {})
     }
 
     pub fn listen_with_feedback(
         &mut self,
-        keys: Option<Receiver<Option<bool>>>,
+        controls: Receiver<Control>,
         emit: impl FnMut(Final) -> Result<()> + Send,
         mut feedback: impl FnMut(TalkFeedback),
     ) -> Result<()> {
         let (tx, rx) = sync_channel(64);
-        let push_to_talk = keys.is_some();
         let hiccup = Arc::new(AtomicBool::new(false));
-        if let Some(keys) = keys {
+        {
             let lost = hiccup.clone();
             let tx = tx.clone();
             thread::spawn(move || {
-                for down in keys {
-                    if !queue_key(&tx, &lost, down) {
+                for control in controls {
+                    if !queue_control(&tx, &lost, control) {
                         return;
                     }
                 }
-                let _ = queue_key(&tx, &lost, None);
+                let _ = queue_control(&tx, &lost, Control::Lost);
             });
         }
 
@@ -78,7 +76,7 @@ impl Recognizer {
             stream = Some(open()?);
             Ok(())
         });
-        self.run(inputs, Mode::Microphone(&mut feedback), push_to_talk, emit)
+        self.run(inputs, Mode::Microphone(&mut feedback), false, emit)
     }
 }
 
@@ -167,12 +165,19 @@ fn follow(
     })
 }
 
-fn queue_key(tx: &SyncSender<Item>, lost: &AtomicBool, edge: Option<bool>) -> bool {
-    if edge == Some(false) && lost.swap(false, Ordering::SeqCst) && tx.send(Ok(Input::Gap)).is_err()
+fn queue_control(tx: &SyncSender<Item>, lost: &AtomicBool, control: Control) -> bool {
+    if control == Control::Key(false)
+        && lost.swap(false, Ordering::SeqCst)
+        && tx.send(Ok(Input::Gap)).is_err()
     {
         return false;
     }
-    tx.send(Ok(edge.map_or(Input::Cancel, Input::Key))).is_ok()
+    let input = match control {
+        Control::Key(down) => Input::Key(down),
+        Control::Open(on) => Input::Open(on),
+        Control::Lost => Input::Cancel,
+    };
+    tx.send(Ok(input)).is_ok()
 }
 
 fn recoverable(kind: ErrorKind) -> bool {
@@ -266,7 +271,7 @@ fn release_reports_overflow_without_another_callback() {
         deliver(&tx, &lost, [0.; FRAME_SIZE]);
     }
     rx.try_iter().for_each(drop);
-    assert!(queue_key(&tx, &lost, Some(false)));
+    assert!(queue_control(&tx, &lost, Control::Key(false)));
     assert!(matches!(rx.recv(), Ok(Ok(Input::Gap))));
     assert!(matches!(rx.recv(), Ok(Ok(Input::Key(false)))));
 }

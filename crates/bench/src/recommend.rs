@@ -144,14 +144,14 @@ mod tests {
         let all = [
             m("tiny", 4, 500.),
             m("small", 5, 800.),
-            m("medium", 6, 1400.),
+            m("medium", 6, 2200.),
         ];
         assert_eq!(recommend(&all).unwrap().model, "small");
     }
 
     #[test]
     fn nothing_fits_picks_the_fastest() {
-        let all = [m("tiny", 6, 2500.), m("medium", 6, 1800.)];
+        let all = [m("tiny", 6, 3500.), m("medium", 6, 2600.)];
         assert_eq!(recommend(&all).unwrap().model, "medium");
         assert!(recommend(&[]).is_none());
     }
