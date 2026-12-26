@@ -13,7 +13,7 @@ use crate::{
 };
 use ::windows::Win32::{
     Devices::Display::*,
-    Foundation::{COLORREF, ERROR_SUCCESS, POINT, RECT},
+    Foundation::{COLORREF, ERROR_SUCCESS, HWND, POINT, RECT},
     Graphics::{Dwm::DwmFlush, Gdi::*},
     System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency},
     UI::{Input::KeyboardAndMouse::IsWindowEnabled, WindowsAndMessaging::*},
