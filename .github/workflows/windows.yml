@@ -58,7 +58,7 @@ jobs:
         run: |
           $before = (Get-Culture).Name
           Set-Culture de-DE
-          cargo test --locked -p highdive-core --lib german_formats -- --ignored
+          cargo test --locked --workspace --exclude highdive-ui --lib german_formats -- --ignored
           $failed = $LASTEXITCODE
           Set-Culture $before
           exit $failed
@@ -84,11 +84,12 @@ jobs:
         shell: pwsh
         run: |
           $env:XDG_DATA_HOME = Join-Path $env:RUNNER_TEMP 'ocr Zoë'
-          cargo run --locked -p highdive-cli -- setup ocr download en
+          # What the tests above built: naming single packages would build their dependencies once more.
+          target\debug\highdive.exe setup ocr download en
           if ($LASTEXITCODE) { exit 1 }
-          cargo test --locked -p highdive-agent --lib recognizes_english_fields -- --ignored --nocapture
+          cargo test --locked --workspace --exclude highdive-ui --lib recognizes_english_fields -- --ignored --nocapture
           if ($LASTEXITCODE) { exit 1 }
-          $report = cargo run --locked -p highdive-cli -- doctor
+          $report = target\debug\highdive.exe doctor
           $report
           if (-not ($report -match 'PASS  Reading text from the screen')) { throw 'doctor does not see it' }
           exit 0
@@ -141,8 +142,9 @@ jobs:
             Set-ItemProperty -Path $key -Name Value -Value Allow
           }
 
-      - name: Build the test window
-        run: cargo build --locked -p highdive-desktop --example testwin
+      # Every step names the same two packages, so that what they share is built once.
+      - name: Build
+        run: cargo build --locked -p highdive-desktop -p highdive-cli --example testwin
 
       - name: Desktop tests
         if: ${{ !cancelled() }}
@@ -150,7 +152,7 @@ jobs:
         env:
           HIGHDIVE_TEST_DESKTOP: 1
           HIGHDIVE_SHOTS: ${{ runner.temp }}\shots
-        run: cargo test --locked -p highdive-desktop --test windows --test windows_capture -- --ignored --test-threads=1 --nocapture
+        run: cargo test --locked -p highdive-desktop -p highdive-cli --test windows --test windows_capture -- --ignored --test-threads=1 --nocapture
 
       - name: Input and key watch tests
         if: ${{ !cancelled() }}
@@ -158,7 +160,7 @@ jobs:
         env:
           HIGHDIVE_TEST_DESKTOP: 1
           HIGHDIVE_SHOTS: ${{ runner.temp }}\shots
-        run: cargo test --locked -p highdive-desktop --test windows_input -- --ignored --test-threads=1 --nocapture
+        run: cargo test --locked -p highdive-desktop -p highdive-cli --test windows_input -- --ignored --test-threads=1 --nocapture
 
       - name: UI Automation tests
         if: ${{ !cancelled() }}
@@ -166,14 +168,14 @@ jobs:
         env:
           HIGHDIVE_TEST_DESKTOP: 1
           HIGHDIVE_SHOTS: ${{ runner.temp }}\shots
-        run: cargo test --locked -p highdive-desktop --test elements -- --ignored --test-threads=1 --nocapture
+        run: cargo test --locked -p highdive-desktop -p highdive-cli --test elements -- --ignored --test-threads=1 --nocapture
 
       - name: Whole tasks through the daemon
         if: ${{ !cancelled() }}
         timeout-minutes: 15
         env:
           HIGHDIVE_TEST_DESKTOP: 1
-        run: cargo test --locked -p highdive-cli --test windows_task -- --ignored --nocapture
+        run: cargo test --locked -p highdive-desktop -p highdive-cli --test windows_task -- --ignored --nocapture
 
       - name: Keep the screenshots of failed tests
         if: failure()
@@ -224,16 +226,11 @@ jobs:
           arch: win64_msvc2022_64
           cache: true
 
+      # The bar, and what its test runs beside it: the command line, and the daemon with a stand-in worker. In
+      # one command, so that what they share is built once.
       - name: Build
-        run: cargo build --locked -p highdive-ui --features test-driver
-
-      # What the screen test runs beside the bar: the command line, and the daemon with a stand-in worker.
-      - name: Build the command line
-        run: cargo build --locked -p highdive-cli
-
-      - name: Build the stand-in daemon
         id: build
-        run: cargo build --locked -p highdive-core --example stand_in_daemon
+        run: cargo build --locked -p highdive-ui -p highdive-cli -p highdive-core --features highdive-ui/test-driver --bins --example stand_in_daemon
 
       - name: Test Settings readiness
         run: node --test crates/ui/tests/settings-readiness.test.cjs
