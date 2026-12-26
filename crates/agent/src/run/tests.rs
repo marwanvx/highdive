@@ -202,13 +202,14 @@ fn scroll_defaults_to_the_focused_window_centre() {
         events(&s),
         [
             InputEvent::Move { x: 420., y: 230. },
-            InputEvent::Scroll { dx: 0, dy: 3 }
+            // Most of a window 360 high.
+            InputEvent::Scroll { dx: 0, dy: 2 }
         ]
     );
     run(
         &mut t,
         "scroll",
-        r#"{"direction":"left","amount":2,"at":{"x":0,"y":0}}"#,
+        r#"{"direction":"left","pages":0.5,"at":{"x":0,"y":0}}"#,
     );
     assert_eq!(
         events(&s),
@@ -217,8 +218,17 @@ fn scroll_defaults_to_the_focused_window_centre() {
             InputEvent::Scroll { dx: -2, dy: 0 }
         ]
     );
-    run(&mut t, "scroll", r#"{"direction":"up","amount":1}"#);
-    assert_eq!(events(&s)[1], InputEvent::Scroll { dx: 0, dy: -1 });
+    run(&mut t, "scroll", r#"{"direction":"up","amount":2}"#);
+    assert_eq!(events(&s)[1], InputEvent::Scroll { dx: 0, dy: -4 });
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_scroll_that_moves_nothing_says_so() {
+    let (mut t, s) = tools(true);
+    still(&s, 320, 220);
+    assert!(run_async(&mut t, "screenshot", "{}").await.ok);
+    let r = run_async(&mut t, "scroll", r#"{"direction":"down"}"#).await;
+    assert!(r.ok && r.text.contains("nothing moved"), "{}", r.text);
 }
 
 #[test]
@@ -1617,7 +1627,7 @@ fn only_a_plain_left_click_on_an_element_that_can_be_pressed_skips_the_pointer()
             InputEvent::Click(Button::Left),
             InputEvent::Click(Button::Right),
             InputEvent::DoubleClick(Button::Left),
-            InputEvent::Scroll { dx: 0, dy: 3 },
+            InputEvent::Scroll { dx: 0, dy: 2 },
             InputEvent::Drag {
                 x: 125.,
                 y: 75.,

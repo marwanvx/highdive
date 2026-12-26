@@ -149,7 +149,7 @@ async fn real_click_type_drag_and_scroll_through_the_executor() {
     run("drag", r#"{"from":{"x":60,"y":50},"to":{"x":120,"y":90}}"#).await;
     run(
         "scroll",
-        r#"{"direction":"down","amount":2,"at":{"x":100,"y":60}}"#,
+        r#"{"direction":"down","pages":0.33,"at":{"x":100,"y":60}}"#,
     )
     .await;
     // Nothing in the test window says Enter would send or pay, so it does not ask.

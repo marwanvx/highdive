@@ -4,6 +4,8 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 
 ## [Unreleased]
 
+- Reading a long page or list no longer jumps over parts of it, and a scroll that moves nothing says so instead of looking like a frozen page.
+
 ## [0.2.1] - 2026-12-26
 
 - What you say or type while a task runs now joins that task, with Codex too. The end of a sentence after a short pause no longer starts a new request.

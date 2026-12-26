@@ -12,7 +12,7 @@ const SAMPLES: [(&str, &str); 30] = [
     ("type_text", r#"{"text":"hello","sensitive":false}"#),
     ("set_value", r#"{"element":"1","number":3}"#),
     ("press_keys", r#"{"keys":["ctrl","l"]}"#),
-    ("scroll", r#"{"direction":"down","amount":3}"#),
+    ("scroll", r#"{"direction":"down","pages":1.5}"#),
     ("open_app", r#"{"name":"firefox"}"#),
     ("open_url", r#"{"url":"https://example.com"}"#),
     ("open_file", r#"{"path":"/tmp/a.txt"}"#),
@@ -89,7 +89,7 @@ fn malformed_arguments_are_rejected() {
         ("click", r#"{"at":{"x":-1,"y":1}}"#),
         ("click", r#"{"at":{"x":1,"y":1},"button":"fourth"}"#),
         ("move", r#"{"at":{"x":1}}"#),
-        ("scroll", r#"{"direction":"down","amount":0}"#),
+        ("scroll", r#"{"direction":"down","pages":0}"#),
         ("do", r#"{"steps":[]}"#),
         ("do", r#"{"steps":[{"keys":["a"]}]}"#),
         (

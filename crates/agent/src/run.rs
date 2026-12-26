@@ -83,7 +83,8 @@ fn differs(a: &Image, b: &Image) -> bool {
     (a.width, a.height) != (b.width, b.height) || moved(&a.bgr, &b.bgr)
 }
 
-const DEFAULT_SCROLL: u32 = 3;
+/// What a wheel notch moves a page in Chrome; other toolkits move less.
+const NOTCH: f64 = 120.;
 
 /// The longest the frames are watched after an input. An ongoing animation
 /// should trigger observation, never a repeated click.
@@ -1801,15 +1802,15 @@ impl<D: Desktop> Tools<D> {
     }
 
     /// Wait out what an input paints: until the window holds still, or the cap. The next frame
-    /// shows what happened; only a Stop or a pause makes this an error.
+    /// shows what happened; only a Stop or a pause makes this an error. False: nothing visible changed.
     async fn settle(
         &mut self,
         before: &Option<Image>,
         ignore: &[Region],
         dispatched: VerificationTime,
-    ) -> Result<(), String> {
+    ) -> Result<bool, String> {
         let Some(before) = before.as_ref() else {
-            return Ok(());
+            return Ok(true);
         };
         self.phase(Phase::Verify);
         // Always room for one sample, when a slow field readback came first.
@@ -1841,7 +1842,7 @@ impl<D: Desktop> Tools<D> {
             let now = match now {
                 Some(Some(frame)) => frame,
                 // Stalled before the cap: the screen holds still.
-                None if moved.is_some() && deadline < end => return Ok(()),
+                None if moved.is_some() && deadline < end => return Ok(true),
                 // No further frame: the cap, or nothing to compare with.
                 _ => break,
             };
@@ -1853,7 +1854,7 @@ impl<D: Desktop> Tools<D> {
                 Some((last, _)) if last.share_changed(&now) >= MOVING => {
                     moved = Some((now, VerificationTime::now()));
                 }
-                Some((_, since)) if since.elapsed() >= QUIET => return Ok(()),
+                Some((_, since)) if since.elapsed() >= QUIET => return Ok(true),
                 _ => {}
             }
             let deadline = if moved.is_some() { end } else { initial };
@@ -1870,7 +1871,7 @@ impl<D: Desktop> Tools<D> {
         } else {
             Phase::VisualUnchanged
         });
-        Ok(())
+        Ok(moved.is_some())
     }
 
     /// Re-read the map, so an id from before a change is seen as stale.
@@ -2064,6 +2065,28 @@ impl<D: Desktop> Tools<D> {
             _ => return Err("give either at or element".into()),
         };
         Ok((spot, on))
+    }
+
+    /// One page is most of the window, so that nothing between two views is missed.
+    async fn notches(&mut self, direction: Direction, pages: f64) -> i32 {
+        let Some((w, h)) = self.last.as_ref().map(|v| (v.image.width, v.image.height)) else {
+            return 1;
+        };
+        let corner = (f64::from(w.max(1) - 1), f64::from(h.max(1) - 1));
+        let (Ok(from), Ok(to)) = (
+            self.desktop.locate(0., 0.).await,
+            self.desktop.locate(corner.0, corner.1).await,
+        ) else {
+            return 1;
+        };
+        let length = match direction {
+            Direction::Up | Direction::Down => to.1 - from.1,
+            Direction::Left | Direction::Right => to.0 - from.0,
+        };
+        // Rounded down, for the overlap; also the largest window and page count stay small.
+        ((length * 0.8 / NOTCH).floor().max(1.) * pages)
+            .round()
+            .clamp(1., 200.) as i32
     }
 
     async fn move_onto(&mut self, spot: (f64, f64), on: Option<RiskElement>) -> Result<(), String> {
@@ -2617,7 +2640,7 @@ impl<D: Desktop> Tools<D> {
             } => said(&self.set_value(&element, number, item).await?),
             Call::Scroll {
                 direction,
-                amount,
+                pages,
                 at,
                 element,
                 keys,
@@ -2637,8 +2660,7 @@ impl<D: Desktop> Tools<D> {
                     (Some(centre), None)
                 };
                 self.move_to(at, element).await?;
-                let n =
-                    i32::try_from(amount.unwrap_or(DEFAULT_SCROLL)).map_err(|e| e.to_string())?;
+                let n = self.notches(direction, pages.unwrap_or(1.)).await;
                 let (dx, dy) = match direction {
                     Direction::Up => (0, -n),
                     Direction::Down => (0, n),
@@ -2652,8 +2674,14 @@ impl<D: Desktop> Tools<D> {
                 keys::let_go(held)?;
                 let settled = self.settle(&before, &[], VerificationTime::now()).await;
                 self.release_pointer().await;
-                settled?;
-                said("scrolled")
+                // Between steps the wait is too short to tell.
+                if settled? || self.quiet {
+                    said("scrolled")
+                } else {
+                    said(
+                        "scroll sent, but nothing moved: this is probably the end in that direction, or nothing under the pointer scrolls. What you need may be above, on another page or in another part of the window.",
+                    )
+                }
             }
             Call::Elements { query } => {
                 self.observe().await?;

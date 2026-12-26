@@ -165,7 +165,8 @@ pub enum Call {
     },
     Scroll {
         direction: Direction,
-        amount: Option<u32>,
+        #[serde(alias = "amount")]
+        pages: Option<f64>,
         at: Option<Point>,
         element: Option<String>,
         keys: Option<Vec<String>>,
@@ -395,7 +396,7 @@ const STEP_ONLY: [&str; 20] = [
 ];
 /// Characters, as a JSON schema counts them.
 pub const MAX_TEXT: usize = 4096;
-pub const MAX_SCROLL: u32 = 20;
+pub const MAX_SCROLL: f64 = 10.;
 pub const MAX_KEYS: usize = 8;
 const MAX_PATH: usize = 100;
 pub use highdive_core::overlay::{MAX_LABEL, MAX_SECONDS};
@@ -457,7 +458,7 @@ static CATALOGUE: LazyLock<Vec<ToolSpec>> = LazyLock::new(|| {
         "keys": {"type": "array", "items": string(), "minItems": 1, "maxItems": MAX_KEYS},
         "times": count(MAX_STEPS as u32),
         "direction": {"enum": ["up", "down", "left", "right"]},
-        "amount": count(MAX_SCROLL),
+        "pages": {"type": "number", "minimum": 0.1, "maximum": MAX_SCROLL},
         "number": {"type": "number"}, "item": string(),
         "target": string(), "handle": handle, "app": string(), "title": string(),
         "ms": count(10000),
@@ -472,7 +473,7 @@ static CATALOGUE: LazyLock<Vec<ToolSpec>> = LazyLock::new(|| {
         "Act on the desktop. The steps run in order and one new view comes back after the last, so put every step you are sure of into one call. A failed step ends the call. \
 Aim with element (a control's name, also one that an earlier step will open) or at (a point). Ops: \
 click (button; keys to hold); type (text; at or element to focus first; replace: true swaps the whole content of that field, or of the focused one; enter: true presses Enter after; sensitive: true for private text); \
-key (keys such as [\"ctrl\",\"l\"]; times; ms to hold); scroll (direction, amount; at or element); drag (at, to; path for the points between, which draws any curve in one stroke); hover; set (element, and number or item); \
+key (keys such as [\"ctrl\",\"l\"]; times; ms to hold); scroll (direction; at or element; pages, 1 unless given: just under one view, so nothing is missed. More than 1 skips what lies between); drag (at, to; path for the points between, which draws any curve in one stroke); hover; set (element, and number or item); \
 open (target: app name, \"browser\", URL, or a path starting with / or ~); focus (an open window: app, title or handle; when none fits it lists them); wait (ms, only for visible loading); \
 copy (text to the clipboard; never secrets); paste_read (read the clipboard, only at the user's request); media (action); volume (action; level 0-100 for set); \
 show (draw on the screen when the user asks to highlight, circle, box or point out something: shape at an element, a point, or an area from corner at to corner to; or text as a label; seconds. It changes nothing in the app; select text only when asked to select it); note (keep a fact for later: name, value, source).",
@@ -786,7 +787,7 @@ fn open_target(target: String) -> (&'static str, &'static str, String) {
 }
 
 /// Forms models write that mean only one thing: unused fields left empty; a lone step or a JSON
-/// string for the steps; a chord as "ctrl+s"; and for a scroll an amount as a float, text or too
+/// string for the steps; a chord as "ctrl+s"; and for a scroll a page count as text or too
 /// large, a capitalized direction, bare x and y, or both aims.
 pub(crate) fn tidy(name: &str, args: &mut Value) {
     let Some(map) = args.as_object_mut() else {
@@ -833,13 +834,14 @@ pub(crate) fn tidy(name: &str, args: &mut Value) {
             map["element"] = json!(n.to_string());
         }
     }
-    if let Some(amount) = map.get_mut("amount") {
-        let number = amount
+    if let Some(mut pages) = map.remove("pages").or_else(|| map.remove("amount")) {
+        let number = pages
             .as_f64()
-            .or_else(|| amount.as_str().and_then(|s| s.trim().parse().ok()));
-        if let Some(n) = number.filter(|n| *n >= 1.) {
-            *amount = json!(n.min(f64::from(MAX_SCROLL)).round() as u32);
+            .or_else(|| pages.as_str().and_then(|s| s.trim().parse().ok()));
+        if let Some(n) = number.filter(|n| *n > 0.) {
+            pages = json!(n.min(MAX_SCROLL));
         }
+        map.insert("pages".into(), pages);
     }
     if let Some(Value::String(direction)) = map.get_mut("direction") {
         direction.make_ascii_lowercase();
@@ -934,7 +936,7 @@ fn check(call: &Call, tool: &str) -> Result<(), Reject> {
         Call::Scroll {
             at,
             element,
-            amount,
+            pages,
             keys,
             ..
         } => {
@@ -942,9 +944,10 @@ fn check(call: &Call, tool: &str) -> Result<(), Reject> {
             if at.is_some() || element.is_some() {
                 check_aim(tool, *at, element)?;
             }
-            match amount {
-                Some(0) => Err(bad(tool, "amount must be at least 1")),
-                Some(n) if *n > MAX_SCROLL => Err(bad(tool, "amount too large")),
+            match pages {
+                Some(n) if !(*n > 0. && *n <= MAX_SCROLL) => {
+                    Err(bad(tool, format!("pages above 0, up to {MAX_SCROLL}")))
+                }
                 _ => Ok(()),
             }
         }
