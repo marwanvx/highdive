@@ -12,7 +12,7 @@ use std::{
         net::{UnixListener, UnixStream},
     },
     path::PathBuf,
-    process::{Child, Command},
+    process::{Child, Command, Stdio},
     sync::{Mutex, MutexGuard},
     time::{Duration, Instant},
 };
@@ -1852,13 +1852,14 @@ esac
             .unwrap_or_default()
             .contains(what)
     };
-    open_settings(&mut ui, &c, root);
+    let page = open_settings(&mut ui, &c, root);
     assert!(!called("update"), "a start asks nothing yet");
     // Past the rows of the home page to "Check for updates", which then is "Install".
     type_keys(&c, &[TAB; 9]);
     type_keys(&c, &text_keys(" "));
     until("the check", || called("update check").then_some(()));
     pause(500);
+    shoot(&c, root, geometry(&c, page), "update");
     assert!(!called("update install"), "installing is the user's choice");
     type_keys(&c, &text_keys(" "));
     until("the new copy to be started", || {
@@ -2239,7 +2240,20 @@ impl Watcher {
 #[test]
 #[ignore = "opens windows, run only inside a dedicated xvfb-run"]
 fn the_tray_icon_registers_with_its_menu_and_quit_closes_highdive() {
-    let bus = std::env::var("DBUS_SESSION_BUS_ADDRESS").expect("run inside dbus-run-session");
+    // A bus of its own: the session's may be a real desktop with a real tray.
+    let mut own = Command::new("dbus-daemon")
+        .args(["--session", "--nofork", "--print-address"])
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut bus = String::new();
+    std::io::BufRead::read_line(
+        &mut std::io::BufReader::new(own.stdout.take().unwrap()),
+        &mut bus,
+    )
+    .unwrap();
+    let bus = bus.trim().to_owned();
+    let address = bus.clone();
     let (items, registered) = std::sync::mpsc::channel();
     let (ready, serving) = std::sync::mpsc::channel();
     // On its own thread: the bar asks the tray about itself while it starts.
@@ -2249,7 +2263,7 @@ fn the_tray_icon_registers_with_its_menu_and_quit_closes_highdive() {
             .build()
             .unwrap()
             .block_on(async move {
-                let _tray = zbus::connection::Builder::session()
+                let _tray = zbus::connection::Builder::address(address.as_str())
                     .name("org.kde.StatusNotifierWatcher")
                     .serve_at("/StatusNotifierWatcher", Watcher(items))
                     .build()
@@ -2269,7 +2283,10 @@ fn the_tray_icon_registers_with_its_menu_and_quit_closes_highdive() {
         .build()
         .unwrap();
     let quit = runtime.block_on(async {
-        let c = zbus::Connection::session().await.unwrap();
+        let c = zbus::connection::Builder::address(bus.as_str())
+            .build()
+            .await
+            .unwrap();
         let icon = zbus::Proxy::new(
             &c,
             item.as_str(),
@@ -2321,5 +2338,7 @@ fn the_tray_icon_registers_with_its_menu_and_quit_closes_highdive() {
     assert!(quit > 0);
     asked_to_stop(&mut ui);
     let left = until("Highdive to quit", || ui.child.try_wait().unwrap());
+    let _ = own.kill();
+    let _ = own.wait();
     assert!(left.success());
 }

@@ -239,6 +239,13 @@ Item {
             fragmentShader: "shaders/skin.frag.qsb"
         }
 
+        // Qt's software renderer leaves parts of moving icons behind. This is too faint to see, but each change of it
+        // draws the whole place again. With no alpha at all Qt would skip it.
+        Rectangle {
+            visible: pill.plain
+            anchors.fill: parent
+            color: Qt.rgba(0.05 * (Math.round(pill.w * 4) % 8), 0, 0, 0.005)
+        }
         Rectangle {
             visible: pill.plain
             x: canvas.bx; y: pill.brim; width: pill.w; height: pill.h
@@ -404,7 +411,7 @@ Item {
                 id: label
                 x: 56; y: 26 - height / 2
                 width: Math.max(0, inside.span - 56
-                    - (pill.phase === "Paused" ? carry.width + 4 + (pill.tooled ? pill.tools.length * 34 : 0) + 14
+                    - (pill.phase === "Paused" ? carry.width + 4 + (pill.tooled ? pill.tools.length * 34 + 6 : 0) + 14
                     : pill.tooled ? pill.tools.length * 34 + 14
                     : marks.visible ? marks.implicitWidth + 26 : 16))
                 text: pill.phase === "Waiting" ? pill.labels.allowTitle
@@ -452,7 +459,7 @@ Item {
 
             BarButton {
                 id: carry
-                x: inside.span - 9 - width - (pill.tooled ? pill.tools.length * 34 : 0)
+                x: inside.span - 9 - width - (pill.tooled ? pill.tools.length * 34 + 6 : 0)
                 y: 9
                 visible: pill.phase === "Paused"
                 label: pill.labels.carryOn
