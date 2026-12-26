@@ -231,6 +231,8 @@ pub struct Codex<R, W> {
     _tree: launch::Tree,
     /// The folder Codex runs from; removed after the child.
     _home: Option<tempfile::TempDir>,
+    /// Codex adds the user's AGENTS.md to the conversation.
+    coding_notes: bool,
 }
 
 impl Codex<ChildStdout, ChildStdin> {
@@ -297,7 +299,8 @@ impl Codex<ChildStdout, ChildStdin> {
     }
 
     async fn launch(consent: &Consent) -> Result<Self, EngineError> {
-        let (mut command, catalog, home) = launch::command(consent.codex_path.as_deref()).await?;
+        let (mut command, catalog, home, notes) =
+            launch::command(consent.codex_path.as_deref()).await?;
         let (mut child, tree) =
             launch::spawn(&mut command).map_err(|e| EngineError::Launch(e.to_string()))?;
         let (Some(tx), Some(rx)) = (child.stdin.take(), child.stdout.take()) else {
@@ -307,6 +310,7 @@ impl Codex<ChildStdout, ChildStdin> {
         codex.catalog = catalog;
         codex._tree = tree;
         codex._home = home;
+        codex.coding_notes = notes;
         Ok(codex)
     }
 }
@@ -355,6 +359,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Codex<R, W> {
             _child: child,
             _tree: Default::default(),
             _home: None,
+            coding_notes: false,
         }
     }
 
@@ -524,6 +529,11 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Codex<R, W> {
         instructions: &str,
         mut config: Value,
     ) -> Result<Value, EngineError> {
+        let mut instructions = instructions.to_owned();
+        if self.coding_notes {
+            instructions.push_str("\n\n");
+            instructions.push_str(launch::CODING_NOTES);
+        }
         config["web_search"] = json!("disabled");
         // Codex would tell the model its sandbox is read-only, which it reads as a limit on
         // Highdive's tools. The sandbox stays on; only the model-visible text is dropped.

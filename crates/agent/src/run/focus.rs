@@ -9,7 +9,7 @@ use tokio::time::{Instant, timeout_at};
 
 /// How long the application may take: a request is never held longer than this for these lines. Most answer in
 /// under 20 ms, and one that needs far longer is not worth the wait.
-const READ: Duration = Duration::from_millis(100);
+pub(super) const READ: Duration = Duration::from_millis(100);
 
 impl<D: Desktop> Tools<D> {
     /// The control that has the keyboard, by the application's role and name for it, and the text

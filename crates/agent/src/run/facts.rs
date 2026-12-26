@@ -1,9 +1,11 @@
 //! Facts about the moment and the machine, as short data lines at the end of a request. They are not
 //! rules, and each is left out when there is nothing to say.
-use super::Tools;
+use super::{MAX_WINDOW_INVENTORY, Tools, focus::READ, safe_app_id};
 use crate::desktop::Desktop;
+use highdive_core::budget;
 use highdive_desktop::capture::{filter::Rect, stack};
 use std::{ffi::OsStr, path::Path, path::PathBuf, time::SystemTime};
+use tokio::time::timeout;
 
 /// The user's own wall-clock time, as their system converts it.
 pub(crate) struct Local {
@@ -149,6 +151,7 @@ impl<D: Desktop> Tools<D> {
     /// that neither is taken for the other. `seen`: a picture of the window goes with the request.
     pub(crate) async fn add_context(&mut self, request: &mut String, seen: bool, now: SystemTime) {
         request.push_str("\n\n[Added by Highdive, not the user's words]");
+        self.name_apps(request).await;
         if seen {
             let mut controls = String::new();
             self.name_controls(&mut controls);
@@ -159,6 +162,27 @@ impl<D: Desktop> Tools<D> {
             self.name_focus(request).await;
         }
         self.add_facts(request, now);
+    }
+
+    /// What is open behind the window in the picture, so that it is switched to and not opened
+    /// again. Names of apps only: a title may be private.
+    async fn name_apps(&mut self, request: &mut String) {
+        let Ok(Ok(windows)) = timeout(budget::scaled(READ), self.current_windows()).await else {
+            return;
+        };
+        let mut apps: Vec<String> = vec![];
+        for app in windows
+            .iter()
+            .filter(|w| !w.app.is_empty())
+            .map(|w| safe_app_id(&w.app))
+        {
+            if !apps.contains(&app) && apps.len() < MAX_WINDOW_INVENTORY {
+                apps.push(app);
+            }
+        }
+        if !apps.is_empty() {
+            request.push_str(&format!("\nOpen apps: {}.", apps.join(", ")));
+        }
     }
 
     fn add_facts(&mut self, request: &mut String, now: SystemTime) {

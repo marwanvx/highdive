@@ -29,6 +29,8 @@ pub const UNSUPPORTED: &str = "unsupported";
 
 #[derive(Clone, Default)]
 pub(crate) struct Shared {
+    /// What the desktop says about the next input.
+    pub heard: Arc<Mutex<Option<String>>>,
     pub focus_after_key: Arc<Mutex<Option<u64>>>,
     pub clipboard: Arc<Mutex<String>>,
     pub ocr_calls: Arc<Mutex<Vec<crate::ocr::Area>>>,
@@ -317,6 +319,10 @@ impl Desktop for Fake {
     async fn elements(&mut self) -> io::Result<Vec<Element>> {
         (self.shared.elements.lock().unwrap().clone())
             .ok_or_else(|| io::Error::other("no accessibility bus"))
+    }
+
+    async fn heard(&mut self, _typing: bool) -> Option<String> {
+        self.shared.heard.lock().unwrap().take()
     }
 
     async fn windows(&mut self) -> io::Result<Vec<Window>> {

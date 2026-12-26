@@ -23,7 +23,7 @@ use highdive_core::{
     subtitle::{StylePatch, SubtitleStyle, palette},
     task::Phase,
 };
-use highdive_desktop::elements::{CONTENT, FieldQuery, FieldTarget};
+use highdive_desktop::elements::{CONTENT, FieldQuery, FieldTarget, NOT_RECEIVED};
 use highdive_desktop::{
     capture::{filter::Rect as Bounds, moved},
     elements::{Element, Elements, IdError, MAX_NAME, Operability, Outcome, TOLD_NAME},
@@ -387,6 +387,8 @@ pub struct Tools<D> {
     launched: Option<(Open, VerificationTime)>,
     /// The last call's launch never took focus: nothing queued may follow it unseen.
     pub(crate) launch_unfocused: bool,
+    /// Text was typed while the keyboard was not in a text field.
+    unreceived: bool,
     /// When the agent last sent input; only a window that takes focus soon after is adopted.
     input_at: Option<VerificationTime>,
     /// The view a group's replace must still show if it has to type after all.
@@ -460,6 +462,7 @@ impl<D: Desktop> Tools<D> {
             hit: None,
             launched: None,
             launch_unfocused: false,
+            unreceived: false,
             input_at: None,
             late: None,
             shown_window: None,
@@ -696,6 +699,7 @@ impl<D: Desktop> Tools<D> {
             && let Ok((text, _)) = &mut result
             && let Some(heard) = self.desktop.heard(typing).await
         {
+            self.unreceived |= heard.starts_with(NOT_RECEIVED);
             text.push_str(&format!(", {heard}"));
         }
         if result.is_err() {
@@ -1933,6 +1937,10 @@ impl<D: Desktop> Tools<D> {
                         return Ok(id);
                     }
                 }
+                // Time will not tell two controls of one name apart.
+                Err(same) if !same.is_empty() && !opening => {
+                    return Err(Self::several(element, &same));
+                }
                 Err(_) => match self.elements.named(element, typing, true) {
                     Ok(id) if !opening => {
                         self.aimed = self.identity(id);
@@ -1946,10 +1954,7 @@ impl<D: Desktop> Tools<D> {
                 return Err(if alike.is_empty() {
                     format!("no control named {element:?} appeared")
                 } else {
-                    format!(
-                        "{element:?} fits several: {}. Write one in full, or use at",
-                        alike.join(", ")
-                    )
+                    Self::several(element, &alike)
                 });
             }
             tokio::select! {
@@ -1958,6 +1963,11 @@ impl<D: Desktop> Tools<D> {
                 _ = tokio::time::sleep(POLL) => {}
             }
         }
+    }
+
+    /// Whether typed text may have gone nowhere since this was last asked.
+    pub(crate) fn take_unreceived(&mut self) -> bool {
+        std::mem::take(&mut self.unreceived)
     }
 
     /// What tells a control from its namesake in another window.
@@ -2013,6 +2023,13 @@ impl<D: Desktop> Tools<D> {
             text.push('.');
         }
         self.told = (window, now);
+    }
+
+    fn several(name: &str, alike: &[String]) -> String {
+        format!(
+            "{name:?} fits several, from the top down: {}. Use one's number as element, or at",
+            alike.join(", ")
+        )
     }
 
     fn id_error(e: IdError) -> String {

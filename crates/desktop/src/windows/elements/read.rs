@@ -3,7 +3,7 @@ use super::{act::lineage, map::*, *};
 use crate::{
     capture::filter::Rect,
     control_types::{self as kind, ASKS_FOR_INPUT, selection},
-    elements::{FieldTarget, SELECTED_CHARS},
+    elements::{FieldTarget, NOT_RECEIVED, SELECTED_CHARS},
 };
 use ::windows::{
     Win32::{
@@ -453,12 +453,8 @@ pub(super) fn heard(s: &mut Session, typing: bool) -> io::Result<Option<String>>
         };
         if answer.is_some() || Instant::now() >= end {
             return Ok(answer.or_else(|| {
-                (typing && !password(&element) && !field(&element)).then(|| {
-                    format!(
-                        "but no text field reported receiving it: the keyboard is on {}",
-                        said(&element)
-                    )
-                })
+                (typing && !password(&element) && !field(&element))
+                    .then(|| format!("{NOT_RECEIVED}: the keyboard is on {}", said(&element)))
             }));
         }
         std::thread::sleep(Duration::from_millis(10));

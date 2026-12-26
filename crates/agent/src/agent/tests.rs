@@ -656,6 +656,21 @@ async fn done_with_its_steps_ends_the_task_only_when_they_succeeded() {
     }
 }
 
+#[tokio::test(start_paused = true)]
+async fn done_waits_for_a_look_when_typed_text_went_nowhere() {
+    let steps = r#"{"steps":[{"op":"type","text":"milk"}],"done":"Added milk."}"#;
+    let engine = Rounds::new(vec![vec![call(0, "do", steps)]]);
+    let seen = engine.seen.clone();
+    let (tools, shared) = setup().await;
+    *shared.heard.lock().unwrap() = Some(format!(
+        "{}: the keyboard is on a page",
+        highdive_desktop::elements::NOT_RECEIVED
+    ));
+    let outcome = Agent::new(engine, tools).run("go").await.unwrap();
+    assert_eq!(outcome, Outcome::Said(String::new()));
+    assert_eq!(seen.lock().unwrap()[1], "results 1 ok 1 image true");
+}
+
 async fn done_with_steps(in_one: bool, together: &dyn Fn(&str) -> Vec<RawCall>) {
     let calls = if in_one { 1 } else { 2 };
     let engine = Rounds::new(vec![together(SEND)]);

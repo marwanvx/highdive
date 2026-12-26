@@ -70,6 +70,8 @@ pub(crate) struct Batch {
     changed_target: Option<String>,
     /// A call was skipped for the changed window, so `done` would claim work that never ran.
     skipped: bool,
+    /// Typed text may have gone nowhere, so `done` has to wait for a look.
+    unreceived: bool,
     refresh: bool,
     /// The newest picture in this batch was taken after its last action.
     current: bool,
@@ -131,6 +133,7 @@ impl Batch {
             failed: self.failed.clone(),
             changed_target: self.changed_target.clone(),
             skipped: self.skipped,
+            unreceived: self.unreceived,
             ..Default::default()
         }
     }
@@ -165,6 +168,12 @@ impl Batch {
                 format!(
                     "skipped: {by} changed the window first. Check the new target before continuing."
                 ),
+            );
+        }
+        if done && self.unreceived {
+            return ToolResult::failed(
+                id,
+                "skipped: the typed text may not have arrived. Look before you finish.".into(),
             );
         }
         // Wait out typing; what was typed then rules out this call, `done` included.
@@ -250,6 +259,7 @@ impl Batch {
                 ToolResult::failed(id, reject.to_string())
             }
         };
+        self.unreceived |= tools.take_unreceived();
         if result.image.is_some() {
             self.current = true;
         } else if self.acted || matches!(name, "screenshot" | GROUP) {

@@ -12,7 +12,11 @@ fn session(task: &AppTask) -> (tempfile::TempDir, Env) {
 
 /// A task that needs gsettings can only be checked where it and the schema are installed.
 fn runnable(task: &AppTask) -> bool {
-    task.want.iter().all(|w| match w {
+    let first = |w: &'static Want| match w {
+        Want::Any(wants) => &wants[0],
+        w => w,
+    };
+    task.want.iter().map(first).all(|w| match w {
         Want::Setting { schema, key, .. } => {
             let (_dir, env) = session(task);
             env.gsettings(&["get", schema, key]).is_ok()
