@@ -375,7 +375,7 @@ async fn a_cli_that_rejects_the_direct_tools_setting_gets_a_thread_without_it() 
         "\n",
         r#"{"out":{"id":4,"error":{"code":-32600,"message":"invalid type: map, expected a boolean in `features.code_mode`"}}}"#,
         "\n",
-        r#"{"in":{"id":5,"method":"thread/start","params":{"sandbox":"read-only","config":{"web_search":"disabled","features.code_mode.direct_only_tool_namespaces":null,"features.goals":null,"agents.enabled":null}}}}"#,
+        r#"{"in":{"id":5,"method":"thread/start","params":{"sandbox":"read-only","config":{"web_search":"disabled","features.code_mode.direct_only_tool_namespaces":null,"features.goals":null,"agents.enabled":null,"agents.interrupt_message":null}}}}"#,
         "\n",
         r#"{"out":{"id":5,"result":{"thread":{"id":"th2"}}}}"#,
         "\n",

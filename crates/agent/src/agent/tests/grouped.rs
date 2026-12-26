@@ -101,7 +101,12 @@ async fn a_failed_step_ends_the_group_and_the_report_says_what_ran() {
     assert_eq!(typed(&shared), ["a"]);
     let r = &results[0];
     assert!(!r.ok && r.image.is_some(), "{}", r.text);
-    for part in ["Ran 2 of 3", "Stopped at step 2 key", "Not run: 3 type"] {
+    for part in [
+        "Ran 2 of 3",
+        "2 key failed: ",
+        ". Stopped at step 2 key",
+        "Not run: 3 type",
+    ] {
         assert!(r.text.contains(part), "{part}: {}", r.text);
     }
     assert!(*shared.pointer_released.lock().unwrap() > 0);

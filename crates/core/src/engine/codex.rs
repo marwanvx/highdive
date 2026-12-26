@@ -113,15 +113,18 @@ const HARMLESS_ITEMS: &[&str] = &[
 const PREFERRED_MODEL: &str = "gpt-6-luna";
 /// Thread config key that offers our tools to the model directly, not only inside code mode.
 const DIRECT_TOOLS: &str = "features.code_mode.direct_only_tool_namespaces";
-/// Thread config keys that take away Codex's goal, sleep, question and sub-agent tools, and skills. Like
+/// Thread config keys that take away Codex's goal, sleep, question and sub-agent tools, skills and a note. Like
 /// DIRECT_TOOLS and CATALOG, another CLI version may not take them, so none is required.
-const TOOLS_OFF: [&str; 5] = [
+const TOOLS_OFF: [&str; 6] = [
     "features.goals",
     "features.sleep_tool",
     "tools.experimental_request_user_input.enabled",
     "agents.enabled",
     // The list of the user's skills: files the model cannot open here.
     "skills.include_instructions",
+    // Every finished task ends with an interrupt, which Codex would report as the user stopping it halfway.
+    // Highdive says itself when a request really ended early.
+    "agents.interrupt_message",
 ];
 /// Thread config key that replaces Codex's model list, here by one without its built-in tools.
 const CATALOG: &str = "model_catalog_json";

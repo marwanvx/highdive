@@ -75,19 +75,32 @@ impl View {
     }
 }
 
-/// Whether a point hides from the model: under a notification or another window now, or under
-/// a drawing that was already up (`seen`) when the last frame was taken and is still up.
-pub(crate) fn covered(scene: &Scene, seen: &[Rect], x: f64, y: f64) -> bool {
-    let inside = |r: &Rect| {
+fn inside(rects: &[Rect], x: f64, y: f64) -> impl Iterator<Item = &Rect> {
+    rects.iter().filter(move |r| {
         (f64::from(r.x)..f64::from(r.x) + f64::from(r.width)).contains(&x)
             && (f64::from(r.y)..f64::from(r.y) + f64::from(r.height)).contains(&y)
-    };
-    scene
-        .notifications
-        .iter()
-        .chain(&scene.occluders)
-        .any(&inside)
-        || scene.overlays.iter().any(|o| inside(o) && seen.contains(o))
+    })
+}
+
+/// Refuses a point that hides from the model: under a notification or another window now, or under
+/// a drawing or the bar when it was already up (`seen`) in the last frame and still is. A new
+/// screenshot cannot help with the second, so the two say different things.
+pub(crate) fn uncovered(scene: &Scene, seen: &[Rect], x: f64, y: f64) -> io::Result<()> {
+    if inside(&scene.notifications, x, y)
+        .chain(inside(&scene.occluders, x, y))
+        .next()
+        .is_some()
+    {
+        return Err(io::Error::other(
+            "another window or a notification is over that point: take a new screenshot",
+        ));
+    }
+    if inside(&scene.overlays, x, y).any(|o| seen.contains(o)) {
+        return Err(io::Error::other(
+            "Highdive's own bar or drawing is over that point: scroll, or use the keyboard or the control's name",
+        ));
+    }
+    Ok(())
 }
 
 #[derive(Clone)]
@@ -118,7 +131,7 @@ impl Shown {
     }
 
     pub(crate) fn covered(shown: Option<&Self>, scene: &Scene, x: f64, y: f64) -> bool {
-        covered(scene, shown.map_or(&[], |shown| &shown.overlays), x, y)
+        uncovered(scene, shown.map_or(&[], |shown| &shown.overlays), x, y).is_err()
     }
 
     /// The focused window for input at `at`: none when the point lies under a pop-up, a

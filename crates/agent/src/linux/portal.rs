@@ -1,7 +1,7 @@
 //! The Wayland desktop: PipeWire frames cropped to the focused window, and EIS input. Needs the
 //! one granted portal session; nothing here opens a session of its own.
 use crate::{
-    desktop::{Desktop, FrameTarget, Shown, View, drawing, focus_id, window},
+    desktop::{Desktop, FrameTarget, Shown, View, drawing, focus_id, uncovered, window},
     image::Image,
     linux::elements::{field_toplevel, focused_elements, operation, set_value},
 };
@@ -762,11 +762,7 @@ impl<S: SceneSource> Desktop for PortalDesktop<S> {
         let (x, y) = self
             .layout
             .to_logical(&ModelPoint::new(shown.generation, 0, x, y))?;
-        if Shown::covered(self.shown.as_ref(), &scene, x, y) {
-            return Err(io::Error::other(
-                "another window or a notification is over that point: take a new screenshot",
-            ));
-        }
+        uncovered(&scene, &shown.overlays, x, y)?;
         Ok((x, y))
     }
 
@@ -1170,6 +1166,17 @@ mod tests {
             ..shown()
         };
         assert!(Shown::covered(Some(&stale), &with_ring, 20., 20.));
+        let why = |scene: &Scene| {
+            uncovered(scene, &stale.overlays, 20., 20.)
+                .unwrap_err()
+                .to_string()
+        };
+        assert!(why(&with_ring).contains("Highdive's own bar"));
+        // Another window there too: a new screenshot shows what changed.
+        let mut both = scene(7, 40);
+        both.overlays = vec![ring];
+        both.occluders = vec![ring];
+        assert!(why(&both).contains("take a new screenshot"));
         assert!(Shown::reachable(Some(&stale), Ok(7), Ok(with_ring), Some((20., 20.))).is_err());
         // The same drawing gone from the scene hides nothing.
         assert!(!Shown::covered(Some(&stale), &scene(7, 40), 20., 20.));

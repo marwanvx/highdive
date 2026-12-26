@@ -1,7 +1,7 @@
 //! The Windows desktop: pictures of the focused window on a thread of their own, controls through UI
 //! Automation, and input that goes only where the model saw it going.
 use crate::{
-    desktop::{Desktop, FrameTarget, Shown, View, covered, drawing, focus_id, window},
+    desktop::{Desktop, FrameTarget, Shown, View, drawing, focus_id, uncovered, window},
     image::Image,
     serve::Link,
 };
@@ -390,11 +390,7 @@ impl Desktop for WindowsDesktop {
         let (x, y) = self
             .layout
             .to_logical(&ModelPoint::new(shown.generation, 0, x, y))?;
-        if covered(&scene, &shown.overlays, x, y) {
-            return Err(io::Error::other(
-                "another window or a notification is over that point: take a new screenshot",
-            ));
-        }
+        uncovered(&scene, &shown.overlays, x, y)?;
         Ok((x, y))
     }
 

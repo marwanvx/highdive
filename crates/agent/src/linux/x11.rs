@@ -1,7 +1,7 @@
 //! Native X11 keeps root coordinates, but only visible focused-window pixels leave the desktop.
 use crate::serve::Link;
 use crate::{
-    desktop::{Desktop, View, covered, drawing, focus_id},
+    desktop::{Desktop, View, drawing, focus_id, uncovered},
     image::Image,
     linux::elements::{field_toplevel, focused_elements, operation, set_value},
 };
@@ -179,12 +179,7 @@ impl X11Desktop {
         // Our windows are among the siblings above too; only those the frame showed count.
         scene.occluders.retain(|r| !scene.overlays.contains(r));
         let seen = self.shown.as_ref().map_or(&[][..], |s| &s.overlays);
-        if covered(&scene, seen, x, y) {
-            return Err(io::Error::other(
-                "another window or a notification is over that point: take a new screenshot",
-            ));
-        }
-        Ok(())
+        uncovered(&scene, seen, x, y)
     }
 }
 
