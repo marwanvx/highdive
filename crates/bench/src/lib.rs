@@ -192,6 +192,7 @@ mod tests {
     fn a_clip_heard_as_stop_fails_both_scores() {
         let trial = request(
             Final {
+                recording: None,
                 text: "Stop.".into(),
                 speech_end: std::time::Instant::now(),
                 incomplete: false,

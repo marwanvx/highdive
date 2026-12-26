@@ -8,6 +8,7 @@ use crate::{
     run::Tools,
     supervisor::Supervisor,
 };
+use highdive_core::recording::{IN_RECORDING, Recording};
 use highdive_core::{
     action::{
         Button, Context, Control, Display, Effect, Element, ElementOp, InputEvent, MemoryChange,
@@ -44,6 +45,9 @@ const WIND_DOWN: Duration = Duration::from_millis(50);
 /// A fresh check that the configured destination may still receive task data.
 pub type Sharing = Arc<dyn Fn() -> bool + Send + Sync>;
 
+/// Said when a recording reaches a model that takes none.
+pub(crate) const CANNOT_HEAR: &str = "Nothing was sent: this AI model cannot hear. Choose a model marked Audio under AI, or another way to hear under Voice.";
+
 /// Something that runs one request after another and keeps its conversation between them.
 pub trait Session {
     fn ask(&mut self, request: &str) -> impl Future<Output = io::Result<Outcome>>;
@@ -63,6 +67,12 @@ pub trait Session {
     fn steerable(&self) -> bool {
         false
     }
+    /// Whether the model takes the user's voice itself.
+    fn hears(&self) -> bool {
+        false
+    }
+    /// What the user said, part of the next `ask`. Only for a session that hears.
+    fn hear(&mut self, _recordings: Vec<Recording>) {}
     /// The task was stopped, paused or failed: take down what it left on screen.
     fn interrupted(&mut self) -> impl Future<Output = ()> {
         async {}
@@ -76,6 +86,14 @@ impl<E: Engine, D: Desktop> Session for Agent<E, D> {
 
     fn steerable(&self) -> bool {
         self.engine.steerable()
+    }
+
+    fn hears(&self) -> bool {
+        self.engine.hears()
+    }
+
+    fn hear(&mut self, recordings: Vec<Recording>) {
+        self.engine.hear(recordings);
     }
 
     async fn interrupted(&mut self) {
@@ -660,6 +678,7 @@ async fn serve_with_startup_sharing<S, F>(
         };
         let Some(Job {
             request,
+            recording,
             events,
             answers,
             mut cancel,
@@ -713,9 +732,24 @@ async fn serve_with_startup_sharing<S, F>(
             let live = session.as_mut().expect("just made");
             if live.steerable() {
                 supervisor.open();
+                if live.hears() {
+                    supervisor.hearing();
+                }
             }
             let mut request = request;
+            let mut recordings = Vec::from_iter(recording);
+            if !recordings.is_empty() {
+                // The label the bar showed is not what the user said.
+                request = IN_RECORDING.into();
+            }
             loop {
+                if !recordings.is_empty() {
+                    // Refused before anything goes to the provider, not even the screen.
+                    if !live.hears() {
+                        break (Ok(Outcome::Refused(CANNOT_HEAR.into())), false);
+                    }
+                    live.hear(std::mem::take(&mut recordings));
+                }
                 let sharing = live.sharing();
                 let (outcome, discard) = {
                     let task = live.ask(&request);
@@ -750,7 +784,7 @@ async fn serve_with_startup_sharing<S, F>(
                         ok: true,
                         text: clip(&describe(outcome).text),
                     });
-                    request = next;
+                    (request, recordings) = next;
                     continue;
                 }
                 break (outcome, discard);

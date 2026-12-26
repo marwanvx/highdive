@@ -122,6 +122,33 @@ fn lost_audio_mid_command_is_incomplete_then_recovers() {
 }
 
 #[test]
+fn a_model_that_hears_gets_one_whole_recording_per_turn_and_no_words() {
+    for push_to_talk in [false, true] {
+        let mut engine = Recognizer::recording();
+        let mut out = Vec::new();
+        engine
+            .run(
+                utterance(push_to_talk, false).into_iter().map(Ok),
+                Mode::Microphone(&mut |_| {}),
+                !push_to_talk,
+                |f| {
+                    out.push(f);
+                    Ok(())
+                },
+            )
+            .unwrap();
+        assert_eq!(out.len(), 1, "push_to_talk={push_to_talk}");
+        assert!(out[0].text.is_empty() && out[0].confident && !out[0].incomplete);
+        let wav = out[0].recording.as_ref().expect("a recording").wav();
+        // At least the second of speech in the fixture, as 16 kHz PCM16.
+        assert!(wav.len() > 32_000, "{} bytes", wav.len());
+    }
+    // A file is not a microphone: nothing of it may go to the model.
+    let refused = Recognizer::recording().run(std::iter::empty(), Mode::Offline, false, |_| Ok(()));
+    assert!(refused.is_err());
+}
+
+#[test]
 fn gap_between_utterances_costs_nothing() {
     let (mut engine, _) = fake();
     let inputs = [

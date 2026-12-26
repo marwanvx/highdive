@@ -1,6 +1,7 @@
 use crate::{
     commands::Reflex,
     ipc,
+    recording::{MAX_WAV, Recording, VOICE_REQUEST},
     supervisor::Supervisor,
     task::{Answer, Ended, Job, Phase, TaskEvent, clip},
     timeline::Timeline,
@@ -215,6 +216,14 @@ enum Request {
         context: InputContext,
         text: String,
     },
+    /// A spoken request with no transcript: this many bytes of WAV follow the line (see
+    /// [`Recording`]). It is routed as typed text is, except that no word in it is read here, so it
+    /// is never a stop, a yes or a no.
+    Voice {
+        #[serde(default, skip_serializing_if = "InputContext::is_empty")]
+        context: InputContext,
+        bytes: usize,
+    },
     /// Open a window of the bar: the settings page, or the text box from idle (the type shortcut,
     /// `highdive type`, `highdive settings`). Nothing happens unless the bar is running.
     Open {
@@ -326,7 +335,14 @@ async fn handle(
                     Some(Routed::Reply(reply)) => as_end(reply),
                     _ => {
                         events
-                            .task(&mut reader, &mut writer, request, None, &jobs, &history)
+                            .task(
+                                &mut reader,
+                                &mut writer,
+                                (request, None),
+                                None,
+                                &jobs,
+                                &history,
+                            )
                             .await?;
                         continue;
                     }
@@ -343,7 +359,7 @@ async fn handle(
                         .task(
                             &mut reader,
                             &mut writer,
-                            text,
+                            (text, None),
                             context.stops,
                             &jobs,
                             &history,
@@ -352,6 +368,28 @@ async fn handle(
                     continue;
                 }
             },
+            Ok(Request::Voice { context, bytes }) => {
+                let Some(recording) = read_recording(&mut reader, bytes).await? else {
+                    // What follows cannot be told from requests, so the connection ends here.
+                    return writer.write_all(NOT_A_RECORDING.as_bytes()).await;
+                };
+                match events.route_recording(&recording, context) {
+                    Routed::Reply(reply) => reply,
+                    Routed::Request => {
+                        events
+                            .task(
+                                &mut reader,
+                                &mut writer,
+                                (VOICE_REQUEST.into(), Some(recording)),
+                                context.stops,
+                                &jobs,
+                                &history,
+                            )
+                            .await?;
+                        continue;
+                    }
+                }
+            }
             Ok(Request::Open { page }) => events.open(page),
             Ok(Request::Capture {}) => {
                 timing = serde_json::to_string(&crate::capture_stats::summary())? + "\n";
@@ -393,6 +431,21 @@ const IDLE: &str = "{\"acting\":false}\n";
 const COMPOSED: &str = "{\"composing\":true}\n";
 
 const ADDED: &str = "{\"event\":\"end\",\"kind\":\"said\",\"text\":\"Added to the running task.\",\"success\":true}\n";
+
+const NOT_A_RECORDING: &str = "{\"error\":\"not a recording\"}\n";
+
+/// The bytes that follow a `voice` line: refused by size before anything is held, then by content.
+async fn read_recording(
+    reader: &mut (impl AsyncBufReadExt + Unpin),
+    bytes: usize,
+) -> io::Result<Option<Recording>> {
+    if bytes > MAX_WAV {
+        return Ok(None);
+    }
+    let mut wav = vec![0; bytes];
+    timeout(Duration::from_secs(30), reader.read_exact(&mut wav)).await??;
+    Ok(Recording::new(wav))
+}
 
 /// A routed reply as the end an `ask` client waits for.
 fn as_end(reply: &'static str) -> &'static str {
@@ -684,6 +737,22 @@ impl VoiceBus {
         Routed::Request
     }
 
+    /// A recording goes where typed text goes, to the running task or the queue. Nothing here
+    /// knows what was said, so it answers no prompt: not even the denial a typed correction gives.
+    fn route_recording(&self, recording: &Recording, context: InputContext) -> Routed {
+        if context.stops.is_some_and(|n| n != self.supervisor.stops()) {
+            return Routed::Reply(STALE);
+        }
+        if self.supervisor.steer_recording(recording) {
+            let _ = self.tx.send(VoiceEvent::Status {
+                state: "steer".into(),
+                text: VOICE_REQUEST.into(),
+            });
+            return Routed::Reply(ADDED);
+        }
+        Routed::Request
+    }
+
     /// Deliver the user's answer to the prompt with this id. False for any other id, for a prompt
     /// that was already answered or is over: an answer allows one action, once.
     fn answer(&self, id: u64, yes: bool) -> bool {
@@ -749,7 +818,7 @@ impl VoiceBus {
         &self,
         reader: &mut (impl AsyncBufReadExt + Unpin),
         writer: &mut (impl AsyncWriteExt + Unpin),
-        request: String,
+        (request, recording): (String, Option<Recording>),
         started: Option<u64>,
         jobs: &mpsc::UnboundedSender<Job>,
         history: &Mutex<History>,
@@ -825,6 +894,7 @@ impl VoiceBus {
         let (cancel, cancelled) = oneshot::channel();
         let job = Job {
             request,
+            recording,
             events,
             answers,
             cancel: cancelled,
@@ -1254,8 +1324,32 @@ pub async fn say_from(text: &str, context: InputContext) -> io::Result<Said> {
     .await
 }
 
+#[tokio::main(flavor = "current_thread")]
+pub async fn say_recording(recording: &Recording, context: InputContext) -> io::Result<Said> {
+    say_recording_at(
+        &crate::daemon::runtime_dir()?.join("control.sock"),
+        recording,
+        context,
+    )
+    .await
+}
+
+/// Send a spoken request with no transcript, and wait as [`say_at`] does.
+pub async fn say_recording_at(
+    path: &Path,
+    recording: &Recording,
+    context: InputContext,
+) -> io::Result<Said> {
+    let mut message = serde_json::to_vec(&Request::Voice {
+        context,
+        bytes: recording.wav().len(),
+    })?;
+    message.push(b'\n');
+    message.extend_from_slice(recording.wav());
+    send_request(path, &message).await
+}
+
 async fn say_from_at(path: &Path, text: &str, context: InputContext) -> io::Result<Said> {
-    let mut stream = ipc::connect(path).await?;
     let mut line = serde_json::to_vec(&Request::Say {
         text: text.into(),
         context,
@@ -1264,7 +1358,12 @@ async fn say_from_at(path: &Path, text: &str, context: InputContext) -> io::Resu
     if line.len() > 4096 {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "text too long"));
     }
-    stream.write_all(&line).await?;
+    send_request(path, &line).await
+}
+
+async fn send_request(path: &Path, message: &[u8]) -> io::Result<Said> {
+    let mut stream = ipc::connect(path).await?;
+    stream.write_all(message).await?;
     let mut reader = BufReader::new(stream);
     loop {
         let line = read_line(&mut reader).await?;
@@ -1741,7 +1840,14 @@ mod tests {
                     let (_hold, pending) = tokio::io::duplex(1);
                     let mut reader = BufReader::new(pending);
                     events
-                        .task(&mut reader, &mut writer, "go".into(), None, &jobs, &history)
+                        .task(
+                            &mut reader,
+                            &mut writer,
+                            ("go".into(), None),
+                            None,
+                            &jobs,
+                            &history,
+                        )
                         .await
                 }
             });
@@ -1885,6 +1991,63 @@ mod tests {
         ));
         drop(writer);
         task.abort();
+    }
+
+    #[tokio::test]
+    async fn a_recording_is_a_request_that_answers_nothing_and_anything_else_is_refused() {
+        let events = bus();
+        let (jobs, mut worker) = mpsc::unbounded_channel();
+        let send = async |head: String, body: Vec<u8>| {
+            let (client, server) = tokio::io::duplex(64 * 1024);
+            tokio::spawn(handle(server, Arc::default(), events.clone(), jobs.clone()));
+            let (reader, mut writer) = tokio::io::split(client);
+            writer.write_all(head.as_bytes()).await.unwrap();
+            writer.write_all(&body).await.unwrap();
+            (BufReader::new(reader), writer)
+        };
+        let head = |bytes| format!("{{\"command\":\"voice\",\"bytes\":{bytes}}}\n");
+
+        // Too long is refused before any of it is read; the rest by what it holds.
+        let (mut reply, _open) = send(head(MAX_WAV + 1), Vec::new()).await;
+        assert_eq!(
+            read_line(&mut reply).await.unwrap(),
+            NOT_A_RECORDING.as_bytes()
+        );
+        let (mut reply, _open) = send(head(64), vec![0; 64]).await;
+        assert_eq!(
+            read_line(&mut reply).await.unwrap(),
+            NOT_A_RECORDING.as_bytes()
+        );
+        assert!(worker.try_recv().is_err());
+
+        let (answers, mut taken) = mpsc::unbounded_channel();
+        *events.prompt.lock().unwrap() = Some((7, answers));
+        let said = Recording::from_pcm(&[1; 16]).unwrap();
+        let wav = said.wav().to_vec();
+        // While a task that can hear runs, it is a correction, and the prompt stays open.
+        events.supervisor.open();
+        events.supervisor.hearing();
+        let (mut reply, _open) = send(head(wav.len()), wav.clone()).await;
+        assert_eq!(read_line(&mut reply).await.unwrap(), ADDED.as_bytes());
+        assert_eq!(
+            events.supervisor.take_steer().unwrap().1,
+            std::slice::from_ref(&said)
+        );
+        assert!(events.prompt.lock().unwrap().is_some());
+        assert!(taken.try_recv().is_err());
+
+        // Otherwise it is a request of its own, shown only as a label.
+        events.supervisor.close();
+        let mut shown = events.tx.subscribe();
+        let _open = send(head(wav.len()), wav).await;
+        let job = worker.recv().await.unwrap();
+        assert_eq!(job.request, VOICE_REQUEST);
+        assert_eq!(job.recording, Some(said));
+        assert!(matches!(
+            shown.recv().await.unwrap(),
+            VoiceEvent::Heard { text, done: false } if text == VOICE_REQUEST
+        ));
+        assert!(taken.try_recv().is_err(), "a recording approves nothing");
     }
 
     #[tokio::test]

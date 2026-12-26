@@ -16,6 +16,7 @@ use highdive_core::engine::{
     codex::{Codex, Consent},
 };
 use highdive_core::providers::{PROVIDERS, Provider};
+use highdive_core::recording::Recording;
 use highdive_core::{ProviderConsent, RequestSettings, memory::Store};
 use std::{io, sync::Arc};
 use tokio::{
@@ -125,6 +126,14 @@ impl<D: Desktop> Session for CodexSession<D> {
         self.host.sharing.clone()
     }
 
+    fn hears(&self) -> bool {
+        self.codex.hears()
+    }
+
+    fn hear(&mut self, recordings: Vec<Recording>) {
+        self.codex.hear(recordings);
+    }
+
     async fn interrupted(&mut self) {
         self.host.clear_overlay().await;
     }
@@ -164,6 +173,14 @@ impl<D: Desktop> Session for KeySession<D> {
 
     fn steerable(&self) -> bool {
         true
+    }
+
+    fn hears(&self) -> bool {
+        self.agent.hears()
+    }
+
+    fn hear(&mut self, recordings: Vec<Recording>) {
+        self.agent.hear(recordings);
     }
 
     async fn reusable(&self) -> bool {
@@ -255,6 +272,20 @@ impl<D: Desktop> Session for One<D> {
         }
     }
 
+    fn hears(&self) -> bool {
+        match self {
+            Self::Codex(s) => s.hears(),
+            Self::Key(s) => s.hears(),
+        }
+    }
+
+    fn hear(&mut self, recordings: Vec<Recording>) {
+        match self {
+            Self::Codex(s) => s.hear(recordings),
+            Self::Key(s) => s.hear(recordings),
+        }
+    }
+
     async fn reusable(&self) -> bool {
         match self {
             Self::Codex(s) => s.reusable().await,
@@ -306,6 +337,20 @@ impl Session for Live {
         match self {
             Self::X11(s) => s.steerable(),
             Self::Portal(s, _) => s.steerable(),
+        }
+    }
+
+    fn hears(&self) -> bool {
+        match self {
+            Self::X11(s) => s.hears(),
+            Self::Portal(s, _) => s.hears(),
+        }
+    }
+
+    fn hear(&mut self, recordings: Vec<Recording>) {
+        match self {
+            Self::X11(s) => s.hear(recordings),
+            Self::Portal(s, _) => s.hear(recordings),
         }
     }
 

@@ -120,6 +120,8 @@ impl Wire for Messages {
                         messages.push(json!({"role": "assistant", "content": content}));
                     }
                 }
+                // Their models are not offered recordings (`Wire::hears`).
+                Msg::Audio(_) => {}
                 Msg::Results(results) => {
                     let content: Vec<Value> = results
                         .iter()

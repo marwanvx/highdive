@@ -14,6 +14,7 @@ use crate::{
     spend::{Billing, Spend, Tokens},
 };
 use highdive_core::providers::{self, Protocol, Provider};
+use highdive_core::recording::Recording;
 use highdive_core::task::{Phase, Reply, TaskEvent};
 use highdive_core::{ProviderConsent, Speed, engine::EngineError};
 use highdive_desktop::coords::Limit;
@@ -287,6 +288,10 @@ pub(crate) enum Msg {
     User(String, Option<View>),
     Results(Vec<Res>),
     Model(Model),
+    /// The recordings, as data URLs, that are part of the request just before. Only a wire that
+    /// hears ever gets one. shortcut: replayed with the history in every later round, as the API
+    /// keeps nothing; drop older tasks' audio if the replay costs too much.
+    Audio(Vec<String>),
 }
 
 #[derive(Default)]
@@ -341,6 +346,10 @@ impl Round {
 pub(crate) trait Wire: Send {
     /// Compare a fresh setting-service lookup without copying the held key into the session.
     fn matches_key(&self, key: Option<&Key>) -> bool;
+    /// Whether this model takes audio.
+    fn hears(&self) -> bool {
+        false
+    }
     fn reset(&mut self);
     /// The whole conversation as one request. [`Speed::Faster`] asks for the least thinking the model
     /// is documented to accept; an unknown model or endpoint, and [`Speed::Smarter`], send no setting.
@@ -399,6 +408,8 @@ struct State {
     reply: Reply,
     /// A correction that goes after the next results.
     steer: Option<String>,
+    /// Recordings that go with the next request or correction.
+    heard: Vec<String>,
     /// When the conversation last went on.
     used: Option<Instant>,
 }
@@ -407,7 +418,7 @@ impl State {
     /// Whether the last task ended by itself. "continue" may still follow any other end.
     fn finished(&self) -> bool {
         // A request the provider never answered.
-        if matches!(self.history.last(), Some(Msg::User(..))) {
+        if matches!(self.history.last(), Some(Msg::User(..) | Msg::Audio(_))) {
             return false;
         }
         let last = self.history.iter().rev().find_map(|m| match m {
@@ -415,6 +426,13 @@ impl State {
             _ => None,
         });
         last.is_some_and(|m| m.calls.is_empty() || m.calls.iter().any(|c| c.name == "done"))
+    }
+
+    fn attach_heard(&mut self) {
+        if !self.heard.is_empty() {
+            self.history
+                .push(Msg::Audio(std::mem::take(&mut self.heard)));
+        }
     }
 
     fn begin(&mut self, input: Input) -> io::Result<()> {
@@ -474,6 +492,7 @@ impl State {
                     )
                 };
                 self.history.push(Msg::User(text, view));
+                self.attach_heard();
             }
             Input::Results(mut results) => {
                 // Earlier pictures in a batch can predate an effect. Only the final observation is current.
@@ -500,6 +519,7 @@ impl State {
                 if let Some(text) = self.steer.take() {
                     let text = format!("{STEERED}\n{text}");
                     self.history.push(Msg::User(text, None));
+                    self.attach_heard();
                 }
             }
         }
@@ -733,6 +753,7 @@ impl Keyed {
                 speed: Speed::default(),
                 reply: Reply::default(),
                 steer: None,
+                heard: Vec::new(),
                 used: None,
             })),
             link: None,
@@ -778,6 +799,18 @@ impl Keyed {
 impl Engine for Keyed {
     fn wants_view(&self) -> bool {
         true
+    }
+    fn hears(&self) -> bool {
+        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.wire.hears()
+    }
+    fn hear(&mut self, recordings: Vec<Recording>) {
+        let urls = recordings.iter().map(Recording::data_url);
+        self.state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .heard
+            .extend(urls);
     }
     fn set_view(&mut self, view: Option<crate::image::Image>) -> io::Result<()> {
         let view = view

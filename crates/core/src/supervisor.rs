@@ -1,6 +1,7 @@
 //! Pause and stop for a running task. Every tool call reads it before the executor sees the
 //! effect, so a pause or stop reaches calls that were already streamed in. The daemon holds the
 //! same handle, so a stop never waits for the agent, the engine or the bar.
+use crate::recording::{IN_RECORDING, Recording, VOICE_REQUEST};
 use std::{
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
@@ -34,6 +35,9 @@ pub struct Supervisor(
 struct Typed {
     /// Corrections the task has not read; None while no task takes them.
     mail: Option<Vec<String>>,
+    /// The recordings that the lines of `mail` stand for, and whether the task can hear one.
+    recordings: Vec<Recording>,
+    hearing: bool,
     /// The bar's text box is open until then at the latest.
     composing: Option<Instant>,
 }
@@ -77,7 +81,26 @@ impl Supervisor {
 
     /// The task that starts now takes corrections.
     pub fn open(&self) {
-        self.typed().mail = Some(Vec::new());
+        let mut typed = self.typed();
+        typed.mail = Some(Vec::new());
+        typed.recordings.clear();
+        typed.hearing = false;
+    }
+
+    /// The running task's model hears, so a recording can correct it too.
+    pub fn hearing(&self) {
+        self.typed().hearing = true;
+    }
+
+    /// Hand a spoken correction to the running task; false when none takes it, so it queues.
+    pub fn steer_recording(&self, recording: &Recording) -> bool {
+        let typed = &mut *self.typed();
+        let Some(mail) = typed.mail.as_mut().filter(|_| typed.hearing) else {
+            return false;
+        };
+        mail.push(IN_RECORDING.into());
+        typed.recordings.push(recording.clone());
+        true
     }
 
     /// Hand a correction to the running task; false when none takes it.
@@ -90,18 +113,23 @@ impl Supervisor {
         self.typed().mail.as_ref().is_some_and(|m| !m.is_empty())
     }
 
-    pub fn take_steer(&self) -> Option<String> {
-        let mut typed = self.typed();
+    /// The unread corrections, and the recordings among them.
+    pub fn take_steer(&self) -> Option<(String, Vec<Recording>)> {
+        let typed = &mut *self.typed();
         let mail = typed.mail.as_mut().filter(|m| !m.is_empty())?;
-        Some(std::mem::take(mail).join("\n"))
+        let text = std::mem::take(mail).join("\n");
+        Some((text, std::mem::take(&mut typed.recordings)))
     }
 
     /// What arrived too late for the task, which goes on taking more; with nothing, it closes in
     /// the same step so that no correction falls between.
-    pub fn next_or_close(&self) -> Option<String> {
-        let mut typed = self.typed();
+    pub fn next_or_close(&self) -> Option<(String, Vec<Recording>)> {
+        let typed = &mut *self.typed();
         match typed.mail.as_mut().filter(|m| !m.is_empty()) {
-            Some(mail) => Some(std::mem::take(mail).join("\n")),
+            Some(mail) => {
+                let text = std::mem::take(mail).join("\n");
+                Some((text, std::mem::take(&mut typed.recordings)))
+            }
             None => {
                 typed.mail = None;
                 None
@@ -112,7 +140,7 @@ impl Supervisor {
     /// Stop taking corrections; returns the unread ones.
     pub fn close(&self) -> Option<String> {
         let mail = self.typed().mail.take()?;
-        (!mail.is_empty()).then(|| mail.join("\n"))
+        (!mail.is_empty()).then(|| mail.join("\n").replace(IN_RECORDING, VOICE_REQUEST))
     }
 
     pub fn compose(&self, open: bool) {
@@ -222,7 +250,7 @@ mod tests {
         assert!(!s.steer("too early"));
         s.open();
         assert!(s.steer("one") && s.steer("two"));
-        assert_eq!(s.next_or_close().as_deref(), Some("one\ntwo"));
+        assert_eq!(s.next_or_close().map(|m| m.0).as_deref(), Some("one\ntwo"));
         assert!(s.steer("three"), "still open for the follow-up");
         s.stop();
         assert_eq!(s.close(), None);
@@ -230,6 +258,21 @@ mod tests {
         s.open();
         assert_eq!(s.next_or_close(), None);
         assert!(!s.steer("late"), "it queues as a request instead");
+    }
+
+    #[test]
+    fn a_recording_corrects_only_a_task_that_can_hear_it() {
+        let s = Supervisor::default();
+        let said = Recording::from_pcm(&[1]).unwrap();
+        s.open();
+        assert!(!s.steer_recording(&said), "it queues instead");
+        s.hearing();
+        assert!(s.steer("typed") && s.steer_recording(&said));
+        let (text, recordings) = s.take_steer().unwrap();
+        assert_eq!(text, format!("typed\n{IN_RECORDING}"));
+        assert_eq!(recordings, std::slice::from_ref(&said));
+        assert!(s.steer_recording(&said));
+        assert_eq!(s.close().as_deref(), Some(VOICE_REQUEST));
     }
 
     #[test]

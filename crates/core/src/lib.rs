@@ -52,7 +52,7 @@ mod windows;
 pub use control::{
     Channel, Feedback, InputContext, Page, Said, VoiceEvent, answer, answer_at, ask, ask_at,
     composing, connect, halt_at, input_context, is_client, open, pause, publish, say_at, say_from,
-    stop, subscribe, timing,
+    say_recording, say_recording_at, stop, subscribe, timing,
 };
 #[cfg(windows)]
 pub use windows::{job::end_with_highdive, security::elevated};
@@ -66,6 +66,8 @@ pub mod language;
 pub mod memory;
 pub mod overlay;
 pub mod providers;
+#[cfg(any(target_os = "linux", windows))]
+pub mod recording;
 pub mod risk;
 #[cfg(any(target_os = "linux", windows))]
 // The same functions over each system's key store.

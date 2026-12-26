@@ -5,6 +5,7 @@
 //! for is refused and cancels the turn. MCP servers from the user's config are switched off
 //! on the app-server itself (a thread cannot), and the refusal below is the second layer.
 use super::{EngineError, Image, ToolHost, ToolSpec};
+use crate::recording::Recording;
 use crate::task::{Phase, Reply};
 use serde_json::{Value, json};
 use std::{
@@ -200,6 +201,9 @@ pub struct Codex<R, W> {
     #[cfg(feature = "live-codex-test")]
     trace: Option<std::time::Instant>,
     speed: crate::Speed,
+    /// Whether the thread's model takes audio, and the recordings of the next turn.
+    hears: bool,
+    heard: Vec<Recording>,
     /// The model list launch::catalog wrote, kept while its threads may read it.
     catalog: Option<tempfile::TempPath>,
     _child: Option<Child>,
@@ -322,6 +326,8 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Codex<R, W> {
             #[cfg(feature = "live-codex-test")]
             trace: None,
             speed: crate::Speed::default(),
+            hears: false,
+            heard: Vec::new(),
             catalog: None,
             _child: child,
             _tree: Default::default(),
@@ -331,6 +337,16 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Codex<R, W> {
     /// The tier for the turns that follow: the same warm thread thinks less or more per step.
     pub fn set_speed(&mut self, speed: crate::Speed) {
         self.speed = speed;
+    }
+
+    /// Whether the thread's model takes the user's voice itself.
+    pub fn hears(&self) -> bool {
+        self.hears
+    }
+
+    /// What the user said, part of the next turn's input. Only for a model that hears.
+    pub fn hear(&mut self, recordings: Vec<Recording>) {
+        self.heard = recordings;
     }
 
     async fn send(&mut self, msg: Value) -> Result<(), EngineError> {
@@ -471,6 +487,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Codex<R, W> {
         } else {
             json!({})
         };
+        self.hears = audio(models).any(|id| id == model);
         self.start_thread(model, tools, instructions, effort)
             .await?;
         Ok(())
@@ -679,6 +696,9 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Codex<R, W> {
             input.push(json!({"type": "image", "url": frame.data_url()}));
         }
         input.push(json!({"type": "text", "text": request, "text_elements": []}));
+        for recording in std::mem::take(&mut self.heard) {
+            input.push(json!({"type": "audio", "url": recording.data_url()}));
+        }
         let mut retried = false;
         let mut called = false;
         'turn: loop {

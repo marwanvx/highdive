@@ -7,6 +7,7 @@ pub mod library;
 mod mic;
 pub mod models;
 mod moonshine;
+mod record;
 mod resample;
 #[cfg(any(target_os = "linux", windows))]
 pub mod speech;
@@ -14,6 +15,7 @@ pub mod whisper;
 #[cfg(windows)]
 mod windows;
 use earshot::{Detector, FRAME_SIZE};
+use highdive_core::recording::Recording;
 use moonshine::Moonshine;
 use std::io::Write as _;
 #[cfg(test)]
@@ -46,6 +48,8 @@ const ATTACK_FRAMES: usize = 3;
 const MAX_UTTERANCE_FRAMES: usize = 18750; // 5 min of 16 ms frames
 /// Frames a busy decoder may fall behind before audio is lost (60 s, about 4 MB).
 const BACKLOG: usize = 3750;
+/// The least speech an open microphone sends as a recording: a cough must not become a request.
+const MIN_RECORDED: Duration = Duration::from_millis(250);
 /// Audio kept from before the onset, so a soft first word survives: about 500 ms.
 const PRE_ROLL: usize = 31;
 /// A local engine gets a long utterance in parts, cut at a pause after the first length or
@@ -198,6 +202,8 @@ pub struct Final {
     pub speech_end: Instant,
     /// Empty when `incomplete`: partials are discarded, never shown or routed.
     pub text: String,
+    /// What was said, instead of `text`, when the model is to hear it itself.
+    pub recording: Option<Recording>,
     /// Audio was lost or the key session ended during a hold.
     /// The caller asks for a repeat rather than acting on a possibly truncated command.
     pub incomplete: bool,
@@ -568,6 +574,10 @@ trait Utterance {
     fn finish(self: Box<Self>) -> Result<String>;
     /// The talk key went down during this utterance.
     fn hold(&mut self) {}
+    /// The audio itself, from an engine that does not turn it into text. Asked once, at the end.
+    fn recording(&mut self) -> Option<Recording> {
+        None
+    }
     /// The engine heard the turn end (`Engine::ends_turns`).
     fn ended(&self) -> bool {
         false
@@ -683,6 +693,11 @@ impl Recognizer {
     /// `HIGHDIVE_MOONSHINE_EN` override. Benchmarks must not measure a different model.
     pub fn with_model(name: &str, language: &str) -> Result<Self> {
         Ok(Self::around(Box::new(Moonshine::load(name, language)?)))
+    }
+
+    /// Keeps each utterance as a recording for a model that hears: no words, so no partials.
+    pub fn recording() -> Self {
+        Self::around(Box::new(record::Recorder))
     }
 
     /// Hear the text of an utterance before it ends, with the time its last voiced frame was heard.
@@ -830,6 +845,10 @@ impl Recognizer {
                 }
             }
             let start = Instant::now();
+            let recording = stream
+                .as_mut()
+                .filter(|_| !incomplete && error.is_none() && (held || voiced >= MIN_RECORDED))
+                .and_then(|s| s.recording());
             let mut text = if incomplete || error.is_some() {
                 None
             } else {
@@ -849,6 +868,7 @@ impl Recognizer {
                     error,
                     speech_end,
                     text: String::new(),
+                    recording: None,
                     incomplete: true,
                     talk_timed_out: timed_out,
                     confident: false,
@@ -859,12 +879,18 @@ impl Recognizer {
             if paced && !cloud {
                 self.decode_cost = Some(peak.max(start.elapsed()));
             }
-            if let Some(text) = text.map(|t| join(earlier, &t)).filter(|t| !t.is_empty()) {
+            let text = text.map(|t| join(earlier, &t)).filter(|t| !t.is_empty());
+            if text.is_some() || recording.is_some() {
+                // There are no words to doubt in a recording.
+                let confident = text
+                    .as_deref()
+                    .is_none_or(|t| confidence::plausible(t, voiced));
                 emit(Final {
                     error: None,
                     speech_end,
-                    confident: confidence::plausible(&text, voiced),
-                    text,
+                    confident,
+                    text: text.unwrap_or_default(),
+                    recording,
                     incomplete: false,
                     talk_timed_out: false,
                     latency: start.elapsed(),
@@ -966,6 +992,7 @@ pub fn replay_wav(
             error: None,
             speech_end,
             text: recorded.into(),
+            recording: None,
             incomplete: false,
             talk_timed_out: false,
             confident: true,

@@ -3,11 +3,6 @@ use std::{collections::BTreeSet, env, ffi::CString, fs};
 // Recognition hints only; the decoder's vocabulary never authorizes an action.
 const COMMAND_TERMS: &str = include_str!("keyterms.txt");
 
-/// Vocabulary for a cloud engine, at most 50 terms. Stub: agent 2 writes it.
-pub fn cloud(_language: &str) -> Vec<String> {
-    Vec::new()
-}
-
 fn wanted_key(key: &str, language: &str) -> bool {
     match key.strip_prefix("Name") {
         Some("") => true,
@@ -151,18 +146,14 @@ pub fn collect(language: &str) -> Result<CString, std::ffi::NulError> {
     CString::new(terms.join(","))
 }
 
-// shortcut: the allowances go once the cloud stream asks for its hints.
-#[cfg_attr(not(test), allow(dead_code))]
 const CLOUD_TERMS: usize = 50;
 
 /// At most 50 short hints for a cloud recognizer: the command phrases, then app names, the
 /// user's own first and short names before long ones.
-#[allow(dead_code)]
 pub fn cloud(language: &str) -> Vec<String> {
     rank(commands(language), app_names(language))
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
 fn rank(commands: &str, mut names: Vec<(u8, String)>) -> Vec<String> {
     names.retain(|(_, n)| n.len() <= 40 && n.split_whitespace().count() <= 4);
     // shortcut: nothing says which apps the user talks about; count launches if the cap bites.
