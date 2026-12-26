@@ -1,4 +1,4 @@
-//! What the bar needs from Windows beyond Qt: windows that stay out of the way and out of screen captures,
+//! What the bar needs from Windows beyond Qt: windows that stay out of the way,
 //! the keyboard going to the text box and back, the work area, the accessibility settings, and somewhere
 //! for errors to go in a program without a console.
 use ::windows::{
@@ -157,8 +157,9 @@ pub fn has_gpu() -> bool {
         .any(|d| d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 == 0 && d.VendorId != 0x1414)
 }
 
-/// Every window of ours, as it appears, stays out of screen captures. Also remembers which other window
-/// had the keyboard. Call on the GUI thread, whose message loop delivers these.
+/// Every window of ours, as it appears, is set never to take focus. Also remembers which other window
+/// had the keyboard. None is excluded from screen capture: recordings and shared screens show them, and the
+/// agent's own capture blacks them out. Call on the GUI thread, whose message loop delivers these.
 pub fn watch_windows() {
     // SAFETY: the callbacks live as long as the program; the hooks end with it.
     unsafe {
@@ -199,7 +200,6 @@ unsafe extern "system" fn shown(
     // SAFETY: the window is one the event named; a stale one makes the calls fail.
     if object == OBJID_WINDOW.0 && child == 0 && unsafe { GetAncestor(window, GA_ROOT) } == window {
         never_activate(window);
-        hide_from_capture(window);
     }
 }
 
@@ -223,29 +223,6 @@ fn never_activate(window: HWND) {
         if style & WS_EX_TOOLWINDOW.0 as isize != 0 && title(window) != "Highdive input" {
             SetWindowLongPtrW(window, GWL_EXSTYLE, style | WS_EX_NOACTIVATE.0 as isize);
         }
-    }
-}
-
-/// The model must never see the bar. Where Windows refuses (before version 2004), it is said, and the
-/// desktop still masks our windows like any window on top.
-fn hide_from_capture(window: HWND) {
-    #[cfg(feature = "test-driver")]
-    if std::env::var_os("HIGHDIVE_UI_CAPTURABLE").is_some() {
-        return;
-    }
-    let mut now = 0;
-    // SAFETY: our own window.
-    let result = unsafe {
-        SetWindowDisplayAffinity(window, WDA_EXCLUDEFROMCAPTURE)
-            .and_then(|()| GetWindowDisplayAffinity(window, &mut now))
-    };
-    if result.is_err() || now != WDA_EXCLUDEFROMCAPTURE.0 {
-        eprintln!(
-            "highdive-ui: Windows would not hide a window from screen captures ({}); it is masked instead",
-            result
-                .err()
-                .map_or_else(|| format!("affinity {now}"), |e| e.to_string())
-        );
     }
 }
 
