@@ -2303,3 +2303,22 @@ fn old_recordings_leave_the_history_before_the_api_would_refuse_their_total() {
         .collect();
     assert_eq!(asked, ["second", "third"]);
 }
+
+#[tokio::test]
+async fn openai_cache_writes_are_metered_apart_from_plain_input() {
+    let p = providers()
+        .into_iter()
+        .find(|p| p.engine == "openai")
+        .unwrap();
+    let used = r#""cached_tokens":1000"#;
+    assert!(p.rounds[0].replace(' ', "").contains(used));
+    let round = p.rounds[0]
+        .replace(r#""cached_tokens": 1000"#, used)
+        .replace(used, r#""cached_tokens":1000,"cache_write_tokens":150"#);
+    let mut engine = keyed(&p, Replay::new([round]));
+    stream(&mut engine, Input::Request("hi".into()))
+        .await
+        .unwrap();
+    let t = engine.take_usage();
+    assert_eq!((t.input, t.cached_input, t.cache_written), (50, 1000, 150));
+}

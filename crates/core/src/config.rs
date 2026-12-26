@@ -248,7 +248,7 @@ impl Default for Config {
             codex_path: String::new(),
             saved_models: BTreeMap::new(),
             saved_addresses: BTreeMap::new(),
-            daily_spend_cap_cents: 500,
+            daily_spend_cap_cents: -1,
             double_escape_ms: 600,
             speed: "faster".into(),
             pointer_speed: "instant".into(),
@@ -327,9 +327,9 @@ impl Config {
                 )));
             }
         }
-        if config.daily_spend_cap_cents < 0 {
+        if config.daily_spend_cap_cents < -1 {
             return Err(io::Error::other(
-                "daily_spend_cap_cents must be >= 0 (integer cents)",
+                "daily_spend_cap_cents must be -1 (no limit) or >= 0 (integer cents)",
             ));
         }
         if !matches!(config.speed.as_str(), "faster" | "smarter") {
@@ -387,7 +387,7 @@ pub fn codex_consent() -> io::Result<Option<crate::engine::codex::Consent>> {
     Ok(load()?.codex_consent())
 }
 
-/// The daily spend cap in US cents; 0 allows no paid request.
+/// The daily spend cap in US cents; 0 allows no paid request and `u64::MAX` is no limit.
 pub fn daily_spend_cap_cents() -> io::Result<u64> {
     Ok(request_settings()?.cap_cents)
 }
@@ -588,7 +588,7 @@ impl Config {
             } else {
                 Speed::Faster
             },
-            cap_cents: u64::try_from(self.daily_spend_cap_cents).unwrap_or(0),
+            cap_cents: u64::try_from(self.daily_spend_cap_cents).unwrap_or(u64::MAX),
         }
     }
 }
@@ -1011,7 +1011,7 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let c = load_from(home.path()).unwrap();
         assert_eq!(c.engine, "");
-        assert_eq!(c.daily_spend_cap_cents, 500);
+        assert_eq!(c.request_settings().cap_cents, u64::MAX, "no limit");
         assert!(c.codex_consent().is_none());
         let text = fs::read_to_string(home.path().join("highdive/config.toml")).unwrap();
         assert!(!text.contains("codex_path"), "{text}");
@@ -1451,7 +1451,8 @@ mod tests {
 
     #[test]
     fn negative_cap_names_field_and_range() {
-        let err = Config::parse("daily_spend_cap_cents = -1")
+        assert!(Config::parse("daily_spend_cap_cents = -1").is_ok());
+        let err = Config::parse("daily_spend_cap_cents = -2")
             .unwrap_err()
             .to_string();
         assert!(err.contains("daily_spend_cap_cents") && err.contains(">= 0"));

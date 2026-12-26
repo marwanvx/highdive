@@ -242,3 +242,24 @@ fn a_previous_day_reader_never_admits_a_paid_round() {
     assert!(old.admit(&LUNA(), 2).is_ok());
     assert_eq!(old.today(), next.today());
 }
+
+#[test]
+fn without_a_limit_nothing_is_refused_even_with_a_damaged_ledger() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("spend.json");
+    fs::write(&path, "damaged").unwrap();
+    let mut m = Meter::open(Some(path.clone()), u64::MAX, 7).unwrap();
+    let unpriced = Billing::Paid {
+        provider: "new".into(),
+        model: "m".into(),
+    };
+    for billing in [LUNA(), unpriced] {
+        m.admit(&billing, 7).unwrap();
+        m.record(&billing, million_in(), 7).unwrap();
+    }
+    // A limit set later counts from then on, and needs a ledger it can read.
+    m.cap_cents = 25;
+    assert_eq!(m.admit(&LUNA(), 7), Err(Refusal::LedgerUnavailable));
+    fs::remove_file(path).unwrap();
+    m.admit(&LUNA(), 7).unwrap();
+}

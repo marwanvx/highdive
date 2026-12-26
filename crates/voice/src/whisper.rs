@@ -335,8 +335,24 @@ impl Utterance for Recording<'_> {
             command.current_dir(folder).args(["-m", &name]);
             crate::windows::with_our_libraries(crate::windows::hidden(&mut command))?;
         }
+        // The microphone has gone quiet, so the cores are free. More than four gain whisper.cpp little.
+        let threads = std::thread::available_parallelism()
+            .map_or(1, |n| n.get().min(4))
+            .to_string();
         command.args(["-l", &self.engine.language]).args([
-            "-t", "1", "-bs", "1", "-bo", "1", "-np", "-nt", "-otxt", "-of", "-", "-f", "-",
+            "-t",
+            threads.as_str(),
+            "-bs",
+            "1",
+            "-bo",
+            "1",
+            "-np",
+            "-nt",
+            "-otxt",
+            "-of",
+            "-",
+            "-f",
+            "-",
         ]);
         let mut child = command
             .stdin(Stdio::piped())

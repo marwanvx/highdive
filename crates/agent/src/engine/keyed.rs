@@ -617,6 +617,27 @@ fn answered(
     }
 }
 
+/// OpenAI bills a minute of audio as 1,200 input tokens but counts 600 in the context, and does not say
+/// which of the two a reply reports. The cap must not under-count, so the difference is added.
+fn audio_surcharge(history: &[Msg]) -> u64 {
+    let chars: usize = history
+        .iter()
+        .map(|m| match m {
+            Msg::Audio(urls) => urls.iter().map(String::len).sum(),
+            _ => 0,
+        })
+        .sum();
+    // Base64 of 32,000 bytes a second, at ten tokens a second.
+    (chars as u64 * 3 / 4).div_ceil(3_200)
+}
+
+#[test]
+fn a_minute_of_audio_is_metered_at_what_it_is_billed() {
+    let minute = "A".repeat(60 * 32_000 / 3 * 4);
+    assert_eq!(audio_surcharge(&[Msg::Audio(vec![minute])]), 600);
+    assert_eq!(audio_surcharge(&[]), 0);
+}
+
 /// Blocking: one HTTP round trip with the conversation so far.
 fn round(
     state: &mut State,
@@ -638,6 +659,7 @@ fn round(
     let request = state.wire.request(tools, &state.history, state.speed);
     state.round = Round::default();
     state.wire.reset();
+    let mut unreported = audio_surcharge(&state.history);
     let State { wire, round, .. } = &mut *state;
     let mut usage = *meter.lock().unwrap_or_else(PoisonError::into_inner);
     let sent = Instant::now();
@@ -650,6 +672,7 @@ fn round(
         let before = usage;
         let result = wire.event(data, round, &mut usage, emit);
         if usage != before {
+            usage.input += std::mem::take(&mut unreported);
             *meter.lock().unwrap_or_else(PoisonError::into_inner) = usage;
         }
         result

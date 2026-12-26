@@ -84,7 +84,7 @@ Speech recognition is off on a new install, and the microphone is open only whil
 1. Pick how Highdive hears you, and download the model if asked:
    - **GPT-6.3 Astra hears you directly**. Your recording is the request, with no text step, so it needs an AI model that takes audio (marked **Audio** under **AI**). Nothing you say is read on this computer: spoken stop, yes and no do not work, so stop with Escape twice or the button. What that sends is in [privacy](PRIVACY.md#speaking-to-the-ai-model-directly).
    - **On this computer**, with Moonshine (quick) or Whisper (slower, almost any language, or your own ggml file) under **Speech model**. The bigger the model, the faster the computer it needs. Not every [language](COMPATIBILITY.md) has a Moonshine model.
-   - **Deepgram** (their Flux model, in the cloud). English only. It needs your Deepgram key, sends your speech to Deepgram, and Deepgram bills it separately from the daily cap.
+   - **Deepgram** (their Flux model, in the cloud), in every [language](COMPATIBILITY.md) Highdive knows. It needs your Deepgram key, sends your speech to Deepgram, and Deepgram bills it separately from a daily limit.
 2. Leave **Language** on Automatic (your system language), or change it.
 3. To change the talk key, click the shortcut and press the new keys.
 
@@ -153,7 +153,7 @@ Start with `highdive doctor`.
 | GNOME extension missing or out of date | Check with Settings → Pointer and shortcuts → **Check** or `highdive doctor --gnome-bridge`. After installing or updating it, log out and in. Do not disable GNOME's version check. |
 | No screen picture | Focus an ordinary window and try again. A window that keeps changing focus or cannot be captured gives no picture. |
 | No reply from the model | In Settings → AI, check the sign-in or key, the model and the daily cap. `highdive models` asks the provider for its model list. |
-| Daily cap reached | Raise it in Settings → AI, or wait for the next day (UTC). |
+| Daily limit reached | Raise it or turn it off in Settings → AI, or wait for the next day (UTC). |
 | Voice setup fails | Quit Highdive, start it from a terminal and read what it prints. `highdive listen` shows diagnostics and really listens. |
 | Unclear what a task is doing | With Highdive running, `highdive ask "Describe the focused window without changing anything"` prints each tool call and result. They can contain private text. |
 | A task is slow | `highdive timing` lists the steps of the latest request with times, without your text or screen contents. [Development](DEVELOPMENT.md) explains the entries. |

@@ -63,6 +63,10 @@ Column {
     readonly property var sizeNames: ({ "tiny": qsTr("Small and fast"), "base": qsTr("Fast"), "small": qsTr("Balanced"),
                                         "medium": qsTr("Bigger, more accurate"), "large-v3-turbo": qsTr("Biggest, most accurate") })
     readonly property var moonshineSizes: languageRow ? languageRow.sizes.map(s => s.size) : ["tiny", "medium"]
+    // The sizes run from the smallest to the most accurate, and a first choice gets the latter.
+    readonly property string bestMoonshine: {
+        return moonshineSizes[moonshineSizes.length - 1] || ""
+    }
     readonly property bool moonshine: ["tiny", "small", "medium"].includes(cfg.voice_model)
     // The size that runs: the chosen one, else the nearest smaller published one.
     readonly property var usedSize: {
@@ -124,9 +128,7 @@ Column {
         if (cfg.voice_language === "" && info.unserved)
             notes.push(qsTr("There is no local speech model for your system language (%1), so English is used.").arg(languageName(info.unserved)))
         if (!row) return notes
-        if (cfg.voice_model === "deepgram-flux" && !row.flux)
-            notes.push(qsTr("Deepgram hears English only. For %1, choose “On this computer”.").arg(row.name))
-        else if (moonshine && row.sizes.length === 0)
+        if (moonshine && row.sizes.length === 0)
             notes.push(qsTr("Moonshine does not know %1. Use Whisper.").arg(row.name))
         // Windows has voices of its own: the page about replies says when one is missing.
         if (!row.voice.published && Qt.platform.os !== "windows")
@@ -264,11 +266,11 @@ Column {
             title: qsTr("On this computer")
             subtitle: qsTr("Free. Needs a download; your voice stays on this computer.")
             selected: root.local
-            onPicked: if (!root.local) root.selectModel(root.moonshineSizes[0] || "whisper")
+            onPicked: if (!root.local) root.selectModel(root.bestMoonshine || "whisper")
         }
         OptionRow {
             title: "Deepgram"
-            subtitle: qsTr("Needs your Deepgram key; your voice goes to Deepgram. English only.")
+            subtitle: qsTr("Needs your Deepgram key; your voice goes to Deepgram.")
             selected: root.flux
             onPicked: root.selectModel("deepgram-flux")
         }
@@ -316,7 +318,7 @@ Column {
                 label: qsTr("Speech engine")
                 value: root.moonshine ? "moonshine" : "whisper"
                 options: [{ id: "moonshine", label: "Moonshine" }, { id: "whisper", label: "Whisper" }]
-                onPicked: id => root.selectModel(id === "whisper" ? id : root.moonshineSizes[0])
+                onPicked: id => root.selectModel(id === "whisper" ? id : root.bestMoonshine)
             }
         }
 

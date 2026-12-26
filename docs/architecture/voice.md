@@ -37,14 +37,14 @@ On Windows the listener holds the talk key with the low-level keyboard hook desc
 |---|---|---|
 | Moonshine | local, streaming | text, with partials |
 | whisper.cpp | local, one decode per utterance | text |
-| Deepgram Flux | cloud, English only | text, with partials |
+| Deepgram Flux | cloud | text, with partials |
 | AI model (`astra`) | your AI provider | the recording itself |
 
 Every engine works with the talk key and the mic button.
 
 **Moonshine** gives partial text during speech. Partials start once a first final has measured the decode cost, and are skipped when they would delay the final, which always gets all the audio. It takes recognition hints: the English command phrases (English only) and up to 256 application names. Hints bias recognition and grant nothing. A size not published for a language gives way to the nearest published one, with a note on stderr.
 
-**whisper.cpp** runs `whisper-cli` for each utterance on one thread, loading the model every time, which is too slow for live use on slow machines. The program is taken from `HIGHDIVE_WHISPER_CLI`, else Highdive's own download, else `PATH`. An English-only model (`.en`) is refused for other languages.
+**whisper.cpp** runs `whisper-cli` for each utterance on up to four threads, loading the model every time, which is slow on older machines. The program is taken from `HIGHDIVE_WHISPER_CLI`, else Highdive's own download, else `PATH`. An English-only model (`.en`) is refused for other languages.
 
 **Flux** is used only when chosen and a `deepgram` key is saved; that choice is the consent to send audio. Each utterance has its own connection to [Flux](https://developers.deepgram.com/docs/flux/quickstart), opened when the talk key goes down or, with the microphone on, at local speech onset; no audio leaves before local speech detection (and a connection older than 5 s when speech starts is replaced). It sends 16 kHz audio with model-improvement opt-out and the recognition vocabulary as `keyterm` parameters. English uses `flux-general-en-v1.5`, other languages `flux-general-multi-v1.5` with a `language_hint`. With the microphone on, Flux's own turn detection ends the request (`eot_threshold` 0.8, `eot_timeout_ms` 7000). A held key ends with `ForceEndTurn` on release; turns the server ends during the hold are joined. There is no fallback to local recognition and no retry. See [privacy](../PRIVACY.md).
 
@@ -52,7 +52,7 @@ Every engine works with the talk key and the mic button.
 
 **Audio capture** is mixed to mono and reduced to 16 kHz through a windowed-sinc low-pass ([`resample.rs`](../../crates/voice/src/resample.rs)): flat to 7 kHz, over 40 dB down from 9 kHz.
 
-**Most accurate local model:** for English, Moonshine Medium, by [its publisher's figures](https://moonshine-voice.readthedocs.io/en/latest/models/accuracy/) (6.65% word error averaged over the Open ASR Leaderboard's sets, against 12.00% for Tiny); Highdive has not measured it against Whisper. Settings recommends it. Other languages have no Moonshine Medium; there Whisper `large-v3-turbo` is the largest choice and slow on older machines.
+**Most accurate local model:** for English, Moonshine Medium, by [its publisher's figures](https://moonshine-voice.readthedocs.io/en/latest/models/accuracy/) (6.65% word error averaged over the Open ASR Leaderboard's sets, against 12.00% for Tiny); Highdive has not measured it against Whisper. Settings chooses it first. Other languages have no Moonshine Medium; there Whisper `large-v3-turbo` is the largest choice and slow on older machines.
 
 ## From text to action
 
@@ -78,4 +78,4 @@ The Moonshine library comes from the official wheel: Linux x86-64 or aarch64, Wi
 
 The daemon speaks with Piper through `aplay`, so both programs must be on its `PATH`, along with a voice for the language. A voice reads only its own script; Latin text under a non-Latin voice uses the English voice if installed. Otherwise the reply stays on screen. A new request, the talk key, Stop or pause cuts playback off. Piper is one process per reply, started when the request begins so its voice is loaded by the time the text arrives; it is killed if the request ends without a spoken reply, and replaced if the reply needs another voice.
 
-There is no echo cancellation. Use headphones with hands-free.
+There is no echo cancellation. Use headphones while the microphone is on.

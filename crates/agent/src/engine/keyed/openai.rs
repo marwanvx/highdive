@@ -167,8 +167,10 @@ impl Wire for Responses {
                     ..Reply::default()
                 };
                 let cached = get(&u["input_tokens_details"]["cached_tokens"]);
-                usage.input += get(&u["input_tokens"]).saturating_sub(cached);
+                let written = get(&u["input_tokens_details"]["cache_write_tokens"]);
+                usage.input += get(&u["input_tokens"]).saturating_sub(cached + written);
                 usage.cached_input += cached;
+                usage.cache_written += written;
                 usage.output += get(&u["output_tokens"]);
                 // A reply that ended early was still billed, so this follows the count.
                 match end {

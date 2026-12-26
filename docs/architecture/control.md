@@ -65,7 +65,7 @@ Every route ends in the same supervisor. Stop is final for the task. Pause keeps
 | Typed words, `highdive ask` | As above |
 | The bar's Stop button | |
 | Escape twice | Within `double_escape_ms`. See [desktop.md](desktop.md#pointer-and-keys). |
-| Push-to-talk key while a task runs | The press stops and is not recorded. Hands-free mode has no key. |
+| Push-to-talk key while a task runs | The press stops and is not recorded. |
 | `highdive stop` | Bind it to a desktop shortcut |
 | Mouse used during an agent pointer action | GNOME and Windows, see [desktop.md](desktop.md) |
 

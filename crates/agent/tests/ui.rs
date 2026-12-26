@@ -1102,11 +1102,19 @@ fn the_daily_spend_cap_is_entered_in_dollars_and_saved_in_cents() {
     let (c, root, _, _) = connect();
     open_settings(&mut ui, &c, root);
     // The AI page: the chosen provider, its address, the key field, Try again, the model, the thinking,
-    // then the cap. Tab out saves.
+    // then the switch of the limit, off on a new install, and its field. Tab out saves.
     pause(2000);
     type_keys(&c, &[TAB, RETURN]);
     type_keys(&c, &[TAB; 7]);
-    // The field displays the saved cap (0.00), which must be replaced rather than appended to.
+    type_keys(&c, &text_keys(" "));
+    until("a limit, once turned on", || {
+        ui.config_text()
+            .contains("daily_spend_cap_cents = 500")
+            .then_some(())
+    });
+    pause(500);
+    type_keys(&c, &[TAB]);
+    // The field displays the saved cap (5.00), which must be replaced rather than appended to.
     type_keys(&c, &[0xff50, 0xffff, 0xffff, 0xffff, 0xffff]); // Home, then Delete.
     type_keys(&c, &text_keys("12.50"));
     type_keys(&c, &[TAB]);
@@ -1880,7 +1888,7 @@ case "$*" in
     M=$(sed -n 's/^whisper_model = "\(.*\)"$/\1/p' "$XDG_CONFIG_HOME/highdive/config.toml")
     cat <<EOF
 {"setting":"en","language":"en","auto":false,"unserved":null,
- "languages":[{"code":"en","name":"English","native":"English","flux":true,"reflexes":true,
+ "languages":[{"code":"en","name":"English","native":"English","reflexes":true,
    "sizes":[{"size":"tiny","installed":$I,"bytes":40000000},{"size":"medium","installed":false,"bytes":1}],
    "voice":{"published":false,"installed":false,"bytes":0},
    "ocr":{"id":"eng","pinned":true,"installed":true,"bytes":0}}],

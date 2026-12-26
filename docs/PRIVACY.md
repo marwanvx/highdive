@@ -24,7 +24,7 @@ With "GPT-6.3 Astra hears you directly" under Voice, your recording is the reque
 
 ## Deepgram Flux (cloud speech)
 
-Flux needs three things: you select it, you save a Deepgram key, and you hold push-to-talk. Pressing the key connects to Deepgram, without audio. Once speech is detected on your computer, the audio of that hold is streamed to Deepgram, including a short lead-in, pauses, background voices and spoken controls. Deepgram processes the audio and transcript, keeps usage metadata and can charge even when no agent request follows. Highdive's spending cap does not cover it. Every stream opts out of [Deepgram's Model Improvement Program](https://developers.deepgram.com/trust-security/your-data). Flux listens in English only.
+Flux needs three things: you select it, you save a Deepgram key, and you hold the talk key or turn the microphone on. Holding the key connects to Deepgram, without audio. Once speech is detected on your computer, the audio of that hold or turn is streamed to Deepgram, including a short lead-in, pauses, background voices and spoken controls. Deepgram processes the audio and transcript, keeps usage metadata and can charge even when no agent request follows. Highdive's spending cap does not cover it. Every stream opts out of [Deepgram's Model Improvement Program](https://developers.deepgram.com/trust-security/your-data). With the audio go the language and up to 50 words to listen for: command phrases and names of installed apps.
 
 To end an active stream, turn the microphone off. To remove the saved key, use **Remove key** under Flux before switching to another speech model.
 

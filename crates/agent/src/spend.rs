@@ -103,7 +103,7 @@ pub fn price(provider: &str, model: &str) -> Option<(ModelPrice, bool)> {
 pub struct Tokens {
     pub input: u64,
     pub cached_input: u64,
-    /// Input the provider stored in its cache, billed above the input rate (Anthropic).
+    /// Input the provider stored in its cache, billed above the input rate (Anthropic, OpenAI).
     pub cache_written: u64,
     pub output: u64,
     /// What the endpoint itself charged, in nano-USD (OpenRouter's `usage.cost`), when it says.
@@ -160,7 +160,7 @@ impl fmt::Display for Refusal {
                 estimate,
             } => write!(
                 f,
-                "Daily spend cap reached ({}{} of {}). Nothing was sent. Raise the cap in Settings → Provider, or wait for tomorrow (UTC); stop, pause and the other reflexes still work.",
+                "Daily spend cap reached ({}{} of {}). Nothing was sent. Raise it or turn it off in Settings → AI, or wait for tomorrow (UTC); stop, pause and the other reflexes still work.",
                 if *estimate { "an estimated " } else { "" },
                 usd(*spent),
                 usd(cap_cents.saturating_mul(NANO_PER_CENT))
@@ -197,6 +197,7 @@ impl Day {
 }
 
 pub struct Meter {
+    /// `u64::MAX` is no limit: then nothing is refused, read or saved.
     cap_cents: u64,
     today: Day,
     // Charges not yet persisted, kept across a busy lock or a write failure.
@@ -226,8 +227,8 @@ impl Meter {
     /// A damaged ledger never resets the cap to zero.
     pub fn open(store: Option<PathBuf>, cap_cents: u64, day: u32) -> io::Result<Self> {
         let today = match &store {
-            Some(path) => read_day(path, day)?,
-            None => Day {
+            Some(path) if cap_cents != u64::MAX => read_day(path, day)?,
+            _ => Day {
                 day,
                 ..Day::default()
             },
@@ -258,6 +259,9 @@ impl Meter {
     /// one needs a price and room under the cap (a cap of 0 allows none).
     pub fn admit(&mut self, billing: &Billing, day: u32) -> Result<(), Refusal> {
         self.roll(day);
+        if self.cap_cents == u64::MAX {
+            return Ok(());
+        }
         match billing {
             Billing::Plan => return Ok(()),
             Billing::Paid { provider, model } if price(provider, model).is_none() => {
@@ -292,6 +296,9 @@ impl Meter {
     /// Counts a finished request. The last request may overshoot the cap; the next is refused.
     pub fn record(&mut self, billing: &Billing, used: Tokens, day: u32) -> io::Result<()> {
         self.roll(day);
+        if self.cap_cents == u64::MAX {
+            return Ok(());
+        }
         if self.today.day > day {
             return Ok(()); // This ledger retains only the newest UTC day.
         }
@@ -312,7 +319,8 @@ impl Meter {
                     .input
                     .saturating_mul(price.input)
                     .saturating_add(used.cached_input.saturating_mul(price.cached_input))
-                    // A 5-minute cache write costs 1.25 times the input rate on every Claude model.
+                    // A 5-minute cache write costs 1.25 times the input rate on every Claude model, and any
+                    // cache write does on OpenAI.
                     .saturating_add(
                         used.cache_written
                             .saturating_mul(price.input + price.input / 4),

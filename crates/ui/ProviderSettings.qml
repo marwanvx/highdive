@@ -56,7 +56,7 @@ Column {
         }
         codexField.text = controller.config.codex_path
         baseField.text = controller.config.base_url
-        capField.text = (controller.config.daily_spend_cap_cents / 100).toFixed(2)
+        capField.text = (Math.max(0, controller.config.daily_spend_cap_cents) / 100).toFixed(2)
     }
 
     function commitCodexPath() {
@@ -274,8 +274,16 @@ Column {
             }
         }
 
-        SettingRow {
+        SwitchRow {
             visible: root.controller.capped
+            title: qsTr("Limit daily spending")
+            hint: checked ? "" : qsTr("Off: Highdive never stops you. Your provider bills what you use.")
+            checked: root.cfg.daily_spend_cap_cents >= 0
+            onToggled: root.controller.apply({ daily_spend_cap_cents: checked ? "-1" : "500" })
+        }
+
+        SettingRow {
+            visible: root.controller.capped && root.cfg.daily_spend_cap_cents >= 0
             title: qsTr("Daily limit")
             hint: root.cfg.daily_spend_cap_cents === 0 ? qsTr("$0 blocks every request.")
                 : root.controller.provider.counted ? qsTr("Highdive stops for the day at this amount.")

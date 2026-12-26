@@ -16,10 +16,11 @@ Most settings are in the Settings window (the gear on the bar, or `./run setting
 | `saved_models`, `saved_addresses` | unset | The `model` and `base_url` of the providers not chosen now. Settings swaps them when you switch; if you edit `engine` by hand, set `model` too. |
 | `codex_path` | unset | Path to `codex`. Unset searches `PATH`, `~/.local/bin`, nvm, `/usr/local/bin`, then the copy inside the ChatGPT app (on Windows, the folders of npm, Codex's installer and the Codex app instead). |
 | `speed` | `"faster"` | `faster` or `smarter` (how much the model reasons). |
-| `daily_spend_cap_cents` | `500` | Daily cap for API use, in US cents, per UTC day. `0` allows no paid request. |
+| `daily_spend_cap_cents` | `-1` | Daily limit for API use, in US cents, per UTC day. `-1` is no limit; `0` allows no paid request. |
 
-What the daily cap covers:
+What a daily limit covers:
 
+- It counts from when you turn it on.
 - It is checked before each request against spend already recorded, so the last request can go over. Your provider's bill is the authority.
 - OpenAI, Claude, Gemini and DeepSeek use Highdive's price list. A model that is not listed is counted at that provider's highest listed rate.
 - OpenRouter, Vercel AI Gateway, OpenCode and your own server are counted only by the cost a reply reports. OpenRouter and Vercel document that they report it. **A reply that reports none adds nothing, so the cap never stops it.** Servers on this computer are not capped.

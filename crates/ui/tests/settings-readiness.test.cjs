@@ -171,6 +171,10 @@ test("how Highdive hears is one choice that leaves the task model alone", () => 
     // One key holds the choice, so picking one engine drops the other, in both directions.
     for (const [from, to] of [["tiny", "astra"], ["astra", "tiny"], ["astra", "deepgram-flux"], ["whisper", ""]])
         assert.deepEqual(select(from, to), { voice_model: to })
+    // A first choice of a local model gets the most accurate one, not the smallest.
+    const best = moonshineSizes => evaluate(voice, "readonly property string bestMoonshine:", { moonshineSizes })
+    assert.equal(best(["tiny", "medium"]), "medium")
+    assert.equal(best([]), "")
     // The local model's rows follow that same key, and a change restarts the listener.
     assert.match(voice, /readonly property bool local: moonshine \|\| cfg\.voice_model === "whisper"/)
     assert.match(source("Bar"), /JSON\.stringify\(\[c\.voice_model,/)
