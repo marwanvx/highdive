@@ -14,7 +14,9 @@ A full queue never blocks the microphone. A dropped frame, overrun or device swi
 
 ## Push-to-talk
 
-The key comes from the XDG GlobalShortcuts portal (GNOME 48+, KDE), which needs the installed `io.github.marwanvx.highdive` desktop entry. A refused shortcut is an error and the microphone does not start. A lost portal session is registered again after 1 s, doubling to 30 s. Pressing the key while a task runs stops the task and does not listen.
+One listener has two ways to talk. The bar starts it (`highdive listen --bar`) once a voice model is chosen, with the microphone closed; the mic button writes `open` or `close` to its stdin, and the pipe's end ends it. The microphone is open only while the talk key is held or the button is on. A held key is one utterance, sent on release; with the button on, the speech gate ends each utterance, and open listening goes on after a hold. A local model is loaded at the first press or click, and audio heard meanwhile waits in the queue. A listener that dies is restarted once, then shown as failed.
+
+The key comes from the XDG GlobalShortcuts portal (GNOME 48+, KDE), which needs the installed `io.github.marwanvx.highdive` desktop entry. It is bound beside the button, so a refused shortcut is said once and the button still works. A lost portal session is registered again after 1 s, doubling to 30 s. Pressing the key while a task runs stops the task and does not listen.
 
 On Windows the listener holds the talk key with the low-level keyboard hook described in [desktop.md](desktop.md#windows), and the daemon speaks with Windows' own voices ([windows/speech.rs](../../crates/voice/src/windows/speech.rs)) instead of the Linux routes on this page.
 

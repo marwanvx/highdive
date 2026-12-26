@@ -22,6 +22,11 @@ mod ffi {
         fn stop(self: Pin<&mut Status>);
 
         #[qinvokable]
+        /// Start or end the listener, which waits for the talk key with the microphone closed.
+        #[qinvokable]
+        fn listen(self: &Status, enabled: bool) -> bool;
+        /// The mic button, told to the running listener.
+        #[qinvokable]
         fn microphone(self: &Status, enabled: bool) -> bool;
 
         #[qinvokable]
@@ -355,16 +360,20 @@ impl ffi::Status {
         false
     }
 
-    fn microphone(&self, enabled: bool) -> bool {
+    fn listen(&self, enabled: bool) -> bool {
         let mut slot = self.voice.lock().unwrap();
-        if !enabled {
-            end(slot.take());
-            return false;
-        }
-        if slot.is_none() {
+        end(slot.take());
+        if enabled {
             *slot = helper(&["listen", "--bar"]);
         }
         slot.is_some()
+    }
+
+    fn microphone(&self, enabled: bool) -> bool {
+        let line: &[u8] = if enabled { b"open\n" } else { b"close\n" };
+        let mut slot = self.voice.lock().unwrap();
+        let pipe = slot.as_mut().and_then(|child| child.stdin.as_mut());
+        pipe.is_some_and(|pipe| std::io::Write::write_all(pipe, line).is_ok())
     }
 
     fn type_key(&self) {

@@ -1,15 +1,19 @@
 #[cfg(windows)]
 use super::SpeechError;
-use super::{FRAME_SIZE, Final, Frame, Input, Mode, Recognizer, Result, TalkFeedback};
+use super::{
+    Control, Engine, FRAME_SIZE, Final, Frame, Input, Mode, Recognizer, Result, TalkFeedback,
+    Utterance,
+};
 use cpal::{
     ErrorKind, SampleFormat,
     traits::{DeviceTrait, HostTrait, StreamTrait},
 };
 use std::{
+    cell::RefCell,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
-        mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel},
+        mpsc::{Receiver, RecvTimeoutError, Sender, SyncSender, channel, sync_channel},
     },
     thread,
     time::Duration,
@@ -34,52 +38,83 @@ impl Meter {
 }
 
 impl Recognizer {
-    /// Push-to-talk when `keys` is given (true = key down), hands-free otherwise.
+    /// The microphone is open only while the talk key is held or the mic button is on.
     pub fn listen(
         &mut self,
-        keys: Option<Receiver<Option<bool>>>,
+        controls: Receiver<Control>,
         emit: impl FnMut(Final) -> Result<()> + Send,
     ) -> Result<()> {
-        self.listen_with_feedback(keys, emit, |_| {})
+        self.listen_with_feedback(controls, emit, |_| {})
     }
 
     pub fn listen_with_feedback(
         &mut self,
-        keys: Option<Receiver<Option<bool>>>,
+        controls: Receiver<Control>,
         emit: impl FnMut(Final) -> Result<()> + Send,
-        mut feedback: impl FnMut(TalkFeedback),
+        feedback: impl FnMut(TalkFeedback),
     ) -> Result<()> {
         let (tx, rx) = sync_channel(64);
-        let push_to_talk = keys.is_some();
         let hiccup = Arc::new(AtomicBool::new(false));
-        if let Some(keys) = keys {
-            let lost = hiccup.clone();
-            let tx = tx.clone();
-            thread::spawn(move || {
-                for down in keys {
-                    if !queue_key(&tx, &lost, down) {
-                        return;
-                    }
-                }
-                let _ = queue_key(&tx, &lost, None);
-            });
-        }
-
+        forward(controls, tx.clone(), hiccup.clone());
         let open = move || open(tx.clone(), hiccup.clone());
-        let mut stream = Some(open()?);
-        // Open the feedback session only once input is ready, even before speech.
-        feedback(TalkFeedback::Level(0));
-        // `stream` outlives the inputs, so the audio thread never waits on a full queue nobody reads.
-        let inputs = follow(rx, PATIENCE, || {
-            // Its audio thread may be waiting to report a second error, so it is not joined here.
-            if let Some(old) = stream.take() {
-                thread::spawn(move || drop(old));
-            }
-            stream = Some(open()?);
-            Ok(())
-        });
-        self.run(inputs, Mode::Microphone(&mut feedback), push_to_talk, emit)
+        let feedback = RefCell::new(feedback);
+        // A level says the device is open, even before speech.
+        let ready = || (feedback.borrow_mut())(TalkFeedback::Level(0));
+        // Its audio thread may be waiting to report a second error, so it is not joined here.
+        let close = |stream: cpal::Stream| drop(thread::spawn(move || drop(stream)));
+        let inputs = follow(rx, PATIENCE, open, close, ready);
+        let mut hook = |event| (feedback.borrow_mut())(event);
+        self.run(inputs, Mode::Microphone(&mut hook), true, emit)
     }
+
+    /// A recognizer whose model is loaded when first needed, so that an idle listener is cheap.
+    /// The returned call starts loading early; audio heard meanwhile waits in the queue.
+    pub fn deferred(
+        load: impl FnOnce() -> Result<Self> + Send + 'static,
+    ) -> (Self, impl Fn() + Send + Sync + 'static) {
+        let (go, wanted) = channel::<()>();
+        let (loaded, model) = channel();
+        thread::spawn(move || {
+            if wanted.recv().is_ok() {
+                let _ = loaded.send(load().map(|r| r.engine).map_err(|e| e.to_string()));
+            }
+        });
+        let engine = Self::around(Box::new(Deferred {
+            go: go.clone(),
+            model,
+            engine: None,
+        }));
+        (engine, move || {
+            let _ = go.send(());
+        })
+    }
+}
+
+struct Deferred {
+    go: Sender<()>,
+    model: Receiver<std::result::Result<Box<dyn Engine>, String>>,
+    engine: Option<Box<dyn Engine>>,
+}
+
+impl Engine for Deferred {
+    fn begin(&mut self) -> Result<Box<dyn Utterance + '_>> {
+        if self.engine.is_none() {
+            let _ = self.go.send(());
+            self.engine = Some(self.model.recv()??);
+        }
+        self.engine.as_mut().ok_or("no speech model")?.begin()
+    }
+}
+
+fn forward(controls: Receiver<Control>, tx: SyncSender<Item>, lost: Arc<AtomicBool>) {
+    thread::spawn(move || {
+        for control in controls {
+            if !queue_control(&tx, &lost, control) {
+                return;
+            }
+        }
+        let _ = queue_control(&tx, &lost, Control::Lost);
+    });
 }
 
 /// How long a stream may send nothing at all. WASAPI delivers silence too, so this only passes
@@ -152,27 +187,67 @@ fn moved(kind: ErrorKind) -> bool {
         )
 }
 
-/// What the stream and the talk key send. A moved device is reopened, with a gap where audio is
-/// missing; a stream that goes silent ends listening instead of waiting forever.
-fn follow(
+/// What the stream, the talk key and the mic button send. The device is opened before the input
+/// that needs it is passed on, and closed once neither does. A moved device is reopened, with a gap
+/// where audio is missing; a stream that goes silent ends listening instead of waiting forever.
+fn follow<S>(
     rx: Receiver<Item>,
     patience: Duration,
-    mut reopen: impl FnMut() -> Result<()>,
+    mut open: impl FnMut() -> Result<S>,
+    mut close: impl FnMut(S),
+    mut ready: impl FnMut(),
 ) -> impl Iterator<Item = Result<Input>> {
-    std::iter::from_fn(move || match rx.recv_timeout(patience) {
-        Ok(Err(error)) if moved(error.kind()) => Some(reopen().map(|()| Input::Gap)),
-        Ok(item) => Some(item.map_err(Into::into)),
-        Err(RecvTimeoutError::Timeout) => Some(Err(super::SpeechError::Microphone.into())),
-        Err(RecvTimeoutError::Disconnected) => None,
+    let (mut key, mut mic) = (false, false);
+    let mut stream = None;
+    std::iter::from_fn(move || {
+        let patience = if stream.is_some() {
+            patience
+        } else {
+            Duration::MAX
+        };
+        let item = match rx.recv_timeout(patience) {
+            Ok(Err(error)) if moved(error.kind()) => {
+                if let Some(old) = stream.take() {
+                    close(old);
+                }
+                Ok(Input::Gap)
+            }
+            Ok(item) => item.map_err(Into::into),
+            Err(RecvTimeoutError::Timeout) => Err(super::SpeechError::Microphone.into()),
+            Err(RecvTimeoutError::Disconnected) => return None,
+        };
+        match &item {
+            Ok(Input::Key(down)) => key = *down,
+            Ok(Input::Open(on)) => mic = *on,
+            Ok(Input::Cancel) => key = false,
+            Ok(Input::Frame(_) | Input::Gap) => {}
+            Err(_) => return Some(item),
+        }
+        if !(key || mic) {
+            if let Some(old) = stream.take() {
+                close(old);
+            }
+        } else if stream.is_none() {
+            match open() {
+                Ok(new) => stream = Some(new),
+                Err(error) => return Some(Err(error)),
+            }
+            ready();
+        }
+        Some(item)
     })
 }
 
-fn queue_key(tx: &SyncSender<Item>, lost: &AtomicBool, edge: Option<bool>) -> bool {
-    if edge == Some(false) && lost.swap(false, Ordering::SeqCst) && tx.send(Ok(Input::Gap)).is_err()
-    {
+fn queue_control(tx: &SyncSender<Item>, lost: &AtomicBool, control: Control) -> bool {
+    let (input, ends) = match control {
+        Control::Key(down) => (Input::Key(down), !down),
+        Control::Open(on) => (Input::Open(on), !on),
+        Control::Lost => (Input::Cancel, false),
+    };
+    if ends && lost.swap(false, Ordering::SeqCst) && tx.send(Ok(Input::Gap)).is_err() {
         return false;
     }
-    tx.send(Ok(edge.map_or(Input::Cancel, Input::Key))).is_ok()
+    tx.send(Ok(input)).is_ok()
 }
 
 fn recoverable(kind: ErrorKind) -> bool {
@@ -276,7 +351,7 @@ fn release_reports_overflow_without_another_callback() {
         deliver(&tx, &lost, [0.; FRAME_SIZE]);
     }
     rx.try_iter().for_each(drop);
-    assert!(queue_key(&tx, &lost, Some(false)));
+    assert!(queue_control(&tx, &lost, Control::Key(false)));
     assert!(matches!(rx.recv(), Ok(Ok(Input::Gap))));
     assert!(matches!(rx.recv(), Ok(Ok(Input::Key(false)))));
 }
@@ -327,36 +402,198 @@ fn meter_rejects_bias_and_spikes_then_releases_smoothly() {
 #[test]
 fn a_moved_device_is_reopened_on_windows_and_a_dead_stream_ends_listening() {
     let (tx, rx) = sync_channel(4);
-    let mut reopened = 0;
-    for kind in [ErrorKind::StreamInvalidated, ErrorKind::DeviceNotAvailable] {
-        tx.send(Err(kind.into())).unwrap();
-    }
-    tx.send(Ok(Input::Key(true))).unwrap();
-    let mut inputs = follow(rx, Duration::from_millis(20), || {
-        reopened += 1;
-        if reopened == 2 {
-            return Err(super::SpeechError::NoMicrophone.into());
-        }
-        Ok(())
-    });
-    let first = inputs.next().unwrap();
-    let second = inputs.next().unwrap();
+    tx.send(Ok(Input::Open(true))).unwrap();
+    tx.send(Err(ErrorKind::StreamInvalidated.into())).unwrap();
+    let opened = std::cell::Cell::new(0);
+    let mut inputs = follow(
+        rx,
+        Duration::from_millis(20),
+        || {
+            opened.set(opened.get() + 1);
+            Ok(())
+        },
+        drop,
+        || {},
+    );
+    assert!(matches!(inputs.next(), Some(Ok(Input::Open(true)))));
+    let moved = inputs.next().unwrap();
     if cfg!(windows) {
-        assert!(matches!(first, Ok(Input::Gap)));
-        let error = second.err().unwrap();
-        assert_eq!(
-            error.downcast_ref(),
-            Some(&super::SpeechError::NoMicrophone)
-        );
+        assert!(matches!(moved, Ok(Input::Gap)));
+        assert_eq!(opened.get(), 2);
     } else {
-        // Elsewhere both errors end listening.
-        assert!(first.is_err() && second.is_err());
+        // Elsewhere the error ends listening.
+        assert!(moved.is_err());
     }
-    assert!(matches!(inputs.next(), Some(Ok(Input::Key(true)))));
     let error = inputs.next().unwrap().err().unwrap();
     assert_eq!(error.downcast_ref(), Some(&super::SpeechError::Microphone));
-    drop(inputs);
-    assert_eq!(reopened, if cfg!(windows) { 2 } else { 0 });
+}
+
+#[cfg(test)]
+mod lifecycle {
+    use super::*;
+    use std::{cell::Cell, sync::Mutex};
+
+    /// Runs the controls through `follow` and says after each one whether the device is open.
+    fn device(controls: &[Control]) -> (Vec<bool>, usize) {
+        let (tx, rx) = sync_channel(64);
+        let lost = AtomicBool::new(false);
+        for &control in controls {
+            assert!(queue_control(&tx, &lost, control));
+        }
+        drop(tx);
+        let (open, opened) = (Cell::new(false), Cell::new(0));
+        let inputs = follow(
+            rx,
+            Duration::MAX,
+            || {
+                open.set(true);
+                opened.set(opened.get() + 1);
+                Ok(())
+            },
+            |()| open.set(false),
+            || {},
+        );
+        let seen = inputs.map(|_| open.get()).collect();
+        (seen, opened.get())
+    }
+
+    #[test]
+    fn the_microphone_is_open_only_while_the_key_is_held_or_the_mic_is_on() {
+        use Control::{Key, Lost, Open};
+        assert_eq!(device(&[]), (vec![], 0));
+        assert_eq!(device(&[Key(true), Key(false)]), (vec![true, false], 1));
+        assert_eq!(device(&[Open(true), Open(false)]), (vec![true, false], 1));
+        assert_eq!(device(&[Key(true), Lost]), (vec![true, false], 1));
+        // A hold while the mic is on, and the mic turned off during a hold: one device.
+        assert_eq!(
+            device(&[Open(true), Key(true), Key(false), Open(false)]),
+            (vec![true, true, true, false], 1)
+        );
+        assert_eq!(
+            device(&[Key(true), Open(true), Open(false), Key(false)]),
+            (vec![true, true, true, false], 1)
+        );
+    }
+
+    struct Fake;
+    impl Engine for Fake {
+        fn begin(&mut self) -> Result<Box<dyn Utterance + '_>> {
+            Ok(Box::new(Fake))
+        }
+    }
+    impl Utterance for Fake {
+        fn feed(&mut self, _: &[f32]) -> Result<()> {
+            Ok(())
+        }
+        fn update(&mut self) -> Result<String> {
+            Ok(String::new())
+        }
+        fn finish(self: Box<Self>) -> Result<String> {
+            Ok("scroll down".into())
+        }
+    }
+
+    enum Step {
+        Do(Control),
+        Say,
+    }
+
+    /// Finals from a session on a fake device, which hears nothing while it is closed.
+    fn session(engine: &mut Recognizer, steps: &[Step]) -> usize {
+        let speech: Vec<_> = crate::wav_frames(&include_bytes!("../tests/fixtures/en0.wav")[..])
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        let (tx, rx) = sync_channel(4096);
+        let lost = AtomicBool::new(false);
+        let open = &Mutex::new(false);
+        let mut steps = steps.iter();
+        let mut inputs = follow(
+            rx,
+            Duration::MAX,
+            || {
+                *open.lock().unwrap() = true;
+                Ok(())
+            },
+            |()| *open.lock().unwrap() = false,
+            || {},
+        );
+        let mut queued = 0usize;
+        // One step at a time, so the device's state at each step is the one a user would meet.
+        let paced = std::iter::from_fn(move || {
+            while queued == 0 {
+                let step = steps.next()?;
+                match step {
+                    Step::Do(control) => {
+                        assert!(queue_control(&tx, &lost, *control));
+                        queued = 1;
+                    }
+                    Step::Say => {
+                        assert!(*open.lock().unwrap(), "spoke to a closed microphone");
+                        let silence = (0..crate::PAUSE + 2).map(|_| Input::Frame([0.; FRAME_SIZE]));
+                        for input in speech.iter().cloned().chain(silence) {
+                            tx.send(Ok(input)).unwrap();
+                            queued += 1;
+                        }
+                    }
+                }
+            }
+            queued -= 1;
+            inputs.next()
+        });
+        let mut finals = 0;
+        engine
+            .run(paced, Mode::Microphone(&mut |_| {}), true, |result| {
+                assert!(!result.incomplete);
+                finals += 1;
+                Ok(())
+            })
+            .unwrap();
+        finals
+    }
+
+    use Step::{Do, Say};
+    const MIC_ON: Step = Do(Control::Open(true));
+    const MIC_OFF: Step = Do(Control::Open(false));
+    const PRESS: Step = Do(Control::Key(true));
+    const RELEASE: Step = Do(Control::Key(false));
+
+    fn fake() -> Recognizer {
+        Recognizer::around(Box::new(Fake))
+    }
+
+    #[test]
+    fn the_button_alone_hears_every_request_without_a_key() {
+        assert_eq!(session(&mut fake(), &[MIC_ON, Say, Say, MIC_OFF]), 2);
+    }
+
+    #[test]
+    fn the_key_alone_works_from_idle() {
+        let steps = [PRESS, Say, RELEASE, PRESS, Say, RELEASE];
+        assert_eq!(session(&mut fake(), &steps), 2);
+    }
+
+    #[test]
+    fn the_key_and_the_button_interleave() {
+        let steps = [
+            MIC_ON, Say, PRESS, Say, RELEASE, Say, MIC_OFF, PRESS, Say, RELEASE,
+        ];
+        assert_eq!(session(&mut fake(), &steps), 4);
+    }
+
+    #[test]
+    fn a_model_is_loaded_once_when_first_needed_and_nothing_said_meanwhile_is_lost() {
+        let loads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = loads.clone();
+        let (mut engine, _warm) = Recognizer::deferred(move || {
+            count.fetch_add(1, Ordering::SeqCst);
+            thread::sleep(Duration::from_millis(200));
+            Ok(fake())
+        });
+        assert_eq!(loads.load(Ordering::SeqCst), 0);
+        assert_eq!(session(&mut engine, &[MIC_ON, Say, Say, MIC_OFF]), 2);
+        assert_eq!(loads.load(Ordering::SeqCst), 1);
+    }
 }
 
 /// The error `open` gives here, which CI checks on a runner that has no microphone.
