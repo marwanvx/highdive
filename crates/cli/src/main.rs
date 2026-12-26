@@ -59,6 +59,18 @@ fn recognizer(
             Box::new(|| {}),
         ));
     }
+    if settings.model == "astra" {
+        // No transcript: the daemon sends the recording to the AI model, and refuses one that
+        // cannot hear.
+        if !live {
+            return Err("speaking to the AI model directly only accepts live speech".into());
+        }
+        return Ok((
+            highdive_voice::Recognizer::recording(),
+            settings.talk_hotkey,
+            Box::new(|| {}),
+        ));
+    }
     let (model, whisper) = (settings.model, settings.whisper_model);
     let load = move || match model.as_str() {
         "whisper" => highdive_voice::Recognizer::whisper(&whisper, &language),
@@ -499,6 +511,8 @@ fn main() -> ExitCode {
                         println!("(time limit reached, release and press again to retry)");
                     } else if r.incomplete {
                         println!("(audio lost, please repeat)");
+                    } else if let Some(recording) = r.recording {
+                        println!("({recording:?})");
                     } else {
                         println!("{}", r.text);
                     }

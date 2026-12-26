@@ -80,6 +80,50 @@ async fn session(transcript: &str) -> (Fake, JoinHandle<()>) {
     (codex, server)
 }
 
+#[tokio::test]
+async fn a_recording_is_the_one_turn_input_beside_the_screen_only_for_a_model_that_hears() {
+    let (codex, server) = session("").await;
+    assert!(!codex.hears());
+    drop(codex);
+    server.await.unwrap();
+
+    let said = crate::recording::Recording::from_pcm(&[7; 160]).unwrap();
+    let hearing = HANDSHAKE.replace(r#"["text","image"]"#, r#"["text","image","audio"]"#);
+    // The server fails on any line not listed, so this is the only request and it runs the tool.
+    let turn = [
+        json!({"in": {"method": "turn/start", "params": {"input": [
+            {"type": "image", "url": "data:image/png;base64,cG5n"},
+            {"type": "text", "text": "listen"},
+            {"type": "audio", "url": said.data_url()},
+        ]}}}),
+        json!({"out": {"id": 5, "result": {"turn": {"id": "t1"}}}}),
+        json!({"out": {"id": "c1", "method": "item/tool/call", "params": {"threadId": "th1",
+            "turnId": "t1", "tool": "scroll", "arguments": {"direction": "down"}}}}),
+        json!({"in": {"id": "c1", "result": {"success": true}}}),
+        json!({"out": {"method": "turn/completed", "params": {"threadId": "th1",
+            "turn": {"id": "t1", "status": "completed"}}}}),
+    ]
+    .map(|step| step.to_string())
+    .join("\n");
+    let (mut codex, server) = fake_server(format!("{hearing}{turn}"));
+    let models = codex.handshake().await.unwrap();
+    codex
+        .open_thread(&models, &tools(), "You operate a computer.", None)
+        .await
+        .unwrap();
+    assert!(codex.hears());
+    codex.hear(vec![said]);
+    let mut host = Host::new();
+    let frame = Image {
+        mime: "image/png",
+        bytes: b"png".to_vec(),
+    };
+    codex.run("listen", Some(&frame), &mut host).await.unwrap();
+    assert_eq!(host.calls, ["scroll"]);
+    drop(codex);
+    server.await.unwrap();
+}
+
 /// Stands in for the registry: the one scroll the task allows passes, anything else is denied.
 struct Host {
     executor: Executor,

@@ -520,7 +520,8 @@ mod lifecycle {
                     }
                     Step::Say => {
                         assert!(*open.lock().unwrap(), "spoke to a closed microphone");
-                        let silence = (0..crate::turn::ENGINE_SILENT).map(|_| Input::Frame([0.; FRAME_SIZE]));
+                        let silence =
+                            (0..crate::turn::ENGINE_SILENT).map(|_| Input::Frame([0.; FRAME_SIZE]));
                         for input in speech.iter().cloned().chain(silence) {
                             tx.send(Ok(input)).unwrap();
                             queued += 1;

@@ -1,6 +1,7 @@
 use crate::router::{Daemon, Routed, Router};
 use highdive_core::{
     Said, VoiceEvent,
+    recording::Recording,
     task::Ended,
     timeline::{RequestTimer, Stage},
 };
@@ -83,14 +84,22 @@ impl Daemon for Socket {
 
     fn say(&self, text: &str, context: highdive_core::InputContext) -> Option<Ended> {
         // Nobody answers a prompt from here: the bar's buttons or the user's voice do, and silence is a no.
-        match highdive_core::say_from(text, context) {
-            Ok(Said::Ended(end)) => Some(end),
-            Ok(Said::Halted(_) | Said::Answered(_)) => None,
-            Err(e) if gone(&e) => None,
-            Err(e) => {
-                highdive_core::note!("could not reach the agent: {e}");
-                None
-            }
+        ended(highdive_core::say_from(text, context))
+    }
+
+    fn record(&self, recording: &Recording, context: highdive_core::InputContext) -> Option<Ended> {
+        ended(highdive_core::say_recording(recording, context))
+    }
+}
+
+fn ended(said: std::io::Result<Said>) -> Option<Ended> {
+    match said {
+        Ok(Said::Ended(end)) => Some(end),
+        Ok(Said::Halted(_) | Said::Answered(_)) => None,
+        Err(e) if gone(&e) => None,
+        Err(e) => {
+            highdive_core::note!("could not reach the agent: {e}");
+            None
         }
     }
 }
@@ -293,12 +302,16 @@ pub fn run(path: Option<&Path>, bar: bool) -> Result<()> {
         } else {
             reply_timer.mark(Stage::RouteDecision);
             let router = router.with_key(voice.keyed.load(Ordering::SeqCst));
-            router.route(&result.text, context, move |end| {
+            let finished = move |end: &Ended| {
                 if !end.text.is_empty() {
                     reply_timer.mark(Stage::FirstReplyText);
                     let _ = highdive_core::publish(reply_timer.finish());
                 }
-            })
+            };
+            match result.recording {
+                Some(recording) => router.record(recording, context, finished),
+                None => router.route(&result.text, context, finished),
+            }
         };
         timer.mark(Stage::RouteDecision);
         let timeline = timer.finish();
@@ -478,6 +491,7 @@ mod tests {
         Final {
             speech_end: Instant::now(),
             text: text.into(),
+            recording: None,
             incomplete,
             talk_timed_out: false,
             error: None,
