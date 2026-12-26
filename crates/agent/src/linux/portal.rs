@@ -1,7 +1,9 @@
 //! The Wayland desktop: PipeWire frames cropped to the focused window, and EIS input. Needs the
 //! one granted portal session; nothing here opens a session of its own.
 use crate::{
-    desktop::{Desktop, FrameTarget, Screens, Shown, View, drawing, focus_id, pixels, uncovered, window},
+    desktop::{
+        Desktop, FrameTarget, Screens, Shown, View, drawing, focus_id, pixels, uncovered, window,
+    },
     image::Image,
     linux::elements::{field_toplevel, focused_elements, operation, set_value, users_toplevel},
 };
