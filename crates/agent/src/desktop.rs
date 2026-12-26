@@ -248,6 +248,14 @@ pub trait Desktop: Send {
     fn clear_frame(&mut self) {}
     /// Don't restore our own UI's last window between a window transition and its first frame.
     fn set_focus_handoff(&mut self, _active: bool) {}
+    /// The control of `window`, the one the picture shows, that has the keyboard: the application's
+    /// role and name for it, never its value. None when it cannot say, and always for our own windows.
+    fn focused_control(
+        &mut self,
+        _window: u64,
+    ) -> impl Future<Output = Option<highdive_core::action::Element>> + Send {
+        async { None }
+    }
     /// A focus read that never tries to restore an older window.
     fn focused_window(&mut self) -> impl Future<Output = Option<u64>> + Send {
         async { self.context(None).await.window.map(|window| window.id) }

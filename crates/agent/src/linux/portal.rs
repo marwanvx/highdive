@@ -3,7 +3,7 @@
 use crate::{
     desktop::{Desktop, FrameTarget, Shown, View, drawing, focus_id, window},
     image::Image,
-    linux::elements::{field_toplevel, focused_elements, operation, set_value},
+    linux::elements::{field_toplevel, focused_elements, operation, set_value, users_toplevel},
 };
 use highdive_core::{
     action::{Authorized, Context, Effect, InputEvent},
@@ -705,6 +705,14 @@ impl<S: SceneSource> Desktop for PortalDesktop<S> {
             extent,
             overlays,
         });
+    }
+
+    async fn focused_control(&mut self, _window: u64) -> Option<highdive_core::action::Element> {
+        let top = users_toplevel(
+            self.scenes.toplevels().await.ok()?,
+            highdive_core::is_client,
+        )?;
+        self.values.focused_control(&top).await
     }
 
     async fn field_text(

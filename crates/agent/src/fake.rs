@@ -87,6 +87,10 @@ pub(crate) struct Shared {
     /// The accessibility text under any point, and the last point asked about.
     pub under: Arc<Mutex<Option<String>>>,
     pub asked: Arc<Mutex<Option<(f64, f64)>>>,
+    /// The control with the keyboard, how long the app takes to say it, and where focus goes meanwhile.
+    pub in_focus: Arc<Mutex<Option<highdive_core::action::Element>>>,
+    pub focus_read_delays: Arc<Mutex<VecDeque<Duration>>>,
+    pub focus_moves_during_read: Arc<Mutex<Option<u64>>>,
     /// The drawing on the overlay now, and its lifetime in seconds.
     pub drawn: Arc<Mutex<Option<Drawing>>>,
     /// The subtitle style kept in place of the user's config.toml, and how many times it was written.
@@ -233,6 +237,14 @@ impl Desktop for Fake {
             })
             .clone();
         Ok(image)
+    }
+
+    async fn focused_control(&mut self, _: u64) -> Option<highdive_core::action::Element> {
+        wait_for_sample(&self.shared.focus_read_delays).await;
+        if let Some(id) = self.shared.focus_moves_during_read.lock().unwrap().take() {
+            *self.shared.context.lock().unwrap() = highdive_core::action::Context::focused(id);
+        }
+        self.shared.in_focus.lock().unwrap().clone()
     }
 
     async fn field_text(&mut self, query: FieldQuery<'_>) -> io::Result<Option<FieldSample>> {

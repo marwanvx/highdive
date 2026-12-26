@@ -3,7 +3,7 @@ use crate::serve::Link;
 use crate::{
     desktop::{Desktop, View, covered, drawing, focus_id},
     image::Image,
-    linux::elements::{field_toplevel, focused_elements, operation, set_value},
+    linux::elements::{field_toplevel, focused_elements, operation, set_value, users_toplevel},
 };
 use highdive_core::{
     action::{Authorized, Context},
@@ -250,6 +250,11 @@ impl Desktop for X11Desktop {
 
     fn show_frame(&mut self, target: Self::FrameTarget) {
         self.shown = Some(target);
+    }
+
+    async fn focused_control(&mut self, _window: u64) -> Option<highdive_core::action::Element> {
+        let top = users_toplevel(self.x11.toplevels().ok()?, highdive_core::is_client)?;
+        self.values.focused_control(&top).await
     }
 
     async fn field_text(

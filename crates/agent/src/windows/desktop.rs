@@ -339,6 +339,18 @@ impl Desktop for WindowsDesktop {
         });
     }
 
+    async fn focused_control(&mut self, window: u64) -> Option<highdive_core::action::Element> {
+        // Never our own text box, nor a window whose process cannot be told.
+        if self
+            .win32
+            .owner(window)
+            .is_none_or(highdive_core::is_client)
+        {
+            return None;
+        }
+        self.values.target(window, None).await
+    }
+
     async fn field_text(&mut self, query: FieldQuery<'_>) -> io::Result<Option<FieldSample>> {
         if matches!(query, FieldQuery::After(None)) {
             return self.values.focused(None, query).await;

@@ -850,11 +850,17 @@ async fn codex_gets_the_control_names_once_with_the_first_picture() {
                 height: 20,
             },
             handle: None,
-        }])
+        }]);
+        *s.in_focus.lock().unwrap() = Some(highdive_core::action::Element {
+            role: "textbox".into(),
+            name: "To".into(),
+            ..Default::default()
+        });
     })
     .await;
     let request = r.seen.turn_input[1]["text"].as_str().unwrap();
     assert!(request.contains(r#"button "Export""#), "{request}");
+    assert!(request.contains(r#"textbox "To"."#), "{request}");
     let after = r.seen.responses[0]["contentItems"][0]["text"]
         .as_str()
         .unwrap();

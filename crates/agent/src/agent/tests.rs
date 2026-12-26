@@ -716,6 +716,11 @@ async fn the_first_request_names_the_controls_in_its_picture() {
             handle: None,
         }]);
         *shared.capture_error.lock().unwrap() = !seeing;
+        *shared.in_focus.lock().unwrap() = Some(highdive_core::action::Element {
+            role: "textbox".into(),
+            name: "To".into(),
+            ..Default::default()
+        });
         let engine = Rounds::new(vec![]);
         let seen = engine.seen.clone();
         Agent::new(Viewing(engine), tools)
@@ -725,6 +730,11 @@ async fn the_first_request_names_the_controls_in_its_picture() {
         let first = seen.lock().unwrap()[0].clone();
         assert_eq!(
             first.contains(r#"Controls (the app's own names): button "Export"."#),
+            seeing,
+            "{first}"
+        );
+        assert_eq!(
+            first.contains("\nFocused (the app's own name): textbox \"To\"."),
             seeing,
             "{first}"
         );

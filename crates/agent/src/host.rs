@@ -352,6 +352,7 @@ where
     let mut request = format!("{request}\n[Desktop capture: {capability}]");
     if view.is_some() {
         host.tools.name_controls(&mut request);
+        host.tools.name_focus(&mut request).await;
     }
     host.tools.phase(highdive_core::task::Phase::Round);
     let reply = codex

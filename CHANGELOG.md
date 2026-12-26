@@ -4,6 +4,8 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 
 ## [Unreleased]
 
+- Highdive is told which field you are in when you ask, so "write it here" needs no hunting.
+
 ## [0.2.2] - 2026-12-26
 
 - On GNOME, an update no longer needs you to log out and in. **This one still does, once**, because the extension from 0.2.1 or older cannot replace itself.

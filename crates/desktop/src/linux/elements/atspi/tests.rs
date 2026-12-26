@@ -453,6 +453,33 @@ async fn the_focused_editable_field_is_read_and_a_password_field_never_is() {
 }
 
 #[tokio::test]
+async fn the_control_with_the_keyboard_is_named_and_a_password_field_gives_nothing() {
+    let named = async |nodes: &[(&'static str, Node)], collection| {
+        let bus = bus(nodes, collection).await;
+        let control = user::control(&bus, APP, "/win").await.unwrap();
+        control.map(|c| format!("{} {}", c.role, c.name))
+    };
+    // A focused panel around the focused field: the innermost control wins.
+    let mut panel = node(39, "Panel", (0, 0, 400, 300));
+    panel.states |= value::FOCUSED;
+    panel.children = &["/to"];
+    let mut to = field("", (0, 0, 50, 20), value::FOCUSED);
+    to.name = "To\n";
+    let nodes = [window(&["/panel"]), ("/panel", panel), ("/to", to)];
+    assert_eq!(named(&nodes, None).await.as_deref(), Some("textbox To"));
+    // Collection answers for a page too big to walk: nothing is walked then.
+    let found = Some(vec![(APP, "/to")]);
+    assert_eq!(named(&nodes, found).await.as_deref(), Some("textbox To"));
+
+    let mut secret = field("hunter2", (0, 30, 50, 20), FOCUSED_EDITABLE);
+    (secret.role, secret.name) = (40, "Vault key");
+    let nodes = [window(&["/pw"]), ("/pw", secret)];
+    assert_eq!(named(&nodes, None).await, None);
+    let nodes = [window(&["/label"]), ("/label", node(29, "x", (0, 0, 9, 9)))];
+    assert_eq!(named(&nodes, None).await, None, "nothing has the keyboard");
+}
+
+#[tokio::test]
 async fn a_control_reports_its_language_and_the_dialog_structure_without_its_label() {
     let mut dialog = node(16, "", (0, 0, 400, 300));
     dialog.children = &["/entry", "/ok"];
