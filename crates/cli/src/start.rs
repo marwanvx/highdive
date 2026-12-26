@@ -11,8 +11,7 @@ fn main() {
         .and_then(|me| windows::start_in_background(&me.with_file_name("highdive.exe")));
     if let Err(error) = started {
         windows::alert(&if error.kind() == std::io::ErrorKind::NotFound {
-            "Highdive's other files are missing. Install it again."
-                .to_owned()
+            "Highdive's other files are missing. Install it again.".to_owned()
         } else {
             format!("Highdive could not start: {error}")
         });
