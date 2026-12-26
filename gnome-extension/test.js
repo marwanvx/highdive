@@ -200,6 +200,7 @@ eq(drewPointer, false, 'no agent cursor shape');
 eq(/<method name="Redraw"\/>/.test(XML), true, 'redraw method');
 eq(/<method name="PointerAt">/.test(XML) && /<method name="PointerRelease"\/>/.test(XML), true, 'pointer use methods');
 eq(/<signal name="PointerTakeover"\/>/.test(XML), true, 'takeover signal');
+eq(/<method name="CommitText">/.test(XML), true, 'text method');
 eq(/inhibit/.test(XML), false, 'nothing hides the native pointer');
 
 // Takeover is physical input only: EIS devices have no device node. Restoring is only for a pointer left where it was put.

@@ -7,6 +7,7 @@
 // hidden or drawn in place of the user's pointer; afterwards it goes back where the user left it.
 // EscapePressed is the one thing seen of the keyboard: a fresh Escape press, observed on the stage
 // without consuming it and sent to that same owner only. No other key is read or reported.
+// CommitText puts the agent's text into the focused text field, as the on-screen keyboard does.
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
@@ -19,6 +20,8 @@ import {bounds, clip, lifetime, paint, parse, place, DRAW_MS, MAX_MS} from './ov
 import {IFACE, PATH, TRUSTED_NAME, XML, atTarget, captured, covered, find, isTrusted, listing, physicalPointer, seat, snapshot} from './windows.js';
 
 const DEBOUNCE_MS = 30;
+// An app reads one committed text at a time: a second one sent too soon replaces the first.
+const COMMIT_MS = 30;
 
 export default class HighdiveWindows extends Extension {
     enable() {
@@ -219,6 +222,19 @@ export default class HighdiveWindows extends Extension {
         });
     }
 
+    // False when no text field that takes text this way has the focus: nothing is typed then.
+    CommitTextAsync([text], invocation) {
+        this._trusted(invocation, () => {
+            const field = !!Main.inputMethod.currentFocus;
+            if (field)
+                Main.inputMethod.commit(text);
+            GLib.timeout_add(GLib.PRIORITY_DEFAULT, field ? COMMIT_MS : 0, () => {
+                invocation.return_value(new GLib.Variant('(b)', [field]));
+                return GLib.SOURCE_REMOVE;
+            });
+        });
+    }
+
     PointerPositionAsync(_params, invocation) {
         this._trusted(invocation, () =>
             invocation.return_value(new GLib.Variant('(ii)', global.get_pointer().slice(0, 2))));
@@ -284,6 +300,6 @@ export default class HighdiveWindows extends Extension {
     }
 
     get Version() {
-        return 8;
+        return 9;
     }
 }

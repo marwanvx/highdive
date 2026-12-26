@@ -1,7 +1,7 @@
 {
   "uuid": "highdive@marwanvx.github.io",
   "name": "Highdive window geometry",
-  "description": "Serves window rectangles, focus and stacking to the Highdive daemon over D-Bus, focuses a window it asks for and draws its annotations above all windows. It also reports Escape presses (double Escape stops a task) and your pointer input while the agent holds the pointer. Only the daemon may call it.",
+  "description": "Serves window rectangles, focus and stacking to the Highdive daemon over D-Bus, focuses a window it asks for, types text your keyboard layout lacks and draws its annotations above all windows. It also reports Escape presses (double Escape stops a task) and your pointer input while the agent holds the pointer. Only the daemon may call it.",
   "shell-version": [
     "45",
     "46",
@@ -10,6 +10,6 @@
     "49",
     "50"
   ],
-  "version": 8,
+  "version": 9,
   "url": "https://github.com/marwanvx/highdive"
 }

@@ -30,6 +30,10 @@ export const XML = `<node><interface name="${IFACE}">
     <arg type="i" direction="out" name="x"/>
     <arg type="i" direction="out" name="y"/>
   </method>
+  <method name="CommitText">
+    <arg type="s" direction="in" name="text"/>
+    <arg type="b" direction="out" name="typed"/>
+  </method>
   <signal name="PointerTakeover"/>
   <method name="Redraw"/>
   <method name="ClearAnnotations"/>

@@ -6,9 +6,12 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 
 - What you say or type while a task runs now joins that task, with Codex too. The end of a sentence after a short pause no longer starts a new request.
 - Highdive takes the likeliest meaning of misheard words, keeps going until the request is done, and answers in a sentence or two.
-- Your personal Codex instructions (`AGENTS.md`) no longer reach Highdive on Linux when Codex keeps its sign-in in a file, and your Codex skills are no longer listed to it. Codex itself is unchanged.
+- Your personal Codex instructions (`AGENTS.md`) no longer reach Highdive on Linux when Codex keeps its sign-in in a file, your Codex skills are no longer listed to it, and your Codex `notify` program no longer runs after its replies. Codex itself is unchanged.
 - Several key presses in a row are faster.
 - On GNOME, a window that is still opening no longer interrupts the task.
+- On GNOME, Highdive types text in any language, whichever keyboard layout is active. Log out and in once after the update.
+- GNOME no longer asks for Highdive's shortcuts at every start: it asks once for each, and Cancel is remembered until you choose another shortcut.
+- The bar folds again when the pointer leaves it.
 
 ## [0.2.0] - 2026-12-26
 

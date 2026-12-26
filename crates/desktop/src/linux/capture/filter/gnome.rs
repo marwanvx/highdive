@@ -137,6 +137,10 @@ fn overlay_error(e: zbus::Error) -> io::Error {
 }
 
 const REDRAW_VERSION: u32 = 8;
+/// The first bridge that types text the keyboard layout lacks.
+const COMMIT_VERSION: u32 = 9;
+/// Wayland's text input takes 4000 bytes at once, and a character has up to 4.
+const COMMIT_CHARS: usize = 1000;
 
 const OVERLAY_VERSION: u32 = 4;
 
@@ -522,6 +526,28 @@ impl Shell {
             .0
             .call_method(Some(SHELL), PATH, Some(IFACE), "PointerRelease", &());
         sent.await.map(drop).map_err(overlay_error)
+    }
+
+    /// A handle for `commit_text`; none with an older bridge.
+    pub fn text_input(&self) -> Option<Self> {
+        (self.2 >= COMMIT_VERSION).then(|| Self(self.0.clone(), None, self.2))
+    }
+
+    /// Put text into the focused field without keys, in any language. False when nothing with the
+    /// focus takes text this way.
+    pub async fn commit_text(&self, text: &str) -> io::Result<bool> {
+        let chars: Vec<char> = text.chars().collect();
+        for part in chars.chunks(COMMIT_CHARS) {
+            let part: String = part.iter().collect();
+            let sent = self
+                .0
+                .call_method(Some(SHELL), PATH, Some(IFACE), "CommitText", &part);
+            let reply = sent.await.map_err(overlay_error)?;
+            if !reply.body().deserialize().map_err(io::Error::other)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     pub async fn pointer_position(&self) -> io::Result<(f64, f64)> {
@@ -1138,6 +1164,11 @@ mod tests {
             self.0.lock().unwrap().push("release".into());
         }
 
+        fn commit_text(&self, text: String) -> bool {
+            self.0.lock().unwrap().push(format!("text {}", text.len()));
+            text != "no field"
+        }
+
         fn overlays(&self) -> Vec<Box4> {
             vec![(5, 6, 7, 8)]
         }
@@ -1164,13 +1195,18 @@ mod tests {
         shell.clear_annotations().await.unwrap();
         shell.pointer_at(30, 40).await.unwrap();
         shell.release_pointer().await.unwrap();
+        assert!(shell.commit_text(&"😀".repeat(1001)).await.unwrap());
+        assert!(!shell.commit_text("no field").await.unwrap());
         assert_eq!(
             *calls.lock().unwrap(),
             [
                 r#"8000 [{"kind":"text","x":1,"y":2,"text":"Click here"}]"#,
                 "clear",
                 "at 30 40",
-                "release"
+                "release",
+                "text 4000",
+                "text 4",
+                "text 8"
             ]
         );
         assert_eq!(shell.overlays().await.unwrap(), [rect((5, 6, 7, 8))]);
@@ -1244,6 +1280,65 @@ mod tests {
         shell.annotate(&marker(100), 1).await.unwrap();
         tokio::time::sleep(std::time::Duration::from_millis(1300)).await;
         assert!(shell.overlays().await.unwrap().is_empty(), "it expires");
+    }
+
+    /// The window writes its text to HIGHDIVE_TYPED. The layout is a US one.
+    #[tokio::test]
+    #[ignore = "requires a nested GNOME Shell with the extension"]
+    async fn nested_shell_types_any_language() {
+        use crate::adapters::{Input, InputEvent};
+        use highdive_core::action::{Action, Context, Effect, Executor, Target, Text};
+        let typed = std::env::var("HIGHDIVE_TYPED").unwrap();
+        let shell = Shell::connect_ready().await.unwrap();
+        let bus = Connection::session().await.unwrap();
+        let mutter = "org.gnome.Mutter.RemoteDesktop";
+        let created = bus
+            .call_method(
+                Some(mutter),
+                "/org/gnome/Mutter/RemoteDesktop",
+                Some(mutter),
+                "CreateSession",
+                &(),
+            )
+            .await
+            .unwrap();
+        let session: zbus::OwnedObjectPath = created.body().deserialize().unwrap();
+        let interface = Some("org.gnome.Mutter.RemoteDesktop.Session");
+        bus.call_method(Some(mutter), &session, interface, "Start", &())
+            .await
+            .unwrap();
+        let options = std::collections::HashMap::<&str, zbus::Variant<'_>>::new();
+        let reply = bus
+            .call_method(Some(mutter), &session, interface, "ConnectToEIS", &options)
+            .await
+            .unwrap();
+        let fd: zbus::OwnedFd = reply.body().deserialize().unwrap();
+        let mut input = crate::eis::EisInput::connect(fd.into()).await.unwrap();
+        input.type_any_text_with(&shell);
+        // This session had no keyboard before: the window needs a moment to use the new one.
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let mut expected = String::new();
+        for text in ["Hello ", "مرحبا بك\n", "ok ثم done ", "你好 😀 é "].repeat(10) {
+            let event = InputEvent::Text(Text {
+                text: text.into(),
+                sensitive: false,
+            });
+            let action = Action {
+                target: Target::Focused,
+                effect: Effect::Input(event),
+            };
+            let mut executor = Executor::new(action.target.clone(), action.effect.clone());
+            let authorized = executor
+                .execute_in(action, Context::focused(1), |a| a)
+                .unwrap_or_else(|_| panic!("blocked test input"));
+            let start = std::time::Instant::now();
+            input.dispatch(authorized).await.unwrap();
+            println!("{:>6.1} ms {text}", start.elapsed().as_secs_f64() * 1000.);
+            expected.push_str(text);
+            // The agent's steps are at least this far apart.
+            tokio::time::sleep(Duration::from_millis(150)).await;
+        }
+        assert_eq!(std::fs::read_to_string(typed).unwrap(), expected);
     }
 
     /// Needs the nested Shell with the extension; see docs/DEVELOPMENT.md. Never run in the live session.

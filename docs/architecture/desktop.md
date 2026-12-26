@@ -118,6 +118,6 @@ On GNOME Wayland there is one pointer, so you see Highdive move it. With extensi
 
 Every step of an animated move passes the executor, and a drag takes at least 200 ms because applications need intermediate motion to see it.
 
-On Linux, text is typed as key events resolved against the active keyboard layout. A character the layout cannot produce is an error: nothing is approximated or pasted. Live input-method composition is not detected. A successful send only means the events were delivered to the desktop; the next frame shows the effect.
+On Linux, text is typed as key events resolved against the active keyboard layout. For text with a character the layout lacks, GNOME puts the whole text into the focused field through the extension, as its on-screen keyboard does. It does not switch the layout: the Shell delivers keys late, so an app would read some of them in the wrong one. Sensitive text, an app that takes no text this way and X11 text outside every layout end in an error: nothing is approximated or pasted. Live input-method composition is not detected. A successful send only means the events were delivered to the desktop; the next frame shows the effect.
 
 **Double Escape** is watched without grabbing the key, so the application still gets both presses. X11 reads XInput2 raw events and ignores XTEST ones. GNOME reports fresh physical presses through the extension. Because Escape sent by the agent may not be marked as synthetic there, each one excuses one report within 300 ms; your own press in that window is mistaken for the agent's.
