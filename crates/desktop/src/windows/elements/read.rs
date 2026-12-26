@@ -367,7 +367,7 @@ fn selection_of(
             }
             texts.push(text);
         }
-        Ok((!texts.is_empty()).then(|| (texts, count > RANGES)))
+        Ok((!texts.is_empty()).then_some((texts, count > RANGES)))
     }
 }
 

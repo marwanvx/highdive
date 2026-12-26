@@ -204,10 +204,6 @@ impl<D: Desktop> Tools<D> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
-
-    /// 2026-12-26 15:00:00 UTC.
-    const AT: u64 = 1_798_297_200;
 
     #[test]
     fn the_date_line_names_the_weekday_and_the_offset() {
@@ -311,9 +307,11 @@ mod tests {
     fn the_clock_is_read_in_the_users_time_zone() {
         const TEST: &str = "run::facts::tests::the_clock_is_read_in_the_users_time_zone";
         const WANT: &str = "HIGHDIVE_TEST_CLOCK";
+        /// 2026-12-26 15:00:00 UTC.
+        const AT: std::time::Duration = std::time::Duration::from_secs(1_798_297_200);
         // The zone belongs to the process, so each one gets a process of its own.
         if let Ok(want) = std::env::var(WANT) {
-            let now = local(SystemTime::UNIX_EPOCH + Duration::from_secs(AT)).unwrap();
+            let now = local(SystemTime::UNIX_EPOCH + AT).unwrap();
             assert_eq!(date_line(&now), want);
             return;
         }
