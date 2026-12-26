@@ -281,30 +281,6 @@ fn read_text_returns_the_value_under_the_region_centre_and_says_when_there_is_no
 }
 
 #[test]
-fn read_text_without_a_place_gives_the_whole_window_and_says_when_it_was_cut() {
-    let (mut t, s) = tools(true);
-    run(&mut t, "screenshot", "{}");
-    let r = run(&mut t, "read_text", "{}");
-    assert!(
-        !r.ok && r.text.contains("does not share its text"),
-        "{}",
-        r.text
-    );
-    *s.page.lock().unwrap() = Some(("Dune | 9.99\nEmma | 5.99".into(), true));
-    let r = run(&mut t, "read_text", "{}");
-    assert!(
-        r.ok && r.text.ends_with("Dune | 9.99\nEmma | 5.99"),
-        "{}",
-        r.text
-    );
-    assert!(!r.text.contains("cut off"));
-    *s.page.lock().unwrap() = Some(("ب".repeat(MAX_PAGE + 1), true));
-    let r = run(&mut t, "read_text", "{}");
-    assert!(r.text.contains("cut off") && r.text.matches('ب').count() == MAX_PAGE);
-    assert!(events(&s).is_empty(), "reading sends no input");
-}
-
-#[test]
 fn reading_the_clipboard_asks_writing_ordinary_text_does_not_and_secrets_never_reach_it() {
     let (mut t, s) = tools(false);
     assert!(run(&mut t, "clipboard_write", r#"{"text":"hello"}"#).ok);

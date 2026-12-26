@@ -119,7 +119,7 @@ fn malformed_arguments_are_rejected() {
         ("volume", r#"{"action":"set","level":101}"#),
         ("focus_window", r#"{"handle":"not-a-window-handle"}"#),
         ("zoom", r#"{"region":{"x":0,"y":0,"w":0,"h":10}}"#),
-        ("read_text", r#"{"ocr":true}"#),
+        ("read_text", "{}"),
         (
             "read_text",
             r#"{"element":"e1","region":{"x":0,"y":0,"w":1,"h":1}}"#,

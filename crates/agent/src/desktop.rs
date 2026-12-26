@@ -284,11 +284,6 @@ pub trait Desktop: Send {
     ) -> impl Future<Output = io::Result<Option<String>>> + Send {
         async { Ok(None) }
     }
-    /// The whole text of the focused window or its document, also what is scrolled out of view, and
-    /// whether all of it was read. None when the window shares none. Never a password field.
-    fn window_text(&mut self) -> impl Future<Output = io::Result<Option<(String, bool)>>> + Send {
-        async { Ok(None) }
-    }
     /// Global logical position of a point of the last frame. Fails when the layout, focus or
     /// window moved since that frame, or when the point is outside it.
     fn locate(&mut self, x: f64, y: f64) -> impl Future<Output = io::Result<(f64, f64)>> + Send;

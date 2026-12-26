@@ -168,7 +168,7 @@ Column {
         SwitchRow {
             title: qsTr("See buttons and text in apps")
             hint: root.controlsProblem !== "" ? root.controlsProblem
-                : qsTr("Faster and more exact than working from pictures, above all in browsers. Turns on your desktop's accessibility support. Restart open apps after it.")
+                : qsTr("Apps such as Firefox then tell Highdive what their buttons and links are called. Turns on your desktop's accessibility support. Restart open apps after it.")
             hintColor: root.controlsProblem !== "" ? "#ff8f8a" : "#8f96a4"
             checked: root.controlsListed === "on"
             onToggled: desktopCheck.download("controls", JSON.stringify(["controls", checked ? "off" : "on"]))

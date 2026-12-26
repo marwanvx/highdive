@@ -9,9 +9,8 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 - On GNOME, an update no longer needs you to log out and in. **This one still does, once**, because the extension from 0.2.1 or older cannot replace itself.
 - Drag the bar anywhere on the screen. It stays there after a restart, and near the bottom its text box, replies and questions open upward.
 - **Check** under Settings → Pointer and shortcuts says when GNOME still runs an older extension and a log out is needed. Before, it said all was well.
-- Longer tasks give up less easily: waiting for something slow no longer counts as being stuck, and errors tell the model what went wrong and what to try. Its instructions now put a correct, checked result before a fast one.
+- Waiting for something slow, such as a long installation, no longer counts as being stuck.
 - **See buttons and text in apps**, a new switch in the setup guide on GNOME and in Settings → Pointer and shortcuts on Linux: Firefox and other apps then tell Highdive their buttons, links and text. It is off until you turn it on.
-- Highdive can read all the text of a page or document at once, without scrolling through it, in apps that share it (Linux).
 - Reading a long page or list no longer jumps over parts of it, and a scroll that moves nothing says so instead of looking like a frozen page.
 
 ## [0.2.1] - 2026-12-26

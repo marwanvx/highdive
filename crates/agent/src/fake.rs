@@ -86,7 +86,6 @@ pub(crate) struct Shared {
     pub lose_text_ack: Arc<Mutex<bool>>,
     /// The accessibility text under any point, and the last point asked about.
     pub under: Arc<Mutex<Option<String>>>,
-    pub page: Arc<Mutex<Option<(String, bool)>>>,
     pub asked: Arc<Mutex<Option<(f64, f64)>>>,
     /// The drawing on the overlay now, and its lifetime in seconds.
     pub drawn: Arc<Mutex<Option<Drawing>>>,
@@ -253,10 +252,6 @@ impl Desktop for Fake {
                     .unwrap_or(text.len()..text.len())
             }),
         }))
-    }
-
-    async fn window_text(&mut self) -> io::Result<Option<(String, bool)>> {
-        Ok(self.shared.page.lock().unwrap().clone())
     }
 
     async fn text_at(&mut self, at: (f64, f64)) -> io::Result<Option<String>> {

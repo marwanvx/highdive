@@ -82,10 +82,7 @@ impl Accessible {
     }
 }
 
-/// Answers empty the first time when its text starts with this, as Firefox does.
-const LATE: char = '\u{1}';
-
-struct Text(&'static str, Option<(i32, i32)>, bool);
+struct Text(&'static str, Option<(i32, i32)>);
 #[interface(name = "org.a11y.atspi.Text")]
 impl Text {
     #[zbus(property)]
@@ -103,14 +100,11 @@ impl Text {
     fn get_selection(&self, _selection_num: i32) -> (i32, i32) {
         self.1.unwrap_or((-1, -1))
     }
-    fn get_text(&mut self, start: i32, end: i32) -> String {
-        let late = self.0.starts_with(LATE) && !std::mem::replace(&mut self.2, true);
-        let end = if end < 0 { i32::MAX } else { end };
+    fn get_text(&self, start: i32, end: i32) -> String {
         self.0
             .chars()
             .skip(start as usize)
             .take((end - start) as usize)
-            .filter(|_| !late)
             .collect()
     }
 }
@@ -178,7 +172,7 @@ async fn bus_with_bounds_delay(
             .serve_at(*path, Accessible(n.clone()))
             .serve_at(*path, Component(n.extents, bounds_delay));
         if let Some(text) = n.text {
-            server = server.serve_at(*path, Text(text, n.selection, false));
+            server = server.serve_at(*path, Text(text, n.selection));
         }
     }
     if let Some(found) = collection {
@@ -525,82 +519,6 @@ async fn text_at_a_point_is_the_smallest_text_element_there_and_nothing_outside(
     .await;
     let read = value::text_in(&bus, APP, "/win", value::Coords::Window, (20, 15)).await;
     assert_eq!(read.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
-}
-
-#[tokio::test]
-async fn a_page_is_read_whole_in_order_without_passwords_or_what_is_hidden() {
-    const OUT_OF_VIEW: u32 = 1 << 30;
-    let text = |role, text, children| Node {
-        role,
-        text: Some(text),
-        children,
-        ..node(role, "", (0, 0, 9, 9))
-    };
-    let mut page = text(
-        95,
-        "\u{fffc}\u{fffc}\u{fffc}\u{fffc}",
-        &["/intro", "/row", "/pw", "/gone"],
-    );
-    page.name = "Shop";
-    let mut far = text(90, "\u{fffc}\u{fffc}", &["/book", "/price"]);
-    far.states = OUT_OF_VIEW;
-    let mut gone = text(73, "hidden words", &[]);
-    gone.states = 0;
-    let cell = |t| Node {
-        states: OUT_OF_VIEW,
-        ..text(56, t, &[])
-    };
-    let nodes = [
-        window(&["/tab", "/page"]),
-        ("/tab", node(37, "Another tab", (0, 0, 9, 9))),
-        ("/page", page),
-        ("/intro", text(73, "See \u{fffc} now", &["/link"])),
-        ("/link", text(88, "all books", &[])),
-        ("/row", far),
-        ("/book", cell("\u{1}Dune")),
-        ("/price", cell("9.99")),
-        ("/pw", text(40, "hunter2", &[])),
-        ("/gone", gone),
-    ];
-    let peer = bus(&nodes, None).await;
-    let (read, complete) = page::text(&peer, APP, "/win").await;
-    assert_eq!(read, "See all books now\nDune | 9.99");
-    assert!(complete);
-    // Without a document: what the window shows, by name where there is no text.
-    let nodes = [
-        window(&["/save", "/note"]),
-        ("/save", node(43, "Save", (0, 0, 9, 9))),
-        ("/note", field("two\nlines", (0, 0, 9, 9), 0)),
-    ];
-    let peer = bus(&nodes, None).await;
-    assert_eq!(page::text(&peer, APP, "/win").await.0, "Save\ntwo\nlines");
-}
-
-#[tokio::test]
-#[ignore = "prints the text of every open window, run only inside a private session"]
-async fn live_windows_are_read() {
-    let bus = connect().await.unwrap();
-    for win in windows(&bus, None).await.unwrap() {
-        for look in ["first", "second"] {
-            let start = Instant::now();
-            let (all, complete) = walk(&bus, &win.app, &win.path, start + BUDGET)
-                .await
-                .unwrap();
-            let unnamed = all.iter().filter(|e| e.name.is_empty()).count();
-            println!(
-                "CONTROLS {look}: {}, {unnamed} unnamed, {complete}, {:?}",
-                all.len(),
-                start.elapsed()
-            );
-        }
-        let start = Instant::now();
-        let (text, complete) = page::text(&bus, &win.app, &win.path).await;
-        println!(
-            "WINDOW {} chars, {complete}, {:?}\n{text}\nEND",
-            text.len(),
-            start.elapsed()
-        );
-    }
 }
 
 #[tokio::test]

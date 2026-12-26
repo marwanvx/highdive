@@ -398,8 +398,6 @@ const STEP_ONLY: [&str; 20] = [
 pub const MAX_TEXT: usize = 4096;
 pub const MAX_SCROLL: f64 = 10.;
 pub const MAX_KEYS: usize = 8;
-/// Characters of a whole window's text: a few thousand tokens.
-pub const MAX_PAGE: usize = 16_000;
 const MAX_PATH: usize = 100;
 pub use highdive_core::overlay::{MAX_LABEL, MAX_SECONDS};
 use highdive_core::subtitle::{MAX_SIZE, MIN_SIZE, PALETTE, palette};
@@ -472,11 +470,11 @@ static CATALOGUE: LazyLock<Vec<ToolSpec>> = LazyLock::new(|| {
     });
     let group = spec(
         GROUP,
-        "Act on the desktop. The steps run in order and one new view comes back after the last. A failed step ends the call. \
+        "Act on the desktop. The steps run in order and one new view comes back after the last, so put every step you are sure of into one call. A failed step ends the call. \
 Aim with element (a control's name, also one that an earlier step will open) or at (a point). Ops: \
 click (button; keys to hold); type (text; at or element to focus first; replace: true swaps the whole content of that field, or of the focused one; enter: true presses Enter after; sensitive: true for private text); \
 key (keys such as [\"ctrl\",\"l\"]; times; ms to hold); scroll (direction; at or element; pages, 1 unless given: just under one view, so nothing is missed. More than 1 skips what lies between); drag (at, to; path for the points between, which draws any curve in one stroke); hover; set (element, and number or item); \
-open (target: app name, \"browser\", URL, or a path starting with / or ~); focus (an open window: app, title or handle; when none fits it lists them); wait (ms, only for visible loading: open and input already wait for the window to settle); \
+open (target: app name, \"browser\", URL, or a path starting with / or ~); focus (an open window: app, title or handle; when none fits it lists them); wait (ms, only for visible loading); \
 copy (text to the clipboard; never secrets); paste_read (read the clipboard, only at the user's request); media (action); volume (action; level 0-100 for set); \
 show (draw on the screen when the user asks to highlight, circle, box or point out something: shape at an element, a point, or an area from corner at to corner to; or text as a label; seconds. It changes nothing in the app; select text only when asked to select it); note (keep a fact for later: name, value, source).",
         object(
@@ -520,7 +518,7 @@ fn base_catalogue() -> Vec<ToolSpec> {
         ),
         spec(
             "read_text",
-            "Read text. With no arguments: all text of the focused window or page at once, also what is scrolled out of view, the fastest and surest way to find, compare or count. Otherwise at element or at the centre of region. For multiple lines set ocr=true with a region (local OCR in the voice language and English, up to 4096 by 256 pixels).",
+            "Read text at element or at the centre of region, not both. For multiple lines set ocr=true with a region (local OCR in the voice language and English, up to 4096 by 256 pixels).",
             object(
                 json!({"element": element(), "region": region(), "ocr":{"type":"boolean"}}),
                 &[],
@@ -553,7 +551,7 @@ fn base_catalogue() -> Vec<ToolSpec> {
         ),
         spec(
             "done",
-            "Finish with a concise summary. It may follow do in the same reply, and then counts only if every step succeeded. Set success=true only when all requested outcomes are verified, or the steps were themselves the whole request. For partial work set success=false, summarize what was achieved and give remaining work and its blocker in remaining. For failure omit remaining.",
+            "Finish with a concise summary. It may follow do in the same reply, and then counts only if every step succeeded. Set success=true only when all requested outcomes are verified or are the predictable result of those steps. For partial work set success=false, summarize what was achieved and give remaining work and its blocker in remaining. For failure omit remaining.",
             object(
                 json!({"summary": string(), "success": {"type": "boolean"}, "remaining": string()}),
                 &["summary", "success"],
@@ -1052,8 +1050,7 @@ fn check(call: &Call, tool: &str) -> Result<(), Reject> {
             (None, _) if *ocr == Some(true) => Err(bad(tool, "OCR needs a region")),
             (Some(r), None) => check_region(tool, r),
             (None, Some(_)) => Ok(()),
-            (None, None) => Ok(()),
-            _ => Err(bad(tool, "give region or element, not both")),
+            _ => Err(bad(tool, "give either region or element")),
         },
         Call::SetValue { number, item, .. }
             if number.is_some() == item.is_some()
