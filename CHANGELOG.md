@@ -4,11 +4,12 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-26
+
 - Tasks finish sooner: an action and its closing answer now come in one reply of the AI model.
 - On Linux, buttons and fields on a page with many links are found by name.
 - Highdive is told which apps are open, and finds a window by the name people use for its app.
 - The very first start opens with a short logo animation, then the setup guide.
-- Settings no longer asks for a log out when the installed GNOME extension is itself too old for one to help.
 - On Linux, Settings opens in the middle of the screen instead of where the desktop puts it.
 - Highdive checks that a file it saved or an item it added is really there before it says so.
 - When Codex does not answer, Highdive asks again after 30 seconds instead of 90.
@@ -17,9 +18,6 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 - On X11, the picture sent to the AI model is only the window, without the black area around it.
 - Highdive is told which field you are in when you ask, so "write it here" needs no hunting.
 - Highdive is told which text you have selected when you ask, so "translate this" or "shorten this" means the selection.
-
-## [0.2.2] - 2026-12-26
-
 - The AI model is told your computer's date, time and UTC offset with each request, so "today" or "next Friday" mean what you mean.
 - The AI model is told where your Documents and Downloads folders are, also when their names are translated or you moved them. Your account name is not sent.
 - With more than one screen, the AI model is told their sizes and which one the window it sees is on.
