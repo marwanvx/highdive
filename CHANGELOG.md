@@ -13,6 +13,7 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 - On GNOME, a window that is still opening no longer interrupts the task.
 - On GNOME, Highdive types text in any language, whichever keyboard layout is active. Log out and in once after the update.
 - GNOME no longer asks for Highdive's shortcuts at every start: it asks once for each, and Cancel is remembered until you choose another shortcut.
+- Clicking a row of a list or sidebar opens it where a click does, such as a folder in the file manager. Before, it was only marked.
 - The bar folds again when the pointer leaves it.
 - Ask Highdive to highlight or circle something and it draws on the screen, also round a whole paragraph.
 - A locked keyring now asks for its password when you click the microphone or start a task. Before, Highdive kept listening without a word when a key was in a keyring that your login does not open.

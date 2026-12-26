@@ -2428,9 +2428,10 @@ impl<D: Desktop> Tools<D> {
                     }
                     _ => None,
                 };
-                // A list item, tab or tree item with no click action of its own is selected and
-                // read back; one that has an action may do more than select, so it gets that.
+                // A tab with no click action of its own is selected and read back: that opens it. A row
+                // of a list or tree is clicked, as selecting it may not open what a click opens.
                 if let Some(reach) = &reach
+                    && reach.item.role == "tab"
                     && reach.how.select
                     && !reach.how.any()
                     && let Some(done) = self.select(reach).await?

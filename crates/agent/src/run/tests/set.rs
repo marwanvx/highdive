@@ -88,7 +88,7 @@ fn a_result_that_reads_back_differently_is_reported_and_never_tried_again() {
             },
         ),
     ] {
-        let (mut t, s) = offering(false, how, vec![reachable("listitem", "Row", 100)]);
+        let (mut t, s) = offering(false, how, vec![reachable("tab", "General", 100)]);
         answer(&s, Outcome::Unknown(Some("seven".into())));
         let r = run(&mut t, name, args);
         // A text that reads differently is said on an ok result; a wrong selection or number fails.
@@ -268,8 +268,13 @@ fn a_password_field_is_handed_back_before_anything_is_set() {
 }
 
 #[test]
-fn a_list_item_is_selected_unless_it_has_a_click_action_of_its_own() {
-    let row = || vec![reachable("listitem", "Row", 100)];
+fn a_tab_is_selected_unless_it_has_a_click_action_and_a_list_item_is_clicked() {
+    let (mut t, s) = offering(false, selectable(), vec![reachable("listitem", "Row", 100)]);
+    assert!(run(&mut t, "click", r#"{"element":"1"}"#).ok);
+    assert!(sets(&s).is_empty());
+    assert!(sent(&s).contains(&InputEvent::Click(Button::Left)));
+
+    let row = || vec![reachable("tab", "General", 100)];
     let (mut t, s) = offering(false, selectable(), row());
     let r = run(&mut t, "click", r#"{"element":"1"}"#);
     assert!(r.ok && r.text == "selected (confirmed)", "{}", r.text);
