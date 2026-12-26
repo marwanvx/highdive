@@ -18,7 +18,7 @@ The schemas are closed: unknown tools and fields are rejected.
 | `plan` | Show the user a short plan |
 | `ask_user`, `done` | End with a question or an answer |
 
-The `do` steps are `click`, `hover`, `drag`, `type`, `key`, `scroll`, `set`, `open`, `focus`, `wait`, `copy`, `paste_read`, `media`, `volume`, `show` and `note`. All share one flat object, because providers handle unions badly. A call holds up to 20 steps that expand to at most 60 actions (`type` with `at` and `enter` is three). All are validated before any runs.
+The `do` steps are `click`, `hover`, `drag`, `type`, `key`, `scroll`, `set`, `open`, `focus`, `wait`, `check`, `copy`, `paste_read`, `media`, `volume`, `show` and `note`. All share one flat object, because providers handle unions badly. A call holds up to 20 steps that expand to at most 60 actions (`type` with `at` and `enter` is three). All are validated before any runs.
 
 An `open` step that matches no app lists apps that declare the word as a role or file type. A `focus` step that matches no window, or several, lists the open ones with handles. Handles are opaque and last until the next request, window switch or launch. System window ids are not sent to the model.
 
@@ -38,7 +38,7 @@ After a click, a key or typing, the result adds what the application announced o
 
 A failed call, a terminal reply or a window change skips the rest of the reply. The model must see a new window before it sends input there. Two calls may follow a window an earlier `do` changed: another `do` made only of keyboard (no element), `wait` and `note` steps, which holds no position from the old view, and `done`.
 
-A `do` call may carry `done`, the summary that ends the task with no further view or model turn. It is part of the call because Codex allows its newer models only one tool call per reply; a `done` call in the same reply as its steps works the same. Neither counts if a step failed, was refused or skipped, a launch never took focus, or a correction or Stop arrived; the model then gets the results and a view. A failed screenshot is not retried. A Codex thread is not sent a view identical to its last one.
+A `do` call may carry `done`, the summary that ends the task with no further view or model turn. A step succeeds once its input is sent, so a last [`check`](../../crates/agent/src/run/check.rs) step proves the result: a file or folder that exists, or a control that is there, within about two seconds. It shows that the result is there, not that this task made it. A missing one fails the call, and the model gets a view instead of an end. It is part of the call because Codex allows its newer models only one tool call per reply; a `done` call in the same reply as its steps works the same. Neither counts if a step failed, was refused or skipped, a launch never took focus, or a correction or Stop arrived; the model then gets the results and a view. A failed screenshot is not retried. A Codex thread is not sent a view identical to its last one.
 
 ### What success means
 

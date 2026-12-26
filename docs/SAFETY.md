@@ -22,7 +22,7 @@ An approval covers one action on the window and control it was asked about. If e
 
 | Effect | Default | Full access |
 |---|---|---|
-| Look: `screenshot`, `zoom`, `elements`, `read_text`, `wait_for_change` | Run | Run |
+| Look: `screenshot`, `zoom`, `elements`, `read_text`, `wait_for_change`, `check` (a hidden file is asked about, as in a script) | Run | Run |
 | Move, click (also double and right), drag, scroll | Run | Run |
 | Typing and keys in ordinary fields, search and navigation | Run | Run |
 | `open_app`; `open_url` with http, https or mailto; `open_file` on a plain document; `open_folder` | Run | Run |

@@ -139,6 +139,40 @@ async fn positions_are_skipped_once_the_view_changed_and_keys_still_run() {
     );
 }
 
+#[tokio::test(start_paused = true)]
+async fn done_counts_only_when_the_checked_result_is_there() {
+    let dir = tempfile::tempdir().unwrap();
+    let there = dir.path().join("there.txt");
+    std::fs::write(&there, "").unwrap();
+    let file = |path: std::path::PathBuf| serde_json::json!({"op": "check", "target": path});
+    let control = |name: &str| serde_json::json!({"op": "check", "element": name});
+    for (check, ends) in [
+        (file(there), true),
+        (file(dir.path().join("missing.txt")), false),
+        (control("Saved"), true),
+        (control("Sent"), false),
+    ] {
+        let (mut tools, shared) = crate::fake::tools(true);
+        assert!(tools.run("s", parse("screenshot", "{}").unwrap()).await.ok);
+        *shared.elements.lock().unwrap() = Some(vec![highdive_desktop::elements::Element {
+            role: "listitem",
+            name: "Saved".into(),
+            rect: highdive_desktop::capture::filter::Rect {
+                x: 10,
+                y: 10,
+                width: 40,
+                height: 20,
+            },
+            handle: None,
+        }]);
+        let mut batch = crate::stream::Batch::default();
+        let args = serde_json::json!({"steps": [key("down"), check], "done": "Saved."}).to_string();
+        let result = batch.dispatch(&mut tools, "1", "do", &args).await;
+        let text = &result.text;
+        assert_eq!((result.ok, tools.has_ended()), (ends, ends), "{text}");
+    }
+}
+
 #[tokio::test]
 async fn a_refused_part_of_a_step_stops_the_rest_and_reports_what_ran() {
     let steps = serde_json::json!([

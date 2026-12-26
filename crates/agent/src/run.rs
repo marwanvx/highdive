@@ -42,6 +42,7 @@ use std::{
 };
 use tokio::time::{Instant as VerificationTime, sleep_until, timeout_at};
 
+mod check;
 pub(crate) mod facts;
 mod focus;
 mod group;
@@ -2706,6 +2707,7 @@ impl<D: Desktop> Tools<D> {
                     )
                 }
             }
+            Call::Check { path, element } => self.check(path, element).await,
             Call::Elements { query } => {
                 self.observe().await?;
                 self.refresh().await?;

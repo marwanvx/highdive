@@ -1,6 +1,6 @@
 use super::*;
 
-const SAMPLES: [(&str, &str); 30] = [
+const SAMPLES: [(&str, &str); 31] = [
     ("plan", r#"{"steps":["Find","Save"],"current":1}"#),
     ("note", r#"{"name":"price","value":"12","source":"page 1"}"#),
     ("screenshot", "{}"),
@@ -24,6 +24,7 @@ const SAMPLES: [(&str, &str); 30] = [
     ("volume", r#"{"action":"set","level":30}"#),
     ("media", r#"{"action":"play_pause"}"#),
     ("wait_for_change", r#"{"timeout_ms":500}"#),
+    ("check", r#"{"element":"Saved"}"#),
     ("read_text", r#"{"element":"1"}"#),
     (
         "annotate",
@@ -125,6 +126,7 @@ fn malformed_arguments_are_rejected() {
             r#"{"element":"e1","region":{"x":0,"y":0,"w":1,"h":1}}"#,
         ),
         ("wait_for_change", r#"{"timeout_ms":0}"#),
+        ("do", r#"{"steps":[{"op":"check"}]}"#),
         ("set_subtitle_style", "{}"),
         ("set_subtitle_style", r#"{"color":"magenta"}"#),
         ("set_subtitle_style", r##"{"color":"#ffff00"}"##),
@@ -303,6 +305,7 @@ fn catalogue_scheduling_is_explicit() {
                     | "read_text"
                     | "elements"
                     | "wait_for_change"
+                    | "check"
                     | "clipboard_read"
                     | "clipboard_write"
                     | "volume"

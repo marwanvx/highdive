@@ -147,6 +147,10 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 /// A model that sends nothing at all for this long, between tool calls, is not coming back.
 const NO_ANSWER: Duration = Duration::from_secs(90);
 
+/// The first try gets less: over a connection that silently died nothing ever comes, and asking
+/// again takes seconds. As for the other online providers.
+const NO_START: Duration = Duration::from_secs(30);
+
 /// How long a stopped turn gets to acknowledge its interrupt before it is left behind. Whatever
 /// the turn still sends is ignored: it is no longer the current turn.
 const INTERRUPT_WAIT: Duration = Duration::from_millis(100);
@@ -778,6 +782,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Codex<R, W> {
                 reply: Reply::default(),
                 open: false,
             };
+            let patience = crate::budget::scaled(if retried { NO_ANSWER } else { NO_START });
             loop {
                 // Queued messages may predate the flush. Only mark a fresh read.
                 let msg = match self.queue.pop_front() {
@@ -796,13 +801,12 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Codex<R, W> {
                             return Ok(String::new());
                         }
                         // Every message restarts the wait; a running tool is not waited on here.
-                        () = tokio::time::sleep(crate::budget::scaled(NO_ANSWER)) => {
+                        () = tokio::time::sleep(patience) => {
                             let _ = timeout(INTERRUPT_WAIT, self.cancel(&turn)).await;
                             if retried {
-                                return Err(EngineError::Failed(format!(
-                                    "the model did not answer for {} seconds, twice. Try again.",
-                                    crate::budget::scaled(NO_ANSWER).as_secs()
-                                )));
+                                return Err(EngineError::Failed(
+                                    "the model did not answer, twice. Try again.".into(),
+                                ));
                             }
                             retried = true;
                             // The thread keeps what ran, so it must not be asked to start over.

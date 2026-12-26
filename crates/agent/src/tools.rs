@@ -205,6 +205,11 @@ pub enum Call {
     WaitForChange {
         timeout_ms: Option<u32>,
     },
+    /// Whether a file exists or a control is there, so that a result is seen and not assumed.
+    Check {
+        path: Option<String>,
+        element: Option<String>,
+    },
     ReadText {
         ocr: Option<bool>,
         element: Option<String>,
@@ -281,6 +286,7 @@ impl Call {
             ClipboardRead {}
             | WaitForChange { .. }
             | Elements { .. }
+            | Check { .. }
             | ReadText { .. }
             // It changes nothing on the desktop, and is asked about on its own.
             | Memory { .. }
@@ -355,7 +361,7 @@ const MAX_ACTIONS: usize = 60;
 pub const MAX_NOTES: usize = 50;
 pub const MAX_SCRIPT: usize = 16_384;
 /// What a step may be. Looking, planning and ending take their own call.
-pub(crate) const OPS: [&str; 16] = [
+pub(crate) const OPS: [&str; 17] = [
     "click",
     "hover",
     "drag",
@@ -366,6 +372,7 @@ pub(crate) const OPS: [&str; 16] = [
     "open",
     "focus",
     "wait",
+    "check",
     "copy",
     "paste_read",
     "media",
@@ -374,7 +381,7 @@ pub(crate) const OPS: [&str; 16] = [
     "note",
 ];
 /// Calls a model makes only as steps of `do`.
-const STEP_ONLY: [&str; 20] = [
+const STEP_ONLY: [&str; 21] = [
     "move",
     "click",
     "drag",
@@ -389,6 +396,7 @@ const STEP_ONLY: [&str; 20] = [
     "focus_window",
     "switch_window",
     "wait_for_change",
+    "check",
     "note",
     "clipboard_read",
     "clipboard_write",
@@ -477,7 +485,7 @@ static CATALOGUE: LazyLock<Vec<ToolSpec>> = LazyLock::new(|| {
 Aim with element (a control's name, also one that an earlier step will open) or at (a point). Ops: \
 click (button; keys to hold); type (text; at or element to focus first; replace: true swaps the whole content of that field, or of the focused one; enter: true presses Enter after; sensitive: true for private text); \
 key (keys such as [\"ctrl\",\"l\"]; times; ms to hold); scroll (direction; at or element; pages, 1 unless given: just under one view, so nothing is missed. More than 1 skips what lies between); drag (at, to; path for the points between, which draws any curve in one stroke); hover; set (element, and number or item); \
-open (target: app name, \"browser\", URL, or a path starting with / or ~); focus (an open window: app, title or handle; when none fits it lists them); wait (ms, only for visible loading); \
+open (target: app name, \"browser\", URL, or a path starting with / or ~); focus (an open window: app, title or handle; when none fits it lists them); wait (ms, only for visible loading); check (that the result is there: target, the path of a file or folder, or element); \
 copy (text to the clipboard; never secrets); paste_read (read the clipboard, only at the user's request); media (action); volume (action; level 0-100 for set); \
 show (draw on the screen when the user asks to highlight, circle, box or point out something: shape at an element, a point, or an area from corner at to corner to; or text as a label; seconds. It changes nothing in the app; select text only when asked to select it); note (keep a fact for later: name, value, source).",
         object(
@@ -742,6 +750,10 @@ pub(crate) fn step(
         "wait" => {
             rename(&mut args, "ms", "timeout_ms");
             "wait_for_change"
+        }
+        "check" => {
+            rename(&mut args, "target", "path");
+            "check"
         }
         "copy" => "clipboard_write",
         "paste_read" => "clipboard_read",
@@ -1046,6 +1058,9 @@ fn check(call: &Call, tool: &str) -> Result<(), Reject> {
         Call::WaitForChange {
             timeout_ms: Some(t),
         } if !(1..=30_000).contains(t) => Err(bad(tool, "timeout 1-30000 ms")),
+        Call::Check { path, element } if path.is_some() == element.is_some() => {
+            Err(bad(tool, "give either target or element"))
+        }
         Call::Elements { query: Some(q) } if q.trim().is_empty() || too_long(q) => {
             Err(bad(tool, "give a short search term"))
         }
@@ -1172,7 +1187,7 @@ pub(crate) fn as_step(name: &str, args: &str) -> (String, String) {
         "clipboard_write" => "copy",
         "clipboard_read" => "paste_read",
         "annotate" => "show",
-        "media" | "volume" | "note" => name,
+        "media" | "volume" | "note" | "check" => name,
         _ => return (name.into(), args.into()),
     };
     let mut step: serde_json::Map<String, Value> = serde_json::from_str(args).expect(args);
