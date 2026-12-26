@@ -287,7 +287,10 @@ pub(super) fn private_home(_user: &Path) -> Option<TempDir> {
 }
 
 pub(super) fn app_server_args(mcp_off: &[String]) -> Vec<String> {
-    let mut args = vec!["app-server".to_owned(), "--stdio".into()];
+    // The user's `notify` program would run after every reply, with the conversation as its argument.
+    let mut args = ["app-server", "--stdio", "-c", "notify=[]"]
+        .map(String::from)
+        .to_vec();
     for feature in DISABLED_FEATURES {
         args.extend(["--disable".into(), (*feature).into()]);
     }
@@ -427,7 +430,7 @@ mod tests {
             ]
         );
         let args = app_server_args(&mcp_off_args(listing).unwrap());
-        assert_eq!(&args[..2], ["app-server", "--stdio"]);
+        assert_eq!(&args[..4], ["app-server", "--stdio", "-c", "notify=[]"]);
         for feature in ["shell_tool", "view_image", "plugins", "apps"] {
             assert!(
                 args.windows(2).any(|w| w == ["--disable", feature]),
