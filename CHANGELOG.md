@@ -4,6 +4,11 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 
 ## [Unreleased]
 
+- The microphone button works on its own: click to talk, click again to stop. The talk key works beside it, always.
+- Speech is no longer cut off at a short pause or after 20 seconds. Highdive waits longer when a sentence sounds unfinished.
+- The bar has an **X** that closes Highdive, words on every button when you rest on it, and an icon in the system tray with a menu.
+- Closing Highdive stops a running task.
+- Windows: screen recordings and shared screens show the bar.
 - Updates: Highdive finds and downloads a new version, and **Install** in Settings installs it and starts Highdive again.
 - One `.deb` per processor type, for Ubuntu 24.04 and every later version.
 

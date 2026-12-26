@@ -160,6 +160,8 @@ impl Ui {
             .env_remove("WAYLAND_DISPLAY")
             // The page talks to the keyring on the session bus: never to the user's.
             .env_remove("DBUS_SESSION_BUS_ADDRESS")
+            // Last, so the tray test can hand the bar the private session bus.
+            .envs(env.iter().copied())
             .spawn()
             .unwrap();
         let (mut stream, _) = accept(&daemon, &mut child);
@@ -793,9 +795,31 @@ const UP: u32 = 0xff52;
 const RIGHT: u32 = 0xff53;
 const F9: u32 = 0xffc6;
 
-/// The bar's tools, by how far their middle is from the window's right edge.
-const MIC: i16 = 108;
-const SETTINGS: i16 = 40;
+/// The bar's tools, by how far their middle is from the window's right edge. Close is always last.
+const MIC: i16 = 142;
+const SETTINGS: i16 = 74;
+const CLOSE: i16 = 40;
+/// How much room the drop with Stop takes beside the body while something runs.
+const DROP: i16 = 57;
+
+/// Onto the body of a busy bar, which grows for its buttons.
+fn enter(c: &RustConnection, root: Window, bar: Window) {
+    let g = geometry(c, bar);
+    c.xtest_fake_input(MOTION_NOTIFY_EVENT, 0, 0, root, g.0 + 70, g.1 + 32, 0)
+        .unwrap();
+    c.flush().unwrap();
+    pause(900);
+}
+
+/// Rest the pointer on a button long enough for its hint.
+fn hover_tool(c: &RustConnection, root: Window, bar: Window, from_right: i16) {
+    let g = geometry(c, bar);
+    let at = (g.0 + g.2 as i16 - from_right, g.1 + 32);
+    c.xtest_fake_input(MOTION_NOTIFY_EVENT, 0, 0, root, at.0, at.1, 0)
+        .unwrap();
+    c.flush().unwrap();
+    pause(900);
+}
 
 /// The tools show when the pointer comes near, and the bar grows for them: then click one.
 fn click_tool(c: &RustConnection, root: Window, bar: Window, from_right: i16) {
@@ -826,8 +850,9 @@ fn clicking_the_gear_reopens_settings_without_losing_the_bar() {
     let (idle, placed) = (geometry(&c, bar), whole(&c, bar));
     for _ in 0..3 {
         click_tool(&c, root, bar, SETTINGS);
-        // It grew for its buttons, and the window did not move: a moved window shows its old picture for a frame.
-        assert!(geometry(&c, bar).2 > idle.2 + 60);
+        // At rest the buttons are already there, and the window did not move: a moved window shows its old picture
+        // for a frame.
+        assert_eq!(geometry(&c, bar).2, idle.2);
         assert_eq!(whole(&c, bar), placed);
         let page = until("gear opens settings", || {
             window(&c, root, "Highdive settings")
@@ -854,7 +879,8 @@ fn a_right_click_on_the_bar_offers_settings_and_quit() {
     let bar = until("the bar", || window(&c, root, "Highdive"));
     pause(500);
     let idle = geometry(&c, bar);
-    let middle = idle.0 + idle.2 as i16 / 2;
+    // On the words: the buttons would answer the pointer with their hints.
+    let middle = idle.0 + 84;
     let right_click = || {
         press(&c, root, middle, idle.1 + 32, 3);
         pause(900);
@@ -878,6 +904,42 @@ fn a_right_click_on_the_bar_offers_settings_and_quit() {
     // With Settings open, which refuses to close while Highdive runs.
     right_click();
     click(&c, root, middle, idle.1 + 6 + 52 + 42 + 19);
+    let left = until("Highdive to quit", || ui.child.try_wait().unwrap());
+    assert!(left.success());
+}
+
+/// What the bar asks the daemon as it ends.
+fn asked_to_stop(ui: &mut Ui) {
+    let (mut stream, _) = accept(&ui.daemon, &mut ui.child);
+    let mut line = String::new();
+    BufReader::new(stream.try_clone().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    assert_eq!(line.trim(), r#"{"command":"stop"}"#);
+    stream.write_all(b"{\"status\":\"stopping\"}\n").unwrap();
+}
+
+#[test]
+#[ignore = "opens windows, run only inside a dedicated xvfb-run"]
+fn the_close_button_stops_a_running_task_and_quits() {
+    let mut ui = Ui::start("");
+    let (c, root, _, _) = connect();
+    ui.send(&VoiceEvent::Status {
+        state: "working".into(),
+        text: "click {}".into(),
+    });
+    let bar = until("the bar", || window(&c, root, "Highdive"));
+    until("Stop at the right", || stop_shown(&c, bar).then_some(()));
+    // While it runs the buttons wait for the pointer; the drop with Stop is outside the body.
+    let g = geometry(&c, bar);
+    let (x, y) = (g.0 + g.2 as i16 / 2, g.1 + 32);
+    c.xtest_fake_input(MOTION_NOTIFY_EVENT, 0, 0, root, x, y, 0)
+        .unwrap();
+    c.flush().unwrap();
+    pause(900);
+    let g = geometry(&c, bar);
+    click(&c, root, g.0 + g.2 as i16 - CLOSE - DROP, g.1 + 32);
+    asked_to_stop(&mut ui);
     let left = until("Highdive to quit", || ui.child.try_wait().unwrap());
     assert!(left.success());
 }
@@ -1191,10 +1253,10 @@ fn the_bar_follows_voice_agent_and_reply_state_by_state() {
     let (c, root, _, _) = connect();
     ui.send(&VoiceEvent::Listening);
     let bar = until("idle bar", || window(&c, root, "Highdive"));
-    // Idle is one small body (52 high, with room for its light), below the panel and centred on the work area.
+    // Idle is one small body with its buttons (52 high, with room for its light), below the panel and centred.
     pause(700);
     let g = geometry(&c, bar);
-    assert!(g.2 < 200 && g.3 == 76, "idle bar {g:?}");
+    assert!(g.2 < 360 && g.3 == 76, "idle bar {g:?}");
     assert!(
         g.1 >= PANEL as i16 + 8,
         "the bar sits below the panel, not on it: y = {}",
@@ -1464,6 +1526,12 @@ fn every_state_of_the_bar_is_drawn_below_the_panel() {
         };
         pause(700);
         shot("01-idle");
+        hover_tool(&c, root, bar, CLOSE);
+        shot("01-idle-hint");
+        c.xtest_fake_input(MOTION_NOTIFY_EVENT, 0, 0, root, 5, 500, 0)
+            .unwrap();
+        c.flush().unwrap();
+        pause(700);
 
         ui.send(&VoiceEvent::Push { down: true });
         for level in [
@@ -1479,6 +1547,13 @@ fn every_state_of_the_bar_is_drawn_below_the_panel() {
         });
         pause(700);
         shot("03-listening-caption");
+        enter(&c, root, bar);
+        hover_tool(&c, root, bar, CLOSE + DROP);
+        shot("03-listening-hover");
+        c.xtest_fake_input(MOTION_NOTIFY_EVENT, 0, 0, root, 5, 500, 0)
+            .unwrap();
+        c.flush().unwrap();
+        pause(700);
 
         ui.send(&VoiceEvent::Push { down: false });
         ui.send(&VoiceEvent::Heard {
@@ -1516,6 +1591,13 @@ fn every_state_of_the_bar_is_drawn_below_the_panel() {
         });
         pause(900);
         shot("05-acting");
+        enter(&c, root, bar);
+        hover_tool(&c, root, bar, CLOSE + DROP);
+        shot("05-acting-hover");
+        c.xtest_fake_input(MOTION_NOTIFY_EVENT, 0, 0, root, 5, 500, 0)
+            .unwrap();
+        c.flush().unwrap();
+        pause(700);
         say(&mut ui, "checking", "");
         pause(450);
         shot("05-checking");
@@ -1535,6 +1617,13 @@ fn every_state_of_the_bar_is_drawn_below_the_panel() {
         say(&mut ui, "paused", "Paused. Say continue.");
         pause(700);
         shot("07-paused");
+        enter(&c, root, bar);
+        hover_tool(&c, root, bar, CLOSE + DROP);
+        shot("07-paused-hover");
+        c.xtest_fake_input(MOTION_NOTIFY_EVENT, 0, 0, root, 5, 500, 0)
+            .unwrap();
+        c.flush().unwrap();
+        pause(700);
         say(&mut ui, "failed", "Could not find the Save button.");
         pause(700);
         shot("08-error");
@@ -2105,4 +2194,132 @@ fn disconnect_quits_the_ui_even_with_settings_open() {
         ui.child.try_wait().unwrap()
     });
     assert!(status.success());
+}
+
+type Properties = std::collections::HashMap<String, zbus::OwnedVariant>;
+type MenuLayout = (i32, Properties, Vec<zbus::OwnedVariant>);
+
+/// The part of a desktop's tray that items sign up with.
+struct Watcher(std::sync::mpsc::Sender<String>);
+
+#[zbus::interface(name = "org.kde.StatusNotifierWatcher")]
+impl Watcher {
+    fn register_status_notifier_item(
+        &self,
+        service: &str,
+        #[zbus(header)] header: zbus::message::Header<'_>,
+    ) {
+        // Some items name themselves by object path alone.
+        let name = if service.starts_with('/') {
+            header.sender().unwrap().to_string()
+        } else {
+            service.to_owned()
+        };
+        let _ = self.0.send(name);
+    }
+
+    fn register_status_notifier_host(&self, _service: &str) {}
+
+    #[zbus(property)]
+    fn is_status_notifier_host_registered(&self) -> bool {
+        true
+    }
+
+    #[zbus(property)]
+    fn protocol_version(&self) -> i32 {
+        0
+    }
+
+    #[zbus(property)]
+    fn registered_status_notifier_items(&self) -> Vec<String> {
+        Vec::new()
+    }
+}
+
+#[test]
+#[ignore = "opens windows, run only inside a dedicated xvfb-run"]
+fn the_tray_icon_registers_with_its_menu_and_quit_closes_highdive() {
+    let bus = std::env::var("DBUS_SESSION_BUS_ADDRESS").expect("run inside dbus-run-session");
+    let (items, registered) = std::sync::mpsc::channel();
+    let (ready, serving) = std::sync::mpsc::channel();
+    // On its own thread: the bar asks the tray about itself while it starts.
+    std::thread::spawn(move || {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async move {
+                let _tray = zbus::connection::Builder::session()
+                    .name("org.kde.StatusNotifierWatcher")
+                    .serve_at("/StatusNotifierWatcher", Watcher(items))
+                    .build()
+                    .await
+                    .unwrap();
+                ready.send(()).unwrap();
+                std::future::pending::<()>().await;
+            });
+    });
+    serving.recv_timeout(Duration::from_secs(10)).unwrap();
+    let mut ui = Ui::start_with("", &[("DBUS_SESSION_BUS_ADDRESS", &bus)]);
+    let item = registered
+        .recv_timeout(Duration::from_secs(10))
+        .expect("the tray icon registered");
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let quit = runtime.block_on(async {
+        let c = zbus::Connection::session().await.unwrap();
+        let icon = zbus::Proxy::new(
+            &c,
+            item.as_str(),
+            "/StatusNotifierItem",
+            "org.kde.StatusNotifierItem",
+        )
+        .await
+        .unwrap();
+        let pixmaps: Vec<(i32, i32, Vec<u8>)> = icon.get_property("IconPixmap").await.unwrap();
+        let name: String = icon.get_property("IconName").await.unwrap_or_default();
+        assert!(!pixmaps.is_empty() || !name.is_empty(), "no icon");
+        let path: zbus::OwnedObjectPath = icon.get_property("Menu").await.unwrap();
+        let menu = zbus::Proxy::new(&c, item.as_str(), path, "com.canonical.dbusmenu")
+            .await
+            .unwrap();
+        let (_, (_, _, entries)): (u32, MenuLayout) = menu
+            .call("GetLayout", &(0i32, -1i32, Vec::<&str>::new()))
+            .await
+            .unwrap();
+        let entries: Vec<(i32, String)> = entries
+            .into_iter()
+            .map(|entry| {
+                let (id, properties, _) = MenuLayout::try_from(entry).unwrap();
+                let label = properties
+                    .get("label")
+                    .and_then(|v| v.downcast_ref::<&str>().ok())
+                    .unwrap_or_default()
+                    .replace('_', "");
+                (id, label)
+            })
+            .collect();
+        let labels: Vec<&str> = entries
+            .iter()
+            .map(|(_, l)| l.as_str())
+            .filter(|l| !l.is_empty())
+            .collect();
+        assert_eq!(
+            labels,
+            ["Type", "Start listening", "Settings", "Quit Highdive"]
+        );
+        let quit = entries.last().unwrap().0;
+        let data = zbus::Variant::from(0i32);
+        let _: () = menu
+            .call("Event", &(quit, "clicked", data, 0u32))
+            .await
+            .unwrap();
+        quit
+    });
+    assert!(quit > 0);
+    asked_to_stop(&mut ui);
+    let left = until("Highdive to quit", || ui.child.try_wait().unwrap());
+    assert!(left.success());
 }

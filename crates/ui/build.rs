@@ -12,6 +12,7 @@ fn main() {
     let builder = CxxQtBuilder::new_qml_module(QmlModule::new("Highdive").qml_files([
         "Bar.qml",
         "Pill.qml",
+        "Tray.qml",
         "Line.qml",
         "Reply.qml",
         "Bidi.qml",
@@ -53,6 +54,7 @@ fn main() {
         "shaders/skin.frag.qsb",
         "shaders/haze.frag.qsb",
         "shaders/pen.frag.qsb",
+        "tray.png",
     ])
     .qt_module("Quick")
     .files(["src/status.rs", "src/settings.rs"]);
