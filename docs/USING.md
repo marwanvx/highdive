@@ -54,7 +54,7 @@ While you are typing in the box, the task holds further actions so your keys do 
 Before a risky action, the bar shows **Allow this?** with the action and its target. Click **Allow** or **Don't allow**, or type yes or no.
 
 - A spoken "yes" never approves. A spoken "no" declines.
-- With push-to-talk, pressing the talk key while a prompt is open stops the task.
+- Pressing the talk key while a prompt is open stops the task.
 - No answer in 60 seconds counts as no.
 - "No" ends the request. With an API-key provider, typing what to do instead also counts as no, and the task continues with your words. With Codex, such words wait as the next request, so answer no first.
 
@@ -68,7 +68,7 @@ To stop, use any of these:
 - Escape twice (Windows, GNOME Wayland and X11; can be turned off)
 - say or type "stop" or "cancel"
 - `highdive stop`, which suits a desktop shortcut (from a checkout `target/debug/highdive stop`, because `./run` builds first)
-- press the talk key while the task runs (push-to-talk)
+- press the talk key while the task runs
 - on Windows and GNOME Wayland, move the mouse while Highdive is using the pointer
 
 Stop ends the task but cannot undo what was already done. Typing on the keyboard does not take over. Stopping does not turn the microphone off.
@@ -79,15 +79,20 @@ Highdive also pauses by itself when a task stops making progress, and when it re
 
 ## Voice
 
-Speech recognition is off on a new install, and the microphone never starts by itself. In **Settings → Voice**:
+Speech recognition is off on a new install, and the microphone is open only while you hold the talk key or have the mic button on. In **Settings → Voice**:
 
 1. Pick how Highdive hears you, and download the model if asked:
    - **On this computer**, with Moonshine (quick) or Whisper (slower, almost any language, or your own ggml file) under **Speech model**. The bigger the model, the faster the computer it needs. Not every [language](COMPATIBILITY.md) has a Moonshine model.
-   - **Deepgram** (their Flux model, in the cloud). English only and push-to-talk only. It needs your Deepgram key, sends your speech to Deepgram, and Deepgram bills it separately from the daily cap.
+   - **Deepgram** (their Flux model, in the cloud). English only. It needs your Deepgram key, sends your speech to Deepgram, and Deepgram bills it separately from the daily cap.
 2. Leave **Language** on Automatic (your system language), or change it.
-3. Under **Listens**, choose **Mic on** (hands-free, the default) or **Hold keys** (push-to-talk). To change the keys, click them and press the new ones.
+3. To change the talk key, click the shortcut and press the new keys.
 
-Then press the microphone button and wait for "Mic on". In push-to-talk, hold the shortcut (default Super+Alt+Space), speak and release. Push-to-talk needs the desktop's GlobalShortcuts portal, which GNOME has from version 48 (Ubuntu 24.04 ships 46, so use hands-free there). Newer desktops also want an installed application entry before they accept the shortcut. The package has one; from a checkout, add it:
+There are two ways to talk, with every engine:
+
+- **Mic button**: click it and wait for "Mic on". Each request ends when you pause. Click again to turn the mic off; what you were saying is still sent.
+- **Talk key** (default Super+Alt+Space): hold it, speak and release. It needs no click.
+
+The talk key needs the desktop's GlobalShortcuts portal, which GNOME has from version 48 (Ubuntu 24.04 ships 46, so use the button there). Newer desktops also want an installed application entry before they accept the shortcut. The package has one; from a checkout, add it:
 
 ```sh
 apps="${XDG_DATA_HOME:-$HOME/.local/share}/applications"; mkdir -p "$apps"
@@ -95,7 +100,7 @@ sed "s|^Exec=.*|Exec=$PWD/target/debug/highdive|" packaging/linux/io.github.marw
   > "$apps/io.github.marwanvx.highdive.desktop"
 ```
 
-Hands-free has no echo cancellation: use headphones, and turn the mic off in noisy or private places. When Highdive is unsure what it heard it asks you to repeat, but it can still mishear fluently.
+The open mic has no echo cancellation: use headphones, and turn the mic off in noisy or private places. When Highdive is unsure what it heard it asks you to repeat, but it can still mishear fluently.
 
 These spoken commands run locally when they are the whole sentence: stop, cancel, pause, yes and no. They work in English and in your voice language. Stop, cancel and pause can act before you finish speaking, so a sentence that begins with one may halt the task. Everything else you say, "scroll down" and "volume up" included, is a request for your provider: it needs a connection and may cost money.
 
@@ -128,7 +133,7 @@ The first start opens the setup guide. **Quit Highdive** is also at the bottom o
 What differs from the rest of this page:
 
 - Run a command as `highdive <command>` in a terminal opened in that folder (`.\highdive` in PowerShell). There is no extension and no `setup screen`.
-- The type shortcut is Ctrl+Alt+Enter and the talk key Windows+Alt+Space. The talk key works with **Hold keys** chosen and the microphone button pressed.
+- The type shortcut is Ctrl+Alt+Enter and the talk key Windows+Alt+Space. The talk key works once a voice model is chosen.
 - While an administrator window, a permission prompt or the lock screen is in front, the bar says it is waiting. The task goes on when you are back in another window. Double Escape does not work over an administrator window; use Stop.
 - Highdive does not act on a picture taken before you last typed or clicked; it looks again.
 - Spoken replies use the voices Windows has (Settings > Time & language > Speech), with no Piper. Deleted files go to the Recycle Bin.

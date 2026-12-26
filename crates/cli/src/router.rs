@@ -24,7 +24,7 @@ pub enum Routed {
 
 pub struct Router<D> {
     daemon: Arc<D>,
-    /// Whether a key is held while the user talks. Hands-free hears whatever the microphone catches,
+    /// Whether a key was held while the user said this. The open microphone hears whatever it catches,
     /// so there a spoken yes never allows anything: the Allow button or a typed yes does.
     push_to_talk: bool,
     phrases: Arc<Phrases>,
@@ -51,6 +51,14 @@ impl<D: Daemon> Router<D> {
             daemon: Arc::new(daemon),
             push_to_talk,
             phrases: Arc::new(phrases),
+        }
+    }
+
+    /// The same router for an utterance heard with the key held, or not.
+    pub fn with_key(&self, held: bool) -> Self {
+        Self {
+            push_to_talk: held,
+            ..self.clone()
         }
     }
 

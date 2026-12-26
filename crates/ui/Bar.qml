@@ -93,6 +93,7 @@ Window {
     property bool inFlight: false
     property bool queued: false
     property list<string> milestones: []
+    // The mic button: on, the device open, or given up.
     property bool voice: false
     property bool voiceReady: false
     property bool voiceFailed: false
@@ -284,8 +285,10 @@ Window {
         onSettings: preferencesWindow.openSettings()
         onQuit: bar.quit()
         onStop: {
-            if (bar.voice && !bar.inFlight && ["Listening", "Thinking"].includes(bar.phase)) {
-                bar.voice = daemon.microphone(false)
+            // "close" would send what was said, so Stop ends the listener and it starts over, mic off.
+            if (!bar.inFlight && ["Listening", "Thinking"].includes(bar.phase)) {
+                bar.voice = false
+                bar.restartListener()
                 bar.reset("Idle")
             }
             daemon.stop()
@@ -373,6 +376,7 @@ Window {
         Component.onCompleted: {
             subscribe()
             bar.locate()
+            Qt.callLater(bar.changeListener)
         }
         onDisconnected: bar.quit()
         // The type shortcut (or `highdive type`) opens the box from idle: the bar comes up with it.
@@ -381,7 +385,7 @@ Window {
             else preferencesWindow.openSettings()
         }
         onListening: function(active) {
-            bar.voiceReady = active && bar.voice
+            if (!active) bar.voiceReady = false
             if (!active && bar.phase === "Listening") bar.phase = "Idle"
         }
         onStyle: function(color, background, size, place) {
@@ -419,7 +423,11 @@ Window {
             bar.peak = 0
             if (!down) silence.restart()
         }
-        onLevel: function(percent) { bar.peak = percent }
+        // The listener sends a level once its device is open, and then with what it hears.
+        onLevel: function(percent) {
+            bar.peak = percent
+            bar.voiceReady = bar.voice
+        }
         onPartial: function(text) { if (!bar.inFlight) bar.transcript = text }
         onSpeaking: function(active) {
             if (active && said.open && bar.phase !== "Question" && !bar.inFlight) bar.phase = "Speaking"
@@ -501,38 +509,67 @@ Window {
         }
     }
 
-    // What the listener reads once, at its start. A change restarts it, between utterances.
+    // The listener runs whenever a voice model is chosen, its microphone closed, so that the talk key
+    // works without the button. It reads these once: a change restarts it, between utterances.
     readonly property string listenSettings: {
         const c = preferencesWindow.config
-        return JSON.stringify([c.voice_model, c.voice_language, c.whisper_model, c.voice_activation, c.talk_hotkey])
+        return JSON.stringify([c.voice_model, c.voice_language, c.whisper_model, c.talk_hotkey])
     }
     property string listensWith: ""
-    readonly property bool listenerStale: voice && listensWith !== listenSettings
+    // A listener should be running. After a second crash it stays down until a click or a new setting.
+    property bool listening: false
+    property int crashes: 0
+    readonly property bool listenerStale: listensWith !== listenSettings
         && !inFlight && phase !== "Listening" && phase !== "Thinking"
     // Later, so that the change that made it stale is complete.
-    onListenerStaleChanged: if (listenerStale) Qt.callLater(restartListener)
+    onListenerStaleChanged: if (listenerStale) Qt.callLater(changeListener)
+
+    function changeListener() {
+        if (!listenerStale) return
+        crashes = 0
+        voiceFailed = false
+        restartListener()
+    }
+
+    // Also turns the mic back on if it was on.
+    function restartListener() {
+        listensWith = listenSettings
+        voiceReady = false
+        const wanted = preferencesWindow.config.voice_model !== ""
+        listening = daemon.listen(wanted) && wanted
+        if (voice) voice = listening && daemon.microphone(true)
+        if (wanted && !listening) voiceFailed = true
+    }
 
     function microphone(on) {
         voiceReady = false
-        listensWith = listenSettings
-        voice = daemon.microphone(on)
-        voiceFailed = on && !voice
-    }
-
-    function restartListener() {
-        if (!listenerStale) return
-        daemon.microphone(false)
-        microphone(preferencesWindow.config.voice_model !== "")
+        voiceFailed = false
+        if (on) {
+            crashes = 0
+            if (listensWith !== listenSettings || !daemon.voiceRunning()) {
+                voice = false
+                restartListener()
+            }
+        }
+        const sent = daemon.microphone(on)
+        voice = on && sent
+        voiceFailed = on && !sent
     }
 
     Timer {
         interval: 600
         repeat: true
-        running: bar.voice
+        running: bar.listening
         onTriggered: if (!daemon.voiceRunning()) {
+            bar.voiceReady = false
+            if (bar.phase === "Listening") bar.reset("Idle")
+            if (bar.crashes++ < 1) {
+                bar.restartListener()
+                return
+            }
+            bar.listening = false
             bar.voice = false
             bar.voiceFailed = true
-            if (bar.phase === "Listening") bar.reset("Idle")
         }
     }
 
