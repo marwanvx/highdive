@@ -22,6 +22,7 @@ ureq.workspace = true
 rhai = { version = "1.27.0", features = ["no_closure", "no_module", "no_time", "serde"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+libc.workspace = true
 zbus.workspace = true
 x11rb.workspace = true
 # Rename without replacing (`script`'s move); already in the tree through tempfile.
@@ -46,6 +47,7 @@ windows = { workspace = true, features = [
     "Win32_System_Registry",
     "Win32_System_SystemInformation",
     "Win32_System_Threading",
+    "Win32_System_Time",
     "Win32_System_Variant",
     "Win32_UI_Shell",
     "Win32_UI_Shell_PropertiesSystem",

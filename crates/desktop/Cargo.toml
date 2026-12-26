@@ -60,7 +60,7 @@ tempfile.workspace = true
 tokio = { workspace = true, features = ["rt", "time", "net", "sync", "macros"] }
 zbus.workspace = true
 pipewire = { version = "0.10.1", features = ["v0_3_65"] }
-libc = "0.2.191"
+libc.workspace = true
 xkbcommon-dl = "0.4.2"
 x11rb = { workspace = true, features = ["shm", "shape", "xtest", "randr", "xkb", "xinput"] }
 

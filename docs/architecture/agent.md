@@ -66,6 +66,12 @@ There is no small action budget, because long tasks are legitimate. [Progress](.
 
 A keyed engine keeps one conversation across requests. A request that comes more than 15 minutes after the last activity starts a new one, unless the task before it stopped halfway, so "continue" still works. When the bar's text box opens or the talk key goes down, a running session connects to the provider ahead of the request; that connection carries no key and no content.
 
+### Facts sent with a request
+
+The model knows nothing of the moment or the machine beyond the picture, so [facts.rs](../../crates/agent/src/run/facts.rs) ends each request, typed or spoken and on every engine, with short lines of data. They are not rules, and a line with nothing to say is left out.
+
+- `[Now: Saturday 2026-12-26 18:02, UTC+03:00]`: the local date, weekday, time and UTC offset.
+
 ### Instructions and memories
 
 [`instructions`](../../crates/agent/src/host.rs) builds one system prompt per conversation: the app's own, then the user's custom instructions and the [memories](../../crates/core/src/memory.rs), each in a delimited block. It is Codex's `baseInstructions` and the keyed engines' system prompt, so it does not change between the steps of a request and provider caches keep working. A session is replaced when the instructions, the memory setting or the file no longer match what it was told, so edited and deleted text is not sent again. A memory the conversation saved itself is already in it.

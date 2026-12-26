@@ -15,6 +15,7 @@ use crate::{
 use highdive_core::engine::{EngineError, ToolHost, ToolOutput, ToolSpec as WireSpec};
 use highdive_core::{engine::codex::Codex, memory::Entry, recording::Recording};
 use serde_json::Value;
+use std::time::SystemTime;
 use tokio::io::{AsyncRead, AsyncWrite};
 
 /// Stable rules shared by all engines. Situational guidance belongs with the tool or its result.
@@ -353,6 +354,7 @@ where
     if view.is_some() {
         host.tools.name_controls(&mut request);
     }
+    host.tools.add_facts(&mut request, SystemTime::now());
     host.tools.phase(highdive_core::task::Phase::Round);
     let reply = codex
         .run(&request, view.as_ref(), host)

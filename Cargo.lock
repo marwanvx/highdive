@@ -910,6 +910,7 @@ dependencies = [
  "highdive-core",
  "highdive-desktop",
  "highdive-voice",
+ "libc",
  "png",
  "rhai",
  "rustix",

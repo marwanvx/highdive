@@ -1,6 +1,7 @@
 //! The Windows half of the services: files, apps, clipboard, volume and media, and the checks
 //! `highdive doctor` adds.
 pub(crate) mod clipboard;
+pub(crate) mod clock;
 pub(crate) mod control;
 pub(crate) mod desktop;
 mod doctor;
