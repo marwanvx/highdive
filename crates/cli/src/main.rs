@@ -4,6 +4,7 @@ mod ask;
 mod commands;
 mod router;
 mod setup;
+mod update;
 #[cfg(windows)]
 mod windows;
 use highdive_voice::speech::reply;
@@ -408,6 +409,25 @@ fn main() -> ExitCode {
             setup::ocr(rest.first().and_then(|l| l.to_str()), json)
         }
         [cmd, mode] if cmd == "setup" && mode == "library" => setup::library(json),
+        [cmd, mode, action, rest @ ..]
+            if cmd == "setup"
+                && mode == "update"
+                && action == "check"
+                && (rest.is_empty() || rest == ["--json"]) =>
+        {
+            update::check(!rest.is_empty())
+        }
+        [cmd, mode, action] if cmd == "setup" && mode == "update" && action == "download" => {
+            update::download(json)
+        }
+        [cmd, mode, action] if cmd == "setup" && mode == "update" && action == "install" => {
+            update::install(json)
+        }
+        // The bar starts this just before it quits, after an update.
+        #[cfg(target_os = "linux")]
+        [cmd, mode, action] if cmd == "setup" && mode == "update" && action == "relaunch" => {
+            Err(update::relaunch().into())
+        }
         [cmd, mode, action, size]
             if cmd == "setup" && mode == "whisper" && action == "download" =>
         {
