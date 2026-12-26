@@ -297,6 +297,16 @@ fn session(exe: &Path, task: &AppTask, args: &Args, key: Option<&Key>) -> Value 
             ),
         );
     }
+    // Without a login there is no keyring, and starting one asks for a password in front of the app.
+    let services = home.join(".local/share/dbus-1/services");
+    if let Err(e) = fs::create_dir_all(&services).and_then(|()| {
+        fs::write(
+            services.join("org.freedesktop.secrets.service"),
+            "[D-BUS Service]\nName=org.freedesktop.secrets\nExec=/bin/false\n",
+        )
+    }) {
+        return failed(task, format!("cannot prepare the session: {e}"));
+    }
     // A real engine could reach the user's own files by an absolute path, so their home is hidden from the
     // session; only what Codex itself needs from it stays.
     // Chrome's own sandbox cannot start inside bubblewrap, so browser tasks go without that cover and rely on
