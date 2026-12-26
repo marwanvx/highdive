@@ -54,9 +54,12 @@ function Describe([IntPtr]$w) {
 }
 # What a dialog says, as a screen reader would read it.
 function Words([IntPtr]$w) {
-    $all = [System.Windows.Automation.AutomationElement]::FromHandle($w).FindAll(
-        [System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
-    (@($all | ForEach-Object { $_.Current.Name }) -ne '') -join ' / '
+    # The window can close while it is read; then it says nothing.
+    try {
+        $all = [System.Windows.Automation.AutomationElement]::FromHandle($w).FindAll(
+            [System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+        (@($all | ForEach-Object { $_.Current.Name }) -ne '') -join ' / '
+    } catch { '' }
 }
 function Shot([string]$name) {
     $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds

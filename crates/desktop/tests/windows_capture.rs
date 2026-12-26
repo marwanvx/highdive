@@ -431,6 +431,8 @@ const PAGE: &str = "<title>HighdiveEdge</title><body style='background:#38a'>Hig
 <canvas id=g width=200 height=150></canvas><canvas id=s width=200 height=150 hidden></canvas>
 <video id=v width=200 height=150 autoplay muted></video>
 <script>
+// Edge's graphics process may restart; the canvas comes back only if the page asks for it.
+g.addEventListener('webglcontextlost', e => e.preventDefault());
 const gl = g.getContext('webgl'), flat = s.getContext('2d');
 v.srcObject = s.captureStream(30);
 (function draw() {
