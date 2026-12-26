@@ -88,6 +88,17 @@ impl Gate {
     }
 }
 
+/// What the user does to the microphone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Control {
+    /// The talk key went down (true) or up.
+    Key(bool),
+    /// The mic button: open listening on (true) or off.
+    Open(bool),
+    /// The talk key's session was lost.
+    Lost,
+}
+
 /// Immediate capture feedback, ordered with physical talk-key edges.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TalkFeedback {
@@ -197,6 +208,8 @@ pub(crate) enum Input {
     Gap,
     /// Talk key down (true) or up. Hands-free ignores it.
     Key(bool),
+    /// Mic button on or off.
+    Open(bool),
     Cancel,
 }
 
@@ -215,6 +228,9 @@ fn produce(
     let mut held = !push_to_talk;
     let mut discard_hold = false;
     let mut talking = false;
+    let talk_key = push_to_talk;
+    let mut push_to_talk = push_to_talk;
+    let (mut open, mut key) = (false, false);
     let mut gap = false;
     let mut spoken = 0usize;
     let mut meter = mic::Meter::default();
@@ -257,8 +273,50 @@ fn produce(
                 }
                 continue;
             }
+            Input::Open(on) => {
+                if on != open {
+                    open = on;
+                    if !key {
+                        if !on && gate.remaining > 0 {
+                            send(Packet {
+                                speech_end,
+                                frame: [0.; FRAME_SIZE],
+                                quiet: PAUSE,
+                                gap: std::mem::take(&mut gap),
+                                talk_timed_out: false,
+                                voiced: false,
+                            })?;
+                            if let Some(feedback) = &mut feedback {
+                                feedback(TalkFeedback::Push(false));
+                            }
+                        }
+                        held = on;
+                        push_to_talk = !on;
+                        gate = Gate::default();
+                        history.clear();
+                    }
+                }
+                continue;
+            }
             Input::Key(down) => {
-                if push_to_talk && down != held {
+                if talk_key && down != key {
+                    key = down;
+                    if down && open {
+                        if gate.remaining > 0 {
+                            send(Packet {
+                                speech_end,
+                                frame: [0.; FRAME_SIZE],
+                                quiet: PAUSE,
+                                gap: std::mem::take(&mut gap),
+                                talk_timed_out: false,
+                                voiced: false,
+                            })?;
+                        }
+                        push_to_talk = true;
+                        held = false;
+                    }
+                }
+                if talk_key && push_to_talk && down != held {
                     held = down;
                     meter = mic::Meter::default();
                     if (down || !discard_hold)
@@ -291,6 +349,13 @@ fn produce(
                             voiced: false,
                         })?;
                     }
+                    // Open listening goes on after the key's one utterance.
+                    if !down && open {
+                        held = true;
+                        push_to_talk = false;
+                        gate = Gate::default();
+                        history.clear();
+                    }
                 }
                 continue;
             }
@@ -307,7 +372,7 @@ fn produce(
         } else {
             gate.remaining > 0
         };
-        if push_to_talk && let Some(feedback) = &mut feedback {
+        if talk_key && let Some(feedback) = &mut feedback {
             let percent = meter.update(&frame);
             if last_level.elapsed().as_millis() >= 65 {
                 feedback(TalkFeedback::Level(percent));
