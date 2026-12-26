@@ -2219,7 +2219,7 @@ impl<D: Desktop> Tools<D> {
     async fn annotate(
         &mut self,
         shape: ShapeKind,
-        at: Option<Point>,
+        (at, to): (Option<Point>, Option<Point>),
         element: Option<String>,
         text: Option<String>,
         seconds: Option<u32>,
@@ -2236,16 +2236,30 @@ impl<D: Desktop> Tools<D> {
                     .locate(p.x, p.y)
                     .await
                     .map_err(|e| e.to_string())?;
-                let (width, height) = if shape == ShapeKind::Highlight {
-                    (120, 48)
+                if let Some(q) = to {
+                    let (end_x, end_y) = self
+                        .desktop
+                        .locate(q.x, q.y)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    Bounds {
+                        x: x.min(end_x) as i32,
+                        y: y.min(end_y) as i32,
+                        width: ((x - end_x).abs() as i32).max(1),
+                        height: ((y - end_y).abs() as i32).max(1),
+                    }
                 } else {
-                    (64, 64)
-                };
-                Bounds {
-                    x: x as i32 - width / 2,
-                    y: y as i32 - height / 2,
-                    width,
-                    height,
+                    let (width, height) = if shape == ShapeKind::Highlight {
+                        (120, 48)
+                    } else {
+                        (64, 64)
+                    };
+                    Bounds {
+                        x: x as i32 - width / 2,
+                        y: y as i32 - height / 2,
+                        width,
+                        height,
+                    }
                 }
             }
             _ => return Err("give either at or element".into()),
@@ -2341,10 +2355,11 @@ impl<D: Desktop> Tools<D> {
             Call::Annotate {
                 shape,
                 at,
+                to,
                 element,
                 text,
                 seconds,
-            } => self.annotate(shape, at, element, text, seconds).await,
+            } => self.annotate(shape, (at, to), element, text, seconds).await,
             Call::Plan { current, steps } => said(&format!(
                 "Showing step {current} of {}. This is a progress update only.",
                 steps.len()

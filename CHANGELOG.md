@@ -12,6 +12,7 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 - On GNOME, Highdive types text in any language, whichever keyboard layout is active. Log out and in once after the update.
 - GNOME no longer asks for Highdive's shortcuts at every start: it asks once for each, and Cancel is remembered until you choose another shortcut.
 - The bar folds again when the pointer leaves it.
+- Ask Highdive to highlight or circle something and it draws on the screen, also round a whole paragraph.
 
 ## [0.2.0] - 2026-12-26
 
