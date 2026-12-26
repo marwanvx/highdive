@@ -56,7 +56,10 @@ fn recognizer(
         return Ok((
             highdive_voice::Recognizer::deepgram_flux(key, &language)?,
             settings.talk_hotkey,
-            Box::new(|| {}),
+            // Before the first words, and only for a press: noise must not bring up a password dialog.
+            Box::new(|| {
+                std::thread::spawn(|| highdive_core::secret::unlock("deepgram"));
+            }),
         ));
     }
     if settings.model == "astra" {

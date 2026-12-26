@@ -170,7 +170,7 @@ impl std::fmt::Display for SpeechError {
             Self::Key => "Deepgram rejected the key. Check Settings → Voice.",
             Self::MissingKey => "Save a Deepgram key in Settings → Voice.",
             Self::Keyring => {
-                "Speech unavailable because no keyring is reachable. Check the system keyring."
+                "Highdive could not read your Deepgram key: the system keyring is locked or not running. Unlock it, then try again."
             }
             Self::Network => "Deepgram connection failed. Check your network.",
             Self::Timeout => "Deepgram timed out. Try again.",
@@ -786,6 +786,10 @@ impl Recognizer {
                 voiced += FRAME_TIME * u32::from(packet.voiced);
                 incomplete |= packet.gap;
                 let quiet = packet.quiet;
+                // A failed engine never says that the turn is over, and the user is still talking to it.
+                if ends_turns && error.is_some() {
+                    self.hints.set(packet.turn, turn::Tail::Ended);
+                }
                 match packet.kind {
                     Kind::End => {
                         timed_out = packet.talk_timed_out;

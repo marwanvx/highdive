@@ -86,6 +86,11 @@ pub fn find(provider: &str) -> io::Result<Option<String>> {
     String::from_utf8(blob).map(Some).map_err(io::Error::other)
 }
 
+/// Credential Manager is open while the user is logged in.
+pub fn unlock(_provider: &str) -> io::Result<()> {
+    Ok(())
+}
+
 /// As [`find`]; reading Credential Manager does not wait for anything, so there is nothing to cancel.
 pub async fn find_async(provider: &str) -> io::Result<Option<String>> {
     find(provider)

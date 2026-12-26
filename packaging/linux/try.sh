@@ -9,7 +9,7 @@ apt-get install -y -qq "$(realpath "$1")"/highdive_*.deb >/dev/null
 apt-get install -y -qq --no-install-recommends xvfb xauth x11-utils dbus-daemon desktop-file-utils >/dev/null
 
 highdive --version
-desktop-file-validate /usr/share/applications/io.github.marwanvx.highdive.desktop
+desktop-file-validate /usr/share/applications/io.github.marwanvx.highdive*.desktop
 status=0
 highdive doctor || status=$?
 # 1: a check failed, as it must without a desktop. Anything else is a crash.
