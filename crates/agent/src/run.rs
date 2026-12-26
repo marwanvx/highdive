@@ -145,6 +145,10 @@ fn key_label(key: &str) -> String {
         "esc" => "Escape",
         "pageup" | "page_up" | "prior" => "Page Up",
         "pagedown" | "page_down" | "next" => "Page Down",
+        "arrowup" => "Up",
+        "arrowdown" => "Down",
+        "arrowleft" => "Left",
+        "arrowright" => "Right",
         _ => {
             let typed = fixed_key(&name)
                 .is_none()
@@ -184,12 +188,13 @@ fn fixed_key(name: &str) -> Option<u32> {
         "enter" | "return" => 28,
         "space" => 57,
         "home" => 102,
-        "up" => 103,
+        // The web's names for the arrows too: models use them.
+        "up" | "arrowup" => 103,
         "pageup" | "page_up" | "prior" => 104,
-        "left" => 105,
-        "right" => 106,
+        "left" | "arrowleft" => 105,
+        "right" | "arrowright" => 106,
         "end" => 107,
-        "down" => 108,
+        "down" | "arrowdown" => 108,
         "pagedown" | "page_down" | "next" => 109,
         "delete" => 111,
         "f11" => 87,

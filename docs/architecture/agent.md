@@ -133,6 +133,7 @@ Codex is a general coding agent, so it must be cut down to Highdive's catalogue.
 | Built-in tools that come from the model list, not from features (script runner, `apply_patch`, MCP resources, sub-agents, clock, tool search) | A stripped copy of `codex debug models` passed as `model_catalog_json` |
 | Code-mode-only models, which would see screenshots as base64 inside a script | The same copy, plus offering the tools directly |
 | The user's global `AGENTS.md`, which Codex adds to every conversation as the user's words, with no setting against it | A private `CODEX_HOME` in the runtime folder with links to the sign-in, its lock and `config.toml`. Codex follows the link when it renews the sign-in. Not on Windows, nor when the sign-in is in the keyring: there the instructions tell the model to ignore the text. |
+| The list of the user's skills, which name files the model cannot open | `skills.include_instructions` off |
 | Anything else | Ephemeral thread, read-only sandbox, approval `never`, no environments, web search, goals, sleep and question tools off |
 
 Codex's permission and environment text is hidden, because the model reads "read-only" as a limit on Highdive's tools. The sandbox itself stays on.

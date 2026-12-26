@@ -3294,6 +3294,7 @@ fn a_key_reads_as_its_keycap() {
         ("é", "É"),
         ("slash", "/"),
         ("pagedown", "Page Down"),
+        ("ArrowLeft", "Left"),
         ("f5", "F5"),
         ("space", "Space"),
         ("delete", "Delete"),
