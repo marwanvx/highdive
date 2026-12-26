@@ -20,7 +20,7 @@ node --test crates/ui/tests/settings-readiness.test.cjs
 gjs -m gnome-extension/test.js
 ```
 
-`gjs` tests the extension's logic with fake objects. It is not a live GNOME Shell test.
+`gjs` tests the extension's logic with fake objects. It is not a live GNOME Shell test. After a change to `extension.js`, run `gnome-extension/test-update.sh`: it updates the extension inside a private GNOME Shell.
 
 ## Isolate desktop tests
 

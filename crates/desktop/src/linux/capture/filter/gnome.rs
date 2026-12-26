@@ -26,6 +26,8 @@ async fn bounded<T, F: Future<Output = T>>(work: impl FnMut() -> F) -> Option<T>
 }
 /// The bundled bridge ABI, not the extension catalog version or GNOME Shell release.
 pub const MIN_BRIDGE_VERSION: u32 = 4;
+/// The version this Highdive ships, in `gnome-extension/metadata.json`.
+pub const SHIPPED_VERSION: u32 = 10;
 /// The first bridge that puts the user's pointer back after the agent used it and reports the
 /// user's own motion during that time. Bridge 6 hid the native pointer instead; it is never used.
 pub const POINTER_RESTORE_VERSION: u32 = 7;

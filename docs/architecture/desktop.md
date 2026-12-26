@@ -99,7 +99,7 @@ On GNOME Wayland, frames also carry numbered boxes for the ids, drawn under the 
 | `EscapePressed` | double-Escape stop |
 | `Version` | the daemon needs 4 or later; pointer restore needs 7, `Redraw` 8 |
 
-It answers only the owner of the bus name `io.github.marwanvx.Highdive`, which the daemon claims without replacement, and sends signals only there. Any software running as the same user could claim that name, so this is not a wall against it. GNOME loads a new extension version only after you log in again.
+It answers only the owner of the bus name `io.github.marwanvx.Highdive`, which the daemon claims without replacement, and sends signals only there. Any software running as the same user could claim that name, so this is not a wall against it. GNOME keeps an extension's code until the next login, so `extension.js` only loads the real code, `shell.js`, and loads it again under a new address when an update replaces the files. Broken code changes nothing: what ran keeps running. Only a change to `extension.js` itself, or a first installation, needs a login. [`test-update.sh`](../../gnome-extension/test-update.sh) checks this.
 
 When adding an actor, pass only chrome options that every supported Shell knows: an unknown one throws after the actor is added and leaves it on screen.
 

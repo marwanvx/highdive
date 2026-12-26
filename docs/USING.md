@@ -150,7 +150,7 @@ Start with `highdive doctor`.
 |---|---|
 | No bar | Start Highdive inside your desktop session. The bar needs X11 or XWayland. |
 | "Screen and input access required" | Run `highdive setup screen`, or use Settings → Pointer and shortcuts → **Allow…**, and allow access with persistence. |
-| GNOME extension missing or out of date | Check with Settings → Pointer and shortcuts → **Check** or `highdive doctor --gnome-bridge`. After installing or updating it, log out and in. Do not disable GNOME's version check. |
+| GNOME extension missing or out of date | Check with Settings → Pointer and shortcuts → **Check** or `highdive doctor --gnome-bridge`. After installing Highdive, or updating it from 0.2.1 or older, log out and in once; later updates do not need it. Do not disable GNOME's version check. |
 | No screen picture | Focus an ordinary window and try again. A window that keeps changing focus or cannot be captured gives no picture. |
 | No reply from the model | In Settings → AI, check the sign-in or key, the model and the daily cap. `highdive models` asks the provider for its model list. |
 | Daily limit reached | Raise it or turn it off in Settings → AI, or wait for the next day (UTC). |

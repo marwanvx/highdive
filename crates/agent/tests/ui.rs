@@ -2165,6 +2165,7 @@ fn gnome_wayland_is_guided_through_what_it_has_to_allow() {
     std::fs::copy(ui_binary(), &binary).unwrap();
     let script = dir.path().join("highdive");
     let cases = r#""doctor --gnome-bridge")
+    echo >> "$D/checks"
     echo "INFO  The Highdive GNOME extension is on (version 8)."
     if [ -e "$D/allowed" ]; then echo "PASS  Screen and input access is saved."; exit 0; fi
     echo "FAIL  Screen and input access is not allowed (missing)."
@@ -2190,11 +2191,27 @@ fn gnome_wayland_is_guided_through_what_it_has_to_allow() {
         !ui._runtime.path().join("allowed").exists(),
         "nothing is asked for without a click"
     );
-    // The check of the extension, then Allow.
-    type_keys(&c, &[TAB, TAB]);
+    let checks = || {
+        std::fs::read_to_string(ui._runtime.path().join("checks"))
+            .unwrap_or_default()
+            .len()
+    };
+    let before = checks();
+    type_keys(&c, &[TAB]);
+    type_keys(&c, &text_keys(" "));
+    until("Check to run the check", || {
+        (checks() > before).then_some(())
+    });
+    pause(500);
+    let before = checks();
+    // Then Allow.
+    type_keys(&c, &[TAB]);
     type_keys(&c, &text_keys(" "));
     until("setup screen to run", || {
         ui._runtime.path().join("allowed").exists().then_some(())
+    });
+    until("the check after allowing", || {
+        (checks() > before).then_some(())
     });
     pause(900);
     shoot_page(&c, root, page, "guide-2-permissions-allowed");

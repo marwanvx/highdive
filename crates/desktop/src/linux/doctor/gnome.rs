@@ -58,13 +58,20 @@ impl Status {
                 "Could not verify the Highdive extension's registration or advertised version.",
                 "Run this check inside your active GNOME desktop session. If Highdive is enabled, try signing out and back in.",
             ),
+            Self::Advertised(version)
+                if *version < crate::capture::filter::gnome::SHIPPED_VERSION =>
+            {
+                return (
+                    false,
+                    format!(
+                        "FAIL  GNOME still runs an older Highdive extension (version {version}), so some features are off.\n      Log out and in once to load the new one."
+                    ),
+                );
+            }
             Self::Advertised(version) => {
-                let mut message = format!(
+                let message = format!(
                     "INFO  The Highdive GNOME extension is on (version {version}).\n      No screen or input was opened for this check."
                 );
-                if *version < crate::capture::filter::gnome::POINTER_RESTORE_VERSION {
-                    message.push_str("\n      This bridge cannot put your pointer back after the agent used it or report your own mouse movement during pointer actions. Sign out and back in to load the included extension.");
-                }
                 return (true, message);
             }
         };
@@ -243,13 +250,16 @@ mod tests {
         let minimum = super::super::MIN_BRIDGE_VERSION;
         assert_eq!(version_status(None), Status::Unavailable);
         assert_eq!(version_status(Some(minimum - 1)), Status::Unsupported);
-        let (ok, detail) = version_status(Some(minimum)).report();
+        let shipped = crate::capture::filter::gnome::SHIPPED_VERSION;
+        let metadata = include_str!("../../../../../gnome-extension/metadata.json");
+        assert!(metadata.contains(&format!("\"version\": {shipped},")));
+        for old in [minimum, shipped - 1] {
+            let (ok, detail) = version_status(Some(old)).report();
+            assert!(!ok && detail.starts_with("FAIL") && detail.contains("Log out and in"));
+        }
+        let (ok, detail) = version_status(Some(shipped)).report();
         assert!(ok && detail.starts_with("INFO"));
         assert!(detail.contains("No screen or input was opened"));
         assert!(!detail.contains("PASS"));
-        assert!(detail.contains("cannot put your pointer back"));
-        let current = crate::capture::filter::gnome::POINTER_RESTORE_VERSION;
-        let (_, detail) = version_status(Some(current)).report();
-        assert!(!detail.contains("cannot put your pointer back"));
     }
 }

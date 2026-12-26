@@ -4,6 +4,10 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-26
+
+- On GNOME, an update no longer needs you to log out and in. **This one still does, once**, because the extension from 0.2.1 or older cannot replace itself.
+- **Check** under Settings → Pointer and shortcuts says when GNOME still runs an older extension and a log out is needed. Before, it said all was well.
 - Reading a long page or list no longer jumps over parts of it, and a scroll that moves nothing says so instead of looking like a frozen page.
 
 ## [0.2.1] - 2026-12-26
@@ -47,7 +51,8 @@ The first release.
 - Runs on X11 and GNOME Wayland, with a `.deb` for Ubuntu 24.04 and 26.04 on Intel, AMD and ARM.
 - Includes an untested preview for Windows 10 and 11, as an installer.
 
-[Unreleased]: https://github.com/marwanvx/highdive/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/marwanvx/highdive/compare/v0.2.2...HEAD
+[0.2.2]: https://github.com/marwanvx/highdive/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/marwanvx/highdive/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/marwanvx/highdive/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/marwanvx/highdive/releases/tag/v0.1.0
