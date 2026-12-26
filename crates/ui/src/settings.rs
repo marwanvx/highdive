@@ -72,6 +72,22 @@ mod ffi {
         #[cxx_name = "listModels"]
         fn list_models(self: Pin<&mut Preferences>, request: QString);
 
+        /// The models of the signed-in ChatGPT plan that hear, asked of Codex's model list, which
+        /// runs no model; answered by `audioModelsListed`.
+        #[qinvokable]
+        #[cxx_name = "listAudioModels"]
+        fn list_audio_models(self: Pin<&mut Preferences>, request: QString);
+
+        /// One id per line, or why Codex could not be asked.
+        #[qsignal]
+        #[cxx_name = "audioModelsListed"]
+        fn audio_models_listed(
+            self: Pin<&mut Preferences>,
+            request: QString,
+            ids: QString,
+            problem: QString,
+        );
+
         /// What each language has locally and what is installed, asked of `highdive setup voice languages`;
         /// answered by `voiceLanguagesListed`.
         #[qinvokable]
@@ -466,6 +482,24 @@ impl ffi::Preferences {
                 prefs.voice_languages_listed(
                     request.as_str().into(),
                     report.as_str().into(),
+                    problem.as_str().into(),
+                )
+            });
+        });
+    }
+
+    fn list_audio_models(self: std::pin::Pin<&mut Self>, request: ffi::QString) {
+        let gui = self.qt_thread();
+        let request = request.to_string();
+        std::thread::spawn(move || {
+            let (ids, problem) = match highdive_core::plan_audio_models() {
+                Ok(ids) => (ids.join("\n"), String::new()),
+                Err(e) => (String::new(), e.to_string()),
+            };
+            let _ = gui.queue(move |prefs| {
+                prefs.audio_models_listed(
+                    request.as_str().into(),
+                    ids.as_str().into(),
                     problem.as_str().into(),
                 )
             });

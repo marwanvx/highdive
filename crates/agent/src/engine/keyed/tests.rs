@@ -2278,3 +2278,28 @@ fn a_picture_limit_is_the_models_documented_one() {
         );
     }
 }
+
+#[test]
+fn old_recordings_leave_the_history_before_the_api_would_refuse_their_total() {
+    let engine = Keyed::with_transport(
+        &consent("openai"),
+        Key::new(SECRET),
+        "Use the tools.",
+        Replay::new([]),
+    )
+    .unwrap();
+    let mut state = engine.state.lock().unwrap();
+    for request in ["first", "second", "third"] {
+        state.heard = vec!["a".repeat(MAX_AUDIO / 2)];
+        state.begin(Input::Request(request.into())).unwrap();
+    }
+    let asked: Vec<_> = state
+        .history
+        .iter()
+        .filter_map(|m| match m {
+            Msg::User(text, _) => text.split('\n').next(),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(asked, ["second", "third"]);
+}

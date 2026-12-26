@@ -99,6 +99,26 @@ Window {
         return bytes >= 1e9 ? qsTr("%1 GB").arg((bytes / 1e9).toFixed(1)) : qsTr("%1 MB").arg(Math.max(1, Math.round(bytes / 1e6)))
     }
 
+    // The ChatGPT plan's models that hear, from Codex's own list; never guessed.
+    property var planAudio: []
+    // "" · checking · done · failed
+    property string planAudioState: ""
+    property string planAudioProblem: ""
+    property int planAudioRequest: 0
+    readonly property bool wantsPlanAudio: visible && config.engine === "codex"
+    onWantsPlanAudioChanged: if (wantsPlanAudio) checkPlanAudio()
+
+    function checkPlanAudio() {
+        planAudioState = "checking"
+        prefs.listAudioModels(String(++planAudioRequest))
+    }
+
+    // Whether a model is known to hear. OpenAI documents only one for its API; nothing is assumed
+    // of other providers.
+    function hears(engine, model) {
+        return engine === "openai" ? model === "gpt-6.3-astra" : engine === "codex" && planAudio.includes(model)
+    }
+
     // Until the first read, the config.toml defaults.
     property var config: ({
         engine: "", speed: "faster", model: "", base_url: "", codex_path: "", pointer_speed: "instant",
@@ -493,6 +513,12 @@ Window {
             page.keySettled()
             if (page.visible) page.syncModels()
         }
+        onAudioModelsListed: function(request, ids, why) {
+            if (request !== String(page.planAudioRequest)) return
+            page.planAudio = String(ids).split("\n").filter(function(id) { return id !== "" })
+            page.planAudioProblem = why
+            page.planAudioState = why !== "" ? "failed" : "done"
+        }
         onModelsListed: function(request, ids, why) {
             if (request !== page.activeModelRequest) return
             page.activeModelRequest = ""
@@ -673,6 +699,7 @@ Window {
                             title: qsTr("AI")
                             hint: page.chosen ? page.providerTitle : ""
                             value: page.modelText
+                                + (page.setupComplete && page.hears(page.config.engine, page.config.model) ? qsTr(" · Audio") : "")
                             wanting: !page.setupComplete && !page.working
                             onOpened: page.go(page.chosen ? "ai" : "providers")
                         }

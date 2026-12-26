@@ -101,6 +101,7 @@ Highdive ships no speech model or voice. Each download keeps its publisher's lic
 
 - **Without a Moonshine model**, choose Whisper (multilingual; an English-only `.en` model is refused) or type. Accuracy has not been measured outside English.
 - **Deepgram Flux** (cloud) is English only.
+- **Speaking to the AI model directly** needs a model that takes audio: `gpt-6.3-astra` with an OpenAI key, or a ChatGPT-plan model that Codex lists with audio. It has been tried only against fake servers, not against OpenAI or a real plan.
 - **Moonshine library**: Linux x86-64 (glibc 2.34 or newer) or aarch64 (glibc 2.31 or newer), and Windows x86-64. Elsewhere local Moonshine needs `HIGHDIVE_MOONSHINE_LIB` pointing at a build you trust.
 - **Spoken replies** need `piper` and `aplay` on Linux; Windows uses its own voices. A voice reads only its own script; without one the reply stays on screen. Japanese, Korean and Chinese voices need a Piper build with their phonemizer, which has not been verified.
 - **Screen text** needs Tesseract installed. Highdive's downloaded data is preferred, else Tesseract's own.

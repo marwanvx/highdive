@@ -225,6 +225,85 @@ async fn a_memory_is_shown_whole_when_asked_and_the_reply_says_it_was_kept() {
     assert_eq!(store.list().unwrap().len(), 1);
 }
 
+/// An OpenAI-shaped provider that answers each request with the next call.
+struct Provider {
+    calls: std::sync::Mutex<VecDeque<RawCall>>,
+    sent: std::sync::Mutex<Vec<serde_json::Value>>,
+}
+
+impl crate::engine::keyed::Post for Provider {
+    fn post(
+        &self,
+        request: &crate::engine::keyed::Request,
+        data: &mut dyn FnMut(&str) -> io::Result<()>,
+    ) -> io::Result<()> {
+        self.sent.lock().unwrap().push(request.body.clone());
+        let call = self.calls.lock().unwrap().pop_front().expect("a reply");
+        let item = serde_json::json!({"type": "function_call", "call_id": call.id,
+            "name": call.name, "arguments": call.args});
+        for event in [
+            serde_json::json!({"type": "response.output_item.added", "output_index": 0, "item": item}),
+            serde_json::json!({"type": "response.output_item.done", "output_index": 0, "item": item}),
+            serde_json::json!({"type": "response.completed", "response": {"usage": {}}}),
+        ] {
+            data(&event.to_string())?;
+        }
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn a_recording_is_one_request_with_the_screen_and_the_tools_to_a_model_that_hears() {
+    let said = highdive_core::recording::Recording::from_pcm(&[7; 160]).unwrap();
+    for model in ["gpt-6.3-astra", "gpt-6-luna"] {
+        let calls = [call("click", r#"{"at":{"x":100,"y":60}}"#), done()];
+        let provider = Arc::new(Provider {
+            calls: std::sync::Mutex::new(calls.into()),
+            sent: Default::default(),
+        });
+        let consent = highdive_core::ProviderConsent {
+            engine: "openai".into(),
+            model: Some(model.into()),
+            base_url: None,
+        };
+        let engine = crate::engine::keyed::Keyed::with_transport(
+            &consent,
+            crate::engine::keyed::Key::new("test"),
+            "Use the tools.",
+            provider.clone(),
+        )
+        .unwrap();
+        let (_dir, path, shared) = daemon_of(engine, false, highdive_core::Approvals::Dangerous);
+        let answer = highdive_core::say_recording_at(&path, &said, Default::default());
+        let highdive_core::Said::Ended(end) = answer.await.unwrap() else {
+            panic!("a recording is a request");
+        };
+        let sent = provider.sent.lock().unwrap();
+        if model != "gpt-6.3-astra" {
+            assert_eq!(
+                (end.kind, end.text.as_str()),
+                (EndKind::Refused, CANNOT_HEAR)
+            );
+            assert!(
+                sent.is_empty(),
+                "nothing leaves for a model that cannot hear"
+            );
+            continue;
+        }
+        assert_eq!((end.kind, end.success), (EndKind::Done, true), "{end:?}");
+        assert!(!shared.events.lock().unwrap().is_empty(), "the tool ran");
+        assert_eq!(sent.len(), 2, "no transcription before the task");
+        let content = sent[0]["input"][0]["content"].as_array().unwrap();
+        let kinds: Vec<_> = content
+            .iter()
+            .map(|part| part["type"].as_str().unwrap())
+            .collect();
+        assert_eq!(kinds, ["input_text", "input_image", "input_audio"]);
+        assert_eq!(content[2]["audio_url"], said.data_url());
+        assert!(!sent[0]["tools"].as_array().unwrap().is_empty());
+    }
+}
+
 #[tokio::test]
 async fn an_approval_goes_to_the_client_and_a_no_keeps_the_key_from_the_desktop() {
     let enter = || vec![call("press_keys", r#"{"keys":["ctrl","enter"]}"#)];

@@ -9,6 +9,8 @@ Item {
     // Shown at the right: a size or a state.
     property string detail
     property bool selected
+    // The model can hear.
+    property bool audio
     // A provider's mark beside its name, or its initial where the mark may not be shown.
     property bool badged
     // [view box, path, fill] of the mark.
@@ -17,13 +19,37 @@ Item {
     readonly property bool ring: activeFocus && Window.window !== null && Window.window.byKeys === true
     signal picked
 
+    // A quiet mark beside the name of a model that hears.
+    component AudioTag: Rectangle {
+        implicitWidth: word.implicitWidth + 12
+        implicitHeight: word.implicitHeight + 2
+        width: implicitWidth
+        height: implicitHeight
+        radius: height / 2
+        color: "transparent"
+        border.width: 1
+        border.color: "#3a4150"
+        Accessible.role: Accessible.StaticText
+        Accessible.name: word.text
+
+        Text {
+            id: word
+            anchors.centerIn: parent
+            text: qsTr("Audio")
+            color: "#8f96a4"
+            font.pixelSize: 10
+            textFormat: Text.PlainText
+            Accessible.ignored: true
+        }
+    }
+
     width: parent ? parent.width : 320
     implicitHeight: Math.max(48, words.implicitHeight + 24)
     height: implicitHeight
     activeFocusOnTab: true
     Accessible.role: Accessible.RadioButton
     Accessible.name: title
-    Accessible.description: [subtitle, detail].filter(t => t !== "").join(". ")
+    Accessible.description: [audio ? qsTr("Audio") : "", subtitle, detail].filter(t => t !== "").join(". ")
     Accessible.checkable: true
     Accessible.checked: selected
     Accessible.onPressAction: picked()
@@ -113,13 +139,23 @@ Item {
         anchors.verticalCenter: parent.verticalCenter
         spacing: 3
 
-        Text {
+        Row {
             width: parent.width
-            text: row.title
-            color: "#f2f4f8"
-            font.pixelSize: 14
-            elide: Text.ElideRight
-            textFormat: Text.PlainText
+            spacing: 8
+
+            Text {
+                width: Math.min(implicitWidth, parent.width - (row.audio ? tag.width + 8 : 0))
+                text: row.title
+                color: "#f2f4f8"
+                font.pixelSize: 14
+                elide: Text.ElideRight
+                textFormat: Text.PlainText
+            }
+            AudioTag {
+                id: tag
+                visible: row.audio
+                anchors.verticalCenter: parent.verticalCenter
+            }
         }
         Text {
             visible: row.subtitle !== ""

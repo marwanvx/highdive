@@ -167,6 +167,7 @@ mod tests {
 
     fn final_result(text: &str, incomplete: bool) -> Final {
         Final {
+            recording: None,
             speech_end: std::time::Instant::now(),
             text: text.into(),
             incomplete,

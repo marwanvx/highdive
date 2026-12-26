@@ -194,8 +194,9 @@ impl<E: Engine, D: Desktop> Agent<E, D> {
                 self.engine.finish_turn(results);
                 return Ok(Outcome::Paused(STUCK.into()));
             }
-            if let Some(text) = self.tools.supervisor().take_steer() {
+            if let Some((text, recordings)) = self.tools.supervisor().take_steer() {
                 self.tools.phase(Phase::Correction);
+                self.engine.hear(recordings);
                 self.engine.steer(text);
             }
             input = Input::Results(results);

@@ -81,6 +81,8 @@ impl Wire for Generate {
                         contents.push(json!({"role": "model", "parts": m.raw}));
                     }
                 }
+                // Their models are not offered recordings (`Wire::hears`).
+                Msg::Audio(_) => {}
                 Msg::Results(results) => {
                     let parts: Vec<Value> = results
                         .iter()

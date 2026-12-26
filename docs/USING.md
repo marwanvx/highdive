@@ -82,6 +82,7 @@ Highdive also pauses by itself when a task stops making progress, and when it re
 Speech recognition is off on a new install, and the microphone is open only while you hold the talk key or have the mic button on. In **Settings → Voice**:
 
 1. Pick how Highdive hears you, and download the model if asked:
+   - **GPT-6.3 Astra hears you directly**. Your recording is the request, with no text step, so it needs an AI model that takes audio (marked **Audio** under **AI**). Nothing you say is read on this computer: spoken stop, yes and no do not work, so stop with Escape twice or the button. What that sends is in [privacy](PRIVACY.md#speaking-to-the-ai-model-directly).
    - **On this computer**, with Moonshine (quick) or Whisper (slower, almost any language, or your own ggml file) under **Speech model**. The bigger the model, the faster the computer it needs. Not every [language](COMPATIBILITY.md) has a Moonshine model.
    - **Deepgram** (their Flux model, in the cloud). English only. It needs your Deepgram key, sends your speech to Deepgram, and Deepgram bills it separately from the daily cap.
 2. Leave **Language** on Automatic (your system language), or change it.

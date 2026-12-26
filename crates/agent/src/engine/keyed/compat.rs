@@ -95,6 +95,8 @@ impl Wire for Chat {
                     }
                     messages.push(message);
                 }
+                // Their models are not offered recordings (`Wire::hears`).
+                Msg::Audio(_) => {}
                 Msg::Results(results) => {
                     // A tool message takes text only: the frame follows as a user message.
                     for r in results {
