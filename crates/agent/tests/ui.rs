@@ -1923,10 +1923,11 @@ fn a_model_download_starts_on_a_click_cancels_fails_readably_and_ends_installed(
     );
     let (c, root, w, h) = connect();
     let page = open_voice(&mut ui, &c, root);
+    shoot(&c, root, geometry(&c, page), "voice");
     let file = |name: &str| ui._runtime.path().join(name);
     assert!(!file("pid").exists(), "nothing downloads without a click");
-    // Off, On this computer, Deepgram, the speech model, then Download.
-    type_keys(&c, &[TAB; 5]);
+    // Off, On this computer, Deepgram, Astra, the speech model, then Download.
+    type_keys(&c, &[TAB; 6]);
     type_keys(&c, &text_keys(" "));
     let pid = until("the download", || {
         std::fs::read_to_string(file("pid"))
@@ -1970,9 +1971,10 @@ fn an_own_whisper_file_is_saved_from_its_path_field_and_checked_at_once() {
     let (c, root, w, h) = connect();
     let page = open_voice(&mut ui, &c, root);
     // The page of the speech model: the engine and five sizes, then "My own file".
-    type_keys(&c, &[TAB, TAB, TAB, TAB, RETURN]);
+    type_keys(&c, &[TAB, TAB, TAB, TAB, TAB, RETURN]);
     type_keys(&c, &[TAB; 7]);
     type_keys(&c, &text_keys(" "));
+    shoot(&c, root, geometry(&c, page), "speech-model");
     pause(300);
     type_keys(&c, &[TAB]);
     type_keys(&c, &text_keys("/nowhere/mine.bin"));

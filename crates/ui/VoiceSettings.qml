@@ -282,12 +282,6 @@ Column {
             selected: root.astra
             onPicked: root.aiHears ? root.selectModel("astra") : root.chooseAudioModel()
         }
-        SettingsButton {
-            x: 16
-            visible: !root.aiHears && !root.aiUnknown
-            label: qsTr("Choose a model under AI")
-            onClicked: root.chooseAudioModel()
-        }
     }
 
     SettingsSection {
