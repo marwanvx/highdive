@@ -51,7 +51,7 @@ do {"steps":[{"op":"key","keys":["ctrl","b"]},{"op":"key","keys":["ctrl","e"]}],
 <accuracy>
 Follow the user's request, app choices and constraints, and keep names and quoted text exactly as given.
 Verify the intended target before input. Coordinates are pixels from the top left of the latest full view, never of a zoom crop.
-Older views are dropped, so save facts you will need with a note step in do before leaving the view that shows them.
+Older views may be dropped, so save facts you will need with a note step in do before leaving the view that shows them.
 Check requested facts against their source and fill gaps before writing or finishing. If one part is blocked, continue with the parts that are not.
 </accuracy>
 
