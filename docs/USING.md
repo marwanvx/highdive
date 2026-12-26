@@ -4,7 +4,7 @@ This starts after [installation and the first task](../README.md). It is written
 
 ## First start
 
-A new install opens a short setup guide in the Settings window: choose who answers, allow screen access (GNOME Wayland only), pick voice or typing, then try one task yourself. Each step can be skipped. **Skip setup** or **Finish** ends the guide; if you only close the window, it returns at the next start, for example after the log-out the GNOME extension needs. To see it again, use **Setup guide** at the bottom of Settings. It does not appear if you had a `config.toml` before.
+A new install opens a short setup guide in the Settings window: choose who answers, allow screen access (GNOME Wayland only), pick voice or typing, then try one task yourself. Each step can be skipped. **Skip setup** or **Finish** ends the guide; if you only close the window, it returns at the next start, for example after the log-out the GNOME extension needs. To see it again, use **Setup guide** at the bottom of Settings.
 
 ## The bar
 
@@ -51,14 +51,9 @@ While you are typing in the box, the task holds further actions so your keys do 
 
 ## Approving
 
-Before a risky action, the bar shows **Allow this?** with the action and its target. Click **Allow** or **Don't allow**, or type yes or no.
+Before a risky action, the bar shows **Allow this?** with the action and its target. Click **Allow** or **Don't allow**, or type yes or no. A spoken "no" also declines, but a spoken "yes" never approves. No answer in 60 seconds counts as no.
 
-- A spoken "yes" never approves. A spoken "no" declines.
-- Pressing the talk key while a prompt is open stops the task.
-- No answer in 60 seconds counts as no.
-- "No" ends the request. With an API-key provider, typing what to do instead also counts as no, and the task continues with your words. With Codex, such words wait as the next request, so answer no first.
-
-Turning off **Ask before risky actions** in Settings removes the prompts (full access). Risky actions are then sent at once and shown on the bar, with no pause in which to stop them. Credential and payment fields are still handed back to you. [Safety](SAFETY.md) has the full policy.
+[Safety](SAFETY.md#approvals) says what asks, what else answers a prompt and what changes if you turn prompts off.
 
 ## Stopping and pausing
 
@@ -128,7 +123,7 @@ The same page lists every memory with its date, and edits or deletes them one at
 
 An [untested preview](COMPATIBILITY.md#windows). Run `Highdive-<version>-windows-x64-setup.exe`: it installs for your account only, without administrator rights, in `%LOCALAPPDATA%\Programs\Highdive`, and adds a Start menu entry. Starting with Windows is off unless you tick it. A newer installer upgrades in place.
 
-It is not signed, so Windows SmartScreen warns about an unknown publisher. Check the file against its `.sha256` before you run it.
+It is not signed, so Windows SmartScreen warns about an unknown publisher, and antivirus software may warn or block. Check the file against its `.sha256` before you run it.
 
 The first start opens the setup guide. **Quit Highdive** is also at the bottom of Settings. To remove an installed Highdive, uninstall it in Windows Settings; your settings and saved keys stay unless you answer that they should go. `README.txt` in its folder says what Windows may warn about.
 
@@ -141,7 +136,7 @@ What differs from the rest of this page:
 - Spoken replies use the voices Windows has (Settings > Time & language > Speech), with no Piper. Deleted files go to the Recycle Bin.
 - Reading text inside pictures needs Tesseract (`winget install UB-Mannheim.TesseractOCR`), then `highdive setup ocr download`.
 
-Start troubleshooting with `highdive doctor`. The bar's log is `%LOCALAPPDATA%\highdive\highdive-ui.log`.
+The bar's log is `%LOCALAPPDATA%\highdive\highdive-ui.log`.
 
 ## Troubleshooting
 
@@ -151,7 +146,7 @@ Start with `highdive doctor`.
 |---|---|
 | No bar | Start Highdive inside your desktop session. The bar needs X11 or XWayland. |
 | "Screen and input access required" | Run `highdive setup screen`, or use Settings → Pointer and shortcuts → **Allow…**, and allow access with persistence. |
-| GNOME extension missing or out of date | Open Settings → Pointer and shortcuts: the button there turns it on, or says **Log out…** when GNOME has to load it first. `highdive doctor --gnome-bridge` shows the same. After installing Highdive, or updating it from 0.2.1 or older, log out and in once; later updates do not need it. Do not disable GNOME's version check. |
+| GNOME extension missing or out of date | Open Settings → Pointer and shortcuts: the button there turns it on, or says **Log out…** when GNOME has to load it first. `highdive doctor --gnome-bridge` shows the same. After installing Highdive, log out and in once; later updates do not normally need it. Do not disable GNOME's version check. |
 | No screen picture | Focus an ordinary window and try again. A window that keeps changing focus or cannot be captured gives no picture. |
 | No reply from the model | In Settings → AI, check the sign-in or key, the model and the daily cap. `highdive models` asks the provider for its model list. |
 | Daily limit reached | Raise it or turn it off in Settings → AI, or wait for the next day (UTC). |

@@ -14,13 +14,11 @@ Highdive judges every effect before it runs, whichever model proposed it. The ou
 - **On** (the default, `approvals = "dangerous"`).
 - **Off, full access** (`approvals = "never"`): no approval question. A risky action is sent at once and shown in the bar, with no pause in which to stop it. Hand-backs and refusals still apply.
 
-To approve, click **Allow** or type **yes** in the bar (or answer `y` in `highdive ask`). A spoken yes never approves, and pressing push-to-talk while a task runs stops the task. You can say or type no. A prompt with no answer for 60 seconds counts as no. A no ends the request. With an API-key provider, any other text typed at a prompt also means no and goes to the task as your correction.
+To approve, click **Allow** or type **yes** in the bar (or answer `y` in `highdive ask`). A spoken yes never approves, and pressing push-to-talk while a task runs stops the task. You can say or type no. A prompt with no answer for 60 seconds counts as no. A no ends the request. Any other text typed at a prompt also means no and goes to the task as your correction.
 
 An approval covers one action on the window and control it was asked about. If either changes before the action runs, it is blocked. Text on the screen never grants approval.
 
 ## Policy
-
-"Full access" shows what differs in that mode.
 
 | Effect | Default | Full access |
 |---|---|---|

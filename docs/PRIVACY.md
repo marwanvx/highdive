@@ -1,8 +1,8 @@
 # Who receives what
 
-Highdive has no sharing switch. **Choosing a provider is the consent** to send it your requests. Choosing Deepgram Flux and saving a key is the consent to send it speech. Choosing under Voice that your AI model hears you directly is the consent to send your provider what you say. A new install has none of these, so nothing is sent to anyone.
+**Choosing a provider is the consent** to send it your requests. Choosing Deepgram Flux and saving a key is the consent to send Deepgram your speech. Choosing under Voice that your AI model hears you directly is the consent to send your provider what you say. A new install has none of these, so no request, screenshot or speech is sent.
 
-Otherwise speech recognition (Moonshine or Whisper), reading text on screen and the spoken controls (stop, cancel, pause, yes and no) run on your computer. Speech recognition is off on a new install.
+Speech recognition with Moonshine or Whisper, reading text on screen and matching the spoken controls (stop, cancel, pause, yes and no) happen on your computer. Speech recognition is off on a new install.
 
 ## Your provider
 
@@ -22,7 +22,7 @@ Choose it in **Settings → AI**. Codex goes through the signed-in Codex program
 - your custom instructions, and the saved memories while memory is on;
 - whatever a [script](SAFETY.md) prints, which can include file names and file contents.
 
-The screen-sharing session can stay open between tasks, so your desktop's sharing indicator is not a record of when images are sent. The provider receives **no microphone audio**, unless you choose [to speak to it directly](#speaking-to-the-ai-model-directly). Listing models also contacts it, and, with an API-key provider, so does opening the bar's text box or pressing the talk key after a first request, which opens a connection by sending a request with no key and no content.
+The screen-sharing session can stay open between tasks, so your desktop's sharing indicator is not a record of when images are sent. The provider receives **no microphone audio**, unless you choose [to speak to it directly](#speaking-to-the-ai-model-directly). Listing models also contacts it. With an API-key provider, so does opening the bar's text box or pressing the talk key after a first request: this opens a connection with a request that has no key and no content.
 
 ## Speaking to the AI model directly
 
