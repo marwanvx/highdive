@@ -1110,11 +1110,11 @@ fn volume_and_media_reach_the_desktop_only_as_controls() {
     assert!(parse("volume", r#"{"action":"up","level":5}"#).is_err());
 }
 
-#[test]
-fn a_quiet_wait_times_out_without_an_image_and_a_change_returns_a_stamped_frame() {
+#[tokio::test(start_paused = true)]
+async fn a_quiet_wait_times_out_without_an_image_and_a_change_returns_a_stamped_frame() {
     let (mut t, s) = tools(true);
-    run(&mut t, "screenshot", "{}");
-    let r = run(&mut t, "wait_for_change", r#"{"timeout_ms":300}"#);
+    run_async(&mut t, "screenshot", "{}").await;
+    let r = run_async(&mut t, "wait_for_change", r#"{"timeout_ms":300}"#).await;
     assert!(r.ok && r.image.is_none(), "{}", r.text);
     assert!(
         r.text.starts_with("no change after") && r.text.contains("into the task"),
@@ -1122,11 +1122,11 @@ fn a_quiet_wait_times_out_without_an_image_and_a_change_returns_a_stamped_frame(
         r.text
     );
     let tint = s.tint.clone();
-    std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_millis(250));
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(250)).await;
         *tint.lock().unwrap() = 200;
     });
-    let r = run(&mut t, "wait_for_change", r#"{"timeout_ms":5000}"#);
+    let r = run_async(&mut t, "wait_for_change", r#"{"timeout_ms":5000}"#).await;
     assert!(r.ok && r.image.is_some(), "{}", r.text);
     let elapsed: f64 = r
         .text
@@ -1139,7 +1139,7 @@ fn a_quiet_wait_times_out_without_an_image_and_a_change_returns_a_stamped_frame(
         "returns before the requested five seconds: {}",
         r.text
     );
-    let r = run(&mut t, "wait_for_change", r#"{"timeout_ms":200}"#);
+    let r = run_async(&mut t, "wait_for_change", r#"{"timeout_ms":200}"#).await;
     assert!(r.image.is_none(), "{}", r.text);
 }
 
