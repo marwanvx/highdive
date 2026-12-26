@@ -7,5 +7,5 @@ Exec=highdive
 Icon=io.github.marwanvx.highdive
 Terminal=false
 Categories=Utility;Accessibility;
-Keywords=AI;assistant;agent;automation;voice;computer use;
+Keywords=AI;assistant;agent;automation;voice;computer use;chat;
 StartupWMClass=highdive-ui

@@ -18,7 +18,7 @@
 
 </div>
 
-Highdive is an open-source AI desktop assistant for Linux, written in Rust and Qt. Type or say what you want: it looks at the window you are working in and uses the mouse, keyboard and files to get it done. You choose the AI model that plans the steps.
+Highdive is an open-source AI desktop assistant and computer use agent for Linux, and a free alternative to Skydive. Type or say what you want: it looks at the window you are working in and uses the mouse, keyboard and files to get it done. You choose the AI model that plans the steps.
 
 > "Rename these photos by date." · "Reply to Maya that I'm running late." · "Turn on dark mode." · "Add up the totals in these invoices."
 
@@ -126,6 +126,8 @@ This is an early release and AI models make mistakes, so watch it work and try i
 - [Supported desktops and languages](docs/COMPATIBILITY.md)
 - [Architecture](docs/ARCHITECTURE.md) and [development](docs/DEVELOPMENT.md)
 - [Changelog](CHANGELOG.md)
+
+Highdive is an independent project, written in Rust and Qt. It is not affiliated with Skydive.
 
 ## Contributing
 
