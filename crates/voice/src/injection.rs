@@ -49,7 +49,6 @@ fn quiet(frames: usize) -> Vec<Input> {
         .collect()
 }
 
-/// Index of the frame where the gate declares speech.
 fn onset(inputs: &[Input]) -> usize {
     let mut gate = Gate::default();
     inputs
@@ -61,7 +60,6 @@ fn onset(inputs: &[Input]) -> usize {
         .expect("fixture has speech")
 }
 
-/// One utterance, optionally losing audio eight frames after speech starts.
 fn utterance(push_to_talk: bool, gap: bool) -> Vec<Input> {
     let mut audio = speech();
     if gap {
@@ -340,7 +338,7 @@ fn queue_overflow_tells_the_decoder_frames_were_lost() {
 
 #[test]
 fn overflow_spoils_one_command_and_listening_goes_on() {
-    // A slow decoder used to end the session; now only the overrun command is lost.
+    // A slow decoder costs only the overrun command, not the session.
     let produced = AtomicBool::new(false);
     let rest = [quiet(PAUSE + 2), utterance(false, false)].concat();
     let inputs = stalled(long_utterance(400), rest, &produced);

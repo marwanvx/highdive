@@ -34,7 +34,6 @@ pub struct Region {
 }
 
 impl Region {
-    /// The same area in a picture this many times as large.
     pub(crate) fn scaled(self, by: f64) -> Self {
         Region {
             x: self.x * by,
@@ -147,7 +146,6 @@ pub enum Call {
     Drag {
         from: Point,
         to: Point,
-        /// Points passed through on the way, in order.
         path: Option<Vec<Point>>,
         button: Option<ClickKind>,
         keys: Option<Vec<String>>,
@@ -229,7 +227,6 @@ pub enum Call {
     AskUser {
         question: String,
     },
-    /// A number or a named item, set on the element in one step.
     SetValue {
         element: String,
         number: Option<f64>,
@@ -238,12 +235,9 @@ pub enum Call {
     /// Keep, change or forget a fact about the user. Offered only while memory is on.
     Memory {
         action: MemoryAction,
-        /// What to keep.
         text: Option<String>,
-        /// The memory to replace or forget.
         id: Option<u32>,
     },
-    /// A short program over files and these tools, run once and thrown away.
     Script {
         code: String,
     },
@@ -397,6 +391,7 @@ const STEP_ONLY: [&str; 20] = [
     "media",
     "annotate",
 ];
+/// Characters, as a JSON schema counts them.
 pub const MAX_TEXT: usize = 4096;
 pub const MAX_SCROLL: u32 = 20;
 pub const MAX_KEYS: usize = 8;
@@ -562,7 +557,7 @@ fn base_catalogue() -> Vec<ToolSpec> {
     ]
 }
 
-/// The tools offered to every engine: nothing else is registered.
+/// The tools every engine is offered; [`offering`] adds `memory`.
 pub fn catalogue() -> &'static [ToolSpec] {
     &CATALOGUE
 }
@@ -587,6 +582,10 @@ static WITH_MEMORY: LazyLock<Vec<ToolSpec>> = LazyLock::new(|| {
 /// The catalogue, with the memory tool only while the user has memory on.
 pub(crate) fn offering(memory: bool) -> &'static [ToolSpec] {
     if memory { &WITH_MEMORY } else { &CATALOGUE }
+}
+
+fn too_long(text: &str) -> bool {
+    text.chars().count() > MAX_TEXT
 }
 
 fn bad(tool: &str, why: impl Into<String>) -> Reject {
@@ -763,7 +762,6 @@ pub(crate) fn step(
     Ok((op, calls))
 }
 
-/// What an `open` step means: an address, a local path, or else an app.
 fn open_target(target: String) -> (&'static str, &'static str, String) {
     let scheme = target.split_once(':').is_some_and(|(scheme, _)| {
         !scheme.is_empty()
@@ -871,12 +869,12 @@ fn check(call: &Call, tool: &str) -> Result<(), Reject> {
             success,
             remaining,
         } => {
-            if summary.trim().is_empty() || summary.len() > MAX_TEXT {
+            if summary.trim().is_empty() || too_long(summary) {
                 return Err(bad(tool, "give a concise, nonempty summary"));
             }
             if remaining
                 .as_ref()
-                .is_some_and(|s| *success || s.trim().is_empty() || s.len() > MAX_TEXT)
+                .is_some_and(|s| *success || s.trim().is_empty() || too_long(s))
             {
                 return Err(bad(
                     tool,
@@ -904,7 +902,7 @@ fn check(call: &Call, tool: &str) -> Result<(), Reject> {
             source,
         } if [name, value, source]
             .iter()
-            .any(|s| s.trim().is_empty() || s.len() > MAX_TEXT) =>
+            .any(|s| s.trim().is_empty() || too_long(s)) =>
         {
             Err(bad(tool, "give a short name, value and source"))
         }
@@ -1032,7 +1030,7 @@ fn check(call: &Call, tool: &str) -> Result<(), Reject> {
         Call::WaitForChange {
             timeout_ms: Some(t),
         } if !(1..=30_000).contains(t) => Err(bad(tool, "timeout 1-30000 ms")),
-        Call::Elements { query: Some(q) } if q.trim().is_empty() || q.len() > MAX_TEXT => {
+        Call::Elements { query: Some(q) } if q.trim().is_empty() || too_long(q) => {
             Err(bad(tool, "give a short search term"))
         }
         Call::ReadText {
@@ -1048,14 +1046,12 @@ fn check(call: &Call, tool: &str) -> Result<(), Reject> {
         Call::SetValue { number, item, .. }
             if number.is_some() == item.is_some()
                 || number.is_some_and(|n| !n.is_finite())
-                || item
-                    .as_ref()
-                    .is_some_and(|i| i.is_empty() || i.len() > MAX_TEXT) =>
+                || item.as_ref().is_some_and(|i| i.is_empty() || too_long(i)) =>
         {
             Err(bad(tool, "give one of number or item"))
         }
         Call::TypeText { text, .. } | Call::ClipboardWrite { text, .. }
-            if text.is_empty() || text.len() > MAX_TEXT =>
+            if text.is_empty() || too_long(text) =>
         {
             Err(bad(tool, "text empty or too long"))
         }

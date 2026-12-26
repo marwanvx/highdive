@@ -9,7 +9,6 @@ pub(crate) fn field_toplevel(toplevels: Vec<Toplevel>) -> Option<Toplevel> {
     (top.pid.is_some() && focused.next().is_none()).then_some(top)
 }
 
-/// An authorized element input, performed through the element's accessibility interfaces.
 pub async fn operation(
     values: &mut Values,
     authorized: Authorized,
@@ -24,7 +23,6 @@ pub async fn operation(
     }
 }
 
-/// An authorized [`ElementOp`](highdive_core::action::ElementOp) through the same interfaces.
 pub async fn set_value(values: &mut Values, authorized: Authorized, element: &Element) -> Outcome {
     match authorized.into_action() {
         Action {
@@ -35,7 +33,6 @@ pub async fn set_value(values: &mut Values, authorized: Authorized, element: &El
     }
 }
 
-/// The element map of the focused one of the windows the window system reports.
 pub async fn focused_elements(
     values: &mut Values,
     tops: Vec<Toplevel>,

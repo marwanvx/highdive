@@ -80,7 +80,6 @@ fn standard_user_token() -> Owned<HANDLE> {
     }
 }
 
-/// Fails unless the named test passes in the lowered process; its output is printed.
 pub fn run(test: &str, environment: &[(&str, String)]) {
     let token = standard_user_token();
     let log = std::env::temp_dir().join(format!("highdive-{test}-{}.log", std::process::id()));

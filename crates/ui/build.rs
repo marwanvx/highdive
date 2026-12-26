@@ -5,6 +5,10 @@ fn main() {
     #[cfg(windows)]
     windows_resources(Some("highdive-ui"));
     use cxx_qt_build::{CxxQtBuilder, QmlModule};
+    // cxx-qt-build compiles the QML before it renews this list of the Rust types' methods, by number. With the
+    // last build's list a new method makes the bar call the wrong one and crash.
+    let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
+    let _ = std::fs::remove_file(out.join("qt-build-utils/qml_modules/Highdive/plugin.qmltypes"));
     let builder = CxxQtBuilder::new_qml_module(QmlModule::new("Highdive").qml_files([
         "Bar.qml",
         "Pill.qml",

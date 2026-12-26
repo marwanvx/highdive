@@ -32,7 +32,6 @@ impl<D: Desktop> Tools<D> {
         self.memory = memory;
     }
 
-    /// Told what was remembered or forgotten, for the reply to say.
     pub(crate) fn with_memory_notice(mut self, f: impl Fn(String) + Send + 'static) -> Self {
         self.remembered = Some(Box::new(f));
         self

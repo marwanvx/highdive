@@ -276,7 +276,6 @@ async fn a_client_that_hangs_up_on_a_prompt_does_not_leave_the_worker_waiting() 
     );
 }
 
-/// The bar subscribes and waits for the next open prompt: its id and text.
 async fn next_prompt(bar: &mut BufReader<highdive_core::Channel>) -> (u64, String) {
     loop {
         let mut line = String::new();
@@ -363,20 +362,14 @@ async fn a_prompt_closes_on_the_bar_when_its_task_ends_or_is_stopped() {
     }
 }
 
-/// An agent that is stuck waiting for a model that never answers.
-struct Hung(Supervisor);
+struct Hung;
 
 impl Session for Hung {
     async fn ask(&mut self, _: &str) -> io::Result<Outcome> {
         std::future::pending().await
     }
-
-    fn supervisor(&self) -> Supervisor {
-        self.0.clone()
-    }
 }
 
-/// A daemon whose agent is hung, and the supervisor its tools share with the socket.
 fn hung_daemon(
     sessions: Arc<AtomicUsize>,
 ) -> (tempfile::TempDir, PathBuf, Arc<Mutex<Option<Supervisor>>>) {
@@ -386,21 +379,30 @@ fn hung_daemon(
     let kept = shared.clone();
     let worker = worker(move |link: Link| {
         sessions.fetch_add(1, Ordering::SeqCst);
-        let supervisor = link.supervisor.clone();
-        *kept.lock().unwrap() = Some(supervisor.clone());
-        async move { Ok(Hung(supervisor)) }
+        *kept.lock().unwrap() = Some(link.supervisor.clone());
+        async { Ok(Hung) }
     });
     std::thread::spawn(move || run_in(&root, worker).unwrap());
     wait_for_daemon(&path);
     (dir, path, shared)
 }
 
-/// The stop budget is in `highdive_bench::budgets`.
 fn within_budget(took: Duration) {
     assert!(
         took < Duration::from_millis(highdive_bench::budgets::STOP_MS),
         "{took:?}"
     );
+}
+
+/// Waits until the worker has made this many sessions, the last of which hangs.
+async fn hung(sessions: &AtomicUsize, count: usize) {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while sessions.load(Ordering::SeqCst) < count {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the worker starts the task");
 }
 
 #[tokio::test]
@@ -413,7 +415,7 @@ async fn stop_ends_a_task_whose_agent_is_hung_within_the_budget_and_the_next_req
         let path = path.clone();
         tokio::spawn(async move { ask_at(&path, "scroll", |_| {}, |_| Some(false)).await })
     };
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    hung(&sessions, 1).await;
     assert!(!asking.is_finished(), "the agent is hung");
     let started = Instant::now();
     assert!(halt_at(&path, false).await.unwrap(), "a task was running");
@@ -424,12 +426,10 @@ async fn stop_ends_a_task_whose_agent_is_hung_within_the_budget_and_the_next_req
     within_budget(took);
     // The hung session is rebuilt rather than reused, and a stop does not outlive its task.
     let again = ask_at(&path, "scroll", |_| {}, |_| Some(false));
-    tokio::time::timeout(Duration::from_millis(300), async {
-        tokio::select! { _ = again => panic!("a hung agent cannot finish"), () = tokio::time::sleep(Duration::from_millis(250)) => {} }
-    })
-    .await
-    .unwrap();
-    assert_eq!(sessions.load(Ordering::SeqCst), 2);
+    tokio::select! {
+        _ = again => panic!("a hung agent cannot finish"),
+        () = hung(&sessions, 2) => {}
+    }
 }
 
 #[tokio::test]
@@ -440,13 +440,13 @@ async fn a_stop_also_cancels_the_request_queued_behind_the_running_one() {
         let path = path.clone();
         tokio::spawn(async move { ask_at(&path, "first", |_| {}, |_| Some(false)).await })
     };
-    tokio::time::sleep(Duration::from_millis(150)).await;
+    hung(&sessions, 1).await;
     // The second request is queued while the first one hangs; the worker has not picked it up.
     let second = {
         let path = path.clone();
         tokio::spawn(async move { ask_at(&path, "second", |_| {}, |_| Some(false)).await })
     };
-    tokio::time::sleep(Duration::from_millis(150)).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
     assert!(halt_at(&path, false).await.unwrap());
     for end in [
         first.await.unwrap().unwrap(),
@@ -463,9 +463,8 @@ async fn a_stop_also_cancels_the_request_queued_behind_the_running_one() {
     let third = ask_at(&path, "third", |_| {}, |_| Some(false));
     tokio::select! {
         _ = third => panic!("a hung agent cannot finish"),
-        () = tokio::time::sleep(Duration::from_millis(300)) => {}
+        () = hung(&sessions, 2) => {}
     }
-    assert_eq!(sessions.load(Ordering::SeqCst), 2);
 }
 
 #[tokio::test]
@@ -503,7 +502,6 @@ async fn stop_and_pause_end_an_open_prompt_at_once_and_nothing_is_pressed() {
     }
 }
 
-/// A link with one open task, the events it reports, where answers go, and an action that asks.
 fn prompting(
     supervisor: Supervisor,
     wait: Duration,
@@ -584,7 +582,6 @@ async fn a_stop_from_a_task_on_the_same_runtime_ends_a_pending_approval() {
 struct Switched {
     allowed: Arc<std::sync::atomic::AtomicBool>,
     asked: Arc<AtomicUsize>,
-    supervisor: Supervisor,
 }
 
 impl Session for Switched {
@@ -593,11 +590,7 @@ impl Session for Switched {
         Ok(Outcome::Said("hello".into()))
     }
 
-    fn supervisor(&self) -> Supervisor {
-        self.supervisor.clone()
-    }
-
-    fn current(&self) -> bool {
+    async fn reusable(&self) -> bool {
         self.allowed.load(Ordering::SeqCst)
     }
 }
@@ -612,8 +605,8 @@ async fn consent_withdrawn_after_the_first_task_sends_nothing_for_the_second() {
         Arc::new(AtomicUsize::new(0)),
     );
     let (flag, count) = (allowed.clone(), asked.clone());
-    let worker = worker(move |link: Link| {
-        let (flag, count, supervisor) = (flag.clone(), count.clone(), link.supervisor.clone());
+    let worker = worker(move |_: Link| {
+        let (flag, count) = (flag.clone(), count.clone());
         async move {
             if !flag.load(Ordering::SeqCst) {
                 return Err(highdive_core::engine::NO_PROVIDER.to_string());
@@ -621,7 +614,6 @@ async fn consent_withdrawn_after_the_first_task_sends_nothing_for_the_second() {
             Ok(Switched {
                 allowed: flag,
                 asked: count,
-                supervisor,
             })
         }
     });
@@ -685,10 +677,6 @@ async fn stopping_or_disconnecting_during_cold_or_warm_validation_never_admits_a
     impl Session for Held {
         async fn ask(&mut self, _: &str) -> io::Result<Outcome> {
             panic!("a canceled lookup cannot start a request")
-        }
-
-        fn supervisor(&self) -> Supervisor {
-            Supervisor::default()
         }
 
         async fn reusable(&self) -> bool {
@@ -794,7 +782,6 @@ async fn revoking_sharing_stops_a_silent_session_without_waiting_for_the_provide
     use tokio::sync::oneshot;
 
     struct Revocable {
-        supervisor: Supervisor,
         grant: Sharing,
         started: Option<oneshot::Sender<()>>,
     }
@@ -805,10 +792,6 @@ async fn revoking_sharing_stops_a_silent_session_without_waiting_for_the_provide
                 let _ = started.send(());
             }
             std::future::pending().await
-        }
-
-        fn supervisor(&self) -> Supervisor {
-            self.supervisor.clone()
         }
 
         fn sharing(&self) -> Option<Sharing> {
@@ -823,9 +806,8 @@ async fn revoking_sharing_stops_a_silent_session_without_waiting_for_the_provide
     let allowed = Arc::new(AtomicBool::new(true));
     let current = allowed.clone();
     let grant: Sharing = Arc::new(move || current.load(Ordering::SeqCst));
-    let worker = worker(move |link: Link| {
+    let worker = worker(move |_: Link| {
         let session = Revocable {
-            supervisor: link.supervisor.clone(),
             grant: grant.clone(),
             started: signal.take(),
         };
@@ -1501,7 +1483,6 @@ fn every_kind_of_effect_is_asked_in_plain_words() {
             ElementOp::Choose(text("Delete all")),
             "choose “Delete all” in the list “Send”",
         ),
-        (ElementOp::Reveal, "scroll to “Send”"),
     ] {
         input(InputEvent::Element(op), want);
     }

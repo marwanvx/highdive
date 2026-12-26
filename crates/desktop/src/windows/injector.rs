@@ -37,7 +37,6 @@ struct Frame {
     touches: u64,
 }
 
-/// What Highdive itself holds down, shared with the guards that release it.
 #[derive(Default)]
 struct Holding {
     held: Vec<String>,
@@ -92,7 +91,7 @@ fn cursor() -> Option<POINT> {
     unsafe { GetCursorPos(&mut at) }.ok().map(|()| at)
 }
 
-/// Whether the window's thread still takes messages. A window that has closed is not one that hangs.
+/// A window that has closed is not one that hangs.
 fn answers(window: u64) -> bool {
     // SAFETY: a message without pointers; the call returns after the time given at the latest.
     unsafe {
@@ -180,7 +179,6 @@ impl Injector {
         });
     }
 
-    /// The last frame's positions no longer apply.
     pub fn forget(&mut self) {
         self.frame = None;
     }
@@ -192,12 +190,10 @@ impl Injector {
         }
     }
 
-    /// The agent is done with the pointer.
     pub fn release_pointer(&mut self) {
         self.watch.hold_pointer(false);
     }
 
-    /// How to read the field the next text goes into.
     pub fn read_back(&mut self, read: ReadBack) {
         self.read = Some(read);
     }

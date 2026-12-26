@@ -9,7 +9,7 @@ use tokio::{
     time::timeout,
 };
 use tokio_tungstenite::{
-    WebSocketStream, connect_async,
+    WebSocketStream, connect_async_with_config,
     tungstenite::{
         Message,
         client::IntoClientRequest,
@@ -66,7 +66,11 @@ impl Engine for Flux {
         let request = request(&(self.key)()?)?;
         let (socket, _) = self
             .runtime
-            .block_on(async { timeout(Duration::from_secs(8), connect_async(request)).await })
+            .block_on(async {
+                // No delay for small packets: the end of the turn must not wait for an acknowledgement.
+                let connect = connect_async_with_config(request, None, true);
+                timeout(Duration::from_secs(8), connect).await
+            })
             .map_err(|_| SpeechError::Timeout)?
             .map_err(|e| match e {
                 tokio_tungstenite::tungstenite::Error::Http(r)

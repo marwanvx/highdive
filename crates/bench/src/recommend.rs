@@ -9,7 +9,6 @@ pub struct Measured {
     pub total: usize,
     /// Speech end to final text: silence gate, backlog and final decode.
     pub p90_ms: f64,
-    /// Every measured tail in clip order, for the report.
     pub tails_ms: Vec<u32>,
 }
 
@@ -74,8 +73,7 @@ fn measure(model: &'static str) -> Result<Measured> {
     })
 }
 
-/// `highdive setup voice`: benchmark every installed English model, then recommend one. The clips
-/// are English, so the figures are a guide to the speed of the same size in another language.
+/// The clips are English, so the figures are a guide to the speed of the same size in another language.
 pub fn run() -> Result<()> {
     machine();
     // Other work slows decoding and would unfairly demote the larger models.

@@ -183,7 +183,6 @@ pub(crate) fn within(path: &Path, dir: &Path) -> bool {
     inside(path) || other_names(path).iter().any(|name| inside(name))
 }
 
-/// The other hard links of a file.
 fn other_names(path: &Path) -> Vec<PathBuf> {
     let mut names = Vec::new();
     if !path.is_file() || identity(path).is_none_or(|(.., links)| links < 2) {

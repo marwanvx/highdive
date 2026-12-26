@@ -43,8 +43,8 @@ struct Ui {
     _runtime: tempfile::TempDir,
     config: tempfile::TempDir,
     daemon: UnixListener,
-    /// The subscriptions of the bar and the settings page: events written here reach both.
-    subscribers: Vec<UnixStream>,
+    /// The bar's subscription; none once the daemon is gone.
+    subscriber: Option<UnixStream>,
 }
 
 impl Drop for Ui {
@@ -95,7 +95,6 @@ fn accept(
 }
 
 impl Ui {
-    /// `config` is the text of config.toml.
     fn start(config: &str) -> Self {
         Self::start_with(config, &[])
     }
@@ -159,29 +158,24 @@ impl Ui {
             .env("XDG_CONFIG_HOME", home.path())
             .env("QT_QUICK_BACKEND", "software")
             .env_remove("WAYLAND_DISPLAY")
-            // The page talks to the keyring on the session bus: never to the owner's.
+            // The page talks to the keyring on the session bus: never to the user's.
             .env_remove("DBUS_SESSION_BUS_ADDRESS")
             .spawn()
             .unwrap();
-        let subscribers = (0..2)
-            .map(|_| {
-                let (mut stream, _) = accept(&daemon, &mut child);
-                let mut line = String::new();
-                BufReader::new(stream.try_clone().unwrap())
-                    .read_line(&mut line)
-                    .unwrap();
-                assert_eq!(line.trim(), r#"{"command":"subscribe"}"#);
-                stream.write_all(b"{\"status\":\"running\"}\n").unwrap();
-                stream
-            })
-            .collect();
+        let (mut stream, _) = accept(&daemon, &mut child);
+        let mut line = String::new();
+        BufReader::new(stream.try_clone().unwrap())
+            .read_line(&mut line)
+            .unwrap();
+        assert_eq!(line.trim(), r#"{"command":"subscribe"}"#);
+        stream.write_all(b"{\"status\":\"running\"}\n").unwrap();
         Self {
             _screen: screen,
             child,
             _runtime: runtime,
             config: home,
             daemon,
-            subscribers,
+            subscriber: Some(stream),
         }
     }
 
@@ -197,9 +191,8 @@ impl Ui {
     fn send(&mut self, event: &VoiceEvent) {
         let mut line = serde_json::to_vec(event).unwrap();
         line.push(b'\n');
-        for stream in &mut self.subscribers {
-            stream.write_all(&line).unwrap();
-        }
+        let stream = self.subscriber.as_mut().expect("a running daemon");
+        stream.write_all(&line).unwrap();
     }
 }
 
@@ -424,7 +417,6 @@ fn annotations_are_drawn_click_through_and_masked_out_of_model_frames() {
         "{used:?} in {own:?}"
     );
 
-    // Clearing takes the window down.
     ui.send(&VoiceEvent::Annotate {
         shapes: vec![],
         seconds: 0,
@@ -588,7 +580,6 @@ fn a_reply_stays_where_the_user_drags_it_and_the_wheel_sizes_it() {
     });
     assert!(ui.config_text().starts_with("# mine\n"));
 
-    // The next one appears there too, and a click sends it away.
     let next = say(&mut ui, "Again");
     let at = middle(next);
     assert!(near_to(at), "{at:?}");
@@ -612,7 +603,6 @@ fn press(c: &RustConnection, root: Window, x: i16, y: i16, button: u8) {
     c.flush().unwrap();
 }
 
-/// Type text on the keyboard the X server has, with real key events.
 fn type_keys(c: &RustConnection, keysyms: &[u32]) {
     let setup = c.setup();
     let (min, max) = (setup.min_keycode, setup.max_keycode);
@@ -687,6 +677,31 @@ fn said(ui: &mut Ui) -> String {
 
 #[test]
 #[ignore = "opens windows, run only inside a dedicated xvfb-run"]
+fn a_typed_yes_that_answered_nothing_is_said() {
+    let mut ui = Ui::start("");
+    let (c, root, _, _) = connect();
+    ui.send(&VoiceEvent::Listening);
+    let g = geometry(&c, until("the bar", || window(&c, root, "Highdive")));
+    click(&c, root, g.0 + 80, g.1 + g.3 as i16 / 2);
+    let input = until("the text box", || window(&c, root, "Highdive input"));
+    let g = geometry(&c, input);
+    click(&c, root, g.0 + 100, g.1 + 20);
+    type_keys(&c, &text_keys("yes"));
+    type_keys(&c, &[RETURN]);
+    loop {
+        let (stream, _) = accept(&ui.daemon, &mut ui.child);
+        let mut line = String::new();
+        BufReader::new(&stream).read_line(&mut line).unwrap();
+        (&stream).write_all(b"{\"answered\":false}\n").unwrap();
+        if line.contains("\"say\"") {
+            break;
+        }
+    }
+    until("the reply", || window(&c, root, "Highdive reply"));
+}
+
+#[test]
+#[ignore = "opens windows, run only inside a dedicated xvfb-run"]
 fn the_text_box_takes_typed_requests_and_escape_closes_it_without_sending() {
     let mut ui = Ui::start("");
     let (c, root, _, _) = connect();
@@ -699,7 +714,6 @@ fn the_text_box_takes_typed_requests_and_escape_closes_it_without_sending() {
         until("the text box", || window(&c, root, "Highdive input"))
     };
 
-    // Typed with real key events into the box, sent with Enter, and the box closes.
     let input = open(bar);
     let g = geometry(&c, input);
     // Without a window manager the pointer decides which window gets keys.
@@ -753,7 +767,6 @@ fn the_text_box_takes_typed_requests_and_escape_closes_it_without_sending() {
         window(&c, root, "Highdive input").is_none().then_some(())
     });
 
-    // Escape closes the box and sends nothing.
     let input = open(until("the bar", || window(&c, root, "Highdive")));
     let g = geometry(&c, input);
     click(&c, root, g.0 + 100, g.1 + 20);
@@ -930,7 +943,6 @@ fn the_settings_page_saves_choices_by_keyboard_and_keeps_comments() {
         "the user's comments and layout stay:\n{saved}"
     );
 
-    // Escape on the home page closes it without ending the app.
     type_keys(&c, &[ESCAPE]);
     until("the page to close", || {
         window(&c, root, "Highdive settings")
@@ -993,7 +1005,7 @@ fn switching_provider_needs_no_other_switch_and_clears_the_saved_model() {
     let (c, root, _, _) = connect();
     let page = open_settings(&mut ui, &c, root);
     let g = geometry(&c, page);
-    // AI, then the chosen provider, then the first of the five: all three are the first row of their page.
+    // AI, then the chosen provider, then the first one listed: all three are the first row of their page.
     for _ in 0..3 {
         click(&c, root, g.0 + 200, g.1 + 105);
         pause(500);
@@ -1097,7 +1109,6 @@ fn only_the_bar_reads_the_desktops_look() {
     assert_eq!(reads(), 3, "the overlay or the settings page read it too");
 }
 
-/// The next request to the daemon socket and its answer line.
 fn asked(ui: &mut Ui, reply: &str) -> String {
     let (stream, _) = accept(&ui.daemon, &mut ui.child);
     let mut line = String::new();
@@ -1192,14 +1203,12 @@ fn the_bar_follows_voice_agent_and_reply_state_by_state() {
 
     let start = Instant::now();
     ui.send(&VoiceEvent::Push { down: true });
-    // Its edge lights up.
     until("the lit edge", || {
         (painted(&c, bar, (0, 0, 400, 9), BLUE) > 50).then_some(())
     });
     let elapsed = start.elapsed();
     eprintln!("push event to Listening pixels {elapsed:?}");
     assert!(elapsed < Duration::from_millis(150));
-    // Real levels: a loud moment is bigger than a quiet one.
     let quiet = painted(&c, bar, (16, 10, 48, 46), BLUE);
     for _ in 0..22 {
         ui.send(&VoiceEvent::Level { percent: 90 });
@@ -1209,7 +1218,6 @@ fn the_bar_follows_voice_agent_and_reply_state_by_state() {
         (painted(&c, bar, (16, 10, 48, 46), BLUE) > quiet + 100).then_some(())
     });
 
-    // What is heard stands in the bar.
     ui.send(&VoiceEvent::Partial {
         text: "open settings and".into(),
     });
@@ -1245,13 +1253,11 @@ fn the_bar_follows_voice_agent_and_reply_state_by_state() {
         });
     }
 
-    // Acting: one short line, and Stop.
     ui.send(&VoiceEvent::Status {
         state: "working".into(),
         text: r#"open_app {"name":"Discord"}"#.into(),
     });
     until("Stop", || stop_shown(&c, bar).then_some(()));
-    // Paused, failed and done each show their own colour.
     ui.send(&VoiceEvent::Status {
         state: "paused".into(),
         text: "Paused. Say continue.".into(),
@@ -1359,7 +1365,6 @@ fn bar_layout_follows_desktop_text_size_and_high_contrast() {
     let _ = &mut ui;
 }
 
-/// A stand-in desktop: a dark panel across the top (as tall as the work area leaves out) and an app window.
 fn backdrop(c: &RustConnection, root: Window, w: u16, h: u16) {
     let paint = |x: i16, y: i16, w: u16, h: u16, rgb: u32| {
         let id = c.generate_id().unwrap();
@@ -1572,7 +1577,6 @@ fn every_state_of_the_bar_is_drawn_below_the_panel() {
         drop(ui);
     }
 
-    // Bigger text and high contrast, as GNOME's settings say.
     let mut ui = Ui::with_appearance("1.5", "true");
     ui.send(&VoiceEvent::Listening);
     ui.send(&VoiceEvent::Push { down: true });
@@ -1833,7 +1837,6 @@ fn settings_window(c: &RustConnection, root: Window) -> Window {
     page
 }
 
-/// A picture of the settings window, kept when HIGHDIVE_SHOTS is set.
 fn shoot_page(c: &RustConnection, root: Window, page: Window, name: &str) {
     pause(500);
     shoot(c, root, geometry(c, page), name);
@@ -2035,7 +2038,7 @@ fn disconnect_quits_the_ui_even_with_settings_open() {
     let mut ui = Ui::start("");
     let (c, root, _, _) = connect();
     open_settings(&mut ui, &c, root);
-    ui.subscribers.clear();
+    ui.subscriber = None;
     let status = until("the UI to exit after daemon shutdown", || {
         ui.child.try_wait().unwrap()
     });

@@ -37,10 +37,8 @@ pub struct X11Desktop {
     x11: X11,
     /// Where drawings go: the daemon shows them on the bar's Qt overlay.
     overlay: Option<Link>,
-    /// Layout generation and native client of the last frame.
     shown: Option<FrameTarget>,
     values: Values,
-    /// The largest picture the model in use sees; larger captures are shrunk to it.
     pub limit: Option<Limit>,
 }
 
@@ -57,7 +55,6 @@ impl X11Desktop {
 }
 
 impl X11Desktop {
-    /// Draw annotations on the Qt overlay through this task link.
     pub fn with_overlay(mut self, link: Link) -> Self {
         self.overlay = Some(link);
         self

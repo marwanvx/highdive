@@ -4,7 +4,7 @@
 //! only the catalogue registered as dynamic tools, and anything else the model reaches
 //! for is refused and cancels the turn. MCP servers from the user's config are switched off
 //! on the app-server itself (a thread cannot), and the refusal below is the second layer.
-use super::{Engine, EngineError, Image, ToolHost, ToolSpec};
+use super::{EngineError, Image, ToolHost, ToolSpec};
 use crate::task::{Phase, Reply};
 use serde_json::{Value, json};
 use std::{
@@ -162,7 +162,6 @@ impl Meter {
     }
 }
 
-/// One rate-limit window of the ChatGPT plan, as `account/rateLimits/read` reports it.
 #[derive(Debug, PartialEq, Eq)]
 pub struct UsageWindow {
     pub used_percent: u8,
@@ -183,13 +182,11 @@ pub struct Codex<R, W> {
     rx: Lines<BufReader<R>>,
     tx: W,
     next_id: u64,
-    /// Server messages that arrived while waiting for a response.
     queue: VecDeque<Value>,
     thread: String,
     tools: Vec<String>,
     #[cfg(feature = "live-codex-test")]
     trace: Option<std::time::Instant>,
-    /// The model tier of the next turns: Codex's reasoning effort.
     speed: crate::Speed,
     /// The model list launch::catalog wrote, kept while its threads may read it.
     catalog: Option<tempfile::TempPath>,
@@ -210,7 +207,6 @@ impl Codex<ChildStdout, ChildStdin> {
             .await
     }
 
-    /// The models this ChatGPT plan offers that can read the screen, as Codex lists them.
     pub async fn models(consent: &Consent) -> Result<Vec<String>, EngineError> {
         let mut codex = Self::launch(consent).await?;
         let models = codex.handshake().await?;
@@ -387,7 +383,6 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Codex<R, W> {
             .map_err(|_| protocol(format!("timed out during {method}")))?
     }
 
-    /// Initialize, require a ChatGPT login and list the models.
     async fn handshake(&mut self) -> Result<Vec<Value>, EngineError> {
         self.request(
             "initialize",
@@ -417,7 +412,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Codex<R, W> {
         Ok(models["data"].as_array().cloned().unwrap_or_default())
     }
 
-    /// The plan's usage windows, for the status the user sees. Needs no thread and no model request.
+    /// Needs no thread and no model request.
     pub async fn plan_usage(&mut self) -> Result<PlanUsage, EngineError> {
         let reply = self
             .request(
@@ -443,8 +438,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Codex<R, W> {
         })
     }
 
-    /// One warm thread for the session, with only the catalogue registered: on the model the
-    /// user picked, else the preferred one, else Codex's default.
+    /// One warm thread for the session, with only the catalogue registered, on the model `pick` chooses.
     async fn open_thread(
         &mut self,
         models: &[Value],
@@ -654,8 +648,8 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Codex<R, W> {
     }
 }
 
-impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Engine for Codex<R, W> {
-    async fn run(
+impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Codex<R, W> {
+    pub async fn run(
         &mut self,
         request: &str,
         frame: Option<&Image>,
@@ -714,7 +708,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Engine for Codex<R, W> {
                             let _ = timeout(INTERRUPT_WAIT, self.cancel(&turn)).await;
                             if retried {
                                 return Err(EngineError::Failed(format!(
-                                    "the model did not answer for {} seconds, twice. Try again, or say continue.",
+                                    "the model did not answer for {} seconds, twice. Try again.",
                                     crate::budget::scaled(NO_ANSWER).as_secs()
                                 )));
                             }

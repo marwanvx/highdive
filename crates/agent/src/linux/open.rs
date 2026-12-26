@@ -15,10 +15,7 @@ use tokio::{process::Command, time::timeout};
 
 /// Where desktop entries live, most specific first (the XDG order).
 pub fn app_dirs() -> Vec<PathBuf> {
-    let home = env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .or_else(|| env::home_dir().map(|h| h.join(".local/share")));
+    let home = highdive_core::folders::data_home();
     let system = env::var("XDG_DATA_DIRS")
         .ok()
         .filter(|s| !s.is_empty())
@@ -64,15 +61,12 @@ pub(crate) const CODE_EXTENSIONS: &[&str] = &[
 pub(crate) fn runs_code(real: &Path, meta: &fs::Metadata) -> bool {
     let mut head = [0u8; 2];
     meta.permissions().mode() & 0o111 != 0
-        || real
-            .extension()
-            .is_some_and(|e| CODE_EXTENSIONS.contains(&e.to_string_lossy().to_lowercase().as_str()))
+        || code_name(real)
         || fs::File::open(real)
             .and_then(|mut f| f.read_exact(&mut head))
             .is_ok_and(|()| &head == b"#!")
 }
 
-/// What a path the user may open leads to.
 pub(crate) fn real(path: &Path) -> Result<PathBuf, String> {
     path.canonicalize().map_err(|e| e.to_string())
 }

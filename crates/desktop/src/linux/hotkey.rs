@@ -1,5 +1,5 @@
 //! Global push-to-talk key through the XDG GlobalShortcuts portal (GNOME 48+ and KDE).
-//! Tests drive the same code with a fake adapter: a live bind asks the owner for a new
+//! Tests drive the same code with a fake adapter: a live bind asks the user for a new
 //! permission, so it is never run automatically.
 use crate::adapters::{Edge, Hotkey};
 use ashpd::desktop::{
@@ -34,7 +34,6 @@ struct Bound {
 }
 
 impl PortalHotkey {
-    /// The push-to-talk key.
     pub fn new() -> Self {
         Self {
             bound: None,
@@ -43,7 +42,7 @@ impl PortalHotkey {
         }
     }
 
-    /// The key that opens the text box from idle: a second shortcut through the same portal path.
+    /// The key that opens the text box from idle.
     pub fn type_box() -> Self {
         Self {
             id: TYPE.0,
@@ -164,8 +163,8 @@ impl Hotkey for PortalHotkey {
     }
 }
 
-/// Register `shortcut` and stream its edges (any key: push to talk, or the one that opens the text box): Some(true) on press, Some(false) on release, None on loss during a hold.
-/// Fails here, not later, when the desktop refuses the shortcut.
+/// Register `shortcut` (push to talk, or the one that opens the text box) and stream its edges: Some(true) on
+/// press, Some(false) on release, None on loss during a hold. Fails here if the desktop refuses it.
 pub fn push_to_talk<H: Hotkey + 'static>(
     hotkey: H,
     shortcut: String,

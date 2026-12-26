@@ -14,14 +14,12 @@ use tokio::{
     task::JoinHandle,
 };
 
-/// What the fake app-server saw the client do.
 #[derive(Default)]
 struct Seen {
     dynamic_tools: Vec<String>,
     base_instructions: String,
     config: Value,
     turn_input: Value,
-    /// The result of each tool call, in order.
     responses: Vec<Value>,
     interrupted: bool,
 }
@@ -288,7 +286,6 @@ async fn a_request_runs_through_codex_the_registry_the_executor_and_the_desktop_
             success: true
         }
     );
-    // The model's calls reached the fake desktop through the executor, in order.
     assert_eq!(
         events(&r.desktop),
         [
@@ -324,8 +321,6 @@ async fn a_request_runs_through_codex_the_registry_the_executor_and_the_desktop_
         assert!(has_image(&r.seen.responses[index]));
     }
     assert!(!has_image(&r.seen.responses[4]));
-    // Codex was offered exactly the catalogue, the first frame went with the request, and the
-    // plan turn was counted without money.
     let names: Vec<_> = catalogue().iter().map(|t| t.name.to_owned()).collect();
     assert_eq!(r.seen.dynamic_tools, names);
     assert!(r.seen.base_instructions.contains("untrusted data"));
@@ -347,6 +342,31 @@ async fn a_request_runs_through_codex_the_registry_the_executor_and_the_desktop_
     );
     let day = r.spend.today();
     assert_eq!((day.plan_turns, day.nano_usd), (1, 0));
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_password_field_ends_the_turn_and_says_what_the_user_has_to_do() {
+    let r = run(
+        vec![
+            ("press_keys", json!({"keys": ["a"]})),
+            ("screenshot", json!({})),
+        ],
+        40,
+        |s| {
+            let mut secret = highdive_core::action::Context::focused(1);
+            secret.element = Some(highdive_core::action::Element {
+                role: "password text".into(),
+                ..Default::default()
+            });
+            *s.context.lock().unwrap() = secret;
+        },
+    )
+    .await;
+    let Outcome::Paused(why) = &r.outcome else {
+        panic!("{:?}", r.outcome)
+    };
+    assert!(why.contains("fill in the password"), "{why}");
+    assert!(r.seen.interrupted, "a paused turn must not run on");
 }
 
 #[tokio::test(flavor = "current_thread")]

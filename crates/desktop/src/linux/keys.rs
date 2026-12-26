@@ -59,7 +59,6 @@ impl Injected {
     }
 }
 
-/// One key press seen on the server.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Press {
     pub escape: bool,
@@ -126,7 +125,7 @@ impl Keys {
         })
     }
 
-    /// The next key press; auto-repeat is skipped.
+    /// Auto-repeat is skipped.
     pub fn next(&self) -> io::Result<Press> {
         loop {
             if let Event::XinputRawKeyPress(e) = self.conn.wait_for_event().map_err(Error::other)?

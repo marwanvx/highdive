@@ -76,7 +76,6 @@ async fn drive(
     }
 }
 
-/// How long the compositor may take to read what is queued for it.
 const FLUSH_LIMIT: Duration = Duration::from_secs(2);
 /// Text is written in runs of about this many key steps, so the socket is never asked for all of it
 /// and a Stop takes effect between runs.
@@ -172,7 +171,6 @@ impl EisInput {
 }
 
 impl EisInput {
-    /// The key that types this character under the compositor's keymap and active group.
     pub fn key_code(&self, c: char) -> io::Result<u32> {
         let devices = self.devices.borrow();
         let d = devices
@@ -200,7 +198,6 @@ impl EisInput {
     }
 }
 
-/// The compositor's keymap text for this keyboard.
 fn keymap_text(device: &Device) -> io::Result<Vec<u8>> {
     let map = device.keymap().ok_or_else(disconnected)?;
     if map.type_ != ei::keyboard::KeymapType::Xkb {
@@ -214,7 +211,6 @@ fn keymap_text(device: &Device) -> io::Result<Vec<u8>> {
     Ok(text)
 }
 
-/// The evdev code of Escape, the key of the double Escape stop.
 const KEY_ESC: u32 = 1;
 
 fn timestamp() -> u64 {

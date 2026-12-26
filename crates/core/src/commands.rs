@@ -56,7 +56,6 @@ enum Kind {
     No,
 }
 
-/// The phrases that are reflexes and answers: English always, plus one language's own.
 #[derive(Clone, Debug)]
 pub struct Phrases(Vec<(Kind, String)>);
 
@@ -127,7 +126,6 @@ pub fn reflex(text: &str) -> Option<Reflex> {
     english().reflex(text)
 }
 
-/// The English yes or no answer; see `Phrases::answer`.
 pub fn answer(text: &str) -> Option<bool> {
     english().answer(text)
 }

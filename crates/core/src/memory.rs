@@ -35,7 +35,6 @@ struct Saved {
 pub struct Store(PathBuf);
 
 impl Store {
-    /// `highdive/memory.json` under this user's state folder.
     pub fn user() -> io::Result<Self> {
         Ok(Self(
             crate::folders::state_home()?.join("highdive/memory.json"),
@@ -191,7 +190,6 @@ fn missing(id: u32) -> io::Error {
     io::Error::other(format!("there is no memory {id}"))
 }
 
-/// The text as it is kept, one line, or why it is not.
 pub fn check(text: &str) -> io::Result<String> {
     // Line breaks and direction overrides could disguise what the approval question shows.
     let text: String = text

@@ -2,9 +2,9 @@
 // that currently owns io.github.marwanvx.Highdive on the session bus (the Highdive daemon).
 // Anyone else gets AccessDenied, and Changed is sent only to that owner, never broadcast.
 // Residual risk: another process of the same user that claims the name first.
-// PointerTakeover is the one thing seen of the mouse: physical pointer input while the agent is using the
-// one seat pointer (between PointerAt and PointerRelease), sent to that same owner only. Nothing is hidden or drawn
-// in place of the owner's pointer; when the agent is done the pointer goes back where the owner left it.
+// PointerTakeover is the one thing seen of the mouse: physical pointer input while the agent is using
+// the one seat pointer (between PointerAt and PointerRelease), sent to that same owner only. Nothing is
+// hidden or drawn in place of the user's pointer; afterwards it goes back where the user left it.
 // EscapePressed is the one thing seen of the keyboard: a fresh Escape press, observed on the stage
 // without consuming it and sent to that same owner only. No other key is read or reported.
 import Clutter from 'gi://Clutter';
@@ -23,24 +23,21 @@ const DEBOUNCE_MS = 30;
 export default class HighdiveWindows extends Extension {
     enable() {
         this._generation = 1;
-        this._ids = [];
-        this._windows = new Map();
+        this._windows = new Set();
         this._timer = 0;
         this._dbus = Gio.DBusExportedObject.wrapJSObject(XML, this);
         this._dbus.export(Gio.DBus.session, PATH);
 
-        const connect = (obj, signal) => this._ids.push([obj, obj.connect(signal, () => this._changed())]);
-        const display = global.display;
-        for (const s of ['restacked', 'notify::focus-window', 'workareas-changed', 'in-fullscreen-changed'])
-            connect(display, s);
-        connect(global.backend.get_monitor_manager(), 'monitors-changed');
-        connect(global.workspace_manager, 'active-workspace-changed');
-        for (const s of ['showing', 'hiding', 'hidden'])
-            connect(Main.overview, s);
-        this._ids.push([display, display.connect('window-created', (_d, w) => {
+        const changed = () => this._changed();
+        const on = (obj, ...signals) => obj.connectObject(...signals.flatMap(s => [s, changed]), this);
+        on(global.display, 'restacked', 'notify::focus-window', 'workareas-changed', 'in-fullscreen-changed');
+        on(global.backend.get_monitor_manager(), 'monitors-changed');
+        on(global.workspace_manager, 'active-workspace-changed');
+        on(Main.overview, 'showing', 'hiding', 'hidden');
+        global.display.connectObject('window-created', (_d, w) => {
             this._watch(w);
             this._changed();
-        })]);
+        }, this);
         for (const a of global.get_window_actors())
             this._watch(a.meta_window);
         this._drawing = null;
@@ -50,29 +47,27 @@ export default class HighdiveWindows extends Extension {
                 this._clear();
                 this._release();
             });
-        this._escape = global.stage.connect('captured-event', (_stage, event) => {
+        global.stage.connectObject('captured-event', (_stage, event) => {
             // Never consume the event or restore over the user's new position.
             if (this._pointer && physicalPointer(event, Clutter.EventType)) {
                 this._release(false);
                 this._emit('PointerTakeover', null);
             }
             return captured(event, Clutter, () => this._emit('EscapePressed', null));
-        });
+        }, this);
     }
 
     disable() {
         this._clear();
         this._release();
         Gio.bus_unwatch_name(this._daemon);
-        global.stage.disconnect(this._escape);
-        for (const [obj, id] of this._ids)
-            obj.disconnect(id);
-        for (const [w, ids] of this._windows)
-            ids.forEach(id => w.disconnect(id));
+        for (const obj of [global.display, global.backend.get_monitor_manager(), global.workspace_manager,
+            Main.overview, global.stage, ...this._windows])
+            obj.disconnectObject(this);
         if (this._timer)
             GLib.source_remove(this._timer);
         this._dbus.unexport();
-        this._ids = this._windows = this._dbus = null;
+        this._windows = this._dbus = null;
         this._timer = 0;
     }
 
@@ -84,12 +79,14 @@ export default class HighdiveWindows extends Extension {
             this._clear();
             this._changed();
         };
-        const ids = ['position-changed', 'size-changed', 'notify::minimized', 'workspace-changed'].map(s => w.connect(s, moved));
-        ids.push(w.connect('unmanaged', () => {
-            this._windows.delete(w);
-            moved();
-        }));
-        this._windows.set(w, ids);
+        w.connectObject('position-changed', moved, 'size-changed', moved, 'notify::minimized', moved, 'workspace-changed', moved,
+            'unmanaged', () => {
+                // The Shell's tracker would otherwise keep the closed window alive.
+                w.disconnectObject(this);
+                this._windows.delete(w);
+                moved();
+            }, this);
+        this._windows.add(w);
     }
 
     _changed() {
@@ -199,7 +196,7 @@ export default class HighdiveWindows extends Extension {
     }
 
     // The agent is about to move the one seat pointer to (x, y). The first call of a use notes where the
-    // owner's pointer is, before anything moves it. Nothing is drawn and the native pointer stays visible.
+    // user's pointer is, before anything moves it. Nothing is drawn and the native pointer stays visible.
     PointerAtAsync([x, y], invocation) {
         this._trusted(invocation, () => {
             const p = this._pointer ??= {original: global.get_pointer().slice(0, 2), timer: 0};
@@ -258,7 +255,7 @@ export default class HighdiveWindows extends Extension {
         d.actor.destroy();
     }
 
-    // Put the owner's pointer back, but only if it is still where the agent left it: after the owner moved it, it is his.
+    // Put the user's pointer back, unless the user has moved it since the agent left it.
     _release(restore = true) {
         const p = this._pointer;
         if (!p)

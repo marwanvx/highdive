@@ -145,7 +145,6 @@ fn setxkbmap(layout: &str, variant: &str) {
     assert!(status.success());
 }
 
-/// Group locked by the user, as the server reports it.
 fn locked_group(c: &impl Connection) -> u8 {
     use x11rb::protocol::xkb;
     xkb::use_extension(c, 1, 0).unwrap().reply().unwrap();

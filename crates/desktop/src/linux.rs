@@ -11,7 +11,7 @@ pub mod text;
 pub mod x11;
 
 use std::{
-    env, fs,
+    fs,
     io::{self, Write},
     os::unix::fs::{DirBuilderExt, PermissionsExt},
     path::PathBuf,
@@ -22,12 +22,7 @@ struct TokenStore(PathBuf);
 
 impl TokenStore {
     fn from_env() -> io::Result<Self> {
-        let state = env::var_os("XDG_STATE_HOME")
-            .map(PathBuf::from)
-            .filter(|p| p.is_absolute())
-            .or_else(|| env::home_dir().map(|home| home.join(".local/state")))
-            .ok_or_else(|| io::Error::other("cannot locate highdive state directory"))?;
-        Ok(Self(state.join("highdive")))
+        Ok(Self(highdive_core::folders::state_home()?.join("highdive")))
     }
 
     fn prepare(&self) -> io::Result<()> {
@@ -72,7 +67,7 @@ impl TokenStore {
 
 #[cfg(test)]
 fn live_portal_enabled() -> bool {
-    env::var("HIGHDIVE_LIVE_PORTAL").as_deref() == Ok("1")
+    std::env::var("HIGHDIVE_LIVE_PORTAL").as_deref() == Ok("1")
 }
 
 #[cfg(test)]

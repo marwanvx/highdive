@@ -1,16 +1,13 @@
 //! The providers Highdive can send requests to. This table is what the engine, the config, the CLI and
 //! the settings page know about them: an ordinary OpenAI-compatible service is one more row.
 
-/// How a provider is spoken to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Protocol {
-    /// The Codex program on this computer.
     Codex,
     /// OpenAI Responses.
     Responses,
     /// OpenAI-compatible chat completions.
     Chat,
-    /// Anthropic Messages.
     Anthropic,
     /// Gemini generateContent.
     Gemini,
@@ -30,9 +27,7 @@ pub struct Provider {
     pub model: &'static str,
     /// Its name in the price table; empty: billed by what a reply says it cost.
     pub prices: &'static str,
-    /// A reply says what it cost.
     pub reports_cost: bool,
-    /// Where to read how to get a key.
     pub key_page: &'static str,
     /// The official mark as SVG, where its terms allow this use (see icons/NOTICE.md).
     pub icon: &'static str,

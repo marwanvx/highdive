@@ -130,7 +130,6 @@ fn public_site_tasks_run_only_when_asked_for() {
     assert_eq!(real.len(), 10);
     assert!(real.iter().all(|t| t.category == "real"));
     assert_eq!(selected(Some("real-book-find")).count(), 1);
-    // A request that is not in English.
     assert!(
         real.iter()
             .any(|t| !t.request.is_ascii() && t.id.contains("arabic"))

@@ -90,7 +90,6 @@ pub(crate) fn covered(scene: &Scene, seen: &[Rect], x: f64, y: f64) -> bool {
         || scene.overlays.iter().any(|o| inside(o) && seen.contains(o))
 }
 
-/// What a frame showed: the layout generation, the captured size and which window, of what size.
 #[derive(Clone)]
 pub(crate) struct Shown {
     pub(crate) generation: u64,
@@ -324,7 +323,7 @@ pub trait Desktop: Send {
     ) -> impl Future<Output = Outcome> + Send {
         async { Outcome::NotSent(io::ErrorKind::Unsupported.into()) }
     }
-    /// The agent is done using the pointer: give it back to the owner where the backend can.
+    /// The agent is done using the pointer: give it back to the user where the backend can.
     fn release_pointer(&mut self) -> impl Future<Output = ()> + Send {
         async {}
     }
@@ -337,7 +336,6 @@ pub trait Desktop: Send {
     ) -> impl Future<Output = io::Result<Option<highdive_desktop::adapters::HeldButton>>> + Send;
     /// Switchable windows, most recently used first.
     fn windows(&mut self) -> impl Future<Output = io::Result<Vec<Window>>> + Send;
-    /// Raise and focus the window an authorized `Control::Focus` names.
     fn activate(&mut self, authorized: Authorized) -> impl Future<Output = io::Result<()>> + Send;
     /// Change the system volume as authorized; the answer says the level now. The same on every
     /// backend of a system.
@@ -384,7 +382,6 @@ pub trait Desktop: Send {
     }
 }
 
-/// The drawing an authorized annotate effect carries.
 pub fn drawing(authorized: Authorized) -> io::Result<(Vec<Shape>, u32)> {
     match authorized.into_action().effect {
         Effect::Display(Display::Annotate { shapes, seconds }) => Ok((shapes, seconds)),
@@ -392,7 +389,6 @@ pub fn drawing(authorized: Authorized) -> io::Result<(Vec<Shape>, u32)> {
     }
 }
 
-/// The window an authorized focus control names.
 pub fn focus_id(authorized: Authorized) -> io::Result<u64> {
     match authorized.into_action().effect {
         Effect::Control(Control::Focus { id, .. }) => Ok(id),

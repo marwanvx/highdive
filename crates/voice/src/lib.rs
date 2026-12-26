@@ -32,15 +32,13 @@ type Frame = [f32; FRAME_SIZE];
 const PAUSE: usize = 21;
 /// Weight of the newest frame in the smoothed voice probability.
 const SMOOTHING: f32 = 0.4;
-/// Smoothed probability at which speech starts. Earshot's own segmenter attacks at 0.6, but
-/// real speech under noise sits near 0.5, so the attack threshold is the 0.5 the raw gate
-/// always used, sustained over three frames: a single noisy spike (measured up to 0.95 on
-/// white noise) no longer opens an utterance.
+/// Smoothed probability at which speech starts. Earshot's own segmenter attacks at 0.6, but real speech
+/// under noise sits near 0.5. It must hold for three frames, so that a single spike (measured up to 0.95
+/// on white noise) opens no utterance.
 const ATTACK: f32 = 0.5;
-/// The raw probability that holds an utterance open: exactly the old gate, because the
-/// 336 ms pause is tuned to it and the smoothing lag must not split a mid-sentence pause.
+/// The raw (unsmoothed) probability that holds an utterance open: the 336 ms pause is tuned to it, and
+/// smoothing lag must not split a mid-sentence pause.
 const HOLD: f32 = 0.5;
-/// Consecutive attack-level frames that confirm an onset.
 const ATTACK_FRAMES: usize = 3;
 /// Bound the effect of sustained noise or a lost push-to-talk release. Hands-free may finalize
 /// at the cap; push-to-talk must not send a command without a release.
@@ -64,9 +62,6 @@ impl Gate {
     pub fn push(&mut self, frame: Frame) -> Option<Event> {
         let score = self.detector.predict(frame).as_f32();
         self.smooth = SMOOTHING * score + (1. - SMOOTHING) * self.smooth;
-        // Opening an utterance needs sustained smoothed confidence, so a burst of noise that
-        // does not sound like speech never starts one. Holding and ending stay on the raw
-        // frame, exactly as before: the 336 ms pause is tuned to it.
         self.advance(self.smooth >= ATTACK, score >= HOLD)
     }
 
@@ -79,7 +74,6 @@ impl Gate {
             self.remaining -= 1;
             return (self.remaining == 0).then_some(Event::EndOfSpeech);
         }
-        // Idle: an onset is confirmed by consecutive attack-level frames.
         if attack {
             self.attack += 1;
             if self.attack >= ATTACK_FRAMES {
@@ -110,13 +104,12 @@ pub enum SpeechError {
     MissingKey,
     Network,
     Timeout,
-    /// There is no microphone to open. This and the two below are told apart on Windows.
+    /// This and the two below are told apart on Windows.
     NoMicrophone,
     /// Windows' privacy settings refuse desktop apps the microphone.
     MicrophoneBlocked,
     /// The microphone could not be opened, or stopped sending sound.
     Microphone,
-    /// The recognizer worked and there were no words in the sound.
     NoWords,
     /// A library a local engine needs is not on this computer. Windows only.
     Runtime,
@@ -167,10 +160,8 @@ pub struct Final {
     /// Audio was lost or a push-to-talk hold reached the cap before release.
     /// The caller asks for a repeat rather than acting on a possibly truncated command.
     pub incomplete: bool,
-    /// The talk key was still held when the capture limit was reached.
     pub talk_timed_out: bool,
-    /// False when the transcript cannot be trusted to act on (see `confidence`).
-    /// The caller shows what was heard and waits for the user to repeat it.
+    /// False: the caller shows what was heard and waits for a repeat (see `confidence`).
     pub confident: bool,
     /// Wall time from the last frame delivered to the recognizer through final decode.
     pub latency: Duration,
@@ -195,17 +186,14 @@ struct Packet {
     /// Audio was lost, or this is the cancellation marker for an overlong hold.
     gap: bool,
     talk_timed_out: bool,
-    /// The gate heard speech in this frame.
     voiced: bool,
 }
 
-/// What the microphone, the talk key or a fixture delivers, in order.
 #[derive(Clone)]
 // Frames dominate the stream; boxing them would allocate on the audio thread.
 #[allow(clippy::large_enum_variant)]
 pub(crate) enum Input {
     Frame(Frame),
-    /// Audio was lost right here.
     Gap,
     /// Talk key down (true) or up. Hands-free ignores it.
     Key(bool),
@@ -513,7 +501,7 @@ type Partial = Box<dyn FnMut(&str, Instant) + Send>;
 
 const BENCHMARK_MODEL: &str = "medium";
 
-/// The model size for `language`. `HIGHDIVE_MOONSHINE_EN` overrides it for English only.
+/// `HIGHDIVE_MOONSHINE_EN` overrides the model size for English only.
 fn moonshine_model(default: &str, language: &str) -> Result<String> {
     if language != "en" {
         return Ok(default.to_owned());
@@ -764,7 +752,6 @@ impl Recognizer {
         self.replay_from(std::io::BufReader::new(std::fs::File::open(path)?), emit)
     }
 
-    /// `replay` for WAV bytes that are already in memory.
     pub fn replay_from(
         &mut self,
         wav: impl std::io::Read,
@@ -783,7 +770,6 @@ impl Recognizer {
         Self::has_model(&moonshine_model(BENCHMARK_MODEL, "en")?, "en")
     }
 
-    /// Whether the Moonshine library and files for this size and language are installed.
     pub fn has_model(name: &str, language: &str) -> Result<bool> {
         if !models::moonshine_sizes(language).contains(&name) {
             return Ok(false);
@@ -867,7 +853,6 @@ fn validate_format(spec: hound::WavSpec) -> Result<()> {
 mod tests {
     use super::*;
 
-    /// An engine that fails one stage of its first utterance and then works.
     struct Flaky {
         stage: &'static str,
         began: usize,
@@ -1025,7 +1010,6 @@ mod tests {
             assert_eq!(gate.advance(false, true), None);
             assert_eq!(gate.advance(false, false), None);
         }
-        // Sustained attack-level frames are speech and do open one.
         assert_eq!(gate.advance(true, true), None);
         assert_eq!(gate.advance(true, true), None);
         assert_eq!(gate.advance(true, true), Some(Event::Onset));

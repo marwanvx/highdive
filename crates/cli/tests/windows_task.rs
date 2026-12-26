@@ -82,16 +82,12 @@ fn dump() {
         .status();
 }
 
-// ---- the model ----
-
-/// One request to the model, waiting for its answer.
 struct Turn {
     body: Value,
     answer: Sender<Vec<(&'static str, Value)>>,
 }
 
 impl Turn {
-    /// What the tools answered since the last reply.
     fn results(&self) -> String {
         let messages = self.body["messages"]
             .as_array()
@@ -167,8 +163,6 @@ fn answer(mut stream: TcpStream, turns: &Sender<Turn>) -> Option<()> {
     )
     .ok()
 }
-
-// ---- the test window ----
 
 struct Window {
     child: Child,
@@ -264,8 +258,6 @@ impl Drop for Window {
     }
 }
 
-// ---- the daemon, its bar and one task ----
-
 struct Daemon(Child);
 
 impl Drop for Daemon {
@@ -283,7 +275,6 @@ struct Rig {
     desktop: Win32,
 }
 
-/// A request the daemon is working on. Its prompts are answered as the bar answers them.
 struct Task {
     events: Receiver<TaskEvent>,
     end: thread::JoinHandle<Ended>,
@@ -389,7 +380,6 @@ impl Rig {
         turn
     }
 
-    /// Answer the model's turn with steps, and return what the tools said about them.
     fn act(&self, turn: Turn, steps: Value) -> Turn {
         eprintln!(
             "model does: {}",
@@ -416,7 +406,6 @@ impl Rig {
         task.ended()
     }
 
-    /// The next prompt on the bar.
     fn prompt(&self) -> (u64, String) {
         loop {
             let event = self.bar.recv_timeout(PATIENCE).unwrap_or_else(|_| {
@@ -443,7 +432,6 @@ impl Rig {
         json!({"x": x - frame.x, "y": y - frame.y})
     }
 
-    /// Start a task and bring the test window to the front in it.
     fn on_window(&self, window: &Window, title: &str, request: &str) -> (Task, Turn) {
         let task = self.ask(request);
         let turn = self.turn();
@@ -539,9 +527,6 @@ fn saved(path: &Path) -> String {
     text.trim_start_matches('\u{feff}').replace("\r\n", "\n")
 }
 
-// ---- the tasks ----
-
-/// Opens Notepad by name, types, saves through its dialog, and checks the file.
 fn notepad(rig: &Rig) {
     kill("notepad.exe");
     let file = rig.home.join("Zoë 笔记 ملاحظة.txt");
@@ -591,7 +576,6 @@ fn click_and_read_back(rig: &Rig) {
         json!([{"op": "type", "at": at, "text": "héllo wörld\nsecond"}]),
     );
     assert_eq!(window.typed(), "héllo wörld\nsecond", "{}", turn.results());
-    // The model's own reading of a line of it.
     let mut region = rig.in_picture(window.id(), edit.x, edit.y);
     region["w"] = json!(edit.width);
     region["h"] = json!(edit.height);
@@ -603,7 +587,6 @@ fn click_and_read_back(rig: &Rig) {
     rig.timing();
 }
 
-/// The Send button waits; Don't allow and Allow do what they say.
 fn send_waits_for_approval(rig: &Rig) {
     let mut window = Window::open("hd send");
     let clicked = |window: &Window, mark| {
@@ -855,8 +838,6 @@ fn frozen_and_closed(rig: &Rig) {
     rig.done(turn, task);
 }
 
-// ---- the app suite's tasks that have a Windows app ----
-
 fn suite_editor(rig: &Rig) {
     let documents = rig.home.join("Documents");
     std::fs::create_dir_all(&documents).unwrap();
@@ -1004,8 +985,6 @@ fn many_tasks(rig: &Rig) {
     assert!(idle < 0.2, "{idle} s of CPU while idle");
 }
 
-// ---- the keys that start things, and an administrator's window ----
-
 fn front(rig: &Rig, window: &Window) {
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -1026,7 +1005,6 @@ fn helper(args: &[&str]) -> Daemon {
     )
 }
 
-/// What the bar is told went wrong.
 fn told(rig: &Rig) -> String {
     wait_for("a message on the bar", || {
         rig.bar.try_iter().find_map(|event| match event {
@@ -1036,7 +1014,6 @@ fn told(rig: &Rig) -> String {
     })
 }
 
-/// Keys pressed as the user presses them, down in order and up in reverse.
 fn chord(keys: &[VIRTUAL_KEY]) {
     let event = |key: &VIRTUAL_KEY, flags| INPUT {
         r#type: INPUT_KEYBOARD,

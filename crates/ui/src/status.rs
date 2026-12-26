@@ -13,12 +13,11 @@ mod ffi {
         #[qml_element]
         type Status = super::StatusRust;
 
-        /// `bar` is true for the bar alone: only it shows the subtitle style and the desktop's look, so only
-        /// it reads them (the look costs three `gsettings` processes each time).
+        /// Live events, the subtitle style and the desktop's look.
         #[qinvokable]
-        fn subscribe(self: Pin<&mut Status>, bar: bool);
+        fn subscribe(self: Pin<&mut Status>);
 
-        /// The stop button: the daemon's supervisor, on a thread of its own so a slow daemon cannot freeze the bar.
+        /// On a thread of its own, so a slow daemon cannot freeze the bar.
         #[qinvokable]
         fn stop(self: Pin<&mut Status>);
 
@@ -103,7 +102,6 @@ mod ffi {
             place: QString,
         );
 
-        /// The desktop's text scale, high contrast and animations.
         #[qsignal]
         fn appearance(
             self: Pin<&mut Status>,
@@ -408,6 +406,15 @@ impl ffi::Status {
                 let message = end.text.clone();
                 let _ =
                     gui.queue(move |status| status.status(message.as_str().into(), "busy".into()));
+            } else if let Ok(highdive_core::Said::Answered(false)) = result {
+                // A typed yes or no answers only the question that was open when the box opened.
+                let _ = gui.queue(|status| {
+                    status.status(
+                        "That answer did not count: the question had changed. Use its buttons."
+                            .into(),
+                        "busy".into(),
+                    )
+                });
             } else if result.is_err() {
                 let _ = gui.queue(|status| {
                     status.status(
@@ -427,11 +434,11 @@ impl ffi::Status {
         });
     }
 
-    fn subscribe(self: std::pin::Pin<&mut Self>, bar: bool) {
+    fn subscribe(self: std::pin::Pin<&mut Self>) {
         let gui = self.qt_thread();
         // Windows says when a setting changes.
         #[cfg(windows)]
-        if bar {
+        {
             show_appearance(&gui);
             let gui = gui.clone();
             crate::windows::on_settings_change(move || show_appearance(&gui));
@@ -455,16 +462,13 @@ impl ffi::Status {
                     });
                 }
             };
-            if bar {
-                show_style(&gui);
-                show_appearance(&gui);
-            }
+            show_style(&gui);
+            show_appearance(&gui);
             if let Err(err) = highdive_core::subscribe(|event| {
-                if bar
-                    && (matches!(
-                        event,
-                        VoiceEvent::Heard { .. } | VoiceEvent::Push { down: true }
-                    ) || matches!(&event, VoiceEvent::Status { state, .. } if matches!(state.as_str(), "done" | "partial" | "failed" | "stopped")))
+                if matches!(
+                    event,
+                    VoiceEvent::Heard { .. } | VoiceEvent::Push { down: true }
+                ) || matches!(&event, VoiceEvent::Status { state, .. } if matches!(state.as_str(), "done" | "partial" | "failed" | "stopped"))
                 {
                     show_style(&gui);
                     show_appearance(&gui);

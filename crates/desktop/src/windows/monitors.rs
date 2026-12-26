@@ -16,7 +16,7 @@ use std::io;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Monitor {
-    /// The `HMONITOR`, for calls that want one.
+    /// The `HMONITOR`.
     pub handle: isize,
     pub rect: Rect,
     pub primary: bool,

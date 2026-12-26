@@ -24,7 +24,6 @@ fn recycle(path: &HSTRING) -> ::windows::core::Result<()> {
     }
 }
 
-/// Move a file or folder to the Recycle Bin, or leave it.
 pub(crate) fn trash(path: &Path) -> Result<(), String> {
     let name = HSTRING::from(path.as_os_str());
     let done = super::on_sta(move || recycle(&name)).map_err(|e| e.to_string())?;

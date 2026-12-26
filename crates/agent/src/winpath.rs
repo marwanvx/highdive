@@ -30,14 +30,13 @@ pub(crate) fn network(path: &str) -> bool {
     }
 }
 
-/// The server and share of a network path, in one letter case: `\\server\share`.
+/// `server\share` of a network path, in one letter case.
 pub(crate) fn share(path: &str) -> String {
     let path = plain(&path.replace('/', r"\"));
     let names: Vec<&str> = path.split('\\').filter(|n| !n.is_empty()).take(2).collect();
     names.join(r"\").to_lowercase()
 }
 
-/// `C:\`, the start of a path from a drive's root.
 fn drive(path: &str) -> bool {
     matches!(path.as_bytes(), [letter, b':', b'\\', ..] if letter.is_ascii_alphabetic())
 }

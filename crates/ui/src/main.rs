@@ -3,12 +3,10 @@
 #[cfg(any(target_os = "linux", windows))]
 mod settings;
 #[cfg(any(target_os = "linux", windows))]
-// Without the control channel nothing on Windows raises the daemon's signals.
 mod status;
 #[cfg(windows)]
 mod windows;
 
-/// The `highdive` program beside this one.
 #[cfg(any(target_os = "linux", windows))]
 fn highdive() -> std::io::Result<std::process::Command> {
     let name = format!("highdive{}", std::env::consts::EXE_SUFFIX);
@@ -33,13 +31,10 @@ fn main() -> std::io::Result<()> {
 
     // GNOME's native Wayland toplevels can take focus even with Qt's no-focus hint.
     #[cfg(target_os = "linux")]
-    if env::var_os("QT_QPA_PLATFORM").as_deref() != Some("xcb".as_ref()) {
-        use std::{os::unix::process::CommandExt, process::Command};
-        return Err(Command::new(env::current_exe()?)
-            .args(env::args_os().skip(1))
-            .env("QT_QPA_PLATFORM", "xcb")
-            .exec());
-    }
+    // SAFETY: nothing else runs yet; Qt starts its threads below.
+    unsafe {
+        env::set_var("QT_QPA_PLATFORM", "xcb")
+    };
     #[cfg(windows)]
     {
         if windows::another_bar() {

@@ -604,7 +604,6 @@ fn script(task: &AppTask, env: &Env) -> Option<String> {
     Some(code.replace("{home}", &env.home.display().to_string()))
 }
 
-/// The session's home folder and what lives under it.
 pub struct Env {
     pub home: PathBuf,
 }
@@ -678,7 +677,6 @@ pub fn selected(only: Option<&str>) -> impl Iterator<Item = &'static AppTask> {
     })
 }
 
-/// The folders every desktop has and the task's own files.
 pub fn prepare(task: &AppTask, env: &Env) -> io::Result<()> {
     for dir in ["Documents", "Downloads", "Desktop"] {
         std::fs::create_dir_all(env.at(dir))?;
@@ -749,7 +747,6 @@ fn mentions(answer: &str, word: &str) -> bool {
     })
 }
 
-/// `mentions` any of the `|`-separated spellings.
 fn said(text: &str, word: &str) -> bool {
     word.split('|').any(|w| mentions(text, w))
 }
@@ -816,7 +813,6 @@ impl Want {
     }
 }
 
-/// The scripted success check: Ok, or everything that is wrong. `answer` is what the agent reported.
 pub fn judge(task: &AppTask, env: &Env, answer: &str) -> Result<(), String> {
     let wrong: Vec<_> = task
         .want

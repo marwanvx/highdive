@@ -490,7 +490,6 @@ class Stub {
     Shot "daemon-question" 420
     Check ((Click-Named $w "Allow") -and (Said "stand-in: answered True")) "Allow reaches the worker"
 
-    # Stop.
     Start-Sleep -Seconds 2
     Submit "long job"
     Check (Said "stand-in: request long job") "the third request arrives"

@@ -10,12 +10,10 @@ use zbus::{Connection, OwnedVariant, Proxy, proxy::CacheProperties};
 
 pub const BUS_NAME: &str = "io.github.marwanvx.Highdive";
 const SHELL: &str = "org.gnome.Shell";
-/// The first extension version that reports Escape presses.
 const ESCAPE_VERSION: u32 = 3;
 pub(crate) const PATH: &str = "/io/github/marwanvx/Highdive/Windows";
 pub(crate) const IFACE: &str = "io.github.marwanvx.Highdive.Windows1";
 const UUID: &str = "highdive@marwanvx.github.io";
-/// Base limit of one bridge call; see `bounded`.
 const BRIDGE_BUDGET: Duration = Duration::from_millis(750);
 
 /// Read-only bridge work (a snapshot, a property, a window list, an activation that can be repeated)
@@ -26,8 +24,8 @@ async fn bounded<T, F: Future<Output = T>>(work: impl FnMut() -> F) -> Option<T>
 }
 /// The bundled bridge ABI, not the extension catalog version or GNOME Shell release.
 pub const MIN_BRIDGE_VERSION: u32 = 4;
-/// The first bridge that puts the owner's pointer back after the agent used it and reports the
-/// owner's own motion during that time. Bridge 6 hid the native pointer instead; it is never used.
+/// The first bridge that puts the user's pointer back after the agent used it and reports the
+/// user's own motion during that time. Bridge 6 hid the native pointer instead; it is never used.
 pub const POINTER_RESTORE_VERSION: u32 = 7;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -136,10 +134,8 @@ fn overlay_error(e: zbus::Error) -> io::Error {
     io::Error::other(e)
 }
 
-/// The first extension version that repaints a still screen on request.
 const REDRAW_VERSION: u32 = 8;
 
-/// The first extension version that draws annotations.
 const OVERLAY_VERSION: u32 = 4;
 
 /// `Meta.WindowType` of the pop-ups an XWayland application opens: menu, drop-down menu, pop-up menu,
@@ -269,7 +265,6 @@ impl Shell {
         self.checked_version().await.map(drop)
     }
 
-    /// Whether the bridge can restore the owner's pointer and report physical takeover.
     pub fn restores_pointer(&self) -> bool {
         self.2 >= POINTER_RESTORE_VERSION
     }
@@ -461,7 +456,6 @@ impl Shell {
             .map(|(scene, _)| scene)
     }
 
-    /// The scene and the window system's record of its focused window, for the accessibility masks.
     pub async fn focused(
         &self,
         transforms: &[Transform],
@@ -490,7 +484,7 @@ impl Shell {
     }
 
     /// The agent's input moves the one seat pointer to (x, y). The first call of a use notes where
-    /// the owner's pointer was, and from then on the owner's own motion is a takeover. Needs bridge 7.
+    /// the user's pointer was, and from then on the user's own motion is a takeover. Needs bridge 7.
     pub async fn pointer_at(&self, x: i32, y: i32) -> io::Result<()> {
         let body = (x, y);
         let sent = self
@@ -499,7 +493,7 @@ impl Shell {
         sent.await.map(drop).map_err(overlay_error)
     }
 
-    /// The agent is done with the pointer: put it back where the owner left it, when it is still
+    /// The agent is done with the pointer: put it back where the user left it, when it is still
     /// where the agent left it, and stop watching for takeover.
     pub async fn release_pointer(&self) -> io::Result<()> {
         let sent = self
@@ -589,7 +583,7 @@ impl Shell {
             .collect())
     }
 
-    /// Raise and focus a window the extension listed; the Shell does the workspace switch.
+    /// The Shell does the workspace switch.
     pub async fn activate(&self, id: u64) -> io::Result<()> {
         self.call("Activate", Some(id)).await.map(drop)
     }
@@ -666,8 +660,7 @@ fn scene(
     if overview {
         return Err(denied("overview"));
     }
-    // A small square highdive-ui window is masked like a Shell drawing, not treated as a popup.
-    // The bar no longer draws such a window (it was the agent's pointer image), so this is dead code.
+    // Dead code: masks a small square highdive-ui window, the agent's pointer image the bar no longer draws.
     let mut occluders = Vec::new();
     for w in &windows[top + 1..] {
         let r = rect(w.4);
@@ -799,7 +792,6 @@ mod tests {
         shell
     }
 
-    /// The Shell handle and the fake extension's end of the connection, to emit signals from.
     async fn shell_and_server(reply: Reply, version: u32) -> (Shell, Connection) {
         peer(PATH, Fake(reply, version)).await
     }
@@ -837,7 +829,6 @@ mod tests {
         assert_eq!(absent.check().await, Err(BridgeError::Unavailable));
     }
 
-    /// Two granted monitors side by side, the second rotated to portrait and half the scale.
     fn two_monitors() -> (Reply, Vec<Transform>) {
         let (left, right): (Box4, Box4) = ((0, 0, 1920, 1080), (1920, 0, 540, 960));
         let mut on_right = win(2, (2000, 100, 300, 400), true, 255);
@@ -869,7 +860,6 @@ mod tests {
         let scene = shell.snapshot(&transforms, vec![]).await.unwrap();
         assert_eq!(scene.transform, transforms[1], "the portrait monitor");
         assert_eq!(scene.focused, rect((2000, 100, 300, 400)));
-        // Focus moves to the first monitor: the other stream is used.
         let mut moved = reply.clone();
         moved.4[0].6 = true;
         moved.4[1].6 = false;
@@ -1187,7 +1177,7 @@ mod tests {
         assert!(shell.restores_pointer());
         let original = shell.pointer_position().await.unwrap();
         assert!(original.0 >= 0. && original.1 >= 0.);
-        // A pointer use draws nothing, and releasing it puts the owner's pointer back.
+        // A pointer use draws nothing, and releasing it puts the user's pointer back.
         shell.pointer_at(80, 120).await.unwrap();
         assert!(shell.overlays().await.unwrap().is_empty());
         shell.release_pointer().await.unwrap();

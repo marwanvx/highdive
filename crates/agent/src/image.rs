@@ -60,15 +60,14 @@ impl Image {
         })
     }
 
-    /// The frame as a PNG, exact.
     pub fn to_png(&self) -> std::io::Result<Vec<u8>> {
         bgr_to_png(self.width, self.height, &self.bgr)
     }
 
     /// One flat colour: nothing has been drawn.
     pub(crate) fn is_blank(&self) -> bool {
-        let pixels = self.bgr.as_chunks::<3>().0;
-        pixels.iter().all(|p| Some(p) == pixels.first())
+        // Every pixel equals the one before it. One slice comparison is fast in a dev build too.
+        self.bgr.len() <= 3 || self.bgr[3..] == self.bgr[..self.bgr.len() - 3]
     }
 
     /// The share of pixels that differ visibly, 1 for a different size.

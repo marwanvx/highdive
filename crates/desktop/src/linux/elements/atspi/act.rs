@@ -14,7 +14,6 @@ const ENABLED: u32 = 1 << 8;
 const SENSITIVE: u32 = 1 << 24;
 const EDITABLE: u32 = 1 << 7;
 const DEFUNCT_OR_STALE: u32 = (1 << 6) | (1 << 27);
-const VISIBLE: u32 = 1 << 30;
 /// Second state word: ATSPI_STATE_READ_ONLY (43). Some toolkits keep EDITABLE on such a field and
 /// write into it when asked.
 const READ_ONLY: u32 = 1 << 11;
@@ -38,15 +37,12 @@ const CLICK_LIKE: [&str; 11] = [
 /// A lookup or action must not hold the task: the same budget as a text read.
 const ACT_BUDGET: Duration = Duration::from_millis(500);
 
-/// What an object exposes, read in one go.
 struct Exposed {
     states: u32,
     read_only: bool,
     text: bool,
-    component: bool,
     value: bool,
     selection: bool,
-    /// Index of the click-like action, if there is one.
     click: Option<i32>,
     editable_text: bool,
     /// Enabled up to its window and, outside a web page, not covered: see `cover`. Set by `check`.
@@ -73,7 +69,6 @@ async fn exposed(bus: &Connection, app: &str, path: &str) -> zbus::Result<Expose
         states: states.first().copied().unwrap_or(0),
         read_only: states.get(1).is_some_and(|s| s & READ_ONLY != 0),
         text: has(TEXT),
-        component: has(COMPONENT),
         value: has(VALUE),
         selection: has(SELECTION),
         click: click.and_then(|i| i32::try_from(i).ok()),
@@ -114,7 +109,6 @@ impl Exposed {
             replace: self.editable(),
             number: self.live() && self.reachable && self.value && self.enabled(),
             select_text: self.live() && self.text,
-            reveal: self.component,
             // These two depend on the role and the parent: see `set`.
             select: false,
             choose: false,
@@ -123,13 +117,7 @@ impl Exposed {
 }
 
 /// The element must still be what the map showed: a stale id never reaches a different object.
-/// `scrolled_away` allows one that is no longer on screen, to bring it back.
-async fn check(
-    bus: &Connection,
-    handle: &Handle,
-    element: &Element,
-    scrolled_away: bool,
-) -> io::Result<Exposed> {
+async fn check(bus: &Connection, handle: &Handle, element: &Element) -> io::Result<Exposed> {
     let (app, path) = (handle.app.as_str(), handle.object.as_str());
     let (exposed, name, role) = tokio::join!(
         exposed(bus, app, path),
@@ -144,22 +132,14 @@ async fn check(
     let same_role = INTERACTIVE
         .iter()
         .any(|(r, label)| *r == role && *label == element.role);
-    let there = if scrolled_away {
-        exposed.states & VISIBLE != 0 && exposed.states & DEFUNCT_OR_STALE == 0
-    } else {
-        exposed.live()
-    };
-    if !there || !same_role || clean(&name) != element.name {
+    if !exposed.live() || !same_role || clean(&name) != element.name {
         return Err(io::Error::other(
             "the element changed since the map: look again",
         ));
     }
-    // Scrolling something into view changes nothing, and it may well be out of reach.
-    if !scrolled_away {
-        let reach = cover::reach(bus, app, path).await;
-        exposed.reachable = !matches!(reach, cover::Reach::No);
-        exposed.web = matches!(reach, cover::Reach::Web);
-    }
+    let reach = cover::reach(bus, app, path).await;
+    exposed.reachable = !matches!(reach, cover::Reach::No);
+    exposed.web = matches!(reach, cover::Reach::Web);
     Ok(exposed)
 }
 
@@ -172,7 +152,7 @@ impl Values {
         };
         let found = timeout(ACT_BUDGET, async {
             let bus = self.bus().await?;
-            let exposed = check(&bus, handle, element, false).await?;
+            let exposed = check(&bus, handle, element).await?;
             let mut how = exposed.operability();
             how.select = set::selectable(&bus, handle, element, &exposed).await;
             how.choose = set::choosable(element, &exposed);
@@ -193,7 +173,7 @@ impl Values {
             .ok_or_else(|| io::Error::from(io::ErrorKind::Unsupported))?;
         let done = timeout(ACT_BUDGET, async {
             let bus = self.bus().await?;
-            let exposed = check(&bus, handle, element, false).await?;
+            let exposed = check(&bus, handle, element).await?;
             let (app, path) = (handle.app.as_str(), handle.object.as_str());
             match event {
                 InputEvent::Click(Button::Left) if exposed.editable() => {
@@ -261,7 +241,6 @@ async fn is_qt(bus: &Connection, app: &str) -> bool {
     name.await.is_ok_and(|name| name == "Qt")
 }
 
-/// Insert at the caret, after removing the selection the way typing over it would.
 async fn insert(bus: &Connection, app: &str, path: &str, text: &str) -> io::Result<()> {
     let at = async {
         let selections: i32 = call!(bus, app, path, "Text", "GetNSelections", &());
@@ -320,7 +299,6 @@ mod tests {
     const APP: &str = ":1.7";
     const SHOWN: u32 = SHOWING_AND_VISIBLE;
 
-    /// One accessible object and everything done to it.
     struct Object {
         role: u32,
         name: &'static str,
@@ -330,7 +308,6 @@ mod tests {
         text: String,
         caret: i32,
         selection: Option<(i32, i32)>,
-        /// What the toolkit answers to an action, focus or edit.
         accepts: bool,
         log: Vec<String>,
     }
@@ -544,7 +521,6 @@ mod tests {
         // Not what the map showed any more: a different name or role is never operated.
         assert!(!v.operability(&element("button", "Delete")).await.any());
         assert!(!v.operability(&element("link", "Save")).await.any());
-        // Editable text that can take focus.
         let field = object(61, "Search", SHOWN | ENABLED | EDITABLE, FIELD);
         let how = values(&field)
             .await

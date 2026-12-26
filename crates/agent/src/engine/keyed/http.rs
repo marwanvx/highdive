@@ -110,7 +110,7 @@ fn server(provider: &Provider, base_url: Option<&str>) -> Option<Option<String>>
     }
 }
 
-/// A POST with a JSON body. Debug shows the address only: headers carry the key.
+/// Debug shows the address only: headers carry the key.
 pub struct Request {
     pub url: String,
     pub headers: Vec<(&'static str, String)>,
@@ -172,7 +172,6 @@ impl Ureq {
 }
 
 impl Ureq {
-    /// A GET answered with JSON, such as the provider's list of models.
     pub fn get_json(&self, url: &str, headers: &[(&'static str, String)]) -> io::Result<Value> {
         let mut builder = self.0.get(url);
         for (name, value) in headers {
@@ -311,6 +310,13 @@ impl Post for Ureq {
                 io::ErrorKind::UnexpectedEof | io::ErrorKind::ConnectionReset => {
                     io::Error::new(UNREACHABLE, e)
                 }
+                _ if matches!(
+                    e.get_ref().and_then(|e| e.downcast_ref()),
+                    Some(ureq::Error::Timeout(_))
+                ) =>
+                {
+                    io::ErrorKind::TimedOut.into()
+                }
                 _ => e,
             })?;
             if let Some(payload) = line.strip_prefix("data:") {
@@ -363,6 +369,31 @@ mod tests {
         http.warm(&origin);
         assert_eq!(http.get_json(&origin, &[]).unwrap(), serde_json::json!({}));
         server.join().unwrap();
+    }
+
+    #[test]
+    fn an_answer_that_starts_and_then_says_nothing_counts_as_silence() {
+        use std::io::Write;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            write!(stream, "HTTP/1.1 200 OK\r\ncontent-length: 9\r\n\r\n").unwrap();
+            stream
+        });
+        let config = ureq::Agent::config_builder()
+            .timeout_per_read(Some(Duration::from_millis(200)))
+            .build();
+        let request = Request {
+            url,
+            headers: vec![],
+            body: serde_json::json!({}),
+        };
+        let error = Ureq(ureq::Agent::new_with_config(config))
+            .post(&request, &mut |_| panic!("no events"))
+            .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut, "{error}");
+        drop(server.join().unwrap());
     }
 
     #[test]

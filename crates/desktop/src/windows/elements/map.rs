@@ -15,7 +15,6 @@ use ::windows::Win32::{
     UI::WindowsAndMessaging::{GetWindowRect, IsWindow},
 };
 
-/// The message of a dialog, cut here.
 const DIALOG_CHARS: usize = 1000;
 const DIALOG_TEXTS: i32 = 20;
 const RETRY: Duration = Duration::from_millis(100);
@@ -41,7 +40,6 @@ fn any_type(
     unsafe { uia.CreateOrConditionFromNativeArray(&each) }
 }
 
-/// What the map searches for: controls on screen of the listed types.
 pub(super) fn listed(uia: &IUIAutomation2) -> ::windows::core::Result<IUIAutomationCondition> {
     let shown = equals(uia, UIA_IsOffscreenPropertyId, VARIANT::from(false))?;
     let types = any_type(uia, &LISTED)?;
@@ -368,7 +366,7 @@ fn search_passwords(
     Ok(masks)
 }
 
-/// Whether this element is a dialog: it says so, it is a modal window, or it is Windows' own dialog class.
+/// `#32770` is Windows' own dialog class.
 pub(super) fn is_dialog(element: &IUIAutomationElement) -> bool {
     flag(element, UIA_IsDialogPropertyId)
         || flag(element, UIA_WindowIsModalPropertyId)
@@ -376,7 +374,6 @@ pub(super) fn is_dialog(element: &IUIAutomationElement) -> bool {
         || unsafe { element.CachedClassName() }.is_ok_and(|class| class == "#32770")
 }
 
-/// The first element inside that has one of these control types.
 pub(super) fn holds(
     s: &Session,
     element: &IUIAutomationElement,

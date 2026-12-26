@@ -38,7 +38,6 @@ fn on_sta<T: Send>(work: impl FnOnce() -> T + Send) -> io::Result<T> {
     })
 }
 
-/// The text before the first zero.
 fn text(units: &[u16]) -> String {
     let end = units.iter().position(|u| *u == 0).unwrap_or(units.len());
     String::from_utf16_lossy(&units[..end])

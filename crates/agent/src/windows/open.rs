@@ -214,12 +214,10 @@ fn pathext() -> String {
     std::env::var("PATHEXT").unwrap_or_default()
 }
 
-/// A name alone that says the file runs code.
 pub(crate) fn code_name(path: &Path) -> bool {
     risk::win::runs_code(&path.to_string_lossy(), &pathext(), None)
 }
 
-/// Whether opening the file runs code, by its name and by the command registered for its type.
 pub(crate) fn runs_code(real: &Path, _meta: &fs::Metadata) -> bool {
     let command = real
         .extension()
@@ -228,7 +226,6 @@ pub(crate) fn runs_code(real: &Path, _meta: &fs::Metadata) -> bool {
     risk::win::runs_code(&real.to_string_lossy(), &pathext(), command.as_deref())
 }
 
-/// What a path the user may open leads to.
 pub(crate) fn real(path: &Path) -> Result<PathBuf, String> {
     let real = super::files::resolve(path)?;
     real.symlink_metadata().map_err(|e| e.to_string())?;

@@ -178,7 +178,6 @@ fn same_user_can_query_status_after_stale_socket() {
     assert_eq!(replies.next().unwrap().unwrap(), r#"{"status":"running"}"#);
 }
 
-/// `highdive <word>` against a daemon: exit code and what a subscribed bar hears.
 fn open_window(home: &TempDir, word: &str) -> std::process::Output {
     cli(home).arg(word).output().unwrap()
 }

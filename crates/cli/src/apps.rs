@@ -27,15 +27,12 @@ const USAGE: &str = "Usage: highdive bench --apps [--engine fake|codex|compatibl
 
 struct Args {
     engine: String,
-    /// The model of the compatible endpoint in config.toml.
     model: String,
     only: Option<String>,
     json: PathBuf,
     strict: bool,
     list: bool,
-    /// The engine's thinking level for this run.
     speed: Speed,
-    /// How many times each task runs.
     repeat: u32,
     /// Internal: run this one task in the session around this process, and write its row to the file.
     one: Option<(String, PathBuf)>,
@@ -105,7 +102,7 @@ fn limit(engine: &str) -> Duration {
     Duration::from_secs(if engine == "fake" { 60 } else { 300 })
 }
 
-/// The task, inside its session. Refuses to run anywhere but the private X server of `run`.
+/// Refuses to run anywhere but the private X server of `session`.
 fn one(engine: &str, speed: Speed, id: &str, result: &Path) -> ExitCode {
     let Some(task) = selected(Some(id)).find(|t| t.id == id) else {
         eprintln!("highdive: no task {id}");
@@ -186,7 +183,6 @@ fn compatible_address() -> Result<String, String> {
         .ok_or_else(|| "set base_url in config.toml first".into())
 }
 
-/// The user's own endpoint with `model`, as the session's config.toml.
 fn compatible_config(model: &str) -> Result<String, String> {
     let url = compatible_address()?;
     Ok(format!(
@@ -266,7 +262,6 @@ fn reap(marker: &str) {
     }
 }
 
-/// One task in a fresh session on its own Xvfb display; its row.
 fn session(exe: &Path, task: &AppTask, args: &Args, key: Option<&Key>) -> Value {
     let (engine, speed) = (args.engine.as_str(), args.speed);
     let base = match tempfile::Builder::new().prefix("hd-apps-").tempdir() {
@@ -302,7 +297,7 @@ fn session(exe: &Path, task: &AppTask, args: &Args, key: Option<&Key>) -> Value 
             ),
         );
     }
-    // A real engine could reach the owner's own files by an absolute path, so their home is hidden from the
+    // A real engine could reach the user's own files by an absolute path, so their home is hidden from the
     // session; only what Codex itself needs from it stays.
     // Chrome's own sandbox cannot start inside bubblewrap, so browser tasks go without that cover and rely on
     // the home folder the request names.
@@ -467,7 +462,6 @@ const COLUMNS: [Column; 7] = [
     ("out", "output_tokens", short),
 ];
 
-/// `cached 61%  in 52k` and so on: what a run cost.
 fn costs(row: &Value) -> String {
     let mut text = COLUMNS[1..]
         .iter()

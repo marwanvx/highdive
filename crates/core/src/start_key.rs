@@ -58,7 +58,6 @@ mod tests {
 
     #[test]
     fn a_press_while_the_agent_acts_stops_it_and_never_starts_listening() {
-        // Press and release while acting: nothing reaches the recognizer.
         assert_eq!(run(&[true, false], &[true]), (vec![], 1));
     }
 

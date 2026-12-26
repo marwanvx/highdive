@@ -8,29 +8,27 @@ repository.workspace = true
 readme.workspace = true
 
 [dependencies]
+highdive-core.workspace = true
 cpal = "0.18.2"
 earshot = "2.0.0"
-hound = "3.5.1"
+hound.workspace = true
 flate2 = "1"
 libloading = "0.9.1"
 sha2 = "0.11.3"
-# ring, not the default aws-lc-rs: no C++/cmake build and cheaper to compile.
-rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
-ureq = { version = "3.6.0", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
+rustls.workspace = true
+ureq.workspace = true
 
-futures-util = { version = "0.3", features = ["sink"] }
-serde_json = "1"
-tokio = { version = "1.54.2", features = ["rt", "net", "time"] }
+futures-util = { workspace = true, features = ["sink"] }
+serde_json.workspace = true
+tokio = { workspace = true, features = ["rt", "net", "time"] }
 tokio-tungstenite = { version = "0.28", features = ["rustls-tls-webpki-roots"] }
 
 [dev-dependencies]
-tokio = { version = "1.54.2", features = ["io-util"] }
-tempfile = "3.27.0"
+tokio = { workspace = true, features = ["io-util"] }
+tempfile.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-# Its helper programs join the job object that ends with Highdive.
-highdive-core = { version = "0.1.0", path = "../core" }
-windows = { version = "0.62.2", features = [
+windows = { workspace = true, features = [
     "Media_Core",
     "Media_SpeechSynthesis",
     "Security_Authorization_AppCapabilityAccess",

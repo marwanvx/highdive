@@ -53,7 +53,6 @@ async fn parent(bus: &Connection, app: &str, path: &str) -> zbus::Result<Option<
     Ok((owner == app && parent.as_str() != NULL).then(|| parent.to_string()))
 }
 
-/// How far accessibility may be used on an element.
 pub(super) enum Reach {
     /// Disabled, covered or unsure: the pointer's job.
     No,

@@ -106,7 +106,6 @@ pub enum Backend {
     X11,
 }
 
-/// Why no desktop backend fits this session, and what to do about it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BackendUnavailable(String);
 

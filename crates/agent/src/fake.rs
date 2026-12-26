@@ -18,7 +18,6 @@ use std::{
     time::Duration,
 };
 
-/// A 640x360 logical window at (100, 50) shown to the model as 1280x720.
 pub(crate) fn window(x: f64) -> Stream {
     Stream::new(Rect::new(x, 50., 640., 360.), (1280, 720)).unwrap()
 }
@@ -49,7 +48,6 @@ pub(crate) struct Shared {
     pub covered: Arc<Mutex<Option<(f64, f64)>>>,
     pub click_windows: Arc<Mutex<Vec<Option<u64>>>>,
     pub approvals: Arc<Mutex<u32>>,
-    /// What every input lands on.
     pub context: Arc<Mutex<highdive_core::action::Context>>,
     /// What the window currently offers as controls; `None` means the map is unavailable.
     pub elements: Arc<Mutex<Option<Vec<Element>>>>,
@@ -98,14 +96,13 @@ pub(crate) struct Shared {
     pub operable: Arc<Mutex<Operability>>,
     /// What the next element operations answer; once empty, each is confirmed.
     pub outcomes: Arc<Mutex<VecDeque<Outcome>>>,
-    /// Element operations, in order.
     pub sets: Arc<Mutex<Vec<highdive_core::action::ElementOp>>>,
     /// Inputs delivered through accessibility, which never touch the pointer.
     pub operated: Arc<Mutex<Vec<InputEvent>>>,
     /// The bridge's model of one use of the seat pointer: opened by the agent's first move, closed by a release.
     pub pointer_session: Arc<Mutex<bool>>,
     pub pointer_released: Arc<Mutex<u32>>,
-    /// The owner moves his own mouse during the next input of this kind (false: pointer events).
+    /// The user moves their own mouse during the next input of this kind (false: pointer events).
     pub owner_moves_during: Arc<Mutex<Option<bool>>>,
     pub supervisor: Arc<Mutex<Option<highdive_core::supervisor::Supervisor>>>,
     /// An accessibility action the element refuses (it changed since the map, or [`UNSUPPORTED`]).
@@ -113,7 +110,7 @@ pub(crate) struct Shared {
 }
 
 impl Shared {
-    /// The owner's own mouse motion. Like the Shell extension, the task only hears of it while
+    /// The user's own mouse motion. Like the Shell extension, the task only hears of it while
     /// the agent is using the one seat pointer.
     pub fn physical_motion(&self) {
         if *self.pointer_session.lock().unwrap()
@@ -284,7 +281,7 @@ impl Desktop for Fake {
     }
 
     fn key_code(&mut self, c: char) -> io::Result<u32> {
-        // evdev: l is 38, a is 30.
+        // evdev codes.
         match c {
             'l' => Ok(38),
             's' => Ok(31),
@@ -465,7 +462,6 @@ impl Desktop for Fake {
 }
 
 impl Fake {
-    /// What input does to the field and the screen, whichever way it arrived.
     fn change(&self, event: &InputEvent) {
         if let (InputEvent::Text(t), Some(field)) = (event, &mut *self.shared.field.lock().unwrap())
         {

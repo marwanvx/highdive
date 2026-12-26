@@ -44,7 +44,6 @@ fn score(e: &Entry, q: &str) -> u8 {
 }
 
 /// Only disclose matching launch IDs, never paths, command lines or unrelated entries.
-/// The reply for the model and the desktop entries it offered.
 pub(crate) fn discover(entries: &[Entry], query: &str) -> String {
     let q = query.trim().to_lowercase();
     let compact = q.split_whitespace().collect::<String>();
@@ -78,7 +77,6 @@ pub(crate) fn discover(entries: &[Entry], query: &str) -> String {
 
 pub(crate) const NO_MATCH: &str = "no installed app matches";
 
-/// The one installed app that answers `name`, or why there is none.
 pub fn find<'a>(entries: &'a [Entry], name: &str) -> Result<&'a Entry, String> {
     let q = name
         .split_whitespace()
@@ -196,7 +194,6 @@ pub(crate) fn file_url(url: &str) -> Option<&str> {
         .filter(|path| !path.contains(['%', '?', '#']))
 }
 
-/// An absolute path, `~` expanded.
 pub(crate) fn expand(path: &str) -> Result<PathBuf, String> {
     let expanded = match path.strip_prefix('~') {
         Some(rest) if rest.is_empty() || rest.starts_with(std::path::is_separator) => {
@@ -257,7 +254,6 @@ pub(crate) fn handler_id(handler: &str) -> Option<&str> {
     crate::system::open::handler_id(handler)
 }
 
-/// Whether this entry is the one a handler id names.
 pub(crate) fn handles(entry: &Entry, id: &str) -> bool {
     crate::system::open::handles(entry, id)
 }

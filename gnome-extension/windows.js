@@ -54,7 +54,7 @@ export function captured(event, C, report) {
     return C.EVENT_PROPAGATE;
 }
 
-/** Whether the pointer is still where the agent left it (within a pixel): only then is it the owner's to put back. */
+/** Whether the pointer is still where the agent left it (within a pixel): only then is it the user's to put back. */
 export const atTarget = ([x, y], [tx, ty]) => Math.abs(x - tx) <= 1 && Math.abs(y - ty) <= 1;
 
 /**

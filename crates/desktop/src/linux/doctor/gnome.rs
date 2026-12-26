@@ -1,6 +1,6 @@
 //! GNOME Shell's public extension registry and advertised protocol version are hints, not a
 //! protected scene probe. This connection never claims the daemon's name or opens a portal.
-use std::{collections::HashMap, env, path::PathBuf};
+use std::{collections::HashMap, env};
 use zbus::{Connection, OwnedVariant, fdo::DBusProxy, names::UniqueName};
 
 const UUID: &str = "highdive@marwanvx.github.io";
@@ -95,10 +95,7 @@ pub(super) fn unsupported_shell(version: &str) -> Option<String> {
 }
 
 fn metadata_installed() -> bool {
-    let user = env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .filter(|dir| dir.is_absolute())
-        .or_else(|| env::home_dir().map(|home| home.join(".local/share")));
+    let user = highdive_core::folders::data_home();
     let system = env::var_os("XDG_DATA_DIRS")
         .filter(|dirs| !dirs.is_empty())
         .unwrap_or_else(|| "/usr/local/share:/usr/share".into());

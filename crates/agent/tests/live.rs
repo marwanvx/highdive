@@ -96,7 +96,7 @@ async fn a_request_clicks_and_types_in_a_gtk_window_through_the_daemon() {
         .arg("-I")
         .arg(&fixture)
         .arg(&log)
-        // Never show it on the owner's Wayland desktop.
+        // Never show it on the user's Wayland desktop.
         .env("GDK_BACKEND", "x11")
         .env_remove("WAYLAND_DISPLAY")
         .spawn()
@@ -204,7 +204,7 @@ async fn a_button_and_a_field_are_operated_through_accessibility_without_moving_
         .unwrap()
         .check()
         .unwrap();
-    // The owner's pointer, somewhere that is neither on the button nor on the entry.
+    // The user's pointer, somewhere that is neither on the button nor on the entry.
     let root = c.setup().roots[screen].root;
     c.warp_pointer(x11rb::NONE, root, 0, 0, 0, 0, 700, 500)
         .unwrap()
@@ -248,6 +248,6 @@ async fn a_button_and_a_field_are_operated_through_accessibility_without_moving_
     assert_eq!(
         highdive_desktop::x11::pointer_position().unwrap(),
         parked,
-        "the owner's pointer never moved"
+        "the user's pointer never moved"
     );
 }

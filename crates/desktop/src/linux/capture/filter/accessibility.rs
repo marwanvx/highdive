@@ -44,12 +44,8 @@ pub async fn protect(scene: &mut Scene, bus: &Connection, top: &Toplevel) -> io:
     // Another hung application must not hold the frame. The focused one gets the whole budget and a
     // retry, then the scan counts as unfinished.
     let found = match highdive_core::budget::retried(BUDGET, || async {
-        atspi::listed(
-            bus,
-            highdive_core::budget::scaled(atspi::APP_BUDGET),
-            top.pid,
-        )
-        .await
+        let limit = highdive_core::budget::scaled(atspi::APP_BUDGET);
+        atspi::listed(bus, top.pid, top.pid.is_none().then_some(limit)).await
     })
     .await
     {
@@ -400,7 +396,6 @@ mod fake_bus {
         assert_eq!(reason(&err), "mask_bus");
     }
 
-    /// A registry whose one application never lists its windows.
     struct Silent;
     #[interface(name = "org.a11y.atspi.Accessible")]
     impl Silent {
@@ -484,7 +479,7 @@ mod fake_bus {
         );
     }
 
-    /// A toolkit with no Collection: the window has one child that is a password field.
+    /// A toolkit with no Collection.
     struct Node(u32, Vec<&'static str>);
     #[interface(name = "org.a11y.atspi.Accessible")]
     impl Node {

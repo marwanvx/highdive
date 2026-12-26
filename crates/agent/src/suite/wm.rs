@@ -130,7 +130,6 @@ impl Wm {
         let _ = self.conn.flush();
     }
 
-    /// Put `window` on top and give it the keyboard.
     fn raise(&mut self, window: Window) {
         let top = ConfigureWindowAux::new().stack_mode(StackMode::ABOVE);
         let _ = self.conn.configure_window(window, &top);

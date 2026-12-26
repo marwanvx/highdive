@@ -37,10 +37,8 @@ pub struct Row {
     pub task: &'static str,
     pub category: &'static str,
     pub result: Status,
-    /// How the agent's run ended.
     pub ended: String,
     pub seconds: f32,
-    /// One entry for each model reply, in order.
     pub replies: Vec<Reply>,
 }
 
@@ -110,7 +108,6 @@ impl Drive for CodexDrive {
     }
 }
 
-/// Collects the numbers of each model reply as the task runs.
 type Replies = Arc<Mutex<Vec<Reply>>>;
 
 /// Run `request` on this session's X server with `drive`, within the time limit. Err: no X server.
@@ -195,7 +192,6 @@ fn cost(replies: &[Reply]) -> serde_json::Map<String, serde_json::Value> {
     map
 }
 
-/// The results as JSON, for recording and ranking engines.
 pub fn report(engine: &str, rows: &[Row]) -> serde_json::Value {
     let rows: Vec<_> = rows
         .iter()

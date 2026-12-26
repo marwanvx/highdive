@@ -269,7 +269,6 @@ impl Stream<'_> {
     }
 }
 
-/// The text of every line of a transcript Moonshine returned.
 unsafe fn text_of(result: Option<&Transcript>) -> Result<String> {
     let result = result.ok_or("missing transcript")?;
     let mut text = Vec::new();

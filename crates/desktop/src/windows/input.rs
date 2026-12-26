@@ -25,7 +25,6 @@ pub(super) fn marker() -> usize {
     *MARKER.get_or_init(|| (RandomState::new().hash_one(std::process::id()) as u32 | 1) as usize)
 }
 
-/// Windows reports how many events it took.
 pub(super) fn send(events: &[INPUT]) -> io::Result<()> {
     // SAFETY: a slice of initialized events and the size of one.
     let taken = unsafe { SendInput(events, size_of::<INPUT>() as i32) };
@@ -66,7 +65,6 @@ fn keyboard(scan: u16, flags: KEYBD_EVENT_FLAGS) -> INPUT {
     }
 }
 
-/// A movement of the pointer to a point of the virtual screen.
 pub(super) fn absolute(x: f64, y: f64) -> io::Result<INPUT> {
     // SAFETY: takes no pointer.
     let [left, top, width, height] = [

@@ -124,7 +124,6 @@ pub enum Phase {
     FocusChanged,
     FocusUnknown,
     ActionLimit,
-    /// The user's typed correction reached the running task.
     Correction,
     ApprovalDeclined,
     PolicyDenied,
@@ -151,7 +150,6 @@ pub enum Phase {
     FirstData,
     StreamEnd,
     Model,
-    /// One model reply is over.
     Reply(Reply),
 }
 
@@ -163,7 +161,6 @@ pub enum TaskEvent {
     Progress {
         phase: Phase,
     },
-    /// A tool call is starting.
     Call {
         text: String,
     },

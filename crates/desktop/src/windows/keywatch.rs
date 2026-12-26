@@ -22,7 +22,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// What the user did that Highdive must act on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Notice {
     /// Escape twice: stop the task.
@@ -73,7 +72,6 @@ fn down(key: VIRTUAL_KEY) -> bool {
     unsafe { GetAsyncKeyState(key.0.into()) < 0 }
 }
 
-/// Whether exactly the shortcut's modifiers are held.
 fn modifiers(s: Shortcut) -> bool {
     down(VK_CONTROL) == s.ctrl
         && down(VK_MENU) == s.alt
@@ -311,7 +309,6 @@ impl Drop for Thread {
     }
 }
 
-/// The running watch; it ends when the last copy is dropped.
 #[derive(Clone)]
 pub struct KeyWatch {
     thread: Arc<Thread>,
@@ -372,7 +369,6 @@ impl KeyWatch {
         })
     }
 
-    /// Reserves the talk key with Windows and reports its presses and releases.
     pub fn talk_key(&self, text: &str) -> io::Result<()> {
         let unknown = || {
             io::Error::new(

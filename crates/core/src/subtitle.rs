@@ -20,7 +20,6 @@ pub const PALETTE: [(&str, &str); 10] = [
     ("grey", "#3a3f4b"),
 ];
 
-/// The hex of a palette name.
 pub fn palette(name: &str) -> Option<&'static str> {
     PALETTE
         .iter()
@@ -86,7 +85,6 @@ impl SubtitleStyle {
         Ok(())
     }
 
-    /// This style with the patch applied, or why that would be unreadable or out of bounds.
     pub fn patched(&self, patch: &StylePatch) -> Result<Self, String> {
         let next = Self {
             color: patch.color.clone().unwrap_or_else(|| self.color.clone()),

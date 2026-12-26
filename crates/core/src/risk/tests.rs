@@ -251,6 +251,28 @@ fn deleting_files_and_discarding_need_confirmation() {
     }
 }
 
+/// A browser presses the focused button on Enter and Space whatever else is held.
+#[test]
+fn a_held_modifier_does_not_hide_the_press_of_a_button() {
+    for keys in [
+        &[42, 28][..],
+        &[54, 96],
+        &[42, 57],
+        &[29, 42, 28],
+        &[29, 57],
+    ] {
+        let on = |role, name| input_risk(&chord(keys), &el(role, name));
+        assert_eq!(
+            on("push button", "Delete account"),
+            Irreversible,
+            "{keys:?}"
+        );
+        assert_eq!(on("push button", "Next"), Reversible, "{keys:?}");
+        // In a text box they make a new line or a space.
+        assert_eq!(on("entry", "Message"), Reversible, "{keys:?}");
+    }
+}
+
 #[test]
 fn enter_asks_only_where_something_says_it_sends_pays_or_deletes() {
     let unknown = Context::default();
@@ -437,7 +459,6 @@ fn setting_an_element_is_judged_like_typing_or_clicking_it() {
     check(
         &[
             ("number", on(ElementOp::Number(3.)), el("slider", "Volume")),
-            ("reveal", on(ElementOp::Reveal), el("button", "Delete")),
             ("select", on(ElementOp::Select), el("tab", "General")),
         ],
         Risk::Reversible,

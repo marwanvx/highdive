@@ -15,7 +15,6 @@ const IS_DEFAULT: u32 = 1 << 7;
 const PLAIN_TEXT: [u32; 2] = [61, 79];
 const DEFUNCT_OR_STALE: u32 = (1 << 6) | (1 << 27);
 pub(super) const TEXT: &str = "org.a11y.atspi.Text";
-/// One lookup, from the first bus call to the answer.
 const READ_BUDGET: Duration = Duration::from_millis(250);
 /// An ambiguity scan is only useful if it can finish within the existing read budget.
 const SCOPED_NODES: usize = 128;
@@ -50,7 +49,7 @@ impl Values {
         let started = timeout(READ_BUDGET, super::heard::Heard::start(&bus)).await;
         let Ok(Ok(heard)) = started else { return };
         let _ = timeout(READ_BUDGET, async {
-            let windows = windows(&bus).await.ok()?;
+            let windows = windows(&bus, None).await.ok()?;
             let win = windows.iter().find(|w| w.active)?;
             let mut focus = None;
             showing(&bus, &win.app, &win.path, MAX_NODES, |path, states, _| {
@@ -78,7 +77,6 @@ impl Values {
         heard.answer(&bus, typing).await
     }
 
-    /// Reads and acts over this connection instead of the session's accessibility bus.
     #[cfg(test)]
     pub(super) fn over(bus: Connection) -> Self {
         Self {
@@ -96,7 +94,7 @@ impl Values {
     ) -> Option<highdive_core::action::Element> {
         timeout(READ_BUDGET, async {
             let bus = self.bus().await.ok()?;
-            let windows = windows(&bus).await.ok()?;
+            let windows = windows(&bus, top.pid).await.ok()?;
             let win = locate(&windows, top).filter(|w| w.active)?;
             let (dx, dy) = origin(top, win.size)?;
             let point = at.map(|(x, y)| ((x - f64::from(dx)) as i32, (y - f64::from(dy)) as i32));
@@ -110,7 +108,7 @@ impl Values {
     pub async fn field_bounds(&mut self, top: &Toplevel) -> Option<Rect> {
         timeout(READ_BUDGET, async {
             let bus = self.bus().await.ok()?;
-            let windows = windows(&bus).await.ok()?;
+            let windows = windows(&bus, top.pid).await.ok()?;
             let win = locate(&windows, top).filter(|w| w.active)?;
             let (dx, dy) = origin(top, win.size)?;
             let path = focused_path(&bus, &win.app, &win.path).await?;
@@ -123,10 +121,9 @@ impl Values {
         .ok()?
     }
 
-    /// Elements of `top`, at most [`super::MAX_ELEMENTS`].
     pub async fn map(&mut self, top: &Toplevel) -> io::Result<Vec<Element>> {
         let bus = self.bus().await?;
-        let windows = windows(&bus).await;
+        let windows = windows(&bus, top.pid).await;
         let windows = self.settle(windows)?;
         Ok(super::map(&bus, &windows, top).await?.0)
     }
@@ -158,7 +155,13 @@ impl Values {
             {
                 return Ok(None);
             }
-            let windows = windows(&bus).await?;
+            let pid = top.and_then(|(_, top)| top.pid);
+            let mut windows = super::windows(&bus, pid).await?;
+            if let Some((_, top)) = &top
+                && focused_window(&windows, top).is_none()
+            {
+                windows = super::windows(&bus, None).await?;
+            }
             let matched = top.and_then(|(id, top)| Some((id, focused_window(&windows, &top)?)));
             if requested.is_some() && matched.is_none() {
                 return Ok(None);
@@ -208,7 +211,7 @@ impl Values {
     pub async fn at(&mut self, coords: Coords, x: i32, y: i32) -> io::Result<Option<String>> {
         let bus = self.bus().await?;
         let found = timeout(READ_BUDGET, async {
-            for win in windows(&bus).await?.iter().filter(|w| w.active) {
+            for win in windows(&bus, None).await?.iter().filter(|w| w.active) {
                 if let Some(text) = text_in(&bus, &win.app, &win.path, coords, (x, y)).await? {
                     return Ok(Some(text));
                 }

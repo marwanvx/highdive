@@ -13,7 +13,7 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-/// Nano-USD per token, by token kind. See [`PRICES`] for where each number comes from.
+/// Nano-USD per token (1000 is $1 per million), by token kind. See [`PRICES`] for where each number comes from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ModelPrice {
     pub provider: &'static str,
@@ -43,16 +43,12 @@ const fn p(provider: &'static str, model: &'static str, i: u64, c: u64, o: u64) 
 /// - DeepSeek, read on 2026-12-25: <https://api-docs.deepseek.com/quick_start/pricing>
 ///
 /// A model that is not listed is metered at its provider's highest listed rates (see [`price`]), so
-/// any model works and the cap still holds; its cost is an estimate. The other providers and the user's own server have no
-/// rows here: they are billed by the cost a reply reports ([`Billing::Reported`]).
+/// any model works and the cap still holds; its cost is an estimate. The other providers and the user's
+/// own server have no rows here: they are billed by the cost a reply reports ([`Billing::Reported`]).
 pub const PRICES: &[ModelPrice] = &[
-    // $8 in, $0.40 cached, $40 out per million tokens.
     p("openai", "gpt-6.3-astra", 8_000, 400, 40_000),
-    // $2, $0.10, $10.
     p("openai", "gpt-6.2-sol", 2_000, 100, 10_000),
-    // $1, $0.05, $5.
     p("openai", "gpt-6.1-terra", 1_000, 50, 5_000),
-    // $0.10, $0.01, $0.50.
     p("openai", "gpt-6-luna", 100, 10, 500),
     // Claude, read again on 2026-12-22. Ids carry no date from the 4.6 generation on; older models
     // are left out and metered as unlisted.
@@ -69,7 +65,7 @@ pub const PRICES: &[ModelPrice] = &[
     p("anthropic", "claude-sonnet-5-5", 2_000, 100, 10_000),
     p("anthropic", "claude-sonnet-5", 2_000, 200, 10_000),
     p("anthropic", "claude-sonnet-4-6", 3_000, 300, 15_000),
-    // Prompts over 100K tokens: $0.50, $0.05, $2.50 (up to 100K it is $0.10, $0.01, $0.50).
+    // The rates for prompts over 100K tokens; up to 100K it is $0.10, $0.01, $0.50.
     p("anthropic", "claude-haiku-5-5", 500, 50, 2_500),
     // Gemini 4, read on 2026-12-25. From 2027-01-12 a cache write costs 1.25x the input rate, which
     // is what input is metered at here: $4, $3, $1.50 and $1.50 in, then cached and out.
@@ -79,11 +75,9 @@ pub const PRICES: &[ModelPrice] = &[
     p("google", "gemini-4-hydrogen", 1_875, 75, 7_500),
     // From 2027-01-01: $1.50, $0.15, $7.50 (until 2026-12-31 it is $0.75, $0.075, $3.75).
     p("google", "gemini-3.8-flash", 1_500, 150, 7_500),
-    // $0.30, $0.03, $2.50.
     p("google", "gemini-3.5-flash-lite", 300, 30, 2_500),
-    // DeepSeek's peak rates; off peak they are half. $0.30, $0.006, $1.20.
+    // DeepSeek's peak rates; off peak they are half.
     p("deepseek", "deepseek-flash", 300, 6, 1_200),
-    // $1.32, $0.044, $3.96.
     p("deepseek", "deepseek-v4-pro", 1_320, 44, 3_960),
 ];
 
@@ -116,7 +110,6 @@ pub struct Tokens {
     pub reported_nano_usd: Option<u64>,
 }
 
-/// How an engine's requests are paid for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Billing {
     /// The user's ChatGPT plan through Codex, or a server on this computer: no money moves, so
@@ -392,7 +385,6 @@ fn utc_day() -> u32 {
     (secs / 86_400) as u32
 }
 
-/// The meter shared by the agent and whatever shows usage.
 #[derive(Clone)]
 pub struct Spend(Arc<Mutex<Meter>>);
 
@@ -401,7 +393,6 @@ impl Spend {
         Self(Arc::new(Mutex::new(meter)))
     }
 
-    /// The configured cap and `highdive/spend.json` under the state folder.
     pub fn from_config() -> io::Result<Self> {
         let state = highdive_core::folders::state_home()?;
         let cap = highdive_core::daily_spend_cap_cents()?;
@@ -421,7 +412,6 @@ impl Spend {
         self.0.lock().unwrap().cap_cents = cap_cents;
     }
 
-    /// For the bar and the settings: what today has cost so far.
     pub fn today(&self) -> Day {
         self.0.lock().unwrap().today.clone()
     }

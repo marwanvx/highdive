@@ -208,11 +208,7 @@ fn text(text: &str) -> Text {
 }
 
 /// Every operation on one toolkit's window; returns the outcome of each, in order.
-async fn exercise(
-    app: &mut App,
-    list_item: (&str, &str),
-    far: (&'static str, &str),
-) -> Vec<&'static str> {
+async fn exercise(app: &mut App, list_item: (&str, &str)) -> Vec<&'static str> {
     let mut got = vec![];
     let field = app.element("textbox", "Name", 0);
     let k = app
@@ -277,12 +273,10 @@ async fn exercise(
         assert_eq!(app.seen(key).await.as_deref(), Some(value));
     }
     got.push(k);
-    let far = app.element(far.0, far.1, 0);
-    got.push(app.set("reveal", far, ElementOp::Reveal).await);
     got
 }
 
-/// The older caret insert, for comparison with `replace`.
+/// The caret insert, for comparison with `replace`.
 async fn insert(app: &mut App) {
     let field = app.element("textbox", "Name", 0);
     app.set(
@@ -311,21 +305,21 @@ async fn script(toolkit: &str) -> App {
 #[ignore = "opens a window, run only inside a dedicated xvfb-run and dbus-run-session"]
 async fn gtk3() {
     let mut app = script("gtk3").await;
-    let got = exercise(&mut app, ("", "Row 1"), ("button", "item 45")).await;
+    let got = exercise(&mut app, ("", "Row 1")).await;
     insert(&mut app).await;
     let yes = "confirmed";
-    assert_eq!(got, [yes, yes, yes, yes, yes, yes, yes, yes]);
+    assert_eq!(got, [yes, yes, yes, yes, yes, yes, yes]);
 }
 
 #[tokio::test]
 #[ignore = "opens a window, run only inside a dedicated xvfb-run and dbus-run-session"]
 async fn gtk4() {
     let mut app = script("gtk4").await;
-    let got = exercise(&mut app, ("", "Row 1"), ("button", "item 45")).await;
+    let got = exercise(&mut app, ("", "Row 1")).await;
     insert(&mut app).await;
     let [yes, no] = ["confirmed", "not sent"];
-    // No combo box selection, and neither ScrollTo nor a focus that scrolls.
-    assert_eq!(got, [yes, yes, yes, yes, no, yes, yes, no]);
+    // No combo box selection.
+    assert_eq!(got, [yes, yes, yes, yes, no, yes, yes]);
 }
 
 #[tokio::test]
@@ -348,13 +342,13 @@ async fn qt() {
         .unwrap();
     assert!(built.success());
     let mut app = start(Command::new(binary), dir).await;
-    let got = exercise(&mut app, ("item 1", "Row 1"), ("listitem", "item 45")).await;
+    let got = exercise(&mut app, ("item 1", "Row 1")).await;
     insert(&mut app).await;
     let units = MIXED.encode_utf16().count().to_string();
     assert_eq!(app.seen("NameLength").await, Some(units));
     let [yes, no] = ["confirmed", "not sent"];
     // As GTK4: the combo box popup has its own selection, which does not change the box.
-    assert_eq!(got, [yes, yes, yes, yes, no, yes, yes, no]);
+    assert_eq!(got, [yes, yes, yes, yes, no, yes, yes]);
 }
 
 #[tokio::test]
@@ -379,16 +373,11 @@ async fn chrome() {
         .arg(format!("file://{}", page.display()))
         .env("ACCESSIBILITY_ENABLED", "1");
     let mut app = start(command, dir).await;
-    let got = exercise(
-        &mut app,
-        ("Banana", "Fruits Banana"),
-        ("button", "far button"),
-    )
-    .await;
+    let got = exercise(&mut app, ("Banana", "Fruits Banana")).await;
     let [yes, no] = ["confirmed", "not sent"];
     // No EditableText (select all and type instead), no selecting through a closed combo box, and
     // tabs and list items go to the pointer: selecting one reaches it under a cover.
-    assert_eq!(got, [no, yes, yes, yes, no, no, no, yes]);
+    assert_eq!(got, [no, yes, yes, yes, no, no, no]);
 }
 
 /// A person could not operate what is under a dialog, popover, overlay or disabled parent, so

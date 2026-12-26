@@ -9,7 +9,6 @@ pub use crate::linux::elements::{Toplevel, atspi, survey};
 #[cfg(windows)]
 pub use crate::windows::elements::Values;
 
-/// The most controls one map holds, and the longest name it keeps.
 pub const MAX_ELEMENTS: usize = 150;
 pub const NAME_CHARS: usize = 100;
 
@@ -44,10 +43,9 @@ pub struct Operability {
     pub select_text: bool,
     pub select: bool,
     pub choose: bool,
-    pub reveal: bool,
 }
 
-/// What became of a `Values::set`. The string is what the element reads afterwards.
+/// The string is what the element reads afterwards.
 #[derive(Debug)]
 pub enum Outcome {
     /// Nothing reached the element, or it refused: another way of doing this cannot do it twice.
@@ -59,7 +57,6 @@ pub enum Outcome {
 }
 
 impl Handle {
-    /// For a backend, or a test that stands in for one: the identity of an accessible object.
     pub fn new(app: impl Into<String>, object: impl Into<String>) -> Self {
         Self {
             app: app.into(),
@@ -69,7 +66,6 @@ impl Handle {
 }
 
 impl Operability {
-    /// Whether a click or typing can operate it.
     pub fn any(self) -> bool {
         self.activate || self.edit
     }
@@ -77,13 +73,11 @@ impl Operability {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IdError {
-    /// No such number in the list the model last saw.
     Unknown,
     /// The element is gone, or cannot be told from another: a new page, a scroll, another window.
     Stale,
 }
 
-/// One row of the `elements` tool.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Listed {
     pub id: u32,
@@ -105,7 +99,6 @@ pub struct Elements {
 pub const MAX_NAME: usize = 80;
 pub const TOLD_NAME: usize = 40;
 
-/// Roles that take text.
 const TEXT: [&str; 2] = ["textbox", "combobox"];
 
 impl Elements {
@@ -293,7 +286,6 @@ impl FieldTarget {
         self.window
     }
 
-    /// Whether this is the very object the element map handed out.
     pub fn is(&self, handle: &Handle) -> bool {
         self.app == handle.app && self.object == handle.object
     }

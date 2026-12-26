@@ -10,7 +10,6 @@ pub struct Language {
     pub code: &'static str,
     pub name: &'static str,
     pub native: &'static str,
-    /// Tesseract's identifier for the same language.
     pub tesseract: &'static str,
     /// Moonshine publishes a streaming speech model for it.
     pub moonshine: bool,
@@ -52,13 +51,11 @@ fn primary(locale: &str) -> Option<String> {
     }
 }
 
-/// The language the user's session is in, from the usual locale variables in their order of precedence.
 #[cfg(not(windows))]
 pub fn system_language() -> Option<String> {
     system_language_in(|name| std::env::var(name).ok())
 }
 
-/// The language Windows shows the user.
 #[cfg(windows)]
 pub fn system_language() -> Option<String> {
     windows_languages().into_iter().next()
@@ -124,7 +121,6 @@ pub struct Resolved {
     pub unserved: Option<String>,
 }
 
-/// The language in effect for a `voice_language` setting and a `voice_model`.
 pub fn resolve(setting: &str, model: &str) -> Resolved {
     resolve_from(setting, model, system_language().as_deref())
 }

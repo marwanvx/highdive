@@ -31,7 +31,6 @@ pub fn unverified(what: &'static str) {
     }
 }
 
-/// The note for what `unverified` collected since the last call.
 pub fn take_unverified() -> Option<String> {
     let taken = std::mem::take(&mut *UNVERIFIED.lock().unwrap());
     (!taken.is_empty()).then(|| {

@@ -25,7 +25,7 @@ use highdive_core::{
 };
 use highdive_desktop::elements::{FieldQuery, FieldTarget};
 use highdive_desktop::{
-    capture::filter::Rect as Bounds,
+    capture::{filter::Rect as Bounds, moved},
     elements::{Element, Elements, IdError, MAX_NAME, Operability, Outcome, TOLD_NAME},
     open_windows::Window,
 };
@@ -58,18 +58,16 @@ const UNKNOWN_FOCUS: &str = if cfg!(windows) {
 
 /// How long a step waits for the control it names.
 const APPEAR: Duration = Duration::from_secs(2);
-/// Controls named with a view, and the length of a name there.
+/// Most controls named with a view.
 const TOLD: usize = 40;
-/// How often a wait looks at the window.
 const POLL: Duration = Duration::from_millis(100);
-/// How long a wait lasts when the model gives no timeout.
 const DEFAULT_WAIT: Duration = Duration::from_millis(1500);
 const MAX_WAIT: Duration = Duration::from_secs(10);
 /// How long a launched app with no window yet gets to show one.
 const LAUNCH_FOCUS: Duration = Duration::from_secs(10);
 /// A launch that has a window it could mean and no focus on it by now will not get it.
 const LAUNCH_SHOWN: Duration = Duration::from_secs(3);
-/// How long the same open request is not sent again.
+/// The same open request is not sent again within this.
 const RELAUNCH: Duration = Duration::from_secs(5);
 /// How long a launched window that has drawn something gets to hold still.
 const PAINT: Duration = Duration::from_millis(1500);
@@ -82,27 +80,9 @@ const LATE: Duration = Duration::from_millis(500);
 /// Whether at least one pixel in a thousand moved by a visible amount; cursor blink and noise
 /// stay below that.
 fn differs(a: &Image, b: &Image) -> bool {
-    if (a.width, a.height) != (b.width, b.height) {
-        return true;
-    }
-    let moved = a
-        .bgr
-        .as_chunks::<3>()
-        .0
-        .iter()
-        .zip(b.bgr.as_chunks::<3>().0)
-        .filter(|(p, q)| {
-            p.iter()
-                .zip(*q)
-                .map(|(x, y)| u32::from(x.abs_diff(*y)))
-                .sum::<u32>()
-                > 48
-        })
-        .count();
-    moved > 0 && moved * 1000 >= a.bgr.len() / 3
+    (a.width, a.height) != (b.width, b.height) || moved(&a.bgr, &b.bgr)
 }
 
-/// Wheel notches when the model gives no amount.
 const DEFAULT_SCROLL: u32 = 3;
 
 /// The longest the frames are watched after an input. An ongoing animation
@@ -154,7 +134,6 @@ const MAX_APP_ID: usize = 96;
 /// How far from its tip an arrow starts.
 const ARROW: i32 = 90;
 
-/// How a key of a chord reads in a question.
 fn key_label(key: &str) -> String {
     let name = key.to_lowercase();
     let word = match name.as_str() {
@@ -250,7 +229,6 @@ fn safe_app_id(app: &str) -> String {
     }
 }
 
-/// How a task ended by the model's own call.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum End {
     Done { summary: String, success: bool },
@@ -263,13 +241,11 @@ type Approval = Pin<Box<dyn Future<Output = bool> + Send>>;
 type Observer = Box<dyn FnMut(&str, Option<&ToolResult>) + Send>;
 type StyleStore = Box<dyn FnMut(&StylePatch) -> io::Result<SubtitleStyle> + Send>;
 
-/// What tells the launched window from the others while waiting for it to take focus.
 struct Launch {
     target: Open,
     handler: Option<String>,
     previous_focus: Option<u64>,
     requested: Option<u64>,
-    /// Window classes of the desktop entry that was started.
     classes: Vec<String>,
     /// The windows that existed before the launch, when they could be listed.
     seen: Option<Vec<u64>>,
@@ -364,7 +340,6 @@ pub struct Tools<D> {
     /// The previous request ended with done, ask_user or a text reply.
     pub(crate) closed: bool,
     pub(crate) acted: bool,
-    /// Notes taken in this request.
     noted: usize,
     pub(crate) thread_keeps_images: bool,
     remaining: usize,
@@ -372,9 +347,10 @@ pub struct Tools<D> {
     pub(crate) watch: progress::Progress,
     /// Nothing changed for too many model turns: the task pauses.
     pub(crate) stuck: bool,
+    /// Paused at a password or payment field, which is for the user to fill in.
+    pub(crate) handed_back: bool,
     /// A step of a group that is not its last: settle only briefly.
     quiet: bool,
-    /// The user was asked about the current step.
     asked: bool,
     /// The keys of the last chord as it was asked for, for the question about it.
     chord_keys: String,
@@ -409,20 +385,16 @@ pub struct Tools<D> {
     elements: Elements,
     /// Opaque handles returned by the latest window inventory in this request.
     window_handles: HashMap<String, Window>,
-    /// Where installed apps are looked up.
     apps: Vec<PathBuf>,
     entries: Option<Vec<open::Entry>>,
-    /// When this task began, for the stamps on waits.
     started: Instant,
     /// Told of every call before it runs (no result) and after it ended (with the result).
     observer: Option<Observer>,
     text_dispatch: Option<Box<dyn Fn() + Send>>,
     progress: Option<Box<dyn Fn(Phase) + Send>>,
-    /// Keeps a subtitle change in config.toml and answers with the style now in effect.
     style: StyleStore,
     /// The memory tool's file; None while memory is off.
     memory: Option<memory::Remembering>,
-    /// Told what was remembered or forgotten.
     remembered: Option<Box<dyn Fn(String) + Send>>,
     /// Teach-me mode: the executor refuses every effect except looking and drawing.
     teach_me: bool,
@@ -431,7 +403,7 @@ pub struct Tools<D> {
     /// Something of ours is on the overlay, to take down at the next action.
     drawn: bool,
     /// Ring the element an accessibility action operates, so the user sees where the agent acts.
-    /// The owner's pointer is never drawn over, hidden or replaced.
+    /// The user's pointer is never drawn over, hidden or replaced.
     marker: bool,
     /// Our ring is on the overlay, to take down at the next action.
     ring: bool,
@@ -439,7 +411,6 @@ pub struct Tools<D> {
     aim: Option<(f64, f64)>,
     /// How long a pointer move takes to travel (config `pointer_speed`); zero jumps.
     glide: Duration,
-    /// Where the last move left the pointer, the start of the next glide.
     pointer: Option<(f64, f64)>,
 }
 
@@ -462,6 +433,7 @@ impl<D: Desktop> Tools<D> {
             limited: false,
             watch: Default::default(),
             stuck: false,
+            handed_back: false,
             quiet: false,
             asked: false,
             chord_keys: String::new(),
@@ -535,8 +507,8 @@ impl<D: Desktop> Tools<D> {
         self
     }
 
-    /// Ring the element of every input done through accessibility, so the owner sees where the agent
-    /// acts. Pointer input draws nothing: the owner's own pointer shows it.
+    /// Ring the element of every input done through accessibility, so the user sees where the agent
+    /// acts. Pointer input draws nothing: the user's own pointer shows it.
     pub fn with_marker(mut self) -> Self {
         self.marker = true;
         self
@@ -560,7 +532,6 @@ impl<D: Desktop> Tools<D> {
         }
     }
 
-    /// Show what the agent does, for a terminal or the bar.
     pub fn with_observer(
         mut self,
         f: impl FnMut(&str, Option<&ToolResult>) + Send + 'static,
@@ -575,18 +546,16 @@ impl<D: Desktop> Tools<D> {
         self
     }
 
-    /// Share the daemon's pause and stop, so they reach this task from outside the worker.
     pub fn with_supervisor(mut self, supervisor: Supervisor) -> Self {
         self.supervisor = supervisor;
         self
     }
 
-    /// Pause and stop for this task. Clones share one state.
+    /// Clones share one state.
     pub fn supervisor(&self) -> Supervisor {
         self.supervisor.clone()
     }
 
-    /// A fresh frame of the focused window, if looking is allowed right now.
     pub async fn frame(&mut self) -> Result<Image, String> {
         let image = self.look().await?.clone();
         self.watch.saw(self.shown_window, &image);
@@ -609,7 +578,7 @@ impl<D: Desktop> Tools<D> {
         self.ended.is_some()
     }
 
-    /// Begin a fresh user request. Handles are deliberately not reusable across turns.
+    /// Handles are deliberately not reusable across turns.
     /// Returns a note for the model when the previous request acted but never finished.
     pub(crate) fn begin_request(&mut self, limit: usize) -> Option<String> {
         let resume = (self.acted && !self.closed).then(|| {
@@ -625,6 +594,7 @@ impl<D: Desktop> Tools<D> {
         self.limited = false;
         self.watch = Default::default();
         self.stuck = false;
+        self.handed_back = false;
         self.quiet = false;
         self.started = Instant::now();
         self.last = None;
@@ -769,15 +739,7 @@ impl<D: Desktop> Tools<D> {
             target: target.clone(),
             effect: effect.clone(),
         };
-        let teach_refusal = self.teach_me
-            && !matches!(
-                effect,
-                Effect::Observe
-                    | Effect::ClipboardRead
-                    | Effect::Display(_)
-                    | Effect::Memory(_)
-                    | Effect::Files(Files { writes: false, .. })
-            );
+        let teach_refusal = self.teach_me && !effect.teaches();
         let memory = matches!(effect, Effect::Memory(_));
         let mut executor = Executor::new(target, effect).teach_me(self.teach_me);
         let state = self.supervisor.state();
@@ -869,6 +831,7 @@ impl<D: Desktop> Tools<D> {
                 self.phase(Phase::UserHandoff);
                 // The executor here lives for one effect, so the pause has to outlive it.
                 self.supervisor.pause();
+                self.handed_back = true;
                 Err("credentials and payments are for the user to do; stop and ask them".into())
             }
             Err(Blocked::Deny) => Err(match state {
@@ -1116,7 +1079,6 @@ impl<D: Desktop> Tools<D> {
         Ok(authorized)
     }
 
-    /// Volume and media controls, through the executor like every effect.
     async fn control(&mut self, c: Control) -> Result<(String, Option<Image>), String> {
         let authorized = self
             .gate(
@@ -1342,7 +1304,6 @@ impl<D: Desktop> Tools<D> {
                 s.started.elapsed().as_secs_f64()
             )
         };
-        // The newest changed view that visibly moved, and when.
         let mut moved: Option<(View, D::FrameTarget)> = None;
         let mut since = start;
         while VerificationTime::now() < end {
@@ -1850,7 +1811,6 @@ impl<D: Desktop> Tools<D> {
         } else {
             end
         };
-        // The last frame that visibly moved, and when it was seen.
         let mut moved: Option<(Image, VerificationTime)> = None;
         loop {
             if self.supervisor.state() != State::Running {
@@ -1892,7 +1852,6 @@ impl<D: Desktop> Tools<D> {
                 break;
             }
         }
-        // Which limit ended the wait, for the trace.
         self.phase(if moved.is_some() {
             Phase::VisualChanging
         } else {
@@ -1915,7 +1874,6 @@ impl<D: Desktop> Tools<D> {
         Ok(())
     }
 
-    /// The numeric id of an element the model was shown, after re-reading the map.
     async fn element_id(&mut self, element: &str) -> Result<u32, String> {
         self.element_for(element, false).await
     }
@@ -2149,12 +2107,10 @@ impl<D: Desktop> Tools<D> {
         Ok(())
     }
 
-    /// Give the owner's pointer back after the agent used it.
     pub(crate) async fn release_pointer(&mut self) {
         self.desktop.release_pointer().await;
     }
 
-    /// The pointer goes back, and our ring comes down.
     pub(crate) async fn release_marks(&mut self) {
         self.release_pointer().await;
         if std::mem::take(&mut self.ring) && self.desktop.clear_annotations().await.is_err() {
@@ -2162,7 +2118,6 @@ impl<D: Desktop> Tools<D> {
         }
     }
 
-    /// Through every point in order, with whatever is held down.
     async fn follow(&mut self, route: &[(f64, f64)]) -> Result<(), String> {
         for &(x, y) in route {
             self.glide_to((x, y)).await?;
@@ -2173,9 +2128,8 @@ impl<D: Desktop> Tools<D> {
         Ok(())
     }
 
-    /// The path to a target, as moves the user can watch: an eased line over the configured time,
-    /// ending just short of the target (the move onto it follows, with its full context). Each
-    /// step goes through the executor, so a stop ends the glide at the next step.
+    /// Ends just short of the target: the move onto it follows, with its full context. Each step
+    /// goes through the executor, so a stop ends the glide at the next step.
     async fn glide_to(&mut self, spot: (f64, f64)) -> Result<(), String> {
         if self.glide.is_zero() {
             return Ok(());
@@ -2248,8 +2202,7 @@ impl<D: Desktop> Tools<D> {
         Ok(codes)
     }
 
-    /// Circle, arrow, highlight or label an element or a point on the overlay, as an effect of its own
-    /// that sends no input. The drawing is never in a screenshot.
+    /// An effect of its own that sends no input. The drawing is never in a screenshot.
     async fn annotate(
         &mut self,
         shape: ShapeKind,
@@ -2258,7 +2211,6 @@ impl<D: Desktop> Tools<D> {
         text: Option<String>,
         seconds: Option<u32>,
     ) -> Result<(String, Option<Image>), String> {
-        // The box the shape surrounds: the element's rectangle, or a fixed box around a point of the last frame.
         let target = match (element, at) {
             (Some(element), None) => {
                 let id = self.element_id(&element).await?;

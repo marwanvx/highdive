@@ -464,7 +464,6 @@ fn drawing_is_a_reversible_non_input_effect_and_teach_me_refuses_every_act() {
             .execute(action(draw.clone()), |_| ())
             .is_ok()
     );
-    // Another drawing than the one in scope is outside it.
     let other = Effect::Display(Display::Annotate {
         shapes: vec![],
         seconds: 1,
@@ -512,7 +511,6 @@ fn drawing_is_a_reversible_non_input_effect_and_teach_me_refuses_every_act() {
     };
     assert!(teach(Effect::Observe).is_ok());
     assert!(teach(draw).is_ok());
-    // And off, the same click runs.
     let click = Effect::Input(InputEvent::Click(Button::Left));
     assert!(
         Executor::new(Target::Pointer, click.clone())
@@ -558,7 +556,6 @@ fn an_element_input_is_judged_like_the_pointer_input_and_is_scoped_to_clicks_and
             .map(|target| at(target, effect).risk_in(&context));
         assert!(by.iter().all(|risk| *risk == by[0]), "{by:?}");
     }
-    // Send asks for approval, and the approval is bound to what it lands on.
     let mut executor = Executor::new(Target::Element, click.clone());
     let Err(Blocked::Confirm(ask)) =
         executor.execute_in(at(Target::Element, &click), button("Send"), |_| ())

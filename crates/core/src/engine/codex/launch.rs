@@ -40,8 +40,8 @@ const NAMES: &[&str] = if cfg!(windows) {
     &["codex"]
 };
 
-/// The configured `codex_path`, else PATH, `~/.local/bin`, then on Linux
-/// `~/.nvm/versions/node/*/bin` and `/usr/local/bin`, and on Windows the folders of npm and of
+/// The configured `codex_path`, else PATH, `~/.local/bin`, `~/.nvm/versions/node/*/bin`, then on
+/// Linux `/usr/local/bin`, and on Windows the folders of npm and of
 /// Codex's own installer: a desktop launcher does not carry the shell's PATH. Last comes the copy
 /// inside the desktop app, for a user who has only that.
 /// shortcut: nvm folders are compared as text, so node v9 sorts after v24; pin `codex_path` if that picks the wrong one.

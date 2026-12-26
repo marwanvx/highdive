@@ -90,7 +90,6 @@ fn text_of(window: HWND) -> String {
     }
 }
 
-/// Writes down one message, input ones with their parts.
 fn note(window: HWND, name: &str, message: u32, wparam: WPARAM, lparam: LPARAM) {
     let (w, l) = (wparam.0, lparam.0);
     // SAFETY: takes no pointer.

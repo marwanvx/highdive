@@ -25,7 +25,7 @@ fn args(index: usize, fragment: &str) -> Chunk {
 const MOVE: &str = r#"{"steps":[{"op":"hover","at":{"x":100,"y":60}}]}"#;
 const CLICK: &str = r#"{"steps":[{"op":"click","at":{"x":100,"y":60}}]}"#;
 
-/// Sends a script. Steps before the marker, then waits for the desktop to act, then the rest.
+/// Sends a script, pausing at `hold_until_dispatched` until the desktop has acted.
 struct Scripted {
     script: Vec<Chunk>,
     /// Wait for the first dispatch before sending the chunk at this position.
@@ -392,6 +392,27 @@ async fn recovery_does_not_repeat_an_explicit_failed_capture() {
             Phase::DispatchFinished
         ]
     );
+}
+
+#[tokio::test]
+async fn a_failed_look_never_passes_on_a_picture_from_before_an_action() {
+    for acts in [true, false] {
+        let (mut tools, shared) = tools(true);
+        shot(&mut tools).await;
+        let mut batch = Batch::default();
+        let mut results = vec![batch.dispatch(&mut tools, "1", "screenshot", "{}").await];
+        if acts {
+            results.push(batch.dispatch(&mut tools, "2", "do", CLICK).await);
+            *shared.capture_error.lock().unwrap() = true;
+            results.push(batch.dispatch(&mut tools, "3", "screenshot", "{}").await);
+            assert!(results[1].ok && !results[2].ok);
+        } else {
+            let plan = r#"{"steps":["one"],"current":1}"#;
+            results.push(batch.dispatch(&mut tools, "2", "plan", plan).await);
+        }
+        batch.keep_final_observation(&mut results);
+        assert_eq!(results.last().unwrap().image.is_some(), !acts);
+    }
 }
 
 #[test]

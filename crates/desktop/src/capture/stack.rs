@@ -3,7 +3,6 @@
 use super::filter::{Rect, Rotation, Scene, Transform};
 use std::{fmt, io};
 
-/// How much of what is behind a window shows through it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Opacity {
     #[default]
@@ -26,7 +25,6 @@ pub enum Reach {
     Parts,
 }
 
-/// What a window's settings say of whether it takes the pointer.
 #[derive(Clone, Copy)]
 pub struct Traits {
     pub click_through: bool,
@@ -101,7 +99,6 @@ fn parts(area: Rect, there: impl Fn(i32, i32) -> bool) -> Vec<Rect> {
                 width: (column * CELL).min(area.width) - start * CELL,
                 height: ((row + 1) * CELL).min(area.height) - row * CELL,
             };
-            // The same run in the row above grows downwards.
             match rects
                 .iter_mut()
                 .find(|r| r.x == run.x && r.width == run.width && r.y + r.height == run.y)
@@ -114,7 +111,6 @@ fn parts(area: Rect, there: impl Fn(i32, i32) -> bool) -> Vec<Rect> {
     rects
 }
 
-/// Whether `rects` together leave nothing of `area`.
 fn covers(rects: &[Rect], area: Rect) -> bool {
     let edges = |start: i32, length: i32, sides: fn(&Rect) -> (i32, i32)| {
         let mut all: Vec<i32> = rects
@@ -151,7 +147,6 @@ pub struct Layer {
     pub id: u64,
     pub rect: Rect,
     pub pid: u32,
-    /// Highdive's own.
     pub ours: bool,
     /// Owned by the focused window: its dialogs and most of its pop-ups.
     pub owned: bool,
@@ -159,13 +154,11 @@ pub struct Layer {
     pub switchable: bool,
     /// Excluded from screen capture, so a picture shows what is behind it.
     pub hidden: bool,
-    /// The pointer goes through it.
     pub click_through: bool,
     pub opacity: Opacity,
     pub reach: Reach,
 }
 
-/// Why there is no picture of the focused window.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Unseen {
     NoWindow,
@@ -216,7 +209,7 @@ impl From<Unseen> for io::Error {
     }
 }
 
-/// The part two rectangles share, none when they only touch or are apart.
+/// None when they only touch or are apart.
 pub fn shared(a: Rect, b: Rect) -> Option<Rect> {
     let (x, y) = (a.x.max(b.x), a.y.max(b.y));
     let right = a.x.saturating_add(a.width).min(b.x.saturating_add(b.width));
@@ -302,7 +295,6 @@ pub fn scene(
         return Err(Unseen::SeeThrough.into());
     }
     let (mut overlays, mut occluders) = (vec![], vec![]);
-    // How much of the window each process's windows mask.
     let mut culprits: Vec<(i64, u32)> = vec![];
     for layer in above {
         let Some(overlap) = shared(layer.rect, visible) else {
@@ -543,7 +535,6 @@ mod tests {
 
     #[test]
     fn a_windows_own_drawing_replaces_it_but_for_its_popups() {
-        // Two by two, one column of it off the left edge of a screen two wide.
         let mut screen = [9u8; 16];
         let own = [[1; 4], [2; 4], [3; 4], [4; 4]].concat();
         unveil(

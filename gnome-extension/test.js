@@ -60,7 +60,7 @@ eq(listing(tabs), [[8, '', ''], [7, 'firefox', 'Inbox'], [9, 'org.gnome.Nautilus
 eq(find(tabs, 7), n1, 'listed window');
 eq(find(tabs, 1234), null, 'unlisted window');
 
-// Failure proof: only the current owner of the Highdive name is trusted.
+// Only the current owner of the Highdive name is trusted.
 eq(isTrusted(':1.5', ':1.5'), true, 'owner');
 eq(isTrusted(':1.6', ':1.5'), false, 'other peer');
 eq(isTrusted(':1.5', null), false, 'nobody owns the name');
@@ -192,7 +192,7 @@ eq(half.calls.find(c => c[0] === 'rectangle').slice(1), [304, 307, 35, 24], 'hal
 
 // The drawing never asks for input: the interface has no input or event method, only draw, clear and where.
 eq(/<method name="Annotate">/.test(XML) && /<method name="Overlays">/.test(XML) && /<method name="ClearAnnotations"\/>/.test(XML), true, 'drawing methods');
-// The owner's pointer is never drawn over or hidden: there is no pointer shape, only the two calls that
+// The user's pointer is never drawn over or hidden: there is no pointer shape, only the two calls that
 // note where the agent used it and put it back, and no input method.
 let drewPointer = true;
 try { parse('[{"kind":"pointer","x":100,"y":50}]'); } catch { drewPointer = false; }

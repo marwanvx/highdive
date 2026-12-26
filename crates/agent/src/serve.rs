@@ -6,7 +6,7 @@ use crate::{
     desktop::Desktop,
     engine::{Engine, ToolResult},
     run::Tools,
-    supervisor::{State, Supervisor},
+    supervisor::Supervisor,
 };
 use highdive_core::{
     action::{
@@ -33,8 +33,9 @@ use tokio::{
 /// How long an approval prompt waits for the user before it counts as a no.
 pub const APPROVAL_WAIT: Duration = Duration::from_secs(60);
 
-/// How often a waiting prompt looks at the supervisor, so a stop does not wait for an answer.
-const POLL: Duration = Duration::from_millis(20);
+/// How often a running task checks that its provider is still the chosen one: each check reads and
+/// parses the settings file. Every send checks as well.
+const SHARING_POLL: Duration = Duration::from_millis(250);
 
 /// What a stopped task gets to finish by itself (an effect already on its way) before it is
 /// dropped and the stop is reported. An engine that waits for a model never finishes in time.
@@ -46,16 +47,11 @@ pub type Sharing = Arc<dyn Fn() -> bool + Send + Sync>;
 /// Something that runs one request after another and keeps its conversation between them.
 pub trait Session {
     fn ask(&mut self, request: &str) -> impl Future<Output = io::Result<Outcome>>;
-    /// Stop reaches a task that is running.
-    fn supervisor(&self) -> Supervisor;
-    /// Whether the session still matches the config (engine, consent, key): one that does not is
-    /// dropped before the next request, which then starts a new one or says why it cannot.
-    fn current(&self) -> bool {
-        true
-    }
-    /// Async identity checks must not delay a stop while waiting on the desktop's keyring.
+    /// Whether the session still matches the config (engine, consent, key) and its desktop is still
+    /// there: one that does not is dropped before the next request, which then starts a new one or
+    /// says why it cannot. Async, so that a stop does not wait for the desktop's keyring.
     fn reusable(&self) -> impl Future<Output = bool> {
-        async { self.current() }
+        async { true }
     }
     /// A request is likely to follow soon: get ready without sending anything of the user's.
     fn warm(&self) {}
@@ -76,10 +72,6 @@ pub trait Session {
 impl<E: Engine, D: Desktop> Session for Agent<E, D> {
     fn ask(&mut self, request: &str) -> impl Future<Output = io::Result<Outcome>> {
         self.run_admitted(request)
-    }
-
-    fn supervisor(&self) -> Supervisor {
-        self.tools.supervisor()
     }
 
     fn steerable(&self) -> bool {
@@ -105,7 +97,6 @@ pub struct Link {
     active: Arc<Mutex<Option<Active>>>,
     /// Reset by the serial worker per job. Only its tools can mark adapter entry.
     text_attempted: Arc<AtomicBool>,
-    /// What this job remembered or forgot, for its reply to say.
     remembered: Arc<Mutex<Vec<String>>>,
     /// The daemon's own, so a stop from the socket reaches the tools without this thread.
     pub(crate) supervisor: Supervisor,
@@ -207,7 +198,8 @@ impl Link {
             loop {
                 tokio::select! {
                     () = &mut deadline => return false,
-                    () = interrupted(&supervisor) => return false,
+                    // Neither state is a yes.
+                    () = supervisor.interrupted() => return false,
                     answer = answers.recv() => match answer {
                         Some(Answer { id: answered, yes }) if answered == id => return yes,
                         Some(_) => {}
@@ -218,7 +210,6 @@ impl Link {
         }
     }
 
-    /// Tools whose calls are reported and whose confirmations go to the user of the task.
     pub fn tools<D: Desktop>(&self, desktop: D) -> Tools<D> {
         let (approve, observe) = (self.clone(), self.clone());
         let progress = self.clone();
@@ -257,13 +248,6 @@ impl Link {
     }
 }
 
-/// Ready once the task is stopped or paused; neither state is a yes.
-async fn interrupted(supervisor: &Supervisor) {
-    while supervisor.state() == State::Running {
-        tokio::time::sleep(POLL).await;
-    }
-}
-
 async fn sharing_revoked(sharing: Option<Sharing>, checks: &Arc<Semaphore>) {
     let Some(allowed) = sharing else {
         return std::future::pending().await;
@@ -281,7 +265,7 @@ async fn sharing_revoked(sharing: Option<Sharing>, checks: &Arc<Semaphore>) {
         if !check.await.unwrap_or(false) {
             return;
         }
-        tokio::time::sleep(POLL).await;
+        tokio::time::sleep(SHARING_POLL).await;
     }
 }
 
@@ -366,7 +350,6 @@ fn question(effect: &Effect, context: &Context, keys: &str) -> String {
     format!("{what}{}", place(context.window.as_ref()))
 }
 
-/// What an input does, naming the control it lands on when the app names one.
 fn input(event: &InputEvent, element: Option<&Element>, keys: &str) -> String {
     let name = element.and_then(|e| quoted(&e.name, NAME));
     let control = || name.clone().unwrap_or_else(|| "an unnamed control".into());
@@ -421,7 +404,6 @@ fn input(event: &InputEvent, element: Option<&Element>, keys: &str) -> String {
                 let list = name.map_or("a list".into(), |n| format!("the list {n}"));
                 format!("choose {item} in {list}")
             }
-            ElementOp::Reveal => format!("scroll to {}", control()),
         },
     }
 }

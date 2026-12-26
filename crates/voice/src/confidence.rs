@@ -87,7 +87,6 @@ mod tests {
         assert!(!ok("thank you", 0.1));
         // Far more text than anyone speaks in that time.
         assert!(!ok("open the settings and close every window now", 0.6));
-        // Loops and symbols.
         assert!(!ok("the the the the the", 1.5));
         assert!(!ok("scr\u{fffd}\u{fffd}ll d#\u{fffd}wn", 1.0));
         assert!(!ok("", 1.0));

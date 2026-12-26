@@ -8,27 +8,27 @@ repository.workspace = true
 readme.workspace = true
 
 [dependencies]
-highdive-core = { version = "0.1.0", path = "../core" }
-highdive-desktop = { version = "0.1.0", path = "../desktop" }
-highdive-voice = { version = "0.1.0", path = "../voice" }
-serde = { version = "1.0.230", features = ["derive"] }
-serde_json = "1.0.157"
-tempfile = "3.27.0"
-tokio = { version = "1.54.2", features = ["sync", "io-util", "macros", "process", "rt", "time"] }
-rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
-ureq = { version = "3.6.0", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
+highdive-core.workspace = true
+highdive-desktop.workspace = true
+highdive-voice.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["sync", "io-util", "macros", "process", "rt", "time"] }
+rustls.workspace = true
+ureq.workspace = true
 # The `script` tool. no_module: no `import`, so a script cannot load files as code. no_closure: a
 # chain of captured variables has no size limit and overflows the stack, which kills the process.
 rhai = { version = "1.27.0", features = ["no_closure", "no_module", "no_time", "serde"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-zbus = { version = "6.6.0", default-features = false, features = ["tokio"] }
-x11rb = "0.14.0"
+zbus.workspace = true
+x11rb.workspace = true
 # Rename without replacing (`script`'s move); already in the tree through tempfile.
-rustix = { version = "1.1.6", features = ["fs"] }
+rustix = { workspace = true, features = ["fs"] }
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62.2", features = [
+windows = { workspace = true, features = [
     "Media_Control",
     "Media_SpeechSynthesis",
     "Wdk_System_SystemServices",
@@ -53,11 +53,11 @@ windows = { version = "0.62.2", features = [
 ] }
 
 [dev-dependencies]
-png = "0.18.1"
-highdive-bench = { version = "0.1.0", path = "../bench" }
-highdive-core = { path = "../core", features = ["live-codex-test"] }
-tokio = { version = "1.54.2", features = ["rt", "test-util"] }
+png.workspace = true
+highdive-bench.workspace = true
+highdive-core = { workspace = true, features = ["live-codex-test"] }
+tokio = { workspace = true, features = ["rt", "test-util"] }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
-x11rb = { version = "0.14.0", features = ["shape", "xtest"] }
-zbus = { version = "6.6.0", default-features = false, features = ["tokio", "p2p"] }
+x11rb = { workspace = true, features = ["shape", "xtest"] }
+zbus = { workspace = true, features = ["p2p"] }

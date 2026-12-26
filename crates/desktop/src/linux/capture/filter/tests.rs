@@ -5,7 +5,10 @@ use std::time::Duration;
 #[tokio::test]
 async fn stale_or_missing_publication_never_yields_a_model_frame() {
     let (tx, frames) = tokio::sync::watch::channel(None);
-    let mut stream = ScreenStream { frames };
+    let mut stream = ScreenStream {
+        frames,
+        wanted: Default::default(),
+    };
     assert!(
         stream
             .capture_for_model(async |_| Err(denied("snapshot")), async || {})
@@ -38,7 +41,10 @@ async fn stale_or_missing_publication_never_yields_a_model_frame() {
 async fn retries_reacquire_and_slow_filtering_does_not_expire_a_fresh_frame() {
     for churn in [true, false] {
         let (tx, frames) = tokio::sync::watch::channel(None);
-        let mut stream = ScreenStream { frames };
+        let mut stream = ScreenStream {
+            frames,
+            wanted: Default::default(),
+        };
         let mut reads = 0;
         let result = stream
             .capture_with(
@@ -78,7 +84,10 @@ async fn retries_reacquire_and_slow_filtering_does_not_expire_a_fresh_frame() {
 #[tokio::test]
 async fn cancellation_drops_pending_snapshot_and_permanent_denials_do_not_retry() {
     let (_tx, frames) = tokio::sync::watch::channel(None);
-    let mut stream = ScreenStream { frames };
+    let mut stream = ScreenStream {
+        frames,
+        wanted: Default::default(),
+    };
     let mut reads = 0;
     let err = stream
         .capture_for_model(
@@ -111,7 +120,10 @@ async fn cancellation_drops_pending_snapshot_and_permanent_denials_do_not_retry(
 #[tokio::test]
 async fn a_still_screen_is_painted_after_the_request_for_it() {
     let (tx, frames) = tokio::sync::watch::channel(None);
-    let mut stream = ScreenStream { frames };
+    let mut stream = ScreenStream {
+        frames,
+        wanted: Default::default(),
+    };
     // Nothing arrives unless the repaint is asked for, and only after the capture started.
     let image = stream
         .capture_for_model(

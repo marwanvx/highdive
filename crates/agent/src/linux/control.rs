@@ -13,7 +13,6 @@ const SINK: &str = "@DEFAULT_AUDIO_SINK@";
 const STEP: &str = "10%";
 const TIMEOUT: Duration = Duration::from_secs(3);
 
-/// The wpctl arguments for a volume control; None for anything else.
 fn wpctl_args(c: &Control) -> Option<Vec<String>> {
     let s = |v: &[&str]| v.iter().map(ToString::to_string).collect();
     Some(match c {
@@ -89,7 +88,6 @@ async fn player<'a>(bus: &'a Connection, name: &'a str) -> zbus::Result<Proxy<'a
         .await
 }
 
-/// What a player is doing: its status and the title of the current track.
 async fn state(bus: &Connection, name: &str) -> io::Result<String> {
     let p = player(bus, name).await.map_err(io::Error::other)?;
     let status: String = p
@@ -106,7 +104,6 @@ async fn state(bus: &Connection, name: &str) -> io::Result<String> {
     Ok(title.map_or(status.clone(), |t| format!("{status}: {t:?}")))
 }
 
-/// Send one media control to a named player and report what it is doing afterwards.
 pub async fn send(bus: &Connection, name: &str, c: &Control) -> io::Result<String> {
     let method = match c {
         Control::PlayPause => "PlayPause",
@@ -119,7 +116,6 @@ pub async fn send(bus: &Connection, name: &str, c: &Control) -> io::Result<Strin
     state(bus, name).await
 }
 
-/// MPRIS players on the session bus with their status.
 async fn players(bus: &Connection) -> io::Result<Vec<(String, String)>> {
     let names = zbus::fdo::DBusProxy::new(bus)
         .await

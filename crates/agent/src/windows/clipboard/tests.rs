@@ -1,6 +1,5 @@
 use super::*;
 
-/// Puts `text` on the clipboard the way another program would, with extra formats.
 fn other_program(text: Option<&str>, formats: &[(&str, u32)]) {
     let _open = Clipboard::open().unwrap();
     // SAFETY: the clipboard is open for our window.
@@ -48,7 +47,6 @@ fn text_crosses_and_marked_content_stays_put() {
             assert_eq!(get(format(name), 4), Some(vec![0; 4]), "{name}");
         }
     }
-    // Theirs is read too.
     powershell("Set-Clipboard -Value 'from another program'");
     assert_eq!(read().unwrap(), "from another program");
 

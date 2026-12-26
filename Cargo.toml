@@ -9,6 +9,33 @@ license = "Apache-2.0 OR MIT"
 repository = "https://github.com/marwanvx/highdive"
 readme = "README.md"
 
+# Versions, and features every user needs; a crate adds its own features.
+[workspace.dependencies]
+highdive-agent = { version = "0.1.0", path = "crates/agent" }
+highdive-bench = { version = "0.1.0", path = "crates/bench" }
+highdive-core = { version = "0.1.0", path = "crates/core" }
+highdive-desktop = { version = "0.1.0", path = "crates/desktop" }
+highdive-voice = { version = "0.1.0", path = "crates/voice" }
+cc = "1.14.0"
+futures-util = "0.3.34"
+hound = "3.5.1"
+png = "0.18.1"
+rustix = "1.1.6"
+# ring, not the default aws-lc-rs: no C++/cmake build and cheaper to compile.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+tempfile = "3.27.0"
+tokio = "1.54.2"
+ureq = { version = "3.6.0", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
+windows = "0.62.2"
+x11rb = "0.14.0"
+zbus = { version = "6.6.0", default-features = false, features = ["tokio"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+
 # Line tables only and no dependency debug info, to keep target/ small.
 [profile.dev]
 debug = "line-tables-only"
@@ -33,6 +60,12 @@ opt-level = 2
 [profile.dev.package.zbus]
 opt-level = 2
 [profile.dev.package.highdive-desktop]
+opt-level = 2
+
+# Every picture goes to the provider as base64 inside JSON.
+[profile.dev.package.base64]
+opt-level = 2
+[profile.dev.package.serde_json]
 opt-level = 2
 
 # Verify the OCR model on every read without spending the field latency budget on hashing.

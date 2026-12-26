@@ -27,8 +27,76 @@ pub fn bgr_to_png(width: u32, height: u32, bgr: &[u8]) -> io::Result<Vec<u8>> {
 }
 
 /// Packed BGR pixels as a JPEG that keeps small text readable. A full-screen page is a third of its PNG,
-/// and every step uploads one.
+/// and every step uploads one. Encoding takes longer than anything else done to a frame, so strips of it
+/// are encoded at once and joined with JPEG's own restart markers: an ordinary file, with the same pixels.
 pub fn bgr_to_jpeg(width: u32, height: u32, bgr: &[u8]) -> io::Result<Vec<u8>> {
+    let row = width as usize * 3;
+    if bgr.is_empty() || row.checked_mul(height as usize) != Some(bgr.len()) {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let threads = std::thread::available_parallelism().map_or(1, usize::from);
+    // Strips are whole rows of 8x8 blocks, and a marker counts at most 65535 blocks.
+    let blocks = width.div_ceil(8) as usize;
+    let rows = (height as usize)
+        .div_ceil(threads)
+        .next_multiple_of(8)
+        .max(64)
+        .min((usize::from(u16::MAX) / blocks).max(1) * 8);
+    let strips: Vec<&[u8]> = bgr.chunks(row * rows).collect();
+    if strips.len() == 1 {
+        return encode_jpeg(width, height, bgr);
+    }
+    let encoded = std::thread::scope(|scope| {
+        let work: Vec<_> = strips
+            .into_iter()
+            .map(|strip| scope.spawn(move || encode_jpeg(width, (strip.len() / row) as u32, strip)))
+            .collect();
+        work.into_iter()
+            .map(|strip| {
+                strip
+                    .join()
+                    .map_err(|_| io::Error::other("the JPEG encoder failed"))?
+            })
+            .collect::<io::Result<Vec<_>>>()
+    })?;
+    join_jpegs(&encoded, height, (blocks * rows / 8) as u16)
+        .ok_or_else(|| io::Error::other("the JPEG strips do not fit together"))
+}
+
+/// One JPEG from strips of the same width and settings, each but the last `interval` blocks long.
+fn join_jpegs(strips: &[Vec<u8>], height: u32, interval: u16) -> Option<Vec<u8>> {
+    let height = u16::try_from(height).ok()?.to_be_bytes();
+    let mut out = Vec::with_capacity(strips.iter().map(Vec::len).sum());
+    for (n, strip) in strips.iter().enumerate() {
+        // Segments up to the start of the scan: a marker, then the length of what follows it.
+        let mut at = 2;
+        let mut size = None;
+        let scan = loop {
+            let length = u16::from_be_bytes(*strip.get(at + 2..)?.first_chunk()?);
+            match strip[at + 1] {
+                0xC0 => size = Some(at + 5),
+                0xDA => break at,
+                _ => {}
+            }
+            at += 2 + usize::from(length);
+        };
+        if n == 0 {
+            out.extend_from_slice(&strip[..scan]);
+            out.get_mut(size?..)?.first_chunk_mut()?.clone_from(&height);
+            out.extend_from_slice(&[0xFF, 0xDD, 0, 4]);
+            out.extend_from_slice(&interval.to_be_bytes());
+            out.extend_from_slice(strip.get(scan..strip.len() - 2)?);
+        } else {
+            let length = u16::from_be_bytes(*strip.get(scan + 2..)?.first_chunk()?);
+            out.extend_from_slice(&[0xFF, 0xD0 + ((n - 1) % 8) as u8]);
+            out.extend_from_slice(strip.get(scan + 2 + usize::from(length)..strip.len() - 2)?);
+        }
+    }
+    out.extend_from_slice(&[0xFF, 0xD9]);
+    Some(out)
+}
+
+fn encode_jpeg(width: u32, height: u32, bgr: &[u8]) -> io::Result<Vec<u8>> {
     let mut rgb = bgr.to_vec();
     for pixel in rgb.as_chunks_mut::<3>().0 {
         pixel.swap(0, 2);
@@ -91,6 +159,23 @@ pub fn differing(
     count
 }
 
+/// Whether at least one pixel in a thousand of two packed BGR buffers differs by more than 48 over its
+/// three channels together. Here for the same reason.
+pub fn moved(a: &[u8], b: &[u8]) -> bool {
+    let pixels = a.as_chunks::<3>().0.iter().zip(b.as_chunks::<3>().0);
+    let moved = pixels
+        .filter(|(p, q)| {
+            let sum: u32 = p
+                .iter()
+                .zip(*q)
+                .map(|(x, y)| u32::from(x.abs_diff(*y)))
+                .sum();
+            sum > 48
+        })
+        .count();
+    moved > 0 && moved * 1000 >= a.len() / 3
+}
+
 /// Copy packed BGRx pixels into packed BGR. Here for the same reason.
 pub fn bgrx_to_bgr(from: &[u8], to: &mut [u8]) {
     for (dst, src) in to
@@ -111,4 +196,38 @@ pub struct Frame {
     pub pixels: Arc<[u8]>,
     /// Presentation time on the producer's monotonic clock (CLOCK_MONOTONIC on Linux).
     pub timestamp: Duration,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_jpeg_made_of_strips_has_the_pixels_of_one_made_whole() {
+        use image::{ImageDecoder, codecs::jpeg::JpegDecoder};
+        let pixels = |jpeg: &[u8]| {
+            let decoder = JpegDecoder::new(io::Cursor::new(jpeg)).unwrap();
+            let size = decoder.dimensions();
+            let mut rgb = vec![0; decoder.total_bytes() as usize];
+            decoder.read_image(&mut rgb).unwrap();
+            (size, rgb)
+        };
+        // More strips than the eight marker numbers, and sizes that end inside a block.
+        for (width, height) in [(333, 70), (333, 1101), (9000, 135)] {
+            let bgr: Vec<u8> = (0..width * height * 3)
+                .map(|n: u32| ((n.wrapping_mul(2_654_435_761) >> 26) + n / 5000) as u8)
+                .collect();
+            let whole = encode_jpeg(width, height, &bgr).unwrap();
+            let made = bgr_to_jpeg(width, height, &bgr).unwrap();
+            assert_eq!(pixels(&made), pixels(&whole), "{width}x{height}");
+            let strips: Vec<_> = bgr
+                .chunks(width as usize * 3 * 8)
+                .map(|s| encode_jpeg(width, s.len() as u32 / width / 3, s).unwrap())
+                .collect();
+            let joined = join_jpegs(&strips, height, width.div_ceil(8) as u16).unwrap();
+            assert_eq!(pixels(&joined), pixels(&whole), "{width}x{height}");
+        }
+        assert!(bgr_to_jpeg(0, 0, &[]).is_err());
+        assert!(bgr_to_jpeg(2, 2, &[0; 11]).is_err());
+    }
 }

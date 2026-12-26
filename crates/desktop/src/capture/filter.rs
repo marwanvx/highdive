@@ -238,12 +238,10 @@ impl Scene {
         }
         let width = crop.right - crop.left;
         let height = crop.bottom - crop.top;
-        let mut bgr = Vec::with_capacity(width * height * 3);
-        for row in crop.top..crop.bottom {
+        let mut bgr = vec![0; width * height * 3];
+        for (row, to) in (crop.top..crop.bottom).zip(bgr.chunks_exact_mut(width * 3)) {
             let offset = (row * stride + crop.left) * 4;
-            for pixel in frame.pixels[offset..offset + width * 4].as_chunks::<4>().0 {
-                bgr.extend_from_slice(&pixel[..3]);
-            }
+            super::bgrx_to_bgr(&frame.pixels[offset..offset + width * 4], to);
         }
         // Before the masks, so a mark never survives over a masked area.
         let marks: Vec<marks::Mark> = self

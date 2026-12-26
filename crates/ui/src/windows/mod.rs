@@ -143,7 +143,7 @@ pub fn alert(text: &str) {
     };
 }
 
-/// Whether a real graphics card is there. Without one Direct3D runs on the processor.
+/// Without a real graphics card Direct3D runs on the processor.
 pub fn has_gpu() -> bool {
     // SAFETY: plain COM calls; every failure means "no".
     let factory: Result<IDXGIFactory1, _> = unsafe { CreateDXGIFactory1() };
@@ -157,8 +157,8 @@ pub fn has_gpu() -> bool {
         .any(|d| d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 == 0 && d.VendorId != 0x1414)
 }
 
-/// Every window of ours, as it appears, stays out of screen captures. Also remembers which other window had the keyboard. Call on the GUI thread, whose
-/// message loop delivers these.
+/// Every window of ours, as it appears, stays out of screen captures. Also remembers which other window
+/// had the keyboard. Call on the GUI thread, whose message loop delivers these.
 pub fn watch_windows() {
     // SAFETY: the callbacks live as long as the program; the hooks end with it.
     unsafe {
@@ -267,7 +267,6 @@ fn dword(key: PCWSTR, name: PCWSTR) -> Option<u32> {
     .then_some(value)
 }
 
-/// Text size, high contrast and animations as Windows has them now.
 pub fn appearance() -> Appearance {
     let mut contrast = HIGHCONTRASTW {
         cbSize: size_of::<HIGHCONTRASTW>() as u32,
@@ -359,7 +358,6 @@ unsafe extern "system" fn settings_proc(
     unsafe { DefWindowProcW(window, message, wparam, lparam) }
 }
 
-/// Our visible top-level windows.
 fn each_window(mut with: impl FnMut(HWND)) {
     unsafe extern "system" fn collect(window: HWND, list: LPARAM) -> BOOL {
         // SAFETY: `list` is the vector below, borrowed for the length of the enumeration.

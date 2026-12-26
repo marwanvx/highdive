@@ -34,7 +34,6 @@ fn script_of(c: char) -> Option<Script> {
     }
 }
 
-/// The script most of the letters of `text` are in.
 fn dominant(text: &str) -> Option<Script> {
     let mut count = [0usize; 6];
     for s in text.chars().filter_map(script_of) {
@@ -89,7 +88,6 @@ mod tests {
             ("نعم، أسمعك", "ar", Some("ar")),
             ("はい、聞こえます", "ja", Some("ja")),
             ("12345", "ar", Some("ar")),
-            // Latin text under a voice of another script is read by the English voice.
             ("Done. Opened the file.", "ar", Some("en")),
             ("Done.", "ja", Some("en")),
             // Text a voice cannot read stays silent rather than being read as noise.

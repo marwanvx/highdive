@@ -12,7 +12,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// The most any limit is stretched.
 pub const CEILING: f64 = 4.0;
 /// What the probe takes on the slowest class the base limits were set for (a 2011 desktop CPU, optimized build).
 const REFERENCE: Duration = Duration::from_micros(2000);
@@ -52,7 +51,6 @@ fn clamp(factor: f64) -> f64 {
     }
 }
 
-/// How many times longer than its base a limit may run on this machine.
 pub fn factor() -> f64 {
     let known = f64::from_bits(FACTOR.load(Ordering::Relaxed));
     if known >= 1.0 {
@@ -67,12 +65,10 @@ pub fn factor() -> f64 {
     factor
 }
 
-/// `base` stretched for this machine.
 pub fn scaled(base: Duration) -> Duration {
     base.mul_f64(factor())
 }
 
-/// The longest `base` ever runs.
 pub fn ceiling(base: Duration) -> Duration {
     base.mul_f64(CEILING)
 }

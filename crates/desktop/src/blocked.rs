@@ -4,9 +4,7 @@ use std::{fmt, io};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Block {
-    /// The window belongs to a program with higher rights than Highdive.
     HigherRights,
-    /// A permission prompt or another screen that only the user can reach.
     SecureScreen,
     LockScreen,
 }

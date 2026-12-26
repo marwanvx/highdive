@@ -10,7 +10,6 @@ pub const PAUSE: Duration = Duration::from_millis(2);
 /// Characters sent at once into a field that can be read back; the next go when these have arrived.
 pub const GROUP: usize = 32;
 
-/// What a field shows of the text typed into it so far.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Arrival {
     Complete,

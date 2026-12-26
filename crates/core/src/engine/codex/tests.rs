@@ -402,7 +402,6 @@ async fn mcp_startup_during_handshake_is_forbidden() {
     server.await.unwrap();
 }
 
-/// A host that is never asked for a tool and stops when its supervisor does.
 struct Waiting(crate::supervisor::Supervisor);
 
 impl ToolHost for Waiting {
@@ -484,10 +483,10 @@ async fn signed_out_codex_sends_nothing_further() {
     server.await.unwrap();
 }
 
-/// Live smoke on the owner's Codex: `model/list`, then an ephemeral thread (no model request)
-/// that must not start any of the owner's MCP servers.
+/// Live smoke on the user's Codex: `model/list`, then an ephemeral thread (no model request)
+/// that must not start any of the user's MCP servers.
 #[tokio::test]
-#[ignore = "needs the owner's signed-in Codex"]
+#[ignore = "needs the user's signed-in Codex"]
 async fn live_model_list() {
     if std::env::var("HIGHDIVE_LIVE_CODEX").as_deref() != Ok("1") {
         return;

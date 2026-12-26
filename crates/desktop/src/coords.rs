@@ -42,11 +42,8 @@ pub enum Rotation {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CoordError {
-    /// Not on any stream.
     Outside,
-    /// More than one stream claims the point.
     Ambiguous,
-    /// The point was made for a layout that has since changed, for example by hotplug.
     Stale,
     Degenerate,
 }
@@ -114,7 +111,6 @@ pub struct Stream {
 }
 
 impl Stream {
-    /// View with no rotation or resize.
     pub fn new(logical: Rect, buffer: (u32, u32)) -> Result<Self, CoordError> {
         Self {
             logical,
@@ -125,7 +121,6 @@ impl Stream {
         .validated()
     }
 
-    /// The model's image is the buffer shrunk to what the model sees.
     pub fn fitted(mut self, limit: Option<Limit>) -> Self {
         self.model = limit.map_or(self.buffer, |l| l.size(self.buffer.0, self.buffer.1));
         self
@@ -210,7 +205,6 @@ pub struct ModelPoint {
 }
 
 impl ModelPoint {
-    /// A point the model gave for the image taken under this layout generation.
     pub fn new(generation: u64, stream: usize, x: f64, y: f64) -> Self {
         Self {
             generation,
@@ -232,7 +226,6 @@ pub fn absolute(value: f64, start: i32, size: i32) -> Result<i32, CoordError> {
     Ok(((pixel as i64 * 65536 + size - 1) / size) as i32)
 }
 
-/// All streams plus a version that changes whenever any of them does.
 #[derive(Clone, Debug, Default)]
 pub struct Layout {
     generation: u64,
@@ -255,7 +248,7 @@ impl Layout {
         self.generation
     }
 
-    /// Hotplug, rotation, scale or focus change. Invalidates every outstanding point.
+    /// Invalidates every outstanding point.
     pub fn replace(&mut self, streams: Vec<Stream>) {
         if streams != self.streams {
             self.streams = streams;
@@ -333,7 +326,7 @@ mod tests {
         }
     }
 
-    /// Logical -> model -> integer model pixel (the model answers in whole pixels) -> logical.
+    /// The model answers in whole pixels.
     fn worst_round_trip(s: &Stream) -> f64 {
         let l = s.logical;
         let mut worst: f64 = 0.;
@@ -362,11 +355,8 @@ mod tests {
     fn round_trips_within_three_logical_pixels() {
         let left = Rect::new(-1280., -200., 1280., 720.);
         let mut cases = vec![
-            // Negative origin at 100%.
             stream(left, (1280, 720), Rotation::None),
-            // 150% scale: 1920x1080 pixels for 1280x720 logical.
             stream(Rect::new(0., 0., 1280., 720.), (1920, 1080), Rotation::None),
-            // Portrait panel rotated into a landscape logical monitor, mixed scale.
             stream(
                 Rect::new(1280., 100., 1080., 1920.),
                 (2560, 1440),
@@ -383,7 +373,6 @@ mod tests {
                 Rotation::Cw270,
             ),
         ];
-        // A model image smaller than the buffer.
         let mut resized = stream(
             Rect::new(-1920., 0., 1920., 1080.),
             (1920, 1080),

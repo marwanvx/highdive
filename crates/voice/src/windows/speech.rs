@@ -65,7 +65,6 @@ pub(crate) fn voices() -> Vec<(String, VoiceInformation)> {
     voices
 }
 
-/// Whether an installed voice speaks `language`.
 pub(crate) fn has_voice(language: &str) -> bool {
     voice_for(language).is_some()
 }
@@ -222,7 +221,6 @@ mod tests {
         assert_eq!(pick("no"), Some("nb-NO"));
         assert_eq!(pick("tl"), Some("fil-PH"));
         assert_eq!(pick("fr"), None);
-        // "a" is not "ar".
         assert_eq!(pick("a"), None);
     }
 
@@ -283,7 +281,6 @@ mod tests {
         let mut spoken = Vec::new();
         for (tag, voice) in &voices {
             let language = tag.split('-').next().unwrap();
-            // The language a reply is in chooses a voice of that language.
             let chosen = voice_for(language).unwrap().Language().unwrap().to_string();
             assert_eq!(chosen.split('-').next(), Some(language), "{tag}");
             let text = sentences

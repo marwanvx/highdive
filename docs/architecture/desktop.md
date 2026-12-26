@@ -47,7 +47,7 @@ Traps, each found on the CI desktop:
 
 ## PipeWire frames
 
-The stream worker keeps only the newest frame. Demand and event pacing were tried and gave no gain.
+The stream worker keeps only the newest frame, and copies none from one second after a capture until the next: the stream outlives the task. Demand and event pacing within a task were tried and gave no gain.
 
 - A frame is usable for 100 ms after its producer timestamp. A still desktop sends no new frame, so each GNOME capture asks the extension (version 8) to repaint once while it waits. With an older one the capture waits for something on screen to change and fails at its time limit.
 - Shared memory is offered first; DMA-BUF only as single-plane linear. A failed negotiation or import retries with shared memory alone.

@@ -56,7 +56,6 @@ impl Default for Places {
     }
 }
 
-/// What the script's tool steps did, for the reply's view and progress.
 #[derive(Default)]
 pub(crate) struct Ran {
     pub(crate) looked: bool,
@@ -65,7 +64,6 @@ pub(crate) struct Ran {
 
 type Answer<T> = mpsc::SyncSender<Result<T, String>>;
 
-/// What the script's thread needs from the worker.
 enum Ask {
     Gate(Files, Answer<()>),
     /// A network path about to be looked at.
@@ -73,7 +71,6 @@ enum Ask {
     Tool(String, serde_json::Value, Answer<String>),
     Done {
         output: String,
-        /// Why it failed and on which line.
         error: Option<(String, Option<usize>)>,
     },
 }
@@ -410,7 +407,6 @@ fn register(engine: &mut Engine, host: &Rc<Host>) {
     });
 }
 
-/// The script thread's side.
 struct Host {
     tx: UnboundedSender<Ask>,
     shared: Arc<Shared>,
@@ -425,7 +421,6 @@ struct Host {
     reached: RefCell<HashSet<String>>,
 }
 
-/// One path of a call, and why it may need asking.
 #[derive(Default)]
 struct Item {
     path: PathBuf,

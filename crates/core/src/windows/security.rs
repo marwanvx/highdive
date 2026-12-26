@@ -20,7 +20,6 @@ use std::{
     os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle},
 };
 
-/// The text form of a SID, `S-1-5-...`.
 fn text(sid: PSID) -> io::Result<String> {
     let mut wide = PWSTR::null();
     // SAFETY: `sid` is a valid SID and `wide` receives an allocation.
@@ -33,7 +32,6 @@ fn text(sid: PSID) -> io::Result<String> {
     }
 }
 
-/// The SID of the user this process runs as.
 pub(crate) fn current_user() -> io::Result<String> {
     let mut token = HANDLE::default();
     // SAFETY: the pseudo handle of this process is always valid.
@@ -152,11 +150,9 @@ pub(crate) fn describe(handle: RawHandle) -> io::Result<String> {
     }
 }
 
-/// A security descriptor Windows allocated, freed with it.
 pub(crate) struct Descriptor(PSECURITY_DESCRIPTOR);
 
 impl Descriptor {
-    /// From the security descriptor definition language.
     pub(crate) fn parse(sddl: &str) -> io::Result<Self> {
         let mut descriptor = PSECURITY_DESCRIPTOR::default();
         // SAFETY: the string is NUL-terminated and `descriptor` receives an allocation.

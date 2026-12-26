@@ -97,7 +97,6 @@ pub(crate) struct WindowsDesktop {
     pub(crate) limit: Option<Limit>,
 }
 
-/// What to say on the bar while Windows keeps Highdive out.
 fn waiting(block: Block) -> &'static str {
     match block {
         Block::HigherRights => {
