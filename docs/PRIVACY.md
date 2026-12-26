@@ -1,6 +1,6 @@
 # Who receives what
 
-Highdive has no sharing switch. **Choosing a provider is the consent** to send it your requests. Choosing Deepgram Flux and saving a key is the consent to send it speech. A new install has neither, so nothing is sent to either.
+Highdive has no sharing switch. **Choosing a provider is the consent** to send it your requests. Choosing Deepgram Flux and saving a key is the consent to send it speech. Choosing under Voice that your AI model hears you directly is the consent to send your provider what you say. A new install has none of these, so nothing is sent to anyone.
 
 Otherwise speech recognition (Moonshine or Whisper), reading text on screen and the spoken controls (stop, cancel, pause, yes and no) run on your computer. Speech recognition is off on a new install.
 
@@ -16,7 +16,11 @@ Choose it in **Settings → AI**. Codex goes through the signed-in Codex program
 - your custom instructions, and the saved memories while memory is on;
 - whatever a [script](SAFETY.md) prints, which can include file names and file contents.
 
-The screen-sharing session can stay open between tasks, so your desktop's sharing indicator is not a record of when images are sent. The provider receives **no microphone audio**. Listing models also contacts it, and, with an API-key provider, so does opening the bar's text box or pressing the talk key after a first request, which opens a connection by sending a request with no key and no content.
+The screen-sharing session can stay open between tasks, so your desktop's sharing indicator is not a record of when images are sent. The provider receives **no microphone audio**, unless you choose [to speak to it directly](#speaking-to-the-ai-model-directly). Listing models also contacts it, and, with an API-key provider, so does opening the bar's text box or pressing the talk key after a first request, which opens a connection by sending a request with no key and no content.
+
+## Speaking to the AI model directly
+
+With "GPT-6.3 Astra hears you directly" under Voice, your recording is the request: each held talk key, or each turn with the microphone on, goes to your AI provider with the same data as a typed request, and nothing is transcribed first. Sending starts only after speech is detected on your computer, and the recording includes a short lead-in, pauses and background voices. It is at most five minutes long. It stays in memory and is never written to disk, but the provider receives it again with each later step and request of the same conversation. An API key's daily spending cap counts it as far as the provider's reported usage does.
 
 ## Deepgram Flux (cloud speech)
 

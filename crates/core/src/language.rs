@@ -135,7 +135,8 @@ pub fn resolve_from(setting: &str, model: &str, system: Option<&str>) -> Resolve
     }
     let served = |l: &Language| match model {
         // Only a model that is installed by choice can serve a language Moonshine lacks.
-        "whisper" | "" => true,
+        // A model that hears takes the voice itself, in whatever language it is.
+        "whisper" | "astra" | "" => true,
         "deepgram-flux" => l.code == "en",
         _ => l.moonshine,
     };

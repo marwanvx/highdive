@@ -65,7 +65,7 @@ What the daily cap covers:
 
 | Key | Default | Values and effect |
 |---|---|---|
-| `voice_model` | `""` | `""` (off), `tiny`, `small`, `medium`, `whisper` or `deepgram-flux`. No `small` model is offered yet, so it loads the nearest one. Medium is English only. |
+| `voice_model` | `""` | `""` (off), `tiny`, `small`, `medium`, `whisper`, `deepgram-flux` or `astra` (your recording goes to the AI model that does the task, which has to take audio: see [privacy](PRIVACY.md#speaking-to-the-ai-model-directly)). No `small` model is offered yet, so it loads the nearest one. Medium is English only. |
 | `voice_language` | `""` | Language for recognition, screen text, spoken commands and replies. Empty follows the system. Codes are in [Compatibility](COMPATIBILITY.md) and `setup voice languages`. |
 | `whisper_model` | `"base"` | `tiny`, `base`, `small`, `medium`, `large-v3-turbo`, or the absolute path of your own ggml file. |
 | `voice_activation` | `"hands-free"` | `hands-free` or `push-to-talk`. Still read so that older files load; it decides nothing. |

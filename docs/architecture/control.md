@@ -15,6 +15,7 @@ Messages are one JSON object per line. A request line must fit in 4096 bytes and
 | `status` | | `{"status":"running"}` |
 | `ask` | `request` | Task events until `end` |
 | `say` | `text`, `context` | Routed like speech, see below |
+| `voice` | `bytes`, `context`; that many bytes of WAV follow the line | Task events until `end`. Refused above five minutes, or unless it is 16 kHz mono PCM16 |
 | `approve` | `id`, `yes` | `{"answered":bool}` |
 | `stop`, `pause` | | `{"acting":bool}`: was a task running |
 | `composing` | `open` | Holds actions while the user types |
@@ -39,6 +40,8 @@ One task runs and one request may wait behind it. A further one ends as `failed`
 2. A whole yes or no answers the open prompt. With no prompt, the words are ordinary text. "ok" is not an answer.
 3. Typed text during a keyed-engine task is added to it as a correction: an open prompt is answered no, and the sender gets "Added to the running task."
 4. Anything else is a new request.
+
+A `voice` recording has no words to read, so it is never a stop or an answer: it corrects a task whose model hears, or is a new request (see [agent](agent.md#corrections)).
 
 Each utterance carries the stop count and prompt id from when it began. Text begun before a stop is discarded, and a yes can only answer the prompt that was open then.
 

@@ -33,17 +33,22 @@ On Windows the listener holds the talk key with the low-level keyboard hook desc
 
 ## Decoders
 
-| Engine | Where | Activation |
+| Engine | Where | Gives |
 |---|---|---|
-| Moonshine | local, streaming | hands-free or push-to-talk |
-| whisper.cpp | local, one decode per utterance | hands-free or push-to-talk |
-| Deepgram Flux | cloud | push-to-talk only, English only |
+| Moonshine | local, streaming | text, with partials |
+| whisper.cpp | local, one decode per utterance | text |
+| Deepgram Flux | cloud, English only | text, with partials |
+| AI model (`astra`) | your AI provider | the recording itself |
+
+Every engine works with the talk key and the mic button.
 
 **Moonshine** gives partial text during speech. Partials start once a first final has measured the decode cost, and are skipped when they would delay the final, which always gets all the audio. It takes recognition hints: the English command phrases (English only) and up to 256 application names. Hints bias recognition and grant nothing. A size not published for a language gives way to the nearest published one, with a note on stderr.
 
 **whisper.cpp** runs `whisper-cli` for each utterance on one thread, loading the model every time, which is too slow for live use on slow machines. The program is taken from `HIGHDIVE_WHISPER_CLI`, else Highdive's own download, else `PATH`. An English-only model (`.en`) is refused for other languages.
 
 **Flux** is used only when chosen and a `deepgram` key is saved; that choice is the consent to send audio. Each utterance has its own connection to [Flux](https://developers.deepgram.com/docs/flux/quickstart), opened when the talk key goes down or, with the microphone on, at local speech onset; no audio leaves before local speech detection (and a connection older than 5 s when speech starts is replaced). It sends 16 kHz audio with model-improvement opt-out and the recognition vocabulary as `keyterm` parameters. English uses `flux-general-en-v1.5`, other languages `flux-general-multi-v1.5` with a `language_hint`. With the microphone on, Flux's own turn detection ends the request (`eot_threshold` 0.8, `eot_timeout_ms` 7000). A held key ends with `ForceEndTurn` on release; turns the server ends during the hold are joined. There is no fallback to local recognition and no retry. See [privacy](../PRIVACY.md).
+
+**`astra`** transcribes nothing ([`record.rs`](../../crates/voice/src/record.rs)). The gate, talk key and turn timing are the same; at the end of a turn the audio goes as a 16 kHz mono WAV, held in memory, over the control socket (a `voice` line followed by the bytes, at most five minutes) to the agent, which puts it in the same model request as the screen and the tools. No request precedes it. There are no words on this computer, so there are no partials and no spoken stop, yes or no, and a recording never answers a prompt. With the mic on, under 250 ms of speech is dropped. See [agent](agent.md#corrections).
 
 **Audio capture** is mixed to mono and reduced to 16 kHz through a windowed-sinc low-pass ([`resample.rs`](../../crates/voice/src/resample.rs)): flat to 7 kHz, over 40 dB down from 9 kHz.
 
