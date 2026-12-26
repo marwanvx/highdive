@@ -165,5 +165,5 @@ A provider that does not answer is retried and then the request ends. A retry do
 
 - A task pauses after 8 turns with nothing new, or when the same actions have no effect 4 times; say "continue". It also ends after 200 model turns.
 - A result can be partial; the reply says what is left.
-- Some apps expose little to accessibility, which makes them harder to operate.
+- Some apps expose little to accessibility, which makes them harder to operate. On Linux, turn on **See buttons and text in apps** in Settings → Pointer and shortcuts, then restart open apps: browsers and many others share nothing without it. Chrome and apps built on it, such as VS Code, also need to be started with `--force-renderer-accessibility`.
 - What each desktop supports is in [Compatibility](COMPATIBILITY.md).

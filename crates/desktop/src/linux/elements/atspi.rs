@@ -11,6 +11,26 @@ use std::{collections::HashMap, io, time::Duration};
 use tokio::time::{Instant, timeout_at};
 use zbus::{Connection, OwnedObjectPath, OwnedVariant, connection::Builder};
 
+/// Whether the desktop asks its apps to list their controls, after setting it when `set` says so. Without it
+/// browsers and other toolkits that build the list on demand give none. A running app may need a restart.
+/// `ScreenReaderEnabled` stays as it is: on GNOME it starts a screen reader.
+pub async fn apps_list_controls(set: Option<bool>) -> zbus::Result<bool> {
+    let bus = Connection::session().await?;
+    let service = Some("org.a11y.Bus");
+    let path = "/org/a11y/bus";
+    let properties = Some("org.freedesktop.DBus.Properties");
+    let name = ("org.a11y.Status", "IsEnabled");
+    if let Some(on) = set {
+        let value = zbus::Variant::from(on);
+        bus.call_method(service, path, properties, "Set", &(name.0, name.1, value))
+            .await?;
+    }
+    let reply = bus
+        .call_method(service, path, properties, "Get", &name)
+        .await?;
+    reply.body().deserialize::<OwnedVariant>()?.try_into()
+}
+
 /// A cap, not a wait: a map cut short costs the model a blind reply, which takes seconds.
 pub const BUDGET: Duration = Duration::from_millis(250);
 pub use crate::elements::MAX_ELEMENTS;
@@ -68,6 +88,7 @@ macro_rules! call {
 
 mod act;
 mod heard;
+mod page;
 mod value;
 pub use value::{Coords, Values};
 

@@ -739,6 +739,17 @@ impl<S: SceneSource> Desktop for PortalDesktop<S> {
         self.values.heard(typing).await
     }
 
+    async fn window_text(&mut self) -> io::Result<Option<(String, bool)>> {
+        let id = self.focused_window().await;
+        let Some(top) = self.scenes.toplevels().await.ok().and_then(field_toplevel) else {
+            return Ok(None);
+        };
+        let text = self.values.window_text(&top).await?;
+        // The user may have changed windows meanwhile: that text is not of the window the model sees.
+        let same = id.is_some() && self.focused_window().await == id;
+        Ok(text.filter(|_| same))
+    }
+
     async fn text_at(&mut self, (x, y): (f64, f64)) -> io::Result<Option<String>> {
         // Wayland clients cannot know where they are on screen, so ask in window coordinates.
         let focused = self.scenes.scene().await?.focused;

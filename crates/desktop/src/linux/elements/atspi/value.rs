@@ -222,6 +222,21 @@ impl Values {
         self.settle(found.unwrap_or(Ok(None)))
     }
 
+    /// The whole text of the focused window or its document, and whether all of it was read.
+    pub async fn window_text(&mut self, top: &Toplevel) -> io::Result<Option<(String, bool)>> {
+        let bus = self.bus().await?;
+        let found = async {
+            let windows = windows(&bus, top.pid).await?;
+            let Some(win) = focused_window(&windows, top) else {
+                return Ok(None);
+            };
+            let (text, complete) = page::text(&bus, &win.app, &win.path).await;
+            Ok((!text.is_empty()).then_some((text, complete)))
+        }
+        .await;
+        self.settle(found)
+    }
+
     /// A failed lookup may mean the accessibility bus restarted: reconnect next time.
     pub(super) fn settle<T>(&mut self, result: io::Result<T>) -> io::Result<T> {
         if result.is_err() {

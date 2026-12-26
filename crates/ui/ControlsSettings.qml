@@ -31,7 +31,10 @@ Column {
     Connections {
         target: root.controller
         function onReloaded() { root.syncFields() }
-        function onViewChanged() { if (root.controller.view === "permissions") root.checkBridge() }
+        function onViewChanged() {
+            if (root.controller.view === "permissions") root.checkBridge()
+            if (root.linux && ["permissions", "controls"].includes(root.controller.view)) desktopCheck.checkControls()
+        }
     }
 
     Component.onCompleted: syncFields()
@@ -42,12 +45,23 @@ Column {
             root.bridgeReport = report
             root.bridgeChecking = false
         }
+        onControlsChecked: state => root.controlsListed = state
         onDownloadFinished: function(id, why) {
+            if (id === "controls") {
+                root.controlsProblem = why
+                desktopCheck.checkControls()
+                return
+            }
             root.allowing = false
             root.allowProblem = why
             root.checkBridge()
         }
     }
+
+    readonly property bool linux: Qt.platform.os === "linux"
+    // "on", "off", or empty while unknown.
+    property string controlsListed: ""
+    property string controlsProblem: ""
 
     // `highdive setup screen`: the desktop shows its own dialog, and only the user answers it.
     property bool allowing: false
@@ -144,6 +158,20 @@ Column {
                 Accessible.name: root.allowing ? qsTr("Cancel screen access") : qsTr("Allow screen and input access")
                 onClicked: root.allowScreen()
             }
+        }
+    }
+
+    SettingsSection {
+        visible: root.linux
+        width: parent.width
+
+        SwitchRow {
+            title: qsTr("See buttons and text in apps")
+            hint: root.controlsProblem !== "" ? root.controlsProblem
+                : qsTr("Faster and more exact than working from pictures, above all in browsers. Turns on your desktop's accessibility support. Restart open apps after it.")
+            hintColor: root.controlsProblem !== "" ? "#ff8f8a" : "#8f96a4"
+            checked: root.controlsListed === "on"
+            onToggled: desktopCheck.download("controls", JSON.stringify(["controls", checked ? "off" : "on"]))
         }
     }
 }

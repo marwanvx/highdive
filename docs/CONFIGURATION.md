@@ -85,7 +85,7 @@ What a daily limit covers:
 
 ## Commands
 
-Run them as `highdive <command>`. From a checkout, use `./run <command>` (builds, then runs) or `target/debug/highdive <command>`; on Windows, `highdive <command>` in its folder. `doctor --gnome-bridge` and `setup screen` are Linux only.
+Run them as `highdive <command>`. From a checkout, use `./run <command>` (builds, then runs) or `target/debug/highdive <command>`; on Windows, `highdive <command>` in its folder. `doctor --gnome-bridge`, `setup screen` and `setup controls` are Linux only.
 
 | Command | Effect |
 |---|---|
@@ -99,6 +99,7 @@ Run them as `highdive <command>`. From a checkout, use `./run <command>` (builds
 | `doctor` | Read-only health check. Opens no permission dialog. |
 | `doctor --gnome-bridge` | Check the GNOME extension and the saved screen access. |
 | `setup screen` | Ask GNOME Wayland for screen, pointer and keyboard access. |
+| `setup controls [on\|off]` | Turn the desktop's accessibility support on or off, so that apps list their buttons and share their text. Without a word: print which it is. |
 | `forget-keys` | Windows only: delete every saved key. The uninstaller uses it. |
 | `setup voice` | Benchmark the installed English Moonshine models and recommend one. |
 | `setup voice download <tiny\|medium\|tts> [language]` | Download a Moonshine model or a reply voice. |

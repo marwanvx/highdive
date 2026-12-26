@@ -81,6 +81,8 @@ Pointer input is refused on a masked point, when the window or its size differs 
 - Chrome, Electron and other toolkits with AT-SPI `Collection` are asked for 60 matches: Chrome walks its whole tree when it has fewer matches than requested. GTK4 and Qt are walked breadth-first, at most 2000 nodes.
 - Positions are asked in window coordinates, because GTK4 reports 0,0 for screen coordinates and Wayland clients cannot know theirs. The window system supplies the origin. The accessible window must belong to the same process and match its size within 3 px; a tie or mismatch gives no map, and the model aims by screenshot.
 
+Browsers, Electron and other toolkits share nothing until `org.a11y.Status` `IsEnabled` is true. `highdive setup controls on` and the switch in Settings set it; Highdive never sets it by itself. `ScreenReaderEnabled` stays untouched, because GNOME starts a screen reader with it. Chromium lists only its window even then, unless it runs with `--force-renderer-accessibility`.
+
 The model sees ids 1..n with role and name. Before an id is used, the map is read again and the element found by role and name, plus the same accessibility object or an identical entry; after a rebuild, only a unique non-empty name counts. So ids survive scrolling and small layout changes. An element that is gone or ambiguous, or a changed window, is refused as stale.
 
 On GNOME Wayland, frames also carry numbered boxes for the ids, drawn under the privacy masks. `highdive debug elements [--list]` prints what the map finds and writes nothing.

@@ -284,6 +284,17 @@ impl Desktop for X11Desktop {
         self.values.heard(typing).await
     }
 
+    async fn window_text(&mut self) -> io::Result<Option<(String, bool)>> {
+        let id = self.focused_window().await;
+        let Some(top) = self.x11.toplevels().ok().and_then(field_toplevel) else {
+            return Ok(None);
+        };
+        let text = self.values.window_text(&top).await?;
+        // The user may have changed windows meanwhile: that text is not of the window the model sees.
+        let same = id.is_some() && self.focused_window().await == id;
+        Ok(text.filter(|_| same))
+    }
+
     async fn text_at(&mut self, (x, y): (f64, f64)) -> io::Result<Option<String>> {
         // The root is the screen: global logical points are AT-SPI screen coordinates.
         self.values.at(Coords::Screen, x as i32, y as i32).await

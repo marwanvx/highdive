@@ -398,6 +398,8 @@ const STEP_ONLY: [&str; 20] = [
 pub const MAX_TEXT: usize = 4096;
 pub const MAX_SCROLL: f64 = 10.;
 pub const MAX_KEYS: usize = 8;
+/// Characters of a whole window's text: a few thousand tokens.
+pub const MAX_PAGE: usize = 16_000;
 const MAX_PATH: usize = 100;
 pub use highdive_core::overlay::{MAX_LABEL, MAX_SECONDS};
 use highdive_core::subtitle::{MAX_SIZE, MIN_SIZE, PALETTE, palette};
@@ -518,7 +520,7 @@ fn base_catalogue() -> Vec<ToolSpec> {
         ),
         spec(
             "read_text",
-            "Read text at element or at the centre of region, not both. For multiple lines set ocr=true with a region (local OCR in the voice language and English, up to 4096 by 256 pixels).",
+            "Read text. With no arguments: all text of the focused window or page at once, also what is scrolled out of view, the fastest and surest way to find, compare or count. Otherwise at element or at the centre of region. For multiple lines set ocr=true with a region (local OCR in the voice language and English, up to 4096 by 256 pixels).",
             object(
                 json!({"element": element(), "region": region(), "ocr":{"type":"boolean"}}),
                 &[],
@@ -1050,7 +1052,8 @@ fn check(call: &Call, tool: &str) -> Result<(), Reject> {
             (None, _) if *ocr == Some(true) => Err(bad(tool, "OCR needs a region")),
             (Some(r), None) => check_region(tool, r),
             (None, Some(_)) => Ok(()),
-            _ => Err(bad(tool, "give either region or element")),
+            (None, None) => Ok(()),
+            _ => Err(bad(tool, "give region or element, not both")),
         },
         Call::SetValue { number, item, .. }
             if number.is_some() == item.is_some()

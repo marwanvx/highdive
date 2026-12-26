@@ -96,7 +96,9 @@ Everything else uses the pointer: coordinates, right, middle and double clicks, 
 
 ## Reading text
 
-`read_text` returns the accessibility text of the smallest text element under the centre of the element or region. A password field is never read, and nothing behind it stands in. If there is no value, or with `ocr: true`, local Tesseract reads only that crop, in the voice language and English ([ocr.rs](../../crates/agent/src/ocr.rs)). The crop must fit inside the focused window, be smaller than it and be at most 4096x256. Language data comes from `highdive setup ocr download` or the system's Tesseract packages. A missing engine yields no value.
+Without arguments, `read_text` returns the text of the focused window in reading order, or of the document in it, including what is scrolled out of view ([page.rs](../../crates/desktop/src/linux/elements/atspi/page.rs)). Limits: 6000 elements, 1.5 s, 16,000 characters; the result says when something is missing. Password fields and what the application marks as hidden are left out. Firefox answers empty until it has prepared its text, so empty elements are asked for again. Windows does not have this yet.
+
+With an element or region, it returns the accessibility text of the smallest text element under the centre of the element or region. A password field is never read, and nothing behind it stands in. If there is no value, or with `ocr: true`, local Tesseract reads only that crop, in the voice language and English ([ocr.rs](../../crates/agent/src/ocr.rs)). The crop must fit inside the focused window, be smaller than it and be at most 4096x256. Language data comes from `highdive setup ocr download` or the system's Tesseract packages. A missing engine yields no value.
 
 ## Scripts
 
