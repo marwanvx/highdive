@@ -312,10 +312,12 @@ Window {
         const afresh = !visible || !!section
         if (section) guide = ""
         if (afresh) { view = section || ""; start.forceActiveFocus(); scroller.contentY = 0 }
-        // Windows leaves a new window in a corner; X11's window managers place it.
-        if (!visible && Qt.platform.os === "windows") {
+        // In the middle, where the logo was: Windows and GNOME would leave a new window in a corner or at a side.
+        if (!visible) {
+            // On X11 the available height is that of all the screens together.
+            const high = Qt.platform.os === "windows" ? Screen.desktopAvailableHeight : Screen.height
             x = Screen.virtualX + Math.round((Screen.width - width) / 2)
-            y = Screen.virtualY + Math.max(Math.round((Screen.desktopAvailableHeight - height) / 2), clearOfBar)
+            y = Screen.virtualY + Math.max(Math.round((high - height) / 2), clearOfBar)
         }
         problem = ""
         keyProblem = ""
