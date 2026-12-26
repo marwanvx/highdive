@@ -42,10 +42,9 @@ A typed "stop", "cancel" or "pause" acts at once. A typed "yes" or "no" answers 
 
 ## Correcting a running task
 
-Type into the box while the task runs.
+Type into the box or say it while the task runs.
 
-- With an API-key provider or your own server, the action already running finishes, the queued ones are skipped and the model reads your words next. If the task is already ending, they run as the next request.
-- With Codex, and for anything you say aloud, your words wait as the next request.
+The action already running finishes, the queued ones are skipped and the model reads your words next. If the task is already ending, they run as the next request.
 
 While you are typing in the box, the task holds further actions so your keys do not land in another app. It carries on after a minute without typing. Stop still works.
 

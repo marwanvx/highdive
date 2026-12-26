@@ -4,6 +4,12 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 
 ## [Unreleased]
 
+- What you say or type while a task runs now joins that task, with Codex too. The end of a sentence after a short pause no longer starts a new request.
+- Highdive takes the likeliest meaning of misheard words, keeps going until the request is done, and answers in a sentence or two.
+- Your personal Codex instructions (`AGENTS.md`) no longer reach Highdive on Linux when Codex keeps its sign-in in a file. Codex itself is unchanged.
+- Several key presses in a row are faster.
+- On GNOME, a window that is still opening no longer interrupts the task.
+
 ## [0.2.0] - 2026-12-26
 
 - **GPT-6.3 Astra hears you directly**: choose it under Voice, and your voice goes to the model that does the task, with no transcription step before it. It works with a ChatGPT plan that offers an audio model or with an OpenAI key. Models that take audio are marked **Audio**.

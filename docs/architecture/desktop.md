@@ -63,7 +63,7 @@ The frame is cropped to the focused window, and these are blacked out:
 - notification banners and Highdive's drawings;
 - password fields that accessibility (AT-SPI) reports.
 
-There is no full-screen fallback. The frame is refused when focus is not exactly one window, its monitor does not have exactly one granted stream, the window is translucent, the overview, a Shell popup menu or a modal dialog is open, or the buffer shape contradicts the monitor. Per-pixel alpha is not reported, so a translucent terminal can show what is behind it.
+There is no full-screen fallback. The frame is refused when focus is not exactly one window, its monitor does not have exactly one granted stream, the window is translucent (after a short wait, because GNOME fades windows in and out), the overview, a Shell popup menu or a modal dialog is open, or the buffer shape contradicts the monitor. Per-pixel alpha is not reported, so a translucent terminal can show what is behind it.
 
 A password field that is found but cannot be masked blocks the frame, as do accessibility errors such as a lost bus or a full result page. An application with no accessibility tree or an unmatched window leaves fields unmasked. So does a scan that does not finish after one longer retry; only then does the result say the check was skipped.
 

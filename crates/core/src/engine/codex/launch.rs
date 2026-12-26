@@ -10,7 +10,7 @@ use std::{
     process::Stdio,
     time::Duration,
 };
-use tempfile::{NamedTempFile, TempPath};
+use tempfile::{NamedTempFile, TempDir, TempPath};
 use tokio::{process::Command, time::timeout};
 
 fn launch(e: impl std::fmt::Display) -> EngineError {
@@ -239,6 +239,53 @@ async fn catalog(codex: &Path) -> Option<TempPath> {
     Some(file.into_temp_path())
 }
 
+/// Codex puts the user's global AGENTS.md, written for its coding work, into every conversation as
+/// the user's own words, and no setting stops it. Its sessions here run from a folder without that
+/// file, where the sign-in is a link: Codex reads and renews the original, and Highdive never opens it.
+/// None keeps the user's own folder: nothing to leave out, or a sign-in in the keyring, which Codex
+/// files under the folder's path.
+#[cfg(unix)]
+pub(super) fn private_home(user: &Path) -> Option<TempDir> {
+    let user = user.canonicalize().ok()?;
+    let has = |name: &str| user.join(name).is_file();
+    let config = fs::read_to_string(user.join("config.toml")).unwrap_or_default();
+    if !(has("AGENTS.md") || has("AGENTS.override.md"))
+        || !has("auth.json")
+        || config.contains("cli_auth_credentials_store")
+    {
+        return None;
+    }
+    let parent = env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .filter(|dir| dir.is_dir())
+        .unwrap_or_else(env::temp_dir);
+    let dir = tempfile::Builder::new()
+        .prefix("highdive-codex-")
+        .tempdir_in(parent)
+        .ok()?;
+    let link = |name: &str| std::os::unix::fs::symlink(user.join(name), dir.path().join(name));
+    // The lock too, also before it exists: two Codexes must not renew one sign-in at once.
+    link("auth.lock").ok()?;
+    for name in [
+        "auth.json",
+        "config.toml",
+        "models_cache.json",
+        "installation_id",
+    ] {
+        if has(name) {
+            link(name).ok()?;
+        }
+    }
+    Some(dir)
+}
+
+/// shortcut: making links needs a privilege on Windows, so there only the instructions tell the
+/// model to leave AGENTS.md alone.
+#[cfg(not(unix))]
+pub(super) fn private_home(_user: &Path) -> Option<TempDir> {
+    None
+}
+
 pub(super) fn app_server_args(mcp_off: &[String]) -> Vec<String> {
     let mut args = vec!["app-server".to_owned(), "--stdio".into()];
     for feature in DISABLED_FEATURES {
@@ -248,10 +295,10 @@ pub(super) fn app_server_args(mcp_off: &[String]) -> Vec<String> {
     args
 }
 
-/// The app-server command, and the model list its threads should use.
+/// The app-server command, the model list its threads should use, and the folder it runs from.
 pub(super) async fn command(
     configured: Option<&Path>,
-) -> Result<(Command, Option<TempPath>), EngineError> {
+) -> Result<(Command, Option<TempPath>, Option<TempDir>), EngineError> {
     let home = if cfg!(windows) {
         env::home_dir()
     } else {
@@ -264,7 +311,14 @@ pub(super) async fn command(
     cmd.args(app_server_args(&mcp_off))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped());
-    Ok((cmd, catalog))
+    let own = env::var_os("CODEX_HOME")
+        .map(PathBuf::from)
+        .or_else(|| home.map(|h| h.join(".codex")))
+        .and_then(|user| private_home(&user));
+    if let Some(dir) = &own {
+        cmd.env("CODEX_HOME", dir.path());
+    }
+    Ok((cmd, catalog, own))
 }
 
 #[cfg(test)]
@@ -279,6 +333,32 @@ mod tests {
         fs::write(&file, format!("#!/bin/sh\n{body}\n")).unwrap();
         fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
         file
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_private_home_links_the_sign_in_and_leaves_agents_md_out() {
+        let user = tempfile::tempdir().unwrap();
+        let put = |name: &str, text: &str| fs::write(user.path().join(name), text).unwrap();
+        put("auth.json", "old");
+        put("config.toml", "model = 'x'");
+        assert!(private_home(user.path()).is_none(), "nothing to leave out");
+        put("AGENTS.md", "Always answer in French.");
+        let own = private_home(user.path()).unwrap();
+        assert!(!own.path().join("AGENTS.md").exists());
+        // Codex resolves the link before it replaces the file.
+        put("auth.json", "renewed");
+        let seen = fs::read_to_string(own.path().join("auth.json")).unwrap();
+        assert_eq!(seen, "renewed");
+        fs::write(own.path().join("auth.lock"), "").unwrap();
+        assert!(user.path().join("auth.lock").is_file(), "one lock for both");
+        drop(own);
+        assert!(
+            user.path().join("auth.json").is_file(),
+            "only links are removed"
+        );
+        put("config.toml", "cli_auth_credentials_store = 'keyring'");
+        assert!(private_home(user.path()).is_none());
     }
 
     #[cfg(unix)]
@@ -391,7 +471,7 @@ mod tests {
             "codex",
             r#"case "$*" in "--disable plugins --disable apps mcp list --json") echo '[{"name":"context7","enabled":true}]';; *) exit 1;; esac"#,
         );
-        let (cmd, catalog) = command(Some(&fake)).await.unwrap();
+        let (cmd, catalog, _) = command(Some(&fake)).await.unwrap();
         assert!(catalog.is_none(), "a CLI without debug models still starts");
         let args: Vec<_> = cmd
             .as_std()

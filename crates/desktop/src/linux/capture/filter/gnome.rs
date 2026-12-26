@@ -1,7 +1,7 @@
 //! GNOME Wayland geometry from the Highdive Shell extension (`gnome-extension/`).
 //! GNOME refuses `org.gnome.Shell.Introspect.GetWindows` to normal clients, so the
 //! extension answers only the process that owns [`BUS_NAME`]; [`Shell::connect`] takes it.
-use super::{Rect, Scene, Transform, denied};
+use super::{Rect, Scene, Transform, denied, reason};
 use crate::{elements::Toplevel, open_windows};
 use futures_util::{Stream, StreamExt};
 use std::{collections::HashMap, fmt, io, time::Duration};
@@ -15,6 +15,8 @@ pub(crate) const PATH: &str = "/io/github/marwanvx/Highdive/Windows";
 pub(crate) const IFACE: &str = "io.github.marwanvx.Highdive.Windows1";
 const UUID: &str = "highdive@marwanvx.github.io";
 const BRIDGE_BUDGET: Duration = Duration::from_millis(750);
+/// Longer than the Shell's own opening and closing animations.
+const FADE: Duration = Duration::from_millis(600);
 
 /// Read-only bridge work (a snapshot, a property, a window list, an activation that can be repeated)
 /// within the scaled limit, then once more within the ceiling before the bridge counts as lost: a
@@ -461,12 +463,32 @@ impl Shell {
         transforms: &[Transform],
         overlays: Vec<Rect>,
     ) -> io::Result<(Scene, Toplevel)> {
-        scene(self.scenery().await?, transforms, overlays)
+        self.opaque(transforms, &overlays).await
+    }
+
+    /// A window that opens or closes is translucent while the Shell fades it: wait that out.
+    async fn opaque(
+        &self,
+        transforms: &[Transform],
+        overlays: &[Rect],
+    ) -> io::Result<(Scene, Toplevel)> {
+        let end = tokio::time::Instant::now() + FADE;
+        loop {
+            let seen = scene(self.scenery().await?, transforms, overlays.to_vec());
+            match &seen {
+                Err(e) if reason(e) == "opacity" && tokio::time::Instant::now() < end => {
+                    tokio::time::sleep(Duration::from_millis(30)).await;
+                }
+                _ => return seen,
+            }
+        }
     }
 
     /// Apply the same isolation checks to input as to a frame.
     pub async fn focused_id(&self, transforms: &[Transform]) -> io::Result<u64> {
-        scene(self.scenery().await?, transforms, vec![]).map(|(scene, _)| scene.window)
+        self.opaque(transforms, &[])
+            .await
+            .map(|(scene, _)| scene.window)
     }
 
     /// Draw the shapes above all windows for `seconds`, replacing an earlier drawing. Needs extension version 4.

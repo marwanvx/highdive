@@ -121,6 +121,15 @@ impl Supervisor {
         Some((text, std::mem::take(&mut typed.recordings)))
     }
 
+    /// The engine could not add these to its running turn: they run next.
+    pub fn put_back(&self, text: String, recordings: Vec<Recording>) {
+        let typed = &mut *self.typed();
+        if let Some(mail) = &mut typed.mail {
+            mail.insert(0, text);
+            typed.recordings.splice(0..0, recordings);
+        }
+    }
+
     /// What arrived too late for the task, which goes on taking more; with nothing, it closes in
     /// the same step so that no correction falls between.
     pub fn next_or_close(&self) -> Option<(String, Vec<Recording>)> {

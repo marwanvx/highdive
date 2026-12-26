@@ -74,9 +74,9 @@ Every [memory change](../../crates/agent/src/run/memory.rs) passes the executor 
 
 ### Corrections
 
-Text typed while a task runs reaches a keyed-engine task: queued calls are skipped and the text follows their results. With Codex it waits as the next request. See [control.md](control.md).
+Text typed or spoken while a task runs joins it: queued calls are skipped and the text follows their results. With Codex it is a `turn/steer` sent just before the result of the call that is running; a CLI that refuses it gets the text as the next request. See [control.md](control.md).
 
-A spoken request without a transcript ([voice](voice.md#decoders)) travels the same path as typed text, with the same consent, queue, stop, spend cap and approval policy. It corrects a running task only if that task's model hears, else it waits its turn; unlike a typed correction it does not deny the open prompt. A model hears if it is `gpt-6.3-astra` with an OpenAI key, or listed with audio in the ChatGPT plan's model list; otherwise nothing is sent and the task says what to change.
+A spoken request without a transcript ([voice](voice.md#decoders)) travels the same path as typed text, with the same consent, queue, stop, spend cap and approval policy. It corrects a running task only if that task's model hears, else it waits its turn. Spoken words, with or without a transcript, do not deny the open prompt as a typed correction does. A model hears if it is `gpt-6.3-astra` with an OpenAI key, or listed with audio in the ChatGPT plan's model list; otherwise nothing is sent and the task says what to change.
 
 ## Accessibility first, pointer last
 
@@ -132,6 +132,7 @@ Codex is a general coding agent, so it must be cut down to Highdive's catalogue.
 | The user's MCP servers. A thread cannot turn them off, and a blanket `-c mcp_servers={}` does nothing | `-c mcp_servers.NAME.enabled=false` for each server `codex mcp list` reports enabled. A name that cannot be written that way stops the launch. |
 | Built-in tools that come from the model list, not from features (script runner, `apply_patch`, MCP resources, sub-agents, clock, tool search) | A stripped copy of `codex debug models` passed as `model_catalog_json` |
 | Code-mode-only models, which would see screenshots as base64 inside a script | The same copy, plus offering the tools directly |
+| The user's global `AGENTS.md`, which Codex adds to every conversation as the user's words, with no setting against it | A private `CODEX_HOME` in the runtime folder with links to the sign-in, its lock and `config.toml`. Codex follows the link when it renews the sign-in. Not on Windows, nor when the sign-in is in the keyring: there the instructions tell the model to ignore the text. |
 | Anything else | Ephemeral thread, read-only sandbox, approval `never`, no environments, web search, goals, sleep and question tools off |
 
 Codex's permission and environment text is hidden, because the model reads "read-only" as a limit on Highdive's tools. The sandbox itself stays on.

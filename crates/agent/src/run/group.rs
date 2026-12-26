@@ -172,8 +172,11 @@ impl<D: Desktop> Tools<D> {
             let handoff = call.policy() == Policy::Handoff;
             let scrolls = matches!(call, Call::Scroll { .. });
             self.quiet = !last;
+            let keys = |c: &Call| matches!(c, Call::PressKeys { .. });
+            self.typing_on = keys(call) && steps.get(n).is_some_and(|(_, next)| keys(next));
             let result = self.run(id, call.clone()).await;
             self.quiet = false;
+            self.typing_on = false;
             lines.push(format!("{label}: {}", result.text));
             if !result.ok || self.has_ended() || self.limited {
                 stopped = Some(format!("Stopped at step {label}."));

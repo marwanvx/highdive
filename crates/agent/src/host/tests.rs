@@ -22,6 +22,8 @@ struct Seen {
     turn_input: Value,
     responses: Vec<Value>,
     interrupted: bool,
+    /// What was added to the running turn, and after how many answers.
+    steered: Vec<(usize, Value)>,
 }
 
 /// A scripted app-server: it answers the handshake, then calls the given tools one at a time,
@@ -93,6 +95,18 @@ fn serve(
                         seen.interrupted = true;
                         return seen;
                     }
+                    if answer["method"] == "turn/steer" {
+                        assert_eq!(answer["params"]["expectedTurnId"], "t1");
+                        seen.steered
+                            .push((seen.responses.len(), answer["params"]["input"].clone()));
+                        let reply = if REFUSE_STEER.get() {
+                            json!({"id": answer["id"], "error": {"code": -32601, "message": "unknown"}})
+                        } else {
+                            json!({"id": answer["id"], "result": {"turnId": "t1"}})
+                        };
+                        send(reply).await;
+                        continue;
+                    }
                     if answer["id"] == call_id {
                         break answer;
                     }
@@ -154,6 +168,50 @@ async fn run(calls: Vec<(&'static str, Value)>, rounds: usize, setup: impl FnOnc
         seen: server.await.unwrap(),
         desktop,
         spend,
+    }
+}
+
+thread_local! {
+    /// The scripted app-server is one that does not know turn/steer.
+    static REFUSE_STEER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Words that come during a task join it, spoken ones too: the end of a sentence is not a request.
+#[tokio::test]
+async fn words_said_during_a_task_join_the_turn_or_run_next() {
+    for refuse in [false, true] {
+        REFUSE_STEER.set(refuse);
+        let (client_tx, server_rx) = duplex(1 << 23);
+        let (server_tx, client_rx) = duplex(1 << 23);
+        let click = || stepped(("click", json!({"at": {"x": 1, "y": 1}})));
+        let server = serve(server_rx, server_tx, vec![click(), click()], None);
+        let (tools, desktop) = tools(true);
+        let mut host = Host::new(tools);
+        let supervisor = host.supervisor();
+        let mut codex = Codex::attach(client_rx, client_tx, &tool_specs(), INSTRUCTIONS)
+            .await
+            .unwrap();
+        supervisor.open();
+        assert!(supervisor.steer("or whatever"));
+        ask(&mut codex, &mut host, "open the settings")
+            .await
+            .unwrap();
+        let seen = server.await.unwrap();
+        assert_eq!(seen.steered.len(), 1);
+        assert_eq!(seen.steered[0].0, 0, "before the call's result");
+        assert_eq!(seen.steered[0].1[0]["text"], "or whatever");
+        let clicks = events(&desktop)
+            .iter()
+            .filter(|e| matches!(e, InputEvent::Click(_)))
+            .count();
+        assert_eq!(seen.interrupted, refuse);
+        assert_eq!(
+            clicks,
+            usize::from(!refuse),
+            "the call chosen before it is skipped"
+        );
+        let next = supervisor.next_or_close().map(|(text, _)| text);
+        assert_eq!(next.as_deref(), refuse.then_some("or whatever"));
     }
 }
 

@@ -209,6 +209,8 @@ pub struct Codex<R, W> {
     _child: Option<Child>,
     /// Ends with the session what the child itself started.
     _tree: launch::Tree,
+    /// The folder Codex runs from; removed after the child.
+    _home: Option<tempfile::TempDir>,
 }
 
 impl Codex<ChildStdout, ChildStdin> {
@@ -275,7 +277,7 @@ impl Codex<ChildStdout, ChildStdin> {
     }
 
     async fn launch(consent: &Consent) -> Result<Self, EngineError> {
-        let (mut command, catalog) = launch::command(consent.codex_path.as_deref()).await?;
+        let (mut command, catalog, home) = launch::command(consent.codex_path.as_deref()).await?;
         let (mut child, tree) =
             launch::spawn(&mut command).map_err(|e| EngineError::Launch(e.to_string()))?;
         let (Some(tx), Some(rx)) = (child.stdin.take(), child.stdout.take()) else {
@@ -284,6 +286,7 @@ impl Codex<ChildStdout, ChildStdin> {
         let mut codex = Self::connect(rx, tx, Some(child));
         codex.catalog = catalog;
         codex._tree = tree;
+        codex._home = home;
         Ok(codex)
     }
 }
@@ -331,6 +334,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Codex<R, W> {
             catalog: None,
             _child: child,
             _tree: Default::default(),
+            _home: None,
         }
     }
 
@@ -568,6 +572,15 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Codex<R, W> {
         }
     }
 
+    /// Add what the user said meanwhile to the running turn. The model reads it with the result of
+    /// the call that is being answered. False when this CLI does not take it.
+    async fn steer(&mut self, turn: &str, text: &str, recordings: &[Recording]) -> bool {
+        let mut input = vec![json!({"type": "text", "text": text, "text_elements": []})];
+        input.extend((recordings.iter()).map(|r| json!({"type": "audio", "url": r.data_url()})));
+        let params = json!({"threadId": self.thread, "expectedTurnId": turn, "input": input});
+        self.request("turn/steer", params).await.is_ok()
+    }
+
     async fn cancel(&mut self, turn: &str) {
         let params = json!({"threadId": self.thread, "turnId": turn});
         let _ = self.request("turn/interrupt", params).await;
@@ -631,6 +644,16 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Codex<R, W> {
                 if !host.sharing_allowed() {
                     let _ = timeout(INTERRUPT_WAIT, self.cancel(turn)).await;
                     return Err(EngineError::SharingChanged);
+                }
+                if ours
+                    && !host.finished()
+                    && let Some((text, recordings)) = host.added()
+                    && !self.steer(turn, &text, &recordings).await
+                {
+                    // It runs next instead, on the same thread.
+                    host.add_later(text, recordings);
+                    let _ = timeout(INTERRUPT_WAIT, self.cancel(turn)).await;
+                    return Ok(Some(String::new()));
                 }
                 self.send(json!({"id": id, "result": result})).await?;
                 if ours {

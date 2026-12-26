@@ -351,6 +351,8 @@ pub struct Tools<D> {
     pub(crate) handed_back: bool,
     /// A step of a group that is not its last: settle only briefly.
     quiet: bool,
+    /// The next step is another key press, so nothing waits for this one's animation to end.
+    typing_on: bool,
     asked: bool,
     /// The keys of the last chord as it was asked for, for the question about it.
     chord_keys: String,
@@ -435,6 +437,7 @@ impl<D: Desktop> Tools<D> {
             stuck: false,
             handed_back: false,
             quiet: false,
+            typing_on: false,
             asked: false,
             chord_keys: String::new(),
             waited: Default::default(),
@@ -1805,7 +1808,12 @@ impl<D: Desktop> Tools<D> {
         };
         self.phase(Phase::Verify);
         // Always room for one sample, when a slow field readback came first.
-        let end = (dispatched + SETTLE_MAX).max(VerificationTime::now() + QUIET);
+        let longest = if self.typing_on {
+            STEP_SETTLE
+        } else {
+            SETTLE_MAX
+        };
+        let end = (dispatched + longest).max(VerificationTime::now() + QUIET);
         let initial = if self.quiet {
             dispatched + STEP_SETTLE
         } else {
