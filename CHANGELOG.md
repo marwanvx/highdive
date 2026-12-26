@@ -7,6 +7,7 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 ## [0.2.2] - 2026-12-26
 
 - On GNOME, an update no longer needs you to log out and in. **This one still does, once**, because the extension from 0.2.1 or older cannot replace itself.
+- Drag the bar anywhere on the screen. It stays there after a restart, and near the bottom its text box, replies and questions open upward.
 - **Check** under Settings → Pointer and shortcuts says when GNOME still runs an older extension and a log out is needed. Before, it said all was well.
 - Reading a long page or list no longer jumps over parts of it, and a scroll that moves nothing says so instead of looking like a frozen page.
 

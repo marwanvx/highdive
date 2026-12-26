@@ -81,6 +81,7 @@ What a daily limit covers:
 | `subtitle_background` | `"#161c26"` | Its background. Contrast with the text must be at least 4.5:1. |
 | `subtitle_size` | `24` | 14 to 48 pixels. Rolling the wheel over a reply changes it. |
 | `reply_place` | `""` | Where you dragged the replies: "x y" in thousandths of the screen area without panels. Empty: under the bar. |
+| `bar_place` | `""` | Where you dragged the bar, in the same way. Empty: at the top, in the middle. |
 
 ## Commands
 

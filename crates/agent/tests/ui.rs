@@ -549,23 +549,7 @@ fn a_reply_stays_where_the_user_drags_it_and_the_wheel_sizes_it() {
     );
 
     let to = (300, 500);
-    let pointer = |kind, detail, x, y| {
-        c.xtest_fake_input(kind, detail, 0, root, x, y, 0).unwrap();
-        c.flush().unwrap();
-        pause(30);
-    };
-    pointer(MOTION_NOTIFY_EVENT, 0, from.0, from.1);
-    pointer(BUTTON_PRESS_EVENT, 1, 0, 0);
-    for i in 1..=10 {
-        let part = |a: i16, b: i16| a + (b - a) * i / 10;
-        pointer(
-            MOTION_NOTIFY_EVENT,
-            0,
-            part(from.0, to.0),
-            part(from.1, to.1),
-        );
-    }
-    pointer(BUTTON_RELEASE_EVENT, 1, 0, 0);
+    drag(&c, root, from, to);
     until("the place in config.toml", || {
         ui.config_text().contains("reply_place = \"").then_some(())
     });
@@ -573,8 +557,7 @@ fn a_reply_stays_where_the_user_drags_it_and_the_wheel_sizes_it() {
     assert!(near_to(middle(reply)), "{:?}", middle(reply));
 
     // One notch up: 24 becomes 26, once the wheel rests.
-    pointer(BUTTON_PRESS_EVENT, 4, 0, 0);
-    pointer(BUTTON_RELEASE_EVENT, 4, 0, 0);
+    press(&c, root, to.0, to.1, 4);
     until("the size in config.toml", || {
         ui.config_text()
             .contains("subtitle_size = 26")
@@ -589,6 +572,26 @@ fn a_reply_stays_where_the_user_drags_it_and_the_wheel_sizes_it() {
     until("the reply to go", || {
         window(&c, root, "Highdive reply").is_none().then_some(())
     });
+}
+
+fn drag(c: &RustConnection, root: Window, from: (i16, i16), to: (i16, i16)) {
+    let pointer = |kind, detail, x, y| {
+        c.xtest_fake_input(kind, detail, 0, root, x, y, 0).unwrap();
+        c.flush().unwrap();
+        pause(30);
+    };
+    pointer(MOTION_NOTIFY_EVENT, 0, from.0, from.1);
+    pointer(BUTTON_PRESS_EVENT, 1, 0, 0);
+    for i in 1..=10 {
+        let part = |a: i16, b: i16| (i32::from(a) + i32::from(b - a) * i / 10) as i16;
+        pointer(
+            MOTION_NOTIFY_EVENT,
+            0,
+            part(from.0, to.0),
+            part(from.1, to.1),
+        );
+    }
+    pointer(BUTTON_RELEASE_EVENT, 1, 0, 0);
 }
 
 fn click(c: &RustConnection, root: Window, x: i16, y: i16) {
@@ -659,6 +662,100 @@ fn shift_tab(c: &RustConnection) {
         .unwrap();
     c.flush().unwrap();
     pause(100);
+}
+
+#[test]
+#[ignore = "opens windows, run only inside a dedicated xvfb-run"]
+fn the_bar_stays_where_the_user_drags_it_and_opens_upward_at_the_bottom() {
+    let mut ui = Ui::start("# mine\nsubtitle_size = 24\n");
+    let (c, root, w, h) = connect();
+    let bar = until("the bar", || window(&c, root, "Highdive"));
+    pause(500);
+    let home = whole(&c, bar);
+    // On the word that opens the text box when clicked.
+    let grab = || {
+        let g = geometry(&c, bar);
+        (g.0 + 80, g.1 + 32)
+    };
+    let inside = |g: (i16, i16, u16, u16)| {
+        g.0 >= 0 && g.1 >= 0 && g.0 + g.2 as i16 <= w as i16 + 1 && g.1 + g.3 as i16 <= h as i16
+    };
+    let aim = (300, h as i16 - 50);
+    drag(&c, root, grab(), aim);
+    until("the place in config.toml", || {
+        ui.config_text().contains("bar_place = \"").then_some(())
+    });
+    pause(700);
+    assert!(ui.config_text().starts_with("# mine\n"));
+    assert!(
+        window(&c, root, "Highdive input").is_none(),
+        "a drag is no click"
+    );
+    let low = geometry(&c, bar);
+    assert!(low.1 > h as i16 - 130 && inside(low), "{low:?}");
+    assert!(
+        aim.0 > low.0 && aim.0 < low.0 + low.2 as i16,
+        "still under the pointer: {low:?}"
+    );
+
+    ui.send(&VoiceEvent::Status {
+        state: "done".into(),
+        text: "Up here".into(),
+    });
+    let reply = until("the reply", || window(&c, root, "Highdive reply"));
+    pause(400);
+    let r = geometry(&c, reply);
+    assert!(
+        r.1 + r.3 as i16 / 2 < low.1,
+        "the reply is above the bar: {r:?} {low:?}"
+    );
+
+    let at = grab();
+    click(&c, root, at.0, at.1);
+    let input = until("the text box", || window(&c, root, "Highdive input"));
+    pause(300);
+    let (i, b) = (geometry(&c, input), geometry(&c, bar));
+    assert!(i.1 + i.3 as i16 <= b.1 && inside(i), "{i:?} {b:?}");
+    // The reply's window is larger than its words by its glow.
+    let clear =
+        |r: (i16, i16, u16, u16), of: (i16, i16, u16, u16)| r.1 + r.3 as i16 - 28 <= of.1 + 8;
+    let r = geometry(&c, reply);
+    assert!(clear(r, i), "{r:?} {i:?}");
+    shoot(&c, root, (0, h as i16 - 300, w, 300), "bar-low");
+    let at = grab();
+    click(&c, root, at.0, at.1);
+    until("the box to close", || {
+        window(&c, root, "Highdive input").is_none().then_some(())
+    });
+
+    ui.send(&VoiceEvent::Approval {
+        id: 7,
+        text: "Delete the file?".into(),
+    });
+    pause(900);
+    let g = geometry(&c, bar);
+    assert!(g.3 > 150 && inside(g), "the whole question shows: {g:?}");
+    if let Some(reply) = window(&c, root, "Highdive reply") {
+        let r = geometry(&c, reply);
+        assert!(clear(r, g), "it does not cover the question: {r:?} {g:?}");
+    }
+    shoot(&c, root, (0, h as i16 - 300, w, 300), "bar-low-question");
+    ui.send(&VoiceEvent::Approval {
+        id: 0,
+        text: String::new(),
+    });
+    pause(900);
+
+    // It grows for its buttons once the pointer is there.
+    enter(&c, root, bar);
+    let (at, g) = (grab(), geometry(&c, bar));
+    let beside = at.0 - g.0 - g.2 as i16 / 2;
+    drag(&c, root, at, (w as i16 / 2 + beside, home.1 + 40));
+    until("home again", || {
+        ui.config_text().contains("bar_place = \"\"").then_some(())
+    });
+    pause(700);
+    assert_eq!(whole(&c, bar), home);
 }
 
 /// The line the daemon is sent by the text box, answered as the daemon answers a reflex. The

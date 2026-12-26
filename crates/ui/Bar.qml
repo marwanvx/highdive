@@ -2,8 +2,8 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import Highdive
 
-// The bar: one small body at the top centre of the work area, a little below the desktop's own panel and above
-// every window, that never takes focus. This file owns the state; Pill.qml draws it, Reply.qml shows what
+// The bar: one small body above every window that never takes focus. It stands at the top centre of the work area,
+// a little below the desktop's own panel, until the user drags it elsewhere. This file owns the state; Pill.qml draws it, Reply.qml shows what
 // Highdive says and Overlay.qml what it draws on the screen.
 Window {
     id: bar
@@ -20,7 +20,7 @@ Window {
         reduced: !bar.animations
         textScale: bar.textScale
         transientParent: null
-        clearOfBar: bar.windows ? bar.y - bar.full.y + Math.ceil((pill.brim + 52 + pill.foot) * bar.textScale) + bar.gap
+        clearOfBar: bar.windows && bar.spot === "" ? bar.home.y - bar.core - bar.full.y + Math.ceil((pill.brim + 52 + pill.foot) * bar.textScale) + bar.gap
             + daemon.titleBar(bar.monitor ? bar.monitor.devicePixelRatio : Screen.devicePixelRatio) : 0
         // Settings shows it too, so a busy bar need not.
         onUpdateReady: version => { if (bar.phase === "Idle" && !bar.inFlight) said.say(bar.words.updateReady.arg(version)) }
@@ -57,8 +57,35 @@ Window {
     onFullChanged: Qt.callLater(locate)
     Screen.onDevicePixelRatioChanged: { again.start(); locate() }
     readonly property real gap: Math.round(9 * textScale)
-    x: work.x + Math.round((work.width - pill.width) / 2)
-    y: work.y + (work.y > full.y ? 0 : panelGuess) + gap
+    // The middle of its line of words, from the top of the window.
+    readonly property real core: (pill.brim + 26) * textScale
+    readonly property point home: Qt.point(work.x + work.width / 2, work.y + (work.y > full.y ? 0 : panelGuess) + gap + core)
+    // Where the user put it, as "x y" in thousandths of the work area; empty: at home.
+    property string spot: preferencesWindow.config.bar_place ?? ""
+    property bool dragged: false
+    property point grip
+    readonly property point middle: {
+        if (dragged) return grip
+        const at = spot.split(" ").map(Number)
+        return spot !== "" && at.length === 2 ? Qt.point(work.x + work.width * at[0] / 1000, work.y + work.height * at[1] / 1000) : home
+    }
+    // At an edge it moves in as it grows. The space for a hint is always kept, or the bar would jump under the pointer.
+    x: Math.round(Math.max(work.x + pill.room.width / 2, Math.min(work.x + work.width - pill.room.width / 2, middle.x)) - pill.width / 2)
+    y: Math.round(Math.max(work.y, Math.min(work.y + work.height - Math.max(pill.room.height, 94 * textScale), middle.y - core)))
+    function drag(dx, dy) {
+        grip = Qt.point(x + pill.width / 2 + dx, y + core + dy)
+        dragged = true
+        follow(grip.x, grip.y)
+    }
+    function drop() {
+        let cx = x + pill.width / 2
+        const cy = y + core
+        if (Math.abs(cx - home.x) < 30) cx = home.x
+        const part = v => Math.max(0, Math.min(1000, Math.round(v * 1000)))
+        spot = Math.hypot(cx - home.x, cy - home.y) < 50 ? "" : part((cx - work.x) / work.width) + " " + part((cy - work.y) / work.height)
+        dragged = false
+        keep({ bar_place: spot })
+    }
     // Until its first frame is drawn a window is a black box: one pixel is not seen.
     property bool drawn: false
     onFrameSwapped: if (!drawn) { settle(); drawn = true }
@@ -280,6 +307,8 @@ Window {
             }
             bar.microphone(start)
         }
+        onDragged: (dx, dy) => bar.drag(dx, dy)
+        onDropped: bar.drop()
         onType: if (bar.typing) bar.closeBox()
                 else bar.typing = true
         onSettings: preferencesWindow.openSettings()
@@ -322,8 +351,10 @@ Window {
         unit: bar.textScale
         contrast: bar.highContrast
         width: Math.round(Math.min(bar.work.width - 32, 440 * bar.textScale))
-        x: bar.work.x + Math.round((bar.work.width - width) / 2)
-        y: bar.y + Math.round(pill.needH * bar.textScale)
+        x: Math.round(Math.max(bar.work.x + 16, Math.min(bar.work.x + bar.work.width - 16 - width, bar.middle.x - width / 2)))
+        readonly property real below: bar.y + Math.round(pill.needH * bar.textScale)
+        readonly property bool above: below + height > bar.work.y + bar.work.height
+        y: above ? bar.y - height : below
         onSubmitted: function(text) {
             sent = true
             bar.closeBox()
@@ -346,8 +377,9 @@ Window {
         size: bar.subtitleSize
         work: bar.work
         drawing: marks.shapes.length > 0 ? marks.area : Qt.rect(0, 0, 0, 0)
-        under: Qt.point(bar.work.x + bar.work.width / 2,
-                        bar.y + Math.round((pill.brim + pill.wantH) * bar.textScale) + (bar.typing ? box.height + Math.round(18 * bar.textScale) : 0))
+        under: Qt.point(bar.x + bar.width / 2,
+                        bar.y + Math.round((pill.brim + pill.wantH) * bar.textScale) + (bar.typing && !box.above ? box.height + Math.round(18 * bar.textScale) : 0))
+        over: bar.y + Math.round(pill.brim * bar.textScale) - (bar.typing && box.above ? box.height + Math.round(6 * bar.textScale) : 0)
         talking: bar.phase === "Speaking"
         // Saved in config.toml, so they are still there after a restart.
         onMoved: spot => bar.keep({ reply_place: spot })

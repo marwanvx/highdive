@@ -23,8 +23,9 @@ Window {
     // Before the desktop's text scale.
     property int size: 24
     property rect work: Qt.rect(0, 0, 800, 600)
-    // The middle and the lower edge of the bar, and the drawing on screen now.
+    // The middle and the lower edge of the bar, its upper edge, and the drawing on screen now.
     property point under: Qt.point(400, 60)
+    property real over: 0
     property rect drawing: Qt.rect(0, 0, 0, 0)
     // Where the user put it, as "x y" in thousandths of the work area; empty lets it choose.
     property string spot: ""
@@ -159,9 +160,15 @@ Window {
     onWideChanged: if (open && !hand.pressed) place()
     onHighChanged: if (open && !hand.pressed) place()
     onUnderChanged: if (open && spot === "" && !hand.pressed) place()
+    onOverChanged: if (open && spot === "" && !hand.pressed) place()
     onDrawingChanged: if (open && !hand.pressed) place()
 
-    function auto() { return Qt.point(under.x, under.y + 2 + high / 2) }
+    // Below the bar, or above it when only there is room.
+    function auto() {
+        const bottom = work.y + work.height
+        const above = under.y + high - padY > bottom && over - work.y > bottom - under.y
+        return Qt.point(under.x, above ? over - 2 - high / 2 : under.y + 2 + high / 2)
+    }
     // The window goes to its place at once; only what is in it moves.
     function place() {
         let c = auto()

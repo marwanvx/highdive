@@ -34,6 +34,9 @@ Item {
     property real level: 0
     property real maxWidth: 800
     signal microphone
+    // By how much the pointer has moved the bar since the last time.
+    signal dragged(real dx, real dy)
+    signal dropped
     signal stop
     signal type
     signal settings
@@ -315,6 +318,14 @@ Item {
             // Where its right end is going: what stands there is uncovered by the growing body, never squeezed.
             readonly property real span: Math.max(width, pill.wantW)
             HoverHandler { id: hover }
+            // Anywhere on the body, its buttons too: once the pointer has moved this far it is not a click.
+            DragHandler {
+                target: null
+                grabPermissions: PointerHandler.CanTakeOverFromAnything
+                onActiveChanged: if (!active) pill.dropped()
+                onCentroidChanged: if (active && centroid.pressedButtons !== Qt.NoButton)
+                    pill.dragged(centroid.scenePosition.x - centroid.scenePressPosition.x, centroid.scenePosition.y - centroid.scenePressPosition.y)
+            }
             MouseArea {
                 anchors.fill: parent
                 z: 1
