@@ -105,9 +105,9 @@ For another Ubuntu version or distribution.
 1. The first start opens a short setup guide. Choose who answers: your ChatGPT plan (install [Codex](https://github.com/openai/codex) and sign in), an API key, or your own server with a model that accepts images and tools.
 2. Open an empty document in a text editor and keep it focused.
 3. Click the keyboard button on the bar, type `Type hello in this empty document and check the text. Leave it unsaved.` and press Enter.
-4. When the bar asks **Allow this?**, check what it names before you click **Allow**.
+4. Before a risky action the bar asks **Allow this?** Check what it names before you click **Allow**.
 
-API use is capped at $5 a day by default. Read [what the cap covers](docs/CONFIGURATION.md) before you rely on it.
+API use has no daily limit by default. You can set one in Settings → AI; read [what it covers](docs/CONFIGURATION.md#provider-and-spending) before you rely on it.
 
 ## Good to know
 
