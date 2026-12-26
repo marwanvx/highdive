@@ -2194,8 +2194,13 @@ fn opens_nothing(config: &str) {
 fn a_new_install_is_guided_and_finishing_ends_it_for_good() {
     let ui = Ui::new_install();
     let (c, root, _, _) = connect();
+    // The logo first, alone; it closes by itself.
+    let logo = until("the logo", || window(&c, root, "Highdive welcome"));
+    shoot_page(&c, root, logo, "welcome");
+    assert!(window(&c, root, "Highdive settings").is_none());
     // Nobody asked for Settings: a first start opens it.
     let page = settings_window(&c, root);
+    assert!(window(&c, root, "Highdive welcome").is_none());
     saved(&ui, "show_guide = true");
     shoot_page(&c, root, page, "guide-1-ai");
     // X11 has nothing to allow: AI, voice, a task. Skip, Next, Finish.

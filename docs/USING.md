@@ -4,7 +4,7 @@ This starts after [installation and the first task](../README.md). It is written
 
 ## First start
 
-A new install opens a short setup guide in the Settings window: choose who answers, allow screen access (GNOME Wayland only), pick voice or typing, then try one task yourself. Each step can be skipped. **Skip setup** or **Finish** ends the guide; if you only close the window, it returns at the next start, for example after the log-out the GNOME extension needs. To see it again, use **Setup guide** at the bottom of Settings.
+A new install shows the Highdive logo for a moment, then opens a short setup guide in the Settings window: choose who answers, allow screen access (GNOME Wayland only), pick voice or typing, then try one task yourself. Each step can be skipped. **Skip setup** or **Finish** ends the guide; if you only close the window, it returns at the next start, for example after the log-out the GNOME extension needs. To see it again, use **Setup guide** at the bottom of Settings.
 
 ## The bar
 

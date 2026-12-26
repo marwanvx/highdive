@@ -485,7 +485,15 @@ Window {
         // the title bar to the system under high contrast. Set before the window exists, so it never flashes.
         if (Qt.platform.os === "windows") Qt.styleHints.colorScheme = Qt.ColorScheme.Dark
         reload()
-        if (config.show_guide || Qt.application.arguments.includes("--setup")) openSettings()
+        // Once an AI is chosen this is no longer the first start, only an unfinished guide.
+        if (config.show_guide && config.engine === "") welcome.play()
+        else if (config.show_guide || Qt.application.arguments.includes("--setup")) openSettings()
+    }
+    Welcome {
+        id: welcome
+        transientParent: null
+        reduced: page.reduced
+        onEnded: page.openSettings()
     }
     // A guide opened by hand ends with its window; a new install's waits until it is finished or skipped.
     onVisibleChanged: if (!visible && !config.show_guide) guide = ""

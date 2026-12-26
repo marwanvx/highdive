@@ -7,6 +7,7 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 - Tasks finish sooner: an action and its closing answer now come in one reply of the AI model.
 - On Linux, buttons and fields on a page with many links are found by name.
 - Highdive is told which apps are open, and finds a window by the name people use for its app.
+- The very first start opens with a short logo animation, then the setup guide.
 - Highdive checks that a file it saved or an item it added is really there before it says so.
 - When Codex does not answer, Highdive asks again after 30 seconds instead of 90.
 - Highdive looks again before it says "done" when typed text may not have reached a text field.
