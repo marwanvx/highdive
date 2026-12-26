@@ -52,8 +52,9 @@ pub const PROVIDERS: &[Provider] = &[
     Provider {
         id: "codex",
         name: "ChatGPT plan",
-        about: "Through the Codex you signed in to on this computer.",
+        about: "No API key. Uses the Codex you are signed in to.",
         protocol: Protocol::Codex,
+        key_page: "https://developers.openai.com/codex/cli",
         ..NONE
     },
     Provider {

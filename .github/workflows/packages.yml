@@ -43,7 +43,7 @@ jobs:
         run: |
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends build-essential pkg-config git \
-            ca-certificates curl python3 rustup dpkg-dev patchelf libasound2-dev libpipewire-0.3-dev libclang-dev \
+            ca-certificates curl python3 rustup dpkg-dev patchelf lld libasound2-dev libpipewire-0.3-dev libclang-dev \
             qt6-base-dev qt6-declarative-dev qt6-qpa-plugins qml6-module-qtquick qml6-module-qtquick-window \
             qml6-module-qtquick-shapes qml6-module-qtquick-templates qml6-module-qt-labs-platform qml6-module-qtqml qml6-module-qtqml-models qml6-module-qtqml-workerscript
 

@@ -27,9 +27,11 @@ Column {
     // Codex says it works only by listing its models.
     readonly property bool usable: connected && (usesKey ? !loading : controller.modelState === "ready")
     readonly property bool codexMissing: (controller.modelsProblem || "").indexOf("codex not found") >= 0
+    readonly property bool codexSignedOut: (controller.modelsProblem || "").indexOf("sign in to Codex") >= 0
     readonly property string modelsErrorTitle: {
         const why = (controller.modelsProblem || "").toLowerCase()
         if (codexMissing) return qsTr("Codex is not on this computer")
+        if (codexSignedOut) return qsTr("Codex is not signed in")
         if (why.indexOf("base_url") >= 0 || why.indexOf("https://") >= 0 || why.indexOf("endpoint") >= 0)
             return qsTr("Endpoint address is not valid")
         if (why.indexOf("401") >= 0 || why.indexOf("403") >= 0 || why.indexOf("unauthor") >= 0
@@ -198,7 +200,16 @@ Column {
         width: parent.width
         tone: "danger"
         title: root.modelsErrorTitle
-        text: root.codexMissing ? qsTr("Install it and sign in with your ChatGPT plan, or enter where it is.") : root.controller.modelsProblem
+        text: root.codexMissing ? qsTr("Install it and sign in once with ChatGPT.")
+            : root.codexSignedOut ? qsTr("Run codex login in a terminal.")
+            : root.controller.modelsProblem
+
+        SettingsButton {
+            visible: root.codexMissing
+            label: qsTr("Get Codex")
+            kind: "primary"
+            onClicked: Qt.openUrlExternally(root.controller.provider.key_page)
+        }
 
         SettingsButton {
             label: qsTr("Try again")

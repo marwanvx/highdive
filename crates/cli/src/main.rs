@@ -378,11 +378,7 @@ fn main() -> ExitCode {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
                 // The bar's user sees no console: every reason goes to the bar.
-                if bar {
-                    report(e.to_string());
-                } else {
-                    highdive_core::note!("highdive: {e}");
-                }
+                report(e.to_string());
                 ExitCode::FAILURE
             }
         };

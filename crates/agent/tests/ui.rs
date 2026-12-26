@@ -1961,6 +1961,28 @@ fn a_model_download_starts_on_a_click_cancels_fails_readably_and_ends_installed(
     });
 }
 
+/// Why no model could be listed is for the user to fix, so the page says how.
+#[test]
+#[ignore = "opens windows with a stub highdive, only inside dedicated xvfb-run"]
+fn a_missing_or_signed_out_codex_is_explained_on_the_ai_page() {
+    for (name, why) in [
+        ("codex-missing", "codex not found; install it"),
+        ("codex-signed-out", "sign in to Codex with ChatGPT first"),
+    ] {
+        let stub = format!("#!/bin/sh\necho 'highdive: {why}' >&2\nexit 1\n");
+        let (_dir, mut ui) = bar_with_stub("engine = \"codex\"\n", &stub);
+        let (c, root, w, h) = connect();
+        let page = open_settings(&mut ui, &c, root);
+        pause(750);
+        type_keys(&c, &[TAB, RETURN]);
+        let g = geometry(&c, page);
+        until(why, || {
+            (reddish(&screen(&c, root, w, h), w, g) > 100).then_some(())
+        });
+        shoot_page(&c, root, page, name);
+    }
+}
+
 #[test]
 #[ignore = "opens windows with a stub highdive, only inside dedicated xvfb-run"]
 fn an_own_whisper_file_is_saved_from_its_path_field_and_checked_at_once() {
