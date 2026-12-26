@@ -28,7 +28,7 @@ mkdir -p "$out"
 install -Dsm755 -t "$root/usr/lib/highdive" "$release/highdive" "$release/highdive-ui"
 mkdir -p "$root/usr/bin"
 ln -s ../lib/highdive/highdive "$root/usr/bin/highdive"
-install -Dm644 -t "$root/usr/share/applications" "packaging/linux/$id.desktop"
+install -Dm644 -t "$root/usr/share/applications" "packaging/linux/$id.desktop" "packaging/linux/$id.voice.desktop"
 install -Dm644 -t "$root/usr/share/metainfo" "packaging/linux/$id.metainfo.xml"
 install -Dm644 packaging/icons/highdive.svg "$root/usr/share/icons/hicolor/scalable/apps/$id.svg"
 for size in 48 64 128 256; do
