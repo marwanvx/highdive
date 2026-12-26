@@ -80,6 +80,11 @@ Column {
     property string controlsListed: ""
     property string controlsProblem: ""
 
+    // A new install starts with it on; after that it is the user's choice.
+    function listControls() {
+        if (root.linux) desktopCheck.download("controls", JSON.stringify(["controls", "on"]))
+    }
+
     // `highdive setup screen`: the desktop shows its own dialog, and only the user answers it.
     property bool allowing: false
     property string allowProblem: ""

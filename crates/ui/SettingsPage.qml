@@ -488,8 +488,10 @@ Window {
         if (Qt.platform.os === "windows") Qt.styleHints.colorScheme = Qt.ColorScheme.Dark
         reload()
         // Once an AI is chosen this is no longer the first start, only an unfinished guide.
-        if (config.show_guide && config.engine === "") welcome.play()
-        else if (config.show_guide || Qt.application.arguments.includes("--setup")) openSettings()
+        if (config.show_guide && config.engine === "") {
+            controlsPage.listControls()
+            welcome.play()
+        } else if (config.show_guide || Qt.application.arguments.includes("--setup")) openSettings()
     }
     Welcome {
         id: welcome

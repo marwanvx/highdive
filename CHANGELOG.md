@@ -8,6 +8,7 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 - On Linux, buttons and fields on a page with many links are found by name.
 - Highdive is told which apps are open, and finds a window by the name people use for its app.
 - The very first start opens with a short logo animation, then the setup guide.
+- Settings no longer asks for a log out when the installed GNOME extension is itself too old for one to help.
 - On Linux, Settings opens in the middle of the screen instead of where the desktop puts it.
 - Highdive checks that a file it saved or an item it added is really there before it says so.
 - When Codex does not answer, Highdive asks again after 30 seconds instead of 90.
@@ -28,7 +29,7 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 - **Check** under Settings → Pointer and shortcuts says when GNOME still runs an older extension and a log out is needed. Before, it said all was well.
 - Waiting for something slow, such as a long installation, no longer counts as being stuck.
 - No terminal needed for setup: a button turns on the GNOME extension, or opens the log out dialog when GNOME has to load it first, and **Sign in** opens Codex's sign-in in the browser.
-- **See buttons and text in apps**, a new switch in the setup guide on GNOME and in Settings → Pointer and shortcuts on Linux: Firefox and other apps then tell Highdive their buttons, links and text. It is off until you turn it on.
+- **See buttons and text in apps**, a new switch in the setup guide on GNOME and in Settings → Pointer and shortcuts on Linux: Firefox and other apps then tell Highdive their buttons, links and text. A new install turns it on; after an update from an older version, turn it on yourself.
 - Reading a long page or list no longer jumps over parts of it, and a scroll that moves nothing says so instead of looking like a frozen page.
 
 ## [0.2.1] - 2026-12-26

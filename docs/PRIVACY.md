@@ -43,7 +43,7 @@ A frame shows the focused window, with the menus and drop-downs its app opened. 
 - On Windows, password fields that the app reports are masked, and no picture is taken if the search for them does not end within 5 s. A field in an app that does not report it is not masked, nor one on a very long web page that has only just opened, until the browser reports it. Windows of other programs that cover the focused one are blacked out, but what a click-through overlay draws is in the picture, and notifications have not been checked.
 - Private text in ordinary fields and documents is visible.
 
-The setting **See buttons and text in apps** makes more apps share the names of their controls and their text, and report their password fields. It turns on your desktop's accessibility support, which other programs of your account can use too.
+The setting **See buttons and text in apps** makes more apps share the names of their controls and their text, and report their password fields. It turns on your desktop's accessibility support, which other programs of your account can use too. A new install on Linux turns it on; the switch in Settings turns it off.
 
 Use a disposable window for your first task.
 

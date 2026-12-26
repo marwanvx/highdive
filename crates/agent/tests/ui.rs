@@ -2363,16 +2363,15 @@ fn gnome_wayland_is_guided_through_what_it_has_to_allow() {
     });
     pause(900);
     shoot_page(&c, root, page, "guide-2-permissions-allowed");
-    // Then the switch for the controls of apps, which nothing turned on until now, and off again.
+    // Then the switch for the controls of apps, which a new install turned on: off, and on again.
     let listed = || ui._runtime.path().join("listed").exists();
-    assert!(!listed());
+    assert!(listed());
     type_keys(&c, &[TAB]);
     type_keys(&c, &text_keys(" "));
-    until("the controls to be on", || listed().then_some(()));
-    pause(900);
-    shoot_page(&c, root, page, "guide-2-permissions-controls");
-    type_keys(&c, &text_keys(" "));
     until("the controls to be off", || (!listed()).then_some(()));
+    pause(900);
+    type_keys(&c, &text_keys(" "));
+    until("the controls to be on", || listed().then_some(()));
 }
 
 #[test]
