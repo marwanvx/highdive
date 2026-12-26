@@ -133,7 +133,7 @@ HIGHDIVE_LIVE_PORTAL=1 cargo test --locked -p highdive-desktop --lib gtk_deliver
 
 ## Nested GNOME Shell check
 
-Two tests in [filter/gnome.rs](../crates/desktop/src/linux/capture/filter/gnome.rs) draw, move the pointer and read the focused window through the real extension. **Never run them with `cargo test` from your desktop terminal**: they talk to whatever Shell is on the session bus. Build the test binary first, then run it only inside the private session below, which has its own bus, runtime folder and settings file.
+Three tests in [filter/gnome.rs](../crates/desktop/src/linux/capture/filter/gnome.rs) draw, move the pointer, read the focused window and type in several languages through the real extension. **Never run them with `cargo test` from your desktop terminal**: they talk to whatever Shell is on the session bus. Build the test binary first, then run it only inside the private session below, which has its own bus, runtime folder and settings file.
 
 ```sh
 cargo test --locked -p highdive-desktop --lib --no-run     # prints "Executable ... (target/debug/.../highdive_desktop-HASH)"
@@ -146,10 +146,14 @@ cat > "$n/check.sh" <<'EOF'
 gnome-shell --headless --wayland --virtual-monitor 1280x800 --wayland-display=nested >"$1/shell.log" 2>&1 &
 shell=$!
 sleep 8
+export HIGHDIVE_TYPED="$1/typed"
 WAYLAND_DISPLAY=nested GDK_BACKEND=wayland python3 -c '
-import gi; gi.require_version("Gtk", "4.0")
+import gi, os; gi.require_version("Gtk", "4.0")
 from gi.repository import Gtk, GLib
-Gtk.init(); w = Gtk.Window(title="nested"); w.set_default_size(400, 300); w.present()
+Gtk.init(); w = Gtk.Window(title="nested"); w.set_default_size(400, 300)
+v = Gtk.TextView(); b = v.get_buffer(); w.set_child(v)
+b.connect("changed", lambda b: open(os.environ["HIGHDIVE_TYPED"], "w").write(b.get_text(*b.get_bounds(), True)))
+w.present()
 GLib.MainLoop().run()' &
 window=$!
 sleep 3
@@ -210,7 +214,7 @@ cargo test --locked -p highdive-bench --lib -- --ignored --nocapture
 - **X11**: the X11 suites above.
 - **Sandy Bridge**: a release CLI under QEMU without AVX2 (start, `doctor`, Tesseract on an English image, Moonshine transcription of a file). Not a packaged install, microphone or desktop test.
 
-Merging does not repeat the checks: they run on `main` only when a dependency, the toolchain or the workflow changed, to save a build cache for later pull requests.
+Merging does not repeat the checks: they run on `main` only when a dependency, the toolchain or the build setup changed, to save a build cache for later pull requests. Only `main` saves caches.
 
 A pull request that changes only `docs/` or top-level Markdown skips the product checks, except when it changes `docs/PRIVACY.md`, which a test reads. Skipped is not passed. macOS is not built.
 

@@ -904,7 +904,7 @@ checksum = "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
 
 [[package]]
 name = "highdive-agent"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "highdive-bench",
  "highdive-core",
@@ -926,7 +926,7 @@ dependencies = [
 
 [[package]]
 name = "highdive-bench"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "highdive-core",
  "highdive-voice",
@@ -934,7 +934,7 @@ dependencies = [
 
 [[package]]
 name = "highdive-cli"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "cc",
  "highdive-agent",
@@ -951,9 +951,10 @@ dependencies = [
 
 [[package]]
 name = "highdive-core"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "base64",
+ "futures-util",
  "rustix",
  "serde",
  "serde_json",
@@ -967,7 +968,7 @@ dependencies = [
 
 [[package]]
 name = "highdive-desktop"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "ashpd",
  "fast_image_resize",
@@ -991,7 +992,7 @@ dependencies = [
 
 [[package]]
 name = "highdive-ui"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "cc",
  "cxx",
@@ -1006,7 +1007,7 @@ dependencies = [
 
 [[package]]
 name = "highdive-voice"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "cpal",
  "earshot",

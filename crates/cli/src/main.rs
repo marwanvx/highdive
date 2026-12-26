@@ -56,7 +56,10 @@ fn recognizer(
         return Ok((
             highdive_voice::Recognizer::deepgram_flux(key, &language)?,
             settings.talk_hotkey,
-            Box::new(|| {}),
+            // Before the first words, and only for a press: noise must not bring up a password dialog.
+            Box::new(|| {
+                std::thread::spawn(|| highdive_core::secret::unlock("deepgram"));
+            }),
         ));
     }
     if settings.model == "astra" {
@@ -104,13 +107,23 @@ fn talk_keys(
         return Ok(None);
     };
     #[cfg(target_os = "linux")]
-    let keys = highdive_desktop::hotkey::push_to_talk(
+    let keys = match highdive_desktop::hotkey::push_to_talk(
         highdive_desktop::hotkey::PortalHotkey::new(),
         shortcut,
-    )
-    .map_err(|err| {
-        format!("push-to-talk key unavailable ({err}); check the shortcut in Settings → Voice")
-    })?;
+    ) {
+        Ok(keys) => keys,
+        // The user's own choice is no fault to show at every start.
+        Err(err) if err.kind() == std::io::ErrorKind::PermissionDenied => {
+            highdive_core::note!("highdive: no push-to-talk key: {err}");
+            return Ok(None);
+        }
+        Err(err) => {
+            return Err(format!(
+                "push-to-talk key unavailable ({err}); check the shortcut in Settings → Voice"
+            )
+            .into());
+        }
+    };
     // The start key pressed while the agent acts is a stop and never starts listening.
     #[cfg(target_os = "linux")]
     return Ok(Some(highdive_core::start_key::start_key(keys)));

@@ -63,7 +63,7 @@ The frame is cropped to the focused window, and these are blacked out:
 - notification banners and Highdive's drawings;
 - password fields that accessibility (AT-SPI) reports.
 
-There is no full-screen fallback. The frame is refused when focus is not exactly one window, its monitor does not have exactly one granted stream, the window is translucent, the overview, a Shell popup menu or a modal dialog is open, or the buffer shape contradicts the monitor. Per-pixel alpha is not reported, so a translucent terminal can show what is behind it.
+There is no full-screen fallback. The frame is refused when focus is not exactly one window, its monitor does not have exactly one granted stream, the window is translucent (after a short wait, because GNOME fades windows in and out), the overview, a Shell popup menu or a modal dialog is open, or the buffer shape contradicts the monitor. Per-pixel alpha is not reported, so a translucent terminal can show what is behind it.
 
 A password field that is found but cannot be masked blocks the frame, as do accessibility errors such as a lost bus or a full result page. An application with no accessibility tree or an unmatched window leaves fields unmasked. So does a scan that does not finish after one longer retry; only then does the result say the check was skipped.
 
@@ -118,6 +118,6 @@ On GNOME Wayland there is one pointer, so you see Highdive move it. With extensi
 
 Every step of an animated move passes the executor, and a drag takes at least 200 ms because applications need intermediate motion to see it.
 
-On Linux, text is typed as key events resolved against the active keyboard layout. A character the layout cannot produce is an error: nothing is approximated or pasted. Live input-method composition is not detected. A successful send only means the events were delivered to the desktop; the next frame shows the effect.
+On Linux, text is typed as key events resolved against the active keyboard layout. For text with a character the layout lacks, GNOME puts the whole text into the focused field through the extension, as its on-screen keyboard does. It does not switch the layout: the Shell delivers keys late, so an app would read some of them in the wrong one. Sensitive text, an app that takes no text this way and X11 text outside every layout end in an error: nothing is approximated or pasted. Live input-method composition is not detected. A successful send only means the events were delivered to the desktop; the next frame shows the effect.
 
 **Double Escape** is watched without grabbing the key, so the application still gets both presses. X11 reads XInput2 raw events and ignores XTEST ones. GNOME reports fresh physical presses through the extension. Because Escape sent by the agent may not be marked as synthetic there, each one excuses one report within 300 ms; your own press in that window is mistaken for the agent's.

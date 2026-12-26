@@ -2,12 +2,17 @@
 //! Plain transport: the key crosses the user's own session bus once, which only the user and the
 //! bus daemon can read. A crate such as oo7 would encrypt that hop, at the price of its own crypto
 //! and async stacks.
+use futures_util::StreamExt as _;
 use std::{collections::HashMap, io, time::Duration};
 use zbus::{Connection, OwnedObjectPath, OwnedVariant, Proxy, Variant};
 
 const SERVICE: &str = "org.freedesktop.secrets";
 const ROOT: &str = "/org/freedesktop/secrets";
 const WAIT: Duration = Duration::from_secs(5);
+/// For the user to type the keyring's password.
+const ANSWER: Duration = Duration::from_secs(120);
+/// Held while the desktop asks for that password, so that one dialog serves everyone waiting for a key.
+static ASKING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 /// "/" is the Secret Service's "no prompt needed".
 const NONE: &str = "/";
 
@@ -38,13 +43,51 @@ async fn session(service: &Proxy<'_>) -> io::Result<OwnedObjectPath> {
     Ok(session)
 }
 
-async fn items(service: &Proxy<'_>, provider: &str) -> io::Result<Vec<OwnedObjectPath>> {
-    let (mut open, locked): (Vec<OwnedObjectPath>, Vec<OwnedObjectPath>) = service
+/// The saved items that can be read, and those in a locked keyring.
+async fn items(
+    service: &Proxy<'_>,
+    provider: &str,
+) -> io::Result<(Vec<OwnedObjectPath>, Vec<OwnedObjectPath>)> {
+    service
         .call("SearchItems", &(attributes(provider),))
         .await
+        .map_err(other)
+}
+
+/// Logging in opens only the keyring that has the login password. For another one the desktop shows
+/// its own password dialog.
+async fn unlock_on(
+    bus: &Connection,
+    service: &Proxy<'_>,
+    locked: &OwnedObjectPath,
+) -> io::Result<()> {
+    let _one = ASKING.lock().await;
+    let (_, prompt): (Vec<OwnedObjectPath>, OwnedObjectPath) = service
+        .call("Unlock", &(vec![locked],))
+        .await
         .map_err(other)?;
-    open.extend(locked);
-    Ok(open)
+    if prompt.as_str() == NONE {
+        return Ok(());
+    }
+    let prompt = Proxy::new(
+        bus,
+        SERVICE,
+        prompt.as_str().to_owned(),
+        "org.freedesktop.Secret.Prompt",
+    )
+    .await
+    .map_err(other)?;
+    let mut completed = prompt.receive_signal("Completed").await.map_err(other)?;
+    let () = prompt.call("Prompt", &("",)).await.map_err(other)?;
+    if let Ok(Some(answer)) = tokio::time::timeout(ANSWER, completed.next()).await
+        && let (false, _) = answer
+            .body()
+            .deserialize::<(bool, OwnedVariant)>()
+            .map_err(other)?
+    {
+        return Ok(());
+    }
+    Err(io::Error::other("the keyring is still locked"))
 }
 
 /// Keep the key for this provider, replacing an earlier one.
@@ -58,15 +101,7 @@ pub async fn store_on(bus: &Connection, provider: &str, key: &str) -> io::Result
     if collection.as_str() == NONE {
         return Err(io::Error::other("the keyring has no default collection"));
     }
-    let (_, prompt): (Vec<OwnedObjectPath>, OwnedObjectPath) = service
-        .call("Unlock", &(vec![&collection],))
-        .await
-        .map_err(other)?;
-    if prompt.as_str() != NONE {
-        return Err(io::Error::other(
-            "unlock your keyring, then save the key again",
-        ));
-    }
+    unlock_on(bus, &service, &collection).await?;
     let properties: HashMap<&str, Variant> = HashMap::from([
         (
             "org.freedesktop.Secret.Item.Label",
@@ -103,10 +138,22 @@ pub async fn store_on(bus: &Connection, provider: &str, key: &str) -> io::Result
     Ok(())
 }
 
-pub async fn find_on(bus: &Connection, provider: &str) -> io::Result<Option<String>> {
+/// `ask`: whether a locked keyring may bring up the password dialog. Without it the call still waits
+/// for a dialog that is already open.
+pub async fn find_on(bus: &Connection, provider: &str, ask: bool) -> io::Result<Option<String>> {
     let service = service(bus).await?;
-    let Some(item) = items(&service, provider).await?.into_iter().next() else {
-        return Ok(None);
+    let (open, locked) = items(&service, provider).await?;
+    let item = match (open.into_iter().next(), locked.into_iter().next()) {
+        (Some(item), _) => item,
+        (None, Some(item)) => {
+            if ask {
+                unlock_on(bus, &service, &item).await?;
+            } else {
+                drop(ASKING.lock().await);
+            }
+            item
+        }
+        (None, None) => return Ok(None),
     };
     let session = session(&service).await?;
     let item = Proxy::new(
@@ -123,12 +170,18 @@ pub async fn find_on(bus: &Connection, provider: &str) -> io::Result<Option<Stri
 
 /// Whether a key is saved for this provider, without reading it.
 pub async fn has_on(bus: &Connection, provider: &str) -> io::Result<bool> {
-    Ok(!items(&service(bus).await?, provider).await?.is_empty())
+    let (open, locked) = items(&service(bus).await?, provider).await?;
+    Ok(!open.is_empty() || !locked.is_empty())
 }
 
 /// Delete the saved key for this provider; not an error when there is none.
 pub async fn forget_on(bus: &Connection, provider: &str) -> io::Result<()> {
-    for item in items(&service(bus).await?, provider).await? {
+    let service = service(bus).await?;
+    let (open, locked) = items(&service, provider).await?;
+    if let Some(item) = locked.first() {
+        unlock_on(bus, &service, item).await?;
+    }
+    for item in open.into_iter().chain(locked) {
         let item = Proxy::new(
             bus,
             SERVICE,
@@ -147,22 +200,27 @@ pub async fn forget_on(bus: &Connection, provider: &str) -> io::Result<()> {
     Ok(())
 }
 
-/// Run one of the above on the user's session bus, from a thread that is not async, with a deadline
-/// so a keyring that never answers cannot freeze the caller.
+/// Run one of the above on the user's session bus, from a thread that is not async, with a deadline on
+/// each call so a keyring that never answers cannot freeze the caller.
 #[tokio::main(flavor = "current_thread")]
 async fn on_session<T>(run: impl AsyncFnOnce(&Connection) -> io::Result<T>) -> io::Result<T> {
     with_session(run).await
 }
 
 async fn with_session<T>(run: impl AsyncFnOnce(&Connection) -> io::Result<T>) -> io::Result<T> {
-    tokio::time::timeout(WAIT, async {
-        let bus = Connection::session().await.map_err(|_| {
-            io::Error::other("no keyring is reachable: start GNOME Keyring or KWallet")
-        })?;
-        run(&bus).await
-    })
-    .await
-    .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "the keyring did not answer"))?
+    let unreachable =
+        || io::Error::other("no keyring is reachable: start GNOME Keyring or KWallet");
+    let connect = async {
+        zbus::connection::Builder::session()
+            .method_timeout(WAIT)
+            .build()
+            .await
+    };
+    let bus = tokio::time::timeout(WAIT, connect)
+        .await
+        .map_err(|_| unreachable())?
+        .map_err(|_| unreachable())?;
+    run(&bus).await
 }
 
 pub fn store(provider: &str, key: &str) -> io::Result<()> {
@@ -170,12 +228,17 @@ pub fn store(provider: &str, key: &str) -> io::Result<()> {
 }
 
 pub fn find(provider: &str) -> io::Result<Option<String>> {
-    on_session(async |bus| find_on(bus, provider).await)
+    on_session(async |bus| find_on(bus, provider, false).await)
 }
 
-/// Read without blocking a runtime thread; dropping the future cancels the wait.
+/// For something the user just started: a locked keyring asks them for its password.
+pub fn unlock(provider: &str) -> io::Result<()> {
+    on_session(async |bus| find_on(bus, provider, true).await.map(drop))
+}
+
+/// As [`unlock`] then [`find`], without blocking a runtime thread; dropping the future cancels the wait.
 pub async fn find_async(provider: &str) -> io::Result<Option<String>> {
-    with_session(async |bus| find_on(bus, provider).await).await
+    with_session(async |bus| find_on(bus, provider, true).await).await
 }
 
 pub fn has(provider: &str) -> io::Result<bool> {

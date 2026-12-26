@@ -389,7 +389,7 @@ impl PortalDesktop<Gnome> {
             signal.send_replace(Some(reason));
         }));
         let health = DesktopHealth(receiver);
-        let (transforms, screen, input) = health
+        let (transforms, screen, mut input) = health
             .during(async {
                 // Every granted monitor; the first is bound now to prove the grant works, the others
                 // when a window on them is framed. A monitor with no grant fails the scene check.
@@ -411,6 +411,7 @@ impl PortalDesktop<Gnome> {
                 Ok((transforms, screen, input))
             })
             .await?;
+        input.type_any_text_with(&shell);
         shell.status().map_err(io::Error::other)?;
         health.check()?;
         let mut outputs: Vec<Output> = transforms

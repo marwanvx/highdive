@@ -688,6 +688,38 @@ fn an_engine_that_ends_turns_decides_in_place_of_the_pause() {
 }
 
 #[test]
+fn an_engine_that_ends_turns_but_fails_says_so_at_the_first_pause() {
+    struct Failing;
+    impl Engine for Failing {
+        fn cloud(&self) -> bool {
+            true
+        }
+        fn ends_turns(&self) -> bool {
+            true
+        }
+        fn begin(&mut self) -> Result<Box<dyn Utterance + '_>> {
+            Err(SpeechError::Keyring.into())
+        }
+    }
+    let (mut engine, _) = fake();
+    engine.engine = Box::new(Failing);
+    let mut out = Vec::new();
+    // Long enough for a pause, far too short for the wait that covers a silent engine. As fast as
+    // a microphone, so that the decoder's word arrives in time.
+    let inputs = [speech(), quiet(TURN_END)].concat().into_iter().map(|i| {
+        std::thread::sleep(Duration::from_millis(2));
+        Ok(i)
+    });
+    engine
+        .run(inputs, Mode::Microphone(&mut |_| {}), true, |r| {
+            out.push(r.error);
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(out.first(), Some(&Some(SpeechError::Keyring)));
+}
+
+#[test]
 fn noise_on_an_open_microphone_reports_nothing() {
     struct Wordless;
     impl Engine for Wordless {

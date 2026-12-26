@@ -55,6 +55,14 @@ pub trait ToolHost {
         true
     }
 
+    /// What the user added to the task since the last call: text and recordings.
+    fn added(&mut self) -> Option<(String, Vec<crate::recording::Recording>)> {
+        None
+    }
+
+    /// The engine could not add it to this turn.
+    fn add_later(&mut self, _text: String, _recordings: Vec<crate::recording::Recording>) {}
+
     /// Ready once the user stopped the task. An engine that is waiting for the model must then give
     /// the turn up instead of waiting for a reply that may never come.
     fn stopped(&self) -> impl Future<Output = ()> {

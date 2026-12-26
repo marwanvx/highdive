@@ -8,7 +8,7 @@ A new install opens a short setup guide in the Settings window: choose who answe
 
 ## The bar
 
-The bar is a small black pill that stays on top of your windows. Recordings and screen sharing of the whole screen show it; sharing a single window does not. It has buttons for the microphone, typing, Settings and closing Highdive (**X**); rest the pointer on one to see what it does. Clicking its name also opens the text box. While Highdive is busy, a round Stop button stands beside it, Settings is hidden and the buttons wait until the pointer is on the bar.
+The bar is a small black pill that stays on top of your windows. Recordings and screen sharing of the whole screen show it; sharing a single window does not. It has buttons for the microphone, typing, Settings and closing Highdive (**X**); rest the pointer on one to see what it does. Clicking its name also opens the text box. The buttons appear when the pointer is on the bar. While Highdive is busy, a round Stop button stands beside it and Settings is hidden.
 
 While a task runs, the bar names the current step. When there is a plan, short marks show how far along it is. The plan and the reply are the model's own words. Check the result yourself when it matters.
 
@@ -36,16 +36,15 @@ For "my browser", Highdive uses your default browser and its open window. Name a
 
 ## Typing
 
-Press Ctrl+Alt+Return in any app, click the keyboard button, or run `highdive type`. The first time, your desktop may ask you to allow the shortcut. Enter or the arrow sends. Escape clears the text and closes the box. If you click elsewhere, the box stays open while it holds text. It takes up to 1000 characters.
+Press Ctrl+Alt+Return in any app, click the keyboard button, or run `highdive type`. The first time, your desktop may ask you to allow the shortcut. If you refuse, it asks again only for another shortcut. Enter or the arrow sends. Escape clears the text and closes the box. If you click elsewhere, the box stays open while it holds text. It takes up to 1000 characters.
 
 A typed "stop", "cancel" or "pause" acts at once. A typed "yes" or "no" answers an open approval. Everything else goes to the provider.
 
 ## Correcting a running task
 
-Type into the box while the task runs.
+Type into the box or say it while the task runs.
 
-- With an API-key provider or your own server, the action already running finishes, the queued ones are skipped and the model reads your words next. If the task is already ending, they run as the next request.
-- With Codex, and for anything you say aloud, your words wait as the next request.
+The action already running finishes, the queued ones are skipped and the model reads your words next. If the task is already ending, they run as the next request.
 
 While you are typing in the box, the task holds further actions so your keys do not land in another app. It carries on after a minute without typing. Stop still works.
 
@@ -97,8 +96,9 @@ The talk key needs the desktop's GlobalShortcuts portal, which GNOME has from ve
 
 ```sh
 apps="${XDG_DATA_HOME:-$HOME/.local/share}/applications"; mkdir -p "$apps"
-sed "s|^Exec=.*|Exec=$PWD/target/debug/highdive|" packaging/linux/io.github.marwanvx.highdive.desktop \
-  > "$apps/io.github.marwanvx.highdive.desktop"
+for id in io.github.marwanvx.highdive io.github.marwanvx.highdive.voice; do
+  sed "s|^Exec=.*|Exec=$PWD/target/debug/highdive|" "packaging/linux/$id.desktop" > "$apps/$id.desktop"
+done
 ```
 
 The open mic has no echo cancellation: use headphones, and turn the mic off in noisy or private places. When Highdive is unsure what it heard it asks you to repeat, but it can still mishear fluently.

@@ -17,11 +17,17 @@ const TYPE: (&str, &str) = ("type-a-request", "Highdive type a request");
 /// host app that has not declared an app id ("An app id is required"). The id needs a
 /// matching `<id>.desktop` installed (packaging/); the portal shows that file's name there.
 pub const APP_ID: &str = "io.github.marwanvx.highdive";
+/// The talk key belongs to another process, and GNOME keeps only what an app id bound last: under
+/// one id the two shortcuts would forget each other and ask again at every start.
+const VOICE_APP_ID: &str = "io.github.marwanvx.highdive.voice";
+/// A failing service answers at once; a person needs longer to read the question.
+const ANSWERED: Duration = Duration::from_secs(1);
 
 type Signals<T> = Pin<Box<dyn Stream<Item = T> + Send>>;
 
 pub struct PortalHotkey {
     bound: Option<Bound>,
+    app: &'static str,
     id: &'static str,
     label: &'static str,
 }
@@ -37,6 +43,7 @@ impl PortalHotkey {
     pub fn new() -> Self {
         Self {
             bound: None,
+            app: VOICE_APP_ID,
             id: TALK.0,
             label: TALK.1,
         }
@@ -45,6 +52,7 @@ impl PortalHotkey {
     /// The key that opens the text box from idle.
     pub fn type_box() -> Self {
         Self {
+            app: APP_ID,
             id: TYPE.0,
             label: TYPE.1,
             ..Self::new()
@@ -60,6 +68,33 @@ impl Default for PortalHotkey {
 
 fn other(err: impl std::error::Error + Send + Sync + 'static) -> io::Error {
     io::Error::other(err)
+}
+
+/// Remembers a shortcut the user refused, so that the desktop does not ask again at every start.
+/// Another shortcut is another question.
+struct Refused(std::path::PathBuf);
+
+impl Refused {
+    fn user(id: &str) -> io::Result<Self> {
+        let state = highdive_core::folders::state_home()?;
+        Ok(Self(state.join("highdive").join(format!("refused-{id}"))))
+    }
+
+    fn is(&self, shortcut: &str) -> bool {
+        std::fs::read_to_string(&self.0).is_ok_and(|refused| refused == shortcut)
+    }
+
+    fn remember(&self, shortcut: &str) -> io::Result<()> {
+        std::fs::create_dir_all(self.0.parent().ok_or(io::ErrorKind::InvalidInput)?)?;
+        std::fs::write(&self.0, shortcut)
+    }
+}
+
+fn refused() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::PermissionDenied,
+        "you did not allow it; choose another shortcut in Settings to be asked again",
+    )
 }
 
 /// "Ctrl+Alt+Space" becomes the portal's "CTRL+ALT+space".
@@ -101,11 +136,20 @@ fn has_trigger<'a>(
 
 impl Hotkey for PortalHotkey {
     async fn register(&mut self, shortcut: &str) -> io::Result<()> {
+        let answer = Refused::user(self.id)?;
+        if answer.is(shortcut) {
+            return Err(refused());
+        }
         // Declare the app id on the connection the portal proxies share. Portals before
         // 1.20 have no Registry interface and need no id, so the call is best effort: any
         // failure here surfaces as the bind's own error, which says what the desktop needs.
-        if let Ok(app_id) = ashpd::AppID::try_from(APP_ID) {
-            let _ = ashpd::register_host_app(app_id).await;
+        // A checkout may have only the main entry installed.
+        for id in [self.app, APP_ID] {
+            if let Ok(app_id) = ashpd::AppID::try_from(id)
+                && ashpd::register_host_app(app_id).await.is_ok()
+            {
+                break;
+            }
         }
         let proxy = GlobalShortcuts::new().await.map_err(other)?;
         let pressed = Box::pin(proxy.receive_activated().await.map_err(other)?);
@@ -115,6 +159,7 @@ impl Hotkey for PortalHotkey {
             .await
             .map_err(other)?;
         let wanted = trigger(shortcut);
+        let asked = std::time::Instant::now();
         let bound = proxy
             .bind_shortcuts(
                 &session,
@@ -124,8 +169,15 @@ impl Hotkey for PortalHotkey {
             )
             .await
             .map_err(other)?
-            .response()
-            .map_err(other)?;
+            .response();
+        let bound = match bound {
+            // GNOME gives a refusal the same code as a failure.
+            Err(ashpd::Error::Response(_)) if asked.elapsed() >= ANSWERED => {
+                answer.remember(shortcut)?;
+                return Err(refused());
+            }
+            bound => bound.map_err(other)?,
+        };
         has_trigger(
             self.id,
             bound
@@ -384,6 +436,18 @@ mod tests {
         drop(keys);
         drop(finish);
         assert!(third.duration_since(second) >= retry);
+    }
+
+    #[test]
+    fn a_refused_shortcut_is_remembered_until_another_is_chosen() {
+        let dir = tempfile::tempdir().unwrap();
+        let answer = Refused(dir.path().join("highdive/refused-talk"));
+        assert!(!answer.is("F9"));
+        answer.remember("F9").unwrap();
+        assert!(answer.is("F9"));
+        assert!(!answer.is("F10"));
+        // Each shortcut has its own app id, or GNOME would drop the one bound first.
+        assert_ne!(PortalHotkey::new().app, PortalHotkey::type_box().app);
     }
 
     #[test]

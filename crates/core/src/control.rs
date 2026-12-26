@@ -672,7 +672,7 @@ enum Routed {
 pub struct InputContext {
     pub prompt: Option<u64>,
     pub stops: Option<u64>,
-    /// Typed rather than spoken: it may correct the running task instead of queuing behind it.
+    /// Typed rather than spoken: a correction then also answers the open prompt with no.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub typed: bool,
 }
@@ -722,10 +722,13 @@ impl VoiceBus {
         if text.trim().is_empty() {
             return Routed::Reply("{\"error\":\"nothing to say\"}\n");
         }
-        if context.typed && self.supervisor.steer(text) {
-            // The action waiting for approval was chosen before the correction.
+        if self.supervisor.steer(text) {
+            // The action waiting for approval was chosen before the correction. Spoken words may
+            // not be meant for us, so they leave the question open.
             let open = self.prompt.lock().unwrap().as_ref().map(|(id, _)| *id);
-            if let Some(id) = open {
+            if context.typed
+                && let Some(id) = open
+            {
                 self.answer(id, false);
             }
             let _ = self.tx.send(VoiceEvent::Status {
@@ -2035,6 +2038,15 @@ mod tests {
         );
         assert!(events.prompt.lock().unwrap().is_some());
         assert!(taken.try_recv().is_err());
+
+        // Spoken words join it as well, and leave the question open.
+        let spoken = events.context();
+        assert!(matches!(
+            events.route("or whatever", spoken),
+            Routed::Reply(ADDED)
+        ));
+        assert_eq!(events.supervisor.take_steer().unwrap().0, "or whatever");
+        assert!(events.prompt.lock().unwrap().is_some());
 
         // Otherwise it is a request of its own, shown only as a label.
         events.supervisor.close();

@@ -213,6 +213,8 @@ pub enum Call {
     Annotate {
         shape: ShapeKind,
         at: Option<Point>,
+        /// With `at`, the opposite corner of the area to draw on.
+        to: Option<Point>,
         element: Option<String>,
         /// A label next to the shape; the whole annotation for `text`.
         text: Option<String>,
@@ -473,7 +475,7 @@ click (button; keys to hold); type (text; at or element to focus first; replace:
 key (keys such as [\"ctrl\",\"l\"]; times; ms to hold); scroll (direction, amount; at or element); drag (at, to; path for the points between, which draws any curve in one stroke); hover; set (element, and number or item); \
 open (target: app name, \"browser\", URL, or a path starting with / or ~); focus (an open window: app, title or handle; when none fits it lists them); wait (ms, only for visible loading); \
 copy (text to the clipboard; never secrets); paste_read (read the clipboard, only at the user's request); media (action); volume (action; level 0-100 for set); \
-show (point something out to the user: shape at an element or point, or text as a label; seconds); note (keep a fact for later: name, value, source).",
+show (draw on the screen when the user asks to highlight, circle, box or point out something: shape at an element, a point, or an area from corner at to corner to; or text as a label; seconds. It changes nothing in the app; select text only when asked to select it); note (keep a fact for later: name, value, source).",
         object(
             json!({"steps": {"type": "array", "minItems": 1, "maxItems": MAX_STEPS, "items": object(step, &["op"])}}),
             &["steps"],
@@ -992,11 +994,15 @@ fn check(call: &Call, tool: &str) -> Result<(), Reject> {
         Call::Annotate {
             shape,
             at,
+            to,
             element,
             text,
             seconds,
         } => {
             check_aim(tool, *at, element)?;
+            if to.is_some() && at.is_none() {
+                return Err(bad(tool, "to is the corner opposite at"));
+            }
             let label = text.as_deref().map(str::trim);
             if label.is_some_and(|t| {
                 t.is_empty() || t.chars().count() > MAX_LABEL || t.contains(char::is_control)

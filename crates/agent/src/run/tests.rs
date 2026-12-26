@@ -1294,6 +1294,22 @@ fn annotate_draws_on_an_element_or_a_point_sends_no_input_and_goes_with_the_next
             h: 48
         }]
     );
+    // An area, given from either corner.
+    let r = run(
+        &mut t,
+        "annotate",
+        r#"{"shape":"circle","at":{"x":100,"y":60},"to":{"x":20,"y":20}}"#,
+    );
+    assert!(r.ok, "{}", r.text);
+    assert_eq!(
+        drawn(&s).unwrap().0,
+        [Shape::Circle {
+            x: 110,
+            y: 60,
+            w: 40,
+            h: 20
+        }]
+    );
     let r = run(
         &mut t,
         "annotate",
@@ -3294,6 +3310,7 @@ fn a_key_reads_as_its_keycap() {
         ("é", "É"),
         ("slash", "/"),
         ("pagedown", "Page Down"),
+        ("ArrowLeft", "Left"),
         ("f5", "F5"),
         ("space", "Space"),
         ("delete", "Delete"),

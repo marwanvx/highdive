@@ -564,5 +564,5 @@ fn cloud_speech_needs_a_key_and_never_takes_file_input() {
         &["debug", "voice-commands", "missing.wav"],
         "only accepts live",
     );
-    check(&enabled, &["listen"], "no keyring is reachable");
+    check(&enabled, &["listen"], "locked or not running");
 }

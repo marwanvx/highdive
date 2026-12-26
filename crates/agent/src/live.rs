@@ -126,6 +126,10 @@ impl<D: Desktop> Session for CodexSession<D> {
         self.host.sharing.clone()
     }
 
+    fn steerable(&self) -> bool {
+        true
+    }
+
     fn hears(&self) -> bool {
         self.codex.hears()
     }

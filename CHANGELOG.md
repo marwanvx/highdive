@@ -4,6 +4,21 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-26
+
+- What you say or type while a task runs now joins that task, with Codex too. The end of a sentence after a short pause no longer starts a new request.
+- Highdive takes the likeliest meaning of misheard words, keeps going until the request is done, and answers in a sentence or two.
+- Your personal Codex instructions (`AGENTS.md`) no longer reach Highdive on Linux when Codex keeps its sign-in in a file, your Codex skills are no longer listed to it, and your Codex `notify` program no longer runs after its replies. Codex itself is unchanged.
+- Several key presses in a row are faster.
+- On GNOME, a window that is still opening no longer interrupts the task.
+- On GNOME, Highdive types text in any language, whichever keyboard layout is active. Log out and in once after the update.
+- GNOME no longer asks for Highdive's shortcuts at every start: it asks once for each, and Cancel is remembered until you choose another shortcut.
+- Clicking a row of a list or sidebar opens it where a click does, such as a folder in the file manager. Before, it was only marked.
+- The bar folds again when the pointer leaves it.
+- Ask Highdive to highlight or circle something and it draws on the screen, also round a whole paragraph.
+- A locked keyring now asks for its password when you click the microphone or start a task. Before, Highdive kept listening without a word when a key was in a keyring that your login does not open.
+- When cloud speech recognition fails, the bar says so at your first pause.
+
 ## [0.2.0] - 2026-12-26
 
 - **GPT-6.3 Astra hears you directly**: choose it under Voice, and your voice goes to the model that does the task, with no transcription step before it. It works with a ChatGPT plan that offers an audio model or with an OpenAI key. Models that take audio are marked **Audio**.
@@ -30,6 +45,7 @@ The first release.
 - Runs on X11 and GNOME Wayland, with a `.deb` for Ubuntu 24.04 and 26.04 on Intel, AMD and ARM.
 - Includes an untested preview for Windows 10 and 11, as an installer.
 
-[Unreleased]: https://github.com/marwanvx/highdive/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/marwanvx/highdive/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/marwanvx/highdive/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/marwanvx/highdive/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/marwanvx/highdive/releases/tag/v0.1.0

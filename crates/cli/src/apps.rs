@@ -116,7 +116,7 @@ fn one(engine: &str, speed: Speed, id: &str, result: &Path) -> ExitCode {
         return ExitCode::from(2);
     }
     // A desktop has its keyring open at login. Without this Chrome waits behind a "create a keyring" prompt
-    // that no user would see. This HOME and bus are the session's own, and the password is empty.
+    // that no user would see. This HOME and bus are the session's own. An empty password would be asked for.
     if let Ok(mut keyring) = Command::new("gnome-keyring-daemon")
         .args(["--unlock", "--components=secrets"])
         .stdin(Stdio::piped())
@@ -124,7 +124,9 @@ fn one(engine: &str, speed: Speed, id: &str, result: &Path) -> ExitCode {
         .stderr(Stdio::null())
         .spawn()
     {
-        drop(keyring.stdin.take());
+        if let Some(mut stdin) = keyring.stdin.take() {
+            let _ = stdin.write_all(b"x");
+        }
         let _ = keyring.wait();
     }
     let options = Options {

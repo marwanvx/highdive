@@ -70,9 +70,9 @@ Item {
             ? (voice ? ["mic"] : [])
         : busy ? (voice ? ["mic"] : []).concat(queued ? [] : ["keyboard"])
         : ["mic", "keyboard", "settings"]).concat(["close"])
-    // At rest the buttons are there to be found. While something runs they wait until you come near.
+    // Quiet until you come near.
     readonly property bool near: hover.hovered || typing
-    readonly property bool tooled: (near || !busy) && phase !== "Waiting" && phase !== "Speaking"
+    readonly property bool tooled: near && phase !== "Waiting" && phase !== "Speaking"
     readonly property real most: Math.min(560, maxWidth / unit - 2 * side - drop)
     function wide(tooled) {
         return Math.min(most, phase === "Waiting" ? 420

@@ -49,6 +49,8 @@ jobs:
   ubuntu:
     name: Ubuntu
     needs: changes
+    # Skipped would count as passed.
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
@@ -108,7 +110,7 @@ jobs:
 
       - name: Test workspace
         if: needs.changes.outputs.docs_only != 'true'
-        run: cargo test --locked
+        run: cargo test --locked --no-fail-fast
 
       - name: Check model-free replay latency
         if: needs.changes.outputs.docs_only != 'true'

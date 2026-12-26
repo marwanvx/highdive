@@ -12,6 +12,8 @@ struct Store {
     /// Every call that reached the service, to see that a key is read only when asked for.
     calls: Vec<&'static str>,
     locked: bool,
+    /// The user closes the password dialog.
+    refuses: bool,
 }
 
 type Shared = Arc<Mutex<Store>>;
@@ -19,6 +21,7 @@ type Shared = Arc<Mutex<Store>>;
 struct Fake(Shared);
 struct Collection(Shared);
 struct Item(Shared, usize);
+struct Prompt(Shared);
 
 fn path(p: &str) -> OwnedObjectPath {
     OwnedObjectPath::try_from(p).unwrap()
@@ -61,7 +64,7 @@ impl Fake {
         attributes: HashMap<String, String>,
     ) -> (Vec<OwnedObjectPath>, Vec<OwnedObjectPath>) {
         let store = self.0.lock().unwrap();
-        let hits = (0..store.items.len())
+        let hits: Vec<_> = (0..store.items.len())
             .filter(|&i| {
                 attributes
                     .iter()
@@ -69,7 +72,11 @@ impl Fake {
             })
             .map(item_path)
             .collect();
-        (hits, vec![])
+        if store.locked {
+            (vec![], hits)
+        } else {
+            (hits, vec![])
+        }
     }
 }
 
@@ -98,21 +105,49 @@ impl Collection {
 
 #[interface(name = "org.freedesktop.Secret.Item")]
 impl Item {
-    fn get_secret(&self, session: OwnedObjectPath) -> Secret {
+    fn get_secret(&self, session: OwnedObjectPath) -> zbus::fdo::Result<Secret> {
         let mut store = self.0.lock().unwrap();
+        if store.locked {
+            return Err(zbus::fdo::Error::Failed("IsLocked".into()));
+        }
         store.calls.push("GetSecret");
-        (
+        Ok((
             session,
             vec![],
             store.items[self.1].1.clone(),
             "text/plain".into(),
-        )
+        ))
     }
     fn delete(&self) -> OwnedObjectPath {
         let mut store = self.0.lock().unwrap();
         store.items[self.1].0.clear();
         path("/")
     }
+}
+
+#[interface(name = "org.freedesktop.Secret.Prompt")]
+impl Prompt {
+    async fn prompt(
+        &self,
+        _window: String,
+        #[zbus(signal_emitter)] emitter: zbus::object_server::SignalEmitter<'_>,
+    ) {
+        let refuses = {
+            let mut store = self.0.lock().unwrap();
+            store.calls.push("Prompt");
+            store.locked = store.refuses;
+            store.refuses
+        };
+        Self::completed(&emitter, refuses, Variant::new(""))
+            .await
+            .unwrap();
+    }
+    #[zbus(signal)]
+    async fn completed(
+        emitter: &zbus::object_server::SignalEmitter<'_>,
+        dismissed: bool,
+        result: Variant<'_>,
+    ) -> zbus::Result<()>;
 }
 
 async fn bus(store: &Shared) -> Connection {
@@ -124,7 +159,8 @@ async fn bus(store: &Shared) -> Connection {
         .serve_at(
             "/org/freedesktop/secrets/collection/default",
             Collection(store.clone()),
-        );
+        )
+        .serve_at("/org/freedesktop/secrets/prompt/1", Prompt(store.clone()));
     for i in 0..4 {
         server = server.serve_at(item_path(i), Item(store.clone(), i));
     }
@@ -142,20 +178,20 @@ async fn a_key_goes_to_the_keyring_comes_back_and_is_replaced() {
     store_on(&bus, "openai", "sk-openai").await.unwrap();
     assert!(has_on(&bus, "claude").await.unwrap());
     assert_eq!(
-        find_on(&bus, "claude").await.unwrap().as_deref(),
+        find_on(&bus, "claude", false).await.unwrap().as_deref(),
         Some("sk-ant-first")
     );
     // One key per provider: a new one replaces the old.
     store_on(&bus, "claude", "sk-ant-second").await.unwrap();
     assert_eq!(
-        find_on(&bus, "claude").await.unwrap().as_deref(),
+        find_on(&bus, "claude", false).await.unwrap().as_deref(),
         Some("sk-ant-second")
     );
     assert_eq!(
-        find_on(&bus, "openai").await.unwrap().as_deref(),
+        find_on(&bus, "openai", false).await.unwrap().as_deref(),
         Some("sk-openai")
     );
-    assert_eq!(find_on(&bus, "gemini").await.unwrap(), None);
+    assert_eq!(find_on(&bus, "gemini", false).await.unwrap(), None);
     let items = store.lock().unwrap().items.len();
     assert_eq!(items, 2, "replaced, not added");
 }
@@ -179,10 +215,34 @@ async fn forgetting_removes_the_key_and_a_locked_keyring_stores_nothing() {
     assert!(!has_on(&bus, "claude").await.unwrap());
     forget_on(&bus, "claude").await.unwrap();
 
-    store.lock().unwrap().locked = true;
+    {
+        let mut store = store.lock().unwrap();
+        (store.locked, store.refuses) = (true, true);
+    }
     let err = store_on(&bus, "openai", "sk-openai").await.unwrap_err();
-    assert!(err.to_string().contains("unlock"), "{err}");
+    assert!(err.to_string().contains("still locked"), "{err}");
     assert!(!has_on(&bus, "openai").await.unwrap());
+}
+
+/// Seen on Ubuntu: the key was in an older keyring that the login password does not open.
+#[tokio::test]
+async fn a_locked_keyring_asks_for_its_password_once_and_only_when_allowed() {
+    let store = Shared::default();
+    let bus = bus(&store).await;
+    store_on(&bus, "claude", "sk-ant").await.unwrap();
+    let prompts = || {
+        let store = store.lock().unwrap();
+        store.calls.iter().filter(|c| **c == "Prompt").count()
+    };
+    store.lock().unwrap().locked = true;
+    assert!(has_on(&bus, "claude").await.unwrap());
+    assert!(find_on(&bus, "claude", false).await.is_err());
+    assert_eq!(prompts(), 0);
+    let (first, second) =
+        tokio::join!(find_on(&bus, "claude", true), find_on(&bus, "claude", true));
+    assert_eq!(first.unwrap().as_deref(), Some("sk-ant"));
+    assert_eq!(second.unwrap().as_deref(), Some("sk-ant"));
+    assert_eq!(prompts(), 1, "one dialog for both");
 }
 
 /// A real Secret Service, for a private session bus only: see docs/DEVELOPMENT.md. Never run it on your own session.

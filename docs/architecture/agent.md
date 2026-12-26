@@ -74,9 +74,9 @@ Every [memory change](../../crates/agent/src/run/memory.rs) passes the executor 
 
 ### Corrections
 
-Text typed while a task runs reaches a keyed-engine task: queued calls are skipped and the text follows their results. With Codex it waits as the next request. See [control.md](control.md).
+Text typed or spoken while a task runs joins it: queued calls are skipped and the text follows their results. With Codex it is a `turn/steer` sent just before the result of the call that is running; a CLI that refuses it gets the text as the next request. See [control.md](control.md).
 
-A spoken request without a transcript ([voice](voice.md#decoders)) travels the same path as typed text, with the same consent, queue, stop, spend cap and approval policy. It corrects a running task only if that task's model hears, else it waits its turn; unlike a typed correction it does not deny the open prompt. A model hears if it is `gpt-6.3-astra` with an OpenAI key, or listed with audio in the ChatGPT plan's model list; otherwise nothing is sent and the task says what to change.
+A spoken request without a transcript ([voice](voice.md#decoders)) travels the same path as typed text, with the same consent, queue, stop, spend cap and approval policy. It corrects a running task only if that task's model hears, else it waits its turn. Spoken words, with or without a transcript, do not deny the open prompt as a typed correction does. A model hears if it is `gpt-6.3-astra` with an OpenAI key, or listed with audio in the ChatGPT plan's model list; otherwise nothing is sent and the task says what to change.
 
 ## Accessibility first, pointer last
 
@@ -90,7 +90,7 @@ A plain left click on an element id, and typing into one, use the element's acce
 
 A click calls the element's click-like action, or takes focus on an editable field. Text is inserted at the caret, replacing any selection, only once the field is proven focused. Where that is impossible (no editable-text interface, private text, newlines or tabs, no proof), the element is clicked and the text typed, without that proof. Typed text is not read back.
 
-`type` with `replace` sets the whole content, or selects all and types; with no element named it is refused in a terminal, where ctrl+a selects nothing. Private text is never read back, and an unconfirmed selection types nothing. `set` moves a slider or spin box to a number, or picks a combo box item by name, and reads the value back. Toolkits differ: GTK 4 and Qt offer no combo choice, and Chrome has no editable-text interface ([set.rs](../../crates/desktop/tests/set.rs)). A click on a list item, tab or tree item with no click action selects it.
+`type` with `replace` sets the whole content, or selects all and types; with no element named it is refused in a terminal, where ctrl+a selects nothing. Private text is never read back, and an unconfirmed selection types nothing. `set` moves a slider or spin box to a number, or picks a combo box item by name, and reads the value back. Toolkits differ: GTK 4 and Qt offer no combo choice, and Chrome has no editable-text interface ([set.rs](../../crates/desktop/tests/set.rs)). A click on a tab with no click action selects it; a list or tree row gets a real click, because selecting a row may not open it.
 
 Everything else uses the pointer: coordinates, right, middle and double clicks, held keys, drag, scroll (accessibility has no scroll by notch) and elements with no usable action. Only accessibility-operated elements get a ring on screen. Known cover gaps: a GTK 4 popover from a sibling, and popups or dialogs in a separate window.
 
@@ -132,6 +132,9 @@ Codex is a general coding agent, so it must be cut down to Highdive's catalogue.
 | The user's MCP servers. A thread cannot turn them off, and a blanket `-c mcp_servers={}` does nothing | `-c mcp_servers.NAME.enabled=false` for each server `codex mcp list` reports enabled. A name that cannot be written that way stops the launch. |
 | Built-in tools that come from the model list, not from features (script runner, `apply_patch`, MCP resources, sub-agents, clock, tool search) | A stripped copy of `codex debug models` passed as `model_catalog_json` |
 | Code-mode-only models, which would see screenshots as base64 inside a script | The same copy, plus offering the tools directly |
+| The user's global `AGENTS.md`, which Codex adds to every conversation as the user's words, with no setting against it | A private `CODEX_HOME` in the runtime folder with links to the sign-in, its lock and `config.toml`. Codex follows the link when it renews the sign-in. Not on Windows, nor when the sign-in is in the keyring: there the instructions tell the model to ignore the text. |
+| The list of the user's skills, which name files the model cannot open | `skills.include_instructions` off |
+| The user's `notify` program, which Codex runs after every reply with the conversation as its argument | `-c notify=[]` |
 | Anything else | Ephemeral thread, read-only sandbox, approval `never`, no environments, web search, goals, sleep and question tools off |
 
 Codex's permission and environment text is hidden, because the model reads "read-only" as a limit on Highdive's tools. The sandbox itself stays on.

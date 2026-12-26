@@ -38,7 +38,7 @@ One task runs and one request may wait behind it. A further one ends as `failed`
 
 1. Stop, cancel and pause words halt.
 2. A whole yes or no answers the open prompt. With no prompt, the words are ordinary text. "ok" is not an answer.
-3. Typed text during a keyed-engine task is added to it as a correction: an open prompt is answered no, and the sender gets "Added to the running task."
+3. Text during a task is added to it as a correction, and the sender gets "Added to the running task." Typed text also answers an open prompt with no.
 4. Anything else is a new request.
 
 A `voice` recording has no words to read, so it is never a stop or an answer: it corrects a task whose model hears, or is a new request (see [agent](agent.md#corrections)).

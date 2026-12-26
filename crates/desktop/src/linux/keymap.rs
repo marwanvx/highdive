@@ -394,7 +394,9 @@ impl Keymap {
     ) -> io::Result<()> {
         if s.group != *group {
             if !switch {
-                return Err(unsupported("character needs another layout group"));
+                return Err(unsupported(
+                    "the active keyboard layout does not have a character of this text",
+                ));
             }
             out.push(Step::Group(s.group));
             *group = s.group;
@@ -426,9 +428,9 @@ impl Keymap {
         let mut steps = Vec::new();
         let mut group = active.group;
         for c in text.chars() {
-            let seq = self
-                .find(&ix, c, active, &mut comp)
-                .ok_or_else(|| unsupported("character is not on the keymap"))?;
+            let seq = self.find(&ix, c, active, &mut comp).ok_or_else(|| {
+                unsupported("no keyboard layout here has a character of this text")
+            })?;
             for s in seq {
                 Self::emit(&ix, s, &mut group, active.switch_group, &mut steps)?;
             }

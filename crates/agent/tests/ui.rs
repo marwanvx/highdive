@@ -850,9 +850,8 @@ fn clicking_the_gear_reopens_settings_without_losing_the_bar() {
     let (idle, placed) = (geometry(&c, bar), whole(&c, bar));
     for _ in 0..3 {
         click_tool(&c, root, bar, SETTINGS);
-        // At rest the buttons are already there, and the window did not move: a moved window shows its old picture
-        // for a frame.
-        assert_eq!(geometry(&c, bar).2, idle.2);
+        // It grew for its buttons, and the window did not move: a moved window shows its old picture for a frame.
+        assert!(geometry(&c, bar).2 > idle.2 + 60);
         assert_eq!(whole(&c, bar), placed);
         let page = until("gear opens settings", || {
             window(&c, root, "Highdive settings")
@@ -868,6 +867,12 @@ fn clicking_the_gear_reopens_settings_without_losing_the_bar() {
                 .then_some(())
         });
         assert!(ui.child.try_wait().unwrap().is_none());
+        c.xtest_fake_input(MOTION_NOTIFY_EVENT, 0, 0, root, 5, 500, 0)
+            .unwrap();
+        c.flush().unwrap();
+        until("the bar to fold again", || {
+            (geometry(&c, bar).2 == idle.2).then_some(())
+        });
     }
 }
 
@@ -880,9 +885,9 @@ fn a_right_click_on_the_bar_offers_settings_and_quit() {
     pause(500);
     let idle = geometry(&c, bar);
     // On the words: the buttons would answer the pointer with their hints.
-    let middle = idle.0 + 84;
+    let words = idle.0 + 20;
     let right_click = || {
-        press(&c, root, middle, idle.1 + 32, 3);
+        press(&c, root, words, idle.1 + 32, 3);
         pause(900);
         geometry(&c, bar)
     };
@@ -899,11 +904,11 @@ fn a_right_click_on_the_bar_offers_settings_and_quit() {
         (geometry(&c, bar).3 < idle.3 + 10).then_some(())
     });
     right_click();
-    click(&c, root, middle, idle.1 + 6 + 52 + 19);
+    click(&c, root, words, idle.1 + 6 + 52 + 19);
     until("Settings", || window(&c, root, "Highdive settings"));
     // With Settings open, which refuses to close while Highdive runs.
     right_click();
-    click(&c, root, middle, idle.1 + 6 + 52 + 42 + 19);
+    click(&c, root, words, idle.1 + 6 + 52 + 42 + 19);
     let left = until("Highdive to quit", || ui.child.try_wait().unwrap());
     assert!(left.success());
 }

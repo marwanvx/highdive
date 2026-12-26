@@ -1,9 +1,11 @@
 use crate::{
     adapters::{Button, Input, InputEvent},
+    capture::filter::gnome::Shell,
     keymap::{Active, Keymap, Step},
     keys::Injected,
 };
 use futures_util::StreamExt;
+use highdive_core::action::Text;
 use reis::{
     ei,
     event::{Connection, Device, DeviceCapability as Cap, EiEvent},
@@ -26,6 +28,8 @@ pub struct EisInput {
     modifiers: watch::Receiver<(u32, u32)>,
     connection: Connection,
     injected: Injected,
+    /// Types text the active keyboard layout lacks.
+    any_text: Option<Shell>,
 }
 
 fn disconnected() -> io::Error {
@@ -164,6 +168,7 @@ impl EisInput {
                 modifiers,
                 connection,
                 injected: Injected::default(),
+                any_text: None,
             })
         })
         .await?
@@ -171,6 +176,21 @@ impl EisInput {
 }
 
 impl EisInput {
+    pub fn type_any_text_with(&mut self, shell: &Shell) {
+        self.any_text = shell.text_input();
+    }
+
+    /// Text with a character the layout lacks. Sensitive text never goes over the session bus.
+    async fn commit(&self, text: &Text, lacking: io::Error) -> io::Result<()> {
+        let why = match &self.any_text {
+            _ if text.sensitive => "sensitive text is typed with keys only",
+            None => "typing it anyway needs the current Highdive extension: log out and in once",
+            Some(shell) if shell.commit_text(&text.text).await? => return Ok(()),
+            Some(_) => "the focused place takes only what the keyboard types",
+        };
+        Err(io::Error::new(lacking.kind(), format!("{lacking}; {why}")))
+    }
+
     pub fn key_code(&self, c: char) -> io::Result<u32> {
         let devices = self.devices.borrow();
         let d = devices
@@ -353,7 +373,14 @@ impl Input for EisInput {
                         ime: false,
                         switch_group: false,
                     };
-                    keymap.plan(&text.text, active)?
+                    keymap.plan(&text.text, active)
+                };
+                let steps = match steps {
+                    Err(e) if e.kind() == io::ErrorKind::Unsupported => {
+                        self.commit(&text, e).await?;
+                        return Ok(None);
+                    }
+                    steps => steps?,
                 };
                 let mut left = steps.as_slice();
                 while !left.is_empty() {

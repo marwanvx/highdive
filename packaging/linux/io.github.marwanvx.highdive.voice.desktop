@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Highdive voice
+Comment=The talk key of Highdive, as the desktop's shortcut settings list it
+Exec=highdive
+Icon=io.github.marwanvx.highdive
+Terminal=false
+NoDisplay=true

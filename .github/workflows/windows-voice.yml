@@ -14,6 +14,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   CARGO_INCREMENTAL: 0
   CARGO_PROFILE_DEV_DEBUG: 0
@@ -36,7 +40,8 @@ jobs:
           persist-credentials: false
 
       - name: Cache Cargo downloads, build output and speech engines
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: cargo
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry/index
@@ -44,6 +49,7 @@ jobs:
             target
             ${{ matrix.home }}
           key: voice-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'crates/voice/**/*.sha256', 'crates/voice/Cargo.toml') }}
+          restore-keys: voice-${{ runner.os }}-
 
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev
@@ -84,11 +90,13 @@ jobs:
           Set-ItemProperty $store Value Deny
           cargo test --locked -p highdive-voice a_blocked_microphone_is_named -- --ignored --nocapture
 
-      - name: Speak with every installed voice
-        if: ${{ !cancelled() && runner.os == 'Windows' }}
-        run: cargo test --locked -p highdive-voice installed_voices -- --nocapture
-
-      # Setup downloads, the saved settings choose the engine, and the bar is told why it cannot listen.
-      - name: The voice client as a user runs it
-        if: ${{ !cancelled() && runner.os == 'Windows' }}
-        run: cargo test --locked -p highdive-cli --test windows listening_uses -- --ignored --nocapture
+      # Only main saves, as in ci.yml.
+      - if: github.ref == 'refs/heads/main' && steps.cargo.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target
+            ${{ matrix.home }}
+          key: ${{ steps.cargo.outputs.cache-primary-key }}

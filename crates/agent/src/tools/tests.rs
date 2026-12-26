@@ -135,6 +135,10 @@ fn malformed_arguments_are_rejected() {
         ("annotate", r#"{"shape":"circle"}"#),
         (
             "annotate",
+            r#"{"shape":"circle","element":"1","to":{"x":1,"y":1}}"#,
+        ),
+        (
+            "annotate",
             r#"{"shape":"circle","at":{"x":1,"y":1},"element":"1"}"#,
         ),
         ("annotate", r#"{"shape":"text","at":{"x":1,"y":1}}"#),

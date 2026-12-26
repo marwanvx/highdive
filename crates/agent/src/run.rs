@@ -145,6 +145,10 @@ fn key_label(key: &str) -> String {
         "esc" => "Escape",
         "pageup" | "page_up" | "prior" => "Page Up",
         "pagedown" | "page_down" | "next" => "Page Down",
+        "arrowup" => "Up",
+        "arrowdown" => "Down",
+        "arrowleft" => "Left",
+        "arrowright" => "Right",
         _ => {
             let typed = fixed_key(&name)
                 .is_none()
@@ -184,12 +188,13 @@ fn fixed_key(name: &str) -> Option<u32> {
         "enter" | "return" => 28,
         "space" => 57,
         "home" => 102,
-        "up" => 103,
+        // The web's names for the arrows too: models use them.
+        "up" | "arrowup" => 103,
         "pageup" | "page_up" | "prior" => 104,
-        "left" => 105,
-        "right" => 106,
+        "left" | "arrowleft" => 105,
+        "right" | "arrowright" => 106,
         "end" => 107,
-        "down" => 108,
+        "down" | "arrowdown" => 108,
         "pagedown" | "page_down" | "next" => 109,
         "delete" => 111,
         "f11" => 87,
@@ -351,6 +356,8 @@ pub struct Tools<D> {
     pub(crate) handed_back: bool,
     /// A step of a group that is not its last: settle only briefly.
     quiet: bool,
+    /// The next step is another key press, so nothing waits for this one's animation to end.
+    typing_on: bool,
     asked: bool,
     /// The keys of the last chord as it was asked for, for the question about it.
     chord_keys: String,
@@ -435,6 +442,7 @@ impl<D: Desktop> Tools<D> {
             stuck: false,
             handed_back: false,
             quiet: false,
+            typing_on: false,
             asked: false,
             chord_keys: String::new(),
             waited: Default::default(),
@@ -1805,7 +1813,12 @@ impl<D: Desktop> Tools<D> {
         };
         self.phase(Phase::Verify);
         // Always room for one sample, when a slow field readback came first.
-        let end = (dispatched + SETTLE_MAX).max(VerificationTime::now() + QUIET);
+        let longest = if self.typing_on {
+            STEP_SETTLE
+        } else {
+            SETTLE_MAX
+        };
+        let end = (dispatched + longest).max(VerificationTime::now() + QUIET);
         let initial = if self.quiet {
             dispatched + STEP_SETTLE
         } else {
@@ -2206,7 +2219,7 @@ impl<D: Desktop> Tools<D> {
     async fn annotate(
         &mut self,
         shape: ShapeKind,
-        at: Option<Point>,
+        (at, to): (Option<Point>, Option<Point>),
         element: Option<String>,
         text: Option<String>,
         seconds: Option<u32>,
@@ -2223,16 +2236,30 @@ impl<D: Desktop> Tools<D> {
                     .locate(p.x, p.y)
                     .await
                     .map_err(|e| e.to_string())?;
-                let (width, height) = if shape == ShapeKind::Highlight {
-                    (120, 48)
+                if let Some(q) = to {
+                    let (end_x, end_y) = self
+                        .desktop
+                        .locate(q.x, q.y)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    Bounds {
+                        x: x.min(end_x) as i32,
+                        y: y.min(end_y) as i32,
+                        width: ((x - end_x).abs() as i32).max(1),
+                        height: ((y - end_y).abs() as i32).max(1),
+                    }
                 } else {
-                    (64, 64)
-                };
-                Bounds {
-                    x: x as i32 - width / 2,
-                    y: y as i32 - height / 2,
-                    width,
-                    height,
+                    let (width, height) = if shape == ShapeKind::Highlight {
+                        (120, 48)
+                    } else {
+                        (64, 64)
+                    };
+                    Bounds {
+                        x: x as i32 - width / 2,
+                        y: y as i32 - height / 2,
+                        width,
+                        height,
+                    }
                 }
             }
             _ => return Err("give either at or element".into()),
@@ -2328,10 +2355,11 @@ impl<D: Desktop> Tools<D> {
             Call::Annotate {
                 shape,
                 at,
+                to,
                 element,
                 text,
                 seconds,
-            } => self.annotate(shape, at, element, text, seconds).await,
+            } => self.annotate(shape, (at, to), element, text, seconds).await,
             Call::Plan { current, steps } => said(&format!(
                 "Showing step {current} of {}. This is a progress update only.",
                 steps.len()
@@ -2400,9 +2428,10 @@ impl<D: Desktop> Tools<D> {
                     }
                     _ => None,
                 };
-                // A list item, tab or tree item with no click action of its own is selected and
-                // read back; one that has an action may do more than select, so it gets that.
+                // A tab with no click action of its own is selected and read back: that opens it. A row
+                // of a list or tree is clicked, as selecting it may not open what a click opens.
                 if let Some(reach) = &reach
+                    && reach.item.role == "tab"
                     && reach.how.select
                     && !reach.how.any()
                     && let Some(done) = self.select(reach).await?

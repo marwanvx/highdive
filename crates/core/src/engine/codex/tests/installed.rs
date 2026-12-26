@@ -192,6 +192,10 @@ async fn installed_codex_offers_only_our_tools_and_its_own_change_nothing() {
         server.abort();
 
         let asked: Vec<Value> = std::mem::take(&mut asked.lock().unwrap());
+        assert!(
+            !asked[0].to_string().contains("SKILL.md"),
+            "the user's skills were listed"
+        );
         let tools = offered(&asked[0]);
         println!("plain list {plain}, {model}: offered {tools:?}");
         if plain {
