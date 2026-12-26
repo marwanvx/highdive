@@ -27,9 +27,11 @@ Column {
     // Codex says it works only by listing its models.
     readonly property bool usable: connected && (usesKey ? !loading : controller.modelState === "ready")
     readonly property bool codexMissing: (controller.modelsProblem || "").indexOf("codex not found") >= 0
+    readonly property bool codexSignedOut: (controller.modelsProblem || "").indexOf("sign in to Codex") >= 0
     readonly property string modelsErrorTitle: {
         const why = (controller.modelsProblem || "").toLowerCase()
         if (codexMissing) return qsTr("Codex is not on this computer")
+        if (codexSignedOut) return qsTr("Codex is not signed in")
         if (why.indexOf("base_url") >= 0 || why.indexOf("https://") >= 0 || why.indexOf("endpoint") >= 0)
             return qsTr("Endpoint address is not valid")
         if (why.indexOf("401") >= 0 || why.indexOf("403") >= 0 || why.indexOf("unauthor") >= 0
@@ -45,7 +47,7 @@ Column {
     // "" is the provider's own choice.
     readonly property var entries: (controller.needsModel ? [] : [{ id: "", label: qsTr("Default"), detail: controller.provider.model || qsTr("the provider chooses") }])
         .concat((cfg.model !== "" && !controller.models.includes(cfg.model) ? [cfg.model] : []).concat(controller.models)
-            .map(id => ({ id: id, label: id })))
+            .map(id => ({ id: id, label: id, audio: controller.hears(cfg.engine, id) })))
 
     function syncFields() {
         const engine = controller.config.engine
@@ -56,7 +58,7 @@ Column {
         }
         codexField.text = controller.config.codex_path
         baseField.text = controller.config.base_url
-        capField.text = (controller.config.daily_spend_cap_cents / 100).toFixed(2)
+        capField.text = (Math.max(0, controller.config.daily_spend_cap_cents) / 100).toFixed(2)
     }
 
     function commitCodexPath() {
@@ -198,7 +200,16 @@ Column {
         width: parent.width
         tone: "danger"
         title: root.modelsErrorTitle
-        text: root.codexMissing ? qsTr("Install it and sign in with your ChatGPT plan, or enter where it is.") : root.controller.modelsProblem
+        text: root.codexMissing ? qsTr("Install it and sign in once with ChatGPT.")
+            : root.codexSignedOut ? qsTr("Run codex login in a terminal.")
+            : root.controller.modelsProblem
+
+        SettingsButton {
+            visible: root.codexMissing
+            label: qsTr("Get Codex")
+            kind: "primary"
+            onClicked: Qt.openUrlExternally(root.controller.provider.key_page)
+        }
 
         SettingsButton {
             label: qsTr("Try again")
@@ -255,7 +266,8 @@ Column {
         NavRow {
             id: modelRow
             title: qsTr("Model")
-            value: root.cfg.model !== "" ? root.cfg.model : root.controller.needsModel ? qsTr("Choose one") : qsTr("Default")
+            value: root.cfg.model === "" ? root.controller.needsModel ? qsTr("Choose one") : qsTr("Default")
+                : root.cfg.model + (root.controller.hears(root.cfg.engine, root.cfg.model) ? qsTr(" · Audio") : "")
             wanting: root.controller.needsModel && root.cfg.model === ""
             onOpened: root.controller.go("model")
         }
@@ -273,8 +285,16 @@ Column {
             }
         }
 
-        SettingRow {
+        SwitchRow {
             visible: root.controller.capped
+            title: qsTr("Limit daily spending")
+            hint: checked ? "" : qsTr("Off: Highdive never stops you. Your provider bills what you use.")
+            checked: root.cfg.daily_spend_cap_cents >= 0
+            onToggled: root.controller.apply({ daily_spend_cap_cents: checked ? "-1" : "500" })
+        }
+
+        SettingRow {
+            visible: root.controller.capped && root.cfg.daily_spend_cap_cents >= 0
             title: qsTr("Daily limit")
             hint: root.cfg.daily_spend_cap_cents === 0 ? qsTr("$0 blocks every request.")
                 : root.controller.provider.counted ? qsTr("Highdive stops for the day at this amount.")

@@ -80,6 +80,14 @@ mod tests {
     }
 
     #[test]
+    fn slow_speech_with_pauses_passes_because_pauses_are_not_counted() {
+        // 30 s of hesitating, of which the gate counted only the 2.5 s of voice.
+        assert!(ok("open the, um, the report from last week", 2.5));
+        // Drawn-out words: 3 letters a second is still above the floor.
+        assert!(ok("scroll down", 3.3));
+    }
+
+    #[test]
     fn text_a_clip_cannot_contain_is_refused() {
         // Fluent words, but far too slow for the audio that produced them.
         assert!(!ok("scroll down", 6.0));

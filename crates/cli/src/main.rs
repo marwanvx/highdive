@@ -4,6 +4,7 @@ mod ask;
 mod commands;
 mod router;
 mod setup;
+mod update;
 #[cfg(windows)]
 mod windows;
 use highdive_voice::speech::reply;
@@ -22,22 +23,21 @@ fn why(error: io::Error) -> String {
     }
 }
 
-/// The engine and the push-to-talk shortcut from the config (`None`: hands-free).
-fn recognizer(live: bool) -> highdive_voice::Result<(highdive_voice::Recognizer, Option<String>)> {
+/// Starts loading a model that is not loaded yet.
+type Warm = Box<dyn Fn() + Send + Sync>;
+
+/// The engine and the talk shortcut from the config. Live, a local model loads when first needed.
+fn recognizer(
+    live: bool,
+) -> highdive_voice::Result<(highdive_voice::Recognizer, Option<String>, Warm)> {
     let settings = highdive_core::voice_settings()?;
     if live && settings.model.is_empty() {
         return Err("choose a speech model in Settings → Voice".into());
     }
     let language = settings.language().code;
     if settings.model == "deepgram-flux" {
-        if language != "en" {
-            return Err(format!(
-                "Deepgram Flux listens in English only, but the voice language is '{language}'. Choose another speech model in Settings → Voice, or set the language to English."
-            )
-            .into());
-        }
-        if !live || settings.talk_hotkey.is_none() {
-            return Err("Deepgram Flux only accepts live push-to-talk speech".into());
+        if !live {
+            return Err("Deepgram Flux only accepts live speech".into());
         }
         let key = || -> highdive_voice::Result<String> {
             let current = highdive_core::voice_settings()?;
@@ -54,25 +54,49 @@ fn recognizer(live: bool) -> highdive_voice::Result<(highdive_voice::Recognizer,
             return Err(highdive_voice::SpeechError::MissingKey.into());
         }
         return Ok((
-            highdive_voice::Recognizer::deepgram_flux(key)?,
+            highdive_voice::Recognizer::deepgram_flux(key, &language)?,
             settings.talk_hotkey,
+            Box::new(|| {}),
         ));
     }
-    if settings.model == "whisper" {
+    if settings.model == "astra" {
+        // No transcript: the daemon sends the recording to the AI model, and refuses one that
+        // cannot hear.
+        if !live {
+            return Err("speaking to the AI model directly only accepts live speech".into());
+        }
         return Ok((
-            highdive_voice::Recognizer::whisper(&settings.whisper_model, &language)?,
+            highdive_voice::Recognizer::recording(),
             settings.talk_hotkey,
+            Box::new(|| {}),
         ));
     }
-    Ok((
-        highdive_voice::Recognizer::configured(&settings.model, &language)?,
-        settings.talk_hotkey,
-    ))
+    let (model, whisper) = (settings.model, settings.whisper_model);
+    let load = move || match model.as_str() {
+        "whisper" => highdive_voice::Recognizer::whisper(&whisper, &language),
+        _ => highdive_voice::Recognizer::configured(&model, &language),
+    };
+    if !live {
+        return Ok((load()?, settings.talk_hotkey, Box::new(|| {})));
+    }
+    let (engine, warm) = highdive_voice::Recognizer::deferred(move || {
+        // As a failure to start: the bar says why and restarts the listener once.
+        load().inspect_err(|e| {
+            report(e.to_string());
+            std::process::exit(1);
+        })
+    });
+    Ok((engine, settings.talk_hotkey, Box::new(warm)))
 }
 
-/// Bind the push-to-talk key: a stream of presses (true) and releases (false), None when the
-/// session is lost. The desktop may refuse it, so fail before listening, and never fall back to an
-/// open microphone the user did not choose.
+/// A listener failure, on the bar and in the log.
+fn report(message: String) {
+    highdive_core::note!("highdive: {message}");
+    highdive_core::Feedback::default().send(highdive_core::VoiceEvent::SpeechError { message });
+}
+
+/// Bind the talk key: a stream of presses (true) and releases (false), None when the session is
+/// lost. The desktop may refuse it.
 fn talk_keys(
     hotkey: Option<String>,
 ) -> highdive_voice::Result<Option<std::sync::mpsc::Receiver<Option<bool>>>> {
@@ -349,22 +373,12 @@ fn main() -> ExitCode {
         end_with_the_bar();
     }
     if args.as_slice() == ["listen"] || args.as_slice() == ["listen", "--bar"] {
-        if args.len() == 2 {
-            std::thread::spawn(|| end_with_the_bar());
-        }
-        return match commands::run(None) {
+        let bar = args.len() == 2;
+        return match commands::run(None, bar) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
-                let message = e
-                    .downcast_ref::<highdive_voice::SpeechError>()
-                    .map(ToString::to_string)
-                    // On Windows nobody sees this helper's console: a refused talk key too is the bar's.
-                    .or_else(|| cfg!(windows).then(|| e.to_string()));
-                if let Some(message) = message {
-                    highdive_core::Feedback::default()
-                        .send(highdive_core::VoiceEvent::SpeechError { message });
-                }
-                highdive_core::note!("highdive: {e}");
+                // The bar's user sees no console: every reason goes to the bar.
+                report(e.to_string());
                 ExitCode::FAILURE
             }
         };
@@ -408,6 +422,25 @@ fn main() -> ExitCode {
             setup::ocr(rest.first().and_then(|l| l.to_str()), json)
         }
         [cmd, mode] if cmd == "setup" && mode == "library" => setup::library(json),
+        [cmd, mode, action, rest @ ..]
+            if cmd == "setup"
+                && mode == "update"
+                && action == "check"
+                && (rest.is_empty() || rest == ["--json"]) =>
+        {
+            update::check(!rest.is_empty())
+        }
+        [cmd, mode, action] if cmd == "setup" && mode == "update" && action == "download" => {
+            update::download(json)
+        }
+        [cmd, mode, action] if cmd == "setup" && mode == "update" && action == "install" => {
+            update::install(json)
+        }
+        // The bar starts this just before it quits, after an update.
+        #[cfg(target_os = "linux")]
+        [cmd, mode, action] if cmd == "setup" && mode == "update" && action == "relaunch" => {
+            Err(update::relaunch().into())
+        }
         [cmd, mode, action, size]
             if cmd == "setup" && mode == "whisper" && action == "download" =>
         {
@@ -446,7 +479,7 @@ fn main() -> ExitCode {
         [debug, cmd, rest @ ..]
             if debug == "debug" && cmd == "voice-commands" && rest.len() <= 1 =>
         {
-            commands::run(rest.first().map(std::path::Path::new))
+            commands::run(rest.first().map(std::path::Path::new), false)
         }
         #[cfg(target_os = "linux")]
         [debug, cmd, rest @ ..]
@@ -455,12 +488,27 @@ fn main() -> ExitCode {
             commands::elements(!rest.is_empty())
         }
         [debug, cmd] if debug == "debug" && cmd == "listen" => {
-            recognizer(true).and_then(|(mut engine, hotkey)| {
-                engine.listen(talk_keys(hotkey)?, |r| {
+            recognizer(true).and_then(|(mut engine, hotkey, _)| {
+                let (tx, controls) = std::sync::mpsc::channel();
+                let _ = tx.send(highdive_voice::Control::Open(true));
+                if let Some(keys) = talk_keys(hotkey)? {
+                    std::thread::spawn(move || {
+                        for edge in keys {
+                            let control = edge.map_or(
+                                highdive_voice::Control::Lost,
+                                highdive_voice::Control::Key,
+                            );
+                            let _ = tx.send(control);
+                        }
+                    });
+                }
+                engine.listen(controls, |r| {
                     if r.talk_timed_out {
                         println!("(time limit reached, release and press again to retry)");
                     } else if r.incomplete {
                         println!("(audio lost, please repeat)");
+                    } else if let Some(recording) = r.recording {
+                        println!("({recording:?})");
                     } else {
                         println!("{}", r.text);
                     }
@@ -469,7 +517,7 @@ fn main() -> ExitCode {
             })
         }
         [debug, cmd, path] if debug == "debug" && cmd == "transcribe" => recognizer(false)
-            .and_then(|(mut engine, _)| {
+            .and_then(|(mut engine, ..)| {
                 for result in engine.transcribe(path.as_ref())? {
                     println!("{}", result.text);
                     eprintln!("final decode {:.2?}", result.latency);

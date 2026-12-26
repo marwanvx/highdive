@@ -3,6 +3,7 @@
 //! final, because a partial that already reads "stop" is a few hundred milliseconds earlier.
 use highdive_core::{
     commands::{Phrases, Reflex},
+    recording::Recording,
     task::Ended,
 };
 use std::{sync::Arc, time::Instant};
@@ -13,6 +14,8 @@ pub trait Daemon: Send + Sync + 'static {
     /// What was said, routed by the daemon as it routes typed text: a yes or no answers the open
     /// prompt, anything else is a request for the agent. Returns when the task ends.
     fn say(&self, text: &str, context: highdive_core::InputContext) -> Option<Ended>;
+    /// The same for a request with no transcript: the model hears what the user said.
+    fn record(&self, recording: &Recording, context: highdive_core::InputContext) -> Option<Ended>;
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -24,7 +27,7 @@ pub enum Routed {
 
 pub struct Router<D> {
     daemon: Arc<D>,
-    /// Whether a key is held while the user talks. Hands-free hears whatever the microphone catches,
+    /// Whether a key was held while the user said this. The open microphone hears whatever it catches,
     /// so there a spoken yes never allows anything: the Allow button or a typed yes does.
     push_to_talk: bool,
     phrases: Arc<Phrases>,
@@ -54,6 +57,14 @@ impl<D: Daemon> Router<D> {
         }
     }
 
+    /// The same router for an utterance heard with the key held, or not.
+    pub fn with_key(&self, held: bool) -> Self {
+        Self {
+            push_to_talk: held,
+            ..self.clone()
+        }
+    }
+
     /// Text of an utterance that is still going. Only a stop reflex acts on it. True when that had
     /// nothing to stop: then it may be the start of a sentence, such as "stop the music".
     pub fn partial(&self, text: &str, speech_end: Instant) -> bool {
@@ -71,6 +82,22 @@ impl<D: Daemon> Router<D> {
     #[cfg(test)]
     pub fn heard(&self, text: &str) -> Routed {
         self.route(text, Default::default(), |_| {})
+    }
+
+    /// A recording is always a request: there are no words here to be a stop or a yes.
+    pub fn record(
+        &self,
+        recording: Recording,
+        context: highdive_core::InputContext,
+        finished: impl FnOnce(&Ended) + Send + 'static,
+    ) -> Routed {
+        let daemon = self.daemon.clone();
+        std::thread::spawn(move || {
+            if let Some(end) = daemon.record(&recording, context) {
+                finished(&end);
+            }
+        });
+        Routed::Agent
     }
 
     pub fn route(

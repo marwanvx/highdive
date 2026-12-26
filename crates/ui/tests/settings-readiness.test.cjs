@@ -148,18 +148,36 @@ test("the GNOME check is outside the X11 tab order and does not run there", () =
     assert.equal(context.root.bridgeChecking, false)
 })
 
-test("speech selection is independent of the agent and Flux selects push-to-talk atomically", () => {
+test("Astra is offered only for an AI model that hears", () => {
+    const hears = (engine, model, planAudio) => evaluate(settings, "function hears(engine, model)",
+        { engine, model, planAudio })
+    assert.equal(hears("openai", "gpt-6.3-astra", []), true)
+    assert.equal(hears("openai", "gpt-6.2-sol", []), false)
+    assert.equal(hears("openai", "", []), false)
+    assert.equal(hears("codex", "gpt-6.3-astra", []), false)
+    assert.equal(hears("codex", "gpt-6.3-astra", ["gpt-6.3-astra"]), true)
+    assert.equal(hears("compatible", "gpt-6.3-astra", ["gpt-6.3-astra"]), false)
+})
+
+test("how Highdive hears is one choice that leaves the task model alone", () => {
     const voice = source("VoiceSettings")
-    const select = model => {
+    const select = (from, model) => {
         let changes
         evaluate(voice, "function selectModel(model)", {
-            model, cfg: { voice_model: "previous" }, controller: { apply: value => { changes = value } },
+            model, cfg: { voice_model: from }, controller: { apply: value => { changes = value } },
         })
         return changes
     }
-    assert.deepEqual(select("deepgram-flux"), { voice_model: "deepgram-flux", voice_activation: "push-to-talk" })
-    for (const id of ["", "tiny", "small", "medium", "whisper"])
-        assert.deepEqual(select(id), { voice_model: id })
+    // One key holds the choice, so picking one engine drops the other, in both directions.
+    for (const [from, to] of [["tiny", "astra"], ["astra", "tiny"], ["astra", "deepgram-flux"], ["whisper", ""]])
+        assert.deepEqual(select(from, to), { voice_model: to })
+    // A first choice of a local model gets the most accurate one, not the smallest.
+    const best = moonshineSizes => evaluate(voice, "readonly property string bestMoonshine:", { moonshineSizes })
+    assert.equal(best(["tiny", "medium"]), "medium")
+    assert.equal(best([]), "")
+    // The local model's rows follow that same key, and a change restarts the listener.
+    assert.match(voice, /readonly property bool local: moonshine \|\| cfg\.voice_model === "whisper"/)
+    assert.match(source("Bar"), /JSON\.stringify\(\[c\.voice_model,/)
 })
 
 test("speech key results never settle an agent request or refresh its model list", () => {

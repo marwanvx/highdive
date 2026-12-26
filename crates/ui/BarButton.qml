@@ -20,6 +20,7 @@ Rectangle {
     property real unit: 1
     property bool reduced: false
     signal clicked
+    readonly property alias hovered: hover.hovered
 
     readonly property bool round: glyph !== "" && label === ""
     implicitWidth: round ? 34 * unit : caption.implicitWidth + 28 * unit

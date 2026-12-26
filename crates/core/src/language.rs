@@ -135,8 +135,9 @@ pub fn resolve_from(setting: &str, model: &str, system: Option<&str>) -> Resolve
     }
     let served = |l: &Language| match model {
         // Only a model that is installed by choice can serve a language Moonshine lacks.
-        "whisper" | "" => true,
-        "deepgram-flux" => l.code == "en",
+        // A model that hears takes the voice itself, in whatever language it is.
+        // Flux serves the whole catalog.
+        "whisper" | "astra" | "deepgram-flux" | "" => true,
         _ => l.moonshine,
     };
     match system.and_then(find) {
@@ -244,8 +245,8 @@ mod tests {
         );
         assert_eq!(
             code("", "deepgram-flux", Some("es")),
-            "en",
-            "Flux is English only"
+            "es",
+            "Flux is multilingual"
         );
         assert_eq!(code("", "tiny", Some("xx")), "en", "unknown language");
         assert_eq!(code("", "tiny", None), "en");

@@ -204,6 +204,8 @@ pub struct Answer {
 /// One request for the worker. Dropping `events` without an `End` fails the task.
 pub struct Job {
     pub request: String,
+    /// What the user said, when the model is to hear it itself. `request` is then only a label.
+    pub recording: Option<crate::recording::Recording>,
     pub events: UnboundedSender<TaskEvent>,
     /// The answers to `Approve` events, from the asking client or the bar. Closed when the client is gone.
     pub answers: UnboundedReceiver<Answer>,

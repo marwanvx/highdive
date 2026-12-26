@@ -1,11 +1,22 @@
 use crate::router::{Daemon, Routed, Router};
 use highdive_core::{
     Said, VoiceEvent,
+    recording::Recording,
     task::Ended,
     timeline::{RequestTimer, Stage},
 };
-use highdive_voice::{Final, Result, TalkFeedback};
-use std::{path::Path, sync::Mutex, time::Instant};
+use highdive_voice::{Control, Final, Result, TalkFeedback};
+use std::{
+    io::BufRead,
+    path::Path,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+        mpsc::{Receiver, channel},
+    },
+    thread,
+    time::Instant,
+};
 
 /// Per-window element counts; with `list` also role, rectangle and name of every element, to stdout only.
 #[cfg(target_os = "linux")]
@@ -73,14 +84,22 @@ impl Daemon for Socket {
 
     fn say(&self, text: &str, context: highdive_core::InputContext) -> Option<Ended> {
         // Nobody answers a prompt from here: the bar's buttons or the user's voice do, and silence is a no.
-        match highdive_core::say_from(text, context) {
-            Ok(Said::Ended(end)) => Some(end),
-            Ok(Said::Halted(_) | Said::Answered(_)) => None,
-            Err(e) if gone(&e) => None,
-            Err(e) => {
-                highdive_core::note!("could not reach the agent: {e}");
-                None
-            }
+        ended(highdive_core::say_from(text, context))
+    }
+
+    fn record(&self, recording: &Recording, context: highdive_core::InputContext) -> Option<Ended> {
+        ended(highdive_core::say_recording(recording, context))
+    }
+}
+
+fn ended(said: std::io::Result<Said>) -> Option<Ended> {
+    match said {
+        Ok(Said::Ended(end)) => Some(end),
+        Ok(Said::Halted(_) | Said::Answered(_)) => None,
+        Err(e) if gone(&e) => None,
+        Err(e) => {
+            highdive_core::note!("could not reach the agent: {e}");
+            None
         }
     }
 }
@@ -113,11 +132,25 @@ struct Feedback {
     turn: Mutex<Option<(Instant, highdive_core::InputContext)>>,
     bus: Mutex<highdive_core::Feedback>,
     timed_out_through: Mutex<Option<Instant>>,
+    key_down: AtomicBool,
+    mic_on: AtomicBool,
+    /// The current utterance began under a held key with the mic button off.
+    keyed: AtomicBool,
 }
 
 impl Feedback {
+    fn note(&self, control: Control) {
+        match control {
+            Control::Key(down) => self.key_down.store(down, Ordering::SeqCst),
+            Control::Open(on) => self.mic_on.store(on, Ordering::SeqCst),
+            Control::Lost => self.key_down.store(false, Ordering::SeqCst),
+        }
+    }
+
     fn begin(&self) {
         let start = Instant::now();
+        let keyed = self.key_down.load(Ordering::SeqCst) && !self.mic_on.load(Ordering::SeqCst);
+        self.keyed.store(keyed, Ordering::SeqCst);
         *self.turn.lock().unwrap() = highdive_core::input_context().ok().map(|ctx| (start, ctx));
     }
 
@@ -184,13 +217,50 @@ impl Feedback {
     }
 }
 
-pub fn run(path: Option<&Path>) -> Result<()> {
-    let (mut engine, hotkey) = super::recognizer(path.is_none())?;
-    let voice = std::sync::Arc::new(Feedback::default());
+/// Both ways to talk feed one stream. The key is bound beside the button: the desktop may ask the
+/// user first or refuse, and the button must work either way. With no button to wait for (a terminal),
+/// the mic is on from the start.
+fn controls(
+    bind: impl FnOnce() -> Result<Option<Receiver<Option<bool>>>> + Send + 'static,
+    button: Option<impl BufRead + Send + 'static>,
+    refused: impl FnOnce(String) + Send + 'static,
+    gone: impl FnOnce() + Send + 'static,
+    send: impl Fn(Control) + Clone + Send + 'static,
+) {
+    match button {
+        Some(button) => {
+            let send = send.clone();
+            thread::spawn(move || {
+                for line in button.lines().map_while(std::io::Result::ok) {
+                    match line.as_str() {
+                        "open" => send(Control::Open(true)),
+                        "close" => send(Control::Open(false)),
+                        _ => {}
+                    }
+                }
+                gone();
+            });
+        }
+        None => send(Control::Open(true)),
+    }
+    thread::spawn(move || match bind() {
+        Ok(keys) => {
+            for edge in keys.into_iter().flatten() {
+                send(edge.map_or(Control::Lost, Control::Key));
+            }
+        }
+        Err(e) => refused(e.to_string()),
+    });
+}
+
+/// `bar`: the mic button's "open" and "close" arrive on stdin, and its end is the bar's.
+pub fn run(path: Option<&Path>, bar: bool) -> Result<()> {
+    let (mut engine, hotkey, warm) = super::recognizer(path.is_none())?;
+    let voice = Arc::new(Feedback::default());
     let session = voice.clone();
     let feedback = move |event| session.send(event);
     let partial = voice.clone();
-    let router = Router::with_phrases(Socket, hotkey.is_some(), highdive_core::phrases());
+    let router = Router::with_phrases(Socket, false, highdive_core::phrases());
     let early = router.clone();
     engine.on_partial(move |text, end| {
         partial.route_partial(end, || {
@@ -231,12 +301,17 @@ pub fn run(path: Option<&Path>) -> Result<()> {
             Routed::Nothing
         } else {
             reply_timer.mark(Stage::RouteDecision);
-            router.route(&result.text, context, move |end| {
+            let router = router.with_key(voice.keyed.load(Ordering::SeqCst));
+            let finished = move |end: &Ended| {
                 if !end.text.is_empty() {
                     reply_timer.mark(Stage::FirstReplyText);
                     let _ = highdive_core::publish(reply_timer.finish());
                 }
-            })
+            };
+            match result.recording {
+                Some(recording) => router.record(recording, context, finished),
+                None => router.route(&result.text, context, finished),
+            }
         };
         timer.mark(Stage::RouteDecision);
         let timeline = timer.finish();
@@ -276,10 +351,30 @@ pub fn run(path: Option<&Path>) -> Result<()> {
         Some(path) => engine.replay(path, emit),
         // Registered only for a live session: replay needs no permission.
         None => {
+            let (tx, heard) = channel();
+            let state = voice.clone();
+            let warm = Arc::new(warm);
+            let send = move |control| {
+                state.note(control);
+                if matches!(control, Control::Key(true) | Control::Open(true)) {
+                    warm();
+                }
+                let _ = tx.send(control);
+            };
+            let refused = voice.clone();
+            controls(
+                move || super::talk_keys(hotkey),
+                bar.then(|| std::io::BufReader::new(std::io::stdin())),
+                move |message| {
+                    highdive_core::note!("highdive: {message}");
+                    refused.send(VoiceEvent::SpeechError { message });
+                },
+                || std::process::exit(0),
+                send,
+            );
             // The feedback socket accepts audio events only. A shortcut diagnostic sent
             // as a task status would close it and discard the first speech events.
-            let keys = super::talk_keys(hotkey)?;
-            engine.listen_with_feedback(keys, emit, |event| {
+            engine.listen_with_feedback(heard, emit, |event| {
                 if event == TalkFeedback::Push(true) {
                     voice.begin();
                 }
@@ -338,10 +433,65 @@ mod tests {
         assert_eq!(routed, ["before timeout", "fresh"]);
     }
 
+    fn wired(
+        bind: impl FnOnce() -> Result<Option<Receiver<Option<bool>>>> + Send + 'static,
+        lines: &'static str,
+    ) -> (Vec<Control>, Vec<String>) {
+        let (tx, sent) = channel();
+        let (says, refusals) = channel();
+        let (end, ended) = channel();
+        controls(
+            bind,
+            Some(lines.as_bytes()),
+            move |why| says.send(why).unwrap(),
+            move || end.send(()).unwrap(),
+            move |control| tx.send(control).unwrap(),
+        );
+        ended.recv_timeout(Duration::from_secs(3)).unwrap();
+        // Both senders end with their threads.
+        (sent.iter().collect(), refusals.iter().collect())
+    }
+
+    #[test]
+    fn a_refused_shortcut_is_said_once_and_the_button_still_works() {
+        let (sent, refusals) = wired(|| Err("refused".into()), "open\nnoise\nclose\n");
+        assert_eq!(sent, [Control::Open(true), Control::Open(false)]);
+        assert_eq!(refusals, ["refused"]);
+    }
+
+    #[test]
+    fn key_edges_and_a_lost_session_become_controls() {
+        let (edges, keys) = channel();
+        for edge in [Some(true), Some(false), None] {
+            edges.send(edge).unwrap();
+        }
+        drop(edges);
+        let (sent, refusals) = wired(move || Ok(Some(keys)), "");
+        assert_eq!(
+            sent,
+            [Control::Key(true), Control::Key(false), Control::Lost]
+        );
+        assert!(refusals.is_empty());
+    }
+
+    #[test]
+    fn only_a_held_key_with_the_mic_off_can_say_yes() {
+        let voice = Feedback::default();
+        let keyed = |controls: &[Control]| {
+            controls.iter().for_each(|&c| voice.note(c));
+            voice.begin();
+            voice.keyed.load(Ordering::SeqCst)
+        };
+        assert!(keyed(&[Control::Key(true)]));
+        assert!(!keyed(&[Control::Open(true)]));
+        assert!(!keyed(&[Control::Open(false), Control::Key(false)]));
+    }
+
     fn heard(text: &str, incomplete: bool) -> Final {
         Final {
             speech_end: Instant::now(),
             text: text.into(),
+            recording: None,
             incomplete,
             talk_timed_out: false,
             error: None,

@@ -3,7 +3,7 @@
 use crate::image::Image;
 use crate::spend::{Billing, Spend, Tokens};
 use crate::tools::ToolSpec;
-use highdive_core::task::Reply;
+use highdive_core::{recording::Recording, task::Reply};
 use std::io;
 use tokio::sync::mpsc::Sender;
 
@@ -70,6 +70,13 @@ pub trait Engine: Send {
     fn set_view(&mut self, _view: Option<Image>) -> io::Result<()> {
         Ok(())
     }
+
+    /// Whether the model takes the user's voice itself.
+    fn hears(&self) -> bool {
+        false
+    }
+    /// What the user said, part of the next request or correction. Only for an engine that hears.
+    fn hear(&mut self, _recordings: Vec<Recording>) {}
 
     /// Whether a correction can join the running conversation.
     fn steerable(&self) -> bool {

@@ -55,7 +55,7 @@ for file in platforms/libqxcb.so xcbglintegrations/libqxcb-egl-integration.so xc
     platforminputcontexts/libcomposeplatforminputcontextplugin.so platforminputcontexts/libibusplatforminputcontextplugin.so; do
     install -Dm644 "$plugins/$file" "$qt/plugins/$file"
 done
-for module in QtQml QtQml/Models QtQml/WorkerScript QtQuick QtQuick/Window QtQuick/Shapes; do
+for module in QtQml QtQml/Models QtQml/WorkerScript QtQuick QtQuick/Window QtQuick/Shapes QtQuick/Templates Qt/labs/platform; do
     [[ -e $modules/$module/qmldir ]] || continue
     install -Dm644 -t "$qt/qml/$module" "$modules/$module"/qmldir "$modules/$module"/*.so
 done

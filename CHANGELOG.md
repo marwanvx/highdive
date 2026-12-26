@@ -4,6 +4,18 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-26
+
+- **GPT-6.3 Astra hears you directly**: choose it under Voice, and your voice goes to the model that does the task, with no transcription step before it. It works with a ChatGPT plan that offers an audio model or with an OpenAI key. Models that take audio are marked **Audio**.
+- The microphone button works on its own: click to talk, click again to stop. The talk key works beside it, always.
+- Speech is no longer cut off at a short pause or after 20 seconds. Highdive waits longer when a sentence sounds unfinished.
+- Better speech recognition on your computer: choosing it now starts with the most accurate model instead of the smallest, and Whisper uses up to four processor cores instead of one. **If you chose the small English model in 0.1.0, pick "Most accurate" under Settings → Voice → Speech model.**
+- No daily spending limit unless you turn one on in Settings → AI. A file from 0.1.0 keeps its limit until you turn it off.
+- Clearer sound for speech recognition, and Deepgram now works in every language Highdive knows.
+- The bar has an **X** that closes Highdive, words on every button when you rest on it, and an icon in the system tray with a menu.
+- Closing Highdive stops a running task.
+- Windows: screen recordings and shared screens show the bar.
+- Updates: Highdive finds and downloads a new version, and **Install** in Settings installs it and starts Highdive again.
 - One `.deb` per processor type, for Ubuntu 24.04 and every later version.
 
 ## [0.1.0] - 2026-12-26
@@ -18,5 +30,6 @@ The first release.
 - Runs on X11 and GNOME Wayland, with a `.deb` for Ubuntu 24.04 and 26.04 on Intel, AMD and ARM.
 - Includes an untested preview for Windows 10 and 11, as an installer.
 
-[Unreleased]: https://github.com/marwanvx/highdive/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/marwanvx/highdive/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/marwanvx/highdive/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/marwanvx/highdive/releases/tag/v0.1.0

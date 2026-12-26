@@ -6,6 +6,8 @@ use std::sync::{
 };
 
 const SPEECH: &[u8] = include_bytes!("../tests/fixtures/en0.wav");
+/// Silence longer than any pause an open turn waits out.
+const TURN_END: usize = turn::UNFINISHED + 2;
 
 struct Fake(Arc<AtomicUsize>);
 struct FakeStream(Arc<AtomicUsize>);
@@ -35,6 +37,7 @@ fn fake() -> (Recognizer, Arc<AtomicUsize>) {
         engine: Box::new(Fake(finished.clone())),
         decode_cost: None,
         partial: None,
+        hints: Default::default(),
     };
     (engine, finished)
 }
@@ -68,7 +71,7 @@ fn utterance(push_to_talk: bool, gap: bool) -> Vec<Input> {
     if push_to_talk {
         [vec![Input::Key(true)], audio, vec![Input::Key(false)]].concat()
     } else {
-        [audio, quiet(PAUSE + 2)].concat()
+        [audio, quiet(TURN_END)].concat()
     }
 }
 
@@ -78,7 +81,7 @@ fn finals(engine: &mut Recognizer, inputs: Vec<Input>, push_to_talk: bool) -> Ve
         .run(
             inputs.into_iter().map(Ok),
             Mode::Offline,
-            push_to_talk,
+            !push_to_talk,
             |f| {
                 out.push(f);
                 Ok(())
@@ -119,6 +122,33 @@ fn lost_audio_mid_command_is_incomplete_then_recovers() {
 }
 
 #[test]
+fn a_model_that_hears_gets_one_whole_recording_per_turn_and_no_words() {
+    for push_to_talk in [false, true] {
+        let mut engine = Recognizer::recording();
+        let mut out = Vec::new();
+        engine
+            .run(
+                utterance(push_to_talk, false).into_iter().map(Ok),
+                Mode::Microphone(&mut |_| {}),
+                !push_to_talk,
+                |f| {
+                    out.push(f);
+                    Ok(())
+                },
+            )
+            .unwrap();
+        assert_eq!(out.len(), 1, "push_to_talk={push_to_talk}");
+        assert!(out[0].text.is_empty() && out[0].confident && !out[0].incomplete);
+        let wav = out[0].recording.as_ref().expect("a recording").wav();
+        // At least the second of speech in the fixture, as 16 kHz PCM16.
+        assert!(wav.len() > 32_000, "{} bytes", wav.len());
+    }
+    // A file is not a microphone: nothing of it may go to the model.
+    let refused = Recognizer::recording().run(std::iter::empty(), Mode::Offline, false, |_| Ok(()));
+    assert!(refused.is_err());
+}
+
+#[test]
 fn gap_between_utterances_costs_nothing() {
     let (mut engine, _) = fake();
     let inputs = [
@@ -136,7 +166,7 @@ fn gap_between_utterances_costs_nothing() {
 fn speech_without_the_talk_key_is_ignored() {
     // Playback and background voices never open a push-to-talk utterance.
     let (mut engine, finished) = fake();
-    let out = finals(&mut engine, [speech(), quiet(PAUSE + 2)].concat(), true);
+    let out = finals(&mut engine, [speech(), quiet(TURN_END)].concat(), true);
     assert!(out.is_empty());
     let late = [speech(), vec![Input::Key(true), Input::Key(false)]].concat();
     assert!(finals(&mut engine, late, true).is_empty());
@@ -192,6 +222,13 @@ fn stalled(
     )
 }
 
+fn open() -> Turns {
+    Turns {
+        open: true,
+        ..Turns::default()
+    }
+}
+
 fn wait_for(produced: &AtomicBool) {
     while !produced.load(Ordering::SeqCst) {
         thread::sleep(Duration::from_millis(1));
@@ -202,8 +239,8 @@ fn wait_for(produced: &AtomicBool) {
 fn an_utterance_longer_than_the_cap_is_split_and_listening_goes_on() {
     // Background noise holds the gate open indefinitely; at the cap the utterance ends, is
     // decoded, and what follows starts a new one.
-    let (mut engine, finished) = fake();
-    let inputs = [long_utterance(MAX_UTTERANCE_FRAMES + 200), quiet(PAUSE + 2)].concat();
+    let (mut engine, _) = fake();
+    let inputs = [long_utterance(MAX_UTTERANCE_FRAMES + 200), quiet(TURN_END)].concat();
     let out = finals(&mut engine, inputs, false);
     assert_eq!(
         out.len(),
@@ -211,46 +248,35 @@ fn an_utterance_longer_than_the_cap_is_split_and_listening_goes_on() {
         "the cap must split a never-ending utterance: {}",
         out.len()
     );
-    assert!(out.iter().all(|f| !f.incomplete && f.text == "scroll down"));
-    assert_eq!(finished.load(Ordering::SeqCst), 2);
+    // The first is decoded in parts, whose text is joined.
+    assert!(
+        out.iter()
+            .all(|f| !f.incomplete && f.text.starts_with("scroll down"))
+    );
+    assert_eq!(out[1].text, "scroll down");
 }
 
 #[test]
-fn a_missing_talk_key_release_cancels_the_hold_only_once() {
+fn a_hold_that_reaches_the_cap_sends_what_was_heard_once() {
     let (mut engine, finished) = fake();
     let inputs = [
         vec![Input::Key(true)],
-        long_utterance(MAX_UTTERANCE_FRAMES * 2 + 200),
-    ]
-    .concat();
-    let out = finals(&mut engine, inputs, true);
-    assert_eq!(out.len(), 1, "the cap must not start another utterance");
-    assert!(out[0].incomplete && out[0].talk_timed_out);
-    assert!(!out[0].confident && out[0].text.is_empty());
-    assert_eq!(finished.load(Ordering::SeqCst), 0);
-}
-
-#[test]
-fn a_new_talk_key_hold_recovers_after_an_overlong_hold() {
-    let (mut engine, finished) = fake();
-    let inputs = [
-        vec![Input::Key(true)],
-        long_utterance(MAX_UTTERANCE_FRAMES + 200),
+        long_utterance(MAX_UTTERANCE_FRAMES * 2),
         vec![Input::Key(false)],
         utterance(true, false),
     ]
     .concat();
     let out = finals(&mut engine, inputs, true);
-    assert_eq!(out.len(), 2, "the release cannot send a trailing fragment");
-    assert!(out[0].incomplete && out[0].talk_timed_out);
-    assert!(!out[0].confident && out[0].text.is_empty());
-    assert!(!out[1].incomplete && !out[1].talk_timed_out);
-    assert!(out[1].confident && out[1].text == "scroll down");
-    assert_eq!(finished.load(Ordering::SeqCst), 1);
+    assert_eq!(out.len(), 2, "the rest of the hold is not another command");
+    assert!(out.iter().all(|f| !f.incomplete && !f.talk_timed_out));
+    // Each part of the long one is one decode: 5 minutes in parts of at most 55 s.
+    assert_eq!(finished.load(Ordering::SeqCst), 6 + 1);
+    assert_eq!(out[0].text, ["scroll down"; 6].join(" "));
+    assert_eq!(out[1].text, "scroll down");
 }
 
 #[test]
-fn talk_timeout_replaces_release_feedback_even_with_a_backlogged_decoder() {
+fn the_cap_ends_the_hold_on_the_bar_even_with_a_backlogged_decoder() {
     use std::cell::RefCell;
 
     let inputs = [
@@ -265,7 +291,7 @@ fn talk_timeout_replaces_release_feedback_even_with_a_backlogged_decoder() {
     produce(
         inputs.into_iter().map(Ok),
         None,
-        true,
+        Turns::default(),
         Some(&mut |event| match event {
             TalkFeedback::Push(true) => sequence.borrow_mut().push("press"),
             TalkFeedback::Push(false) => sequence.borrow_mut().push("release"),
@@ -273,24 +299,21 @@ fn talk_timeout_replaces_release_feedback_even_with_a_backlogged_decoder() {
             TalkFeedback::Level(_) => {}
         }),
         |packet| {
-            if packet.quiet == PAUSE {
-                sequence.borrow_mut().push(if packet.talk_timed_out {
-                    assert!(packet.gap);
-                    "cancel decode"
-                } else {
-                    "finish decode"
-                });
+            if packet.kind == Kind::End {
+                assert!(!packet.gap);
+                sequence.borrow_mut().push("finish decode");
             }
             Ok(())
         },
     )
     .unwrap();
+    // The release of the capped hold says nothing more.
     assert_eq!(
         sequence.into_inner(),
         [
             "press",
-            "time limit",
-            "cancel decode",
+            "release",
+            "finish decode",
             "press",
             "release",
             "finish decode"
@@ -306,7 +329,7 @@ fn push_to_talk_keeps_the_onset_during_a_slow_connection() {
     let inputs = stalled(first, vec![Input::Key(false)], &produced);
     let (mut engine, finished) = fake();
     let mut out = Vec::new();
-    pipeline(inputs, Mode::Live, true, |rx| {
+    pipeline(inputs, Mode::Live, Turns::default(), |rx| {
         wait_for(&produced);
         engine.decode(rx, false, |f| {
             out.push(f);
@@ -322,9 +345,9 @@ fn push_to_talk_keeps_the_onset_during_a_slow_connection() {
 #[test]
 fn queue_overflow_tells_the_decoder_frames_were_lost() {
     let produced = AtomicBool::new(false);
-    let inputs = stalled(long_utterance(400), quiet(PAUSE + 2), &produced);
+    let inputs = stalled(long_utterance(BACKLOG + 200), quiet(TURN_END), &produced);
     let mut gaps = Vec::new();
-    pipeline(inputs, Mode::Live, false, |rx| {
+    pipeline(inputs, Mode::Live, open(), |rx| {
         wait_for(&produced);
         gaps.extend(rx.into_iter().flatten().map(|p| p.gap));
         Ok(())
@@ -340,11 +363,11 @@ fn queue_overflow_tells_the_decoder_frames_were_lost() {
 fn overflow_spoils_one_command_and_listening_goes_on() {
     // A slow decoder costs only the overrun command, not the session.
     let produced = AtomicBool::new(false);
-    let rest = [quiet(PAUSE + 2), utterance(false, false)].concat();
-    let inputs = stalled(long_utterance(400), rest, &produced);
+    let rest = [quiet(TURN_END), utterance(false, false)].concat();
+    let inputs = stalled(long_utterance(BACKLOG + 200), rest, &produced);
     let (mut engine, finished) = fake();
     let mut out = Vec::new();
-    pipeline(inputs, Mode::Live, false, |rx| {
+    pipeline(inputs, Mode::Live, open(), |rx| {
         wait_for(&produced);
         engine.decode(rx, false, |f| {
             out.push(f);
@@ -355,7 +378,8 @@ fn overflow_spoils_one_command_and_listening_goes_on() {
     assert_eq!(out.len(), 2);
     assert!(out[0].incomplete && out[0].text.is_empty());
     assert!(!out[1].incomplete && out[1].text == "scroll down");
-    assert_eq!(finished.load(Ordering::SeqCst), 1);
+    // The long one's first part was decoded before the loss; its text goes nowhere.
+    assert_eq!(finished.load(Ordering::SeqCst), 2);
 }
 
 const CLIPS: [&[u8]; 2] = [
@@ -373,7 +397,7 @@ fn each_recorded_clip_ends_as_one_utterance() {
                 inputs.insert(0, Input::Key(true));
                 inputs.push(Input::Key(false));
             } else {
-                inputs.extend(quiet(PAUSE + 2));
+                inputs.extend(quiet(TURN_END));
             }
             let out = finals(&mut engine, inputs, push_to_talk);
             assert_eq!(out.len(), 1, "clip {i} push_to_talk={push_to_talk}");
@@ -408,7 +432,7 @@ fn a_minute_of_silence_makes_no_request() {
 
 #[test]
 fn paced_tail_includes_the_silence_gate() {
-    // The reference gate is 21 quiet frames of 16 ms; a final cannot land sooner.
+    // Without partial text an open turn waits 70 quiet frames of 16 ms; a final cannot land sooner.
     let (mut engine, _) = fake();
     let mut tails = Vec::new();
     engine
@@ -418,13 +442,13 @@ fn paced_tail_includes_the_silence_gate() {
         })
         .unwrap();
     assert_eq!(tails.len(), 1);
-    assert!(tails[0] >= Duration::from_millis(336), "{:?}", tails[0]);
+    assert!(tails[0] >= Duration::from_millis(1120), "{:?}", tails[0]);
 }
 
 #[test]
 fn text_too_slow_for_its_audio_is_not_confident_but_is_kept_for_display() {
     let (mut engine, _) = fake();
-    let slow = [long_utterance(400), quiet(PAUSE + 2)].concat();
+    let slow = [long_utterance(400), quiet(TURN_END)].concat();
     let out = finals(&mut engine, slow, false);
     // "scroll down" over six seconds of speech: shown as heard, never acted on.
     assert!(out.len() == 1 && !out[0].confident && out[0].text == "scroll down");
@@ -457,7 +481,7 @@ fn cloud_partials_are_independent_of_previous_turn_latency() {
     struct Cloud;
     struct Stream;
     impl Engine for Cloud {
-        fn requires_hold(&self) -> bool {
+        fn cloud(&self) -> bool {
             true
         }
         fn begin(&mut self) -> Result<Box<dyn Utterance + '_>> {
@@ -487,7 +511,7 @@ fn cloud_partials_are_independent_of_previous_turn_latency() {
         .run(
             utterance(true, false).into_iter().map(Ok),
             Mode::Microphone(&mut |_| {}),
-            true,
+            false,
             |_| Ok(()),
         )
         .unwrap();
@@ -517,7 +541,7 @@ fn speech_errors_preserve_the_category_without_remote_content() {
 fn a_cloud_stream_opens_on_the_press_and_a_silent_hold_says_nothing() {
     struct Cloud(Arc<AtomicUsize>, Arc<AtomicUsize>);
     impl Engine for Cloud {
-        fn requires_hold(&self) -> bool {
+        fn cloud(&self) -> bool {
             true
         }
         fn begin(&mut self) -> Result<Box<dyn Utterance + '_>> {
@@ -544,7 +568,7 @@ fn a_cloud_stream_opens_on_the_press_and_a_silent_hold_says_nothing() {
     let inputs = silent.into_iter().chain([press]).chain(wait).chain(spoken);
     let mut out = Vec::new();
     engine
-        .run(inputs.map(Ok), Mode::Microphone(&mut |_| {}), true, |f| {
+        .run(inputs.map(Ok), Mode::Microphone(&mut |_| {}), false, |f| {
             out.push(f.text);
             Ok(())
         })
@@ -552,4 +576,154 @@ fn a_cloud_stream_opens_on_the_press_and_a_silent_hold_says_nothing() {
     assert_eq!(out, ["scroll down"]);
     assert_eq!(opened.load(Ordering::SeqCst), 2);
     assert_eq!(finished.load(Ordering::SeqCst), 1);
+}
+
+/// en0 with silence inserted in the middle of its speech, then the turn's end.
+fn paused(ms: usize) -> Vec<Input> {
+    let mut audio = speech();
+    let at = onset(&audio) + 20;
+    audio.splice(at..at, quiet(ms / 16));
+    [audio, quiet(TURN_END)].concat()
+}
+
+/// Turns the producer makes of `inputs` with the microphone on, under one decoder opinion.
+fn split(inputs: Vec<Input>, tail: turn::Tail) -> usize {
+    let turns = open();
+    let hints = turns.hints.clone();
+    let mut ended = 0;
+    produce(inputs.into_iter().map(Ok), None, turns, None, |packet| {
+        // As the decoder would after each partial.
+        if packet.kind == Kind::Audio && packet.quiet >= 4 {
+            hints.set(packet.turn, tail);
+        }
+        ended += usize::from(packet.kind == Kind::End);
+        Ok(())
+    })
+    .unwrap();
+    ended
+}
+
+#[test]
+fn thinking_pauses_do_not_split_a_sentence() {
+    use turn::Tail;
+    for (ms, tail, turns) in [
+        (400, Tail::Unknown, 1),
+        (800, Tail::Unknown, 1),
+        (900, Tail::Finished, 1),
+        (1500, Tail::Unknown, 2),
+        (1500, Tail::Unfinished, 1),
+        (400, Tail::Command, 2),
+    ] {
+        assert_eq!(split(paused(ms), tail), turns, "{ms} ms {tail:?}");
+    }
+}
+
+#[test]
+fn the_microphone_stays_on_for_the_next_request_until_turned_off() {
+    let (mut engine, _) = fake();
+    let inputs = [
+        vec![Input::Open(true)],
+        speech(),
+        quiet(TURN_END),
+        speech(),
+        // Turning it off sends what was being said.
+        vec![Input::Open(false)],
+        speech(),
+        quiet(TURN_END),
+    ]
+    .concat();
+    assert_eq!(finals(&mut engine, inputs, true).len(), 2);
+}
+
+#[test]
+fn a_hold_with_the_microphone_on_is_one_utterance_and_listening_goes_on() {
+    let (mut engine, _) = fake();
+    // The key goes down mid-sentence, and a long pause inside the hold does not end it.
+    let mut audio = speech();
+    let at = onset(&audio) + 20;
+    audio.insert(at, Input::Key(true));
+    let inputs = [
+        audio,
+        quiet(TURN_END),
+        speech(),
+        vec![Input::Key(false)],
+        utterance(false, false),
+    ]
+    .concat();
+    assert_eq!(finals(&mut engine, inputs, false).len(), 2);
+}
+
+#[test]
+fn an_engine_that_ends_turns_decides_in_place_of_the_pause() {
+    use turn::Tail;
+    for (tail, turns_made) in [(Tail::Unknown, 1), (Tail::Ended, 2)] {
+        let turns = Turns {
+            engine_ends: true,
+            ..open()
+        };
+        let hints = turns.hints.clone();
+        let mut ended = 0;
+        produce(
+            paused(1500).into_iter().map(Ok),
+            None,
+            turns,
+            None,
+            |packet| {
+                // The server notices a pause.
+                if packet.kind == Kind::Audio && packet.quiet == 40 {
+                    hints.set(packet.turn, tail);
+                }
+                ended += usize::from(packet.kind == Kind::End);
+                Ok(())
+            },
+        )
+        .unwrap();
+        // With no word from the engine the fallback is longer than all the silence here.
+        assert_eq!(
+            ended,
+            if tail == Tail::Ended { turns_made } else { 0 },
+            "{tail:?}"
+        );
+    }
+}
+
+#[test]
+fn noise_on_an_open_microphone_reports_nothing() {
+    struct Wordless;
+    impl Engine for Wordless {
+        fn cloud(&self) -> bool {
+            true
+        }
+        fn begin(&mut self) -> Result<Box<dyn Utterance + '_>> {
+            Ok(Box::new(Wordless))
+        }
+    }
+    impl Utterance for Wordless {
+        fn feed(&mut self, _: &[f32]) -> Result<()> {
+            Ok(())
+        }
+        fn update(&mut self) -> Result<String> {
+            Ok(String::new())
+        }
+        fn finish(self: Box<Self>) -> Result<String> {
+            Err(SpeechError::NoWords.into())
+        }
+    }
+    for (open, reported) in [(true, 0), (false, 1)] {
+        let (mut engine, _) = fake();
+        engine.engine = Box::new(Wordless);
+        let mut out = Vec::new();
+        engine
+            .run(
+                utterance(!open, false).into_iter().map(Ok),
+                Mode::Microphone(&mut |_| {}),
+                open,
+                |f| {
+                    out.push(f.error);
+                    Ok(())
+                },
+            )
+            .unwrap();
+        assert_eq!(out.len(), reported, "open={open}");
+    }
 }

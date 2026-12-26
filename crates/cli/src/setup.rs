@@ -19,7 +19,7 @@ fn chosen(code: Option<&str>) -> Result<&'static Language> {
 }
 
 /// Progress for the terminal, or one JSON object per line for the settings page (`--json-progress`).
-fn reporter(json: bool) -> impl FnMut(&str, u64, u64) {
+pub(crate) fn reporter(json: bool) -> impl FnMut(&str, u64, u64) {
     let (mut file, mut percent) = (String::new(), u64::MAX);
     move |name, done, total| {
         let new_file = name != file;
@@ -147,9 +147,8 @@ pub fn languages(json: bool) -> Result<()> {
                 "native": l.native,
                 "moonshine": stt.contains(&l.code) && !sizes.is_empty(),
                 "sizes": sizes,
-                // Whisper is multilingual, with a model the user supplies. Flux is English only.
+                // Whisper is multilingual, with a model the user supplies.
                 "whisper": true,
-                "flux": l.code == "en",
                 "voice": {"published": voices.contains(&l.code), "installed": models::tts_installed(l.code), "bytes": models::size("tts", l.code)},
                 "ocr": {"id": l.tesseract, "pinned": pinned.contains(&l.tesseract), "installed": models::ocr_ready(l.tesseract), "bytes": ocr_bytes(l.tesseract)},
                 "reflexes": l.code == "en" || highdive_core::commands::has_reflexes(l.code),

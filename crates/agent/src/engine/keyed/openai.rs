@@ -47,6 +47,10 @@ impl Wire for Responses {
         key.is_some_and(|key| self.key.same_secret(key))
     }
 
+    fn hears(&self) -> bool {
+        self.model == "gpt-6.3-astra"
+    }
+
     fn reset(&mut self) {
         self.calls.clear();
         self.streamed.clear();
@@ -63,6 +67,15 @@ impl Wire for Responses {
                         content.push(json!({"type": "input_image", "image_url": url}));
                     }
                     input.push(json!({"role": "user", "content": content}));
+                }
+                Msg::Audio(urls) => {
+                    // Part of the request before it, not a message of its own.
+                    if let Some(content) =
+                        input.last_mut().and_then(|m| m["content"].as_array_mut())
+                    {
+                        let part = |url| json!({"type": "input_audio", "audio_url": url});
+                        content.extend(urls.iter().map(part));
+                    }
                 }
                 Msg::Model(m) => input.extend(m.raw.iter().cloned()),
                 Msg::Results(results) => {
@@ -154,8 +167,10 @@ impl Wire for Responses {
                     ..Reply::default()
                 };
                 let cached = get(&u["input_tokens_details"]["cached_tokens"]);
-                usage.input += get(&u["input_tokens"]).saturating_sub(cached);
+                let written = get(&u["input_tokens_details"]["cache_write_tokens"]);
+                usage.input += get(&u["input_tokens"]).saturating_sub(cached + written);
                 usage.cached_input += cached;
+                usage.cache_written += written;
                 usage.output += get(&u["output_tokens"]);
                 // A reply that ended early was still billed, so this follows the count.
                 match end {

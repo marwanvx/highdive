@@ -99,14 +99,34 @@ Window {
         return bytes >= 1e9 ? qsTr("%1 GB").arg((bytes / 1e9).toFixed(1)) : qsTr("%1 MB").arg(Math.max(1, Math.round(bytes / 1e6)))
     }
 
+    // The ChatGPT plan's models that hear, from Codex's own list; never guessed.
+    property var planAudio: []
+    // "" · checking · done · failed
+    property string planAudioState: ""
+    property string planAudioProblem: ""
+    property int planAudioRequest: 0
+    readonly property bool wantsPlanAudio: visible && config.engine === "codex"
+    onWantsPlanAudioChanged: if (wantsPlanAudio) checkPlanAudio()
+
+    function checkPlanAudio() {
+        planAudioState = "checking"
+        prefs.listAudioModels(String(++planAudioRequest))
+    }
+
+    // Whether a model is known to hear. OpenAI documents only one for its API; nothing is assumed
+    // of other providers.
+    function hears(engine, model) {
+        return engine === "openai" ? model === "gpt-6.3-astra" : engine === "codex" && planAudio.includes(model)
+    }
+
     // Until the first read, the config.toml defaults.
     property var config: ({
         engine: "", speed: "faster", model: "", base_url: "", codex_path: "", pointer_speed: "instant",
         voice_activation: "hands-free", voice_model: "", voice_language: "", whisper_model: "base",
         talk_hotkey: "Super+Alt+Space", type_hotkey: "Ctrl+Alt+Return",
         teach_me: false, approvals: "dangerous", spoken_replies: true, double_escape_ms: 600,
-        daily_spend_cap_cents: 500, subtitle_color: "#f5f8ff", custom_instructions: "", memory: false,
-        subtitle_background: "#161c26", subtitle_size: 24, show_guide: false
+        daily_spend_cap_cents: -1, subtitle_color: "#f5f8ff", custom_instructions: "", memory: false,
+        subtitle_background: "#161c26", subtitle_size: 24, show_guide: false, update_automatically: true
     })
     property var tiers: []
     property int maxInstructions: 4000
@@ -449,6 +469,12 @@ Window {
 
     // A user close hides just this page. A daemon disconnect must let Qt exit.
     property bool shuttingDown: false
+    // Qt gives up quitting when a window refuses to close, as this one otherwise does.
+    function leave() {
+        shuttingDown = true
+        Qt.quit()
+    }
+    signal updateReady(string version)
     onClosing: function(close) {
         close.accepted = shuttingDown
         visible = false
@@ -486,6 +512,12 @@ Window {
             }
             page.keySettled()
             if (page.visible) page.syncModels()
+        }
+        onAudioModelsListed: function(request, ids, why) {
+            if (request !== String(page.planAudioRequest)) return
+            page.planAudio = String(ids).split("\n").filter(function(id) { return id !== "" })
+            page.planAudioProblem = why
+            page.planAudioState = why !== "" ? "failed" : "done"
         }
         onModelsListed: function(request, ids, why) {
             if (request !== page.activeModelRequest) return
@@ -667,6 +699,7 @@ Window {
                             title: qsTr("AI")
                             hint: page.chosen ? page.providerTitle : ""
                             value: page.modelText
+                                + (page.setupComplete && page.hears(page.config.engine, page.config.model) ? qsTr(" · Audio") : "")
                             wanting: !page.setupComplete && !page.working
                             onOpened: page.go(page.chosen ? "ai" : "providers")
                         }
@@ -730,6 +763,11 @@ Window {
                             checked: page.config.teach_me
                             onToggled: page.apply({ teach_me: page.config.teach_me ? "false" : "true" })
                         }
+                    }
+
+                    UpdateSection {
+                        controller: page
+                        onReady: version => page.updateReady(version)
                     }
 
                     SettingsButton {
@@ -796,11 +834,7 @@ Window {
                     anchors.horizontalCenter: parent.horizontalCenter
                     kind: "danger"
                     label: qsTr("Quit Highdive")
-                    // Qt gives up quitting when a window refuses to close, as this one otherwise does.
-                    onClicked: {
-                        page.shuttingDown = true
-                        Qt.quit()
-                    }
+                    onClicked: page.leave()
                 }
             }
 

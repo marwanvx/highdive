@@ -1083,7 +1083,10 @@ fn shortcuts(rig: &Rig) {
     assert!(model.success());
     while rig.bar.try_recv().is_ok() {}
     {
-        let _listen = helper(&["listen", "--bar"]);
+        let mut listen = helper(&["listen", "--bar"]);
+        // The microphone button.
+        let button = listen.0.stdin.as_mut().unwrap();
+        std::io::Write::write_all(button, b"open\n").unwrap();
         let message = told(rig);
         eprintln!("bar: {message}");
         assert!(message.to_lowercase().contains("microphone"), "{message}");

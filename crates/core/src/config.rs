@@ -213,6 +213,8 @@ pub(crate) struct Config {
     memory: bool,
     /// The first-start guide is still to be shown. True only in a file Highdive has just created.
     show_guide: bool,
+    /// Looks for a newer release once a day and downloads it. The user still chooses when to install.
+    update_automatically: bool,
 }
 
 pub const POINTER_SPEEDS: [(&str, Duration); 4] = [
@@ -246,7 +248,7 @@ impl Default for Config {
             codex_path: String::new(),
             saved_models: BTreeMap::new(),
             saved_addresses: BTreeMap::new(),
-            daily_spend_cap_cents: 500,
+            daily_spend_cap_cents: -1,
             double_escape_ms: 600,
             speed: "faster".into(),
             pointer_speed: "instant".into(),
@@ -259,6 +261,7 @@ impl Default for Config {
             custom_instructions: String::new(),
             memory: false,
             show_guide: false,
+            update_automatically: true,
         }
     }
 }
@@ -293,7 +296,7 @@ impl Config {
         }
         if !matches!(
             config.voice_model.as_str(),
-            "" | "tiny" | "small" | "medium" | "whisper" | "deepgram-flux"
+            "" | "tiny" | "small" | "medium" | "whisper" | "deepgram-flux" | "astra"
         ) {
             return Err(io::Error::other(
                 "choose a supported speech model in Settings → Voice",
@@ -314,9 +317,6 @@ impl Config {
                 "voice_activation must be push-to-talk or hands-free",
             ));
         }
-        if config.voice_model == "deepgram-flux" && config.voice_activation != "push-to-talk" {
-            return Err(io::Error::other("Deepgram Flux requires push-to-talk"));
-        }
         for (field, value) in [
             ("talk_hotkey", &config.talk_hotkey),
             ("type_hotkey", &config.type_hotkey),
@@ -327,9 +327,9 @@ impl Config {
                 )));
             }
         }
-        if config.daily_spend_cap_cents < 0 {
+        if config.daily_spend_cap_cents < -1 {
             return Err(io::Error::other(
-                "daily_spend_cap_cents must be >= 0 (integer cents)",
+                "daily_spend_cap_cents must be -1 (no limit) or >= 0 (integer cents)",
             ));
         }
         if !matches!(config.speed.as_str(), "faster" | "smarter") {
@@ -387,7 +387,7 @@ pub fn codex_consent() -> io::Result<Option<crate::engine::codex::Consent>> {
     Ok(load()?.codex_consent())
 }
 
-/// The daily spend cap in US cents; 0 allows no paid request.
+/// The daily spend cap in US cents; 0 allows no paid request and `u64::MAX` is no limit.
 pub fn daily_spend_cap_cents() -> io::Result<u64> {
     Ok(request_settings()?.cap_cents)
 }
@@ -588,7 +588,7 @@ impl Config {
             } else {
                 Speed::Faster
             },
-            cap_cents: u64::try_from(self.daily_spend_cap_cents).unwrap_or(0),
+            cap_cents: u64::try_from(self.daily_spend_cap_cents).unwrap_or(u64::MAX),
         }
     }
 }
@@ -725,7 +725,8 @@ pub struct VoiceSettings {
     pub whisper_model: String,
     /// `voice_language` as saved: empty means automatic. See `VoiceSettings::language`.
     pub language_setting: String,
-    /// The push-to-talk shortcut; `None` means hands-free.
+    /// The talk key, always available beside the microphone button. `voice_activation` no longer
+    /// decides anything; it is still read so that older files load.
     pub talk_hotkey: Option<String>,
     pub type_hotkey: String,
 }
@@ -737,7 +738,7 @@ pub fn voice_settings() -> io::Result<VoiceSettings> {
         spoken_replies: c.spoken_replies,
         model: c.voice_model,
         language_setting: c.voice_language,
-        talk_hotkey: (c.voice_activation == "push-to-talk").then_some(c.talk_hotkey),
+        talk_hotkey: Some(c.talk_hotkey),
         type_hotkey: c.type_hotkey,
     })
 }
@@ -746,6 +747,22 @@ impl VoiceSettings {
     /// The language in effect and why: the choice, the system language, or English.
     pub fn language(&self) -> crate::language::Resolved {
         crate::language::resolve(&self.language_setting, &self.model)
+    }
+}
+
+/// The signed-in ChatGPT plan's models that take audio, from Codex's model list, which runs no
+/// model; none when Codex is missing or signed out. Blocks: not for a runtime thread.
+pub fn plan_audio_models() -> io::Result<Vec<String>> {
+    use crate::engine::{EngineError, codex};
+    let path = Some(PathBuf::from(load()?.codex_path)).filter(|p| !p.as_os_str().is_empty());
+    let consent = codex::Consent::granted(path, None);
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    match runtime.block_on(codex::Codex::audio_models(&consent)) {
+        Ok(ids) => Ok(ids),
+        Err(EngineError::Launch(_) | EngineError::NotSignedIn) => Ok(Vec::new()),
+        Err(e) => Err(io::Error::other(e.to_string())),
     }
 }
 
@@ -994,7 +1011,7 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let c = load_from(home.path()).unwrap();
         assert_eq!(c.engine, "");
-        assert_eq!(c.daily_spend_cap_cents, 500);
+        assert_eq!(c.request_settings().cap_cents, u64::MAX, "no limit");
         assert!(c.codex_consent().is_none());
         let text = fs::read_to_string(home.path().join("highdive/config.toml")).unwrap();
         assert!(!text.contains("codex_path"), "{text}");
@@ -1111,27 +1128,34 @@ mod tests {
     }
 
     #[test]
-    fn speech_requires_a_choice_and_flux_requires_push_to_talk() {
+    fn one_voice_engine_at_a_time_and_either_way_of_talking() {
         assert!(Config::parse("").unwrap().voice_model.is_empty());
         let home = tempfile::tempdir().unwrap();
         let flux = ("voice_model".into(), "deepgram-flux".into());
-        assert!(change_settings_in(home.path(), std::slice::from_ref(&flux)).is_err());
-        change_settings_in(
-            home.path(),
-            &[flux, ("voice_activation".into(), "push-to-talk".into())],
-        )
-        .unwrap();
+        change_settings_in(home.path(), std::slice::from_ref(&flux)).unwrap();
         let saved = load_from(home.path()).unwrap();
         assert_eq!(saved.voice_model, "deepgram-flux");
-        assert!(
+        // The old key is still accepted and decides nothing.
+        for activation in ["hands-free", "push-to-talk"] {
             change_settings_in(
                 home.path(),
-                &[("voice_activation".into(), "hands-free".into())]
+                &[("voice_activation".into(), activation.into())],
             )
-            .is_err()
-        );
-        change_settings_in(home.path(), &[("voice_model".into(), "".into())]).unwrap();
-        assert!(load_from(home.path()).unwrap().voice_model.is_empty());
+            .unwrap();
+        }
+        // One engine: choosing one replaces the other, in both directions, and never the model
+        // that does the tasks.
+        change_settings_in(home.path(), &[("model".into(), "gpt-x".into())]).unwrap();
+        for engine in ["astra", "medium", "astra", "deepgram-flux", "astra", ""] {
+            change_settings_in(home.path(), &[("voice_model".into(), engine.into())]).unwrap();
+            let saved = load_from(home.path()).unwrap();
+            assert_eq!(
+                (saved.voice_model.as_str(), saved.model.as_str()),
+                (engine, "gpt-x")
+            );
+            let text = fs::read_to_string(home.path().join("highdive/config.toml")).unwrap();
+            assert_eq!(text.matches("voice_model").count(), 1);
+        }
     }
 
     #[test]
@@ -1427,7 +1451,8 @@ mod tests {
 
     #[test]
     fn negative_cap_names_field_and_range() {
-        let err = Config::parse("daily_spend_cap_cents = -1")
+        assert!(Config::parse("daily_spend_cap_cents = -1").is_ok());
+        let err = Config::parse("daily_spend_cap_cents = -2")
             .unwrap_err()
             .to_string();
         assert!(err.contains("daily_spend_cap_cents") && err.contains(">= 0"));

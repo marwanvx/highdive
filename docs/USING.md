@@ -8,7 +8,7 @@ A new install opens a short setup guide in the Settings window: choose who answe
 
 ## The bar
 
-The bar is a small black pill that stays on top of your windows. Move the pointer to it for its buttons: microphone, type and Settings. Clicking its name also opens the text box. While Highdive is busy, a round Stop button stands beside it, and Settings is hidden.
+The bar is a small black pill that stays on top of your windows. Recordings and screen sharing of the whole screen show it; sharing a single window does not. It has buttons for the microphone, typing, Settings and closing Highdive (**X**); rest the pointer on one to see what it does. Clicking its name also opens the text box. While Highdive is busy, a round Stop button stands beside it, Settings is hidden and the buttons wait until the pointer is on the bar.
 
 While a task runs, the bar names the current step. When there is a plan, short marks show how far along it is. The plan and the reply are the model's own words. Check the result yourself when it matters.
 
@@ -20,7 +20,9 @@ Replies are written on the screen under the bar and leave after a few seconds. T
 
 Colours and size are in Settings → Replies, or ask for others in words ("yellow text on navy").
 
-To quit, right-click the bar and choose **Quit Highdive**. Starting Highdive while it is already open reuses the running copy, so quit first after an update.
+To quit, click **X**, or choose **Quit Highdive** from the right-click menu or from the Highdive icon beside the desktop's other small icons. Quitting stops a running task. The icon needs a desktop with a tray: on GNOME, the AppIndicator extension that Ubuntu turns on by default. Starting Highdive while it is already open reuses the running copy.
+
+Highdive looks for a new version once a day, downloads it and tells you. Press **Install** in Settings when it suits you: the system asks for your password, and Highdive starts again. **Check for updates** looks at once. A copy built from source is updated with git.
 
 ## Giving a task
 
@@ -52,7 +54,7 @@ While you are typing in the box, the task holds further actions so your keys do 
 Before a risky action, the bar shows **Allow this?** with the action and its target. Click **Allow** or **Don't allow**, or type yes or no.
 
 - A spoken "yes" never approves. A spoken "no" declines.
-- With push-to-talk, pressing the talk key while a prompt is open stops the task.
+- Pressing the talk key while a prompt is open stops the task.
 - No answer in 60 seconds counts as no.
 - "No" ends the request. With an API-key provider, typing what to do instead also counts as no, and the task continues with your words. With Codex, such words wait as the next request, so answer no first.
 
@@ -66,7 +68,7 @@ To stop, use any of these:
 - Escape twice (Windows, GNOME Wayland and X11; can be turned off)
 - say or type "stop" or "cancel"
 - `highdive stop`, which suits a desktop shortcut (from a checkout `target/debug/highdive stop`, because `./run` builds first)
-- press the talk key while the task runs (push-to-talk)
+- press the talk key while the task runs
 - on Windows and GNOME Wayland, move the mouse while Highdive is using the pointer
 
 Stop ends the task but cannot undo what was already done. Typing on the keyboard does not take over. Stopping does not turn the microphone off.
@@ -77,15 +79,21 @@ Highdive also pauses by itself when a task stops making progress, and when it re
 
 ## Voice
 
-Speech recognition is off on a new install, and the microphone never starts by itself. In **Settings → Voice**:
+Speech recognition is off on a new install, and the microphone is open only while you hold the talk key or have the mic button on. In **Settings → Voice**:
 
 1. Pick how Highdive hears you, and download the model if asked:
+   - **GPT-6.3 Astra hears you directly**. Your recording is the request, with no text step, so it needs an AI model that takes audio (marked **Audio** under **AI**). Nothing you say is read on this computer: spoken stop, yes and no do not work, so stop with Escape twice or the button. What that sends is in [privacy](PRIVACY.md#speaking-to-the-ai-model-directly).
    - **On this computer**, with Moonshine (quick) or Whisper (slower, almost any language, or your own ggml file) under **Speech model**. The bigger the model, the faster the computer it needs. Not every [language](COMPATIBILITY.md) has a Moonshine model.
-   - **Deepgram** (their Flux model, in the cloud). English only and push-to-talk only. It needs your Deepgram key, sends your speech to Deepgram, and Deepgram bills it separately from the daily cap.
+   - **Deepgram** (their Flux model, in the cloud), in every [language](COMPATIBILITY.md) Highdive knows. It needs your Deepgram key, sends your speech to Deepgram, and Deepgram bills it separately from a daily limit.
 2. Leave **Language** on Automatic (your system language), or change it.
-3. Under **Listens**, choose **Mic on** (hands-free, the default) or **Hold keys** (push-to-talk). To change the keys, click them and press the new ones.
+3. To change the talk key, click the shortcut and press the new keys.
 
-Then press the microphone button and wait for "Mic on". In push-to-talk, hold the shortcut (default Super+Alt+Space), speak and release. Push-to-talk needs the desktop's GlobalShortcuts portal, which GNOME has from version 48 (Ubuntu 24.04 ships 46, so use hands-free there). Newer desktops also want an installed application entry before they accept the shortcut. The package has one; from a checkout, add it:
+There are two ways to talk, with every engine:
+
+- **Mic button**: click it and wait for "Mic on". Each request ends when you pause. Click again to turn the mic off; what you were saying is still sent.
+- **Talk key** (default Super+Alt+Space): hold it, speak and release. It needs no click.
+
+The talk key needs the desktop's GlobalShortcuts portal, which GNOME has from version 48 (Ubuntu 24.04 ships 46, so use the button there). Newer desktops also want an installed application entry before they accept the shortcut. The package has one; from a checkout, add it:
 
 ```sh
 apps="${XDG_DATA_HOME:-$HOME/.local/share}/applications"; mkdir -p "$apps"
@@ -93,7 +101,7 @@ sed "s|^Exec=.*|Exec=$PWD/target/debug/highdive|" packaging/linux/io.github.marw
   > "$apps/io.github.marwanvx.highdive.desktop"
 ```
 
-Hands-free has no echo cancellation: use headphones, and turn the mic off in noisy or private places. When Highdive is unsure what it heard it asks you to repeat, but it can still mishear fluently.
+The open mic has no echo cancellation: use headphones, and turn the mic off in noisy or private places. When Highdive is unsure what it heard it asks you to repeat, but it can still mishear fluently.
 
 These spoken commands run locally when they are the whole sentence: stop, cancel, pause, yes and no. They work in English and in your voice language. Stop, cancel and pause can act before you finish speaking, so a sentence that begins with one may halt the task. Everything else you say, "scroll down" and "volume up" included, is a request for your provider: it needs a connection and may cost money.
 
@@ -126,7 +134,7 @@ The first start opens the setup guide. **Quit Highdive** is also at the bottom o
 What differs from the rest of this page:
 
 - Run a command as `highdive <command>` in a terminal opened in that folder (`.\highdive` in PowerShell). There is no extension and no `setup screen`.
-- The type shortcut is Ctrl+Alt+Enter and the talk key Windows+Alt+Space. The talk key works with **Hold keys** chosen and the microphone button pressed.
+- The type shortcut is Ctrl+Alt+Enter and the talk key Windows+Alt+Space. The talk key works once a voice model is chosen.
 - While an administrator window, a permission prompt or the lock screen is in front, the bar says it is waiting. The task goes on when you are back in another window. Double Escape does not work over an administrator window; use Stop.
 - Highdive does not act on a picture taken before you last typed or clicked; it looks again.
 - Spoken replies use the voices Windows has (Settings > Time & language > Speech), with no Piper. Deleted files go to the Recycle Bin.
@@ -145,7 +153,7 @@ Start with `highdive doctor`.
 | GNOME extension missing or out of date | Check with Settings → Pointer and shortcuts → **Check** or `highdive doctor --gnome-bridge`. After installing or updating it, log out and in. Do not disable GNOME's version check. |
 | No screen picture | Focus an ordinary window and try again. A window that keeps changing focus or cannot be captured gives no picture. |
 | No reply from the model | In Settings → AI, check the sign-in or key, the model and the daily cap. `highdive models` asks the provider for its model list. |
-| Daily cap reached | Raise it in Settings → AI, or wait for the next day (UTC). |
+| Daily limit reached | Raise it or turn it off in Settings → AI, or wait for the next day (UTC). |
 | Voice setup fails | Quit Highdive, start it from a terminal and read what it prints. `highdive listen` shows diagnostics and really listens. |
 | Unclear what a task is doing | With Highdive running, `highdive ask "Describe the focused window without changing anything"` prints each tool call and result. They can contain private text. |
 | A task is slow | `highdive timing` lists the steps of the latest request with times, without your text or screen contents. [Development](DEVELOPMENT.md) explains the entries. |

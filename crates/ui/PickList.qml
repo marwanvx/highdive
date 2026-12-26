@@ -4,7 +4,7 @@ import QtQuick
 // One out of many: a list with the chosen one ticked, and a search above it once it is long.
 Column {
     id: list
-    // [{id, label, detail}]
+    // [{id, label, detail, audio}]
     property var options: []
     property string value
     property string label
@@ -93,7 +93,7 @@ Column {
             border.width: ListView.isCurrentItem && view.ring ? 2 : 0
             border.color: "#8cc4ff"
             Accessible.role: Accessible.ListItem
-            Accessible.name: modelData.label
+            Accessible.name: modelData.audio ? modelData.label + ", " + qsTr("Audio") : modelData.label
             Accessible.selected: chosen
             Accessible.onPressAction: list.choose(modelData.id)
 
@@ -101,15 +101,21 @@ Column {
                 id: name
                 x: 10
                 anchors.verticalCenter: parent.verticalCenter
-                width: Math.min(implicitWidth, parent.width - 48)
+                width: Math.min(implicitWidth, parent.width - 48 - (tag.visible ? tag.width + 8 : 0))
                 text: entry.modelData.label
                 color: entry.chosen ? "#ffffff" : "#cdd2dc"
                 font.pixelSize: 14
                 elide: Text.ElideRight
                 textFormat: Text.PlainText
             }
-            Text {
+            OptionRow.AudioTag {
+                id: tag
+                visible: !!entry.modelData.audio
                 x: name.x + name.width + 8
+                anchors.verticalCenter: parent.verticalCenter
+            }
+            Text {
+                x: tag.visible ? tag.x + tag.width + 8 : name.x + name.width + 8
                 anchors.verticalCenter: parent.verticalCenter
                 width: Math.max(0, parent.width - x - 40)
                 text: entry.modelData.detail || ""

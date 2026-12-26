@@ -6,31 +6,53 @@ The listener is its own process (`highdive listen`): microphone, speech gate, de
 
 ## Speech gate
 
-Earshot scores 16 ms frames. An utterance opens after three frames at 0.5 or more on a smoothed score (newest frame weighted 0.4), so a click or a door does not open one; the last 16 frames, including those three, are kept. It ends after 336 ms of quiet, judged on the raw score so smoothing cannot split a pause (320 ms split the 300 ms test pause). Sustained noise can still open the gate.
+Earshot scores 16 ms frames. An utterance opens after three frames at 0.5 or more on a smoothed score (newest frame weighted 0.4), so a click or a door does not open one; about 500 ms before it, those frames included, are kept. Voice is judged on the raw score so smoothing cannot split a pause. Sustained noise can still open the gate.
 
-An utterance is at most 20 s. Hands-free finalizes it there. Push-to-talk drops the whole hold and asks to press again; otherwise one hold is one utterance and release ends it.
+There are two ways to talk. A held talk key makes one utterance, sent on release however long the pauses. With the microphone on, the pause that ends a request depends on the evidence ([`turn.rs`](../../crates/voice/src/turn.rs)):
 
-A full queue never blocks the microphone. A dropped frame, overrun or device switch marks a gap, and that utterance is discarded as incomplete: nothing acts and the bar asks to repeat. A lost device ends listening with an error; Windows first tries to reopen the default microphone.
+| What the text so far says | Quiet that ends the request |
+|---|---|
+| a spoken control such as "stop" | 400 ms |
+| ends a sentence | 960 ms |
+| nothing either way, or the engine gives none | 1.1 s |
+| ends in a comma, conjunction, article or filler | 2.5 s |
+
+It also grows, up to 2.5 s, to half as long again as the longest pause already spoken through, and by 256 ms after 8 s of speech. A key press while the microphone is on turns the sentence under way, or the next one, into a held utterance; listening goes on after release.
+
+An utterance is at most 5 minutes, and what was heard by then is sent. A local engine gets a long one in parts, cut at a pause after 45 s (at 55 s without one), and the text is joined.
+
+A full queue never blocks the microphone. The decoder may fall 60 s behind, so speech goes on while the previous request is decoded. A dropped frame, overrun or device switch marks a gap, and that utterance is discarded as incomplete: nothing acts and the bar asks to repeat. A lost device ends listening with an error; Windows first tries to reopen the default microphone.
 
 ## Push-to-talk
 
-The key comes from the XDG GlobalShortcuts portal (GNOME 48+, KDE), which needs the installed `io.github.marwanvx.highdive` desktop entry. A refused shortcut is an error and the microphone does not start. A lost portal session is registered again after 1 s, doubling to 30 s. Pressing the key while a task runs stops the task and does not listen.
+One listener has two ways to talk. The bar starts it (`highdive listen --bar`) once a voice model is chosen, with the microphone closed; the mic button writes `open` or `close` to its stdin, and the pipe's end ends it. The microphone is open only while the talk key is held or the button is on. A held key is one utterance, sent on release; with the button on, the speech gate ends each utterance, and open listening goes on after a hold. A local model is loaded at the first press or click, and audio heard meanwhile waits in the queue. A listener that dies is restarted once, then shown as failed.
+
+The key comes from the XDG GlobalShortcuts portal (GNOME 48+, KDE), which needs the installed `io.github.marwanvx.highdive` desktop entry. It is bound beside the button, so a refused shortcut is said once and the button still works. A lost portal session is registered again after 1 s, doubling to 30 s. Pressing the key while a task runs stops the task and does not listen.
 
 On Windows the listener holds the talk key with the low-level keyboard hook described in [desktop.md](desktop.md#windows), and the daemon speaks with Windows' own voices ([windows/speech.rs](../../crates/voice/src/windows/speech.rs)) instead of the Linux routes on this page.
 
 ## Decoders
 
-| Engine | Where | Activation |
+| Engine | Where | Gives |
 |---|---|---|
-| Moonshine | local, streaming | hands-free or push-to-talk |
-| whisper.cpp | local, one decode per utterance | hands-free or push-to-talk |
-| Deepgram Flux | cloud | push-to-talk only, English only |
+| Moonshine | local, streaming | text, with partials |
+| whisper.cpp | local, one decode per utterance | text |
+| Deepgram Flux | cloud | text, with partials |
+| AI model (`astra`) | your AI provider | the recording itself |
+
+Every engine works with the talk key and the mic button.
 
 **Moonshine** gives partial text during speech. Partials start once a first final has measured the decode cost, and are skipped when they would delay the final, which always gets all the audio. It takes recognition hints: the English command phrases (English only) and up to 256 application names. Hints bias recognition and grant nothing. A size not published for a language gives way to the nearest published one, with a note on stderr.
 
-**whisper.cpp** runs `whisper-cli` for each utterance on one thread, loading the model every time, which is too slow for live use on slow machines. The program is taken from `HIGHDIVE_WHISPER_CLI`, else Highdive's own download, else `PATH`. An English-only model (`.en`) is refused for other languages.
+**whisper.cpp** runs `whisper-cli` for each utterance on up to four threads, loading the model every time, which is slow on older machines. The program is taken from `HIGHDIVE_WHISPER_CLI`, else Highdive's own download, else `PATH`. An English-only model (`.en`) is refused for other languages.
 
-**Flux** is used only when chosen and a `deepgram` key is saved; that choice is the consent to send audio. Each hold opens a connection when the key goes down, before any audio is sent (and a fresh one if speech starts more than 5 s later), to [Flux v1.5](https://developers.deepgram.com/docs/flux/migrate-to-v1-5), sending 16 kHz audio with model-improvement opt-out; release ends the turn. There is no fallback to local recognition and no retry. See [privacy](../PRIVACY.md).
+**Flux** is used only when chosen and a `deepgram` key is saved; that choice is the consent to send audio. Each utterance has its own connection to [Flux](https://developers.deepgram.com/docs/flux/quickstart), opened when the talk key goes down or, with the microphone on, at local speech onset; no audio leaves before local speech detection (and a connection older than 5 s when speech starts is replaced). It sends 16 kHz audio with model-improvement opt-out and the recognition vocabulary as `keyterm` parameters. English uses `flux-general-en-v1.5`, other languages `flux-general-multi-v1.5` with a `language_hint`. With the microphone on, Flux's own turn detection ends the request (`eot_threshold` 0.8, `eot_timeout_ms` 7000). A held key ends with `ForceEndTurn` on release; turns the server ends during the hold are joined. There is no fallback to local recognition and no retry. See [privacy](../PRIVACY.md).
+
+**`astra`** transcribes nothing ([`record.rs`](../../crates/voice/src/record.rs)). The gate, talk key and turn timing are the same; at the end of a turn the audio goes as a 16 kHz mono WAV, held in memory, over the control socket (a `voice` line followed by the bytes, at most five minutes) to the agent, which puts it in the same model request as the screen and the tools. No request precedes it. There are no words on this computer, so there are no partials and no spoken stop, yes or no, and a recording never answers a prompt. With the mic on, under 250 ms of speech is dropped. See [agent](agent.md#corrections).
+
+**Audio capture** is mixed to mono and reduced to 16 kHz through a windowed-sinc low-pass ([`resample.rs`](../../crates/voice/src/resample.rs)): flat to 7 kHz, over 40 dB down from 9 kHz.
+
+**Most accurate local model:** for English, Moonshine Medium, by [its publisher's figures](https://moonshine-voice.readthedocs.io/en/latest/models/accuracy/) (6.65% word error averaged over the Open ASR Leaderboard's sets, against 12.00% for Tiny); Highdive has not measured it against Whisper. Settings chooses it first. Other languages have no Moonshine Medium; there Whisper `large-v3-turbo` is the largest choice and slow on older machines.
 
 ## From text to action
 
@@ -50,10 +72,10 @@ Locations are in [configuration](../CONFIGURATION.md#files-and-keyring). Moonshi
 
 The Moonshine library comes from the official wheel: Linux x86-64 or aarch64, Windows x86-64. `HIGHDIVE_MOONSHINE_LIB` points at another trusted build.
 
-`highdive setup voice` replays two computer-made English clips on each installed Moonshine model and recommends the most accurate one whose 90th-percentile time from end of speech to text is within 1 s. If none is that fast, it recommends the fastest. It only advises and never writes the configuration.
+`highdive setup voice` replays two computer-made English clips on each installed Moonshine model and recommends the most accurate one whose 90th-percentile time from end of speech to text, including the pause that ends a request, is within 1.8 s. If none is that fast, it recommends the fastest. It only advises and never writes the configuration.
 
 ## Spoken replies
 
 The daemon speaks with Piper through `aplay`, so both programs must be on its `PATH`, along with a voice for the language. A voice reads only its own script; Latin text under a non-Latin voice uses the English voice if installed. Otherwise the reply stays on screen. A new request, the talk key, Stop or pause cuts playback off. Piper is one process per reply, started when the request begins so its voice is loaded by the time the text arrives; it is killed if the request ends without a spoken reply, and replaced if the reply needs another voice.
 
-There is no echo cancellation. Use headphones with hands-free.
+There is no echo cancellation. Use headphones while the microphone is on.

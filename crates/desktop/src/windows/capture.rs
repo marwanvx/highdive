@@ -13,7 +13,7 @@ use crate::{
 };
 use ::windows::Win32::{
     Devices::Display::*,
-    Foundation::{COLORREF, ERROR_SUCCESS, POINT, RECT},
+    Foundation::{COLORREF, ERROR_SUCCESS, HWND, POINT, RECT},
     Graphics::{Dwm::DwmFlush, Gdi::*},
     System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency},
     UI::{Input::KeyboardAndMouse::IsWindowEnabled, WindowsAndMessaging::*},
@@ -270,6 +270,23 @@ fn nature(window: u64) -> (bool, Opacity, Reach) {
     (click_through, opacity, reach)
 }
 
+/// The part of one of our windows that is drawn: the bar is cut to it (`SetWindowRgn`), and the rest of its
+/// rectangle shows what is behind. None without such a cut, or when Windows does not tell: the whole window then.
+fn used(window: HWND) -> Option<Rect> {
+    let (mut at, mut part) = (RECT::default(), RECT::default());
+    // SAFETY: the pointers are to locals; a closed window only makes the calls fail.
+    let kind = unsafe {
+        GetWindowRect(window, &mut at).ok()?;
+        GetWindowRgnBox(window, &mut part)
+    };
+    (kind != RGN_ERROR).then(|| Rect {
+        x: at.left + part.left,
+        y: at.top + part.top,
+        width: part.right - part.left,
+        height: part.bottom - part.top,
+    })
+}
+
 fn layer(top: &Top, ours: &impl Fn(u32) -> bool, focused: u64) -> Layer {
     let window = hwnd(top.id);
     let mut affinity = 0u32;
@@ -285,11 +302,12 @@ fn layer(top: &Top, ours: &impl Fn(u32) -> bool, focused: u64) -> Layer {
         .any(|owner| owner == hwnd(focused))
     };
     let (click_through, opacity, reach) = nature(top.id);
+    let ours = ours(top.pid);
     Layer {
         id: top.id,
-        rect: top.rect,
+        rect: ours.then(|| used(window)).flatten().unwrap_or(top.rect),
         pid: top.pid,
-        ours: ours(top.pid),
+        ours,
         owned,
         switchable: crate::open_windows::switchable(top.surface),
         hidden: affinity != WDA_NONE.0,
@@ -515,8 +533,8 @@ impl Screen {
 
     /// A picture of the focused window for a model, with what may not be shown blacked out, and the scene it was
     /// cut by. `add` completes each of the two scenes taken around the picture (false before, true after). They
-    /// must agree, except that what covered the window in either is blacked out: an overlay that animates would
-    /// otherwise never let a picture through.
+    /// must agree, except that what covered the window in either, ours included, is blacked out: an overlay that
+    /// animates would otherwise never let a picture through.
     pub fn capture_for_model(
         &mut self,
         ours: impl Fn(u32) -> bool,
@@ -531,12 +549,18 @@ impl Screen {
             }
             let (mut after, _) = self.scene(&ours)?;
             add(&mut after, true)?;
-            for mask in &after.occluders {
-                if !before.occluders.contains(mask) {
-                    before.occluders.push(*mask);
+            // The bar changes size while a task runs, so ours are joined the same way.
+            for (masks, late) in [
+                (&mut before.overlays, &mut after.overlays),
+                (&mut before.occluders, &mut after.occluders),
+            ] {
+                for mask in late.iter() {
+                    if !masks.contains(mask) {
+                        masks.push(*mask);
+                    }
                 }
+                late.clone_from(masks);
             }
-            after.occluders.clone_from(&before.occluders);
             // Password fields may be found while the picture is taken: those of either look are masked.
             for field in &after.passwords {
                 if !before.passwords.contains(field) {

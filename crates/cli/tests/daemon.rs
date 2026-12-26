@@ -273,7 +273,7 @@ fn doctor_reports_all_failures() {
     let home = tempfile::tempdir().unwrap();
     let dir = home.path().join("config/highdive");
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("config.toml"), "daily_spend_cap_cents = -1").unwrap();
+    std::fs::write(dir.join("config.toml"), "daily_spend_cap_cents = -2").unwrap();
     let output = doctor(&home)
         .env_remove("XDG_RUNTIME_DIR")
         .output()
@@ -281,7 +281,7 @@ fn doctor_reports_all_failures() {
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
-        "FAIL  Config valid: daily_spend_cap_cents must be >= 0 (integer cents)
+        "FAIL  Config valid: daily_spend_cap_cents must be -1 (no limit) or >= 0 (integer cents)
       Correct the setting in highdive/config.toml under XDG_CONFIG_HOME (default ~/.config).
 FAIL  Runtime directory writable: XDG_RUNTIME_DIR must be an absolute path
       Set XDG_RUNTIME_DIR to an absolute, private directory you can write to.

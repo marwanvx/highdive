@@ -75,19 +75,30 @@ fn shortcut_names(menu: &std::path::Path, depth: u8, names: &mut BTreeSet<String
     }
 }
 
-/// Hints for the recognizer in `language`: the English command words only for English (their
-/// spelling means nothing to another language's tokenizer), and visible app names in English or that language.
-pub fn collect(language: &str) -> Result<CString, std::ffi::NulError> {
+/// The visible app names in English or `language`, each with how close its folder is to the user:
+/// 0 their own, 1 Flatpak or Snap (installed by choice), 2 the system's.
+fn app_names(language: &str) -> Vec<(u8, String)> {
     let home = highdive_core::folders::data_home().ok();
     let dirs = env::var_os("XDG_DATA_DIRS")
         .filter(|dirs| !dirs.is_empty())
         .unwrap_or_else(|| "/usr/local/share:/usr/share".into());
-    let mut names = BTreeSet::new();
+    let mut names = Vec::new();
     for dir in home
-        .into_iter()
+        .iter()
+        .cloned()
         .chain(env::split_paths(&dirs))
         .filter(|p| p.is_absolute())
     {
+        let rank = if home.as_ref() == Some(&dir) {
+            0
+        } else if ["flatpak", "snapd"]
+            .iter()
+            .any(|s| dir.to_string_lossy().contains(s))
+        {
+            1
+        } else {
+            2
+        };
         let Ok(entries) = fs::read_dir(dir.join("applications")) else {
             continue;
         };
@@ -104,21 +115,75 @@ pub fn collect(language: &str) -> Result<CString, std::ffi::NulError> {
                 names.extend(
                     desktop_names(&text, language)
                         .into_iter()
-                        .map(str::to_owned),
+                        .map(|n| (rank, n.to_owned())),
                 );
             }
         }
     }
     #[cfg(windows)]
-    for menu in crate::windows::start_menus() {
-        shortcut_names(&menu, 3, &mut names);
+    {
+        let mut shortcuts = BTreeSet::new();
+        for menu in crate::windows::start_menus() {
+            shortcut_names(&menu, 3, &mut shortcuts);
+        }
+        names.extend(shortcuts.into_iter().map(|n| (2, n)));
     }
-    let commands = if language == "en" { COMMAND_TERMS } else { "" };
-    let terms = commands
+    names
+}
+
+/// The English command words only for English: their spelling means nothing to another language.
+fn commands(language: &str) -> &'static str {
+    if language == "en" { COMMAND_TERMS } else { "" }
+}
+
+/// Hints for the local recognizer in `language`.
+pub fn collect(language: &str) -> Result<CString, std::ffi::NulError> {
+    let names: BTreeSet<_> = app_names(language).into_iter().map(|(_, n)| n).collect();
+    let terms = commands(language)
         .lines()
         .chain(names.iter().take(256).map(String::as_str))
         .collect::<Vec<_>>();
     CString::new(terms.join(","))
+}
+
+const CLOUD_TERMS: usize = 50;
+
+/// At most 50 short hints for a cloud recognizer: the command phrases, then app names, the
+/// user's own first and short names before long ones.
+pub fn cloud(language: &str) -> Vec<String> {
+    rank(commands(language), app_names(language))
+}
+
+fn rank(commands: &str, mut names: Vec<(u8, String)>) -> Vec<String> {
+    names.retain(|(_, n)| n.len() <= 40 && n.split_whitespace().count() <= 4);
+    // shortcut: nothing says which apps the user talks about; count launches if the cap bites.
+    names.sort_by_cached_key(|(rank, n)| (*rank, n.split_whitespace().count(), n.to_lowercase()));
+    let mut seen = BTreeSet::new();
+    commands
+        .lines()
+        .map(str::to_owned)
+        .chain(names.into_iter().map(|(_, n)| n))
+        .filter(|term| seen.insert(term.to_lowercase()))
+        .take(CLOUD_TERMS)
+        .collect()
+}
+
+#[test]
+fn cloud_hints_are_few_short_and_the_most_useful_first() {
+    let mut names = vec![
+        (2, "Zed".to_owned()),
+        (2, "A Very Long Settings Panel For Printers".to_owned()),
+        (0, "My Tool".to_owned()),
+        (1, "Signal".to_owned()),
+        (2, "signal".to_owned()),
+        (2, "Open".to_owned()),
+    ];
+    assert_eq!(
+        rank("open\n", names.clone()),
+        ["open", "My Tool", "Signal", "Zed"]
+    );
+    names.extend((0..100).map(|n| (2, format!("App{n}"))));
+    assert_eq!(rank("open\n", names).len(), CLOUD_TERMS);
 }
 
 #[test]

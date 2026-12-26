@@ -76,6 +76,8 @@ Every [memory change](../../crates/agent/src/run/memory.rs) passes the executor 
 
 Text typed while a task runs reaches a keyed-engine task: queued calls are skipped and the text follows their results. With Codex it waits as the next request. See [control.md](control.md).
 
+A spoken request without a transcript ([voice](voice.md#decoders)) travels the same path as typed text, with the same consent, queue, stop, spend cap and approval policy. It corrects a running task only if that task's model hears, else it waits its turn; unlike a typed correction it does not deny the open prompt. A model hears if it is `gpt-6.3-astra` with an OpenAI key, or listed with audio in the ChatGPT plan's model list; otherwise nothing is sent and the task says what to change.
+
 ## Accessibility first, pointer last
 
 A plain left click on an element id, and typing into one, use the element's accessibility interfaces without moving the pointer. The rules below are easy to break.

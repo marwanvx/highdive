@@ -1,6 +1,7 @@
 //! A scripted voice stream against a fake daemon.
 use super::*;
 use highdive_core::commands::Phrases;
+use highdive_core::recording::Recording;
 use std::{
     sync::{Condvar, Mutex},
     time::Duration,
@@ -34,6 +35,12 @@ impl Daemon for Arc<Fake> {
 
     fn say(&self, text: &str, _: highdive_core::InputContext) -> Option<Ended> {
         self.asks.lock().unwrap().push(text.into());
+        self.asked.notify_all();
+        None
+    }
+
+    fn record(&self, recording: &Recording, _: highdive_core::InputContext) -> Option<Ended> {
+        self.asks.lock().unwrap().push(format!("{recording:?}"));
         self.asked.notify_all();
         None
     }

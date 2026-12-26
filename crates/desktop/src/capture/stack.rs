@@ -300,11 +300,8 @@ pub fn scene(
         let Some(overlap) = shared(layer.rect, visible) else {
             continue;
         };
-        // Our own are masked wherever they are, but for marks that are neither in a picture nor in the way.
+        // Our own are always masked: they show in pictures like any window, and no model may see them.
         let masks = if layer.ours {
-            if layer.hidden && layer.click_through {
-                continue;
-            }
             &mut overlays
         } else {
             if layer.reach == Reach::Nowhere || (popup(layer, apps) && !layer.hidden) {
@@ -422,12 +419,12 @@ mod tests {
             switchable: false,
             ..layer(rect(120, 120, 10, 10), 1)
         };
+        // A drawing lets clicks through, and is ours to black out all the same.
         let marks = Layer {
             ours: true,
-            hidden: true,
             click_through: true,
             reach: Reach::Nowhere,
-            ..layer(monitor, 3)
+            ..layer(rect(110, 110, 50, 50), 3)
         };
         let ghost = Layer {
             reach: Reach::Nowhere,
@@ -438,7 +435,7 @@ mod tests {
             other, ours, menu, dialog, second, tip, secret, marks, ghost, away,
         ];
         let scene = seen(focused, &above, monitor).unwrap();
-        assert_eq!(scene.overlays, [ours.rect]);
+        assert_eq!(scene.overlays, [ours.rect, marks.rect]);
         assert_eq!(
             scene.occluders,
             [other.rect, second.rect, tip.rect, secret.rect]

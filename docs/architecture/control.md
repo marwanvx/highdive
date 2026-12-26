@@ -15,6 +15,7 @@ Messages are one JSON object per line. A request line must fit in 4096 bytes and
 | `status` | | `{"status":"running"}` |
 | `ask` | `request` | Task events until `end` |
 | `say` | `text`, `context` | Routed like speech, see below |
+| `voice` | `bytes`, `context`; that many bytes of WAV follow the line | Task events until `end`. Refused above five minutes, or unless it is 16 kHz mono PCM16 |
 | `approve` | `id`, `yes` | `{"answered":bool}` |
 | `stop`, `pause` | | `{"acting":bool}`: was a task running |
 | `composing` | `open` | Holds actions while the user types |
@@ -40,6 +41,8 @@ One task runs and one request may wait behind it. A further one ends as `failed`
 3. Typed text during a keyed-engine task is added to it as a correction: an open prompt is answered no, and the sender gets "Added to the running task."
 4. Anything else is a new request.
 
+A `voice` recording has no words to read, so it is never a stop or an answer: it corrects a task whose model hears, or is a new request (see [agent](agent.md#corrections)).
+
 Each utterance carries the stop count and prompt id from when it began. Text begun before a stop is discarded, and a yes can only answer the prompt that was open then.
 
 While the text box has the keyboard, the running task's actions wait, so keystrokes do not land in the app an action focuses. The hold ends at most 60 s after the last keystroke, in case the bar dies with the box open.
@@ -62,7 +65,7 @@ Every route ends in the same supervisor. Stop is final for the task. Pause keeps
 | Typed words, `highdive ask` | As above |
 | The bar's Stop button | |
 | Escape twice | Within `double_escape_ms`. See [desktop.md](desktop.md#pointer-and-keys). |
-| Push-to-talk key while a task runs | The press stops and is not recorded. Hands-free mode has no key. |
+| Push-to-talk key while a task runs | The press stops and is not recorded. |
 | `highdive stop` | Bind it to a desktop shortcut |
 | Mouse used during an agent pointer action | GNOME and Windows, see [desktop.md](desktop.md) |
 
@@ -96,10 +99,12 @@ The bar ([Bar.qml](../../crates/ui/Bar.qml) holds the state, [Pill.qml](../../cr
 
 Replies ([Reply.qml](../../crates/ui/Reply.qml)) have a window of their own, just larger than the words. Each window's title starts with "Highdive", which is how X11 frames mask it; on GNOME anything above the app is masked. The bar's window never moves or changes size: under XWayland a window and its new picture arrive separately, so a moved one shows its old picture in the wrong place for a frame. What it uses at the moment is its X input shape (`settle` in [status.rs](../../crates/ui/src/status.rs)): only that takes clicks and only that is masked (`own_windows` in [x11.rs](../../crates/desktop/src/linux/x11.rs); on GNOME, where the Shell knows only the whole window, the same shape is read from XWayland). GNOME cuts that shape to the window size it knows at that moment, so the bar announces it again after a resize; Xvfb does not show this, so try hover and clicks in a private GNOME session after changing it. It changes once per change of the bar, because each change discards a frame being taken. Without a compositor the rest of the window is cut off, because it would show black.
 
-On Windows the same QML gets a small native part ([ui/src/windows](../../crates/ui/src/windows/mod.rs)): the windows never take focus (except the text box) and are excluded from screen captures, and the keyboard goes back to the window that had it. **Quit Highdive** in Settings ends the bar and with it the daemon.
+On Windows the same QML gets a small native part ([ui/src/windows](../../crates/ui/src/windows/mod.rs)): the windows never take focus (except the text box), and the keyboard goes back to the window that had it. **Quit Highdive** in Settings ends the bar and with it the daemon.
+
+Every way of closing the bar asks the daemon to stop the task as the bar ends ([main.rs](../../crates/ui/src/main.rs)). The tray icon ([Tray.qml](../../crates/ui/Tray.qml)) is Qt's own, loaded by the bar; without a tray, or without its QML module, the bar runs without it.
 
 The light is drawn by small shaders in `crates/ui/shaders` (run `bake.sh` there after editing). Nothing is drawn while the bar is idle, and long work draws 30 frames a second. Without a graphics card, with high contrast, or when frames come too slowly, the same bar is drawn plainly.
 
-The microphone button starts `highdive listen --bar` on a pipe held by the bar, so the listener dies with the bar even after a crash. The talk shortcut is bound by the listener, so it exists only while the microphone is on. The type shortcut is held by a second helper, `highdive type-key`, as long as the bar runs. `highdive type` works from any desktop shortcut.
+While a speech model is chosen, the bar runs `highdive listen --bar` on a pipe it holds, so the listener dies with the bar even after a crash. The listener binds the talk shortcut and opens the microphone only while the shortcut is held or the microphone button is on. The type shortcut is held by a second helper, `highdive type-key`, as long as the bar runs. `highdive type` works from any desktop shortcut.
 
 Settings ([SettingsPage.qml](../../crates/ui/SettingsPage.qml)) opens on a short list: AI, Voice, Replies, Pointer and shortcuts, each with what is set now, and the two safety switches. Each row opens one small page, and each long list (models, languages, speech models) has a page of its own; Escape goes back. A setting gets the control made for it: a switch for yes or no, `Choice` for two to four short answers, `OptionRow` for a few that need explaining, `PickList` for many, `ShortcutRow` for keys, `Stepper` for a number. The dots at the top ([Mind.qml](../../crates/ui/Mind.qml)) draw only while something changes. It saves through the same [settings code](../../crates/core/src/config.rs) as everything else: the whole change is validated, comments are kept and the file is replaced atomically. API keys go to the desktop keyring, not the file. See [configuration](../CONFIGURATION.md).

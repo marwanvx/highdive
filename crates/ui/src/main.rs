@@ -92,6 +92,9 @@ fn main() -> std::io::Result<()> {
     }
     engine.pin_mut().load(&root);
     app.pin_mut().exec();
+    // Closing the bar closes Highdive: nothing may keep acting on a screen that no longer shows it. No daemon
+    // left to tell is the usual case after it has quit first.
+    let _ = highdive_core::stop();
     Ok(())
 }
 

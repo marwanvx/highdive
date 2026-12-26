@@ -82,6 +82,7 @@ Keep these when changing code, with the product rules in the [contributor guidel
 | `windows` (Microsoft's own bindings, already needed by `cpal`), with `cc` in the Windows build scripts | Typed Win32 calls for known folders, Credential Manager, pipe security, job objects, the shell, the clipboard, Core Audio, the media session and speech voices; `cc` finds the SDK's resource compiler for the icon and version | `windows-sys` (no owned types); a crate per service, such as `keyring`; hand-written FFI declarations; a resource-compiler crate |
 | `flate2` for the Moonshine wheel | A minimal system may lack `unzip` and Python | Shelling out |
 | Qt Quick with `cxx-qt` | Unicode text rendering | Slint |
+| `Qt.labs.platform` for the tray icon | Qt's own StatusNotifierItem and Windows tray with their menus, without Qt Widgets; a runtime QML module, no new crate | `QSystemTrayIcon` (needs `QApplication`); our own StatusNotifierItem and menu over `zbus` (Linux only) |
 | Tesseract program for OCR | Runs offline, fed a crop over stdin | `ocrs`; PaddleOCR (second inference runtime) |
 | Piper and `aplay` for speech | Cancellable child process, no temporary file | eSpeak NG alone; `pw-play` |
 | `gio trash` for script deletes | Fails rather than delete permanently | `trash` crate (unmaintained) |

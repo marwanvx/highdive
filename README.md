@@ -80,7 +80,7 @@ For another Ubuntu version or distribution.
    # run
    sudo apt install libxkbcommon0 xkb-data qt6-qpa-plugins qml6-module-qtquick \
      qml6-module-qtquick-window qml6-module-qtquick-shapes \
-     qml6-module-qtqml-workerscript xclip wl-clipboard
+     qml6-module-qtqml-workerscript qml6-module-qt-labs-platform xclip wl-clipboard
    # optional: read text inside pictures
    sudo apt install tesseract-ocr tesseract-ocr-eng
    ```
