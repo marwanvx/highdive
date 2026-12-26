@@ -101,7 +101,7 @@ fn actions(name: &str, args: &str) -> (u32, u32) {
 /// A `do` of keyboard and waiting steps alone holds no position from the old view, so it may
 /// follow the window an earlier `do` of the same reply opened.
 fn keyboard_only(name: &str, args: &str) -> bool {
-    let Ok(Call::Do { steps }) = parse_offered(crate::tools::catalogue(), name, args) else {
+    let Ok(Call::Do { steps, .. }) = parse_offered(crate::tools::catalogue(), name, args) else {
         return false;
     };
     steps.iter().all(|s| {
@@ -186,8 +186,10 @@ impl Batch {
             return ToolResult::failed(id, why);
         }
         let acted = std::mem::take(&mut self.acted);
-        let result = match parse_offered(tools.offered(), name, args) {
-            Ok(Call::Do { steps }) => {
+        let mut finish = None;
+        let mut result = match parse_offered(tools.offered(), name, args) {
+            Ok(Call::Do { steps, done }) => {
+                finish = done;
                 tools.phase(highdive_core::task::Phase::CallValidated);
                 let before = tools.shown_window();
                 let result = tools.group(id, &steps).await;
@@ -265,6 +267,18 @@ impl Batch {
             );
         }
         self.failed = (!result.ok || tools.has_ended()).then(|| name.to_owned());
+        if self.failed.is_none()
+            && let Some(summary) = finish
+        {
+            // As a `done` call of its own, so that every reason to refuse one holds here too.
+            let args = serde_json::json!({"summary": summary, "success": true}).to_string();
+            let end = Box::pin(self.dispatch(tools, id, "done", &args)).await;
+            if !end.ok {
+                result
+                    .text
+                    .push_str(&format!(" Not finished: {}", end.text));
+            }
+        }
         result
     }
 

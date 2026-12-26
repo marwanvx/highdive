@@ -23,7 +23,7 @@ use highdive_core::{
     subtitle::{StylePatch, SubtitleStyle, palette},
     task::Phase,
 };
-use highdive_desktop::elements::{FieldQuery, FieldTarget};
+use highdive_desktop::elements::{CONTENT, FieldQuery, FieldTarget};
 use highdive_desktop::{
     capture::{filter::Rect as Bounds, moved},
     elements::{Element, Elements, IdError, MAX_NAME, Operability, Outcome, TOLD_NAME},
@@ -1993,6 +1993,10 @@ impl<D: Desktop> Tools<D> {
         }
         if !fresh.is_empty() {
             let more = fresh.len().saturating_sub(TOLD);
+            if more > 0 {
+                // Buttons and fields first: a page of links would leave no room for them.
+                fresh.sort_by_key(|c| CONTENT.iter().any(|role| c.starts_with(role)));
+            }
             fresh.truncate(TOLD);
             let new = if of == window {
                 "New controls"
@@ -2417,12 +2421,12 @@ impl<D: Desktop> Tools<D> {
                 self.phase(Phase::FrameUnchanged);
                 if self.thread_keeps_images {
                     return said(
-                        "Fresh capture identical to the last full view. Use that view. If information is missing, inspect a region or navigate to another source.",
+                        "Identical to the last full view, so use that one. For more, zoom in or look elsewhere.",
                     );
                 }
                 // A keyed engine dropped the earlier pixels, so it gets them again, marked unchanged.
                 Ok((
-                    "Fresh full view, unchanged since the last one. If information is missing, inspect a region or navigate to another source.".into(),
+                    "Fresh full view, unchanged since the last one. For more, zoom in or look elsewhere.".into(),
                     Some(image),
                 ))
             }

@@ -222,7 +222,9 @@ impl<D: Desktop> Tools<D> {
                     .collect();
                 text.push_str(&format!(" Not run: {}.", skipped.join(", ")));
             }
-            text.push_str(" Steps that ran were not undone; do not repeat them blindly.");
+            if ran > 1 {
+                text.push_str(" Steps that ran were not undone; do not repeat them blindly.");
+            }
         }
         ToolResult {
             id: id.into(),

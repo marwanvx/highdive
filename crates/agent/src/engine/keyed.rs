@@ -221,10 +221,9 @@ pub(crate) type View = (u32, u32, String);
 /// The request as it goes out: its picture is named only while it is attached.
 pub(crate) fn request_text(text: &str, view: &Option<View>) -> String {
     match view {
-        Some((width, height, _)) => format!(
-            "{text}\n[Desktop capture: {}]",
-            crate::engine::image_caption(*width, *height)
-        ),
+        Some((width, height, _)) => {
+            format!("{text}\n{}", crate::engine::image_caption(*width, *height))
+        }
         None => text.to_owned(),
     }
 }
@@ -418,6 +417,14 @@ struct State {
     used: Option<Instant>,
 }
 
+/// Whether this call says that the task is over. One that was refused is followed by another reply.
+fn ends(call: &RawCall) -> bool {
+    call.name == "done"
+        || call.name == crate::tools::GROUP
+            && serde_json::from_str::<Value>(&call.args)
+                .is_ok_and(|args| args["done"].as_str().is_some_and(|s| !s.trim().is_empty()))
+}
+
 impl State {
     /// Whether the last task ended by itself. "continue" may still follow any other end.
     fn finished(&self) -> bool {
@@ -429,7 +436,7 @@ impl State {
             Msg::Model(m) => Some(m),
             _ => None,
         });
-        last.is_some_and(|m| m.calls.is_empty() || m.calls.iter().any(|c| c.name == "done"))
+        last.is_some_and(|m| m.calls.is_empty() || m.calls.iter().any(ends))
     }
 
     /// Forget whole older requests until their recordings and the new ones fit.

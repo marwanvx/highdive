@@ -37,7 +37,7 @@ fn date_line(t: &Local) -> String {
     let sign = if t.offset < 0 { '-' } else { '+' };
     let offset = t.offset.unsigned_abs();
     format!(
-        "[Now: {} {}-{:02}-{:02} {:02}:{:02}, UTC{sign}{:02}:{:02}]",
+        "Now: {} {}-{:02}-{:02} {:02}:{:02}, UTC{sign}{:02}:{:02}.",
         DAYS[t.weekday as usize % 7],
         t.year,
         t.month,
@@ -51,7 +51,7 @@ fn date_line(t: &Local) -> String {
 
 /// Which system and desktop the model is working on, for the conversation's instructions.
 pub(crate) fn system() -> String {
-    format!("\n\n[System: {}]", crate::system::os::name())
+    format!("\n\nSystem: {}", crate::system::os::name())
 }
 
 /// Windows 11 still numbers itself 10.0: only the build tells the two apart.
@@ -115,7 +115,7 @@ fn folder_line(
     } else {
         ""
     };
-    format!("\n\n[Save folders{home_is}: {}]", told.join(", "))
+    format!("\nSave folders{home_is}: {}", told.join(", "))
 }
 
 /// With more than one screen, the picture of a window does not say which of them it is on.
@@ -139,14 +139,29 @@ fn screen_line(mut screens: Vec<Rect>, window: Rect) -> Option<String> {
         .map(|s| format!("{}x{}", s.width, s.height))
         .collect();
     Some(format!(
-        "[Screens{order}: {}. The window in the picture is on screen {on}.]",
+        "Screens{order}: {}. The window in the picture is on screen {on}.",
         sizes.join(", ")
     ))
 }
 
 impl<D: Desktop> Tools<D> {
-    /// Adds what is true at `now` to a request that is about to be sent.
-    pub(crate) fn add_facts(&mut self, request: &mut String, now: SystemTime) {
+    /// What Highdive adds to the user's words, one fact a line and under a heading of its own, so
+    /// that neither is taken for the other. `seen`: a picture of the window goes with the request.
+    pub(crate) async fn add_context(&mut self, request: &mut String, seen: bool, now: SystemTime) {
+        request.push_str("\n\n[Added by Highdive, not the user's words]");
+        if seen {
+            let mut controls = String::new();
+            self.name_controls(&mut controls);
+            if !controls.is_empty() {
+                request.push('\n');
+                request.push_str(controls.trim_start());
+            }
+            self.name_focus(request).await;
+        }
+        self.add_facts(request, now);
+    }
+
+    fn add_facts(&mut self, request: &mut String, now: SystemTime) {
         if let Some(now) = local(now) {
             request.push('\n');
             request.push_str(&date_line(&now));
@@ -181,11 +196,11 @@ mod tests {
             minute: 5,
             offset: -210,
         };
-        assert_eq!(date_line(&now), "[Now: Sunday 2027-01-03 09:05, UTC-03:30]");
+        assert_eq!(date_line(&now), "Now: Sunday 2027-01-03 09:05, UTC-03:30.");
         (now.weekday, now.offset) = (6, 345);
         assert_eq!(
             date_line(&now),
-            "[Now: Saturday 2027-01-03 09:05, UTC+05:45]"
+            "Now: Saturday 2027-01-03 09:05, UTC+05:45."
         );
     }
 
@@ -213,16 +228,16 @@ mod tests {
         let window = screen(-500, 100, 600, 400);
         assert_eq!(
             screen_line(vec![main, left], window).unwrap(),
-            "[Screens, left to right: 1920x1080, 2560x1440. The window in the picture is on screen 1.]"
+            "Screens, left to right: 1920x1080, 2560x1440. The window in the picture is on screen 1."
         );
         let below = screen(0, 1440, 2560, 1440);
         assert_eq!(
             screen_line(vec![below, main], screen(10, 1500, 50, 50)).unwrap(),
-            "[Screens, top to bottom: 2560x1440, 2560x1440. The window in the picture is on screen 2.]"
+            "Screens, top to bottom: 2560x1440, 2560x1440. The window in the picture is on screen 2."
         );
         assert_eq!(
             screen_line(vec![main, left, below], window).unwrap(),
-            "[Screens: 1920x1080, 2560x1440, 2560x1440. The window in the picture is on screen 1.]"
+            "Screens: 1920x1080, 2560x1440, 2560x1440. The window in the picture is on screen 1."
         );
         assert_eq!(screen_line(vec![main], window), None);
         assert_eq!(screen_line(vec![main, main], window), None, "mirrored");
@@ -242,7 +257,7 @@ mod tests {
         tools.add_facts(&mut request, SystemTime::now());
         assert!(
             request.ends_with(
-                "\n[Screens, left to right: 800x600, 1024x768. The window in the picture is on screen 2.]"
+                "\nScreens, left to right: 800x600, 1024x768. The window in the picture is on screen 2."
             ),
             "{request}"
         );
@@ -260,7 +275,7 @@ mod tests {
         };
         assert_eq!(
             line("/home/Alice/Dokumente", "/mnt/disk/مستندات"),
-            "\n\n[Save folders: Documents ~/Dokumente, Downloads /mnt/disk/مستندات]"
+            "\nSave folders: Documents ~/Dokumente, Downloads /mnt/disk/مستندات"
         );
         // Turned off, or naming the account outside the home folder.
         assert_eq!(line("/home/Alice/", "/run/media/alice/usb/Downloads"), "");
@@ -280,9 +295,9 @@ mod tests {
         }
         // POSIX zone strings, whose sign is the other way round, need no time zone database.
         for (zone, want) in [
-            ("UTC0", "[Now: Saturday 2026-12-26 15:00, UTC+00:00]"),
-            ("XXX-12:45", "[Now: Sunday 2026-12-27 03:45, UTC+12:45]"),
-            ("XXX+03:30", "[Now: Saturday 2026-12-26 11:30, UTC-03:30]"),
+            ("UTC0", "Now: Saturday 2026-12-26 15:00, UTC+00:00."),
+            ("XXX-12:45", "Now: Sunday 2026-12-27 03:45, UTC+12:45."),
+            ("XXX+03:30", "Now: Saturday 2026-12-26 11:30, UTC-03:30."),
         ] {
             let out = std::process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", TEST])

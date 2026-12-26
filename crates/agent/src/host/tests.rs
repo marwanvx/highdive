@@ -373,7 +373,7 @@ async fn a_request_runs_through_codex_the_registry_the_executor_and_the_desktop_
         r.seen.responses[0]["contentItems"][0]["text"]
             .as_str()
             .unwrap()
-            .contains("identical")
+            .contains("Identical")
     );
     for index in [2, 3] {
         assert!(has_image(&r.seen.responses[index]));
@@ -396,10 +396,13 @@ async fn a_request_runs_through_codex_the_registry_the_executor_and_the_desktop_
         r.seen.turn_input[1]["text"]
             .as_str()
             .unwrap()
-            .starts_with("open the settings\n[Desktop capture: Image attached (")
+            .starts_with("open the settings\n\n[Added by Highdive, not the user's words]\n")
     );
     let sent = r.seen.turn_input[1]["text"].as_str().unwrap();
-    assert!(sent.contains("\n[Now: "), "{sent}");
+    assert!(
+        sent.contains("\nNow: ") && sent.contains("\nImage attached ("),
+        "{sent}"
+    );
     let day = r.spend.today();
     assert_eq!((day.plan_turns, day.nano_usd), (1, 0));
 }
@@ -563,7 +566,7 @@ async fn live_codex_denies_send() {
 async fn first_turn_reports_capture_denial_without_desktop_content() {
     let r = run(vec![], 1, |s| *s.capture_error.lock().unwrap() = true).await;
     let input = r.seen.turn_input[0]["text"].as_str().unwrap();
-    assert!(input.contains("no image (unavailable)"));
+    assert!(input.contains("\nNo image (unavailable)"));
     assert!(!input.contains("private title"));
 }
 
@@ -796,8 +799,8 @@ async fn codex_takes_done_with_its_steps_only_when_they_succeeded() {
     let done = || json!({"summary":"all set","success":true});
     let click = || json!({"steps":[{"op":"click","at":{"x":100,"y":60}}]});
     let fails = json!({"steps":[{"op":"focus","app":"Missing"}]});
-    for counted in [true, false] {
-        for (why, steps, ends) in [
+    for (counted, in_one) in [(true, false), (false, false), (true, true), (false, true)] {
+        for (why, mut steps, ends) in [
             ("success", click(), true),
             ("failed step", fails.clone(), false),
             ("refused approval", click(), false),
@@ -819,20 +822,29 @@ async fn codex_takes_done_with_its_steps_only_when_they_succeeded() {
             supervisor.open();
             let mut host = Host::new(tools);
             host.counted = counted;
-            host.call("do", steps).await;
-            if why == "correction" {
-                assert!(supervisor.steer("not that one"));
+            if in_one {
+                steps["done"] = json!("all set");
+                if why == "correction" {
+                    assert!(supervisor.steer("not that one"));
+                }
+                let answer = host.call("do", steps).await;
+                assert!(!ends || answer.image.is_none(), "nobody is left to look");
+            } else {
+                host.call("do", steps).await;
+                if why == "correction" {
+                    assert!(supervisor.steer("not that one"));
+                }
+                // A refusal has already ended the task, as not approved.
+                let answer = host.call("done", done()).await;
+                assert_eq!(answer.ok, ends, "{why} {counted}: {}", answer.text);
             }
-            // A refusal has already ended the task, as not approved.
-            let answer = host.call("done", done()).await;
-            assert_eq!(answer.ok, ends, "{why} {counted}: {}", answer.text);
             let claimed = matches!(
                 host.tools.outcome(),
                 Some(Outcome::Done { success: true, .. })
             );
             assert_eq!(claimed, ends, "{why} {counted}");
             // Without counts, a later `done` after the failure is not refused for ever.
-            if why == "failed step" && !counted {
+            if why == "failed step" && !counted && !in_one {
                 assert!(host.call("done", done()).await.ok);
             }
         }
@@ -865,7 +877,7 @@ async fn codex_gets_the_control_names_once_with_the_first_picture() {
     assert!(request.contains(r#"button "Export""#), "{request}");
     assert!(request.contains(r#"textbox "To"."#), "{request}");
     assert!(
-        request.contains(r#"no permission): "Tuesday"."#),
+        request.contains(r#"on the screen: "Tuesday"."#),
         "{request}"
     );
     let after = r.seen.responses[0]["contentItems"][0]["text"]

@@ -247,6 +247,8 @@ pub enum Call {
     /// Several actions in one reply. Each step expands to ordinary calls, checked like any.
     Do {
         steps: Vec<serde_json::Map<String, Value>>,
+        /// The summary that ends the task once every step has succeeded.
+        done: Option<String>,
     },
     Done {
         summary: String,
@@ -426,8 +428,9 @@ fn region() -> Value {
     )
 }
 
+/// The length limits are left to the check on each call: said a dozen times, they only make every request longer.
 fn string() -> Value {
-    json!({"type": "string", "minLength": 1, "maxLength": MAX_TEXT})
+    json!({"type": "string"})
 }
 
 fn element() -> Value {
@@ -470,7 +473,7 @@ static CATALOGUE: LazyLock<Vec<ToolSpec>> = LazyLock::new(|| {
     });
     let group = spec(
         GROUP,
-        "Act on the desktop. The steps run in order and one new view comes back after the last, so put every step you are sure of into one call. A failed step ends the call. \
+        "Act on the desktop. The steps run in order and one new view comes back after the last, so put every step you are sure of into one call. A failed step ends the call. done is the summary that finishes the task if every step succeeds, so give it when their result is predictable: it saves the user a wait. \
 Aim with element (a control's name, also one that an earlier step will open) or at (a point). Ops: \
 click (button; keys to hold); type (text; at or element to focus first; replace: true swaps the whole content of that field, or of the focused one; enter: true presses Enter after; sensitive: true for private text); \
 key (keys such as [\"ctrl\",\"l\"]; times; ms to hold); scroll (direction; at or element; pages, 1 unless given: just under one view, so nothing is missed. More than 1 skips what lies between); drag (at, to; path for the points between, which draws any curve in one stroke); hover; set (element, and number or item); \
@@ -478,7 +481,7 @@ open (target: app name, \"browser\", URL, or a path starting with / or ~); focus
 copy (text to the clipboard; never secrets); paste_read (read the clipboard, only at the user's request); media (action); volume (action; level 0-100 for set); \
 show (draw on the screen when the user asks to highlight, circle, box or point out something: shape at an element, a point, or an area from corner at to corner to; or text as a label; seconds. It changes nothing in the app; select text only when asked to select it); note (keep a fact for later: name, value, source).",
         object(
-            json!({"steps": {"type": "array", "minItems": 1, "maxItems": MAX_STEPS, "items": object(step, &["op"])}}),
+            json!({"steps": {"type": "array", "minItems": 1, "maxItems": MAX_STEPS, "items": object(step, &["op"])}, "done": string()}),
             &["steps"],
         ),
     );
@@ -551,7 +554,7 @@ fn base_catalogue() -> Vec<ToolSpec> {
         ),
         spec(
             "done",
-            "Finish with a concise summary. It may follow do in the same reply, and then counts only if every step succeeded. Set success=true only when all requested outcomes are verified or are the predictable result of those steps. For partial work set success=false, summarize what was achieved and give remaining work and its blocker in remaining. For failure omit remaining.",
+            "Finish with a concise summary, after looking at the result. Set success=true only when all requested outcomes are verified. For partial work set success=false, summarize what was achieved and give remaining work and its blocker in remaining. For failure omit remaining.",
             object(
                 json!({"summary": string(), "success": {"type": "boolean"}, "remaining": string()}),
                 &["summary", "success"],
@@ -795,6 +798,7 @@ pub(crate) fn tidy(name: &str, args: &mut Value) {
     };
     map.retain(|key, v| !(v.is_null() || key == "element" && v == ""));
     if name == GROUP {
+        map.retain(|key, v| key != "done" || v.as_str().is_none_or(|s| !s.trim().is_empty()));
         if map.contains_key("op") {
             let lone = std::mem::take(map);
             map.insert("steps".into(), json!([lone]));
@@ -850,7 +854,10 @@ pub(crate) fn tidy(name: &str, args: &mut Value) {
 
 fn check(call: &Call, tool: &str) -> Result<(), Reject> {
     match call {
-        Call::Do { steps } => {
+        Call::Do { steps, done } => {
+            if done.as_deref().is_some_and(too_long) {
+                return Err(bad(tool, "give a concise done"));
+            }
             if !(1..=MAX_STEPS).contains(&steps.len()) {
                 return Err(bad(tool, format!("1 to {MAX_STEPS} steps")));
             }
@@ -1116,7 +1123,7 @@ pub fn describe(call: &Call) -> String {
         return "clipboard_write".into();
     }
     // A step may hold private text; each one is described when it runs.
-    if let Call::Do { steps } = call {
+    if let Call::Do { steps, .. } = call {
         return format!("do ({} steps)", steps.len());
     }
     // Code and notes may hold private text.

@@ -24,7 +24,7 @@ pub const INSTRUCTIONS: &str = r#"You are Highdive, an assistant that operates t
 <how_to_work>
 1. Take the shortest route. Open files, folders and addresses directly with an open step: listing windows or searching for an app first costs a reply and rarely helps. Prefer typing and keyboard shortcuts to clicking, because they do not depend on where things are on screen.
 2. Put every action you can predict into one do call, also on controls that only appear later: aim at them by name and the step waits for them. A new view comes back after the last step, so only what you cannot name or predict belongs in the next call.
-3. When the result of your steps is predictable, call done in the same reply, right after do: it counts only if every step succeeded. When it is not, or the request asks what the screen then shows, stop after do, look at the view that comes back and correct only the step that went wrong.
+3. When the result of your steps is predictable, give that do call its done text: the task ends with it as soon as every step has succeeded, and the user does not wait for another reply. When it is not, or the request asks what the screen then shows, leave done out, look at the view that comes back and correct only the step that went wrong.
 4. If an action seems to have had no effect, look at what is on screen before trying again, then try a different way: the first attempt may have worked, and repeating it could do it twice. A sent message or a new page can take a few seconds to show: wait and look again before you type or send anything a second time.
 5. Keep going until the whole request is done. When a step fails or a page does not load, wait or try another way yourself: offering to try again, or stopping halfway to ask whether to continue, leaves the user with work they gave to you. Report a failure only when a different route, such as another site, app or menu, has failed too. When the request names a goal, check it against the latest view before you call done.
 </how_to_work>
@@ -44,8 +44,7 @@ do {"steps":[{"op":"click","element":"Export"},{"op":"type","element":"File name
 </example>
 <example>
 Task: make the selected title bold and centred
-do {"steps":[{"op":"key","keys":["ctrl","b"]},{"op":"key","keys":["ctrl","e"]}]}
-done {"summary":"Pressed the bold and centre shortcuts on the selection.","success":true}
+do {"steps":[{"op":"key","keys":["ctrl","b"]},{"op":"key","keys":["ctrl","e"]}],"done":"Pressed the bold and centre shortcuts on the selection."}
 </example>
 </examples>
 
@@ -347,15 +346,16 @@ where
         Ok((view, caption)) => (Some(view), caption),
         Err(reason) => (
             None,
-            format!("no image ({reason}). Discard previous coordinates."),
+            format!("No image ({reason}). Discard previous coordinates."),
         ),
     };
-    let mut request = format!("{request}\n[Desktop capture: {capability}]");
-    if view.is_some() {
-        host.tools.name_controls(&mut request);
-        host.tools.name_focus(&mut request).await;
-    }
-    host.tools.add_facts(&mut request, SystemTime::now());
+    let mut request = request;
+    let now = SystemTime::now();
+    host.tools
+        .add_context(&mut request, view.is_some(), now)
+        .await;
+    request.push('\n');
+    request.push_str(&capability);
     host.tools.phase(highdive_core::task::Phase::Round);
     let reply = codex
         .run(&request, view.as_ref(), host)

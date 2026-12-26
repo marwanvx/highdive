@@ -99,8 +99,11 @@ impl Engine for Rounds {
         let mut seen = self.seen.lock().unwrap();
         seen.push(match input {
             // The clock is real here, so only say that it was told.
-            Input::Request(r) => match r.split_once("\n[Now: ") {
-                Some((r, _)) => format!("request {r} +now"),
+            Input::Request(r) => match r.split_once("\nNow: ") {
+                Some((r, _)) => {
+                    let words = r.trim_end_matches("\n\n[Added by Highdive, not the user's words]");
+                    format!("request {words} +now")
+                }
                 None => format!("request {r}"),
             },
             Input::Results(v) => format!(
@@ -638,9 +641,23 @@ async fn scenario_partial_work_reports_what_remains() {
 const SEND: &str = r#"{"steps":[{"op":"click","at":{"x":100,"y":60}}]}"#;
 
 #[tokio::test(start_paused = true)]
-async fn done_in_the_reply_of_its_steps_ends_the_task_only_when_they_succeeded() {
+async fn done_with_its_steps_ends_the_task_only_when_they_succeeded() {
     let done = r#"{"summary":"all set","success":true}"#;
-    let together = |steps| vec![call(0, "do", steps), call(1, "done", done)];
+    for in_one in [false, true] {
+        done_with_steps(in_one, &|steps: &str| match in_one {
+            true => vec![call(
+                0,
+                "do",
+                &steps.replace("]}", r#"],"done":"all set"}"#),
+            )],
+            false => vec![call(0, "do", steps), call(1, "done", done)],
+        })
+        .await;
+    }
+}
+
+async fn done_with_steps(in_one: bool, together: &dyn Fn(&str) -> Vec<RawCall>) {
+    let calls = if in_one { 1 } else { 2 };
     let engine = Rounds::new(vec![together(SEND)]);
     let seen = engine.seen.clone();
     let (tools, _) = setup().await;
@@ -654,7 +671,10 @@ async fn done_in_the_reply_of_its_steps_ends_the_task_only_when_they_succeeded()
     let (tools, _) = setup().await;
     let outcome = Agent::new(engine, tools).run("go").await.unwrap();
     assert_eq!(outcome, Outcome::Said(String::new()));
-    assert_eq!(seen.lock().unwrap()[1], "results 2 ok 0 image true");
+    assert_eq!(
+        seen.lock().unwrap()[1],
+        format!("results {calls} ok 0 image true")
+    );
 
     // A refused approval ends the task as not approved, whatever the model claimed.
     let (mut tools, shared) = self::tools(false);
@@ -687,7 +707,10 @@ async fn done_in_the_reply_of_its_steps_ends_the_task_only_when_they_succeeded()
     });
     let outcome = Agent::new(engine, tools).run("go").await.unwrap();
     assert_eq!(outcome, Outcome::Said(String::new()));
-    assert_eq!(seen.lock().unwrap()[1], "results 2 ok 0 image false");
+    assert_eq!(
+        seen.lock().unwrap()[1],
+        format!("results {calls} ok 0 image false")
+    );
     assert!(events(&shared).is_empty());
 }
 
@@ -733,18 +756,21 @@ async fn the_first_request_names_the_controls_in_its_picture() {
             .await
             .unwrap();
         let first = seen.lock().unwrap()[0].clone();
+        // The user's own words are never on a line with Highdive's.
+        let apart = first.starts_with("request export it\n\n[Added by Highdive");
+        assert_eq!(apart, seeing, "{first}");
         assert_eq!(
             first.contains(r#"Controls (the app's own names): button "Export"."#),
             seeing,
             "{first}"
         );
         assert_eq!(
-            first.contains("\nFocused (the app's own name): textbox \"To\"."),
+            first.contains("\nFocused: textbox \"To\"."),
             seeing,
             "{first}"
         );
         assert_eq!(
-            first.contains("no permission): \"Tuesday\"."),
+            first.contains("\nSelected text on the screen: \"Tuesday\"."),
             seeing,
             "{first}"
         );

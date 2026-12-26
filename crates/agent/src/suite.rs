@@ -5,7 +5,7 @@
 use crate::{
     agent::{Agent, Outcome},
     engine::Engine,
-    run::Tools,
+    run::{Tools, facts},
     x11::X11Desktop,
 };
 use highdive_core::{
@@ -97,7 +97,12 @@ impl Drive for CodexDrive {
         let mut codex = highdive_core::engine::codex::Codex::spawn(
             &consent,
             &crate::host::tool_specs(),
-            crate::host::INSTRUCTIONS,
+            &format!(
+                "{}{}{}",
+                crate::host::INSTRUCTIONS,
+                facts::system(),
+                facts::save_folders()
+            ),
         )
         .await
         .map_err(io::Error::other)?;

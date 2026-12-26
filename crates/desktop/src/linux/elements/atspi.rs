@@ -5,9 +5,13 @@
 //! keep what arrived. Positions are always asked in window coordinates: GTK4 and Wayland clients cannot
 //! know screen positions, so the window-system origin is added once, after checking window sizes agree.
 use crate::capture::filter::Rect;
-use crate::elements::{Element, Handle, NAME_CHARS, Toplevel};
+use crate::elements::{CONTENT, Element, Handle, NAME_CHARS, Toplevel};
 use futures_util::{StreamExt, future::join_all, stream::FuturesUnordered};
-use std::{collections::HashMap, io, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    io,
+    time::Duration,
+};
 use tokio::time::{Instant, timeout_at};
 use zbus::{Connection, OwnedObjectPath, OwnedVariant, connection::Builder};
 
@@ -302,7 +306,7 @@ pub async fn walk(
     // A search that spent everything would leave nothing to describe what it found with.
     let search = Instant::now() + (deadline - Instant::now()) * 2 / 3;
     let mut complete = true;
-    let (candidates, cap) = match matches(bus, app, window, search).await {
+    let (mut candidates, cap) = match matches(bus, app, window, search, &[]).await {
         Ok(found) => (found, MATCH_COUNT as usize),
         Err(_) => (
             breadth_first(bus, app, window, search, &mut complete).await,
@@ -310,6 +314,14 @@ pub async fn walk(
         ),
     };
     complete &= candidates.len() < cap;
+    // Full of links, it may lack the button the user means: look once more, for controls alone.
+    if cap == MATCH_COUNT as usize
+        && !complete
+        && let Ok(controls) = matches(bus, app, window, search, &CONTENT).await
+    {
+        let known: HashSet<String> = candidates.iter().cloned().collect();
+        candidates.extend(controls.into_iter().filter(|c| !known.contains(c)));
+    }
     let bounds = async {
         zbus::Result::<Extents>::Ok(call!(
             bus,
@@ -351,11 +363,12 @@ async fn matches(
     app: &str,
     window: &str,
     deadline: Instant,
+    without: &[&str],
 ) -> zbus::Result<Vec<String>> {
     const ALL: i32 = 1;
     const ANY: i32 = 2;
     let mut roles = vec![0i32; 4];
-    for (role, _) in INTERACTIVE {
+    for (role, _) in INTERACTIVE.iter().filter(|(_, r)| !without.contains(r)) {
         roles[(role / 32) as usize] |= 1 << (role % 32);
     }
     let rule = (

@@ -234,7 +234,7 @@ fn a_step_expands_into_ordinary_calls() {
 #[test]
 fn sloppy_step_shapes_mean_what_they_say() {
     let want = parse("do", r#"{"steps":[{"op":"click","at":{"x":1,"y":2}}]}"#).unwrap();
-    let Call::Do { steps } = &want else {
+    let Call::Do { steps, .. } = &want else {
         unreachable!()
     };
     let want = step(&steps[0]).unwrap();
@@ -244,7 +244,7 @@ fn sloppy_step_shapes_mean_what_they_say() {
         r#"{"steps":"[{\"op\":\"click\",\"at\":{\"x\":1,\"y\":2}}]"}"#,
         r#"{"steps":[{"op":"click","x":1,"y":2}]}"#,
     ] {
-        let Ok(Call::Do { steps }) = parse("do", args) else {
+        let Ok(Call::Do { steps, .. }) = parse("do", args) else {
             panic!("{args}")
         };
         assert_eq!(step(&steps[0]).unwrap(), want, "{args}");

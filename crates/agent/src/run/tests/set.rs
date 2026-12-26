@@ -20,7 +20,7 @@ fn sets(s: &Shared) -> Vec<ElementOp> {
 }
 
 fn act(t: &mut Tools<Fake>, steps: &str) -> ToolResult {
-    let Call::Do { steps } = parse("do", steps).unwrap() else {
+    let Call::Do { steps, .. } = parse("do", steps).unwrap() else {
         unreachable!()
     };
     tokio::runtime::Builder::new_current_thread()
@@ -216,7 +216,7 @@ async fn replace_at_a_point_judges_the_focus_the_click_left() {
     let (mut t, s) = tools(true);
     *s.context.lock().unwrap() = context("entry", "Name");
     t.run("1", parse("screenshot", "{}").unwrap()).await;
-    let Call::Do { steps } = parse(
+    let Call::Do { steps, .. } = parse(
         "do",
         r#"{"steps":[{"op":"type","at":{"x":1,"y":1},"text":"ls ","replace":true,"enter":true}]}"#,
     )

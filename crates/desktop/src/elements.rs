@@ -95,6 +95,9 @@ pub struct Elements {
     shown: Option<(Option<u64>, Vec<Element>)>,
 }
 
+/// What pages and lists are made of. Hundreds of these can hide the few buttons and fields.
+pub const CONTENT: [&str; 3] = ["link", "listitem", "treeitem"];
+
 /// Longest element name shown to the model, and the length of one named with a view.
 pub const MAX_NAME: usize = 80;
 pub const TOLD_NAME: usize = 40;

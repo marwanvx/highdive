@@ -29,7 +29,7 @@ pub struct FrameTarget {
     /// Where the window was, and Highdive's own windows that were masked in the frame.
     focused: Rect,
     overlays: Vec<Rect>,
-    /// The monitors the window was on, in root pixels: model points map back through it.
+    /// The part of the window on the monitors, in root pixels: model points map back through it.
     stream: Stream,
 }
 
@@ -63,7 +63,7 @@ impl X11Desktop {
     async fn grab(&mut self, model_target: bool) -> io::Result<(FrameTarget, Image)> {
         let generation = self.x11.layout()?.generation();
         let mut scene = self.x11.model_scene(generation)?;
-        // The monitors the focused window touches are the frame: their box is where model points land.
+        // The focused window is the frame, so that no part of the picture is spent on black.
         let f = scene.focused;
         let area = coords::Rect::new(f.x.into(), f.y.into(), f.width.into(), f.height.into());
         let stream = self.x11.layout()?.root_region(area)?.fitted(self.limit);
@@ -99,9 +99,7 @@ impl X11Desktop {
                 "the screen layout changed while capturing",
             ));
         }
-        // A black canvas the size of the monitors the window touches keeps their pixel positions
-        // for input. Copy only the focused area, so unrelated pixels never enter the candidate
-        // model image.
+        // Copy only the focused area, so unrelated pixels never enter the candidate model image.
         let (width, height) = (size.0 as usize, size.1 as usize);
         let mut bgr = vec![0; width * height * 3];
         let f = scene.focused;

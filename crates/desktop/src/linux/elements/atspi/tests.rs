@@ -126,13 +126,14 @@ impl Component {
 }
 
 /// What a toolkit with Collection answers, whatever the rule: used to prove the walker re-checks.
+/// Only a search without links is obeyed.
 struct Collection(Vec<(&'static str, &'static str)>);
 #[interface(name = "org.a11y.atspi.Collection")]
 impl Collection {
     #[allow(clippy::type_complexity)]
     fn get_matches(
         &self,
-        _rule: (
+        rule: (
             Vec<i32>,
             i32,
             HashMap<String, String>,
@@ -144,11 +145,14 @@ impl Collection {
             bool,
         ),
         _sort: u32,
-        _count: i32,
+        count: i32,
         _traverse: bool,
     ) -> Objects {
+        let links = rule.4[88 / 32] & 1 << (88 % 32) != 0;
         self.0
             .iter()
+            .filter(|(_, p)| links || !p.starts_with("/link"))
+            .take(count as usize)
             .map(|(a, p)| ((*a).to_owned(), OwnedObjectPath::try_from(*p).unwrap()))
             .collect()
     }
@@ -253,6 +257,26 @@ async fn collection_results_are_rechecked_for_state_size_role_and_owner() {
             }),
         }]
     );
+}
+
+#[tokio::test]
+async fn a_button_after_more_links_than_one_search_returns_is_still_found() {
+    let paths: Vec<&'static str> = (0..80)
+        .map(|i| &*Box::leak(format!("/link{i}").into_boxed_str()))
+        .collect();
+    let mut nodes = vec![window(&[])];
+    nodes.extend(
+        paths
+            .iter()
+            .map(|p| (*p, node(88, "Section", (0, 0, 9, 9)))),
+    );
+    nodes.push(("/export", node(43, "Export", (20, 20, 80, 30))));
+    let found = nodes[1..].iter().map(|(p, _)| (APP, *p)).collect();
+    let bus = bus(&nodes, Some(found)).await;
+    let (elements, complete) = walk(&bus, APP, "/win", soon()).await.unwrap();
+    assert!(!complete, "links are missing");
+    assert_eq!(elements.len(), MATCH_COUNT as usize + 1);
+    assert_eq!(elements.last().unwrap().name, "Export");
 }
 
 #[tokio::test]

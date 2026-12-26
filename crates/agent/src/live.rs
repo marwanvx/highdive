@@ -690,11 +690,11 @@ mod tests {
         // Folders are the user's, so this gets a process with a home of its own.
         if std::env::var_os("HIGHDIVE_TEST_FOLDERS").is_some() {
             let told = About::read().unwrap().instructions;
-            let (before, folders) = told.rsplit_once("\n\n").unwrap();
-            assert_eq!(folders, "[Save folders: Documents ~/Dokumente]");
-            let system = before.rsplit_once("\n\n").unwrap().1;
-            assert!(system.starts_with("[System: "), "{system}");
-            assert!(system.ends_with(", GNOME]"), "{system}");
+            let (_, facts) = told.rsplit_once("\n\n").unwrap();
+            let (system, folders) = facts.split_once('\n').unwrap();
+            assert_eq!(folders, "Save folders: Documents ~/Dokumente");
+            assert!(system.starts_with("System: "), "{system}");
+            assert!(system.ends_with(", GNOME"), "{system}");
             return;
         }
         let home = tempfile::tempdir().unwrap();
