@@ -204,17 +204,19 @@ try {
     )
     foreach ($look in $looks) {
         $app = Start-App $look.color
-        foreach ($state in $states) {
+        # The bar draws itself the same on any desktop: over a light one, only what shows its edges.
+        foreach ($state in $(if ($look.color -eq $dark) { $states } else { "idle", "approval", "reply", "text" })) {
             $bar = Start-Bar $state ($see + $look.set)
             [void](WaitWindow $bar "Highdive")
-            Start-Sleep -Milliseconds 4500
+            # Drive.qml acts after half a second; then the longest animation.
+            Start-Sleep -Milliseconds 2500
             Shot "$($look.name)-$state" $(if ($state -eq "drawing") { 0 } else { 420 })
             Stop-Bar $bar
         }
         foreach ($state in "settings", "settings-voice", "settings-replies", "settings-controls") {
             $bar = Start-Bar $state ($see + $look.set)
             [void](WaitWindow $bar "Highdive settings")
-            Start-Sleep -Milliseconds 2500
+            Start-Sleep -Milliseconds 1500
             Shot "$($look.name)-$state"
             Check-Settings $bar "$($look.name)-$state"
             Stop-Bar $bar
@@ -242,7 +244,7 @@ try {
         Remove-Item "$typed.clicks" -ErrorAction SilentlyContinue
         $bar = Start-Bar $state
         $w = WaitWindow $bar "Highdive"
-        Start-Sleep -Seconds 4
+        Start-Sleep -Seconds 2
         $r = Rect $w
         $mid = [int](($r.L + $r.R) / 2)
         Click $mid ($r.T + 30)

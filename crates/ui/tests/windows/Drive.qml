@@ -15,7 +15,7 @@ QtObject {
     }
 
     property Timer soon: Timer {
-        interval: 1500
+        interval: 500
         running: true
         onTriggered: {
             const daemon = drive.part("subscribe"), state = drive.wanted

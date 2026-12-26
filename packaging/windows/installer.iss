@@ -1,4 +1,4 @@
-; The per-user installer. package.ps1 compiles it with Inno Setup from the files it also zips:
+; The per-user installer. package.ps1 compiles it with Inno Setup:
 ; ISCC /DVersion=... /DNumbers=x.y.z /DStage=<folder> /O<folder> installer.iss
 
 [Setup]
@@ -47,10 +47,17 @@ Name: "{userstartup}\Highdive"; Filename: "{app}\Start Highdive.exe"; Tasks: sta
 
 [Run]
 Filename: "{app}\Start Highdive.exe"; Description: "Start Highdive"; Flags: postinstall nowait skipifsilent
+; An update from inside Highdive ran this silently and wants it back.
+Filename: "{app}\Start Highdive.exe"; Flags: nowait; Check: Relaunch
 
 [Code]
 var
   RemoveData: Boolean;
+
+function Relaunch: Boolean;
+begin
+  Result := WizardSilent and (ExpandConstant('{param:relaunch|0}') = '1');
+end;
 
 function Installed: Boolean;
 begin

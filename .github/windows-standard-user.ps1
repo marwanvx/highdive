@@ -5,11 +5,12 @@ $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
 
 # Built before the account exists, so that nothing is left to build as it.
-$built = cargo test --locked --no-run --message-format=json -p highdive-core -p highdive-agent -p highdive-cli |
+# The same packages as the step before, or their dependencies would be built once more.
+$built = cargo test --locked --no-run --message-format=json --workspace --exclude highdive-ui |
     ForEach-Object { $_ | ConvertFrom-Json } |
     Where-Object { $_.reason -eq 'compiler-artifact' -and $_.executable }
 if ($LASTEXITCODE) { throw 'the tests did not build' }
-$tests = @($built | Where-Object { $_.profile.test })
+$tests = @($built | Where-Object { $_.profile.test -and $_.manifest_path -match 'crates\\(core|agent|cli)\\' })
 $highdive = ($built | Where-Object { $_.target.name -eq 'highdive' -and -not $_.profile.test }).executable
 
 $name = 'Zoë Мир'

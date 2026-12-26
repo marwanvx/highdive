@@ -19,14 +19,11 @@ env:
   CARGO_INCREMENTAL: 0
 
 jobs:
-  ubuntu:
-    name: Ubuntu
+  # Seconds, so that the jobs below need not wait for each other.
+  changes:
+    name: Changes
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    env:
-      # Match build dependency and test debug settings so Cargo can reuse the Qt bridge.
-      CARGO_PROFILE_DEV_DEBUG: 0
-      PACKAGES: libasound2-dev libpipewire-0.3-dev libclang-dev qt6-base-dev qt6-declarative-dev libxkbcommon0 xkb-data gjs libglib2.0-bin
+    timeout-minutes: 5
     outputs:
       docs_only: ${{ steps.paths.outputs.docs_only }}
     steps:
@@ -48,26 +45,41 @@ jobs:
             echo "docs_only=true" >> "$GITHUB_OUTPUT"
           fi
 
+  # The one required check. It also runs, and passes, when only documentation changed.
+  ubuntu:
+    name: Ubuntu
+    needs: changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      # Match build dependency and test debug settings so Cargo can reuse the Qt bridge.
+      CARGO_PROFILE_DEV_DEBUG: 0
+      PACKAGES: libasound2-dev libpipewire-0.3-dev libclang-dev qt6-base-dev qt6-declarative-dev libxkbcommon0 xkb-data gjs libglib2.0-bin
+    steps:
+      - *checkout
       - &apt-cache
-        name: Cache apt archives
-        if: steps.paths.outputs.docs_only != 'true'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        name: Restore apt archives
+        id: apt
+        if: needs.changes.outputs.docs_only != 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/apt-archives/*.deb
           key: apt-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('.github/workflows/ci.yml') }}
+          restore-keys: apt-${{ runner.arch }}-${{ github.job }}-
 
       - &install
         name: Install build dependencies
-        if: steps.paths.outputs.docs_only != 'true'
+        if: needs.changes.outputs.docs_only != 'true'
         run: |
           mkdir -p ~/apt-archives/partial
           sudo apt-get update
           sudo apt-get -o Dir::Cache::archives="$HOME/apt-archives" install -y --no-install-recommends $PACKAGES
 
       - &cargo-cache
-        name: Cache Cargo downloads and build output
-        if: steps.paths.outputs.docs_only != 'true'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        name: Restore Cargo downloads and build output
+        id: cargo
+        if: needs.changes.outputs.docs_only != 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry/index
@@ -75,36 +87,56 @@ jobs:
             ~/.cargo/git
             target
           key: ${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', '**/Cargo.toml', '.github/workflows/ci.yml') }}
+          # An older build saves most of the work after a dependency change.
+          restore-keys: ${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-
 
       - name: Test Settings readiness
-        if: steps.paths.outputs.docs_only != 'true'
+        if: needs.changes.outputs.docs_only != 'true'
         run: node --test crates/ui/tests/settings-readiness.test.cjs
 
       - name: Test GNOME extension logic
-        if: steps.paths.outputs.docs_only != 'true'
+        if: needs.changes.outputs.docs_only != 'true'
         run: gjs -m gnome-extension/test.js
 
       - name: Check formatting
-        if: steps.paths.outputs.docs_only != 'true'
+        if: needs.changes.outputs.docs_only != 'true'
         run: cargo fmt --check
 
       - name: Clippy
-        if: steps.paths.outputs.docs_only != 'true'
+        if: needs.changes.outputs.docs_only != 'true'
         run: cargo clippy --locked --all-targets -- -D warnings
 
       - name: Test workspace
-        if: steps.paths.outputs.docs_only != 'true'
+        if: needs.changes.outputs.docs_only != 'true'
         run: cargo test --locked
 
       - name: Check model-free replay latency
-        if: steps.paths.outputs.docs_only != 'true'
+        if: needs.changes.outputs.docs_only != 'true'
         timeout-minutes: 2
         run: cargo test --locked -p highdive-bench --lib -- --ignored --nocapture
 
+      # Only main saves: a pull request's copy helps no other one and pushes shared ones out of the 10 GB limit.
+      - &save-apt
+        if: github.ref == 'refs/heads/main' && steps.apt.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/apt-archives/*.deb
+          key: ${{ steps.apt.outputs.cache-primary-key }}
+      - &save-cargo
+        if: github.ref == 'refs/heads/main' && steps.cargo.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git
+            target
+          key: ${{ steps.cargo.outputs.cache-primary-key }}
+
   smoke:
     name: Sandy Bridge
-    needs: ubuntu
-    if: needs.ubuntu.outputs.docs_only != 'true'
+    needs: changes
+    if: needs.changes.outputs.docs_only != 'true'
     # The latest runner’s glibc requires x86-64-v3 before main can run.
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -148,11 +180,13 @@ jobs:
           export HIGHDIVE_MOONSHINE_LIB="$HOME/wheel/files/moonshine_voice/libmoonshine.so" HIGHDIVE_MOONSHINE_EN=tiny
           qemu-x86_64 -cpu SandyBridge target/release/highdive debug transcribe crates/voice/tests/fixtures/en0.wav | tee transcript.txt
           grep -qi "scroll down" transcript.txt
+      - *save-apt
+      - *save-cargo
 
   xvfb:
     name: X11
-    needs: ubuntu
-    if: needs.ubuntu.outputs.docs_only != 'true'
+    needs: changes
+    if: needs.changes.outputs.docs_only != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
@@ -174,3 +208,5 @@ jobs:
         run: cargo run --locked -p highdive-cli -- bench --apps --engine fake --strict
       - run: cargo build --locked -p highdive-ui
       - run: xvfb-run -a env XDG_SESSION_TYPE=x11 HIGHDIVE_TEST_XVFB=1 cargo test --locked -p highdive-agent --test ui -- --ignored
+      - *save-apt
+      - *save-cargo

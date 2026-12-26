@@ -4,6 +4,8 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 
 ## [Unreleased]
 
+- One `.deb` per processor type, for Ubuntu 24.04 and every later version.
+
 ## [0.1.0] - 2026-12-26
 
 The first release.

@@ -1,5 +1,4 @@
-# Builds the Windows downloads in target\package: the portable zip and, from the same files, the
-# installer, each with its SHA-256 file. Needs the MSVC build tools, Inno Setup 6 and Qt, with qmake
+# Builds the Windows installer and its SHA-256 file in target\package. Needs the MSVC build tools, Inno Setup 6 and Qt, with qmake
 # and windeployqt on PATH. CI runs it (windows-package.yml); it downloads the speech engines once, to
 # see which runtime files they need.
 $ErrorActionPreference = 'Stop'
@@ -26,9 +25,7 @@ $env:RUSTFLAGS = "--remap-path-prefix=$cargoHome=cargo --remap-path-prefix=$repo
 $env:CFLAGS = $env:CXXFLAGS = "/Brepro /d1trimfile:$cargoHome\ /d1trimfile:$repo\"
 $env:CARGO_PROFILE_RELEASE_DEBUG = 'line-tables-only'
 $env:CARGO_PROFILE_RELEASE_STRIP = 'none'
-cargo build --locked --release -p highdive-cli -p highdive-ui
-# On its own with the C runtime inside: run from inside an unextracted zip it must still say what is wrong.
-cargo rustc --locked --release -p highdive-cli --features launcher --bin start-highdive -- -C target-feature=+crt-static
+cargo build --locked --release -p highdive-cli -p highdive-ui --features highdive-cli/launcher
 $release = Join-Path $repo 'target\release'
 
 $version = (cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json).packages |
@@ -137,29 +134,11 @@ foreach ($program in Get-ChildItem $stage -Filter *.exe) {
     }
 }
 
-# Sorted, with the commit's time on every entry: the same files give the same zip.
-Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
-$stamp = [DateTimeOffset]::FromUnixTimeSeconds([long](git log -1 --format=%ct))
-$zipPath = Join-Path $out "$name.zip"
-$zip = [IO.Compression.ZipFile]::Open($zipPath, 'Create')
-try {
-    $files = Get-ChildItem $stage -Recurse -File | ForEach-Object { $_.FullName }
-    [Array]::Sort($files, [StringComparer]::Ordinal)
-    foreach ($file in $files) {
-        $entry = $zip.CreateEntry("$name/" + $file.Substring($stage.Length + 1).Replace('\', '/'), 'SmallestSize')
-        $entry.LastWriteTime = $stamp
-        $to = $entry.Open()
-        $from = [IO.File]::OpenRead($file)
-        try { $from.CopyTo($to) } finally { $from.Dispose(); $to.Dispose() }
-    }
-} finally { $zip.Dispose() }
 & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Qp "/DVersion=$version" "/DNumbers=$($version -replace '[-+].*$')" `
     "/DStage=$stage" "/O$out" packaging\windows\installer.iss | Out-Host
-foreach ($file in "$name.zip", "$name-setup.exe") {
-    "$((Get-FileHash (Join-Path $out $file) -Algorithm SHA256).Hash.ToLower())  $file" | Set-Content (Join-Path $out "$file.sha256")
-}
+$file = "$name-setup.exe"
+"$((Get-FileHash (Join-Path $out $file) -Algorithm SHA256).Hash.ToLower())  $file" | Set-Content (Join-Path $out "$file.sha256")
 
 $all = Get-ChildItem $stage -Recurse -File
-Write-Host ("installer {0:n1} MB" -f ((Get-Item (Join-Path $out "$name-setup.exe")).Length / 1MB))
-Write-Host ("zip {0:n1} MB, unpacked {1:n1} MB in {2} files" -f ((Get-Item $zipPath).Length / 1MB), (($all | Measure-Object Length -Sum).Sum / 1MB), $all.Count)
+Write-Host ("installer {0:n1} MB, unpacked {1:n1} MB in {2} files" -f ((Get-Item (Join-Path $out $file)).Length / 1MB), (($all | Measure-Object Length -Sum).Sum / 1MB), $all.Count)
 $all | Sort-Object Length -Descending | ForEach-Object { '{0,9:n0} KB  {1}' -f ($_.Length / 1KB), $_.FullName.Substring($stage.Length + 1) }
