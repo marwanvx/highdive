@@ -770,6 +770,12 @@ pub fn plan_audio_models() -> io::Result<Vec<String>> {
     }
 }
 
+/// Codex's own sign-in in the browser, with the program the settings name.
+pub fn sign_in_to_codex() -> io::Result<()> {
+    let path = Some(PathBuf::from(load()?.codex_path)).filter(|p| !p.as_os_str().is_empty());
+    crate::engine::codex::sign_in(path.as_deref())
+}
+
 /// An unreadable config leaves English only.
 pub fn phrases() -> crate::commands::Phrases {
     voice_settings().map_or_else(

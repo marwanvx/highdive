@@ -107,6 +107,15 @@ pub async fn gnome_bridge() -> bool {
     grant_report().await && ok
 }
 
+/// Turn Highdive's GNOME extension on. When only a login loads it, GNOME's own log out dialog opens.
+#[tokio::main(flavor = "current_thread")]
+pub async fn turn_on_extension() -> Result<&'static str, String> {
+    if !DesktopSession::current().gnome_wayland() {
+        return Err("this is not a GNOME Wayland session".into());
+    }
+    gnome::turn_on().await
+}
+
 #[tokio::main(flavor = "current_thread")]
 pub async fn check() -> bool {
     let session = DesktopSession::current();

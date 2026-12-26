@@ -52,10 +52,27 @@ Column {
                 desktopCheck.checkControls()
                 return
             }
+            if (id === "extension") {
+                root.turningOn = false
+                root.extensionProblem = why
+                root.checkBridge()
+                return
+            }
             root.allowing = false
             root.allowProblem = why
             root.checkBridge()
         }
+    }
+
+    // What the report tells the user to press for the extension: turn it on, or log out so that GNOME loads it.
+    readonly property string extensionStep: bridgeReport.includes("Press Turn on") ? qsTr("Turn on")
+        : bridgeReport.includes("Press Log out") ? qsTr("Log out…") : ""
+    property bool turningOn: false
+    property string extensionProblem: ""
+    function turnOnExtension() {
+        root.turningOn = true
+        root.extensionProblem = ""
+        desktopCheck.download("extension", JSON.stringify(["extension"]))
     }
 
     readonly property bool linux: Qt.platform.os === "linux"
@@ -135,15 +152,24 @@ Column {
         SettingRow {
             visible: root.gnomeWayland
             title: qsTr("GNOME Wayland setup")
-            hint: root.bridgeChecking ? qsTr("Checking…") : root.bridgeReport === "" ? qsTr("Highdive needs its GNOME extension to see windows.")
-                : root.bridgeReport.replace(/\n +/g, " ").replace(/^(PASS|INFO|SKIP) +/gm, "").replace(/^FAIL +/gm, qsTr("Not ready: "))
+            hint: root.extensionProblem !== "" ? root.extensionProblem : root.bridgeChecking ? qsTr("Checking…") : root.bridgeReport === "" ? qsTr("Highdive needs its GNOME extension to see windows.")
+                : root.bridgeReport.replace(/\n +/g, " ")
+                    // The button is right here.
+                    .replace(/Press Log out in Settings, or .*/g, qsTr("Log out and in once. Save your work first."))
+                    .replace(/ Press (Turn on|Allow) in Settings, or .*/g, "")
+                   .replace(/^(PASS|INFO|SKIP) +/gm, "").replace(/^FAIL +/gm, qsTr("Not ready: "))
             hintColor: root.bridgeChecking || root.bridgeReport === "" || root.ready ? "#8f96a4" : "#ffbe6b"
 
             SettingsButton {
-                label: qsTr("Check")
-                Accessible.name: qsTr("Check the GNOME extension")
-                enabled: !root.bridgeChecking
-                onClicked: root.checkBridge()
+                label: root.extensionStep !== "" ? root.extensionStep : qsTr("Check")
+                kind: root.extensionStep !== "" ? "primary" : "secondary"
+                Accessible.name: root.extensionStep !== "" ? root.extensionStep : qsTr("Check the GNOME extension")
+                enabled: !root.bridgeChecking && !root.turningOn
+                onClicked: {
+                    if (root.extensionStep !== "") return root.turnOnExtension()
+                    root.extensionProblem = ""
+                    root.checkBridge()
+                }
             }
         }
 

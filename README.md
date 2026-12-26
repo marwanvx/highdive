@@ -51,14 +51,9 @@ Download the `.deb` (`amd64` for Intel and AMD processors, `arm64` for ARM) from
 sudo apt install ./highdive_*.deb
 ```
 
-On **GNOME Wayland**, log out and back in, then turn on the extension and allow screen access once:
+Then start **Highdive** from your apps. A short guide has a button for each step.
 
-```sh
-gnome-extensions enable highdive@marwanvx.github.io
-highdive setup screen
-```
-
-In the system dialog, allow the screen, pointer and keyboard, and let it be remembered. Check everything with `highdive doctor`, then start **Highdive** from your apps.
+On **GNOME Wayland**, that includes logging out and back in once, so that GNOME loads Highdive's extension: press **Log out…** in the guide, log in and start Highdive again. Then press **Allow…**, allow the screen, pointer and keyboard in the system dialog, and let it be remembered.
 
 ### Windows (untested preview)
 

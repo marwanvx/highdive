@@ -28,6 +28,21 @@ pub struct Consent {
     model: Option<String>,
 }
 
+/// Let the user sign in to their Codex, in the browser. Highdive sees neither password nor token.
+pub(crate) fn sign_in(codex_path: Option<&std::path::Path>) -> std::io::Result<()> {
+    let mut login = launch::login(codex_path).map_err(std::io::Error::other)?;
+    // Take its place, so that ending this process ends the sign-in.
+    #[cfg(unix)]
+    return Err(std::os::unix::process::CommandExt::exec(&mut login));
+    #[cfg(not(unix))]
+    match login.status()? {
+        status if status.success() => Ok(()),
+        status => Err(std::io::Error::other(format!(
+            "the sign-in ended with {status}"
+        ))),
+    }
+}
+
 impl Consent {
     pub(crate) fn granted(codex_path: Option<PathBuf>, model: Option<String>) -> Self {
         Self { codex_path, model }

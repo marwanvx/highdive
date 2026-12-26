@@ -2087,6 +2087,35 @@ fn a_missing_or_signed_out_codex_is_explained_on_the_ai_page() {
 
 #[test]
 #[ignore = "opens windows with a stub highdive, only inside dedicated xvfb-run"]
+fn a_signed_out_codex_is_signed_in_with_one_button() {
+    let stub = r#"#!/bin/sh
+if [ "$*" = "setup codex --json-progress" ]; then touch "$XDG_RUNTIME_DIR/signed-in"; exit 0; fi
+if [ -e "$XDG_RUNTIME_DIR/signed-in" ]; then echo gpt-test; exit 0; fi
+echo 'highdive: sign in to Codex with ChatGPT first' >&2
+exit 1
+"#;
+    let (_dir, mut ui) = bar_with_stub("engine = \"codex\"\n", stub);
+    let (c, root, w, h) = connect();
+    let page = open_settings(&mut ui, &c, root);
+    pause(750);
+    type_keys(&c, &[TAB, RETURN]);
+    let g = geometry(&c, page);
+    until("the notice", || {
+        (reddish(&screen(&c, root, w, h), w, g) > 100).then_some(())
+    });
+    shoot_page(&c, root, page, "codex-sign-in");
+    // Past "Change" to "Sign in".
+    type_keys(&c, &[TAB, TAB]);
+    type_keys(&c, &text_keys(" "));
+    let done = ui._runtime.path().join("signed-in");
+    until("the sign-in", || done.exists().then_some(()));
+    until("the notice to go", || {
+        (reddish(&screen(&c, root, w, h), w, g) < 5).then_some(())
+    });
+}
+
+#[test]
+#[ignore = "opens windows with a stub highdive, only inside dedicated xvfb-run"]
 fn an_own_whisper_file_is_saved_from_its_path_field_and_checked_at_once() {
     let (_dir, mut ui) = bar_with_stub(
         "voice_model = \"whisper\"\nvoice_language = \"en\"\n",
@@ -2263,11 +2292,17 @@ fn gnome_wayland_is_guided_through_what_it_has_to_allow() {
     let script = dir.path().join("highdive");
     let cases = r#""doctor --gnome-bridge")
     echo >> "$D/checks"
+    if [ ! -e "$D/extension" ]; then
+        echo "FAIL  Highdive's GNOME Shell extension is disabled."
+        printf '      Press Turn on in Settings, or run highdive setup extension.\n'
+        exit 1
+    fi
     echo "INFO  The Highdive GNOME extension is on (version 8)."
     if [ -e "$D/allowed" ]; then echo "PASS  Screen and input access is saved."; exit 0; fi
     echo "FAIL  Screen and input access is not allowed (missing)."
     printf '      Press Allow in Settings, or run highdive setup screen.\n'
     exit 1 ;;
+"setup extension --json-progress") touch "$D/extension" ;;
 "setup screen --json-progress") touch "$D/allowed" ;;
 "setup controls on --json-progress") touch "$D/listed" ;;
 "setup controls off --json-progress") rm "$D/listed" ;;
@@ -2296,8 +2331,16 @@ fn gnome_wayland_is_guided_through_what_it_has_to_allow() {
             .unwrap_or_default()
             .len()
     };
-    let before = checks();
+    // The first button turns the extension on, and then checks.
+    let extension = ui._runtime.path().join("extension");
+    assert!(!extension.exists());
     type_keys(&c, &[TAB]);
+    type_keys(&c, &text_keys(" "));
+    until("the extension to be on", || {
+        extension.exists().then_some(())
+    });
+    pause(900);
+    let before = checks();
     type_keys(&c, &text_keys(" "));
     until("Check to run the check", || {
         (checks() > before).then_some(())

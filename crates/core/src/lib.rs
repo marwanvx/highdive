@@ -37,7 +37,7 @@ pub use config::{
     VoiceSettings, WHISPER_SIZES, change_settings, change_subtitle_style, codex_consent,
     daily_spend_cap_cents, double_escape, engine_name, is_loopback, personal_settings, phrases,
     plan_audio_models, provider_consent, put_in_place, reply_place, request_settings,
-    settings_json, subtitle_style, tiers, voice_settings, while_held,
+    settings_json, sign_in_to_codex, subtitle_style, tiers, voice_settings, while_held,
 };
 #[cfg(any(target_os = "linux", windows))]
 pub use doctor::doctor;

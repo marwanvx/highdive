@@ -10,6 +10,7 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 - Drag the bar anywhere on the screen. It stays there after a restart, and near the bottom its text box, replies and questions open upward.
 - **Check** under Settings → Pointer and shortcuts says when GNOME still runs an older extension and a log out is needed. Before, it said all was well.
 - Waiting for something slow, such as a long installation, no longer counts as being stuck.
+- No terminal needed for setup: a button turns on the GNOME extension, or opens the log out dialog when GNOME has to load it first, and **Sign in** opens Codex's sign-in in the browser.
 - **See buttons and text in apps**, a new switch in the setup guide on GNOME and in Settings → Pointer and shortcuts on Linux: Firefox and other apps then tell Highdive their buttons, links and text. It is off until you turn it on.
 - Reading a long page or list no longer jumps over parts of it, and a scroll that moves nothing says so instead of looking like a frozen page.
 

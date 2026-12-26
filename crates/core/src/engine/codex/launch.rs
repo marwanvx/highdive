@@ -152,6 +152,17 @@ fn base(codex: &Path) -> Command {
     cmd
 }
 
+/// Codex's own sign-in, which opens the browser and ends once the user is done there.
+pub(super) fn login(configured: Option<&Path>) -> Result<std::process::Command, EngineError> {
+    let home = env::home_dir();
+    let codex = find_codex(configured, env::var_os("PATH").as_deref(), home.as_deref())?;
+    let mut cmd = base(&codex).into_std();
+    cmd.arg("login")
+        .stdin(Stdio::null())
+        .stderr(Stdio::inherit());
+    Ok(cmd)
+}
+
 /// `-c mcp_servers.NAME.enabled=false` for every MCP server the user's config still enables.
 /// A thread cannot switch them off, but the app-server's own config can; a name we cannot
 /// write as a plain TOML key stops the launch instead of leaving that server on.

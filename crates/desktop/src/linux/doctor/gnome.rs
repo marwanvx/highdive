@@ -30,13 +30,13 @@ impl Status {
             ),
             Self::Unregistered => (
                 "FAIL",
-                "GNOME has not registered the installed Highdive extension.",
-                "Sign out and back in, then enable Highdive in the GNOME Extensions app.",
+                "GNOME loads the new Highdive extension only when you log in.",
+                "Press Log out in Settings, or run highdive setup extension.",
             ),
             Self::Disabled => (
                 "FAIL",
                 "Highdive's GNOME Shell extension is disabled.",
-                "Open the GNOME Extensions app, turn on extensions if needed, then enable Highdive.",
+                "Press Turn on in Settings, or run highdive setup extension.",
             ),
             Self::Unsupported => (
                 "FAIL",
@@ -64,7 +64,7 @@ impl Status {
                 return (
                     false,
                     format!(
-                        "FAIL  GNOME still runs an older Highdive extension (version {version}), so some features are off.\n      Log out and in once to load the new one."
+                        "FAIL  GNOME still runs an older Highdive extension (version {version}), so some features are off.\n      Press Log out in Settings, or log out and in yourself, to load the new one."
                     ),
                 );
             }
@@ -202,8 +202,114 @@ pub(super) async fn check() -> Status {
     .unwrap_or(Status::Unavailable)
 }
 
+const SHELL_SETTINGS: &str = "org.gnome.shell";
+
+fn gsettings(args: &[&str]) -> Result<String, String> {
+    let out = std::process::Command::new("gsettings")
+        .args(args)
+        .output()
+        .map_err(|e| format!("gsettings: {e}"))?;
+    if !out.status.success() {
+        return Err(String::from_utf8_lossy(&out.stderr).trim().to_owned());
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
+}
+
+/// A list as `gsettings get` prints it, with or without our extension; none when it is so already.
+fn listed(list: &str, wanted: bool) -> Option<String> {
+    let ours = format!("'{UUID}'");
+    let mut items: Vec<&str> = list
+        .trim_start_matches("@as ")
+        .trim_matches(['[', ']'])
+        .split(", ")
+        .filter(|item| !item.is_empty())
+        .collect();
+    if items.contains(&ours.as_str()) == wanted {
+        return None;
+    }
+    items.retain(|item| *item != ours);
+    if wanted {
+        items.push(&ours);
+    }
+    Some(format!("[{}]", items.join(", ")))
+}
+
+/// GNOME follows its settings at once for an extension it knows, and at the next login for a new one,
+/// which `EnableExtension` would refuse.
+pub(super) async fn turn_on() -> Result<&'static str, String> {
+    let found = check().await;
+    if !matches!(
+        found,
+        Status::Unregistered | Status::Disabled | Status::Changing | Status::Advertised(_)
+    ) {
+        return Err(plain(&found));
+    }
+    if gsettings(&["get", SHELL_SETTINGS, "disable-user-extensions"])? == "true" {
+        // Turning them all on would start others too.
+        return Err("All GNOME extensions are switched off. Turn them on in the Extensions app, then try again.".into());
+    }
+    for (key, wanted) in [("disabled-extensions", false), ("enabled-extensions", true)] {
+        if let Some(list) = listed(&gsettings(&["get", SHELL_SETTINGS, key])?, wanted) {
+            gsettings(&["set", SHELL_SETTINGS, key, &list])?;
+        }
+    }
+    let mut now = found;
+    for _ in 0..15 {
+        if !matches!(
+            now,
+            Status::Disabled | Status::Changing | Status::Unavailable
+        ) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        now = check().await;
+    }
+    if now.report().0 {
+        return Ok("The Highdive GNOME extension is on.");
+    }
+    if !matches!(now, Status::Unregistered | Status::Advertised(_)) {
+        return Err(plain(&now));
+    }
+    let asked = async {
+        let bus = Connection::session().await?;
+        // 0: GNOME asks the user first.
+        bus.call_method(
+            Some("org.gnome.SessionManager"),
+            "/org/gnome/SessionManager",
+            Some("org.gnome.SessionManager"),
+            "Logout",
+            &(0u32,),
+        )
+        .await
+    };
+    asked
+        .await
+        .map(|_| "The Highdive GNOME extension starts at your next login.")
+        .map_err(|e| format!("Log out and in yourself to load the extension ({e})."))
+}
+
+fn plain(status: &Status) -> String {
+    let text = status.report().1.replace("\n      ", " ");
+    text.split_once("  ")
+        .map_or(text.clone(), |(_, text)| text.to_owned())
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn our_extension_is_added_to_and_taken_from_a_list_and_others_stay() {
+        let ours = format!("'{UUID}'");
+        assert_eq!(listed("@as []", true), Some(format!("[{ours}]")));
+        assert_eq!(listed("['a@b']", true), Some(format!("['a@b', {ours}]")));
+        assert_eq!(listed(&format!("['a@b', {ours}]"), true), None);
+        assert_eq!(
+            listed(&format!("[{ours}, 'a@b']"), false),
+            Some("['a@b']".into())
+        );
+        assert_eq!(listed(&format!("[{ours}]"), false), Some("[]".into()));
+        assert_eq!(listed("@as []", false), None);
+    }
+
     use super::*;
 
     #[test]
@@ -255,7 +361,7 @@ mod tests {
         assert!(metadata.contains(&format!("\"version\": {shipped},")));
         for old in [minimum, shipped - 1] {
             let (ok, detail) = version_status(Some(old)).report();
-            assert!(!ok && detail.starts_with("FAIL") && detail.contains("Log out and in"));
+            assert!(!ok && detail.starts_with("FAIL") && detail.contains("Press Log out"));
         }
         let (ok, detail) = version_status(Some(shipped)).report();
         assert!(ok && detail.starts_with("INFO"));
