@@ -49,6 +49,22 @@ fn date_line(t: &Local) -> String {
     )
 }
 
+/// Which system and desktop the model is working on, for the conversation's instructions.
+pub(crate) fn system() -> String {
+    format!("\n\n[System: {}]", crate::system::os::name())
+}
+
+/// Windows 11 still numbers itself 10.0: only the build tells the two apart.
+#[cfg(any(windows, test))]
+pub(crate) fn windows_name(major: u32, build: u32, server: bool) -> &'static str {
+    match (major, build) {
+        _ if server => "Windows Server",
+        (10, 22_000..) => "Windows 11",
+        (10, _) => "Windows 10",
+        _ => "Windows",
+    }
+}
+
 /// Where saved files go, for the conversation's instructions: it is the same for all its requests.
 /// Empty when the system names no folder.
 pub(crate) fn save_folders() -> String {
@@ -171,6 +187,14 @@ mod tests {
             date_line(&now),
             "[Now: Saturday 2027-01-03 09:05, UTC+05:45]"
         );
+    }
+
+    #[test]
+    fn windows_11_is_told_from_10_by_its_build() {
+        assert_eq!(windows_name(10, 19_045, false), "Windows 10");
+        assert_eq!(windows_name(10, 22_000, false), "Windows 11");
+        assert_eq!(windows_name(10, 26_100, true), "Windows Server");
+        assert_eq!(windows_name(11, 30_000, false), "Windows");
     }
 
     fn screen(x: i32, y: i32, width: i32, height: i32) -> Rect {

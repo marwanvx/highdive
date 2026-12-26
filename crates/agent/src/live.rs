@@ -57,6 +57,7 @@ impl About {
             None
         };
         let mut about = Self::new(settings.custom_instructions, memory);
+        about.instructions.push_str(&facts::system());
         about.instructions.push_str(&facts::save_folders());
         Ok(about)
     }
@@ -683,15 +684,17 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn a_conversation_is_told_where_saved_files_go() {
-        const TEST: &str = "live::tests::a_conversation_is_told_where_saved_files_go";
+    fn a_conversation_is_told_the_system_and_where_saved_files_go() {
+        const TEST: &str =
+            "live::tests::a_conversation_is_told_the_system_and_where_saved_files_go";
         // Folders are the user's, so this gets a process with a home of its own.
         if std::env::var_os("HIGHDIVE_TEST_FOLDERS").is_some() {
             let told = About::read().unwrap().instructions;
-            assert!(
-                told.ends_with("\n\n[Save folders: Documents ~/Dokumente]"),
-                "{told}"
-            );
+            let (before, folders) = told.rsplit_once("\n\n").unwrap();
+            assert_eq!(folders, "[Save folders: Documents ~/Dokumente]");
+            let system = before.rsplit_once("\n\n").unwrap().1;
+            assert!(system.starts_with("[System: "), "{system}");
+            assert!(system.ends_with(", GNOME]"), "{system}");
             return;
         }
         let home = tempfile::tempdir().unwrap();
@@ -700,6 +703,7 @@ mod tests {
         let out = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", TEST])
             .env("HIGHDIVE_TEST_FOLDERS", "1")
+            .env("XDG_CURRENT_DESKTOP", "GNOME")
             .envs(
                 ["HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"]
                     .map(|var| (var, home.path())),

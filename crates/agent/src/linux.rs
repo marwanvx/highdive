@@ -6,5 +6,6 @@ pub mod control;
 pub(crate) mod elements;
 pub(crate) mod files;
 pub mod open;
+pub(crate) mod os;
 pub mod portal;
 pub mod x11;
