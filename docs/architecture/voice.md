@@ -25,7 +25,7 @@ A full queue never blocks the microphone. The decoder may fall 60 s behind, so s
 
 ## Push-to-talk
 
-One listener has two ways to talk. The bar starts it (`highdive listen --bar`) once a voice model is chosen, with the microphone closed; the mic button writes `open` or `close` to its stdin, and the pipe's end ends it. The microphone is open only while the talk key is held or the button is on. A held key is one utterance, sent on release; with the button on, the speech gate ends each utterance, and open listening goes on after a hold. A local model is loaded at the first press or click, and audio heard meanwhile waits in the queue. A listener that dies is restarted once, then shown as failed.
+The bar starts one listener (`highdive listen --bar`) once a voice model is chosen, with the microphone closed; the mic button writes `open` or `close` to its stdin, and the pipe's end ends it. The microphone is open only while the talk key is held or the button is on. A local model is loaded at the first press or click, and audio heard meanwhile waits in the queue. A listener that dies is restarted once, then shown as failed.
 
 The key comes from the XDG GlobalShortcuts portal (GNOME 48+, KDE), which needs the installed `io.github.marwanvx.highdive.voice` desktop entry. GNOME keeps only the shortcuts an app bound last and asks again for the others, so the talk key and the type shortcut, bound by two processes, have an entry each. A refusal is kept in the state folder until the shortcut changes. It is bound beside the button, so a refused shortcut is said once and the button still works. A lost portal session is registered again after 1 s, doubling to 30 s. Pressing the key while a task runs stops the task and does not listen.
 
@@ -52,11 +52,11 @@ Every engine works with the talk key and the mic button.
 
 **Audio capture** is mixed to mono and reduced to 16 kHz through a windowed-sinc low-pass ([`resample.rs`](../../crates/voice/src/resample.rs)): flat to 7 kHz, over 40 dB down from 9 kHz.
 
-**Most accurate local model:** for English, Moonshine Medium, by [its publisher's figures](https://moonshine-voice.readthedocs.io/en/latest/models/accuracy/) (6.65% word error averaged over the Open ASR Leaderboard's sets, against 12.00% for Tiny); Highdive has not measured it against Whisper. Settings chooses it first. Other languages have no Moonshine Medium; there Whisper `large-v3-turbo` is the largest choice and slow on older machines.
+Settings offers Moonshine Medium (English only) first, as the most accurate local model by [its publisher's figures](https://moonshine-voice.readthedocs.io/en/latest/models/accuracy/). Highdive has not measured it against Whisper.
 
 ## From text to action
 
-Moonshine returns no probabilities, so a final is checked for plausibility ([`confidence.rs`](../../crates/voice/src/confidence.rs)): enough speech (250 ms), a believable rate of characters per second, no word dominating, few odd characters. A doubtful final does nothing, even if it is a command. The check does not catch a fluent hallucination, and any other plausible sentence goes to the agent. Use push-to-talk or turn the microphone off in noisy or private places.
+Moonshine returns no probabilities, so a final is checked for plausibility ([`confidence.rs`](../../crates/voice/src/confidence.rs)): enough speech (250 ms), a believable rate of characters per second, no word dominating, few odd characters. A doubtful final does nothing, even if it is a command. The check does not catch a fluent hallucination, and any other plausible sentence goes to the agent.
 
 Reflexes are stop, cancel, pause, yes and no, matched as the whole utterance against English and the voice language ([phrase tables](../../crates/core/src/reflexes)). Stop, cancel and pause also act on partial text, so a partial that equals one halts early. When nothing was running, the sentence goes on: "stop the music" is a request. They never wait for a model. A spoken yes never approves; see [safety](../SAFETY.md).
 
@@ -78,4 +78,4 @@ The Moonshine library comes from the official wheel: Linux x86-64 or aarch64, Wi
 
 The daemon speaks with Piper through `aplay`, so both programs must be on its `PATH`, along with a voice for the language. A voice reads only its own script; Latin text under a non-Latin voice uses the English voice if installed. Otherwise the reply stays on screen. A new request, the talk key, Stop or pause cuts playback off. Piper is one process per reply, started when the request begins so its voice is loaded by the time the text arrives; it is killed if the request ends without a spoken reply, and replaced if the reply needs another voice.
 
-There is no echo cancellation. Use headphones while the microphone is on.
+There is no echo cancellation.
