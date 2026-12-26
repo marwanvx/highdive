@@ -1603,7 +1603,7 @@ fn bar_with_stub_listener(config: &str) -> (tempfile::TempDir, Ui) {
 [ "$*" = "listen --bar" ] || exit 1
 touch "$XDG_RUNTIME_DIR/started"
 echo >> "$XDG_RUNTIME_DIR/starts"
-cat >/dev/null
+while read -r line; do echo "$line" >> "$XDG_RUNTIME_DIR/lines"; done
 touch "$XDG_RUNTIME_DIR/stopped"
 "#,
     )
@@ -1639,20 +1639,39 @@ fn microphone_without_a_model_opens_settings_without_starting_a_listener() {
 
 #[test]
 #[ignore = "opens a bar with a stub voice process, only inside dedicated xvfb-run"]
-fn microphone_launch_is_explicit_and_its_private_pipe_closes_on_toggle() {
+fn the_listener_idles_and_the_mic_button_only_opens_and_closes_it() {
     let (_dir, ui) = bar_with_stub_listener("voice_model = \"medium\"\n");
     let (c, root, _, _) = connect();
     let bar = until("the bar", || window(&c, root, "Highdive"));
-    pause(500);
     let mark = |name| ui._runtime.path().join(name).exists();
-    assert!(!mark("started"));
-    let toggle = || click_tool(&c, root, bar, MIC);
-    toggle();
-    until("start listening", || mark("started").then_some(()));
+    until("the idle listener", || mark("started").then_some(()));
     pause(750);
-    assert!(!mark("stopped"));
+    assert!(!mark("lines"));
+    let toggle = || click_tool(&c, root, bar, MIC);
+    let lines = ui._runtime.path().join("lines");
+    let said = move || std::fs::read_to_string(&lines).unwrap_or_default();
     toggle();
-    until("end listening", || mark("stopped").then_some(()));
+    until("the mic to open", || (said() == "open\n").then_some(()));
+    pause(750);
+    toggle();
+    until("the mic to close", || {
+        (said() == "open\nclose\n").then_some(())
+    });
+    assert!(!mark("stopped"));
+}
+
+#[test]
+#[ignore = "opens a bar with a stub voice process, only inside dedicated xvfb-run"]
+fn a_crashing_listener_is_restarted_once() {
+    let (_dir, ui) = bar_with_stub(
+        "voice_model = \"medium\"\n",
+        "#!/bin/sh\n[ \"$*\" = \"listen --bar\" ] && echo >> \"$XDG_RUNTIME_DIR/starts\"\nexit 1\n",
+    );
+    let starts = ui._runtime.path().join("starts");
+    let started = move || std::fs::read_to_string(&starts).map_or(0, |s| s.lines().count());
+    until("the second start", || (started() == 2).then_some(()));
+    pause(2000);
+    assert_eq!(started(), 2);
 }
 
 #[test]
@@ -1662,10 +1681,10 @@ fn the_microphone_restarts_for_a_voice_change_between_utterances_and_for_nothing
     let (c, root, _, _) = connect();
     let bar = until("the bar", || window(&c, root, "Highdive"));
     pause(500);
-    click_tool(&c, root, bar, MIC);
     let starts = ui._runtime.path().join("starts");
     let started = move || std::fs::read_to_string(&starts).map_or(0, |s| s.lines().count());
     until("start listening", || (started() == 1).then_some(()));
+    click_tool(&c, root, bar, MIC);
     // The page rereads the file each time it is opened.
     let saved = |ui: &mut Ui, text: &str| {
         ui.set_config(text);
@@ -1686,6 +1705,8 @@ fn the_microphone_restarts_for_a_voice_change_between_utterances_and_for_nothing
     until("the restarted listener", || (started() == 2).then_some(()));
     pause(1000);
     assert_eq!(started(), 2);
+    let lines = std::fs::read_to_string(ui._runtime.path().join("lines")).unwrap();
+    assert_eq!(lines, "open\nopen\n", "the mic was on, so it is on again");
 }
 
 #[test]
@@ -1715,6 +1736,47 @@ echo end >> "$XDG_RUNTIME_DIR/keys"
     until("the new shortcut", || {
         let seen = seen();
         (seen.matches("start").count() == 2 && seen.matches("end").count() == 1).then_some(())
+    });
+}
+
+#[test]
+#[ignore = "opens a bar with a stub updater, only inside dedicated xvfb-run"]
+fn an_update_is_found_installed_and_started_only_when_pressed() {
+    let (_dir, mut ui) = bar_with_stub(
+        "",
+        r#"#!/bin/sh
+echo "$*" >> "$XDG_RUNTIME_DIR/calls"
+case "$*" in
+"setup update check --json")
+    echo '{"current":"0.2.0","latest":"0.3.0","newer":true,"bytes":5,"downloaded":true,"packaged":true}' ;;
+"setup update install --json-progress")
+    echo '{"done":5,"total":5}' ;;
+"setup update relaunch") ;;
+*) exit 1 ;;
+esac
+"#,
+    );
+    let (c, root, _, _) = connect();
+    let log = ui._runtime.path().join("calls");
+    let called = move |what: &str| {
+        std::fs::read_to_string(&log)
+            .unwrap_or_default()
+            .contains(what)
+    };
+    open_settings(&mut ui, &c, root);
+    assert!(!called("update"), "a start asks nothing yet");
+    // Past the rows of the home page to "Check for updates", which then is "Install".
+    type_keys(&c, &[TAB; 9]);
+    type_keys(&c, &text_keys(" "));
+    until("the check", || called("update check").then_some(()));
+    pause(500);
+    assert!(!called("update install"), "installing is the user's choice");
+    type_keys(&c, &text_keys(" "));
+    until("the new copy to be started", || {
+        called("update relaunch").then_some(())
+    });
+    until("this one to leave", || {
+        ui.child.try_wait().unwrap().map(|_| ())
     });
 }
 

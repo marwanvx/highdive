@@ -45,6 +45,7 @@ fn main() {
         "ConfirmRow.qml",
         "InstructionsSettings.qml",
         "MemorySettings.qml",
+        "UpdateSection.qml",
     ]))
     .qrc_resources([
         "shaders/mind.vert.qsb",

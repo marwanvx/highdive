@@ -19,7 +19,7 @@ fn chosen(code: Option<&str>) -> Result<&'static Language> {
 }
 
 /// Progress for the terminal, or one JSON object per line for the settings page (`--json-progress`).
-fn reporter(json: bool) -> impl FnMut(&str, u64, u64) {
+pub(crate) fn reporter(json: bool) -> impl FnMut(&str, u64, u64) {
     let (mut file, mut percent) = (String::new(), u64::MAX);
     move |name, done, total| {
         let new_file = name != file;

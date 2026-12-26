@@ -126,7 +126,7 @@ Window {
         talk_hotkey: "Super+Alt+Space", type_hotkey: "Ctrl+Alt+Return",
         teach_me: false, approvals: "dangerous", spoken_replies: true, double_escape_ms: 600,
         daily_spend_cap_cents: 500, subtitle_color: "#f5f8ff", custom_instructions: "", memory: false,
-        subtitle_background: "#161c26", subtitle_size: 24, show_guide: false
+        subtitle_background: "#161c26", subtitle_size: 24, show_guide: false, update_automatically: true
     })
     property var tiers: []
     property int maxInstructions: 4000
@@ -469,6 +469,12 @@ Window {
 
     // A user close hides just this page. A daemon disconnect must let Qt exit.
     property bool shuttingDown: false
+    // Qt gives up quitting when a window refuses to close, as this one otherwise does.
+    function leave() {
+        shuttingDown = true
+        Qt.quit()
+    }
+    signal updateReady(string version)
     onClosing: function(close) {
         close.accepted = shuttingDown
         visible = false
@@ -759,6 +765,11 @@ Window {
                         }
                     }
 
+                    UpdateSection {
+                        controller: page
+                        onReady: version => page.updateReady(version)
+                    }
+
                     SettingsButton {
                         anchors.horizontalCenter: parent.horizontalCenter
                         kind: "ghost"
@@ -823,11 +834,7 @@ Window {
                     anchors.horizontalCenter: parent.horizontalCenter
                     kind: "danger"
                     label: qsTr("Quit Highdive")
-                    // Qt gives up quitting when a window refuses to close, as this one otherwise does.
-                    onClicked: {
-                        page.shuttingDown = true
-                        Qt.quit()
-                    }
+                    onClicked: page.leave()
                 }
             }
 

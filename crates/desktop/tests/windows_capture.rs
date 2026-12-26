@@ -197,6 +197,24 @@ async fn what_covers_the_window_is_black_and_its_menu_is_not() {
         |f: &ModelFrame| black(f, covering) && black(f, bar_at) && at(f, whole, beside) != BLACK;
     look_until(&mut screen, ours, "the covered parts in black", masked);
 
+    // Of one of ours that is cut to a region, only that part is black: the rest shows what is behind.
+    let window_of = |w: &TestWindow| HWND(w.id() as *mut _);
+    // SAFETY: a window that lives for the test; Windows owns a region it accepts.
+    unsafe {
+        let part = CreateRectRgn(0, 0, bar_at.width / 2, bar_at.height);
+        assert_ne!(SetWindowRgn(window_of(&bar), Some(part), true), 0);
+    }
+    let half = Rect {
+        width: bar_at.width / 2,
+        ..bar_at
+    };
+    look_until(&mut screen, ours, "only the bar's part in black", |f| {
+        black(f, half) && at(f, whole, (bar_at.x + bar_at.width - 1, bar_at.y)) != BLACK
+    });
+    // SAFETY: as above; no region gives the whole window back.
+    unsafe { assert_ne!(SetWindowRgn(window_of(&bar), None, true), 0) };
+    look_until(&mut screen, ours, "the covered parts in black", masked);
+
     // Hidden from capture, the covering window would show what is behind it: still black.
     assert!(other.command("hide"));
     let raw = wait_until("it to leave the screen's own picture", || {

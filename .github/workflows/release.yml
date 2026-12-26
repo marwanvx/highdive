@@ -1,150 +1,67 @@
 name: Release
 
-# Builds and tries the packages when packaging changes. A tag v<version> also publishes them.
+# A tag v<version> publishes the packages that packages.yml built and tried from exactly these files, in the pull
+# request that set the version. Nothing is built again.
 on:
-  workflow_dispatch:
-  pull_request:
-    paths:
-      - packaging/**
-      - crates/*/build.rs
-      - gnome-extension/metadata.json
-      - .github/workflows/release.yml
-      - .github/workflows/windows-package.yml
-      - .github/windows-package-*.ps1
   push:
     tags: ["v*"]
 
 permissions:
   contents: read
 
-env:
-  CARGO_INCREMENTAL: 0
-
 jobs:
-  versions:
-    name: Versions agree
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - run: |
-          version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
-          grep "<release version=\"$version\"" packaging/linux/*.metainfo.xml
-          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
-            [[ "$GITHUB_REF_NAME" == "v$version" ]]
-            grep -F "## [$version]" CHANGELOG.md
-          fi
-
-  linux:
-    name: Ubuntu ${{ matrix.ubuntu }}, ${{ matrix.arch }}
-    strategy:
-      fail-fast: false
-      matrix: &linux
-        ubuntu: ["24.04", "26.04"]
-        arch: [amd64, arm64]
-    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
-    # Each package needs the Qt of the system it is for.
-    container: ubuntu:${{ matrix.ubuntu }}
-    timeout-minutes: 60
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - name: Install build dependencies
-        run: |
-          apt-get update
-          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends build-essential pkg-config git \
-            ca-certificates curl python3 rustup dpkg-dev libasound2-dev libpipewire-0.3-dev libclang-dev \
-            qt6-base-dev qt6-declarative-dev
-
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git
-            target
-          key: ubuntu-${{ matrix.ubuntu }}-${{ matrix.arch }}-package-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', '**/Cargo.toml', 'packaging/linux/package.sh') }}
-
-      - run: rm -rf target/package && packaging/linux/package.sh
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: highdive-ubuntu${{ matrix.ubuntu }}-${{ matrix.arch }}
-          path: target/package/highdive_*
-          if-no-files-found: error
-          retention-days: 30
-
-  try-linux:
-    name: Try on Ubuntu ${{ matrix.ubuntu }}, ${{ matrix.arch }}
-    needs: linux
-    strategy:
-      fail-fast: false
-      matrix: *linux
-    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
-    container: ubuntu:${{ matrix.ubuntu }}
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: highdive-ubuntu${{ matrix.ubuntu }}-${{ matrix.arch }}
-          path: download
-      - run: packaging/linux/try.sh download
-
-  windows:
-    name: Windows
-    uses: ./.github/workflows/windows-package.yml
-
   publish:
     name: Publish
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: [versions, try-linux, windows]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
+      actions: read
       contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: highdive-*
-          path: download
-          merge-multiple: true
+      - name: Get the tested packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          grep -Fx "version = \"$version\"" Cargo.toml
+          grep "<release version=\"$version\"" packaging/linux/*.metainfo.xml
+          grep -F "## [$version]" CHANGELOG.md
+          tree=$(git rev-parse 'HEAD^{tree}')
+          gh api "repos/$GITHUB_REPOSITORY/actions/workflows/packages.yml/runs?status=success&per_page=30" \
+            --jq '.workflow_runs[] | select(.head_repository.full_name == .repository.full_name) | "\(.id) \(.head_sha)"' > runs
+          while read -r id commit; do
+            if [[ $(gh api "repos/$GITHUB_REPOSITORY/git/commits/$commit" --jq .tree.sha) == "$tree" ]]; then
+              gh run download "$id" --dir artifacts --pattern 'highdive-linux-*' --pattern highdive-windows-setup
+              mkdir download && mv artifacts/*/* download/
+              exit 0
+            fi
+          done < runs
+          echo "::error::No successful Packages run has these files. Run Packages on this commit, then this again."
+          exit 1
 
       - name: Create the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           version=${GITHUB_REF_NAME#v}
-          # The portable zip is for the checks in windows-package.yml.
-          rm download/*.zip download/*.zip.sha256
           (cd download && sha256sum --check ./*.sha256)
           # This version's lines of the changelog.
-          awk -v head="## [$version]" 'index($0, head) == 1 { on = 1; next } /^## \[|^\[/ { on = 0 } on' CHANGELOG.md > notes.md
-          cat >> notes.md <<EOF
+          awk -v head="## [$version]" 'index($0, head) == 1 { on = 1; next } /^## \[|^\[/ { on = 0 } on' CHANGELOG.md > changes.md
+          cat - changes.md > notes.md <<EOF
+          ## Download
 
-          ## Downloads
-
-          | System | File |
+          | Your computer | File |
           |---|---|
-          | Ubuntu 24.04, Intel or AMD | \`highdive_${version}_ubuntu24.04_amd64.deb\` |
-          | Ubuntu 24.04, ARM | \`highdive_${version}_ubuntu24.04_arm64.deb\` |
-          | Ubuntu 26.04, Intel or AMD | \`highdive_${version}_ubuntu26.04_amd64.deb\` |
-          | Ubuntu 26.04, ARM | \`highdive_${version}_ubuntu26.04_arm64.deb\` |
-          | Windows 10 and 11, 64-bit (untested preview) | \`Highdive-${version}-windows-x64-setup.exe\` |
+          | **Ubuntu 24.04 or later** | [highdive_${version}_amd64.deb](https://github.com/$GITHUB_REPOSITORY/releases/download/v$version/highdive_${version}_amd64.deb) |
+          | Ubuntu 24.04 or later on an ARM processor | [highdive_${version}_arm64.deb](https://github.com/$GITHUB_REPOSITORY/releases/download/v$version/highdive_${version}_arm64.deb) |
+          | Windows 10 and 11 (untested preview) | [Highdive-${version}-windows-x64-setup.exe](https://github.com/$GITHUB_REPOSITORY/releases/download/v$version/Highdive-${version}-windows-x64-setup.exe) |
 
-          Each file has a \`.sha256\` beside it. [How to install](https://github.com/$GITHUB_REPOSITORY#install)
+          [How to install](https://github.com/$GITHUB_REPOSITORY#install)
+
+          ## What changed
           EOF
           gh release create "$GITHUB_REF_NAME" download/* --verify-tag --title "Highdive $version" --notes-file notes.md

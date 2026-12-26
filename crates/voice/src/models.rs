@@ -565,6 +565,39 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// Whether a file is there and is the one its checksum names.
+pub fn matches(path: &Path, sha256: &str, size: u64) -> bool {
+    verified(path, sha256, size)
+}
+
+/// One file that is not pinned here, with the checksum its publisher gives.
+pub fn fetch_file(
+    url: &str,
+    dest: &Path,
+    sha256: &str,
+    size: u64,
+    progress: &mut Progress,
+) -> Result<()> {
+    if verified(dest, sha256, size) {
+        return Ok(());
+    }
+    let name = dest.file_name().unwrap_or_default().to_string_lossy();
+    progress(&name, 0, size);
+    fetch(url, dest, sha256, size, &mut |have| {
+        progress(&name, have, size)
+    })
+}
+
+/// A short text answer over HTTPS.
+pub fn text(url: &str, max: u64) -> Result<String> {
+    let mut response = agent().get(url).header("User-Agent", "highdive").call()?;
+    Ok(response
+        .body_mut()
+        .with_config()
+        .limit(max)
+        .read_to_string()?)
+}
+
 pub(crate) fn verified(path: &Path, sha256: &str, size: u64) -> bool {
     len(path) == size && digest(path).is_ok_and(|d| d == sha256)
 }
