@@ -6,7 +6,7 @@ Highdive sees the screen and controls the mouse, keyboard and files of the perso
 
 Do not open a public issue. Use GitHub's private reporting: on the repository page, open the **Security** tab and choose [**Report a vulnerability**](https://github.com/marwanvx/highdive/security/advisories/new). Say what an attacker needs, what happens, and how to reproduce it, with the version or commit and your system. Leave out real keys and other people's data.
 
-There are no releases yet, so fixes are made on the `main` branch.
+Fixes go into the next release. Only the [latest release](https://github.com/marwanvx/highdive/releases/latest) is supported.
 
 ## In scope
 

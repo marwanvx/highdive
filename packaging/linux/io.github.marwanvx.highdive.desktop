@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Highdive
+GenericName=Desktop assistant
+Comment=Type or say what you want and it does it in any app
+Exec=highdive
+Icon=io.github.marwanvx.highdive
+Terminal=false
+Categories=Utility;Accessibility;
+Keywords=AI;assistant;agent;automation;voice;computer use;chat;
+StartupWMClass=highdive-ui

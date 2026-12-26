@@ -108,8 +108,7 @@ $crlf = { param($from, $to, $with) $text = Get-Content $from -Raw
 $qt = qmake -query QT_VERSION
 & $crlf packaging\windows\README.txt "$stage\README.txt" @{ '@VERSION@' = $version }
 $licenses = New-Item "$stage\licenses" -ItemType Directory
-Copy-Item LICENSE-APACHE "$licenses\Highdive-Apache-2.0.txt"
-Copy-Item LICENSE-MIT "$licenses\Highdive-MIT.txt"
+Copy-Item LICENSE "$licenses\Highdive-Apache-2.0.txt"
 Copy-Item packaging\windows\licenses\LGPL-3.0.txt, packaging\windows\licenses\GPL-3.0.txt $licenses
 & $crlf packaging\windows\licenses\Qt-and-runtime.txt "$licenses\Qt-and-runtime.txt" @{
     '@QTSERIES@' = ($qt -replace '\.\d+$'); '@QT@' = $qt }

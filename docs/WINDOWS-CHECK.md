@@ -10,7 +10,7 @@ Windows version (Start, type `winver`): `[                    ]` PC maker and mo
 
 | # | Do this | This should happen | What happened |
 |---|---|---|---|
-| 1 | Right-click the downloaded zip, **Extract All**, open the new folder, double-click **Start Highdive**. | A small black bar appears at the top; Settings opens. No black console window. Write down every warning Windows or your antivirus shows, word for word. | [ ] |
+| 1 | Run the downloaded `setup.exe` and let it start Highdive. | A small black bar appears at the top; Settings opens. No black console window. Write down every warning Windows or your antivirus shows, word for word. | [ ] |
 | 2 | In Settings, choose your AI provider. Close Settings with its X. | The bar stays. | [ ] |
 | 3 | Open Notepad. Point at the bar, click the keyboard button, type `write a short hello in three languages`, press Enter. Then click in Notepad and open the box with Ctrl+Alt+Enter. | The text appears in Notepad, nothing missing or doubled. You can keep typing in Notepad afterwards without clicking. | [ ] |
 | 4 | In Settings, Voice: choose speech on this computer, press **Download**, choose **Hold keys** and close Settings. Press the bar's microphone button and wait for "Mic on". Click in a long web page, hold Windows key+Alt+Space, say `scroll down`, release. | The download ends, and after a moment your provider scrolls the page. Windows may ask about the microphone. | [ ] |
@@ -31,12 +31,12 @@ Windows version (Start, type `winver`): `[                    ]` PC maker and mo
 | 19 | Switch on a dark or high-contrast theme, and set text size to 150% (Settings, Accessibility). | The bar and Settings stay readable and nothing is cut off. | [ ] |
 | 20 | In Settings, press **Quit Highdive**. Open Task Manager, Details, and look for `highdive`. | Nothing called highdive is left. | [ ] |
 | 21 | Start it again and time it until the bar shows. | Roughly how many seconds: | [ ] |
-| 22 | Remove it, following "How to remove everything" in README.txt. | The folder deletes with no "file in use" message. | [ ] |
+| 22 | Uninstall it: Settings, Apps, Installed apps, Highdive, Uninstall. | It asks about your settings and keys, and leaves no "file in use" message. | [ ] |
 
 ## What to send back
 
 1. This page with the boxes filled in, and the version and PC line.
-2. The text of `highdive doctor`: before step 20, open the Highdive folder, click the address bar, type `cmd`, press Enter, and run `highdive doctor`. Copy everything it prints.
+2. The text of `highdive doctor`: before step 20, open `%LOCALAPPDATA%\Programs\Highdive` in File Explorer, click the address bar, type `cmd`, press Enter, and run `highdive doctor`. Copy everything it prints.
 3. If the bar failed to start, the file `%LOCALAPPDATA%\highdive\highdive-ui.log`.
 
 Do not send screenshots or anything that shows your screen, documents or keys.

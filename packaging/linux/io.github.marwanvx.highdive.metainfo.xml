@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.marwanvx.highdive</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>Apache-2.0</project_license>
+  <name>Highdive</name>
+  <summary>Desktop assistant that works in any app</summary>
+  <developer id="io.github.marwanvx">
+    <name>Highdive contributors</name>
+  </developer>
+  <description>
+    <p>Type or say what you want. Highdive looks at the window you are working in and uses the mouse, keyboard and files to do it, planned by the AI provider you choose.</p>
+    <ul>
+      <li>Works in ordinary apps, with no plugin for each one</li>
+      <li>Asks before risky actions such as sending, deleting or buying</li>
+      <li>Stops when you press Escape twice</li>
+      <li>Can recognize speech on your own computer</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">io.github.marwanvx.highdive.desktop</launchable>
+  <icon type="stock">io.github.marwanvx.highdive</icon>
+  <categories>
+    <category>Utility</category>
+    <category>Accessibility</category>
+  </categories>
+  <url type="homepage">https://github.com/marwanvx/highdive</url>
+  <url type="bugtracker">https://github.com/marwanvx/highdive/issues</url>
+  <url type="donation">https://ko-fi.com/W4Y52BT776</url>
+  <url type="vcs-browser">https://github.com/marwanvx/highdive</url>
+  <screenshots>
+    <screenshot type="default">
+      <caption>The bar hearing a request, working, and at rest</caption>
+      <image>https://raw.githubusercontent.com/marwanvx/highdive/main/docs/screenshots/bar.png</image>
+    </screenshot>
+  </screenshots>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.1.0" date="2026-12-26"/>
+  </releases>
+</component>

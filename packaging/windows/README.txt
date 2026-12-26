@@ -13,12 +13,9 @@ It needs no administrator rights.
 
 
 HOW TO START
-  Installer (Highdive-@VERSION@-windows-x64-setup.exe): run it. It installs for your account only,
+  Run the installer (Highdive-@VERSION@-windows-x64-setup.exe). It installs for your account only,
   adds Highdive to the Start menu and starts it. Starting with Windows is off unless you tick it.
   Running a newer installer upgrades Highdive and keeps your settings.
-
-  Zip (installs nothing): extract the whole zip first (right-click it, "Extract All"; running it
-  from inside the zip does not work), then open the new folder and double-click "Start Highdive".
 
   The first time, a short setup guide opens. Choose an AI provider. You need your own account or
   key, and the provider may charge you. Speaking to it is optional.
@@ -33,7 +30,7 @@ WHAT WINDOWS MAY WARN ABOUT
   * "Windows protected your PC" or "unknown publisher": neither the installer nor the programs are
     signed, so Windows SmartScreen warns. First check that the download is whole and unchanged:
     compare what this prints in PowerShell with the .sha256 file published beside it
-        Get-FileHash .\Highdive-@VERSION@-windows-x64-setup.exe     (or the .zip)
+        Get-FileHash .\Highdive-@VERSION@-windows-x64-setup.exe
     If it matches and came from where you meant to, choose "More info", then "Run anyway".
   * "Smart App Control blocked an app" (some Windows 11 PCs): Windows then runs no unsigned program
     it does not know, and has no way to allow just one. Highdive cannot run on that PC for now. Do
@@ -76,15 +73,9 @@ HOW TO REMOVE IT
   Installed: Windows Settings, Apps, Installed apps, Highdive, Uninstall. It closes Highdive and
   asks whether to remove your settings, downloads and saved keys too; "No" keeps them.
 
-  Zip:
-  1. Quit Highdive (above).
-  2. Delete the folder you extracted, and the zip.
-  3. To remove your data too: delete the three folders under "Where your files are", and the
-     "highdive/" entries in Credential Manager.
-
   Highdive adds no service. It starts with Windows only if you ticked that in the installer.
 
 
 LICENCES
-  Highdive is free software under Apache-2.0 or MIT, at your choice. It includes Qt (LGPL-3.0),
+  Highdive is free software under Apache-2.0. It includes Qt (LGPL-3.0),
   Rust libraries and the Microsoft Visual C++ runtime. See the "licenses" folder.

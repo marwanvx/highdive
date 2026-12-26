@@ -1,30 +1,77 @@
+<div align="center">
+
+<img src="packaging/icons/highdive.svg" width="128" alt="">
+
 # Highdive
 
-Highdive is an open-source desktop assistant. You type or say a request, and it looks at the focused window and uses the mouse, keyboard and files to do it, in any app. A provider you choose plans the steps: Codex, a [provider with an API key](docs/CONFIGURATION.md#providers) such as OpenAI, Claude, Gemini or OpenRouter, or a server of your own.
+**Tell your computer what to do. Highdive does it, in any app.**
 
-![The bar hearing a request, working, and a reply](docs/screenshots/bar.png)
+[![CI](https://img.shields.io/github/actions/workflow/status/marwanvx/highdive/ci.yml?branch=main&label=CI)](https://github.com/marwanvx/highdive/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/marwanvx/highdive)](https://github.com/marwanvx/highdive/releases/latest)
+[![Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
-## What works
+[![Support me on Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/W4Y52BT776)
 
-- **Linux:** native X11 and GNOME Wayland (GNOME 45 to 50; only 50.1 has been run). KDE and other Wayland desktops cannot run tasks yet.
-- **Windows:** an [untested preview](docs/COMPATIBILITY.md#windows) that has never run on a Windows 10 or 11 PC.
-- **macOS:** not supported.
-- **Voice:** optional, recognized on your computer or by Deepgram, in [several languages](docs/COMPATIBILITY.md#voice-languages). The interface is English.
+[Install](#install) · [First task](#first-task) · [Documentation](#documentation) · [Contributing](CONTRIBUTING.md)
 
-It is an early project with no release yet.
+<img src="docs/screenshots/bar.png" width="500" alt="Highdive's bar hearing a request, showing the step it is working on, and at rest">
 
-## Safety and limits
+</div>
 
-- With no provider chosen, no request or screenshot is sent. Choosing one is your permission to send it your requests and pictures of the window you are working in. See [privacy](docs/PRIVACY.md).
-- By default it asks before risky actions such as sending, deleting or buying, and it leaves password and payment fields to you. This depends on what each app reports and has [known gaps](docs/SAFETY.md#known-gaps).
-- To stop a task, press the Stop button beside the bar or press Escape twice. Stop cannot undo what was already done.
-- The model makes mistakes. Watch it, and try it on things that do not matter first.
+Highdive is an open-source AI desktop assistant and computer use agent for Linux, and a free alternative to Skydive. Type or say what you want: it looks at the window you are working in and uses the mouse, keyboard and files to get it done. You choose the AI model that plans the steps.
 
-## Install and run (Ubuntu)
+> "Rename these photos by date." · "Reply to Maya that I'm running late." · "Turn on dark mode." · "Add up the totals in these invoices."
 
-For Windows, see [using Highdive](docs/USING.md#windows).
+## Why Highdive
 
-1. Install the packages and [rustup](https://rustup.rs) (or `sudo apt install rustup`). The pinned Rust version downloads on the first build.
+- **Any app.** It works with what is on the screen, so apps need no plugin or integration.
+- **Your choice of AI.** Use a ChatGPT plan through Codex, an API key for OpenAI, Claude, Gemini, OpenRouter, DeepSeek and [others](docs/CONFIGURATION.md#providers), or your own server.
+- **You stay in charge.** By default it asks before risky actions such as sending, deleting or buying. Press Escape twice to stop it.
+- **Talk or type.** Speech can be recognized on your own computer, in [many languages](docs/COMPATIBILITY.md#voice-languages). The microphone is off until you turn it on.
+- **Private by default.** No account with us and no telemetry. Until you choose a provider, no request or screenshot leaves your computer. API keys stay in the system keyring.
+- **Out of the way.** A small bar at the top of the screen, not another chat window.
+
+## Supported systems
+
+| System | Status |
+|---|---|
+| Linux, GNOME on Wayland | Supported: GNOME 45 to 50, run on 50.1 |
+| Linux, X11 | Supported, with [limits](docs/COMPATIBILITY.md#native-x11) |
+| Linux, KDE and other Wayland desktops | Not yet |
+| Windows 10 and 11 | [Untested preview](docs/COMPATIBILITY.md#windows) |
+| macOS | Not supported |
+
+## Install
+
+### Ubuntu 24.04 and 26.04
+
+Download the `.deb` for your Ubuntu version and processor (`amd64` for Intel and AMD, `arm64` for ARM) from the [latest release](https://github.com/marwanvx/highdive/releases/latest), then:
+
+```sh
+sudo apt install ./highdive_*.deb
+```
+
+On **GNOME Wayland**, log out and back in, then turn on the extension and allow screen access once:
+
+```sh
+gnome-extensions enable highdive@marwanvx.github.io
+highdive setup screen
+```
+
+In the system dialog, allow the screen, pointer and keyboard, and let it be remembered. Check everything with `highdive doctor`, then start **Highdive** from your apps.
+
+### Windows (untested preview)
+
+Run the `setup.exe` from the [latest release](https://github.com/marwanvx/highdive/releases/latest). It is not signed, so Windows warns about it: see [Highdive on Windows](docs/USING.md#windows).
+
+### From source
+
+For another Ubuntu version or distribution.
+
+<details>
+<summary>Build it (packages named as on Ubuntu)</summary>
+
+1. Install the packages and [rustup](https://rustup.rs). The pinned Rust version downloads on the first build.
 
    ```sh
    # build
@@ -46,7 +93,7 @@ For Windows, see [using Highdive](docs/USING.md#windows).
    ./run --version
    ```
 
-3. **GNOME Wayland only** (X11 users skip this). Install the Shell extension:
+3. On GNOME Wayland, link the extension, then log out and back in:
 
    ```sh
    extensions="${XDG_DATA_HOME:-$HOME/.local/share}/gnome-shell/extensions"
@@ -54,29 +101,22 @@ For Windows, see [using Highdive](docs/USING.md#windows).
    ln -s "$PWD/gnome-extension" "$extensions/highdive@marwanvx.github.io"
    ```
 
-   Log out and back in, then run these from the checkout:
+4. Continue as above with `./run` in place of `highdive`. Start it with `./run` and keep that terminal open.
 
-   ```sh
-   gnome-extensions enable highdive@marwanvx.github.io
-   ./run setup screen
-   ```
-
-   `setup screen` is required once before your first task (the setup guide's **Allow…** button does the same). In the system dialog, allow screen, pointer and keyboard access and let it be remembered.
-
-4. Check the setup with `./run doctor`, then start Highdive with `./run`. Keep that terminal open.
+</details>
 
 ## First task
 
-1. The first start opens a short setup guide, where you can skip any step. Choose who answers:
-   - **ChatGPT plan** (Codex): install the Codex app or the `codex` command line tool and sign in to it with a ChatGPT account. On Windows, if Highdive does not find the app's copy, install the command line tool.
-   - **A provider with an API key** (OpenAI, Anthropic, Gemini, OpenRouter and others): paste your key and press **Connect**, then pick a model.
-   - **Your server** (OpenAI or Anthropic API): enter its address and pick a model that accepts images and tools, plus a key if the server needs one.
-2. API use is capped at $5 a day by default. See [what the cap covers](docs/CONFIGURATION.md) before relying on it.
-3. Go through the rest of the guide (voice or typing), then open an empty document in a text editor and keep it focused.
-4. Click the keyboard button on the bar, type `Type hello in this empty document and check the text. Leave it unsaved.` and press Enter.
-5. If the bar asks **Allow this?**, check what it names before you click **Allow**.
+1. The first start opens a short setup guide. Choose who answers: your ChatGPT plan (install [Codex](https://github.com/openai/codex) and sign in), an API key, or your own server with a model that accepts images and tools.
+2. Open an empty document in a text editor and keep it focused.
+3. Click the keyboard button on the bar, type `Type hello in this empty document and check the text. Leave it unsaved.` and press Enter.
+4. When the bar asks **Allow this?**, check what it names before you click **Allow**.
 
-The microphone is off until you turn it on.
+API use is capped at $5 a day by default. Read [what the cap covers](docs/CONFIGURATION.md) before you rely on it.
+
+## Good to know
+
+This is an early release and AI models make mistakes, so watch it work and try it first on things that do not matter. Choosing a provider sends it your requests and pictures of the window you are working in. Approvals depend on what each app reports and have [known gaps](docs/SAFETY.md#known-gaps). Stop cannot undo what was already done.
 
 ## Documentation
 
@@ -85,12 +125,20 @@ The microphone is off until you turn it on.
 - [Safety](docs/SAFETY.md) and [privacy](docs/PRIVACY.md)
 - [Supported desktops and languages](docs/COMPATIBILITY.md)
 - [Architecture](docs/ARCHITECTURE.md) and [development](docs/DEVELOPMENT.md)
-- [Roadmap](ROADMAP.md)
+- [Changelog](CHANGELOG.md)
+
+Highdive is an independent project, written in Rust and Qt. It is not affiliated with Skydive.
 
 ## Contributing
 
-Bug reports, tests on real hardware and code are welcome: start with [CONTRIBUTING.md](CONTRIBUTING.md). Report security problems privately, as [SECURITY.md](SECURITY.md) says.
+Bug reports, tests on real hardware and code are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) lists where help matters most. Report security problems privately, as [SECURITY.md](SECURITY.md) says.
 
-## Licence
+## Support
 
-[Apache-2.0](LICENSE-APACHE) or [MIT](LICENSE-MIT), at your option.
+If Highdive is useful to you, star the repository so others can find it, or buy me a coffee:
+
+[![Support me on Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/W4Y52BT776)
+
+## License
+
+[Apache-2.0](LICENSE). Copyright 2026 Highdive contributors.

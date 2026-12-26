@@ -82,7 +82,7 @@ What the daily cap covers:
 
 ## Commands
 
-Nothing installs `highdive` on your `PATH`. From a checkout, use `./run <command>` (builds, then runs) or `target/debug/highdive <command>`; on Windows, `highdive <command>` in its folder. `doctor --gnome-bridge` and `setup screen` are Linux only.
+Run them as `highdive <command>`. From a checkout, use `./run <command>` (builds, then runs) or `target/debug/highdive <command>`; on Windows, `highdive <command>` in its folder. `doctor --gnome-bridge` and `setup screen` are Linux only.
 
 | Command | Effect |
 |---|---|
