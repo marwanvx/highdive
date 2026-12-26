@@ -210,6 +210,8 @@ cargo test --locked -p highdive-bench --lib -- --ignored --nocapture
 - **X11**: the X11 suites above.
 - **Sandy Bridge**: a release CLI under QEMU without AVX2 (start, `doctor`, Tesseract on an English image, Moonshine transcription of a file). Not a packaged install, microphone or desktop test.
 
+Merging does not repeat the checks: they run on `main` only when a dependency, the toolchain or the workflow changed, to save a build cache for later pull requests.
+
 A pull request that changes only `docs/` or top-level Markdown skips the product checks, except when it changes `docs/PRIVACY.md`, which a test reads. Skipped is not passed. macOS is not built.
 
 Evidence from Xvfb, a fake adapter, a nested Shell and a real desktop are different things. After an input or capture change, check the effect by read-back in the apps it can affect, and record the desktop and backend.

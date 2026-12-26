@@ -4,6 +4,8 @@ on:
   pull_request:
   push:
     branches: [main]
+    # The pull request has tested this code. Run again only to save a build cache that others can use.
+    paths: [rust-toolchain.toml, Cargo.lock, "**/Cargo.toml", .github/workflows/ci.yml]
 
 permissions:
   contents: read
