@@ -116,7 +116,7 @@ fn one(engine: &str, speed: Speed, id: &str, result: &Path) -> ExitCode {
         return ExitCode::from(2);
     }
     // A desktop has its keyring open at login. Without this Chrome waits behind a "create a keyring" prompt
-    // that no user would see. This HOME and bus are the session's own, and the password is empty.
+    // that no user would see. This HOME and bus are the session's own. An empty password would be asked for.
     if let Ok(mut keyring) = Command::new("gnome-keyring-daemon")
         .args(["--unlock", "--components=secrets"])
         .stdin(Stdio::piped())
@@ -124,7 +124,9 @@ fn one(engine: &str, speed: Speed, id: &str, result: &Path) -> ExitCode {
         .stderr(Stdio::null())
         .spawn()
     {
-        drop(keyring.stdin.take());
+        if let Some(mut stdin) = keyring.stdin.take() {
+            let _ = stdin.write_all(b"x");
+        }
         let _ = keyring.wait();
     }
     let options = Options {
@@ -296,16 +298,6 @@ fn session(exe: &Path, task: &AppTask, args: &Args, key: Option<&Key>) -> Value 
                 "[Default Applications]\nx-scheme-handler/http={id}\nx-scheme-handler/https={id}\ntext/html={id}\n"
             ),
         );
-    }
-    // Without a login there is no keyring, and starting one asks for a password in front of the app.
-    let services = home.join(".local/share/dbus-1/services");
-    if let Err(e) = fs::create_dir_all(&services).and_then(|()| {
-        fs::write(
-            services.join("org.freedesktop.secrets.service"),
-            "[D-BUS Service]\nName=org.freedesktop.secrets\nExec=/bin/false\n",
-        )
-    }) {
-        return failed(task, format!("cannot prepare the session: {e}"));
     }
     // A real engine could reach the user's own files by an absolute path, so their home is hidden from the
     // session; only what Codex itself needs from it stays.
