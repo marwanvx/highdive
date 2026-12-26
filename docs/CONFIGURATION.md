@@ -137,7 +137,7 @@ The usual `XDG_*` directories and the locale variables (`LC_ALL`, `LC_MESSAGES`,
 | `~/.cache/moonshine_voice/` | Moonshine models. |
 | `~/.local/share/highdive/` | Moonshine library and Whisper program. |
 | `$XDG_RUNTIME_DIR/highdive/control.sock` | Control socket, open to your user only. |
-| System keyring (Secret Service) | API keys and the Deepgram key, under `application=highdive`. |
+| System keyring (Secret Service) | API keys and the Deepgram key, under `application=highdive`. If your login does not unlock that keyring, your desktop asks for its password when Highdive first needs a key. |
 
 On Windows:
 

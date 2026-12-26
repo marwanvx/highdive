@@ -17,6 +17,7 @@ toml = "1.2.3"
 toml_edit = "0.25.21"
 
 [target.'cfg(target_os = "linux")'.dependencies]
+futures-util.workspace = true
 rustix = { workspace = true, features = ["process"] }
 zbus = { workspace = true, features = ["proxy"] }
 

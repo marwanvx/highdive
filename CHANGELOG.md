@@ -4,6 +4,9 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 
 ## [Unreleased]
 
+- A locked keyring now asks for its password when you click the microphone or start a task. Before, Highdive kept listening without a word when a key was in a keyring that your login does not open.
+- When cloud speech recognition fails, the bar says so at your first pause.
+
 ## [0.2.0] - 2026-12-26
 
 - **GPT-6.3 Astra hears you directly**: choose it under Voice, and your voice goes to the model that does the task, with no transcription step before it. It works with a ChatGPT plan that offers an audio model or with an OpenAI key. Models that take audio are marked **Audio**.

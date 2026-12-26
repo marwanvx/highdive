@@ -954,6 +954,7 @@ name = "highdive-core"
 version = "0.2.0"
 dependencies = [
  "base64",
+ "futures-util",
  "rustix",
  "serde",
  "serde_json",
