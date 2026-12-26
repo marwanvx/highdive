@@ -5,7 +5,8 @@ name: Windows voice
 on:
   push:
     branches: [main]
-    paths: ["crates/voice/**", ".github/workflows/windows-voice.yml"]
+    # The pull request has tested this code. Run again only to save a build cache that others can use.
+    paths: [rust-toolchain.toml, Cargo.lock, crates/voice/Cargo.toml, "crates/voice/**/*.sha256", .github/workflows/windows-voice.yml]
   pull_request:
     paths: ["crates/voice/**", ".github/workflows/windows-voice.yml"]
   workflow_dispatch:
